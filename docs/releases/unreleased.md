@@ -9,7 +9,9 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
   published models, `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`,
   pinned to the revisions read. The network takes a padding mask `[B, L]` or
   a structured attention mask `[B, 1, L, L]` (for instance a causal prefix
-  followed by a block that attends to every position).
+  followed by a block that attends to every position; SDPA or eager attention
+  only). Masks of other shapes, or with values other than 0 and 1, are
+  refused.
 - `load_published_causal_lm` reads the same files into transformers'
   `Ministral3ForCausalLM`: the autoregressive mode of the same weights.
 - `nemotron_diffusion_config()`, a preset with masked diffusion

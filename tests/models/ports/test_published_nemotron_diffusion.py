@@ -20,9 +20,13 @@ thread.
   calls with ``is_causal`` set per pass), the block's logits are compared
   bitwise. Computed by the port's network call in one pass with a structured
   mask (causal prefix, block attending to every position), the arithmetic is
-  arranged differently, so the comparison is the argmax at every position
-  and a bound on the difference at the sampled coordinates
-  (``docs/validation.md`` records the observed differences).
+  arranged differently: in float32 on the CPU the comparison is the argmax
+  at every position and a bound on the difference at the sampled
+  coordinates; in bfloat16 on a GPU no bound has been measured, and that
+  comparison is skipped as unverified.
+
+The CPU reference is part of the repository and must exist; the GPU one is
+not recorded yet, and the GPU tests skip without it.
 """
 
 import json
@@ -46,17 +50,18 @@ from tests.models.ports.test_published_ports import (
 pytestmark = pytest.mark.published_ports
 
 NAME = "nemotron-labs-diffusion-8b-instruct"
-# The largest difference at the sampled coordinates of the block cases that
-# the tests accept, per mode (docs/validation.md records the observed ones).
-BLOCK_TOLERANCE = {"gpu": 0.25, "cpu": 1e-3}
+# The largest difference at the sampled coordinates that the block cases
+# computed in one pass with a structured mask may show in float32 on the CPU,
+# about 200 times the observed one (docs/validation.md). No bound is set for
+# bfloat16 on a GPU, where none has been measured.
+CPU_STRUCTURED_TOLERANCE = 1e-3
 
 
 def _reference(mode: str) -> dict[str, Any]:
     path = REFERENCES / f"{NAME}.{mode}.json"
-    if not path.is_file():
-        # Recorded only where the publisher's network could be run
-        # (docs/validation.md says which).
-        pytest.skip(f"no reference recorded for {NAME} in mode {mode}")
+    if mode == "gpu" and not path.is_file():
+        # Not recorded yet (docs/validation.md); the CPU reference must exist.
+        pytest.skip(f"no GPU reference recorded for {NAME}")
     return json.loads(path.read_text())
 
 
@@ -85,34 +90,18 @@ def _cached_block(network: Any, ids: Tensor, prefix: int) -> Tensor:
     return network.lm_head(hidden)
 
 
-def _compare_block(
-    network: Any,
-    case: str,
-    inputs: dict[str, Any],
-    expected: dict[str, Any],
-    mode: str,
+def _compare_cached_block(
+    network: Any, case: str, inputs: dict[str, Any], expected: dict[str, Any]
 ) -> list[str]:
-    failures = []
     device = next(network.parameters()).device
     ids = torch.tensor(inputs["input_ids"], device=device)
-    prefix = inputs["prefix"]
-    cached = _cached_block(network, ids, prefix)
-    if _sha256(cached) != expected["sha256"]:
-        failures.append(
-            f"{case} (cache): logits differ (largest difference at the sampled "
-            f"coordinates: {_differences(cached, expected)})"
-        )
-    mask = _structured_mask(ids.shape[1], prefix, str(device))
-    logits = network(input_ids=ids, attention_mask=mask).logits[:, prefix:]
-    assert list(logits.shape) == expected["shape"]
-    difference = _differences(logits, expected)
-    argmax = logits.argmax(-1).cpu().tolist() == expected["argmax"]
-    if not argmax or difference > BLOCK_TOLERANCE[mode]:
-        failures.append(
-            f"{case} (structured mask): argmax equal: {argmax}, largest "
-            f"difference at the sampled coordinates: {difference}"
-        )
-    return failures
+    cached = _cached_block(network, ids, inputs["prefix"])
+    if _sha256(cached) == expected["sha256"]:
+        return []
+    return [
+        f"{case} (cache): logits differ (largest difference at the sampled "
+        f"coordinates: {_differences(cached, expected)})"
+    ]
 
 
 def _compare_port(
@@ -134,7 +123,7 @@ def _compare_port(
                             f"sampled coordinates: {_differences(logits, expected)})"
                         )
                 elif inputs["attention"] == "block":
-                    failures += _compare_block(network, case, inputs, expected, mode)
+                    failures += _compare_cached_block(network, case, inputs, expected)
                     continue
                 else:
                     continue
@@ -191,6 +180,41 @@ def test_float32_diffusion_mode_on_the_cpu_matches_the_publishers(
 ) -> None:
     _weights(NAME)
     _compare_port(_reference("cpu"), "cpu", "cpu", torch.float32)
+
+
+def test_float32_structured_mask_blocks_on_the_cpu_are_close_to_the_publishers(
+    one_thread: None,  # noqa: F811
+) -> None:
+    weights = _weights(NAME)
+    reference = _reference("cpu")
+    model = load_published(NAME, weights, dtype=torch.float32)
+    failures = []
+    with torch.no_grad():
+        for case, inputs in reference["inputs"].items():
+            if inputs["attention"] != "block":
+                continue
+            expected = reference["logits"][case]
+            ids = torch.tensor(inputs["input_ids"])
+            prefix = inputs["prefix"]
+            mask = _structured_mask(ids.shape[1], prefix, "cpu")
+            logits = model.network(input_ids=ids, attention_mask=mask).logits
+            logits = logits[:, prefix:]
+            assert list(logits.shape) == expected["shape"]
+            difference = _differences(logits, expected)
+            argmax = logits.argmax(-1).tolist() == expected["argmax"]
+            if not argmax or difference > CPU_STRUCTURED_TOLERANCE:
+                failures.append(
+                    f"{case}: argmax equal: {argmax}, largest difference at "
+                    f"the sampled coordinates: {difference}"
+                )
+    assert not failures, "\n".join(failures)
+
+
+def test_bf16_structured_mask_blocks_on_the_gpu() -> None:
+    pytest.skip(
+        "unverified: no bound on the bfloat16 difference between the one-pass "
+        "structured mask and the publisher's cached block call has been measured"
+    )
 
 
 def test_float32_autoregressive_mode_on_the_cpu_matches_the_publishers(

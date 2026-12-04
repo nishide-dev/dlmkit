@@ -88,7 +88,7 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 
 一方、GitHub のリポジトリ `NVlabs/Nemotron-Labs-Diffusion` の `LICENSE`(上の表のコミット)は二重のライセンスで、"SOURCE CODE - Apache License 2.0"(すべてのソースコード)と "MODEL WEIGHTS - NVIDIA Open Model License"("All trained model checkpoints and weights")を挙げ、後者の本文に "NVIDIA OPEN MODEL LICENSE AGREEMENT"("Last Modified: October 24, 2025")を載せる。この本文は上と次の点で違う: 許諾が "revocable" である(2.2)。"If You circumvent any safety guardrails or safety measures built in to the Model without providing comparable alternatives, Your rights under this Agreement shall terminate."(2.1)。NVIDIA の Trustworthy AI の条項に従うことを求める(2.3)。再配布の帰属の文は "Licensed by NVIDIA Corporation under the NVIDIA Open Model License." である(3 節)。
 
-GitHub のリポジトリ自体は重みを含まない。重みのあるリポジトリ(Hugging Face)のモデルカードは前者を指し、GitHub の `LICENSE` は後者を重みに当てる。2 つの文書のどちらが重みに効くかを配布元は明記しておらず、この食い違いは解かれていない(未確認)。DLMKit の使い方(重みを配布せず、利用者の手元で公開の safetensors を読み、ロジットを計算し、学習や変換をすること)は、どちらの本文でも許諾の範囲にある。変換した重みを配布する利用者は、どちらの本文の条件に従うかを自分で確かめる必要がある。`tests/models/ports/references/` の参照のファイルは、配布元のネットワークがこの重みで出したロジットの要約(SHA-256、argmax のトークン、固定した座標の 32 個の値)と入力のトークンだけを持ち、重みもテンソルも持たない。
+配布元は、重みについて2つのライセンスの文書を指している。重みのリポジトリ(Hugging Face)のモデルカードは NVIDIA Nemotron Open Model License を、GitHub のリポジトリ(重みを含まない)の `LICENSE` は NVIDIA Open Model License Agreement を挙げる。どちらが重みに効くかを、配布元は書いていない。DLMKit は重みを含まず、再配布もしない。利用者の手元で公開の safetensors を読むだけである。重みを使う人は、当てはまる条件を自分で確かめる必要がある。`tests/models/ports/references/` の参照のファイルは、配布元のネットワークがこの重みで出したロジットの要約(SHA-256、argmax のトークン、固定した座標の 32 個の値)と入力のトークンだけを持ち、重みもテンソルも持たない。
 
 ## 段 7(Diffusers と lm-evaluation-harness への橋渡し)で読んだもの
 
