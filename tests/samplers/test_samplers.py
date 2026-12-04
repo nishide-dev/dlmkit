@@ -185,7 +185,9 @@ def test_the_call_checks_its_arguments(
 def test_samplers_round_trip_through_their_configuration(label: str) -> None:
     sampler = SAMPLERS[label]()
     config = to_config(sampler)
-    rebuilt = from_config(config)
+    # A sampler's name is unique among the samplers (the objective "elf" is
+    # another component), so it is read with its kind.
+    rebuilt = from_config(config, kind=Sampler)
     assert type(rebuilt) is type(sampler)
     assert to_config(rebuilt) == config
     assert Sampler.from_config(config).to_config() == config

@@ -19,8 +19,8 @@ from torch import Tensor, nn
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.objectives.gaussian import GaussianX0Objective
 from dlmkit.parameterizations.base import Parameterization
-from dlmkit.parameterizations.velocity import VelocityPrediction
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.velocity import VelocityParameterization
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.processes.gaussian import GaussianDiffusion
 from dlmkit.schedules.gaussian import (
     CosineGaussianSchedule,
@@ -68,8 +68,8 @@ def _schedule64(name: str, t: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
 def test_velocity_loss_algebra(name: str, form: str) -> None:
     # The two residuals: the weighted x0 error -(D/sigma)(x0_hat - x0) and the
     # flow-matching error u_hat - (alpha' x0 + sigma' noise), in float64 from
-    # either a prediction of x0 (the X0Prediction form) or of the velocity
-    # (the VelocityPrediction form). Bound: 16 eps64 times the sum of the
+    # either a prediction of x0 (the X0Parameterization form) or of the velocity
+    # (the VelocityParameterization form). Bound: 16 eps64 times the sum of the
     # absolute values of the independently computed terms of both residuals.
     generator = torch.Generator().manual_seed(0)
     t = torch.tensor(TIMES, dtype=torch.float64)
@@ -198,8 +198,8 @@ def _targets(name: str, kind: str, residual: float) -> tuple[Tensor, Tensor]:
 
 
 PARAMETERIZATIONS: dict[str, Callable[[], Parameterization]] = {
-    "x0": X0Prediction,
-    "velocity": VelocityPrediction,
+    "x0": X0Parameterization,
+    "velocity": VelocityParameterization,
 }
 
 
@@ -295,7 +295,7 @@ def test_raw_output_gradient(name: str, kind: str, residual: float) -> None:
     )
     expected = torch.where(valid[..., None], expected, 0.0).float()
     # Each float32 rounding on the backward chain moves the result by at most
-    # half an ulp, and the reference rounds once: X0Prediction rounds three
+    # half an ulp, and the reference rounds once: X0Parameterization rounds three
     # times (the division by N, the sequence weight, the factor of the
     # residual; the division by D_e = 4 and the doubling are exact), the
     # velocity parameterization twice more (the division by D, exact when D =
@@ -410,7 +410,7 @@ def test_weighting_checks() -> None:
         return ComposedModel(
             process=GaussianDiffusion(schedule),
             denoiser=_Raw(torch.zeros(1), 1.0),
-            parameterization=X0Prediction(),
+            parameterization=X0Parameterization(),
             objective=objective,
             representation=_representation(),
         )
@@ -434,7 +434,7 @@ def test_small_time_share_metric() -> None:
     # The share of the weighted squared error (not of the sequences) that
     # comes from sequences with t < 0.01, against a float64 computation here.
     raw, target = _targets("linear", "x0", 1.0)
-    model, _ = _model("linear", X0Prediction(), raw, 0.0)
+    model, _ = _model("linear", X0Parameterization(), raw, 0.0)
     batch = _batch()
     out = model.compute_loss(batch, generator=torch.Generator().manual_seed(2))
     valid = batch.attention_mask

@@ -3,7 +3,7 @@
 It works on a model whose network reads ``ELFState`` states (``state_type``),
 whose process is Gaussian with a ``LinearGaussianSchedule``, whose
 representation satisfies ``HasUnembedding`` and whose parameterization is
-``X0Prediction``.
+``X0Parameterization``.
 """
 
 import math
@@ -22,7 +22,8 @@ from dlmkit.functional.gaussian import (
     elf_time_grid,
     elf_velocity,
 )
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.objectives.elf import ELFState
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.protocols import HasGaussianSchedule, HasUnembedding
 from dlmkit.registry import register
 from dlmkit.samplers.base import (
@@ -35,7 +36,6 @@ from dlmkit.samplers.base import (
 )
 from dlmkit.samplers.steps import BoundScheduler, StepOutput, step_output
 from dlmkit.schedules.gaussian import LinearGaussianSchedule
-from dlmkit.types import ELFState
 
 # ELF's grid draws its own time tau = 1 - t from sigmoid(N(-1.5, 0.8^2)), the
 # distribution of its training times; in this library's time that is
@@ -154,17 +154,17 @@ def _check_model(sampler: object, model: SamplingModel) -> None:
         )
     # The class itself: the decoding call's output must reach the
     # unembedding unchanged, and another parameterization that provides x0
-    # (VelocityPrediction) converts the output, and returns the state at t = 0.
+    # (VelocityParameterization) converts the output, and returns the state at t = 0.
     parameterization = model.parameterization
-    if type(parameterization) is not X0Prediction:
+    if type(parameterization) is not X0Parameterization:
         raise IncompatibleComponentsError(
-            f"{name} requires the parameterization X0Prediction, which passes "
+            f"{name} requires the parameterization X0Parameterization, which passes "
             "the network's output through in both modes, but the model has "
             f"{type(parameterization).__name__}"
         )
 
 
-@register("elf_sampler")
+@register("elf")
 class ELFSampler(Sampler):
     """ELF's stochastic sampler with a learned guidance scale.
 
@@ -209,7 +209,7 @@ class ELFSampler(Sampler):
     ``state_type`` is ``ELFState`` itself, a schedule of the class
     ``LinearGaussianSchedule`` itself (the update assumes the straight path,
     which a subclass may change), and a parameterization of the class
-    ``X0Prediction`` itself.
+    ``X0Parameterization`` itself.
 
     Args:
         num_steps: Number of intervals ``N``, at least 1.
@@ -259,7 +259,7 @@ class ELFSampler(Sampler):
             IncompatibleComponentsError: If a declaration is not met, the
                 network's ``state_type`` is not ``ELFState``, the process's
                 schedule is not of the class ``LinearGaussianSchedule``, or
-                the parameterization is not of the class ``X0Prediction``.
+                the parameterization is not of the class ``X0Parameterization``.
         """
         super().check(model)
         _check_model(self, model)

@@ -78,7 +78,7 @@ def tokens(model: DiffusionLanguageModel, x: Tensor, mask: Tensor) -> Tensor:
     batch = x.shape[0]
     out = model.network(
         latents=x,
-        timesteps=torch.zeros(batch),
+        timestep=torch.zeros(batch),
         attention_mask=mask,
         self_condition=torch.zeros_like(x),
         guidance_scale=torch.ones(batch),

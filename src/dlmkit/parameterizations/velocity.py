@@ -14,7 +14,7 @@ from dlmkit.types import DiffusionState, Prediction
 
 
 @register("velocity")
-class VelocityPrediction(Parameterization):
+class VelocityParameterization(Parameterization):
     """Read the raw denoiser output ``[B, L, D]`` as the velocity ``u = dx_t /
     dt`` and fill ``Prediction.x0`` with the ``x_0`` it implies.
 

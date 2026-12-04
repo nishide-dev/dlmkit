@@ -20,7 +20,7 @@ from dlmkit.models import (
     sedd_config,
 )
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective, ScoreEntropyObjective
-from dlmkit.parameterizations import SoftmaxParameterization, X0Prediction
+from dlmkit.parameterizations import SoftmaxParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion, UniformDiffusion
 from dlmkit.schedules import CosineGaussianSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
@@ -84,7 +84,7 @@ def test_context_reaches_the_network_clean_and_attended_and_is_not_scored() -> N
         recorder.handle.remove()
         assert out.loss is not None and out.metrics is not None
         ((kwargs, logits),) = recorder.calls
-        xt, t = kwargs["input_ids"], kwargs["timesteps"]
+        xt, t = kwargs["input_ids"], kwargs["timestep"]
         # Clean and attended at every drawn time.
         assert torch.equal(xt[context], ids[context])
         assert torch.equal(kwargs["attention_mask"], mask)
@@ -144,7 +144,7 @@ def _gaussian() -> DiffusionLanguageModel:
         network=TransformerConfig(embedding_dim=8, **SIZES),
         representation=EmbeddingRepresentationConfig(vocab_size=VOCAB, embedding_dim=8),
         process=GaussianDiffusion(CosineGaussianSchedule()),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
     )
     return DiffusionLanguageModel(config)
@@ -253,7 +253,7 @@ def _manual_mdlm_loss(
     model: DiffusionLanguageModel, kwargs: dict[str, Any], clean: Tensor, target: Tensor
 ) -> Tensor:
     """The MDLM loss by hand from the network's recorded input."""
-    xt, t, mask = kwargs["input_ids"], kwargs["timesteps"], kwargs["attention_mask"]
+    xt, t, mask = kwargs["input_ids"], kwargs["timestep"], kwargs["attention_mask"]
     with torch.no_grad():
         log_probs = model.predict(DiffusionState(x=xt, t=t, attention_mask=mask))
     assert log_probs.log_probs is not None

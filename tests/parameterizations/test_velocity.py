@@ -1,4 +1,4 @@
-"""VelocityPrediction: the velocity read as the x_0 it implies."""
+"""VelocityParameterization: the velocity read as the x_0 it implies."""
 
 import math
 
@@ -9,7 +9,7 @@ from torch import Tensor
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.objectives.gaussian import GaussianX0Objective
-from dlmkit.parameterizations.velocity import VelocityPrediction
+from dlmkit.parameterizations.velocity import VelocityParameterization
 from dlmkit.processes.gaussian import GaussianDiffusion
 from dlmkit.schedules.gaussian import CosineGaussianSchedule, GaussianSchedule
 from dlmkit.types import DiffusionState
@@ -47,7 +47,7 @@ def _wrong_float32_schedule(raw: Tensor, xt: Tensor, t: Tensor) -> Tensor:
 
 
 def test_declarations() -> None:
-    assert VelocityPrediction.provides == ("x0",)
+    assert VelocityParameterization.provides == ("x0",)
 
 
 def test_discriminating_value_near_the_end() -> None:
@@ -55,7 +55,7 @@ def test_discriminating_value_near_the_end() -> None:
     t = torch.tensor([1 - 2**-16], dtype=torch.float32)
     xt = torch.full((1, 1, 1), 1000.0)
     raw = torch.zeros(1, 1, 1)
-    out = VelocityPrediction()(raw, DiffusionState(x=xt, t=t), process=process).x0
+    out = VelocityParameterization()(raw, DiffusionState(x=xt, t=t), process=process).x0
     assert out is not None
     expected = _expected(raw, xt, t)
     wrong = _wrong_float32_schedule(raw, xt, t)
@@ -71,11 +71,11 @@ def test_values_and_autocast() -> None:
     xt = torch.randn(4, 6, 3, generator=generator)
     raw = torch.randn(4, 6, 3, generator=generator)
     state = DiffusionState(x=xt, t=t)
-    out = VelocityPrediction()(raw, state, process=process).x0
+    out = VelocityParameterization()(raw, state, process=process).x0
     assert out is not None and out.dtype == torch.float32
     assert bool((_ulps(out, _expected(raw, xt, t)) <= 1).all())
     with torch.autocast("cpu", dtype=torch.bfloat16):
-        mixed = VelocityPrediction()(raw.bfloat16(), state, process=process).x0
+        mixed = VelocityParameterization()(raw.bfloat16(), state, process=process).x0
     assert mixed is not None and mixed.dtype == torch.float32
 
 
@@ -99,7 +99,7 @@ def test_needs_the_schedule_derivatives() -> None:
         ComposedModel(
             process=GaussianDiffusion(_MarginalOnly()),
             denoiser=_Half(),
-            parameterization=VelocityPrediction(),
+            parameterization=VelocityParameterization(),
             objective=GaussianX0Objective(),
             representation=EmbeddingRepresentation(4, 2),
         )

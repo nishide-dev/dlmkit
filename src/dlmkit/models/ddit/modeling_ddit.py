@@ -254,7 +254,7 @@ class DDiTModel(BackboneNetwork):
     def forward(
         self,
         input_ids: Tensor | None = None,
-        timesteps: Tensor | None = None,
+        timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
@@ -263,7 +263,7 @@ class DDiTModel(BackboneNetwork):
 
         Args:
             input_ids: Tokens ``[B, L]``, for a network that reads tokens.
-            timesteps: The time input ``[B]``; may be omitted when time
+            timestep: The time input ``[B]``; may be omitted when time
                 conditioning is off (it is replaced by 0 anyway).
             attention_mask: ``[B, L]``, true or 1 at valid positions.
             latents: A continuous state ``[B, L, D]``, for a network that
@@ -275,13 +275,13 @@ class DDiTModel(BackboneNetwork):
 
         Raises:
             ValueError: If the state the network does not read is given, the
-                one it reads is missing, or ``timesteps`` is missing while
+                one it reads is missing, or ``timestep`` is missing while
                 time conditioning is on.
         """
         state = check_inputs(self, input_ids, latents)
-        if timesteps is None:
+        if timestep is None:
             if self.config.time_conditioning:
-                raise ValueError("DDiTModel with time conditioning needs timesteps")
-            timesteps = torch.zeros(state.shape[0], device=state.device)
-        logits = self.run_ends(state, timesteps, bool_mask(attention_mask))
+                raise ValueError("DDiTModel with time conditioning needs timestep")
+            timestep = torch.zeros(state.shape[0], device=state.device)
+        logits = self.run_ends(state, timestep, bool_mask(attention_mask))
         return NetworkOutput(logits=logits)

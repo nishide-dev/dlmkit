@@ -185,7 +185,7 @@ class TransformerModel(BackboneNetwork):
     def forward(
         self,
         input_ids: Tensor | None = None,
-        timesteps: Tensor | None = None,
+        timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
@@ -194,17 +194,17 @@ class TransformerModel(BackboneNetwork):
 
         Args:
             input_ids: Tokens ``[B, L]``, for a network that reads tokens.
-            timesteps: The time input ``[B]``.
+            timestep: The time input ``[B]``.
             attention_mask: ``[B, L]``, true or 1 at valid positions.
             latents: A continuous state ``[B, L, D]``, for a network that
                 reads continuous states.
 
         Raises:
             ValueError: If the state the network does not read is given, the
-                one it reads is missing, or ``timesteps`` is missing.
+                one it reads is missing, or ``timestep`` is missing.
         """
         state = check_inputs(self, input_ids, latents)
-        if timesteps is None:
-            raise ValueError("TransformerModel needs timesteps")
-        logits = self.run_ends(state, timesteps, bool_mask(attention_mask))
+        if timestep is None:
+            raise ValueError("TransformerModel needs timestep")
+        logits = self.run_ends(state, timestep, bool_mask(attention_mask))
         return NetworkOutput(logits=logits)

@@ -2,7 +2,7 @@
 
 import torch
 
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.processes.gaussian import GaussianDiffusion
 from dlmkit.schedules.gaussian import CosineGaussianSchedule
 from dlmkit.types import DiffusionState
@@ -14,13 +14,13 @@ def test_raw_output_is_the_x0_prediction() -> None:
 
     process = GaussianDiffusion(CosineGaussianSchedule())
 
-    prediction = X0Prediction()(raw, state, process=process)
+    prediction = X0Parameterization()(raw, state, process=process)
 
     assert prediction.x0 is raw
     assert prediction.log_probs is None
 
 
 def test_needs_nothing_of_the_process() -> None:
-    assert X0Prediction.requires == ()
-    assert X0Prediction.provides == ("x0",)
-    assert X0Prediction.guarantees == ()
+    assert X0Parameterization.requires == ()
+    assert X0Parameterization.provides == ("x0",)
+    assert X0Parameterization.guarantees == ()

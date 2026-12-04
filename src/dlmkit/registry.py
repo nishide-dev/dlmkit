@@ -3,9 +3,10 @@
 The format
 ----------
 
-A component (a process, a schedule, a time distribution, a parameterization,
-an objective) is written to a configuration as ``{"type": <registered name>,
-**constructor arguments}``. The rules are recursive and unambiguous:
+A component (a process, a schedule, a time distribution, a time grid, a
+parameterization, an objective, a sampler) is written to a configuration as
+``{"type": <registered name>, **constructor arguments}``. The rules are
+recursive and unambiguous:
 
 - A mapping with a ``"type"`` key is always a component configuration, at any
   depth. A plain mapping argument may therefore not have a ``"type"`` key:
@@ -38,17 +39,45 @@ constructor's parameters must all be nameable by keyword: positional-only
 parameters, ``*args`` and ``**kwargs`` are refused at registration, and so is
 a parameter named ``type``.
 
-Names
------
+Kinds and names
+---------------
+
+Every registered class is a component of one kind: a process, a noise
+schedule, a time distribution, a time grid, a parameterization, an objective,
+a sampler. The kind is derived from the class: it is the class's base that
+subclasses :class:`Component` directly (``GenerativeProcess``,
+``InterpolatingSchedule``, ``GaussianSchedule``, ``TimeSampler``,
+``TimeGrid``, ``Parameterization``, ``Objective``, ``Sampler``; a user's
+class that subclasses ``Component`` directly starts a kind of its own). A
+subclass at any depth belongs to the kind of its base. A class with no such
+base, or with two, cannot be registered.
+
+Names are unique within a kind, not across kinds: the objective ``elf`` and
+the sampler ``elf`` are two names. The configuration does not record the
+kind (``{"type": name, ...}``), since the position of a configuration
+decides it: :meth:`Component.from_config` called on a kind's base looks the
+name up in that kind, and so does :func:`from_config` given ``kind``. A
+configuration nested in an argument is looked up in the kinds that the
+constructor's annotation of that argument names (a component class, or a
+union of them, ``None`` aside): a name of another kind is refused, and a name
+that several of those kinds have is refused as ambiguous. Where no kind is
+known (top level without ``kind``, or an argument whose annotation is
+missing, cannot be resolved or names no kind of component, such as ``Any``),
+a name is looked up in every kind: a name that one kind has is built (its
+constructor decides whether it fits), and a name that several kinds have is
+refused. The retired built-in names (see ``_RENAMED``) cannot be registered
+again in their kind, so a saved configuration that holds one always stops
+with an error that names the current name.
 
 The built-in components register themselves when their subpackages are
-imported. Their names are known in advance (a static table), so they are
-reserved from the start: registering another class under a built-in name fails
-whether or not the built-ins have been imported, and :func:`from_config`
-imports the subpackage of a built-in name on first use. A component defined
-elsewhere is known once the module that registers it has been imported.
-Registration and resolution hold a lock; the import of a built-in subpackage
-runs outside it, so that the registrations made by that import can take it.
+imported. Their names are known in advance (a static table of kind and
+name), so they are reserved from the start: registering another class of the
+same kind under a built-in name fails whether or not the built-ins have been
+imported, and :func:`from_config` imports the subpackage of a built-in name
+on first use. A component defined elsewhere is known once the module that
+registers it has been imported. Registration and resolution hold a lock; the
+import of a built-in subpackage runs outside it, so that the registrations
+made by that import can take it.
 
 This module imports neither torch nor any other dlmkit module at import time.
 """
@@ -56,9 +85,12 @@ This module imports neither torch nor any other dlmkit module at import time.
 import importlib
 import inspect
 import math
+import sys
 import threading
+import types
+import typing
 from collections.abc import Callable, Mapping
-from typing import Self, TypeGuard, TypeVar
+from typing import Self, TypeGuard, TypeVar, Union
 
 from dlmkit.exceptions import ComponentConfigError
 
@@ -78,97 +110,133 @@ JSONValue = None | bool | int | float | str | list["JSONValue"] | dict[str, "JSO
 _T = TypeVar("_T", bound=type)
 
 _LOCK = threading.RLock()
-_BY_NAME: dict[str, type] = {}
+_BY_KIND: dict[type, dict[str, type]] = {}
 _BY_CLASS: dict[type, str] = {}
 
+# The kinds of the built-in components, by qualified name, so that this
+# module names them without importing them (and torch).
+_PROCESS = "dlmkit.processes.base.GenerativeProcess"
+_INTERPOLATING_SCHEDULE = "dlmkit.schedules.interpolating.InterpolatingSchedule"
+_GAUSSIAN_SCHEDULE = "dlmkit.schedules.gaussian.GaussianSchedule"
+_TIME_SAMPLER = "dlmkit.schedules.time_samplers.TimeSampler"
+_TIME_GRID = "dlmkit.schedules.time_grids.TimeGrid"
+_PARAMETERIZATION = "dlmkit.parameterizations.base.Parameterization"
+_OBJECTIVE = "dlmkit.objectives.base.Objective"
+_SAMPLER = "dlmkit.samplers.base.Sampler"
+
 _BUILTIN_NAMES = {
-    "log_linear": "dlmkit.schedules",
-    "cosine_gaussian": "dlmkit.schedules",
-    "linear_gaussian": "dlmkit.schedules",
-    "uniform_time": "dlmkit.schedules",
-    "logit_normal_time": "dlmkit.schedules",
-    "discrete_time": "dlmkit.schedules",
-    "linear_time_grid": "dlmkit.schedules",
-    "masked": "dlmkit.processes",
-    "uniform": "dlmkit.processes",
-    "gaussian": "dlmkit.processes",
-    "subs": "dlmkit.parameterizations",
-    "softmax": "dlmkit.parameterizations",
-    "log_score": "dlmkit.parameterizations",
-    "x0": "dlmkit.parameterizations",
-    "velocity": "dlmkit.parameterizations",
-    "mdlm": "dlmkit.objectives",
-    "d3pm": "dlmkit.objectives",
-    "score_entropy": "dlmkit.objectives",
-    "gaussian_x0": "dlmkit.objectives",
-    "elf": "dlmkit.objectives",
-    "masked_ancestral": "dlmkit.samplers",
-    "confidence_unmasking": "dlmkit.samplers",
-    "interpolating_ancestral": "dlmkit.samplers",
-    "analytic_score": "dlmkit.samplers",
-    "gaussian_ancestral": "dlmkit.samplers",
-    "gaussian_ode": "dlmkit.samplers",
-    "elf_sampler": "dlmkit.samplers",
-    "llada_sampler": "dlmkit.samplers",
-    "dream_sampler": "dlmkit.samplers",
+    (_INTERPOLATING_SCHEDULE, "log_linear"): "dlmkit.schedules",
+    (_GAUSSIAN_SCHEDULE, "cosine_gaussian"): "dlmkit.schedules",
+    (_GAUSSIAN_SCHEDULE, "linear_gaussian"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "uniform_time"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "logit_normal_time"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "discrete_time"): "dlmkit.schedules",
+    (_TIME_GRID, "linear_time_grid"): "dlmkit.schedules",
+    (_PROCESS, "masked"): "dlmkit.processes",
+    (_PROCESS, "uniform"): "dlmkit.processes",
+    (_PROCESS, "gaussian"): "dlmkit.processes",
+    (_PARAMETERIZATION, "subs"): "dlmkit.parameterizations",
+    (_PARAMETERIZATION, "softmax"): "dlmkit.parameterizations",
+    (_PARAMETERIZATION, "log_score"): "dlmkit.parameterizations",
+    (_PARAMETERIZATION, "x0"): "dlmkit.parameterizations",
+    (_PARAMETERIZATION, "velocity"): "dlmkit.parameterizations",
+    (_OBJECTIVE, "mdlm"): "dlmkit.objectives",
+    (_OBJECTIVE, "d3pm"): "dlmkit.objectives",
+    (_OBJECTIVE, "score_entropy"): "dlmkit.objectives",
+    (_OBJECTIVE, "gaussian_x0"): "dlmkit.objectives",
+    (_OBJECTIVE, "elf"): "dlmkit.objectives",
+    (_SAMPLER, "masked_ancestral"): "dlmkit.samplers",
+    (_SAMPLER, "confidence_unmasking"): "dlmkit.samplers",
+    (_SAMPLER, "interpolating_ancestral"): "dlmkit.samplers",
+    (_SAMPLER, "analytic_score"): "dlmkit.samplers",
+    (_SAMPLER, "gaussian_ancestral"): "dlmkit.samplers",
+    (_SAMPLER, "gaussian_ode"): "dlmkit.samplers",
+    (_SAMPLER, "elf"): "dlmkit.samplers",
+    (_SAMPLER, "llada"): "dlmkit.samplers",
+    (_SAMPLER, "dream"): "dlmkit.samplers",
 }
-"""The built-in names, each with the subpackage whose import registers it."""
+"""The built-in names, by kind, each with the subpackage whose import
+registers it."""
+
+_RENAMED = {
+    (_SAMPLER, "elf_sampler"): "elf",
+    (_SAMPLER, "llada_sampler"): "llada",
+    (_SAMPLER, "dream_sampler"): "dream",
+}
+"""Built-in names that were renamed, by kind, with the current name. They are
+not accepted and cannot be registered again within their kind; the error
+names the current one. The samplers had a suffix
+while all kinds shared one set of names, to keep apart the sampler and the
+objective of the same method."""
 
 
 def register(name: str) -> Callable[[_T], _T]:
-    """Register a component class under ``name``; use as a class decorator.
+    """Register a component class under ``name`` in its kind; use as a class
+    decorator.
 
-    The class must keep each constructor argument as an attribute of the same
-    name, from which the constructor rebuilds the same behaviour (see the
-    module). Registering the same class under the same name again does
+    The kind is the class's base that subclasses :class:`Component` directly
+    (see the module). The class must keep each constructor argument as an
+    attribute of the same name, from which the constructor rebuilds the same
+    behaviour. Registering the same class under the same name again does
     nothing.
 
     Raises:
-        TypeError: If ``name`` is not a non-empty string; or the constructor
-            takes a positional-only parameter, ``*args``, ``**kwargs`` or a
-            parameter named ``type``; or a default argument contains a mapping
-            with a ``"type"`` key.
-        ValueError: If ``name`` is a built-in name (for a class outside its
-            subpackage) or registered for another class, or the class is
-            registered under another name.
+        TypeError: If ``name`` is not a non-empty string; or the class is not
+            a subclass of :class:`Component`, or of two kinds; or the
+            constructor takes a positional-only parameter, ``*args``,
+            ``**kwargs`` or a parameter named ``type``; or a default argument
+            contains a mapping with a ``"type"`` key.
+        ValueError: If ``name`` is a built-in name of the class's kind (for a
+            class outside its subpackage) or registered in that kind for
+            another class, or the class is registered under another name.
     """
     if not isinstance(name, str) or not name:
         raise TypeError(f"a component name must be a non-empty str, got {name!r}")
 
     def apply(cls: _T) -> _T:
+        kind = _kind_of(cls)
         _check_constructor(cls)
-        package = _BUILTIN_NAMES.get(name)
+        renamed = _RENAMED.get((_qualified(kind), name))
+        if renamed is not None:
+            raise ValueError(
+                f"the {kind.__name__} name {name!r} was renamed {renamed!r} and is "
+                "retired, so that a saved configuration that holds it stops with "
+                f"that message; register {_qualified(cls)} under another name"
+            )
+        package = _BUILTIN_NAMES.get((_qualified(kind), name))
         if package is not None and not cls.__module__.startswith(package + "."):
             raise ValueError(
-                f"the component name {name!r} is reserved for a built-in "
+                f"the {kind.__name__} name {name!r} is reserved for a built-in "
                 f"component of {package}; register {_qualified(cls)} under "
                 "another name"
             )
         with _LOCK:
-            if _BY_NAME.get(name) is cls:
+            names = _BY_KIND.setdefault(kind, {})
+            if names.get(name) is cls:
                 return cls
-            if name in _BY_NAME:
+            if name in names:
                 raise ValueError(
-                    f"the component name {name!r} is already registered for "
-                    f"{_qualified(_BY_NAME[name])}"
+                    f"the {kind.__name__} name {name!r} is already registered "
+                    f"for {_qualified(names[name])}"
                 )
             if cls in _BY_CLASS:
                 raise ValueError(
                     f"{_qualified(cls)} is already registered as {_BY_CLASS[cls]!r}"
                 )
-            _BY_NAME[name] = cls
+            names[name] = cls
             _BY_CLASS[cls] = name
         return cls
 
     return apply
 
 
-def registered() -> dict[str, type]:
-    """The registered names and their classes, the built-in ones included."""
+def registered() -> dict[type, dict[str, type]]:
+    """The registered names and their classes, by kind (the kind's base
+    class: ``registered()[Sampler]["elf"]``), the built-in ones included."""
     for package in sorted(set(_BUILTIN_NAMES.values())):
         importlib.import_module(package)
     with _LOCK:
-        return dict(_BY_NAME)
+        return {kind: dict(names) for kind, names in _BY_KIND.items()}
 
 
 def to_config(component: object) -> dict[str, JSONValue]:
@@ -183,25 +251,37 @@ def to_config(component: object) -> dict[str, JSONValue]:
     return _to_config(component, path=type(component).__name__)
 
 
-def from_config(config: Mapping[str, object]) -> object:
+def from_config(config: Mapping[str, object], *, kind: type | None = None) -> object:
     """Build the component that ``config`` describes (nested ones included).
+
+    Args:
+        config: ``{"type": <registered name>, **arguments}``.
+        kind: The kind to look the name up in (a kind's base class, such as
+            ``Sampler``, or any subclass of it). Without it the name is looked
+            up in every kind, and a name that several kinds have is refused.
 
     Raises:
         ComponentConfigError: If ``config`` has no string ``type``, the type
-            is not registered, an argument is unknown or missing, a value
+            is not registered (in ``kind``) or is registered in several kinds
+            and no kind is given, an argument is unknown or missing, a value
             breaks the format (see the module), or the constructor rejects an
             argument (the constructor's error is chained as the cause).
+        TypeError: If ``kind`` is not a kind of component or a subclass of
+            one.
     """
-    return _from_config(config, path="config")
+    kinds = None if kind is None else (_kind_of(kind),)
+    return _from_config(config, path="config", kinds=kinds)
 
 
 class Component:
     """The base of every registered kind of component.
 
-    Adds :meth:`to_config` and :meth:`from_config` as methods, which call the
-    module's functions; ``from_config`` called on a base class also checks
-    the kind of what it builds (``GenerativeProcess.from_config`` returns a
-    process or raises).
+    A class that subclasses ``Component`` directly is a kind of component;
+    its subclasses are components of that kind (see the module). Adds
+    :meth:`to_config` and :meth:`from_config` as methods, which call the
+    module's functions; ``from_config`` called on a kind (or a subclass)
+    looks the name up in that kind and checks the class of what it builds
+    (``GenerativeProcess.from_config`` returns a process or raises).
     """
 
     def to_config(self) -> dict[str, JSONValue]:
@@ -213,10 +293,11 @@ class Component:
         """Build a component from ``config`` and check that it is a ``cls``.
 
         Raises:
-            ComponentConfigError: As :func:`from_config`, or if the component
-                built is not an instance of ``cls``.
+            ComponentConfigError: As :func:`from_config` given the kind of
+                ``cls``, or if the component built is not an instance of
+                ``cls``.
         """
-        component = from_config(config)
+        component = from_config(config, kind=None if cls is Component else cls)
         if not isinstance(component, cls):
             raise ComponentConfigError(
                 f"the configuration of type {config.get('type')!r} builds a "
@@ -287,16 +368,159 @@ def _has_type_mapping(value: object) -> bool:
     return False
 
 
-def _lookup(name: str) -> type | None:
-    with _LOCK:
-        cls = _BY_NAME.get(name)
-    if cls is None and name in _BUILTIN_NAMES:
+def _kind_of(cls: type) -> type:
+    """The kind of ``cls``: its base that subclasses ``Component`` directly.
+
+    Raises:
+        TypeError: If ``cls`` is not a subclass of ``Component``, is
+            ``Component`` itself, or has two such bases.
+    """
+    if not isinstance(cls, type) or not issubclass(cls, Component):
+        raise TypeError(
+            f"{_qualified(cls) if isinstance(cls, type) else repr(cls)} is not a "
+            "component: a registered class subclasses a kind of component, a "
+            "class that subclasses dlmkit.registry.Component directly"
+        )
+    kinds = [base for base in cls.__mro__ if Component in base.__bases__]
+    if not kinds:
+        raise TypeError(
+            "dlmkit.registry.Component is not a kind of component; subclass it"
+        )
+    if len(kinds) > 1:
+        raise TypeError(
+            f"{_qualified(cls)} belongs to several kinds of component "
+            f"({', '.join(kind.__name__ for kind in kinds)}); a component has one"
+        )
+    return kinds[0]
+
+
+def _candidates(name: str, kinds: tuple[type, ...] | None) -> list[type]:
+    """The classes registered as ``name`` in ``kinds`` (every kind if None),
+    after importing the subpackages of the built-in names among them."""
+    wanted = None if kinds is None else {_qualified(kind) for kind in kinds}
+    packages = sorted(
+        {
+            package
+            for (kind_name, builtin), package in _BUILTIN_NAMES.items()
+            if builtin == name and (wanted is None or kind_name in wanted)
+        }
+    )
+    for package in packages:
         # Outside the lock: the import registers the package's components,
         # and a thread that holds the import lock may be waiting for ours.
-        importlib.import_module(_BUILTIN_NAMES[name])
-        with _LOCK:
-            cls = _BY_NAME.get(name)
-    return cls
+        importlib.import_module(package)
+    with _LOCK:
+        return [
+            names[name]
+            for kind, names in _BY_KIND.items()
+            if name in names and (kinds is None or kind in kinds)
+        ]
+
+
+def _annotation(cls: type, parameter: str) -> object:
+    """The constructor's annotation of ``parameter``, evaluated alone (an
+    unresolvable annotation of another parameter does not matter); ``None``
+    when it is missing or cannot be resolved."""
+    for each in _parameters(cls):
+        if each.name == parameter:
+            annotation = each.annotation
+            break
+    else:
+        return None
+    if annotation is inspect.Parameter.empty:
+        return None
+    if isinstance(annotation, str | typing.ForwardRef):
+        module = sys.modules.get(getattr(cls.__init__, "__module__", ""), None)
+        holder = types.SimpleNamespace(__annotations__={parameter: annotation})
+        try:
+            return typing.get_type_hints(
+                holder, globalns=vars(module) if module is not None else {}
+            )[parameter]
+        except Exception:
+            # Any failure to evaluate this annotation (a name imported only
+            # for type checking, a forward reference) leaves the kind unknown.
+            return None
+    return annotation
+
+
+def _parameter_kinds(cls: type, parameter: str) -> tuple[type, ...]:
+    """The kinds that the constructor's annotation of ``parameter`` names: a
+    component class, or a union of them (``None`` and other types left out).
+    Empty when there is no such annotation or it cannot be resolved."""
+    hint = _annotation(cls, parameter)
+    if typing.get_origin(hint) in (Union, types.UnionType):
+        members: tuple[object, ...] = typing.get_args(hint)
+    else:
+        members = (hint,)
+    kinds: list[type] = []
+    for member in members:
+        if isinstance(member, type) and issubclass(member, Component):
+            try:
+                kind = _kind_of(member)
+            except TypeError:
+                continue
+            if kind not in kinds:
+                kinds.append(kind)
+    return tuple(kinds)
+
+
+def _lookup(
+    name: str, *, path: str, kinds: tuple[type, ...] | None, hint: tuple[type, ...]
+) -> type:
+    """The class registered as ``name``: in ``kinds`` when given; otherwise
+    in the kinds of ``hint`` (the kinds that a nested argument's annotation
+    names) when there are any, or else in the one kind that has it."""
+    found = _candidates(name, kinds)
+    if hint and found:
+        matching = [cls for cls in found if _kind_of(cls) in hint]
+        if not matching:
+            have = ", ".join(sorted(_kind_of(cls).__name__ for cls in found))
+            expected = " or ".join(kind.__name__ for kind in hint)
+            raise ComponentConfigError(
+                f"{path}: {name!r} is a {have}, but this argument takes a "
+                f"{expected} (its annotation)"
+            )
+        found = matching
+    if len(found) == 1:
+        return found[0]
+    if found:
+        kind_names = sorted(_kind_of(cls).__name__ for cls in found)
+        calls = " or ".join(f"{kind}.from_config(...)" for kind in kind_names)
+        raise ComponentConfigError(
+            f"{path}: {name!r} names a component of several kinds "
+            f"({', '.join(kind_names)}); build it from its kind ({calls}) or "
+            "pass kind= to dlmkit.registry.from_config, or, for a configuration "
+            "nested in an argument, annotate that argument with its kind"
+        )
+    wanted = None if kinds is None else {_qualified(kind) for kind in kinds}
+    for (kind_name, old), new in _RENAMED.items():
+        if old == name and (wanted is None or kind_name in wanted):
+            kind_label = kind_name.rpartition(".")[2]
+            raise ComponentConfigError(
+                f"{path}: the {kind_label} name {name!r} was renamed {new!r}; "
+                f"write {{'type': {new!r}, ...}}"
+            )
+    with _LOCK:
+        known = sorted(
+            {
+                known_name
+                for kind, names in _BY_KIND.items()
+                if kinds is None or kind in kinds
+                for known_name in names
+            }
+            | {
+                builtin
+                for kind_name, builtin in _BUILTIN_NAMES
+                if wanted is None or kind_name in wanted
+            }
+        )
+    what = (
+        "component" if kinds is None else " or ".join(kind.__name__ for kind in kinds)
+    )
+    raise ComponentConfigError(
+        f"{path}: no {what} is registered as {name!r} (known: "
+        f"{', '.join(known)}); import the module that registers it first"
+    )
 
 
 def _to_config(component: object, *, path: str) -> dict[str, JSONValue]:
@@ -362,7 +586,13 @@ def _to_json(value: object, *, path: str) -> JSONValue:
     )
 
 
-def _from_config(config: object, *, path: str) -> object:
+def _from_config(
+    config: object,
+    *,
+    path: str,
+    kinds: tuple[type, ...] | None = None,
+    hint: tuple[type, ...] = (),
+) -> object:
     if not isinstance(config, Mapping):
         raise ComponentConfigError(
             f"{path}: a component configuration must be a mapping, got "
@@ -373,14 +603,7 @@ def _from_config(config: object, *, path: str) -> object:
         raise ComponentConfigError(
             f"{path}: a component configuration needs a str 'type', got {name!r}"
         )
-    cls = _lookup(name)
-    if cls is None:
-        with _LOCK:
-            known = sorted(set(_BY_NAME) | set(_BUILTIN_NAMES))
-        raise ComponentConfigError(
-            f"{path}: no component is registered as {name!r} (known: "
-            f"{', '.join(known)}); import the module that registers it first"
-        )
+    cls = _lookup(name, path=path, kinds=kinds, hint=hint)
     parameters = {parameter.name: parameter for parameter in _parameters(cls)}
     arguments = {key: value for key, value in config.items() if key != "type"}
     unknown = sorted(set(arguments) - set(parameters), key=str)
@@ -399,7 +622,9 @@ def _from_config(config: object, *, path: str) -> object:
             f"{path}: {name!r} needs the argument(s) {', '.join(map(repr, missing))}"
         )
     built = {
-        key: _build_value(value, path=f"{path}.{key}")
+        key: _build_value(
+            value, path=f"{path}.{key}", hint=_parameter_kinds(cls, str(key))
+        )
         for key, value in arguments.items()
     }
     try:
@@ -410,22 +635,25 @@ def _from_config(config: object, *, path: str) -> object:
         ) from error
 
 
-def _build_value(value: object, *, path: str) -> object:
+def _build_value(value: object, *, path: str, hint: tuple[type, ...] = ()) -> object:
     if _leaf(value, path=path):
         return value
     if isinstance(value, Mapping):
         if "type" in value:
-            return _from_config(value, path=path)
+            return _from_config(value, path=path, hint=hint)
         result: dict[str, object] = {}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise ComponentConfigError(
                     f"{path}: a configuration's dict keys must be str, got {key!r}"
                 )
-            result[key] = _build_value(item, path=f"{path}[{key!r}]")
+            result[key] = _build_value(item, path=f"{path}[{key!r}]", hint=hint)
         return result
     if isinstance(value, list | tuple):
-        return [_build_value(item, path=f"{path}[{i}]") for i, item in enumerate(value)]
+        return [
+            _build_value(item, path=f"{path}[{i}]", hint=hint)
+            for i, item in enumerate(value)
+        ]
     raise ComponentConfigError(
         f"{path}: a value of type {type(value).__name__} is not a JSON value"
     )

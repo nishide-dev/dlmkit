@@ -36,6 +36,8 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 
 数式は `dlmkit.functional` の純関数にある(`masked`、`interpolating`、`uniform`、`gaussian` と、族によらない分類の抽出)。離散拡散の数式の導出と論文との照合は [discrete-diffusion.md](discrete-diffusion.md) にあり、コードの docstring はその節を引用する。部品が共有する名前は、最上位の4つのモジュールにある: `dlmkit.types`(状態、予測、損失の入れ物)、`dlmkit.protocols`(能力の約束と組み合わせの検査)、`dlmkit.exceptions`(`IncompatibleComponentsError` と、登録表の `ComponentConfigError`。後者は `dlmkit.registry` からも同じクラスを引ける)、`dlmkit.registry`(登録表)。これらは、サブパッケージと同じく、属性として初めて触れた時に import する。
 
+型の置き場所の規則: `dlmkit.types` には、すべての部品が共有する型(`DiffusionState`、`CorruptionOutput`、`Prediction`、`LossOutput`)だけを置く。1つの手法だけが使う型は、その手法の場所に置く(transformers と Diffusers も、多くのモデルが共有する型を共通のモジュールに、1つのモデルだけが使う型をそのモデルのファイルに置く)。ELF の状態 `ELFState` は、ELF の目的関数、サンプラー、ネットワークだけが使うので、ELF の目的関数のファイル(`dlmkit.objectives.elf`)に置き、`dlmkit.objectives` から引く。ELF のモデルのパッケージ(`dlmkit.models.elf`)に置かないのは、目的関数とサンプラーがそれを import すると、`dlmkit.models` の初期化(プリセットが目的関数とサンプラーを import する)と循環するためである。
+
 時刻の格子は、サンプラーではなくスケジュールの側(`dlmkit.schedules`)に置いた。格子は時刻の関数の設定で、重みを持たず、サンプラーの設定に登録名と引数で入る。学習の時刻の分布と同じ場所にあると、時刻の規約(`t ∈ [0, 1]`、`t = 0` がデータ)を1か所で確かめられる。
 
 約束:
@@ -97,22 +99,25 @@ out.loss.backward()
 
 部品は、登録名と JSON の値の引数から作り直せる(`dlmkit.registry`)。組み立てたモデルは、重みを持たない部品をこの形で設定(`config.json`)に持つ。登録表は transformers を使わず、素の辞書を扱うので、`PreTrainedConfig` の中に入れ子にできる。
 
-- `@register("name")` でクラスを登録する。名前が別のクラスに登録済みなら、登録の時に `ValueError` になる。同じクラスを別の名前で登録することもできない。組み込みの名前は最初から予約されている(名前と、それを登録するサブパッケージの表を、登録表が import せずに持つ)。組み込みのサブパッケージの外のクラスを組み込みの名前で登録すると、組み込みを import する前でも後でも `ValueError` になる。
+- 名前は部品の種類ごとにある。種類は、登録するクラスの基底クラスのうち `dlmkit.registry.Component` を直接継承するもので決まる(`GenerativeProcess`、`InterpolatingSchedule`、`GaussianSchedule`、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`、`Sampler`。利用者が `Component` を直接継承したクラスは、それ自体が新しい種類になる)。どの深さの派生クラスも、その基底の種類に属する。`Component` の派生でないクラスと、2つの種類に属するクラス(`Component` を直接継承する基底を2つ持つもの)は、登録の時に `TypeError` になる。目的関数の `elf` とサンプラーの `elf` は別の名前である。
+- `@register("name")` でクラスをその種類に登録する。同じ種類の中で名前が別のクラスに登録済みなら、登録の時に `ValueError` になる。同じクラスを別の名前で登録することもできない。組み込みの名前は、その種類の中で最初から予約されている(種類と名前と、それを登録するサブパッケージの表を、登録表が import せずに持つ。種類は基底クラスの完全な名前で書く)。組み込みのサブパッケージの外のクラスを、同じ種類の組み込みの名前で登録すると、組み込みを import する前でも後でも `ValueError` になる。別の種類なら、組み込みの名前でも登録できる。
 - 登録するクラスの約束: 構築のどの引数も、同じ名前の属性に、構築がそれから同じ振る舞いを作り直せる値で持つ(渡されたそのままの値か、構築が同じ意味で受け付ける正規化した値。整数のような値なら `int`、`None` なら補った既定の部品)。構築の引数はどれもキーワードで渡せなければならない。位置だけの引数、`*args`、`**kwargs`、`type` という名前の引数を持つクラスは、登録の時に `TypeError` になる。
 - `to_config(component)` は `{"type": "name", **引数}` を返す。引数は、構築の引数と同じ名前の属性から読む。そのため、構築の時に補った既定値(`MDLMObjective()` の時刻の分布など)も、その値で書かれる。ライブラリの既定が後で変わっても、保存した部品の意味は変わらない。
 - 書式は再帰的で、曖昧さが無い。`"type"` の鍵を持つ写像は、どの深さでも必ず部品の設定である。そのため、素の写像の引数が `"type"` の鍵を持つと、設定を書く時に `ComponentConfigError` になる(既定値がそれを含むクラスは、登録の時に `TypeError`)。部品は、引数そのものとしても、引数のリスト、タプル、素の写像の中のどの深さにも置け、入れ子の設定として書かれ、作り直される。ほかの値は JSON の値(`None`、`bool`、`int`、有限の `float`、`str`、リスト、文字列の鍵の写像)だけで、それ以外(テンソル、無限大や NaN、バイト列)は、書く時も読む時も `ComponentConfigError` になる。リストとタプルはリストとして書かれ、リストとして作り直される。
-- `from_config(config)` は部品を作る。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの名前は、そのサブパッケージを import していなくても引ける(初めて引いた時に import する)。利用者の部品は、登録するモジュールを import した後に引ける。
+- `from_config(config, kind=None)` は部品を作る。設定の JSON の形(`{"type": name, ...}`)は種類を書かない。種類は設定の位置で決まるからである。`kind`(種類の基底クラスか、その派生)を渡すと、その種類の中で名前を引く。組み立てたモデルは `process`、`parameterization`、`objective` をそれぞれの種類で、`default_sampler` はサンプラーの種類で引く。`kind` が無いときは、すべての種類で引く。1つの種類だけが持つ名前はそれを作り、複数の種類が持つ名前は `ComponentConfigError` になる(`Sampler.from_config(...)` のように種類から作るか、`kind=` を渡すよう示す)。入れ子の設定は、構築のその引数の型の注釈が部品の種類(部品のクラス、またはその和。`None` は除く)を示せば、その種類の中で引く(`MDLMObjective` の `time_sampler` は `TimeSampler`)。ほかの種類の名前は、1つの種類だけが持つ名前でも、期待する種類を示す `ComponentConfigError` で拒み、示した種類のうち複数が持つ名前は曖昧として拒む。注釈は、その引数のものだけを評価する(ほかの引数の注釈が解決できなくても使える)。注釈が無い、解決できない、部品の種類を示さない(`Any`、`object`、部品でない型)ときは種類が分からないので、すべての種類で引き、1つの種類だけが持つ名前は作って構築に任せ、複数の種類が持つ名前は拒む。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの名前は、そのサブパッケージを import していなくても引ける(初めて引いた時に import する)。利用者の部品は、登録するモジュールを import した後に引ける。
+- 名前を変えた組み込みの部品の古い名前(サンプラーの `elf_sampler`、`llada_sampler`、`dream_sampler`)は受け付けず、新しい名前を示す `ComponentConfigError` になる。古い名前はその種類の中で予約され、利用者のクラスも登録できない(`ValueError`)。古い名前を持つ保存済みの設定(`config.json` の `sampler` など)は、別のクラスを黙って作らず、この例外で止まる。
+- `registered()` は、種類の基底クラスから、その種類の名前とクラスの辞書への辞書を返す(`registered()[Sampler]["elf"]`)。
 - 登録と名前の解決は、再入できるロックで守る。組み込みのサブパッケージの import はロックの外で行い(その import の中の登録がロックを取るため)、その後でロックを取って引く。
-- 部品の基底クラス(`GenerativeProcess`、スケジュール、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`)は `to_config()` と `from_config()` をメソッドとしても持つ。`GenerativeProcess.from_config(...)` は、作ったものが過程でなければ拒む。
+- 部品の基底クラス(`GenerativeProcess`、スケジュール、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`、`Sampler`)は `to_config()` と `from_config()` をメソッドとしても持つ。`GenerativeProcess.from_config(...)` は、過程の種類の中で名前を引き、`MaskedDiffusion.from_config(...)` のような具体的なクラスでは、作ったものがそのクラスでなければ拒む。
 
-組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf_sampler`(4 節)。
+組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf`、`llada`、`dream`(4 節)。
 
 ### 登録の約束(部品と課題)
 
 拡張を書く人のために、2つの登録表(部品の `dlmkit.registry.register` と、評価の課題の `dlmkit.evaluation.register_task`)は同じ約束を持つ。
 
 - 1つのクラスに1つの名前。同じクラスを同じ名前でもう一度登録しても何も起きない。別のクラスが持つ名前と、別の名前で登録済みのクラスは `ValueError` で拒む(別名は作れない)。派生クラスは別のクラスなので、自分の名前で登録する(部品の `to_config` は、登録したクラスそのものだけを書き、派生クラスを親の名前で書かない)。
-- 名前は空でない文字列で、そうでなければ `TypeError`。組み込みの名前は予約されていて、組み込みのモジュールの外のクラスをその名前で登録すると `ValueError`。
+- 名前は空でない文字列で、そうでなければ `TypeError`。組み込みの名前は予約されていて、組み込みのモジュールの外のクラスをその名前で登録すると `ValueError`(部品の名前は種類ごとなので、予約も種類ごと)。
 - 知らない名前を引くと `ValueError`(部品の `from_config` は、その派生の `ComponentConfigError`。課題の `task_class` と `make_task` は `ValueError`)。登録したモジュールを import した後に引ける。
 - 登録と名前の解決は、再入できるロックで守る。
 
@@ -123,7 +128,7 @@ out.loss.backward()
 - 重みを持つモジュール(ネットワーク、表現の `decode_logits` と `unembed_logits`)に渡すものは、きれいな状態が bf16 か fp16 なら、その型に丸めて渡す。部品の計算は float32 以上で行う。float32 と float64 の状態では何も丸めず、以前の実装とビット単位で同じ値になる。
 - ガウスの過程は、係数(時刻の分布が出す float32 の時刻から求めたもの)との積をいつもの型の昇格で計算する。きれいな状態が bf16 か fp16 のときだけ、結果をその型に1回丸める(雑音はきれいな状態の型で引く)。float32 の状態に float64 の係数を掛ければ、以前のとおり float64 になる。
 - ネットワークは、自分のパラメータの型で計算する。autocast は要らない。入力の連続の状態はパラメータの型に丸めてから読み、時刻の特徴、DDiT のノルム、RoPE の回転は float32 で計算してパラメータの型に戻す。ELF の入力の射影、接頭の位置(時刻と誘導の埋め込み)、2つの頭は、autocast を切って計算し、結果を float32 にする(以前の実装が float32 で計算した箇所)。層は必ずモジュールとして呼ぶ(`F.linear` や重みの直接の読み出しで迂回しない)ので、フックが働き、PEFT のアダプターや装置への退避の仕組みが層を包んでも効く。そのため、bf16 のパラメータではこれらの積も bf16 で計算し、結果を float32 にする。表現の埋め込みと ELF の unembedding も、モジュールとして呼ぶ(丸めのロジットのように表全体が要るときは、埋め込みをすべてのトークンの id で呼ぶ)。float32 のパラメータでは、以前の実装とビット単位で同じ計算になる。bf16 のパラメータで ELF の射影と頭を bf16 で計算することが、unembedding で選ばれるトークンに与える影響を、復号の経路(時刻 0 の `decode=True`。きれいな `x_0` と、目的関数の復号の行と同じ形の入力)で測った(`experiments/elf_bf16_unembedding.py`、結果は `docs/results/elf-bf16-unembedding.json`)。公開の ELF-B の重みと 4 つの文(115 位置)では、すべてを bf16 にしたモデル(DLMKit の計算)は float32 のモデルと 99.1% の位置(2つの入力のどちらでも)で同じトークンを選び、射影、接頭の位置、頭だけを float32 に残した bf16 のモデル(以前の実装の計算)は 98.3% と 97.4% だった。小さな乱数の ELF(256 位置)では、それぞれ 98.4%(2つの入力)と、98.8% と 99.2% だった。この測定の範囲では、射影と頭を bf16 で計算しても、bf16 そのものによる 1〜3% の不一致を超える違いは見られなかった。DDiT、Transformer、ELF の各ネットワークと、MDLM、SEDD(吸収と一様)、ガウスの埋め込み、ELF の組み立てたモデルで、bf16 のパラメータでの順伝播と、autocast なしの学習の1ステップ(損失と勾配が有限)を CPU で確かめている。
-- 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Prediction` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差を float32 で計算し、`VelocityPrediction` の float32 の `x_0` は、表現の `decode_logits` にはきれいな状態の型で渡す。丸めの交差エントロピーは、ロジットが float32 より低い精度なら float32 にして計算する(float64 のロジットは float64 のまま)。ELF の目的関数は、ネットワークと `unembed_logits` にはエンコーダーの型(bf16 か fp16 のとき)のものを渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
+- 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityParameterization` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Parameterization` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差を float32 で計算し、`VelocityParameterization` の float32 の `x_0` は、表現の `decode_logits` にはきれいな状態の型で渡す。丸めの交差エントロピーは、ロジットが float32 より低い精度なら float32 にして計算する(float64 のロジットは float64 のまま)。ELF の目的関数は、ネットワークと `unembed_logits` にはエンコーダーの型(bf16 か fp16 のとき)のものを渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
 - スケジュールの値の精度が要る箇所(D3PM の隣り合う時刻の差、速度の重み、スコアの尺度)は float64 で計算する。テストした装置は CPU と CUDA である。float64 を持たない装置での動作は確かめておらず、約束しない。
 
 以前の実装(v0.5.0)から移した関数と部品は、CPU で同じ入力に対して、値も勾配も以前の実装とビット単位で一致することを確かめた(比べるスクリプトはリポジトリに入れていない。主な式は記録した値のテストで守る)。
@@ -162,11 +167,11 @@ out.loss.backward()
 ネットワークは、それぞれ単独で使える `PreTrainedModel` で、設定のクラスとともに `AutoConfig` / `AutoModel` に登録する(`dlmkit.models` を import した時。`auto_map` と `trust_remote_code` は使わない)。呼び方はどれも同じである。
 
 ```text
-network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ...) -> NetworkOutput
+network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...) -> NetworkOutput
 ```
 
 - `input_ids`(トークン `[B, L]`)か `latents`(連続の状態 `[B, L, D]`)の、ネットワークが読む方を1つだけ渡す。もう一方を渡すと `ValueError` になる。
-- `timesteps`: `[B]`。ネットワークの時刻の入力(`t`、または組み立てたモデルが選んだ全雑音)。
+- `timestep`: `[B]`。ネットワークの時刻の入力(`t`、または組み立てたモデルが選んだ全雑音)。
 - `attention_mask`: `[B, L]`。有効な位置が True(または 1)。transformers の慣習の整数のマスクも読む。
 - そのネットワークだけの入力は、その後にキーワードで渡す(ELF: `self_condition`、`guidance_scale`、`decode`)。
 - 返り値は `NetworkOutput` で、`logits` が生の出力である(トークンを読むネットワークでは語彙の上のロジット `[B, L, V]`、連続の状態を読むものでは `[B, L, D]`)。意味は、パラメータ化が与える。
@@ -180,7 +185,7 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 | `DreamModel` | `DreamConfig`(`dlmkit_dream`) | トークン | Dream の移植(5 節)。transformers の `Qwen2Model` を双方向で使う。時刻を読まない |
 | `NemotronDiffusionModel` | `NemotronDiffusionConfig`(`dlmkit_nemotron_diffusion`) | トークン | Nemotron-Labs-Diffusion の移植(5 節)。transformers の `Ministral3Model` を双方向で使う。時刻を読まない。`attention_mask` に `[B, 1, L, L]` の構造のマスクも受け取る(SDPA と eager の注意だけ) |
 
-ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`reads_time`(出力が `timesteps` に依るか。`LLaDAModel`、`DreamModel`、`NemotronDiffusionModel`、時刻で条件付けない `DDiTModel` は False、ほかは True。時刻を渡さない呼び手(Diffusers のテキストのパイプライン、8 節)は、False のネットワークしか回せない)、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
+ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`reads_time`(出力が `timestep` に依るか。`LLaDAModel`、`DreamModel`、`NemotronDiffusionModel`、時刻で条件付けない `DDiTModel` は False、ほかは True。時刻を渡さない呼び手(Diffusers のテキストのパイプライン、8 節)は、False のネットワークしか回せない)、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
 
 初期化は、各モジュールの `reset_parameters` に書いた規則で行う(出力の頭と adaLN-Zero の回帰は 0、DDiT と Transformer のトークンの埋め込みは `U(-1/sqrt(H), 1/sqrt(H))`、ELF は Xavier の一様分布と `N(0, 0.02^2)`)。ネットワークの `_init_weights` はそれを呼ぶだけなので、新しく作ったネットワークと、`from_pretrained` で重みが欠けていたものは、同じ規則で初期化される。
 
@@ -189,7 +194,7 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 ### 予測と損失
 
 - `predict(state)` が、状態から予測への唯一の道である。ネットワークを、状態(`input_ids` か `latents`)、時刻の入力、マスク、`state_inputs` の欄で呼び、パラメータ化をその出力に当てる。目的関数とサンプラーは、ネットワークを直接呼ばない。
-- `forward` は2通りに働く。`timesteps` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timesteps` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`、`logits`)を返す。`logits` は、パラメータ化が出すとき(LLaDA と Dream のプリセットの `SoftmaxParameterization`)だけ、ネットワークの生のロジットをその型のまま持ち、ほかは `None` である。transformers のモデルと同じく `out.logits` で読める。`return_dict=False`(渡さなければ設定の `return_dict`)では、transformers のモデルと同じく、`None` でない欄を順にタプルで返す(学習では `(loss, metrics)`)。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
+- `forward` は2通りに働く。`timestep` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timestep` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`、`logits`)を返す。`logits` は、パラメータ化が出すとき(LLaDA と Dream のプリセットの `SoftmaxParameterization`)だけ、ネットワークの生のロジットをその型のまま持ち、ほかは `None` である。transformers のモデルと同じく `out.logits` で読める。`return_dict=False`(渡さなければ設定の `return_dict`)では、transformers のモデルと同じく、`None` でない欄を順にタプルで返す(学習では `(loss, metrics)`)。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
 - 学習の位置は3種類である。詰め物(`attention_mask` が False)は、注意されず、雑音を入れず、採点しない。文脈(`labels` が `-100`、transformers の無視する印、の有効な位置)は、きれいなまま(雑音を入れない)で注意され、採点しない。そのトークンは `input_ids` から読む。目標(ほかの有効な位置)は、雑音を入れて採点し、きれいなトークンは `labels`(なければ `input_ids`)から読む。これはプロンプトと応答の学習の形である(プロンプトを `input_ids` に置き、そのラベルを `-100` にする)。文脈は、目的関数の呼び出しの `target_mask`(目標で True)として渡す。目的関数は、過程で壊した後に文脈の位置をきれいなトークンに戻し(乱数は全部の位置で引くので、引く乱数は `target_mask` によらない)、採点を目標の位置に限る。損失と指標は、目標のトークン1つあたりに正規化する(分母は有効な目標の数)。文脈をきれいに保つことが定まっているのは吸収の拡散なので、`target_mask` を実装したのは、吸収の過程の `MDLMObjective`、`D3PMObjective`、`ScoreEntropyObjective` である。一様の拡散、ガウスの拡散、ELF の目的関数は、文脈のある学習のバッチを `ValueError` で拒む(別のものを黙って学習しない)。`-100` を有効な位置に持たないバッチは `target_mask` を渡さず、以前とビット単位で同じ損失になる。`target_mask` の引数を持たない利用者の目的関数も、文脈のないバッチではそのまま動く。
 - 学習の乱数: 目的関数は、時刻と雑音を `forward` の `generator` から引く。`None` なら、装置の torch の既定の生成器から引く。`Trainer` は `forward(**batch)` を生成器なしで呼ぶので、`Trainer` の `seed`(または `transformers.set_seed`)が既定の生成器を固定し、実行が再現する。分散の実行では、各プロセスが同じ種で固定されるため、同じステップで同じ乱数を引く。プロセスごとに別の乱数にしたいとき、または `(seed, step, rank)` から作る生成器を使いたいときは、`generator` を明示して渡す。Lightning のモジュールはそうし、`Trainer` には既定の生成器をステップごとに種付けするコールバックがある(8 節)。モデルの中に乱数の状態を持たせる案は採らなかった。`forward` の結果が呼んだ回数に依り、保存と再開で再現しなくなるためである。dropout は、いつも既定の生成器から引く。
 
@@ -229,7 +234,7 @@ assert reloaded.config.objective == model.config.objective
 
 - `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`、`MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`、SUBS、`MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`。
 - `sedd_config(graph="absorbing")`: 時刻で条件付けた同じ大きさの DDiT を全雑音で呼び(`time_input="total_noise"`)、`LogScoreParameterization(scale_by_noise=True)`、`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`。`graph="uniform"` は、一様の拡散(`eps=1e-3`)と、雑音で尺度を変えない log-score。
-- `elf_config()`: T5-small の符号化器を `google-t5/t5-small`(リビジョン `df1b051`)で参照する `ELFRepresentationConfig`、`ELFConfig()`(ELF-B の大きさ)、`GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`、`X0Prediction`、公開の学習の値の `ELFObjective`(`mask_padding_in_denoiser=False`)。
+- `elf_config()`: T5-small の符号化器を `google-t5/t5-small`(リビジョン `df1b051`)で参照する `ELFRepresentationConfig`、`ELFConfig()`(ELF-B の大きさ)、`GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`、`X0Parameterization`、公開の学習の値の `ELFObjective`(`mask_padding_in_denoiser=False`)。
 
 どれも、ネットワークの大きさをキーワードで、またはネットワーク、スケジュール、目的関数、既定のサンプラーを丸ごと、1つ替えられる。既定のサンプラーは 4 節の「登録と既定のサンプラー」にある。
 
@@ -303,9 +308,9 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | `AnalyticScoreSampler` | `analytic_score` | 吸収と一様 | `log_score` | `time_grid`、`sampling_dtype`、`final_step`(`"to_zero"` / `"denoise"`) |
 | `GaussianAncestralSampler` | `gaussian_ancestral` | ガウス | `x0` | `time_grid`、`float64_posterior` |
 | `GaussianODESampler` | `gaussian_ode` | ガウス(微分を持つスケジュール) | `x0` | `time_grid`、`method`(`"euler"` / `"heun"`) |
-| `ELFSampler` | `elf_sampler` | ガウス(`LinearGaussianSchedule`) | `x0` | `num_steps`、`gamma`、`guidance_scale` |
-| `LLaDASampler` | `llada_sampler` | 吸収 | `logits` | `num_steps`、`block_length`、`temperature`、`remasking`、`cfg_scale`(5 節) |
-| `DreamSampler` | `dream_sampler` | 吸収 | `logits` | `num_steps`、`eps`、`algorithm`、`temperature`、`top_p`、`top_k`、`algorithm_temperature`(5 節) |
+| `ELFSampler` | `elf` | ガウス(`LinearGaussianSchedule`) | `x0` | `num_steps`、`gamma`、`guidance_scale` |
+| `LLaDASampler` | `llada` | 吸収 | `logits` | `num_steps`、`block_length`、`temperature`、`remasking`、`cfg_scale`(5 節) |
+| `DreamSampler` | `dream` | 吸収 | `logits` | `num_steps`、`eps`、`algorithm`、`temperature`、`top_p`、`top_k`、`algorithm_temperature`(5 節) |
 
 引数の名前について。ステップ数は、ループを持つサンプラーでは `num_steps`、汎用のループ `StepSampler` と Diffusers のスケジューラーを包む `DiffusersSchedulerSampler` では Diffusers の慣習の `num_inference_steps` である(1ステップの形の約束が Diffusers のスケジューラーの形に合わせたものだから)。ガイダンスの強さは、`LLaDASampler` の `cfg_scale`(条件付きと無条件のロジットを `u + (cfg_scale + 1)(c - u)` で合わせる。0 がガイダンスなし)と、`ELFSampler` の `guidance_scale`(ELF のネットワークが入力として読む、学習した尺度 `omega`。出力に式を当てない)で、式も値の意味も違うので、2つの尺度は互いに置き換えられない。生成器は、サンプラーでは省略でき(`None` なら装置の既定の生成器から引く)、評価の `evaluate` と `masked_diffusion_nelbo` では必須である(記録に種と状態を書き、結果を再現できるようにするため)。
 
@@ -391,7 +396,7 @@ Diffusers のスケジューラーとの橋渡し(1ステップの形を `Schedu
 
 ### 移植とは
 
-移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLanguageModel` のネットワークになる。どのネットワークも時刻を読まない(`timesteps` を受け取り、読まない)。
+移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLanguageModel` のネットワークになる。どのネットワークも時刻を読まない(`timestep` を受け取り、読まない)。
 
 | 移植 | 公開のモデル | 作り | 配布元の数値の約束で、移植が再現するもの |
 |---|---|---|---|
@@ -487,7 +492,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### 生成
 
-2つのサンプラーが、配布元の生成のルーチンを再現する(`dlmkit.samplers.published`、1ステップの式は `dlmkit.functional.remasking`)。どちらもループを持つ形と1ステップの形(`LLaDAScheduler`、`DreamScheduler`)を持ち、汎用のループで回した結果はビット単位で一致する。乱数はすべて渡した生成器から引く(配布元のルーチンは torch の大域の生成器から引くが、同じ種の生成器で同じ順に引くので、同じ乱数になる)。
+2つのサンプラーが、配布元の生成のルーチンを再現する(`dlmkit.samplers.llada` と `dlmkit.samplers.dream`、1ステップの式は `dlmkit.functional.remasking`)。どちらもループを持つ形と1ステップの形(`LLaDAScheduler`、`DreamScheduler`)を持ち、汎用のループで回した結果はビット単位で一致する。乱数はすべて渡した生成器から引く(配布元のルーチンは torch の大域の生成器から引くが、同じ種の生成器で同じ順に引くので、同じ乱数になる)。
 
 `LLaDASampler` は、LLaDA の GitHub の `generate.py` の `generate` である。
 
@@ -796,7 +801,7 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 
 学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLanguageModelCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`labels` はいつも入れる。ラベルもプロンプトも持たない例は、自分のトークンをラベルにする。トークンと同じラベル(`-100` は詰め物だけ)は、ラベルの無いバッチと同じ学習になる(有効な位置がすべて目標。固定値の損失がラベルの有無によらずビット単位で一致することを、`tests/models/test_golden_tiny.py` が確かめる)。`labels` をいつも入れるのは、`Trainer` が評価の損失(`eval_loss`)を、`TrainingArguments.label_names`(既定では `forward` の引数から読んだ `["labels"]`)の名前がすべてバッチにあるときだけ計算するからである。自分の collator を使うときも、`labels`(`input_ids` と同じで、詰め物は `-100`)を入れる。入れないと、`Trainer.evaluate` は損失を返さない。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
 
-- collator のバッチは学習の入力なので、予測(`timesteps` を渡す `forward`)に `model(**batch, timesteps=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には、`input_ids` か `latents`、`timesteps`、任意で `attention_mask`、ネットワークが読む状態の欄を渡し、`labels` と `generator` は渡さない。
+- collator のバッチは学習の入力なので、予測(`timestep` を渡す `forward`)に `model(**batch, timestep=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には、`input_ids` か `latents`、`timestep`、任意で `attention_mask`、ネットワークが読む状態の欄を渡し、`labels` と `generator` は渡さない。
 - 損失は組み立てたモデルの `forward` の中にあり、ロジットとラベルから計算する損失ではない。そのため、`TrainingArguments(label_smoothing_factor=...)` の正の値(ラベルの平滑化)は使えない。`Trainer` の平滑化は出力のロジットを読むが、学習の出力はロジットを持たないので、失敗する。構造化した出力(`DiffusionLanguageModelOutput`)では `logits` の欄が無く、`config.return_dict=False` のタプルでは最初の要素(損失)をロジットとして読む(どちらも transformers 5.26 で確かめた)。
 - `Trainer(compute_loss_func=...)` を渡すと、`Trainer` は(ラベルの平滑化のときと同じく)モデルを呼ぶ前にバッチから `labels` を取り除き、関数に、モデルの出力、取り除いた `labels`、`num_items_in_batch` を渡す。出力は、構造化した出力なら `DiffusionLanguageModelOutput`(`loss` と `metrics` を持ち、ロジットは持たない)、`config.return_dict=False` なら `(loss, metrics)` のタプルである。モデルは `labels` なしで呼ばれるので、プロンプトと応答のバッチでは、文脈の位置(ラベル `-100`)も目標として雑音を入れ、採点する。DLMKit の損失を使うなら、`compute_loss_func` は渡さない。
 
@@ -950,7 +955,7 @@ Diffusers のテキストのスケジューラー(`BlockRefinementScheduler`、`
 
 ### 時刻と、Diffusers の整数の timestep
 
-DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timesteps` で受け取る(3 節)。Diffusers の timestep の型と意味は、スケジューラーごとに決まる。下の表のスケジューラーでは整数の添字である。flow matching のスケジューラー(`FlowMatchEulerDiscreteScheduler`)は、連続の `sigmas` と、それに `num_train_timesteps` を掛けた浮動小数点の `timesteps` を使う。
+DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timestep` で受け取る(3 節)。Diffusers の timestep の型と意味は、スケジューラーごとに決まる。下の表のスケジューラーでは整数の添字である。flow matching のスケジューラー(`FlowMatchEulerDiscreteScheduler`)は、連続の `sigmas` と、それに `num_train_timesteps` を掛けた浮動小数点の `timesteps` を使う。
 
 | スケジューラー | timestep | DLMKit の時刻との関係 |
 |---|---|---|
@@ -967,8 +972,8 @@ Diffusers の連続のスケジューラーの多く(この節で確かめたの
 
 | DLMKit のパラメータ化(埋める欄) | `prediction_type` | 備考 |
 |---|---|---|
-| `X0Prediction`(`x0`) | `"sample"` | 出力がそのまま `x_0` |
-| `VelocityPrediction`(`x0`) | `"v_prediction"` の定数倍 | 出力は速度 `u = dx_t/dt`。分散を保つスケジュールでは、Salimans と Ho の v の定数倍(`u = D v`。余弦のスケジュールで `D = π/2`)。線形のスケジュールでは、rectified flow と flow matching の速度の符号を変えたもの(時刻の向きが逆のため) |
+| `X0Parameterization`(`x0`) | `"sample"` | 出力がそのまま `x_0` |
+| `VelocityParameterization`(`x0`) | `"v_prediction"` の定数倍 | 出力は速度 `u = dx_t/dt`。分散を保つスケジュールでは、Salimans と Ho の v の定数倍(`u = D v`。余弦のスケジュールで `D = π/2`)。線形のスケジュールでは、rectified flow と flow matching の速度の符号を変えたもの(時刻の向きが逆のため) |
 | (無い) | `"epsilon"` | 雑音を予測するパラメータ化は、まだ無い |
 | `SUBSParameterization`(`log_probs`)、`SoftmaxParameterization`(`log_probs` と `logits`) | (無い) | Diffusers のテキストのスケジューラーは、`step` の `model_output` に生のロジットを受け取り、パラメータ化の選択肢を持たない |
 | `LogScoreParameterization`(`log_score`) | (無い) | SEDD のスコア |
@@ -996,7 +1001,7 @@ DLMKit の部品の設定は `{"type": "<登録名>", **引数}` で、どの深
 - Diffusers の `ConfigMixin` は、設定の JSON にクラスの名前 `_class_name` を書く。作るクラスは呼び手が選び(`SomeScheduler.from_config(config)` は、`_class_name` が別のクラスでも `SomeScheduler` を作る。スケジューラーの取り替えに使われる)、パイプラインでは `model_index.json` がライブラリとクラスの名前で部品を指す。設定の中に別の部品を入れ子にはしない。
 - Hydra の `_target_` は、呼び出すものの import のパスで、`hydra.utils.instantiate` がそれを import して呼ぶ。
 
-DLMKit が `type` に登録名を使うのは、保存した `config.json` から作れるものを、登録したクラスだけに限るためである(設定のファイルが任意の import のパスを指せない)。組み込みの名前は予約されていて、利用者の部品は、それを登録するモジュールを import した後に読める。
+DLMKit が `type` に登録名を使うのは、保存した `config.json` から作れるものを、登録したクラスだけに限るためである(設定のファイルが任意の import のパスを指せない)。組み込みの名前は予約されていて、利用者の部品は、それを登録するモジュールを import した後に読める。登録名は部品の種類ごとにあり、種類は設定の中の位置(`objective`、`sampler` など)で決まるので、JSON に種類を書かない。Diffusers の `SomeScheduler.from_config(config)` が呼び手のクラスで作るのと同じく、`Sampler.from_config(config)` は呼び手の種類の中で名前を引く。
 
 ### 部品が `nn.Module` である理由
 

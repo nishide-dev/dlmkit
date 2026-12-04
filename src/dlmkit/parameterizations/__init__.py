@@ -4,14 +4,14 @@ from dlmkit.parameterizations.base import Parameterization
 from dlmkit.parameterizations.score import LogScoreParameterization
 from dlmkit.parameterizations.softmax import SoftmaxParameterization
 from dlmkit.parameterizations.subs import SUBSParameterization
-from dlmkit.parameterizations.velocity import VelocityPrediction
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.velocity import VelocityParameterization
+from dlmkit.parameterizations.x0 import X0Parameterization
 
 __all__ = [
     "LogScoreParameterization",
     "Parameterization",
     "SUBSParameterization",
     "SoftmaxParameterization",
-    "VelocityPrediction",
-    "X0Prediction",
+    "VelocityParameterization",
+    "X0Parameterization",
 ]

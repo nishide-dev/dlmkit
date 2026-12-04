@@ -5,7 +5,9 @@ import dataclasses
 import pytest
 import torch
 
-from dlmkit.types import CorruptionOutput, DiffusionState, ELFState, LossOutput
+import dlmkit.types
+from dlmkit.objectives import ELFState
+from dlmkit.types import CorruptionOutput, DiffusionState, LossOutput
 
 
 def test_optional_fields_default_to_none() -> None:
@@ -59,3 +61,10 @@ def test_elf_state_adds_keyword_only_fields_without_defaults() -> None:
         ELFState(x=x, t=t)  # ty: ignore[missing-argument]
     with pytest.raises(TypeError):
         ELFState(x, t, None, None, *extra.values())  # ty: ignore[missing-argument]
+
+
+def test_the_types_module_holds_only_the_types_every_component_shares() -> None:
+    # A type that one method alone uses lives with that method: ELFState is
+    # defined beside the ELF objective, and is not reachable here.
+    assert not hasattr(dlmkit.types, "ELFState")
+    assert ELFState.__module__ == "dlmkit.objectives.elf"

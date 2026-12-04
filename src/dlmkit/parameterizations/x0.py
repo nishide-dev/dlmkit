@@ -9,7 +9,7 @@ from dlmkit.types import DiffusionState, Prediction
 
 
 @register("x0")
-class X0Prediction(Parameterization):
+class X0Parameterization(Parameterization):
     """Take the raw denoiser output ``[B, L, D]`` as the predicted ``x_0``.
 
     It needs nothing of the process (``requires`` is empty) and does not read

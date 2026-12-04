@@ -1,6 +1,7 @@
 """The training objective of ELF (Embedded Language Flows; Hu et al., 2026)."""
 
 import math
+from dataclasses import dataclass
 from typing import Protocol, SupportsFloat, cast
 
 import torch
@@ -20,7 +21,7 @@ from dlmkit.objectives.base import (
     Objective,
     reject_target_mask,
 )
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.protocols import (
     HasEncodingWithMask,
     HasGaussianSchedule,
@@ -28,7 +29,7 @@ from dlmkit.protocols import (
 )
 from dlmkit.registry import register
 from dlmkit.schedules.gaussian import LinearGaussianSchedule
-from dlmkit.types import ELFState, LossOutput
+from dlmkit.types import DiffusionState, LossOutput
 
 
 class _EncodingUnembedding(HasUnembedding, HasEncodingWithMask, Protocol):
@@ -56,6 +57,37 @@ def _positive(name: str, value: object) -> float:
     if number <= 0:
         raise ValueError(f"{name} must be positive, got {number}")
     return number
+
+
+@dataclass(kw_only=True)
+class ELFState(DiffusionState):
+    """A ``DiffusionState`` with the inputs that the ELF network reads.
+
+    The ELF network takes, besides the state and the time, the mode of each
+    row (denoising or decoding), its previous prediction (self-conditioning)
+    and a guidance scale (the guidance is learned in training, so the scale
+    is an input rather than a second call). They are fields of this
+    subclass, not of ``DiffusionState``, so that the other components are
+    unchanged. ``ELFObjective`` builds such states and exposes ``state_type =
+    ELFState``; the network that reads them exposes the same.
+
+    The fields below have no default and are keyword-only:
+    ``ELFState(x=..., t=..., decode=..., self_condition=..., guidance_scale=...)``.
+    The class checks nothing; the network that reads the state checks it.
+
+    Attributes:
+        decode: ``[B]`` bool, True for a row in the decoding mode and False
+            for a row in the denoising mode.
+        self_condition: The previous prediction of the clean state that the
+            network is conditioned on, the shape of ``x`` (``[B, L, D]``);
+            zero when there is none.
+        guidance_scale: The guidance scale ``omega`` that the network takes
+            as an input, ``[B]``.
+    """
+
+    decode: Tensor
+    self_condition: Tensor
+    guidance_scale: Tensor
 
 
 @register("elf")
@@ -130,7 +162,7 @@ class ELFObjective(Objective):
     ``LinearGaussianSchedule`` (the velocity is that of the straight path; a
     subclass may change the path), a representation that satisfies
     ``HasUnembedding`` and ``HasEncodingWithMask`` (its encoder is called as
-    ``encode(input_ids, attention_mask)``), exactly the ``X0Prediction``
+    ``encode(input_ids, attention_mask)``), exactly the ``X0Parameterization``
     parameterization (both heads are read from the denoiser's output
     unchanged), and a network with ``state_type = ELFState`` (checked by
     the model).
@@ -262,7 +294,7 @@ class ELFObjective(Objective):
             IncompatibleComponentsError: As ``Objective.check``, or if the
                 process's schedule is not of the class
                 ``LinearGaussianSchedule``, or the parameterization is not of
-                the class ``X0Prediction``. The representation's encoder is
+                the class ``X0Parameterization``. The representation's encoder is
                 checked by ``requires_representation``
                 (``HasEncodingWithMask``: it must take the mask as a second
                 positional argument).
@@ -281,12 +313,12 @@ class ELFObjective(Objective):
                 f"{type(schedule).__name__}"
             )
         # The class itself: both heads must reach the loss unchanged, and
-        # another parameterization that provides x0 (VelocityPrediction)
+        # another parameterization that provides x0 (VelocityParameterization)
         # converts the output, and returns the state at t = 0.
-        if type(parameterization) is not X0Prediction:
+        if type(parameterization) is not X0Parameterization:
             raise IncompatibleComponentsError(
-                f"{name} requires the parameterization X0Prediction, which passes "
-                "the denoiser's output through in both modes, but the model has "
+                f"{name} requires the parameterization X0Parameterization, which "
+                "passes the denoiser's output through in both modes, but the model has "
                 f"{type(parameterization).__name__}"
             )
 

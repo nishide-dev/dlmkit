@@ -44,7 +44,7 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
 
     It holds transformers' ``Qwen2Model`` (``model``) and an untied output
     layer (``lm_head``), the layout and names of the published checkpoint.
-    The network is not conditioned on time: ``timesteps`` is accepted, as by
+    The network is not conditioned on time: ``timestep`` is accepted, as by
     every network, and not read. Attention is computed by transformers'
     implementation chosen at loading (``attn_implementation``, SDPA by
     default); the exactness against the published network was established
@@ -76,7 +76,7 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     def forward(
         self,
         input_ids: Tensor | None = None,
-        timesteps: Tensor | None = None,
+        timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
@@ -86,14 +86,14 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
 
         Args:
             input_ids: The tokens.
-            timesteps: Not read (the network has no time input).
+            timestep: Not read (the network has no time input).
             attention_mask: ``[B, L]``, true (or 1) at valid positions.
             latents: Not accepted (the network reads tokens).
 
         Raises:
             ValueError: If ``latents`` is given or ``input_ids`` is missing.
         """
-        del timesteps
+        del timestep
         tokens = check_inputs(self, input_ids, latents)
         valid = bool_mask(attention_mask)
         mask = positions = None

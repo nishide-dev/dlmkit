@@ -170,7 +170,7 @@ class LLaDAModel(OwnNamesOnSave):
     docstring lists the numerical details reproduced from the published
     network.
 
-    The network is not conditioned on time: ``timesteps`` is accepted, as by
+    The network is not conditioned on time: ``timestep`` is accepted, as by
     every network, and not read. Gradient checkpointing is supported
     (``gradient_checkpointing_enable``); there is no key/value cache.
     """
@@ -232,7 +232,7 @@ class LLaDAModel(OwnNamesOnSave):
     def forward(
         self,
         input_ids: Tensor | None = None,
-        timesteps: Tensor | None = None,
+        timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
@@ -241,7 +241,7 @@ class LLaDAModel(OwnNamesOnSave):
 
         Args:
             input_ids: The tokens.
-            timesteps: Not read (the network has no time input).
+            timestep: Not read (the network has no time input).
             attention_mask: ``[B, L]``, true (or 1) at valid positions; padded
                 keys are not attended to.
             latents: Not accepted (the network reads tokens).
@@ -249,7 +249,7 @@ class LLaDAModel(OwnNamesOnSave):
         Raises:
             ValueError: If ``latents`` is given or ``input_ids`` is missing.
         """
-        del timesteps
+        del timestep
         tokens = check_inputs(self, input_ids, latents)
         hidden = self.model.embed_tokens(tokens)
         batch, length = tokens.shape

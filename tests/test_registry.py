@@ -1,10 +1,12 @@
 """The component registry: every component is rebuilt from its registered name
 and JSON arguments, and the rebuilt one behaves like the original."""
 
+import inspect
 import json
 import math
 import subprocess
 import sys
+import typing
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -22,6 +24,7 @@ from dlmkit import registry
 from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,
+    ELFState,
     GaussianX0Objective,
     MDLMObjective,
     Objective,
@@ -32,8 +35,8 @@ from dlmkit.parameterizations import (
     Parameterization,
     SoftmaxParameterization,
     SUBSParameterization,
-    VelocityPrediction,
-    X0Prediction,
+    VelocityParameterization,
+    X0Parameterization,
 )
 from dlmkit.processes import (
     GaussianDiffusion,
@@ -41,7 +44,13 @@ from dlmkit.processes import (
     MaskedDiffusion,
     UniformDiffusion,
 )
-from dlmkit.registry import ComponentConfigError, from_config, register, to_config
+from dlmkit.registry import (
+    Component,
+    ComponentConfigError,
+    from_config,
+    register,
+    to_config,
+)
 from dlmkit.samplers import (
     AnalyticScoreSampler,
     ConfidenceUnmaskingSampler,
@@ -67,7 +76,7 @@ from dlmkit.schedules import (
     TimeSampler,
     UniformTimeSampler,
 )
-from dlmkit.types import DiffusionState, ELFState
+from dlmkit.types import DiffusionState
 
 VOCAB = 6
 MASK = VOCAB - 1
@@ -78,7 +87,11 @@ CPU = torch.device("cpu")
 @pytest.fixture
 def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Registrations made by a test are undone after it."""
-    monkeypatch.setattr(registry, "_BY_NAME", dict(registry._BY_NAME))
+    monkeypatch.setattr(
+        registry,
+        "_BY_KIND",
+        {kind: dict(names) for kind, names in registry._BY_KIND.items()},
+    )
     monkeypatch.setattr(registry, "_BY_CLASS", dict(registry._BY_CLASS))
     yield
 
@@ -86,53 +99,68 @@ def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 # --- Every built-in component, with arguments other than the defaults ---------------
 
 
-def _built_in_examples() -> dict[str, object]:
+def _built_in_examples() -> dict[tuple[type, str], object]:
+    """Keyed by kind and name: a name is unique within its kind only."""
     return {
-        "log_linear": LogLinearInterpolatingSchedule(eps=0.01),
-        "cosine_gaussian": CosineGaussianSchedule(),
-        "linear_gaussian": LinearGaussianSchedule(noise_scale=2.0),
-        "uniform_time": UniformTimeSampler(eps=0.02, independent_strata=True),
-        "logit_normal_time": LogitNormalTimeSampler(
+        (InterpolatingSchedule, "log_linear"): LogLinearInterpolatingSchedule(eps=0.01),
+        (GaussianSchedule, "cosine_gaussian"): CosineGaussianSchedule(),
+        (GaussianSchedule, "linear_gaussian"): LinearGaussianSchedule(noise_scale=2.0),
+        (TimeSampler, "uniform_time"): UniformTimeSampler(
+            eps=0.02, independent_strata=True
+        ),
+        (TimeSampler, "logit_normal_time"): LogitNormalTimeSampler(
             mean=0.5, std=0.7, low_discrepancy=False
         ),
-        "discrete_time": DiscreteTimeSampler(50, low_discrepancy=False),
-        "linear_time_grid": LinearTimeGrid(8, t_start=0.9, t_end=0.0),
-        "masked": MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK),
-        "uniform": UniformDiffusion(LogLinearInterpolatingSchedule(), VOCAB),
-        "gaussian": GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
-        "subs": SUBSParameterization(),
-        "softmax": SoftmaxParameterization(),
-        "log_score": LogScoreParameterization(scale_by_noise=True),
-        "x0": X0Prediction(),
-        "velocity": VelocityPrediction(),
-        "mdlm": MDLMObjective(UniformTimeSampler(eps=0.01, low_discrepancy=False)),
-        "d3pm": D3PMObjective(num_steps=20, aux_weight=0.5),
-        "score_entropy": ScoreEntropyObjective(
+        (TimeSampler, "discrete_time"): DiscreteTimeSampler(50, low_discrepancy=False),
+        (TimeGrid, "linear_time_grid"): LinearTimeGrid(8, t_start=0.9, t_end=0.0),
+        (GenerativeProcess, "masked"): MaskedDiffusion(
+            LogLinearInterpolatingSchedule(eps=0.0), MASK
+        ),
+        (GenerativeProcess, "uniform"): UniformDiffusion(
+            LogLinearInterpolatingSchedule(), VOCAB
+        ),
+        (GenerativeProcess, "gaussian"): GaussianDiffusion(
+            LinearGaussianSchedule(noise_scale=2.0)
+        ),
+        (Parameterization, "subs"): SUBSParameterization(),
+        (Parameterization, "softmax"): SoftmaxParameterization(),
+        (Parameterization, "log_score"): LogScoreParameterization(scale_by_noise=True),
+        (Parameterization, "x0"): X0Parameterization(),
+        (Parameterization, "velocity"): VelocityParameterization(),
+        (Objective, "mdlm"): MDLMObjective(
+            UniformTimeSampler(eps=0.01, low_discrepancy=False)
+        ),
+        (Objective, "d3pm"): D3PMObjective(num_steps=20, aux_weight=0.5),
+        (Objective, "score_entropy"): ScoreEntropyObjective(
             LogitNormalTimeSampler(), score_from="log_score"
         ),
-        "gaussian_x0": GaussianX0Objective(0.5, weighting="velocity"),
-        "elf": ELFObjective(decode_probability=0.5, mask_padding_in_denoiser=False),
-        "masked_ancestral": MaskedAncestralSampler(
+        (Objective, "gaussian_x0"): GaussianX0Objective(0.5, weighting="velocity"),
+        (Objective, "elf"): ELFObjective(
+            decode_probability=0.5, mask_padding_in_denoiser=False
+        ),
+        (Sampler, "masked_ancestral"): MaskedAncestralSampler(
             LinearTimeGrid(4, t_end=0.01), sampling_dtype="float64", final_step="argmax"
         ),
-        "confidence_unmasking": ConfidenceUnmaskingSampler(3),
-        "interpolating_ancestral": InterpolatingAncestralSampler(
+        (Sampler, "confidence_unmasking"): ConfidenceUnmaskingSampler(3),
+        (Sampler, "interpolating_ancestral"): InterpolatingAncestralSampler(
             LinearTimeGrid(4, t_end=0.0)
         ),
-        "analytic_score": AnalyticScoreSampler(
+        (Sampler, "analytic_score"): AnalyticScoreSampler(
             LinearTimeGrid(4, t_end=1e-5),
             sampling_dtype="float32",
             final_step="denoise",
         ),
-        "gaussian_ancestral": GaussianAncestralSampler(
+        (Sampler, "gaussian_ancestral"): GaussianAncestralSampler(
             LinearTimeGrid(4), float64_posterior=True
         ),
-        "gaussian_ode": GaussianODESampler(LinearTimeGrid(4, t_end=0.0), method="heun"),
-        "elf_sampler": ELFSampler(4, gamma=1.0, guidance_scale=2.0),
-        "llada_sampler": LLaDASampler(
+        (Sampler, "gaussian_ode"): GaussianODESampler(
+            LinearTimeGrid(4, t_end=0.0), method="heun"
+        ),
+        (Sampler, "elf"): ELFSampler(4, gamma=1.0, guidance_scale=2.0),
+        (Sampler, "llada"): LLaDASampler(
             8, block_length=4, temperature=0.5, remasking="random", cfg_scale=1.0
         ),
-        "dream_sampler": DreamSampler(
+        (Sampler, "dream"): DreamSampler(
             8,
             eps=0.01,
             algorithm="entropy",
@@ -144,10 +172,17 @@ def _built_in_examples() -> dict[str, object]:
     }
 
 
-def _round_trip(component: object) -> object:
+def _example_id(key: tuple[type, str]) -> str:
+    return f"{key[0].__name__}:{key[1]}"
+
+
+EXAMPLE_KEYS = sorted(_built_in_examples(), key=_example_id)
+
+
+def _round_trip(component: object, kind: type) -> object:
     config = to_config(component)
     # Through JSON text: the configuration holds JSON values only.
-    rebuilt = from_config(json.loads(json.dumps(config, allow_nan=False)))
+    rebuilt = from_config(json.loads(json.dumps(config, allow_nan=False)), kind=kind)
     assert type(rebuilt) is type(component)
     assert to_config(rebuilt) == config
     return rebuilt
@@ -155,18 +190,23 @@ def _round_trip(component: object) -> object:
 
 def test_every_built_in_component_has_an_example() -> None:
     built_in = {
-        name
-        for name, cls in registry.registered().items()
+        (kind, name)
+        for kind, names in registry.registered().items()
+        for name, cls in names.items()
         if cls.__module__.startswith("dlmkit.")
     }
     assert built_in == set(_built_in_examples())
 
 
-@pytest.mark.parametrize("name", sorted(_built_in_examples()))
-def test_round_trip_keeps_the_registered_name_and_arguments(name: str) -> None:
-    component = _built_in_examples()[name]
+@pytest.mark.parametrize("key", EXAMPLE_KEYS, ids=_example_id)
+def test_round_trip_keeps_the_registered_name_and_arguments(
+    key: tuple[type, str],
+) -> None:
+    kind, name = key
+    component = _built_in_examples()[key]
+    assert isinstance(component, kind)
     assert to_config(component)["type"] == name
-    _round_trip(component)
+    _round_trip(component, kind)
 
 
 # --- The rebuilt component behaves like the original --------------------------------
@@ -219,7 +259,7 @@ def _process_values(process: GenerativeProcess) -> list[Tensor]:
 def _parameterization_values(parameterization: Parameterization) -> list[Tensor]:
     generator = torch.Generator().manual_seed(0)
     t = torch.tensor([0.2, 0.9])
-    if isinstance(parameterization, X0Prediction | VelocityPrediction):
+    if isinstance(parameterization, X0Parameterization | VelocityParameterization):
         process: GenerativeProcess = GaussianDiffusion(CosineGaussianSchedule())
         x = torch.randn(2, 3, DIM, generator=generator)
         raw = torch.randn(2, 3, DIM, generator=generator)
@@ -288,13 +328,13 @@ def _objective_values(objective: Objective) -> list[Tensor]:
     elif isinstance(objective, GaussianX0Objective):
         process = GaussianDiffusion(LinearGaussianSchedule())
         denoiser = EmbeddingDenoiser(backbone, DIM)
-        parameterization = VelocityPrediction()
+        parameterization = VelocityParameterization()
         representation = EmbeddingRepresentation(VOCAB, DIM)
     else:
         assert isinstance(objective, ELFObjective)
         process = GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))
         denoiser = _ELFStandIn()
-        parameterization = X0Prediction()
+        parameterization = X0Parameterization()
         representation = _ELFRepresentation()
     for module in (denoiser, representation):
         if module is not None:
@@ -333,18 +373,17 @@ def _behaviour(component: object) -> list[Tensor]:
 
 
 @pytest.mark.parametrize(
-    "name",
+    "key",
     # A sampler's behaviour needs a model; tests/samplers/test_samplers.py
     # samples with a rebuilt sampler.
-    sorted(
-        name
-        for name, component in _built_in_examples().items()
-        if not isinstance(component, Sampler)
-    ),
+    [key for key in EXAMPLE_KEYS if key[0] is not Sampler],
+    ids=_example_id,
 )
-def test_the_rebuilt_component_behaves_like_the_original(name: str) -> None:
-    component = _built_in_examples()[name]
-    rebuilt = _round_trip(component)
+def test_the_rebuilt_component_behaves_like_the_original(
+    key: tuple[type, str],
+) -> None:
+    component = _built_in_examples()[key]
+    rebuilt = _round_trip(component, key[0])
     _same(_behaviour(component), _behaviour(rebuilt))
 
 
@@ -396,8 +435,14 @@ def test_component_methods() -> None:
     assert process.to_config() == to_config(process)
     rebuilt = GenerativeProcess.from_config(process.to_config())
     assert isinstance(rebuilt, UniformDiffusion)
-    with pytest.raises(ComponentConfigError, match="not a GenerativeProcess"):
+    # The kind's base class looks the name up among its own kind.
+    with pytest.raises(
+        ComponentConfigError, match=r"no GenerativeProcess .*'log_linear'"
+    ):
         GenerativeProcess.from_config({"type": "log_linear"})
+    # A concrete class looks it up in its kind and checks the class built.
+    with pytest.raises(ComponentConfigError, match="not a MaskedDiffusion"):
+        MaskedDiffusion.from_config(process.to_config())
 
 
 def test_from_config_does_not_change_its_argument() -> None:
@@ -440,9 +485,9 @@ def test_the_constructors_error_is_the_cause() -> None:
     with pytest.raises(ComponentConfigError) as info:
         from_config(
             {
-                "type": "uniform",
-                "schedule": {"type": "cosine_gaussian"},
-                "vocab_size": VOCAB,
+                "type": "masked",
+                "schedule": {"type": "log_linear"},
+                "mask_token_id": "not an index",
             }
         )
     assert isinstance(info.value.__cause__, TypeError)
@@ -508,7 +553,7 @@ def test_a_users_component_round_trips() -> None:
     rebuilt = from_config(config)
     assert isinstance(rebuilt, MaskedDiffusion)
     assert isinstance(rebuilt.schedule, Shifted) and rebuilt.schedule.shift == 0.25
-    assert "test.shifted" in registry.registered()
+    assert registry.registered()[InterpolatingSchedule]["test.shifted"] is Shifted
 
 
 @pytest.mark.usefixtures("isolated_registry")
@@ -529,7 +574,10 @@ def test_a_class_under_a_second_name_is_rejected() -> None:
 def test_registering_the_same_class_again_does_nothing() -> None:
     cls = register("log_linear")(LogLinearInterpolatingSchedule)
     assert cls is LogLinearInterpolatingSchedule
-    assert registry.registered()["log_linear"] is LogLinearInterpolatingSchedule
+    assert (
+        registry.registered()[InterpolatingSchedule]["log_linear"]
+        is LogLinearInterpolatingSchedule
+    )
 
 
 @pytest.mark.usefixtures("isolated_registry")
@@ -578,7 +626,7 @@ def _nested_type_mapping_default(
 def test_constructors_that_a_configuration_cannot_name_are_rejected(
     init: Callable[..., None], match: str
 ) -> None:
-    cls = type("Odd", (), {"__init__": init})
+    cls = type("Odd", (Component,), {"__init__": init})
     with pytest.raises(TypeError, match=match):
         register("test.odd")(cls)
 
@@ -684,38 +732,37 @@ def test_non_json_leaves_are_rejected_when_read(holder: type, value: object) -> 
 
 def test_the_table_of_built_in_names_matches_the_registrations() -> None:
     built_in = {
-        name: cls.__module__
-        for name, cls in registry.registered().items()
+        (registry._qualified(kind), name): cls.__module__
+        for kind, names in registry.registered().items()
+        for name, cls in names.items()
         if cls.__module__.startswith("dlmkit.")
     }
     assert set(built_in) == set(registry._BUILTIN_NAMES)
-    for name, module in built_in.items():
-        assert module.startswith(registry._BUILTIN_NAMES[name] + ".")
+    for key, module in built_in.items():
+        assert module.startswith(registry._BUILTIN_NAMES[key] + ".")
 
 
-def test_a_built_in_name_is_reserved_before_the_built_ins_are_imported() -> None:
-    code = (
-        "import sys\n"
-        "from dlmkit.registry import from_config, register\n"
-        "class Mine:\n"
-        "    def __init__(self, mask_token_id=0):\n"
-        "        self.mask_token_id = mask_token_id\n"
-        "try:\n"
-        "    register('masked')(Mine)\n"
-        "except ValueError as error:\n"
-        "    print('refused', 'reserved' in str(error))\n"
-        "print('dlmkit.processes' in sys.modules)\n"
-        "built = from_config({'type': 'masked', 'mask_token_id': 3,"
-        " 'schedule': {'type': 'log_linear'}})\n"
-        "print(type(built).__module__)"
-    )
-    assert _run(code).split() == ["refused", "True", "False", "dlmkit.processes.masked"]
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_built_in_name_is_reserved_before_its_class_is_registered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The reservation comes from the static table, not from the registered
+    # classes: with the built-ins' registrations removed, the name is still
+    # refused to another class of the same kind.
+    monkeypatch.setattr(registry, "_BY_KIND", {})
+    monkeypatch.setattr(registry, "_BY_CLASS", {})
+
+    class Mine(LogLinearInterpolatingSchedule):
+        pass
+
+    with pytest.raises(ValueError, match="'log_linear' is reserved"):
+        register("log_linear")(Mine)
 
 
 def test_a_built_in_name_is_reserved_after_the_built_ins_are_imported() -> None:
-    class Mine:
+    class Mine(LogLinearInterpolatingSchedule):
         def __init__(self, eps: float = 0.0) -> None:
-            self.eps = eps
+            super().__init__(eps)
 
     with pytest.raises(ValueError, match="'log_linear' is reserved"):
         register("log_linear")(Mine)
@@ -725,7 +772,8 @@ def test_a_built_in_name_is_reserved_after_the_built_ins_are_imported() -> None:
 def test_concurrent_registrations_leave_consistent_indexes() -> None:
     import threading
 
-    classes = [type(f"C{i}", (), {}) for i in range(200)]
+    kind = type("ContestedKind", (Component,), {})
+    classes = [type(f"C{i}", (kind,), {}) for i in range(200)]
     outcomes: list[str] = []
     start = threading.Barrier(8)
 
@@ -746,10 +794,11 @@ def test_concurrent_registrations_leave_consistent_indexes() -> None:
         thread.start()
     for thread in threads:
         thread.join()
-    for name, cls in registry._BY_NAME.items():
+    names = registry._BY_KIND[kind]
+    for name, cls in names.items():
         assert registry._BY_CLASS[cls] == name
     for cls in classes:
-        assert registry._BY_NAME[registry._BY_CLASS[cls]] is cls
+        assert names[registry._BY_CLASS[cls]] is cls
 
 
 def test_concurrent_lazy_resolution_of_built_in_names() -> None:
@@ -767,3 +816,252 @@ def test_concurrent_lazy_resolution_of_built_in_names() -> None:
         "print(sorted(set(names)), len(names))"
     )
     assert _run(code) == "['MDLMObjective'] 8"
+
+
+# --- Names are per kind of component ------------------------------------------------
+
+
+def test_registered_is_indexed_by_kind() -> None:
+    names = registry.registered()
+    assert set(names) == {
+        GenerativeProcess,
+        InterpolatingSchedule,
+        GaussianSchedule,
+        TimeSampler,
+        TimeGrid,
+        Parameterization,
+        Objective,
+        Sampler,
+    }
+    assert names[Objective]["elf"] is ELFObjective
+    assert names[Sampler]["elf"] is ELFSampler
+    assert names[Sampler]["llada"] is LLaDASampler
+    assert names[Sampler]["dream"] is DreamSampler
+
+
+def test_the_same_name_in_two_kinds_is_resolved_by_the_kind() -> None:
+    assert isinstance(Objective.from_config({"type": "elf"}), ELFObjective)
+    sampler = {"type": "elf", "num_steps": 4, "gamma": 1.5, "guidance_scale": 3.0}
+    assert isinstance(Sampler.from_config(sampler), ELFSampler)
+    assert isinstance(from_config(sampler, kind=Sampler), ELFSampler)
+    # The configuration is the same JSON form; its position gives the kind.
+    assert to_config(ELFSampler(4, gamma=1.5, guidance_scale=3.0))["type"] == "elf"
+    assert to_config(ELFObjective())["type"] == "elf"
+
+
+def test_a_name_of_two_kinds_without_a_kind_is_refused() -> None:
+    with pytest.raises(ComponentConfigError, match="Objective, Sampler") as caught:
+        from_config({"type": "elf"})
+    assert "Sampler.from_config" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("elf_sampler", "elf"), ("llada_sampler", "llada"), ("dream_sampler", "dream")],
+)
+def test_an_old_sampler_name_is_refused_with_the_new_one(old: str, new: str) -> None:
+    for build in (Sampler.from_config, from_config):
+        with pytest.raises(ComponentConfigError, match=f"renamed {new!r}"):
+            build({"type": old, "num_steps": 4})
+
+
+def test_a_saved_configuration_with_an_old_sampler_name_fails_clearly() -> None:
+    from types import SimpleNamespace
+
+    from dlmkit.samplers import default_sampler
+
+    model = SimpleNamespace(
+        config=SimpleNamespace(sampler={"type": "llada_sampler", "num_steps": 8})
+    )
+    with pytest.raises(ComponentConfigError, match="renamed 'llada'"):
+        default_sampler(model)
+
+
+def test_a_kind_is_the_direct_subclass_of_component(isolated_registry: None) -> None:
+    class Base(MDLMObjective):
+        pass
+
+    @register("test.grandchild")
+    class Grandchild(Base):
+        pass
+
+    assert registry.registered()[Objective]["test.grandchild"] is Grandchild
+    assert Objective.from_config({"type": "test.grandchild"}).__class__ is Grandchild
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_the_same_name_may_be_registered_once_per_kind() -> None:
+    @register("test.twice")
+    class AnObjective(MDLMObjective):
+        pass
+
+    @register("test.twice")
+    class ASampler(ConfidenceUnmaskingSampler):
+        pass
+
+    assert isinstance(Objective.from_config({"type": "test.twice"}), AnObjective)
+    sampler = Sampler.from_config({"type": "test.twice", "num_steps": 2})
+    assert isinstance(sampler, ASampler)
+    # Twice in one kind is still refused.
+    with pytest.raises(ValueError, match=r"'test\.twice' is already registered"):
+
+        @register("test.twice")
+        class Another(MDLMObjective):
+            pass
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_built_in_name_is_reserved_within_its_kind_only() -> None:
+    @register("mdlm")
+    class MySampler(ConfidenceUnmaskingSampler):
+        pass
+
+    assert Sampler.from_config({"type": "mdlm", "num_steps": 2}).__class__ is MySampler
+    assert isinstance(Objective.from_config({"type": "mdlm"}), MDLMObjective)
+    with pytest.raises(ValueError, match="'mdlm' is reserved"):
+
+        @register("mdlm")
+        class MyObjective(MDLMObjective):
+            pass
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_class_of_two_kinds_cannot_be_registered() -> None:
+    class KindA(Component):
+        pass
+
+    class KindB(Component):
+        pass
+
+    class Both(KindA, KindB):
+        pass
+
+    with pytest.raises(TypeError, match=r"KindA.*KindB"):
+        register("test.both")(Both)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_class_that_is_no_component_cannot_be_registered() -> None:
+    class Plain:
+        pass
+
+    with pytest.raises(TypeError, match="not a component"):
+        register("test.plain")(Plain)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_nested_name_is_resolved_by_the_kind_its_parameter_names() -> None:
+    # An objective under the name of a built-in time sampler: the objective's
+    # time_sampler parameter, annotated TimeSampler, still reads a time sampler.
+    @register("uniform_time")
+    class Clash(MDLMObjective):
+        pass
+
+    config = to_config(MDLMObjective(UniformTimeSampler(eps=0.01)))
+    rebuilt = Objective.from_config(config)
+    assert isinstance(rebuilt, MDLMObjective)
+    assert isinstance(rebuilt.time_sampler, UniformTimeSampler)
+    assert isinstance(Objective.from_config({"type": "uniform_time"}), Clash)
+
+
+def test_a_nested_name_of_two_kinds_without_an_annotation_is_refused(
+    holder: type,
+) -> None:
+    with pytest.raises(
+        ComponentConfigError,
+        match=r"config\.options\[0\]: 'elf' names .* several kinds",
+    ):
+        from_config({"type": "test.holder", "options": [{"type": "elf"}]})
+
+
+@pytest.mark.usefixtures("isolated_registry")
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("elf_sampler", "elf"), ("llada_sampler", "llada"), ("dream_sampler", "dream")],
+)
+def test_a_retired_sampler_name_cannot_be_registered_again(old: str, new: str) -> None:
+    with pytest.raises(ValueError, match=f"renamed {new!r}"):
+
+        @register(old)
+        class Mine(ConfidenceUnmaskingSampler):
+            pass
+
+    # So an old saved configuration still stops with the migration error.
+    with pytest.raises(ComponentConfigError, match=f"renamed {new!r}"):
+        Sampler.from_config({"type": old, "num_steps": 2})
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_retired_sampler_name_is_free_in_another_kind() -> None:
+    @register("elf_sampler")
+    class Mine(MDLMObjective):
+        pass
+
+    assert isinstance(Objective.from_config({"type": "elf_sampler"}), Mine)
+
+
+def _holder_of(annotation: object) -> type:
+    """A registered component whose argument ``item`` has ``annotation``."""
+
+    def __init__(self: object, item: object = None) -> None:
+        LogLinearInterpolatingSchedule.__init__(self)  # ty: ignore[invalid-argument-type]
+        vars(self)["item"] = item
+
+    __init__.__annotations__ = {"item": annotation, "return": None}
+    cls = type("Annotated", (LogLinearInterpolatingSchedule,), {"__init__": __init__})
+    return register("test.annotated")(cls)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_an_unrelated_unresolvable_annotation_keeps_the_arguments_kind() -> None:
+    class Holder(LogLinearInterpolatingSchedule):
+        def __init__(
+            self,
+            item: Sampler | None = None,
+            other: "NameOnlyForTypeCheckers | None" = None,  # noqa: F821  # ty: ignore[unresolved-reference]
+        ) -> None:
+            super().__init__()
+            self.item = item
+            self.other = other
+
+    register("test.unrelated")(Holder)
+    sampler = to_config(ELFSampler(4, gamma=1.5, guidance_scale=3.0))
+    built = from_config({"type": "test.unrelated", "item": sampler})
+    assert isinstance(vars(built)["item"], ELFSampler)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+@pytest.mark.parametrize(
+    "annotation",
+    [TimeSampler, TimeSampler | None, TimeSampler | TimeGrid],
+    ids=["kind", "kind-or-none", "union-of-two-kinds"],
+)
+def test_a_unique_name_of_another_kind_is_refused_where_the_kind_is_known(
+    annotation: object,
+) -> None:
+    _holder_of(annotation)
+    # "masked" is only a process; the argument takes a time sampler (or grid).
+    process = {"type": "masked", "schedule": {"type": "log_linear"}, "mask_token_id": 3}
+    with pytest.raises(
+        ComponentConfigError, match=r"config\.item: 'masked' is a GenerativeProcess"
+    ) as caught:
+        from_config({"type": "test.annotated", "item": process})
+    assert "TimeSampler" in str(caught.value)
+    # A name of the annotated kind (either member of a union) is built.
+    built = from_config({"type": "test.annotated", "item": {"type": "uniform_time"}})
+    assert isinstance(vars(built)["item"], UniformTimeSampler)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+@pytest.mark.parametrize(
+    "annotation",
+    [inspect.Parameter.empty, "NotResolvable", object, typing.Any, int | None],
+    ids=["missing", "unresolvable", "object", "any", "not-a-component"],
+)
+def test_without_a_component_annotation_a_unique_name_is_built(
+    annotation: object,
+) -> None:
+    _holder_of(annotation)
+    process = {"type": "masked", "schedule": {"type": "log_linear"}, "mask_token_id": 3}
+    built = from_config({"type": "test.annotated", "item": process})
+    assert isinstance(vars(built)["item"], MaskedDiffusion)

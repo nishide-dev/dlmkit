@@ -33,7 +33,7 @@ from dlmkit.models import (
     llada_config,
     mdlm_config,
 )
-from dlmkit.objectives import ScoreEntropyObjective
+from dlmkit.objectives import ELFState, ScoreEntropyObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
 from dlmkit.protocols import HasMaskingSchedule
@@ -49,7 +49,7 @@ from dlmkit.samplers import (
     StepSampler,
 )
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
-from dlmkit.types import DiffusionState, ELFState
+from dlmkit.types import DiffusionState
 
 VOCAB = 24
 MASK = VOCAB - 1
@@ -427,7 +427,7 @@ def test_uniform_schedulers_run_on_a_uniform_diffusion_model(scheduler: type) ->
     sampler = DiffusersSchedulerSampler(scheduler(), 4, step_options=options)
     times: list[Tensor] = []
     model.network.register_forward_hook(
-        lambda module, args, kwargs, output: times.append(kwargs["timesteps"]),
+        lambda module, args, kwargs, output: times.append(kwargs["timestep"]),
         with_kwargs=True,
     )
 

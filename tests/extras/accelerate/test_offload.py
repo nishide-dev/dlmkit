@@ -53,7 +53,7 @@ def _outputs(model: DiffusionLanguageModel) -> tuple[torch.Tensor, ...]:
         assert loss is not None
         if model.representation is not None:
             return (loss,)
-        log_probs = model(input_ids=ids, timesteps=torch.tensor([0.3, 0.8])).log_probs
+        log_probs = model(input_ids=ids, timestep=torch.tensor([0.3, 0.8])).log_probs
     assert log_probs is not None
     return loss, log_probs
 

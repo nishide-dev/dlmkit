@@ -74,7 +74,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     output layer (``lm_head``): the names of transformers'
     ``Ministral3ForCausalLM``, which reads the same weights as the
     autoregressive mode. The network is not conditioned on time:
-    ``timesteps`` is accepted, as by every network, and not read. Attention is
+    ``timestep`` is accepted, as by every network, and not read. Attention is
     computed by transformers' implementation chosen at loading
     (``attn_implementation``, SDPA by default); the agreement with the
     published network was established with SDPA. The module docstring lists
@@ -123,7 +123,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     def forward(
         self,
         input_ids: Tensor | None = None,
-        timesteps: Tensor | None = None,
+        timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
@@ -133,7 +133,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
 
         Args:
             input_ids: The tokens.
-            timesteps: Not read (the network has no time input).
+            timestep: Not read (the network has no time input).
             attention_mask: Either a padding mask ``[B, L]``, true at valid
                 positions, or a structured mask ``[B, 1, L, L]``, true where
                 the query may attend to the key; boolean, or integer or
@@ -151,7 +151,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
                 mask has another shape or other values, or a structured mask
                 is given to another attention implementation.
         """
-        del timesteps
+        del timestep
         tokens = check_inputs(self, input_ids, latents)
         mask = _checked_mask(attention_mask, tokens.shape)
         positions = None
