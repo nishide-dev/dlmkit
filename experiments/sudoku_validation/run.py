@@ -1,0 +1,472 @@
+"""Validation against published numbers: a masked diffusion model trained
+from scratch on Sudoku-Extreme, its solve rate compared with the values that
+Helbling et al. (2026), "Flow Reasoning Models", report for MDLM and the
+adaptive MDLM of Kim et al. (2025). The protocol, its differences from the
+source and the acceptance bands are in docs/results/sudoku-validation.md,
+written before any training.
+
+Run from the repository root, one GPU visible:
+
+    CUDA_VISIBLE_DEVICES=<gpu> uv run --all-extras python \\
+        experiments/sudoku_validation/run.py subsets
+    CUDA_VISIBLE_DEVICES=<gpu> uv run --all-extras python \\
+        experiments/sudoku_validation/run.py train --seed 0
+    CUDA_VISIBLE_DEVICES=<gpu> uv run --all-extras python \\
+        experiments/sudoku_validation/run.py evaluate --seed 0
+    CUDA_VISIBLE_DEVICES="" uv run --all-extras python \\
+        experiments/sudoku_validation/run.py summarize
+
+The dataset is read at the pinned revision into the git-ignored data/;
+checkpoints and logs go to the git-ignored outputs/sudoku_validation/; the
+records (small JSON) to docs/results/sudoku-validation/.
+"""
+
+import argparse
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
+OUT = ROOT / "outputs" / "sudoku_validation"
+RECORDS = ROOT / "docs" / "results" / "sudoku-validation"
+# Keep the downloads in the repository's git-ignored data directory.
+os.environ.setdefault("HF_HUB_CACHE", str(ROOT / "data" / "hf"))
+os.environ.setdefault("HF_DATASETS_CACHE", str(ROOT / "data" / "datasets"))
+
+import torch  # noqa: E402
+
+from dlmkit.data import (  # noqa: E402
+    SudokuCollator,
+    balanced_subset,
+    load_hub_dataset,
+)
+from dlmkit.evaluation import SudokuInfilling, evaluate  # noqa: E402
+from dlmkit.functional.masked import reveal_counts  # noqa: E402
+from dlmkit.models import DiffusionLanguageModel, mdlm_config  # noqa: E402
+from dlmkit.samplers import (  # noqa: E402
+    ConfidenceUnmaskingSampler,
+    MaskedAncestralSampler,
+    Sampler,
+)
+from dlmkit.schedules import LinearTimeGrid  # noqa: E402
+from dlmkit.training import derive_seed  # noqa: E402
+
+DATA = CONFIG["data"]
+
+
+def _features() -> Any:
+    import datasets
+
+    # The 81-digit answers would otherwise be read as integers and overflow.
+    return datasets.Features(
+        {
+            "source": datasets.Value("string"),
+            "question": datasets.Value("string"),
+            "answer": datasets.Value("string"),
+            "rating": datasets.Value("int64"),
+        }
+    )
+
+
+def _split(split: str) -> Any:
+    return load_hub_dataset(
+        DATA["repo_id"], revision=DATA["revision"], split=split, features=_features()
+    )
+
+
+def _versions() -> dict[str, Any]:
+    import datasets
+    import lightning
+    import transformers
+
+    import dlmkit
+
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    return {
+        "python": platform.python_version(),
+        "dlmkit": dlmkit.__version__,
+        "torch": torch.__version__,
+        "transformers": transformers.__version__,
+        "datasets": datasets.__version__,
+        "lightning": lightning.__version__,
+        "commit": commit,
+        "tracked_changes": bool(dirty),
+        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+    }
+
+
+def _write(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n")
+
+
+# --- Subsets --------------------------------------------------------------------
+
+
+def subsets() -> dict[str, Any]:
+    """The validation, training and test rows (drawn once, then read back)."""
+    path = OUT / "subsets.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    from huggingface_hub import HfApi, RepoFile
+
+    edges = DATA["rating_edges"]
+    train_ratings = list(_split("train")[DATA["rating_column"]])
+    test_ratings = list(_split("test")[DATA["rating_column"]])
+    validation = balanced_subset(
+        train_ratings,
+        DATA["validation_puzzles"],
+        edges=edges,
+        generator=torch.Generator().manual_seed(DATA["validation_subset_seed"]),
+    )
+    training = {
+        str(seed): balanced_subset(
+            train_ratings,
+            DATA["train_puzzles"],
+            edges=edges,
+            exclude=validation,
+            generator=torch.Generator().manual_seed(seed),
+        )
+        for seed in CONFIG["training"]["seeds"]
+    }
+    test = balanced_subset(
+        test_ratings,
+        DATA["test_puzzles"],
+        edges=edges,
+        generator=torch.Generator().manual_seed(DATA["test_subset_seed"]),
+    )
+    files = HfApi().get_paths_info(
+        DATA["repo_id"],
+        ["train.csv", "test.csv"],
+        revision=DATA["revision"],
+        repo_type="dataset",
+    )
+    value = {
+        "validation": validation,
+        "training": training,
+        "test": test,
+        "rows": {"train": len(train_ratings), "test": len(test_ratings)},
+        "files_sha256": {
+            f.path: f.lfs.sha256
+            for f in files
+            if isinstance(f, RepoFile) and f.lfs is not None
+        },
+    }
+    _write(path, value)
+    return value
+
+
+# --- Training -------------------------------------------------------------------
+
+
+def _model(seed: int) -> DiffusionLanguageModel:
+    options = dict(CONFIG["model"])
+    torch.manual_seed(derive_seed("init", seed))
+    return DiffusionLanguageModel(mdlm_config(**options))
+
+
+class _Examples(torch.utils.data.Dataset):
+    def __init__(self, examples: list[dict[str, str]]) -> None:
+        self.examples = examples
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def __getitem__(self, index: int) -> dict[str, str]:
+        return self.examples[index]
+
+
+def train(seed: int) -> None:
+    import lightning as L
+    from lightning.pytorch.loggers import CSVLogger
+
+    from dlmkit.training import DiffusionLanguageModule, EMACallback
+
+    settings = CONFIG["training"]
+    rows = subsets()["training"][str(seed)]
+    chosen = _split("train").select(rows)
+    examples = [
+        {"puzzle": q, "solution": a}
+        for q, a in zip(
+            chosen[DATA["puzzle_column"]], chosen[DATA["solution_column"]], strict=True
+        )
+    ]
+    collator = SudokuCollator(
+        symmetry_probability=DATA["symmetry_probability"],
+        generator=torch.Generator().manual_seed(derive_seed("augment", seed)),
+    )
+    loader = torch.utils.data.DataLoader(
+        _Examples(examples),
+        batch_size=settings["batch_size"],
+        shuffle=True,
+        drop_last=True,
+        generator=torch.Generator().manual_seed(derive_seed("order", seed)),
+        collate_fn=collator,
+    )
+    model = _model(seed)
+    module = DiffusionLanguageModule(
+        model,
+        seed=seed,
+        learning_rate=settings["learning_rate"],
+        weight_decay=settings["weight_decay"],
+        betas=tuple(settings["betas"]),
+        warmup_steps=settings["warmup_steps"],
+    )
+    ema = EMACallback(settings["ema_decay"])
+    max_steps = settings["max_steps"]
+    every = max_steps // settings["checkpoints"]
+    directory = OUT / f"seed{seed}"
+
+    class SaveAverage(L.Callback):
+        def on_train_batch_end(
+            self,
+            trainer: L.Trainer,
+            pl_module: L.LightningModule,
+            outputs: Any,
+            batch: Any,
+            batch_idx: int,
+        ) -> None:
+            step = trainer.global_step
+            if step % every == 0:
+                with ema.ema_weights(pl_module):
+                    model.save_pretrained(directory / f"step{step:07d}")
+
+    torch.set_float32_matmul_precision("high")
+    trainer = L.Trainer(
+        max_steps=max_steps,
+        accelerator="gpu",
+        devices=1,
+        precision=settings["precision"],
+        gradient_clip_val=settings["gradient_clip_val"],
+        callbacks=[ema, SaveAverage()],
+        logger=CSVLogger(directory, name="logs", version=""),
+        log_every_n_steps=100,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    start = time.perf_counter()
+    trainer.fit(module, train_dataloaders=loader)
+    wall = time.perf_counter() - start
+    _write(
+        directory / "train.json",
+        {
+            "seed": seed,
+            "steps": trainer.global_step,
+            "wall_seconds": wall,
+            "parameters": sum(p.numel() for p in model.parameters()),
+            "last_loss": float(trainer.callback_metrics["train/loss"]),
+            "versions": _versions(),
+        },
+    )
+
+
+# --- Evaluation -----------------------------------------------------------------
+
+
+def _settings() -> dict[str, tuple[str, Sampler]]:
+    settings: dict[str, tuple[str, Sampler]] = {}
+    evaluation = CONFIG["evaluation"]
+    for steps in evaluation["vanilla_steps"]:
+        settings[f"vanilla-{steps}"] = (
+            "vanilla",
+            MaskedAncestralSampler(LinearTimeGrid(steps, t_end=0.0)),
+        )
+    for rule in evaluation["adaptive_rules"]:
+        for steps in evaluation["adaptive_steps"]:
+            settings[f"{rule}-{steps}"] = (
+                rule,
+                ConfidenceUnmaskingSampler(steps, confidence=rule),
+            )
+    return settings
+
+
+def _nfe_per_puzzle(task: SudokuInfilling, name: str) -> float:
+    steps = int(name.rsplit("-", 1)[1])
+    if name.startswith("vanilla"):
+        return float(steps)
+    free = [p.count("0") for p in task.puzzles]
+    return sum(len(reveal_counts(n, steps)) for n in free) / len(free)
+
+
+def _run(model: Any, task: SudokuInfilling, sampler: Sampler) -> dict[str, Any]:
+    device = torch.device("cuda")
+    generator = torch.Generator(device).manual_seed(
+        CONFIG["evaluation"]["generator_seed"]
+    )
+    start = time.perf_counter()
+    result = evaluate(
+        model,
+        task,
+        generator=generator,
+        sampler=sampler,
+        batch_size=CONFIG["evaluation"]["batch_size"],
+        device=device,
+    )
+    seconds = time.perf_counter() - start
+    solved = [row["solved"] for row in result.per_example]
+    record = result.to_dict()
+    record.pop("per_example")
+    record["solved_count"] = int(sum(solved))
+    record["num_puzzles"] = len(solved)
+    record["seconds"] = seconds
+    return record
+
+
+def _task(split: str, rows: list[int]) -> SudokuInfilling:
+    return SudokuInfilling.from_hub(
+        DATA["repo_id"],
+        revision=DATA["revision"],
+        split=split,
+        puzzle_column=DATA["puzzle_column"],
+        solution_column=DATA["solution_column"],
+        rows=rows,
+        dataset_options={"features": _features()},
+    )
+
+
+def _best(
+    scores: dict[tuple[str, str], int], names: list[str]
+) -> tuple[str, str] | None:
+    """The highest validation count; ties go to the later checkpoint, then to
+    the fewer steps."""
+    candidates = [key for key in scores if key[1] in names]
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda key: (scores[key], key[0], -int(key[1].rsplit("-", 1)[1])),
+    )
+
+
+def evaluate_seed(seed: int) -> None:
+    rows = subsets()
+    validation = _task("train", rows["validation"])
+    test = _task("test", rows["test"])
+    settings = _settings()
+    directory = OUT / f"seed{seed}"
+    checkpoints = sorted(p.name for p in directory.glob("step*"))
+    scores: dict[tuple[str, str], int] = {}
+    for checkpoint in checkpoints:
+        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).cuda()
+        for name, (_, sampler) in settings.items():
+            scores[checkpoint, name] = _run(model, validation, sampler)["solved_count"]
+    families = {
+        "vanilla": [n for n, (kind, _) in settings.items() if kind == "vanilla"],
+        "adaptive": [n for n, (kind, _) in settings.items() if kind != "vanilla"],
+        **{
+            rule: [n for n, (kind, _) in settings.items() if kind == rule]
+            for rule in CONFIG["evaluation"]["adaptive_rules"]
+        },
+    }
+    selected = {family: _best(scores, names) for family, names in families.items()}
+    final = checkpoints[-1]
+    fixed = {f"fixed-{n}": (final, n) for n in settings if n.endswith("-50")}
+    runs = {key: key for key in {*selected.values(), *fixed.values()} if key}
+    tests: dict[str, Any] = {}
+    for checkpoint, name in sorted(runs):
+        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).cuda()
+        record = _run(model, test, settings[name][1])
+        record["nfe_per_puzzle"] = _nfe_per_puzzle(test, name)
+        tests[f"{checkpoint}/{name}"] = record
+    _write(
+        RECORDS / f"seed{seed}.json",
+        {
+            "seed": seed,
+            "training": json.loads((directory / "train.json").read_text()),
+            "validation_solved": {f"{c}/{n}": v for (c, n), v in scores.items()},
+            "validation_puzzles": len(validation.puzzles),
+            "selected": {f: f"{k[0]}/{k[1]}" for f, k in selected.items() if k},
+            "fixed_settings_at_the_last_checkpoint": {
+                f: f"{k[0]}/{k[1]}" for f, k in fixed.items()
+            },
+            "test": tests,
+            "subsets": {
+                "training_rows_sha256": _sha(rows["training"][str(seed)]),
+                "validation_rows_sha256": _sha(rows["validation"]),
+                "test_rows_sha256": _sha(rows["test"]),
+                "files_sha256": rows["files_sha256"],
+                "rows": rows["rows"],
+            },
+            "evaluation_versions": _versions(),
+        },
+    )
+
+
+def _sha(values: list[int]) -> str:
+    import hashlib
+
+    return hashlib.sha256(
+        json.dumps(values, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+# --- Summary --------------------------------------------------------------------
+
+
+def summarize() -> None:
+    bands = CONFIG["acceptance"]
+    records = [json.loads(p.read_text()) for p in sorted(RECORDS.glob("seed*.json"))]
+    summary: dict[str, Any] = {"seeds": [r["seed"] for r in records], "families": {}}
+    for family, band in bands.items():
+        counts = []
+        for record in records:
+            key = record["selected"][family]
+            test = record["test"][key]
+            counts.append(
+                {
+                    "seed": record["seed"],
+                    "selected": key,
+                    "solved": test["solved_count"],
+                    "puzzles": test["num_puzzles"],
+                    "nfe_per_puzzle": test["nfe_per_puzzle"],
+                }
+            )
+        rates = [100 * c["solved"] / c["puzzles"] for c in counts]
+        mean = sum(rates) / len(rates)
+        summary["families"][family] = {
+            "per_seed": counts,
+            "mean_solve_rate_percent": mean,
+            "band_percent": [band["low"], band["high"]],
+            "target_percent": band["target"],
+            "within_band": band["low"] <= mean <= band["high"],
+        }
+    _write(RECORDS / "summary.json", summary)
+    print(json.dumps(summary, indent=1))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "command", choices=["subsets", "train", "evaluate", "summarize"]
+    )
+    parser.add_argument("--seed", type=int)
+    args = parser.parse_args()
+    if args.command == "subsets":
+        value = subsets()
+        print(json.dumps({k: value[k] for k in ("rows", "files_sha256")}))
+    elif args.command == "train":
+        train(args.seed)
+    elif args.command == "evaluate":
+        evaluate_seed(args.seed)
+    else:
+        summarize()
+    sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
