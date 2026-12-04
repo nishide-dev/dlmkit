@@ -344,16 +344,18 @@ def test_padding_may_hold_the_mask_token(family: str) -> None:
 
 @pytest.mark.parametrize("family", ["llada", "dream"])
 def test_the_output_counts_the_masks_left(family: str) -> None:
+    # A model that chooses the mask token everywhere leaves every generated
+    # position masked, which both forms report.
     model = _MaskEverywhere(MODELS[family]())
     sampler = (
         LLaDASampler(4)
         if family == "llada"
         else DreamSampler(4, algorithm="maskgit_plus", temperature=0.0)
     )
-    for runner in (sampler, StepSampler(sampler.scheduler(model.inner))):
-        target = model if runner is sampler else model.inner
-        out = _sample(runner, target, 0)
+    for runner in (sampler, StepSampler(sampler.scheduler(model))):
+        out = _sample(runner, model, 0)
         assert out.num_masked is not None
+        assert out.num_masked.tolist() == [SEQ_LEN - 5] * 3
         assert torch.equal(out.num_masked, (out.tokens[:, 5:] == MASK).sum(-1))
     plain = _sample(sampler, MODELS[family](), 0)
     assert plain.num_masked is not None
