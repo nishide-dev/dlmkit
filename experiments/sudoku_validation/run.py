@@ -431,6 +431,58 @@ def _sha(values: list[int]) -> str:
     ).hexdigest()
 
 
+# --- Breakdown by difficulty (after the judgement) -------------------------------
+
+
+def breakdown(seed: int) -> None:
+    """Re-run the selected test settings of a seed and count the solved
+    puzzles per rating bucket. A diagnostic written after the results; it
+    does not enter the judgement, and checks that the counts reproduce."""
+    rows = subsets()
+    record = json.loads((RECORDS / f"seed{seed}.json").read_text())
+    test = _task("test", rows["test"])
+    ratings = list(_split("test").select(rows["test"])[DATA["rating_column"]])
+    edges = DATA["rating_edges"]
+    buckets = [sum(r >= e for e in edges[1:]) for r in ratings]
+    settings = _settings()
+    out: dict[str, Any] = {"seed": seed, "rating_edges": edges, "settings": {}}
+    for family in ("vanilla", "adaptive"):
+        key = record["selected"][family]
+        checkpoint, name = key.split("/")
+        model = DiffusionLanguageModel.from_pretrained(
+            OUT / f"seed{seed}" / checkpoint
+        ).to(_device())
+        device = _device()
+        result = evaluate(
+            model,
+            test,
+            generator=torch.Generator(device).manual_seed(
+                CONFIG["evaluation"]["generator_seed"]
+            ),
+            sampler=settings[name][1],
+            batch_size=CONFIG["evaluation"]["batch_size"],
+            device=device,
+        )
+        solved = [int(row["solved"]) for row in result.per_example]
+        per_bucket = [
+            {
+                "puzzles": sum(1 for b in buckets if b == k),
+                "solved": sum(
+                    s for s, b in zip(solved, buckets, strict=True) if b == k
+                ),
+            }
+            for k in range(len(edges))
+        ]
+        out["settings"][key] = {
+            "family": family,
+            "solved": sum(solved),
+            "recorded_solved": record["test"][key]["solved_count"],
+            "per_bucket": per_bucket,
+        }
+    _write(RECORDS / f"breakdown-seed{seed}.json", out)
+    print(json.dumps(out, indent=1))
+
+
 # --- Summary --------------------------------------------------------------------
 
 
@@ -468,7 +520,8 @@ def summarize() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "command", choices=["subsets", "train", "evaluate", "summarize"]
+        "command",
+        choices=["subsets", "train", "evaluate", "breakdown", "summarize"],
     )
     parser.add_argument("--seed", type=int)
     parser.add_argument(
@@ -485,6 +538,8 @@ def main() -> None:
         train(args.seed, args.max_steps)
     elif args.command == "evaluate":
         evaluate_seed(args.seed, args.records)
+    elif args.command == "breakdown":
+        breakdown(args.seed)
     else:
         summarize()
     sys.stdout.flush()
