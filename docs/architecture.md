@@ -786,3 +786,117 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーも一致を確かめた(段 3)。評価の指標、採点器、比較の規則、詰め方の規則も一致を確かめた(段 6。7 節)。公開モデルの移植と配布元のネットワークとの一致は 5 節
 
 以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準、確かめた記録は `docs/validation.md` にある。段 2 では、小さなモデルの 12 通りすべてで、ネットワークの生の出力、予測、表現、損失と指標がビット単位で一致し、公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)でも、ネットワークの出力と予測がビット単位で一致した。段 3 では、小さなモデルの 12 通りで記録したすべてのサンプラー(41 組)のトークン、NFE、呼び出しの時刻、連続の手法の最後の状態、その後の生成器が、ループを持つ形でも1ステップの形でもビット単位で一致し、以前の実装が拒んだ組み合わせ(41 組)はサンプリングの開始の時に拒まれた。公開の重みの短いサンプルも、手元でビット単位で一致した。
+
+## 11. エコシステムとの対応
+
+状態: 説明(新しく作るものは無い)
+
+DLMKit の名前と形を、transformers、Diffusers、Lightning、torch の近いものと並べる。働きが似ていても形が違うもの、名前が同じでも意味が違うものを、利用者が取り違えないように書く。対応は、transformers 5.26、Diffusers 0.43、Lightning 2.6、torch 2.15 のソースで確かめた。
+
+### 過程と、Diffusers の `add_noise` と `step`
+
+Diffusers のスケジューラー(`SchedulerMixin`)は、1つのオブジェクトに、前向きに雑音を加えること(`add_noise(original_samples, noise, timesteps)`)と、逆向きの1ステップ(`step(model_output, timestep, sample)`)と、ノイズのスケジュール(設定の `num_train_timesteps`、`beta_schedule` など)を持つ。DLMKit は、これを分けて持つ。
+
+- 過程(`dlmkit.processes`): 前向きの `corrupt(x0, t, generator=...)` と、事前分布の `sample_prior`。`add_noise` は呼び手が引いた雑音を受け取るが、`corrupt` は渡された生成器から自分で引く。吸収の拡散では、雑音は足すテンソルではなく、各トークンを隠すかどうかの抽選だからである。
+- スケジュール(`dlmkit.schedules`): 過程が持つ部品。学習の時刻の分布と、推論の時刻の格子も、ここにある(2 節)。
+- 逆向きのステップ: サンプラーと、その1ステップの形(4 節)。1ステップの形は、Diffusers のスケジューラーの逆向きの部分(`set_timesteps`、`timesteps`、`step(...).prev_sample`)に形を合わせてあり、前向きの過程は持たない。
+
+Diffusers のテキストのスケジューラー(`BlockRefinementScheduler`、`DiscreteDDIMScheduler`、`EntropyBoundScheduler`)も `step` を持つ。`add_noise` を持つのは `BlockRefinementScheduler` だけで、その引数(注意のマスク、プロンプトとブロックの長さ、マスクのトークン、生成器)は、画像のスケジューラーのものと違う。
+
+### 時刻と、Diffusers の整数の timestep
+
+DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timesteps` で受け取る(3 節)。Diffusers の timestep は整数の添字で、その意味はスケジューラーごとに決まる。
+
+| スケジューラー | timestep | DLMKit の時刻との関係 |
+|---|---|---|
+| `DDPMScheduler` | 学習の格子 `0, ..., num_train_timesteps − 1`(既定 1000)の添字。推論では、選んだ添字を減る順に回る | 大きいほど雑音が多い点は同じ。連続の時刻とは、格子の上のスケジュールの値(`alphas_cumprod`)を通してしか対応しない |
+| `BlockRefinementScheduler` | ブロックの中のステップの添字で、`num_inference_steps − 1` から 0 へ減る | 時刻を表さない |
+| `DiscreteDDIMScheduler` | 0 から `num_inference_steps − 1` へ増える添字。添字 `i` を `alpha = i/n`(線形の予定)と読む | DLMKit の向きでは `t = 1 − i/n` |
+| `EntropyBoundScheduler` | 0 から `num_inference_steps − 1` へ増える添字 | 時刻の予定を持たない |
+
+DLMKit の1ステップの形の `timesteps` は、DLMKit の時刻(浮動小数点の `t`、減る順)そのものである。Diffusers のスケジューラーで DLMKit のモデルを回すときの時刻の決め方は、8 節の「Diffusers との橋渡し」にある。
+
+### パラメータ化と `prediction_type`
+
+Diffusers の連続のスケジューラーは、ネットワークの出力の意味を設定の `prediction_type`(`"epsilon"`、`"sample"`、`"v_prediction"`)で選び、`step` の中で `x_0` に直す。DLMKit では、これがパラメータ化という部品で、スケジューラーではなくモデルの側にある(`model.predict` がネットワークの出力に当てる)。サンプラーと目的関数は、パラメータ化が埋めた予測の欄だけを読むので、同じサンプラーが別のパラメータ化のモデルを回せる。
+
+| DLMKit のパラメータ化(埋める欄) | `prediction_type` | 備考 |
+|---|---|---|
+| `X0Prediction`(`x0`) | `"sample"` | 出力がそのまま `x_0` |
+| `VelocityPrediction`(`x0`) | `"v_prediction"` の定数倍 | 出力は速度 `u = dx_t/dt`。分散を保つスケジュールでは、Salimans と Ho の v の定数倍(`u = D v`。余弦のスケジュールで `D = π/2`)。線形のスケジュールでは、rectified flow と flow matching の速度の符号を変えたもの(時刻の向きが逆のため) |
+| (無い) | `"epsilon"` | 雑音を予測するパラメータ化は、まだ無い |
+| `SUBSParameterization`(`log_probs`)、`SoftmaxParameterization`(`log_probs` と `logits`) | (無い) | Diffusers のテキストのスケジューラーは、`step` の `model_output` に生のロジットを受け取り、パラメータ化の選択肢を持たない |
+| `LogScoreParameterization`(`log_score`) | (無い) | SEDD のスコア |
+
+### 目的関数と、transformers の `loss/`
+
+transformers の `transformers.loss` は、モデルの出力とラベルから損失を計算する、状態を持たない関数の集まりである(`ForCausalLMLoss(logits, labels, vocab_size, ...)`、`ForMaskedLMLoss` など)。どの関数を使うかは、モデルのクラスの名前から決まり(`...ForCausalLM` なら `"ForCausalLM"`。`PreTrainedModel.loss_type` と `loss_function`)、関数はモデルを呼ばない。モデルが `forward` で出力を計算した後に、その出力を受け取るだけである。
+
+DLMKit の目的関数(`dlmkit.objectives`)は、これとは役割が違う。設定(時刻の分布、重み付けなど)を持つ部品で、登録名と引数で `config.json` に書かれ、`model.swap(objective=...)` で1行で差し替えられる。そして、損失を計算するために自分でモデルを呼ぶ: 時刻を引き、過程で雑音を加え(どちらも渡された生成器から)、`model.predict` で予測し、損失を返す(2 節の「目的関数がモデルに求めるもの」)。拡散の学習では、損失を決めるのは出力の後の計算だけではなく、どの時刻でどう壊した入力をモデルに見せるかであり、ELF のように1回の損失で何度も予測する手法もあるからである。そのため、DLMKit の損失を `transformers.loss` の関数として登録したり、`loss_function` で差し替えたりはしない。組み立てたモデルの `forward` が目的関数を呼び、`loss` を返す(3 節)。
+
+### 長さとプロンプトの名前
+
+| DLMKit(`sampler.sample`) | 意味 | 近い名前 |
+|---|---|---|
+| `seq_len` | キャンバス全体の長さ(プロンプトを含む)。接頭のプロンプト `[B, P]` なら、生成する位置は `seq_len − P` | transformers の `generate` の `max_length`(全体)。生成する数で数える名前は、`generate` と Dream の `diffusion_generate` の `max_new_tokens`、LLaDA の `generate` と Diffusers の `LLaDA2Pipeline` の `gen_length`、lm-evaluation-harness の `max_gen_toks` |
+| `prompt_ids` | 固定するトークン。接頭(`[B, P]`)か、`prompt_mask` とともにキャンバス全体(`[B, L]`) | transformers の `generate` と `LLaDA2Pipeline` の `input_ids`、LLaDA の `generate` の `prompt`、Dream の `diffusion_generate` の `inputs`。どれも接頭のプロンプトで、キャンバスのどこにでも位置を固定する形は無い |
+| `attention_mask` | プロンプトの詰め物(左詰め)の印 | 同じ名前で、同じ意味(トークナイザーが返すもの) |
+
+生成する数ではなく全体の長さで指定するのは、位置を固定した穴埋め(数独など)と接頭のプロンプトを、同じキャンバスの形で表すためである。`max_new_tokens` の `n` は、`seq_len = P + n` にする。
+
+### 登録の形と、`_class_name`、`_target_`
+
+DLMKit の部品の設定は `{"type": "<登録名>", **引数}` で、どの深さにも入れ子にできる(2 節の「登録表」)。`from_config` は、登録名が指すクラスを作る。似た仕組みが2つある。
+
+- Diffusers の `ConfigMixin` は、設定の JSON にクラスの名前 `_class_name` を書く。作るクラスは呼び手が選び(`SomeScheduler.from_config(config)` は、`_class_name` が別のクラスでも `SomeScheduler` を作る。スケジューラーの取り替えに使われる)、パイプラインでは `model_index.json` がライブラリとクラスの名前で部品を指す。設定の中に別の部品を入れ子にはしない。
+- Hydra の `_target_` は、呼び出すものの import のパスで、`hydra.utils.instantiate` がそれを import して呼ぶ。
+
+DLMKit が `type` に登録名を使うのは、保存した `config.json` から作れるものを、登録したクラスだけに限るためである(設定のファイルが任意の import のパスを指せない)。組み込みの名前は予約されていて、利用者の部品は、それを登録するモジュールを import した後に読める。
+
+### 部品が `nn.Module` である理由
+
+過程、スケジュール、パラメータ化、目的関数は `torch.nn.Module` である(学習の時刻の分布、推論の時刻の格子、サンプラー、1ステップの形は違う)。組み立てたモデルは、過程、パラメータ化、目的関数を直下の子に持つ。そのため、`model.to(...)`、`model.train()` と `model.eval()`(サンプラーの `sampling_mode` を含む)、フック(パラメータ化と目的関数は `nn.Module.__call__` を通して呼ばれる)が、部品にも届く。利用者の部品は、パラメータやバッファ(学習するスケジュールなど)を持てて、それはモデルの状態辞書に入り、モデルと一緒に保存され、装置を移る。組み込みの部品は何も持たないので、状態辞書には現れない(3 節)。Diffusers のスケジューラー(`SchedulerMixin` と `ConfigMixin`)と transformers の損失の関数は `nn.Module` ではない。
+
+### 学習の補助と、Lightning と torch の同名のもの
+
+| DLMKit | 近いもの | 違い |
+|---|---|---|
+| `EMACallback(decay=0.9999)`(`dlmkit.training`、Lightning の `Callback`) | Lightning の `EMAWeightAveraging(decay=0.999)`(`lightning.pytorch.callbacks`。torch の `AveragedModel` の上に作られている) | `EMAWeightAveraging` はモデルの写しをモデルの型のまま持ち(既定でバッファも平均する)、検証の間だけ平均を入れ、学習の終わりに平均をモデルに写す。`EMACallback` は、パラメータの平均だけを float32(float64 の値は float64)で持ち(バッファは写すだけ)、検証、`test`、`predict` の間だけ平均を入れ、学習の重みに戻す。平均の重みで保存するときは `ema_weights` を使う(8 節)。float32 で持つのは、bf16 では `decay` が 0.9999 のとき更新が丸めで消えるからである |
+| `Muon`(`dlmkit.training`)と `muon_param_groups` | torch の `torch.optim.Muon` | `torch.optim.Muon` は 2 次元のパラメータだけを受け付け(ほかは `ValueError`)、分離した weight decay(既定 0.1)を持つ。DLMKit の `Muon` は、1つの最適化器の中で、行列に Muon、ほかのパラメータに Nesterov の Adam を当てる(群ごとの `"rule"`)。weight decay は無く、任意で全体の勾配のノルムを最適化器の中でクリップする(`max_grad_norm`) |
+| `max_grad_norm`(`Muon` と、`DiffusionLanguageModule(optimizer="muon")` の引数) | transformers の `TrainingArguments.max_grad_norm`(既定 1.0) | `TrainingArguments.max_grad_norm` は、`Trainer` のどの最適化器の学習でも、`Trainer` が勾配をクリップする。DLMKit の `max_grad_norm` は Muon のときだけ効き、最適化器のステップの中で、勾配(`param.grad`)を変えずにクリップする。Lightning のモジュールで AdamW を使うときは、Lightning の `Trainer` の `gradient_clip_val` でクリップする(Muon と `gradient_clip_val` の併用は拒む)。transformers の `Trainer` で DLMKit のモデルを学習するときは、`TrainingArguments.max_grad_norm` がそのまま効く |
+
+### 生成器は1つ
+
+サンプラー、1ステップの形、評価の `evaluate` は、`torch.Generator` を1つだけ受け取り、すべての乱数をそこから順に引く。Diffusers の画像のパイプライン(`DDPMPipeline` など)は、バッチの各標本に1つずつの生成器のリストも受け取るが、DLMKit はリストを受け取らない(`TypeError`)。1つの列から引くので、結果はバッチの組み方に依る(同じ行でも、別のバッチで引けば別の乱数になる)。公開モデルの生成のルーチンを再現するサンプラーは、ルーチンと同じ順に1つの列から引くことで、同じトークンになる(5 節)。Diffusers の `LLaDA2Pipeline` も、生成器を1つだけ受け取る。
+
+### 「time sampler」と「sampler」
+
+- サンプラー(sampler、`dlmkit.samplers` の `Sampler`): 学習したモデルから生成するループ。モデルの外にある(4 節)。
+- 時刻の分布(time sampler、`dlmkit.schedules` の `TimeSampler`): 学習で、目的関数が損失のための時刻を引く分布(`uniform_time`、`logit_normal_time`、`discrete_time`)。目的関数の引数 `time_sampler` で、生成とは関係しない。推論の時刻の格子は `TimeGrid` で、サンプラーの引数 `time_grid` である。
+- Diffusers の「scheduler」に当たるのは、DLMKit の1ステップの形(`StepScheduler`)である。DLMKit は「scheduler」を、ノイズのスケジュール(`dlmkit.schedules` の `*Schedule`)の意味では使わない。
+
+### LLaDA と Dream のサンプラーの引数
+
+`LLaDASampler` と `DreamSampler`(5 節)の引数と、配布元の生成のルーチンの引数の対応である。名前は、配布元のコード(LLaDA の GitHub の `generate.py` の `generate`、Dream の重みのリポジトリの `generation_utils.py` の `diffusion_generate`)で確かめた。DLMKit の名前は、ほかのサンプラーとそろえた(ステップ数は `num_steps`、略さない名前)。
+
+| `LLaDASampler` | LLaDA の `generate` | 備考 |
+|---|---|---|
+| `num_steps`(既定 128) | `steps`(128) | |
+| `block_length`(既定 `None`: 生成する位置の全体を1つのブロック) | `block_length`(128。`gen_length` の既定と同じなので、既定では1つのブロック) | |
+| `temperature` | `temperature` | |
+| `remasking` | `remasking` | 同じ値(`"low_confidence"`、`"random"`) |
+| `cfg_scale` | `cfg_scale` | |
+| `seq_len` − プロンプトの長さ | `gen_length` | 上の「長さとプロンプトの名前」 |
+| `prompt_ids`、`attention_mask` | `prompt`、`attention_mask` | |
+| 過程の `mask_token_id`(モデルの設定) | `mask_id` | サンプラーの引数ではない |
+
+| `DreamSampler` | Dream の `diffusion_generate` | 備考 |
+|---|---|---|
+| `num_steps`(既定 512) | `steps`(512) | |
+| `eps` | `eps` | |
+| `algorithm` | `alg` | 同じ値(`"origin"`、`"maskgit_plus"`、`"topk_margin"`、`"entropy"`) |
+| `algorithm_temperature` | `alg_temp` | |
+| `temperature`、`top_p`、`top_k` | `temperature`、`top_p`、`top_k` | 既定は、ルーチンが実際に使う値(5 節) |
+| `seq_len` − プロンプトの長さ | `max_new_tokens`(または `max_length` − プロンプトの長さ) | |
+| `prompt_ids`、`attention_mask` | `inputs`、`attention_mask` | |
+| 過程の `mask_token_id`(モデルの設定) | 生成の設定の `mask_token_id` | サンプラーの引数ではない |

@@ -74,6 +74,18 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 
 テストは、Diffusers の `LLaDA2Pipeline` と組み込みのスケジューラーをそのまま動かし、harness の `simple_evaluate` を、テストの中で定義した小さな課題で動かす。どちらのコードもリポジトリには入れない。
 
+## エコシステムとの対応(architecture.md の 11 節)で読んだもの
+
+名前、署名、既定値と振る舞いを確かめるためだけに読んだ。コードは取り込んでいない。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| transformers(5.26.0) | `trainer.py` の `prediction_step`(評価の損失を計算する条件)、`utils/generic.py` の `find_labels`、`can_return_loss`、`can_return_tuple`、`loss/loss_utils.py` の `LOSS_MAPPING` と `ForCausalLMLoss` の署名、`modeling_utils.py` の `loss_type` と `loss_function`、`TrainingArguments.max_grad_norm` の既定値 | Apache-2.0 | パッケージのメタデータ |
+| Diffusers(0.43.0) | `schedulers/scheduling_ddpm.py`(`add_noise`、`prediction_type`、`timesteps`)、テキストの3つのスケジューラーの `timesteps` と `add_noise` の有無、`DiscreteDDIMScheduler` の添字と `alpha` の対応、`configuration_utils.py` の `from_config`(`_class_name` の扱い)、`pipelines/ddpm/pipeline_ddpm.py` と `pipelines/llada2/pipeline_llada2.py` の `__call__` の引数 | Apache-2.0 | パッケージのメタデータと、リポジトリの `LICENSE` |
+| Lightning(2.6.6) | `lightning/pytorch/callbacks/weight_averaging.py`(`WeightAveraging`、`EMAWeightAveraging` の引数とフック) | Apache-2.0 | パッケージのメタデータ |
+| torch(2.15.0) | `torch/optim/_muon.py`(`Muon` の引数と、2 次元でないパラメータの扱い)、`torch/optim/swa_utils.py` の `AveragedModel` の `use_buffers` | 複合(Apache-2.0、BSD-3-Clause など) | パッケージのメタデータの `License-Expression` |
+| LLaDA の `generate.py` と Dream の `generation_utils.py`(段 5 で読んだものと同じファイルの手元の写し。Dream は Base-7B のリポジトリのもの) | `generate` と `diffusion_generate` の引数の名前と既定値、`DreamGenerationConfig` の欄の名前 | 段 5 の表のとおり | 段 5 の表のとおり |
+
 ## 数式と、重みを持たない部品の出典
 
 `dlmkit.functional`、`dlmkit.processes`、`dlmkit.schedules`、`dlmkit.parameterizations`、`dlmkit.objectives` は、DLMKit の以前の社内の試作(同じ作者による、このプロジェクト自身のコード)の版 v0.5.0 から移した。そのコードは論文の数式から書かれており、出典は各 docstring にある。離散拡散の数式の照合は [discrete-diffusion.md](discrete-diffusion.md) の 1 節に、読んだ論文と版とともにある。
