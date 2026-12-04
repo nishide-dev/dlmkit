@@ -212,7 +212,7 @@ def test_the_golden_fixture_uses_one_thread(
     assert golden_case("mdlm_ddit").name == "mdlm_ddit"
 
 
-def test_an_unknown_published_name_fails_and_an_absent_file_skips(
+def test_an_unknown_published_name_fails_and_an_absent_file_skips_until_configured(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     for value in ("", str(tmp_path)):
@@ -221,7 +221,9 @@ def test_an_unknown_published_name_fails_and_an_absent_file_skips(
             golden.published_or_skip("sedd-smal")
         with pytest.raises(KeyError):
             golden.load_published("sedd-smal")
-        with pytest.raises(pytest.skip.Exception):
+        # Unconfigured: skipped. Configured but the file is missing: failed.
+        expected = pytest.skip.Exception if not value else pytest.fail.Exception
+        with pytest.raises(expected):
             golden.published_or_skip("mdlm-owt")
         with pytest.raises(LookupError):
             golden.load_published("mdlm-owt")

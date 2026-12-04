@@ -157,8 +157,9 @@ The fixtures `golden_case` and `published_golden` set one intra-op thread for
 the test that uses them and restore the earlier count afterwards. (The CI
 workers already run with one thread: the root `conftest.py` gives each of the
 24 workers `24 // 24 = 1`.) An unknown case or model name raises `KeyError`
-in both fixtures; only a known published model whose file is not available
-skips.
+in both fixtures. A known published model whose file is not available skips
+while `DLMKIT_GOLDEN_PUBLISHED` is unset (or the model was never generated);
+once the variable is set, a missing file fails the test.
 
 What was measured (all on x86-64 CPUs):
 

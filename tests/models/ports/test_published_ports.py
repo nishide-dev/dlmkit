@@ -7,9 +7,10 @@ are not distributed; ``DLMKIT_PORT_WEIGHTS`` names a directory with one
 subdirectory per model, named as in ``dlmkit.models.conversion.PORTS``
 (``llada-8b-instruct``, ``dream-v0-instruct-7b``), each holding the published
 repository's files at the revision of the references. Without it the tests
-are skipped. The GPU tests run in bfloat16 on the first visible CUDA device
-(select one with ``CUDA_VISIBLE_DEVICES``) and are skipped without one; the
-CPU tests run in float32 with one intra-op thread.
+are skipped; with it set, a missing model directory fails. The GPU tests run
+in bfloat16 on the first visible CUDA device (select one with
+``CUDA_VISIBLE_DEVICES``) and are skipped without one; the CPU tests run in
+float32 with one intra-op thread.
 
 The comparison is bitwise (the SHA-256 of the whole logits tensor). It holds
 in the environment the references were recorded in (the torch release of
@@ -45,7 +46,8 @@ def _weights(name: str) -> Path:
         pytest.skip(f"{WEIGHTS_VARIABLE} is not set (the published weights)")
     path = Path(directory).expanduser() / name
     if not (path / "config.json").is_file():
-        pytest.skip(f"{name} is not in {WEIGHTS_VARIABLE}")
+        # Configured but incomplete: a failure, not a run without comparisons.
+        pytest.fail(f"{name}/config.json is not in {WEIGHTS_VARIABLE} ({directory})")
     return path
 
 
@@ -87,9 +89,16 @@ def _compare(model: DiffusionLMModel, reference: dict[str, Any], device: str) ->
                 if shift is not None:
                     network.config.shift_logits = shift
             if shift:
+                # Shifted by one, but for each row's first valid position,
+                # which keeps its own output.
                 shifted = network(input_ids=ids, attention_mask=valid).logits
-                assert torch.equal(shifted[:, :1], logits[:, :1])
-                assert torch.equal(shifted[:, 1:], logits[:, :-1])
+                rows = (
+                    torch.ones_like(ids, dtype=torch.bool) if valid is None else valid
+                )
+                for row in range(ids.shape[0]):
+                    first = int(rows[row].int().argmax())
+                    assert torch.equal(shifted[row, first], logits[row, first])
+                    assert torch.equal(shifted[row, first + 1 :], logits[row, first:-1])
             expected = reference["logits"][case]
             assert list(logits.shape) == expected["shape"]
             assert str(logits.dtype).removeprefix("torch.") == expected["dtype"]

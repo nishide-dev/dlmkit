@@ -19,11 +19,12 @@ Usage, with that environment's interpreter in isolated mode::
         --output tests/models/ports/references
 
 ``--mode gpu`` runs every case in bfloat16 on the first visible GPU (select one
-with ``CUDA_VISIBLE_DEVICES``); ``--mode cpu`` runs the two short cases in
-float32 on the CPU with one intra-op thread. The output is a small JSON file
-per model and mode: the inputs, and for each case the SHA-256 of the full
-logits tensor (and of its valid positions), the argmax token at every
-position, logits at fixed coordinates, and the numerical settings of the run.
+with ``CUDA_VISIBLE_DEVICES``); ``--mode cpu`` runs the two short cases and the
+padded one in float32 on the CPU with one intra-op thread. The output is a
+small JSON file per model and mode: the inputs, and for each case the SHA-256
+of the full logits tensor (and of its valid positions), the argmax token at
+every position, logits at fixed coordinates, and the numerical settings of the
+run.
 The tensors themselves are not written.
 
 The inputs are built here from a seeded generator and stored in the file, so
@@ -77,7 +78,7 @@ CHAT_MESSAGES = [
 SEED = 1234
 RANDOM_TOKENS_BELOW = 100_000
 SAMPLES_PER_CASE = 32
-CPU_CASES = ("s16", "m16")
+CPU_CASES = ("s16", "m16", "pad")
 
 
 def make_cases(
@@ -171,6 +172,7 @@ def environment(device: str) -> dict[str, Any]:
         "python": platform.python_version(),
         **versions,
         "threads": torch.get_num_threads(),
+        "cpu_capability": torch.backends.cpu.get_cpu_capability(),
         "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
     }
     if device == "cuda":
