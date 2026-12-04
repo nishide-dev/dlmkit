@@ -112,6 +112,7 @@ exclude = [
     "tests/golden/generate_evaluation_v0_5_0.py",
     "tests/golden/generate_v0_5_0.py",
     "tests/models/ports/generate_references.py",
+    "tests/models/ports/generate_generation_references.py",
 ]
 
 [tool.ty.rules]

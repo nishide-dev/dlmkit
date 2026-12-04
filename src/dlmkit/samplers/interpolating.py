@@ -199,7 +199,11 @@ class InterpolatingAncestralSampler(Sampler):
         log_pi: Tensor | None = None
         num_steps = len(times) - 1
         for i in range(num_steps):
-            state = DiffusionState(x=x, t=times[i].expand(batch_size))
+            state = DiffusionState(
+                x=x,
+                t=times[i].expand(batch_size),
+                attention_mask=canvas.attention_mask,
+            )
             log_probs = predicted(model.predict(state), "log_probs")
             if log_pi is None:
                 log_pi = _prior(self, process, log_probs)
@@ -442,7 +446,11 @@ class AnalyticScoreSampler(Sampler):
         dtype = sampling_dtype(self.sampling_dtype)
         log_pi: Tensor | None = None
         for i in range(len(model_times)):
-            state = DiffusionState(x=x, t=model_times[i].expand(batch_size))
+            state = DiffusionState(
+                x=x,
+                t=model_times[i].expand(batch_size),
+                attention_mask=canvas.attention_mask,
+            )
             log_score = predicted(model.predict(state), "log_score")
             if dtype is not None:
                 log_score = log_score.to(dtype)

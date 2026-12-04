@@ -1,0 +1,136 @@
+"""DLMKit's samplers on the ports reproduce the publishers' generation
+routines token for token (the references in
+``tests/models/ports/references/*.generation.json``, recorded with
+``generate_generation_references.py``).
+
+Marked ``published_ports`` (see ``test_published_ports.py`` for the weights
+and the skips). The runs need a CUDA device: the references were recorded in
+bfloat16 on a GPU, with the routines drawing from torch's global CUDA
+generator seeded by ``torch.manual_seed``; the samplers draw the same numbers
+from a CUDA generator seeded with the same seed.
+"""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+
+from dlmkit.models import load_published
+from dlmkit.samplers import DreamSampler, LLaDASampler, Sampler, StepSampler
+from tests.models.ports.test_published_ports import _weights
+
+pytestmark = pytest.mark.published_ports
+
+REFERENCES = Path(__file__).parent / "references"
+MODELS = ("llada-8b-instruct", "dream-v0-instruct-7b")
+# The recorded runs, so that a reference file without them fails rather than
+# passing without a comparison.
+RUNS = {
+    "llada-8b-instruct": [
+        "defaults",
+        "t0",
+        "t0_blocks",
+        "t0_padded",
+        "t07",
+        "t05_padded",
+        "random",
+        "cfg",
+    ],
+    "dream-v0-instruct-7b": [
+        "defaults",
+        "entropy_t0",
+        "maskgit_plus_t0",
+        "topk_margin_t0",
+        "entropy_t0_padded",
+        "entropy_t02_top_p",
+        "origin_t02",
+        "maskgit_plus_alg_temp",
+    ],
+}
+
+
+def _reference(name: str) -> dict[str, Any]:
+    return json.loads((REFERENCES / f"{name}.generation.json").read_text())
+
+
+def llada_sampler(options: dict[str, Any]) -> tuple[Sampler, int]:
+    """The sampler of a run of LLaDA's ``generate`` and its generated length;
+    the routine's defaults are ``steps=128``, ``gen_length=128``,
+    ``block_length=128``."""
+    gen_length = options.get("gen_length", 128)
+    block_length = options.get("block_length", 128)
+    sampler = LLaDASampler(
+        options.get("steps", 128),
+        block_length=None if block_length == gen_length else block_length,
+        temperature=options.get("temperature", 0.0),
+        remasking=options.get("remasking", "low_confidence"),
+        cfg_scale=options.get("cfg_scale", 0.0),
+    )
+    return sampler, gen_length
+
+
+def dream_sampler(options: dict[str, Any]) -> tuple[Sampler, int]:
+    """The sampler of a run of Dream's ``diffusion_generate``; options it is
+    not given take the routine's effective defaults, which are the sampler's
+    own."""
+    names = {
+        "steps": "num_steps",
+        "alg": "algorithm",
+        "alg_temp": "algorithm_temperature",
+        "eps": "eps",
+        "temperature": "temperature",
+        "top_p": "top_p",
+        "top_k": "top_k",
+    }
+    arguments = {names[key]: value for key, value in options.items() if key in names}
+    steps = arguments.pop("num_steps", 512)
+    return DreamSampler(steps, **arguments), options["max_new_tokens"]
+
+
+@pytest.fixture(scope="module", params=MODELS)
+def published(request: pytest.FixtureRequest) -> Any:
+    name = request.param
+    weights = _weights(name)
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    model = load_published(name, weights, dtype=torch.bfloat16).to("cuda")
+    yield name, model
+    del model
+    torch.cuda.empty_cache()
+
+
+@pytest.mark.parametrize("form", ["loop", "step"])
+def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> None:
+    name, model = published
+    reference = _reference(name)
+    build = llada_sampler if name.startswith("llada") else dream_sampler
+    assert [run["name"] for run in reference["runs"]] == RUNS[name]
+    failures = []
+    for run in reference["runs"]:
+        sampler, gen_length = build(run["options"])
+        prompt = torch.tensor(run["input_ids"], device="cuda")
+        mask = torch.tensor(run["attention_mask"], device="cuda")
+        generator = torch.Generator(device="cuda").manual_seed(run["seed"] or 0)
+        runner = sampler if form == "loop" else StepSampler(sampler.scheduler(model))
+        out = runner.sample(
+            model,
+            prompt_ids=prompt,
+            attention_mask=mask,
+            seq_len=prompt.shape[1] + gen_length,
+            generator=generator,
+        )
+        tokens = out.tokens.cpu().tolist()
+        assert out.num_masked is not None
+        assert torch.equal(
+            out.num_masked.cpu(),
+            (out.tokens[:, prompt.shape[1] :] == model.process.mask_token_id)
+            .sum(-1)
+            .cpu(),
+        )
+        if tokens != run["output_ids"]:
+            expected = torch.tensor(run["output_ids"])
+            agree = (out.tokens.cpu() == expected).float().mean().item()
+            failures.append(f"{run['name']}: tokens differ (agreement {agree:.4f})")
+    assert not failures, "\n".join(failures)

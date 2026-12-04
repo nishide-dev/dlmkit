@@ -37,6 +37,12 @@ from dlmkit.samplers.masked import (
     MaskedAncestralSampler,
     MaskedAncestralScheduler,
 )
+from dlmkit.samplers.published import (
+    DreamSampler,
+    DreamScheduler,
+    LLaDASampler,
+    LLaDAScheduler,
+)
 from dlmkit.samplers.steps import StepOutput, StepSampler, StepScheduler
 
 __all__ = [
@@ -45,6 +51,8 @@ __all__ = [
     "Canvas",
     "ConfidenceUnmaskingSampler",
     "ConfidenceUnmaskingScheduler",
+    "DreamSampler",
+    "DreamScheduler",
     "ELFSampler",
     "ELFScheduler",
     "GaussianAncestralSampler",
@@ -53,6 +61,8 @@ __all__ = [
     "GaussianODEScheduler",
     "InterpolatingAncestralSampler",
     "InterpolatingAncestralScheduler",
+    "LLaDASampler",
+    "LLaDAScheduler",
     "MaskedAncestralSampler",
     "MaskedAncestralScheduler",
     "Sampler",

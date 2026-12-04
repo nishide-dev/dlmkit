@@ -39,6 +39,8 @@ from dlmkit.models.conversion import (
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion
+from dlmkit.registry import to_config
+from dlmkit.samplers import DreamSampler, LLaDASampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 
 VOCAB = 64
@@ -822,9 +824,9 @@ def test_the_presets_have_the_published_structure() -> None:
             ).to_config()
         )
         assert config.time_input == "t"
-        # No default sampler until one is checked against the publishers'
-        # generation routine.
-        assert config.sampler is None
+    # The default samplers are the publishers' routines' defaults.
+    assert llada.sampler == to_config(LLaDASampler())
+    assert dream.sampler == to_config(DreamSampler())
 
 
 def test_the_fine_tuning_loss_is_llada_s() -> None:
@@ -970,3 +972,31 @@ def test_ports_module_names_the_published_tokenizer_classes() -> None:
         "Qwen2Tokenizer",
     }
     assert conversion.PORTS is PORTS
+
+
+def test_llada_padding_bias_is_float32_whatever_the_default_dtype(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    network = _network("llada").double()
+    biases: list[Tensor | None] = []
+    attention = network.model.layers[0].self_attn.forward
+
+    def recording(
+        hidden: Tensor, sin: Tensor, cos: Tensor, bias: Tensor | None
+    ) -> Tensor:
+        biases.append(bias)
+        return attention(hidden, sin, cos, bias)
+
+    monkeypatch.setattr(network.model.layers[0].self_attn, "forward", recording)
+    valid = torch.ones(2, 12, dtype=torch.bool)
+    valid[1, :4] = False
+    default = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        with torch.no_grad():
+            network(input_ids=_tokens(), attention_mask=valid)
+    finally:
+        torch.set_default_dtype(default)
+    bias = biases[-1]
+    assert bias is not None and bias.dtype == torch.float32
+    assert bool((bias[1, ..., :4] == torch.finfo(torch.float32).min).all())

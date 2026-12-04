@@ -44,6 +44,25 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 
 重み: LLaDA-8B-Base と LLaDA-8B-Instruct は MIT、Dream-v0-Base-7B と Dream-v0-Instruct-7B は Apache-2.0 である(Hub のモデルカードの `license`)。DLMKit は重みを配布しない。`tests/models/ports/references/` の参照のファイルは、配布元のネットワークがこれらの重みで出したロジットの要約(SHA-256、argmax のトークン、固定した座標の 32 個の値)と入力のトークンだけを持ち、テンソルは持たない。
 
+## 段 5(公開モデルの生成)で読んだもの
+
+`LLaDASampler`、`DreamSampler` と `dlmkit.functional.remasking` は、次のものを読んだうえで、その振る舞いの記述から書いた。配布元のコードを動かしたのは、比較の参照のトークンを作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。
+
+配布元と共有するもの:
+
+- 実装は、各関数の docstring に書いた仕様(何を計算するか、トークンを決める同順位と端の規則)から、DLMKit の書き方で書いた。
+- 配布元と同じにしたのは、出力のトークンをビット単位で決めるものだけである: 演算の型(ロジットの型の softmax、Gumbel の float64)、式とその順序(`exp(l) / (-log U)^T`、`u + (s + 1)(c - u)`、温度で割ってから top-p、top-k、softmax、`p log(p + 1e-10)` の和、行あたりのマスクの数の平均の float32 の計算と切り捨て)、nucleus の境界(直前までの累積和で比べること)、`torch.topk` を行ごとに取るかバッチ全体で取るか、`Categorical` の正規化と検証とその失敗のときの切り替え、乱数を引く順と形、絞り込みで埋める値(型の有限の最小値)。これらの箇所には、コードのコメントで「配布元のルーチンとのビット単位の一致で決まる」と書いた。
+- ライセンス: Dream のコードは Apache-2.0(ファイルの先頭の記載)、LLaDA の GitHub のリポジトリはライセンスを示していない(GitHub の API)。LLaDA のコードの表現は取り込んでいない。
+
+移植のネットワーク(`dlmkit/models/llada/modeling_llada.py`、`dlmkit/models/dream/modeling_dream.py`)も、配布元のファイル(`modeling_llada.py`、Dream の生成のルーチン)の振る舞いの記述から書いた。層の構成(射影、RoPE の回転、SDPA、正規化)は Llama の形の一般的な書き方である。配布元と同じにしたのは、ロジットをビット単位で決める数値の細部(RoPE の表を作る装置と精度、q と k を回す精度、詰め物の float32 の加算のバイアスとその型への変換と有限の最小値への切り詰め、Dream の位置の値と 4 次元のマスク)だけである。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| LLaDA の GitHub(`ML-GSAI/LLaDA`、コミット `9182493720ed723ef8031210d85959364e51cbe0`)の `generate.py` | `generate`(ブロック、明かす数の配分、Gumbel の雑音、low-confidence と random の remasking、分類器なしガイダンス、詰め物の扱い)、`add_gumbel_noise`、`get_num_transfer_tokens`。`chat.py` の呼び方 | GitHub の API はライセンスを示していない | 振る舞いだけを使った。ルーチンの表現は取り込んでいない |
+| Dream の `generation_utils.py`(`Dream-org/Dream-v0-Instruct-7B`、リビジョン `05334cb`)と `generation_config.json` | `diffusion_generate`、`_sample`(時刻の格子、4 つのアルゴリズム、明かす数)、`sample_tokens`、`top_p_logits`、`top_k_logits`、`DreamGenerationConfig` とその既定値の作り方 | Apache-2.0 | ファイルの先頭の記載 |
+| transformers 4.46.2 の `GenerationConfig.from_model_config` と、その版の `PretrainedConfig` の生成の既定値 | Dream のルーチンが暗黙に使う `temperature=1.0`、`top_k=50`、`top_p=1.0` の出どころ | Apache-2.0 | リポジトリの `LICENSE` |
+| torch 2.15.0 の `torch.distributions.Categorical` | 正規化、検証、`sample` の引き方 | BSD-3-Clause | リポジトリの `LICENSE` |
+
 ## 数式と、重みを持たない部品の出典
 
 `dlmkit.functional`、`dlmkit.processes`、`dlmkit.schedules`、`dlmkit.parameterizations`、`dlmkit.objectives` は、DLMKit の以前の社内の試作(同じ作者による、このプロジェクト自身のコード)の版 v0.5.0 から移した。そのコードは論文の数式から書かれており、出典は各 docstring にある。離散拡散の数式の照合は [discrete-diffusion.md](discrete-diffusion.md) の 1 節に、読んだ論文と版とともにある。

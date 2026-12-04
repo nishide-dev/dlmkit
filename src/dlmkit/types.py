@@ -69,11 +69,16 @@ class Prediction:
             p_t(x_t)`` of the sequences that differ at that position only.
             The entry ``y = x_t`` and the other positions are not read
             (the forward rate into them is 0).
+        logits: The network's raw logits over clean tokens, ``[B, L, V]``, in
+            the network's dtype, for a sampler that reproduces a published
+            generation routine computing on them (the softmax
+            parameterization provides it beside ``log_probs``).
     """
 
     log_probs: Tensor | None = None
     x0: Tensor | None = None
     log_score: Tensor | None = None
+    logits: Tensor | None = None
 
 
 @dataclass

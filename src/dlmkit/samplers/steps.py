@@ -12,7 +12,7 @@ or only one step (an object of this protocol, driven by
 import copy
 import inspect
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol, Self, SupportsIndex
 
 import torch
@@ -79,12 +79,25 @@ class StepScheduler(Protocol):
       takes the generator here (ELF).
     - ``set_timesteps(..., num_positions=...)``: a scheduler whose steps
       depend on the number of positions to generate takes it here
-      (confidence unmasking).
+      (confidence unmasking, LLaDA).
+    - ``set_timesteps(..., fixed_positions=...)``: a scheduler that tells
+      fixed positions (prompt and padding) by position takes them here,
+      ``[B, L]`` bool (LLaDA, Dream).
+    - ``remaining_masks(sample)``: the number of mask tokens left at the
+      generated positions of each sequence, which the loop reports as the
+      output's ``num_masked`` (LLaDA, Dream).
+    - ``fixed_by_position = True``: the scheduler never writes a fixed
+      position, so padding may hold the mask token.
     - ``model_state(sample, timestep, *, generator=None)``: the state the
       model is called on before the step; by default ``sample`` at
       ``timestep``. A scheduler whose model time depends on the state
       (confidence unmasking), or that changes the state before the call and
-      gives the model more inputs (ELF), defines it.
+      gives the model more inputs (ELF), defines it. With an
+      ``attention_mask`` keyword it receives the padding mask (``None``
+      without padding) and puts it on the state itself (LLaDA's guidance
+      calls the model on a doubled batch); otherwise the loop sets it, and
+      refuses (``ValueError``) a state whose batch and length are not the
+      mask's.
     - ``decode(sample)``: the tokens of the final state of a continuous
       method; without it the final state is the tokens.
     - ``check(model)``: reject a model before any call. A scheduler that
@@ -170,6 +183,12 @@ class StepSampler:
         sampler that owns its loop."""
         return bool(getattr(self.scheduler, "supports_prompt", False))
 
+    @property
+    def fixed_by_position(self) -> bool:
+        """Whether the loop's scheduler tells fixed positions by position
+        (``fixed_by_position``), so that padding may hold the mask token."""
+        return bool(getattr(self.scheduler, "fixed_by_position", False))
+
     def check(self, model: SamplingModel) -> None:
         """Reject ``model`` before any call, as :meth:`sample` does: the
         scheduler's ``check(model)`` when it has one, then the prediction field
@@ -201,6 +220,7 @@ class StepSampler:
         seq_len: int | None = None,
         prompt_ids: Tensor | None = None,
         prompt_mask: Tensor | None = None,
+        attention_mask: Tensor | None = None,
         generator: torch.Generator | None = None,
         device: torch.device | str | None = None,
     ) -> SamplerOutput:
@@ -209,7 +229,10 @@ class StepSampler:
 
         A prompt needs a scheduler that declares ``supports_prompt`` and a
         process of absorbing diffusion; the loop puts its tokens back after
-        every step and after decoding.
+        every step and after decoding. With padding (``attention_mask``), the
+        model's states carry the mask: the loop passes it to ``model_state``
+        when that takes an ``attention_mask`` keyword, and otherwise sets it
+        on the state.
         """
         device = sampling_device(model, device)
         canvas = make_canvas(
@@ -218,6 +241,7 @@ class StepSampler:
             prompt_ids=prompt_ids,
             prompt_mask=prompt_mask,
             device=device,
+            attention_mask=attention_mask,
         )
         check_length(model, canvas)
         check_generator(generator, device)
@@ -231,6 +255,14 @@ class StepSampler:
             options["generator"] = generator
         if "num_positions" in accepted:
             options["num_positions"] = canvas.num_free()
+        if "fixed_positions" in accepted:
+            options["fixed_positions"] = (
+                torch.zeros(
+                    canvas.batch_size, canvas.seq_len, dtype=torch.bool, device=device
+                )
+                if canvas.prompt_mask is None
+                else canvas.prompt_mask
+            )
         with sampling_mode(model):
             scheduler.set_timesteps(self.num_inference_steps, device=device, **options)
             shape: tuple[int, ...] = (canvas.batch_size, canvas.seq_len)
@@ -239,12 +271,25 @@ class StepSampler:
             x = model.process.sample_prior(shape, device=device, generator=generator)
             x = canvas.place(x)
             model_state = getattr(scheduler, "model_state", None)
+            mask_options: dict[str, Any] = {}
+            if model_state is not None and (
+                "attention_mask" in inspect.signature(model_state).parameters
+            ):
+                mask_options["attention_mask"] = canvas.attention_mask
             nfe = 0
             for timestep in scheduler.timesteps:
                 if model_state is None:
-                    state = DiffusionState(x=x, t=timestep.expand(canvas.batch_size))
+                    state = DiffusionState(
+                        x=x,
+                        t=timestep.expand(canvas.batch_size),
+                        attention_mask=canvas.attention_mask,
+                    )
                 else:
-                    state = model_state(x, timestep, generator=generator)
+                    state = model_state(
+                        x, timestep, generator=generator, **mask_options
+                    )
+                    if not mask_options and canvas.attention_mask is not None:
+                        state = _with_mask(scheduler, state, canvas.attention_mask)
                 output = predicted(model.predict(state), field)
                 nfe += 1
                 result = scheduler.step(output, timestep, x, generator=generator)
@@ -252,8 +297,30 @@ class StepSampler:
                 x = canvas.place(result.prev_sample)
             decode = getattr(scheduler, "decode", None)
             if decode is None:
-                return SamplerOutput(tokens=x, nfe=nfe)
+                remaining = getattr(scheduler, "remaining_masks", None)
+                return SamplerOutput(
+                    tokens=x,
+                    nfe=nfe,
+                    num_masked=None if remaining is None else remaining(x),
+                )
             return SamplerOutput(tokens=canvas.place(decode(x)), nfe=nfe, final_state=x)
+
+
+def _with_mask(
+    scheduler: object, state: DiffusionState, attention_mask: Tensor
+) -> DiffusionState:
+    """``state`` with the padding mask, whose shape must be the state's
+    ``[B, L]`` (a scheduler whose ``model_state`` changes the state's shape
+    must take the mask itself)."""
+    if tuple(state.x.shape[:2]) != tuple(attention_mask.shape):
+        raise ValueError(
+            f"{type(scheduler).__name__}.model_state returned a state of shape "
+            f"{tuple(state.x.shape[:2])}, which the padding mask "
+            f"{tuple(attention_mask.shape)} does not fit; a scheduler whose "
+            "model_state changes the state's shape must take an attention_mask "
+            "keyword and put the mask on the state itself"
+        )
+    return replace(state, attention_mask=attention_mask)
 
 
 class BoundScheduler:

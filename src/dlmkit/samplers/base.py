@@ -63,11 +63,17 @@ class SamplerOutput(ModelOutput):
         final_state: For a continuous method, the state that was turned into
             tokens (the input of the representation's ``decode`` or
             ``unembed``), ``[B, L, D]``; ``None`` for a discrete method.
+        num_masked: For a sampler that can leave mask tokens in its output
+            (``LLaDASampler`` and ``DreamSampler``, as the published routines
+            they reproduce), the number of mask tokens left at the generated
+            positions of each sequence, ``[B]`` long; ``None`` for the
+            samplers that leave none.
     """
 
     tokens: Tensor
     nfe: int | None = None
     final_state: Tensor | None = None
+    num_masked: Tensor | None = None
 
 
 @contextmanager
@@ -183,8 +189,11 @@ class Canvas:
         device: The sampling device.
         prompt_ids: ``[B, L]`` long, the fixed tokens (read where
             ``prompt_mask`` is True), or ``None`` without a prompt.
-        prompt_mask: ``[B, L]`` bool, True at the positions the prompt fixes,
-            or ``None`` without a prompt.
+        prompt_mask: ``[B, L]`` bool, True at the positions the prompt fixes
+            (padding included), or ``None`` without a prompt.
+        attention_mask: ``[B, L]`` bool, False at padding, or ``None`` when
+            every position is valid. Samplers pass it to the model with every
+            state, so padding is not attended to.
     """
 
     batch_size: int
@@ -192,6 +201,7 @@ class Canvas:
     device: torch.device
     prompt_ids: Tensor | None = None
     prompt_mask: Tensor | None = None
+    attention_mask: Tensor | None = None
 
     def place(self, x: Tensor) -> Tensor:
         """``x`` (the prior's draw) with the prompt's tokens at its positions."""
@@ -224,6 +234,7 @@ def make_canvas(
     prompt_ids: Tensor | None,
     prompt_mask: Tensor | None,
     device: torch.device,
+    attention_mask: Tensor | None = None,
 ) -> Canvas:
     """Check the arguments of ``sample`` that describe the sequences.
 
@@ -235,6 +246,14 @@ def make_canvas(
     read); ``seq_len`` may then be omitted. ``batch_size``, when given with a
     prompt, must equal ``B``. Every sequence keeps at least one free position.
 
+    ``attention_mask`` (with a prompt only) has the shape of ``prompt_ids``
+    and is False (or 0) at padding: for a prefix it covers the prefix and
+    the generated positions after it are valid; for a full canvas it covers
+    the canvas. Padding positions are fixed (they keep the token of
+    ``prompt_ids``, are never generated and are not counted among the
+    positions to generate) and are not attended to. A mask without padding
+    is dropped, so the sampling is exactly that without a mask.
+
     Raises:
         TypeError: For a value of the wrong type or dtype.
         ValueError: For missing, inconsistent or out-of-range values.
@@ -242,6 +261,10 @@ def make_canvas(
     if prompt_ids is None:
         if prompt_mask is not None:
             raise ValueError("prompt_mask needs prompt_ids")
+        if attention_mask is not None:
+            raise ValueError(
+                "attention_mask marks the padding of a prompt and needs prompt_ids"
+            )
         if batch_size is None or seq_len is None:
             raise ValueError("give batch_size and seq_len, or a prompt")
         return Canvas(
@@ -256,6 +279,7 @@ def make_canvas(
             f"prompt_ids must be [batch, length], got shape {tuple(prompt_ids.shape)}"
         )
     batch, length = prompt_ids.shape
+    valid = _valid_positions(attention_mask, prompt_ids)
     if prompt_mask is None:
         if seq_len is None:
             raise ValueError(
@@ -271,6 +295,16 @@ def make_canvas(
         mask[:, :length] = True
         ids = torch.zeros(batch, seq_len, dtype=torch.long, device=device)
         ids[:, :length] = prompt_ids.to(device)
+        if valid is not None:
+            valid = torch.cat(
+                [
+                    valid.to(device),
+                    torch.ones(
+                        batch, seq_len - length, dtype=torch.bool, device=device
+                    ),
+                ],
+                dim=1,
+            )
     else:
         if not isinstance(prompt_mask, Tensor) or prompt_mask.dtype != torch.bool:
             raise TypeError("prompt_mask must be a torch.bool tensor")
@@ -286,13 +320,41 @@ def make_canvas(
         seq_len = length
         mask = prompt_mask.to(device)
         ids = prompt_ids.to(device)
-        if bool(mask.all(-1).any()):
-            raise ValueError("the prompt fixes every position of some sequence")
+        if valid is not None:
+            valid = valid.to(device)
+    if valid is not None:
+        # Padding is fixed; a mask without padding is dropped.
+        mask = mask | ~valid
+        if bool(valid.all()):
+            valid = None
+    if bool(mask.all(-1).any()):
+        raise ValueError(
+            "the prompt (with its padding) fixes every position of some sequence"
+        )
     if batch_size is not None and positive_int("batch_size", batch_size) != batch:
         raise ValueError(f"batch_size {batch_size} differs from the prompt's {batch}")
     if batch < 1:
         raise ValueError("the prompt has no sequence")
-    return Canvas(batch, seq_len, device, ids, mask)
+    return Canvas(batch, seq_len, device, ids, mask, valid)
+
+
+def _valid_positions(
+    attention_mask: Tensor | None, prompt_ids: Tensor
+) -> Tensor | None:
+    """``attention_mask`` as bool (True at valid positions), checked against
+    the prompt's shape."""
+    if attention_mask is None:
+        return None
+    if not isinstance(attention_mask, Tensor) or attention_mask.is_floating_point():
+        raise TypeError("attention_mask must be a bool or integer tensor")
+    if attention_mask.shape != prompt_ids.shape:
+        raise ValueError(
+            f"attention_mask {tuple(attention_mask.shape)} must have the shape of "
+            f"prompt_ids {tuple(prompt_ids.shape)}"
+        )
+    if attention_mask.dtype == torch.bool:
+        return attention_mask
+    return attention_mask != 0
 
 
 def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
@@ -306,11 +368,19 @@ def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
     vocabulary (when the network declares ``vocab_size``) other than the
     mask token's.
 
+    Padding (positions the attention mask marks) may hold the mask token
+    only for a sampler that declares ``fixed_by_position = True``: one that
+    tells fixed positions from free ones by position, not by token
+    (``LLaDASampler``, ``DreamSampler`` and their step forms). The other
+    built-in samplers find the positions to generate by the mask token, so
+    padding with the mask token's id would be generated; they refuse it.
+
     Raises:
         IncompatibleComponentsError: If the sampler takes no prompt, or the
             process does not satisfy ``HasMaskingSchedule``.
-        ValueError: If a fixed token is the mask token or outside the
-            vocabulary.
+        ValueError: If a prompt token is the mask token, padding holds it for
+            a sampler that does not declare ``fixed_by_position``, or a fixed
+            token is outside the vocabulary.
     """
     if canvas.prompt_ids is None or canvas.prompt_mask is None:
         return
@@ -325,10 +395,25 @@ def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
             f"{type(process).__name__}"
         )
     fixed = canvas.prompt_ids[canvas.prompt_mask]
-    if bool((fixed == process.mask_token_id).any()):
+    is_mask = canvas.prompt_ids == process.mask_token_id
+    padding = (
+        torch.zeros_like(is_mask)
+        if canvas.attention_mask is None
+        else ~canvas.attention_mask
+    )
+    if bool((is_mask & canvas.prompt_mask & ~padding).any()):
         raise ValueError(
             f"the prompt holds the mask token {process.mask_token_id} at a fixed "
             "position; fixed positions hold clean tokens"
+        )
+    if bool((is_mask & padding).any()) and not getattr(
+        sampler, "fixed_by_position", False
+    ):
+        raise ValueError(
+            f"the padding holds the mask token {process.mask_token_id}, which {name} "
+            "would generate: it finds the positions to generate by the mask token. "
+            "Pad with another token, or use a sampler that declares "
+            "fixed_by_position (LLaDASampler, DreamSampler)"
         )
     vocab_size = getattr(getattr(model, "network", None), "vocab_size", None)
     if isinstance(vocab_size, SupportsIndex) and not isinstance(vocab_size, bool):
@@ -399,6 +484,7 @@ class Sampler(Component, ABC):
         seq_len: int | None = None,
         prompt_ids: Tensor | None = None,
         prompt_mask: Tensor | None = None,
+        attention_mask: Tensor | None = None,
         generator: torch.Generator | None = None,
         device: torch.device | str | None = None,
     ) -> SamplerOutput:
@@ -414,12 +500,15 @@ class Sampler(Component, ABC):
                 or with ``prompt_mask`` the full ``[B, L]`` canvas. Only the
                 samplers of absorbing diffusion take a prompt.
             prompt_mask: ``[B, L]`` bool, True where ``prompt_ids`` fixes the
-                token. It marks fixed positions only: every position of the
-                canvas is attended to and none is padding. For confidence
-                unmasking every row must leave the same number of positions
-                to generate. A batch of prompts of different lengths needs
-                per-row handling by the caller for now (for example one call
-                per length); there is no padding mask yet.
+                token. For confidence unmasking every row must leave the same
+                number of positions to generate.
+            attention_mask: With a prompt, False (or 0) at padding, in the
+                shape of ``prompt_ids`` (the tokenizer's ``attention_mask``
+                of a padded batch of prompts). Padding is fixed, not
+                generated, not counted among the positions to generate, and
+                not attended to (the samplers pass the mask to the model).
+                Prompts of different lengths are left-padded to one length,
+                so that every row generates the same number of positions.
             generator: The generator every random number is drawn from, on
                 the sampling device; ``None`` draws from torch's default
                 generator of that device. A fixed seed gives the same output
@@ -447,6 +536,7 @@ class Sampler(Component, ABC):
             prompt_ids=prompt_ids,
             prompt_mask=prompt_mask,
             device=device,
+            attention_mask=attention_mask,
         )
         check_length(model, canvas)
         check_generator(generator, device)

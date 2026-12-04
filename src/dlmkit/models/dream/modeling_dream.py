@@ -96,22 +96,23 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         tokens = check_inputs(self, input_ids, latents)
         valid = bool_mask(attention_mask)
         mask = positions = None
-        padded = valid is not None and not bool(valid.all())
-        if padded:
-            assert valid is not None
-            positions = (valid.long().cumsum(-1) - 1).masked_fill(~valid, 1)
-            mask = valid[:, None, None, :] & valid[:, None, :, None]
+        # The positions that keep their own output when shifting: each row's
+        # first valid position and the padding before it.
+        own = torch.zeros_like(tokens, dtype=torch.bool)
+        own[:, 0] = True
+        if valid is not None and not bool(valid.all()):
+            own = valid.long().cumsum(-1) <= 1
+            # Valid tokens count 0, 1, ... from the row's first valid token;
+            # padding gets position 1 (values fixed by agreement with the
+            # published routine, whose padded rows the references cover).
+            positions = torch.where(valid, valid.long().cumsum(-1) - 1, 1)
+            # A query attends to a key when both are valid.
+            mask = (valid.unsqueeze(-1) & valid.unsqueeze(-2)).unsqueeze(1)
         hidden = self.model(
             input_ids=tokens, attention_mask=mask, position_ids=positions
         ).last_hidden_state
         logits = self.lm_head(hidden)
         if cast(DreamConfig, self.config).shift_logits:
-            shifted = torch.cat([logits[:, :1], logits[:, :-1]], dim=1)
-            if padded:
-                assert positions is not None
-                # Each row's first valid position (position 0 there) keeps
-                # its own output.
-                first = (positions == 0) & valid
-                shifted = torch.where(first[..., None], logits, shifted)
-            logits = shifted
+            # Position i takes the output at i - 1, but for ``own``.
+            logits = torch.where(own.unsqueeze(-1), logits, logits.roll(1, dims=1))
         return NetworkOutput(logits=logits)
