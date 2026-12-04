@@ -441,11 +441,20 @@ def breakdown(seed: int) -> None:
     rows = subsets()
     record = json.loads((RECORDS / f"seed{seed}.json").read_text())
     test = _task("test", rows["test"])
-    ratings = list(_split("test").select(rows["test"])[DATA["rating_column"]])
+    split_ratings = list(_split("test")[DATA["rating_column"]])
+    ratings = [split_ratings[row] for row in rows["test"]]
     edges = DATA["rating_edges"]
     buckets = [sum(r >= e for e in edges[1:]) for r in ratings]
+    split_counts = [0] * len(edges)
+    for r in split_ratings:
+        split_counts[sum(r >= e for e in edges[1:])] += 1
     settings = _settings()
-    out: dict[str, Any] = {"seed": seed, "rating_edges": edges, "settings": {}}
+    out: dict[str, Any] = {
+        "seed": seed,
+        "rating_edges": edges,
+        "test_split_bucket_counts": split_counts,
+        "settings": {},
+    }
     for family in ("vanilla", "adaptive"):
         key = record["selected"][family]
         checkpoint, name = key.split("/")
@@ -473,11 +482,18 @@ def breakdown(seed: int) -> None:
             }
             for k in range(len(edges))
         ]
+        # The rate the same per-bucket rates would give on the whole test
+        # split, whose buckets are not balanced.
+        reweighted = sum(
+            part["solved"] / part["puzzles"] * count / len(split_ratings)
+            for part, count in zip(per_bucket, split_counts, strict=True)
+        )
         out["settings"][key] = {
             "family": family,
             "solved": sum(solved),
             "recorded_solved": record["test"][key]["solved_count"],
             "per_bucket": per_bucket,
+            "rate_reweighted_to_the_test_split": reweighted,
         }
     _write(RECORDS / f"breakdown-seed{seed}.json", out)
     print(json.dumps(out, indent=1))
