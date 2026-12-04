@@ -9,6 +9,8 @@
   on the prompt; for ``Trainer`` and for Lightning alike.
 - :class:`StepSeedCallback`: a ``Trainer`` callback that seeds torch's default
   generators at every step from ``(seed, step, rank)``.
+- :class:`EMATrainerCallback`: a ``Trainer`` callback that keeps the moving
+  average of the weights.
 - :class:`Muon` and :func:`muon_param_groups`: Muon for matrices with a
   Nesterov Adam for the other parameters.
 - :func:`derive_seed`: the seeds of a step.
@@ -32,12 +34,14 @@ if TYPE_CHECKING:
     from dlmkit.training._muon import Muon as Muon
     from dlmkit.training._muon import muon_param_groups as muon_param_groups
     from dlmkit.training._seeds import derive_seed as derive_seed
+    from dlmkit.training._trainer import EMATrainerCallback as EMATrainerCallback
     from dlmkit.training._trainer import StepSeedCallback as StepSeedCallback
 
 _DEFINED_IN = {
     "DiffusionLanguageModelCollator": "dlmkit.data._collator",
     "DiffusionLanguageModule": "dlmkit.training._lightning",
     "EMACallback": "dlmkit.training._lightning",
+    "EMATrainerCallback": "dlmkit.training._trainer",
     "Muon": "dlmkit.training._muon",
     "StepSeedCallback": "dlmkit.training._trainer",
     "derive_seed": "dlmkit.training._seeds",
@@ -49,6 +53,7 @@ __all__ = [
     "DiffusionLanguageModelCollator",
     "DiffusionLanguageModule",
     "EMACallback",
+    "EMATrainerCallback",
     "Muon",
     "StepSeedCallback",
     "derive_seed",

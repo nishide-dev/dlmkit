@@ -222,6 +222,7 @@ DLMKit はデータセットを含まず、配布しない。文書が名前を�
 | `Skylion007/openwebtext`(MDLM と SEDD の規則の説明) | CC0-1.0 | 以前の実装がデータセットのカードで確かめて記録したもの |
 | Kaggle "1 million Sudoku games"(Park, 2016。Ye et al. が使った数独) | 未確認 | Kaggle のページの本文を読めなかった。Hub に公式の写しは見つからなかった |
 | `fhyfhy/diffusion-vs-ar-hard-sudoku`(Hub) | other(カードは、元の集合ごとにライセンスが違うと書く) | Hub のデータセットのカード。内容と出所は確かめていない。DLMKit は固定しない |
+| text8(Mahoney、`http://mattmahoney.net/dc/text8.zip`。`dlmkit.data` の text8 の関数と検証学習) | 未確認(英語版 Wikipedia の文章から作られたもの。配布元のページにライセンスの記載を見つけていない) | 検証学習は、Hub の写し `ardMLX/text8`(リビジョン `cd695c9411cfd56dbb576aa3f5c5d8e48547f3c3`。カードにライセンスの記載なし)を、内容が元のファイルと同じ SHA-256 であることを確かめてから読んだ。DLMKit は内容を含まない |
 | `sapientinc/sudoku-extreme`(Hub、コミット `58942f96baeb572ca3127e2a9e9c70f330783d6b`。Wang et al. (2025) の HRM が公開した Sudoku-Extreme。公開値との比較に使った) | 記載なし | データセットのカードにも Hub の情報にもライセンスが無い。カードは、問題を数独の愛好家の集まり(tdoku のベンチマーク、enjoysudoku のフォーラム、Kaggle の集合)から集めたと書く。DLMKit は ID とリビジョンで指し、利用者の環境の git の管理外の `data/` にダウンロードするだけで、問題を配布しない。記録には、使った行の番号の SHA-256 だけを書く |
 | `loubnabnl/humaneval_infilling`(Hub。`HumanEvalInfilling.from_hub()` の既定のコミット) | MIT | Hub のデータセットのカードの印と、元の `openai/human-eval-infilling` の `LICENSE` |
 | d1 の `dataset/4x4_test_sudoku.csv`、`dataset/countdown_cd3_test.jsonl`、`dataset/4x4_sudoku_unique_puzzles.csv`(GitHub) | Apache-2.0(リポジトリの `LICENSE`) | リポジトリの `LICENSE`。ファイルごとの別のライセンスの記載は無い。DLMKit は固定せず、比較のスクリプトが固定したコミットのファイルを手元で読む |

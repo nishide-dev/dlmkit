@@ -1,17 +1,20 @@
 """transformers' ``Trainer`` trains a composed model without a subclass: the
-collator, the per-step seeds, saving and reloading, prompt-completion data."""
+collator, the per-step seeds, saving and reloading, prompt-completion data,
+and the moving average of the weights."""
 
 from pathlib import Path
 from typing import Any
 
+import pytest
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset
-from transformers import Trainer, TrainingArguments
+from transformers import Trainer, TrainerCallback, TrainingArguments
 
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.training import (
     DiffusionLanguageModelCollator,
+    EMATrainerCallback,
     StepSeedCallback,
     derive_seed,
 )
@@ -189,6 +192,149 @@ def test_prompt_completion_fine_tuning(tmp_path: Path) -> None:
         assert labels is not None
         assert bool((labels[:, :4] == -100).all())
         assert torch.equal(labels[:, 4:], input_ids[:, 4:])
+
+
+class _StepWeights(TrainerCallback):
+    """Records the weights after every optimizer step."""
+
+    def __init__(self) -> None:
+        self.weights: list[dict[str, Tensor]] = []
+
+    def on_step_end(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
+        weights = kwargs["model"].state_dict()
+        self.weights.append({k: v.detach().clone() for k, v in weights.items()})
+
+
+def test_the_average_follows_every_optimizer_step(tmp_path: Path) -> None:
+    trained = model(dropout=0.1)
+    initial = state(trained)
+    ema = EMATrainerCallback(decay=0.9)
+    recorder = _StepWeights()
+    Trainer(
+        model=trained,
+        args=arguments(tmp_path, max_steps=3, gradient_accumulation_steps=2),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        # The recorder runs after the average's update: both see the same weights.
+        callbacks=[StepSeedCallback(), ema, recorder],
+    ).train()
+    assert len(recorder.weights) == 3
+    expected = {name: value.float() for name, value in initial.items()}
+    for weights in recorder.weights:
+        for name, value in weights.items():
+            expected[name].lerp_(value.float(), 1 - 0.9)
+    assert ema.average is not None
+    assert same(ema.average, expected)
+    assert not same(ema.average, {k: v.float() for k, v in state(trained).items()})
+
+
+def test_ema_weights_swaps_the_average_in_and_back(tmp_path: Path) -> None:
+    trained = model()
+    ema = EMATrainerCallback(decay=0.5)
+    Trainer(
+        model=trained,
+        args=arguments(tmp_path, max_steps=2),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[ema],
+    ).train()
+    training = state(trained)
+    assert ema.average is not None
+    with ema.ema_weights(trained):
+        inside = state(trained)
+    assert same(inside, ema.average)
+    assert same(state(trained), training)
+    with pytest.raises(RuntimeError, match="inside"), ema.ema_weights(trained):
+        raise RuntimeError("inside")
+    assert same(state(trained), training)
+
+
+def test_ema_weights_restores_a_model_moved_inside_the_block(tmp_path: Path) -> None:
+    # Lightning's validate moves the model to the accelerator and back, which
+    # replaces the parameters' tensors; the training weights must still return.
+    trained = model()
+    ema = EMATrainerCallback(decay=0.5)
+    Trainer(
+        model=trained,
+        args=arguments(tmp_path, max_steps=2),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[ema],
+    ).train()
+    training = state(trained)
+    with ema.ema_weights(trained):
+        trained.to(torch.float64)
+    trained.to(torch.float32)
+    assert same(state(trained), training)
+
+
+def test_a_failed_swap_leaves_every_weight_unchanged(tmp_path: Path) -> None:
+    trained = model()
+    ema = EMATrainerCallback(decay=0.5)
+    Trainer(
+        model=trained,
+        args=arguments(tmp_path, max_steps=2),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[ema],
+    ).train()
+    assert ema.average is not None
+    # A model with one entry more than the average, last in its state_dict:
+    # the swap fails after the other weights were overwritten.
+    list(trained.modules())[-1].register_buffer("extra", torch.zeros(3))
+    assert list(trained.state_dict())[-1].endswith("extra")
+    training = state(trained)
+    with pytest.raises(KeyError, match="extra"), ema.ema_weights(trained):
+        pass
+    assert same(state(trained), training)
+
+
+def test_the_average_of_bf16_weights_is_kept_in_float32(tmp_path: Path) -> None:
+    trained = model().to(torch.bfloat16)
+    initial = state(trained)
+    ema = EMATrainerCallback()  # decay 0.9999: a bf16 average would not move
+    Trainer(
+        model=trained,
+        args=arguments(tmp_path, max_steps=3, learning_rate=0.1),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[ema],
+    ).train()
+    assert ema.average is not None
+    moved = [
+        name
+        for name, value in ema.average.items()
+        if value.dtype == torch.float32
+        and not torch.equal(value, initial[name].float())
+    ]
+    assert moved
+    assert all(
+        value.dtype == torch.float32
+        for name, value in ema.average.items()
+        if initial[name].is_floating_point()
+    )
+
+
+def test_a_resumed_run_without_its_average_is_refused(tmp_path: Path) -> None:
+    def trainer(callbacks: list[TrainerCallback]) -> Trainer:
+        return Trainer(
+            model=model(),
+            args=arguments(tmp_path, max_steps=2, save_strategy="steps", save_steps=1),
+            train_dataset=dataset(),
+            data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+            callbacks=callbacks,
+        )
+
+    trainer([]).train()
+    resumed = trainer([EMATrainerCallback()])
+    resumed.args.max_steps = 3
+    with pytest.raises(ValueError, match="average"):
+        resumed.train(resume_from_checkpoint=str(tmp_path / "checkpoint-2"))
+
+
+def test_the_decay_must_be_in_the_unit_interval() -> None:
+    with pytest.raises(ValueError, match="decay"):
+        EMATrainerCallback(decay=1.5)
 
 
 def test_evaluate_reports_the_loss_of_plain_sequences(tmp_path: Path) -> None:
