@@ -460,8 +460,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         generator: torch.Generator | None = None,
         timesteps: Tensor | None = None,
         latents: Tensor | None = None,
+        return_dict: bool | None = None,
         **state_fields: Tensor,
-    ) -> DiffusionLanguageModelOutput:
+    ) -> DiffusionLanguageModelOutput | tuple[Tensor | dict[str, Tensor], ...]:
         """The loss on clean sequences, or the prediction for a noisy state.
 
         Training (no ``timesteps``). Three kinds of position:
@@ -502,6 +503,11 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         fields. ``labels`` and ``generator`` belong to training and are
         refused here.
 
+        ``return_dict=False`` (or ``config.return_dict`` False, when
+        ``return_dict`` is not given) returns the output's fields that are
+        not ``None`` as a tuple, in the order of
+        :class:`DiffusionLanguageModelOutput`, as transformers' models do.
+
         Raises:
             ValueError: If both ``input_ids`` and ``latents`` are given, the
                 inputs of the chosen mode are missing or of another shape,
@@ -510,6 +516,29 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 context clean.
             TypeError: If extra keywords are given in training.
         """
+        output = self._forward(
+            input_ids,
+            attention_mask,
+            labels,
+            generator,
+            timesteps,
+            latents,
+            state_fields,
+        )
+        if return_dict is None:
+            return_dict = self.config.return_dict
+        return output if return_dict else output.to_tuple()
+
+    def _forward(
+        self,
+        input_ids: Tensor | None,
+        attention_mask: Tensor | None,
+        labels: Tensor | None,
+        generator: torch.Generator | None,
+        timesteps: Tensor | None,
+        latents: Tensor | None,
+        state_fields: dict[str, Tensor],
+    ) -> DiffusionLanguageModelOutput:
         if input_ids is not None and latents is not None:
             raise ValueError("give input_ids or latents, not both")
         mask = bool_mask(attention_mask)
