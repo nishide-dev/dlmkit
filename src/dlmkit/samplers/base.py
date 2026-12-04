@@ -63,11 +63,17 @@ class SamplerOutput(ModelOutput):
         final_state: For a continuous method, the state that was turned into
             tokens (the input of the representation's ``decode`` or
             ``unembed``), ``[B, L, D]``; ``None`` for a discrete method.
+        num_masked: For a sampler that can leave mask tokens in its output
+            (``LLaDASampler`` and ``DreamSampler``, as the published routines
+            they reproduce), the number of mask tokens left at the generated
+            positions of each sequence, ``[B]`` long; ``None`` for the
+            samplers that leave none.
     """
 
     tokens: Tensor
     nfe: int | None = None
     final_state: Tensor | None = None
+    num_masked: Tensor | None = None
 
 
 @contextmanager
@@ -362,11 +368,19 @@ def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
     vocabulary (when the network declares ``vocab_size``) other than the
     mask token's.
 
+    Padding (positions the attention mask marks) may hold the mask token
+    only for a sampler that declares ``fixed_by_position = True``: one that
+    tells fixed positions from free ones by position, not by token
+    (``LLaDASampler``, ``DreamSampler`` and their step forms). The other
+    built-in samplers find the positions to generate by the mask token, so
+    padding with the mask token's id would be generated; they refuse it.
+
     Raises:
         IncompatibleComponentsError: If the sampler takes no prompt, or the
             process does not satisfy ``HasMaskingSchedule``.
-        ValueError: If a fixed token is the mask token or outside the
-            vocabulary.
+        ValueError: If a prompt token is the mask token, padding holds it for
+            a sampler that does not declare ``fixed_by_position``, or a fixed
+            token is outside the vocabulary.
     """
     if canvas.prompt_ids is None or canvas.prompt_mask is None:
         return
@@ -381,10 +395,25 @@ def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
             f"{type(process).__name__}"
         )
     fixed = canvas.prompt_ids[canvas.prompt_mask]
-    if bool((fixed == process.mask_token_id).any()):
+    is_mask = canvas.prompt_ids == process.mask_token_id
+    padding = (
+        torch.zeros_like(is_mask)
+        if canvas.attention_mask is None
+        else ~canvas.attention_mask
+    )
+    if bool((is_mask & canvas.prompt_mask & ~padding).any()):
         raise ValueError(
             f"the prompt holds the mask token {process.mask_token_id} at a fixed "
             "position; fixed positions hold clean tokens"
+        )
+    if bool((is_mask & padding).any()) and not getattr(
+        sampler, "fixed_by_position", False
+    ):
+        raise ValueError(
+            f"the padding holds the mask token {process.mask_token_id}, which {name} "
+            "would generate: it finds the positions to generate by the mask token. "
+            "Pad with another token, or use a sampler that declares "
+            "fixed_by_position (LLaDASampler, DreamSampler)"
         )
     vocab_size = getattr(getattr(model, "network", None), "vocab_size", None)
     if isinstance(vocab_size, SupportsIndex) and not isinstance(vocab_size, bool):

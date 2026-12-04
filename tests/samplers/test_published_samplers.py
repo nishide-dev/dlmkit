@@ -289,3 +289,72 @@ def test_the_presets_default_to_the_routines_defaults() -> None:
         "top_k": 50,
         "algorithm_temperature": None,
     }
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: DreamSampler(6, algorithm="entropy", temperature=0.0),
+        lambda: DreamSampler(6, algorithm="maskgit_plus", algorithm_temperature=0.5),
+        lambda: DreamSampler(6, algorithm="topk_margin", temperature=0.5),
+    ],
+    ids=["deterministic", "algorithm_temperature", "temperature"],
+)
+def test_dream_with_uneven_rows_keeps_fixed_positions_in_both_forms(build: Any) -> None:
+    # A full canvas whose rows leave 6, 3 and 1 positions to generate: the
+    # routine's batch-mean count exceeds what some rows have.
+    model, sampler = _dream(), build()
+    ids = torch.tensor(
+        [[5, 0, 0, 0, 0, 0, 0], [5, 6, 7, 8, 0, 0, 0], [5, 6, 7, 8, 9, 10, 0]]
+    )
+    prompt_mask = torch.tensor(
+        [[True] + [False] * 6, [True] * 4 + [False] * 3, [True] * 6 + [False]]
+    )
+    outputs = []
+    for runner in (sampler, StepSampler(sampler.scheduler(model))):
+        out = runner.sample(
+            model,
+            prompt_ids=ids,
+            prompt_mask=prompt_mask,
+            generator=torch.Generator().manual_seed(4),
+        )
+        assert torch.equal(out.tokens[prompt_mask], ids[prompt_mask])
+        outputs.append(out)
+    assert torch.equal(outputs[0].tokens, outputs[1].tokens)
+    first, second = outputs[0].num_masked, outputs[1].num_masked
+    assert first is not None and second is not None
+    assert torch.equal(first, second)
+
+
+@pytest.mark.parametrize("family", ["llada", "dream"])
+def test_padding_may_hold_the_mask_token(family: str) -> None:
+    model = MODELS[family]()
+    sampler = LLaDASampler(8, block_length=4) if family == "llada" else DreamSampler(8)
+    padded = PROMPT.masked_fill(VALID == 0, MASK)
+    reference = _sample(sampler, model, 6)
+    for runner in (sampler, StepSampler(sampler.scheduler(model))):
+        out = _sample(runner, model, 6, prompt_ids=padded)
+        # The padding keeps its tokens and is neither generated nor counted;
+        # since it is not attended to, the generated tokens are the same.
+        assert torch.equal(out.tokens[:, :5], padded)
+        assert torch.equal(out.tokens[:, 5:], reference.tokens[:, 5:])
+        assert out.num_masked is not None
+        assert torch.equal(out.num_masked, (out.tokens[:, 5:] == MASK).sum(-1))
+
+
+@pytest.mark.parametrize("family", ["llada", "dream"])
+def test_the_output_counts_the_masks_left(family: str) -> None:
+    model = _MaskEverywhere(MODELS[family]())
+    sampler = (
+        LLaDASampler(4)
+        if family == "llada"
+        else DreamSampler(4, algorithm="maskgit_plus", temperature=0.0)
+    )
+    for runner in (sampler, StepSampler(sampler.scheduler(model.inner))):
+        target = model if runner is sampler else model.inner
+        out = _sample(runner, target, 0)
+        assert out.num_masked is not None
+        assert torch.equal(out.num_masked, (out.tokens[:, 5:] == MASK).sum(-1))
+    plain = _sample(sampler, MODELS[family](), 0)
+    assert plain.num_masked is not None
+    assert torch.equal(plain.num_masked, (plain.tokens[:, 5:] == MASK).sum(-1))

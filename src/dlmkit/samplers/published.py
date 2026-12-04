@@ -29,6 +29,7 @@ from dlmkit.functional.remasking import (
     guided_logits,
     llada_step,
     transfer_counts,
+    writable_positions,
 )
 from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.registry import register
@@ -78,6 +79,23 @@ def _layout(
     rank = free.long().cumsum(-1) - 1
     block = torch.where(free, rank // length, -1)
     return block, length, num_blocks, num_steps // num_blocks
+
+
+def _free_positions(canvas: Canvas, like: Tensor) -> Tensor:
+    """``[B, L]`` bool: the positions the canvas leaves to generate."""
+    if canvas.prompt_mask is None:
+        return torch.ones_like(like, dtype=torch.bool)
+    return ~canvas.prompt_mask
+
+
+def _check_fixed(fixed: Tensor | None, num_positions: int | None) -> Tensor | None:
+    if fixed is None:
+        return None
+    if not isinstance(fixed, Tensor) or fixed.dtype != torch.bool or fixed.dim() != 2:
+        raise TypeError("fixed_positions must be a [B, L] torch.bool tensor")
+    if num_positions is not None and bool(((~fixed).sum(-1) != num_positions).any()):
+        raise ValueError("fixed_positions leaves another number of positions free")
+    return fixed
 
 
 def _masked_time(model_process: HasMaskingSchedule, x: Tensor, free: Tensor) -> Tensor:
@@ -151,6 +169,17 @@ class LLaDASampler(Sampler):
     (``logits_eos_inf``, ``confidence_eos_eot_inf``, the end-of-thinking
     boost) are not reproduced.
 
+    Mask tokens can remain in the output, as in the routine: a position
+    whose chosen token is the mask token stays masked. The output's
+    ``num_masked`` counts them per sequence. Positions are told fixed or
+    free by position (``fixed_by_position``), so padding may hold the mask
+    token's id; it is neither generated nor counted.
+
+    The defaults reproduce the routine's defaults (``steps=128``, one block,
+    temperature 0, low-confidence remasking, no guidance), which the
+    published routine's tokens were checked against. They are not a
+    recommendation of the settings that give the best samples.
+
     Args:
         num_steps: Number of steps (model calls); a multiple of the number of
             blocks. The routine's default is 128.
@@ -168,6 +197,7 @@ class LLaDASampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("logits",)
     supports_prompt = True
+    fixed_by_position = True
 
     def __init__(
         self,
@@ -207,18 +237,14 @@ class LLaDASampler(Sampler):
                 generator=generator,
             )
         )
-        fixed = (
-            torch.zeros_like(x, dtype=torch.bool)
-            if canvas.prompt_mask is None
-            else canvas.prompt_mask
-        )
-        free = ~fixed
+        free = _free_positions(canvas, x)
+        fixed = ~free
         block, _, num_blocks, per_block = _layout(
             free, self.block_length, self.num_steps
         )
         guided = self.cfg_scale > 0
         for b in range(num_blocks):
-            in_block = (x == mask_token_id) & (block == b)
+            in_block = writable_positions(x, mask_token_id, free) & (block == b)
             counts = transfer_counts(in_block.sum(-1), per_block)
             beyond = block > b
             for i in range(per_block):
@@ -237,11 +263,16 @@ class LLaDASampler(Sampler):
                     counts[:, i],
                     beyond,
                     mask_token_id,
+                    free=free,
                     temperature=self.temperature,
                     remasking=self.remasking,
                     generator=generator,
                 )
-        return SamplerOutput(tokens=x, nfe=self.num_steps)
+        return SamplerOutput(
+            tokens=x,
+            nfe=self.num_steps,
+            num_masked=writable_positions(x, mask_token_id, free).sum(-1),
+        )
 
     def scheduler(self, model: SamplingModel) -> "LLaDAScheduler":
         """The step form for ``model`` (see :class:`LLaDAScheduler`)."""
@@ -253,20 +284,24 @@ class LLaDAScheduler(BoundScheduler):
     """The step form of :class:`LLaDASampler`.
 
     ``set_timesteps`` takes the number of positions to generate
-    (``num_positions``); ``timesteps`` are the model times of the planned
-    masked fractions. The first ``model_state`` call reads the prompt's
-    positions from the state (those that are not masks), and builds the
+    (``num_positions``) and the fixed positions (``fixed_positions``, the
+    prompt and its padding; the generic loop passes both); ``timesteps``
+    are the model times of the planned masked fractions. Without
+    ``fixed_positions``, the first ``model_state`` call takes the positions
+    that do not hold the mask token as fixed. ``model_state`` builds the
     model's state as the sampler does (doubled with guidance).
     """
 
     prediction = "logits"
     supports_prompt = True
+    fixed_by_position = True
 
     def __init__(self, sampler: LLaDASampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
         self.settings = sampler
         self._num_steps = sampler.num_steps
         self._fixed = torch.empty(0, dtype=torch.bool)
+        self._given_fixed: Tensor | None = None
         self._block = torch.empty(0, dtype=torch.long)
         self._counts = torch.empty(0, dtype=torch.long)
         self._per_block = 1
@@ -277,12 +312,14 @@ class LLaDAScheduler(BoundScheduler):
         device: Any = None,
         *,
         num_positions: int | None = None,
+        fixed_positions: Tensor | None = None,
     ) -> None:
         if num_positions is None:
             raise ValueError(
                 "LLaDAScheduler.set_timesteps needs num_positions, the number of "
                 "positions to generate in each sequence"
             )
+        self._given_fixed = _check_fixed(fixed_positions, num_positions)
         self.process = cast(HasMaskingSchedule, self.begin().process)
         steps = (
             self.settings.num_steps
@@ -320,7 +357,11 @@ class LLaDAScheduler(BoundScheduler):
     ) -> DiffusionState:
         mask_token_id = self.process.mask_token_id
         if self._index == 0:
-            self._fixed = sample != mask_token_id
+            self._fixed = (
+                sample != mask_token_id
+                if self._given_fixed is None
+                else self._given_fixed.to(sample.device)
+            )
             self._block, _, _, _ = _layout(
                 ~self._fixed, self.settings.block_length, self._num_steps
             )
@@ -347,8 +388,11 @@ class LLaDAScheduler(BoundScheduler):
         self._index += 1
         mask_token_id = self.process.mask_token_id
         b, j = divmod(i, self._per_block)
+        free = ~self._fixed
         if j == 0:
-            in_block = (sample == mask_token_id) & (self._block == b)
+            in_block = writable_positions(sample, mask_token_id, free) & (
+                self._block == b
+            )
             self._counts = transfer_counts(in_block.sum(-1), self._per_block)
         x = llada_step(
             _llada_logits(model_output, self.settings.cfg_scale),
@@ -356,11 +400,17 @@ class LLaDAScheduler(BoundScheduler):
             self._counts[:, j],
             self._block > b,
             mask_token_id,
+            free=free,
             temperature=self.settings.temperature,
             remasking=self.settings.remasking,
             generator=generator,
         )
         return step_output(x, return_dict)
+
+    def remaining_masks(self, sample: Tensor) -> Tensor:
+        """The mask tokens left at free positions of each sequence, ``[B]``."""
+        free = ~self._fixed.to(sample.device)
+        return writable_positions(sample, self.process.mask_token_id, free).sum(-1)
 
 
 _DREAM_ALGORITHMS = ("origin", "maskgit_plus", "topk_margin", "entropy")
@@ -405,7 +455,21 @@ class DreamSampler(Sampler):
     ``temperature=1.0``, ``top_k=50`` and ``top_p=1.0`` (no effect) besides
     its own ``steps=512``, ``eps=1e-3`` and ``alg="origin"``. Its own
     ``generation_config.json`` says ``top_k: null``, which the routine does
-    not read.
+    not read. The defaults reproduce that effective configuration under the
+    publishers' pinned transformers, which the published routine's tokens
+    were checked against; they are not a recommendation of the settings
+    that give the best samples.
+
+    Mask tokens can remain in the output, as in the routine: a position
+    whose chosen token is the mask token stays masked. The output's
+    ``num_masked`` counts them per sequence. Positions are told fixed or
+    free by position (``fixed_by_position``), so padding may hold the mask
+    token's id; it is neither generated nor counted. Where the confidence
+    algorithms' common count exceeds the masked positions a sequence has
+    left (prompts of different lengths on a full canvas, or a chosen mask
+    token), that sequence reveals what it has
+    (:func:`~dlmkit.functional.remasking.dream_confidence_step`), where the
+    routine would overwrite fixed positions with the mask token.
 
     The model's output at a position must be its prediction for that
     position (DLMKit's Dream port shifts the published network's output).
@@ -429,6 +493,7 @@ class DreamSampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("logits",)
     supports_prompt = True
+    fixed_by_position = True
 
     def __init__(
         self,
@@ -482,6 +547,7 @@ class DreamSampler(Sampler):
         s: Tensor,
         last: bool,
         mask_token_id: int,
+        free: Tensor | None,
         generator: torch.Generator | None,
     ) -> Tensor:
         """One step from time ``t`` to ``s`` (shared by both forms)."""
@@ -491,17 +557,19 @@ class DreamSampler(Sampler):
                 x,
                 1 if last else 1 - s / t,
                 mask_token_id,
+                free=free,
                 temperature=self.temperature,
                 top_p=self.top_p,
                 top_k=self.top_k,
                 generator=generator,
             )
-        count = dream_transfer_count(x == mask_token_id, t, s, last)
+        count = dream_transfer_count(x, mask_token_id, t, s, last, free=free)
         return dream_confidence_step(
             logits,
             x,
             count,
             mask_token_id,
+            free=free,
             confidence=self.algorithm,
             temperature=self.temperature,
             top_p=self.top_p,
@@ -525,6 +593,7 @@ class DreamSampler(Sampler):
                 generator=generator,
             )
         )
+        free = _free_positions(canvas, x)
         times = self._times(self.num_steps, canvas.device)
         for i in range(self.num_steps):
             state = DiffusionState(
@@ -540,9 +609,14 @@ class DreamSampler(Sampler):
                 times[i + 1],
                 i == self.num_steps - 1,
                 mask_token_id,
+                free,
                 generator,
             )
-        return SamplerOutput(tokens=x, nfe=self.num_steps)
+        return SamplerOutput(
+            tokens=x,
+            nfe=self.num_steps,
+            num_masked=writable_positions(x, mask_token_id, free).sum(-1),
+        )
 
     def scheduler(self, model: SamplingModel) -> "DreamScheduler":
         """The step form for ``model`` (see :class:`DreamScheduler`)."""
@@ -552,20 +626,31 @@ class DreamSampler(Sampler):
 
 class DreamScheduler(BoundScheduler):
     """The step form of :class:`DreamSampler`: ``timesteps`` are the grid's
-    times but the last; ``set_timesteps(n)`` replaces the number of steps."""
+    times but the last; ``set_timesteps(n)`` replaces the number of steps and
+    takes the fixed positions (``fixed_positions``, the prompt and its
+    padding; the generic loop passes them). Without them, the first step
+    takes the positions that do not hold the mask token as fixed."""
 
     prediction = "logits"
     supports_prompt = True
+    fixed_by_position = True
 
     def __init__(self, sampler: DreamSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
         self.settings = sampler
         self._times = torch.empty(0)
+        self._given_fixed: Tensor | None = None
+        self._free = torch.empty(0, dtype=torch.bool)
 
     def set_timesteps(
-        self, num_inference_steps: int | None = None, device: Any = None
+        self,
+        num_inference_steps: int | None = None,
+        device: Any = None,
+        *,
+        fixed_positions: Tensor | None = None,
     ) -> None:
         model = self.begin()
+        self._given_fixed = _check_fixed(fixed_positions, None)
         self.mask_token_id = cast(HasMaskingSchedule, model.process).mask_token_id
         steps = (
             self.settings.num_steps
@@ -589,6 +674,12 @@ class DreamScheduler(BoundScheduler):
     ) -> StepOutput | tuple[Tensor]:
         i = self._index
         self._index += 1
+        if i == 0:
+            self._free = (
+                sample == self.mask_token_id
+                if self._given_fixed is None
+                else ~self._given_fixed.to(sample.device)
+            )
         last = i == len(self.timesteps) - 1
         x = self.settings._advance(
             model_output,
@@ -597,6 +688,11 @@ class DreamScheduler(BoundScheduler):
             self._times[i + 1],
             last,
             self.mask_token_id,
+            self._free,
             generator,
         )
         return step_output(x, return_dict)
+
+    def remaining_masks(self, sample: Tensor) -> Tensor:
+        """The mask tokens left at free positions of each sequence, ``[B]``."""
+        return writable_positions(sample, self.mask_token_id, self._free).sum(-1)

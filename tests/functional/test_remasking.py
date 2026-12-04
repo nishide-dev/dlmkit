@@ -241,8 +241,72 @@ def test_dream_confidence_step_reveals_the_count_in_every_row() -> None:
 
 
 def test_dream_transfer_count() -> None:
-    is_masked = torch.tensor([[True, True, True, False], [True, True, True, True]])
+    x = torch.tensor([[MASK, MASK, MASK, 1], [MASK, MASK, MASK, MASK]])
     t, s = torch.tensor(1.0), torch.tensor(0.5)
     # m = 3.5; int(3.5 * 0.5) = 1; all of int(3.5) = 3 in the last step.
-    assert dream_transfer_count(is_masked, t, s, last=False) == 1
-    assert dream_transfer_count(is_masked, t, s, last=True) == 3
+    assert dream_transfer_count(x, MASK, t, s, last=False) == 1
+    assert dream_transfer_count(x, MASK, t, s, last=True) == 3
+    # Fixed positions holding the mask token are not counted: m = 2.5.
+    free = torch.tensor([[True] * 4, [False, False, True, True]])
+    assert dream_transfer_count(x, MASK, t, s, last=True, free=free) == 2
+
+
+def _uneven() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Rows with 4, 1 and 0 writable positions; fixed positions (some holding
+    the mask token's id, as padding may) at the front."""
+    x = torch.tensor(
+        [
+            [3, MASK, MASK, MASK, MASK],
+            [MASK, 4, 5, 6, MASK],
+            [MASK, MASK, 1, 2, 3],
+        ]
+    )
+    free = torch.tensor(
+        [
+            [False, True, True, True, True],
+            [False, False, False, False, True],
+            [False, False, False, False, False],
+        ]
+    )
+    logits = torch.randn(3, 5, 8, generator=torch.Generator().manual_seed(0))
+    logits[..., MASK] = -10.0
+    return logits, x, free
+
+
+@pytest.mark.parametrize("algorithm_temperature", [None, 0.5])
+def test_dream_confidence_step_with_uneven_rows_never_writes_fixed_positions(
+    algorithm_temperature: float | None,
+) -> None:
+    logits, x, free = _uneven()
+    out = dream_confidence_step(
+        logits,
+        x,
+        2,
+        MASK,
+        free=free,
+        confidence="maskgit_plus",
+        temperature=0.0,
+        top_p=None,
+        top_k=None,
+        algorithm_temperature=algorithm_temperature,
+        generator=torch.Generator().manual_seed(1),
+    )
+    assert torch.equal(out[~free], x[~free])
+    revealed = (out != x).sum(-1).tolist()
+    # Two in the first row, its one position in the second, none in the third.
+    assert revealed == [2, 1, 0]
+
+
+def test_writes_follow_free_positions_not_the_mask_token() -> None:
+    logits, x, free = _uneven()
+    for step in (
+        lambda: llada_step(
+            logits, x, torch.tensor([4, 4, 4]), ~free & False, MASK, free=free
+        ),
+        lambda: dream_origin_step(
+            logits, x, 1, MASK, free=free, temperature=0.0, top_p=None, top_k=None
+        ),
+    ):
+        out = step()
+        assert torch.equal(out[~free], x[~free])
+        assert not bool((out[free] == MASK).any())
