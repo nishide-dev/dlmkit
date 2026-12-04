@@ -254,3 +254,7 @@ DiffuCoder のサンプラーは `DreamSampler(..., eps=1e-12)`(`diffucoder_conf
 | 下限の使い捨ての環境(wheel と extra `diffusers`、`eval` を入れたもの。終わった後に消した) | 2.7.0+cpu | 5.18.0 | 0.43.0 | 0.4.13 | 5.2.0 | 2.5.0 |
 
 Diffusers 0.43.0 は huggingface_hub 1.32.0 以上を求めるので、下限の環境でも huggingface_hub は DLMKit の下限(1.31.0)より新しい。Diffusers と lm-eval は、今の最新の版が下限でもあり、ほかの版では確かめていない。GPU では確かめていない。
+
+### 公開値との比較: Sudoku-Extreme(2026 年 12 月)
+
+ここまでの確かめ方は、以前の実装や配布元のネットワークとの一致である。それとは別に、学習の経路を論文の公開値と比べた。小さなマスクの拡散のモデルを Sudoku-Extreme で 1 から学習し、素の順と適応的な順で明かすサンプリングの解けた割合を、Helbling et al. (2026) の表 1 の MDLM と Adaptive MDLM の値と比べる。比べる値、手順、出どころとの違い、合格の幅は学習の前に決めて書いた。3 つの種の平均で、素の順は 2.60 %(目標 3.9 %、幅 1.9〜5.9 % の中)、適応的な順は 14.93 %(目標 19.1 %、幅 15.1〜23.1 % のわずかに下)だった。記録、結果、調べたことは [results/sudoku-validation.md](results/sudoku-validation.md) にある。

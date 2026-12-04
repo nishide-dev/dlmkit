@@ -222,9 +222,22 @@ DLMKit はデータセットを含まず、配布しない。文書が名前を�
 | `Skylion007/openwebtext`(MDLM と SEDD の規則の説明) | CC0-1.0 | 以前の実装がデータセットのカードで確かめて記録したもの |
 | Kaggle "1 million Sudoku games"(Park, 2016。Ye et al. が使った数独) | 未確認 | Kaggle のページの本文を読めなかった。Hub に公式の写しは見つからなかった |
 | `fhyfhy/diffusion-vs-ar-hard-sudoku`(Hub) | other(カードは、元の集合ごとにライセンスが違うと書く) | Hub のデータセットのカード。内容と出所は確かめていない。DLMKit は固定しない |
-| `sapientinc/sudoku-extreme`(Hub。Sudoku-Extreme) | 未確認(カードに記載が無い) | Hub のデータセットのカード。DLMKit は固定しない |
+| `sapientinc/sudoku-extreme`(Hub、コミット `58942f96baeb572ca3127e2a9e9c70f330783d6b`。Wang et al. (2025) の HRM が公開した Sudoku-Extreme。公開値との比較に使った) | 記載なし | データセットのカードにも Hub の情報にもライセンスが無い。カードは、問題を数独の愛好家の集まり(tdoku のベンチマーク、enjoysudoku のフォーラム、Kaggle の集合)から集めたと書く。DLMKit は ID とリビジョンで指し、利用者の環境の git の管理外の `data/` にダウンロードするだけで、問題を配布しない。記録には、使った行の番号の SHA-256 だけを書く |
 | `loubnabnl/humaneval_infilling`(Hub。`HumanEvalInfilling.from_hub()` の既定のコミット) | MIT | Hub のデータセットのカードの印と、元の `openai/human-eval-infilling` の `LICENSE` |
 | d1 の `dataset/4x4_test_sudoku.csv`、`dataset/countdown_cd3_test.jsonl`、`dataset/4x4_sudoku_unique_puzzles.csv`(GitHub) | Apache-2.0(リポジトリの `LICENSE`) | リポジトリの `LICENSE`。ファイルごとの別のライセンスの記載は無い。DLMKit は固定せず、比較のスクリプトが固定したコミットのファイルを手元で読む |
+
+## 数独の公開値との比較で読んだもの
+
+`dlmkit.data` の `sudoku_symmetry`、`balanced_subset`、`SudokuCollator`、確信度の unmasking の `confidence="margin"`、`experiments/sudoku_validation/` は、次の論文の記述と、公開のコードを文として読んで書いた。コードは写していない(この比較の事前の登録と手順は [results/sudoku-validation.md](results/sudoku-validation.md))。
+
+| 読んだもの | ライセンス | 読んだ範囲 |
+|---|---|---|
+| Helbling et al. (2026), "Flow Reasoning Models: Turning Flows Into Efficient Recurrent Reasoners", arXiv:2606.29150v3 | arXiv の論文 | PDF の本文、表 1、付録 A(データ、学習、基準の出どころ)と B |
+| `github.com/helblazer811/Flow-Reasoning-Models`(コミット `eb13b400a28516be62f578526e75d38da58bf825`) | 記載なし(GitHub の API がライセンスを返さない) | `README.md`、`configs/sudoku.yaml`、`frm/datasets/sudoku.py`(部分集合の釣り合わせの規則と対称性の水増し)、`frm/datasets/loading.py`、`frm/config.py`、`frm/evaluate.py` と `frm/train.py` のデータの読み方の部分。ライセンスが無いので、規則を文として読むだけにした |
+| Kim et al. (2025), "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions", arXiv:2502.06768v3 | arXiv の論文 | PDF の 4 節、表 2 と 5、付録 D(top probability と top probability margin、明かす数の選び方、数独の学習と推論の設定) |
+| `github.com/JaeyeonKim01/PUMA`(コミット `2f97f872176dbdb4ebddfd17861bae176ac1c2f4`。Kim et al. の後続の研究) | 記載なし | `README.md`(数独のデータの置き場所)、`yaml_files/sudoku_baseline.yaml`、`data/preprocess_sudoku.py` の始めの部分。Kim et al. の数独のデータの出所を探すために読んだ |
+| `github.com/sapientinc/HRM`(コミット `ac15626f8db096a63c775b84c9dc868776a6feda`) | Apache-2.0 | `dataset/build_sudoku_dataset.py` の部分集合と水増しの引数と、`shuffle_sudoku` の注釈(帯と行の並べ替え) |
+| Hub の `sapientinc/sudoku-extreme` のデータセットのカード(コミット `58942f96baeb572ca3127e2a9e9c70f330783d6b`) | 記載なし | 出所(tdoku のベンチマーク、enjoysudoku のフォーラム)、分割、列、`rating` の意味、使い方の指針 |
 
 ## 評価の課題の追加で読んだもの
 

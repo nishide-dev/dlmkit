@@ -52,6 +52,7 @@ PUBLIC = {
         "sample_exponential_race",
     },
     "dlmkit.functional.masked": {
+        "CONFIDENCE_RULES",
         "ancestral_step",
         "argmax_unmask",
         "confidence_unmask_step",
@@ -208,9 +209,12 @@ PUBLIC = {
     "dlmkit.data": {
         "DiffusionLanguageModelCollator",
         "Packed",
+        "SudokuCollator",
+        "balanced_subset",
         "load_hub_dataset",
         "pack_documents",
         "packing_map",
+        "sudoku_symmetry",
         "tokenize_documents",
         "truncate_and_pad",
     },

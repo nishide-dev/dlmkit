@@ -16,6 +16,8 @@ conventions (4 x 4 grids in a text prompt; see ``sudoku_4x4_prompted``). The
 conventions are compared in ``docs/architecture.md`` (section 7, "Sudoku").
 """
 
+import hashlib
+import json
 import math
 import operator
 from collections.abc import Mapping, Sequence
@@ -197,6 +199,7 @@ class SudokuInfilling(GenerationTask):
         *,
         puzzle_column: str = "quizzes",
         solution_column: str | None = "solutions",
+        rows: Sequence[int] | None = None,
         blank: str = "0",
         **kwargs: Any,
     ) -> "SudokuInfilling":
@@ -204,19 +207,37 @@ class SudokuInfilling(GenerationTask):
         mapping of column names to sequences. The default column names are
         those of the Kaggle set that Ye et al. use; ``blank`` is the
         character of an empty cell in the puzzles (``"."`` in
-        Sudoku-Extreme's ``question`` column), read as ``0``."""
+        Sudoku-Extreme's ``question`` column), read as ``0``.
+
+        ``rows`` chooses the rows, in that order (for example a fixed subset
+        of a large test split), before ``limit``; their number and the
+        SHA-256 of their JSON list go to the provenance.
+        """
         if not isinstance(blank, str) or len(blank) != 1 or blank in DIGITS:
             raise ValueError(
                 f"blank must be one character other than 1-9, got {blank!r}"
             )
-        puzzles = [str(p).replace(blank, "0") for p in dataset[puzzle_column]]
-        solutions = None if solution_column is None else list(dataset[solution_column])
-        task = cls(puzzles, solutions, **kwargs)
-        task._source = {
+        source: dict[str, Any] = {
             "puzzle_column": puzzle_column,
             "solution_column": solution_column,
             "blank": blank,
         }
+        columns = [puzzle_column] + (
+            [] if solution_column is None else [solution_column]
+        )
+        if rows is not None:
+            chosen = [operator.index(row) for row in rows]
+            if hasattr(dataset, "select"):
+                dataset = dataset.select(chosen)
+            else:
+                dataset = {c: [dataset[c][row] for row in chosen] for c in columns}
+            encoded = json.dumps(chosen, separators=(",", ":")).encode()
+            source["num_selected_rows"] = len(chosen)
+            source["selected_rows_sha256"] = hashlib.sha256(encoded).hexdigest()
+        puzzles = [str(p).replace(blank, "0") for p in dataset[puzzle_column]]
+        solutions = None if solution_column is None else list(dataset[solution_column])
+        task = cls(puzzles, solutions, **kwargs)
+        task._source = source
         return task
 
     @classmethod
@@ -228,6 +249,8 @@ class SudokuInfilling(GenerationTask):
         split: str,
         puzzle_column: str = "quizzes",
         solution_column: str | None = "solutions",
+        rows: Sequence[int] | None = None,
+        dataset_options: Mapping[str, Any] | None = None,
         blank: str = "0",
         **kwargs: Any,
     ) -> "SudokuInfilling":
@@ -236,15 +259,43 @@ class SudokuInfilling(GenerationTask):
 
         DLMKit does not pin a Sudoku dataset: the caller names the repository,
         the revision (a commit id, so that the examples do not change) and the
-        split, and checks the dataset's licence. ``kwargs`` go to the task.
+        split, and checks the dataset's licence. ``rows`` and ``blank`` are as
+        in :meth:`from_dataset`; ``dataset_options`` go to
+        ``datasets.load_dataset`` (for example ``features`` or
+        ``cache_dir``); ``kwargs`` go to the task. For example, Sudoku-Extreme
+        (``sapientinc/sudoku-extreme``, whose dataset card declares no
+        licence) at the commit DLMKit's validation used. Its CSV files need
+        the column types: ``datasets`` would read the 81-digit answers as
+        integers, which overflow::
+
+            features = datasets.Features(
+                {
+                    "source": datasets.Value("string"),
+                    "question": datasets.Value("string"),
+                    "answer": datasets.Value("string"),
+                    "rating": datasets.Value("int64"),
+                }
+            )
+            SudokuInfilling.from_hub(
+                "sapientinc/sudoku-extreme",
+                revision="58942f96baeb572ca3127e2a9e9c70f330783d6b",
+                split="test",
+                puzzle_column="question",
+                solution_column="answer",
+                blank=".",
+                dataset_options={"features": features},
+            )
         """
         from dlmkit.data import load_hub_dataset
 
-        dataset = load_hub_dataset(repo_id, revision=revision, split=split)
+        dataset = load_hub_dataset(
+            repo_id, revision=revision, split=split, **(dataset_options or {})
+        )
         task = cls.from_dataset(
             dataset,
             puzzle_column=puzzle_column,
             solution_column=solution_column,
+            rows=rows,
             blank=blank,
             **kwargs,
         )
@@ -253,8 +304,7 @@ class SudokuInfilling(GenerationTask):
             "repo_id": repo_id,
             "revision": revision,
             "split": split,
-            "puzzle_column": puzzle_column,
-            "solution_column": solution_column,
+            **(task._source or {}),
             "num_rows": len(dataset[puzzle_column]),
         }
         return task

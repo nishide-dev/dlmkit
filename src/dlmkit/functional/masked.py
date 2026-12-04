@@ -6,6 +6,7 @@ and broadcast over the sequence dimension.
 """
 
 import itertools
+from typing import Literal
 
 import torch
 from torch import Tensor
@@ -20,6 +21,7 @@ from dlmkit.functional._categorical import (
 )
 
 __all__ = [
+    "CONFIDENCE_RULES",
     "ancestral_step",
     "argmax_unmask",
     "confidence_unmask_step",
@@ -30,6 +32,9 @@ __all__ = [
     "subs_log_probs",
     "unmask_probability",
 ]
+
+CONFIDENCE_RULES = ("max_probability", "margin")
+"""The rules :func:`confidence_unmask_step` ranks masked positions by."""
 
 
 def mask_tokens(
@@ -285,13 +290,23 @@ def confidence_unmask_step(
     mask_token_id: int,
     *,
     generator: torch.Generator | None = None,
+    confidence: Literal["max_probability", "margin"] = "max_probability",
 ) -> Tensor:
     """Reveal the ``num_reveal`` most confident masked positions of each sequence.
 
-    The confidence of a masked position is the largest probability in its
-    predicted distribution. It depends only on the distribution, not on the
-    token drawn, so the choice of positions does not bias the tokens. Each
-    revealed position takes a token drawn from its distribution. Ties are
+    The confidence of a masked position is a function of its predicted
+    distribution only, not of the token drawn, so the choice of positions does
+    not bias the tokens:
+
+    - ``"max_probability"``: the largest probability (the "top probability"
+      of Kim et al., 2025, "Train for the Worst, Plan for the Best", section
+      4.1).
+    - ``"margin"``: the largest probability minus the second largest (their
+      "top probability margin"), which ranks a position split between two
+      tokens as uncertain however large the two probabilities are.
+
+    Probabilities are compared in float32. Each revealed position takes a token
+    drawn from its distribution (the same draw whatever the rule). Ties are
     broken by ``torch.topk``.
 
     Args:
@@ -301,13 +316,26 @@ def confidence_unmask_step(
         num_reveal: Number of positions to reveal in each sequence.
         mask_token_id: Id of the mask token.
         generator: Random number generator.
+        confidence: The rule that ranks the masked positions.
 
     Returns:
         Tokens with ``num_reveal`` more positions revealed, ``[B, L]``.
+
+    Raises:
+        ValueError: If ``confidence`` is not one of the two rules.
     """
+    if confidence not in CONFIDENCE_RULES:
+        raise ValueError(
+            f"confidence must be one of {CONFIDENCE_RULES}, got {confidence!r}"
+        )
     is_masked = xt == mask_token_id
-    confidence = log_probs.float().amax(dim=-1).masked_fill(~is_masked, -torch.inf)
-    chosen = confidence.topk(num_reveal, dim=-1).indices
+    if confidence == "max_probability":
+        score = log_probs.float().amax(dim=-1)
+    else:
+        top = log_probs.float().exp().topk(2, dim=-1).values
+        score = top[..., 0] - top[..., 1]
+    score = score.masked_fill(~is_masked, -torch.inf)
+    chosen = score.topk(num_reveal, dim=-1).indices
     reveal = torch.zeros_like(is_masked).scatter(-1, chosen, True) & is_masked
     tokens = _sample_categorical(log_probs, generator=generator)
     return torch.where(reveal, tokens, xt)

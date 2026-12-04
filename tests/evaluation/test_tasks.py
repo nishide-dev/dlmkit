@@ -137,6 +137,33 @@ def test_from_a_table() -> None:
     assert task.config()["with_solutions"] is True
 
 
+def test_from_chosen_rows_of_a_table() -> None:
+    other = "0" * 80 + SOLUTION[-1]
+    table = {
+        "question": [other.replace("0", "."), PUZZLE.replace("0", "."), PUZZLE],
+        "answer": [SOLUTION, SOLUTION, SOLUTION],
+    }
+    task = SudokuInfilling.from_dataset(
+        table,
+        puzzle_column="question",
+        solution_column="answer",
+        rows=[2, 1],
+        blank=".",
+    )
+    assert [e["puzzle"] for e in task.examples()] == [PUZZLE, PUZZLE]
+    data = task.provenance()
+    assert data["num_selected_rows"] == 2
+    assert len(data["selected_rows_sha256"]) == 64
+    again = SudokuInfilling.from_dataset(
+        table,
+        puzzle_column="question",
+        solution_column="answer",
+        rows=[1, 2],
+        blank=".",
+    )
+    assert again.provenance()["selected_rows_sha256"] != data["selected_rows_sha256"]
+
+
 class Solver:
     """A stand-in model whose prediction puts all its mass on the solution
     consistent with the visible cells (one of a known list), so that a

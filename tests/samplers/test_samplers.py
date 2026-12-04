@@ -191,6 +191,20 @@ def test_samplers_round_trip_through_their_configuration(label: str) -> None:
     assert Sampler.from_config(config).to_config() == config
 
 
+def test_the_confidence_rule_is_kept_in_the_configuration() -> None:
+    sampler = ConfidenceUnmaskingSampler(3, confidence="margin")
+    config = to_config(sampler)
+    assert config == {
+        "type": "confidence_unmasking",
+        "num_steps": 3,
+        "confidence": "margin",
+    }
+    rebuilt = from_config(config)
+    assert isinstance(rebuilt, ConfidenceUnmaskingSampler)
+    assert rebuilt.confidence == "margin"
+    assert ConfidenceUnmaskingSampler(3).confidence == "max_probability"
+
+
 @pytest.mark.parametrize("label", list(CASE_OF))
 def test_the_rebuilt_sampler_samples_like_the_original(golden_case, label: str) -> None:
     model = golden_model(golden_case(CASE_OF[label]))
@@ -239,6 +253,14 @@ def test_a_sampling_dtype_is_kept_by_name() -> None:
             "TimeGrid",
         ),
         (lambda: ConfidenceUnmaskingSampler(0), ValueError, "num_steps"),
+        (
+            lambda: ConfidenceUnmaskingSampler(
+                2,
+                confidence="entropy",  # ty: ignore[invalid-argument-type] - on purpose
+            ),
+            ValueError,
+            "confidence",
+        ),
         (
             lambda: InterpolatingAncestralSampler(LinearTimeGrid(2, t_start=0.5)),
             ValueError,

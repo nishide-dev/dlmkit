@@ -13,6 +13,9 @@ method's definition, as pure functions.
   composed model (also reachable as ``dlmkit.training.DiffusionLanguageModelCollator``).
 - :func:`load_hub_dataset` (extra ``datasets``): a Hub dataset at a fixed
   revision.
+- :func:`sudoku_symmetry`, :func:`balanced_subset`, :class:`SudokuCollator`:
+  Sudoku training data (the symmetry augmentation, a difficulty-balanced
+  subset, and batches whose givens are context).
 
 DLMKit does not hold or redistribute datasets, and nothing here adds noise
 (the model's objective does, with an explicit generator). Each name is
@@ -33,13 +36,19 @@ if TYPE_CHECKING:
     from dlmkit.data._packing import packing_map as packing_map
     from dlmkit.data._packing import tokenize_documents as tokenize_documents
     from dlmkit.data._packing import truncate_and_pad as truncate_and_pad
+    from dlmkit.data._sudoku import SudokuCollator as SudokuCollator
+    from dlmkit.data._sudoku import balanced_subset as balanced_subset
+    from dlmkit.data._sudoku import sudoku_symmetry as sudoku_symmetry
 
 _DEFINED_IN = {
     "DiffusionLanguageModelCollator": "dlmkit.data._collator",
     "Packed": "dlmkit.data._packing",
+    "SudokuCollator": "dlmkit.data._sudoku",
+    "balanced_subset": "dlmkit.data._sudoku",
     "load_hub_dataset": "dlmkit.data._hub",
     "pack_documents": "dlmkit.data._packing",
     "packing_map": "dlmkit.data._packing",
+    "sudoku_symmetry": "dlmkit.data._sudoku",
     "tokenize_documents": "dlmkit.data._packing",
     "truncate_and_pad": "dlmkit.data._packing",
 }
