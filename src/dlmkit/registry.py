@@ -3,9 +3,10 @@
 The format
 ----------
 
-A component (a process, a schedule, a time distribution, a parameterization,
-an objective) is written to a configuration as ``{"type": <registered name>,
-**constructor arguments}``. The rules are recursive and unambiguous:
+A component (a process, a schedule, a time distribution, a time grid, a
+parameterization, an objective, a sampler) is written to a configuration as
+``{"type": <registered name>, **constructor arguments}``. The rules are
+recursive and unambiguous:
 
 - A mapping with a ``"type"`` key is always a component configuration, at any
   depth. A plain mapping argument may therefore not have a ``"type"`` key:
@@ -249,6 +250,8 @@ def from_config(config: Mapping[str, object], *, kind: type | None = None) -> ob
             and no kind is given, an argument is unknown or missing, a value
             breaks the format (see the module), or the constructor rejects an
             argument (the constructor's error is chained as the cause).
+        TypeError: If ``kind`` is not a kind of component or a subclass of
+            one.
     """
     kinds = None if kind is None else (_kind_of(kind),)
     return _from_config(config, path="config", kinds=kinds)
@@ -405,6 +408,8 @@ def _parameter_kinds(cls: type, parameter: str) -> tuple[type, ...]:
     try:
         hints = typing.get_type_hints(cls.__init__)
     except Exception:
+        # Any failure to evaluate an annotation (a name imported only for
+        # type checking, a forward reference) leaves the kind unknown.
         return ()
     hint = hints.get(parameter)
     if typing.get_origin(hint) in (Union, types.UnionType):
@@ -438,8 +443,9 @@ def _lookup(
         calls = " or ".join(f"{kind}.from_config(...)" for kind in kind_names)
         raise ComponentConfigError(
             f"{path}: {name!r} names a component of several kinds "
-            f"({', '.join(kind_names)}); build it from its kind ({calls}), or "
-            "pass kind= to dlmkit.registry.from_config"
+            f"({', '.join(kind_names)}); build it from its kind ({calls}) or "
+            "pass kind= to dlmkit.registry.from_config, or, for a configuration "
+            "nested in an argument, annotate that argument with its kind"
         )
     wanted = None if kinds is None else {_qualified(kind) for kind in kinds}
     for (kind_name, old), new in _RENAMED.items():
