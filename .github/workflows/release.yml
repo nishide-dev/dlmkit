@@ -1,0 +1,44 @@
+name: Release
+
+# Publishes the GitHub Release of a pushed version tag, with
+# docs/releases/<tag>.md as its body (procedure: docs/releases/README.md).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # The self-hosted runner that also runs CI (label: dlmkit-ci).
+    runs-on: [self-hosted, dlmkit-ci]
+    timeout-minutes: 5
+    env:
+      TAG: ${{ github.ref_name }}
+      NOTE: docs/releases/${{ github.ref_name }}.md
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the tag against the package version and the release note
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)"
+          if [ "${TAG}" != "v${version}" ]; then
+            echo "::error::tag ${TAG} does not match the package version ${version} in pyproject.toml"
+            exit 1
+          fi
+          if [ ! -f "${NOTE}" ]; then
+            echo "::error::${NOTE} does not exist; write the release note before tagging"
+            exit 1
+          fi
+          if ! grep -q '[^[:space:]]' "${NOTE}"; then
+            echo "::error::${NOTE} is empty"
+            exit 1
+          fi
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag --title "DLMKit ${TAG}" --notes-file "${NOTE}"

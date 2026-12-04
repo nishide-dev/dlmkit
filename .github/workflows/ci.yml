@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The uv that runs the job. setup-uv installs it only if it knows its
+  # checksum (require-checksums below), so a new uv may need a new setup-uv
+  # first. How to update both: CLAUDE.md, "CI".
+  UV_VERSION: "0.13.9"
+  # The runner shares its machine with other work. The tests run in
+  # TEST_WORKERS pytest-xdist workers; the repository's conftest.py lowers
+  # each worker's threads to its share of 24 (at least one), which the
+  # processes the tests start inherit.
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  TEST_WORKERS: "24"
+
+jobs:
+  check:
+    # Self-hosted runner registered for this repository (label: dlmkit-ci).
+    runs-on: [self-hosted, dlmkit-ci]
+    timeout-minutes: 30
+    env:
+      # The tests run on CPU only.
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          require-checksums: true
+          # The runner keeps uv's own cache between runs.
+          enable-cache: false
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Ruff check
+        run: uv run ruff check .
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: Ty
+        run: uv run ty check
+
+      # The temporary directories of the tests and of the wheel checks go
+      # into one directory for this job, created here (it must not exist
+      # yet) and named after the run and its attempt, not into the base
+      # directory that every test run of the machine's user shares. The last
+      # step, with always(), restores write permission (tests may make
+      # directories read-only on purpose) and removes it whatever the
+      # outcome. If the runner itself is killed, the directory stays until
+      # removed by hand.
+      - name: Temporary directory
+        id: temp-dir
+        run: |
+          dir="${TMPDIR:-/tmp}/dlmkit-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -- "${dir}"
+          echo "dir=${dir}" >> "${GITHUB_OUTPUT}"
+
+      - name: Pytest
+        env:
+          BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest
+        run: uv run pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
+
+      # The wheel installed alone, without extras, into a fresh environment
+      # with CPU torch, and every module imported: the project environment
+      # would hide an import of a library the package does not declare. Each
+      # check runs even if an earlier step failed, so that all report.
+      - name: Wheel, Python 3.11
+        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+        env:
+          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
+        run: bash scripts/check_wheel.sh --python 3.11
+
+      - name: Wheel, Python 3.15
+        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+        env:
+          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
+        run: bash scripts/check_wheel.sh --python 3.15
+
+      - name: Wheel, lowest declared dependencies
+        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+        env:
+          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
+        run: bash scripts/check_wheel.sh --lowest
+
+      - name: Remove the temporary directory
+        if: ${{ always() && steps.temp-dir.outcome == 'success' }}
+        env:
+          TEMP_DIR: ${{ steps.temp-dir.outputs.dir }}
+        run: |
+          chmod -R u+rwX -- "${TEMP_DIR}" || true
+          rm -rf -- "${TEMP_DIR}"
