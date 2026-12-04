@@ -238,3 +238,14 @@ def test_has_reads_only_prediction_fields() -> None:
     assert prediction.has("logits") and not prediction.has("log_probs")
     with pytest.raises(ValueError, match="not a field"):
         prediction.has("has")
+
+
+def test_an_assigned_none_survives_replace() -> None:
+    import dataclasses
+
+    raw, state = _raw_and_state()
+    prediction = SoftmaxParameterization()(raw, state, process=_process())
+    prediction.log_probs = None
+    assert dataclasses.replace(prediction).log_probs is None
+    fresh = SoftmaxParameterization()(raw, state, process=_process())
+    assert dataclasses.replace(fresh, log_probs=None).log_probs is None

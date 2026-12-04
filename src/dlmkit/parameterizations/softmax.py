@@ -12,6 +12,14 @@ _PENDING = object()
 """The value of ``SoftmaxPrediction._log_probs`` before the first read."""
 
 
+class _NotSupplied:
+    """The type of the default of ``SoftmaxPrediction(log_probs=...)``: no
+    value was given, so it is derived from the logits (``None`` is a value)."""
+
+
+_NOT_SUPPLIED = _NotSupplied()
+
+
 class SoftmaxPrediction(Prediction):
     """A prediction of :class:`SoftmaxParameterization` whose ``log_probs``,
     the float32 log-softmax of ``logits``, is computed on its first read and
@@ -35,14 +43,15 @@ class SoftmaxPrediction(Prediction):
       read the fields as for the plain dataclass (and so compute it).
 
     Args:
-        log_probs: Given log-probabilities (no derivation), or ``None`` to
-            derive them from ``logits``.
+        log_probs: Given log-probabilities, or ``None`` (both kept as given,
+            no derivation); when not passed, they are derived from
+            ``logits``.
         x0, log_score, logits: As for :class:`~dlmkit.types.Prediction`.
     """
 
     def __init__(
         self,
-        log_probs: Tensor | None = None,
+        log_probs: Tensor | _NotSupplied | None = _NOT_SUPPLIED,
         x0: Tensor | None = None,
         log_score: Tensor | None = None,
         logits: Tensor | None = None,
@@ -51,9 +60,10 @@ class SoftmaxPrediction(Prediction):
         self.log_score = log_score
         self.logits = logits
         self._grad_enabled = torch.is_grad_enabled()
-        self._log_probs: object = (
-            _PENDING if log_probs is None and logits is not None else log_probs
-        )
+        if isinstance(log_probs, _NotSupplied):
+            self._log_probs: object = None if logits is None else _PENDING
+        else:
+            self._log_probs = log_probs
 
     @property
     def log_probs(self) -> Tensor | None:
