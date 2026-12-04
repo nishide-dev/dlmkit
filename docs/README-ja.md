@@ -482,7 +482,7 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - **必須の依存**: torch 2.7 以上、transformers 5.18.0 以上、safetensors 0.8.0 以上、huggingface_hub 1.31.0 以上。テストは `uv.lock` の版(torch 2.15.0、transformers 5.26.0)で動く。下限(torch 2.7.0、transformers 5.18.0)では、CI は wheel の import だけを確かめる。モデル、サンプラー、学習、PEFT、退避、橋渡しのテストは、下限の環境で手で動かした。
 - **extra**: accelerate 1.3.0、lightning 2.5、peft 0.22.0、datasets 5.1.0、diffusers 0.43.0、lm-eval 0.4.13 以上。Diffusers と lm-eval は、この版でだけ確かめた。
 - **CI**(CPU だけ、ダウンロードなし): すべての extra を入れた全体のテスト(小さなモデルでの以前の実装の出力との比較と、文書のコード例を含む)と、上の wheel の確認。
-- **手元で任意に動かす検証**(公開の重みを使う。CI では動かない): mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みでの以前の実装との比較、移植と配布元のネットワークと生成のルーチンとの比較(Instruct の重み、GPU)、Nemotron-Labs-Diffusion の移植の2つの注意のモード(8B Instruct、GPU と CPU)、固定した GPT-2 Large の採点器、GPU での bitsandbytes の読み込みと、2つの Instruct の移植での 4bit の上の LoRA の1ステップの手での確認。
+- **手元で任意に動かす検証**(公開の重みを使う。CI では動かない): mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みでの以前の実装との比較、移植と配布元のネットワークと生成のルーチンとの比較(LLaDA-8B の Base と Instruct、LLaDA 1.5、Dream-v0 の Base と Instruct、DiffuCoder-7B-cpGRPO、GPU)、Nemotron-Labs-Diffusion の移植の2つの注意のモード(8B Instruct、GPU と CPU)、固定した GPT-2 Large の採点器、GPU での bitsandbytes の読み込みと、2つの Instruct の移植での 4bit の上の LoRA の1ステップの手での確認。
 
 [docs/validation.md](validation.md) が、それぞれの比較の入力、装置、ソフトウェアの版、結果、確かめていないことを記録する。
 

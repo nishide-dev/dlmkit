@@ -600,7 +600,8 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - **Opt-in local runs** (published weights, not in CI): the comparisons with
   the earlier implementation on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
-  routines (Instruct weights, on a GPU), and the Nemotron-Labs-Diffusion
+  routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and
+  Instruct, DiffuCoder-7B-cpGRPO, on a GPU), and the Nemotron-Labs-Diffusion
   port's two attention modes (8B Instruct, on a GPU and on the CPU); the
   pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
