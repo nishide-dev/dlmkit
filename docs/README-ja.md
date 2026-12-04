@@ -2,11 +2,11 @@
 
 [English](../README.md)(英語版を正とする)
 
-DLMKit は、拡散言語モデルの研究のための PyTorch のライブラリとして作っている途中である。離散(マスク、一様)の拡散と、連続(ガウス、埋め込み空間)の拡散を、同じ形で扱うことを目指す。目指す設計では、モデルは部品(前向きの過程、ネットワーク、パラメータ化、目的関数)を組み立てて作り、ほかを固定したまま、部品を1つだけ1行で差し替えられる。土台は Hugging Face のエコシステムとし、重みを持つ部分はすべて transformers の `PreTrainedModel` にする。そうすることで、保存と読み込み、Hub、PEFT、量子化、`device_map` が、ほかの transformers のモデルと同じように使え、公開されている拡散言語モデルも同じ入口から読み込めるようにする。どれもまだ実装していない([現在の状態](#現在の状態)を参照)。
+DLMKit は、拡散言語モデルの研究のための PyTorch のライブラリとして作っている途中である。離散(マスク、一様)の拡散と、連続(ガウス、埋め込み空間)の拡散を、同じ形で扱うことを目指す。目指す設計では、モデルは部品(前向きの過程、ネットワーク、パラメータ化、目的関数)を組み立てて作り、ほかを固定したまま、部品を1つだけ1行で差し替えられる。土台は Hugging Face のエコシステムとし、重みを持つ部分はすべて transformers の `PreTrainedModel` にする。そうすることで、保存と読み込み、Hub、PEFT、量子化、`device_map` が、ほかの transformers のモデルと同じように使え、公開されている拡散言語モデルも同じ入口から読み込めるようにする。組み立てたモデルとネットワークは実装した。サンプラーと、ほかの公開モデルの移植はまだ無い([現在の状態](#現在の状態)を参照)。
 
 ## 現在の状態
 
-プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク、組み立てたモデル、サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。どれも、以前の実装の出力と CPU でビット単位で一致する。サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
 
 ```python
 import torch
@@ -30,6 +30,31 @@ noisy = process.corrupt(
 print(noisy.state.x)
 ```
 
+```python
+import tempfile
+
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.schedules import UniformTimeSampler
+
+# MDLM at a small size: a DDiT network, masked diffusion, SUBS and the MDLM
+# objective, as one transformers model with one config.json.
+config = mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+model = DiffusionLMModel(config)
+
+# Train: the loss is computed inside forward.
+batch = torch.randint(0, 63, (4, 16))
+loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
+loss.backward()
+
+# Swap exactly one component; the saved configuration follows.
+model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+with tempfile.TemporaryDirectory() as directory:
+    model.save_pretrained(directory)
+    reloaded = DiffusionLMModel.from_pretrained(directory)
+assert reloaded.config.objective == model.config.objective
+```
+
 ## 開発用のインストール
 
 Python 3.11 以上と [uv](https://docs.astral.sh/uv/) が要る。
@@ -50,11 +75,12 @@ print(dlmkit.__version__)
 
 ## 予定している使い方
 
-次の例は、目指す API の形を示す。まだ実装しておらず、名前と引数は変わりうる。
+次の例は、API のうちまだ実装していない部分(サンプラー、公開モデルの移植、確かめた PEFT の使い方)の、目指す形を示す。名前と引数は変わりうる。
 
 ```python planned
 import torch
-from dlmkit import DiffusionLMModel, objectives, samplers
+from dlmkit import samplers
+from dlmkit.models import DiffusionLMModel
 
 # Load a published model: a DLMKit port of its network reads the published weights.
 model = DiffusionLMModel.from_pretrained(
@@ -65,12 +91,6 @@ model = DiffusionLMModel.from_pretrained(
 sampler = samplers.ConfidenceUnmasking(num_steps=64)
 generator = torch.Generator().manual_seed(0)
 out = sampler.sample(model, prompt_ids, length=128, generator=generator)
-
-# Swap exactly one component; the saved configuration follows.
-model.swap(objective=objectives.MaskedNELBO(weighting="simple"))
-
-# Train: the loss is computed inside forward.
-loss = model(input_ids=batch["input_ids"], labels=batch["input_ids"]).loss
 
 # LoRA through PEFT, unchanged.
 from peft import LoraConfig, get_peft_model
