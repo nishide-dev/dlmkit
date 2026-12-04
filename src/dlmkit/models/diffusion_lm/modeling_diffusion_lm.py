@@ -188,9 +188,9 @@ class DiffusionLMModel(PreTrainedModel):
     main_input_name = "input_ids"
     # transformers' Trainer passes `num_items_in_batch` to a forward that takes
     # **kwargs when the batch has labels; the extra keywords of this forward
-    # are the fields of a prediction's state, and the loss is normalised per
-    # target token of the batch, so Trainer scales it for gradient
-    # accumulation itself.
+    # are the fields of a prediction's state. Without it, Trainer divides each
+    # micro-batch's loss (the mean over that batch's target tokens) by the
+    # number of accumulation steps: it averages the batch means.
     accepts_loss_kwargs = False
 
     network: PreTrainedModel
@@ -275,10 +275,13 @@ class DiffusionLMModel(PreTrainedModel):
 
         With a ``device_map``, accelerate attaches a hook to every child
         module that moves the module's inputs to its device. The components
-        without weights (``process``, ``parameterization``, ``objective``)
-        receive the model itself as an input, which cannot be moved while
-        parts are offloaded, and have nothing to place; their hooks are
-        removed.
+        (``process``, ``parameterization``, ``objective``) receive the model
+        itself as an input, which cannot be moved while parts are offloaded.
+        The hooks of a component that holds no parameter and no buffer (at
+        any depth; every built-in one) have nothing to place and are removed.
+        A user's component that holds tensors keeps its hooks, so that its
+        tensors are placed; such an objective, which receives the model, does
+        not run while parts of the model are offloaded.
         """
         model, info = load_with_info(super().from_pretrained, args, kwargs)
         model._load_references(info["missing_keys"], hub_options(kwargs))
@@ -290,6 +293,9 @@ class DiffusionLMModel(PreTrainedModel):
             module
             for module in (getattr(self, name) for name in COMPONENTS)
             if hasattr(module, "_hf_hook")
+            # A component that holds tensors keeps the hooks that place them.
+            and next(module.parameters(), None) is None
+            and next(module.buffers(), None) is None
         ]
         if hooked:
             # Only a model dispatched by accelerate has hooks.
@@ -458,7 +464,12 @@ class DiffusionLMModel(PreTrainedModel):
           token read from ``labels`` (or ``input_ids`` without labels).
 
         The objective receives the context as a ``target_mask`` and
-        normalises the loss and the metrics per target token. Only the
+        normalises the loss and the metrics per target token of this batch:
+        the loss is the mean over the batch's target tokens. Gradient
+        accumulation and distributed training (``Trainer``, Lightning, DDP)
+        average these batch means, each batch with the same weight; that is
+        not one mean over all the target tokens of an optimizer step when the
+        batches hold different numbers of target tokens. Only the
         objectives of masked (absorbing) diffusion keep a context clean (MDLM,
         D3PM, score entropy); the others raise ``ValueError`` for a batch with
         context positions. A batch without ``-100`` at a valid position passes

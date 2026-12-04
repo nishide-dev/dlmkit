@@ -2,11 +2,14 @@
 to the disk gives the same outputs as the model loaded whole."""
 
 from pathlib import Path
+from typing import Any
 
 import torch
 from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit.models import DiffusionLMConfig, DiffusionLMModel, elf_config, mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import register
 
 TINY_T5 = T5Config(
     vocab_size=64, d_model=16, d_kv=4, d_ff=32, num_layers=2, num_heads=4,
@@ -93,3 +96,31 @@ def test_device_map_auto_on_the_cpu_alone_keeps_the_outputs(tmp_path: Path) -> N
     assert {p.device.type for p in mapped.parameters()} == {"cpu"}
     for actual, expected in zip(_outputs(mapped), _outputs(whole), strict=True):
         assert torch.equal(actual, expected)
+
+
+@register("test_offload_mdlm_with_buffer")
+class _ObjectiveWithBuffer(MDLMObjective):
+    """A user's objective that holds a tensor (a buffer)."""
+
+    def __init__(self, time_sampler: Any = None) -> None:
+        super().__init__(time_sampler)
+        self.register_buffer("scale", torch.ones(()))
+
+
+def test_only_the_hooks_of_components_without_tensors_are_removed(
+    tmp_path: Path,
+) -> None:
+    torch.manual_seed(0)
+    model = DiffusionLMModel(_config("mdlm"))
+    model.swap(objective=_ObjectiveWithBuffer())
+    model.save_pretrained(tmp_path / "model")
+    offloaded = DiffusionLMModel.from_pretrained(
+        tmp_path / "model",
+        device_map="auto",
+        max_memory={"cpu": 600_000},
+        offload_folder=str(tmp_path / "offload"),
+    )
+    assert not hasattr(offloaded.process, "_hf_hook")
+    assert not hasattr(offloaded.parameterization, "_hf_hook")
+    # A component that holds tensors keeps the hook that places them.
+    assert hasattr(offloaded.objective, "_hf_hook")
