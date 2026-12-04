@@ -105,7 +105,7 @@ out.loss.backward()
 - 登録と名前の解決は、再入できるロックで守る。組み込みのサブパッケージの import はロックの外で行い(その import の中の登録がロックを取るため)、その後でロックを取って引く。
 - 部品の基底クラス(`GenerativeProcess`、スケジュール、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`)は `to_config()` と `from_config()` をメソッドとしても持つ。`GenerativeProcess.from_config(...)` は、作ったものが過程でなければ拒む。
 
-組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。
+組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf_sampler`(4 節)。
 
 ### 数値の型
 
@@ -137,11 +137,13 @@ out.loss.backward()
   "process": {"type": "masked", "mask_token_id": 50257, "schedule": {"type": "log_linear", "eps": 0.001}},
   "parameterization": {"type": "subs"},
   "objective": {"type": "mdlm", "time_sampler": {"type": "uniform_time", "eps": 0.001, "low_discrepancy": true, "independent_strata": true}},
+  "sampler": {"type": "masked_ancestral", "time_grid": {"type": "linear_time_grid", "num_steps": 1000, "t_start": 1.0, "t_end": 1e-05}, "sampling_dtype": null, "final_step": "argmax"},
   "time_input": "t"
 }
 ```
 
 - `__init__` は設定から全部を作り直す。ネットワークと表現は `AutoModel.from_config` で作り、直下の子 `network` と `representation` に置く。部品は `dlmkit.registry.from_config` で作り、直下の子 `process`、`parameterization`、`objective` に置く。入れ子の設定は、組み立てたモデルの設定とネットワークの設定で同じオブジェクトを指す(どちらを変えても保存される)。
+- `sampler` は既定のサンプラーの登録の設定(または `None`)で、4 節の `default_sampler` が作る。モデルの計算には使わない。
 - `time_input` は、ネットワークに渡す時刻: `"t"`(時刻そのもの)か `"total_noise"`(離散の族の全雑音 `-log alpha_t`。SEDD の条件付け)。全雑音は、モデルが過程から float64 で計算し、float32 に丸めて渡す。
 - 組み立ての時と差し替えの時に、組み合わせを確かめる(`check_assembly`)。順に、`dlmkit.protocols.check_components`(目的関数とパラメータ化の宣言)、`time_input = "total_noise"` なら過程が `HasInterpolatingMarginal` を満たし、`t = 1` の全雑音が float64 と float32 で有限であること、ネットワークの `vocab_size` が過程の `vocab_size` と等しく `mask_token_id` を含むこと、ネットワークの `embedding_dim` が表現のものと等しいこと、ネットワークが読む状態の型(`state_type`)と目的関数が作る状態の型が同じであること。合わなければ `IncompatibleComponentsError` になる。
 - 重みを持たない部品に重みは無いので、状態辞書には現れない。
@@ -217,7 +219,7 @@ assert reloaded.config.objective == model.config.objective
 - `sedd_config(graph="absorbing")`: 時刻で条件付けた同じ大きさの DDiT を全雑音で呼び(`time_input="total_noise"`)、`LogScoreParameterization(scale_by_noise=True)`、`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`。`graph="uniform"` は、一様の拡散(`eps=1e-3`)と、雑音で尺度を変えない log-score。
 - `elf_config()`: T5-small の符号化器を `google-t5/t5-small`(リビジョン `df1b051`)で参照する `ELFRepresentationConfig`、`ELFConfig()`(ELF-B の大きさ)、`GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`、`X0Prediction`、公開の学習の値の `ELFObjective`(`mask_padding_in_denoiser=False`)。
 
-どれも、ネットワークの大きさをキーワードで、またはネットワーク、スケジュール、目的関数を丸ごと、1つ替えられる。
+どれも、ネットワークの大きさをキーワードで、またはネットワーク、スケジュール、目的関数、既定のサンプラーを丸ごと、1つ替えられる。既定のサンプラーは 4 節の「登録と既定のサンプラー」にある。
 
 ### 以前の実装と公開の重みの読み込み
 
@@ -244,12 +246,96 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 
 ## 4. サンプラー
 
-状態: 未実装
+状態: 実装済み(段 3)
 
-- サンプラーはモデルの外に置く。モデルを引数に取り、生成器を明示して受け取る。
-- 主役は、ループ全体を自分で持つクラスである。状態は呼び出しの中にだけある。
-- それに加えて、1ステップの形の約束(Protocol)と、それを回す汎用のループを置く。1ステップの形は、Diffusers のスケジューラーの慣習(`set_timesteps`、`timesteps`、`step(model_output, timestep, sample, generator=...)`)に合わせる。研究者は、ループ全体を書くか、1ステップだけを書くかを選べる。
-- この Protocol は構造的で、Diffusers を import しない。
+サンプラーはモデルの外に置く(`dlmkit.samplers`)。モデルを引数に取り、予測は `model.predict(state)` からだけ得て(ネットワークを直接呼ばない)、乱数はすべて渡された `torch.Generator` から引く。主役は、ループ全体を自分で持つクラス(`Sampler` の子)で、状態は1回の呼び出しの中にだけある。それと並んで、1ステップの形の約束(`StepScheduler`)と、それを回す汎用のループ(`StepSampler`)を置く。研究者は、ループ全体を書くか、1ステップだけを書くかを選べる。
+
+### 呼び方
+
+どのサンプラーも、同じ呼び方をする。
+
+```text
+sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None,
+               generator=None, device=None) -> SamplerOutput
+```
+
+- 系列は、`batch_size` と `seq_len` で与えるか、プロンプトで与える。プロンプトは、接頭の `prompt_ids`(`[B, P]`、`seq_len` が全体の長さで `P` より長い)か、`prompt_ids` と `prompt_mask`(どちらも `[B, L]`、マスクが True の位置を固定する)である。どの系列にも、生成する位置が1つ以上残らなければならない。
+- `generator`: 乱数はすべてこれから引く。`None` なら、サンプリングする装置の torch の既定の生成器から引く(以前の実装と同じ)。
+- `device`: サンプリングする装置。省略すると、モデルの `device`(なければ最初のパラメータの装置、それもなければ CPU)。生成器は、この装置のものでなければならない。乱数はすべてこの装置で引くので、別の装置の生成器は、モデルを呼ぶ前に `ValueError` にする(torch は最初の乱数を引くところで失敗し、そのときにはモデルを呼んだ後のことがある)。連続の状態は、過程の事前分布が引く型(既定は float32)で持ち、ネットワークがパラメータの型に丸めて読む(2 節の「数値の型」)。
+- 返り値は `SamplerOutput`(transformers の `ModelOutput`): `tokens`(`[B, L]`、プロンプトの位置はプロンプトのトークン)、`nfe`(モデルを呼んだ回数)、連続の手法では `final_state`(表現の `decode` か `unembed` に渡した状態、`[B, L, D]`。離散の手法では `None`)。
+- 呼び出しは、引数、生成器、部品の組み合わせ(`check(model)`)、プロンプトの順に確かめてから、`sampling_mode`(評価モード、勾配なし、終わると各モジュールのモードを戻す)の中でループを回す。組み合わせが合わなければ、モデルを呼ぶ前に `IncompatibleComponentsError` になる。サンプラーは、目的関数と同じ形で求めるものを宣言する(`requires`、`requires_representation`、`requires_prediction`)。宣言で表せない検査は `check` を上書きして足す。
+- モデルの型は問わない。`process`、`representation`、`parameterization`、`predict` を持つもの(`SamplingModel`、構造的な Protocol)なら何でもよい。持っていれば、`device`、`network.vocab_size`(プロンプトのトークンの範囲)、`network.state_type`(ELF)も読む。
+
+返り値の名前を transformers の `generate` に合わせて `sequences` にする案もあったが、離散と連続の両方で意味が同じ `tokens` にし、連続の手法の最後の状態を別の欄にした。
+
+### 組み込みのサンプラー
+
+以前の実装(v0.5.0)の7つを移した。数式は `dlmkit.functional` の純関数を呼び、ループだけをサンプラーが持つ。
+
+| サンプラー | 登録名 | 過程 | 予測 | 選択肢 |
+|---|---|---|---|---|
+| `MaskedAncestralSampler` | `masked_ancestral` | 吸収(`HasMaskingSchedule`) | `log_probs` | `time_grid`、`sampling_dtype`、`final_step`(`"reveal"` / `"argmax"`) |
+| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | 吸収 | `log_probs` | `num_steps` |
+| `InterpolatingAncestralSampler` | `interpolating_ancestral` | 吸収と一様(`HasInterpolatingMarginal`) | `log_probs` | `time_grid` |
+| `AnalyticScoreSampler` | `analytic_score` | 吸収と一様 | `log_score` | `time_grid`、`sampling_dtype`、`final_step`(`"to_zero"` / `"denoise"`) |
+| `GaussianAncestralSampler` | `gaussian_ancestral` | ガウス | `x0` | `time_grid`、`float64_posterior` |
+| `GaussianODESampler` | `gaussian_ode` | ガウス(微分を持つスケジュール) | `x0` | `time_grid`、`method`(`"euler"` / `"heun"`) |
+| `ELFSampler` | `elf_sampler` | ガウス(`LinearGaussianSchedule`) | `x0` | `num_steps`、`gamma`、`guidance_scale` |
+
+以前の実装との違いは次のとおりである。数値は変わらない(10 節)。
+
+- `sampling_dtype` は、名前(`"float32"`、`"float64"`)で持つ。torch の dtype も受け付け、名前にして持つ。設定は JSON の値だけを持つためである。
+- `fixed_first_token`(位置 0 のトークンを固定する選択肢)は、プロンプトに置き換えた。1トークンの接頭のプロンプトで同じ結果になる(固定値の `masked_float64` は、これで一致を確かめている)。
+- 呼び方は `sample(model, *, batch_size, seq_len, device, generator)` から上の形になり、`device` は省略できる。返り値は `SampleOutput(tokens, nfe)` から `SamplerOutput` になり、連続の手法の最後の状態を持つ。
+
+### プロンプト
+
+プロンプトを受け付けるのは、吸収の拡散のサンプラー(`MaskedAncestralSampler`、`ConfidenceUnmaskingSampler`、吸収の過程での `InterpolatingAncestralSampler` と `AnalyticScoreSampler`)である。事前分布(すべてマスク)を引いた直後にプロンプトのトークンを置く。その位置はマスクではないので、吸収の拡散のどのステップも(最後のステップも)変えず、モデルは最初の呼び出しから、それをきれいな文脈として見る。これは学習の文脈の位置(3 節の「予測と損失」: きれいなまま、注意され、採点しない)と同じ扱いである。注意のマスクは渡さない(すべての位置が有効)。
+
+- 確信度の unmasking は、明かす数とモデルの時刻を、生成する位置について数える。マスクの割合は「残っているマスクの数 / 生成する位置の数」で、学習で目標の位置がマスクされる割合と同じ意味になる。そのため、生成する位置の数がすべての系列で同じでなければならない(違えば `ValueError`)。
+- 一様の拡散、ガウス、ELF のサンプラーと、プロンプトを宣言しない利用者のサンプラー(`supports_prompt = False`)は、プロンプトを `IncompatibleComponentsError` で拒む。一様の拡散では、マスクでない位置もステップごとに変わりうるからである。
+- プロンプトのトークンは、マスクのトークンであってはならず、ネットワークが `vocab_size` を持てばその範囲になければならない(どちらも、モデルを呼ぶ前に `ValueError`)。
+- 正確な予測(位置ごとに、見えている位置で条件付けた分布)のモデルでは、生成した位置はプロンプトで条件付けた分布に従う(`tests/samplers/test_prompt.py` が、相関のある小さな分布で確かめる)。
+
+ブロックごとの半自己回帰のキャンバス、分類器なしガイダンス、EOS による早い停止は、範囲の外である。
+
+### 登録と既定のサンプラー
+
+サンプラーは、ほかの部品と同じく登録した部品である(2 節の「登録表」)。`to_config(sampler)` は `{"type": "masked_ancestral", "time_grid": {...}, ...}` を返し、`from_config` で作り直せる。
+
+組み立てたモデルの設定は、既定のサンプラーを `sampler` に持つ(登録の設定、または `None`)。モデル自身はそれを使わない。`dlmkit.samplers.default_sampler(model)` がそれを作る。プリセットは、再現する手法のサンプラーを入れる: `mdlm_config` は `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`、`sedd_config` は `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`、`elf_config` は `ELFSampler(32, gamma=1.5, guidance_scale=3.0)`(以前の実装の `mdlm_sampler`、`sedd_sampler`、`elf_sampler` の既定)。どのプリセットも `sampler=` で替えられる。作ったモデルでは `model.config.sampler = to_config(sampler)` で替え、`save_pretrained` が保存する。設定に入れる形にしたのは、保存したモデルが「どう生成するか」を一緒に持てるようにするためで、サンプラーをモデルの子にはしない(サンプラーは重みを持たず、1つのモデルを何通りにも生成できるようにする)。設定の `sampler` は、組み立ての時には作らず、確かめない(使う時に作り、そのときに組み合わせを確かめる)。
+
+### 1ステップの形の約束
+
+`StepScheduler` は構造的な Protocol で、Diffusers を import しない。形は Diffusers のスケジューラーの慣習に合わせた。
+
+- `set_timesteps(num_inference_steps=None, device=None)`: 1回の実行のために `timesteps` と内部の状態を用意する。`None` はスケジューラー自身のステップ数。
+- `timesteps`: ループが回る時刻。モデルを1回呼ぶごとに1つで、減少する(`t = 1` が雑音)。
+- `step(model_output, timestep, sample, *, generator=None, return_dict=True)`: 次の状態。`return_dict` なら `prev_sample` を持つ `StepOutput`、そうでなければ `(prev_sample,)`。
+
+汎用のループは、あれば次の任意の拡張を読む。組み込みの1ステップの形は、このどれかを使う。
+
+| 拡張 | 意味 | 使うもの |
+|---|---|---|
+| `prediction` | `model_output` にする予測の欄(既定は `"log_probs"`) | `AnalyticScoreScheduler`(`log_score`)、ガウスと ELF(`x0`) |
+| `set_timesteps(..., generator=)` | 時刻を生成器から引く | `ELFScheduler` |
+| `set_timesteps(..., num_positions=)` | ステップが生成する位置の数に依る | `ConfidenceUnmaskingScheduler` |
+| `model_state(sample, timestep, *, generator=None)` | モデルを呼ぶ状態(既定は `sample` とその時刻) | 確信度(時刻が状態のマスクの割合で決まる)、ELF(呼ぶ前に再雑音化して乱数を引き、`ELFState` の欄を足す) |
+| `decode(sample)` | 連続の手法の最後の状態をトークンにする | ガウスの2つ、ELF |
+| `check(model)` | モデルを呼ぶ前に拒む | (組み込みは `sampler.scheduler(model)` が確かめる) |
+
+`StepSampler(scheduler, num_inference_steps=None).sample(...)` は、サンプラーと同じ呼び方をする。順に、`set_timesteps`、事前分布(`[B, L]`、表現があれば `[B, L, D]`)を生成器で引いてプロンプトを置く、`timesteps` の各時刻でモデルの状態を作り `model.predict` で予測して `prediction` の欄を `step` に渡す、最後に `decode`(あれば)。モデルを呼ぶ前に、パラメータ化が `prediction` の欄を出さないモデルを `IncompatibleComponentsError` で拒む。
+
+組み込みのサンプラーは、それぞれ1ステップの形を持つ。`sampler.scheduler(model)` が、モデルの部品(スケジュール、マスクの id、表現)を持った対の1ステップのオブジェクト(`MaskedAncestralScheduler` など)を返す。サンプラーと同じクラスにせず対のクラスにしたのは、ループを持つクラスの「状態は呼び出しの中にだけある」という性質を保つためである。1ステップの形は、Diffusers のスケジューラーと同じく、実行の状態(ステップの添字、Heun の1回目の速度、ELF の自己条件付けと再雑音化した状態、`log pi`)をインスタンスに持つ。ステップの添字は `step` の呼び出しを数えて持ち、`timestep` の値からは引かない(Diffusers の提案中の慣習(PR #14741)の格子 `1 − i/n` と、DLMKit の `LinearTimeGrid` の格子は、同じ値のはずの時刻が 1 ulp 違うことがあり、時刻の完全一致で添字を引くと引けない場合があるため)。Heun は Diffusers の2次のスケジューラーと同じく、1区間に2回呼び、`timesteps` に区間の2つの時刻を並べる。`set_timesteps(n)` は、`LinearTimeGrid` のステップ数を `n` に替える(ほかの格子では `ValueError`)。汎用のループで1ステップの形を回した結果は、ループを持つ形とビット単位で一致する(トークン、NFE、呼び出しの時刻、最後の状態、その後の生成器。固定値の全部と、乱数の種、プロンプト、ステップ数を変えた組で確かめた)。
+
+Diffusers のスケジューラーとの橋渡し(1ステップのオブジェクトを `SchedulerMixin` で包む、Diffusers のスケジューラーを DLMKit のモデルで使う)は、段 7 で `dlmkit.integrations` に置く。
+
+### 乱数の規則
+
+- サンプラーの乱数は、すべて渡した生成器から引く。大域の生成器は使わない。テスト(`tests/samplers/test_samplers.py`)は、組み込みの7つすべてで、ループの形と1ステップの形の両方について、(1) 呼び出しの前後で大域の生成器の状態が変わらないこと、(2) 大域の生成器を乱しても同じ種で同じ結果になること、(3) 別の種では結果が変わることを確かめる。
+- 引く順は以前の実装と同じである。ELF は時刻の格子、事前分布、各区間の雑音の順に引く(汎用のループでは `set_timesteps` が格子を引き、その後に事前分布を引く)。
+- 生成器はサンプリングする装置のものでなければならない(上の「呼び方」)。Diffusers の画像のパイプライン(生成器の装置で引いてから移す)とは違い、Diffusers の離散のパイプラインと同じ規則である。同じ種でも、装置が違えば別の乱数になる。
+- `generator=None` では、サンプリングする装置の既定の生成器から引く。`torch.manual_seed` で再現する。
 
 ## 5. 公開モデルの移植
 
@@ -307,6 +393,6 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 
 ## 10. 以前の実装の出力との一致
 
-状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーは未実装(段 3)
+状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーも一致を確かめた(段 3)
 
-以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準、確かめた記録は `docs/validation.md` にある。段 2 では、小さなモデルの 12 通りすべてで、ネットワークの生の出力、予測、表現、損失と指標がビット単位で一致し、公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)でも、ネットワークの出力と予測がビット単位で一致した。
+以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準、確かめた記録は `docs/validation.md` にある。段 2 では、小さなモデルの 12 通りすべてで、ネットワークの生の出力、予測、表現、損失と指標がビット単位で一致し、公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)でも、ネットワークの出力と予測がビット単位で一致した。段 3 では、小さなモデルの 12 通りで記録したすべてのサンプラー(41 組)のトークン、NFE、呼び出しの時刻、連続の手法の最後の状態、その後の生成器が、ループを持つ形でも1ステップの形でもビット単位で一致し、以前の実装が拒んだ組み合わせ(41 組)はサンプリングの開始の時に拒まれた。公開の重みの短いサンプルも、手元でビット単位で一致した。
