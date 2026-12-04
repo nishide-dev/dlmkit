@@ -7,7 +7,7 @@ and whose parameterization provides ``x0``. They round the final state with
 the model's representation, the one embedding table of the model.
 """
 
-from typing import Any, cast
+from typing import cast
 
 import torch
 from torch import Tensor
@@ -188,7 +188,9 @@ class GaussianAncestralScheduler(BoundScheduler):
         self._times = torch.empty(0)
 
     def set_timesteps(
-        self, num_inference_steps: int | None = None, device: Any = None
+        self,
+        num_inference_steps: int | None = None,
+        device: str | torch.device | None = None,
     ) -> None:
         model = self.begin()
         self.schedule = cast(HasGaussianSchedule, model.process).schedule
@@ -457,7 +459,9 @@ class GaussianODEScheduler(BoundScheduler):
         self._first: Tensor | None = None
 
     def set_timesteps(
-        self, num_inference_steps: int | None = None, device: Any = None
+        self,
+        num_inference_steps: int | None = None,
+        device: str | torch.device | None = None,
     ) -> None:
         model = self.begin()
         self.schedule = cast(HasDifferentiableGaussianSchedule, model.process).schedule

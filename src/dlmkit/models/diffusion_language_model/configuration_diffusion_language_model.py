@@ -1,11 +1,17 @@
 """The configuration of the composed diffusion language model."""
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from transformers import AutoConfig, PreTrainedConfig
 
 from dlmkit.registry import JSONValue, to_config
+
+if TYPE_CHECKING:
+    from dlmkit.objectives.base import Objective
+    from dlmkit.parameterizations.base import Parameterization
+    from dlmkit.processes.base import GenerativeProcess
+    from dlmkit.samplers.base import Sampler
 
 TIME_INPUTS = ("t", "total_noise")
 """What the network may be conditioned on
@@ -99,12 +105,12 @@ class DiffusionLanguageModelConfig(PreTrainedConfig):
     def __init__(
         self,
         network: PreTrainedConfig | Mapping[str, Any] | None = None,
-        process: object = None,
-        parameterization: object = None,
-        objective: object = None,
+        process: "GenerativeProcess | Mapping[str, JSONValue] | None" = None,
+        parameterization: "Parameterization | Mapping[str, JSONValue] | None" = None,
+        objective: "Objective | Mapping[str, JSONValue] | None" = None,
         representation: PreTrainedConfig | Mapping[str, Any] | None = None,
         time_input: str = "t",
-        sampler: object = None,
+        sampler: "Sampler | Mapping[str, JSONValue] | None" = None,
         **kwargs: Any,
     ) -> None:
         if time_input not in TIME_INPUTS:

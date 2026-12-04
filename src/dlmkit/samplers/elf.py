@@ -7,7 +7,7 @@ representation satisfies ``HasUnembedding`` and whose parameterization is
 """
 
 import math
-from typing import Any, SupportsFloat, cast
+from typing import SupportsFloat, cast
 
 import torch
 from torch import Tensor
@@ -332,7 +332,7 @@ class ELFScheduler(BoundScheduler):
     def set_timesteps(
         self,
         num_inference_steps: int | None = None,
-        device: Any = None,
+        device: str | torch.device | None = None,
         *,
         generator: torch.Generator | None = None,
     ) -> None:
