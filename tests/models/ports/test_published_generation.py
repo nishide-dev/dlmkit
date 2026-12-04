@@ -24,31 +24,47 @@ from tests.models.ports.test_published_ports import _weights
 pytestmark = pytest.mark.published_ports
 
 REFERENCES = Path(__file__).parent / "references"
-MODELS = ("llada-8b-instruct", "dream-v0-instruct-7b")
+LLADA_RUNS = [
+    "defaults",
+    "t0",
+    "t0_blocks",
+    "t0_padded",
+    "t07",
+    "t05_padded",
+    "random",
+    "cfg",
+]
+DREAM_RUNS = [
+    "defaults",
+    "entropy_t0",
+    "maskgit_plus_t0",
+    "topk_margin_t0",
+    "entropy_t0_padded",
+    "entropy_t02_top_p",
+    "origin_t02",
+    "maskgit_plus_alg_temp",
+]
 # The recorded runs, so that a reference file without them fails rather than
 # passing without a comparison.
 RUNS = {
-    "llada-8b-instruct": [
+    "llada-8b-base": LLADA_RUNS,
+    "llada-8b-instruct": LLADA_RUNS,
+    "llada-1.5": LLADA_RUNS,
+    "dream-v0-base-7b": DREAM_RUNS,
+    "dream-v0-instruct-7b": DREAM_RUNS,
+    "diffucoder-7b-cpgrpo": [
         "defaults",
-        "t0",
-        "t0_blocks",
-        "t0_padded",
-        "t07",
-        "t05_padded",
-        "random",
-        "cfg",
-    ],
-    "dream-v0-instruct-7b": [
-        "defaults",
+        "card",
         "entropy_t0",
         "maskgit_plus_t0",
         "topk_margin_t0",
         "entropy_t0_padded",
-        "entropy_t02_top_p",
+        "entropy_t04_top_p_padded",
         "origin_t02",
         "maskgit_plus_alg_temp",
     ],
 }
+MODELS = tuple(RUNS)
 
 
 def _reference(name: str) -> dict[str, Any]:
@@ -89,6 +105,13 @@ def dream_sampler(options: dict[str, Any]) -> tuple[Sampler, int]:
     return DreamSampler(steps, **arguments), options["max_new_tokens"]
 
 
+def diffucoder_sampler(options: dict[str, Any]) -> tuple[Sampler, int]:
+    """The sampler of a run of DiffuCoder's copy of ``diffusion_generate``,
+    which ends its time grid at 1e-12 whatever eps it is given (the default
+    sampler of ``diffucoder_config``)."""
+    return dream_sampler({**options, "eps": 1e-12})
+
+
 @pytest.fixture(scope="module", params=MODELS)
 def published(request: pytest.FixtureRequest) -> Any:
     name = request.param
@@ -105,7 +128,9 @@ def published(request: pytest.FixtureRequest) -> Any:
 def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> None:
     name, model = published
     reference = _reference(name)
-    build = llada_sampler if name.startswith("llada") else dream_sampler
+    build = {"llada": llada_sampler, "dream": dream_sampler}.get(
+        name.split("-")[0], diffucoder_sampler
+    )
     assert [run["name"] for run in reference["runs"]] == RUNS[name]
     failures = []
     for run in reference["runs"]:

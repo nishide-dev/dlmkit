@@ -1,0 +1,242 @@
+{
+ "model": "dream-v0-base-7b",
+ "repository": "Dream-org/Dream-v0-Base-7B",
+ "revision": "6572adb5535263e4d1a337b56942ba48b6dee2a9",
+ "routine": "diffusion_generate of generation_utils.py in the weights' repository at the same revision",
+ "dtype": "bfloat16",
+ "environment": {
+  "python": "3.11.17",
+  "torch": "2.15.0",
+  "transformers": "4.46.2",
+  "safetensors": "0.8.0",
+  "tokenizers": "0.20.3",
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "13.2",
+  "cudnn": 92600,
+  "flash_sdp": true,
+  "mem_efficient_sdp": true,
+  "math_sdp": true,
+  "cudnn_sdp": true
+ },
+ "prompts": [
+  "The capital of France is",
+  "def fibonacci(n):\n    \"\"\"Return the n-th Fibonacci number.\"\"\"\n",
+  "Once upon a time, in a small village by the sea,"
+ ],
+ "runs": [
+  {
+   "name": "defaults",
+   "prompts": [0],
+   "seed": 0,
+   "options": {
+    "max_new_tokens": 64
+   },
+   "input_ids": [
+    [785,6722,315,9625,374]
+   ],
+   "attention_mask": [
+    [1,1,1,1,1]
+   ],
+   "output_ids": [
+    [785,6722,315,9625,374,12095,13,576,8585,6722,374,279,8538,3283,537,1172,304,9625,714,1083,304,279,4746,315,279,7513,9145,13,576,3283,374,1602,2989,369,279,7513,9145,11,432,374,6509,311,387,825,315,279,35182,315,11500,304,279,1879,13,1084,374,1083,279,12261,315,6955,323,12752,2272,13,576,7042,315,12095,374]
+   ],
+   "text": [
+    " Paris. The French capital is the biggest city not only in France but also in the heart of the European Union. The city is very important for the European Union, it is considered to be one of the centres of politics in the world. It is also the centre of economic and cultural life. The population of Paris is"
+   ]
+  },
+  {
+   "name": "entropy_t0",
+   "prompts": [0],
+   "seed": null,
+   "options": {
+    "max_new_tokens": 32,
+    "steps": 16,
+    "alg": "entropy",
+    "temperature": 0.0
+   },
+   "input_ids": [
+    [785,6722,315,9625,374]
+   ],
+   "attention_mask": [
+    [1,1,1,1,1]
+   ],
+   "output_ids": [
+    [785,6722,315,9625,374,12095,11,576,6722,315,15344,374,21718,11,576,6722,315,17689,374,24081,11,576,6722,315,9856,374,19846,11,576,6722,315,9448,374,7148,11,576,6722]
+   ],
+   "text": [
+    " Paris, The capital of Italy is Rome, The capital of Spain is Madrid, The capital of Germany is Berlin, The capital of England is London, The capital"
+   ]
+  },
+  {
+   "name": "maskgit_plus_t0",
+   "prompts": [0],
+   "seed": null,
+   "options": {
+    "max_new_tokens": 32,
+    "steps": 16,
+    "alg": "maskgit_plus",
+    "temperature": 0.0
+   },
+   "input_ids": [
+    [785,6722,315,9625,374]
+   ],
+   "attention_mask": [
+    [1,1,1,1,1]
+   ],
+   "output_ids": [
+    [785,6722,315,9625,374,12095,11,892,374,279,7772,3283,304,9625,13,1084,374,7407,389,279,1345,482,10948,11,892,374,825,315,279,1429,2989,35517,304,279,3146,13,576]
+   ],
+   "text": [
+    " Paris, which is the largest city in France. It is located on the Seine River, which is one of the most important rivers in the country. The"
+   ]
+  },
+  {
+   "name": "topk_margin_t0",
+   "prompts": [0],
+   "seed": null,
+   "options": {
+    "max_new_tokens": 32,
+    "steps": 16,
+    "alg": "topk_margin",
+    "temperature": 0.0
+   },
+   "input_ids": [
+    [785,6722,315,9625,374]
+   ],
+   "attention_mask": [
+    [1,1,1,1,1]
+   ],
+   "output_ids": [
+    [785,6722,315,9625,374,12095,13,576,374,279,6722,315,9625,13,576,374,279,6722,315,9625,13,576,374,279,6722,315,9625,13,576,374,279,6722,315,9625,13,576,374]
+   ],
+   "text": [
+    " Paris. The is the capital of France. The is the capital of France. The is the capital of France. The is the capital of France. The is"
+   ]
+  },
+  {
+   "name": "entropy_t0_padded",
+   "prompts": [0,1,2],
+   "seed": null,
+   "options": {
+    "max_new_tokens": 32,
+    "steps": 16,
+    "alg": "entropy",
+    "temperature": 0.0
+   },
+   "input_ids": [
+    [151643,151643,151643,151643,151643,151643,151643,151643,785,6722,315,9625,374],
+    [750,75698,1445,982,262,4210,5598,279,308,7563,79683,1372,14442],
+    [12522,5193,264,882,11,304,264,2613,14126,553,279,9396,11]
+   ],
+   "attention_mask": [
+    [0,0,0,0,0,0,0,0,1,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1]
+   ],
+   "output_ids": [
+    [151643,151643,151643,151643,151643,151643,151643,151643,785,6722,315,9625,374,12095,13,576,4767,315,9625,374,51736,78645,75423,13,576,11413,315,9625,374,279,19461,13,9625,374,16473,13,9625,374,264,3146,279,7513,9145,13,9625],
+    [750,75698,1445,982,262,4210,5598,279,308,7563,79683,1372,14442,262,421,308,2651,220,15,510,286,470,220,15,198,262,4409,308,621,220,16,510,286,470,220,16,198,262,770,510,286,470,75698,1445,12],
+    [12522,5193,264,882,11,304,264,2613,14126,553,279,9396,11,1052,12163,264,3743,6941,6941,75826,13,2932,572,264,4622,3743,11,714,1340,1030,264,6234,13,2932,572,264,4704,45242,13,2932,1899,56191,291,911,1660]
+   ],
+   "text": [
+    " Paris. The president of France is Nicolas Sarkozy. The currency of France is the Euro. France is Catholic. France is a country the European Union. France",
+    "    if n <= 0:\n        return 0\n    elif n == 1:\n        return 1\n    else:\n        return fibonacci(n-",
+    " there lived a girl named named Ariel. She was a normal girl, but she had a secret. She was a mermaid. She daydreamed about being"
+   ]
+  },
+  {
+   "name": "entropy_t02_top_p",
+   "prompts": [0],
+   "seed": 0,
+   "options": {
+    "max_new_tokens": 32,
+    "steps": 16,
+    "alg": "entropy",
+    "temperature": 0.2,
+    "top_p": 0.95,
+    "alg_temp": 0.0
+   },
+   "input_ids": [
+    [785,6722,315,9625,374]
+   ],
+   "attention_mask": [
+    [1,1,1,1,1]
+   ],
+   "output_ids": [
+    [785,6722,315,9625,374,12095,13,576,374,279,7772,315,279,220,20,13604,315,9625,13,576,374,279,7772,315,279,220,20,13604,315,9625,13,576,374,279,7772,315,279]
+   ],
+   "text": [
+    " Paris. The is the largest of the 5 regions of France. The is the largest of the 5 regions of France. The is the largest of the"
+   ]
+  },
+  {
+   "name": "origin_t02",
+   "prompts": [0,1],
+   "seed": 1,
+   "options": {
+    "max_new_tokens": 32,
+    "steps": 16,
+    "alg": "origin",
+    "temperature": 0.2
+   },
+   "input_ids": [
+    [151643,151643,151643,151643,151643,151643,151643,151643,785,6722,315,9625,374],
+    [750,75698,1445,982,262,4210,5598,279,308,7563,79683,1372,14442]
+   ],
+   "attention_mask": [
+    [0,0,0,0,0,0,0,0,1,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1]
+   ],
+   "output_ids": [
+    [151643,151643,151643,151643,151643,151643,151643,151643,785,6722,315,9625,374,12095,13,1084,374,279,10723,315,279,4767,11,279,3033,323,323,1429,315,279,89024,315,9625,13,576,11413,315,9625,374,279,8585,43479,11,892,374],
+    [750,75698,1445,982,262,4210,5598,279,308,7563,79683,1372,14442,262,421,308,621,220,15,510,286,470,220,15,198,262,4409,308,621,220,16,510,286,470,220,16,198,262,770,510,286,264,11,293,284]
+   ],
+   "text": [
+    " Paris. It is the seat of the president, the government and and most of the ministries of France. The currency of France is the French franc, which is",
+    "    if n == 0:\n        return 0\n    elif n == 1:\n        return 1\n    else:\n        a, b ="
+   ]
+  },
+  {
+   "name": "maskgit_plus_alg_temp",
+   "prompts": [0,1,2],
+   "seed": 2,
+   "options": {
+    "max_new_tokens": 32,
+    "steps": 16,
+    "alg": "maskgit_plus",
+    "temperature": 0.5,
+    "alg_temp": 0.5
+   },
+   "input_ids": [
+    [151643,151643,151643,151643,151643,151643,151643,151643,785,6722,315,9625,374],
+    [750,75698,1445,982,262,4210,5598,279,308,7563,79683,1372,14442],
+    [12522,5193,264,882,11,304,264,2613,14126,553,279,9396,11]
+   ],
+   "attention_mask": [
+    [0,0,0,0,0,0,0,0,1,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1]
+   ],
+   "output_ids": [
+    [151643,151643,151643,151643,151643,151643,151643,151643,785,6722,315,9625,374,12095,13,9625,7042,374,220,21,21,11,24,21,24,11,23,22,16,320,3157,220,17,15,16,22,12,17,15,16,23,8,374,220,23],
+    [750,75698,1445,982,262,4210,5598,279,308,7563,79683,1372,14442,262,421,308,621,220,15,510,286,470,220,15,198,262,770,510,286,308,5982,220,16,198,262,421,308,861,220,15,510,286,470,75698,1445],
+    [12522,5193,264,882,11,304,264,2613,14126,553,279,9396,11,1052,12163,264,883,2598,7640,4753,13,1260,12163,304,264,2613,3753,11,553,279,9396,11,3143,279,14126,13,1260,12163,553,279,9396,11,1449,1899,11]
+   ],
+   "text": [
+    " Paris. France population is 66,969,871 (year 2017-2018) is 8",
+    "    if n == 0:\n        return 0\n    else:\n        n -= 1\n    if n > 0:\n        return fibonacci(n",
+    " there lived a man called fisherman. He lived in a small house, by the sea, near the village. He lived by the sea, every day,"
+   ]
+  }
+ ],
+ "routine_defaults": {
+  "note": "the configuration diffusion_generate uses without a generation_config (DreamGenerationConfig.from_model_config)",
+  "temperature": 1.0,
+  "top_p": 1.0,
+  "top_k": 50,
+  "steps": 512,
+  "eps": 0.001,
+  "alg": "origin",
+  "alg_temp": null
+ }
+}
