@@ -371,7 +371,7 @@ class ELFModel(DiffusionNetwork):
     def forward(
         self,
         input_ids: Tensor | None = None,
-        timesteps: Tensor | None = None,
+        timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
@@ -384,7 +384,7 @@ class ELFModel(DiffusionNetwork):
         Args:
             input_ids: Not read (the network reads continuous states); must be
                 ``None``.
-            timesteps: The time ``t`` ``[B]`` (``t = 0`` data).
+            timestep: The time ``t`` ``[B]`` (``t = 0`` data).
             attention_mask: ``[B, L]``, true or 1 at valid positions.
             latents: The state ``[B, L, D]``.
             self_condition: The previous prediction of the clean state, the
@@ -406,7 +406,7 @@ class ELFModel(DiffusionNetwork):
             self_condition = torch.zeros_like(x)
         batch = x.shape[0]
         given = {
-            "timesteps": (timesteps, (batch,)),
+            "timestep": (timestep, (batch,)),
             "self_condition": (self_condition, tuple(x.shape)),
             "guidance_scale": (guidance_scale, (batch,)),
             "decode": (decode, (batch,)),
@@ -418,7 +418,7 @@ class ELFModel(DiffusionNetwork):
                 raise ValueError(
                     f"{name} must have shape {list(shape)}, got {list(value.shape)}"
                 )
-        assert timesteps is not None and guidance_scale is not None
+        assert timestep is not None and guidance_scale is not None
         assert decode is not None
         if decode.dtype != torch.bool:
             raise TypeError(f"decode must be torch.bool, got {decode.dtype}")
@@ -427,7 +427,7 @@ class ELFModel(DiffusionNetwork):
             joined = torch.cat([x.float(), self_condition.float()], dim=-1)
             h = self.text_proj(linear_float32(self.self_cond_proj, joined))
         h = self.backbone(
-            h, 1.0 - timesteps, guidance_scale, decode, bool_mask(attention_mask)
+            h, 1.0 - timestep, guidance_scale, decode, bool_mask(attention_mask)
         )
         with torch.autocast(device, enabled=False):
             h = h.float()

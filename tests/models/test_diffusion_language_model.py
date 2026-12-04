@@ -280,11 +280,11 @@ def test_forward_refuses_ambiguous_inputs() -> None:
     with pytest.raises(ValueError, match="not both"):
         model(input_ids=ids, latents=torch.zeros(3, 12, 8))
     with pytest.raises(ValueError, match="not both"):
-        model(input_ids=ids, latents=torch.zeros(3, 12, 8), timesteps=t)
+        model(input_ids=ids, latents=torch.zeros(3, 12, 8), timestep=t)
     with pytest.raises(ValueError, match="labels belong to training"):
-        model(input_ids=ids, labels=ids, timesteps=t)
+        model(input_ids=ids, labels=ids, timestep=t)
     with pytest.raises(ValueError, match="generator belong to training"):
-        model(input_ids=ids, timesteps=t, generator=torch.Generator())
+        model(input_ids=ids, timestep=t, generator=torch.Generator())
 
 
 def test_a_collated_batch_in_a_prediction_call_names_the_inputs_to_pass() -> None:
@@ -293,11 +293,11 @@ def test_a_collated_batch_in_a_prediction_call_names_the_inputs_to_pass() -> Non
         [{"input_ids": [1, 2, 3]}, {"input_ids": [4, 5]}]
     )
     with pytest.raises(ValueError, match="labels belong to training") as caught:
-        model(**batch, timesteps=torch.tensor([0.5, 0.5]))
+        model(**batch, timestep=torch.tensor([0.5, 0.5]))
     message = str(caught.value)
     for part in (
         "input_ids or latents",
-        "timesteps",
+        "timestep,",
         "an optional attention_mask",
         "the state fields the network reads",
         "without labels and generator",
@@ -316,20 +316,20 @@ def test_forward_without_a_generator_draws_from_the_default_one() -> None:
 
 
 @pytest.mark.parametrize("name", ["mdlm", "sedd", "gaussian", "elf"])
-def test_forward_with_timesteps_is_the_prediction(name: str) -> None:
+def test_forward_with_timestep_is_the_prediction(name: str) -> None:
     model = _randomized(DiffusionLanguageModel(CONFIGS[name]())).eval()
     t = torch.tensor([0.2, 0.5, 0.9])
     generator = torch.Generator().manual_seed(0)
     if name in ("mdlm", "sedd"):
         x = torch.randint(0, 64, (3, 12), generator=generator)
         state = DiffusionState(x=x, t=t)
-        out = model(input_ids=x, timesteps=t)
+        out = model(input_ids=x, timestep=t)
     else:
         width = 8 if name == "gaussian" else 16
         x = torch.randn(3, 12, width, generator=generator)
         if name == "gaussian":
             state = DiffusionState(x=x, t=t)
-            out = model(latents=x, timesteps=t)
+            out = model(latents=x, timestep=t)
         else:
             extra = {
                 "decode": torch.tensor([False, True, False]),
@@ -337,7 +337,7 @@ def test_forward_with_timesteps_is_the_prediction(name: str) -> None:
                 "guidance_scale": torch.ones(3),
             }
             state = ELFState(x=x, t=t, **extra)
-            out = model(latents=x, timesteps=t, **extra)
+            out = model(latents=x, timestep=t, **extra)
     with torch.no_grad():
         prediction = model.predict(state)
     for field in ("log_probs", "x0", "log_score", "logits"):
@@ -359,8 +359,8 @@ def test_the_prediction_has_logits_when_the_parameterization_gives_them(
     x = torch.randint(0, 63, (3, 12), generator=torch.Generator().manual_seed(0))
     t = torch.tensor([0.2, 0.5, 0.9])
     with torch.no_grad():
-        out = model(input_ids=x, timesteps=t)
-        raw = model.network(input_ids=x, timesteps=t).logits
+        out = model(input_ids=x, timestep=t)
+        raw = model.network(input_ids=x, timestep=t).logits
     if has_logits:
         # The network's raw output, as transformers' models give ``logits``.
         assert out.logits is not None
@@ -379,9 +379,9 @@ def test_return_dict_false_gives_the_fields_as_a_tuple() -> None:
     t = torch.tensor([0.2, 0.5, 0.9])
     model.eval()
     with torch.no_grad():
-        out = model(input_ids=ids, timesteps=t)
-        plain = model(input_ids=ids, timesteps=t, return_dict=False)
-        assert model(input_ids=ids, timesteps=t, return_dict=True).keys() == out.keys()
+        out = model(input_ids=ids, timestep=t)
+        plain = model(input_ids=ids, timestep=t, return_dict=False)
+        assert model(input_ids=ids, timestep=t, return_dict=True).keys() == out.keys()
     assert isinstance(plain, tuple) and len(plain) == 2
     assert torch.equal(plain[0], out.log_probs)
     assert torch.equal(plain[1], out.logits)
@@ -406,8 +406,8 @@ def test_the_configured_return_dict_is_the_default() -> None:
     t = torch.tensor([0.2, 0.5, 0.9])
     model.config.return_dict = False
     with torch.no_grad():
-        assert isinstance(model(input_ids=ids, timesteps=t), tuple)
-        out = model(input_ids=ids, timesteps=t, return_dict=True)
+        assert isinstance(model(input_ids=ids, timestep=t), tuple)
+        out = model(input_ids=ids, timestep=t, return_dict=True)
     assert out.log_probs is not None
 
 

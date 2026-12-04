@@ -44,7 +44,7 @@ class DiffusionLanguageModelOutput(ModelOutput):
     """The output of :class:`DiffusionLanguageModel`.
 
     In training (``forward`` with clean sequences), ``loss`` and ``metrics``;
-    in prediction (``forward`` with ``timesteps``), the fields of the
+    in prediction (``forward`` with ``timestep``), the fields of the
     prediction that the parameterization fills.
 
     Attributes:
@@ -185,7 +185,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
       call it, never the network.
     - ``forward`` computes the loss (``model(input_ids=...).loss``), so the
       standard training loops (``Trainer``, DDP) need no glue; with
-      ``timesteps`` it returns the prediction for a noisy state instead.
+      ``timestep`` it returns the prediction for a noisy state instead.
     - ``swap(objective=...)`` replaces a component in one line and writes it
       to the configuration, so that ``save_pretrained`` saves it.
     - ``save_pretrained`` writes the model's own parameter names, also after
@@ -432,7 +432,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 )
             time = rounded
         inputs: dict[str, Any] = {
-            "timesteps": time,
+            "timestep": time,
             "attention_mask": state.attention_mask,
         }
         if getattr(network, "reads_tokens", True):
@@ -458,14 +458,14 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         *,
         labels: Tensor | None = None,
         generator: torch.Generator | None = None,
-        timesteps: Tensor | None = None,
+        timestep: Tensor | None = None,
         latents: Tensor | None = None,
         return_dict: bool | None = None,
         **state_fields: Tensor,
     ) -> DiffusionLanguageModelOutput | tuple[Tensor | dict[str, Tensor], ...]:
         """The loss on clean sequences, or the prediction for a noisy state.
 
-        Training (no ``timesteps``). Three kinds of position:
+        Training (no ``timestep``). Three kinds of position:
 
         - padding (``attention_mask`` False): not attended to, not noised,
           not scored;
@@ -496,15 +496,15 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         numbers unless it is seeded differently). Dropout always draws from
         the default generator.
 
-        Prediction (``timesteps`` given): the state ``input_ids`` (tokens) or
-        ``latents`` (continuous) at ``timesteps``, with the extra fields of the
+        Prediction (``timestep`` given): the state ``input_ids`` (tokens) or
+        ``latents`` (continuous) at ``timestep``, with the extra fields of the
         state the network reads as keywords (ELF: ``decode``,
         ``self_condition``, ``guidance_scale``); returns the prediction's
         fields. ``labels`` and ``generator`` belong to training and are
         refused here, so a batch from
         :class:`~dlmkit.data.DiffusionLanguageModelCollator` (which always
         holds ``labels``) is not unpacked into a prediction call: pass
-        ``input_ids`` or ``latents``, ``timesteps``, an optional
+        ``input_ids`` or ``latents``, ``timestep``, an optional
         ``attention_mask`` and the state fields the network reads.
 
         ``return_dict=False`` (or ``config.return_dict`` False, when
@@ -515,7 +515,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         Raises:
             ValueError: If both ``input_ids`` and ``latents`` are given, the
                 inputs of the chosen mode are missing or of another shape,
-                ``labels`` or ``generator`` come with ``timesteps``, context
+                ``labels`` or ``generator`` come with ``timestep``, context
                 positions have no ``input_ids``, or the objective cannot keep a
                 context clean.
             TypeError: If extra keywords are given in training.
@@ -525,7 +525,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             attention_mask,
             labels,
             generator,
-            timesteps,
+            timestep,
             latents,
             state_fields,
         )
@@ -539,14 +539,14 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         attention_mask: Tensor | None,
         labels: Tensor | None,
         generator: torch.Generator | None,
-        timesteps: Tensor | None,
+        timestep: Tensor | None,
         latents: Tensor | None,
         state_fields: dict[str, Tensor],
     ) -> DiffusionLanguageModelOutput:
         if input_ids is not None and latents is not None:
             raise ValueError("give input_ids or latents, not both")
         mask = bool_mask(attention_mask)
-        if timesteps is not None:
+        if timestep is not None:
             given = [
                 name
                 for name, value in (("labels", labels), ("generator", generator))
@@ -555,18 +555,18 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             if given:
                 raise ValueError(
                     f"{' and '.join(given)} belong to training; a prediction "
-                    "(with timesteps) does not take them: pass input_ids or "
-                    "latents, timesteps, an optional attention_mask and the "
+                    "(with timestep) does not take them: pass input_ids or "
+                    "latents, timestep, an optional attention_mask and the "
                     "state fields the network reads, without labels and "
                     "generator (a collated training batch holds labels)"
                 )
-            return self._prediction(input_ids, latents, timesteps, mask, state_fields)
+            return self._prediction(input_ids, latents, timestep, mask, state_fields)
         if state_fields or latents is not None:
             names = sorted(
                 {*state_fields, *(["latents"] if latents is not None else [])}
             )
             raise TypeError(
-                f"{', '.join(names)} are inputs of a prediction (with timesteps)"
+                f"{', '.join(names)} are inputs of a prediction (with timestep)"
             )
         clean, target_mask = _targets(input_ids, labels, mask)
         if target_mask is None:
@@ -592,7 +592,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         self,
         input_ids: Tensor | None,
         latents: Tensor | None,
-        timesteps: Tensor,
+        timestep: Tensor,
         mask: Tensor | None,
         state_fields: dict[str, Tensor],
     ) -> DiffusionLanguageModelOutput:
@@ -603,7 +603,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             name = "input_ids" if reads_tokens else "latents"
             raise ValueError(f"{type(network).__name__} reads {name}; give it")
         state_type = getattr(network, "state_type", DiffusionState)
-        state = state_type(x=x, t=timesteps, attention_mask=mask, **state_fields)
+        state = state_type(x=x, t=timestep, attention_mask=mask, **state_fields)
         prediction = self.predict(state)
         return DiffusionLanguageModelOutput(
             log_probs=prediction.log_probs,

@@ -194,7 +194,7 @@ def test_the_network_call_returns_logits_at_their_own_positions() -> None:
     network = _network()
     tokens = _tokens()
     with torch.no_grad():
-        logits = network(input_ids=tokens, timesteps=torch.rand(2)).logits
+        logits = network(input_ids=tokens, timestep=torch.rand(2)).logits
         hidden = network.model(input_ids=tokens).last_hidden_state
     assert logits.shape == (2, 12, VOCAB)
     # No shift: position i holds the prediction for position i.

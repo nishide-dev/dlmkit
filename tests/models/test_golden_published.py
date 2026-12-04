@@ -70,7 +70,7 @@ def test_published_weights_match(published_golden, name: str) -> None:
         time = tensors.get(f"{prefix}/denoiser/input/total_noise")
         if time is None:
             time = tensors[f"{prefix}/denoiser/input/t"]
-        golden.assert_matches(kwargs["timesteps"], time, what=f"{name} time input")
+        golden.assert_matches(kwargs["timestep"], time, what=f"{name} time input")
         golden.assert_matches(
             output.logits, tensors[f"{prefix}/denoiser/output"], what=f"{name} output"
         )

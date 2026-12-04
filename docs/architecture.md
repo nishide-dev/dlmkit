@@ -164,11 +164,11 @@ out.loss.backward()
 ネットワークは、それぞれ単独で使える `PreTrainedModel` で、設定のクラスとともに `AutoConfig` / `AutoModel` に登録する(`dlmkit.models` を import した時。`auto_map` と `trust_remote_code` は使わない)。呼び方はどれも同じである。
 
 ```text
-network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ...) -> NetworkOutput
+network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...) -> NetworkOutput
 ```
 
 - `input_ids`(トークン `[B, L]`)か `latents`(連続の状態 `[B, L, D]`)の、ネットワークが読む方を1つだけ渡す。もう一方を渡すと `ValueError` になる。
-- `timesteps`: `[B]`。ネットワークの時刻の入力(`t`、または組み立てたモデルが選んだ全雑音)。
+- `timestep`: `[B]`。ネットワークの時刻の入力(`t`、または組み立てたモデルが選んだ全雑音)。
 - `attention_mask`: `[B, L]`。有効な位置が True(または 1)。transformers の慣習の整数のマスクも読む。
 - そのネットワークだけの入力は、その後にキーワードで渡す(ELF: `self_condition`、`guidance_scale`、`decode`)。
 - 返り値は `NetworkOutput` で、`logits` が生の出力である(トークンを読むネットワークでは語彙の上のロジット `[B, L, V]`、連続の状態を読むものでは `[B, L, D]`)。意味は、パラメータ化が与える。
@@ -182,7 +182,7 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 | `DreamModel` | `DreamConfig`(`dlmkit_dream`) | トークン | Dream の移植(5 節)。transformers の `Qwen2Model` を双方向で使う。時刻を読まない |
 | `NemotronDiffusionModel` | `NemotronDiffusionConfig`(`dlmkit_nemotron_diffusion`) | トークン | Nemotron-Labs-Diffusion の移植(5 節)。transformers の `Ministral3Model` を双方向で使う。時刻を読まない。`attention_mask` に `[B, 1, L, L]` の構造のマスクも受け取る(SDPA と eager の注意だけ) |
 
-ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`reads_time`(出力が `timesteps` に依るか。`LLaDAModel`、`DreamModel`、`NemotronDiffusionModel`、時刻で条件付けない `DDiTModel` は False、ほかは True。時刻を渡さない呼び手(Diffusers のテキストのパイプライン、8 節)は、False のネットワークしか回せない)、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
+ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`reads_time`(出力が `timestep` に依るか。`LLaDAModel`、`DreamModel`、`NemotronDiffusionModel`、時刻で条件付けない `DDiTModel` は False、ほかは True。時刻を渡さない呼び手(Diffusers のテキストのパイプライン、8 節)は、False のネットワークしか回せない)、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
 
 初期化は、各モジュールの `reset_parameters` に書いた規則で行う(出力の頭と adaLN-Zero の回帰は 0、DDiT と Transformer のトークンの埋め込みは `U(-1/sqrt(H), 1/sqrt(H))`、ELF は Xavier の一様分布と `N(0, 0.02^2)`)。ネットワークの `_init_weights` はそれを呼ぶだけなので、新しく作ったネットワークと、`from_pretrained` で重みが欠けていたものは、同じ規則で初期化される。
 
@@ -191,7 +191,7 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 ### 予測と損失
 
 - `predict(state)` が、状態から予測への唯一の道である。ネットワークを、状態(`input_ids` か `latents`)、時刻の入力、マスク、`state_inputs` の欄で呼び、パラメータ化をその出力に当てる。目的関数とサンプラーは、ネットワークを直接呼ばない。
-- `forward` は2通りに働く。`timesteps` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timesteps` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`、`logits`)を返す。`logits` は、パラメータ化が出すとき(LLaDA と Dream のプリセットの `SoftmaxParameterization`)だけ、ネットワークの生のロジットをその型のまま持ち、ほかは `None` である。transformers のモデルと同じく `out.logits` で読める。`return_dict=False`(渡さなければ設定の `return_dict`)では、transformers のモデルと同じく、`None` でない欄を順にタプルで返す(学習では `(loss, metrics)`)。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
+- `forward` は2通りに働く。`timestep` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timestep` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`、`logits`)を返す。`logits` は、パラメータ化が出すとき(LLaDA と Dream のプリセットの `SoftmaxParameterization`)だけ、ネットワークの生のロジットをその型のまま持ち、ほかは `None` である。transformers のモデルと同じく `out.logits` で読める。`return_dict=False`(渡さなければ設定の `return_dict`)では、transformers のモデルと同じく、`None` でない欄を順にタプルで返す(学習では `(loss, metrics)`)。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
 - 学習の位置は3種類である。詰め物(`attention_mask` が False)は、注意されず、雑音を入れず、採点しない。文脈(`labels` が `-100`、transformers の無視する印、の有効な位置)は、きれいなまま(雑音を入れない)で注意され、採点しない。そのトークンは `input_ids` から読む。目標(ほかの有効な位置)は、雑音を入れて採点し、きれいなトークンは `labels`(なければ `input_ids`)から読む。これはプロンプトと応答の学習の形である(プロンプトを `input_ids` に置き、そのラベルを `-100` にする)。文脈は、目的関数の呼び出しの `target_mask`(目標で True)として渡す。目的関数は、過程で壊した後に文脈の位置をきれいなトークンに戻し(乱数は全部の位置で引くので、引く乱数は `target_mask` によらない)、採点を目標の位置に限る。損失と指標は、目標のトークン1つあたりに正規化する(分母は有効な目標の数)。文脈をきれいに保つことが定まっているのは吸収の拡散なので、`target_mask` を実装したのは、吸収の過程の `MDLMObjective`、`D3PMObjective`、`ScoreEntropyObjective` である。一様の拡散、ガウスの拡散、ELF の目的関数は、文脈のある学習のバッチを `ValueError` で拒む(別のものを黙って学習しない)。`-100` を有効な位置に持たないバッチは `target_mask` を渡さず、以前とビット単位で同じ損失になる。`target_mask` の引数を持たない利用者の目的関数も、文脈のないバッチではそのまま動く。
 - 学習の乱数: 目的関数は、時刻と雑音を `forward` の `generator` から引く。`None` なら、装置の torch の既定の生成器から引く。`Trainer` は `forward(**batch)` を生成器なしで呼ぶので、`Trainer` の `seed`(または `transformers.set_seed`)が既定の生成器を固定し、実行が再現する。分散の実行では、各プロセスが同じ種で固定されるため、同じステップで同じ乱数を引く。プロセスごとに別の乱数にしたいとき、または `(seed, step, rank)` から作る生成器を使いたいときは、`generator` を明示して渡す。Lightning のモジュールはそうし、`Trainer` には既定の生成器をステップごとに種付けするコールバックがある(8 節)。モデルの中に乱数の状態を持たせる案は採らなかった。`forward` の結果が呼んだ回数に依り、保存と再開で再現しなくなるためである。dropout は、いつも既定の生成器から引く。
 
@@ -393,7 +393,7 @@ Diffusers のスケジューラーとの橋渡し(1ステップの形を `Schedu
 
 ### 移植とは
 
-移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLanguageModel` のネットワークになる。どのネットワークも時刻を読まない(`timesteps` を受け取り、読まない)。
+移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLanguageModel` のネットワークになる。どのネットワークも時刻を読まない(`timestep` を受け取り、読まない)。
 
 | 移植 | 公開のモデル | 作り | 配布元の数値の約束で、移植が再現するもの |
 |---|---|---|---|
@@ -798,7 +798,7 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 
 学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLanguageModelCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`labels` はいつも入れる。ラベルもプロンプトも持たない例は、自分のトークンをラベルにする。トークンと同じラベル(`-100` は詰め物だけ)は、ラベルの無いバッチと同じ学習になる(有効な位置がすべて目標。固定値の損失がラベルの有無によらずビット単位で一致することを、`tests/models/test_golden_tiny.py` が確かめる)。`labels` をいつも入れるのは、`Trainer` が評価の損失(`eval_loss`)を、`TrainingArguments.label_names`(既定では `forward` の引数から読んだ `["labels"]`)の名前がすべてバッチにあるときだけ計算するからである。自分の collator を使うときも、`labels`(`input_ids` と同じで、詰め物は `-100`)を入れる。入れないと、`Trainer.evaluate` は損失を返さない。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
 
-- collator のバッチは学習の入力なので、予測(`timesteps` を渡す `forward`)に `model(**batch, timesteps=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には、`input_ids` か `latents`、`timesteps`、任意で `attention_mask`、ネットワークが読む状態の欄を渡し、`labels` と `generator` は渡さない。
+- collator のバッチは学習の入力なので、予測(`timestep` を渡す `forward`)に `model(**batch, timestep=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には、`input_ids` か `latents`、`timestep`、任意で `attention_mask`、ネットワークが読む状態の欄を渡し、`labels` と `generator` は渡さない。
 - 損失は組み立てたモデルの `forward` の中にあり、ロジットとラベルから計算する損失ではない。そのため、`TrainingArguments(label_smoothing_factor=...)` の正の値(ラベルの平滑化)は使えない。`Trainer` の平滑化は出力のロジットを読むが、学習の出力はロジットを持たないので、失敗する。構造化した出力(`DiffusionLanguageModelOutput`)では `logits` の欄が無く、`config.return_dict=False` のタプルでは最初の要素(損失)をロジットとして読む(どちらも transformers 5.26 で確かめた)。
 - `Trainer(compute_loss_func=...)` を渡すと、`Trainer` は(ラベルの平滑化のときと同じく)モデルを呼ぶ前にバッチから `labels` を取り除き、関数に、モデルの出力、取り除いた `labels`、`num_items_in_batch` を渡す。出力は、構造化した出力なら `DiffusionLanguageModelOutput`(`loss` と `metrics` を持ち、ロジットは持たない)、`config.return_dict=False` なら `(loss, metrics)` のタプルである。モデルは `labels` なしで呼ばれるので、プロンプトと応答のバッチでは、文脈の位置(ラベル `-100`)も目標として雑音を入れ、採点する。DLMKit の損失を使うなら、`compute_loss_func` は渡さない。
 
@@ -952,7 +952,7 @@ Diffusers のテキストのスケジューラー(`BlockRefinementScheduler`、`
 
 ### 時刻と、Diffusers の整数の timestep
 
-DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timesteps` で受け取る(3 節)。Diffusers の timestep の型と意味は、スケジューラーごとに決まる。下の表のスケジューラーでは整数の添字である。flow matching のスケジューラー(`FlowMatchEulerDiscreteScheduler`)は、連続の `sigmas` と、それに `num_train_timesteps` を掛けた浮動小数点の `timesteps` を使う。
+DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timestep` で受け取る(3 節)。Diffusers の timestep の型と意味は、スケジューラーごとに決まる。下の表のスケジューラーでは整数の添字である。flow matching のスケジューラー(`FlowMatchEulerDiscreteScheduler`)は、連続の `sigmas` と、それに `num_train_timesteps` を掛けた浮動小数点の `timesteps` を使う。
 
 | スケジューラー | timestep | DLMKit の時刻との関係 |
 |---|---|---|

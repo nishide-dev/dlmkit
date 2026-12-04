@@ -39,14 +39,14 @@ class DiffusionNetwork(PreTrainedModel):
 
     Every network takes the same call::
 
-        network(input_ids=None, timesteps=None, attention_mask=None, *,
+        network(input_ids=None, timestep=None, attention_mask=None, *,
                 latents=None, ...) -> NetworkOutput
 
     - ``input_ids``: tokens ``[B, L]`` (long), for a network that reads
       tokens; ``latents``: a continuous state ``[B, L, D]``, for one that
       reads continuous states. Exactly one is given, the one the network's
       configuration names.
-    - ``timesteps``: ``[B]``, the time input of the network: the time
+    - ``timestep``: ``[B]``, the time input of the network: the time
       ``t in [0, 1]`` (``t = 0`` data, ``t = 1`` noise), or another function
       of it that the composed model chooses (the total noise level of the
       discrete family, for SEDD).
@@ -59,7 +59,7 @@ class DiffusionNetwork(PreTrainedModel):
 
     - ``reads_tokens``: whether the network reads ``input_ids`` (else
       ``latents``).
-    - ``reads_time``: whether the output depends on ``timesteps``. A network
+    - ``reads_time``: whether the output depends on ``timestep``. A network
       that accepts and ignores them (LLaDA, Dream, the DDiT without time
       conditioning) says False; a caller that has no time to give (a
       Diffusers text pipeline) can drive only such a network.

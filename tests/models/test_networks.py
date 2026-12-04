@@ -68,7 +68,7 @@ def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> di
     generator = torch.Generator().manual_seed(0)
     batch, length = 3, 10
     inputs: dict[str, Tensor] = {
-        "timesteps": torch.tensor([0.1, 0.5, 0.9]),
+        "timestep": torch.tensor([0.1, 0.5, 0.9]),
         "attention_mask": torch.tensor([[1] * length, [1] * 7 + [0] * 3, [1] * length]),
     }
     if network.reads_tokens:
@@ -157,9 +157,9 @@ def test_ddit_without_time_conditioning_needs_no_time() -> None:
     with torch.no_grad():
         assert torch.equal(
             network(input_ids=ids).logits,
-            network(input_ids=ids, timesteps=torch.tensor([0.3, 0.7])).logits,
+            network(input_ids=ids, timestep=torch.tensor([0.3, 0.7])).logits,
         )
-    with pytest.raises(ValueError, match="needs timesteps"):
+    with pytest.raises(ValueError, match=r"needs timestep$"):
         DDiTModel(_ddit(vocab_size=64, time_conditioning=True))(input_ids=ids)
 
 
@@ -265,7 +265,7 @@ def test_standalone_network_reads_an_earlier_state_dict(
     )
     state = golden_data.with_prefix("predict/a/state")
     with torch.no_grad():
-        out = network(input_ids=state["x"], timesteps=state["t"])
+        out = network(input_ids=state["x"], timestep=state["t"])
     golden.assert_matches(
         out.logits, golden_data.tensor("predict/a/denoiser/output"), what=case
     )
@@ -288,8 +288,8 @@ def test_the_ddit_says_whether_it_reads_the_time(time_conditioning: bool) -> Non
     with torch.no_grad():
         for parameter in network.parameters():
             parameter.normal_(generator=torch.Generator().manual_seed(0))
-    early = network(tokens, timesteps=torch.tensor([0.1])).logits
-    late = network(tokens, timesteps=torch.tensor([0.9])).logits
+    early = network(tokens, timestep=torch.tensor([0.1])).logits
+    late = network(tokens, timestep=torch.tensor([0.9])).logits
     assert network.reads_time is time_conditioning
     assert (not torch.equal(early, late)) is time_conditioning
 

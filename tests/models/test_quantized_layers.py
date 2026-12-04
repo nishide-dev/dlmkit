@@ -70,8 +70,8 @@ def test_integer_weights_get_a_floating_point_input(
     model = _quantize(network())
     t = torch.tensor([0.2, 0.7])
     if model.reads_tokens:
-        out = model(input_ids=torch.randint(0, 8, (2, 5)), timesteps=t)
+        out = model(input_ids=torch.randint(0, 8, (2, 5)), timestep=t)
     else:
-        out = model(latents=torch.randn(2, 5, 4), timesteps=t)
+        out = model(latents=torch.randn(2, 5, 4), timestep=t)
     assert out.logits.is_floating_point()
     assert bool(torch.isfinite(out.logits).all())

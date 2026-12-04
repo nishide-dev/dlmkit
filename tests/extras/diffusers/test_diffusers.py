@@ -427,7 +427,7 @@ def test_uniform_schedulers_run_on_a_uniform_diffusion_model(scheduler: type) ->
     sampler = DiffusersSchedulerSampler(scheduler(), 4, step_options=options)
     times: list[Tensor] = []
     model.network.register_forward_hook(
-        lambda module, args, kwargs, output: times.append(kwargs["timesteps"]),
+        lambda module, args, kwargs, output: times.append(kwargs["timestep"]),
         with_kwargs=True,
     )
 

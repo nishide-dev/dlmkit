@@ -211,7 +211,7 @@ def test_the_network_call_returns_logits_over_the_vocabulary(name: str) -> None:
     out = network(input_ids=tokens)
     assert out.logits.shape == (2, 12, VOCAB)
     assert network.reads_tokens and network.vocab_size == VOCAB
-    with_time = network(input_ids=tokens, timesteps=torch.tensor([0.3, 0.9])).logits
+    with_time = network(input_ids=tokens, timestep=torch.tensor([0.3, 0.9])).logits
     assert torch.equal(out.logits, with_time)
     with pytest.raises(ValueError, match="latents was given"):
         network(input_ids=tokens, latents=torch.zeros(2, 12, 4))
@@ -357,8 +357,8 @@ def test_a_left_padded_prompt_completion_batch_trains(
     noisy = tokens.clone()
     noisy[1, 4] = MASK
     with torch.no_grad():
-        batch = model(input_ids=noisy, attention_mask=valid, timesteps=state_t)
-        alone = model(input_ids=noisy[1:, 4:], timesteps=state_t[:1])
+        batch = model(input_ids=noisy, attention_mask=valid, timestep=state_t)
+        alone = model(input_ids=noisy[1:, 4:], timestep=state_t[:1])
     assert batch.log_probs is not None and alone.log_probs is not None
     torch.testing.assert_close(
         batch.log_probs[1, 4:], alone.log_probs[0], rtol=1e-5, atol=1e-5
@@ -959,7 +959,7 @@ def test_the_fine_tuning_loss_is_llada_s() -> None:
 
     def keep(module: Any, args: tuple, kwargs: dict, output: Any) -> None:
         seen.update(
-            noisy=kwargs["input_ids"], t=kwargs["timesteps"], logits=output.logits
+            noisy=kwargs["input_ids"], t=kwargs["timestep"], logits=output.logits
         )
 
     model.network.register_forward_hook(keep, with_kwargs=True)

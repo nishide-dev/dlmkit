@@ -55,7 +55,7 @@ def _elf_inputs() -> dict[str, Tensor]:
     generator = torch.Generator().manual_seed(0)
     return {
         "latents": torch.randn(2, 6, 8, generator=generator),
-        "timesteps": torch.tensor([0.3, 0.7]),
+        "timestep": torch.tensor([0.3, 0.7]),
         "guidance_scale": torch.tensor([1.0, 2.0]),
         "decode": torch.tensor([False, True]),
     }

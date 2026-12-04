@@ -123,7 +123,7 @@ def test_network_and_prediction_match(golden_case, name: str, key: str) -> None:
     time = case.tensors.get(f"{prefix}/denoiser/input/total_noise")
     if time is None:
         time = case.tensor(f"{prefix}/denoiser/input/t")
-    golden.assert_matches(kwargs["timesteps"], time, what="network time input")
+    golden.assert_matches(kwargs["timestep"], time, what="network time input")
     golden.assert_matches(
         output.logits, case.tensor(f"{prefix}/denoiser/output"), what="network output"
     )
