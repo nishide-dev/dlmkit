@@ -23,9 +23,10 @@ class DreamConfig(Qwen2Config):
       its prediction for position ``i + 1`` (the convention it inherits from
       autoregressive initialisation); with ``shift_logits`` the port moves
       every row one position to the right, so that its output at ``i`` is the
-      prediction for ``i`` as every DLMKit network's is. Position 0 receives
-      the network's own output at position 0, as in the publishers'
-      generation routine.
+      prediction for ``i`` as every DLMKit network's is. Each row's first
+      valid position receives the network's own output there (position 0
+      without padding, as in the publishers' generation routine; the first
+      token after left padding, rather than the output of a padded query).
     - ``is_causal`` is False: transformers' attention masks are then
       bidirectional.
     """
