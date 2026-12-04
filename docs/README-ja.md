@@ -126,7 +126,11 @@ import tempfile
 from transformers import Trainer, TrainingArguments
 
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
+from dlmkit.training import (
+    DiffusionLanguageModelCollator,
+    EMATrainerCallback,
+    StepSeedCallback,
+)
 
 # Fine-tune on prompt-completion pairs with transformers' Trainer, unchanged:
 # the prompt is context (kept clean, not scored), the completion is noised.
@@ -134,6 +138,7 @@ model = DiffusionLanguageModel(
     mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 )
 examples = [{"prompt_ids": [1, 2, 3], "completion_ids": [4, 5, 6, 7]}] * 8
+ema = EMATrainerCallback(decay=0.999)
 with tempfile.TemporaryDirectory() as directory:
     arguments = TrainingArguments(
         directory,
@@ -150,11 +155,13 @@ with tempfile.TemporaryDirectory() as directory:
         args=arguments,
         train_dataset=examples,
         data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
-        # Seeds each step from (seed, step, process).
-        callbacks=[StepSeedCallback()],
+        # Seeds each step from (seed, step, process); keeps a moving average.
+        callbacks=[StepSeedCallback(), ema],
     )
     trainer.train()
-    trainer.save_model(directory)
+    # Save the moving average of the weights.
+    with ema.ema_weights(model):
+        trainer.save_model(directory)
     reloaded = DiffusionLanguageModel.from_pretrained(directory)
 ```
 

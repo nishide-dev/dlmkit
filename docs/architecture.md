@@ -515,6 +515,7 @@ DLMKit はデータセットを持たず、配布もしない。データは Hub
 | `tokenize_documents(tokenizer, texts)` | 特別なトークンを足さないトークン化(transformers のトークナイザーか `tokenizers.Tokenizer`)。手法が足すトークンは、詰め方の関数で足す |
 | `load_hub_dataset(repo_id, *, revision, split, **kwargs)` | `datasets.load_dataset` に、完全なコミットの id のリビジョンを必須にして渡す(extra `datasets`)。キャッシュ、ストリーミング、トークンなどは `datasets` のまま |
 | `DiffusionLanguageModelCollator(pad_token_id)` | 例を右に詰めて学習のバッチにする(8 節の「バッチと collator」)。`dlmkit.training.DiffusionLanguageModelCollator` としても引ける |
+| `text8_sequences(corpus, split, *, seq_len=256)`、`encode_text8`、`decode_text8`、`TEXT8_*` | text8 の慣習。27 文字を id 0〜26 に、マスクを 27 にし(語彙 28)、コーパスを順に学習 9,000 万、検証 500 万、試験 500 万文字に分け、各分割を `pack_documents` で何も足さずに `seq_len` ずつ切る(余りは捨てる)。以前の実装の text8 のレシピと同じ規則である。コーパスの大きさだけを確かめ、内容は `TEXT8_SHA256` と比べて呼ぶ側が確かめる。符号は `bytes`(1文字1バイト)で返し、標準のライブラリだけを使う |
 
 ### 手法ごとの詰め方
 
@@ -676,7 +677,9 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 - 検証: `val_seed` から `("val", val_seed, rank, dataloader_idx, batch_idx)` で種を作る。検証の損失は重みと検証のデータの関数になり、学習の乱数に影響しない。
 - `fit` の始めにモデルを学習のモードにする(`from_pretrained` は評価のモードで返す)。自分で評価のモードを保つ部分(ELF の凍結した符号化器)はそのまま。
 - `EMACallback(decay)`: 重みの指数移動平均。平均は、モデルの型によらず float32(float64 の値は float64)で持ち、モデルに入れる時にモデルの型に丸める(bf16 で持つと、`decay` が 0.9999 のとき更新が丸めで消え、平均が動かない)。チェックポイントの平均は読む時に変換するので、別の精度で再開できる。検証、`test`、`predict` を平均の重みで行い、後で学習の重みに戻す。チェックポイントに平均を保存する。`with ema.ema_weights(module): module.model.save_pretrained(...)` で平均を transformers のモデルとして保存できる。
-- 移さなかったもの: 学習のプリセットの束(`mdlm_training` など)、チェックポイントから重みを読む関数、サンプルを評価するコールバック、text8 のデータ。
+- 移さなかったもの: 学習のプリセットの束(`mdlm_training` など)、チェックポイントから重みを読む関数、サンプルを評価するコールバック、text8 のデータモジュール(text8 の語彙と分け方は `dlmkit.data` の関数にした。6 節)。
+- `Trainer` の EMA: `EMATrainerCallback(decay)` が、`Trainer` の学習の重みの指数移動平均を、`EMACallback` と同じ規則(float32 で持ち、最適化のステップごとに更新し、バッファは写す)で持つ。`Trainer` は平均で検証も保存もしないので、`with ema.ema_weights(model): ...` で入れて評価や保存をする。平均は `Trainer` のチェックポイントに入らないので、途中から再開する学習は拒む。
+- 実際の大きさでの確かめ: 以前の実装の検証学習と同じ設定の MDLM を text8 で学習した記録が `docs/results/validation-training.md` にある(Lightning のモジュール、`Trainer`、再開、EMA、bf16)。
 - Lightning を import するモジュール(`dlmkit.training._lightning`)は `dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、ほかのモジュールは extra なしで import できる(`scripts/check_wheel.sh` は、挙げたモジュールが extra を名指す `ImportError` になることを確かめる)。
 - `precision="bf16-true"`(パラメータを bf16 にし、autocast なし)で、MDLM と ELF の小さなモデルの学習のステップを CPU で確かめている。
 
