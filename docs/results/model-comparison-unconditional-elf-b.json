@@ -1,0 +1,502 @@
+{
+ "plan": "unconditional-elf-b",
+ "seed": 0,
+ "environment": {
+  "python": "3.11.17",
+  "dlmkit": "0.1.0",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "13.2"
+ },
+ "started": "2026-12-05T03:40:41+0900",
+ "runs": [
+  {
+   "model": "elf-b",
+   "weights": {
+    "repository": "embedded-language-flows/ELF-B-owt-torch",
+    "revision": "146f84133c1389bfd4ef47f14ec7a955da22faa7",
+    "files": {
+     "checkpoint_95085": {
+      "bytes": 836742776,
+      "sha256": "52c21bfb7f920e785e0e780645c411c94e4541af4cee8f85b6f555f826d4c283"
+     }
+    },
+    "load_seconds": 17.590781688690186
+   },
+   "task": "unconditional_generation",
+   "setting": "preset default sampler",
+   "data": {
+    "source": "generated (unconditional)"
+   },
+   "seconds": 139.72262859344482,
+   "result": {
+    "task": "unconditional_generation",
+    "metrics": {
+     "entropy": 5.133270924043574,
+     "scored_tokens": 60358.0,
+     "samples_without_targets": 0.0,
+     "truncated_texts": 0.0,
+     "dropped_tokens": 0.0,
+     "generative_perplexity": 25.506423540031726
+    },
+    "per_example": [
+     {
+      "entropy": 5.041195114598669,
+      "nll_sum": 3157.6538582699723,
+      "scored_tokens": 942.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.961798866443229,
+      "nll_sum": 2791.54897485557,
+      "scored_tokens": 945.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.260182002581853,
+      "nll_sum": 3179.527690108749,
+      "scored_tokens": 942.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.488151024636885,
+      "nll_sum": 3577.968658849888,
+      "scored_tokens": 944.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.111288335965706,
+      "nll_sum": 3024.786271769597,
+      "scored_tokens": 952.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.898809521224836,
+      "nll_sum": 2764.9723710245453,
+      "scored_tokens": 929.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.13075228965844,
+      "nll_sum": 3147.1025875116175,
+      "scored_tokens": 975.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.234033557069638,
+      "nll_sum": 3053.7790677336743,
+      "scored_tokens": 945.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.224655857637925,
+      "nll_sum": 3184.954055042981,
+      "scored_tokens": 944.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.225133951644718,
+      "nll_sum": 3063.891253003123,
+      "scored_tokens": 976.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.182785312904423,
+      "nll_sum": 3218.9169118034406,
+      "scored_tokens": 915.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.069279512350512,
+      "nll_sum": 3093.313074405276,
+      "scored_tokens": 982.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.3809044452242105,
+      "nll_sum": 3250.2851323905634,
+      "scored_tokens": 937.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.258828857899062,
+      "nll_sum": 3259.3163274218095,
+      "scored_tokens": 942.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.1027577056617055,
+      "nll_sum": 3040.2568189885933,
+      "scored_tokens": 968.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.365685948668935,
+      "nll_sum": 3344.2970364448847,
+      "scored_tokens": 922.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.980938528270524,
+      "nll_sum": 2791.4317684844136,
+      "scored_tokens": 959.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.34307815911172,
+      "nll_sum": 3208.6643252365757,
+      "scored_tokens": 956.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.262438191176653,
+      "nll_sum": 3141.7592778484104,
+      "scored_tokens": 927.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.275045897103772,
+      "nll_sum": 3262.50123185098,
+      "scored_tokens": 896.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.940721785214092,
+      "nll_sum": 3317.4661292331584,
+      "scored_tokens": 930.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.842648937217331,
+      "nll_sum": 2804.8290264755487,
+      "scored_tokens": 963.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.241758914871493,
+      "nll_sum": 3107.3603648709914,
+      "scored_tokens": 961.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.114320836405663,
+      "nll_sum": 3249.312674597517,
+      "scored_tokens": 888.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.125706904690464,
+      "nll_sum": 2982.504449139953,
+      "scored_tokens": 969.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.426756180525558,
+      "nll_sum": 3140.108018144194,
+      "scored_tokens": 917.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.953414191562005,
+      "nll_sum": 2799.6696624590113,
+      "scored_tokens": 945.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.1578496448815425,
+      "nll_sum": 3255.251432460631,
+      "scored_tokens": 908.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.9932698640919835,
+      "nll_sum": 3135.4256672095507,
+      "scored_tokens": 938.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.149987454544312,
+      "nll_sum": 3168.4708498463733,
+      "scored_tokens": 930.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.143737676808016,
+      "nll_sum": 3368.5491741774604,
+      "scored_tokens": 947.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.229039085687599,
+      "nll_sum": 3077.528022161625,
+      "scored_tokens": 955.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.034281317672612,
+      "nll_sum": 2802.2519443427445,
+      "scored_tokens": 918.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.222611774100725,
+      "nll_sum": 3121.283194181735,
+      "scored_tokens": 951.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.233840530423379,
+      "nll_sum": 2897.7993362299203,
+      "scored_tokens": 962.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.806981804614731,
+      "nll_sum": 2550.5738299103396,
+      "scored_tokens": 993.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.200671598838778,
+      "nll_sum": 2996.5871147702856,
+      "scored_tokens": 982.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.259390864834483,
+      "nll_sum": 3039.2138865335146,
+      "scored_tokens": 905.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.0425450263647615,
+      "nll_sum": 2950.0636107261817,
+      "scored_tokens": 925.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.244781256768827,
+      "nll_sum": 3225.1000296796265,
+      "scored_tokens": 925.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.130916625844517,
+      "nll_sum": 2875.932722414611,
+      "scored_tokens": 954.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.2750678778818845,
+      "nll_sum": 3157.5081967463193,
+      "scored_tokens": 954.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.038280815780693,
+      "nll_sum": 2674.9402996507124,
+      "scored_tokens": 955.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.265570844209144,
+      "nll_sum": 3221.3095688458416,
+      "scored_tokens": 940.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.620281229584955,
+      "nll_sum": 2499.4875460087824,
+      "scored_tokens": 1001.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.190635219644051,
+      "nll_sum": 3270.329788861447,
+      "scored_tokens": 969.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.338339605617457,
+      "nll_sum": 3064.901682902593,
+      "scored_tokens": 916.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.837180065601737,
+      "nll_sum": 2609.600782088877,
+      "scored_tokens": 926.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.95915498039909,
+      "nll_sum": 2732.685740577246,
+      "scored_tokens": 966.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.226142303528338,
+      "nll_sum": 3086.5529202102625,
+      "scored_tokens": 924.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.075082199675835,
+      "nll_sum": 2971.508502055309,
+      "scored_tokens": 966.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.908047136145644,
+      "nll_sum": 2889.667476255696,
+      "scored_tokens": 969.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.0834599486573,
+      "nll_sum": 2776.7502201495863,
+      "scored_tokens": 902.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.21378887159787,
+      "nll_sum": 2821.686347335286,
+      "scored_tokens": 933.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.263462929573339,
+      "nll_sum": 3093.1687398253707,
+      "scored_tokens": 945.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.098703144396981,
+      "nll_sum": 2841.3338237385033,
+      "scored_tokens": 931.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.220474927760076,
+      "nll_sum": 2885.911492943327,
+      "scored_tokens": 906.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.050822056647837,
+      "nll_sum": 2869.8668340312433,
+      "scored_tokens": 920.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 4.910962521145057,
+      "nll_sum": 2793.357980182569,
+      "scored_tokens": 910.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.055423204181467,
+      "nll_sum": 3027.0025686640365,
+      "scored_tokens": 947.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.163261207210076,
+      "nll_sum": 2913.8030600828934,
+      "scored_tokens": 943.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.1895195942218155,
+      "nll_sum": 2878.0631414122763,
+      "scored_tokens": 937.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.095727264295305,
+      "nll_sum": 2990.3744155070744,
+      "scored_tokens": 953.0,
+      "dropped_tokens": 0.0
+     },
+     {
+      "entropy": 5.156975835236423,
+      "nll_sum": 2859.054853824933,
+      "scored_tokens": 981.0,
+      "dropped_tokens": 0.0
+     }
+    ],
+    "conditions": {
+     "task": {
+      "name": "unconditional_generation",
+      "kind": "generation",
+      "arguments": {
+       "num_samples": 64,
+       "seq_len": 1024,
+       "scorer": {
+        "repository": "openai-community/gpt2-large",
+        "revision": "32b71b12589c2f8d625668d2335a01cac3249519"
+       },
+       "eos_targets": "exclude",
+       "reduction": "samples",
+       "max_length": 1024,
+       "decoding": "T5-small tokenizer.json, ids cut at the first </s> (1), decode(skip_special_tokens=True)",
+       "truncation": "allow"
+      },
+      "data": {
+       "num_examples": 64,
+       "examples_sha256": "d92db1fdce04a66af0f3c62cb755e58d262231128cd40dce43ca15031dea6eda"
+      }
+     },
+     "generator": {
+      "device": "cuda",
+      "initial_seed": 0,
+      "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+     },
+     "device": "cuda:0",
+     "batch_size": 32,
+     "num_examples": 64,
+     "model": {
+      "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+      "name_or_path": null,
+      "commit_hash": null,
+      "config_sha256": "de360dcf83558769c5de6489b999d81e6b33187eac12fa7ec8c252db380078bb",
+      "num_parameters": 139910756,
+      "weights_sha256": "acbeb53048a3e1d0d1f84a535d46501c9b421c5a93c5b99dfded3aca9dd62027"
+     },
+     "environment": {
+      "python": "3.11.17",
+      "dlmkit": "0.1.0",
+      "torch": "2.15.0+cu132",
+      "transformers": "5.26.0"
+     },
+     "sampler": {
+      "config": {
+       "type": "elf_sampler",
+       "num_steps": 32,
+       "gamma": 1.5,
+       "guidance_scale": 3.0
+      }
+     },
+     "nfe": 66,
+     "nfe_per_batch": [
+      33,
+      33
+     ],
+     "examples_per_batch": [
+      32,
+      32
+     ],
+     "nfe_per_example": 33.0,
+     "padding": {
+      "pad_token_id": null,
+      "runner_padded_examples": 0,
+      "task_padded_examples": 0
+     }
+    },
+    "tokens": null
+   }
+  }
+ ],
+ "finished": "2026-12-05T03:43:25+0900"
+}

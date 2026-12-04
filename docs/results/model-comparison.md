@@ -35,7 +35,7 @@
 
 ## d1 の表との照合: DLMKit で生成した値
 
-記録: `model-comparison-d1-llada-<長さ>.json`。LLaDA-8B-Instruct(`GSAI-ML/LLaDA-8B-Instruct` のリビジョン `08b83a6feb34df1a6011b80c3c00c7563e963b07` の手元の写し、bf16)を `load_published` で読み、`sudoku_4x4_prompted` と `countdown_prompted` を、`LLaDASampler(num_steps=長さ/2, block_length=32, temperature=0)`(`low_confidence`、ガイダンスなし)で、32 例ずつ(長さ 512 では 16 例ずつ)生成した。長さの違うプロンプトは、`pad_token_id=126081`(LLaDA の EOS)で左に詰めた(詰め物は注意しない)。
+記録: `model-comparison-d1-llada-128.json`、`model-comparison-d1-llada-256-sudoku.json`、`model-comparison-d1-llada-256-countdown.json`、`model-comparison-d1-llada-512-sudoku.json`(4 つの実行をつないだもの。各実行の条件は `conditions.parts` にある)。LLaDA-8B-Instruct(`GSAI-ML/LLaDA-8B-Instruct` のリビジョン `08b83a6feb34df1a6011b80c3c00c7563e963b07` の手元の写し、bf16)を `load_published` で読み、`sudoku_4x4_prompted` と `countdown_prompted` を、`LLaDASampler(num_steps=長さ/2, block_length=32, temperature=0)`(`low_confidence`、ガイダンスなし)で、32 例ずつ(長さ 512 では 16 例ずつ)生成した。長さの違うプロンプトは、`pad_token_id=126081`(LLaDA の EOS)で左に詰めた(詰め物は注意しない)。
 
 | 課題 | 長さ | 例 | 例あたりの NFE | DLMKit(%) | d1 の表 1(%) | 差(ポイント) | 判定(±3.0) |
 |---|---|---|---|---|---|---|---|
@@ -43,8 +43,10 @@
 | Countdown(`correct`) | 128 | 256 | 64 | 21.09 | 20.7 | +0.39 | 再現した |
 | 4 × 4 の数独(`cell_accuracy`) | 256 | 256 | 128 | 6.49 | 6.7 | −0.21 | 再現した |
 | Countdown(`correct`) | 256 | 256 | 128 | 21.09 | 19.5 | +1.59 | 再現した |
+| 4 × 4 の数独(`cell_accuracy`) | 512 | 256 | 256 | 6.15 | 5.5 | +0.65 | 再現した |
+| Countdown(`correct`) | 512 | — | — | 未実行 | 16.0 | — | 未確認 |
 
-数独の長さ 128 の値は `cell_accuracy` 0.1044921875(正答のマス / 空のマス)、`solved` 0.00390625(256 問のうち 1 問)、`answer_found` 1.0。Countdown の長さ 128 は `correct` 0.2109375(54 問)、`uses_numbers` 0.47265625。長さ 256 は、数独が `cell_accuracy` 0.06494140625、`solved` 0、`answer_found` 0.98046875、Countdown が `correct` 0.2109375(54 問。長さ 128 と同じ数だが、同じ問題かは比べていない)、`uses_numbers` 0.3984375。数独の 256 問のプロンプトは、LLaDA のトークナイザーで同じ長さになり、詰め物は無かった(`runner_padded_examples` 0)。Countdown では 183 問が詰め物を持った。
+数独の長さ 128 の値は `cell_accuracy` 0.1044921875(正答のマス / 空のマス)、`solved` 0.00390625(256 問のうち 1 問)、`answer_found` 1.0。Countdown の長さ 128 は `correct` 0.2109375(54 問)、`uses_numbers` 0.47265625。長さ 512 の数独は、GPU 1 枚で 1 時間に収めるため、256 問を順に 64 問ずつの 4 つの実行に分け(`d1-llada-512-sudoku-part<k>of4`)、例ごとの値をつないで集計し直した(`--combine`。空のマスは 2,048、正答は 126、`solved` 0、`answer_found` 0.9921875)。長さ 512 の Countdown は、ほかの作業が GPU 2 と 3 を使い始めたため、実行していない。長さ 256 は、数独が `cell_accuracy` 0.06494140625、`solved` 0、`answer_found` 0.98046875、Countdown が `correct` 0.2109375(54 問。長さ 128 と同じ数だが、同じ問題かは比べていない)、`uses_numbers` 0.3984375。数独の 256 問のプロンプトは、LLaDA のトークナイザーで同じ長さになり、詰め物は無かった(`runner_padded_examples` 0)。Countdown では 183 問が詰め物を持った。
 
 ## 小さな無条件のモデル
 
@@ -55,12 +57,19 @@
 | mdlm-owt(`kuleshov-group/mdlm-owt` の `d0958fa…`、float32) | `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`、float32 の引き | 128 | 1,001 | 109.02 | 5.611 | 7(落とした id は 12) |
 | sedd-small(`louaaron/sedd-small` の `bf0d9f7…`、float32) | `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`、float64 の引き(既定) | 32 | 1,025 | 61.21 | 5.437 | 1(落とした id は 1) |
 | sedd-noeos-owt(`kuleshov-group/sedd-noeos-owt` の `96e0118…`、float32) | 同上 | 32 | 1,025 | 65.23 | 5.441 | 1(落とした id は 2) |
+| ELF-B(`embedded-language-flows/ELF-B-owt-torch` の `146f841…` の `checkpoint_95085`、float32) | `ELFSampler(32, gamma=1.5, guidance_scale=3.0)` | 64 | 33 | 25.51 | 5.133 | 0 |
 
-重みのファイルの SHA-256 は、3 つとも `tests/golden/published/manifest.json` に記録したもの(以前の実装との一致を確かめた重み)と同じだった。サンプルの数が違うのは、時間のためである: mdlm-owt の 128 本は 51 分かかった。SEDD の解析的なサンプラーは、バッチ、長さ、語彙の float64 のテンソルを一度に複数持ち、32 行で 12 GiB、16 行でも 6 GiB の確保で GPU(48 GiB)のメモリを超えたので、8 行ずつ 32 本にした(ライブラリは直していない。下の「分かったこと」)。mdlm-owt の最初の 64 本(同じ種、同じ 32 本ずつのバッチで生成したもの)だけの値は、記録の例ごとの値から、生成パープレキシティ 110.85、エントロピー 5.617 である。
+ELF-B のテキストは、T5-small のトークナイザー(`tokenizer.json`)で、最初の `</s>`(id 1)で切って特別なトークンを除いて文字列にし、GPT-2 Large で採点した。ELF の論文の表の値(24.08、6 つの種の平均。以前の実装の記録から)とは、文字列への戻し方、精度、種の数が違い、比べていない。
+
+重みのファイルの SHA-256 は、4 つとも `tests/golden/published/manifest.json` に記録したもの(以前の実装との一致を確かめた重み)と同じだった。サンプルの数が違うのは、時間のためである: mdlm-owt の 128 本は 51 分かかった。SEDD の解析的なサンプラーは、バッチ、長さ、語彙の float64 のテンソルを一度に複数持ち、32 行で 12 GiB、16 行でも 6 GiB の確保で GPU(48 GiB)のメモリを超えたので、8 行ずつ 32 本にした(ライブラリは直していない。下の「分かったこと」)。mdlm-owt の最初の 64 本(同じ種、同じ 32 本ずつのバッチで生成したもの)だけの値は、記録の例ごとの値から、生成パープレキシティ 110.85、エントロピー 5.617 である。
 
 これらの値は、MDLM と SEDD の論文の値とも、後の論文の値とも比べていない。以前の実装の記録(`mdlm-owt` の生成パープレキシティの目標を探した記録)は、この重みと手順について比べられる公表の値が無いとしている。参考として、Sahoo et al. (2025, Duo) は、自分たちで学習した MDLM を float64 で 1,024 ステップ生成し 104.85(エントロピー 5.63)と報告しているが、重み、精度、集め方が違う。Zheng et al. (2024) が示したとおり、float32 の引きはエントロピーを下げて値を変える。
 
 ## プロンプトなしの課題と穴埋め: LLaDA-8B-Instruct と Dream-v0-Instruct-7B
+
+LLaDA-8B-Instruct の 6 つの safetensors と Dream-v0-Instruct-7B の 4 つの safetensors の SHA-256 は、Hub の API がそれぞれのリビジョン(`08b83a6…`、`05334cb…`)について返す LFS の SHA-256 と一致した(記録の `weights.files`。照合の長さ 128 と 256 の実行は、ファイルの SHA-256 を取らずに動かした)。
+
+Dream-v0-Instruct-7B を数独と Countdown で動かす実行(長さ 256、128 ステップ、`entropy`、温度 0)は、GPU が空かなかったため実行していない。モデルの間の比較は、下の穴埋めだけである。
 
 ### HumanEval の1行の穴埋め
 
@@ -83,7 +92,7 @@
 | 32 | 0.1084 | 0 | 0.9961 |
 | 64 | 0.1045 | 0.0039 | 1.0 |
 
-64 ステップの例ごとの値は、照合の実行(`model-comparison-d1-llada-128.json`)の数独とすべて同じだった(同じ設定を別のプロセスで2回生成し、同じ結果になった)。ステップ数を 4 分の 1 にしても `cell_accuracy` はほとんど変わらないが、答えの形(`<answer>` の中の 16 文字)を書けない生成が増える(`answer_found` が 0.91 に下がる)。256 問で、空のマスの正答の割合が 10 % 前後の課題では、この差(1 ポイント未満)は誤差の範囲にある。
+64 ステップの例ごとの値は、照合の実行(`model-comparison-d1-llada-128.json`)の数独とすべて同じだった(同じ設定を別のプロセスで2回生成し、同じ結果になった)。mdlm-owt のステップ数と精度の掃引(計画 `mdlm-sweep`)は、GPU の時間のため実行していない。ステップ数を 4 分の 1 にしても `cell_accuracy` はほとんど変わらないが、答えの形(`<answer>` の中の 16 文字)を書けない生成が増える(`answer_found` が 0.91 に下がる)。256 問で、空のマスの正答の割合が 10 % 前後の課題では、この差(1 ポイント未満)は誤差の範囲にある。
 
 ## 条件と、照合の設定の違い
 
@@ -103,5 +112,6 @@
 - 示すこと: d1 の慣習の 2 つの課題について、DLMKit の採点は d1 の採点と同じ値を出す(d1 の公開した生成で 6 つすべて一致)。DLMKit の LLaDA の移植とサンプラーで生成した値は、照合した長さで、d1 の表 1 と事前に決めた幅(±3.0 ポイント)の中にある。
 - 示さないこと: 生成がトークン単位で d1 と同じであること(比べていない。設定の違いは上に書いた)。表 1 の値は 1 回の実行で、256 問は小さい(正答の割合 10〜20 % で、問題を単位にした標準誤差は 2〜2.5 ポイント程度)。幅の中にあることは、違いが無いことの証明ではない。
 - 零ショットの値は、Instruct のモデルの、この指示文とこの設定での値である。微調整したモデルの値(d1 の SFT や強化学習の後の行)とは比べられない。数独(4 × 4)は、d1 の表で LLaDA-8B-Instruct がほとんど解けない課題であり(空のマスの正答 10 % 前後、すべて解けた問題は 256 問のうち 0〜1 問)、零ショットの値はベンチマークとしての力を示さない。#30 の微調整の前後の比較の基準として使う。
-- Dream-v0-Instruct-7B の設定(ステップ数、`entropy`、温度 0)は、この比較のために決めたもので、配布元の既定(512 ステップ、温度 1.0、`top_k=50`、`origin`)でも、Dream の論文の設定でもない。Dream の論文の計画の課題の値(Base のモデル、少数ショット)とは、慣習が違うので比べられない(`docs/architecture.md` の 7 節の数独の表)。
+- 実行の時間: 照合の長さ 256 の Countdown(53 分)と長さ 512 の数独の 4 つ目(ほかの作業と GPU を分けたため 59 分)は、読み込みを含めると 1 時間を超えそうになり、実行の途中で時間の制限を外して最後まで動かした。値は、ほかの実行と同じ手順で得たものである。
+- Dream-v0-Instruct-7B の穴埋めの設定(ステップ数、`entropy`、温度 0)は、この比較のために決めたもので、配布元の既定(512 ステップ、温度 1.0、`top_k=50`、`origin`)でも、Dream の論文の設定でもない。Dream の論文の計画の課題の値(Base のモデル、少数ショット)とは、慣習が違うので比べられない(`docs/architecture.md` の 7 節の数独の表)。
 - 無条件の生成の値は、サンプルが 32〜128 本と少なく、種は 1 つである。モデルの間の比較に使える精度ではなく、論文の値との一致も主張しない。サンプラーはプリセットの既定(配布元の既定を再現する設定)で、良い値のために調整した設定ではない。
