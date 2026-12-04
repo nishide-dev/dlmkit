@@ -35,10 +35,15 @@ OPTIONAL_LIBRARIES = (
     OptionalLibrary("diffusers", "diffusers", "diffusers"),
     OptionalLibrary("peft", "peft", "peft"),
     OptionalLibrary("datasets", "datasets", "datasets"),
+    OptionalLibrary("lm-eval", "lm_eval", "eval"),
 )
 
 
-MODULES_WITH_EXTRAS = {"dlmkit.training._lightning": "lightning"}
+MODULES_WITH_EXTRAS = {
+    "dlmkit.training._lightning": "lightning",
+    "dlmkit.integrations.diffusers._scheduler": "diffusers",
+    "dlmkit.integrations.lm_eval._harness": "eval",
+}
 """The private modules that import an optional library when they are
 imported (a class derives from one of its classes), with the extra they need.
 Their package imports each only when one of its names is first used; every
