@@ -29,6 +29,7 @@ from dlmkit.models.embedding.modeling_embedding import EmbeddingRepresentation
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.llada.modeling_llada import LLaDAModel
 from dlmkit.models.presets import (
+    diffucoder_config,
     dream_config,
     elf_config,
     llada_config,
@@ -60,6 +61,7 @@ __all__ = [
     "TransformerConfig",
     "TransformerModel",
     "convert_legacy_state_dict",
+    "diffucoder_config",
     "dream_config",
     "elf_config",
     "llada_config",

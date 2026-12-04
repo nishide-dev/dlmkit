@@ -26,6 +26,7 @@ from dlmkit.models import (
     LLaDAConfig,
     LLaDAModel,
     conversion,
+    diffucoder_config,
     dream_config,
     llada_config,
     load_published,
@@ -807,6 +808,92 @@ def test_load_published_refuses_what_it_does_not_read(tmp_path: Path) -> None:
         load_published("nothing", tmp_path)
 
 
+# --- published models that share a port's network ---------------------------
+
+# What each published repository's config.json differs in from the sibling
+# whose port it uses (LLaDA-8B-Instruct, Dream-v0-Instruct-7B), at the pinned
+# revisions; every difference is a field the converter ignores.
+SIBLING_CONFIG_DIFFERENCES: dict[str, dict[str, Any]] = {
+    "llada-8b-base": {},
+    "llada-1.5": {},
+    "dream-v0-base-7b": {},
+    "diffucoder-7b-base": {"torch_dtype": "float16", "transformers_version": "4.53.0"},
+    "diffucoder-7b-instruct": {"transformers_version": "4.51.3", "use_cache": False},
+    "diffucoder-7b-cpgrpo": {"transformers_version": "4.52.0.dev0"},
+}
+
+
+def test_the_ports_name_the_published_repositories_at_full_revisions() -> None:
+    assert set(PORTS) == {
+        "llada-8b-base",
+        "llada-8b-instruct",
+        "llada-1.5",
+        "dream-v0-base-7b",
+        "dream-v0-instruct-7b",
+        "diffucoder-7b-base",
+        "diffucoder-7b-instruct",
+        "diffucoder-7b-cpgrpo",
+    }
+    for name, spec in PORTS.items():
+        # The name is the repository's, in lower case.
+        assert spec.repository.split("/")[1].lower() == name
+        assert re.fullmatch(r"[0-9a-f]{40}", spec.revision), name
+    assert PORTS["llada-1.5"].repository == "GSAI-ML/LLaDA-1.5"
+    assert PORTS["diffucoder-7b-cpgrpo"].repository == "apple/DiffuCoder-7B-cpGRPO"
+
+
+@pytest.mark.parametrize("name", sorted(SIBLING_CONFIG_DIFFERENCES))
+def test_models_sharing_a_network_convert_to_the_siblings_configuration(
+    name: str,
+) -> None:
+    spec = PORTS[name]
+    llada = name.startswith("llada")
+    sibling = LLADA_8B_PUBLISHED if llada else DREAM_7B_PUBLISHED
+    published = {**sibling, **SIBLING_CONFIG_DIFFERENCES[name]}
+    network = spec.network_config(published)
+    assert type(network) is (LLaDAConfig if llada else DreamConfig)
+    assert network.to_dict() == spec.network_config(sibling).to_dict()
+    assert spec.key_mapping == (LLADA_KEY_MAPPING if llada else {})
+    assert spec.tokenizer_class == (
+        "PreTrainedTokenizerFast" if llada else "Qwen2Tokenizer"
+    )
+
+
+@pytest.mark.parametrize("name", sorted(PORTS))
+def test_every_port_name_reads_the_published_layout_into_its_preset(
+    tmp_path: Path, name: str
+) -> None:
+    family = "llada" if name.startswith("llada") else "dream"
+    _, reference = _write_published(tmp_path / "published", family)
+    model = load_published(name, tmp_path / "published")
+    assert type(model.network) is type(reference)
+    for key, value in reference.state_dict().items():
+        assert torch.equal(model.network.state_dict()[key], value), key
+    expected = {
+        "llada": LLaDASampler(),
+        "dream": DreamSampler(),
+        "diffucoder": DreamSampler(eps=1e-12),
+    }[name.split("-")[0]]
+    assert model.config.sampler == to_config(expected)
+
+
+def test_the_diffucoder_preset_is_dream_s_with_the_diffucoder_routine() -> None:
+    diffucoder, dream = diffucoder_config(), dream_config()
+    for field in ("process", "parameterization", "objective", "time_input"):
+        assert getattr(diffucoder, field) == getattr(dream, field), field
+    assert isinstance(diffucoder.network, DreamConfig)
+    assert isinstance(dream.network, DreamConfig)
+    assert diffucoder.network.to_dict() == dream.network.to_dict()
+    # DiffuCoder's copy of Dream's routine always ends its time grid at 1e-12,
+    # whatever eps it is given; the rest of its defaults are Dream's.
+    assert diffucoder.sampler == to_config(DreamSampler(eps=1e-12))
+    other = DreamSampler(16, eps=1e-12, temperature=0.4, top_p=0.95)
+    assert diffucoder_config(sampler=other).sampler == to_config(other)
+    tiny = diffucoder_config(network=_dream())
+    assert isinstance(tiny.network, DreamConfig)
+    assert tiny.network.hidden_size == 32
+
+
 # --- presets and the composed models ----------------------------------------
 
 
@@ -885,7 +972,7 @@ def test_the_fine_tuning_loss_is_llada_s() -> None:
     torch.testing.assert_close(loss, expected, rtol=1e-4, atol=0)
 
 
-@pytest.mark.parametrize("preset", [llada_config, dream_config])
+@pytest.mark.parametrize("preset", [llada_config, dream_config, diffucoder_config])
 def test_the_composed_ports_train_save_and_take_context(
     tmp_path: Path, preset: Callable[..., Any]
 ) -> None:

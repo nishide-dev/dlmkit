@@ -492,3 +492,44 @@ def dream_config(
     return _masked_diffusion_fine_tuning(
         net, objective, DreamSampler() if sampler is None else sampler
     )
+
+
+def diffucoder_config(
+    *,
+    network: DreamConfig | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """DiffuCoder (Gong et al., 2025): the Dream network and model of
+    :func:`dream_config`, with the default sampler of DiffuCoder's generation
+    routine.
+
+    The published DiffuCoder-7B models (``apple/DiffuCoder-7B-Base``,
+    ``apple/DiffuCoder-7B-Instruct``, ``apple/DiffuCoder-7B-cpGRPO``) ship
+    Dream's network code unchanged and a copy of Dream's routine
+    ``diffusion_generate`` that differs in one respect: it ends its time grid
+    at ``1e-12`` whatever ``eps`` it is given. The structure, process,
+    parameterization and objective are those of :func:`dream_config`.
+
+    Args:
+        network: Another ``DreamConfig``.
+        objective: Another objective.
+        sampler: Another default sampler (``config.sampler``); by default
+            ``DreamSampler(eps=1e-12)``, what DiffuCoder's routine uses
+            without a generation configuration (512 steps, the ``"origin"``
+            algorithm, temperature 1, ``top_k=50``, the grid ending at
+            ``1e-12``), whose tokens it reproduces on the published weights.
+            A sampler that reproduces the routine with other settings (the
+            publishers' recommended ones, for instance) keeps ``eps=1e-12``.
+        **network_options: Arguments of ``DreamConfig`` that replace the
+            defaults.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    net = _network(network, network_options, DreamConfig)
+    return _masked_diffusion_fine_tuning(
+        net, objective, DreamSampler(eps=1e-12) if sampler is None else sampler
+    )

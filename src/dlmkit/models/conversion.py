@@ -556,6 +556,13 @@ def _dream_preset(network: PreTrainedConfig) -> DiffusionLanguageModelConfig:
     return dream_config(network=network)
 
 
+def _diffucoder_preset(network: PreTrainedConfig) -> DiffusionLanguageModelConfig:
+    from dlmkit.models.presets import diffucoder_config
+
+    assert isinstance(network, DreamConfig)
+    return diffucoder_config(network=network)
+
+
 def _llada(repository: str, revision: str) -> PublishedPort:
     return PublishedPort(
         repository,
@@ -567,12 +574,16 @@ def _llada(repository: str, revision: str) -> PublishedPort:
     )
 
 
-def _dream(repository: str, revision: str) -> PublishedPort:
+def _dream(
+    repository: str,
+    revision: str,
+    preset: Callable[..., DiffusionLanguageModelConfig] = _dream_preset,
+) -> PublishedPort:
     return PublishedPort(
         repository,
         revision,
         dream_config_from_published,
-        _dream_preset,
+        preset,
         DREAM_KEY_MAPPING,
         "Qwen2Tokenizer",
     )
@@ -585,11 +596,32 @@ PORTS: dict[str, PublishedPort] = {
     "llada-8b-instruct": _llada(
         "GSAI-ML/LLaDA-8B-Instruct", "08b83a6feb34df1a6011b80c3c00c7563e963b07"
     ),
+    # LLaDA-8B-Instruct's network code and configuration, other weights.
+    "llada-1.5": _llada(
+        "GSAI-ML/LLaDA-1.5", "84346fd91ba60252d260022201ad6fc5a3468fb2"
+    ),
     "dream-v0-base-7b": _dream(
         "Dream-org/Dream-v0-Base-7B", "6572adb5535263e4d1a337b56942ba48b6dee2a9"
     ),
     "dream-v0-instruct-7b": _dream(
         "Dream-org/Dream-v0-Instruct-7B", "05334cb9faaf763692dcf9d8737c642be2b2a6ae"
+    ),
+    # Dream's network code and configuration, other weights, and a copy of
+    # Dream's routine that ends its time grid at 1e-12 (the preset's sampler).
+    "diffucoder-7b-base": _dream(
+        "apple/DiffuCoder-7B-Base",
+        "a2c33054cbe99b9ab7af074f09b1d13943157ff1",
+        _diffucoder_preset,
+    ),
+    "diffucoder-7b-instruct": _dream(
+        "apple/DiffuCoder-7B-Instruct",
+        "4fdd4580064ca5d11808069ce78f88d068753c96",
+        _diffucoder_preset,
+    ),
+    "diffucoder-7b-cpgrpo": _dream(
+        "apple/DiffuCoder-7B-cpGRPO",
+        "98bc42bfd871eeec92fd0a8439ab34f75b405204",
+        _diffucoder_preset,
     ),
 }
 """The published models :func:`load_published` reads into DLMKit's ports, by
