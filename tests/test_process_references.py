@@ -55,13 +55,17 @@ PATTERNS = {
         r"\bmathematical\s+tests?\s+\d+", re.IGNORECASE
     ),
     # Where a case came from in the review of a change, instead of the
-    # reason for the case.
+    # reason for the case. Only phrasings of an internal process are
+    # matched, so that scientific prose (a literature review, peer reviewers,
+    # "the review summarizes ...") passes.
     "review history": re.compile(
-        r"\breview\s+rounds?\b|\brounds?\s+(?:\d+\s+)?of\s+(?:the\s+)?review\b"
-        r"|\bre-?review\w*"
-        r"|\b(?:first|second|third|fourth|fifth|last|earlier|previous|\d+(?:st|nd|rd|th))"
-        r"\s+review\b"
-        r"|\bafter\s+(?:the\s+)?review\b|\bthe\s+review(?:'s)?\b|\breviewers?\b",
+        r"\breview\s+rounds?\b"
+        r"|\brounds?\s+\d+\s+of\s+(?:the\s+)?review\b"
+        r"|\b(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th))\s+review\s*:"
+        r"|\bre-review\w*"
+        r"|\b(?:after|during)\s+(?:the\s+|code\s+)?review\b"
+        r"|\breviewers?\s+(?:asked|found|noted|pointed\s+out|requested|suggested)\b"
+        r"|\bas\s+requested\s+in\s+(?:the\s+)?review\b",
         re.IGNORECASE,
     ),
 }
@@ -223,8 +227,8 @@ def test_exclusions() -> None:
         ("review history", "as in review round 2."),
         ("review history", "# --- Third review: what each check covers ---"),
         ("review history", "draws with 1 (the re-review's case)."),
-        ("review history", "# The offset of the review: 3 u_0"),
         ("review history", "a case the reviewer found"),
+        ("review history", "as requested in review, the bound is checked"),
         ("review history", "fixed after review"),
         ("review history", "in round 2 of the review"),
     ],
@@ -267,6 +271,11 @@ def test_each_family_is_detected(family: str, text: str) -> None:
         "a mathematical test of the bound, test 3 of the grid",
         "a preview of the samples; the rounds of the tournament",
         "round to nearest, rounding mode, 2 rounds of Heun",
+        "the review summarizes diffusion models",
+        "peer reviewers rate the samples",
+        "a literature review of masked diffusion",
+        "as described in the review of Lou et al.",
+        "see the survey and review by Austin et al.",
     ],
 )
 def test_ordinary_text_is_not_a_reference(text: str) -> None:
