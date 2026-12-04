@@ -11,8 +11,9 @@ Two families (``tests/golden/README.md`` describes both):
   :func:`load_published` reads one model's file after checking its SHA-256.
 
 :func:`assert_matches` compares a tensor with its golden value under the
-rule the README states: bitwise with the torch the goldens were recorded
-with, and within a stated tolerance with any other torch.
+rule the README states: bitwise with the torch release the goldens were
+recorded with and one intra-op thread, and within a stated tolerance
+otherwise.
 """
 
 import hashlib
@@ -23,6 +24,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import pytest
 import torch
 from safetensors.torch import load_file
 from torch import Tensor
@@ -33,7 +35,8 @@ PUBLISHED_MANIFEST = GOLDEN / "published" / "manifest.json"
 PUBLISHED_ENVIRONMENT_VARIABLE = "DLMKIT_GOLDEN_PUBLISHED"
 PUBLISHED_MARKER = "golden_published"
 
-# The tolerance used when the running torch is not the recorded one: the
+# The tolerance of the tolerant mode (another torch release, or more than one
+# intra-op thread): the
 # largest absolute difference allowed, as a fraction of the largest finite
 # magnitude of the golden tensor. Regenerating the goldens under other torch
 # releases and thread counts moved values by at most 4.7e-6 of that
@@ -165,11 +168,23 @@ class PublishedGolden:
     tensors: dict[str, Tensor]
 
 
+def _published_entry(name: str) -> dict[str, Any]:
+    """The manifest entry of ``name``; a ``KeyError`` names the known ones."""
+    models = published_manifest()["models"]
+    if name not in models:
+        known = ", ".join(models)
+        raise KeyError(f"no published golden {name!r}; known: {known}")
+    return models[name]
+
+
 def published_unavailable(name: str) -> str | None:
-    """Why the published goldens of ``name`` cannot be read here, or ``None``."""
-    entry = published_manifest()["models"].get(name)
-    if entry is None:
-        return f"no published golden {name!r} in the manifest"
+    """Why the published goldens of ``name`` cannot be read here, or ``None``.
+
+    Raises:
+        KeyError: If the manifest has no model ``name`` (a misspelt name fails
+            rather than skips).
+    """
+    entry = _published_entry(name)
     if "skipped" in entry:
         return f"the published golden {name!r} was not generated: {entry['skipped']}"
     directory = published_directory()
@@ -187,6 +202,7 @@ def load_published(name: str) -> PublishedGolden:
     """Read the published golden ``name`` after checking its file's SHA-256.
 
     Raises:
+        KeyError: If the manifest has no model ``name``.
         LookupError: If it cannot be read here (see
             :func:`published_unavailable`).
         ValueError: If the file is not the one the manifest records.
@@ -207,15 +223,60 @@ def load_published(name: str) -> PublishedGolden:
     return PublishedGolden(name=name, entry=entry, tensors=load_file(path))
 
 
-def assert_matches(actual: Tensor, expected: Tensor, *, what: str = "tensor") -> None:
+def published_or_skip(name: str) -> PublishedGolden:
+    """:func:`load_published`, skipping the test when the model is known but its
+    file cannot be read here. An unknown name raises ``KeyError``."""
+    reason = published_unavailable(name)
+    if reason is not None:
+        pytest.skip(reason)
+    return load_published(name)
+
+
+def torch_release(version: str) -> str:
+    """The public part of a torch version, without the local build suffix
+    (``2.15.0+cu132`` -> ``2.15.0``). Builds of one release for different
+    accelerators share the CPU kernels the goldens use, so the suffix is not
+    compared."""
+    return version.split("+", 1)[0]
+
+
+def comparison_mode() -> str:
+    """``"bitwise"`` when the running torch release is the recorded one and
+    torch uses one intra-op thread, ``"tolerant"`` otherwise."""
+    same_release = torch_release(torch.__version__) == torch_release(recorded_torch())
+    if same_release and torch.get_num_threads() == 1:
+        return "bitwise"
+    return "tolerant"
+
+
+def _bits(tensor: Tensor) -> Tensor:
+    """The tensor's values as integers of the same width (its bit patterns)."""
+    width = {2: torch.int16, 4: torch.int32, 8: torch.int64}[tensor.element_size()]
+    return tensor.contiguous().view(width)
+
+
+def assert_matches(
+    actual: Tensor,
+    expected: Tensor,
+    *,
+    what: str = "tensor",
+    atol: float | None = None,
+) -> None:
     """Assert that ``actual`` matches the golden ``expected``.
 
-    Shapes and dtypes must be equal. With the torch the goldens were recorded
-    with, the values must be equal bit for bit (NaN where the golden has NaN).
-    With another torch, integer and boolean tensors must still be equal, the
-    non-finite values must be at the same places with the same values, and
-    each finite value may differ by at most ``RELATIVE_TO_MAX`` times the
-    largest finite magnitude of ``expected``.
+    Shapes and dtypes must be equal, and integer and boolean tensors equal.
+    For floating-point tensors the rule depends on :func:`comparison_mode`:
+
+    - ``bitwise`` (the recorded torch release, one thread): NaN exactly where
+      the golden has NaN (its payload and sign are not compared), and every
+      other value equal bit for bit, so ``-0.0`` does not match ``0.0``.
+    - ``tolerant``: NaN at the same places, infinities equal, and each finite
+      value within ``RELATIVE_TO_MAX`` times the largest finite magnitude of
+      ``expected``, and also within ``atol`` when it is given (a caller that
+      needs small entries checked tightly gives it: one large entry otherwise
+      widens the tolerance for all).
+
+    The failure message names the mode.
     """
     if actual.shape != expected.shape or actual.dtype != expected.dtype:
         raise AssertionError(
@@ -223,30 +284,45 @@ def assert_matches(actual: Tensor, expected: Tensor, *, what: str = "tensor") ->
             f"{tuple(expected.shape)} {expected.dtype}"
         )
     actual = actual.detach().to("cpu")
-    if torch.equal(actual, expected):
-        return
     if not expected.is_floating_point():
-        mismatches = int((actual != expected).sum())
-        raise AssertionError(f"{what}: {mismatches} of {expected.numel()} differ")
-    nan = expected.isnan()
-    finite = expected.isfinite()
-    same_special = torch.equal(nan, actual.isnan()) and torch.equal(
-        actual[~finite & ~nan], expected[~finite & ~nan]
-    )
-    if same_special and torch.equal(actual[finite], expected[finite]):
+        if not torch.equal(actual, expected):
+            mismatches = int((actual != expected).sum())
+            raise AssertionError(f"{what}: {mismatches} of {expected.numel()} differ")
         return
-    if not same_special:
-        raise AssertionError(f"{what}: the NaN or infinite values differ")
+    mode = comparison_mode()
+    context = (
+        f"{mode} mode: torch {torch.__version__} with {torch.get_num_threads()} "
+        f"thread(s), goldens recorded with {recorded_torch()} and one thread"
+    )
+    nan = expected.isnan()
+    if not torch.equal(nan, actual.isnan()):
+        raise AssertionError(f"{what}: the NaN positions differ ({context})")
+    if mode == "bitwise":
+        differ = (_bits(actual) != _bits(expected)) & ~nan
+        if bool(differ.any()):
+            count = int(differ.sum())
+            raise AssertionError(
+                f"{what}: {count} of {expected.numel()} values are not bitwise "
+                f"equal ({context})"
+            )
+        return
+    finite = expected.isfinite()
+    special = ~finite & ~nan
+    if not torch.equal(actual[special], expected[special]) or not bool(
+        actual[finite].isfinite().all()
+    ):
+        raise AssertionError(f"{what}: the infinite values differ ({context})")
+    if not bool(finite.any()):
+        return
     difference = (actual[finite].double() - expected[finite].double()).abs().max()
-    if torch.__version__ == recorded_torch():
-        raise AssertionError(
-            f"{what}: not bitwise equal under the recorded torch "
-            f"{recorded_torch()} (largest difference {difference.item():.3e})"
-        )
     scale = expected[finite].double().abs().max()
     if difference > RELATIVE_TO_MAX * scale:
         raise AssertionError(
             f"{what}: largest difference {difference.item():.3e} exceeds "
-            f"{RELATIVE_TO_MAX} x {scale.item():.3e} (torch {torch.__version__}, "
-            f"goldens recorded with {recorded_torch()})"
+            f"{RELATIVE_TO_MAX} x {scale.item():.3e} ({context})"
+        )
+    if atol is not None and difference > atol:
+        raise AssertionError(
+            f"{what}: largest difference {difference.item():.3e} exceeds the "
+            f"absolute tolerance {atol} ({context})"
         )

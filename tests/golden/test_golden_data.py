@@ -9,6 +9,7 @@ files are outside the repository; their check is skipped unless
 """
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 import torch
@@ -128,24 +129,123 @@ def test_the_published_manifest_describes_each_model() -> None:
             assert entry["predict"][key]["summary"]["argmax"], name
 
 
-def test_matching_is_bitwise_under_the_recorded_torch() -> None:
-    expected = torch.tensor([1.0, float("-inf"), float("nan"), 2.0])
+def test_the_comparison_mode_follows_the_torch_release_and_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = golden.recorded_torch()
+    assert golden.torch_release(recorded) == recorded.split("+")[0]
+    assert golden.torch_release("2.15.0+cpu") == "2.15.0"
+    monkeypatch.setattr(torch, "__version__", golden.torch_release(recorded) + "+cpu")
+    monkeypatch.setattr(torch, "get_num_threads", lambda: 1)
+    assert golden.comparison_mode() == "bitwise"
+    monkeypatch.setattr(torch, "get_num_threads", lambda: 2)
+    assert golden.comparison_mode() == "tolerant"
+    monkeypatch.setattr(torch, "get_num_threads", lambda: 1)
+    monkeypatch.setattr(torch, "__version__", "2.7.0")
+    assert golden.comparison_mode() == "tolerant"
+
+
+def _mode(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    monkeypatch.setattr(golden, "comparison_mode", lambda: mode)
+
+
+def test_bitwise_matching_compares_bits(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mode(monkeypatch, "bitwise")
+    expected = torch.tensor([1.0, float("-inf"), float("nan"), 2.0, 0.0])
     golden.assert_matches(expected.clone(), expected)
     nudged = expected.clone()
     nudged[0] = torch.nextafter(nudged[0], torch.tensor(2.0))
-    if torch.__version__ == golden.recorded_torch():
-        with pytest.raises(AssertionError, match="bitwise"):
-            golden.assert_matches(nudged, expected)
-    else:
+    with pytest.raises(AssertionError, match="bitwise mode"):
         golden.assert_matches(nudged, expected)
+    signed = expected.clone()
+    signed[4] = -0.0
+    with pytest.raises(AssertionError, match="bitwise mode"):
+        golden.assert_matches(signed, expected)
+    # A NaN matches a NaN whatever its payload: only its position is compared.
+    other_nan = expected.clone()
+    other_nan[2] = -float("nan")
+    golden.assert_matches(other_nan, expected)
+    moved = expected.clone()
+    moved[2] = 0.0
+    with pytest.raises(AssertionError, match="NaN"):
+        golden.assert_matches(moved, expected)
+
+
+def test_tolerant_matching(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mode(monkeypatch, "tolerant")
+    expected = torch.tensor([1.0, float("-inf"), float("nan"), 2.0, 0.0])
+    near = expected.clone()
+    near[0] = 1.0 + 1e-6
+    near[4] = -0.0
+    golden.assert_matches(near, expected)
+    far = expected.clone()
+    far[0] = 1.0 + 1e-3
+    with pytest.raises(AssertionError, match="tolerant mode"):
+        golden.assert_matches(far, expected)
+    with pytest.raises(AssertionError, match="absolute tolerance"):
+        golden.assert_matches(near, expected, atol=1e-7)
+    golden.assert_matches(near, expected, atol=1e-5)
     moved = expected.clone()
     moved[1] = 0.0
     with pytest.raises(AssertionError, match="infinite"):
         golden.assert_matches(moved, expected)
+
+
+@pytest.mark.parametrize("mode", ["bitwise", "tolerant"])
+def test_matching_checks_shape_dtype_and_integers(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    _mode(monkeypatch, mode)
+    expected = torch.tensor([1.0, 2.0])
     with pytest.raises(AssertionError, match="shape"):
-        golden.assert_matches(expected[:2], expected)
+        golden.assert_matches(expected[:1], expected)
+    with pytest.raises(AssertionError, match="shape"):
+        golden.assert_matches(expected.double(), expected)
     with pytest.raises(AssertionError, match="1 of 2 differ"):
         golden.assert_matches(torch.tensor([1, 3]), torch.tensor([1, 2]))
+
+
+def test_the_golden_fixture_uses_one_thread(
+    golden_case: Callable[[str], GoldenCase],
+) -> None:
+    assert torch.get_num_threads() == 1
+    assert golden_case("mdlm_ddit").name == "mdlm_ddit"
+
+
+def test_an_unknown_published_name_fails_and_an_absent_file_skips(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for value in ("", str(tmp_path)):
+        monkeypatch.setenv(golden.PUBLISHED_ENVIRONMENT_VARIABLE, value)
+        with pytest.raises(KeyError, match="mdlm-owt"):
+            golden.published_or_skip("sedd-smal")
+        with pytest.raises(KeyError):
+            golden.load_published("sedd-smal")
+        with pytest.raises(pytest.skip.Exception):
+            golden.published_or_skip("mdlm-owt")
+        with pytest.raises(LookupError):
+            golden.load_published("mdlm-owt")
+
+
+@pytest.mark.parametrize("name", golden.tiny_case_names())
+def test_each_tiny_case_has_a_pair_that_differs_only_in_time(
+    name: str, golden_case: Callable[[str], GoldenCase]
+) -> None:
+    case = golden_case(name)
+    a, c = case.with_prefix("predict/a/state"), case.with_prefix("predict/c/state")
+    assert set(a) == set(c)
+    for field in a:
+        if field != "t":
+            assert torch.equal(a[field], c[field]), field
+    assert not torch.equal(a["t"], c["t"])
+    # A backbone that reads time gives other outputs at other times; the DDiT
+    # without time conditioning replaces the time by 0.
+    first = case.tensor("predict/a/backbone/output")
+    second = case.tensor("predict/c/backbone/output")
+    if case.meta["backbone"] == "ddit":
+        assert torch.equal(first, second)
+    else:
+        assert not torch.equal(first, second)
 
 
 @pytest.mark.golden_published
@@ -158,4 +258,5 @@ def test_each_published_file_matches_its_manifest(
     assert set(listed) == set(recorded.tensors)
     for key, value in recorded.tensors.items():
         assert list(value.shape) == listed[key]["shape"], key
+        assert str(value.dtype).removeprefix("torch.") == listed[key]["dtype"], key
         assert golden.tensor_sha256(value) == listed[key]["sha256"], key
