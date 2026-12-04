@@ -1,0 +1,115 @@
+"""The code examples in the documentation run against the implementation, and
+the English README and its Japanese version stay in step.
+
+A block fenced as ``python`` runs; the blocks of one document run in order in
+one namespace, like a notebook. A block fenced as ``python planned`` shows an
+API that is not implemented yet: it is compiled (so its syntax stays valid)
+and then reported as skipped, so that every planned example is visible in the
+test summary until it is implemented and its fence becomes ``python``.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+README = ROOT / "README.md"
+README_JA = ROOT / "docs" / "README-ja.md"
+DOCUMENTS = ["README.md", "docs/README-ja.md", "docs/architecture.md"]
+PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+PLANNED_BLOCK = re.compile(r"^```python planned\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+FENCED_BLOCK = re.compile(r"^```[^\n]*\n.*?^```$", re.MULTILINE | re.DOTALL)
+HEADING = re.compile(r"^(#{1,6}) (.*)$", re.MULTILINE)
+LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
+
+# The READMEs' sections, in order: (level, English heading, Japanese heading).
+# A section added, removed or moved in only one of the two files fails.
+README_SECTIONS = [
+    ("#", "DLMKit", "DLMKit"),
+    ("##", "Status", "現在の状態"),
+    ("##", "Installation for development", "開発用のインストール"),
+    ("##", "Planned usage", "予定している使い方"),
+    ("##", "Documentation", "文書"),
+    ("##", "Development", "開発"),
+    ("##", "License", "ライセンス"),
+]
+
+
+def _read(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def _prose(text: str) -> str:
+    """``text`` without its fenced code blocks, whose lines may start with #."""
+    return FENCED_BLOCK.sub("", text)
+
+
+def _planned() -> list[tuple[str, int, str]]:
+    return [
+        (name, index, block)
+        for name in DOCUMENTS
+        for index, block in enumerate(PLANNED_BLOCK.findall(_read(name)))
+    ]
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_documented_examples_run(name: str) -> None:
+    text = _read(name)
+    blocks = PYTHON_BLOCK.findall(text)
+    assert blocks or PLANNED_BLOCK.search(text), f"{name} has no python examples"
+    namespace: dict[str, object] = {}
+    for block in blocks:
+        exec(compile(block, f"{name} example", "exec"), namespace)
+
+
+@pytest.mark.parametrize(
+    ("name", "index", "block"),
+    _planned(),
+    ids=[f"{name}-{index}" for name, index, _ in _planned()],
+)
+def test_planned_examples_are_valid_python(name: str, index: int, block: str) -> None:
+    compile(block, f"{name} planned example {index}", "exec")
+    pytest.skip(f"{name}: planned example {index} shows an API not implemented yet")
+
+
+def test_every_python_block_is_runnable_or_planned() -> None:
+    # A typo in the fence (``python plan``, ``py``) would hide a block.
+    for name in DOCUMENTS:
+        fences = re.findall(r"^```(py\S*.*)$", _read(name), re.MULTILINE)
+        assert set(fences) <= {"python", "python planned"}, (name, fences)
+
+
+@pytest.mark.parametrize(
+    ("path", "column"), [(README, 1), (README_JA, 2)], ids=["en", "ja"]
+)
+def test_readme_sections(path: Path, column: int) -> None:
+    headings = HEADING.findall(_prose(path.read_text(encoding="utf-8")))
+    assert headings == [(row[0], row[column]) for row in README_SECTIONS]
+
+
+def test_readmes_have_identical_code() -> None:
+    # Code, including its comments, is identical: comments stay in English.
+    english = FENCED_BLOCK.findall(README.read_text(encoding="utf-8"))
+    assert english
+    assert english == FENCED_BLOCK.findall(README_JA.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("path", "other"),
+    [(README, "docs/README-ja.md"), (README_JA, "../README.md")],
+    ids=["README.md", "README-ja.md"],
+)
+def test_readmes_link_to_each_other_first(path: Path, other: str) -> None:
+    first_link = LINK_TARGET.search(path.read_text(encoding="utf-8"))
+    assert first_link is not None
+    assert first_link.group(1) == other
+
+
+@pytest.mark.parametrize("path", [README, README_JA], ids=lambda path: path.name)
+def test_readme_relative_links_resolve(path: Path) -> None:
+    targets = LINK_TARGET.findall(_prose(path.read_text(encoding="utf-8")))
+    relative = [t for t in targets if not re.match(r"[a-z]+:|#", t)]
+    assert relative
+    missing = [t for t in relative if not (path.parent / t.split("#")[0]).exists()]
+    assert not missing, f"{path.name} links to missing files: {missing}"

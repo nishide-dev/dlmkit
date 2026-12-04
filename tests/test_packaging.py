@@ -1,0 +1,135 @@
+"""The distribution's metadata, its claims about Python against what CI tests,
+the optional libraries against the extras, and the contents of the wheel."""
+
+import re
+import subprocess
+import tomllib
+import zipfile
+from email.parser import Parser
+from pathlib import Path
+
+import pytest
+
+import dlmkit
+from dlmkit import _optional
+
+ROOT = Path(__file__).resolve().parents[1]
+CI = ROOT / ".github" / "workflows" / "ci.yml"
+
+
+def _pyproject() -> dict:
+    with (ROOT / "pyproject.toml").open("rb") as file:
+        return tomllib.load(file)
+
+
+def _project() -> dict:
+    return _pyproject()["project"]
+
+
+def _name(requirement: str) -> str:
+    match = re.match(r"[A-Za-z0-9_.-]+", requirement)
+    assert match is not None, requirement
+    return match.group().lower().replace("_", "-")
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def _tested_pythons() -> set[str]:
+    """The Python versions CI checks: the project environment's
+    (.python-version) and those the wheel check names with ``--python``."""
+    default = (ROOT / ".python-version").read_text().strip()
+    named = re.findall(r"check_wheel\.sh --python (\S+)", CI.read_text())
+    return {default, *named}
+
+
+def test_metadata() -> None:
+    project = _project()
+
+    assert (ROOT / project["readme"]).is_file()
+    assert set(project["urls"]) == {"Repository", "Issues", "Changelog"}
+    assert all(
+        url.startswith("https://github.com/nishide-dev/dlmkit")
+        for url in project["urls"].values()
+    )
+    pythons = {
+        classifier.rsplit(" :: ", 1)[1]
+        for classifier in project["classifiers"]
+        if re.fullmatch(r"Programming Language :: Python :: 3\.\d+", classifier)
+    }
+    assert pythons == _tested_pythons()
+    assert project["requires-python"] == f">={min(pythons, key=_version_key)}"
+
+
+def test_ci_checks_the_lower_bounds() -> None:
+    assert re.search(r"check_wheel\.sh --lowest$", CI.read_text(), re.MULTILINE)
+
+
+def test_required_dependencies_each_have_one_lower_bound() -> None:
+    # The wheel check's --lowest installs exactly these bounds.
+    for dependency in _project()["dependencies"]:
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+>=[^,;\s]+", dependency), dependency
+
+
+def test_optional_libraries_match_the_extras() -> None:
+    extras = _project()["optional-dependencies"]
+    declared = {
+        (_name(requirement), extra)
+        for extra, requirements in extras.items()
+        for requirement in requirements
+    }
+    registered = {
+        (library.distribution, library.extra)
+        for library in _optional.OPTIONAL_LIBRARIES
+    }
+    assert registered == declared
+    required = {_name(requirement) for requirement in _project()["dependencies"]}
+    assert required.isdisjoint(name for name, _ in registered)
+
+
+def test_version_agrees_with_the_package() -> None:
+    assert dlmkit.__version__ == _project()["version"]
+
+
+@pytest.fixture(scope="module")
+def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("dist")
+    subprocess.run(
+        ["uv", "build", "--quiet", "--wheel", "--out-dir", str(out), str(ROOT)],
+        check=True,
+    )
+    (path,) = out.glob("dlmkit-*.whl")
+    return path
+
+
+def test_wheel_contents(wheel: Path) -> None:
+    version = _project()["version"]
+    with zipfile.ZipFile(wheel) as archive:
+        names = set(archive.namelist())
+        metadata = Parser().parsestr(
+            archive.read(f"dlmkit-{version}.dist-info/METADATA").decode()
+        )
+
+    modules = {name for name in names if not name.startswith("dlmkit-")}
+    assert all(name.startswith("dlmkit/") for name in modules), modules
+    expected = {
+        "dlmkit/__init__.py",
+        "dlmkit/_optional.py",
+        "dlmkit/py.typed",
+        *(f"dlmkit/{name}/__init__.py" for name in dlmkit.SUBPACKAGES),
+    }
+    assert expected <= modules
+    assert f"dlmkit-{version}.dist-info/licenses/LICENSE" in names
+
+    assert metadata["Version"] == version
+    assert metadata["License-Expression"] == "Apache-2.0"
+    required = [
+        requirement
+        for requirement in metadata.get_all("Requires-Dist") or []
+        if "extra ==" not in requirement
+    ]
+    assert sorted(required) == sorted(_project()["dependencies"])
+    assert set(metadata.get_all("Provides-Extra") or []) == set(
+        _project()["optional-dependencies"]
+    )
