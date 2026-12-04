@@ -815,7 +815,7 @@ def test_load_state_dict_rejects_an_eps_that_rounds_to_zero() -> None:
     assert target.state_dict() == before
 
 
-# --- Third review: what each check covers ----------------------------------------
+# --- What each check covers ------------------------------------------------------
 
 
 def test_rejects_an_integer_too_large_for_a_float() -> None:

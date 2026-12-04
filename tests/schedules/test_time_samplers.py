@@ -360,9 +360,9 @@ def test_stratified_path_under_a_float64_default_dtype() -> None:
     previous = torch.get_default_dtype()
     torch.set_default_dtype(torch.float64)
     try:
-        # The offset of the review: 3 u_0 is just below 1 in float64 but rounds
-        # to 1 there. Drawn as float32 it is another value, whose product is
-        # exact; a float64 offset is refused.
+        # An offset where float64 rounding matters: 3 u_0 is just below 1 in
+        # float64 but rounds to 1 there. Drawn as float32 it is another
+        # value, whose product is exact; a float64 offset is refused.
         offset = float.fromhex("0x1.5555555555555p-2")
         with pytest.raises(TypeError, match="float32"):
             _stratified_positions(torch.tensor([offset]), 3)

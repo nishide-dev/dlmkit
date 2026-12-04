@@ -6,8 +6,8 @@ model with ``DiffusionLMModel(config)`` (random weights, nothing downloaded)
 or load published weights with :func:`dlmkit.models.load_published`. With no
 arguments, MDLM, SEDD and ELF give the structure of the method's published
 OpenWebText weights and the training configuration of the earlier
-implementation's audited presets (an audited approximation of the papers'
-setups); LLaDA and Dream give the structure of the published models and the
+implementation's presets (which approximate the papers' setups, checked
+against them); LLaDA and Dream give the structure of the published models and the
 masked-diffusion loss of fine-tuning. One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any
