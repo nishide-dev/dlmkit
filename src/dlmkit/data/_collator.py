@@ -34,15 +34,19 @@ class DiffusionLanguageModelCollator:
 
     The batch holds ``input_ids`` padded on the right with ``pad_token_id``,
     ``attention_mask`` (1 at the example's positions, 0 at padding, as
-    transformers' tokenizers give it) and, when an example has labels or a
-    prompt, ``labels`` padded with ``-100``; an example without either is
-    then labelled with its own tokens. Other keys are dropped. Padding is
-    neither attended to, noised nor scored, so the pad id only has to be a
-    token of the vocabulary.
+    transformers' tokenizers give it) and ``labels``: an example's own labels,
+    ``-100`` over a prompt, or else its own tokens, padded with ``-100``.
+    Other keys are dropped. Padding is neither attended to, noised nor
+    scored, so the pad id only has to be a token of the vocabulary. Labels
+    equal to the tokens (``-100`` only at padding) train exactly as a batch
+    without labels: every valid position is a target.
 
     It is a plain callable: pass it to ``transformers.Trainer`` as
     ``data_collator`` or to a ``DataLoader`` as ``collate_fn``. ``Trainer``
-    drops the columns that the model's ``forward`` does not name, among them
+    computes an evaluation loss (``eval_loss``) only for batches that hold
+    every name of ``TrainingArguments.label_names`` (by default ``labels``),
+    which is why the batch always has them. ``Trainer`` also drops the
+    columns that the model's ``forward`` does not name, among them
     ``prompt_ids`` and ``completion_ids``: give it
     ``TrainingArguments(remove_unused_columns=False)`` for such examples.
 
@@ -93,7 +97,6 @@ class DiffusionLanguageModelCollator:
         length = max(len(ids) for ids, _ in rows)
         input_ids = torch.full((len(rows), length), self.pad_token_id)
         attention_mask = torch.zeros((len(rows), length), dtype=torch.long)
-        labelled = any(labels is not None for _, labels in rows)
         labels_out = torch.full((len(rows), length), IGNORE_INDEX)
         for row, (ids, labels) in enumerate(rows):
             n = len(ids)
@@ -102,7 +105,8 @@ class DiffusionLanguageModelCollator:
             labels_out[row, :n] = torch.tensor(
                 ids if labels is None else labels, dtype=torch.long
             )
-        batch = {"input_ids": input_ids, "attention_mask": attention_mask}
-        if labelled:
-            batch["labels"] = labels_out
-        return batch
+        return {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+            "labels": labels_out,
+        }

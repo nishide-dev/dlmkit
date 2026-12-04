@@ -191,7 +191,7 @@ Dream で温度が正の実行では、ルーチンのトークンの引き方(`
 
 ### 段 7: Diffusers と lm-evaluation-harness への橋渡し(2026 年 12 月 4 日)
 
-以前の実装には無かった機能なので、固定値とは比べず、振る舞いをテストで確かめた(`tests/extras/diffusers/`、`tests/extras/eval/`。architecture.md の 8 節)。どれも小さな乱数のモデルを CPU で使い、何もダウンロードしない。CI は両方の extra を入れて動かす。
+以前の実装には無かった機能なので、固定値とは比べず、振る舞いをテストで確かめた(`tests/extras/diffusers/`、`tests/extras/eval/`(今の名前は `tests/extras/lm-eval/`)。architecture.md の 8 節)。どれも小さな乱数のモデルを CPU で使い、何もダウンロードしない。CI は両方の extra を入れて動かす。
 
 - 1ステップの形と `LLaDA2Pipeline`: テストの中で書いた研究者のスケジューラーが、汎用のループで対のループを持つサンプラーと、3つの種でトークンと NFE がビット単位で一致した。同じオブジェクトを `DLMKitScheduler` で包み、変更なしの `LLaDA2Pipeline` で1つのブロック(プロンプト 4 + 生成 12)を回すと、汎用のループと同じトークンになった。組み込みの1ステップの形(MDLM と LLaDA のマスクの祖先サンプリング、確信度の unmasking、`LLaDASampler` の温度 0.5)も、同じ条件でそれぞれのサンプラーとビット単位で一致した。
 - `DiffusersSchedulerSampler`: `BlockRefinementScheduler` が MDLM のマスクをすべて明かし、`DiscreteDDIMScheduler` と `EntropyBoundScheduler` が一様の拡散のモデルで動いた。モデルに渡した時刻が、スケジューラーの `alpha = i/n` に当たる時刻と一致した。
@@ -199,7 +199,7 @@ Dream で温度が正の実行では、ルーチンのトークンの引き方(`
 - `HarnessLM`: 各メソッドの出力が、同じ種の生成器でサンプラーと上界の関数を直接呼んだ結果と一致した。境界をまたいで結合する小さな BPE のトークナイザーで、文脈と続きを harness と同じに分けた。harness の応答のキャッシュを拒んだ。harness の `simple_evaluate` が、テストで定義した生成と多肢選択の課題を実行し、設定を結果に記録した。
 - 乱数: どの実行も大域の生成器の状態を変えず、それを乱しても同じ結果になった。
 
-環境は2つで、どちらでも新しいテスト 47 件(`tests/extras/diffusers` の 36 件、文書の例を含む。`tests/extras/eval` の 11 件)がすべて通った。
+環境は2つで、どちらでも新しいテスト 47 件(`tests/extras/diffusers` の 36 件、文書の例を含む。`tests/extras/eval`(今の名前は `tests/extras/lm-eval`)の 11 件)がすべて通った。
 
 | 環境 | torch | transformers | Diffusers | lm-eval | datasets | huggingface_hub |
 |---|---|---|---|---|---|---|

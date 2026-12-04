@@ -189,3 +189,40 @@ def test_prompt_completion_fine_tuning(tmp_path: Path) -> None:
         assert labels is not None
         assert bool((labels[:, :4] == -100).all())
         assert torch.equal(labels[:, 4:], input_ids[:, 4:])
+
+
+def test_evaluate_reports_the_loss_of_plain_sequences(tmp_path: Path) -> None:
+    # Trainer computes an evaluation loss only for a batch that holds every
+    # name of its label_names (``labels``, read from forward's signature).
+    trainer = Trainer(
+        model=model(),
+        args=arguments(tmp_path),
+        eval_dataset=dataset(8),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+    )
+    assert trainer.label_names == ["labels"]
+    metrics = trainer.evaluate()
+    assert "eval_loss" in metrics
+    assert torch.isfinite(torch.tensor(metrics["eval_loss"]))
+
+
+def test_labels_of_plain_sequences_leave_training_unchanged(tmp_path: Path) -> None:
+    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+
+    def without_labels(examples: list[dict[str, list[int]]]) -> dict[str, Tensor]:
+        batch = collate(examples)
+        del batch["labels"]
+        return batch
+
+    weights = []
+    for name, collator in (("labels", collate), ("plain", without_labels)):
+        trained = model(dropout=0.1)
+        Trainer(
+            model=trained,
+            args=arguments(tmp_path / name),
+            train_dataset=dataset(),
+            data_collator=collator,
+            callbacks=[StepSeedCallback()],
+        ).train()
+        weights.append(state(trained))
+    assert same(weights[0], weights[1])

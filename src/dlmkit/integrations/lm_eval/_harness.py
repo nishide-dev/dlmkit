@@ -31,7 +31,7 @@ from dlmkit.samplers.base import sampling_device  # noqa: E402
 
 
 class HarnessLM(LM):
-    """A DLMKit model for lm-evaluation-harness (extra ``eval``).
+    """A DLMKit model for lm-evaluation-harness (extra ``lm-eval``).
 
     Pass it to ``lm_eval.simple_evaluate(model=HarnessLM(...), tasks=...)``.
     It answers the harness's three request types:
