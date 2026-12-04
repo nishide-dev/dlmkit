@@ -1,1 +1,22 @@
-"""Pure functions holding the mathematics of diffusion language models."""
+"""Pure functions holding the math of diffusion processes and objectives.
+
+The functions are grouped by process family, each in its own module with its
+own ``__all__``:
+
+- :mod:`dlmkit.functional.masked`: masked (absorbing-state) diffusion only.
+- :mod:`dlmkit.functional.interpolating`: the discrete family of masked
+  and uniform diffusion.
+- :mod:`dlmkit.functional.uniform`: uniform diffusion only.
+- :mod:`dlmkit.functional.gaussian`: Gaussian diffusion.
+
+This package itself exports only what belongs to no family: categorical
+sampling and the Newton-Schulz iteration of the Muon update.
+"""
+
+from dlmkit.functional._categorical import (
+    sample_categorical,
+    sample_exponential_race,
+)
+from dlmkit.functional._newton_schulz import newton_schulz
+
+__all__ = ["newton_schulz", "sample_categorical", "sample_exponential_race"]
