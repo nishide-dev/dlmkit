@@ -9,6 +9,7 @@
 | `docs/architecture.md` | 目指す設計と、その理由。節ごとに実装の状態を書く |
 | `docs/roadmap.md` | 段階と、それぞれの終わりの条件 |
 | `docs/licensing.md` | ライセンスと、参考実装の扱い。読んだものの記録 |
+| `docs/validation.md` | 以前の実装(v0.5.0)との一致の確かめ方と、その記録 |
 | `docs/releases/` | リリースノートとリリースの手順 |
 
 設計判断の記録は、このリポジトリの外に置く。設計を変えるときは、実装の前に所有者に提案する。
@@ -20,6 +21,7 @@
 | `src/dlmkit/` | 配布物 `dlmkit`(1つ)。サブパッケージは `functional`、`processes`、`schedules`、`parameterizations`、`objectives`、`samplers`、`models`、`data`、`evaluation`、`training`、`integrations` |
 | `src/dlmkit/_optional.py` | 任意のライブラリと extra の表。`import_optional` |
 | `tests/` | テスト。リポジトリの検査(言語、引用、文書のコード例、リリースノート、パッケージ、import の境界)を含む |
+| `tests/golden/` | 以前の実装(v0.5.0)の固定値(ゴールデン)と、それを読む `golden_case`。作り方と一致の基準は `tests/golden/README.md` |
 | `examples/` | 公開 API だけで書く短い例(パッケージに入らない) |
 | `experiments/` | 検証学習と比較(パッケージに入らない)。結果は `docs/results/` |
 | `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
