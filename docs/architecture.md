@@ -267,10 +267,14 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 
 | 移植 | 公開のモデル | 作り | 配布元の数値の約束で、移植が再現するもの |
 |---|---|---|---|
-| `LLaDAModel`(`LLaDAConfig`) | `GSAI-ML/LLaDA-8B-Base`、`GSAI-ML/LLaDA-8B-Instruct` | 小さな子クラス。正規化と順伝播の層は transformers の `LlamaRMSNorm` と `LlamaMLP`。注意と RoPE は自前 | RoPE の sin/cos の表を、float32 で、CPU で、`max_position_embeddings`(4096)の位置について作り、活性の装置に移す(CPU と CUDA の sin/cos は最後のビットが違う)。q と k は float32 にして回し、元の型に戻す(`rope_full_precision`)。鍵の詰め物は float32 の加算のバイアス(有効な鍵は 0、詰め物は float32 の最小値)にし、各層が活性の型に変えて、その型の有限の最小値に置き換える。詰め物が無ければマスクを渡さない。注意の計算は `sdpa_disabled_backends`(既定は memory-efficient の核)を使わない |
-| `DreamModel`(`DreamConfig`) | `Dream-org/Dream-v0-Base-7B`、`Dream-org/Dream-v0-Instruct-7B` | transformers 本体の `Qwen2Model` に `is_causal = False` を与え、結ばない出力層を足す。名前の付け替えは無い | 配布元の出力は、位置 `i` で位置 `i + 1` の予測である。`shift_logits` で1つずらし、位置 `i` の出力を位置 `i` の予測にする(位置 0 は自分の出力)。詰め物のあるバッチには、配布元の生成と同じく、有効な位置どうしの組の `[B, 1, L, L]` の bool のマスクと、各行の最初の有効なトークンから数えた位置(詰め物は 1)を渡す |
+| `LLaDAModel`(`LLaDAConfig`) | `GSAI-ML/LLaDA-8B-Base`、`GSAI-ML/LLaDA-8B-Instruct` | 小さな子クラス。正規化と順伝播の層は transformers の `LlamaRMSNorm` と `LlamaMLP`。注意と RoPE は自前 | RoPE の sin/cos の表を、float32 で、CPU で、`max_position_embeddings`(4096)の位置について作り、活性の装置に移す(CPU と CUDA の sin/cos は最後のビットが違う)。q と k は float32 にして回し、元の型に戻す(`rope_full_precision`)。鍵の詰め物は float32 の加算のバイアス(有効な鍵は 0、詰め物は float32 の最小値)にし、各層が活性の型に変えて、その型の有限の最小値に置き換える。詰め物が無ければマスクを渡さない。`exact_attention_kernel`(既定で有効)なら、注意の計算は memory-efficient の核を使わない |
+| `DreamModel`(`DreamConfig`) | `Dream-org/Dream-v0-Base-7B`、`Dream-org/Dream-v0-Instruct-7B` | transformers 本体の `Qwen2Model` に `is_causal = False` を与え、結ばない出力層を足す。名前の付け替えは無い | 配布元の出力は、位置 `i` で位置 `i + 1` の予測である。`shift_logits` で1つずらし、位置 `i` の出力を位置 `i` の予測にする。各行の最初の有効な位置は自分の出力を持つ(下)。詰め物のあるバッチには、配布元の生成と同じく、有効な位置どうしの組の `[B, 1, L, L]` の bool のマスクと、各行の最初の有効なトークンから数えた位置(詰め物は 1)を渡す |
 
-LLaDA の配布元のネットワークは、構築の時に SDPA の memory-efficient の核をプロセス全体で無効にする。移植は同じ制限を、自分の注意の呼び出しの中だけで `torch.nn.attention.sdpa_kernel` によってかける。プロセスの設定は変えない(`test_the_attention_backends_are_restricted_inside_the_network_only`)。制限しないと、マスクのある入力で別の核が選ばれ、bf16 のロジットがビット単位では一致しない(設計の検証の試作で、最大差 0.5〜0.875)。
+LLaDA の配布元のネットワークは、構築の時に SDPA の memory-efficient の核をプロセス全体で無効にする。制限しないと、マスクのある入力で別の核が選ばれ、bf16 のロジットが配布元とビット単位では一致しない(設計の検証の試作で、最大差 0.5〜0.875)。移植は、配布元とのビット単位の一致のために、設定の `exact_attention_kernel`(既定で有効)で同じ制限をかける。その方法は `torch.nn.attention.sdpa_kernel` で、torch のプロセス全体の核の設定を、注意の呼び出しのたびに、その呼び出しの間だけ変え、呼び出しの後に元に戻す。呼び出しの間は、同じプロセスのほかのスレッドからも、制限した設定が見える。そのため、この設定を有効にしたモデルを、同じプロセスのほかの注意の計算と並行して動かしてはならない(DLMKit はロックを取らない)。並行して動かすときや、配布元とのビット単位の一致が要らないときは、`exact_attention_kernel=False` にする。そのとき移植は核の設定に一切触れない。テストは、順に呼んだときに、呼び出しの中で memory-efficient の核が無効で、呼び出しの後に設定が元に戻ること(`test_the_exact_kernel_excludes_the_memory_efficient_backend_and_restores_the_flags`)と、設定を無効にすると `sdpa_kernel` が呼ばれず、設定が変わらないこと(`test_without_the_exact_kernel_the_flags_are_never_touched`)を確かめる。並行の実行での振る舞いは確かめていない。
+
+LLaDA の詰め物のバイアスは、鍵の側だけの `[B, 1, 1, L]` で、問いの次元には放送する(配布元は `[B, 1, L, L]` を作る)。メモリは系列の長さに比例する。この形で、実際の重みの参照(GPU の bf16 と CPU の float32 の、詰め物のある入力を含む)とビット単位で一致することを確かめた。
+
+Dream の出力のずらし方と詰め物。配布元の生成のルーチンは、どの行も物理的な位置で1つずらす。左詰めの行では、最初の有効な位置の出力が、その前の詰め物の問い(どの鍵にも注意しない)の出力になる。移植は、各行の最初の有効な位置には、ネットワークのその位置の出力を置く(詰め物の無い行では位置 0 で、配布元と同じ)。配布元のルーチンが出力を読むのは問いの後の位置だけなので、そこでは両者は同じである。参照との比較は、ずらす前の出力で行うので、この違いは参照の比較に影響しない。これで、左詰めの行の有効な位置の出力は、同じ列を詰め物なしで与えたときの出力と(注意の和の最後のビットを除き)同じになり、左詰めの行の最初の有効な位置を目標にした学習も意味を持つ(`test_a_left_padded_row_gives_the_logits_of_the_sequence_alone`、`test_a_left_padded_prompt_completion_batch_trains`)。
 
 LLaDA の部品の名前は transformers の Llama の名前(`model.embed_tokens`、`model.layers.N.self_attn.q_proj`、`model.layers.N.mlp.gate_proj`、`model.norm`、`lm_head`)で、配布元の名前(`model.transformer.wte`、`model.transformer.blocks.N.attn_out` など)からの付け替えは `dlmkit.models.conversion.LLADA_KEY_MAPPING`(12 の正規表現)にある。PEFT の `target_modules` は、両方の移植で `q_proj`、`k_proj`、`v_proj`、`o_proj`、`gate_proj`、`up_proj`、`down_proj` である。
 
@@ -297,7 +301,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 `load_published(name, weights=None, **options)` の4つの名前 `"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"` は、次の順に読む(`dlmkit.models.conversion.PORTS`)。
 
 1. 公開のリポジトリ(`weights` が無ければ、移植を確かめたリビジョン。`weights` にはローカルのディレクトリか Hub のリポジトリを渡せる)の `config.json` を、JSON として読む(`PreTrainedConfig.get_config_dict`。`auto_map` は辿らない)。
-2. それを移植のネットワークの設定に写す(`llada_config_from_published`、`dream_config_from_published`)。移植が支えない配布元の設定(ALiBi、バイアス、結んだ埋め込み、スライドする窓など)は `ValueError` で拒む。
+2. それを移植のネットワークの設定に写す(`llada_config_from_published`、`dream_config_from_published`)。設定のすべての欄を、読む欄、移植が実装する値でなければ拒む欄(ALiBi、バイアス、結んだ埋め込み、スライドする窓、LLaDA のドロップアウトの率など)、ネットワークに関係しないので無視する欄(版、`auto_map`、学習の精度、新しい重みの初期化など)に分け、どれでもない欄も `ValueError` で拒む。分け方は各関数の docstring にある。
 3. プリセット(下)でモデルの設定を作り、`DiffusionLMModel.from_pretrained(source, config=..., key_mapping=..., use_safetensors=True, **options)` で safetensors を読む。transformers の読み込みを、そのまま使う: メタデバイスでの構築、`dtype`、`device_map`、量子化、シャードされたファイル、Hub のキャッシュ、`revision`、`token`。pickle のファイルは開かない。
 4. 欠けた鍵、余った鍵、形の違う鍵が1つでもあれば、`ValueError` にする(transformers は、欠けた重みを警告だけで乱数で初期化する)。
 
@@ -324,9 +328,9 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### 配布元のネットワークとの一致
 
-固定した入力(乱数のトークン、マスク、左詰めの詰め物、チャットの雛形の問いとマスク、の 7 通り)に対する配布元のネットワークのロジットを、配布元のコードと、配布元が固定した transformers(LLaDA 4.38.2、Dream 4.46.2)の使い捨ての環境で記録し、小さな参照のファイル(`tests/models/ports/references/`、ロジットのテンソル全体の SHA-256、すべての位置の argmax、固定した座標の値、数値の設定)としてリポジトリに置いた。作り方は `tests/models/ports/generate_references.py` にある。重みのダウンロードが要る比較は、印 `published_ports` のテスト(`tests/models/ports/test_published_ports.py`)で、`DLMKIT_PORT_WEIGHTS` が重みのディレクトリを指すときだけ動き、CI では動かない。GPU の bf16 で 7 通りすべて、CPU の float32 で短い 2 通りが、ビット単位で一致した(記録は `docs/validation.md`)。Base の2つのモデルは、手元に重みが無く、一致は未確認である(設定の `config.json` は Instruct と同じ値であることを確かめた)。
+固定した入力(乱数のトークン、マスク、左詰めの詰め物、チャットの雛形の問いとマスク、の 7 通り)に対する配布元のネットワークのロジットを、配布元のコードと、配布元が固定した transformers(LLaDA 4.38.2、Dream 4.46.2)の使い捨ての環境で記録し、小さな参照のファイル(`tests/models/ports/references/`、ロジットのテンソル全体の SHA-256、すべての位置の argmax、固定した座標の値、数値の設定)としてリポジトリに置いた。作り方は `tests/models/ports/generate_references.py` にある。重みのダウンロードが要る比較は、印 `published_ports` のテスト(`tests/models/ports/test_published_ports.py`)で、`DLMKIT_PORT_WEIGHTS` が重みのディレクトリを指すときだけ動き(指していて、モデルのディレクトリが無ければ失敗する)、CI では動かない。GPU の bf16 で 7 通りすべて、CPU の float32 で短い 2 通りと詰め物のある 1 通りが、ビット単位で一致した(記録は `docs/validation.md`)。Base の2つのモデルは、手元に重みが無く、一致は未確認である(設定の `config.json` は Instruct と同じ値であることを確かめた)。
 
-重みの要らない性質は、小さな乱数の設定で CI のテストにする(`tests/models/ports/test_ports.py`): 構築、名前の付け替えが公開の名前をちょうど覆うこと、公開の配置のファイルからの読み込み、保存と読み戻しが DLMKit の名前でビット単位に一致すること、双方向の注意(後のトークンを変えると前の位置のロジットが変わる)、詰め物、bf16、SDPA の設定がプロセスに漏れないこと、RoPE の表と回転の精度、プリセットの形と LLaDA の損失。
+重みの要らない性質は、小さな乱数の設定で CI のテストにする(`tests/models/ports/test_ports.py`): 構築、名前の付け替えが公開の名前をちょうど覆うこと、公開の配置のファイルからの読み込み、保存と読み戻しが DLMKit の名前でビット単位に一致すること、双方向の注意(後のトークンを変えると前の位置のロジットが変わる)、詰め物(左詰めの行が同じ列を単独で与えたときと同じ出力になること、左詰めのプロンプトと応答のバッチの学習)、bf16、SDPA の核の設定(順に呼んだときに呼び出しの後で元に戻ること、無効にすると触れないこと)、RoPE の表と回転の精度、配布元の設定の欄の扱い、プリセットの形と LLaDA の損失。
 
 ### PEFT、量子化、`device_map`
 
