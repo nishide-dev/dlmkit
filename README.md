@@ -37,19 +37,25 @@ Alpha. 0.1.0 is the first release
   implementation's outputs and samples bit for bit on the CPU for the
   recorded configurations (tiny models, and the four published weights
   above).
-- Ports of the published LLaDA-8B and Dream-7B networks
+- Ports of the published LLaDA and Dream networks
   (`load_published("llada-8b-instruct")`; the publishers' code is never run),
-  with presets for fine-tuning them (`llada_config`, `dream_config`). For the
-  **Instruct** weights, the ports' logits match the publishers' networks bit
-  for bit on seven fixed inputs (bfloat16 on one GPU model, and three of the
-  inputs in float32 on the CPU, with the versions recorded in
-  [docs/validation.md](docs/validation.md)). The **Base** weights were not
-  downloaded or loaded: only their published configuration files were
-  compared with the Instruct ones (the same values). Their default samplers
-  reproduce the publishers' generation routines token for token in the 16
-  recorded configurations (Instruct weights, bfloat16 on a GPU); other option
+  with presets for fine-tuning them (`llada_config`, `dream_config`,
+  `diffucoder_config`). Eight published models load into the two ports:
+  LLaDA-8B-Base, LLaDA-8B-Instruct and LLaDA 1.5 (LLaDA's network), and
+  Dream-v0-Base-7B, Dream-v0-Instruct-7B and DiffuCoder-7B Base, Instruct and
+  cpGRPO (Dream's network). For six of them (both LLaDA-8B, LLaDA 1.5, both
+  Dream-v0 and DiffuCoder-7B-cpGRPO), the ports' logits match the
+  publishers' networks bit for bit on seven fixed inputs (bfloat16 on one GPU
+  model, and three of the inputs in float32 on the CPU), and the default
+  samplers reproduce the publishers' generation routines token for token in
+  the recorded configurations (bfloat16 on a GPU), with the versions recorded
+  in [docs/validation.md](docs/validation.md). DiffuCoder-7B-Base and
+  DiffuCoder-7B-Instruct were not downloaded: only their files were compared
+  with the checked cpGRPO ones (the same network code; their configurations
+  differ only in fields that do not change the network). Other option
   combinations are not verified, and the routines' defaults are not a
-  recommendation of best-quality settings. By default, LLaDA's port limits
+  recommendation of best-quality settings. DiffuCoder's weights are licensed
+  for non-commercial research only. By default, LLaDA's port limits
   torch's process-wide attention backends during each attention call to
   match the publisher bit for bit: do not run it alongside other attention
   computations in the same process, or set `exact_attention_kernel=False`
@@ -370,12 +376,15 @@ earlier implementation's validated checkpoints (`"mdlm-owt"`, `"sedd-small"`,
 `"sedd-noeos-owt"`, `"elf-b"`) are read from a local file or directory that
 you give into a float32 model on the CPU, without loading options (except
 `"elf-b"`, whose options go to the loading of its T5 encoder). The
-ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"dream-v0-base-7b"`,
-`"dream-v0-instruct-7b"`) are downloaded from the Hub at the revision they
+ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`,
+`"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`,
+`"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"`) are downloaded from the
+Hub at the revision they
 were checked against (or read from a directory) and take transformers'
 loading options (`dtype`, `device_map`, `quantization_config`, `revision`,
-`token`, `output_loading_info`, ...). The two blocks below download the
-LLaDA-8B-Instruct weights (about 16 GB in bfloat16) and need a GPU.
+`token`, `output_loading_info`, ...). The first two blocks below download the
+LLaDA-8B-Instruct weights (about 16 GB in bfloat16), the third the
+DiffuCoder-7B-cpGRPO weights (about 15 GB); all three need a GPU.
 
 ```python downloads
 import torch
@@ -444,6 +453,44 @@ lora = get_peft_model(
 )
 batch = torch.randint(0, 126336, (2, 64), device="cuda")  # below the mask id
 lora(input_ids=batch).loss.backward()
+```
+
+```python downloads
+import torch
+from transformers import Qwen2Tokenizer
+
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS
+from dlmkit.samplers import DreamSampler
+
+# DiffuCoder runs on Dream's port. Its routine ends the time grid at 1e-12;
+# these are the model card's settings (one token per step).
+port = PORTS["diffucoder-7b-cpgrpo"]
+model = load_published("diffucoder-7b-cpgrpo", dtype=torch.bfloat16).to("cuda")
+tokenizer = Qwen2Tokenizer.from_pretrained(port.repository, revision=port.revision)
+text = tokenizer.apply_chat_template(
+    [{"role": "user", "content": "Write a function that reverses a list."}],
+    add_generation_prompt=True,
+    tokenize=False,
+)
+prompt = tokenizer(text, add_special_tokens=False, return_tensors="pt")
+sampler = DreamSampler(
+    256,
+    eps=1e-12,
+    algorithm="entropy",
+    algorithm_temperature=0.0,
+    temperature=0.4,
+    top_p=0.95,
+    top_k=None,
+)
+out = sampler.sample(
+    model,
+    prompt_ids=prompt["input_ids"].to("cuda"),
+    seq_len=prompt["input_ids"].shape[1] + 256,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
+answer = tokenizer.decode(out.tokens[0, prompt["input_ids"].shape[1] :])
+print(answer.split("<|dlm_pad|>")[0])
 ```
 
 ```python extra=diffusers

@@ -11,7 +11,7 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 - 純関数の数式(`dlmkit.functional`)と、重みを持たない部品。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。
 - transformers のモデルとしてのネットワーク(DDiT、Transformer、ELF)と表現、組み立てたモデル `dlmkit.models.DiffusionLanguageModel`(設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel`)。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。
 - モデルの外に置くサンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)。呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成し、Diffusers のスケジューラーの形の1ステップの形を持つ(汎用のループがそれを回すと同じ結果になる)。部品、ネットワーク、サンプラーは、記録した組(小さなモデルと、上の4つの公開の重み)で、以前の実装の出力とサンプルに CPU でビット単位で一致する。
-- 公開の LLaDA-8B と Dream-7B のネットワークの移植(`load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`)。**Instruct** の重みでは、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致した(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32。版は [docs/validation.md](validation.md) に記録した)。**Base** の重みは、ダウンロードも読み込みもしていない。公開の設定のファイルを Instruct のものと比べただけである(同じ値だった)。既定のサンプラーは、記録した 16 通りの設定(Instruct の重み、GPU の bf16)で、配布元の生成のルーチンとトークン単位で同じ結果を出す。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-公開モデルの移植))。
+- 公開の LLaDA と Dream のネットワークの移植(`load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`、`diffucoder_config`)。2つの移植に、8つの公開モデルを読める: LLaDA-8B-Base、LLaDA-8B-Instruct、LLaDA 1.5(LLaDA のネットワーク)と、Dream-v0-Base-7B、Dream-v0-Instruct-7B、DiffuCoder-7B の Base、Instruct、cpGRPO(Dream のネットワーク)。そのうち 6 つ(LLaDA-8B の2つ、LLaDA 1.5、Dream-v0 の2つ、DiffuCoder-7B-cpGRPO)では、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致し(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32)、既定のサンプラーが、記録した設定(GPU の bf16)で配布元の生成のルーチンとトークン単位で同じ結果を出す。版は [docs/validation.md](validation.md) に記録した。DiffuCoder-7B-Base と DiffuCoder-7B-Instruct はダウンロードしておらず、ファイルを確かめた cpGRPO のものと比べただけである(ネットワークのコードは同じで、設定はネットワークを変えない欄だけが違う)。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。DiffuCoder の重みのライセンスは、非商用の研究に限る。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-公開モデルの移植))。
 - transformers の `Trainer`(派生させない。extra `accelerate`)と、Lightning のモジュール `dlmkit.training.DiffusionLanguageModule`(extra `lightning`)での学習。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。
 - 評価(`dlmkit.evaluation`): DLMKit 自身の課題(名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界、公開値と比べる規則、位置を固定した穴埋めとしての数独。
 - `dlmkit.data`: MDLM、SEDD、ELF の系列の詰め方の純関数。データセットは Hub の ID とリビジョンで指し、配布しない。
@@ -293,7 +293,7 @@ bound = evaluate(
 print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
-`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法のチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)は、渡したローカルのファイルかディレクトリから、CPU の float32 のモデルに読み、読み込みの選択肢を取らない(`"elf-b"` だけは、T5 の符号化器の読み込みの選択肢を取る)。移植(`"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`)は、確かめたリビジョンで Hub からダウンロードし(またはディレクトリから読み)、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision`、`token`、`output_loading_info` など)を受け取る。次の2つのブロックは LLaDA-8B-Instruct の重み(bf16 で約 16 GB)をダウンロードし、GPU を要る。
+`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法のチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)は、渡したローカルのファイルかディレクトリから、CPU の float32 のモデルに読み、読み込みの選択肢を取らない(`"elf-b"` だけは、T5 の符号化器の読み込みの選択肢を取る)。移植(`"llada-8b-base"`、`"llada-8b-instruct"`、`"llada-1.5"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`、`"diffucoder-7b-base"`、`"diffucoder-7b-instruct"`、`"diffucoder-7b-cpgrpo"`)は、確かめたリビジョンで Hub からダウンロードし(またはディレクトリから読み)、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision`、`token`、`output_loading_info` など)を受け取る。次の初めの2つのブロックは LLaDA-8B-Instruct の重み(bf16 で約 16 GB)を、3つ目は DiffuCoder-7B-cpGRPO の重み(約 15 GB)をダウンロードし、どれも GPU を要る。
 
 ```python downloads
 import torch
@@ -362,6 +362,44 @@ lora = get_peft_model(
 )
 batch = torch.randint(0, 126336, (2, 64), device="cuda")  # below the mask id
 lora(input_ids=batch).loss.backward()
+```
+
+```python downloads
+import torch
+from transformers import Qwen2Tokenizer
+
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS
+from dlmkit.samplers import DreamSampler
+
+# DiffuCoder runs on Dream's port. Its routine ends the time grid at 1e-12;
+# these are the model card's settings (one token per step).
+port = PORTS["diffucoder-7b-cpgrpo"]
+model = load_published("diffucoder-7b-cpgrpo", dtype=torch.bfloat16).to("cuda")
+tokenizer = Qwen2Tokenizer.from_pretrained(port.repository, revision=port.revision)
+text = tokenizer.apply_chat_template(
+    [{"role": "user", "content": "Write a function that reverses a list."}],
+    add_generation_prompt=True,
+    tokenize=False,
+)
+prompt = tokenizer(text, add_special_tokens=False, return_tensors="pt")
+sampler = DreamSampler(
+    256,
+    eps=1e-12,
+    algorithm="entropy",
+    algorithm_temperature=0.0,
+    temperature=0.4,
+    top_p=0.95,
+    top_k=None,
+)
+out = sampler.sample(
+    model,
+    prompt_ids=prompt["input_ids"].to("cuda"),
+    seq_len=prompt["input_ids"].shape[1] + 256,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
+answer = tokenizer.decode(out.tokens[0, prompt["input_ids"].shape[1] :])
+print(answer.split("<|dlm_pad|>")[0])
 ```
 
 ```python extra=diffusers
