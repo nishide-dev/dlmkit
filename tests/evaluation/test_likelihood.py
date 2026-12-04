@@ -133,7 +133,7 @@ def _replay(
     valid: Tensor,
     target: Tensor,
     *,
-    num_samples: int,
+    num_time_samples: int,
     num_replicates: int,
     seed: int,
     mask: int = MASK,
@@ -150,11 +150,11 @@ def _replay(
     values = torch.zeros(num_replicates, len(x0), dtype=torch.float64)
     for r in range(num_replicates):
         offsets = torch.rand(
-            num_samples, len(x0), dtype=torch.float64, generator=generator
+            num_time_samples, len(x0), dtype=torch.float64, generator=generator
         )
-        for k in range(num_samples):
-            lower = 1.0 - (k + 1) / num_samples
-            t = (lower + (1.0 - offsets[k]) / num_samples).to(torch.float32)
+        for k in range(num_time_samples):
+            lower = 1.0 - (k + 1) / num_time_samples
+            t = (lower + (1.0 - offsets[k]) / num_time_samples).to(torch.float32)
             corrupted = process.corrupt(
                 x0, t, attention_mask=valid, generator=generator
             )
@@ -167,7 +167,7 @@ def _replay(
                     if bool(target[b, i]) and int(xt[b, i]) == mask
                 )
                 c = tables[b][masked] if masked else 0.0
-                values[r, b] += float(weight[b]) * c * (1 / num_samples)
+                values[r, b] += float(weight[b]) * c * (1 / num_time_samples)
     return values
 
 
@@ -181,7 +181,7 @@ def test_the_estimators_draws_are_the_enumerated_integrand() -> None:
         x0,
         valid,
         target_mask=target,
-        num_samples=5,
+        num_time_samples=5,
         num_replicates=3,
         generator=torch.Generator().manual_seed(11),
     )
@@ -191,7 +191,7 @@ def test_the_estimators_draws_are_the_enumerated_integrand() -> None:
         x0,
         valid,
         target,
-        num_samples=5,
+        num_time_samples=5,
         num_replicates=3,
         seed=11,
     )
@@ -220,7 +220,7 @@ def test_the_draws_of_a_tiny_network_are_the_enumerated_integrand() -> None:
     bound = masked_diffusion_nelbo(
         model,
         x0,
-        num_samples=6,
+        num_time_samples=6,
         num_replicates=2,
         generator=torch.Generator().manual_seed(3),
     )
@@ -230,7 +230,7 @@ def test_the_draws_of_a_tiny_network_are_the_enumerated_integrand() -> None:
         x0,
         valid,
         valid,
-        num_samples=6,
+        num_time_samples=6,
         num_replicates=2,
         seed=3,
         mask=mask,
@@ -287,7 +287,7 @@ def test_the_stratified_estimator_converges_to_the_exact_bound() -> None:
     bound = masked_diffusion_nelbo(
         Pairs(),
         x0,
-        num_samples=k,
+        num_time_samples=k,
         num_replicates=replicates,
         generator=torch.Generator().manual_seed(0),
     )
@@ -308,7 +308,7 @@ def test_a_cut_off_estimates_less_than_the_bound() -> None:
     bound = masked_diffusion_nelbo(
         Pairs(),
         x0,
-        num_samples=k,
+        num_time_samples=k,
         num_replicates=replicates,
         generator=torch.Generator().manual_seed(1),
         t_min=0.5,
@@ -332,7 +332,7 @@ def test_replicates_and_their_standard_error() -> None:
     bound = masked_diffusion_nelbo(
         ExactPosterior(P0),
         torch.tensor([[0, 0, 1], [1, 1, 2]]),
-        num_samples=4,
+        num_time_samples=4,
         num_replicates=5,
         generator=torch.Generator().manual_seed(2),
     )
@@ -347,11 +347,11 @@ def test_replicates_and_their_standard_error() -> None:
     assert bound.bits_per_token == pytest.approx(bound.nelbo / math.log(2))
     assert bound.perplexity_bound == pytest.approx(math.exp(bound.nelbo))
     record = bound.to_dict()
-    assert record["num_replicates"] == 5 and record["num_samples"] == 4
+    assert record["num_replicates"] == 5 and record["num_time_samples"] == 4
     one = masked_diffusion_nelbo(
         ExactPosterior(P0),
         torch.tensor([[0, 0, 1]]),
-        num_samples=2,
+        num_time_samples=2,
         num_replicates=1,
         generator=torch.Generator(),
     )
@@ -364,15 +364,15 @@ def test_every_random_number_comes_from_the_generator() -> None:
     torch.manual_seed(0)
     state = torch.get_rng_state()
     first = masked_diffusion_nelbo(
-        model, ids, num_samples=3, generator=torch.Generator().manual_seed(4)
+        model, ids, num_time_samples=3, generator=torch.Generator().manual_seed(4)
     )
     assert torch.equal(torch.get_rng_state(), state)
     torch.manual_seed(123)
     second = masked_diffusion_nelbo(
-        model, ids, num_samples=3, generator=torch.Generator().manual_seed(4)
+        model, ids, num_time_samples=3, generator=torch.Generator().manual_seed(4)
     )
     other = masked_diffusion_nelbo(
-        model, ids, num_samples=3, generator=torch.Generator().manual_seed(5)
+        model, ids, num_time_samples=3, generator=torch.Generator().manual_seed(5)
     )
     assert torch.equal(first.sequence_nll, second.sequence_nll)
     assert not torch.equal(first.sequence_nll, other.sequence_nll)
@@ -386,7 +386,7 @@ def test_rows_without_a_target_are_refused() -> None:
             model,
             ids,
             torch.tensor([[True, True, True], [False, False, False]]),
-            num_samples=1,
+            num_time_samples=1,
             generator=torch.Generator(),
         )
     with pytest.raises(ValueError, match=r"row\(s\) \[0\] have no target"):
@@ -394,7 +394,7 @@ def test_rows_without_a_target_are_refused() -> None:
             model,
             ids,
             target_mask=torch.tensor([[False, False, False], [True, True, True]]),
-            num_samples=1,
+            num_time_samples=1,
             generator=torch.Generator(),
         )
 
@@ -417,7 +417,7 @@ def test_a_composed_model_keeps_its_mode() -> None:
     model.train()
     ids = torch.randint(0, 8, (3, 6), generator=torch.Generator().manual_seed(0))
     bound = masked_diffusion_nelbo(
-        model, ids, num_samples=4, generator=torch.Generator().manual_seed(0)
+        model, ids, num_time_samples=4, generator=torch.Generator().manual_seed(0)
     )
     assert math.isfinite(bound.nelbo) and bound.nelbo > 0
     assert model.training
@@ -505,12 +505,19 @@ def test_the_draws_under_another_schedule_are_the_enumerated_integrand() -> None
     bound = masked_diffusion_nelbo(
         model,
         x0,
-        num_samples=5,
+        num_time_samples=5,
         num_replicates=2,
         generator=torch.Generator().manual_seed(5),
     )
     expected = _replay(
-        model, model.process, x0, valid, valid, num_samples=5, num_replicates=2, seed=5
+        model,
+        model.process,
+        x0,
+        valid,
+        valid,
+        num_time_samples=5,
+        num_replicates=2,
+        seed=5,
     )
     torch.testing.assert_close(bound.sequence_nll, expected, rtol=1e-12, atol=0.0)
 
@@ -533,7 +540,7 @@ def test_the_estimator_converges_under_another_schedule() -> None:
     bound = masked_diffusion_nelbo(
         Pairs(Sine()),
         x0,
-        num_samples=k,
+        num_time_samples=k,
         num_replicates=replicates,
         generator=torch.Generator().manual_seed(0),
     )
@@ -568,16 +575,16 @@ def test_uniform_diffusion_is_refused() -> None:
 @pytest.mark.parametrize(
     ("ids", "kwargs", "error", "message"),
     [
-        ([[0, 1, 1]], {"num_samples": 0}, ValueError, "at least 1"),
-        ([[0, 1, 1]], {"num_samples": True}, TypeError, "integer"),
+        ([[0, 1, 1]], {"num_time_samples": 0}, ValueError, "at least 1"),
+        ([[0, 1, 1]], {"num_time_samples": True}, TypeError, "integer"),
         (
             [[0, 1, 1]],
-            {"num_samples": 1, "num_replicates": 0},
+            {"num_time_samples": 1, "num_replicates": 0},
             ValueError,
             "at least 1",
         ),
-        ([[0, 1, 1]], {"num_samples": 1, "t_min": 1.0}, ValueError, "t_min"),
-        ([[0, MASK, 1]], {"num_samples": 1}, ValueError, "mask token"),
+        ([[0, 1, 1]], {"num_time_samples": 1, "t_min": 1.0}, ValueError, "t_min"),
+        ([[0, MASK, 1]], {"num_time_samples": 1}, ValueError, "mask token"),
     ],
 )
 def test_invalid_inputs(
@@ -596,7 +603,11 @@ def test_the_likelihood_task_through_the_runner() -> None:
     sequences = [[0, 0, 1], [1, 1, 2], [2, 0]]
     masks = [[True, True, True], [False, True, True], [True, True]]
     task = MaskedLikelihoodBound(
-        sequences, target_masks=masks, num_samples=4, num_replicates=3, pad_token_id=0
+        sequences,
+        target_masks=masks,
+        num_time_samples=4,
+        num_replicates=3,
+        pad_token_id=0,
     )
     result = evaluate(
         ExactPosterior(P0),
@@ -612,7 +623,7 @@ def test_the_likelihood_task_through_the_runner() -> None:
         padded,
         valid,
         target_mask=target,
-        num_samples=4,
+        num_time_samples=4,
         num_replicates=3,
         generator=torch.Generator().manual_seed(7),
     )
@@ -631,7 +642,7 @@ def test_the_likelihood_task_through_the_runner() -> None:
 
 
 def test_the_likelihood_task_over_several_batches() -> None:
-    task = MaskedLikelihoodBound([[0, 0, 1]] * 5, num_samples=2, num_replicates=2)
+    task = MaskedLikelihoodBound([[0, 0, 1]] * 5, num_time_samples=2, num_replicates=2)
     result = evaluate(
         ExactPosterior(P0),
         task,
@@ -642,8 +653,32 @@ def test_the_likelihood_task_over_several_batches() -> None:
     assert len(result.per_example) == 5
 
 
+def test_one_replicate_has_no_standard_error() -> None:
+    # One replicate is accepted; its standard error is unavailable, reported
+    # as NaN in the metrics and as the string "nan" in the JSON record.
+    task = MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=2, num_replicates=1)
+    result = evaluate(
+        ExactPosterior(P0), task, generator=torch.Generator().manual_seed(0)
+    )
+    assert math.isfinite(result.metrics["nelbo"])
+    assert math.isnan(result.metrics["nelbo_standard_error"])
+    assert json.loads(result.to_json())["metrics"]["nelbo_standard_error"] == "nan"
+
+
+def test_a_device_other_than_the_generators_is_refused() -> None:
+    # One meaning for both kinds of task: the device the evaluation runs on,
+    # which the generator must be on.
+    task = MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=1)
+    with pytest.raises(ValueError, match="generator is on"):
+        evaluate(ExactPosterior(P0), task, generator=torch.Generator(), device="meta")
+    result = evaluate(
+        ExactPosterior(P0), task, generator=torch.Generator(), device="cpu"
+    )
+    assert result.conditions["device"] == "cpu"
+
+
 def test_the_runner_checks_the_kind_of_task() -> None:
-    task = MaskedLikelihoodBound([[0, 0, 1]], num_samples=1)
+    task = MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=1)
     with pytest.raises(ValueError, match="takes no sampler"):
         evaluate(
             ExactPosterior(P0),
@@ -662,11 +697,15 @@ def test_the_runner_checks_the_kind_of_task() -> None:
 @pytest.mark.parametrize(
     ("args", "kwargs", "error"),
     [
-        (([[]],), {"num_samples": 1}, ValueError),
-        (([[0, 1]],), {"num_samples": 1, "target_masks": [[True]]}, ValueError),
-        (([[0, 1]],), {"num_samples": 1, "target_masks": [[False, False]]}, ValueError),
-        (([[0.5, 1]],), {"num_samples": 1}, TypeError),
-        (([[0, 1]],), {"num_samples": 0}, ValueError),
+        (([[]],), {"num_time_samples": 1}, ValueError),
+        (([[0, 1]],), {"num_time_samples": 1, "target_masks": [[True]]}, ValueError),
+        (
+            ([[0, 1]],),
+            {"num_time_samples": 1, "target_masks": [[False, False]]},
+            ValueError,
+        ),
+        (([[0.5, 1]],), {"num_time_samples": 1}, TypeError),
+        (([[0, 1]],), {"num_time_samples": 0}, ValueError),
     ],
 )
 def test_invalid_likelihood_tasks(
@@ -679,18 +718,18 @@ def test_invalid_likelihood_tasks(
 # --- the times of the strata -------------------------------------------------------
 
 
-@pytest.mark.parametrize("num_samples", [1, 7, 64, 4096])
+@pytest.mark.parametrize("num_time_samples", [1, 7, 64, 4096])
 @pytest.mark.parametrize("t_min", [0.0, 0.25])
 def test_stratum_times_stay_inside_at_both_ends_of_the_offsets(
-    num_samples: int, t_min: float
+    num_time_samples: int, t_min: float
 ) -> None:
     # The largest float64 below one, the largest float32 below one (for which
     # k + offset rounds to k + 1 in float32 when k is large), and zero.
     offsets = torch.tensor(
         [math.nextafter(1.0, 0.0), 1.0 - 2.0**-24, 0.0], dtype=torch.float64
     )
-    for k in (0, num_samples - 1):
-        t = stratified_times(offsets, k, num_samples, t_min)
+    for k in (0, num_time_samples - 1):
+        t = stratified_times(offsets, k, num_time_samples, t_min)
         assert t.dtype == torch.float32
         assert bool((t > 0).all()) and bool((t <= 1).all())
         assert bool((t >= t_min).all())
@@ -720,7 +759,7 @@ def test_the_estimator_is_finite_with_offsets_at_one(
     bound = masked_diffusion_nelbo(
         ExactPosterior(P0),
         torch.tensor([[0, 0, 1], [1, 1, 2]]),
-        num_samples=64,
+        num_time_samples=64,
         num_replicates=2,
         generator=torch.Generator().manual_seed(0),
     )
@@ -728,7 +767,7 @@ def test_the_estimator_is_finite_with_offsets_at_one(
 
 
 def test_the_task_names_a_truncated_estimate_apart() -> None:
-    task = MaskedLikelihoodBound([[0, 0, 1], [1, 1, 2]], num_samples=2, t_min=0.25)
+    task = MaskedLikelihoodBound([[0, 0, 1], [1, 1, 2]], num_time_samples=2, t_min=0.25)
     result = evaluate(
         ExactPosterior(P0), task, generator=torch.Generator().manual_seed(0)
     )

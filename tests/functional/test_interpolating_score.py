@@ -972,10 +972,12 @@ def _near_one_hot(x0: Tensor, dtype: torch.dtype, seed: int) -> Tensor:
 def test_near_one_hot_predictions_inside_the_domain(
     prior: str, dtype: torch.dtype
 ) -> None:
-    # Review round 3: near-one-hot predictions (others down to 1e-20 in
-    # float32, 1e-150 in float64, and exact zeros) at both ends of alpha,
-    # with -1 <= alpha' <= 0. The value matches the definition within the
-    # budget and the subnormal floor, and the gradient is finite.
+    # Near-one-hot predictions (others down to 1e-20 in float32, 1e-150 in
+    # float64, and exact zeros) at both ends of alpha, with -1 <= alpha' <= 0:
+    # the log-probabilities of the other tokens are near the smallest normal
+    # number, where a naive form loses them or produces log(0). The value
+    # matches the definition within the budget and the subnormal floor, and
+    # the gradient is finite.
     alpha, one_minus_alpha, alpha_prime = _domain(dtype)
     batch = len(alpha)
     x0 = torch.randint(0, MASK_ID, (batch, LENGTH), generator=_generator(40))
@@ -1025,7 +1027,7 @@ F32_INF = float("inf")
     ],
     ids=["absorbing-underflow", "uniform-overflow", "uniform-exact"],
 )
-def test_review_inputs_at_one_minus_alpha_near_zero(
+def test_inputs_at_one_minus_alpha_near_zero(
     prior: str,
     probs: list[float],
     x0: int,
@@ -1034,7 +1036,9 @@ def test_review_inputs_at_one_minus_alpha_near_zero(
     alpha_prime: float,
 ) -> None:
     # float32, V = 3, alpha = 1 with 1 - alpha given separately (a float32
-    # alpha = 1 - 1e-30 rounds to 1), as in review round 2.
+    # alpha = 1 - 1e-30 rounds to 1): the weight -alpha' / (1 - alpha) and
+    # the ratios near 1 - alpha = 0 overflow or underflow in float32 unless
+    # the terms are combined in the right order.
     size = 3
     if prior == "absorbing":
         log_pi = torch.tensor([-torch.inf, -torch.inf, 0.0])
@@ -1066,9 +1070,10 @@ def test_review_inputs_at_one_minus_alpha_near_zero(
 
 
 def test_an_overflowing_weight_gives_zero_for_a_zero_loss() -> None:
-    # Review round 2: alpha' = -1 and 1 - alpha = 1e-39 in float32, so w =
-    # 1e39 is not representable. The loss of an exact prediction is 0, and
-    # the function returns 0 (not NaN); the gradient is not specified there.
+    # alpha' = -1 and 1 - alpha = 1e-39 in float32, so w = 1e39 is not
+    # representable (above the float32 maximum, about 3.4e38). The loss of an
+    # exact prediction is 0, and the function returns 0 (not NaN); the
+    # gradient is not specified there.
     log_probs = torch.tensor([0.0, -torch.inf, -torch.inf])[None, None]
     value = score_entropy(
         log_probs,

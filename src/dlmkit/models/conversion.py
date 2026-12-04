@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, overload
 
 import torch
 from safetensors.torch import load_file
@@ -609,7 +609,7 @@ _FILE_OPTIONS = (
 
 def _load_port(
     name: str, weights: str | os.PathLike[str] | None, options: dict[str, Any]
-) -> DiffusionLMModel:
+) -> tuple[DiffusionLMModel, dict[str, Any]]:
     spec = PORTS[name]
     if weights is None:
         source = spec.repository
@@ -639,7 +639,29 @@ def _load_port(
             f"{source} does not fit {name}: "
             + ", ".join(f"{kind} {keys}" for kind, keys in problems.items())
         )
-    return model
+    return model, info
+
+
+@overload
+def load_published(
+    name: str,
+    weights: str | os.PathLike[str] | None = None,
+    *,
+    encoder: str | os.PathLike[str] | None = None,
+    output_loading_info: Literal[False] = False,
+    **options: Any,
+) -> DiffusionLMModel: ...
+
+
+@overload
+def load_published(
+    name: str,
+    weights: str | os.PathLike[str] | None = None,
+    *,
+    encoder: str | os.PathLike[str] | None = None,
+    output_loading_info: Literal[True],
+    **options: Any,
+) -> tuple[DiffusionLMModel, dict[str, Any]]: ...
 
 
 def load_published(
@@ -647,9 +669,24 @@ def load_published(
     weights: str | os.PathLike[str] | None = None,
     *,
     encoder: str | os.PathLike[str] | None = None,
+    output_loading_info: bool = False,
     **options: Any,
-) -> DiffusionLMModel:
+) -> DiffusionLMModel | tuple[DiffusionLMModel, dict[str, Any]]:
     """Read a published checkpoint into a DLMKit model.
+
+    The names fall into two groups with different contracts:
+
+    - **Checkpoints of the earlier implementation's validated methods**
+      (``"mdlm-owt"``, ``"sedd-small"``, ``"sedd-noeos-owt"``, ``"elf-b"``):
+      ``weights`` names a local checkpoint file or directory, no
+      loading options are taken (``"elf-b"`` takes those of its T5
+      encoder), and the model is returned on the CPU in float32.
+    - **Ports of published models** (:data:`PORTS`: ``"llada-8b-base"``,
+      ``"llada-8b-instruct"``, ``"dream-v0-base-7b"``,
+      ``"dream-v0-instruct-7b"``): the files come from the Hub (at the
+      pinned revision) or from ``weights``, and ``options`` are transformers'
+      loading options (``dtype``, ``device_map``, ``quantization_config``,
+      ``revision``, ``token``, ...), passed to ``from_pretrained``.
 
     The model is built from the method's preset (:mod:`dlmkit.models.presets`)
     and the checkpoint's tensors are renamed into it: every parameter of the
@@ -718,14 +755,24 @@ def load_published(
             published repository.
         encoder: For ``"elf-b"``, where to read the T5 encoder from instead
             of its configured source.
+        output_loading_info: For the ports, return ``(model, info)`` as
+            transformers' ``from_pretrained`` does (``info`` has the keys
+            ``missing_keys``, ``unexpected_keys``, ``mismatched_keys`` and
+            ``error_msgs``; the first three are empty, since anything else
+            is refused). Refused for the other names.
         **options: For ``"elf-b"``, passed to ``T5EncoderModel.from_pretrained``
             (``local_files_only``, ...); for the ports, passed to
             ``DiffusionLMModel.from_pretrained``; refused for the others.
 
+    Returns:
+        The model, or for a port with ``output_loading_info=True`` the model
+        and its loading information.
+
     Raises:
         KeyError: If ``name`` is not known.
         TypeError: If ``weights`` is missing for a validated method, or
-            options are given where none are read.
+            options (``output_loading_info`` included) are given where none
+            are read.
         ValueError: If the checkpoint's names, shapes or rotary frequencies do
             not fit the model (missing or unexpected tensors included), or a
             published configuration sets an option a port does not support.
@@ -733,7 +780,13 @@ def load_published(
     if name in PORTS:
         if encoder is not None:
             raise TypeError(f"{name} has no encoder")
-        return _load_port(name, weights, options)
+        model, info = _load_port(name, weights, options)
+        return (model, info) if output_loading_info else model
+    if output_loading_info:
+        raise TypeError(
+            f"{name} takes no option output_loading_info: it is not read with "
+            "from_pretrained (only the ports are)"
+        )
     if name not in PUBLISHED:
         raise KeyError(
             f"no published checkpoint {name!r}; known: "

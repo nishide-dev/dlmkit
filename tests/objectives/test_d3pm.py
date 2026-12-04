@@ -486,7 +486,8 @@ class _EmptySubclass(DiscreteTimeSampler):
 
 
 class _ShiftingSteps(DiscreteTimeSampler):
-    """Reports 10 steps on the check and draws with 1 (the re-review's case)."""
+    """Reports 10 steps on the check and draws with 1: a property that
+    changes between reads, which a check that reads it twice would miss."""
 
     reads = 0
 

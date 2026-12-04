@@ -84,6 +84,13 @@ def sampling_mode(model: object) -> Generator[None]:
     tensors it produces can enter autograd later, and ``torch.enable_grad()``
     inside it turns gradients back on. A model that is not an ``nn.Module``
     only gets ``torch.no_grad()``.
+
+    The modes are the model's own attributes, shared by every thread: while
+    it runs, the model is in eval mode for everyone, and at its end each
+    module gets back the mode it had at the start. Do not run it on a model
+    that is being trained or sampled at the same time in another thread:
+    the training would run in eval mode (without dropout), and the restore
+    could put back a mode that another call has changed meanwhile.
     """
     modes = (
         [(module, module.training) for module in model.modules()]
@@ -426,6 +433,29 @@ def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
         raise ValueError("the prompt holds a negative token id")
 
 
+def check_padding(sampler: object, canvas: Canvas) -> None:
+    """Refuse a canvas with padding (an ``attention_mask`` with a False entry)
+    for a sampler that does not declare ``supports_padding = True``.
+
+    Padding support is an explicit capability, as ``supports_prompt`` is: a
+    sampler that declares it takes ``sample(..., attention_mask=...)``, keeps
+    padding fixed, does not count it among the positions to generate and
+    passes the mask to the model. The built-in samplers that take prompts
+    declare it.
+
+    Raises:
+        IncompatibleComponentsError: If the canvas has padding and the
+            sampler does not declare ``supports_padding``.
+    """
+    if canvas.attention_mask is None:
+        return
+    if not getattr(sampler, "supports_padding", False):
+        raise IncompatibleComponentsError(
+            f"{type(sampler).__name__} does not take padding (an attention_mask): "
+            "it does not declare supports_padding"
+        )
+
+
 class Sampler(Component, ABC):
     """A generation algorithm, kept outside the model so that one trained model
     can be sampled by several of them. It owns its loop, and its state lives
@@ -433,12 +463,18 @@ class Sampler(Component, ABC):
 
     Every sampler has the same call, :meth:`sample`: the sequences (a batch
     size and a length, or a prompt), the generator and the device. It checks
-    the arguments and the model's components (:meth:`check`) before any model
-    call, then runs :meth:`generate` under :func:`sampling_mode`. Subclasses
-    implement ``generate``, obtain every prediction from ``model.predict`` and
-    declare what they need in the attributes below; a check that the
-    declarations cannot express goes in an override of :meth:`check` that
-    calls ``super().check(model)`` first.
+    the arguments, the model's components (:meth:`check`) and the canvas
+    (:meth:`check_canvas`) before any random draw or model call, then runs
+    :meth:`generate` under :func:`sampling_mode`. Subclasses implement
+    ``generate``, obtain every prediction from ``model.predict`` and declare
+    what they need in the attributes below; a check that the declarations
+    cannot express goes in an override of :meth:`check` (about the model) or
+    :meth:`check_canvas` (about the canvas) that calls the base method first.
+
+    Sampling switches the model to eval mode for its duration and restores
+    each module's mode afterwards (:func:`sampling_mode`): do not sample a
+    model object while it is being trained, or sampled by another call, in
+    another thread.
 
     Attributes:
         requires: Capability protocols the model's process must satisfy.
@@ -448,6 +484,8 @@ class Sampler(Component, ABC):
             parameterization must fill, as declared in its ``provides``.
         supports_prompt: Whether :meth:`sample` takes a prompt (the samplers
             of absorbing diffusion do).
+        supports_padding: Whether :meth:`sample` takes padding of the prompt
+            (``attention_mask``); the built-in samplers that take a prompt do.
 
     Samplers are registered components: :func:`dlmkit.registry.to_config`
     writes one as ``{"type": name, **arguments}``, and a model's
@@ -461,6 +499,7 @@ class Sampler(Component, ABC):
     requires_representation: tuple[type, ...] = ()
     requires_prediction: tuple[str, ...] = ()
     supports_prompt: bool = False
+    supports_padding: bool = False
 
     def check(self, model: SamplingModel) -> None:
         """Check that ``model`` can be sampled by this sampler.
@@ -475,6 +514,32 @@ class Sampler(Component, ABC):
             representation=model.representation,
             parameterization=model.parameterization,
         )
+
+    def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
+        """Check that this sampler can fill ``canvas`` for ``model``, without
+        drawing a random number or calling the model.
+
+        :meth:`sample` calls it before sampling, and the evaluation runner
+        (:func:`dlmkit.evaluation.evaluate`) calls it for every batch before
+        the first sample, so that a canvas this sampler cannot fill fails
+        before anything is generated. The base checks the length bound of the
+        model's network (``max_position_embeddings``) and the prompt and its
+        padding (the sampler must declare ``supports_prompt``; fixed tokens
+        are vocabulary ids other than the mask token's; padding holds the
+        mask token only for a sampler that declares ``fixed_by_position``;
+        padding at all only for one that declares ``supports_padding``).
+        A sampler with a rule of its own about the canvas (the same number of
+        free positions in every row, blocks that divide the free positions)
+        overrides it and calls ``super().check_canvas(model, canvas)`` first.
+
+        Raises:
+            ValueError: For a canvas the sampler cannot fill.
+            IncompatibleComponentsError: If the canvas has a prompt and the
+                sampler or the model's process cannot keep it.
+        """
+        check_length(model, canvas)
+        check_prompt(self, model, canvas)
+        check_padding(self, canvas)
 
     def sample(
         self,
@@ -538,10 +603,9 @@ class Sampler(Component, ABC):
             device=device,
             attention_mask=attention_mask,
         )
-        check_length(model, canvas)
         check_generator(generator, device)
         self.check(model)
-        check_prompt(self, model, canvas)
+        self.check_canvas(model, canvas)
         with sampling_mode(model):
             return self.generate(model, canvas, generator=generator)
 

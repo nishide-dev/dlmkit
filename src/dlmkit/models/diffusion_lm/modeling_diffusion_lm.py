@@ -11,6 +11,7 @@ from torch import Tensor, nn
 from transformers import AutoModel, PreTrainedModel
 from transformers.utils import ModelOutput
 
+from dlmkit._optional import import_optional
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
@@ -303,10 +304,9 @@ class DiffusionLMModel(OwnNamesOnSave):
         ]
         if hooked:
             # Only a model dispatched by accelerate has hooks.
-            from accelerate.hooks import remove_hook_from_module
-
+            hooks = import_optional("accelerate.hooks")
             for module in hooked:
-                remove_hook_from_module(module, recurse=True)
+                hooks.remove_hook_from_module(module, recurse=True)
 
     def _load_references(
         self, missing_keys: Collection[str], options: dict[str, Any]

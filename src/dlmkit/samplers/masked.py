@@ -198,6 +198,7 @@ class MaskedAncestralSampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
     supports_prompt = True
+    supports_padding = True
 
     def __init__(
         self,
@@ -281,6 +282,7 @@ class MaskedAncestralScheduler(BoundScheduler):
 
     prediction = "log_probs"
     supports_prompt = True
+    supports_padding = True
 
     def __init__(self, sampler: MaskedAncestralSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
@@ -384,6 +386,7 @@ class ConfidenceUnmaskingSampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
     supports_prompt = True
+    supports_padding = True
 
     def __init__(self, num_steps: int) -> None:
         self.num_steps = positive_int("num_steps", num_steps)
@@ -407,6 +410,18 @@ class ConfidenceUnmaskingSampler(Sampler):
                 "does not declare it in `guarantees`"
             )
         _check_non_increasing(cast(HasMaskingSchedule, model.process).schedule)
+
+    def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
+        """The base checks, then the same number of positions to generate in
+        every row (the reveals and the model time are counted on them).
+
+        Raises:
+            ValueError: If the rows leave different numbers of free positions,
+                or as :meth:`Sampler.check_canvas`.
+            IncompatibleComponentsError: As :meth:`Sampler.check_canvas`.
+        """
+        super().check_canvas(model, canvas)
+        canvas.num_free()
 
     def generate(
         self,
@@ -452,6 +467,7 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
 
     prediction = "log_probs"
     supports_prompt = True
+    supports_padding = True
 
     def __init__(
         self, sampler: ConfidenceUnmaskingSampler, model: SamplingModel

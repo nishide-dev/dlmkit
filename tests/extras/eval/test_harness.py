@@ -161,7 +161,7 @@ def test_a_context_longer_than_the_limit_is_cut_from_the_left() -> None:
 
 
 def test_loglikelihood_is_the_negative_bound_of_the_continuation() -> None:
-    lm = _harness(likelihood_samples=8, likelihood_replicates=2, batch_size=2)
+    lm = _harness(likelihood_time_samples=8, likelihood_replicates=2, batch_size=2)
     requests = [
         _request("loglikelihood", "1 + 2 = ", "3"),
         _request("loglikelihood", "", "yes no"),
@@ -179,7 +179,7 @@ def test_loglikelihood_is_the_negative_bound_of_the_continuation() -> None:
         ids,
         valid,
         target_mask=target,
-        num_samples=8,
+        num_time_samples=8,
         num_replicates=2,
         generator=torch.Generator().manual_seed(3),
     )
@@ -189,13 +189,13 @@ def test_loglikelihood_is_the_negative_bound_of_the_continuation() -> None:
 
 
 def test_rolling_likelihood_scores_the_whole_text() -> None:
-    lm = _harness(likelihood_samples=4)
+    lm = _harness(likelihood_time_samples=4)
     (value,) = lm.loglikelihood_rolling([_request("loglikelihood_rolling", "1 2 3")])
     bound = masked_diffusion_nelbo(
         lm.model,
         torch.tensor([[4, 5, 6]]),
         torch.ones(1, 3, dtype=torch.bool),
-        num_samples=4,
+        num_time_samples=4,
         num_replicates=1,
         generator=torch.Generator().manual_seed(3),
     )
@@ -205,9 +205,9 @@ def test_rolling_likelihood_scores_the_whole_text() -> None:
 
 
 def test_likelihood_requests_need_the_bounds_settings() -> None:
-    with pytest.raises(ValueError, match="likelihood_samples"):
+    with pytest.raises(ValueError, match="likelihood_time_samples"):
         _harness().loglikelihood([_request("loglikelihood", "1", " 2")])
-    with pytest.raises(ValueError, match="likelihood_samples"):
+    with pytest.raises(ValueError, match="likelihood_time_samples"):
         _harness().loglikelihood_rolling([_request("loglikelihood_rolling", "1")])
 
 
@@ -217,7 +217,7 @@ def test_a_model_the_bound_does_not_apply_to_is_refused() -> None:
         vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
     )
     with pytest.raises(IncompatibleComponentsError):
-        _harness(DiffusionLMModel(config), likelihood_samples=4)
+        _harness(DiffusionLMModel(config), likelihood_time_samples=4)
 
 
 def _task_file(tmp_path: Path) -> Path:
@@ -265,7 +265,7 @@ def test_the_harness_runs_tasks_and_records_the_settings(
             {"metric": "acc", "aggregation": "mean", "higher_is_better": True}
         ],
     }
-    lm = _harness(likelihood_samples=4, batch_size=2)
+    lm = _harness(likelihood_time_samples=4, batch_size=2)
     results = simple_evaluate(
         model=lm, tasks=[generation, choice], bootstrap_iters=0, log_samples=False
     )
@@ -278,7 +278,7 @@ def test_the_harness_runs_tasks_and_records_the_settings(
     recorded = results["config"]["dlmkit"]
     assert recorded["seed"] == 3
     assert recorded["sampler"]["config"]["type"] == "masked_ancestral"
-    assert recorded["likelihood"]["num_samples"] == 4
+    assert recorded["likelihood"]["num_time_samples"] == 4
     assert recorded["counts"]["generate_until"] == 3
     assert recorded["counts"]["loglikelihood"] == 6
     json.dumps(recorded, allow_nan=False)
@@ -298,7 +298,7 @@ def _bpe_tokenizer() -> PreTrainedTokenizerFast:
 def test_a_pair_is_encoded_whole_and_split_at_the_contexts_length() -> None:
     tokenizer = _bpe_tokenizer()
     assert tokenizer("cab", add_special_tokens=False)["input_ids"] == [4, 5]
-    lm = HarnessLM(_model(), tokenizer, seed=3, likelihood_samples=4)
+    lm = HarnessLM(_model(), tokenizer, seed=3, likelihood_time_samples=4)
     # As the harness does: the joined text "cabc" is [c, ab, c]; the context
     # "ca" alone is [c, a] (2 tokens), so the continuation is [c], what
     # follows the first 2 tokens of the joined text; the model sees the
@@ -309,7 +309,7 @@ def test_a_pair_is_encoded_whole_and_split_at_the_contexts_length() -> None:
         torch.tensor([[4, 2, 4]]),
         torch.ones(1, 3, dtype=torch.bool),
         target_mask=torch.tensor([[False, False, True]]),
-        num_samples=4,
+        num_time_samples=4,
         num_replicates=1,
         generator=torch.Generator().manual_seed(3),
     )

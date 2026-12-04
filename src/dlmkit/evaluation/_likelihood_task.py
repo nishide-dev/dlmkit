@@ -37,7 +37,9 @@ class MaskedLikelihoodBound(ModelScoringTask):
     ``nelbo_standard_error`` (from the ``num_replicates`` independent
     replicates, each summed over all batches; see the estimator for what it
     does and does not guarantee: the estimator is heavy-tailed at small
-    ``t``), ``bits_per_token``, ``perplexity_bound``, ``target_tokens``.
+    ``t``; with one replicate it is unavailable and reported as NaN, which
+    the JSON record writes as the string ``"nan"``), ``bits_per_token``,
+    ``perplexity_bound``, ``target_tokens``.
     Per example: ``nelbo`` (nats per target token of the example) and
     ``target_tokens``. With ``t_min > 0`` the estimate is a truncated
     integral, not a bound: the metrics are then ``truncated_nelbo``,
@@ -48,9 +50,10 @@ class MaskedLikelihoodBound(ModelScoringTask):
     Args:
         sequences: The token ids of each example.
         target_masks: One mask per example, or ``None`` to score every token.
-        num_samples: Strata (time draws) per replicate and batch.
-        num_replicates: Independent replicates, at least 2 for a standard
-            error.
+        num_time_samples: Strata (time draws) per replicate and batch.
+        num_replicates: Independent replicates. One is accepted, but the
+            standard error needs at least 2: with one, the metric
+            ``nelbo_standard_error`` is NaN (``"nan"`` in the JSON record).
         pad_token_id: The id written at padded positions (any token of the
             vocabulary other than the mask).
         t_min: The time cut-off of the estimator (0, the bound, by default).
@@ -66,7 +69,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
         sequences: Sequence[Sequence[int]],
         *,
         target_masks: Sequence[Sequence[bool]] | None = None,
-        num_samples: int,
+        num_time_samples: int,
         num_replicates: int = 4,
         pad_token_id: int = 0,
         t_min: float = 0.0,
@@ -85,7 +88,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
                 if not any(mask):
                     raise ValueError(f"target mask {i} selects no token")
         for name, value in (
-            ("num_samples", num_samples),
+            ("num_time_samples", num_time_samples),
             ("num_replicates", num_replicates),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -94,7 +97,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
             raise ValueError(f"t_min must be in [0, 1), got {t_min!r}")
         self.sequences = rows
         self.target_masks = masks
-        self.num_samples = num_samples
+        self.num_time_samples = num_time_samples
         self.num_replicates = num_replicates
         self.pad_token_id = operator.index(pad_token_id)
         self.t_min = float(t_min)
@@ -131,7 +134,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
             ids,
             valid,
             target_mask=target,
-            num_samples=self.num_samples,
+            num_time_samples=self.num_time_samples,
             num_replicates=self.num_replicates,
             generator=generator,
             t_min=self.t_min,
@@ -181,7 +184,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
 
     def config(self) -> dict[str, Any]:
         return {
-            "num_samples": self.num_samples,
+            "num_time_samples": self.num_time_samples,
             "num_replicates": self.num_replicates,
             "pad_token_id": self.pad_token_id,
             "t_min": self.t_min,

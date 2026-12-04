@@ -55,14 +55,14 @@ class HarnessLM(LM):
       of the joined text (the harness does the same), and a continuation
       left with no token is refused (``ValueError``). With an empty context,
       the continuation alone is scored, with no prefix token.
-      With ``likelihood_samples`` set, the log-likelihood
+      With ``likelihood_time_samples`` set, the log-likelihood
       of the continuation given the context is estimated by the negative of
       the masked-diffusion bound (:func:`~dlmkit.evaluation.masked_diffusion_nelbo`,
       context positions kept clean): a Monte Carlo estimate of a lower bound
       on the log-likelihood, not the log-likelihood. Multiple-choice tasks
       then compare bounds. The greedy flag is not computed and is always
       False, so a metric built on it (the ``acc`` of ``loglikelihood`` tasks
-      such as LAMBADA) is not meaningful. Without ``likelihood_samples`` such
+      such as LAMBADA) is not meaningful. Without ``likelihood_time_samples`` such
       requests are refused (``ValueError``).
     - ``loglikelihood_rolling``: the same bound for the whole text, with no
       context and no prefix token; a text longer than the model's length
@@ -101,16 +101,18 @@ class HarnessLM(LM):
         device: The device; by default the model's.
         add_special_tokens: Passed to the tokenizer for contexts and whole
             texts (a continuation never gets them).
-        likelihood_samples: ``K``, the time strata of the bound estimate;
-            ``None`` refuses likelihood requests.
-        likelihood_replicates: ``R``, the replicates of the bound estimate.
+        likelihood_time_samples: ``K``, the time strata of the bound estimate
+            (the estimator's ``num_time_samples``); ``None`` refuses likelihood
+            requests.
+        likelihood_replicates: ``R``, the replicates of the bound estimate
+            (the estimator's ``num_replicates``).
         ignored_generation_kwargs: Generation arguments of a request that are
             ignored rather than refused.
 
     Raises:
         ValueError: If the tokenizer has neither a padding nor an end token.
         IncompatibleComponentsError: If the sampler cannot sample the model,
-            or (with ``likelihood_samples``) the bound does not apply to it.
+            or (with ``likelihood_time_samples``) the bound does not apply to it.
     """
 
     def __init__(
@@ -124,7 +126,7 @@ class HarnessLM(LM):
         batch_size: int = 1,
         device: torch.device | str | None = None,
         add_special_tokens: bool = False,
-        likelihood_samples: int | None = None,
+        likelihood_time_samples: int | None = None,
         likelihood_replicates: int = 1,
         ignored_generation_kwargs: Collection[str] = (),
     ) -> None:
@@ -137,10 +139,10 @@ class HarnessLM(LM):
         self.batch_size = positive_int("batch_size", batch_size)
         self._device = sampling_device(model, device)
         self.add_special_tokens = bool(add_special_tokens)
-        self.likelihood_samples = (
+        self.likelihood_time_samples = (
             None
-            if likelihood_samples is None
-            else positive_int("likelihood_samples", likelihood_samples)
+            if likelihood_time_samples is None
+            else positive_int("likelihood_time_samples", likelihood_time_samples)
         )
         self.likelihood_replicates = positive_int(
             "likelihood_replicates", likelihood_replicates
@@ -160,7 +162,7 @@ class HarnessLM(LM):
         self.max_length: int | None = None if limit is None else int(limit)
         if sampler is not None:
             sampler.check(model)
-        if self.likelihood_samples is not None:
+        if self.likelihood_time_samples is not None:
             check_masked_bound(model)
         self._counts = {
             "generate_until": 0,
@@ -286,14 +288,14 @@ class HarnessLM(LM):
     # --- likelihood ---
 
     def _check_likelihood(self, kind: str) -> int:
-        if self.likelihood_samples is None:
+        if self.likelihood_time_samples is None:
             raise ValueError(
                 f"{kind} requests need an estimate of the masked-diffusion bound: "
-                "pass likelihood_samples (and likelihood_replicates) to HarnessLM. "
-                "A diffusion LM has no exact log-likelihood; the estimate is of a "
-                "lower bound and is random"
+                "pass likelihood_time_samples (and likelihood_replicates) to "
+                "HarnessLM. A diffusion LM has no exact log-likelihood; the "
+                "estimate is of a lower bound and is random"
             )
-        return self.likelihood_samples
+        return self.likelihood_time_samples
 
     def _bounds(
         self, pairs: list[tuple[list[int], list[int]]], generator: torch.Generator
@@ -318,7 +320,7 @@ class HarnessLM(LM):
                 ids.to(self._device),
                 valid.to(self._device),
                 target_mask=target_mask.to(self._device),
-                num_samples=samples,
+                num_time_samples=samples,
                 num_replicates=self.likelihood_replicates,
                 generator=generator,
             )
@@ -413,11 +415,11 @@ class HarnessLM(LM):
     def get_model_info(self) -> dict[str, Any]:
         """The settings for the harness results (``results["config"]``)."""
         likelihood = None
-        if self.likelihood_samples is not None:
+        if self.likelihood_time_samples is not None:
             likelihood = {
                 "estimate": "negative masked-diffusion NELBO (a lower bound on the "
                 "log-likelihood, Monte Carlo)",
-                "num_samples": self.likelihood_samples,
+                "num_time_samples": self.likelihood_time_samples,
                 "num_replicates": self.likelihood_replicates,
                 "greedy_flag": "not computed; always False",
             }

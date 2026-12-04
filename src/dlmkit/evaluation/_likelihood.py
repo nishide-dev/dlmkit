@@ -56,7 +56,7 @@ class LikelihoodBound:
             target token of the sequence, averaged over the replicates.
         tokens_per_sequence: ``[B]`` int64, the target tokens of each row.
         num_tokens: The target tokens of the batch.
-        num_samples: The strata (time draws) per replicate.
+        num_time_samples: The strata (time draws) per replicate.
         t_min: The lower cut-off of the times (0 for the bound).
     """
 
@@ -67,7 +67,7 @@ class LikelihoodBound:
     per_sequence: Tensor
     tokens_per_sequence: Tensor
     num_tokens: int
-    num_samples: int
+    num_time_samples: int
     t_min: float
 
     @property
@@ -105,7 +105,7 @@ class LikelihoodBound:
         names say ``truncated`` and there is no perplexity bound."""
         common = {
             "num_replicates": int(self.replicates.numel()),
-            "num_samples": self.num_samples,
+            "num_time_samples": self.num_time_samples,
             "num_tokens": self.num_tokens,
             "t_min": self.t_min,
         }
@@ -210,8 +210,10 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
     return process
 
 
-def stratified_times(offsets: Tensor, k: int, num_samples: int, t_min: float) -> Tensor:
-    """The times of stratum ``k`` of ``num_samples`` from offsets in ``[0, 1)``.
+def stratified_times(
+    offsets: Tensor, k: int, num_time_samples: int, t_min: float
+) -> Tensor:
+    """The times of stratum ``k`` of ``num_time_samples`` from offsets in ``[0, 1)``.
 
     Stratum ``k`` is ``(1 - (k + 1) / K, 1 - k / K]`` of the unit interval,
     mapped onto ``(t_min, 1]``. The time is built from the distance above the
@@ -223,8 +225,8 @@ def stratified_times(offsets: Tensor, k: int, num_samples: int, t_min: float) ->
     reach ``t_min`` itself, where the weight is finite).
     """
     offsets = offsets.to(torch.float64)
-    lower = 1.0 - (k + 1) / num_samples
-    unit = lower + (1.0 - offsets) / num_samples
+    lower = 1.0 - (k + 1) / num_time_samples
+    unit = lower + (1.0 - offsets) / num_time_samples
     t = t_min + (1.0 - t_min) * unit
     # The smallest time, 2^-53 / K, is a normal float32 number (for any K
     # below 2^70), so the rounding to float32 keeps it positive; rounding
@@ -246,7 +248,7 @@ def masked_diffusion_nelbo(
     attention_mask: Tensor | None = None,
     *,
     target_mask: Tensor | None = None,
-    num_samples: int,
+    num_time_samples: int,
     num_replicates: int = 4,
     generator: torch.Generator,
     t_min: float = 0.0,
@@ -266,7 +268,7 @@ def masked_diffusion_nelbo(
     ``-log p(targets | context)``, the form of prompt-completion training.
 
     Estimator. ``R = num_replicates`` independent replicates, each a
-    stratified estimate over ``K = num_samples`` strata of the time: for
+    stratified estimate over ``K = num_time_samples`` strata of the time: for
     stratum ``k`` and each sequence, ``v ~ U[0, 1)`` in float64 and ``t =
     t_min + (1 - t_min)(1 - (k + v) / K)``, built as the distance above the
     stratum's lower end so that ``t > 0`` (:func:`stratified_times`); the
@@ -313,7 +315,7 @@ def masked_diffusion_nelbo(
         attention_mask: ``[B, L]``, True (or 1) at valid positions.
         target_mask: ``[B, L]``, True at the positions to score; the other
             valid positions are context. By default every valid position.
-        num_samples: ``K``, the strata per replicate, at least 1.
+        num_time_samples: ``K``, the strata per replicate, at least 1.
         num_replicates: ``R``, the independent replicates, at least 1 (at
             least 2 for a standard error).
         generator: The generator of every random number, on the device of
@@ -332,7 +334,7 @@ def masked_diffusion_nelbo(
     from dlmkit.samplers.base import same_device
 
     process = check_masked_bound(model)
-    num_samples = _positive_int("num_samples", num_samples)
+    num_time_samples = _positive_int("num_time_samples", num_time_samples)
     num_replicates = _positive_int("num_replicates", num_replicates)
     if not 0.0 <= float(t_min) < 1.0:
         raise ValueError(f"t_min must be in [0, 1), got {t_min!r}")
@@ -377,14 +379,14 @@ def masked_diffusion_nelbo(
         with torch.no_grad():
             for r in range(num_replicates):
                 offsets = torch.rand(
-                    num_samples,
+                    num_time_samples,
                     batch,
                     dtype=torch.float64,
                     device=input_ids.device,
                     generator=generator,
                 )
-                for k in range(num_samples):
-                    t = stratified_times(offsets[k], k, num_samples, low)
+                for k in range(num_time_samples):
+                    t = stratified_times(offsets[k], k, num_time_samples, low)
                     state = corrupt(
                         input_ids, t, attention_mask=valid, generator=generator
                     ).state
@@ -402,7 +404,7 @@ def masked_diffusion_nelbo(
                         log_probs, input_ids, state.x, process.mask_token_id, target
                     )
                     contribution = (weight * nll).to(device="cpu", dtype=torch.float64)
-                    values[r] += contribution * ((1 - low) / num_samples)
+                    values[r] += contribution * ((1 - low) / num_time_samples)
     finally:
         for module, training in modes:
             module.train(training)
@@ -421,6 +423,6 @@ def masked_diffusion_nelbo(
         per_sequence=per_sequence,
         tokens_per_sequence=tokens_per_sequence.to(torch.int64),
         num_tokens=num_tokens,
-        num_samples=num_samples,
+        num_time_samples=num_time_samples,
         t_min=low,
     )

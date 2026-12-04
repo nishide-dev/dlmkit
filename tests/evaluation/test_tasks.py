@@ -242,8 +242,10 @@ def test_the_built_in_tasks_are_registered() -> None:
     assert {"sudoku_infilling", "unconditional_generation"} <= set(registered_tasks())
     assert task_class("sudoku_infilling") is SudokuInfilling
     assert task_class("unconditional_generation") is UnconditionalGeneration
-    with pytest.raises(KeyError, match="no task"):
+    with pytest.raises(ValueError, match="no task"):
         task_class("no_such_task")
+    with pytest.raises(ValueError, match="no task"):
+        make_task("no_such_task")
 
 
 class Echo(GenerationTask):
@@ -275,6 +277,14 @@ def test_a_users_task_is_registered_and_run() -> None:
         register_task("sudoku_infilling")(type("Mine", (Echo,), {}))
     with pytest.raises(TypeError):
         register_task("test_not_a_task")(object)  # ty: ignore[invalid-argument-type]  # the refused case
+    # One class, one name: a second name is refused and the first one kept,
+    # as in the component registry.
+    with pytest.raises(ValueError, match="already registered as 'test_echo'"):
+        register_task("test_echo_alias")(Echo)
+    assert Echo.name == "test_echo"
+    assert "test_echo_alias" not in registered_tasks()
+    with pytest.raises(ValueError, match="no task"):
+        task_class("test_echo_alias")
 
     model = object()
 
@@ -299,6 +309,25 @@ def test_a_users_task_is_registered_and_run() -> None:
     assert result.metrics == {"first": 4.0}  # rows start at 0, 4, 8
     assert result.conditions["sampler"]["class"].endswith(".Uniform")
     assert result.conditions["task"]["name"] == "test_echo"
+
+
+@pytest.mark.parametrize("name", ["", None, 3])
+def test_an_invalid_task_name_is_a_type_error(name: object) -> None:
+    # The convention of the component registry for the same mistake.
+    with pytest.raises(TypeError, match="non-empty str"):
+        register_task(name)  # ty: ignore[invalid-argument-type]  # the refused case
+    from dlmkit.registry import register
+
+    with pytest.raises(TypeError, match="non-empty str"):
+        register(name)  # ty: ignore[invalid-argument-type]  # the refused case
+
+
+def test_a_subclass_of_a_registered_task_has_its_own_name() -> None:
+    base = register_task("test_echo_base")(type("Base", (Echo,), {}))
+    sub = register_task("test_echo_sub")(type("Sub", (base,), {}))
+    assert (base.name, sub.name) == ("test_echo_base", "test_echo_sub")
+    assert task_class("test_echo_base") is base
+    assert task_class("test_echo_sub") is sub
 
 
 @pytest.mark.parametrize(

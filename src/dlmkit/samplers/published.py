@@ -81,6 +81,20 @@ def _layout(
     return block, length, num_blocks, num_steps // num_blocks
 
 
+def _check_llada_canvas(
+    canvas: Canvas, block_length: int | None, num_steps: int
+) -> None:
+    """The same number of free positions in every row, a whole number of
+    blocks of them, and a whole number of steps per block.
+
+    Raises:
+        ValueError: If one of them does not hold.
+    """
+    num_free = canvas.num_free()
+    free = torch.ones(1, num_free, dtype=torch.bool)
+    _layout(free, block_length, num_steps)
+
+
 def _free_positions(canvas: Canvas, like: Tensor) -> Tensor:
     """``[B, L]`` bool: the positions the canvas leaves to generate."""
     if canvas.prompt_mask is None:
@@ -187,7 +201,11 @@ class LLaDASampler(Sampler):
             to generate; ``None`` for one block.
         temperature: Sampling temperature, 0 for the argmax.
         remasking: ``"low_confidence"`` or ``"random"``.
-        cfg_scale: Classifier-free guidance scale, 0 for none.
+        cfg_scale: Classifier-free guidance scale, 0 for none: the logits
+            are ``u + (cfg_scale + 1)(c - u)`` for the conditional ``c`` and
+            unconditional ``u`` logits. Not interchangeable with
+            ``ELFSampler``'s ``guidance_scale``, a learned input of ELF's
+            network.
 
     Raises:
         TypeError, ValueError: For an option out of range; when sampling
@@ -197,6 +215,7 @@ class LLaDASampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("logits",)
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(
@@ -220,6 +239,19 @@ class LLaDASampler(Sampler):
         self.remasking: Literal["low_confidence", "random"] = remasking
         self.cfg_scale = _nonnegative("cfg_scale", cfg_scale)
 
+    def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
+        """The base checks, then LLaDA's layout: the same number of positions
+        to generate in every row, a whole number of blocks of
+        ``block_length`` of them, and a whole number of steps per block.
+
+        Raises:
+            ValueError: If the layout does not divide, or as
+                :meth:`Sampler.check_canvas`.
+            IncompatibleComponentsError: As :meth:`Sampler.check_canvas`.
+        """
+        super().check_canvas(model, canvas)
+        _check_llada_canvas(canvas, self.block_length, self.num_steps)
+
     def generate(
         self,
         model: SamplingModel,
@@ -229,7 +261,6 @@ class LLaDASampler(Sampler):
     ) -> SamplerOutput:
         process = cast(HasMaskingSchedule, model.process)
         mask_token_id = process.mask_token_id
-        canvas.num_free()  # the same number in every sequence
         x = canvas.place(
             model.process.sample_prior(
                 (canvas.batch_size, canvas.seq_len),
@@ -294,6 +325,7 @@ class LLaDAScheduler(BoundScheduler):
 
     prediction = "logits"
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(self, sampler: LLaDASampler, model: SamplingModel) -> None:
@@ -305,6 +337,24 @@ class LLaDAScheduler(BoundScheduler):
         self._block = torch.empty(0, dtype=torch.long)
         self._counts = torch.empty(0, dtype=torch.long)
         self._per_block = 1
+
+    def check_canvas(
+        self,
+        model: SamplingModel,
+        canvas: Canvas,
+        *,
+        num_inference_steps: int | None = None,
+    ) -> None:
+        """The sampler's checks of :meth:`LLaDASampler.check_canvas`, with
+        ``num_inference_steps`` (the generic loop's) in place of the
+        sampler's number of steps when given."""
+        Sampler.check_canvas(self.settings, model, canvas)
+        steps = (
+            self.settings.num_steps
+            if num_inference_steps is None
+            else positive_int("num_inference_steps", num_inference_steps)
+        )
+        _check_llada_canvas(canvas, self.settings.block_length, steps)
 
     def set_timesteps(
         self,
@@ -493,6 +543,7 @@ class DreamSampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("logits",)
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(
@@ -633,6 +684,7 @@ class DreamScheduler(BoundScheduler):
 
     prediction = "logits"
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(self, sampler: DreamSampler, model: SamplingModel) -> None:

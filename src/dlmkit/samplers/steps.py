@@ -21,10 +21,12 @@ from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.samplers.base import (
+    Canvas,
     SamplerOutput,
     SamplingModel,
     check_generator,
     check_length,
+    check_padding,
     check_prompt,
     make_canvas,
     predicted,
@@ -105,6 +107,15 @@ class StepScheduler(Protocol):
       checks here that it is given that model: the built-in step forms are
       bound to the model ``sampler.scheduler(model)`` built them for and
       refuse any other with ``ValueError``.
+    - ``check_canvas(model, canvas)``: refuse a canvas the scheduler cannot
+      fill, before any draw or model call (the generic loop passes its
+      ``num_inference_steps`` when the method takes that keyword). The
+      built-in step forms run their sampler's
+      :meth:`~dlmkit.samplers.Sampler.check_canvas`.
+    - ``supports_padding``: whether the loop takes padding with this
+      scheduler; when the scheduler does not set it, the loop takes padding
+      for a scheduler that declares ``supports_prompt`` (it keeps padding
+      fixed and passes the mask to the model itself).
     - ``supports_prompt = True``: the scheduler keeps fixed positions. An
       object that does not declare it takes no prompt
       (``IncompatibleComponentsError``). The built-in step forms of
@@ -153,11 +164,12 @@ class StepSampler:
     runs under :func:`~dlmkit.samplers.sampling_mode`.
 
     Before any model call it checks the arguments and the generator as every
-    sampler does, calls the scheduler's ``check(model)`` when it has one, and
+    sampler does, calls the scheduler's ``check(model)`` when it has one,
     rejects (``IncompatibleComponentsError``) a model whose parameterization
-    does not provide the scheduler's ``prediction``, and a prompt given to a
-    scheduler that does not declare ``supports_prompt`` or on a process that
-    is not absorbing.
+    does not provide the scheduler's ``prediction``, and checks the canvas
+    (:meth:`check_canvas`, which rejects a prompt given to a scheduler that
+    does not declare ``supports_prompt`` or on a process that is not
+    absorbing, and asks the scheduler's own ``check_canvas``).
 
     The scheduler is used, not copied: it holds the state of one run, so one
     ``StepSampler`` runs one call at a time, and two of them must not share a
@@ -182,6 +194,17 @@ class StepSampler:
         (``supports_prompt``), so that the loop can be inspected like a
         sampler that owns its loop."""
         return bool(getattr(self.scheduler, "supports_prompt", False))
+
+    @property
+    def supports_padding(self) -> bool:
+        """Whether the loop takes padding: the scheduler's declaration
+        (``supports_padding``), or, for a scheduler that declares
+        ``supports_prompt`` only, True, since the loop itself keeps padding
+        fixed and passes the mask to the model."""
+        declared = getattr(self.scheduler, "supports_padding", None)
+        if declared is not None:
+            return bool(declared)
+        return self.supports_prompt
 
     @property
     def fixed_by_position(self) -> bool:
@@ -211,6 +234,35 @@ class StepSampler:
                 f"{type(model.parameterization).__name__} provides "
                 f"{', '.join(provides) if provides else 'no field'}"
             )
+
+    def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
+        """Check that the loop can fill ``canvas`` for ``model``, without
+        drawing a random number or calling the model (see
+        :meth:`dlmkit.samplers.Sampler.check_canvas`): the length bound of the
+        model's network, the prompt and its padding against the scheduler's
+        declarations, the same number of free positions in every row when
+        the scheduler's ``set_timesteps`` takes ``num_positions``, and last
+        the scheduler's own ``check_canvas(model, canvas)`` when it has one
+        (given the loop's ``num_inference_steps`` when it takes that keyword).
+        :meth:`sample` calls it before any model call.
+
+        Raises:
+            ValueError: For a canvas the loop or its scheduler cannot fill.
+            IncompatibleComponentsError: If the canvas has a prompt that the
+                scheduler or the model's process cannot keep.
+        """
+        scheduler = self.scheduler
+        check_length(model, canvas)
+        check_prompt(scheduler, model, canvas)
+        check_padding(self, canvas)
+        if "num_positions" in inspect.signature(scheduler.set_timesteps).parameters:
+            canvas.num_free()
+        check = getattr(scheduler, "check_canvas", None)
+        if callable(check):
+            options: dict[str, Any] = {}
+            if "num_inference_steps" in inspect.signature(check).parameters:
+                options["num_inference_steps"] = self.num_inference_steps
+            check(model, canvas, **options)
 
     def sample(
         self,
@@ -243,11 +295,10 @@ class StepSampler:
             device=device,
             attention_mask=attention_mask,
         )
-        check_length(model, canvas)
         check_generator(generator, device)
         scheduler = self.scheduler
         self.check(model)
-        check_prompt(scheduler, model, canvas)
+        self.check_canvas(model, canvas)
         field = getattr(scheduler, "prediction", "log_probs")
         options: dict[str, Any] = {}
         accepted = inspect.signature(scheduler.set_timesteps).parameters
@@ -377,6 +428,19 @@ class BoundScheduler:
                 "step form for this one with sampler.scheduler(model)"
             )
         self.sampler.check(model)
+
+    def check_canvas(
+        self,
+        model: SamplingModel,
+        canvas: Canvas,
+        *,
+        num_inference_steps: int | None = None,
+    ) -> None:
+        """The sampler's :meth:`~dlmkit.samplers.Sampler.check_canvas`, which
+        the generic loop calls before any model call; a step form whose
+        layout depends on the number of steps overrides it to use
+        ``num_inference_steps`` (the generic loop's) when given."""
+        self.sampler.check_canvas(model, canvas)
 
     def begin(self) -> Any:
         """Start a run: check the bound model and return it (the first thing
