@@ -53,6 +53,11 @@ class DiffusionLanguageModelOutput(ModelOutput):
         log_probs: Log-probabilities over clean tokens, ``[B, L, V]``.
         x0: The predicted clean continuous state, ``[B, L, D]``.
         log_score: The log-score, ``[B, L, V]``.
+        logits: The network's raw logits over clean tokens, ``[B, L, V]``, in
+            the network's dtype, when the parameterization provides them (the
+            softmax parameterization of the LLaDA and Dream presets);
+            ``None`` otherwise. It is the field that transformers' models
+            name ``logits``.
     """
 
     loss: Tensor | None = None
@@ -60,6 +65,7 @@ class DiffusionLanguageModelOutput(ModelOutput):
     log_probs: Tensor | None = None
     x0: Tensor | None = None
     log_score: Tensor | None = None
+    logits: Tensor | None = None
 
 
 def _total_noise(process: object, t: Tensor) -> tuple[Tensor, Tensor]:
@@ -567,6 +573,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             log_probs=prediction.log_probs,
             x0=prediction.x0,
             log_score=prediction.log_score,
+            logits=prediction.logits,
         )
 
 

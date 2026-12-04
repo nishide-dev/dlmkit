@@ -316,12 +316,35 @@ def test_forward_with_timesteps_is_the_prediction(name: str) -> None:
             out = model(latents=x, timesteps=t, **extra)
     with torch.no_grad():
         prediction = model.predict(state)
-    for field in ("log_probs", "x0", "log_score"):
+    for field in ("log_probs", "x0", "log_score", "logits"):
         expected = getattr(prediction, field)
         actual = getattr(out, field)
         assert (actual is None) == (expected is None), field
         if expected is not None:
             assert torch.equal(actual, expected), field
+
+
+@pytest.mark.parametrize(
+    ("parameterization", "has_logits"), [("softmax", True), ("subs", False)]
+)
+def test_the_prediction_has_logits_when_the_parameterization_gives_them(
+    parameterization: str, has_logits: bool
+) -> None:
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).eval()
+    model.swap(parameterization={"type": parameterization})
+    x = torch.randint(0, 63, (3, 12), generator=torch.Generator().manual_seed(0))
+    t = torch.tensor([0.2, 0.5, 0.9])
+    with torch.no_grad():
+        out = model(input_ids=x, timesteps=t)
+        raw = model.network(input_ids=x, timesteps=t).logits
+    if has_logits:
+        # The network's raw output, as transformers' models give ``logits``.
+        assert out.logits is not None
+        assert torch.equal(out.logits, raw)
+        assert out["logits"] is out.logits
+    else:
+        assert out.logits is None
+        assert "logits" not in out
 
 
 def test_predict_refuses_a_state_the_network_cannot_read() -> None:
