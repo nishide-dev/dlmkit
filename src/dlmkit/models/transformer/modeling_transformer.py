@@ -24,7 +24,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from dlmkit.models._layers import ZeroLinear, bool_mask
+from dlmkit.models._layers import ZeroLinear, bool_mask, input_dtype
 from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 
@@ -148,9 +148,7 @@ class TransformerBackbone(nn.Module):
     def forward(
         self, h: Tensor, t: Tensor, attention_mask: Tensor | None = None
     ) -> Tensor:
-        first = self.time_mlp[0]
-        assert isinstance(first, nn.Linear)
-        features = _time_features(t, self.hidden_size).to(first.weight.dtype)
+        features = _time_features(t, self.hidden_size).to(input_dtype(self.time_mlp[0]))
         # SiLU before every adaLN regression, as in DiT; computed once and shared.
         cond = F.silu(self.time_mlp(features))
         angles = _rotary_angles(h.shape[1], self.head_dim, h.device)

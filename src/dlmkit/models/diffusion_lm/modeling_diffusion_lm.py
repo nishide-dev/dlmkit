@@ -186,6 +186,12 @@ class DiffusionLMModel(PreTrainedModel):
     config_class = DiffusionLMConfig
     config: DiffusionLMConfig
     main_input_name = "input_ids"
+    # transformers' Trainer passes `num_items_in_batch` to a forward that takes
+    # **kwargs when the batch has labels; the extra keywords of this forward
+    # are the fields of a prediction's state, and the loss is normalised per
+    # target token of the batch, so Trainer scales it for gradient
+    # accumulation itself.
+    accepts_loss_kwargs = False
 
     network: PreTrainedModel
     representation: PreTrainedModel | None
@@ -266,10 +272,31 @@ class DiffusionLMModel(PreTrainedModel):
         revision of this checkpoint, and a referenced part has its own). With
         ``output_loading_info=True`` the result is ``(model, loading_info)``,
         as transformers returns it.
+
+        With a ``device_map``, accelerate attaches a hook to every child
+        module that moves the module's inputs to its device. The components
+        without weights (``process``, ``parameterization``, ``objective``)
+        receive the model itself as an input, which cannot be moved while
+        parts are offloaded, and have nothing to place; their hooks are
+        removed.
         """
         model, info = load_with_info(super().from_pretrained, args, kwargs)
         model._load_references(info["missing_keys"], hub_options(kwargs))
+        model._remove_component_hooks()
         return (model, info) if kwargs.get("output_loading_info") else model
+
+    def _remove_component_hooks(self) -> None:
+        hooked = [
+            module
+            for module in (getattr(self, name) for name in COMPONENTS)
+            if hasattr(module, "_hf_hook")
+        ]
+        if hooked:
+            # Only a model dispatched by accelerate has hooks.
+            from accelerate.hooks import remove_hook_from_module
+
+            for module in hooked:
+                remove_hook_from_module(module, recurse=True)
 
     def _load_references(
         self, missing_keys: Collection[str], options: dict[str, Any]

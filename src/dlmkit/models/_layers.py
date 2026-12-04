@@ -72,6 +72,16 @@ def reset_module(module: nn.Module) -> None:
         reset()
 
 
+def input_dtype(layer: nn.Module) -> torch.dtype:
+    """The dtype in which a layer's input is given: the dtype of its weight,
+    or float32 when the weight is not floating point (a quantized layer,
+    such as bitsandbytes' 8-bit and 4-bit ones, which stores its weight as
+    integers and casts its input itself)."""
+    weight = getattr(layer, "weight", None)
+    dtype = weight.dtype if isinstance(weight, Tensor) else torch.float32
+    return dtype if dtype.is_floating_point else torch.float32
+
+
 def linear_float32(layer: nn.Linear, x: Tensor) -> Tensor:
     """``layer`` applied to ``x``, as a float32 result.
 
@@ -82,11 +92,7 @@ def linear_float32(layer: nn.Linear, x: Tensor) -> Tensor:
     for bit); with bf16 or fp16 parameters it is computed in that dtype and
     the result is upcast to float32.
     """
-    weight = getattr(layer, "weight", None)
-    dtype = weight.dtype if isinstance(weight, Tensor) else torch.float32
-    if not dtype.is_floating_point:
-        dtype = torch.float32
-    return layer(x.to(dtype)).float()
+    return layer(x.to(input_dtype(layer))).float()
 
 
 def bool_mask(attention_mask: Tensor | None) -> Tensor | None:
