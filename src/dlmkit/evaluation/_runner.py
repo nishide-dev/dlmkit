@@ -7,7 +7,7 @@ import json
 import platform
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import torch
 from torch import Tensor
@@ -25,12 +25,15 @@ from dlmkit.evaluation._tasks import (
     TaskScores,
 )
 
+if TYPE_CHECKING:
+    from dlmkit.samplers.base import SamplingModel
+
 
 class _Sampler(Protocol):
     # ``attention_mask`` is passed only for a batch with padding.
     def sample(
         self,
-        model: Any,
+        model: "SamplingModel",
         *,
         batch_size: int | None = None,
         seq_len: int | None = None,
@@ -277,7 +280,7 @@ def _calls(
 
 
 def _preflight(
-    model: Any,
+    model: "SamplingModel",
     sampler: object,
     calls: Sequence[_Call],
     generator: torch.Generator,
@@ -315,7 +318,7 @@ def _preflight(
 
 
 def evaluate(
-    model: Any,
+    model: "SamplingModel",
     task: Task,
     *,
     generator: torch.Generator,

@@ -72,11 +72,20 @@ def test_required_dependencies_each_have_one_lower_bound() -> None:
         assert re.fullmatch(r"[A-Za-z0-9_.-]+>=[^,;\s]+", dependency), dependency
 
 
+def test_an_alias_extra_installs_its_target() -> None:
+    extras = _project()["optional-dependencies"]
+    assert _optional.EXTRA_ALIASES == {"eval": "lm-eval"}
+    for alias, target in _optional.EXTRA_ALIASES.items():
+        assert target in extras
+        assert extras[alias] == [f"dlmkit[{target}]"]
+
+
 def test_optional_libraries_match_the_extras() -> None:
     extras = _project()["optional-dependencies"]
     declared = {
         (_name(requirement), extra)
         for extra, requirements in extras.items()
+        if extra not in _optional.EXTRA_ALIASES
         for requirement in requirements
     }
     registered = {

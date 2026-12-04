@@ -53,6 +53,11 @@ class DiffusionLanguageModelOutput(ModelOutput):
         log_probs: Log-probabilities over clean tokens, ``[B, L, V]``.
         x0: The predicted clean continuous state, ``[B, L, D]``.
         log_score: The log-score, ``[B, L, V]``.
+        logits: The network's raw logits over clean tokens, ``[B, L, V]``, in
+            the network's dtype, when the parameterization provides them (the
+            softmax parameterization of the LLaDA and Dream presets);
+            ``None`` otherwise. It is the field that transformers' models
+            name ``logits``.
     """
 
     loss: Tensor | None = None
@@ -60,6 +65,7 @@ class DiffusionLanguageModelOutput(ModelOutput):
     log_probs: Tensor | None = None
     x0: Tensor | None = None
     log_score: Tensor | None = None
+    logits: Tensor | None = None
 
 
 def _total_noise(process: object, t: Tensor) -> tuple[Tensor, Tensor]:
@@ -454,8 +460,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         generator: torch.Generator | None = None,
         timesteps: Tensor | None = None,
         latents: Tensor | None = None,
+        return_dict: bool | None = None,
         **state_fields: Tensor,
-    ) -> DiffusionLanguageModelOutput:
+    ) -> DiffusionLanguageModelOutput | tuple[Tensor | dict[str, Tensor], ...]:
         """The loss on clean sequences, or the prediction for a noisy state.
 
         Training (no ``timesteps``). Three kinds of position:
@@ -494,7 +501,16 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         state the network reads as keywords (ELF: ``decode``,
         ``self_condition``, ``guidance_scale``); returns the prediction's
         fields. ``labels`` and ``generator`` belong to training and are
-        refused here.
+        refused here, so a batch from
+        :class:`~dlmkit.data.DiffusionLanguageModelCollator` (which always
+        holds ``labels``) is not unpacked into a prediction call: pass
+        ``input_ids`` or ``latents``, ``timesteps``, an optional
+        ``attention_mask`` and the state fields the network reads.
+
+        ``return_dict=False`` (or ``config.return_dict`` False, when
+        ``return_dict`` is not given) returns the output's fields that are
+        not ``None`` as a tuple, in the order of
+        :class:`DiffusionLanguageModelOutput`, as transformers' models do.
 
         Raises:
             ValueError: If both ``input_ids`` and ``latents`` are given, the
@@ -504,6 +520,29 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 context clean.
             TypeError: If extra keywords are given in training.
         """
+        output = self._forward(
+            input_ids,
+            attention_mask,
+            labels,
+            generator,
+            timesteps,
+            latents,
+            state_fields,
+        )
+        if return_dict is None:
+            return_dict = self.config.return_dict
+        return output if return_dict else output.to_tuple()
+
+    def _forward(
+        self,
+        input_ids: Tensor | None,
+        attention_mask: Tensor | None,
+        labels: Tensor | None,
+        generator: torch.Generator | None,
+        timesteps: Tensor | None,
+        latents: Tensor | None,
+        state_fields: dict[str, Tensor],
+    ) -> DiffusionLanguageModelOutput:
         if input_ids is not None and latents is not None:
             raise ValueError("give input_ids or latents, not both")
         mask = bool_mask(attention_mask)
@@ -516,7 +555,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             if given:
                 raise ValueError(
                     f"{' and '.join(given)} belong to training; a prediction "
-                    "(with timesteps) does not take them"
+                    "(with timesteps) does not take them: pass input_ids or "
+                    "latents, timesteps, an optional attention_mask and the "
+                    "state fields the network reads, without labels and "
+                    "generator (a collated training batch holds labels)"
                 )
             return self._prediction(input_ids, latents, timesteps, mask, state_fields)
         if state_fields or latents is not None:
@@ -567,6 +609,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             log_probs=prediction.log_probs,
             x0=prediction.x0,
             log_score=prediction.log_score,
+            logits=prediction.logits,
         )
 
 

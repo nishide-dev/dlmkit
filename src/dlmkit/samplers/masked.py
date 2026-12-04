@@ -7,7 +7,7 @@ are clean from the start and are never masked, so no step changes them, and
 the model sees them as context, as in training.
 """
 
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
 import torch
 from torch import Tensor
@@ -293,7 +293,9 @@ class MaskedAncestralScheduler(BoundScheduler):
         self._num_steps = 0
 
     def set_timesteps(
-        self, num_inference_steps: int | None = None, device: Any = None
+        self,
+        num_inference_steps: int | None = None,
+        device: str | torch.device | None = None,
     ) -> None:
         process = cast(HasMaskingSchedule, self.begin().process)
         self.schedule, self.mask_token_id = process.schedule, process.mask_token_id
@@ -480,7 +482,7 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
     def set_timesteps(
         self,
         num_inference_steps: int | None = None,
-        device: Any = None,
+        device: str | torch.device | None = None,
         *,
         num_positions: int | None = None,
     ) -> None:
