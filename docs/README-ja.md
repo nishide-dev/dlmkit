@@ -2,11 +2,11 @@
 
 [English](../README.md)(英語版を正とする)
 
-DLMKit は、拡散言語モデルの研究のための PyTorch のライブラリとして作っている途中である。離散(マスク、一様)の拡散と、連続(ガウス、埋め込み空間)の拡散を、同じ形で扱うことを目指す。目指す設計では、モデルは部品(前向きの過程、ネットワーク、パラメータ化、目的関数)を組み立てて作り、ほかを固定したまま、部品を1つだけ1行で差し替えられる。土台は Hugging Face のエコシステムとし、重みを持つ部分はすべて transformers の `PreTrainedModel` にする。そうすることで、保存と読み込み、Hub、PEFT、量子化、`device_map` が、ほかの transformers のモデルと同じように使え、公開されている拡散言語モデルも同じ入口から読み込めるようにする。組み立てたモデル、ネットワーク、学習(transformers の `Trainer`、Lightning、PEFT)は実装した。サンプラーと、ほかの公開モデルの移植はまだ無い([現在の状態](#現在の状態)を参照)。
+DLMKit は、拡散言語モデルの研究のための PyTorch のライブラリとして作っている途中である。離散(マスク、一様)の拡散と、連続(ガウス、埋め込み空間)の拡散を、同じ形で扱うことを目指す。目指す設計では、モデルは部品(前向きの過程、ネットワーク、パラメータ化、目的関数)を組み立てて作り、ほかを固定したまま、部品を1つだけ1行で差し替えられる。土台は Hugging Face のエコシステムとし、重みを持つ部分はすべて transformers の `PreTrainedModel` にする。そうすることで、保存と読み込み、Hub、PEFT、量子化、`device_map` が、ほかの transformers のモデルと同じように使え、公開されている拡散言語モデルも同じ入口から読み込めるようにする。組み立てたモデル、ネットワーク、サンプラー、学習(transformers の `Trainer`、Lightning、PEFT)は実装した。ほかの公開モデルの移植はまだ無い([現在の状態](#現在の状態)を参照)。
 
 ## 現在の状態
 
-プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。どれも、以前の実装の出力と CPU でビット単位で一致する。学習は、transformers の `Trainer`(派生させない)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)で行える。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。サンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)はモデルの外にあり、呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成する。どれも Diffusers のスケジューラーの形の1ステップの形を持ち、汎用のループがそれを回すと同じ結果になる。これらはすべて、以前の実装の出力とサンプルに CPU でビット単位で一致する。学習は、transformers の `Trainer`(派生させない)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)で行える。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
 
 ```python
 import torch
@@ -53,6 +53,30 @@ with tempfile.TemporaryDirectory() as directory:
     model.save_pretrained(directory)
     reloaded = DiffusionLMModel.from_pretrained(directory)
 assert reloaded.config.objective == model.config.objective
+```
+
+```python
+from dlmkit.samplers import ConfidenceUnmaskingSampler, StepSampler, default_sampler
+
+# Sample outside the model, every random number from the generator given; the
+# prompt's tokens stay fixed and the model sees them as clean context.
+sampler = ConfidenceUnmaskingSampler(num_steps=8)
+prompt = batch[:2, :4]
+out = sampler.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
+
+# The same sampler as one step in the shape of a Diffusers scheduler, driven
+# by the generic loop: the same tokens, bit for bit.
+loop = StepSampler(sampler.scheduler(model))
+again = loop.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(again.tokens, out.tokens)
+
+# The preset names its default sampler in the configuration.
+print(default_sampler(model).to_config()["type"])  # masked_ancestral
 ```
 
 ```python
@@ -167,7 +191,7 @@ print(dlmkit.__version__)
 
 ## 予定している使い方
 
-次の例は、API のうちまだ実装していない部分(サンプラー、公開モデルの移植)の、目指す形を示す。名前と引数は変わりうる。
+次の例は、API のうちまだ実装していない部分(公開モデルの移植)の、目指す形を示す。名前と引数は変わりうる。
 
 ```python planned
 import torch
@@ -178,11 +202,18 @@ from dlmkit.models import DiffusionLMModel
 model = DiffusionLMModel.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
 )
+sampler = samplers.ConfidenceUnmaskingSampler(num_steps=64)
+out = sampler.sample(
+    model,
+    prompt_ids=prompt_ids,
+    seq_len=192,
+    generator=torch.Generator().manual_seed(0),
+)
 
-# The sampler lives outside the model and takes an explicit generator.
-sampler = samplers.ConfidenceUnmasking(num_steps=64)
-generator = torch.Generator().manual_seed(0)
-out = sampler.sample(model, prompt_ids, length=128, generator=generator)
+# LoRA through PEFT, unchanged, with the port's layer names as targets.
+from peft import LoraConfig, get_peft_model
+
+model = get_peft_model(model, LoraConfig(target_modules=["q_proj", "v_proj"]))
 ```
 
 ## 文書

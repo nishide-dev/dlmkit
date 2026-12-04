@@ -9,7 +9,6 @@ Hugging Face cache layout, and the ELF files beside it). Without either, the
 tests are skipped.
 """
 
-import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -17,59 +16,18 @@ from typing import Any
 import pytest
 import torch
 
-from dlmkit.models import DiffusionLMModel, ELFRepresentation, load_published
+from dlmkit.models import DiffusionLMModel, ELFRepresentation
 from dlmkit.types import DiffusionState, ELFState
 from tests.golden import golden
+from tests.support.golden_models import WEIGHTS, published_model
 
 pytestmark = pytest.mark.golden_published
-
-WEIGHTS_VARIABLE = "DLMKIT_PUBLISHED_WEIGHTS"
-
-
-def _snapshot(repository: str, revision: str) -> str:
-    owner, name = repository.split("/")
-    return f"pretrained/models--{owner}--{name}/snapshots/{revision}"
-
-
-# Where the goldens' generator read each model's files, relative to the
-# weights directory.
-WEIGHTS = {
-    "mdlm-owt": _snapshot(
-        "kuleshov-group/mdlm-owt", "d0958fa851335ece6c15260ce0025f030673c0fb"
-    ),
-    "sedd-small": _snapshot(
-        "louaaron/sedd-small", "bf0d9f70a1617e52b452d181f6734cd7ecffc20b"
-    ),
-    "sedd-noeos-owt": _snapshot(
-        "kuleshov-group/sedd-noeos-owt", "96e01180f8b5eb37515bc052911f0c05dd7e54f4"
-    ),
-    "elf-b": "elf_weights_check/ELF-B-owt-torch-146f841/checkpoint_95085",
-}
-ELF_ENCODER = "elf_data_encoder_check/t5-small-df1b051"
-
-
-def _weights(name: str) -> Path:
-    directory = os.environ.get(WEIGHTS_VARIABLE, "")
-    if not directory:
-        pytest.skip(f"{WEIGHTS_VARIABLE} is not set (the published weights)")
-    path = Path(directory).expanduser() / WEIGHTS[name]
-    if not path.exists():
-        pytest.skip(f"{WEIGHTS[name]} is not in {WEIGHTS_VARIABLE}")
-    return path
-
-
-def _load(name: str) -> DiffusionLMModel:
-    path = _weights(name)
-    if name != "elf-b":
-        return load_published(name, path)
-    encoder = path.parents[2] / ELF_ENCODER
-    return load_published(name, path, encoder=encoder, local_files_only=True)
 
 
 @pytest.mark.parametrize("name", list(WEIGHTS))
 def test_published_weights_match(published_golden, name: str) -> None:
     recorded = published_golden(name)
-    model = _load(name)
+    model = published_model(name)
     assert not model.training
     seen: dict[str, Any] = {}
 
@@ -147,7 +105,7 @@ def test_published_weights_match(published_golden, name: str) -> None:
 
 
 def test_a_converted_model_is_saved_under_dlmkit_names(tmp_path: Path) -> None:
-    model = _load("sedd-noeos-owt")
+    model = published_model("sedd-noeos-owt")
     directory = tmp_path / "model"
     try:
         model.save_pretrained(directory)

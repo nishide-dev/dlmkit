@@ -33,6 +33,18 @@ DLMKit は、以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様�
 - 小さなモデルの 12 通りすべて: 3つの状態(`a`、`b`、`c`)のそれぞれで、背骨の入力(位置引数のすべて)と出力、ネットワークの時刻の入力(SEDD では全雑音)と生の出力、予測のすべての欄。ガウスと ELF の4通りでは表現の写像(符号化、丸めのロジットと丸め、ELF の unembedding)。記録したすべての目的関数の損失と指標(固定した生成器、学習のモード)と、その後の生成器の次の乱数。以前の実装が拒んだ目的関数(`case.json` の `incompatible`)は、`swap` が `IncompatibleComponentsError` で拒み、設定が変わらないことも確かめた。このリポジトリの固定した環境(torch 2.15.0、transformers 5.26.0)、1スレッドで、すべてビット単位で一致した。transformers 5.18.0 と torch 2.7.0(CPU 版)の使い捨ての環境では、許容誤差つきの基準で一致した。
 - 公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B): 2つの時刻のそれぞれで、背骨の入力と出力、ネットワークの時刻の入力と出力、予測。ELF-B では unembedding のロジットと、T5-small の符号化(マスクあり)も。固定した環境、1スレッドで、すべてビット単位で一致した。transformers 5.18.0 と torch 2.7.0 の環境では、許容誤差つきの基準で一致した。
 - 公開の重みとの比較は、重みと固定値のファイルがある環境でだけ動く任意のテストで、CI では動かない(重みは配布しない)。最後に手元で動かしたのは 2026 年 12 月 4 日で、環境は Python 3.11、torch 2.15.0、transformers 5.26.0(このリポジトリの固定した環境)と、使い捨ての環境の torch 2.7.0+cpu、transformers 5.18.0 である。
+- サンプルの固定値(`sample/...`)は段 3 で比べた(次の節)。
+
+### 段 3: サンプラー(2026 年 12 月)
+
+テストは `tests/samplers/test_golden_samples.py`(小さなモデル)と `tests/samplers/test_golden_published_samples.py`(公開の重み、印 `golden_published`)にある。以前の実装のサンプラーの作り方(生成のスクリプトの `sampler_candidates`)を新しい API で書き、固定値と同じ呼び方(バッチ 2、長さ 16、生成器の種 5、呼ぶ前に大域の生成器を種 0 にする)で呼んだ。以前の実装の `fixed_first_token=3` は、1トークンの接頭のプロンプト `[[3], [3]]` にした。各サンプラーを、ループを持つ形(`sampler.sample`)と、1ステップの形を汎用のループで回した形(`StepSampler(sampler.scheduler(model)).sample`)の両方で比べた。
+
+- 小さなモデルの 12 通りで記録したサンプラー 41 組のすべて: トークン、NFE、モデルを呼んだ回数、各呼び出しの時刻、連続の手法では最後の連続の状態(表現の `decode` か `unembed` に渡した状態)、その後の生成器の次の乱数と状態の SHA-256。2つの形のどちらでも、このリポジトリの固定した環境(torch 2.15.0、transformers 5.26.0)、1スレッドで、すべてビット単位で一致した。以前の実装が拒んだ 41 組は、どちらの形でも、モデルを呼ぶ前に `IncompatibleComponentsError` で拒まれた。
+- 公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)の短いサンプル(各プリセットのサンプラーで 4 ステップ、バッチ 2、長さ 32): 同じ項目が、2つの形のどちらでも、固定した環境、1スレッドでビット単位で一致した。各プリセットの既定のサンプラー(`default_sampler`)が、同じクラスであることも確かめた。最後に手元で動かしたのは 2026 年 12 月 4 日である。
+- transformers 5.18.0 と torch 2.7.0(CPU 版)の使い捨ての環境で `tests/samplers` を、公開の重みのテストを含めて動かすと、すべて通った(許容誤差つきの基準。トークンと NFE はいつも完全に一致を求める)。
+- 比較が意味を持つことの確かめ: 生成器の種を 6 にすると、トークン(離散)か最後の状態(連続)が固定値と一致しなくなった(手元で、`mdlm_ddit`、`elf`、`gaussian_transformer`、`sedd_uniform_ddit` の各1組で確かめた。ELF の小さなモデルでは、トークンは種によらず同じだったが、最後の状態は違った)。
+- レビューを受けて足した検査(1ステップの形を作ったモデルに結び付けること、汎用のループでプロンプトを置き直すこと、確信度の unmasking がパラメータ化の `zero_mask_probability` を求めること、装置の番号の比較、長さの上限)の後も、上の比較はすべてビット単位で一致した。確信度の unmasking を記録した4つの組はどれも SUBS で、この保証を持つ。テストは、記録した小さなモデルが 12 通り、サンプラーの組が 41 組、拒まれた組が 41 組、公開の重みのサンプルが 4 つあることも確かめる(記録が欠けると失敗する)。
+
 - サンプルの固定値(`sample/...`)は段 3 で比べる。
 
 ### 段 4: 学習、PEFT、`device_map`、量子化(2026 年 12 月)
@@ -43,7 +55,7 @@ DLMKit は、以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様�
 - DDP(`tests/extras/lightning/test_ddp.py`、印 `ddp`): Lightning の DDP で、CPU(gloo)の2つのプロセスが1ステップ学習する。2つのプロセスの損失は違い(別の乱数を引いた)、勾配はビット単位で同じで、各プロセスだけの勾配(同じ種で別に計算したもの)の平均と相対誤差 `1e-5` 以内で一致し、ステップの後の重みはビット単位で同じである。
 - `Trainer`(`tests/training/test_trainer.py`): 派生させずに学習でき、`save_model` の出力が `from_pretrained` で同じ重みに戻る。`StepSeedCallback` で2回の学習の重みがビット単位で一致する。プロンプトと応答の例を `DiffusionLMCollator` で詰めると、プロンプトのラベルが `-100` のバッチがモデルに渡る。
 - プロンプトと応答の形(`tests/extras/lightning/test_module.py`): 文脈の位置はきれいなままネットワークに届き、目標の位置は雑音が入る。
-- PEFT(`tests/extras/peft/test_lora.py`): LoRA だけが学習し、土台の重みは変わらない。保存したアダプターを `PeftModel.from_pretrained` で読み戻すと、損失と、固定した生成器での祖先サンプリング(サンプラーの段がまだ無いため、テストの中で `dlmkit.functional.masked.ancestral_step` を回したもの)がビット単位で一致する。`merge_and_unload` は `DiffusionLMModel` を返し、損失は統合の前と相対誤差 `1e-5` 以内で、保存して読み戻すとビット単位で一致する。
+- PEFT(`tests/extras/peft/test_lora.py`): LoRA だけが学習し、土台の重みは変わらない。保存したアダプターを `PeftModel.from_pretrained` で読み戻すと、損失と、固定した生成器での `MaskedAncestralSampler` のサンプル(`PeftModel` をそのまま渡す)がビット単位で一致する。`merge_and_unload` は `DiffusionLMModel` を返し、損失は統合の前と相対誤差 `1e-5` 以内で、保存して読み戻すとビット単位で一致する。
 - `device_map`(`tests/models/test_offload.py`): `device_map="auto"` で一部を CPU と disk に退避した MDLM と、ネットワークを disk に退避した ELF で、損失と予測がビット単位で一致する。
 - torchao(`tests/extras/torchao/`、依存のグループ `torchao`): `Int8WeightOnlyConfig` で読むと線形層の重みが torchao の int8 のテンソルになり、損失は float32 との差が `0.05` 以内である。
 - bitsandbytes(手で1回、GPU 1枚。CI では動かさない): `experiments/bitsandbytes_check.py` の結果は `docs/results/bitsandbytes-check.json` にある。環境は torch 2.15.0+cu132、transformers 5.26.0、bitsandbytes 0.50.2、peft 0.22.0。乱数の重みの小さな MDLM(語彙 512、幅 256、4 層)で、float32 の損失 6.0953 に対し、8 bit(`Linear8bitLt`)で 6.0977、4 bit(nf4、計算は bf16、`Linear4bit`)で 6.0924 だった。4 bit の上の LoRA(`prepare_model_for_kbit_training` の後)は1回の逆伝播で勾配が有限だった。最初の試行では 8 bit と 4 bit のどちらも順伝播で失敗した。DDiT の時刻の特徴を最初の線形層の重みの型(整数)に変換していたためで、重みが浮動小数点でなければ float32 を渡すように直した(`tests/models/test_quantized_layers.py`)。

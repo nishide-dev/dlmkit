@@ -1,0 +1,516 @@
+"""The base class of samplers, the call they share and its output."""
+
+import operator
+from abc import ABC, abstractmethod
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol, SupportsIndex
+
+import torch
+from torch import Tensor, nn
+from transformers.utils import ModelOutput
+
+from dlmkit._validation import positive_int
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.processes.base import GenerativeProcess
+from dlmkit.protocols import HasMaskingSchedule, check_requirements, satisfies
+from dlmkit.registry import Component
+from dlmkit.types import DiffusionState, Prediction
+
+if TYPE_CHECKING:
+    from dlmkit.samplers.steps import StepScheduler
+
+
+class SamplingModel(Protocol):
+    """What a sampler needs of the model it samples.
+
+    - ``process``: the forward process; the sampler draws the prior from it
+      and reads its schedule.
+    - ``representation``: the map between tokens and a continuous space, or
+      ``None``; continuous samplers round their final state with it.
+    - ``parameterization``: checked against the sampler's
+      ``requires_prediction`` when sampling starts.
+    - ``predict(state)``: the prediction for a state. A sampler never calls
+      the network itself.
+
+    A sampler also reads, when the model has them: ``device`` (the default
+    sampling device), ``network.vocab_size`` (the range of prompt tokens),
+    ``network.state_type`` (the ELF sampler) and the training mode of the
+    model's modules (restored after sampling).
+    """
+
+    @property
+    def process(self) -> GenerativeProcess: ...
+
+    @property
+    def representation(self) -> Any: ...
+
+    @property
+    def parameterization(self) -> object: ...
+
+    def predict(self, state: DiffusionState) -> Prediction: ...
+
+
+@dataclass
+class SamplerOutput(ModelOutput):
+    """What a sampler returns.
+
+    Attributes:
+        tokens: The sampled token ids, ``[B, L]`` long; the prompt's positions
+            hold the prompt.
+        nfe: The number of model calls (function evaluations).
+        final_state: For a continuous method, the state that was turned into
+            tokens (the input of the representation's ``decode`` or
+            ``unembed``), ``[B, L, D]``; ``None`` for a discrete method.
+    """
+
+    tokens: Tensor
+    nfe: int | None = None
+    final_state: Tensor | None = None
+
+
+@contextmanager
+def sampling_mode(model: object) -> Generator[None]:
+    """Run in eval mode without gradients, then restore each module's mode.
+
+    Samplers run their loop inside it. Unlike ``torch.inference_mode``, the
+    tensors it produces can enter autograd later, and ``torch.enable_grad()``
+    inside it turns gradients back on. A model that is not an ``nn.Module``
+    only gets ``torch.no_grad()``.
+    """
+    modes = (
+        [(module, module.training) for module in model.modules()]
+        if isinstance(model, nn.Module)
+        else []
+    )
+    if isinstance(model, nn.Module):
+        model.eval()
+    try:
+        with torch.no_grad():
+            yield
+    finally:
+        for module, training in modes:
+            module.training = training
+
+
+def sampling_device(model: object, device: torch.device | str | None) -> torch.device:
+    """The device to sample on: ``device``, or the model's ``device``, or the
+    device of its first parameter, or the CPU."""
+    if device is not None:
+        return torch.device(device)
+    found = getattr(model, "device", None)
+    if isinstance(found, torch.device):
+        return found
+    if isinstance(model, nn.Module):
+        for parameter in model.parameters():
+            return parameter.device
+    return torch.device("cpu")
+
+
+def same_device(first: torch.device, second: torch.device) -> bool:
+    """Whether two devices are the same device: the same type and index.
+
+    A CUDA device without an index is the current CUDA device; on another
+    device type a missing index is index 0 (the CPU has a single device).
+    """
+
+    def resolved(device: torch.device) -> tuple[str, int]:
+        if device.index is not None:
+            return device.type, device.index
+        if device.type == "cuda":
+            return device.type, torch.cuda.current_device()
+        return device.type, 0
+
+    return resolved(first) == resolved(second)
+
+
+def check_generator(generator: torch.Generator | None, device: torch.device) -> None:
+    """Every draw is made on the sampling device with the generator, so the
+    generator must be on that device, index included (torch would otherwise
+    fail at the first draw, after the model may have been called, or draw on
+    another device).
+
+    Raises:
+        TypeError: If ``generator`` is neither ``None`` nor a generator.
+        ValueError: If it is on another device (see :func:`same_device`).
+    """
+    if generator is None:
+        return
+    if not isinstance(generator, torch.Generator):
+        raise TypeError(
+            "generator must be a torch.Generator or None, got "
+            f"{type(generator).__name__}"
+        )
+    if not same_device(generator.device, device):
+        raise ValueError(
+            f"the generator is on {generator.device} but sampling runs on {device}; "
+            "create it there (torch.Generator(device=...)), since every draw is "
+            "made on the sampling device"
+        )
+
+
+def check_length(model: object, canvas: "Canvas") -> None:
+    """Refuse a canvas longer than the model declares it takes.
+
+    The bound is the network's ``config.max_position_embeddings`` when the
+    model has one (ELF); a model without it is not bounded here.
+
+    Raises:
+        ValueError: If ``canvas.seq_len`` is above the bound.
+    """
+    config = getattr(getattr(model, "network", None), "config", None)
+    bound = getattr(config, "max_position_embeddings", None)
+    if (
+        isinstance(bound, int)
+        and not isinstance(bound, bool)
+        and canvas.seq_len > bound
+    ):
+        raise ValueError(
+            f"seq_len {canvas.seq_len} is above the {bound} positions the model's "
+            "network takes (max_position_embeddings)"
+        )
+
+
+@dataclass(frozen=True)
+class Canvas:
+    """The sequences a sampler fills: their shape, the sampling device, and the
+    positions a prompt fixes.
+
+    Attributes:
+        batch_size: Number of sequences ``B``.
+        seq_len: Length of each sequence ``L``.
+        device: The sampling device.
+        prompt_ids: ``[B, L]`` long, the fixed tokens (read where
+            ``prompt_mask`` is True), or ``None`` without a prompt.
+        prompt_mask: ``[B, L]`` bool, True at the positions the prompt fixes,
+            or ``None`` without a prompt.
+    """
+
+    batch_size: int
+    seq_len: int
+    device: torch.device
+    prompt_ids: Tensor | None = None
+    prompt_mask: Tensor | None = None
+
+    def place(self, x: Tensor) -> Tensor:
+        """``x`` (the prior's draw) with the prompt's tokens at its positions."""
+        if self.prompt_ids is None or self.prompt_mask is None:
+            return x
+        return torch.where(self.prompt_mask, self.prompt_ids, x)
+
+    def num_free(self) -> int:
+        """The number of positions to generate in each sequence.
+
+        Raises:
+            ValueError: If the prompt fixes different numbers of positions in
+                different sequences.
+        """
+        if self.prompt_mask is None:
+            return self.seq_len
+        free = (~self.prompt_mask).sum(-1)
+        if bool((free != free[0]).any()):
+            raise ValueError(
+                "this sampler needs the same number of free positions in every "
+                f"sequence, but the prompt leaves {free.tolist()}"
+            )
+        return int(free[0])
+
+
+def make_canvas(
+    *,
+    batch_size: int | None,
+    seq_len: int | None,
+    prompt_ids: Tensor | None,
+    prompt_mask: Tensor | None,
+    device: torch.device,
+) -> Canvas:
+    """Check the arguments of ``sample`` that describe the sequences.
+
+    Without a prompt, ``batch_size`` and ``seq_len`` are required. With
+    ``prompt_ids`` alone it is a prefix ``[B, P]`` of every sequence, and
+    ``seq_len`` (required, above ``P``) is the full length. With
+    ``prompt_mask`` too, both are ``[B, L]`` and the mask is True where the
+    prompt fixes the token (the other entries of ``prompt_ids`` are not
+    read); ``seq_len`` may then be omitted. ``batch_size``, when given with a
+    prompt, must equal ``B``. Every sequence keeps at least one free position.
+
+    Raises:
+        TypeError: For a value of the wrong type or dtype.
+        ValueError: For missing, inconsistent or out-of-range values.
+    """
+    if prompt_ids is None:
+        if prompt_mask is not None:
+            raise ValueError("prompt_mask needs prompt_ids")
+        if batch_size is None or seq_len is None:
+            raise ValueError("give batch_size and seq_len, or a prompt")
+        return Canvas(
+            positive_int("batch_size", batch_size),
+            positive_int("seq_len", seq_len),
+            device,
+        )
+    if not isinstance(prompt_ids, Tensor) or prompt_ids.dtype != torch.long:
+        raise TypeError("prompt_ids must be a torch.long tensor")
+    if prompt_ids.dim() != 2:
+        raise ValueError(
+            f"prompt_ids must be [batch, length], got shape {tuple(prompt_ids.shape)}"
+        )
+    batch, length = prompt_ids.shape
+    if prompt_mask is None:
+        if seq_len is None:
+            raise ValueError(
+                "a prefix prompt (prompt_ids without prompt_mask) needs seq_len"
+            )
+        seq_len = positive_int("seq_len", seq_len)
+        if seq_len <= length:
+            raise ValueError(
+                f"seq_len {seq_len} leaves nothing to generate after a prompt of "
+                f"{length} tokens"
+            )
+        mask = torch.zeros(batch, seq_len, dtype=torch.bool, device=device)
+        mask[:, :length] = True
+        ids = torch.zeros(batch, seq_len, dtype=torch.long, device=device)
+        ids[:, :length] = prompt_ids.to(device)
+    else:
+        if not isinstance(prompt_mask, Tensor) or prompt_mask.dtype != torch.bool:
+            raise TypeError("prompt_mask must be a torch.bool tensor")
+        if prompt_mask.shape != prompt_ids.shape:
+            raise ValueError(
+                f"prompt_mask {tuple(prompt_mask.shape)} and prompt_ids "
+                f"{tuple(prompt_ids.shape)} must have the same shape"
+            )
+        if seq_len is not None and positive_int("seq_len", seq_len) != length:
+            raise ValueError(
+                f"seq_len {seq_len} differs from the prompt's length {length}"
+            )
+        seq_len = length
+        mask = prompt_mask.to(device)
+        ids = prompt_ids.to(device)
+        if bool(mask.all(-1).any()):
+            raise ValueError("the prompt fixes every position of some sequence")
+    if batch_size is not None and positive_int("batch_size", batch_size) != batch:
+        raise ValueError(f"batch_size {batch_size} differs from the prompt's {batch}")
+    if batch < 1:
+        raise ValueError("the prompt has no sequence")
+    return Canvas(batch, seq_len, device, ids, mask)
+
+
+def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
+    """Check a prompt against the model, before any model call.
+
+    The sampler (or scheduler) must declare ``supports_prompt = True``; an
+    object that does not declare it takes no prompt. A prompt fixes tokens
+    that the sampler keeps; only absorbing diffusion
+    leaves a clean token unchanged at every step, as its training leaves a
+    context position clean. The tokens must be ids of the network's
+    vocabulary (when the network declares ``vocab_size``) other than the
+    mask token's.
+
+    Raises:
+        IncompatibleComponentsError: If the sampler takes no prompt, or the
+            process does not satisfy ``HasMaskingSchedule``.
+        ValueError: If a fixed token is the mask token or outside the
+            vocabulary.
+    """
+    if canvas.prompt_ids is None or canvas.prompt_mask is None:
+        return
+    name = type(sampler).__name__
+    if not getattr(sampler, "supports_prompt", False):
+        raise IncompatibleComponentsError(f"{name} does not take a prompt")
+    process = model.process
+    if not satisfies(process, HasMaskingSchedule):
+        raise IncompatibleComponentsError(
+            f"{name} keeps a prompt fixed under absorbing diffusion only (a "
+            "process satisfying HasMaskingSchedule), but the model has "
+            f"{type(process).__name__}"
+        )
+    fixed = canvas.prompt_ids[canvas.prompt_mask]
+    if bool((fixed == process.mask_token_id).any()):
+        raise ValueError(
+            f"the prompt holds the mask token {process.mask_token_id} at a fixed "
+            "position; fixed positions hold clean tokens"
+        )
+    vocab_size = getattr(getattr(model, "network", None), "vocab_size", None)
+    if isinstance(vocab_size, SupportsIndex) and not isinstance(vocab_size, bool):
+        size = operator.index(vocab_size)
+        if bool(((fixed < 0) | (fixed >= size)).any()):
+            raise ValueError(
+                f"the prompt holds a token outside the network's vocabulary [0, {size})"
+            )
+    elif bool((fixed < 0).any()):
+        raise ValueError("the prompt holds a negative token id")
+
+
+class Sampler(Component, ABC):
+    """A generation algorithm, kept outside the model so that one trained model
+    can be sampled by several of them. It owns its loop, and its state lives
+    only inside one call.
+
+    Every sampler has the same call, :meth:`sample`: the sequences (a batch
+    size and a length, or a prompt), the generator and the device. It checks
+    the arguments and the model's components (:meth:`check`) before any model
+    call, then runs :meth:`generate` under :func:`sampling_mode`. Subclasses
+    implement ``generate``, obtain every prediction from ``model.predict`` and
+    declare what they need in the attributes below; a check that the
+    declarations cannot express goes in an override of :meth:`check` that
+    calls ``super().check(model)`` first.
+
+    Attributes:
+        requires: Capability protocols the model's process must satisfy.
+        requires_representation: Capability protocols the model's
+            representation must satisfy; a model without one fails them.
+        requires_prediction: Fields of ``Prediction`` the model's
+            parameterization must fill, as declared in its ``provides``.
+        supports_prompt: Whether :meth:`sample` takes a prompt (the samplers
+            of absorbing diffusion do).
+
+    Samplers are registered components: :func:`dlmkit.registry.to_config`
+    writes one as ``{"type": name, **arguments}``, and a model's
+    configuration can name its default sampler (:func:`default_sampler`).
+    Each built-in sampler also has a step form (:meth:`scheduler`) that the
+    generic loop :class:`~dlmkit.samplers.StepSampler` drives to the same
+    result, bit for bit.
+    """
+
+    requires: tuple[type, ...] = ()
+    requires_representation: tuple[type, ...] = ()
+    requires_prediction: tuple[str, ...] = ()
+    supports_prompt: bool = False
+
+    def check(self, model: SamplingModel) -> None:
+        """Check that ``model`` can be sampled by this sampler.
+
+        Raises:
+            IncompatibleComponentsError: If the model's components do not
+                provide what this sampler requires.
+        """
+        check_requirements(
+            self,
+            process=model.process,
+            representation=model.representation,
+            parameterization=model.parameterization,
+        )
+
+    def sample(
+        self,
+        model: SamplingModel,
+        *,
+        batch_size: int | None = None,
+        seq_len: int | None = None,
+        prompt_ids: Tensor | None = None,
+        prompt_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+        device: torch.device | str | None = None,
+    ) -> SamplerOutput:
+        """Generate sequences.
+
+        Args:
+            model: The model to sample from; its modules' training modes are
+                restored afterwards.
+            batch_size: Number of sequences (without a prompt, required).
+            seq_len: Length of each sequence (required, except with a
+                ``prompt_mask``).
+            prompt_ids: Tokens the sampler keeps fixed: a prefix ``[B, P]``,
+                or with ``prompt_mask`` the full ``[B, L]`` canvas. Only the
+                samplers of absorbing diffusion take a prompt.
+            prompt_mask: ``[B, L]`` bool, True where ``prompt_ids`` fixes the
+                token. It marks fixed positions only: every position of the
+                canvas is attended to and none is padding. For confidence
+                unmasking every row must leave the same number of positions
+                to generate. A batch of prompts of different lengths needs
+                per-row handling by the caller for now (for example one call
+                per length); there is no padding mask yet.
+            generator: The generator every random number is drawn from, on
+                the sampling device; ``None`` draws from torch's default
+                generator of that device. A fixed seed gives the same output
+                on the same device.
+            device: The sampling device; by default the model's.
+
+        Returns:
+            The tokens, the number of model calls and, for a continuous
+            method, the final continuous state.
+
+        Raises:
+            TypeError, ValueError: For invalid arguments (see
+                :func:`make_canvas`), a canvas longer than the model's network
+                declares (``max_position_embeddings``), a generator on another
+                device, or a prompt token that is the mask token or outside the
+                vocabulary; all before any random draw or model call.
+            IncompatibleComponentsError: If the model's components do not
+                provide what this sampler requires, or a prompt is given to a
+                sampler or a process that cannot keep it.
+        """
+        device = sampling_device(model, device)
+        canvas = make_canvas(
+            batch_size=batch_size,
+            seq_len=seq_len,
+            prompt_ids=prompt_ids,
+            prompt_mask=prompt_mask,
+            device=device,
+        )
+        check_length(model, canvas)
+        check_generator(generator, device)
+        self.check(model)
+        check_prompt(self, model, canvas)
+        with sampling_mode(model):
+            return self.generate(model, canvas, generator=generator)
+
+    @abstractmethod
+    def generate(
+        self,
+        model: SamplingModel,
+        canvas: Canvas,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> SamplerOutput:
+        """Generate as :meth:`sample` does, once the arguments and the model
+        have been checked; call ``sample`` rather than this method."""
+
+    def scheduler(self, model: SamplingModel) -> "StepScheduler":
+        """The step form of this sampler for ``model``: an object of the
+        one-step protocol (:class:`~dlmkit.samplers.StepScheduler`) that
+        :class:`~dlmkit.samplers.StepSampler` drives to the same result as
+        :meth:`sample`.
+
+        The model is checked first, as :meth:`sample` checks it.
+
+        Raises:
+            NotImplementedError: If the sampler has no step form (every
+                built-in sampler has one).
+        """
+        raise NotImplementedError(f"{type(self).__name__} has no step form")
+
+
+def default_sampler(model: object) -> Sampler:
+    """The sampler that the model's configuration names (``config.sampler``).
+
+    A preset stores the sampler of the method it reproduces; set another with
+    ``model.config.sampler = dlmkit.registry.to_config(sampler)``, which
+    ``save_pretrained`` saves.
+
+    Raises:
+        ValueError: If the configuration names no sampler.
+        dlmkit.registry.ComponentConfigError: If it cannot be built, or does
+            not build a sampler.
+    """
+    config = getattr(getattr(model, "config", None), "sampler", None)
+    if config is None:
+        raise ValueError(
+            "the model's configuration names no sampler (config.sampler); "
+            "build one, or set config.sampler = dlmkit.registry.to_config(sampler)"
+        )
+    return Sampler.from_config(config)
+
+
+def predicted(prediction: Prediction, field: str) -> Tensor:
+    """The field ``field`` of a prediction; the sampler's
+    ``requires_prediction`` has made sure the parameterization fills it."""
+    value = getattr(prediction, field)
+    assert value is not None  # checked by requires_prediction and predict
+    return value
+
+
+def representation_dim(model: SamplingModel) -> int:
+    """The width of the model's continuous state (its representation's
+    ``embedding_dim``)."""
+    return int(model.representation.embedding_dim)

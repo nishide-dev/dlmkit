@@ -70,6 +70,20 @@ LLaDA のネットワークのコードにはライセンスの記載が無い�
 | transformers(5.26.0、5.18.0) | `modeling_utils.py` の `post_init`、`initialize_weights`、`_init_weights`、`tie_weights`、`get_input_embeddings`、`_from_config`。`configuration_utils.py` の入れ子の設定と `to_diff_dict`、生成の引数の検査。`initialization.py`。`models/auto` の登録と `from_config`。`models/t5/modeling_t5.py` の `T5EncoderModel` の共有する重み | Apache-2.0 | リポジトリの `LICENSE` |
 | 公開の重み(上の表と下の表の5つ) | safetensors のヘッダーと、`pytorch_model.bin` と ELF-B のチェックポイントのテンソルの名前(`torch.load(weights_only=True)` で読んだ。配布元のコードは読んでいない)。T5-small の `config.json` | 下の表 | 下の表 |
 
+## サンプラーの出典(段 3)
+
+`dlmkit.samplers` のサンプラーは、以前の実装(v0.5.0、このプロジェクト自身のコード)の `samplers` から移した。1ステップの形と汎用のループは、設計の検証の試作(このプロジェクト自身のコード)を元にこのプロジェクトで書いた。1ステップの形の約束は、Diffusers のスケジューラーの慣習(`set_timesteps`、`timesteps`、`step(...).prev_sample`)を、上の「設計の検証で読んだもの」で読んだ記述に合わせたもので、Diffusers のコードは写していない(import もしない)。段 3 の作業では、以前の実装と試作のほかに新しく読んだものは無い。
+
+| サンプラー | 論文 |
+|---|---|
+| `MaskedAncestralSampler` | Sahoo et al. (2024), "Simple and Effective Masked Diffusion Language Models" |
+| `ConfidenceUnmaskingSampler` | Chang et al. (2022), "MaskGIT: Masked Generative Image Transformer"。Nie et al. (2025), "Large Language Diffusion Models" |
+| `InterpolatingAncestralSampler` | Austin et al. (2021), arXiv:2107.03006。[discrete-diffusion.md](discrete-diffusion.md) の 3.4 |
+| `AnalyticScoreSampler` | Lou, Meng, Ermon (2024), arXiv:2310.16834 の式 19(Algorithm 2)。[discrete-diffusion.md](discrete-diffusion.md) の 7.1 |
+| `GaussianAncestralSampler` | Ho et al. (2020)。Li et al. (2022) |
+| `GaussianODESampler` | Song et al. (2021) の確率流の ODE。Karras et al. (2022) の Algorithm 1(Heun)。Lipman et al. (2023) |
+| `ELFSampler` | Hu et al. (2026), "ELF: Embedded Language Flows" |
+
 ## 段 4 で読んだもの
 
 `dlmkit.training` の Lightning のモジュール、`EMACallback`、`Muon` と `muon_param_groups` は、以前の実装(v0.5.0、このプロジェクト自身のコード)の `lightning` パッケージから移した。ルートの `conftest.py` の extra のテストの見張りは、以前の実装のリポジトリのルートの `conftest.py` を簡単にしたものである。

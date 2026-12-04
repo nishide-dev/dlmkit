@@ -1,7 +1,6 @@
 """LoRA through the PEFT API on a composed model: training only the adapters,
 saving and reloading them (losses and samples bitwise equal), merging."""
 
-import itertools
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +9,9 @@ import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import Tensor
 
-from dlmkit.functional.masked import ancestral_step, unmask_probability
 from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
 
 MASK = 31
 
@@ -45,18 +45,11 @@ def loss(model: Any) -> Tensor:
     return model(input_ids=batch(), generator=torch.Generator().manual_seed(3)).loss
 
 
-@torch.no_grad()
-def sample(model: Any, *, steps: int = 4) -> Tensor:
-    """Ancestral sampling of masked diffusion from all-masked sequences."""
+def sample(model: Any) -> Tensor:
+    """Masked ancestral sampling from all-masked sequences, fixed generator."""
+    sampler = MaskedAncestralSampler(LinearTimeGrid(num_steps=4))
     generator = torch.Generator().manual_seed(4)
-    schedule = model.process.schedule
-    x = torch.full((3, 10), MASK)
-    times = torch.linspace(1.0, 0.0, steps + 1)
-    for t, s in itertools.pairwise(times):
-        log_probs = model(input_ids=x, timesteps=t.expand(3)).log_probs
-        p = unmask_probability(schedule.alpha(s), schedule.alpha(t)).expand(3)
-        x = ancestral_step(log_probs, x, p, MASK, generator=generator)
-    return x
+    return sampler.sample(model, batch_size=3, seq_len=10, generator=generator).tokens
 
 
 def trained_adapter(path: Path) -> PeftModel:
