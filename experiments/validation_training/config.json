@@ -1,0 +1,35 @@
+{
+  "seed": 0,
+  "data": {
+    "repo_id": "ardMLX/text8",
+    "revision": "cd695c9411cfd56dbb576aa3f5c5d8e48547f3c3",
+    "filename": "text8",
+    "sha256": "6e890197040d37d85beb962ae1f041ff1d9a9ca8d20c7d99c85027eebf51dca7",
+    "seq_len": 256
+  },
+  "network": {
+    "hidden_size": 512,
+    "num_layers": 8,
+    "num_heads": 8,
+    "dropout": 0.0
+  },
+  "batch_size": 256,
+  "max_steps": 8000,
+  "learning_rate": 0.0005,
+  "weight_decay": 0.0,
+  "betas": [0.9, 0.999],
+  "eps": 1e-08,
+  "warmup_steps": 1000,
+  "gradient_clip_val": 1.0,
+  "precision": "bf16-mixed",
+  "ema_decay": 0.999,
+  "val_every_n_steps": 1000,
+  "val_seed": 0,
+  "final_val_seeds": [0, 1, 2, 3, 4],
+  "log_every_n_steps": 50,
+  "sampling": {
+    "num_samples": 64,
+    "num_steps": 256,
+    "seed": 0
+  }
+}
