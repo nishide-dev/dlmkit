@@ -190,7 +190,7 @@ class _Examples(torch.utils.data.Dataset):
         return self.examples[index]
 
 
-def train(seed: int) -> None:
+def train(seed: int, max_steps: int | None = None) -> None:
     import lightning as L
     from lightning.pytorch.loggers import CSVLogger
 
@@ -227,7 +227,7 @@ def train(seed: int) -> None:
         warmup_steps=settings["warmup_steps"],
     )
     ema = EMACallback(settings["ema_decay"])
-    max_steps = settings["max_steps"]
+    max_steps = max_steps or settings["max_steps"]
     every = max_steps // settings["checkpoints"]
     directory = OUT / f"seed{seed}"
 
@@ -248,7 +248,7 @@ def train(seed: int) -> None:
     torch.set_float32_matmul_precision("high")
     trainer = L.Trainer(
         max_steps=max_steps,
-        accelerator="gpu",
+        accelerator="auto",
         devices=1,
         precision=settings["precision"],
         gradient_clip_val=settings["gradient_clip_val"],
@@ -267,6 +267,9 @@ def train(seed: int) -> None:
         {
             "seed": seed,
             "steps": trainer.global_step,
+            "max_steps": max_steps,
+            "precision": settings["precision"],
+            "puzzles": len(examples),
             "wall_seconds": wall,
             "parameters": sum(p.numel() for p in model.parameters()),
             "last_loss": float(trainer.callback_metrics["train/loss"]),
@@ -303,8 +306,12 @@ def _nfe_per_puzzle(task: SudokuInfilling, name: str) -> float:
     return sum(len(reveal_counts(n, steps)) for n in free) / len(free)
 
 
+def _device() -> torch.device:
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
 def _run(model: Any, task: SudokuInfilling, sampler: Sampler) -> dict[str, Any]:
-    device = torch.device("cuda")
+    device = _device()
     generator = torch.Generator(device).manual_seed(
         CONFIG["evaluation"]["generator_seed"]
     )
@@ -353,7 +360,7 @@ def _best(
     )
 
 
-def evaluate_seed(seed: int) -> None:
+def evaluate_seed(seed: int, records: Path = RECORDS) -> None:
     rows = subsets()
     validation = _task("train", rows["validation"])
     test = _task("test", rows["test"])
@@ -362,7 +369,9 @@ def evaluate_seed(seed: int) -> None:
     checkpoints = sorted(p.name for p in directory.glob("step*"))
     scores: dict[tuple[str, str], int] = {}
     for checkpoint in checkpoints:
-        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).cuda()
+        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).to(
+            _device()
+        )
         for name, (_, sampler) in settings.items():
             scores[checkpoint, name] = _run(model, validation, sampler)["solved_count"]
     families = {
@@ -379,12 +388,14 @@ def evaluate_seed(seed: int) -> None:
     runs = {key: key for key in {*selected.values(), *fixed.values()} if key}
     tests: dict[str, Any] = {}
     for checkpoint, name in sorted(runs):
-        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).cuda()
+        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).to(
+            _device()
+        )
         record = _run(model, test, settings[name][1])
         record["nfe_per_puzzle"] = _nfe_per_puzzle(test, name)
         tests[f"{checkpoint}/{name}"] = record
     _write(
-        RECORDS / f"seed{seed}.json",
+        records / f"seed{seed}.json",
         {
             "seed": seed,
             "training": json.loads((directory / "train.json").read_text()),
@@ -455,14 +466,20 @@ def main() -> None:
         "command", choices=["subsets", "train", "evaluate", "summarize"]
     )
     parser.add_argument("--seed", type=int)
+    parser.add_argument(
+        "--max-steps", type=int, help="override the steps (a smoke run, not a record)"
+    )
+    parser.add_argument(
+        "--records", type=Path, default=RECORDS, help="where evaluate writes its record"
+    )
     args = parser.parse_args()
     if args.command == "subsets":
         value = subsets()
         print(json.dumps({k: value[k] for k in ("rows", "files_sha256")}))
     elif args.command == "train":
-        train(args.seed)
+        train(args.seed, args.max_steps)
     elif args.command == "evaluate":
-        evaluate_seed(args.seed)
+        evaluate_seed(args.seed, args.records)
     else:
         summarize()
     sys.stdout.flush()
