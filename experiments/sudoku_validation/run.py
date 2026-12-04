@@ -328,6 +328,11 @@ def _run(model: Any, task: SudokuInfilling, sampler: Sampler) -> dict[str, Any]:
     solved = [row["solved"] for row in result.per_example]
     record = result.to_dict()
     record.pop("per_example")
+    # Record the checkpoint relative to the repository, not as a machine path.
+    model_record = record["conditions"]["model"]
+    path = Path(model_record["name_or_path"]).resolve()
+    if path.is_relative_to(ROOT):
+        model_record["name_or_path"] = str(path.relative_to(ROOT))
     record["solved_count"] = int(sum(solved))
     record["num_puzzles"] = len(solved)
     record["seconds"] = seconds
