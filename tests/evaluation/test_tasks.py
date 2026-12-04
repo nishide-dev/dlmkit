@@ -13,9 +13,9 @@ from torch import Tensor
 from dlmkit.evaluation import (
     EvaluationResult,
     GenerationRequest,
+    GenerationTask,
     ScorerPin,
     SudokuInfilling,
-    Task,
     TaskScores,
     UnconditionalGeneration,
     evaluate,
@@ -179,8 +179,8 @@ def test_sudoku_end_to_end_with_a_solving_stand_in(sampler: Any) -> None:
     model = Solver(solutions)
     result = evaluate(
         model,
-        sampler,
         task,
+        sampler=sampler,
         generator=torch.Generator().manual_seed(0),
         batch_size=4,
         keep_tokens=True,
@@ -212,8 +212,8 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
     task = make_task("sudoku_infilling", puzzles=puzzles, solutions=solutions)
     result = evaluate(
         model,
-        MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
         task,
+        sampler=MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
         generator=torch.Generator().manual_seed(2),
         keep_tokens=True,
     )
@@ -227,8 +227,8 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
     assert result.conditions["generator"]["initial_seed"] == 2
     again = evaluate(
         model,
-        MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
         task,
+        sampler=MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
         generator=torch.Generator().manual_seed(2),
         keep_tokens=True,
     )
@@ -246,7 +246,7 @@ def test_the_built_in_tasks_are_registered() -> None:
         task_class("no_such_task")
 
 
-class Echo(Task):
+class Echo(GenerationTask):
     """A user's task: generate free sequences and score their first token."""
 
     def __init__(self, count: int = 3) -> None:
@@ -294,7 +294,7 @@ def test_a_users_task_is_registered_and_run() -> None:
             return SamplerOutput(tokens=tokens, nfe=1)
 
     result = evaluate(
-        model, Uniform(), make_task("test_echo"), generator=torch.Generator()
+        model, make_task("test_echo"), sampler=Uniform(), generator=torch.Generator()
     )
     assert result.metrics == {"first": 4.0}  # rows start at 0, 4, 8
     assert result.conditions["sampler"]["class"].endswith(".Uniform")
@@ -346,7 +346,7 @@ def test_the_record_is_json() -> None:
 
 def test_batch_size_must_be_positive() -> None:
     with pytest.raises(ValueError, match="batch_size"):
-        evaluate(object(), object(), Echo(), generator=torch.Generator(), batch_size=0)  # ty: ignore[invalid-argument-type]  # never sampled
+        evaluate(object(), Echo(), generator=torch.Generator(), batch_size=0)
 
 
 # --- unconditional generation -------------------------------------------------------
@@ -388,11 +388,12 @@ def test_unconditional_generation_with_the_tiny_scorer(
         scorer=scorer,
         reduction=reduction,
         max_length=16,
+        decoding="letters a-h by id modulo 8",
     )
     result = evaluate(
         model,
-        MaskedAncestralSampler(LinearTimeGrid(3), final_step="argmax"),
         task,
+        sampler=MaskedAncestralSampler(LinearTimeGrid(3), final_step="argmax"),
         generator=torch.Generator().manual_seed(0),
         batch_size=2,
         keep_tokens=True,
@@ -406,7 +407,15 @@ def test_unconditional_generation_with_the_tiny_scorer(
         reduction=reduction,
         max_length=16,
     )
-    assert result.metrics["generative_perplexity"] == pytest.approx(expected, rel=1e-12)
+    assert expected.truncated_texts == 0 and expected.dropped_tokens == 0
+    assert result.metrics["generative_perplexity"] == pytest.approx(
+        expected.perplexity, rel=1e-12
+    )
+    assert result.metrics["truncated_texts"] == 0.0
+    assert result.metrics["dropped_tokens"] == 0.0
+    arguments = result.conditions["task"]["arguments"]
+    assert arguments["decoding"] == "letters a-h by id modulo 8"
+    assert arguments["truncation"] == "error"
     entropy = sequence_unigram_entropy(torch.tensor(result.tokens)).mean()
     assert result.metrics["entropy"] == pytest.approx(float(entropy), rel=1e-12)
     assert result.metrics["samples_without_targets"] == 0.0
@@ -425,3 +434,49 @@ def test_unconditional_generation_without_a_scorer() -> None:
     assert task.aggregate([scores]) == {"entropy": pytest.approx(math.log(2) / 2)}
     with pytest.raises(ValueError, match="decode"):
         UnconditionalGeneration(2, 4, scorer=object())
+    with pytest.raises(ValueError, match="decoding"):
+        UnconditionalGeneration(2, 4, scorer=object(), decode=_decode)
+    with pytest.raises(ValueError, match="truncation"):
+        UnconditionalGeneration(2, 4, truncation="drop")  # ty: ignore[invalid-argument-type]  # the refused value
+
+
+def _long_texts_task(truncation: Literal["error", "allow"]) -> UnconditionalGeneration:
+    # 20 tokens decode to 20 characters, more than the tiny scorer's 16.
+    return UnconditionalGeneration(
+        2,
+        20,
+        decode=_decode,
+        scorer=_tiny_scorer(),
+        max_length=16,
+        decoding="letters a-h by id modulo 8",
+        truncation=truncation,
+    )
+
+
+def test_truncated_texts_are_an_error_by_default() -> None:
+    task = _long_texts_task("error")
+    with pytest.raises(ValueError, match="truncation='allow'"):
+        task.score(task.examples(), torch.zeros(2, 20, dtype=torch.long))
+
+
+def test_allowed_truncation_is_counted() -> None:
+    task = _long_texts_task("allow")
+    scores = task.score(task.examples(), torch.zeros(2, 20, dtype=torch.long))
+    metrics = task.aggregate([scores])
+    assert metrics["truncated_texts"] == 2.0
+    assert metrics["dropped_tokens"] == 8.0
+    texts = ["a" * 20, "a" * 20]
+    with pytest.raises(ValueError, match="max_length=16"):
+        generative_perplexity(
+            task.scorer, texts, eos_targets="exclude", reduction="tokens", max_length=16
+        )
+    allowed = generative_perplexity(
+        task.scorer,
+        texts,
+        eos_targets="exclude",
+        reduction="tokens",
+        max_length=16,
+        truncation="allow",
+    )
+    assert (allowed.truncated_texts, allowed.dropped_tokens) == (2, 8)
+    assert allowed.scored_tokens == 30

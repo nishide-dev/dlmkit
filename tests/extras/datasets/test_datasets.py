@@ -68,3 +68,8 @@ def test_sudoku_from_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert seen == [{"repo_id": "org/sudoku", "revision": REVISION, "split": "test"}]
     assert [e["puzzle"] for e in task.examples()] == puzzles[:3]
+    data = task.provenance()
+    assert data["repo_id"] == "org/sudoku" and data["revision"] == REVISION
+    assert data["split"] == "test" and data["num_rows"] == 4
+    assert data["puzzle_column"] == "quizzes" and data["solution_column"] == "solutions"
+    assert data["num_examples"] == 3 and len(data["examples_sha256"]) == 64

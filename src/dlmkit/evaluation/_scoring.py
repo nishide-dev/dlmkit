@@ -35,6 +35,8 @@ class ScoredTexts:
         lengths: ``[N]`` int64 number of scorer ids after truncation.
         truncated: ``[N]`` bool, true if the text had more than
             ``max_length`` ids.
+        encoded_lengths: ``[N]`` int64 number of scorer ids before
+            truncation; ``encoded_lengths - lengths`` ids were dropped.
     """
 
     ids: Tensor
@@ -44,6 +46,7 @@ class ScoredTexts:
     count: Tensor
     lengths: Tensor
     truncated: Tensor
+    encoded_lengths: Tensor
 
 
 @contextmanager
@@ -171,6 +174,7 @@ def score_texts(
         count=mask.sum(dim=1),
         lengths=lengths,
         truncated=truncated,
+        encoded_lengths=torch.tensor([len(row) for row in encoded], dtype=torch.int64),
     )
 
 

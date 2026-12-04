@@ -7,11 +7,16 @@ import torch
 from torch import Tensor
 
 from dlmkit.evaluation._entropy import sequence_unigram_entropy
-from dlmkit.evaluation._tasks import GenerationRequest, Task, TaskScores, register_task
+from dlmkit.evaluation._tasks import (
+    GenerationRequest,
+    GenerationTask,
+    TaskScores,
+    register_task,
+)
 
 
 @register_task("unconditional_generation")
-class UnconditionalGeneration(Task):
+class UnconditionalGeneration(GenerationTask):
     """Generate ``num_samples`` sequences of ``seq_len`` tokens from nothing,
     and score them: the generative perplexity under a fixed scorer, and the
     unigram entropy of each sequence.
@@ -28,6 +33,10 @@ class UnconditionalGeneration(Task):
       :func:`dlmkit.evaluation.perplexity_from_nll` computes it.
     - ``scored_tokens`` (with a scorer): the number of scored targets; samples
       without one count in ``samples_without_targets``.
+    - ``truncated_texts`` and ``dropped_tokens`` (with a scorer): the texts
+      longer than ``max_length`` scorer ids, scored on a prefix only, and the
+      ids cut off. With ``truncation="error"`` (the default) a truncated
+      text stops the run instead.
     - ``entropy``: the mean over samples of the unigram entropy of each
       sequence's generated token ids, in nats
       (:func:`dlmkit.evaluation.sequence_unigram_entropy`).
@@ -40,12 +49,19 @@ class UnconditionalGeneration(Task):
         seq_len: The canvas length.
         decode: Turns one sequence's token ids into text (for example a
             tokenizer's ``decode``); required with a scorer.
+        decoding: A human-readable description of ``decode`` and its options
+            (for example ``"gpt2 tokenizer.decode, skip_special_tokens=False"``),
+            recorded with the result; required with a scorer, since the
+            decoding decides what the scorer sees.
         scorer: A loaded scorer (:func:`dlmkit.evaluation.load_scorer`), or
             ``None`` for the entropy only.
         eos_targets: Which end-of-text targets the scorer counts
             (``"exclude"`` or ``"first"``, see ``score_texts``).
         reduction: ``"tokens"`` or ``"samples"``.
         max_length: The scorer's truncation of each text.
+        truncation: ``"error"`` (default) or ``"allow"``: whether a text
+            longer than ``max_length`` scorer ids is an error or is scored on
+            its prefix (and counted).
     """
 
     def __init__(
@@ -58,6 +74,8 @@ class UnconditionalGeneration(Task):
         eos_targets: Literal["exclude", "first"] = "exclude",
         reduction: Literal["tokens", "samples"] = "tokens",
         max_length: int = 1024,
+        decoding: str | None = None,
+        truncation: Literal["error", "allow"] = "error",
     ) -> None:
         if (
             isinstance(num_samples, bool)
@@ -69,6 +87,17 @@ class UnconditionalGeneration(Task):
             )
         if scorer is not None and decode is None:
             raise ValueError("a scorer needs decode, to turn tokens into text")
+        if scorer is not None and (
+            not isinstance(decoding, str) or not decoding.strip()
+        ):
+            raise ValueError(
+                "a scorer needs decoding, a description of decode and its options "
+                "for the record"
+            )
+        if truncation not in ("error", "allow"):
+            raise ValueError(
+                f"truncation must be 'error' or 'allow', got {truncation!r}"
+            )
         if eos_targets not in ("exclude", "first"):
             raise ValueError(
                 f"eos_targets must be 'exclude' or 'first', got {eos_targets!r}"
@@ -85,6 +114,8 @@ class UnconditionalGeneration(Task):
         self.eos_targets = eos_targets
         self.reduction = reduction
         self.max_length = max_length
+        self.decoding = decoding
+        self.truncation = truncation
 
     def examples(self) -> list[dict[str, Any]]:
         return [{"index": i} for i in range(self.num_samples)]
@@ -99,17 +130,21 @@ class UnconditionalGeneration(Task):
         rows: list[dict[str, float]] = [{"entropy": value} for value in entropy]
         if self.scorer is None or self.decode is None:
             return TaskScores(per_example=rows)
+        from dlmkit.evaluation._perplexity import check_truncation
         from dlmkit.evaluation._scoring import score_texts
 
         texts = [self.decode(row.tolist()) for row in tokens]
         scored = score_texts(
             self.scorer, texts, max_length=self.max_length, eos_targets=self.eos_targets
         )
-        for row, nll_sum, count in zip(
-            rows, scored.nll_sum.tolist(), scored.count.tolist(), strict=True
+        check_truncation(scored, self.truncation, self.max_length)
+        dropped = (scored.encoded_lengths - scored.lengths).tolist()
+        for row, nll_sum, count, cut in zip(
+            rows, scored.nll_sum.tolist(), scored.count.tolist(), dropped, strict=True
         ):
             row["nll_sum"] = nll_sum
             row["scored_tokens"] = float(count)
+            row["dropped_tokens"] = float(cut)
         return TaskScores(per_example=rows)
 
     def aggregate(self, scores: Sequence[TaskScores]) -> dict[str, float]:
@@ -123,6 +158,10 @@ class UnconditionalGeneration(Task):
         tokens = sum(row["scored_tokens"] for row in counted)
         metrics["scored_tokens"] = tokens
         metrics["samples_without_targets"] = float(len(rows) - len(counted))
+        metrics["truncated_texts"] = float(
+            sum(row["dropped_tokens"] > 0 for row in rows)
+        )
+        metrics["dropped_tokens"] = sum(row["dropped_tokens"] for row in rows)
         if not counted:
             metrics["generative_perplexity"] = math.nan
         elif self.reduction == "tokens":
@@ -152,4 +191,6 @@ class UnconditionalGeneration(Task):
             "eos_targets": self.eos_targets,
             "reduction": self.reduction,
             "max_length": self.max_length,
+            "decoding": self.decoding,
+            "truncation": self.truncation,
         }

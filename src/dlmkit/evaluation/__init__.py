@@ -1,17 +1,22 @@
 """Evaluation of diffusion language models: tasks, a runner, metrics, a
 likelihood bound and the rules for comparing a metric with a published value.
 
-- Tasks: :class:`Task` (examples, a :class:`GenerationRequest` per example,
-  scoring), registered by name (:func:`register_task`, :func:`make_task`,
-  :func:`task_class`, :func:`registered_tasks`); built in:
-  :class:`SudokuInfilling` (``"sudoku_infilling"``) and
-  :class:`UnconditionalGeneration` (``"unconditional_generation"``).
-- :func:`evaluate` runs a task with a model, a sampler and a generator and
-  returns an :class:`EvaluationResult` with the metrics and the conditions.
+- Tasks: :class:`Task` of two kinds, :class:`GenerationTask` (a
+  :class:`GenerationRequest` per example, a sampler generates, the task
+  scores the tokens) and :class:`ModelScoringTask` (the task scores its
+  examples with the model), registered by name (:func:`register_task`,
+  :func:`make_task`, :func:`task_class`, :func:`registered_tasks`); built
+  in: :class:`SudokuInfilling` (``"sudoku_infilling"``),
+  :class:`UnconditionalGeneration` (``"unconditional_generation"``) and
+  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``).
+- :func:`evaluate` runs a task with a model, a generator and, for a
+  generation task, a sampler, and returns an :class:`EvaluationResult` with
+  the metrics and the conditions.
 - The pinned scorer: :data:`GPT2_LARGE`, :class:`ScorerPin`,
   :func:`load_scorer` (:class:`Scorer`), :func:`score_texts`
   (:class:`ScoredTexts`).
-- Metrics: :func:`generative_perplexity`, :func:`perplexity_from_nll`,
+- Metrics: :func:`generative_perplexity` (:class:`GenerativePerplexity`),
+  :func:`perplexity_from_nll`,
   :func:`unigram_entropy`, :func:`sequence_unigram_entropy`,
   :func:`frequent_word_share` (with :func:`text_words`,
   :func:`token_words`, :func:`reference_word_counts`), and the likelihood
@@ -51,8 +56,14 @@ if TYPE_CHECKING:
     from dlmkit.evaluation._likelihood import (
         masked_diffusion_nelbo as masked_diffusion_nelbo,
     )
+    from dlmkit.evaluation._likelihood_task import (
+        MaskedLikelihoodBound as MaskedLikelihoodBound,
+    )
     from dlmkit.evaluation._loading import Scorer as Scorer
     from dlmkit.evaluation._loading import load_scorer as load_scorer
+    from dlmkit.evaluation._perplexity import (
+        GenerativePerplexity as GenerativePerplexity,
+    )
     from dlmkit.evaluation._perplexity import (
         generative_perplexity as generative_perplexity,
     )
@@ -69,6 +80,8 @@ if TYPE_CHECKING:
     from dlmkit.evaluation._sudoku import generate_sudoku as generate_sudoku
     from dlmkit.evaluation._sudoku import is_solution as is_solution
     from dlmkit.evaluation._tasks import GenerationRequest as GenerationRequest
+    from dlmkit.evaluation._tasks import GenerationTask as GenerationTask
+    from dlmkit.evaluation._tasks import ModelScoringTask as ModelScoringTask
     from dlmkit.evaluation._tasks import Task as Task
     from dlmkit.evaluation._tasks import TaskScores as TaskScores
     from dlmkit.evaluation._tasks import make_task as make_task
@@ -111,6 +124,10 @@ _DEFINED_IN = {
     "generate_sudoku": "_sudoku",
     "is_solution": "_sudoku",
     "GenerationRequest": "_tasks",
+    "GenerationTask": "_tasks",
+    "ModelScoringTask": "_tasks",
+    "MaskedLikelihoodBound": "_likelihood_task",
+    "GenerativePerplexity": "_perplexity",
     "Task": "_tasks",
     "TaskScores": "_tasks",
     "make_task": "_tasks",

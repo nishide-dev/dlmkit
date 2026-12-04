@@ -12,13 +12,19 @@ generated, which is the infilling form a diffusion model can take directly.
 """
 
 import math
+import operator
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import torch
 from torch import Tensor
 
-from dlmkit.evaluation._tasks import GenerationRequest, Task, TaskScores, register_task
+from dlmkit.evaluation._tasks import (
+    GenerationRequest,
+    GenerationTask,
+    TaskScores,
+    register_task,
+)
 
 CELLS = 81
 """The cells of a 9 x 9 grid, the length of the canvas."""
@@ -106,7 +112,7 @@ def generate_sudoku(
 
 
 @register_task("sudoku_infilling")
-class SudokuInfilling(Task):
+class SudokuInfilling(GenerationTask):
     """Sudoku as fixed-position infilling, in the data convention of Ye et
     al. (2024): 81-digit puzzles with ``0`` at the empty cells.
 
@@ -155,7 +161,11 @@ class SudokuInfilling(Task):
                 raise ValueError(
                     f"{len(puzzles)} puzzles but {len(solutions)} solutions"
                 )
-        ids = [int(i) for i in digit_token_ids]
+        ids = []
+        for value in digit_token_ids:
+            if isinstance(value, bool):
+                raise TypeError(f"digit_token_ids must hold integers, got {value!r}")
+            ids.append(operator.index(value))
         if len(ids) != 9 or len(set(ids)) != 9 or min(ids) < 0:
             raise ValueError(
                 f"digit_token_ids must be nine distinct non-negative ids, got {ids}"
@@ -172,6 +182,7 @@ class SudokuInfilling(Task):
         self.solutions = solutions
         self.digit_token_ids = ids
         self._digit_of = {token: DIGITS[i] for i, token in enumerate(ids)}
+        self._source: dict[str, Any] | None = None
 
     @classmethod
     def from_dataset(
@@ -186,7 +197,12 @@ class SudokuInfilling(Task):
         mapping of column names to sequences. The default column names are
         those of the Kaggle set that Ye et al. use."""
         solutions = None if solution_column is None else list(dataset[solution_column])
-        return cls(list(dataset[puzzle_column]), solutions, **kwargs)
+        task = cls(list(dataset[puzzle_column]), solutions, **kwargs)
+        task._source = {
+            "puzzle_column": puzzle_column,
+            "solution_column": solution_column,
+        }
+        return task
 
     @classmethod
     def from_hub(
@@ -209,12 +225,27 @@ class SudokuInfilling(Task):
         from dlmkit.data import load_hub_dataset
 
         dataset = load_hub_dataset(repo_id, revision=revision, split=split)
-        return cls.from_dataset(
+        task = cls.from_dataset(
             dataset,
             puzzle_column=puzzle_column,
             solution_column=solution_column,
             **kwargs,
         )
+        task._source = {
+            "repo_id": repo_id,
+            "revision": revision,
+            "split": split,
+            "puzzle_column": puzzle_column,
+            "solution_column": solution_column,
+            "num_rows": len(dataset[puzzle_column]),
+        }
+        return task
+
+    def provenance(self) -> dict[str, Any]:
+        """The number and SHA-256 of the examples used and, for a task read
+        from a table or the Hub, its columns and (Hub) repository, revision,
+        split and number of rows read (``limit`` may use fewer)."""
+        return {**super().provenance(), **(self._source or {})}
 
     def examples(self) -> list[dict[str, Any]]:
         solutions = self.solutions or [None] * len(self.puzzles)

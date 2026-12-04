@@ -1,6 +1,7 @@
 """Perplexity from per-position negative log-likelihoods."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import torch
@@ -8,6 +9,7 @@ from torch import Tensor
 
 if TYPE_CHECKING:
     from dlmkit.evaluation._loading import Scorer
+    from dlmkit.evaluation._scoring import ScoredTexts
 
 _REDUCTIONS = ("tokens", "samples")
 
@@ -91,6 +93,44 @@ def perplexity_from_nll(nll: Tensor, mask: Tensor, reduction: str) -> Tensor:
     return result
 
 
+@dataclass(frozen=True)
+class GenerativePerplexity:
+    """What :func:`generative_perplexity` returns.
+
+    Attributes:
+        perplexity: The perplexity of the scored targets.
+        scored_tokens: The number of scored targets.
+        truncated_texts: The texts longer than ``max_length`` scorer ids,
+            scored on their first ``max_length`` ids only.
+        dropped_tokens: The scorer ids cut off by that truncation.
+        scored: The per-position scores (:class:`ScoredTexts`).
+    """
+
+    perplexity: float
+    scored_tokens: int
+    truncated_texts: int
+    dropped_tokens: int
+    scored: "ScoredTexts"
+
+
+def check_truncation(scored: "ScoredTexts", truncation: str, max_length: int) -> None:
+    """Refuse truncated texts unless ``truncation`` is ``"allow"``.
+
+    Raises:
+        ValueError: If ``truncation`` is neither ``"error"`` nor ``"allow"``,
+            or it is ``"error"`` and a text was truncated.
+    """
+    if truncation not in ("error", "allow"):
+        raise ValueError(f"truncation must be 'error' or 'allow', got {truncation!r}")
+    rows = torch.nonzero(scored.truncated).flatten().tolist()
+    if rows and truncation == "error":
+        raise ValueError(
+            f"text(s) {rows} have more than max_length={max_length} scorer ids and "
+            "would be scored on a prefix only; pass truncation='allow' to accept "
+            "that (the counts are recorded)"
+        )
+
+
 def generative_perplexity(
     scorer: "Scorer",
     texts: Sequence[str],
@@ -98,20 +138,31 @@ def generative_perplexity(
     eos_targets: Literal["exclude", "first"],
     reduction: Literal["tokens", "samples"],
     max_length: int = 1024,
-) -> float:
+    truncation: Literal["error", "allow"] = "error",
+) -> GenerativePerplexity:
     """The perplexity of generated texts under a fixed scorer.
 
     The texts are scored with :func:`dlmkit.evaluation.score_texts` (with
     ``eos_targets`` and ``max_length``) and the scored targets reduced by
     :func:`perplexity_from_nll` with ``reduction``. Nothing is dropped: a
     text without a scored target is an error for ``"samples"``, and is left
-    out of the sums (it has none) for ``"tokens"``.
+    out of the sums (it has none) for ``"tokens"``. A text longer than
+    ``max_length`` scorer ids is an error unless ``truncation="allow"``; the
+    result counts the truncated texts and the dropped ids either way.
 
     Raises:
         ValueError: As :func:`perplexity_from_nll`, naming the rows without
-            targets.
+            targets, or for a truncated text under ``truncation="error"``.
     """
     from dlmkit.evaluation._scoring import score_texts
 
     scored = score_texts(scorer, texts, max_length=max_length, eos_targets=eos_targets)
-    return float(perplexity_from_nll(scored.nll, scored.mask, reduction).item())
+    check_truncation(scored, truncation, max_length)
+    value = float(perplexity_from_nll(scored.nll, scored.mask, reduction).item())
+    return GenerativePerplexity(
+        perplexity=value,
+        scored_tokens=int(scored.count.sum()),
+        truncated_texts=int(scored.truncated.sum()),
+        dropped_tokens=int((scored.encoded_lengths - scored.lengths).sum()),
+        scored=scored,
+    )
