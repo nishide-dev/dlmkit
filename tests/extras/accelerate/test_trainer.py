@@ -249,6 +249,25 @@ def test_ema_weights_swaps_the_average_in_and_back(tmp_path: Path) -> None:
     assert same(state(trained), training)
 
 
+def test_ema_weights_restores_a_model_moved_inside_the_block(tmp_path: Path) -> None:
+    # Lightning's validate moves the model to the accelerator and back, which
+    # replaces the parameters' tensors; the training weights must still return.
+    trained = model()
+    ema = EMATrainerCallback(decay=0.5)
+    Trainer(
+        model=trained,
+        args=arguments(tmp_path, max_steps=2),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[ema],
+    ).train()
+    training = state(trained)
+    with ema.ema_weights(trained):
+        trained.to(torch.float64)
+    trained.to(torch.float32)
+    assert same(state(trained), training)
+
+
 def test_the_average_of_bf16_weights_is_kept_in_float32(tmp_path: Path) -> None:
     trained = model().to(torch.bfloat16)
     initial = state(trained)

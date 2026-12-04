@@ -134,17 +134,19 @@ class EMATrainerCallback(TrainerCallback):
     @contextmanager
     def ema_weights(self, model: nn.Module) -> Generator[None]:
         """Copy the average into ``model`` (rounded to its dtype), and the
-        training weights back on exit, also when the block raises."""
+        training weights back on exit, also when the block raises or moves
+        the model to another device or dtype."""
         if self.average is None:
             raise ValueError("there is no average before training begins")
-        state = model.state_dict()
-        training = {name: value.detach().clone() for name, value in state.items()}
+        training = {k: v.detach().clone() for k, v in model.state_dict().items()}
         with torch.no_grad():
-            for name, value in state.items():
+            for name, value in model.state_dict().items():
                 value.copy_(self.average[name])
         try:
             yield
         finally:
+            # The block may have moved the model (to another device or dtype),
+            # which replaces its tensors: copy into the current ones.
             with torch.no_grad():
-                for name, value in state.items():
+                for name, value in model.state_dict().items():
                     value.copy_(training[name])

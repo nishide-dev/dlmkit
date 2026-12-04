@@ -275,7 +275,7 @@ def generation_metrics(
     reference = reference_word_counts(corpus[start:stop].decode("ascii"))
     entropy = float(unigram_entropy(tokens.cpu(), TEXT8_VOCAB_SIZE)) / math.log(2)
     return {
-        "sampler": repr(sampler),
+        "sampler": f"MaskedAncestralSampler(LinearTimeGrid({sampling['num_steps']}))",
         "num_samples": len(texts),
         "masks_left": int((tokens == TEXT8_MASK_TOKEN_ID).sum()),
         "unigram_entropy_bits": entropy,
