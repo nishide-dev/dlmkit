@@ -383,3 +383,54 @@ def test_confidence_unmask_step_samples_tokens() -> None:
     torch.testing.assert_close(
         _token_frequencies(xs[revealed]), probs, rtol=0, atol=0.02
     )
+
+
+def test_the_margin_rule_reveals_the_largest_gaps_between_the_two_best_tokens() -> None:
+    # Position 0: 0.45 against 0.25 at most: margin 0.20.
+    # Position 1: two tokens tie at 0.5: largest probability 0.5, margin 0.
+    # Position 3: 0.4 against 0.3: margin 0.1.
+    # The largest probability ranks 1 above 0 (0.5 > 0.45); the margin ranks
+    # 0 first, then 3, then 1.
+    xt = torch.tensor([[MASK_ID, MASK_ID, 3, MASK_ID]])
+    probs = torch.zeros(1, 4, VOCAB_SIZE)
+    probs[0, 0, :5] = torch.tensor([0.45, 0.10, 0.10, 0.10, 0.25])
+    probs[0, 1, :2] = 0.5
+    probs[0, 2, 3] = 1.0
+    probs[0, 3, :3] = torch.tensor([0.4, 0.3, 0.3])
+    log_probs = subs_log_probs(probs.log(), xt, MASK_ID)
+
+    by_probability = confidence_unmask_step(log_probs, xt, 1, MASK_ID)
+    by_margin = confidence_unmask_step(log_probs, xt, 1, MASK_ID, confidence="margin")
+    two_by_margin = confidence_unmask_step(
+        log_probs, xt, 2, MASK_ID, confidence="margin"
+    )
+
+    assert (by_probability != MASK_ID).tolist() == [[False, True, True, False]]
+    assert (by_margin != MASK_ID).tolist() == [[True, False, True, False]]
+    assert (two_by_margin != MASK_ID).tolist() == [[True, False, True, True]]
+
+
+def test_the_margin_rule_draws_the_same_tokens_as_the_probability_rule() -> None:
+    # The rule chooses positions only: with every position revealed the two
+    # rules give the same tokens from the same generator.
+    xt = _all_masked(4, 6)
+    log_probs = subs_log_probs(_random_logits((4, 6)), xt, MASK_ID)
+    first = confidence_unmask_step(
+        log_probs, xt, 6, MASK_ID, generator=torch.Generator().manual_seed(3)
+    )
+    second = confidence_unmask_step(
+        log_probs,
+        xt,
+        6,
+        MASK_ID,
+        generator=torch.Generator().manual_seed(3),
+        confidence="margin",
+    )
+    assert torch.equal(first, second)
+
+
+def test_an_unknown_confidence_rule_is_refused() -> None:
+    xt = _all_masked(1, 3)
+    log_probs = subs_log_probs(_random_logits((1, 3)), xt, MASK_ID)
+    with pytest.raises(ValueError, match="confidence"):
+        confidence_unmask_step(log_probs, xt, 1, MASK_ID, confidence="entropy")  # ty: ignore[invalid-argument-type]  # a wrong value on purpose

@@ -52,6 +52,7 @@ PUBLIC = {
         "sample_exponential_race",
     },
     "dlmkit.functional.masked": {
+        "CONFIDENCE_RULES",
         "ancestral_step",
         "argmax_unmask",
         "confidence_unmask_step",

@@ -15,6 +15,7 @@ from torch import Tensor
 from dlmkit._validation import positive_int
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import (
+    CONFIDENCE_RULES,
     ancestral_step,
     argmax_unmask,
     confidence_unmask_step,
@@ -354,6 +355,14 @@ class ConfidenceUnmaskingSampler(Sampler):
     - The revealed token is drawn from the predicted distribution, not taken
       as its argmax.
 
+    ``confidence`` chooses how positions are ranked
+    (:func:`~dlmkit.functional.masked.confidence_unmask_step`): by their
+    largest probability (``"max_probability"``, the default) or by the gap
+    between their two largest probabilities (``"margin"``), the "top
+    probability" and "top probability margin" orders of Kim et al. (2025),
+    "Train for the Worst, Plan for the Best". The rule chooses positions
+    only; the tokens are drawn the same way.
+
     With exact predictions and ``num_steps`` at least the number of positions
     to generate (one position per step) the output distribution is exact: it
     is an any-order autoregressive sampler whose order depends only on the
@@ -377,10 +386,12 @@ class ConfidenceUnmaskingSampler(Sampler):
 
     Args:
         num_steps: Number of steps, an integer of at least one.
+        confidence: ``"max_probability"`` or ``"margin"``.
 
     Raises:
         TypeError: If ``num_steps`` is not an integer.
-        ValueError: If ``num_steps`` is below one.
+        ValueError: If ``num_steps`` is below one or ``confidence`` is not
+            one of the two rules.
     """
 
     requires = (HasMaskingSchedule,)
@@ -388,8 +399,18 @@ class ConfidenceUnmaskingSampler(Sampler):
     supports_prompt = True
     supports_padding = True
 
-    def __init__(self, num_steps: int) -> None:
+    def __init__(
+        self,
+        num_steps: int,
+        *,
+        confidence: Literal["max_probability", "margin"] = "max_probability",
+    ) -> None:
         self.num_steps = positive_int("num_steps", num_steps)
+        if confidence not in CONFIDENCE_RULES:
+            raise ValueError(
+                f"confidence must be one of {CONFIDENCE_RULES}, got {confidence!r}"
+            )
+        self.confidence: Literal["max_probability", "margin"] = confidence
 
     def check(self, model: SamplingModel) -> None:
         """Check the declarations, then that ``alpha`` does not increase.
@@ -445,7 +466,12 @@ class ConfidenceUnmaskingSampler(Sampler):
             state = DiffusionState(x=x, t=t, attention_mask=canvas.attention_mask)
             log_probs = predicted(model.predict(state), "log_probs")
             x = confidence_unmask_step(
-                log_probs, x, count, process.mask_token_id, generator=generator
+                log_probs,
+                x,
+                count,
+                process.mask_token_id,
+                generator=generator,
+                confidence=self.confidence,
             )
             num_masked -= count
         return SamplerOutput(tokens=x, nfe=len(counts))
@@ -474,6 +500,7 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
     ) -> None:
         super().__init__(sampler, model)
         self.num_steps = sampler.num_steps
+        self.confidence = sampler.confidence
         self._counts: list[int] = []
         self._num_free = 0
 
@@ -534,6 +561,11 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
         count = self._counts[self._index]
         self._index += 1
         x = confidence_unmask_step(
-            model_output, sample, count, self.mask_token_id, generator=generator
+            model_output,
+            sample,
+            count,
+            self.mask_token_id,
+            generator=generator,
+            confidence=self.confidence,
         )
         return step_output(x, return_dict)

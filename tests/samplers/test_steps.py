@@ -12,6 +12,7 @@ from torch import Tensor
 
 from dlmkit.functional.masked import ancestral_step, unmask_probability
 from dlmkit.samplers import (
+    ConfidenceUnmaskingSampler,
     MaskedAncestralSampler,
     StepOutput,
     StepSampler,
@@ -93,6 +94,24 @@ def test_step_form_equals_the_sampler_with_a_prompt(
     loop = StepSampler(sampler.scheduler(model))
     first = run(sampler.sample, model, seq_len=seq_len, **prompt)
     second = run(loop.sample, model, seq_len=seq_len, **prompt)
+    _same(first, second)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [{}, {"prompt_ids": torch.tensor([[4, 8, 15], [16, 23, 42]])}, _prompt()],
+    ids=["none", "prefix", "mask"],
+)
+@pytest.mark.parametrize("seed", [0, 1])
+def test_the_margin_rule_step_form_equals_the_sampler(
+    golden_case, seed: int, prompt: dict[str, Any]
+) -> None:
+    model = golden_model(golden_case("mdlm_transformer"))
+    sampler = ConfidenceUnmaskingSampler(4, confidence="margin")
+    seq_len = 6 if "prompt_mask" in prompt else 10
+    loop = StepSampler(sampler.scheduler(model))
+    first = run(sampler.sample, model, seed=seed, seq_len=seq_len, **prompt)
+    second = run(loop.sample, model, seed=seed, seq_len=seq_len, **prompt)
     _same(first, second)
 
 
