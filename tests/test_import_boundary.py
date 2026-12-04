@@ -114,7 +114,11 @@ def test_subpackages_load_on_attribute_access() -> None:
     loaded = _loaded_modules_after("import dlmkit\ndlmkit.samplers")
 
     assert "dlmkit.samplers" in loaded
-    assert "dlmkit.objectives" not in loaded
+    # The samplers import the components they work with (processes,
+    # schedules, parameterizations, the ELF state beside the ELF objective),
+    # not the subpackages that hold models, data, evaluation or training.
+    for name in ("models", "data", "evaluation", "training", "integrations"):
+        assert f"dlmkit.{name}" not in loaded, name
 
 
 def test_every_subpackage_directory_is_listed() -> None:

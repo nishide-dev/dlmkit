@@ -24,7 +24,7 @@ from dlmkit.functional.gaussian import (
     sample_elf_guidance_scale,
     sample_logit_normal,
 )
-from dlmkit.objectives.elf import ELFObjective
+from dlmkit.objectives.elf import ELFObjective, ELFState
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.parameterizations.velocity import VelocityParameterization
 from dlmkit.parameterizations.x0 import X0Parameterization
@@ -36,7 +36,7 @@ from dlmkit.schedules.gaussian import (
     LinearGaussianSchedule,
 )
 from dlmkit.schedules.interpolating import LogLinearInterpolatingSchedule
-from dlmkit.types import DiffusionState, ELFState, Prediction
+from dlmkit.types import DiffusionState, Prediction
 
 VOCAB, DIM = 7, 3
 FAILURE_PROBABILITY = 1e-6

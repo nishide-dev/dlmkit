@@ -17,7 +17,8 @@ import pytest
 import torch
 
 from dlmkit.models import DiffusionLanguageModel, ELFRepresentation
-from dlmkit.types import DiffusionState, ELFState
+from dlmkit.objectives import ELFState
+from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.support.golden_models import WEIGHTS, published_model
 

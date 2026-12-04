@@ -28,12 +28,17 @@ from dlmkit.models import (
     mdlm_config,
     sedd_config,
 )
-from dlmkit.objectives import GaussianX0Objective, MDLMObjective, ScoreEntropyObjective
+from dlmkit.objectives import (
+    ELFState,
+    GaussianX0Objective,
+    MDLMObjective,
+    ScoreEntropyObjective,
+)
 from dlmkit.parameterizations import SUBSParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.registry import ComponentConfigError, register
 from dlmkit.schedules import CosineGaussianSchedule, UniformTimeSampler
-from dlmkit.types import DiffusionState, ELFState
+from dlmkit.types import DiffusionState
 
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
 TINY_T5 = T5Config(

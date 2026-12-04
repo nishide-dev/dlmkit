@@ -22,6 +22,7 @@ from dlmkit import registry
 from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,
+    ELFState,
     GaussianX0Objective,
     MDLMObjective,
     Objective,
@@ -67,7 +68,7 @@ from dlmkit.schedules import (
     TimeSampler,
     UniformTimeSampler,
 )
-from dlmkit.types import DiffusionState, ELFState
+from dlmkit.types import DiffusionState
 
 VOCAB = 6
 MASK = VOCAB - 1

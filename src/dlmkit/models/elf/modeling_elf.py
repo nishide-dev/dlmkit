@@ -67,7 +67,7 @@ from dlmkit.models._layers import (
 from dlmkit.models._loading import hub_options, load_with_info
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
 from dlmkit.models.elf.configuration_elf import ELFConfig, ELFRepresentationConfig
-from dlmkit.types import ELFState
+from dlmkit.objectives.elf import ELFState
 
 PREFIX_TOKENS = 4
 EMBEDDING_FEATURES = 256

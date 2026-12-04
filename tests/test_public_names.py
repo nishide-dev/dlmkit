@@ -19,7 +19,6 @@ PUBLIC = {
     "dlmkit.types": {
         "CorruptionOutput",
         "DiffusionState",
-        "ELFState",
         "LossOutput",
         "Prediction",
     },
@@ -139,6 +138,7 @@ PUBLIC = {
         "D3PMObjective",
         "DenoisingModel",
         "ELFObjective",
+        "ELFState",
         "GaussianX0Objective",
         "MDLMObjective",
         "Objective",

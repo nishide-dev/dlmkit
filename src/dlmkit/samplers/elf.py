@@ -22,6 +22,7 @@ from dlmkit.functional.gaussian import (
     elf_time_grid,
     elf_velocity,
 )
+from dlmkit.objectives.elf import ELFState
 from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.protocols import HasGaussianSchedule, HasUnembedding
 from dlmkit.registry import register
@@ -35,7 +36,6 @@ from dlmkit.samplers.base import (
 )
 from dlmkit.samplers.steps import BoundScheduler, StepOutput, step_output
 from dlmkit.schedules.gaussian import LinearGaussianSchedule
-from dlmkit.types import ELFState
 
 # ELF's grid draws its own time tau = 1 - t from sigmoid(N(-1.5, 0.8^2)), the
 # distribution of its training times; in this library's time that is

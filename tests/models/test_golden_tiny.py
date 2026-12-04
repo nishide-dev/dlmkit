@@ -24,6 +24,7 @@ from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model im
 from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,
+    ELFState,
     GaussianX0Objective,
     MDLMObjective,
     ScoreEntropyObjective,
@@ -32,7 +33,7 @@ from dlmkit.schedules import (
     LogitNormalTimeSampler,
     UniformTimeSampler,
 )
-from dlmkit.types import DiffusionState, ELFState
+from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
 from tests.support.golden_models import CASES, golden_model

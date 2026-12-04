@@ -18,11 +18,11 @@ from doubles import (
 from torch import Tensor, nn
 
 from dlmkit.functional.gaussian import gaussian_corrupt
-from dlmkit.objectives import ELFObjective, GaussianX0Objective
+from dlmkit.objectives import ELFObjective, ELFState, GaussianX0Objective
 from dlmkit.parameterizations import VelocityParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.schedules import CosineGaussianSchedule, LinearGaussianSchedule
-from dlmkit.types import DiffusionState, ELFState
+from dlmkit.types import DiffusionState
 
 LOW = [torch.bfloat16, torch.float16]
 VOCAB, DIM = 7, 4

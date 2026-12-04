@@ -36,6 +36,8 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 
 数式は `dlmkit.functional` の純関数にある(`masked`、`interpolating`、`uniform`、`gaussian` と、族によらない分類の抽出)。離散拡散の数式の導出と論文との照合は [discrete-diffusion.md](discrete-diffusion.md) にあり、コードの docstring はその節を引用する。部品が共有する名前は、最上位の4つのモジュールにある: `dlmkit.types`(状態、予測、損失の入れ物)、`dlmkit.protocols`(能力の約束と組み合わせの検査)、`dlmkit.exceptions`(`IncompatibleComponentsError` と、登録表の `ComponentConfigError`。後者は `dlmkit.registry` からも同じクラスを引ける)、`dlmkit.registry`(登録表)。これらは、サブパッケージと同じく、属性として初めて触れた時に import する。
 
+型の置き場所の規則: `dlmkit.types` には、すべての部品が共有する型(`DiffusionState`、`CorruptionOutput`、`Prediction`、`LossOutput`)だけを置く。1つの手法だけが使う型は、その手法の場所に置く(transformers と Diffusers も、多くのモデルが共有する型を共通のモジュールに、1つのモデルだけが使う型をそのモデルのファイルに置く)。ELF の状態 `ELFState` は、ELF の目的関数、サンプラー、ネットワークだけが使うので、ELF の目的関数のファイル(`dlmkit.objectives.elf`)に置き、`dlmkit.objectives` から引く。ELF のモデルのパッケージ(`dlmkit.models.elf`)に置かないのは、目的関数とサンプラーがそれを import すると、`dlmkit.models` の初期化(プリセットが目的関数とサンプラーを import する)と循環するためである。
+
 時刻の格子は、サンプラーではなくスケジュールの側(`dlmkit.schedules`)に置いた。格子は時刻の関数の設定で、重みを持たず、サンプラーの設定に登録名と引数で入る。学習の時刻の分布と同じ場所にあると、時刻の規約(`t ∈ [0, 1]`、`t = 0` がデータ)を1か所で確かめられる。
 
 約束:
