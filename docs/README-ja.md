@@ -6,7 +6,7 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 
 ## 現在の状態
 
-プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。サンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)はモデルの外にあり、呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成する。どれも Diffusers のスケジューラーの形の1ステップの形を持ち、汎用のループがそれを回すと同じ結果になる。これらはすべて、以前の実装の出力とサンプルに CPU でビット単位で一致する。公開の LLaDA-8B と Dream-7B は、DLMKit が書いたネットワークの移植で読み込む(`load_published("llada-8b-instruct")`。remote code は使わない)。そのロジットは、固定した入力で配布元のネットワークとビット単位で一致する(GPU の bf16 と CPU の float32)。それらを追加学習するためのプリセットもある(`llada_config`、`dream_config`)。その既定のサンプラーは、配布元の生成のルーチンの既定(Dream は、配布元が固定した transformers での実際の設定)で、ルーチンとトークン単位で同じ結果を出す。この既定は、最もよい生成の設定として勧めるものではない。長さの違う問いのバッチは、トークナイザーの詰め物のマスク(`attention_mask`)とともにサンプリングする。学習は、transformers の `Trainer`(派生させない)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)で行える。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。評価(`dlmkit.evaluation`)は、DLMKit 自身の課題(例をどこから取るか、例をどう生成の依頼にするか、出力をどう採点するか。名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界、公開値と比べる規則、位置を固定した穴埋めとしての数独を持つ。指標は、以前の実装の値とビット単位で一致する。`dlmkit.data` は、MDLM、SEDD、ELF の系列の詰め方を純関数で持つ。データセットは Hub の ID とリビジョンで指し、配布しない。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。サンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)はモデルの外にあり、呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成する。どれも Diffusers のスケジューラーの形の1ステップの形を持ち、汎用のループがそれを回すと同じ結果になる。これらはすべて、以前の実装の出力とサンプルに CPU でビット単位で一致する。公開の LLaDA-8B と Dream-7B は、DLMKit が書いたネットワークの移植で読み込む(`load_published("llada-8b-instruct")`。remote code は使わない)。そのロジットは、固定した入力で配布元のネットワークとビット単位で一致する(GPU の bf16 と CPU の float32)。それらを追加学習するためのプリセットもある(`llada_config`、`dream_config`)。その既定のサンプラーは、配布元の生成のルーチンの既定(Dream は、配布元が固定した transformers での実際の設定)で、ルーチンとトークン単位で同じ結果を出す。この既定は、最もよい生成の設定として勧めるものではない。長さの違う問いのバッチは、トークナイザーの詰め物のマスク(`attention_mask`)とともにサンプリングする。学習は、transformers の `Trainer`(派生させない)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)で行える。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。評価(`dlmkit.evaluation`)は、DLMKit 自身の課題(例をどこから取るか、例をどう生成の依頼にするか、出力をどう採点するか。名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界、公開値と比べる規則、位置を固定した穴埋めとしての数独を持つ。指標は、以前の実装の値とビット単位で一致する。`dlmkit.data` は、MDLM、SEDD、ELF の系列の詰め方を純関数で持つ。データセットは Hub の ID とリビジョンで指し、配布しない。任意の2つの橋渡しが、ほかの道具を土台にせずにつなぐ。`dlmkit.integrations.diffusers`(extra `diffusers`。Diffusers 0.43 で確かめた)は、DLMKit のどの1ステップの形も、変更なしの `LLaDA2Pipeline` が受け付ける Diffusers のスケジューラーとして包み、Diffusers のテキストのスケジューラーを DLMKit のモデルで回し、DLMKit のモデルにそのパイプラインがネットワークを呼ぶ形を与える(パイプラインは時刻を渡さないので、時刻を読まないネットワークに限る)。`dlmkit.integrations.lm_eval`(extra `eval`。lm-eval 0.4.13 で確かめた)は、lm-evaluation-harness が DLMKit のモデルを評価できるようにする。生成は DLMKit のサンプラーで行い、その設定を記録する。対数尤度は吸収の拡散の上界の推定で、自己回帰のモデルの正確な対数尤度とは比べられない。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
 
 ```python
 import torch
@@ -283,6 +283,77 @@ answers = tokenizer.batch_decode(
 print(answers)
 ```
 
+```python extra=diffusers
+import torch
+from diffusers.pipelines.llada2.pipeline_llada2 import LLaDA2Pipeline
+
+from dlmkit.integrations.diffusers import DLMKitScheduler, PipelineModel
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+# MDLM's network ignores the time, which Diffusers' text pipelines never pass.
+model = DiffusionLMModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+).eval()
+sampler = MaskedAncestralSampler(LinearTimeGrid(8))
+
+# DLMKit's step form as the scheduler of an unmodified LLaDA2Pipeline, and the
+# model in the call the pipeline makes of its network.
+pipe = LLaDA2Pipeline(
+    model=PipelineModel(model), scheduler=DLMKitScheduler(sampler.scheduler(model))
+)
+pipe.set_progress_bar_config(disable=True)
+prompt = torch.tensor([[1, 2, 3, 4]])
+out = pipe(
+    input_ids=prompt,
+    gen_length=12,
+    block_length=16,  # one block over the prompt and the generated positions
+    num_inference_steps=8,
+    mask_token_id=63,
+    output_type="seq",
+    generator=torch.Generator().manual_seed(0),
+)
+
+# With one block, the pipeline gives the tokens of DLMKit's own sampler.
+own = sampler.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(out.sequences, own.tokens[:, 4:])
+```
+
+```python downloads
+import lm_eval
+import torch
+from transformers import PreTrainedTokenizerFast
+
+from dlmkit.integrations.lm_eval import HarnessLM
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS
+from dlmkit.samplers import LLaDASampler
+
+port = PORTS["llada-8b-base"]
+model = load_published("llada-8b-base", dtype=torch.bfloat16).to("cuda")
+tokenizer = PreTrainedTokenizerFast.from_pretrained(
+    port.repository, revision=port.revision
+)
+
+# An exit to lm-evaluation-harness's benchmarks: generation with an explicit
+# sampler and seed; log-likelihoods are Monte Carlo estimates of a lower bound
+# (the masked-diffusion ELBO), not exact. The settings are recorded in
+# results["config"]["dlmkit"].
+lm = HarnessLM(
+    model,
+    tokenizer,
+    sampler=LLaDASampler(num_steps=64),
+    seed=0,
+    max_gen_toks=64,
+    likelihood_samples=128,
+)
+results = lm_eval.simple_evaluate(model=lm, tasks=["arc_easy"])
+print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
+```
+
 ## 開発用のインストール
 
 Python 3.11 以上と [uv](https://docs.astral.sh/uv/) が要る。
@@ -332,7 +403,7 @@ model.save_pretrained("out/my-model")
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24
 ```
 
-extra を要るテストは `tests/extras/<名前>` にあり、そのライブラリが無いと飛ばされる。`DLMKIT_TEST_EXTRAS=lightning,peft`(CI と同じ)を付けると、そのような飛ばしが実行を失敗させる。torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao` で動かす。DDP のテストは2つのプロセスを起動する。`-m "not ddp"` で外せる。
+extra を要るテストは `tests/extras/<名前>` にあり、そのライブラリが無いと飛ばされる。`DLMKIT_TEST_EXTRAS=datasets,diffusers,eval,lightning,peft`(CI と同じ)を付けると、そのような飛ばしが実行を失敗させる。torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao` で動かす。DDP のテストは2つのプロセスを起動する。`-m "not ddp"` で外せる。
 
 `bash scripts/check_wheel.sh` は、wheel を作り、extra なしで新しい環境に入れて import する(別の Python は `--python 3.15`、必須の依存の下限は `--lowest`)。
 

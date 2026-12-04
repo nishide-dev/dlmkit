@@ -57,6 +57,17 @@ rules for comparing with a published value, and Sudoku as fixed-position
 infilling; the metrics give the earlier implementation's values bit for bit.
 `dlmkit.data` holds the packing conventions of MDLM, SEDD and ELF as pure
 functions; datasets are referenced by Hub id and revision, not distributed.
+Two optional bridges connect DLMKit to other tools without building on them.
+`dlmkit.integrations.diffusers` (extra `diffusers`, tested with Diffusers
+0.43) wraps any DLMKit step form as a Diffusers scheduler that an unmodified
+`LLaDA2Pipeline` accepts, drives Diffusers' text schedulers with a DLMKit model,
+and gives a DLMKit model the network call of that pipeline (for networks that
+ignore the time, since the pipeline passes none).
+`dlmkit.integrations.lm_eval` (extra `eval`, tested with lm-eval 0.4.13) lets
+lm-evaluation-harness evaluate a DLMKit model: generation through a DLMKit
+sampler with recorded settings, and log-likelihoods as estimates of the
+masked-diffusion bound, which are not comparable with an autoregressive
+model's exact log-likelihoods.
 The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
 and [docs/architecture.md](docs/architecture.md) describes the intended design.
 Nothing has been released; the first release will be 0.1.0.
@@ -336,6 +347,77 @@ answers = tokenizer.batch_decode(
 print(answers)
 ```
 
+```python extra=diffusers
+import torch
+from diffusers.pipelines.llada2.pipeline_llada2 import LLaDA2Pipeline
+
+from dlmkit.integrations.diffusers import DLMKitScheduler, PipelineModel
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+# MDLM's network ignores the time, which Diffusers' text pipelines never pass.
+model = DiffusionLMModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+).eval()
+sampler = MaskedAncestralSampler(LinearTimeGrid(8))
+
+# DLMKit's step form as the scheduler of an unmodified LLaDA2Pipeline, and the
+# model in the call the pipeline makes of its network.
+pipe = LLaDA2Pipeline(
+    model=PipelineModel(model), scheduler=DLMKitScheduler(sampler.scheduler(model))
+)
+pipe.set_progress_bar_config(disable=True)
+prompt = torch.tensor([[1, 2, 3, 4]])
+out = pipe(
+    input_ids=prompt,
+    gen_length=12,
+    block_length=16,  # one block over the prompt and the generated positions
+    num_inference_steps=8,
+    mask_token_id=63,
+    output_type="seq",
+    generator=torch.Generator().manual_seed(0),
+)
+
+# With one block, the pipeline gives the tokens of DLMKit's own sampler.
+own = sampler.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(out.sequences, own.tokens[:, 4:])
+```
+
+```python downloads
+import lm_eval
+import torch
+from transformers import PreTrainedTokenizerFast
+
+from dlmkit.integrations.lm_eval import HarnessLM
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS
+from dlmkit.samplers import LLaDASampler
+
+port = PORTS["llada-8b-base"]
+model = load_published("llada-8b-base", dtype=torch.bfloat16).to("cuda")
+tokenizer = PreTrainedTokenizerFast.from_pretrained(
+    port.repository, revision=port.revision
+)
+
+# An exit to lm-evaluation-harness's benchmarks: generation with an explicit
+# sampler and seed; log-likelihoods are Monte Carlo estimates of a lower bound
+# (the masked-diffusion ELBO), not exact. The settings are recorded in
+# results["config"]["dlmkit"].
+lm = HarnessLM(
+    model,
+    tokenizer,
+    sampler=LLaDASampler(num_steps=64),
+    seed=0,
+    max_gen_toks=64,
+    likelihood_samples=128,
+)
+results = lm_eval.simple_evaluate(model=lm, tasks=["arc_easy"])
+print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
+```
+
 ## Installation for development
 
 DLMKit needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
@@ -394,7 +476,8 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 ```
 
 The tests that need an extra live in `tests/extras/<name>` and are skipped when
-its libraries are missing; with `DLMKIT_TEST_EXTRAS=lightning,peft` (as in CI)
+its libraries are missing; with
+`DLMKIT_TEST_EXTRAS=datasets,diffusers,eval,lightning,peft` (as in CI)
 such a skip fails the run. The torchao tests run with
 `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
 The DDP test starts two processes; `-m "not ddp"` deselects it.

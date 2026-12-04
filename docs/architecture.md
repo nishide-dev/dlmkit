@@ -170,7 +170,7 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 | `LLaDAModel` | `LLaDAConfig`(`dlmkit_llada`) | トークン | LLaDA の移植(5 節)。時刻を読まない |
 | `DreamModel` | `DreamConfig`(`dlmkit_dream`) | トークン | Dream の移植(5 節)。transformers の `Qwen2Model` を双方向で使う。時刻を読まない |
 
-ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
+ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`reads_time`(出力が `timesteps` に依るか。`LLaDAModel`、`DreamModel`、時刻で条件付けない `DDiTModel` は False、ほかは True。時刻を渡さない呼び手(Diffusers のテキストのパイプライン、8 節)は、False のネットワークしか回せない)、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
 
 初期化は、各モジュールの `reset_parameters` に書いた規則で行う(出力の頭と adaLN-Zero の回帰は 0、DDiT と Transformer のトークンの埋め込みは `U(-1/sqrt(H), 1/sqrt(H))`、ELF は Xavier の一様分布と `N(0, 0.02^2)`)。ネットワークの `_init_weights` はそれを呼ぶだけなので、新しく作ったネットワークと、`from_pretrained` で重みが欠けていたものは、同じ規則で初期化される。
 
@@ -359,7 +359,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 
 組み込みのサンプラーは、それぞれ1ステップの形を持つ。`sampler.scheduler(model)` が、モデルの部品(スケジュール、マスクの id、表現)を持った対の1ステップのオブジェクト(`MaskedAncestralScheduler` など)を返す。それはそのモデルに弱い参照(`weakref`)で結び付き、別のモデルで回すと `check` が `ValueError` で拒む。持つのはサンプラーの設定だけで、モデルの部品(スケジュール、マスクの id、過程、表現)は持たない。部品は、実行のたびに `set_timesteps` の始めにモデルから読み、その前にサンプラーの検査を今の部品に対してやり直す。そのため、実行の間に `model.swap(...)` で部品を替えると、次の実行は新しい部品で回るか、合わなければ拒まれる(古い部品で黙って回ることは無い)。弱い参照なので、1ステップの形はモデル(と重み)を生かし続けない。モデルが無くなった後に使うと `RuntimeError` になる。`copy.copy` と `copy.deepcopy` は同じモデルに結び付いたままで、モデルを写さない。pickle はできない(`TypeError`)。サンプラー(登録した部品)を保存し、1ステップの形を作り直す。サンプラーと同じクラスにせず対のクラスにしたのは、ループを持つクラスの「状態は呼び出しの中にだけある」という性質を保つためである。1ステップの形は、Diffusers のスケジューラーと同じく、実行の状態(ステップの添字、Heun の1回目の速度、ELF の自己条件付けと再雑音化した状態、`log pi`)をインスタンスに持つ。ステップの添字は `step` の呼び出しを数えて持ち、`timestep` の値からは引かない(Diffusers の提案中の慣習(PR #14741)の格子 `1 − i/n` と、DLMKit の `LinearTimeGrid` の格子は、同じ値のはずの時刻が 1 ulp 違うことがあり、時刻の完全一致で添字を引くと引けない場合があるため)。Heun は Diffusers の2次のスケジューラーと同じく、1区間に2回呼び、`timesteps` に区間の2つの時刻を並べる。`set_timesteps(n)` は、`LinearTimeGrid` のステップ数を `n` に替える(ほかの格子では `ValueError`)。汎用のループで1ステップの形を回した結果は、ループを持つ形とビット単位で一致する(トークン、NFE、呼び出しの時刻、最後の状態、その後の生成器。固定値の全部と、乱数の種、プロンプト、ステップ数を変えた組で確かめた)。
 
-Diffusers のスケジューラーとの橋渡し(1ステップのオブジェクトを `SchedulerMixin` で包む、Diffusers のスケジューラーを DLMKit のモデルで使う)は、段 7 で `dlmkit.integrations` に置く。
+Diffusers のスケジューラーとの橋渡し(1ステップの形を `SchedulerMixin` で包む、Diffusers のスケジューラーを DLMKit のモデルで使う)は `dlmkit.integrations.diffusers` にある(8 節)。
 
 ### 乱数の規則
 
@@ -518,9 +518,9 @@ DLMKit はデータセットを持たず、配布もしない。データは Hub
 
 ## 7. 評価
 
-状態: 実装済み(段 6)。`lm-evaluation-harness` への出口は段 7
+状態: 実装済み(段 6)。`lm-evaluation-harness` への出口は段 7 で実装した(8 節)
 
-DLMKit の評価は、自前の「課題」の型を中心にする。自己回帰の言語モデルの評価の道具(`lm-evaluation-harness` など)の型に合わせない。拡散言語モデルには、それらが表せない評価があるからである: 位置を固定した穴埋め(数独など)、生成の設定(サンプラー、ステップ数)を評価の条件の一部にすること、モデルを呼ぶ回数(NFE)と質の兼ね合い、固定した採点器での生成パープレキシティやエントロピーや尤度の上界のような拡散言語モデルに固有の指標。`lm-evaluation-harness` は、段 7 で、任意のつなぐ先の1つとして扱う。
+DLMKit の評価は、自前の「課題」の型を中心にする。自己回帰の言語モデルの評価の道具(`lm-evaluation-harness` など)の型に合わせない。拡散言語モデルには、それらが表せない評価があるからである: 位置を固定した穴埋め(数独など)、生成の設定(サンプラー、ステップ数)を評価の条件の一部にすること、モデルを呼ぶ回数(NFE)と質の兼ね合い、固定した採点器での生成パープレキシティやエントロピーや尤度の上界のような拡散言語モデルに固有の指標。`lm-evaluation-harness` は、任意のつなぐ先(出口)の1つとして扱う(8 節。課題の型はそれに合わせない)。
 
 ### 課題
 
@@ -630,7 +630,7 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 
 ## 8. 学習と連携
 
-状態: 学習、PEFT、`device_map`、量子化は実装済み(段 4)。Diffusers との橋渡しは未実装(段 7)
+状態: 学習、PEFT、`device_map`、量子化は実装済み(段 4)。Diffusers との橋渡しと `lm-evaluation-harness` への出口は実装済み(段 7)
 
 損失が `forward` の中にあるので、transformers の `Trainer` は派生させずに使え、DDP などの分散の仕組み(`forward` を包む)の下で勾配が同期される。
 
@@ -677,9 +677,62 @@ PEFT の API をそのまま使う: `get_peft_model(model, LoraConfig(target_mod
 
 Lightning の FSDP と DeepSpeed、複数の GPU での学習、`push_to_hub`、CI での bitsandbytes。
 
-### Diffusers(未実装)
+### Diffusers との橋渡し(extra `diffusers`)
 
-- Diffusers との橋渡し(1ステップのオブジェクトを `SchedulerMixin` で包む、Diffusers のスケジューラーを DLMKit のモデルで使う)は `dlmkit.integrations` に置き、extra `diffusers` で入れる。Diffusers を土台にはしない。テキストの拡散のパイプラインは若く、モデルに時刻を渡さず、過程がパイプラインごとに固定されているからである。
+`dlmkit.integrations.diffusers` は、Diffusers 0.43.0(テキストのパイプラインとスケジューラーを持つ最初の版で、今の最新の版)で確かめた。`pyproject.toml` の下限も 0.43.0 である。Diffusers は土台にしない。`import dlmkit` も組み込みのサンプラーも Diffusers を import せず、このパッケージは名前を使う時に import する。Diffusers のテキストの拡散は若く、パイプラインがスケジューラーとネットワークに求めるものは、パイプラインごとの書かれていない約束である(`LLaDA2Pipeline` は `step` に11個のキーワード引数を渡し、2つの補助メソッドを呼ぶ。`DiffusionGemmaPipeline` は `inspect.signature` で渡す引数を選ぶ)。共通の慣習にそろえる Diffusers の提案(PR #14741: 時刻を `(0, 1]` の減る浮動小数点に、出力を共通の型に、ループの制御をパイプラインに)は開いたままで、マージされれば約束が変わる。上流の約束を DLMKit の側で固めたり、上流の不具合を避ける細工をしたりはしない。
+
+| 名前 | すること | 限界 |
+|---|---|---|
+| `DLMKitScheduler(scheduler, block_length=32, num_inference_steps=32)` | DLMKit の1ステップの形(`StepScheduler` の任意のオブジェクト。組み込みの `sampler.scheduler(model)` でも、研究者が書いたクラスでも)を、`SchedulerMixin` と `ConfigMixin` の Diffusers のスケジューラーにする。変更なしの `LLaDA2Pipeline` が受け付ける | 吸収の拡散だけ。パイプラインの抽出の引数(`temperature`、`top_k`、`threshold` など)は読まない(1ステップの形の設定が決める)。編集と EOS での停止はしない(`eos_early_stop` は効かない)。バッチを倍にする `model_state`(LLaDA の分類器なしガイダンス)は `ValueError` で拒む |
+| `DiffusersSchedulerSampler(scheduler, num_inference_steps, step_options=None)` | ループを持つ DLMKit のサンプラー。Diffusers の組み込みのテキストのスケジューラーを DLMKit のモデルで回す: `BlockRefinementScheduler`(吸収の拡散。マスクのモード)、`DiscreteDDIMScheduler` と `EntropyBoundScheduler`(一様の拡散)。`step` のほかの引数は `step_options` で渡す | プロンプト、`DiscreteDDIMScheduler` の修正子(`step_correct` はモデルを呼び直した出力を要る)、`BlockRefinementScheduler` の一様のモード、ほかのスケジューラーは扱わない。キャンバス全体を1つのブロックで回す。登録した部品ではないので、評価の記録にはクラスと `repr` が残る |
+| `PipelineModel(model, prediction="log_probs")` | DLMKit のモデルに、`LLaDA2Pipeline` がネットワークを呼ぶ形 `model(input_ids, attention_mask=..., position_ids=...).logits` を与える(パイプラインが読む `device` も持つ)。`logits` は `model.predict` の予測の欄 `prediction`(1ステップの形が使う欄。LLaDA と Dream の1ステップの形では `"logits"`) | 時刻を読むネットワーク(`reads_time` が False でないもの: 時刻で条件付けた DDiT(SEDD)、DLMKit の Transformer、ELF)、吸収でない過程、表現を持つモデル、`prediction` を出さないパラメータ化を `IncompatibleComponentsError` で拒む。`position_ids` は `0, ..., L − 1` だけを受け付ける |
+
+**意味を持つ組み合わせ。** パイプラインの中で回せるのは、時刻を読まないネットワークの、吸収の拡散のモデルである: LLaDA と Dream の移植と、MDLM のプリセット(時刻で条件付けない DDiT)。`DiffusionGemmaPipeline` は、自分のエンコーダーとデコーダーの内部を直接呼び、一様の乱数のトークンから始めるので、DLMKit のモデルは入らず、対象にしない。ガウスと ELF のテキストのパイプラインは Diffusers に無い。
+
+**時刻。** Diffusers のテキストのパイプラインは、ネットワークに時刻を渡さない。`PipelineModel` は状態の時刻を、窓の有効な位置のマスクの割合に、モデルのスケジュールでその割合になる時刻にするが、受け付けるモデルはそれを読まない。反対向きの `DiffusersSchedulerSampler` では、Diffusers のスケジューラーがモデルの時刻を知らないので、サンプラーが選ぶ。`BlockRefinementScheduler` では状態のマスクの割合に当たる時刻(確信度の unmasking と同じ)。`DiscreteDDIMScheduler` では、スケジューラーが固定した `alpha = i/n` にモデルのスケジュールがなる時刻(`time_at_masked_fraction(1 − i/n)`。2つの予定はこの逆関数でしか合わず、スケジューラーの事後分布は自分の線形の予定のもの)。予定を持たない `EntropyBoundScheduler` でも同じ時刻にした(このサンプラーの選び方)。`BlockRefinementScheduler` は閾値で予定より多く確定することがあるので、マスクが無くなればループを止め、`nfe` はステップの数より少ないことがある。`LLaDA2Pipeline` と同じく、`transfer_index` か `editing_transfer_index` の位置にだけスケジューラーのトークンを書く。
+
+**`LLaDA2Pipeline` の中での動き。** パイプラインはブロックごとに、それまでの接頭でネットワークを呼び、そのブロックのトークンで `step(timestep=<ブロックの中の 0 からの添字>, ...)` を呼び、`transfer_index` の位置にだけ `prev_sample` を書く。`DLMKitScheduler` は、ブロックの最初のステップで1ステップの形の `set_timesteps` を、汎用のループと同じ選択肢(`generator`、`num_positions` にブロックのプロンプトでない位置の数、`fixed_positions` にブロックのプロンプトの位置)で呼び、以後は1ステップの形の時刻 `timesteps[i]` で `step` を呼ぶ。`model_state` があれば、それが用意するもの(LLaDA の1ステップの形は、固定した位置をそこで知る)のために汎用のループと同じ順で呼び、返った状態は使わない(パイプラインがネットワークを既に呼んでいる)。プロンプトのトークンを戻し、変わった位置を `transfer_index` にする。1ステップの形の `mask_token_id` がパイプラインのものと違えば `ValueError` にする。1ステップの形のステップを使い切るか、マスクが無くなればブロックを終える(パイプラインは呼ぶ前にマスクを数えるので、早くマスクが無くなったブロックでは、ネットワークをもう1回呼ぶ)。
+
+**一致。** プロンプトと生成する位置を1つのブロックで覆う(`block_length` = プロンプトの長さ + `gen_length`)と、パイプラインは毎ステップ、キャンバス全体でネットワークを呼ぶ。このとき、時刻を読まないネットワークでは、パイプラインのトークンは、同じ1ステップの形、生成器、プロンプトで汎用のループ `StepSampler` が出すトークンとビット単位で同じになる。テスト(`tests/extras/diffusers/`)は次を確かめる: テストの中で研究者として書いたスケジューラー(top-k から引く祖先サンプリング)の1つのクラスが、汎用のループで、対になるループを持つサンプラーとビット単位で同じトークンを出し、同じオブジェクトを包んだものが変更なしの `LLaDA2Pipeline` で同じトークンを出すこと(3つの種)。複数のブロックとプロンプトで、マスクを残さず動くこと。組み込みの1ステップの形(マスクの祖先サンプリングを MDLM と LLaDA で、確信度の unmasking、`LLaDASampler` の温度 0.5)が、同じ条件でそれぞれのサンプラーと同じトークンを出すこと。どの実行も大域の生成器の状態を変えず、それを乱しても同じ結果になること(乱数は渡した生成器からだけ)。小さな乱数のモデルを CPU で使い、何もダウンロードしない。
+
+**保存。** `DLMKitScheduler` の設定は `block_length` と `num_inference_steps` だけで、1ステップの形は JSON にできないので保存されない。それを含むパイプラインは、`save_pretrained` の後に読み戻せない(作り直す)。
+
+**上流に残る制限(0.43.0)。**
+
+- CPU の生成器と GPU のパイプライン: Diffusers の離散のパイプラインとスケジューラーは、生成器を `torch.multinomial` などにそのまま渡して状態の装置で引くので、CPU の生成器で CUDA や MPS のパイプラインを動かすと PyTorch が拒む(Diffusers の issue #15285。修正の PR は開いたまま)。これは DLMKit の規則(生成器はサンプリングする装置のもの。4 節)と同じなので、橋渡しは手を加えない。生成器はパイプラインの装置で作る。GPU では確かめていない。
+- `DiffusionGemmaPipeline` は、0.43.0 と transformers 5.26 では組み込みのスケジューラーでも失敗する(`past_key_values` のキーワード。Diffusers の `main` で直った)。橋渡しはこのパイプラインを使わない。
+- 約束が PR #14741 のように変わると(`step` の引数、`check_eos_finished` などの補助メソッドのパイプラインへの移動、時刻の格子 `1 − i/n`)、`DLMKitScheduler` は書き直しになる。DLMKit の1ステップの形は `step` の呼び出しを数えて添字を持ち、時刻の値から引かないので、格子の 1 ulp の違い(4 節)には影響されない。
+
+### lm-evaluation-harness への出口(extra `eval`)
+
+`dlmkit.integrations.lm_eval.HarnessLM` は、lm-evaluation-harness(PyPI の `lm-eval`、MIT)のモデルのインターフェース(`lm_eval.api.model.LM`)を実装し、harness が DLMKit のモデルをその課題で評価できるようにする。lm-eval 0.4.13(今の最新の版。`pyproject.toml` の下限)で確かめた。DLMKit の評価は自前の課題の型(7 節)で、これは汎用の LLM のベンチマークへの出口にすぎない。課題の型を harness に合わせることはしない。
+
+```text
+lm_eval.simple_evaluate(model=HarnessLM(model, tokenizer, sampler=..., seed=0,
+    max_gen_toks=256, batch_size=1, likelihood_samples=None, likelihood_replicates=1,
+    ignored_generation_kwargs=()), tasks=[...])
+```
+
+harness のコマンドラインの `--model` には登録しない(Python から渡す)。チャットの雛形(`apply_chat_template`)は実装していない。
+
+| リクエスト | 答え方 |
+|---|---|
+| `generate_until` | 文脈をトークン化して接頭のプロンプトにし、サンプラーが後ろの `max_gen_toks` 個(リクエストの値、なければ既定)の位置を生成する。生成した位置を `skip_special_tokens=True` で復号し、リクエストの `until` の文字列の最初の出現で切る。バッチの文脈は左に詰め、詰め物を `attention_mask` で示す(サンプラーはプロンプトと詰め物を受け付けるものに限る)。`until` と `max_gen_toks` 以外の生成の引数(`do_sample`、`temperature` など)は、名前を `ignored_generation_kwargs` に挙げなければ `ValueError` で拒む。生成の仕方はサンプラーの設定が決める |
+| `loglikelihood` | `likelihood_samples`(`K`)を渡したときだけ。続きの対数尤度を、吸収の拡散の上界(`masked_diffusion_nelbo`、文脈の位置はきれいなまま)の符号を変えたもので推定する。対数尤度の下界のモンテカルロ推定で、対数尤度そのものではない。文脈の末尾の空白は続きに移す。貪欲かどうかの印は計算せず、いつも False を返す |
+| `loglikelihood_rolling` | 同じ下界を、文脈なし、接頭のトークンなしで、文全体について推定する。モデルの長さの上限より長い文は拒む(rolling の窓は扱わない) |
+
+`likelihood_samples` を渡さないと、尤度のリクエストは理由を書いた `ValueError` になる。渡したときは、作る時に `check_masked_bound(model)` が上界の前提を確かめる(`α(1) = 0` などを満たさないモデル、たとえば MDLM のプリセット(`ε = 10⁻³`)は拒む)。文脈が、生成または採点する位置とともにモデルの長さの上限(ネットワークの `max_position_embeddings`)に収まらなければ、左から切り、切った数を数える。
+
+**乱数と記録。** 各リクエストのメソッドの呼び出しは、サンプリングする装置で `seed` から作った新しい生成器から引く。リクエストは harness が渡す順に `batch_size` 個ずつ(生成は `max_gen_toks` が同じものどうし)処理するので、結果は種、バッチの大きさ、その順に依る。`get_model_info()` が、harness の結果の `results["config"]["dlmkit"]` に、モデルの識別(7 節の記録と同じ)、サンプラーの設定、種、装置、バッチの大きさ、`max_gen_toks`、長さの上限、`add_special_tokens`、復号の仕方、尤度の推定の設定(`K`、`R`、推定の名前、貪欲の印を計算しないこと)、無視した生成の引数、リクエストと NFE の数、切った文脈の数、Python、DLMKit、torch、transformers、lm-eval の版を書く。harness 自身の種(`random_seed` など)と課題の設定は、harness が同じ所に書く。
+
+**自己回帰のモデルの結果と比べられること、比べられないこと。**
+
+- 生成の課題(`generate_until`)の採点は、同じ課題、同じ文脈、同じ採点で、自己回帰のモデルの値と並べられる。ただし生成の条件が違う。拡散のモデルは `max_gen_toks` の位置のキャンバス全体を生成してから停止の文字列で切るので、長さの予算が、停止の文字列より前のトークンにも影響する(自己回帰のモデルでは影響しない)。サンプラー、ステップ数、NFE、種は結果の条件の一部で、記録に残る。harness の生成の引数(温度など)は効かない。
+- 対数尤度に基づく課題(`multiple_choice`、`loglikelihood`、`loglikelihood_rolling`)の値は、正確な対数尤度ではなく、その下界のモンテカルロ推定である。多肢選択の正解率は選択肢ごとの下界の推定の比較で、推定の分散(`K`、`R` に依る。7 節の「尤度の上界」の裾の重さ)が選択を変えうる。パープレキシティの課題の値は、上界の推定である。自己回帰のモデルの正確な値と同じ尺度として比べない。ほかの拡散言語モデルの、harness での値と比べるときも、推定の仕方と設定(`K`、`R`、時刻の引き方)が同じかを確かめる。
+- 貪欲かどうかの印を使う指標(LAMBADA などの `loglikelihood` の課題の `acc`)は意味を持たない(いつも 0)。
+- `loglikelihood_rolling` は BOS で条件付けない(harness の自己回帰のモデルは、BOS か EOS の後から採点する)。長い文を窓に分けない。
+
+**テスト**(`tests/extras/eval/`)。小さな乱数の LLaDA と、テストの中で作った語の単位のトークナイザーを使う。harness は、テストの中で定義した2つの課題(`tmp_path` に書いた JSON Lines を harness の `json` の読み込みで読む。生成と多肢選択)を、ネットワークに触れずに実行できた。これで記録の中身を確かめ、各メソッドも、それが使うサンプラーと上界の関数に、同じ種の生成器で直接渡した結果と一致することを確かめる(左詰めのバッチ、空の文脈、文脈の末尾の空白、切り詰め、拒むもの、大域の生成器を使わないこと)。
 
 ## 9. 依存の規則
 
@@ -688,7 +741,8 @@ Lightning の FSDP と DeepSpeed、複数の GPU での学習、`push_to_hub`、
 - 配布物は1つ(`dlmkit`)で、版も1つである。
 - 必須の依存は torch、transformers、safetensors、huggingface_hub である。
 - 任意の依存は extra で宣言する: `lightning`、`diffusers`、`peft`、`datasets`、`eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
-- `eval` は今は空である。固定した採点器(7 節)は必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。段 7 の `lm-evaluation-harness` への出口が、この extra に入る。
+- `eval` は `lm-eval`(lm-evaluation-harness)だけを入れる。8 節の出口のためである。固定した採点器(7 節)は extra を要らず、必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。
+- 任意のライブラリを import の時に読むモジュール(`dlmkit.training._lightning`、`dlmkit.integrations.diffusers._scheduler`、`dlmkit.integrations.lm_eval._harness`)は `dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、パッケージが名前を使う時に import する。
 - `import dlmkit` は、torch、transformers、任意のライブラリのどれも import しない。サブパッケージは、属性として初めて触れた時に import する。transformers のモデルのクラスの import には数秒かかるため、`import dlmkit` を軽く保つ(`tests/test_import_boundary.py` が確かめる)。
 - 型を `AutoConfig` / `AutoModel` に登録する処理は、それを必要とするサブパッケージの import の時に行う。
 - 上流のライブラリ(transformers、huggingface_hub)の仕組みは、そのまま使う。上流より厳しい検査を足さない。
