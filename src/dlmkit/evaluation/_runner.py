@@ -7,7 +7,7 @@ import json
 import platform
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import torch
 from torch import Tensor
@@ -25,12 +25,15 @@ from dlmkit.evaluation._tasks import (
     TaskScores,
 )
 
+if TYPE_CHECKING:
+    from dlmkit.samplers.base import SamplingModel
+
 
 class _Sampler(Protocol):
     # ``attention_mask`` is passed only for a batch with padding.
     def sample(
         self,
-        model: Any,
+        model: "SamplingModel",
         *,
         batch_size: int | None = None,
         seq_len: int | None = None,
@@ -57,7 +60,10 @@ class EvaluationResult:
               SHA-256 of in-memory examples, and their number).
             - ``sampler`` (generation tasks): the sampler's registered
               configuration, or its class and ``repr``; ``nfe`` and
-              ``nfe_per_batch``, the model calls; ``padding``, the
+              ``nfe_per_batch``, the model calls, ``examples_per_batch``,
+              and ``nfe_per_example``, the mean over the examples of the
+              calls of their batch (the generation budget per example; a
+              call evaluates every row of its batch); ``padding``, the
               ``pad_token_id`` given and the numbers of examples padded by
               the runner (``runner_padded_examples``) and by the task's
               requests (``task_padded_examples``).
@@ -274,7 +280,7 @@ def _calls(
 
 
 def _preflight(
-    model: Any,
+    model: "SamplingModel",
     sampler: object,
     calls: Sequence[_Call],
     generator: torch.Generator,
@@ -312,7 +318,7 @@ def _preflight(
 
 
 def evaluate(
-    model: Any,
+    model: "SamplingModel",
     task: Task,
     *,
     generator: torch.Generator,
@@ -499,9 +505,20 @@ def evaluate(
                         tokens[index] = row.tolist()
             del output, generated
         known = [n for n in nfe_per_batch if n is not None]
+        complete = len(known) == len(nfe_per_batch)
+        sizes = [len(call.indices) for call in calls]
         conditions["sampler"] = _sampler_config(sampler)
-        conditions["nfe"] = sum(known) if len(known) == len(nfe_per_batch) else None
+        conditions["nfe"] = sum(known) if complete else None
         conditions["nfe_per_batch"] = nfe_per_batch
+        conditions["examples_per_batch"] = sizes
+        # Each example sees every model call of its batch: the mean over the
+        # examples of their batch's calls is the generation budget per
+        # example.
+        conditions["nfe_per_example"] = (
+            sum(n * size for n, size in zip(known, sizes, strict=True)) / sum(sizes)
+            if complete
+            else None
+        )
         conditions["padding"] = {
             "pad_token_id": pad_token_id,
             "runner_padded_examples": sum(

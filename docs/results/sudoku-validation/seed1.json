@@ -1,0 +1,646 @@
+{
+ "evaluation_versions": {
+  "commit": "85e9d605e178dffa1ae5ac73d79bdf65a4f2c514",
+  "datasets": "5.2.0",
+  "dlmkit": "0.1.0",
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "lightning": "2.6.6",
+  "python": "3.11.17",
+  "torch": "2.15.0+cu132",
+  "tracked_changes": false,
+  "transformers": "5.26.0"
+ },
+ "fixed_settings_at_the_last_checkpoint": {
+  "fixed-margin-50": "step0040000/margin-50",
+  "fixed-max_probability-50": "step0040000/max_probability-50",
+  "fixed-vanilla-50": "step0040000/vanilla-50"
+ },
+ "seed": 1,
+ "selected": {
+  "adaptive": "step0036000/max_probability-50",
+  "margin": "step0040000/margin-50",
+  "max_probability": "step0036000/max_probability-50",
+  "vanilla": "step0040000/vanilla-25"
+ },
+ "subsets": {
+  "files_sha256": {
+   "test.csv": "a2fd52aea23d331d5b4ee723c856236e838a9fb9a70e66f4e0e0cf26c338c6a8",
+   "train.csv": "64b46674db0148e0d73a16346dadeb2b1c00824d3fca3f85b2ae7037f6b4b38e"
+  },
+  "rows": {
+   "test": 422786,
+   "train": 3831994
+  },
+  "test_rows_sha256": "58864b93bb4f12a21d380badaf172cb6ab958fe5f6582b7035aa0af0f6771e84",
+  "training_rows_sha256": "5f02abeea5b557e02dabf19f7368cf1984872852f5811353204a2fcb9421f0bb",
+  "validation_rows_sha256": "282132840c6f8d3c48df6f0cb6c4ab5c7fad81a05690f6d0627957e823c1dd57"
+ },
+ "test": {
+  "step0036000/max_probability-50": {
+   "conditions": {
+    "batch_size": 1000,
+    "device": "cuda",
+    "environment": {
+     "dlmkit": "0.1.0",
+     "python": "3.11.17",
+     "torch": "2.15.0+cu132",
+     "transformers": "5.26.0"
+    },
+    "generator": {
+     "device": "cuda",
+     "initial_seed": 0,
+     "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+    },
+    "model": {
+     "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+     "commit_hash": null,
+     "config_sha256": "b9f0bf09ec9aee24f279d1a4b23b1cc415dcc1f61a5eb5d7ca3a8ee1e50272b7",
+     "name_or_path": "outputs/sudoku_validation/seed1/step0036000",
+     "num_parameters": 28558091,
+     "weights_sha256": null
+    },
+    "nfe": 641,
+    "nfe_per_batch": [
+     50,
+     50,
+     50,
+     50,
+     50,
+     47,
+     50,
+     50,
+     50,
+     46,
+     48,
+     50,
+     50
+    ],
+    "num_examples": 1000,
+    "padding": {
+     "pad_token_id": null,
+     "runner_padded_examples": 0,
+     "task_padded_examples": 0
+    },
+    "sampler": {
+     "config": {
+      "confidence": "max_probability",
+      "num_steps": 50,
+      "type": "confidence_unmasking"
+     }
+    },
+    "task": {
+     "arguments": {
+      "digit_token_ids": [
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9
+      ],
+      "num_puzzles": 1000,
+      "with_solutions": true
+     },
+     "data": {
+      "examples_sha256": "3849b0d310c9ffaaab88728cf0e3ed0366ccfa8d4355e17df234614bb1e5e505",
+      "num_examples": 1000,
+      "num_rows": 422786,
+      "num_selected_rows": 1000,
+      "puzzle_column": "question",
+      "repo_id": "sapientinc/sudoku-extreme",
+      "revision": "58942f96baeb572ca3127e2a9e9c70f330783d6b",
+      "selected_rows_sha256": "58864b93bb4f12a21d380badaf172cb6ab958fe5f6582b7035aa0af0f6771e84",
+      "solution_column": "answer",
+      "split": "test"
+     },
+     "kind": "generation",
+     "name": "sudoku_infilling"
+    }
+   },
+   "metrics": {
+    "cell_accuracy": 0.4891195495330013,
+    "exact_match": 0.15,
+    "solved": 0.15
+   },
+   "nfe_per_puzzle": 49.937,
+   "num_puzzles": 1000,
+   "seconds": 14.88094140496105,
+   "solved_count": 150,
+   "task": "sudoku_infilling",
+   "tokens": null
+  },
+  "step0040000/margin-50": {
+   "conditions": {
+    "batch_size": 1000,
+    "device": "cuda",
+    "environment": {
+     "dlmkit": "0.1.0",
+     "python": "3.11.17",
+     "torch": "2.15.0+cu132",
+     "transformers": "5.26.0"
+    },
+    "generator": {
+     "device": "cuda",
+     "initial_seed": 0,
+     "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+    },
+    "model": {
+     "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+     "commit_hash": null,
+     "config_sha256": "9f2f67699af33c113098f77d23286d2c144e49acedb8a6dab0ff2a6cf1fb68d9",
+     "name_or_path": "outputs/sudoku_validation/seed1/step0040000",
+     "num_parameters": 28558091,
+     "weights_sha256": null
+    },
+    "nfe": 641,
+    "nfe_per_batch": [
+     50,
+     50,
+     50,
+     50,
+     50,
+     47,
+     50,
+     50,
+     50,
+     46,
+     48,
+     50,
+     50
+    ],
+    "num_examples": 1000,
+    "padding": {
+     "pad_token_id": null,
+     "runner_padded_examples": 0,
+     "task_padded_examples": 0
+    },
+    "sampler": {
+     "config": {
+      "confidence": "margin",
+      "num_steps": 50,
+      "type": "confidence_unmasking"
+     }
+    },
+    "task": {
+     "arguments": {
+      "digit_token_ids": [
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9
+      ],
+      "num_puzzles": 1000,
+      "with_solutions": true
+     },
+     "data": {
+      "examples_sha256": "3849b0d310c9ffaaab88728cf0e3ed0366ccfa8d4355e17df234614bb1e5e505",
+      "num_examples": 1000,
+      "num_rows": 422786,
+      "num_selected_rows": 1000,
+      "puzzle_column": "question",
+      "repo_id": "sapientinc/sudoku-extreme",
+      "revision": "58942f96baeb572ca3127e2a9e9c70f330783d6b",
+      "selected_rows_sha256": "58864b93bb4f12a21d380badaf172cb6ab958fe5f6582b7035aa0af0f6771e84",
+      "solution_column": "answer",
+      "split": "test"
+     },
+     "kind": "generation",
+     "name": "sudoku_infilling"
+    }
+   },
+   "metrics": {
+    "cell_accuracy": 0.48822872966074726,
+    "exact_match": 0.155,
+    "solved": 0.155
+   },
+   "nfe_per_puzzle": 49.937,
+   "num_puzzles": 1000,
+   "seconds": 14.997622893191874,
+   "solved_count": 155,
+   "task": "sudoku_infilling",
+   "tokens": null
+  },
+  "step0040000/max_probability-50": {
+   "conditions": {
+    "batch_size": 1000,
+    "device": "cuda",
+    "environment": {
+     "dlmkit": "0.1.0",
+     "python": "3.11.17",
+     "torch": "2.15.0+cu132",
+     "transformers": "5.26.0"
+    },
+    "generator": {
+     "device": "cuda",
+     "initial_seed": 0,
+     "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+    },
+    "model": {
+     "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+     "commit_hash": null,
+     "config_sha256": "9f2f67699af33c113098f77d23286d2c144e49acedb8a6dab0ff2a6cf1fb68d9",
+     "name_or_path": "outputs/sudoku_validation/seed1/step0040000",
+     "num_parameters": 28558091,
+     "weights_sha256": null
+    },
+    "nfe": 641,
+    "nfe_per_batch": [
+     50,
+     50,
+     50,
+     50,
+     50,
+     47,
+     50,
+     50,
+     50,
+     46,
+     48,
+     50,
+     50
+    ],
+    "num_examples": 1000,
+    "padding": {
+     "pad_token_id": null,
+     "runner_padded_examples": 0,
+     "task_padded_examples": 0
+    },
+    "sampler": {
+     "config": {
+      "confidence": "max_probability",
+      "num_steps": 50,
+      "type": "confidence_unmasking"
+     }
+    },
+    "task": {
+     "arguments": {
+      "digit_token_ids": [
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9
+      ],
+      "num_puzzles": 1000,
+      "with_solutions": true
+     },
+     "data": {
+      "examples_sha256": "3849b0d310c9ffaaab88728cf0e3ed0366ccfa8d4355e17df234614bb1e5e505",
+      "num_examples": 1000,
+      "num_rows": 422786,
+      "num_selected_rows": 1000,
+      "puzzle_column": "question",
+      "repo_id": "sapientinc/sudoku-extreme",
+      "revision": "58942f96baeb572ca3127e2a9e9c70f330783d6b",
+      "selected_rows_sha256": "58864b93bb4f12a21d380badaf172cb6ab958fe5f6582b7035aa0af0f6771e84",
+      "solution_column": "answer",
+      "split": "test"
+     },
+     "kind": "generation",
+     "name": "sudoku_infilling"
+    }
+   },
+   "metrics": {
+    "cell_accuracy": 0.4943327439363459,
+    "exact_match": 0.163,
+    "solved": 0.163
+   },
+   "nfe_per_puzzle": 49.937,
+   "num_puzzles": 1000,
+   "seconds": 15.00015800818801,
+   "solved_count": 163,
+   "task": "sudoku_infilling",
+   "tokens": null
+  },
+  "step0040000/vanilla-25": {
+   "conditions": {
+    "batch_size": 1000,
+    "device": "cuda",
+    "environment": {
+     "dlmkit": "0.1.0",
+     "python": "3.11.17",
+     "torch": "2.15.0+cu132",
+     "transformers": "5.26.0"
+    },
+    "generator": {
+     "device": "cuda",
+     "initial_seed": 0,
+     "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+    },
+    "model": {
+     "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+     "commit_hash": null,
+     "config_sha256": "9f2f67699af33c113098f77d23286d2c144e49acedb8a6dab0ff2a6cf1fb68d9",
+     "name_or_path": "outputs/sudoku_validation/seed1/step0040000",
+     "num_parameters": 28558091,
+     "weights_sha256": null
+    },
+    "nfe": 325,
+    "nfe_per_batch": [
+     25,
+     25,
+     25,
+     25,
+     25,
+     25,
+     25,
+     25,
+     25,
+     25,
+     25,
+     25,
+     25
+    ],
+    "num_examples": 1000,
+    "padding": {
+     "pad_token_id": null,
+     "runner_padded_examples": 0,
+     "task_padded_examples": 0
+    },
+    "sampler": {
+     "config": {
+      "final_step": "reveal",
+      "sampling_dtype": null,
+      "time_grid": {
+       "num_steps": 25,
+       "t_end": 0.0,
+       "t_start": 1.0,
+       "type": "linear_time_grid"
+      },
+      "type": "masked_ancestral"
+     }
+    },
+    "task": {
+     "arguments": {
+      "digit_token_ids": [
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9
+      ],
+      "num_puzzles": 1000,
+      "with_solutions": true
+     },
+     "data": {
+      "examples_sha256": "3849b0d310c9ffaaab88728cf0e3ed0366ccfa8d4355e17df234614bb1e5e505",
+      "num_examples": 1000,
+      "num_rows": 422786,
+      "num_selected_rows": 1000,
+      "puzzle_column": "question",
+      "repo_id": "sapientinc/sudoku-extreme",
+      "revision": "58942f96baeb572ca3127e2a9e9c70f330783d6b",
+      "selected_rows_sha256": "58864b93bb4f12a21d380badaf172cb6ab958fe5f6582b7035aa0af0f6771e84",
+      "solution_column": "answer",
+      "split": "test"
+     },
+     "kind": "generation",
+     "name": "sudoku_infilling"
+    }
+   },
+   "metrics": {
+    "cell_accuracy": 0.40459907032118486,
+    "exact_match": 0.024,
+    "solved": 0.024
+   },
+   "nfe_per_puzzle": 25.0,
+   "num_puzzles": 1000,
+   "seconds": 7.54361796984449,
+   "solved_count": 24,
+   "task": "sudoku_infilling",
+   "tokens": null
+  },
+  "step0040000/vanilla-50": {
+   "conditions": {
+    "batch_size": 1000,
+    "device": "cuda",
+    "environment": {
+     "dlmkit": "0.1.0",
+     "python": "3.11.17",
+     "torch": "2.15.0+cu132",
+     "transformers": "5.26.0"
+    },
+    "generator": {
+     "device": "cuda",
+     "initial_seed": 0,
+     "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+    },
+    "model": {
+     "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+     "commit_hash": null,
+     "config_sha256": "9f2f67699af33c113098f77d23286d2c144e49acedb8a6dab0ff2a6cf1fb68d9",
+     "name_or_path": "outputs/sudoku_validation/seed1/step0040000",
+     "num_parameters": 28558091,
+     "weights_sha256": null
+    },
+    "nfe": 650,
+    "nfe_per_batch": [
+     50,
+     50,
+     50,
+     50,
+     50,
+     50,
+     50,
+     50,
+     50,
+     50,
+     50,
+     50,
+     50
+    ],
+    "num_examples": 1000,
+    "padding": {
+     "pad_token_id": null,
+     "runner_padded_examples": 0,
+     "task_padded_examples": 0
+    },
+    "sampler": {
+     "config": {
+      "final_step": "reveal",
+      "sampling_dtype": null,
+      "time_grid": {
+       "num_steps": 50,
+       "t_end": 0.0,
+       "t_start": 1.0,
+       "type": "linear_time_grid"
+      },
+      "type": "masked_ancestral"
+     }
+    },
+    "task": {
+     "arguments": {
+      "digit_token_ids": [
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9
+      ],
+      "num_puzzles": 1000,
+      "with_solutions": true
+     },
+     "data": {
+      "examples_sha256": "3849b0d310c9ffaaab88728cf0e3ed0366ccfa8d4355e17df234614bb1e5e505",
+      "num_examples": 1000,
+      "num_rows": 422786,
+      "num_selected_rows": 1000,
+      "puzzle_column": "question",
+      "repo_id": "sapientinc/sudoku-extreme",
+      "revision": "58942f96baeb572ca3127e2a9e9c70f330783d6b",
+      "selected_rows_sha256": "58864b93bb4f12a21d380badaf172cb6ab958fe5f6582b7035aa0af0f6771e84",
+      "solution_column": "answer",
+      "split": "test"
+     },
+     "kind": "generation",
+     "name": "sudoku_infilling"
+    }
+   },
+   "metrics": {
+    "cell_accuracy": 0.4112836485846434,
+    "exact_match": 0.027,
+    "solved": 0.027
+   },
+   "nfe_per_puzzle": 50.0,
+   "num_puzzles": 1000,
+   "seconds": 15.83636230090633,
+   "solved_count": 27,
+   "task": "sudoku_infilling",
+   "tokens": null
+  }
+ },
+ "training": {
+  "last_loss": 0.027057267725467682,
+  "max_steps": 40000,
+  "parameters": 28558091,
+  "precision": "bf16-mixed",
+  "puzzles": 1000,
+  "seed": 1,
+  "steps": 40000,
+  "versions": {
+   "commit": "85e9d605e178dffa1ae5ac73d79bdf65a4f2c514",
+   "datasets": "5.2.0",
+   "dlmkit": "0.1.0",
+   "gpu": "NVIDIA RTX 6000 Ada Generation",
+   "lightning": "2.6.6",
+   "python": "3.11.17",
+   "torch": "2.15.0+cu132",
+   "tracked_changes": false,
+   "transformers": "5.26.0"
+  },
+  "wall_seconds": 4183.097411139868
+ },
+ "validation_puzzles": 256,
+ "validation_solved": {
+  "step0004000/margin-100": 0,
+  "step0004000/margin-25": 0,
+  "step0004000/margin-50": 0,
+  "step0004000/max_probability-100": 0,
+  "step0004000/max_probability-25": 0,
+  "step0004000/max_probability-50": 0,
+  "step0004000/vanilla-100": 0,
+  "step0004000/vanilla-25": 0,
+  "step0004000/vanilla-50": 0,
+  "step0008000/margin-100": 0,
+  "step0008000/margin-25": 0,
+  "step0008000/margin-50": 0,
+  "step0008000/max_probability-100": 0,
+  "step0008000/max_probability-25": 0,
+  "step0008000/max_probability-50": 0,
+  "step0008000/vanilla-100": 0,
+  "step0008000/vanilla-25": 0,
+  "step0008000/vanilla-50": 0,
+  "step0012000/margin-100": 0,
+  "step0012000/margin-25": 0,
+  "step0012000/margin-50": 0,
+  "step0012000/max_probability-100": 0,
+  "step0012000/max_probability-25": 0,
+  "step0012000/max_probability-50": 0,
+  "step0012000/vanilla-100": 0,
+  "step0012000/vanilla-25": 0,
+  "step0012000/vanilla-50": 0,
+  "step0016000/margin-100": 2,
+  "step0016000/margin-25": 1,
+  "step0016000/margin-50": 2,
+  "step0016000/max_probability-100": 4,
+  "step0016000/max_probability-25": 0,
+  "step0016000/max_probability-50": 3,
+  "step0016000/vanilla-100": 0,
+  "step0016000/vanilla-25": 0,
+  "step0016000/vanilla-50": 1,
+  "step0020000/margin-100": 19,
+  "step0020000/margin-25": 13,
+  "step0020000/margin-50": 17,
+  "step0020000/max_probability-100": 18,
+  "step0020000/max_probability-25": 14,
+  "step0020000/max_probability-50": 20,
+  "step0020000/vanilla-100": 3,
+  "step0020000/vanilla-25": 3,
+  "step0020000/vanilla-50": 2,
+  "step0024000/margin-100": 21,
+  "step0024000/margin-25": 20,
+  "step0024000/margin-50": 18,
+  "step0024000/max_probability-100": 19,
+  "step0024000/max_probability-25": 19,
+  "step0024000/max_probability-50": 19,
+  "step0024000/vanilla-100": 3,
+  "step0024000/vanilla-25": 3,
+  "step0024000/vanilla-50": 4,
+  "step0028000/margin-100": 27,
+  "step0028000/margin-25": 22,
+  "step0028000/margin-50": 29,
+  "step0028000/max_probability-100": 31,
+  "step0028000/max_probability-25": 23,
+  "step0028000/max_probability-50": 30,
+  "step0028000/vanilla-100": 4,
+  "step0028000/vanilla-25": 4,
+  "step0028000/vanilla-50": 4,
+  "step0032000/margin-100": 29,
+  "step0032000/margin-25": 21,
+  "step0032000/margin-50": 32,
+  "step0032000/max_probability-100": 32,
+  "step0032000/max_probability-25": 25,
+  "step0032000/max_probability-50": 38,
+  "step0032000/vanilla-100": 4,
+  "step0032000/vanilla-25": 4,
+  "step0032000/vanilla-50": 4,
+  "step0036000/margin-100": 30,
+  "step0036000/margin-25": 25,
+  "step0036000/margin-50": 27,
+  "step0036000/max_probability-100": 35,
+  "step0036000/max_probability-25": 22,
+  "step0036000/max_probability-50": 40,
+  "step0036000/vanilla-100": 4,
+  "step0036000/vanilla-25": 4,
+  "step0036000/vanilla-50": 4,
+  "step0040000/margin-100": 33,
+  "step0040000/margin-25": 26,
+  "step0040000/margin-50": 37,
+  "step0040000/max_probability-100": 34,
+  "step0040000/max_probability-25": 28,
+  "step0040000/max_probability-50": 38,
+  "step0040000/vanilla-100": 4,
+  "step0040000/vanilla-25": 5,
+  "step0040000/vanilla-50": 4
+ }
+}

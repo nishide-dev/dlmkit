@@ -98,7 +98,7 @@ Dream の移植は出力を1つずらす(`shift_logits`)。比べたのは、ず
 
 **詰め物のバイアス。** LLaDA の移植の詰め物のバイアスは、鍵の側だけの float32 の `[B, 1, 1, L]`(問いの次元に放送)である(配布元は `[B, 1, L, L]` を作る)。詰め物のある `pad`、`chatpad`(GPU)と `pad`(CPU)を含め、この形で参照とビット単位で一致した。最後に手元で動かしたのは 2026 年 12 月 4 日である(印 `published_ports` の 6 件がすべて通った)。
 
-**未確認。** Base の2つのモデル(`GSAI-ML/LLaDA-8B-Base` の `0f2787f2d87eac5eed8a087d5ecd24277e6255b2`、`Dream-org/Dream-v0-Base-7B` の `6572adb5535263e4d1a337b56942ba48b6dee2a9`)は、重みをダウンロードしておらず、一致は未確認である。その `config.json` は、Instruct のものと同じ値だった(Dream は `_name_or_path` の欄だけが違う)。別の GPU の型、別の torch のリリース、4096 より長い入力での一致も未確認である。
+**Base の重み。** この節を書いた時点では、Base の2つのモデルは重みをダウンロードしておらず、一致は未確認だった。その後に確かめた(下の「段 5 の続き」)。別の GPU の型、別の torch のリリース、4096 より長い入力での一致も未確認である。
 
 **4bit の量子化の上の LoRA(手での確認)。** 同じ日に、移植を `load_published(..., dtype=torch.bfloat16, quantization_config=BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16), device_map={"": 0}, use_kernels=False)` で読み、PEFT の `get_peft_model(model, LoraConfig(r=8, lora_alpha=16, target_modules=["q_proj", "v_proj"]))` で包み、乱数のトークン(2×64)で `forward` の損失、逆伝播、AdamW の 1 ステップを動かした(peft 0.22.0、bitsandbytes 0.50.2、transformers 5.26.0、torch 2.15.0+cu132、同じ GPU)。
 
@@ -131,7 +131,91 @@ Dream で温度が正の実行では、ルーチンのトークンの引き方(`
 
 **最後に動かした日。** 2026 年 12 月 4 日に、印 `published_ports` の 10 件(ロジット、トークナイザー、生成)をすべて動かし、すべて通った。生成のテストは、比べる実行の名前の一覧(LLaDA と Dream の 8 通りずつ)を先に確かめ、出力の `num_masked` が残ったマスクの数と等しいことも確かめる。環境は、上と同じ型の GPU 1 枚(`CUDA_VISIBLE_DEVICES` で限った)と、このリポジトリの固定した環境(torch 2.15.0+cu132、transformers 5.26.0)で、サンプラーのキャンバスの事前の検査(`check_canvas`)を含む今のコードである。
 
-**未確認。** Base の2つのモデル、別の GPU の型、別の torch のリリース、CPU での生成、ここに挙げていない選択肢の組み合わせ(たとえば LLaDA の `"random"` とブロック、ガイダンスと温度)での一致は未確認である。LLaDA の `logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押しは再現していない。
+**未確認。** 別の GPU の型、別の torch のリリース、CPU での生成、ここに挙げていない選択肢の組み合わせ(たとえば LLaDA の `"random"` とブロック、ガイダンスと温度)での一致は未確認である。LLaDA の `logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押しは再現していない。
+
+### 段 5 の続き: ネットワークを共有する公開モデルと Base の重み(2026 年 12 月 4〜5 日)
+
+0.1.0 で設定だけを確かめた Base の2つの重みと、既存の移植のネットワークを共有する LLaDA 1.5 と DiffuCoder-7B-cpGRPO を、上の2つの節と同じ方法(同じ入力、同じスクリプト、同じ基準)で確かめた。テストは同じ `tests/models/ports/test_published_ports.py` と `test_published_generation.py` で、印 `published_ports` のテストは 6 つのモデル(Instruct の2つを含む)を扱う。
+
+**重み。** Hub から認証情報なしで、リポジトリの完全なコミットのリビジョンを指してダウンロードし、各 safetensors の大きさと SHA-256 が Hub の LFS の記録と一致することを確かめた。
+
+| 名前 | リポジトリとリビジョン | 大きさ | 配布元のネットワークと環境 |
+|---|---|---|---|
+| `llada-8b-base` | `GSAI-ML/LLaDA-8B-Base`、`0f2787f2d87eac5eed8a087d5ecd24277e6255b2` | 16.03 GB(6 個、bf16) | `LLaDAModelLM`、transformers 4.38.2、tokenizers 0.15.2 |
+| `llada-1.5` | `GSAI-ML/LLaDA-1.5`、`84346fd91ba60252d260022201ad6fc5a3468fb2` | 16.03 GB(6 個、bf16) | 同上 |
+| `dream-v0-base-7b` | `Dream-org/Dream-v0-Base-7B`、`6572adb5535263e4d1a337b56942ba48b6dee2a9` | 15.23 GB(4 個、bf16) | `DreamModel`、transformers 4.46.2、tokenizers 0.20.3 |
+| `diffucoder-7b-cpgrpo` | `apple/DiffuCoder-7B-cpGRPO`、`98bc42bfd871eeec92fd0a8439ab34f75b405204` | 15.23 GB(4 個、bf16) | `DreamModel`、transformers のコミット `acdbe627e323dbc822f21499fead789b439cf45b`(4.52.0.dev0。GitHub の `apple/ml-diffucoder` の `setup.py` が固定する版)、tokenizers 0.21.4 |
+
+共通の環境は上の節と同じである(Python 3.11.17、torch 2.15.0+cu132、safetensors 0.8.0、accelerate 1.16.0、使い捨ての隔離した環境、オフライン、認証情報なし、`python -I`)。配布元のコードはリポジトリのファイルから `trust_remote_code` で読んだ(名前に `.` を含むディレクトリは transformers の動的モジュールの名前にできないので、別名のリンクから読んだ)。
+
+**CPU、float32。** `s16`、`m16`、`pad` を演算のスレッド 1 つで(Intel Xeon w7-3465X、AVX512)。4 つのモデルすべてで、ビット単位で一致した。
+
+**GPU、bf16。** 上の節と同じ型の GPU(NVIDIA RTX 6000 Ada Generation)1 枚(`CUDA_VISIBLE_DEVICES` で限り、各実行の直前に、使われていないことを確かめた)、CUDA 13.2、cuDNN 9.26.0、torch と transformers の数値の既定の設定。移植の側は、このリポジトリの固定した環境(torch 2.15.0+cu132、transformers 5.26.0)。
+
+| 入力 | LLaDA-8B-Base | LLaDA 1.5 | Dream-v0-Base-7B | DiffuCoder-7B-cpGRPO |
+|---|---|---|---|---|
+| `s16`、`m16`、`m128`、`m512b2`、`chat` | ビット単位で一致 | ビット単位で一致 | ビット単位で一致 | ビット単位で一致 |
+| `pad`、`chatpad`(詰め物の位置を含むテンソル全体) | ビット単位で一致 | ビット単位で一致 | ビット単位で一致 | ビット単位で一致 |
+
+`chat` と `chatpad` は、各モデルのトークナイザーのチャットの雛形で作った(LLaDA-8B-Base の雛形の見出しのトークンは特別なトークンでないので、列が Instruct より長い。LLaDA 1×113 と 2×95)。
+
+**トークナイザー。** `PreTrainedTokenizerFast`(LLaDA の2つ)と `Qwen2Tokenizer`(Dream-v0-Base、DiffuCoder。DiffuCoder の雛形は `chat_template.jinja` から読む)の `apply_chat_template` が、配布元の環境の `AutoTokenizer`(配布元のコード)と同じトークンの列を出した。Dream-v0-Base と DiffuCoder の `mask_token` は `<|mask|>`(151666)だった。
+
+**欠けた鍵。** 4 つの読み込みのどれも、欠けた鍵、余った鍵、形の違う鍵は 0 だった。
+
+**生成。** 上の「生成のルーチン」の節と同じ方法で、配布元のルーチンの出したトークンを記録し(`references/*.generation.json`)、移植の上のサンプラーと比べた。
+
+| モデル | 配布元のルーチン | 実行 |
+|---|---|---|
+| LLaDA-8B-Base | LLaDA の GitHub の `generate.py`(コミット `9182493`) | Instruct と同じ 8 通り。問いはチャットの雛形でなく、3 つの平文(`BASE_PROMPTS`。トークナイザーの既定で特別なトークンを足す) |
+| LLaDA 1.5 | 同じ `generate.py`(モデルカードの指示) | Instruct と同じ 8 通り(チャットの雛形の問い) |
+| Dream-v0-Base-7B | 重みのリポジトリの `diffusion_generate`(Instruct と同じファイル) | Instruct と同じ 8 通り。問いは 3 つの平文 |
+| DiffuCoder-7B-cpGRPO | 重みのリポジトリの `diffusion_generate`(Dream の写しで、格子の終わりが `1e-12`) | 9 通り: `defaults`(`max_new_tokens=64` だけ。ルーチンの実際の値は 512 ステップ、`"origin"`、温度 1.0、`top_k=50`、`top_p=1.0`、種 0)、`card`(モデルカードの設定と問い: 256 トークン、256 ステップ、`"entropy"`、温度 0.4、`top_p=0.95`、`alg_temp=0`、種 0)、`entropy_t0`、`maskgit_plus_t0`、`topk_margin_t0`、`entropy_t0_padded`、`entropy_t04_top_p_padded`(カードの設定の左詰めのバッチ、32 ステップ、種 1)、`origin_t02`、`maskgit_plus_alg_temp` |
+
+DiffuCoder のサンプラーは `DreamSampler(..., eps=1e-12)`(`diffucoder_config` の既定のサンプラーと同じ格子)。ルーチンが実際に使った既定値は、参照のファイルの `routine_defaults` に記録した(DiffuCoder の固定した transformers でも、Dream の 4.46.2 と同じ値だった)。
+
+**結果。** 33 通りすべてで、ループを持つ形と、1ステップの形を汎用のループで回した形の両方が、ルーチンと同じトークンを出した。テストは比べる実行の名前の一覧を先に確かめる。
+
+**最後に動かした日。** 2026 年 12 月 5 日に、印 `published_ports` の 30 件(6 つのモデルのそれぞれで、GPU と CPU のロジット、トークナイザー、生成の2つの形)を、上と同じ型の GPU 1 枚と、このリポジトリの固定した環境で動かし、すべて通った。
+
+**未確認。** `diffucoder-7b-base` と `diffucoder-7b-instruct` は、重みをダウンロードしておらず、確かめていない。そのネットワークのコードは cpGRPO と同じファイル(git の blob が同じ)で、`config.json` は変換が無視する欄だけが違う(`docs/architecture.md` の 5 節)ので、同じ移植で読めるが、ロジットとトークンの一致は未確認である。DiffuCoder-7B-Base の重みは float16 で保存されている。Instruct の2つで行った 4bit の量子化の上の LoRA は、LLaDA-8B-Base、LLaDA 1.5、Dream-v0-Base-7B、DiffuCoder-7B-cpGRPO のどれでも確かめていない(DiffuCoder-7B-Base と -Instruct は、上のとおり何も確かめていない)。
+
+### Nemotron-Labs-Diffusion の移植と配布元のネットワーク(2026 年 12 月 4 日)
+
+`NemotronDiffusionModel`(拡散のモード)を `load_published` で、transformers の `Ministral3ForCausalLM`(自己回帰のモード)を `load_published_causal_lm` で、公開の 8B Instruct の重みから読み、固定した入力に対するロジットを、配布元のネットワークのロジットと比べた。参照のファイルと作り方は `tests/models/ports/`(`references/nemotron-labs-diffusion-8b-instruct.{gpu,cpu}.json`、`generate_nemotron_diffusion_references.py`)にあり、テストは印 `published_ports` の `tests/models/ports/test_published_nemotron_diffusion.py` である。CI では動かない。
+
+**重み。** `nvidia/Nemotron-Labs-Diffusion-8B` のリビジョン `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc` の `model.safetensors`(16,979,144,720 バイト、SHA-256 `14de6f8fee56e551a397b692f962bd5acb108e9f86cf86413de15326f3359384`。Hub の LFS の記録と一致)を、認証なしでダウンロードした(gated でない)。309 個のテンソルで、すべて bf16。`linear_spec_lora/` の LoRA はダウンロードしていない。
+
+**参照の作り方。** 配布元のコード(重みのリポジトリの `modeling_ministral.py`、`modeling_nemotron_labs_diffusion.py`、`configuration_nemotron_labs_diffusion.py`)を読んだ後、使い捨ての環境で `trust_remote_code` で動かし、ロジットの要約だけを書き出した。環境は Python 3.11.17、torch 2.15.0(このリポジトリの `uv.lock` と同じ版)、transformers 5.0.0(公開の `config.json` の `transformers_version`)、tokenizers 0.22.2、safetensors 0.8.0 で、環境変数を空にし(認証情報なし)、空のディレクトリを HOME にし、`HF_HUB_OFFLINE=1`、`python -I` で動かした。読み込みは `use_safetensors=True` で、pickle は開いていない。使い終えた環境は消した。配布元のネットワークは注意の向きを層ごとの属性で切り替えるので、参照の実行はその属性を設定してから呼んだ:
+
+- `bidirectional`: 全層を双方向にして、列全体を1回通す(キャッシュなし)。拡散のモードの呼び出し。
+- `causal`: 全層を因果にして、配布元のルーチンと同じく因果のマスクを求めて通す。自己回帰のモードの呼び出し。
+- `block`: 配布元のブロックの復号の1回の呼び出し。接頭を因果の注意で通してキャッシュを作り、ブロックを双方向にして、キャッシュを読むだけで通す。ブロックのロジットだけを記録した。
+
+配布元のネットワークの RoPE の表(`inv_freq`)の SHA-256 は `a736a0fd…` で、transformers 5.26.0 の `Ministral3Config` が同じ設定から作る表と同じだった。
+
+**記録した入力。** CPU の参照のファイルにある 4 通り(乱数は種 1234。乱数のトークンは特別なトークンを避けて `[1000, 131072)` から引いた。トークンは参照のファイルにある): `s16`(`bidirectional`、1×16)、`m16`(`bidirectional`、1×16、40 % をマスク)、`causal_s16`(`causal`、1×16)、`block_short`(`block`、接頭 12、ブロック 8、ブロックの半分をマスク)。詰め物のある入力は無い(配布元の拡散のモードは `attention_mask` を捨てる)。
+
+**まだ記録していない入力。** 参照の生成のスクリプトは、GPU の実行では、さらに次の入力を作る。どれも参照のファイルは無く、結果も無い: `m128`、`m512b2`、`chat`(チャットの雛形の問い + 64 個のマスク)、`causal_s128`、`causal_s512b2`、`causal_chat`、`block_first`(問いの後の最初のブロック。最初のトークンは、その実行で配布元のネットワークが予測するもの)、`block_later`(2 つ目の問いと 32 トークンの後の、半分を明かしたブロック)。
+
+**比べ方。** `bidirectional` は、移植のネットワークの呼び出しのロジットのテンソル全体の SHA-256。`causal` は、`load_published_causal_lm` で読んだ `Ministral3ForCausalLM` のロジットの SHA-256。`block` は2通り: (1) 移植の背骨 `network.model` を transformers の `DynamicCache` と順伝播の引数 `is_causal` で2回呼び(接頭は因果、ブロックは双方向)、出力層を当てたもののブロックの SHA-256。(2) 移植のネットワークの呼び出しで、列全体を構造のマスク(接頭は因果、ブロックの行はすべての位置に注意する)で1回通したもののブロックの位置。(2) は行列の形が違うので、すべての位置の argmax と、固定した 32 個の座標の差で比べる(CPU の float32 では、差が 1e-3 以下であることを求める。観測した差のおよそ 200 倍である)。構造のマスクは、移植が加算のバイアスにして注意に渡す。
+
+**GPU、bf16。** 未確認。GPU の bf16 での比較は行っていない(参照のファイル `nemotron-labs-diffusion-8b-instruct.gpu.json` は無い)。印 `published_ports` の GPU のテストは、参照のファイルが無いあいだは飛ばし、構造のマスクで1回通す形の bf16 の比較は、差の上限を測っていないので、未確認として飛ばす。
+
+**CPU、float32。** `s16`、`m16`、`causal_s16`、`block_short` を、演算のスレッドを1つにして比べた(Intel Xeon w7-3465X、torch の CPU の能力は AVX512)。
+
+| 場合 | 結果 |
+|---|---|
+| `s16`、`m16`(拡散のモード) | ビット単位で一致 |
+| `causal_s16`(`Ministral3ForCausalLM`) | ビット単位で一致 |
+| `block_short`、キャッシュで2回 | ビット単位で一致 |
+| `block_short`、構造のマスクで1回 | argmax はすべての位置で一致。固定した 32 個の座標の差の最大は 5.36e-6。キャッシュで2回呼んだもの(ビット単位で参照と同じ)とのテンソル全体の差の最大は 2.43e-5 |
+
+**トークナイザー。** `PreTrainedTokenizerFast` の `apply_chat_template` が、配布元の環境の `AutoTokenizer` と同じトークンの列を出した(参照のファイルの2つの問い)。マスクのトークン 100 は `<SPECIAL_100>` だった。
+
+**欠けた鍵。** `load_published` と `load_published_causal_lm` のどちらの読み込みも、欠けた鍵、余った鍵、形の違う鍵は 0 だった。
+
+**未確認。** 8B Instruct 以外の 5 つ(3B と 14B の Instruct、3 つの Base)は重みをダウンロードしておらず、一致は未確認である(配布元のコードは同じ MD5 で、`config.json` の違いは 5 節に書いた)。16384 位置より長い入力(Llama 4 の問いの尺度が 1 でなくなる)、詰め物のある入力、別の GPU の型、別の torch のリリースでの一致も未確認である。配布元の生成のルーチンは再現しておらず、比べていない。
 
 ### 段 6: 評価の指標、採点器、比較の規則、詰め方(2026 年 12 月 4 日)
 
@@ -154,7 +238,7 @@ Dream で温度が正の実行では、ルーチンのトークンの引き方(`
 
 ### 段 7: Diffusers と lm-evaluation-harness への橋渡し(2026 年 12 月 4 日)
 
-以前の実装には無かった機能なので、固定値とは比べず、振る舞いをテストで確かめた(`tests/extras/diffusers/`、`tests/extras/eval/`。architecture.md の 8 節)。どれも小さな乱数のモデルを CPU で使い、何もダウンロードしない。CI は両方の extra を入れて動かす。
+以前の実装には無かった機能なので、固定値とは比べず、振る舞いをテストで確かめた(`tests/extras/diffusers/`、`tests/extras/eval/`(今の名前は `tests/extras/lm-eval/`)。architecture.md の 8 節)。どれも小さな乱数のモデルを CPU で使い、何もダウンロードしない。CI は両方の extra を入れて動かす。
 
 - 1ステップの形と `LLaDA2Pipeline`: テストの中で書いた研究者のスケジューラーが、汎用のループで対のループを持つサンプラーと、3つの種でトークンと NFE がビット単位で一致した。同じオブジェクトを `DLMKitScheduler` で包み、変更なしの `LLaDA2Pipeline` で1つのブロック(プロンプト 4 + 生成 12)を回すと、汎用のループと同じトークンになった。組み込みの1ステップの形(MDLM と LLaDA のマスクの祖先サンプリング、確信度の unmasking、`LLaDASampler` の温度 0.5)も、同じ条件でそれぞれのサンプラーとビット単位で一致した。
 - `DiffusersSchedulerSampler`: `BlockRefinementScheduler` が MDLM のマスクをすべて明かし、`DiscreteDDIMScheduler` と `EntropyBoundScheduler` が一様の拡散のモデルで動いた。モデルに渡した時刻が、スケジューラーの `alpha = i/n` に当たる時刻と一致した。
@@ -162,7 +246,7 @@ Dream で温度が正の実行では、ルーチンのトークンの引き方(`
 - `HarnessLM`: 各メソッドの出力が、同じ種の生成器でサンプラーと上界の関数を直接呼んだ結果と一致した。境界をまたいで結合する小さな BPE のトークナイザーで、文脈と続きを harness と同じに分けた。harness の応答のキャッシュを拒んだ。harness の `simple_evaluate` が、テストで定義した生成と多肢選択の課題を実行し、設定を結果に記録した。
 - 乱数: どの実行も大域の生成器の状態を変えず、それを乱しても同じ結果になった。
 
-環境は2つで、どちらでも新しいテスト 47 件(`tests/extras/diffusers` の 36 件、文書の例を含む。`tests/extras/eval` の 11 件)がすべて通った。
+環境は2つで、どちらでも新しいテスト 47 件(`tests/extras/diffusers` の 36 件、文書の例を含む。`tests/extras/eval`(今の名前は `tests/extras/lm-eval`)の 11 件)がすべて通った。
 
 | 環境 | torch | transformers | Diffusers | lm-eval | datasets | huggingface_hub |
 |---|---|---|---|---|---|---|
@@ -171,6 +255,9 @@ Dream で温度が正の実行では、ルーチンのトークンの引き方(`
 
 Diffusers 0.43.0 は huggingface_hub 1.32.0 以上を求めるので、下限の環境でも huggingface_hub は DLMKit の下限(1.31.0)より新しい。Diffusers と lm-eval は、今の最新の版が下限でもあり、ほかの版では確かめていない。GPU では確かめていない。
 
+### 公開値との比較: Sudoku-Extreme(2026 年 12 月)
+
+ここまでの確かめ方は、以前の実装や配布元のネットワークとの一致である。それとは別に、学習の経路を論文の公開値と比べた。小さなマスクの拡散のモデルを Sudoku-Extreme で 1 から学習し、素の順と適応的な順で明かすサンプリングの解けた割合を、Helbling et al. (2026) の表 1 の MDLM と Adaptive MDLM の値と比べる。比べる値、手順、出どころとの違い、合格の幅は学習の前に決めて書いた。3 つの種の平均で、素の順は 2.60 %(目標 3.9 %、幅 1.9〜5.9 % の中)、適応的な順は 14.93 %(目標 19.1 %、幅 15.1〜23.1 % のわずかに下)だった。記録、結果、調べたことは [results/sudoku-validation.md](results/sudoku-validation.md) にある。
 ### 0.2: 実際の大きさでの学習(MDLM の text8)
 
 0.1.0 までの学習の確かめは小さなモデルのテストだけだった。以前の実装の検証学習と同じ設定の MDLM(幅 512、8 層、38,889,500 個のパラメータ、8,000 ステップ)を、DLMKit の Lightning のモジュールと `Trainer` で text8 から学習し、以前の学習の値と比べた。比べる値と許容の幅は学習の前に決めた。再開、EMA、bf16 の学習も、この大きさで1度ずつ通した。記録は [results/validation-training.md](results/validation-training.md) にある。

@@ -1,0 +1,73 @@
+{
+ "families": {
+  "adaptive": {
+   "band_percent": [
+    15.1,
+    23.1
+   ],
+   "mean_solve_rate_percent": 14.933333333333332,
+   "per_seed": [
+    {
+     "nfe_per_puzzle": 49.937,
+     "puzzles": 1000,
+     "seed": 0,
+     "selected": "step0040000/max_probability-50",
+     "solved": 153
+    },
+    {
+     "nfe_per_puzzle": 49.937,
+     "puzzles": 1000,
+     "seed": 1,
+     "selected": "step0036000/max_probability-50",
+     "solved": 150
+    },
+    {
+     "nfe_per_puzzle": 55.835,
+     "puzzles": 1000,
+     "seed": 2,
+     "selected": "step0036000/max_probability-100",
+     "solved": 145
+    }
+   ],
+   "target_percent": 19.1,
+   "within_band": false
+  },
+  "vanilla": {
+   "band_percent": [
+    1.9,
+    5.9
+   ],
+   "mean_solve_rate_percent": 2.6,
+   "per_seed": [
+    {
+     "nfe_per_puzzle": 50.0,
+     "puzzles": 1000,
+     "seed": 0,
+     "selected": "step0040000/vanilla-50",
+     "solved": 26
+    },
+    {
+     "nfe_per_puzzle": 25.0,
+     "puzzles": 1000,
+     "seed": 1,
+     "selected": "step0040000/vanilla-25",
+     "solved": 24
+    },
+    {
+     "nfe_per_puzzle": 50.0,
+     "puzzles": 1000,
+     "seed": 2,
+     "selected": "step0040000/vanilla-50",
+     "solved": 28
+    }
+   ],
+   "target_percent": 3.9,
+   "within_band": true
+  }
+ },
+ "seeds": [
+  0,
+  1,
+  2
+ ]
+}

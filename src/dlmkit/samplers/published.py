@@ -16,7 +16,7 @@ of prompts.
 """
 
 import math
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
 import torch
 from torch import Tensor
@@ -359,7 +359,7 @@ class LLaDAScheduler(BoundScheduler):
     def set_timesteps(
         self,
         num_inference_steps: int | None = None,
-        device: Any = None,
+        device: str | torch.device | None = None,
         *,
         num_positions: int | None = None,
         fixed_positions: Tensor | None = None,
@@ -697,7 +697,7 @@ class DreamScheduler(BoundScheduler):
     def set_timesteps(
         self,
         num_inference_steps: int | None = None,
-        device: Any = None,
+        device: str | torch.device | None = None,
         *,
         fixed_positions: Tensor | None = None,
     ) -> None:

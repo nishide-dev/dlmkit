@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from typing import Protocol, cast
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import masked_nll
+from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import HasMaskingSchedule, satisfies, unsatisfied
 from dlmkit.types import DiffusionState, Prediction
@@ -22,13 +23,13 @@ ALPHA_TOLERANCE = 1e-12
 
 class _BoundModel(Protocol):
     @property
-    def process(self) -> object: ...
+    def process(self) -> GenerativeProcess: ...
 
     @property
-    def parameterization(self) -> object: ...
+    def parameterization(self) -> Parameterization: ...
 
     @property
-    def representation(self) -> object | None: ...
+    def representation(self) -> nn.Module | None: ...
 
     def predict(self, state: DiffusionState) -> Prediction: ...
 

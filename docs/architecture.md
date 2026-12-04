@@ -34,7 +34,7 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 | 目的関数 | 損失(MDLM、D3PM、スコアエントロピー、ガウスの `x_0`、ELF) | `dlmkit.objectives` | 実装済み |
 | 表現(任意) | 離散のトークンと連続の空間の間の写像。`PreTrainedModel`(学習する埋め込み `EmbeddingRepresentation`、凍結した T5 の符号化器と学習する unembedding の `ELFRepresentation`) | `dlmkit.models` | 実装済み |
 
-数式は `dlmkit.functional` の純関数にある(`masked`、`interpolating`、`uniform`、`gaussian` と、族によらない分類の抽出)。離散拡散の数式の導出と論文との照合は [discrete-diffusion.md](discrete-diffusion.md) にあり、コードの docstring はその節を引用する。部品が共有する名前は、最上位の4つのモジュールにある: `dlmkit.types`(状態、予測、損失の入れ物)、`dlmkit.protocols`(能力の約束と組み合わせの検査)、`dlmkit.exceptions`(`IncompatibleComponentsError`)、`dlmkit.registry`(登録表)。これらは、サブパッケージと同じく、属性として初めて触れた時に import する。
+数式は `dlmkit.functional` の純関数にある(`masked`、`interpolating`、`uniform`、`gaussian` と、族によらない分類の抽出)。離散拡散の数式の導出と論文との照合は [discrete-diffusion.md](discrete-diffusion.md) にあり、コードの docstring はその節を引用する。部品が共有する名前は、最上位の4つのモジュールにある: `dlmkit.types`(状態、予測、損失の入れ物)、`dlmkit.protocols`(能力の約束と組み合わせの検査)、`dlmkit.exceptions`(`IncompatibleComponentsError` と、登録表の `ComponentConfigError`。後者は `dlmkit.registry` からも同じクラスを引ける)、`dlmkit.registry`(登録表)。これらは、サブパッケージと同じく、属性として初めて触れた時に import する。
 
 時刻の格子は、サンプラーではなくスケジュールの側(`dlmkit.schedules`)に置いた。格子は時刻の関数の設定で、重みを持たず、サンプラーの設定に登録名と引数で入る。学習の時刻の分布と同じ場所にあると、時刻の規約(`t ∈ [0, 1]`、`t = 0` がデータ)を1か所で確かめられる。
 
@@ -178,8 +178,9 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 | `ELFModel` | `ELFConfig`(`dlmkit_elf`) | 連続の状態と `ELFState` の欄 | 文の長さの上限は `max_position_embeddings`。transformers 5.26 は、`max_length` という属性を持つモデルの設定の保存を、生成の引数とみなして拒むため |
 | `LLaDAModel` | `LLaDAConfig`(`dlmkit_llada`) | トークン | LLaDA の移植(5 節)。時刻を読まない |
 | `DreamModel` | `DreamConfig`(`dlmkit_dream`) | トークン | Dream の移植(5 節)。transformers の `Qwen2Model` を双方向で使う。時刻を読まない |
+| `NemotronDiffusionModel` | `NemotronDiffusionConfig`(`dlmkit_nemotron_diffusion`) | トークン | Nemotron-Labs-Diffusion の移植(5 節)。transformers の `Ministral3Model` を双方向で使う。時刻を読まない。`attention_mask` に `[B, 1, L, L]` の構造のマスクも受け取る(SDPA と eager の注意だけ) |
 
-ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`reads_time`(出力が `timesteps` に依るか。`LLaDAModel`、`DreamModel`、時刻で条件付けない `DDiTModel` は False、ほかは True。時刻を渡さない呼び手(Diffusers のテキストのパイプライン、8 節)は、False のネットワークしか回せない)、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
+ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`reads_time`(出力が `timesteps` に依るか。`LLaDAModel`、`DreamModel`、`NemotronDiffusionModel`、時刻で条件付けない `DDiTModel` は False、ほかは True。時刻を渡さない呼び手(Diffusers のテキストのパイプライン、8 節)は、False のネットワークしか回せない)、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
 
 初期化は、各モジュールの `reset_parameters` に書いた規則で行う(出力の頭と adaLN-Zero の回帰は 0、DDiT と Transformer のトークンの埋め込みは `U(-1/sqrt(H), 1/sqrt(H))`、ELF は Xavier の一様分布と `N(0, 0.02^2)`)。ネットワークの `_init_weights` はそれを呼ぶだけなので、新しく作ったネットワークと、`from_pretrained` で重みが欠けていたものは、同じ規則で初期化される。
 
@@ -188,7 +189,7 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 ### 予測と損失
 
 - `predict(state)` が、状態から予測への唯一の道である。ネットワークを、状態(`input_ids` か `latents`)、時刻の入力、マスク、`state_inputs` の欄で呼び、パラメータ化をその出力に当てる。目的関数とサンプラーは、ネットワークを直接呼ばない。
-- `forward` は2通りに働く。`timesteps` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timesteps` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`)を返す。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
+- `forward` は2通りに働く。`timesteps` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timesteps` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`、`logits`)を返す。`logits` は、パラメータ化が出すとき(LLaDA と Dream のプリセットの `SoftmaxParameterization`)だけ、ネットワークの生のロジットをその型のまま持ち、ほかは `None` である。transformers のモデルと同じく `out.logits` で読める。`return_dict=False`(渡さなければ設定の `return_dict`)では、transformers のモデルと同じく、`None` でない欄を順にタプルで返す(学習では `(loss, metrics)`)。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
 - 学習の位置は3種類である。詰め物(`attention_mask` が False)は、注意されず、雑音を入れず、採点しない。文脈(`labels` が `-100`、transformers の無視する印、の有効な位置)は、きれいなまま(雑音を入れない)で注意され、採点しない。そのトークンは `input_ids` から読む。目標(ほかの有効な位置)は、雑音を入れて採点し、きれいなトークンは `labels`(なければ `input_ids`)から読む。これはプロンプトと応答の学習の形である(プロンプトを `input_ids` に置き、そのラベルを `-100` にする)。文脈は、目的関数の呼び出しの `target_mask`(目標で True)として渡す。目的関数は、過程で壊した後に文脈の位置をきれいなトークンに戻し(乱数は全部の位置で引くので、引く乱数は `target_mask` によらない)、採点を目標の位置に限る。損失と指標は、目標のトークン1つあたりに正規化する(分母は有効な目標の数)。文脈をきれいに保つことが定まっているのは吸収の拡散なので、`target_mask` を実装したのは、吸収の過程の `MDLMObjective`、`D3PMObjective`、`ScoreEntropyObjective` である。一様の拡散、ガウスの拡散、ELF の目的関数は、文脈のある学習のバッチを `ValueError` で拒む(別のものを黙って学習しない)。`-100` を有効な位置に持たないバッチは `target_mask` を渡さず、以前とビット単位で同じ損失になる。`target_mask` の引数を持たない利用者の目的関数も、文脈のないバッチではそのまま動く。
 - 学習の乱数: 目的関数は、時刻と雑音を `forward` の `generator` から引く。`None` なら、装置の torch の既定の生成器から引く。`Trainer` は `forward(**batch)` を生成器なしで呼ぶので、`Trainer` の `seed`(または `transformers.set_seed`)が既定の生成器を固定し、実行が再現する。分散の実行では、各プロセスが同じ種で固定されるため、同じステップで同じ乱数を引く。プロセスごとに別の乱数にしたいとき、または `(seed, step, rank)` から作る生成器を使いたいときは、`generator` を明示して渡す。Lightning のモジュールはそうし、`Trainer` には既定の生成器をステップごとに種付けするコールバックがある(8 節)。モデルの中に乱数の状態を持たせる案は採らなかった。`forward` の結果が呼んだ回数に依り、保存と再開で再現しなくなるためである。dropout は、いつも既定の生成器から引く。
 
@@ -224,7 +225,7 @@ assert reloaded.config.objective == model.config.objective
 
 ### プリセット
 
-`dlmkit.models` の3つの関数が、以前の実装の `create_mdlm`、`create_sedd`、`create_elf` と同じモデルの設定を返す。モデルは `DiffusionLanguageModel(config)` で作る(乱数の重み、ダウンロードなし)。公開モデルの移植のプリセット `llada_config()` と `dream_config()` は 5 節にある。
+`dlmkit.models` の3つの関数が、以前の実装の `create_mdlm`、`create_sedd`、`create_elf` と同じモデルの設定を返す。モデルは `DiffusionLanguageModel(config)` で作る(乱数の重み、ダウンロードなし)。公開モデルの移植のプリセット `llada_config()`、`dream_config()`、`nemotron_diffusion_config()` は 5 節にある。
 
 - `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`、`MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`、SUBS、`MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`。
 - `sedd_config(graph="absorbing")`: 時刻で条件付けた同じ大きさの DDiT を全雑音で呼び(`time_input="total_noise"`)、`LogScoreParameterization(scale_by_noise=True)`、`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`。`graph="uniform"` は、一様の拡散(`eps=1e-3`)と、雑音で尺度を変えない log-score。
@@ -235,7 +236,7 @@ assert reloaded.config.objective == model.config.objective
 ### 以前の実装と公開の重みの読み込み
 
 - `convert_legacy_state_dict(state_dict)`: 以前の実装(v0.5.0)の状態辞書を、`DiffusionLanguageModel` の名前にする。ネットワークの中の名前は以前と同じなので、接頭辞だけが変わる(`denoiser.` が `network.`、`representation.` はそのまま)。`tests/golden/` の固定値の重みは、これで読む。
-- `load_published(name, weights, *, encoder=None)`: 公開の重みを、プリセットのモデルに名前を付け替えて読む(公開モデルの移植の4つの名前は 5 節)。`"mdlm-owt"`(`model.safetensors`)、`"sedd-small"`(`pytorch_model.bin`、`torch.load(weights_only=True)` で読む)、`"sedd-noeos-owt"`(誰も読まない2つのスカラーを捨てる)、`"elf-b"`(`checkpoint_95085` の移動平均 `ema_params1`。`(in, out)` で保存された2つの行列は転置して読む。T5-small の符号化器は `encoder`(ローカルの写し)か、設定の出所から読む)。DDiT のファイルが持つ RoPE の周波数は、式と比べてから捨てる(ネットワークは毎回計算する)。モデルのすべてのパラメータが、形の合うテンソルをちょうど1つ受け取ることを確かめる。読み込んだモデルを `save_pretrained` すると DLMKit の名前で書くので、読み戻しに付け替えは要らない。
+- `load_published(name, weights, *, encoder=None)`: 公開の重みを、プリセットのモデルに名前を付け替えて読む(公開モデルの移植の名前は 5 節)。`"mdlm-owt"`(`model.safetensors`)、`"sedd-small"`(`pytorch_model.bin`、`torch.load(weights_only=True)` で読む)、`"sedd-noeos-owt"`(誰も読まない2つのスカラーを捨てる)、`"elf-b"`(`checkpoint_95085` の移動平均 `ema_params1`。`(in, out)` で保存された2つの行列は転置して読む。T5-small の符号化器は `encoder`(ローカルの写し)か、設定の出所から読む)。DDiT のファイルが持つ RoPE の周波数は、式と比べてから捨てる(ネットワークは毎回計算する)。モデルのすべてのパラメータが、形の合うテンソルをちょうど1つ受け取ることを確かめる。読み込んだモデルを `save_pretrained` すると DLMKit の名前で書くので、読み戻しに付け替えは要らない。
 
 ### transformers の内部への依存
 
@@ -254,7 +255,8 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 | `from_pretrained(..., key_mapping=...)` で読んだモデルは、`save_pretrained` の既定(`save_original_format=True`)で名前の付け替えを逆にかけ、チェックポイントの名前で保存する。それを付け替えなしで読むと、欠けた重みとして乱数で初期化し、警告だけを出す | 組み立てたモデルと移植のネットワークは、`save_original_format` の既定を False にする(`dlmkit.models._saving.OwnNamesOnSave`)。明示すれば transformers の振る舞いに戻る | `test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise`、`test_a_network_loaded_with_the_mapping_saves_its_own_names` |
 | transformers の注意のマスクは、設定の `is_causal` が False なら双方向になる | Dream の設定は `is_causal = False` を持つ | `test_attention_is_bidirectional`、`test_the_dream_check_detects_causal_attention` |
 | `from_pretrained` はメタデバイスでモデルを作り、永続でない buffer を初期化しない。本体の RoPE の buffer は、入れ子の `PreTrainedModel` の `_init_weights` が初期化する | LLaDA の RoPE の表は buffer にせず、最初の使用の時に CPU で作る。Dream の `Qwen2Model` は入れ子の `PreTrainedModel` のまま置く | `test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise`(読み込みの後のロジットがビット単位で一致) |
-| 4 次元の注意のマスクは、そのまま注意の関数に渡される | Dream の移植は、詰め物のあるバッチに配布元の生成と同じ 4 次元の bool のマスクを渡す | `test_padded_positions_do_not_reach_the_valid_ones`、印 `published_ports` のテスト |
+| 4 次元の注意のマスクは、そのまま注意の関数に渡される | Dream の移植は、詰め物のあるバッチに配布元の生成と同じ 4 次元の bool のマスクを渡す。Nemotron-Labs-Diffusion の移植は、呼び手が渡した構造のマスクを加算のバイアス(注意してよいところが 0、ほかは活性の型の最小値)にして渡す。eager の注意は 4 次元のマスクをスコアに足すだけなので、bool のマスクを渡すと禁じた鍵が除かれないためである。SDPA と eager のほかの注意の実装では、構造のマスクを `ValueError` で拒む | `test_padded_positions_do_not_reach_the_valid_ones`、`test_a_structured_mask_is_applied_as_given`、`test_a_forbidden_key_does_not_reach_its_query`、印 `published_ports` のテスト |
+| SDPA の注意は、マスクが無いとき、注意の層の属性 `is_causal`(Ministral3 では常に True)ではなく、順伝播の引数 `is_causal` を読む。`merge_with_config_defaults` が、その引数を設定の `is_causal` から補う | Nemotron-Labs-Diffusion の設定は `is_causal = False` を持つ。同じ重みを因果の注意で通すときは、transformers の `Ministral3ForCausalLM`(設定に `is_causal` が無く、既定の因果)で読む | `test_attention_is_bidirectional`、`test_the_same_weights_run_causally_with_transformers_causal_class` |
 | `Trainer` は、`**kwargs` を受ける `forward` に、ラベルのあるバッチで `num_items_in_batch` を渡す(組み立てたモデルの余分なキーワードは予測の状態の欄で、学習では拒む) | `accepts_loss_kwargs = False`(`Trainer` が読む属性)。損失はバッチの目標のトークンあたりなので、勾配の累積の尺度は `Trainer` が合わせる | `test_prompt_completion_fine_tuning`(`tests/extras/accelerate/`) |
 | `device_map` で読むと、accelerate はすべての子のモジュールにフックを付け、フックはモジュールの入力を装置へ移す。重みを持たない部品は入力にモデル自身を受け取り、一部を退避したモデルは移せない | 組み立てたモデルの `from_pretrained` が、パラメータもバッファも(どの深さにも)持たない部品(`process`、`parameterization`、`objective`。組み込みのものはどれもそう)のフックを外す。テンソルを持つ利用者の部品は、テンソルを置くフックを保つ(そのような目的関数は、モデルの一部を退避した間は動かない) | `test_offloading_to_the_cpu_and_the_disk_keeps_the_outputs` |
 | 参照する符号化器の共有した埋め込みがファイルに無いと、読み込みが「壊れたチェックポイント」と記録する | 参照するときは表現の共有の対応表を空にし、`load_encoder` が共有し直す | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
@@ -296,7 +298,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | サンプラー | 登録名 | 過程 | 予測 | 選択肢 |
 |---|---|---|---|---|
 | `MaskedAncestralSampler` | `masked_ancestral` | 吸収(`HasMaskingSchedule`) | `log_probs` | `time_grid`、`sampling_dtype`、`final_step`(`"reveal"` / `"argmax"`) |
-| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | 吸収(パラメータ化が `zero_mask_probability` を保証すること) | `log_probs` | `num_steps` |
+| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | 吸収(パラメータ化が `zero_mask_probability` を保証すること) | `log_probs` | `num_steps`、`confidence`(`"max_probability"` / `"margin"`) |
 | `InterpolatingAncestralSampler` | `interpolating_ancestral` | 吸収と一様(`HasInterpolatingMarginal`) | `log_probs` | `time_grid` |
 | `AnalyticScoreSampler` | `analytic_score` | 吸収と一様 | `log_score` | `time_grid`、`sampling_dtype`、`final_step`(`"to_zero"` / `"denoise"`) |
 | `GaussianAncestralSampler` | `gaussian_ancestral` | ガウス | `x0` | `time_grid`、`float64_posterior` |
@@ -311,6 +313,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 
 - `sampling_dtype` は、名前(`"float32"`、`"float64"`)で持つ。torch の dtype も受け付け、名前にして持つ。設定は JSON の値だけを持つためである。
 - `ConfidenceUnmaskingSampler` は、選んだ位置を明かしたと数えるので、マスクのトークンに確率を置かない予測を求める。パラメータ化が `guarantees` に `zero_mask_probability` を挙げなければ(SUBS は挙げる)、`IncompatibleComponentsError` で拒む。以前の実装は確かめていなかった。固定値の該当する組はどれも SUBS なので、記録した値は変わらない。
+- `ConfidenceUnmaskingSampler` の `confidence` は、明かす位置の順位の付け方である。`"max_probability"`(既定。以前の実装と同じ)は予測の分布の最大の確率、`"margin"` は上位2つの確率の差(Kim et al. (2025) の top probability と top probability margin)で、どちらも float32 で比べ、同点は `torch.topk` に任せる。規則は位置を選ぶだけで、トークンは同じく分布から引く。数独の公開値との比較のために足した(`docs/results/sudoku-validation.md`)。1ステップの形もこれを持ち、汎用のループで回した結果はループを持つ形とビット単位で一致する。
 - `fixed_first_token`(位置 0 のトークンを固定する選択肢)は、プロンプトに置き換えた。1トークンの接頭のプロンプトで同じ結果になる(固定値の `masked_float64` は、これで一致を確かめている)。
 - 呼び方は `sample(model, *, batch_size, seq_len, device, generator)` から上の形になり、`device` は省略できる。返り値は `SampleOutput(tokens, nfe)` から `SamplerOutput` になり、連続の手法の最後の状態を持つ。
 
@@ -388,12 +391,13 @@ Diffusers のスケジューラーとの橋渡し(1ステップの形を `Schedu
 
 ### 移植とは
 
-移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLanguageModel` のネットワークになる。どちらのネットワークも時刻を読まない(`timesteps` を受け取り、読まない)。
+移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLanguageModel` のネットワークになる。どのネットワークも時刻を読まない(`timesteps` を受け取り、読まない)。
 
 | 移植 | 公開のモデル | 作り | 配布元の数値の約束で、移植が再現するもの |
 |---|---|---|---|
-| `LLaDAModel`(`LLaDAConfig`) | `GSAI-ML/LLaDA-8B-Base`、`GSAI-ML/LLaDA-8B-Instruct` | 小さな子クラス。正規化と順伝播の層は transformers の `LlamaRMSNorm` と `LlamaMLP`。注意と RoPE は自前 | RoPE の sin/cos の表を、float32 で、CPU で、`max_position_embeddings`(4096)の位置について作り、活性の装置に移す(CPU と CUDA の sin/cos は最後のビットが違う)。q と k は float32 にして回し、元の型に戻す(`rope_full_precision`)。鍵の詰め物は float32 の加算のバイアス(有効な鍵は 0、詰め物は float32 の最小値)にし、各層が活性の型に変えて、その型の有限の最小値に置き換える。詰め物が無ければマスクを渡さない。`exact_attention_kernel`(既定で有効)なら、注意の計算は memory-efficient の核を使わない |
-| `DreamModel`(`DreamConfig`) | `Dream-org/Dream-v0-Base-7B`、`Dream-org/Dream-v0-Instruct-7B` | transformers 本体の `Qwen2Model` に `is_causal = False` を与え、結ばない出力層を足す。名前の付け替えは無い | 配布元の出力は、位置 `i` で位置 `i + 1` の予測である。`shift_logits` で1つずらし、位置 `i` の出力を位置 `i` の予測にする。各行の最初の有効な位置は自分の出力を持つ(下)。詰め物のあるバッチには、配布元の生成と同じく、有効な位置どうしの組の `[B, 1, L, L]` の bool のマスクと、各行の最初の有効なトークンから数えた位置(詰め物は 1)を渡す |
+| `LLaDAModel`(`LLaDAConfig`) | `GSAI-ML/LLaDA-8B-Base`、`GSAI-ML/LLaDA-8B-Instruct`、`GSAI-ML/LLaDA-1.5` | 小さな子クラス。正規化と順伝播の層は transformers の `LlamaRMSNorm` と `LlamaMLP`。注意と RoPE は自前 | RoPE の sin/cos の表を、float32 で、CPU で、`max_position_embeddings`(4096)の位置について作り、活性の装置に移す(CPU と CUDA の sin/cos は最後のビットが違う)。q と k は float32 にして回し、元の型に戻す(`rope_full_precision`)。鍵の詰め物は float32 の加算のバイアス(有効な鍵は 0、詰め物は float32 の最小値)にし、各層が活性の型に変えて、その型の有限の最小値に置き換える。詰め物が無ければマスクを渡さない。`exact_attention_kernel`(既定で有効)なら、注意の計算は memory-efficient の核を使わない |
+| `DreamModel`(`DreamConfig`) | `Dream-org/Dream-v0-Base-7B`、`Dream-org/Dream-v0-Instruct-7B`、`apple/DiffuCoder-7B-Base`、`apple/DiffuCoder-7B-Instruct`、`apple/DiffuCoder-7B-cpGRPO` | transformers 本体の `Qwen2Model` に `is_causal = False` を与え、結ばない出力層を足す。名前の付け替えは無い | 配布元の出力は、位置 `i` で位置 `i + 1` の予測である。`shift_logits` で1つずらし、位置 `i` の出力を位置 `i` の予測にする。各行の最初の有効な位置は自分の出力を持つ(下)。詰め物のあるバッチには、配布元の生成と同じく、有効な位置どうしの組の `[B, 1, L, L]` の bool のマスクと、各行の最初の有効なトークンから数えた位置(詰め物は 1)を渡す |
+| `NemotronDiffusionModel`(`NemotronDiffusionConfig`) | `nvidia/Nemotron-Labs-Diffusion-{3B,8B,14B}` と `-Base`(6 つ。ネットワークだけ。下の節) | transformers 本体の `Ministral3Model` に `is_causal = False` を与え、結ばない出力層を足す。名前の付け替えは2つの接頭(`encoder.` を `model.`、`diffusion_head.` を `lm_head.`) | 位置 `i` の出力は位置 `i` の予測で、ずらさない。拡散のモードは双方向の注意で、自己回帰のモードは同じ重みを transformers の `Ministral3ForCausalLM` で読む。数値の細部は本体のクラスのままで、手を加えていない |
 
 LLaDA の配布元のネットワークは、構築の時に SDPA の memory-efficient の核をプロセス全体で無効にする。制限しないと、マスクのある入力で別の核が選ばれ、bf16 のロジットが配布元とビット単位では一致しない(設計の検証の試作で、最大差 0.5〜0.875)。移植は、配布元とのビット単位の一致のために、設定の `exact_attention_kernel`(既定で有効)で同じ制限をかける。その方法は `torch.nn.attention.sdpa_kernel` で、torch のプロセス全体の核の設定を、注意の呼び出しのたびに、その呼び出しの間だけ変え、呼び出しの後に元に戻す。呼び出しの間は、同じプロセスのほかのスレッドからも、制限した設定が見える。そのため、この設定を有効にしたモデルを、同じプロセスのほかの注意の計算と並行して動かしてはならない(DLMKit はロックを取らない)。並行して動かすときや、配布元とのビット単位の一致が要らないときは、`exact_attention_kernel=False` にする。そのとき移植は核の設定に一切触れない。テストは、順に呼んだときに、呼び出しの中で memory-efficient の核が無効で、呼び出しの後に設定が元に戻ること(`test_the_exact_kernel_excludes_the_memory_efficient_backend_and_restores_the_flags`)と、設定を無効にすると `sdpa_kernel` が呼ばれず、設定が変わらないこと(`test_without_the_exact_kernel_the_flags_are_never_touched`)を確かめる。並行の実行での振る舞いは確かめていない。
 
@@ -402,6 +406,23 @@ LLaDA の詰め物のバイアスは、鍵の側だけの `[B, 1, 1, L]` で、�
 Dream の出力のずらし方と詰め物。配布元の生成のルーチンは、どの行も物理的な位置で1つずらす。左詰めの行では、最初の有効な位置の出力が、その前の詰め物の問い(どの鍵にも注意しない)の出力になる。移植は、各行の最初の有効な位置には、ネットワークのその位置の出力を置く(詰め物の無い行では位置 0 で、配布元と同じ)。配布元のルーチンが出力を読むのは問いの後の位置だけなので、そこでは両者は同じである。参照との比較は、ずらす前の出力で行うので、この違いは参照の比較に影響しない。これで、左詰めの行の有効な位置の出力は、同じ列を詰め物なしで与えたときの出力と(注意の和の最後のビットを除き)同じになり、左詰めの行の最初の有効な位置を目標にした学習も意味を持つ(`test_a_left_padded_row_gives_the_logits_of_the_sequence_alone`、`test_a_left_padded_prompt_completion_batch_trains`)。
 
 LLaDA の部品の名前は transformers の Llama の名前(`model.embed_tokens`、`model.layers.N.self_attn.q_proj`、`model.layers.N.mlp.gate_proj`、`model.norm`、`lm_head`)で、配布元の名前(`model.transformer.wte`、`model.transformer.blocks.N.attn_out` など)からの付け替えは `dlmkit.models.conversion.LLADA_KEY_MAPPING`(12 の正規表現)にある。PEFT の `target_modules` は、両方の移植で `q_proj`、`k_proj`、`v_proj`、`o_proj`、`gate_proj`、`up_proj`、`down_proj` である。
+
+### ネットワークを共有する公開モデル
+
+LLaDA 1.5 と DiffuCoder は、既にある移植のネットワークをそのまま使う公開モデルである。Hub の API(ファイルごとの git の blob の id)と、ダウンロードしたファイルの比較で、次を確かめた(2026 年 12 月 4 日、各リポジトリの固定したリビジョン)。
+
+| 公開モデル | ネットワークのコード | `config.json` | 生成のルーチン | トークナイザー |
+|---|---|---|---|---|
+| `GSAI-ML/LLaDA-1.5` | `modeling_llada.py` は LLaDA-8B-Instruct と同じ blob。`configuration_llada.py` は最後の改行だけが違う | Instruct と同じ blob | リポジトリに無い。モデルカードが LLaDA-8B-Instruct の `generate.py` を使うよう書いている(GitHub の `ML-GSAI/LLaDA-1.5` は README と画像だけ) | `tokenizer_config.json` と `special_tokens_map.json` は Instruct と同じ blob。`tokenizer.json` は JSON として同じ内容(書式の 1 バイトだけが違う) |
+| `apple/DiffuCoder-7B-Base`、`-Instruct`、`-cpGRPO` | `modeling_dream.py`、`configuration_dream.py` は Dream と同じ blob | Dream-v0-Instruct-7B と違うのは、変換が無視する欄だけ(`_name_or_path` が無い、`transformers_version`、Base は `torch_dtype: float16`、Instruct は `use_cache: false`) | `generation_utils.py` が Dream のものと3か所違う(下) | Dream と同じ `DreamTokenizer`(`Qwen2Tokenizer` で読める)。雛形は `chat_template.jinja` に移り、内容は Dream の雛形と同じ。Instruct と cpGRPO は詰め物のトークン `<|dlm_pad|>`(151667)を足し、`<|im_end|>` を特別なトークンにした |
+
+LLaDA 1.5 は、重みだけが LLaDA-8B-Instruct と違う。名前 `"llada-1.5"` は `llada_config` のプリセットで読み、既定のサンプラーも `LLaDASampler()` である。
+
+DiffuCoder の `generation_utils.py` の Dream との違いは、`DreamGenerationConfig.validate` が引数 `strict` を受け取ること(新しい transformers の呼び方に合わせたもので、生成は変えない)、空行1つ、そして `_sample` が時刻の格子の終わりを、設定の `eps` を読まずに `1e-12` に固定することである。最後のものは、すべてのステップで明かす確率(`"origin"`)と明かす数(確信度のアルゴリズム)を変える。これはサンプラーの設定 `DreamSampler(eps=1e-12)` で表せるので、新しいサンプラーは作らない。プリセット `diffucoder_config()` は、`dream_config()` と同じモデルで、既定のサンプラーを `DreamSampler(eps=1e-12)`(ルーチンに生成の設定を渡さないときの値)にしたものである。3つの名前 `"diffucoder-7b-base"`、`"diffucoder-7b-instruct"`、`"diffucoder-7b-cpgrpo"` は、これで読む。DiffuCoder の重みのライセンスは非商用の研究に限る(`docs/licensing.md`)。
+
+DiffuCoder の配布元が勧める生成の設定は、モデルカードと GitHub の `apple/ml-diffucoder` の README にある: 生成するトークンの数とステップの数を同じにし(256)、`alg="entropy"`、`alg_temp=0`、`top_p=0.95`、温度は cpGRPO のカードで 0.4、Base のカードで 0.2(GitHub の `inference_demo.py` は 0.3)。DLMKit では `DreamSampler(256, eps=1e-12, algorithm="entropy", algorithm_temperature=0.0, temperature=0.4, top_p=0.95, top_k=None)` と書く。配布元は Instruct と cpGRPO で、雛形を手で書いたプロンプト(問いの後に改行を入れて `<|im_end|>`)を使い、出力を `<|dlm_pad|>` で切る。
+
+DiffuCoder-7B-Base の重みは float16 で保存されている(ほかは bf16)。`dtype=torch.bfloat16` で読むと bf16 に変わる(配布元のコードで `torch_dtype=torch.bfloat16` を渡したときと同じ)。
 
 ### 読み込み
 
@@ -423,9 +444,9 @@ messages = [{"role": "user", "content": "What is the capital of France?"}]
 prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 ```
 
-`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法の4つ(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`。3 節)は、ローカルのチェックポイントを要り、読み込みの選択肢を取らず(`"elf-b"` は T5 の符号化器の選択肢を取る)、CPU の float32 のモデルを返す。移植の4つは、Hub から(またはディレクトリから)読み、transformers の読み込みの選択肢を受け取る。
+`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法の4つ(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`。3 節)は、ローカルのチェックポイントを要り、読み込みの選択肢を取らず(`"elf-b"` は T5 の符号化器の選択肢を取る)、CPU の float32 のモデルを返す。移植の名前は、Hub から(またはディレクトリから)読み、transformers の読み込みの選択肢を受け取る。
 
-`load_published(name, weights=None, *, output_loading_info=False, **options)` の移植の4つの名前 `"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"` は、次の順に読む(`dlmkit.models.conversion.PORTS`)。
+`load_published(name, weights=None, *, output_loading_info=False, **options)` の移植の名前 `"llada-8b-base"`、`"llada-8b-instruct"`、`"llada-1.5"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`、`"diffucoder-7b-base"`、`"diffucoder-7b-instruct"`、`"diffucoder-7b-cpgrpo"` と、Nemotron-Labs-Diffusion の 6 つ(`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`、下の節)は、次の順に読む(`dlmkit.models.conversion.PORTS`。LLaDA、Dream、DiffuCoder の名前はリポジトリの名前の小文字)。
 
 1. 公開のリポジトリ(`weights` が無ければ、移植を確かめたリビジョン。`weights` にはローカルのディレクトリか Hub のリポジトリを渡せる)の `config.json` を、JSON として読む(`PreTrainedConfig.get_config_dict`。`auto_map` は辿らない)。
 2. それを移植のネットワークの設定に写す(`llada_config_from_published`、`dream_config_from_published`)。設定のすべての欄を、読む欄、移植が実装する値でなければ拒む欄(ALiBi、バイアス、結んだ埋め込み、スライドする窓、LLaDA のドロップアウトの率など)、ネットワークに関係しないので無視する欄(版、`auto_map`、学習の精度、新しい重みの初期化など)に分け、どれでもない欄も `ValueError` で拒む。分け方は各関数の docstring にある。
@@ -433,9 +454,9 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 4. 欠けた鍵、余った鍵、形の違う鍵が1つでもあれば、`ValueError` にする(transformers は、欠けた重みを警告だけで乱数で初期化する)。
 5. `output_loading_info=True` なら、transformers の `from_pretrained` と同じく `(model, info)` を返す(`info` は `missing_keys`、`unexpected_keys`、`mismatched_keys`、`error_msgs`。前の3つは、4 で拒むので空)。検証した手法の4つの名前は、これを `TypeError` で拒む。
 
-`dtype` を渡さないと、transformers の既定の float32 で作る(8B のモデルで約 32 GB)。配布の精度は bf16 なので、`dtype=torch.bfloat16`(または checkpoint から読む `"auto"`)を渡す。読んだモデルの `save_pretrained` は DLMKit の名前で書き、`DiffusionLanguageModel.from_pretrained` だけで読み戻せる(3 節の transformers の内部への依存の表)。
+`dtype` を渡さないと、transformers の既定の float32 で作る(8B のモデルで約 32 GB)。配布の精度は、DiffuCoder-7B-Base(float16 で保存)を除いて bf16 である。`dtype="auto"` は各チェックポイントの保存の精度のまま読み(DiffuCoder-7B-Base は float16)、`dtype=torch.bfloat16` は bf16 に変えて読む(配布元のネットワークが動く精度。DiffuCoder-7B-Base では float16 からの変換になる)。読んだモデルの `save_pretrained` は DLMKit の名前で書き、`DiffusionLanguageModel.from_pretrained` だけで読み戻せる(3 節の transformers の内部への依存の表)。
 
-トークナイザーとチャットの雛形は、transformers のものをそのまま使う。DLMKit はテキストの層を足さない。`AutoTokenizer` は、配布元の `tokenizer_config.json`(LLaDA は `trust_remote_code: true`、Dream は自前のクラス `DreamTokenizer` と `auto_map`)のために配布元のコードを動かすかを尋ねるので、`PORTS[name].tokenizer_class` のクラスで読む: LLaDA は `PreTrainedTokenizerFast`、Dream は `Qwen2Tokenizer`。どちらも `apply_chat_template` で配布元の雛形を当て、配布元のトークナイザーと同じトークンの列になる(印 `published_ports` のテスト)。LLaDA のマスクのトークン(126336)はトークナイザーに登録されておらず、設定の `mask_token_id` だけにある。Dream のマスクのトークンは `<|mask|>`(151666)で、トークナイザーの `mask_token` である。
+トークナイザーとチャットの雛形は、transformers のものをそのまま使う。DLMKit はテキストの層を足さない。`AutoTokenizer` は、配布元の `tokenizer_config.json`(LLaDA は `trust_remote_code: true`、Dream は自前のクラス `DreamTokenizer` と `auto_map`)のために配布元のコードを動かすかを尋ねるので、`PORTS[name].tokenizer_class` のクラスで読む: LLaDA は `PreTrainedTokenizerFast`、Dream は `Qwen2Tokenizer`。どちらも `apply_chat_template` で配布元の雛形を当て、配布元のトークナイザーと同じトークンの列になる(印 `published_ports` のテスト)。LLaDA のマスクのトークン(126336)は、語彙には `<|mdm_mask|>` としてあるが、トークナイザーの `mask_token` ではなく、設定の `mask_token_id` で指す。Dream と DiffuCoder のマスクのトークンは `<|mask|>`(151666)で、トークナイザーの `mask_token` である。DiffuCoder の Instruct と cpGRPO のトークナイザーの `pad_token` は `<|dlm_pad|>`(151667)で、左詰めのバッチはこれで詰める(注意のマスクを渡すので、詰め物のトークンの値は出力に影響しない)。LLaDA-8B-Base のトークナイザーは、Instruct の雛形を持つが、雛形が使う `<|start_header_id|>`、`<|end_header_id|>`、`<|eot_id|>` を特別なトークンとして登録していない(Base は指示に従うよう学習されていないので、ふつうはテキストをそのまま与える)。
 
 ### プリセットと、学習の目的関数
 
@@ -456,7 +477,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### 配布元のネットワークとの一致
 
-固定した入力(乱数のトークン、マスク、左詰めの詰め物、チャットの雛形の問いとマスク、の 7 通り)に対する配布元のネットワークのロジットを、配布元のコードと、配布元が固定した transformers(LLaDA 4.38.2、Dream 4.46.2)の使い捨ての環境で記録し、小さな参照のファイル(`tests/models/ports/references/`、ロジットのテンソル全体の SHA-256、すべての位置の argmax、固定した座標の値、数値の設定)としてリポジトリに置いた。作り方は `tests/models/ports/generate_references.py` にある。重みのダウンロードが要る比較は、印 `published_ports` のテスト(`tests/models/ports/test_published_ports.py`)で、`DLMKIT_PORT_WEIGHTS` が重みのディレクトリを指すときだけ動き(指していて、モデルのディレクトリが無ければ失敗する)、CI では動かない。GPU の bf16 で 7 通りすべて、CPU の float32 で短い 2 通りと詰め物のある 1 通りが、ビット単位で一致した(記録は `docs/validation.md`)。Base の2つのモデルは、手元に重みが無く、一致は未確認である(設定の `config.json` は Instruct と同じ値であることを確かめた)。
+固定した入力(乱数のトークン、マスク、左詰めの詰め物、チャットの雛形の問いとマスク、の 7 通り)に対する配布元のネットワークのロジットを、配布元のコードと、配布元が固定した transformers(LLaDA 4.38.2、Dream 4.46.2)の使い捨ての環境で記録し、小さな参照のファイル(`tests/models/ports/references/`、ロジットのテンソル全体の SHA-256、すべての位置の argmax、固定した座標の値、数値の設定)としてリポジトリに置いた。作り方は `tests/models/ports/generate_references.py` にある。重みのダウンロードが要る比較は、印 `published_ports` のテスト(`tests/models/ports/test_published_ports.py`)で、`DLMKIT_PORT_WEIGHTS` が重みのディレクトリを指すときだけ動き(指していて、モデルのディレクトリが無ければ失敗する)、CI では動かない。GPU の bf16 で 7 通りすべて、CPU の float32 で短い 2 通りと詰め物のある 1 通りが、ビット単位で一致した(記録は `docs/validation.md`)。同じ方法で、LLaDA-8B-Base、LLaDA 1.5、Dream-v0-Base-7B、DiffuCoder-7B-cpGRPO の参照も記録した(配布元のネットワークの環境は、DiffuCoder だけ、配布元の GitHub が固定する transformers のコミット `acdbe627`)。結果は `docs/validation.md` の「段 5 の続き」にある。DiffuCoder-7B-Base と -Instruct は重みをダウンロードしておらず、一致は未確認である(ネットワークのコードは cpGRPO と同じファイル)。
 
 重みの要らない性質は、小さな乱数の設定で CI のテストにする(`tests/models/ports/test_ports.py`): 構築、名前の付け替えが公開の名前をちょうど覆うこと、公開の配置のファイルからの読み込み、保存と読み戻しが DLMKit の名前でビット単位に一致すること、双方向の注意(後のトークンを変えると前の位置のロジットが変わる)、詰め物(左詰めの行が同じ列を単独で与えたときと同じ出力になること、左詰めのプロンプトと応答のバッチの学習)、bf16、SDPA の核の設定(順に呼んだときに呼び出しの後で元に戻ること、無効にすると触れないこと)、RoPE の表と回転の精度、配布元の設定の欄の扱い、プリセットの形と LLaDA の損失。
 
@@ -485,13 +506,91 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 - トークンの引き方: 温度で割り、top-p、top-k の順に絞り、ロジットの型で softmax をとる。温度が正なら `torch.distributions.Categorical` と同じく正規化し直して検証し、`torch.multinomial` で引く。配布元のルーチンは、この検証(または引くこと)が失敗すると、そのステップの全部の行で最も確率の高いトークンに切り替える。bf16 ではそれが時々起きる(参照の実行では、温度が正の約 560 ステップのうち 1 回)。サンプラーも同じにする。
 - 既定(`DreamSampler()`、`dream_config` の既定のサンプラー)は、`diffusion_generate` に生成の設定を渡さないときにルーチンが使う値である: 512 ステップ、`eps=1e-3`、`"origin"`、温度 1.0、`top_k=50`、top-p なし。ルーチンは設定をモデルの設定から作り(`DreamGenerationConfig.from_model_config`)、transformers 4.46.2 のモデルの設定が持っていた生成の古い既定値(`temperature=1.0`、`top_k=50`、`top_p=1.0`)がそこに入る。リポジトリの `generation_config.json` の `top_k: null` は、ルーチンが読まない。参照の実行で、ルーチンの実際の値を記録して確かめた。この既定は、配布元が固定した transformers での実際の設定を再現するもので、最もよい生成の設定として勧めるものではない。
 - ルーチンとの違い(参照の実行には現れない場合だけ): 確信度のアルゴリズムは、全部の行に同じ数(行あたりのマスクの数の平均から決める)を明かす。すべての行がその数以上の書ける位置を持てば、選び方はルーチンと同じ(バッチ全体の1回の `topk` か `multinomial`)である。書ける位置がその数より少ない行があるとき(全体のキャンバスで行ごとにプロンプトの長さが違う、または前のステップでマスクのトークンを選んだ)、ルーチンはその行でも同じ数を選び、プロンプトや詰め物の位置にマスクのトークンを書くか、引くことに失敗する。サンプラーは、その行では書ける位置だけを(行ごとの `topk` か `multinomial` で)すべて明かし、書ける位置の無い行は変えない。固定した位置は、どちらの形でも書かない。
+- DiffuCoder: 配布元の `generation_utils.py` は Dream のものの写しで、`_sample` が時刻の格子の終わりを設定の `eps` によらず `1e-12` にすることだけが、生成を変える違いである(上の「ネットワークを共有する公開モデル」)。`DreamSampler(eps=1e-12)` で同じになる。`diffucoder_config` の既定のサンプラーはこれで、ほかの値は、DiffuCoder の配布元が固定した transformers でルーチンが実際に使った値を参照の実行で記録して決めた(`references/diffucoder-7b-cpgrpo.generation.json` の `routine_defaults`)。
 - ずらし: Dream の移植は、出力を位置に合わせてずらす(各行の最初の有効な位置は自分の出力。上の表)。ルーチンは全部の行を物理的な位置で1つずらすが、ルーチンが出力を読むのはプロンプトの後の位置だけなので、生成は同じになる。
 
-**パラメータ化とマスクのトークン。** 配布元のルーチンはどちらも、マスクのトークンを選ぶトークンから除かない(LLaDA は語彙全体の argmax、Dream は語彙全体の softmax から引く)。マスクのトークンを選んだ位置は、明かした扱いのままマスクで残り、後のステップの数はそれを補わない(マスクが残れば、後のステップで再び選ばれうる)。確率は語彙全体で正規化する。これは移植のプリセットの `SoftmaxParameterization`(マスクのトークンにも確率を置く)と合う。2つのサンプラーは、`zero_mask_probability` の保証を求めない(`ConfidenceUnmaskingSampler` の検査は変えない)。代わりに、ネットワークの生のロジットを予測の欄 `logits`(`Prediction.logits`、ネットワークの型のまま)として求める。ルーチンの出力は bf16 のロジットの上の計算(bf16 の softmax の同順位など)にビット単位で依り、float32 の `log_probs` からは再現できないからである。`SoftmaxParameterization` は、`log_probs` に加えて `logits` を出す(同じテンソルを渡すだけで、計算と記憶は増えない)。`logits` を出さないパラメータ化(SUBS など)のモデルは、2つのサンプラーが `IncompatibleComponentsError` で拒む。マスクのトークンが出力に残りうるので、2つのサンプラーの出力(`SamplerOutput`)は、生成した位置に残ったマスクの数を行ごとに `num_masked`(`[B]`)に持つ(ほかのサンプラーでは `None`)。呼び手はトークンを走査しなくてよい。
+**パラメータ化とマスクのトークン。** 配布元のルーチンはどちらも、マスクのトークンを選ぶトークンから除かない(LLaDA は語彙全体の argmax、Dream は語彙全体の softmax から引く)。マスクのトークンを選んだ位置は、明かした扱いのままマスクで残り、後のステップの数はそれを補わない(マスクが残れば、後のステップで再び選ばれうる)。確率は語彙全体で正規化する。これは移植のプリセットの `SoftmaxParameterization`(マスクのトークンにも確率を置く)と合う。2つのサンプラーは、`zero_mask_probability` の保証を求めない(`ConfidenceUnmaskingSampler` の検査は変えない)。代わりに、ネットワークの生のロジットを予測の欄 `logits`(`Prediction.logits`、ネットワークの型のまま)として求める。ルーチンの出力は bf16 のロジットの上の計算(bf16 の softmax の同順位など)にビット単位で依り、float32 の `log_probs` からは再現できないからである。`SoftmaxParameterization` は、`log_probs` に加えて `logits` を出す(`logits` はネットワークの出力のテンソルそのもの)。`log_probs`(float32 の log-softmax)は、最初に読まれた時に計算する(`SoftmaxPrediction`)。2つのサンプラーは `logits` だけを読むので、float32 の `[B, L, V]` のテンソルを作らない。語彙が 126,464 の LLaDA では、32 行、長さ約 600 のバッチで、このテンソルが 9 GiB になり、GPU 1 枚(48 GiB)のメモリを超えたため、こうした。予測の型は、欄を計算せずに持つかを答える `has(field)` を持ち、`model.predict` の `provides` の検査はそれを使う。`logits` を出さないパラメータ化(SUBS など)のモデルは、2つのサンプラーが `IncompatibleComponentsError` で拒む。マスクのトークンが出力に残りうるので、2つのサンプラーの出力(`SamplerOutput`)は、生成した位置に残ったマスクの数を行ごとに `num_masked`(`[B]`)に持つ(ほかのサンプラーでは `None`)。呼び手はトークンを走査しなくてよい。
 
 **書き方。** 1ステップの関数(`dlmkit.functional.remasking`)は、ルーチンを読んで振る舞いを書き出し、その仕様(何を計算するか、トークンを決める同順位と端の規則)を各関数の docstring に書いてから、DLMKit の書き方で実装した(たとえば nucleus の絞り込みは、並べた累積確率から自分の形で作った保持のマスクを逆の置換で戻す。位置の選択は、書ける位置のマスクと torch の関数で表す)。ルーチンと同じにしたのは、出力のビットを決める数値の演算とその順序(ロジットの型の softmax、float64 の Gumbel の式、温度、top-p、top-k、softmax の順、累積和の取り方、行ごとの `topk`、`Categorical` の正規化と検証、乱数を引く順)だけで、その箇所にはコメントでそう書いた。
 
-**一致。** 配布元のルーチンを、配布元のコードと固定した環境(ロジットの参照と同じ)で動かし、出したトークンを参照のファイル(`tests/models/ports/references/*.generation.json`、作り方は `generate_generation_references.py`)に置いた。LLaDA は 8 通り(ルーチンの既定、温度 0、ブロック、3 つの問いの左詰めのバッチ、温度 0.7 と 0.5、`"random"`、ガイダンス)、Dream は 8 通り(既定、3 つの確信度、左詰めのバッチ、温度 0.2 と top-p、`"origin"` の温度 0.2、`algorithm_temperature`)で、種のある実行は `torch.manual_seed` の後に呼んだ。印 `published_ports` のテスト(`tests/models/ports/test_published_generation.py`)が、移植の上のサンプラーで同じトークンになることを、ループの形と1ステップの形の両方で確かめる。GPU の bf16 で 16 通りすべてが一致した(`docs/validation.md`)。
+**一致。** 配布元のルーチンを、配布元のコードと固定した環境(ロジットの参照と同じ)で動かし、出したトークンを参照のファイル(`tests/models/ports/references/*.generation.json`、作り方は `generate_generation_references.py`)に置いた。LLaDA は 8 通り(ルーチンの既定、温度 0、ブロック、3 つの問いの左詰めのバッチ、温度 0.7 と 0.5、`"random"`、ガイダンス)、Dream は 8 通り(既定、3 つの確信度、左詰めのバッチ、温度 0.2 と top-p、`"origin"` の温度 0.2、`algorithm_temperature`)で、種のある実行は `torch.manual_seed` の後に呼んだ。印 `published_ports` のテスト(`tests/models/ports/test_published_generation.py`)が、移植の上のサンプラーで同じトークンになることを、ループの形と1ステップの形の両方で確かめる。GPU の bf16 で 16 通りすべてが一致した(`docs/validation.md`)。同じ方法で、LLaDA-8B-Base と LLaDA 1.5(LLaDA と同じ 8 通り。Base は問いを平文にした)、Dream-v0-Base-7B(Dream と同じ 8 通り、平文の問い)、DiffuCoder-7B-cpGRPO(9 通り。モデルカードの設定と問いの実行を含む)の 33 通りも一致した。
+
+### Nemotron-Labs-Diffusion(ネットワークだけ)
+
+状態: ネットワーク、組み立てたモデル、読み込み、自己回帰のモードの読み込み、8B Instruct での配布元のネットワークとのロジットの一致。配布元の生成のルーチンは無い(下)。
+
+Nemotron-Labs-Diffusion(NVIDIA、2026。技術報告 "Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding")は、Ministral 3 の網を、自己回帰(AR)の損失とブロック単位の拡散の損失で学習し続けたモデルである。同じ重みが、注意の向きを変えるだけで、AR(因果の注意)と拡散(双方向の注意)の両方で動く。配布元のコードは、注意の層ごとの属性で向きを切り替える。
+
+**ネットワークの対応。** 配布元のネットワーク(`modeling_ministral.py` と `modeling_nemotron_labs_diffusion.py`)は、transformers の Ministral3 の写しに、注意の向きの切り替えと、出力層 `diffusion_head` を足したものである。移植は、transformers 本体の `Ministral3Model` を `config.is_causal = False` で使う。違いと、そのそれぞれが数値に効かない理由:
+
+| 項目 | 配布元 | 移植(本体の `Ministral3Model`) |
+|---|---|---|
+| 名前 | `encoder.*`、`diffusion_head.weight` | `model.*`、`lm_head.weight`(`NEMOTRON_DIFFUSION_KEY_MAPPING` の2つの正規表現。中の名前は同じ) |
+| 拡散のモードの注意 | SDPA に `attn_mask=None, is_causal=False` を渡す | マスクが無ければ、transformers の双方向のマスクは `None` になり、SDPA の `is_causal` は設定の `is_causal`(False)から来る(3 節の表)。同じ呼び出しになる |
+| AR のモードの注意 | transformers の因果のマスク(詰め物が無ければ `None` で、SDPA の `is_causal=True`) | 本体の `Ministral3ForCausalLM` の既定と同じ |
+| RoPE(YaRN) | transformers の `ROPE_INIT_FUNCTIONS["yarn"]`。sin/cos は `inv_freq` と位置の行列積(内側の次元が 1) | 同じ表(transformers 5.0.0 と 5.26.0 で、6 つの公開の設定の `inv_freq` が同じ値になることを確かめた)。sin/cos は要素ごとの積で、内側の次元が 1 の行列積と同じ値になる(一致で確かめた) |
+| 問いの尺度(Llama 4) | `cache_position` で計算 | `position_ids` で計算。位置 16384 未満ではどちらも 1 を掛けるだけである。それより長い入力での一致は未確認 |
+| 詰め物 | 拡散のモードは `attention_mask` を捨てる | 詰め物の鍵を隠し、位置を各行の最初の有効なトークンから数える(Dream と同じ考え方)。配布元に対応するものが無く、参照も無い |
+
+移植の呼び方(3 節)の `attention_mask` は、入力 `[B, L]` と同じ `B` と `L` の、`[B, L]` の詰め物のマスクか、`[B, 1, L, L]` の構造のマスク(問いが鍵に注意してよいところが True)である。ほかの次元と形(行の間の放送を含む)は拒む。値は bool か、0 と 1 だけの整数か浮動小数点で、加算のマスク(負の値)などほかの値は拒む(どちらも `ValueError`)。構造のマスクは、加算のバイアス(注意してよいところが 0、ほかは活性の型の最小値)にして注意に渡し、位置は `0 .. L - 1` にする。transformers の eager の注意は 4 次元のマスクをスコアに足すだけで、bool のままでは禁じた鍵が除かれないので、バイアスにする(SDPA と eager で同じ結果になることをテストで確かめる)。SDPA と eager のほかの注意の実装(FlexAttention、FlashAttention など)では、構造のマスクを拒む。バイアスの型は、transformers 自身のマスクと同じくパラメータ(入力の埋め込み)の型で、autocast の下でもそうである。構造のマスクの問いの行は、どれも少なくとも1つの鍵(たとえば自分)に注意してよいとしなければならない。どの鍵にも注意しない行の出力は、transformers の加算のマスクと同じく定まらない(すべての鍵が同じ最小値になり一様に注意し、eager の float16 では NaN になりうる)。拒みはしない。値の検査はマスクの値を毎回すべて調べるが、bool のマスクはこの検査を飛ばすので、多くの呼び出しで使い回す構造のマスクは bool で渡すのがよい。配布元のブロックの復号の1回の呼び出し(接頭を因果の注意で通してキャッシュに置き、ブロックはキャッシュと自分に双方向に注意する)は、接頭を因果、ブロックの行をすべて True にしたマスクで、列全体を1回通すことと数式の上で同じである。ただし行列の形が違うので、ビット単位では一致しない(下の一致の節に差を記録する)。同じ呼び出しをビット単位で再現するには、移植の背骨 `network.model` を transformers のキャッシュ(`DynamicCache`)と順伝播の引数 `is_causal` で2回呼ぶ(接頭は `is_causal=True`、ブロックは `is_causal=False`)。これは transformers の仕組みのままで、DLMKit のサンプラーはまだ使っていない。
+
+**自己回帰のモード。** `load_published_causal_lm(name)` は、同じ公開のファイルを、同じ付け替えで transformers の `Ministral3ForCausalLM` に読む(設定は `nemotron_diffusion_causal_lm_config` が作る `Ministral3Config`)。transformers のモデルそのものなので、`generate` とキャッシュはそのまま使える。DLMKit は AR のモデルを部品として扱わない。transformers は読み込みの付け替えを覚えていて、`save_pretrained` の既定で配布元の名前で保存するので、`Ministral3ForCausalLM` の名前で保存するときは `save_original_format=False` を渡す。移植の `NemotronDiffusionModel` を保存したもの(`model.*`、`lm_head.*`)も、`Ministral3ForCausalLM` の名前と同じなので、その設定で読める。
+
+```python downloads
+import torch
+from transformers import PreTrainedTokenizerFast
+
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS, load_published_causal_lm
+
+name = "nemotron-labs-diffusion-8b-instruct"
+port = PORTS[name]
+tokenizer = PreTrainedTokenizerFast.from_pretrained(
+    port.repository, revision=port.revision
+)
+text = tokenizer.apply_chat_template(
+    [{"role": "user", "content": "What is the capital of France?"}],
+    add_generation_prompt=True,
+    tokenize=False,
+)
+prompt = tokenizer(text, add_special_tokens=False, return_tensors="pt")["input_ids"]
+
+# The diffusion mode: the network attends bidirectionally; the output at a
+# position is the prediction for that position.
+model = load_published(name, dtype=torch.bfloat16).to("cuda")
+mask_id = model.network.config.mask_token_id
+canvas = torch.cat([prompt, torch.full((1, 32), mask_id)], dim=1).to("cuda")
+with torch.no_grad():
+    logits = model.network(input_ids=canvas).logits
+
+# A causal prefix and a block that attends to every position, as in the
+# publishers' block decoding (computed in one pass).
+length, prefix = canvas.shape[1], prompt.shape[1]
+allowed = torch.ones(length, length, dtype=torch.bool, device="cuda").tril()
+allowed[prefix:] = True
+with torch.no_grad():
+    block = model.network(input_ids=canvas, attention_mask=allowed[None, None])
+del model
+
+# The autoregressive mode of the same weights: transformers' own causal model.
+causal = load_published_causal_lm(name, dtype=torch.bfloat16).to("cuda")
+out = causal.generate(prompt.to("cuda"), max_new_tokens=32, do_sample=False)
+print(tokenizer.decode(out[0, prompt.shape[1] :], skip_special_tokens=True))
+```
+
+**設定。** `nemotron_diffusion_config_from_published` は、公開の `config.json` のすべての欄を、読む欄、配布元の値でなければ拒む欄(`dlm_paradigm` が `"bidirectional"` 以外、`attention_bias`、`mlp_bias`、`tie_word_embeddings`、`sliding_window`)、ネットワークに関係しないので無視する欄(学習の損失の重み、学習のブロックの長さ、`attn_implementation`、`use_cache`、`torch_dtype` など)に分ける。`dlm_paradigm` の `"block_diff"` は、配布元のコードでは FlexAttention の学習用の2つの流れのマスクで注意するので、拒む。`pad_token_id` は、公開の設定に無いので None にする(`Ministral3Config` の既定の 11 は、Instruct の会話の終わりのトークンで、埋め込みの `padding_idx` になり勾配を受けなくなる)。
+
+**名前と大きさ。** `load_published` の名前は `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"` の 6 つで、Hub の Instruct のリポジトリは接尾辞が無い(`nvidia/Nemotron-Labs-Diffusion-8B`)。どれも、読んだリビジョンに固定した。6 つのリポジトリの配布元のコードは同じ MD5 で、`config.json` は形(3B は幅 3072、26 層。8B は 4096、34 層。14B は 5120、40 層、`rope_theta` 1e9)と、Base の長さ(3B-Base と 8B-Base は `max_position_embeddings` 4096、YaRN の `factor` 0.25。14B-Base は Instruct と同じ)と、`eos_token_id`(Base は 2、Instruct は 11)だけが違う。transformers は 1 未満の `factor` に警告を出すが、表は 5.0.0 と 5.26.0 で同じ値である。配布元のネットワークとの一致を確かめたのは 8B Instruct だけで、ほかの 5 つは未確認である(重みをダウンロードしていない)。トークナイザーは `PreTrainedTokenizerFast` で読む(`auto_map` が無く、配布元のコードは要らない)。マスクのトークン 100 は `<SPECIAL_100>` として登録されている。
+
+**一致。** 配布元のネットワークのロジットを、配布元のコードと公開の `config.json` の版の transformers(5.0.0)の使い捨ての環境で記録し(`tests/models/ports/generate_nemotron_diffusion_references.py`)、3 種類の呼び出しを比べる(印 `published_ports` の `tests/models/ports/test_published_nemotron_diffusion.py`): 拡散のモードの呼び出し(列全体、双方向)、AR のモードの呼び出し(`Ministral3ForCausalLM`)、配布元のブロックの復号の1回の呼び出し(キャッシュで2回呼ぶ形はビット単位で、構造のマスクで1回通す形は argmax と差の上限で)。8B Instruct の CPU の float32 で、拡散と AR のモードとキャッシュで2回呼ぶ形がビット単位で一致し、構造のマスクで1回通す形は argmax が一致し、差は 5.4e-6 以下だった。GPU の bf16 での比較は記録が無い(`docs/validation.md`)。
+
+**プリセット。** `nemotron_diffusion_config()` は、8B Instruct の形のネットワークに、`MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 100)`、`SoftmaxParameterization()`、`MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))` を組む。目的関数は、公開のコードの `"bidirectional"` の学習の損失(LLaDA の形: マスクの割合 `p = (1 - 1e-3) t + 1e-3`、マスクした位置の交差エントロピーを `1 / p` で重み付け)を、既存の部品で表したもので、LLaDA のプリセットと同じである。表せず、作っていないもの:
+
+- 技術報告の学習の目的関数 `L = L_AR + α L_diff`(`α = 0.3`、式 3)。`L_diff` はブロック単位の拡散の損失(式 2)で、雑音の列ときれいな列を連結した1回の順伝播で、雑音のブロックの中は双方向、きれいな接頭へはブロック単位で因果、きれいな列の中は因果、というマスクで計算し、同じ順伝播の AR の損失と足す。DLMKit には、2つの流れの入力、その注意のマスクを作る目的関数、AR の損失が無い。
+- 損失の正規化。配布元のコードはマスクした位置の数で割り(バッチ全体で割る global loss averaging、報告の式 5)、DLMKit は採点する位置の数で割る。
+- 2 段の学習(AR だけ、次に両方)と、データ並列の rank ごとに変えるマスクの割合。
+
+**生成。** 配布元の生成のルーチンは再現していない。プリセットは既定のサンプラーを持たない(`config.sampler` は None で、`default_sampler` は理由を示して失敗する)。配布元の拡散の復号(`generate`)は、プロンプトを因果の注意で通して KV キャッシュを作り、最後の位置の AR の予測をブロックの最初のトークンにし、32 トークンのブロックを、キャッシュを読むだけの双方向の呼び出しで、確信度の順と閾値で明かし、ブロックを因果の注意で通してキャッシュに書き、次のブロックへ進み、EOS で止める。DLMKit には、接頭のキャッシュ、呼び出しごとの注意の向きの切り替え、ブロックの AR の種、閾値の明かし方、可変長の停止が無い(ブロック拡散の機構として 0.3 で扱う)。自己投機(`linear_spec_generate`)と、その下書きの LoRA(`linear_spec_lora`)も無い。DLMKit の既存のサンプラーのうち、ソフトマックスのパラメータ化で動くもの(`MaskedAncestralSampler`、`LLaDASampler`)は、キャンバス全体を毎回双方向に通し、このネットワークの上でも動く(`test_masked_samplers_run_over_the_whole_canvas`)。ただしそれは配布元の手順ではなく(プロンプトも双方向に注意され、ブロックの種の AR の予測も無い)、出力の質は確かめていない。
 
 ### 移植の足し方
 
@@ -516,6 +615,9 @@ DLMKit はデータセットを持たず、配布もしない。データは Hub
 | `load_hub_dataset(repo_id, *, revision, split, **kwargs)` | `datasets.load_dataset` に、完全なコミットの id のリビジョンを必須にして渡す(extra `datasets`)。キャッシュ、ストリーミング、トークンなどは `datasets` のまま |
 | `DiffusionLanguageModelCollator(pad_token_id)` | 例を右に詰めて学習のバッチにする(8 節の「バッチと collator」)。`dlmkit.training.DiffusionLanguageModelCollator` としても引ける |
 | `text8_sequences(corpus, split, *, seq_len=256)`、`encode_text8`、`decode_text8`、`TEXT8_*` | text8 の慣習。27 文字を id 0〜26 に、マスクを 27 にし(語彙 28)、コーパスを順に学習 9,000 万、検証 500 万、試験 500 万文字に分け、各分割を `pack_documents` で何も足さずに `seq_len` ずつ切る(余りは捨てる)。以前の実装の text8 のレシピと同じ規則である。コーパスの大きさだけを確かめ、内容は `TEXT8_SHA256` と比べて呼ぶ側が確かめる。符号は `bytes`(1文字1バイト)で返し、標準のライブラリだけを使う |
+| `sudoku_symmetry(puzzle, solution, *, generator=None)` | 数独の対称性(確率 1/2 の転置、帯と帯の中の行、柱と柱の中の列の並べ替え、数字の付け替え)を1つ引き、問題と解に同じものを当てる(Wang et al. (2025) の HRM の水増し)。各写像が行、列、箱を行、列、箱に写すことをテストが確かめるので、解けた盤は解けた盤に、与えられた数字は同じ数のまま写る |
+| `balanced_subset(ratings, count, *, edges=(0, 5, 20, 50), exclude=(), generator=None)` | 難しさの区間から同じ数ずつ引いた行の番号(足りない区間の分は残りから一様に)。既定の区間は、Helbling et al. (2026) が Sudoku-Extreme で使った `rating` の区間 |
+| `SudokuCollator(*, digit_token_ids, symmetry_probability=0.0, generator=None)` | 数独の例(`puzzle` と `solution`)を、解のトークンの `input_ids` と、与えられた数字を文脈(`-100`)にした `labels` にする。確率 `symmetry_probability` で `sudoku_symmetry` を当てる |
 
 ### 手法ごとの詰め方
 
@@ -553,13 +655,18 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 
 課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。登録の約束は部品の登録表と同じである(2 節の「登録の約束」)。利用者の課題は、登録するモジュールを import した後に引ける。
 
-組み込みの課題は3つにとどめた。
+組み込みの課題は6つで、どれも文献の名前のある慣習に結び付ける(下の各節)。
 
 | 課題 | 種類 | 登録名 | 例 | 指標 |
 |---|---|---|---|---|
-| `SudokuInfilling` | 生成 | `sudoku_infilling` | 81 桁の問題と、あれば解(下の「数独」)。81 位置のキャンバスで、与えられた数字を固定し、空のマスを自由にする | `solved`、`exact_match`、`cell_accuracy` |
+| `SudokuInfilling` | 生成 | `sudoku_infilling` | 9 × 9 の 81 桁の問題と、あれば解(下の「数独」)。81 位置のキャンバスで、与えられた数字を固定し、空のマスを自由にする | `solved`、`exact_match`、`cell_accuracy` |
+| `Sudoku4x4Prompted` | 生成 | `sudoku_4x4_prompted` | 4 × 4 の 16 桁の問題と解。d1 の指示文とチャットの雛形のプロンプトの後に、`gen_length` 個の自由な位置(下の「数独」) | `cell_accuracy`(空のマスの正答を全問題で足して割る)、`solved`、`answer_found` |
+| `CountdownPrompted` | 生成 | `countdown_prompted` | 数の組と目標。d1 の指示文とチャットの雛形のプロンプトの後に、`gen_length` 個の自由な位置(下の「Countdown」) | `correct`、`uses_numbers` |
+| `HumanEvalInfilling` | 生成 | `humaneval_infilling` | HumanEval の1行の穴埋め。接頭と接尾を固定し、参照の行のトークンの数だけ自由な位置を置く(下の「コードの穴埋め」) | `exact_match`、`middle_tokens` |
 | `UnconditionalGeneration` | 生成 | `unconditional_generation` | 生成する(`num_samples` 個の番号)。プロンプトなしの `seq_len` 位置 | `generative_perplexity`(採点器があれば)、`scored_tokens`、`samples_without_targets`、`truncated_texts`、`dropped_tokens`、`entropy` |
 | `MaskedLikelihoodBound` | モデルで採点 | `masked_likelihood_bound` | 与えた系列と、任意で採点する位置の印(残りは文脈) | `nelbo`、`nelbo_standard_error`、`bits_per_token`、`perplexity_bound`、`target_tokens` |
+
+プロンプトで解く2つの課題(`sudoku_4x4_prompted`、`countdown_prompted`)は、共通の基底 `PromptedTask`(`dlmkit.evaluation._prompted`)を持つ。プロンプトは、トークナイザーの `apply_chat_template` を、1つの利用者の発言 `指示文 + "\n\n" + 問い` に生成の合図を足して当て、その後に `"<reasoning>"` を置いた文字列を、特別なトークンを足さずに符号化したものである。自由な位置は `tokenizer.decode(..., skip_special_tokens=False)` で文字列にして採点する。プロンプトの長さは例ごとに違うので、`evaluate(..., pad_token_id=tokenizer.pad_token_id)` で左に詰めて1つのバッチにする(詰め物は注意しない)。記録には、`gen_length`、指示文と雛形の SHA-256、トークナイザーのクラスと `name_or_path` を書く。
 
 ### 実行と記録
 
@@ -573,12 +680,12 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 条件として記録するものは次のとおりである。
 
 - 課題: 名前、種類、引数、データの出所(`data`)。Hub から読んだ数独は、リポジトリ、リビジョン、分割、列、読んだ行の数を持つ。どの課題も、使った例の数とその SHA-256 を持つ。
-- サンプラー(生成の課題): 登録した部品なら `to_config(sampler)`、そうでなければクラスと `repr`。NFE: バッチごとの値と、その和。
+- サンプラー(生成の課題): 登録した部品なら `to_config(sampler)`、そうでなければクラスと `repr`。NFE: バッチごとの値(`nfe_per_batch`)、その和(`nfe`)、バッチごとの例の数(`examples_per_batch`)と、例ごとの生成の予算 `nfe_per_example`(各例が属するバッチのモデルの呼び出しの数の、例についての平均。1回の呼び出しはバッチのすべての行を評価する)。
 - 生成器: 装置、最初の種(`initial_seed()`)、実行の始めの状態の SHA-256。同じ種でも、既に乱数を引いた生成器は状態の SHA-256 で見分けられる。
 - モデル: クラス、パラメータの数。transformers のモデルなら、設定の `name_or_path`、Hub から読んだときのコミット(`_commit_hash`)、設定の JSON の SHA-256。`weights_sha256=True` のときだけ、`state_dict()` の SHA-256。覆うものは正確に、`state_dict()` の項目を名前の順に並べ、項目ごとに名前、dtype と形、CPU に連続に写した生のバイト列である。パラメータと永続のバッファを含み、永続でないバッファ(状態辞書に無い)は含まない。結ばれたテンソルは名前ごとに数える。モジュールがテンソルを登録した順にはよらない。これはすべてのパラメータを1回読むので、大きなモデルでは数秒から数分かかる。これを使わない記録では、設定が同じ2つのチェックポイントは見分けられない。
 - バッチの大きさ、例の数、Python、DLMKit、torch、transformers の版。
 
-NFE と質の兼ね合いは、サンプラーの設定(ステップ数など)ごとに同じ課題を実行し、記録の `nfe` と指標を並べて見る。種をまたいだ区間は、種ごとに実行して下の比較の規則に渡す。
+NFE と質の兼ね合いは、`sweep_samplers(model, task, {"steps=64": ..., "steps=256": ...}, seed=0, **evaluate の引数)` で測る。設定ごとに、評価の装置の新しい生成器を同じ種で作って `evaluate` を呼ぶので、設定の間で違うのはサンプラーだけである(同じ例、同じバッチ、同じ最初の乱数)。返り値 `SamplerSweep` は設定ごとの `EvaluationResult` を持ち、`table()` は設定ごとに、サンプラーの設定、`nfe`、`nfe_per_example`、指標を並べ、`to_json()` は表と全部の記録を1つの JSON にする。新しい抽象(課題の種類やサンプラーの型)は足していない。`evaluate` を繰り返すだけで同じことができるが、生成器を設定ごとに同じ種で作り直すこと(使い回すと、2つ目の設定は別の乱数で始まる)と、表の形をそろえることを、毎回書かずに済むようにした。種をまたいだ区間は、種ごとに実行して下の比較の規則に渡す。
 
 ### 採点器
 
@@ -631,16 +738,47 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 
 ### 数独
 
-拡散言語モデルの文献で数独を評価したものは、主に2つの慣習がある。
+拡散言語モデルの文献の数独には、少なくとも4つの慣習があり、盤の大きさ、入力の形、指標が違う。違う慣習の数は比べられない。DLMKit の `sudoku_infilling` と `sudoku_4x4_prompted` は、それぞれ下の表の1つの慣習に当たる。どちらも「文献の数独のベンチマーク」そのものではなく、どの慣習の数と比べられるかは、この表で決まる。
 
-- Ye et al. (2024), "Beyond Autoregression: Discrete Diffusion for Complex Reasoning and Planning"(arXiv:2410.14157、ICLR 2025)の 4.2 節: Kaggle の "1 million Sudoku games"(Park, 2016。列 `quizzes` と `solutions`)の最初の 10 万問を学習、その次の 1,000 問を試験に使う。9 × 9 の盤を行優先の 81 桁の列にし、空のマスを `0` にする。問題を入力、解を出力とする。指標は解けた問題の割合(正解率)。論文は正解率の定義(解との完全一致か、解として正しいか)を書いていない。
-- Kim et al. (2025), "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions"(arXiv:2502.06768)の 4.2 節と付録 D.2: Shah et al. (2024) の学習と試験のデータ(Radcliffe (2020) の Kaggle の 3 百万問から、決まった 7 つの戦略で解けるものを選んだもの)と、残りの問題からなる難しい集合を使う。指標は正しく解けた問題の割合。系列の形は、読んだ範囲に書かれていなかった。
+| 慣習 | 盤 | データと試験の大きさ | 入力の形 | 指標 | 生成の設定 | 数を報告する論文 | DLMKit |
+|---|---|---|---|---|---|---|---|
+| Ye et al. (2024)、arXiv:2410.14157 の 4.2 節(小さなモデルを一から学習) | 9 × 9 | Kaggle の "1 million Sudoku games"(Park, 2016。列 `quizzes`、`solutions`)の最初の 10 万問で学習、次の 1,000 問で試験。ライセンスは未確認 | 81 桁(`0` が空)の問題をプロンプトにし、その後に解の 81 桁を生成する | 解けた問題の割合(解との完全一致か、解として正しいかは書かれていない) | 論文の設定(未確認) | Ye et al. (2024) | データの形と指標は `sudoku_infilling` で扱える。依頼の形(プロンプトの後に解)は実装していない |
+| 小さなモデルの構造的な推論の系統: Sudoku-Extreme(Wang et al. (2025)、"Hierarchical Reasoning Model"、arXiv:2506.21734)と Sudoku-Shah(Shah et al. (2024) のデータ。Kim et al. (2025)、arXiv:2502.06768 が使う) | 9 × 9 | Sudoku-Extreme: Hub の `sapientinc/sudoku-extreme`(`train.csv` 約 380 万問、`test.csv` 約 42 万問、列 `source`、`question`(空は `.`)、`answer`、`rating`)。データセットのカードにライセンスの記載が無く、ライセンスは未確認(HRM のリポジトリ `sapientinc/HRM` は Apache-2.0 だが、データセットには及ばない)。HRM と後の論文は、学習の分割から 1,000 問を選んで学習し、試験の分割の決まった部分で評価する(選び方は論文ごと) | 盤そのものが 81 トークン(語彙 10)のキャンバスで、与えられた数字を固定し、空のマスを生成する | 盤が完全に解けた割合。NFE(と FLOPs)を効率として報告する | 論文ごと | Wang et al. (2025)、Kim et al. (2025)、Helbling et al. (2026)、"Flow Reasoning Models"、arXiv:2606.29150(MDLM 3.9 %、適応的な順序の MDLM 19.1 % などを Sudoku-Extreme で報告する。表 1 と付録 A.3 を読み、値と出どころを [results/sudoku-validation.md](results/sudoku-validation.md) に書いた) | `sudoku_infilling` が入力の形と指標に合う。データは使う人がリポジトリ、コミット、分割を名指しする(Sudoku-Extreme は `from_hub(..., puzzle_column="question", solution_column="answer", blank=".")`)。DLMKit はデータを固定せず、配布しない |
+| Dream 7B(Ye et al. (2025)、arXiv:2508.15487)の計画の課題(LLM の規模の Base のモデルを少数ショットで) | 4 × 4 | Dream のリポジトリ(`DreamLM/Dream`、Apache-2.0)の `eval/data/sudoku_4x4_10.jsonl`(与えられた数字が 10 個の盤、108 行。最初の 8 行をショットにし、残りの 100 問で評価する) | 4 行の数字(`0` が空)の盤を、課題の説明と 8 つの例の後に `Input:` / `Output:` の形で置いた生の文字列(チャットの雛形なし) | 解として正しい(与えられた数字を保ち、行、列、2 × 2 の箱がそれぞれ 1〜4 を1回ずつ持つ)割合 | 24 トークン、24 ステップ、`entropy`、温度 0、バッチ 1(`eval/eval_dream_gen_planning.sh`) | Dream 7B の表(Dream-v0-Base-7B 81.0、LLaDA-8B-Base 46.0 など。DLMKit の作業では論文の表を読んでおらず、値は未確認) | 実装していない。要るもの: 生のプロンプトの少数ショットの課題(`PromptedTask` と同じ形で、雛形を使わない)、答えの読み方(最初の空行までを取り、空白を除き、盤の長さで切る)、照合のための Base の重み(手元に無い) |
+| d1(Zhao et al. (2025)、arXiv:2504.12216。LLM の規模の Instruct のモデルを零ショットで) | 4 × 4 | d1 のリポジトリ(`dllm-reasoning/d1`、Apache-2.0)の `dataset/4x4_test_sudoku.csv`(500 問)から、評価のスクリプトの NumPy の種 42 で選んだ 256 問。学習(強化学習)の集合は同じリポジトリの `dataset/4x4_sudoku_unique_puzzles.csv`(100 万問) | 16 桁(`0` が空)の問題を、指示文とともにチャットの雛形の1つの発言にし、`<reasoning>` を前置きした後に `gen_length` 個の位置を生成する | 空のマスのうち参照の数字と同じものの数を、全問題で足して空のマスの総数で割る(百分率) | 長さ 128 / 256 / 512、長さの半分のステップ(1ステップに2トークン)、32 のブロックの半自己回帰、温度 0 | d1 の表 1(LLaDA-8B-Instruct 11.7 / 6.7 / 5.5)と、d1 の手順を引き継いだ後の論文 | `sudoku_4x4_prompted` |
 
-DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solutions`、解けた割合)を実装し、課題の名前を `sudoku_infilling` にした。依頼の形は Ye et al. と違う。Ye et al. は問題をプロンプトとして解をその後に生成するが、DLMKit は盤そのものをキャンバスにし、与えられた数字を固定して空のマスを生成する(拡散のモデルがそのまま扱える、位置を固定した穴埋めの形)。指標は、`solved`(数独の規則を満たし、与えられた数字を保つか。Ye et al. の「解けた割合」に当たる)、`exact_match`(参照の解と同じか。解が1つの問題では `solved` と同じ)、`cell_accuracy`(空のマスのうち参照の解の数字と同じものの割合)。数字のトークンは `digit_token_ids`(既定は数字 1〜9 が id 1〜9 の語彙)で読む。数字でないトークンがあれば、盤は解けていないとする。
+`sudoku_infilling`(9 × 9 の穴埋め)。盤そのものをキャンバスにし、与えられた数字を固定して空のマスを生成する。これは上の表の2行目の系統の形と指標であり、組み合わせるデータは Sudoku-Extreme か Sudoku-Shah が自然である。Ye et al. の慣習とは、データの形(81 桁、`0` が空、列名 `quizzes` と `solutions`)と指標を共有するが、依頼の形が違う。指標は、`solved`(数独の規則を満たし、与えられた数字を保つか。解けた割合)、`exact_match`(参照の解と同じか。解が1つの問題では `solved` と同じ)、`cell_accuracy`(空のマスのうち参照の解の数字と同じものの割合)。数字のトークンは `digit_token_ids`(既定は数字 1〜9 が id 1〜9 の語彙)で読む。数字でないトークンがあれば、盤は解けていないとする。
 
-例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=...)`、extra `datasets`)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。Hub から読んだときは、リポジトリ、リビジョン、分割、列、読んだ行の数を、表から読んだときは列を、記録のデータの出所に書く(使った例の数と SHA-256 はいつも書く)。数字のトークンの id は整数でなければならない(`1.0` や `"1"` は `TypeError`)。DLMKit は数独のデータセットを固定しない。Park (2016) の Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
+例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=..., rows=..., dataset_options=...)`、extra `datasets`。`rows` は使う行とその順、`dataset_options` は `datasets.load_dataset` に渡す。Sudoku-Extreme の CSV は、列の型を `features` で文字列にしないと、81 桁の解が整数として読まれてあふれる)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。表の空のマスの文字は `blank`(既定 `"0"`。Sudoku-Extreme は `"."`)で指定する。Hub から読んだときは、リポジトリ、リビジョン、分割、列、空のマスの文字、読んだ行の数を、表から読んだときは列と空のマスの文字を、`rows` を渡したときは選んだ行の数とその JSON の SHA-256 を、記録のデータの出所に書く(使った例の数と SHA-256 はいつも書く)。数字のトークンの id は整数でなければならない(`1.0` や `"1"` は `TypeError`)。DLMKit は 9 × 9 の数独のデータセットを固定しない。Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Sudoku-Extreme はライセンスの記載が無い。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。Sudoku-Extreme で、マスクの拡散のモデルを学習して公開値と比べた記録は [results/sudoku-validation.md](results/sudoku-validation.md) にある(学習のデータの関数は 6 節の `sudoku_symmetry`、`balanced_subset`、`SudokuCollator`)。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
 
 テストは、解を知っている代わりのモデル(見えているマスと合う解に確率をすべて置く)で、マスクの祖先サンプリングと確信度の unmasking を通して、すべての問題が解けること、与えられた数字が保たれること、記録が JSON にできることを確かめる。小さな乱数のモデルでも、流れが通り、与えられた数字が固定されたままであることを確かめる(結果は悪い)。
+
+`sudoku_4x4_prompted`(d1 の慣習)。d1 の評価のコード(`eval/sudoku.py`、`eval/parse_and_get_acc.py`、`eval/gsm8k.py` のプロンプトの作り方、`eval/eval.py`。固定したコミット `faf85d6dcea40477c722c467023c73b08a46cb82`)を読み、振る舞いを書き出して実装した。
+
+- プロンプト: 利用者の発言は、d1 の指示文(前後の改行を含む。`dlmkit.evaluation._sudoku4x4.SYSTEM_PROMPT`)、`"\n\n"`、問い `"Solve the following Sudoku puzzle: <16 桁>\n"`。チャットの雛形に生成の合図を足し、`"<reasoning>"` を後に置く。d1 はこの文字列を、トークナイザーの既定(特別なトークンを足す)で符号化する。LLaDA と Dream のトークナイザーは、この文字列に特別なトークンを足さないことを確かめたので、DLMKit は足さずに符号化する(同じトークンになる)。
+- 答えの読み方: 生成した位置を特別なトークンを残して文字列にし、次の型を順に試して、最初に空白でない捕捉を得たものを答えにする(`.` は改行にも合う): `<answer>` の後の ```` ``` ```` で囲んだ数字と空白、`<answer>` から最初の `</answer>`、`<|eot_id|>`、`<|endoftext|>` まで、`</answer>` の後からそれらの印か末尾まで、`</answer>` の直前の 16 桁、単独の 16 桁。答えから空白を除く。数字であることは確かめない。
+- 採点: 答えが空なら、その問題の正答は 0。そうでなければ、16 文字に満たない答えは `0` で右を埋め、長い答えは 16 文字で切り、空のマスの位置で参照の解と同じ文字を数える。指標 `cell_accuracy` は、正答のマスの数の総和を空のマスの数の総和で割る(問題ごとの割合の平均ではない)。DLMKit は、すべての空のマスが正しい割合 `solved` と、空でない答えを読み出せた割合 `answer_found`(読み出した答えが 16 文字の数字かは確かめない) も返す(d1 は報告しない)。
+- 学習の組: `training_pair(example)` は、プロンプトの文字列と、目標の補完(既定は `"\n</reasoning>\n<answer>\n<解>\n</answer>"`。推論は空)を返す。`training_pairs(exclude=test_task.puzzles)` は、試験の問題と同じ文字列の問題を除く(4 × 4 の解の盤は 288 通りしかないので、解の盤の重なりは避けられない。除くのは問題の文字列である)。
+- 照合: d1 が公開した LLaDA-8B-Instruct の生成(`eval/eval_baselines/`、長さごとに 256 問)を DLMKit の採点で採点し直すと、3 つの長さの集計の値が、表 1 の値と小数第 1 位に丸めて一致した(`docs/results/model-comparison.md`)。集計の値の一致であり、答えごとの判定が d1 と同じことは確かめていない。
+
+### Countdown
+
+`countdown_prompted` は d1 の Countdown(3つの数)の慣習である。d1 の `eval/countdown.py` と `eval/parse_and_get_acc.py`(上と同じコミット)を読んで実装した。Countdown を拡散言語モデルの評価に使った先行の論文に Ye et al. (2024) と Dream 7B(4つの数、8 ショット、生のプロンプト、`a-b=c,...` の形の式の列。実装していない)がある。d1 の形を選んだのは、問題と答えの確かめ方が公開されていて、LLaDA-8B-Instruct の零ショットの値(表 1: 長さ 128 / 256 / 512 で 20.7 / 19.5 / 16.0)があるからである。
+
+- データ: d1 のリポジトリの `dataset/countdown_cd3_test.jsonl`(256 行、`{"input": "30,100,93", "output": "23"}`)。d1 の評価はその 256 行をすべて使う(並べ替えるだけ)。DLMKit はデータを固定しない(`from_rows`、`from_hub`)。
+- プロンプト: d1 の指示文(`dlmkit.evaluation._countdown.SYSTEM_PROMPT`。原文の "Respond" の前の空白の欠けも含む)、`"\n\n"`、問い `"Numbers: [a, b, c]\nTarget: t"`。後は数独と同じ。
+- 式の読み方(`extract_countdown_expression`)。d1 の読み方を、その順に再現する。(1) `\boxed `(空白つき)が文字列のどこかにあれば、その最後の出現の後から次の `$` まで(この形は、前にも後にもある `\boxed{...}` より優先する。d1 と同じ)。そうでなければ、最後の `\boxed`(無ければ最後の `\fbox`)から、括弧の対応をとった閉じ括弧まで: `\boxed{...}` なら中身、`\fbox{...}` ならその形のまま。どちらも無ければ文字列全体。最後の組が閉じていなければ、最初の `<answer>...</answer>` の中身(空白を除く)、無ければ文字列全体。(2) `\div` を `/` に、`\times` と `\cdot` を `*` にする。(3) `式 = 数` の形(d1 の正規表現 `([0-9+\-*/() ]+)=[0-9. ]+` の最初の一致)があれば、その式の部分を取る。DLMKit は同じ一致を線形の時間で探す(正規表現の後戻りは、`=` の無い長い数字の列で 2 乗の時間がかかる)。
+- 正誤(`check_countdown_answer`)。d1 の判定を、安全な範囲でそのまま再現する。`uses_numbers`: 式の中の連続した数字の列を整数にしたものの多重集合が、与えられた数の多重集合と等しい(d1 と同じく、小数 `1.2` は整数 1 と 2 に数える)。`correct`: そのうえで、式が数字、`+ - * / ( ) .`、空白だけからなり、Python の算術の式(整数と小数の定数、`+ - * / // **`、符号、括弧)として評価でき、目標との差が `1e-5` 未満。d1 は制限した `eval` で評価し、許す文字に `**` と `//` が入るので、DLMKit もそれらを受け付ける(`2**3`、`8//3` は正しくなりうる)。DLMKit は `eval` を使わず、構文木をこれらの演算だけで評価する。0 での割り算、あふれ、評価できない式は、d1 と同じく正しくない。安全のための d1 との違い(どれも例外にせず正しくないとする): 1,000 文字を超える式(数を使ったとも数えない)、Python の整数の文字列の長さの上限を超える数字の列を持つ式(同じ)、構文木の節が 200 を超えるか深さが 50 を超える式、指数の絶対値が 1024 を超えるか、整数のべきが 10,000 ビットを超える式、値が複素数の式(d1 は差の絶対値で比べる)。d1 の公開した 768 個の Countdown の生成では、この違いで判定が変わる答えは無かった(安全の制限を足す前と後の DLMKit の採点を答えごとに比べた)。
+- 照合: 数独と同じく、d1 の公開した生成を採点し直すと、3 つの長さの集計の値が表 1 と丸めて一致した(集計の値の一致)。
+
+### コードの穴埋め
+
+`humaneval_infilling` は、HumanEval の1行の穴埋めである。Fried et al. (2022)、"InCoder"、arXiv:2204.05999 の 4.1 節が作り方(各関数の正準な実装の空でない行を1つずつ隠し、前のコードと後のコードを与えて、その行を埋める)と指標(機能の通過率と完全一致)を定め、Bavarian et al. (2022)、arXiv:2207.14255 が 1,033 例の集合(`HumanEval-SingleLineInfilling`)を公開した。拡散言語モデルでは Gong et al. (2024)(DiffuLLaMA)、arXiv:2410.17891 が通過率を報告する。
+
+- データ: Hub の `loubnabnl/humaneval_infilling`(MIT)のコミット `ad46002f24b153968a3d0949e6fa9576780530ba` の `data/HumanEval-SingleLineInfilling.jsonl`(`HUMANEVAL_INFILLING`、`HumanEvalInfilling.from_hub()` の既定)。その行が、GitHub の `openai/human-eval-infilling`(MIT)のコミット `88062ff9859c875d04db115b698ed4b0f0395170` の `data/HumanEval-SingleLineInfilling.jsonl.gz` の行とすべて等しいことを確かめた(1,033 行)。Hub のリポジトリは読み込みのスクリプトを持ち、今の `datasets` はそれを動かさないので、ファイルを JSON lines として読む。
+- キャンバス: `leading_ids + encode(接頭) + [自由] * n + encode(接尾)`。`n` は参照の行を符号化したトークンの数(正しい長さを与える。拡散のモデルは長さを決めたキャンバスを埋めるため。DiffuLLaMA は拡散のモデルの長さの決め方を書いておらず、自己回帰のモデルを正しい長さで切ると書く)。3つの部分は別々に、特別なトークンを足さずに符号化する。境界のトークン化は全体を符号化したときと違いうる。参照の行が `decode(encode(行))` で戻らない例の数を、設定の `reference_roundtrip_failures` に記録する。
+- 指標: `exact_match`(生成した行と参照の行が、各行の末尾の空白と末尾の空行を除いて等しい。字下げは比べる)。InCoder の完全一致は、正規化を書いていない。通過率は、生成したコードを試験とともに実行する必要があり、DLMKit は生成したコードを実行しないので計算しない(`keep_tokens=True` で生成を残せば、ベンチマークの道具で実行できる)。
+- 書いていないこと: 複数行と任意の範囲の穴埋め(同じ形のファイルなので `from_hub(data_file=...)` で読めるが、指標の名前と既定の集合は1行のもの)。可変の長さの穴埋め(DreamOn など)。
 
 ### 以前の実装との一致
 
@@ -656,7 +794,11 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 
 ### バッチと collator
 
-学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLanguageModelCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
+学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLanguageModelCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`labels` はいつも入れる。ラベルもプロンプトも持たない例は、自分のトークンをラベルにする。トークンと同じラベル(`-100` は詰め物だけ)は、ラベルの無いバッチと同じ学習になる(有効な位置がすべて目標。固定値の損失がラベルの有無によらずビット単位で一致することを、`tests/models/test_golden_tiny.py` が確かめる)。`labels` をいつも入れるのは、`Trainer` が評価の損失(`eval_loss`)を、`TrainingArguments.label_names`(既定では `forward` の引数から読んだ `["labels"]`)の名前がすべてバッチにあるときだけ計算するからである。自分の collator を使うときも、`labels`(`input_ids` と同じで、詰め物は `-100`)を入れる。入れないと、`Trainer.evaluate` は損失を返さない。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
+
+- collator のバッチは学習の入力なので、予測(`timesteps` を渡す `forward`)に `model(**batch, timesteps=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には、`input_ids` か `latents`、`timesteps`、任意で `attention_mask`、ネットワークが読む状態の欄を渡し、`labels` と `generator` は渡さない。
+- 損失は組み立てたモデルの `forward` の中にあり、ロジットとラベルから計算する損失ではない。そのため、`TrainingArguments(label_smoothing_factor=...)` の正の値(ラベルの平滑化)は使えない。`Trainer` の平滑化は出力のロジットを読むが、学習の出力はロジットを持たないので、失敗する。構造化した出力(`DiffusionLanguageModelOutput`)では `logits` の欄が無く、`config.return_dict=False` のタプルでは最初の要素(損失)をロジットとして読む(どちらも transformers 5.26 で確かめた)。
+- `Trainer(compute_loss_func=...)` を渡すと、`Trainer` は(ラベルの平滑化のときと同じく)モデルを呼ぶ前にバッチから `labels` を取り除き、関数に、モデルの出力、取り除いた `labels`、`num_items_in_batch` を渡す。出力は、構造化した出力なら `DiffusionLanguageModelOutput`(`loss` と `metrics` を持ち、ロジットは持たない)、`config.return_dict=False` なら `(loss, metrics)` のタプルである。モデルは `labels` なしで呼ばれるので、プロンプトと応答のバッチでは、文脈の位置(ラベル `-100`)も目標として雑音を入れ、採点する。DLMKit の損失を使うなら、`compute_loss_func` は渡さない。
 
 ### 乱数
 
@@ -728,7 +870,7 @@ Lightning の FSDP と DeepSpeed、複数の GPU での学習、`push_to_hub`、
 - `DiffusionGemmaPipeline` は、0.43.0 と transformers 5.26 では組み込みのスケジューラーでも失敗する(`past_key_values` のキーワード。Diffusers の `main` で直った)。橋渡しはこのパイプラインを使わない。
 - 約束が PR #14741 のように変わると(`step` の引数、`check_eos_finished` などの補助メソッドのパイプラインへの移動、時刻の格子 `1 − i/n`)、`DLMKitScheduler` は書き直しになる。DLMKit の1ステップの形は `step` の呼び出しを数えて添字を持ち、時刻の値から引かないので、格子の 1 ulp の違い(4 節)には影響されない。
 
-### lm-evaluation-harness への出口(extra `eval`)
+### lm-evaluation-harness への出口(extra `lm-eval`)
 
 `dlmkit.integrations.lm_eval.HarnessLM` は、lm-evaluation-harness(PyPI の `lm-eval`、MIT)のモデルのインターフェース(`lm_eval.api.model.LM`)を実装し、harness が DLMKit のモデルをその課題で評価できるようにする。lm-eval 0.4.13(今の最新の版。`pyproject.toml` の下限)で確かめた。DLMKit の評価は自前の課題の型(7 節)で、これは汎用の LLM のベンチマークへの出口にすぎない。課題の型を harness に合わせることはしない。
 
@@ -761,7 +903,7 @@ harness のコマンドラインの `--model` には登録しない(Python か�
 
 **harness の応答のキャッシュは使えない。** 応答は種、リクエストの順とバッチの組み方、サンプラーの設定に依るが、harness のキャッシュ(`simple_evaluate(use_cache=...)`)の鍵はリクエストの引数だけである。キャッシュの応答は別の条件で出したものでありうるので、`HarnessLM` はキャッシュの付いたフックを渡されると `ValueError` で拒む。
 
-**テスト**(`tests/extras/eval/`)。小さな乱数の LLaDA と、テストの中で作った語の単位のトークナイザーを使う。harness は、テストの中で定義した2つの課題(`tmp_path` に書いた JSON Lines を harness の `json` の読み込みで読む。生成と多肢選択)を、ネットワークに触れずに実行できた。これで記録の中身を確かめ、各メソッドも、それが使うサンプラーと上界の関数に、同じ種の生成器で直接渡した結果と一致することを確かめる(左詰めのバッチ、空の文脈、文脈の末尾の空白、境界をまたいで結合する小さな BPE のトークナイザーでの分け方、切り詰め、キャッシュを含む拒むもの、大域の生成器を使わないこと)。
+**テスト**(`tests/extras/lm-eval/`)。小さな乱数の LLaDA と、テストの中で作った語の単位のトークナイザーを使う。harness は、テストの中で定義した2つの課題(`tmp_path` に書いた JSON Lines を harness の `json` の読み込みで読む。生成と多肢選択)を、ネットワークに触れずに実行できた。これで記録の中身を確かめ、各メソッドも、それが使うサンプラーと上界の関数に、同じ種の生成器で直接渡した結果と一致することを確かめる(左詰めのバッチ、空の文脈、文脈の末尾の空白、境界をまたいで結合する小さな BPE のトークナイザーでの分け方、切り詰め、キャッシュを含む拒むもの、大域の生成器を使わないこと)。
 
 ## 9. 依存の規則
 
@@ -769,9 +911,9 @@ harness のコマンドラインの `--model` には登録しない(Python か�
 
 - 配布物は1つ(`dlmkit`)で、版も1つである。
 - 必須の依存は torch、transformers、safetensors、huggingface_hub である。
-- 任意の依存は extra で宣言する: `accelerate`、`lightning`、`diffusers`、`peft`、`datasets`、`eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
+- 任意の依存は extra で宣言する: `accelerate`、`lightning`、`diffusers`、`peft`、`datasets`、`lm-eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
 - `accelerate` は、transformers の `Trainer` と、`device_map` での読み込みが要る(DLMKit 自身は、`device_map` で読んだモデルの部品からフックを外すときだけ import する)。下限 1.3.0 は、transformers 5.18.0 の `Trainer` が呼ぶ `unwrap_model(keep_torch_compile=...)` を受け付ける最初の版である(transformers 自身は 1.1.0 を宣言する)。
-- `eval` は `lm-eval`(lm-evaluation-harness)だけを入れる。8 節の出口のためである。固定した採点器(7 節)は extra を要らず、必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。
+- `lm-eval` は `lm-eval`(lm-evaluation-harness)だけを入れる。8 節の出口のためである。DLMKit 0.1.0 の名前 `eval` は、`lm-eval` を入れるだけの別名として残す(`dlmkit._optional.EXTRA_ALIASES`)。名前を変えたのは、中身が harness だけで、`dlmkit.evaluation` には extra が要らないからである。固定した採点器(7 節)は extra を要らず、必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。
 - 任意のライブラリを import の時に読むモジュール(`dlmkit.training._lightning`、`dlmkit.integrations.diffusers._scheduler`、`dlmkit.integrations.lm_eval._harness`)は `dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、パッケージが名前を使う時に import する。
 - `import dlmkit` は、torch、transformers、任意のライブラリのどれも import しない。サブパッケージは、属性として初めて触れた時に import する。transformers のモデルのクラスの import には数秒かかるため、`import dlmkit` を軽く保つ(`tests/test_import_boundary.py` が確かめる)。
 - 型を `AutoConfig` / `AutoModel` に登録する処理は、それを必要とするサブパッケージの import の時に行う。
@@ -789,3 +931,117 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーも一致を確かめた(段 3)。評価の指標、採点器、比較の規則、詰め方の規則も一致を確かめた(段 6。7 節)。公開モデルの移植と配布元のネットワークとの一致は 5 節
 
 以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準、確かめた記録は `docs/validation.md` にある。段 2 では、小さなモデルの 12 通りすべてで、ネットワークの生の出力、予測、表現、損失と指標がビット単位で一致し、公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)でも、ネットワークの出力と予測がビット単位で一致した。段 3 では、小さなモデルの 12 通りで記録したすべてのサンプラー(41 組)のトークン、NFE、呼び出しの時刻、連続の手法の最後の状態、その後の生成器が、ループを持つ形でも1ステップの形でもビット単位で一致し、以前の実装が拒んだ組み合わせ(41 組)はサンプリングの開始の時に拒まれた。公開の重みの短いサンプルも、手元でビット単位で一致した。
+
+## 11. エコシステムとの対応
+
+状態: 説明(新しく作るものは無い)
+
+DLMKit の名前と形を、transformers、Diffusers、Lightning、torch の近いものと並べる。働きが似ていても形が違うもの、名前が同じでも意味が違うものを、利用者が取り違えないように書く。対応は、transformers 5.26、Diffusers 0.43、Lightning 2.6、torch 2.15 のソースで確かめた。
+
+### 過程と、Diffusers の `add_noise` と `step`
+
+Diffusers の `DDPMScheduler` は、1つのオブジェクトに、前向きに雑音を加えること(`add_noise(original_samples, noise, timesteps)`)と、逆向きの1ステップ(`step(model_output, timestep, sample)`)と、ノイズのスケジュール(設定の `num_train_timesteps`、`beta_schedule` など)を持つ。flow matching の `FlowMatchEulerDiscreteScheduler` は、前向きを `scale_noise` で行う。テキストのスケジューラーは下に書く。スケジューラーごとに、持つものと名前と形が違う。DLMKit は、これらを分けて持つ。
+
+- 過程(`dlmkit.processes`): 前向きの `corrupt(x0, t, generator=...)` と、事前分布の `sample_prior`。`add_noise` は呼び手が引いた雑音を受け取るが、`corrupt` は渡された生成器から自分で引く。吸収の拡散では、雑音は足すテンソルではなく、各トークンを隠すかどうかの抽選だからである。
+- スケジュール(`dlmkit.schedules`): 過程が持つ部品。学習の時刻の分布と、推論の時刻の格子も、ここにある(2 節)。
+- 逆向きのステップ: サンプラーと、その1ステップの形(4 節)。1ステップの形は、Diffusers のスケジューラーの逆向きの部分(`set_timesteps`、`timesteps`、`step(...).prev_sample`)に形を合わせてあり、前向きの過程は持たない。
+
+Diffusers のテキストのスケジューラー(`BlockRefinementScheduler`、`DiscreteDDIMScheduler`、`EntropyBoundScheduler`)も `step` を持つ。`add_noise` を持つのは `BlockRefinementScheduler` だけで、その引数(注意のマスク、プロンプトとブロックの長さ、マスクのトークン、生成器)は、画像のスケジューラーのものと違う。
+
+### 時刻と、Diffusers の整数の timestep
+
+DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timesteps` で受け取る(3 節)。Diffusers の timestep の型と意味は、スケジューラーごとに決まる。下の表のスケジューラーでは整数の添字である。flow matching のスケジューラー(`FlowMatchEulerDiscreteScheduler`)は、連続の `sigmas` と、それに `num_train_timesteps` を掛けた浮動小数点の `timesteps` を使う。
+
+| スケジューラー | timestep | DLMKit の時刻との関係 |
+|---|---|---|
+| `DDPMScheduler` | 学習の格子 `0, ..., num_train_timesteps − 1`(既定 1000)の添字。推論では、選んだ添字を減る順に回る | 大きいほど雑音が多い点は同じ。連続の時刻とは、格子の上のスケジュールの値(`alphas_cumprod`)を通してしか対応しない |
+| `BlockRefinementScheduler` | ブロックの中のステップの添字で、`num_inference_steps − 1` から 0 へ減る | 時刻を表さない |
+| `DiscreteDDIMScheduler` | 0 から `num_inference_steps − 1` へ増える添字。添字 `i` を `alpha = i/n`(線形の予定)と読む | DLMKit の向きでは `t = 1 − i/n` |
+| `EntropyBoundScheduler` | 0 から `num_inference_steps − 1` へ増える添字 | 時刻の予定を持たない |
+
+DLMKit の1ステップの形の `timesteps` は、DLMKit の時刻(浮動小数点の `t`、減る順)そのものである。Diffusers のスケジューラーで DLMKit のモデルを回すときの時刻の決め方は、8 節の「Diffusers との橋渡し」にある。
+
+### パラメータ化と `prediction_type`
+
+Diffusers の連続のスケジューラーの多く(この節で確かめたのは `DDPMScheduler`)は、ネットワークの出力の意味を設定の `prediction_type`(`"epsilon"`、`"sample"`、`"v_prediction"`)で選び、`step` の中で `x_0` に直す(`FlowMatchEulerDiscreteScheduler` はこの設定を持たず、出力を速度として読む)。DLMKit では、これがパラメータ化という部品で、スケジューラーではなくモデルの側にある(`model.predict` がネットワークの出力に当てる)。サンプラーと目的関数は、パラメータ化が埋めた予測の欄だけを読むので、同じサンプラーが別のパラメータ化のモデルを回せる。
+
+| DLMKit のパラメータ化(埋める欄) | `prediction_type` | 備考 |
+|---|---|---|
+| `X0Prediction`(`x0`) | `"sample"` | 出力がそのまま `x_0` |
+| `VelocityPrediction`(`x0`) | `"v_prediction"` の定数倍 | 出力は速度 `u = dx_t/dt`。分散を保つスケジュールでは、Salimans と Ho の v の定数倍(`u = D v`。余弦のスケジュールで `D = π/2`)。線形のスケジュールでは、rectified flow と flow matching の速度の符号を変えたもの(時刻の向きが逆のため) |
+| (無い) | `"epsilon"` | 雑音を予測するパラメータ化は、まだ無い |
+| `SUBSParameterization`(`log_probs`)、`SoftmaxParameterization`(`log_probs` と `logits`) | (無い) | Diffusers のテキストのスケジューラーは、`step` の `model_output` に生のロジットを受け取り、パラメータ化の選択肢を持たない |
+| `LogScoreParameterization`(`log_score`) | (無い) | SEDD のスコア |
+
+### 目的関数と、transformers の `loss/`
+
+transformers の `transformers.loss` は、モデルの出力とラベルから損失を計算する、状態を持たない関数の集まりである(`ForCausalLMLoss(logits, labels, vocab_size, ...)`、`ForMaskedLMLoss` など)。どの関数を使うかは、既定ではモデルのクラスの名前から決まり(`...ForCausalLM` なら `"ForCausalLM"`。`PreTrainedModel.loss_type`)、モデルは `loss_function` を上書き(代入)して別の関数にできる。関数はモデルを呼ばない。モデルが `forward` で出力を計算した後に、その出力を受け取るだけである。
+
+DLMKit の目的関数(`dlmkit.objectives`)は、これとは役割が違う。設定(時刻の分布、重み付けなど)を持つ部品で、登録名と引数で `config.json` に書かれ、`model.swap(objective=...)` で1行で差し替えられる。そして、損失を計算するために自分でモデルを呼ぶ: 時刻を引き、過程で雑音を加え(どちらも渡された生成器から)、`model.predict` で予測し、損失を返す(2 節の「目的関数がモデルに求めるもの」)。拡散の学習では、損失を決めるのは出力の後の計算だけではなく、どの時刻でどう壊した入力をモデルに見せるかであり、ELF のように1回の損失で何度も予測する手法もあるからである。そのため、DLMKit の損失を `transformers.loss` の関数として登録したり、`loss_function` で差し替えたりはしない。組み立てたモデルの `forward` が目的関数を呼び、`loss` を返す(3 節)。
+
+### 長さとプロンプトの名前
+
+| DLMKit(`sampler.sample`) | 意味 | 近い名前 |
+|---|---|---|
+| `seq_len` | キャンバス全体の長さ(プロンプトを含む)。接頭のプロンプト `[B, P]` なら、生成する位置は `seq_len − P` | transformers の `generate` の `max_length`(全体)。生成する数で数える名前は、`generate` と Dream の `diffusion_generate` の `max_new_tokens`、LLaDA の `generate` と Diffusers の `LLaDA2Pipeline` の `gen_length`、lm-evaluation-harness の `max_gen_toks` |
+| `prompt_ids` | 固定するトークン。接頭(`[B, P]`)か、`prompt_mask` とともにキャンバス全体(`[B, L]`) | transformers の `generate` と `LLaDA2Pipeline` の `input_ids`、LLaDA の `generate` の `prompt`、Dream の `diffusion_generate` の `inputs`。どれも接頭のプロンプトで、キャンバスのどこにでも位置を固定する形は無い |
+| `attention_mask` | プロンプトの詰め物(左詰め)の印 | 同じ名前で、同じ意味(トークナイザーが返すもの) |
+
+生成する数ではなく全体の長さで指定するのは、位置を固定した穴埋め(数独など)と接頭のプロンプトを、同じキャンバスの形で表すためである。`max_new_tokens` の `n` は、`seq_len = P + n` にする。
+
+### 登録の形と、`_class_name`、`_target_`
+
+DLMKit の部品の設定は `{"type": "<登録名>", **引数}` で、どの深さにも入れ子にできる(2 節の「登録表」)。`from_config` は、登録名が指すクラスを作る。似た仕組みが2つある。
+
+- Diffusers の `ConfigMixin` は、設定の JSON にクラスの名前 `_class_name` を書く。作るクラスは呼び手が選び(`SomeScheduler.from_config(config)` は、`_class_name` が別のクラスでも `SomeScheduler` を作る。スケジューラーの取り替えに使われる)、パイプラインでは `model_index.json` がライブラリとクラスの名前で部品を指す。設定の中に別の部品を入れ子にはしない。
+- Hydra の `_target_` は、呼び出すものの import のパスで、`hydra.utils.instantiate` がそれを import して呼ぶ。
+
+DLMKit が `type` に登録名を使うのは、保存した `config.json` から作れるものを、登録したクラスだけに限るためである(設定のファイルが任意の import のパスを指せない)。組み込みの名前は予約されていて、利用者の部品は、それを登録するモジュールを import した後に読める。
+
+### 部品が `nn.Module` である理由
+
+過程、スケジュール、パラメータ化、目的関数は `torch.nn.Module` である(学習の時刻の分布、推論の時刻の格子、サンプラー、1ステップの形は違う)。組み立てたモデルは、過程、パラメータ化、目的関数を直下の子に持つ。そのため、`model.to(...)`、`model.train()` と `model.eval()`(サンプラーの `sampling_mode` を含む)、フック(パラメータ化と目的関数は `nn.Module.__call__` を通して呼ばれる)が、部品にも届く。利用者の部品は、パラメータやバッファ(学習するスケジュールなど)を持てて、それはモデルの状態辞書に入り、モデルと一緒に保存され、装置を移る。組み込みの部品は何も持たないので、状態辞書には現れない(3 節)。Diffusers のスケジューラー(`SchedulerMixin` と `ConfigMixin`)と transformers の損失の関数は `nn.Module` ではない。
+
+### 学習の補助と、Lightning と torch の同名のもの
+
+| DLMKit | 近いもの | 違い |
+|---|---|---|
+| `EMACallback(decay=0.9999)`(`dlmkit.training`、Lightning の `Callback`) | Lightning の `EMAWeightAveraging(decay=0.999)`(`lightning.pytorch.callbacks`。torch の `AveragedModel` の上に作られている) | `EMAWeightAveraging` はモデルの写しをモデルの型のまま持ち(既定でバッファも平均する)、検証の間だけ平均を入れ、学習の終わりに平均をモデルに写す。`EMACallback` は、パラメータの平均だけを float32(float64 の値は float64)で持ち(バッファは写すだけ)、検証、`test`、`predict` の間だけ平均を入れ、学習の重みに戻す。平均の重みで保存するときは `ema_weights` を使う(8 節)。float32 で持つのは、bf16 では `decay` が 0.9999 のとき更新が丸めで消えるからである |
+| `Muon`(`dlmkit.training`)と `muon_param_groups` | torch の `torch.optim.Muon` | `torch.optim.Muon` は 2 次元のパラメータだけを受け付け(ほかは `ValueError`)、分離した weight decay(既定 0.1)を持つ。DLMKit の `Muon` は、1つの最適化器の中で、行列に Muon、ほかのパラメータに Nesterov の Adam を当てる(群ごとの `"rule"`)。weight decay は無く、任意で全体の勾配のノルムを最適化器の中でクリップする(`max_grad_norm`) |
+| `max_grad_norm`(`Muon` と、`DiffusionLanguageModule(optimizer="muon")` の引数) | transformers の `TrainingArguments.max_grad_norm`(既定 1.0) | `TrainingArguments.max_grad_norm` は、`Trainer` のどの最適化器の学習でも、`Trainer` が勾配をクリップする。DLMKit の `max_grad_norm` は Muon のときだけ効き、最適化器のステップの中で、勾配(`param.grad`)を変えずにクリップする。Lightning のモジュールで AdamW を使うときは、Lightning の `Trainer` の `gradient_clip_val` でクリップする(Muon と `gradient_clip_val` の併用は拒む)。transformers の `Trainer` で DLMKit のモデルを学習するときは、`TrainingArguments.max_grad_norm` がそのまま効く |
+
+### 生成器は1つ
+
+サンプラー、1ステップの形、評価の `evaluate` は、`torch.Generator` を1つだけ受け取り、すべての乱数をそこから順に引く。Diffusers の画像のパイプライン(`DDPMPipeline` など)は、バッチの各標本に1つずつの生成器のリストも受け取るが、DLMKit はリストを受け取らない(`TypeError`)。1つの列から引くので、結果はバッチの組み方に依る(同じ行でも、別のバッチで引けば別の乱数になる)。公開モデルの生成のルーチンを再現するサンプラーは、ルーチンと同じ順に1つの列から引くことで、同じトークンになる(5 節)。Diffusers の `LLaDA2Pipeline` も、生成器を1つだけ受け取る。
+
+### 「time sampler」と「sampler」
+
+- サンプラー(sampler、`dlmkit.samplers` の `Sampler`): 学習したモデルから生成するループ。モデルの外にある(4 節)。
+- 時刻の分布(time sampler、`dlmkit.schedules` の `TimeSampler`): 学習で、目的関数が損失のための時刻を引く分布(`uniform_time`、`logit_normal_time`、`discrete_time`)。目的関数の引数 `time_sampler` で、生成とは関係しない。推論の時刻の格子は `TimeGrid` で、サンプラーの引数 `time_grid` である。
+- Diffusers の「scheduler」に当たるのは、DLMKit の1ステップの形(`StepScheduler`)である。DLMKit は「scheduler」を、ノイズのスケジュール(`dlmkit.schedules` の `*Schedule`)の意味では使わない。
+
+### LLaDA と Dream のサンプラーの引数
+
+`LLaDASampler` と `DreamSampler`(5 節)の引数と、配布元の生成のルーチンの引数の対応である。名前は、配布元のコード(LLaDA の GitHub の `generate.py` の `generate`、Dream の重みのリポジトリの `generation_utils.py` の `diffusion_generate`)で確かめた。DLMKit の名前は、ほかのサンプラーとそろえた(ステップ数は `num_steps`、略さない名前)。
+
+| `LLaDASampler` | LLaDA の `generate` | 備考 |
+|---|---|---|
+| `num_steps`(既定 128) | `steps`(128) | |
+| `block_length`(既定 `None`: 生成する位置の全体を1つのブロック) | `block_length`(128。`gen_length` の既定と同じなので、既定では1つのブロック) | |
+| `temperature` | `temperature` | |
+| `remasking` | `remasking` | 同じ値(`"low_confidence"`、`"random"`) |
+| `cfg_scale` | `cfg_scale` | |
+| `seq_len` − プロンプトの長さ | `gen_length` | 上の「長さとプロンプトの名前」 |
+| `prompt_ids`、`attention_mask` | `prompt`、`attention_mask` | |
+| 過程の `mask_token_id`(モデルの設定) | `mask_id` | サンプラーの引数ではない |
+
+| `DreamSampler` | Dream の `diffusion_generate` | 備考 |
+|---|---|---|
+| `num_steps`(既定 512) | `steps`(512) | |
+| `eps` | `eps` | |
+| `algorithm` | `alg` | 同じ値(`"origin"`、`"maskgit_plus"`、`"topk_margin"`、`"entropy"`) |
+| `algorithm_temperature` | `alg_temp` | |
+| `temperature`、`top_p`、`top_k` | `temperature`、`top_p`、`top_k` | 既定は、ルーチンが実際に使う値(5 節) |
+| `seq_len` − プロンプトの長さ | `max_new_tokens`(または `max_length` − プロンプトの長さ) | |
+| `prompt_ids`、`attention_mask` | `inputs`、`attention_mask` | |
+| 過程の `mask_token_id`(モデルの設定) | 生成の設定の `mask_token_id` | サンプラーの引数ではない |

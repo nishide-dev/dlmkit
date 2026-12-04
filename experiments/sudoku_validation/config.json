@@ -1,0 +1,84 @@
+{
+  "data": {
+    "repo_id": "sapientinc/sudoku-extreme",
+    "revision": "58942f96baeb572ca3127e2a9e9c70f330783d6b",
+    "puzzle_column": "question",
+    "solution_column": "answer",
+    "rating_column": "rating",
+    "rating_edges": [
+      0,
+      5,
+      20,
+      50
+    ],
+    "train_puzzles": 1000,
+    "validation_puzzles": 256,
+    "validation_subset_seed": 1000,
+    "test_puzzles": 1000,
+    "test_subset_seed": 0,
+    "symmetry_probability": 0.5
+  },
+  "model": {
+    "vocab_size": 11,
+    "mask_token_id": 10,
+    "hidden_size": 512,
+    "num_layers": 8,
+    "num_heads": 8,
+    "cond_dim": 128,
+    "dropout": 0.1,
+    "time_conditioning": false
+  },
+  "training": {
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "max_steps": 40000,
+    "batch_size": 128,
+    "learning_rate": 0.0003,
+    "weight_decay": 0.0,
+    "betas": [
+      0.9,
+      0.999
+    ],
+    "warmup_steps": 0,
+    "gradient_clip_val": 1.0,
+    "ema_decay": 0.9999,
+    "precision": "bf16-mixed",
+    "checkpoints": 10,
+    "max_steps_cap": 100000,
+    "max_minutes": 50,
+    "measured_steps_per_second": 15.45
+  },
+  "evaluation": {
+    "vanilla_steps": [
+      25,
+      50,
+      100
+    ],
+    "adaptive_steps": [
+      25,
+      50,
+      100
+    ],
+    "adaptive_rules": [
+      "max_probability",
+      "margin"
+    ],
+    "batch_size": 1000,
+    "generator_seed": 0
+  },
+  "acceptance": {
+    "vanilla": {
+      "target": 3.9,
+      "low": 1.9,
+      "high": 5.9
+    },
+    "adaptive": {
+      "target": 19.1,
+      "low": 15.1,
+      "high": 23.1
+    }
+  }
+}

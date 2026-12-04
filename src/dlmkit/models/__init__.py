@@ -28,11 +28,19 @@ from dlmkit.models.embedding.configuration_embedding import (
 from dlmkit.models.embedding.modeling_embedding import EmbeddingRepresentation
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.llada.modeling_llada import LLaDAModel
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
+    NemotronDiffusionConfig,
+)
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
+    NemotronDiffusionModel,
+)
 from dlmkit.models.presets import (
+    diffucoder_config,
     dream_config,
     elf_config,
     llada_config,
     mdlm_config,
+    nemotron_diffusion_config,
     sedd_config,
 )
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
@@ -56,15 +64,19 @@ __all__ = [
     "EmbeddingRepresentationConfig",
     "LLaDAConfig",
     "LLaDAModel",
+    "NemotronDiffusionConfig",
+    "NemotronDiffusionModel",
     "NetworkOutput",
     "TransformerConfig",
     "TransformerModel",
     "convert_legacy_state_dict",
+    "diffucoder_config",
     "dream_config",
     "elf_config",
     "llada_config",
     "load_published",
     "mdlm_config",
+    "nemotron_diffusion_config",
     "sedd_config",
 ]
 
@@ -76,6 +88,7 @@ _MODELS = (
     (ELFRepresentationConfig, ELFRepresentation),
     (LLaDAConfig, LLaDAModel),
     (DreamConfig, DreamModel),
+    (NemotronDiffusionConfig, NemotronDiffusionModel),
     (DiffusionLanguageModelConfig, DiffusionLanguageModel),
 )
 

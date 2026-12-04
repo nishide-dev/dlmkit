@@ -15,7 +15,7 @@ import dlmkit
 from dlmkit._optional import MODULES_WITH_EXTRAS
 
 PUBLIC = {
-    "dlmkit.exceptions": {"IncompatibleComponentsError"},
+    "dlmkit.exceptions": {"ComponentConfigError", "IncompatibleComponentsError"},
     "dlmkit.types": {
         "CorruptionOutput",
         "DiffusionState",
@@ -52,6 +52,7 @@ PUBLIC = {
         "sample_exponential_race",
     },
     "dlmkit.functional.masked": {
+        "CONFIDENCE_RULES",
         "ancestral_step",
         "argmax_unmask",
         "confidence_unmask_step",
@@ -190,36 +191,56 @@ PUBLIC = {
         "EmbeddingRepresentationConfig",
         "LLaDAConfig",
         "LLaDAModel",
+        "NemotronDiffusionConfig",
+        "NemotronDiffusionModel",
         "NetworkOutput",
         "TransformerConfig",
         "TransformerModel",
         "convert_legacy_state_dict",
+        "diffucoder_config",
         "dream_config",
         "elf_config",
         "llada_config",
         "load_published",
         "mdlm_config",
+        "nemotron_diffusion_config",
         "sedd_config",
     },
     "dlmkit.data": {
         "DiffusionLanguageModelCollator",
         "Packed",
+        "SudokuCollator",
         "TEXT8_ALPHABET",
         "TEXT8_MASK_TOKEN_ID",
         "TEXT8_NUM_CHARACTERS",
         "TEXT8_SHA256",
         "TEXT8_SPLITS",
         "TEXT8_VOCAB_SIZE",
+        "balanced_subset",
         "decode_text8",
         "encode_text8",
         "load_hub_dataset",
         "pack_documents",
         "packing_map",
+        "sudoku_symmetry",
         "text8_sequences",
         "tokenize_documents",
         "truncate_and_pad",
     },
     "dlmkit.evaluation": {
+        "CountdownPrompted",
+        "HUMANEVAL_INFILLING",
+        "HumanEvalInfilling",
+        "SamplerSweep",
+        "Sudoku4x4Prompted",
+        "check_countdown_answer",
+        "extract_countdown_expression",
+        "extract_sudoku_answer",
+        "generate_sudoku_4x4",
+        "is_solution_4x4",
+        "normalise_lines",
+        "score_sudoku_answer",
+        "sweep_samplers",
         "EquivalenceVerdict",
         "EvaluationResult",
         "GPT2_LARGE",
@@ -287,6 +308,15 @@ def test_all_lists_the_public_names(module_name: str) -> None:
     for name in module.__all__:
         if not _needs_a_missing_extra(module_name, name):
             assert hasattr(module, name), name
+
+
+def test_the_exceptions_module_holds_every_exception_of_the_library() -> None:
+    from dlmkit import exceptions, registry
+
+    # One class, reachable from both modules: an except clause on either name
+    # catches what the registry raises.
+    assert exceptions.ComponentConfigError is registry.ComponentConfigError
+    assert issubclass(exceptions.ComponentConfigError, ValueError)
 
 
 def test_top_level_modules_load_on_attribute_access() -> None:

@@ -63,6 +63,33 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 | transformers 4.46.2 の `GenerationConfig.from_model_config` と、その版の `PretrainedConfig` の生成の既定値 | Dream のルーチンが暗黙に使う `temperature=1.0`、`top_k=50`、`top_p=1.0` の出どころ | Apache-2.0 | リポジトリの `LICENSE` |
 | torch 2.15.0 の `torch.distributions.Categorical` | 正規化、検証、`sample` の引き方 | BSD-3-Clause | リポジトリの `LICENSE` |
 
+## Nemotron-Labs-Diffusion の移植で読んだもの
+
+`dlmkit.models.nemotron_diffusion`、`dlmkit.models.conversion` の Nemotron-Labs-Diffusion の付け替え、設定の写し、`load_published_causal_lm`、`nemotron_diffusion_config` は、次のものを読んで、振る舞いの記述から書いた。ネットワークは transformers 本体の `Ministral3Model` と `Ministral3ForCausalLM` をそのまま使い、配布元のコードを含まない。言い換えたものも取り込んでいない。配布元のコードを動かしたのは、比較の参照のロジットを作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| 配布元のネットワークのコード(`nvidia/Nemotron-Labs-Diffusion-8B` の `modeling_nemotron_labs_diffusion.py` と `modeling_ministral.py`、リビジョン `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc`。6 つの大きさのリポジトリで同じ MD5) | 全文。注意の層の向きの切り替え(層の属性 `diffusion_lm`)、双方向の道の SDPA の呼び方(マスクなし、`is_causal=False`)、因果の道のマスク、キャッシュを読むだけの道、RoPE と問いの尺度、出力層、学習の順伝播の損失(`forward_process` と、`bidirectional` と `block_diff` の損失)、生成のルーチン(`generate`、`ar_generate`、`linear_spec_generate`)、FlexAttention のブロックのマスク | ファイルにライセンスの記載が無い | ファイルの先頭を読んだ。コードの表現は取り込んでいない |
+| 配布元の設定のコード(同じリポジトリの `configuration_nemotron_labs_diffusion.py`) | 欄の名前と既定値 | Apache-2.0(ファイルの先頭の記載) | ファイルの先頭 |
+| 6 つの公開のリポジトリの `config.json`、`tokenizer_config.json`、`special_tokens_map.json`、`generation_config.json`、モデルカード(3B-Base `4bd78816ba988ca8b71b8f432b00b682572b236c`、3B `0d51902da1f8869f83413ce642fab402fa5641e0`、8B-Base `59ff0ffee284112fc6ccf37493ced41a11031434`、8B `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc`、14B-Base `ca30a6db6274c0b01d4eb21e6f1cb28222ea0c63`、14B `f8c3e2c078e193599b8882d965b1001c456ba738`) | 欄の名前と値、トークナイザーのクラス、チャットの雛形、ライセンスの指定 | 下の「重みのライセンス」 | Hub の API の `cardData`(2026 年 12 月 4 日) |
+| 技術報告(研究のページの PDF、"Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding"、SHA-256 `7f30d82a…`) | 2.1 節の目的関数(式 1〜3、`α = 0.3`、2 段の学習)と global loss averaging(式 4、5) | 未確認(PDF にライセンスの記載を探していない) | 数式だけを使った |
+| GitHub `NVlabs/Nemotron-Labs-Diffusion`(コミット `2aabcf75ecf70264d4047ff090d842450853f2e4`)の `LICENSE` | 全文 | 下の「重みのライセンス」 | ファイル |
+| transformers 5.26.0 | `models/ministral3`(設定、モデル、`get_llama_4_attn_scale`)、`masking_utils.py`(`create_causal_mask` と `create_bidirectional_mask`、4 次元のマスクの扱い)、`integrations/sdpa_attention.py`(`is_causal` の決め方と GQA)、`utils/generic.py` の `merge_with_config_defaults`(`is_causal` の引数が設定より優先されること) | Apache-2.0 | リポジトリの `LICENSE` |
+| transformers 5.0.0 | `modeling_rope_utils.py` の YaRN の表(5.26.0 と同じ値になることを確かめた) | Apache-2.0 | リポジトリの `LICENSE` |
+
+### 重みのライセンス
+
+6 つの重みのリポジトリのモデルカードは、どれも `license: other`、`license_name: nvidia-nemotron-open-model-license` で、本文に "Use of this model is governed by the [NVIDIA Nemotron Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-nemotron-open-model-license/)." とある。そのページ(2026 年 12 月 4 日に全文を読んだ。"Last Modified: December 15, 2025")の要点:
+
+- 冒頭: "Works are commercially usable."、"You are free to create and distribute Derivative Works."、"NVIDIA does not claim ownership to any outputs generated using the Works or Derivative Works."
+- 2 節: "NVIDIA hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable license to reproduce, prepare Derivative Works of, publicly display, publicly perform, sublicense, and distribute the Work and such Derivative Works in source or object form." 特許または著作権の訴訟を起こすと、その作品の許諾が終わる。
+- 3 節(再配布): ライセンスの写しを渡すこと、源の形の派生物に著作権、特許、商標、帰属の表示を残すこと、作品に "NOTICE" のファイルがあれば "Licensed by NVIDIA Corporation under the NVIDIA Nemotron Model License." を含む Notice のファイルを付けること。
+- 安全の仕組みの回避で許諾が終わる条項と、Trustworthy AI の条項は、全文に無い。
+
+一方、GitHub のリポジトリ `NVlabs/Nemotron-Labs-Diffusion` の `LICENSE`(上の表のコミット)は二重のライセンスで、"SOURCE CODE - Apache License 2.0"(すべてのソースコード)と "MODEL WEIGHTS - NVIDIA Open Model License"("All trained model checkpoints and weights")を挙げ、後者の本文に "NVIDIA OPEN MODEL LICENSE AGREEMENT"("Last Modified: October 24, 2025")を載せる。この本文は上と次の点で違う: 許諾が "revocable" である(2.2)。"If You circumvent any safety guardrails or safety measures built in to the Model without providing comparable alternatives, Your rights under this Agreement shall terminate."(2.1)。NVIDIA の Trustworthy AI の条項に従うことを求める(2.3)。再配布の帰属の文は "Licensed by NVIDIA Corporation under the NVIDIA Open Model License." である(3 節)。
+
+配布元は、重みについて2つのライセンスの文書を指している。重みのリポジトリ(Hugging Face)のモデルカードは NVIDIA Nemotron Open Model License を、GitHub のリポジトリ(重みを含まない)の `LICENSE` は NVIDIA Open Model License Agreement を挙げる。どちらが重みに効くかを、配布元は書いていない。DLMKit は重みを含まず、再配布もしない。利用者の手元で公開の safetensors を読むだけである。重みを使う人は、当てはまる条件を自分で確かめる必要がある。`tests/models/ports/references/` の参照のファイルは、配布元のネットワークがこの重みで出したロジットの要約(SHA-256、argmax のトークン、固定した座標の 32 個の値)と入力のトークンだけを持ち、重みもテンソルも持たない。
+
 ## 段 7(Diffusers と lm-evaluation-harness への橋渡し)で読んだもの
 
 `dlmkit.integrations` は、上流のコードを写さず、その振る舞い(パイプラインが呼ぶもの、読むもの、要求の型)に合わせて書いた。`DLMKitScheduler`、`DiffusersSchedulerSampler`、`PipelineModel` の形は、設計の検証の試作(このプロジェクト自身のコード)の包みから移した。
@@ -73,6 +100,35 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 | lm-evaluation-harness(`lm-eval` 0.4.13) | `lm_eval/api/model.py`(`LM` の3つのリクエストのメソッドの約束、`CacheHook`、`_encode_pair` の空白の扱い)、`api/instance.py`、`evaluator.py` の `simple_evaluate`(`get_model_info` を結果の `config` に入れること、種)、`models/utils.py` の停止の文字列の扱い、`loggers/utils.py` の `add_tokenizer_info`、課題の設定の `dataset_path` と `dataset_kwargs` | MIT | パッケージに入った `LICENSE`(EleutherAI) |
 
 テストは、Diffusers の `LLaDA2Pipeline` と組み込みのスケジューラーをそのまま動かし、harness の `simple_evaluate` を、テストの中で定義した小さな課題で動かす。どちらのコードもリポジトリには入れない。
+
+## ネットワークを共有する公開モデル(LLaDA 1.5、DiffuCoder、Base の重み)で読んだもの
+
+LLaDA 1.5 と DiffuCoder は、既存の移植のネットワークをそのまま使うので、新しいネットワークのコードは書いていない。足したのは、`PORTS` の名前、プリセット `diffucoder_config`(既存の `DreamSampler` の設定を変えたもの)、参照の記録とテストだけである。配布元のコードは、ファイルを既に読んだ兄弟のモデルのものと比べ(git の blob の id と差分)、違う箇所だけを読んだ。配布元のコードを動かしたのは、比較の参照の出力を作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。読んだのは 2026 年 12 月 4 日である。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| LLaDA 1.5 の重みのリポジトリ(`GSAI-ML/LLaDA-1.5`、リビジョン `84346fd`) | `config.json`、safetensors、`README.md`(モデルカード)、`generation_config.json`、トークナイザーのファイル。`modeling_llada.py` は LLaDA-8B-Instruct と同じ blob、`configuration_llada.py` は最後の改行だけが違う(差分を読んだ) | MIT | Hub の API の `cardData.license` とモデルカード |
+| LLaDA 1.5 の GitHub(`ML-GSAI/LLaDA-1.5`、コミット `70d7b73`) | `README.md`(推論は LLaDA-8B-Instruct の `generate.py` を使うとの記述)。リポジトリには README と画像だけがある | GitHub の API はライセンスを示していない | GitHub の API の応答 |
+| LLaDA-8B-Base の重み(`GSAI-ML/LLaDA-8B-Base`、リビジョン `0f2787f`) | safetensors、`README.md`、トークナイザーのファイル。`modeling_llada.py`、`configuration_llada.py`、`config.json` は Instruct と同じ blob | MIT | Hub の API の `cardData.license` |
+| Dream-v0-Base-7B の重み(`Dream-org/Dream-v0-Base-7B`、リビジョン `6572adb`) | safetensors、`README.md`、`generation_config.json`。`modeling_dream.py`、`configuration_dream.py`、`generation_utils.py`、トークナイザーのファイルは Instruct と同じ blob | Apache-2.0 | Hub の API の `cardData.license` |
+| DiffuCoder の重みのリポジトリ(`apple/DiffuCoder-7B-Base` の `a2c3305`、`-Instruct` の `4fdd458`、`-cpGRPO` の `98bc42b`) | `config.json`、`generation_config.json`、`README.md`、トークナイザーのファイルと `chat_template.jinja`、safetensors の頭(Base は float16、ほかは bf16)。重みは cpGRPO だけをダウンロードした。`modeling_dream.py`、`configuration_dream.py`、`tokenization_dream.py` は Dream と同じ blob。`generation_utils.py` は Dream との差分(3 か所)を読んだ。`training_args.bin`(pickle)は開いていない | 重みは `apple-amlr`(Apple Machine Learning Research Model License)。コードのファイルは先頭に Dream の Apache-2.0 の記載がある | Hub の API の `cardData.license`、ファイルの先頭の記載 |
+| DiffuCoder の GitHub(`apple/ml-diffucoder`、コミット `9f34510`) | `README.md`(推論の例と勧める設定)、`inference_demo.py`、`setup.py`(固定した transformers のコミット `acdbe627`)、`LICENSE` | Apple のサンプルコードのライセンス(`LICENSE`。GitHub の API は `NOASSERTION`) | リポジトリの `LICENSE` |
+| Apple Machine Learning Research Model License の本文 | 全文 | — | DiffuCoder のリポジトリには本文が無いので、同じ名前のライセンスを置く Apple の別のリポジトリ(`apple/ml-fastvlm` の `LICENSE_MODEL`)で読んだ |
+| transformers(コミット `acdbe627e323dbc822f21499fead789b439cf45b`、4.52.0.dev0) | DiffuCoder の参照の環境に入れただけで、コードは読んでいない | Apache-2.0 | リポジトリの `LICENSE` |
+
+DiffuCoder の重みのライセンス(`apple-amlr`)は、使用を非商用の科学研究(実験、分析、試験)に限り、重みとその派生物(重みの変更、再学習、微調整で作ったもの)を配布するときは本文の写しと帰属の表示を求める。DLMKit は重みを配布せず、DiffuCoder のコードも含まない。参照のファイル(`tests/models/ports/references/diffucoder-7b-cpgrpo.*`)は、配布元のネットワークが出したロジットの要約と生成のトークンだけで、重みも派生のモデルも含まない。重みを読んで使う利用者は、このライセンスに従う(研究の目的に限る)。DLMKit の Apache-2.0 とは別の条件である。
+
+## エコシステムとの対応(architecture.md の 11 節)で読んだもの
+
+名前、署名、既定値と振る舞いを確かめるためだけに読んだ。コードは取り込んでいない。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| transformers(5.26.0) | `trainer.py` の `prediction_step`(評価の損失を計算する条件)、`utils/generic.py` の `find_labels`、`can_return_loss`、`can_return_tuple`、`loss/loss_utils.py` の `LOSS_MAPPING` と `ForCausalLMLoss` の署名、`modeling_utils.py` の `loss_type` と `loss_function`、`TrainingArguments.max_grad_norm` の既定値 | Apache-2.0 | パッケージのメタデータ |
+| Diffusers(0.43.0) | `schedulers/scheduling_ddpm.py`(`add_noise`、`prediction_type`、`timesteps`)、テキストの3つのスケジューラーの `timesteps` と `add_noise` の有無、`DiscreteDDIMScheduler` の添字と `alpha` の対応、`configuration_utils.py` の `from_config`(`_class_name` の扱い)、`pipelines/ddpm/pipeline_ddpm.py` と `pipelines/llada2/pipeline_llada2.py` の `__call__` の引数 | Apache-2.0 | パッケージのメタデータと、リポジトリの `LICENSE` |
+| Lightning(2.6.6) | `lightning/pytorch/callbacks/weight_averaging.py`(`WeightAveraging`、`EMAWeightAveraging` の引数とフック) | Apache-2.0 | パッケージのメタデータ |
+| torch(2.15.0) | `torch/optim/_muon.py`(`Muon` の引数と、2 次元でないパラメータの扱い)、`torch/optim/swa_utils.py` の `AveragedModel` の `use_buffers` | 複合(Apache-2.0、BSD-3-Clause など) | パッケージのメタデータの `License-Expression` |
+| LLaDA の `generate.py` と Dream の `generation_utils.py`(段 5 で読んだものと同じファイルの手元の写し。Dream は Base-7B のリポジトリのもの) | `generate` と `diffusion_generate` の引数の名前と既定値、`DreamGenerationConfig` の欄の名前 | 段 5 の表のとおり | 段 5 の表のとおり |
 
 ## 数式と、重みを持たない部品の出典
 
@@ -167,6 +223,35 @@ DLMKit はデータセットを含まず、配布しない。文書が名前を�
 | Kaggle "1 million Sudoku games"(Park, 2016。Ye et al. が使った数独) | 未確認 | Kaggle のページの本文を読めなかった。Hub に公式の写しは見つからなかった |
 | `fhyfhy/diffusion-vs-ar-hard-sudoku`(Hub) | other(カードは、元の集合ごとにライセンスが違うと書く) | Hub のデータセットのカード。内容と出所は確かめていない。DLMKit は固定しない |
 | text8(Mahoney、`http://mattmahoney.net/dc/text8.zip`。`dlmkit.data` の text8 の関数と検証学習) | 未確認(英語版 Wikipedia の文章から作られたもの。配布元のページにライセンスの記載を見つけていない) | 検証学習は、Hub の写し `ardMLX/text8`(リビジョン `cd695c9411cfd56dbb576aa3f5c5d8e48547f3c3`。カードにライセンスの記載なし)を、内容が元のファイルと同じ SHA-256 であることを確かめてから読んだ。DLMKit は内容を含まない |
+| `sapientinc/sudoku-extreme`(Hub、コミット `58942f96baeb572ca3127e2a9e9c70f330783d6b`。Wang et al. (2025) の HRM が公開した Sudoku-Extreme。公開値との比較に使った) | 記載なし | データセットのカードにも Hub の情報にもライセンスが無い。カードは、問題を数独の愛好家の集まり(tdoku のベンチマーク、enjoysudoku のフォーラム、Kaggle の集合)から集めたと書く。DLMKit は ID とリビジョンで指し、利用者の環境の git の管理外の `data/` にダウンロードするだけで、問題を配布しない。記録には、使った行の番号の SHA-256 だけを書く |
+| `loubnabnl/humaneval_infilling`(Hub。`HumanEvalInfilling.from_hub()` の既定のコミット) | MIT | Hub のデータセットのカードの印と、元の `openai/human-eval-infilling` の `LICENSE` |
+| d1 の `dataset/4x4_test_sudoku.csv`、`dataset/countdown_cd3_test.jsonl`、`dataset/4x4_sudoku_unique_puzzles.csv`(GitHub) | Apache-2.0(リポジトリの `LICENSE`) | リポジトリの `LICENSE`。ファイルごとの別のライセンスの記載は無い。DLMKit は固定せず、比較のスクリプトが固定したコミットのファイルを手元で読む |
+
+## 数独の公開値との比較で読んだもの
+
+`dlmkit.data` の `sudoku_symmetry`、`balanced_subset`、`SudokuCollator`、確信度の unmasking の `confidence="margin"`、`experiments/sudoku_validation/` は、次の論文の記述と、公開のコードを文として読んで書いた。コードは写していない(この比較の事前の登録と手順は [results/sudoku-validation.md](results/sudoku-validation.md))。
+
+| 読んだもの | ライセンス | 読んだ範囲 |
+|---|---|---|
+| Helbling et al. (2026), "Flow Reasoning Models: Turning Flows Into Efficient Recurrent Reasoners", arXiv:2606.29150v3 | arXiv の論文 | PDF の本文、表 1、付録 A(データ、学習、基準の出どころ)と B |
+| `github.com/helblazer811/Flow-Reasoning-Models`(コミット `eb13b400a28516be62f578526e75d38da58bf825`) | 記載なし(GitHub の API がライセンスを返さない) | `README.md`、`configs/sudoku.yaml`、`frm/datasets/sudoku.py`(部分集合の釣り合わせの規則と対称性の水増し)、`frm/datasets/loading.py`、`frm/config.py`、`frm/evaluate.py` と `frm/train.py` のデータの読み方の部分。ライセンスが無いので、規則を文として読むだけにした |
+| Kim et al. (2025), "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions", arXiv:2502.06768v3 | arXiv の論文 | PDF の 4 節、表 2 と 5、付録 D(top probability と top probability margin、明かす数の選び方、数独の学習と推論の設定) |
+| `github.com/JaeyeonKim01/PUMA`(コミット `2f97f872176dbdb4ebddfd17861bae176ac1c2f4`。Kim et al. の後続の研究) | 記載なし | `README.md`(数独のデータの置き場所)、`yaml_files/sudoku_baseline.yaml`、`data/preprocess_sudoku.py` の始めの部分。Kim et al. の数独のデータの出所を探すために読んだ |
+| `github.com/sapientinc/HRM`(コミット `ac15626f8db096a63c775b84c9dc868776a6feda`) | Apache-2.0 | `dataset/build_sudoku_dataset.py` の部分集合と水増しの引数と、`shuffle_sudoku` の注釈(帯と行の並べ替え) |
+| Hub の `sapientinc/sudoku-extreme` のデータセットのカード(コミット `58942f96baeb572ca3127e2a9e9c70f330783d6b`) | 記載なし | 出所(tdoku のベンチマーク、enjoysudoku のフォーラム)、分割、列、`rating` の意味、使い方の指針 |
+
+## 評価の課題の追加で読んだもの
+
+課題の慣習を確かめるために、次の論文と配布元のコードを読んだ。コードは読むだけで写していない。振る舞い(プロンプトの文字列、答えの読み方、採点の規則)を書き出し、DLMKit の書き方で実装した。指示文の文字列は慣習そのもの(同じ文字列でなければ同じ慣習にならない)なので、同じ文字列を持つ。答えを読む正規表現も、慣習の答えの読み方そのものとして同じ型を書いた。
+
+| 読んだもの | ライセンス | 使い方 |
+|---|---|---|
+| GitHub `dllm-reasoning/d1` のコミット `faf85d6dcea40477c722c467023c73b08a46cb82`: `eval/sudoku.py`、`eval/countdown.py`、`eval/gsm8k.py`、`eval/parsers.py`、`eval/parse_and_get_acc.py`、`eval/eval.py`、`eval/generate.py`、`eval/run_eval.sh`、`diffu-grpo/data_utils.py` | Apache-2.0(リポジトリの `LICENSE`) | `sudoku_4x4_prompted`、`countdown_prompted` の指示文、プロンプトの作り方、答えの読み方、採点、評価の設定。データのファイル(`dataset/`)と公開の生成(`eval/eval_baselines/`)は、比較の手元の実行に、git の管理外の `data/` へ固定したコミットから取って使い、リポジトリに入れない |
+| Zhao et al. (2025), arXiv:2504.12216(d1)の HTML 版 | arXiv | 評価の設定と表 1 の値 |
+| GitHub `DreamLM/Dream` のコミット `31f94a60d187e3fd481fee3bbc2c732eb94a879c`: `eval/eval_planning.py`、`eval/eval_dream_gen_planning.sh`、`eval/sudoku_metric.py`、`eval/cd_metric.py`、`eval/data/` の形 | Apache-2.0 | 数独の慣習の表の Dream 7B の行(実装していない) |
+| GitHub `sapientinc/HRM` のコミット `ac15626f8db096a63c775b84c9dc868776a6feda` の `dataset/build_sudoku_dataset.py`、Hub の `sapientinc/sudoku-extreme`(コミット `58942f96baeb572ca3127e2a9e9c70f330783d6b`)のカード | リポジトリは Apache-2.0。データセットはカードにライセンスの記載が無い | 数独の慣習の表の Sudoku-Extreme の行(データの形) |
+| Fried et al. (2022), arXiv:2204.05999(InCoder)の PDF の 4.1 節。Gong et al. (2024), arXiv:2410.17891(DiffuLLaMA)の HTML 版 | arXiv | `humaneval_infilling` の作り方と指標 |
+| GitHub `openai/human-eval-infilling` のコミット `88062ff9859c875d04db115b698ed4b0f0395170` の `data/HumanEval-SingleLineInfilling.jsonl.gz` | MIT | Hub の写しと行が等しいことの確認(手元の `data/` で。リポジトリに入れない)。コード(`human_eval_infilling/`)は読んでいない |
 
 ## 以前の実装との比較に使う公開の重み
 

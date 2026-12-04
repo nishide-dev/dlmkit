@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, SupportsIndex
+from typing import TYPE_CHECKING, Protocol, SupportsIndex, cast
 
 import torch
 from torch import Tensor, nn
@@ -13,8 +13,14 @@ from transformers.utils import ModelOutput
 
 from dlmkit._validation import positive_int
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
-from dlmkit.protocols import HasMaskingSchedule, check_requirements, satisfies
+from dlmkit.protocols import (
+    HasMaskingSchedule,
+    HasTokenDecoding,
+    check_requirements,
+    satisfies,
+)
 from dlmkit.registry import Component
 from dlmkit.types import DiffusionState, Prediction
 
@@ -44,10 +50,10 @@ class SamplingModel(Protocol):
     def process(self) -> GenerativeProcess: ...
 
     @property
-    def representation(self) -> Any: ...
+    def representation(self) -> nn.Module | None: ...
 
     @property
-    def parameterization(self) -> object: ...
+    def parameterization(self) -> Parameterization: ...
 
     def predict(self, state: DiffusionState) -> Prediction: ...
 
@@ -666,5 +672,8 @@ def predicted(prediction: Prediction, field: str) -> Tensor:
 
 def representation_dim(model: SamplingModel) -> int:
     """The width of the model's continuous state (its representation's
-    ``embedding_dim``)."""
-    return int(model.representation.embedding_dim)
+    ``embedding_dim``); the sampler's ``requires_representation`` has made
+    sure the model has one."""
+    representation = model.representation
+    assert representation is not None  # checked by requires_representation
+    return int(cast(HasTokenDecoding, representation).embedding_dim)

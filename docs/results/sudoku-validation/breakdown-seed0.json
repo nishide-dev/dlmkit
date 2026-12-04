@@ -1,0 +1,65 @@
+{
+ "rating_edges": [
+  0,
+  5,
+  20,
+  50
+ ],
+ "seed": 0,
+ "settings": {
+  "step0040000/max_probability-50": {
+   "family": "adaptive",
+   "per_bucket": [
+    {
+     "puzzles": 250,
+     "solved": 140
+    },
+    {
+     "puzzles": 250,
+     "solved": 6
+    },
+    {
+     "puzzles": 250,
+     "solved": 4
+    },
+    {
+     "puzzles": 250,
+     "solved": 3
+    }
+   ],
+   "rate_reweighted_to_the_test_split": 0.17187257856220403,
+   "recorded_solved": 153,
+   "solved": 153
+  },
+  "step0040000/vanilla-50": {
+   "family": "vanilla",
+   "per_bucket": [
+    {
+     "puzzles": 250,
+     "solved": 26
+    },
+    {
+     "puzzles": 250,
+     "solved": 0
+    },
+    {
+     "puzzles": 250,
+     "solved": 0
+    },
+    {
+     "puzzles": 250,
+     "solved": 0
+    }
+   ],
+   "rate_reweighted_to_the_test_split": 0.02948010577455261,
+   "recorded_solved": 26,
+   "solved": 26
+  }
+ },
+ "test_split_bucket_counts": [
+  119844,
+  111831,
+  143851,
+  47260
+ ]
+}

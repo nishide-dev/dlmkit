@@ -14,8 +14,9 @@ load through the same entry point.
 
 ## Status
 
-Alpha. 0.1.0 is the first release
-([release notes](docs/releases/v0.1.0.md)); the API may still change in later
+Alpha. The current release is 0.1.1
+([release notes](docs/releases/v0.1.1.md)); the first was 0.1.0
+([release notes](docs/releases/v0.1.0.md)). The API may still change in later
 0.x releases. What it contains:
 
 - The mathematics as pure functions (`dlmkit.functional`) and the components
@@ -37,23 +38,42 @@ Alpha. 0.1.0 is the first release
   implementation's outputs and samples bit for bit on the CPU for the
   recorded configurations (tiny models, and the four published weights
   above).
-- Ports of the published LLaDA-8B and Dream-7B networks
+- Ports of the published LLaDA and Dream networks
   (`load_published("llada-8b-instruct")`; the publishers' code is never run),
-  with presets for fine-tuning them (`llada_config`, `dream_config`). For the
-  **Instruct** weights, the ports' logits match the publishers' networks bit
-  for bit on seven fixed inputs (bfloat16 on one GPU model, and three of the
-  inputs in float32 on the CPU, with the versions recorded in
-  [docs/validation.md](docs/validation.md)). The **Base** weights were not
-  downloaded or loaded: only their published configuration files were
-  compared with the Instruct ones (the same values). Their default samplers
-  reproduce the publishers' generation routines token for token in the 16
-  recorded configurations (Instruct weights, bfloat16 on a GPU); other option
+  with presets for fine-tuning them (`llada_config`, `dream_config`,
+  `diffucoder_config`). Eight published models load into the two ports:
+  LLaDA-8B-Base, LLaDA-8B-Instruct and LLaDA 1.5 (LLaDA's network), and
+  Dream-v0-Base-7B, Dream-v0-Instruct-7B and DiffuCoder-7B Base, Instruct and
+  cpGRPO (Dream's network). For six of them (both LLaDA-8B, LLaDA 1.5, both
+  Dream-v0 and DiffuCoder-7B-cpGRPO), the ports' logits match the
+  publishers' networks bit for bit on seven fixed inputs (bfloat16 on one GPU
+  model, and three of the inputs in float32 on the CPU), and the default
+  samplers reproduce the publishers' generation routines token for token in
+  the recorded configurations (bfloat16 on a GPU), with the versions recorded
+  in [docs/validation.md](docs/validation.md). DiffuCoder-7B-Base and
+  DiffuCoder-7B-Instruct were not downloaded: only their files were compared
+  with the checked cpGRPO ones (the same network code; their configurations
+  differ only in fields that do not change the network). Other option
   combinations are not verified, and the routines' defaults are not a
-  recommendation of best-quality settings. By default, LLaDA's port limits
+  recommendation of best-quality settings. DiffuCoder's weights are licensed
+  for non-commercial research only ([docs/licensing.md](docs/licensing.md)). By default, LLaDA's port limits
   torch's process-wide attention backends during each attention call to
   match the publisher bit for bit: do not run it alongside other attention
   computations in the same process, or set `exact_attention_kernel=False`
   ([architecture, section 5](docs/architecture.md#5-公開モデルの移植)).
+- A port of the published Nemotron-Labs-Diffusion networks, **network
+  only** (`load_published("nemotron-labs-diffusion-8b-instruct")`; 3B, 8B and
+  14B, Base and Instruct): transformers' own `Ministral3Model` with
+  bidirectional attention (the diffusion mode), and the same weights in
+  transformers' `Ministral3ForCausalLM` (the autoregressive mode,
+  `load_published_causal_lm`). For the **8B Instruct** weights, both modes'
+  logits match the publisher's network bit for bit (float32 on the CPU on
+  short inputs; the bfloat16 comparison on a GPU is not yet run);
+  the other five models are unverified. **Generation with the publisher's
+  routine is not available** (block decoding with a causal prefix cache):
+  the preset `nemotron_diffusion_config` names no default sampler, and
+  DLMKit's masked samplers, which run on this network over the whole canvas,
+  are not the publisher's routine and their output quality is unverified.
 - Training with transformers' `Trainer` (no subclass; extra `accelerate`) and
   the Lightning module `dlmkit.training.DiffusionLanguageModule` (extra
   `lightning`), whose steps draw from seeds derived from the run's seed, the
@@ -63,8 +83,11 @@ Alpha. 0.1.0 is the first release
   a runner that records the metrics with their conditions (sampler, number
   of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
   generative perplexity, entropy, a likelihood bound for masked diffusion,
-  the rules for comparing with a published value, and Sudoku as
-  fixed-position infilling.
+  the rules for comparing with a published value, sweeps over sampler
+  settings with the generation budget (NFE) of each, and tasks tied to
+  named conventions: 9 x 9 Sudoku as fixed-position infilling, 4 x 4 Sudoku
+  and Countdown as zero-shot prompt completion (the d1 convention), and
+  HumanEval single-line infilling on a fixed canvas.
 - `dlmkit.data`: the packing conventions of MDLM, SEDD and ELF as pure
   functions; datasets are referenced by Hub id and revision, not distributed.
 - Two optional bridges: `dlmkit.integrations.diffusers` (extra `diffusers`)
@@ -72,7 +95,7 @@ Alpha. 0.1.0 is the first release
   `LLaDA2Pipeline` accepts (absorbing diffusion, networks that do not read
   the time; what the pipeline cannot reproduce is refused with an error) and
   drives Diffusers' text schedulers, absorbing and uniform, with a DLMKit
-  model; `dlmkit.integrations.lm_eval` (extra `eval`) lets
+  model; `dlmkit.integrations.lm_eval` (extra `lm-eval`) lets
   lm-evaluation-harness evaluate a DLMKit model, with log-likelihoods as
   estimates of the masked-diffusion bound, which are not comparable with an
   autoregressive model's exact log-likelihoods.
@@ -83,12 +106,12 @@ The [roadmap](docs/roadmap.md) lists the stages and
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.1.0` (or another tag or
+from the Git repository, at a release tag such as `v0.1.1` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.0"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.1"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.1"
 ```
 
 The required dependencies are torch, transformers, safetensors and
@@ -100,7 +123,8 @@ missing one is reported with the extra to install:
 - `peft`: LoRA and other adapters (the PEFT API, unchanged).
 - `datasets`: reading datasets from the Hub (`dlmkit.data`, Sudoku).
 - `diffusers`: the Diffusers bridge.
-- `eval`: the lm-evaluation-harness exit.
+- `lm-eval`: the lm-evaluation-harness exit (`eval` is an alias of it, kept
+  from DLMKit 0.1.0).
 
 Quantized loading uses transformers' own integrations; install bitsandbytes
 or torchao separately.
@@ -226,6 +250,8 @@ with tempfile.TemporaryDirectory() as directory:
         model=model,
         args=arguments,
         train_dataset=examples,
+        # Always gives labels (-100 at padding and over the prompt), which
+        # Trainer needs to report eval_loss; a custom collator should too.
         data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         # Seeds each step from (seed, step, process); keeps a moving average.
         callbacks=[StepSeedCallback(), ema],
@@ -377,12 +403,16 @@ earlier implementation's validated checkpoints (`"mdlm-owt"`, `"sedd-small"`,
 `"sedd-noeos-owt"`, `"elf-b"`) are read from a local file or directory that
 you give into a float32 model on the CPU, without loading options (except
 `"elf-b"`, whose options go to the loading of its T5 encoder). The
-ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"dream-v0-base-7b"`,
-`"dream-v0-instruct-7b"`) are downloaded from the Hub at the revision they
+ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`,
+`"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`,
+`"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"`, and
+`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`) are downloaded from
+the Hub at the revision they
 were checked against (or read from a directory) and take transformers'
 loading options (`dtype`, `device_map`, `quantization_config`, `revision`,
-`token`, `output_loading_info`, ...). The two blocks below download the
-LLaDA-8B-Instruct weights (about 16 GB in bfloat16) and need a GPU.
+`token`, `output_loading_info`, ...). The first two blocks below download the
+LLaDA-8B-Instruct weights (about 16 GB in bfloat16), the third the
+DiffuCoder-7B-cpGRPO weights (about 15 GB); all three need a GPU.
 
 ```python downloads
 import torch
@@ -451,6 +481,44 @@ lora = get_peft_model(
 )
 batch = torch.randint(0, 126336, (2, 64), device="cuda")  # below the mask id
 lora(input_ids=batch).loss.backward()
+```
+
+```python downloads
+import torch
+from transformers import Qwen2Tokenizer
+
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS
+from dlmkit.samplers import DreamSampler
+
+# DiffuCoder runs on Dream's port. Its routine ends the time grid at 1e-12;
+# these are the model card's settings (one token per step).
+port = PORTS["diffucoder-7b-cpgrpo"]
+model = load_published("diffucoder-7b-cpgrpo", dtype=torch.bfloat16).to("cuda")
+tokenizer = Qwen2Tokenizer.from_pretrained(port.repository, revision=port.revision)
+text = tokenizer.apply_chat_template(
+    [{"role": "user", "content": "Write a function that reverses a list."}],
+    add_generation_prompt=True,
+    tokenize=False,
+)
+prompt = tokenizer(text, add_special_tokens=False, return_tensors="pt")
+sampler = DreamSampler(
+    256,
+    eps=1e-12,
+    algorithm="entropy",
+    algorithm_temperature=0.0,
+    temperature=0.4,
+    top_p=0.95,
+    top_k=None,
+)
+out = sampler.sample(
+    model,
+    prompt_ids=prompt["input_ids"].to("cuda"),
+    seq_len=prompt["input_ids"].shape[1] + 256,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
+answer = tokenizer.decode(out.tokens[0, prompt["input_ids"].shape[1] :])
+print(answer.split("<|dlm_pad|>")[0])
 ```
 
 ```python extra=diffusers
@@ -543,7 +611,10 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - **Opt-in local runs** (published weights, not in CI): the comparisons with
   the earlier implementation on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
-  routines (Instruct weights, on a GPU); the pinned GPT-2 Large scorer; and
+  routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and
+  Instruct, DiffuCoder-7B-cpGRPO, on a GPU), and the Nemotron-Labs-Diffusion
+  port's two attention modes (8B Instruct, on a GPU and on the CPU); the
+  pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
   Instruct ports.
 
@@ -561,6 +632,9 @@ hardware, software versions, results and what is not verified.
 - The published-model routines' options that change particular tokens'
   logits (LLaDA's `logits_eos_inf`, `confidence_eos_eot_inf` and the
   end-of-thinking boost) and LLaDA's `var_generate` are not reproduced.
+  Nemotron-Labs-Diffusion's generation routines (block decoding with a
+  causal prefix cache, self-speculation and its LoRA adapter) and its joint
+  autoregressive and block-diffusion training loss are not implemented.
   Dream's context-adaptive noise rescheduling (CART) is not implemented, and
   the presets' objective normalises per target token of the batch, not per
   sequence by answer length as LLaDA's supervised fine-tuning does.
@@ -591,7 +665,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 
 The tests that need an extra live in `tests/extras/<name>` and are skipped when
 its libraries are missing; with
-`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,eval,lightning,peft` (as in
+`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,peft` (as in
 CI) such a skip fails the run. The torchao tests run with
 `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
 The DDP test starts two processes; `-m "not ddp"` deselects it.

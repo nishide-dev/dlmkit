@@ -1,6 +1,6 @@
 [project]
 name = "dlmkit"
-version = "0.1.0"
+version = "0.1.1"
 description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
 readme = "README.md"
 license = "Apache-2.0"
@@ -55,7 +55,10 @@ datasets = ["datasets>=5.1.0"]
 # (dlmkit.integrations.lm_eval); 0.4.13, the current release, is the one it
 # is tested with. The pinned scorer of dlmkit.evaluation (GPT-2 Large) needs
 # no extra.
-eval = ["lm-eval>=0.4.13"]
+lm-eval = ["lm-eval>=0.4.13"]
+# The earlier name of the extra lm-eval, kept as an alias: it holds the
+# harness only, while dlmkit.evaluation needs no extra.
+eval = ["dlmkit[lm-eval]"]
 
 [project.urls]
 Repository = "https://github.com/nishide-dev/dlmkit"
