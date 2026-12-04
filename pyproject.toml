@@ -92,6 +92,9 @@ python = ".venv"
 
 [tool.ty.src]
 include = ["src", "tests", "conftest.py", "examples", "experiments"]
+# Runs in the environment of the earlier implementation (DLMKit v0.5.0), whose
+# modules this environment does not have; see the script's docstring.
+exclude = ["tests/golden/generate_v0_5_0.py"]
 
 [tool.ty.rules]
 # Names, attributes and imports that may be undefined on some path: each
@@ -112,6 +115,12 @@ minversion = "8.0"
 testpaths = ["tests"]
 # importlib mode lets test files in different folders share a basename.
 addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
+# The repository root, so that tests import shared helpers as
+# `tests.golden.golden` (importlib mode does not add test directories).
+pythonpath = ["."]
+markers = [
+    "golden_published: compares with the published-weight goldens, which are not in the repository; skipped unless DLMKIT_GOLDEN_PUBLISHED names their directory",
+]
 xfail_strict = true
 # A passed test's tmp_path is removed at its teardown, and a passed run's
 # base directory at its end; a failed test's is kept for inspection. One
