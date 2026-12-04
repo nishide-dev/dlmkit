@@ -51,6 +51,10 @@ class DiffusionLMModule(L.LightningModule):
     :class:`~dlmkit.training.DiffusionLMCollator`). Each step logs the loss
     as ``<stage>/loss`` and every metric of the output as ``<stage>/<name>``
     (``stage`` is ``train`` or ``val``); a metric named ``loss`` is rejected.
+    The loss of a step is the mean over its batch's target tokens; with
+    gradient accumulation and across processes, the batch means are averaged
+    with equal weights (Lightning's and DDP's averaging), not weighted by
+    their numbers of target tokens.
 
     **Randomness.** With ``seed`` set (the default), every training step
     draws from its own seeds, derived (:func:`~dlmkit.training.derive_seed`)
@@ -63,8 +67,14 @@ class DiffusionLMModule(L.LightningModule):
     initial weights and data give the same weights; the processes of a
     distributed run draw different numbers; a resumed run draws what the
     uninterrupted one drew; and the training draws do not depend on how
-    often the run validates. The numbers depend on the device type (CPU and
-    CUDA generators give different streams from one seed). With
+    often the run validates. The seeds fix the objective's draws and dropout
+    only: the order of the data, the data loader's workers and their seeds,
+    and the distributed configuration (number of processes, which data each
+    gets) are the caller's to fix. A resumed run gives the uninterrupted
+    run's weights when its data loader resumes where it stopped (a loader
+    that keeps its position in its state, which Lightning saves). The
+    numbers depend on the device type (CPU and CUDA generators give different
+    streams from one seed). With
     ``seed=None``, the steps draw from torch's default generators, which the
     caller seeds (``lightning.seed_everything``).
 
@@ -314,12 +324,27 @@ def _diffusion_module(pl_module: L.LightningModule) -> DiffusionLMModule:
     return pl_module
 
 
+def _accumulator(value: Tensor, like: Tensor | None = None) -> Tensor:
+    """``value`` as an entry of the average: on the device of ``like`` (or of
+    ``value``), and, for floating point, in float64 if ``like`` (or ``value``)
+    is float64, else float32. A new tensor, detached."""
+    like = value if like is None else like
+    dtype = value.dtype
+    if like.is_floating_point():
+        dtype = torch.float64 if like.dtype == torch.float64 else torch.float32
+    return value.detach().to(device=like.device, dtype=dtype, copy=True)
+
+
 class EMACallback(L.Callback):
     """Keep an exponential moving average of the trained model's weights.
 
     After each optimizer step every parameter is averaged as
     ``ema = decay * ema + (1 - decay) * param``; buffers are copied, not
-    averaged. The average starts from the weights before the first step
+    averaged. The average is kept in float32 (float64 for float64 entries)
+    whatever the model's dtype, and rounded to the model's dtype when it is
+    swapped in, so that it moves with bf16 parameters too; a saved average is
+    converted when it is loaded, so a checkpoint resumes under another
+    precision. The average starts from the weights before the first step
     (after any checkpoint has been loaded). Validation, ``trainer.test`` and
     ``trainer.predict`` run on the averaged weights, and the training weights
     are restored afterwards, also when the loop raises. The average is saved
@@ -447,19 +472,27 @@ class EMACallback(L.Callback):
             self._swap_in(pl_module)
 
     def _averages(self, model: nn.Module) -> dict[str, Tensor]:
-        """Return the average, starting it from ``model`` if there is none."""
+        """Return the average, starting it from ``model`` if there is none.
+
+        Floating-point entries are kept in float32 (float64 stays float64)
+        whatever the model's dtype, on the model's device: with bf16
+        accumulators, ``decay * ema + (1 - decay) * param`` rounds back to
+        ``ema`` for a decay such as 0.9999, and the average would not move. A
+        loaded average is converted, so a checkpoint resumes under another
+        precision or device.
+        """
         state = model.state_dict()
         if self._ema is None:
-            self._ema = {name: value.detach().clone() for name, value in state.items()}
+            self._ema = {name: _accumulator(value) for name, value in state.items()}
         elif self._ema.keys() != state.keys():
             raise ValueError(
                 "the EMA state does not match the model: "
                 f"{sorted(self._ema.keys() ^ state.keys())}"
             )
         else:
-            # A loaded average may be on another device than the model.
             self._ema = {
-                name: value.to(state[name].device) for name, value in self._ema.items()
+                name: _accumulator(value, like=state[name])
+                for name, value in self._ema.items()
             }
         return self._ema
 
@@ -470,8 +503,8 @@ class EMACallback(L.Callback):
             name for name, _ in model.named_parameters(remove_duplicate=False)
         }
         for name, value in model.state_dict().items():
-            if name in parameters:
-                ema[name].lerp_(value, 1 - self.decay)
+            if name in parameters and ema[name].is_floating_point():
+                ema[name].lerp_(value.to(ema[name].dtype), 1 - self.decay)
             else:
                 ema[name].copy_(value)
 

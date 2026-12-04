@@ -225,3 +225,65 @@ def test_the_callback_needs_the_module() -> None:
         callback.ema_weights(L.LightningModule()),
     ):
         pass
+
+
+def test_a_bf16_average_is_kept_in_float32_and_moves(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    # With bf16 accumulators, 0.9999 * ema + 0.0001 * theta rounds back to ema
+    # and the average never moves.
+    model = _Toy()
+    module = DiffusionLMModule(model, learning_rate=0.1)
+    ema = EMACallback()  # the default decay, 0.9999
+    recorder = _RecordWeights()
+    make_trainer(max_epochs=1, precision="bf16-true", callbacks=[ema, recorder]).fit(
+        module, make_loader(_batches(6)), make_loader(_batches(1))
+    )
+
+    initial, *steps = recorder.states
+    assert {v.dtype for k, v in initial.items() if k != "running"} == {torch.bfloat16}
+    expected = {name: value.float() for name, value in initial.items()}
+    for theta in steps:
+        for name in ("embed.weight", "head.weight", "head.bias"):
+            expected[name].lerp_(theta[name].float(), 1 - ema.decay)
+    assert ema._ema is not None
+    for name in ("embed.weight", "head.weight", "head.bias"):
+        assert ema._ema[name].dtype == torch.float32
+        assert torch.equal(ema._ema[name], expected[name]), name
+        assert not torch.equal(ema._ema[name], initial[name].float()), name
+    # Swapped into the model in the model's dtype, and the weights come back.
+    trained = _clone(model)
+    with ema.ema_weights(module):
+        assert model.head.weight.dtype == torch.bfloat16
+        assert torch.equal(model.head.weight, expected["head.weight"].bfloat16())
+    assert _equal(_clone(model), trained)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("32-true", "bf16-true"), ("bf16-true", "32-true")]
+)
+def test_a_checkpoint_resumes_under_another_precision(
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+    first: str,
+    second: str,
+) -> None:
+    ema = EMACallback(decay=DECAY)
+    trainer = make_trainer(max_steps=2, precision=first, callbacks=[ema])
+    trainer.fit(
+        DiffusionLMModule(_Toy(), learning_rate=0.1),
+        make_loader(_batches(2)),
+        make_loader(_batches(1)),
+    )
+    path = tmp_path / "saved.ckpt"
+    trainer.save_checkpoint(path)
+
+    resumed = EMACallback(decay=DECAY)
+    module = DiffusionLMModule(_Toy(), learning_rate=0.1)
+    make_trainer(max_steps=4, precision=second, callbacks=[resumed]).fit(
+        module, make_loader(_batches(2)), make_loader(_batches(1)), ckpt_path=path
+    )
+    assert resumed._ema is not None and ema._ema is not None
+    assert resumed._ema["head.weight"].dtype == torch.float32
+    assert not torch.equal(resumed._ema["head.weight"], ema._ema["head.weight"])
