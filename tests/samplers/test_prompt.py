@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.parameterizations import SUBSParameterization
+from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.samplers import (
     ConfidenceUnmaskingSampler,
@@ -21,8 +21,8 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
-from tests.models.test_golden_tiny import _model
-from tests.samplers.golden_samplers import SAMPLERS, recording_predict
+from tests.support.golden_models import golden_model
+from tests.support.golden_samplers import SAMPLERS, recording_predict
 
 MASK = 2
 LENGTH = 3
@@ -125,7 +125,7 @@ ABSORBING = [
 def test_the_prompt_is_kept_and_seen_as_context(
     golden_case, name: str, label: str
 ) -> None:
-    model = _model(golden_case(name))
+    model = golden_model(golden_case(name))
     ids = torch.tensor([[5, 0, 0, 7, 0, 9, 0, 2], [1, 2, 0, 0, 3, 0, 0, 4]])
     mask = ids != 0
     with recording_predict(model) as states:
@@ -143,7 +143,7 @@ def test_the_prompt_is_kept_and_seen_as_context(
 
 
 def test_confidence_counts_only_the_free_positions(golden_case) -> None:
-    model = _model(golden_case("mdlm_transformer"))
+    model = golden_model(golden_case("mdlm_transformer"))
     with recording_predict(model) as states:
         out = ConfidenceUnmaskingSampler(10).sample(
             model,
@@ -173,7 +173,7 @@ def test_confidence_counts_only_the_free_positions(golden_case) -> None:
 def test_a_prompt_is_rejected_where_it_cannot_be_kept(
     golden_case, name: str, label: str
 ) -> None:
-    model = _model(golden_case(name))
+    model = golden_model(golden_case(name))
     sampler = SAMPLERS[label]()
     prompt: dict[str, Any] = {"prompt_ids": torch.tensor([[3]]), "seq_len": 4}
     with recording_predict(model) as states, pytest.raises(IncompatibleComponentsError):
@@ -223,14 +223,14 @@ def test_a_prompt_is_rejected_where_it_cannot_be_kept(
 def test_invalid_prompts_are_rejected_before_any_call(
     golden_case, prompt: dict[str, Any], error: str
 ) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     with recording_predict(model) as states, pytest.raises(ValueError, match=error):
         MaskedAncestralSampler(LinearTimeGrid(2)).sample(model, **prompt)
     assert not states
 
 
 def test_a_prompt_must_be_long_integers(golden_case) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     with pytest.raises(TypeError, match=r"torch\.long"):
         MaskedAncestralSampler(LinearTimeGrid(2)).sample(
             model, prompt_ids=torch.tensor([[1.0]]), seq_len=4
@@ -242,8 +242,30 @@ def test_a_prompt_must_be_long_integers(golden_case) -> None:
 
 
 def test_confidence_needs_equal_free_positions(golden_case) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     ids = torch.tensor([[1, 2, 0, 0], [1, 0, 0, 0]])
     sampler: Sampler = ConfidenceUnmaskingSampler(4)
     with pytest.raises(ValueError, match="same number of free positions"):
         sampler.sample(model, prompt_ids=ids, prompt_mask=ids != 0)
+
+
+class SoftmaxOracleModel(OracleModel):
+    """The oracle with a parameterization that does not guarantee a zero
+    probability for the mask token."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parameterization = SoftmaxParameterization()
+
+
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_confidence_needs_a_zero_mask_probability(form: str) -> None:
+    model = SoftmaxOracleModel()
+    sampler = ConfidenceUnmaskingSampler(LENGTH)
+    with pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"):
+        if form == "loop":
+            sampler.sample(model, batch_size=2, seq_len=LENGTH)
+        else:
+            StepSampler(sampler.scheduler(model)).sample(
+                model, batch_size=2, seq_len=LENGTH
+            )

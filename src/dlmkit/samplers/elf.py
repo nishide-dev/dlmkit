@@ -33,7 +33,7 @@ from dlmkit.samplers.base import (
     predicted,
     representation_dim,
 )
-from dlmkit.samplers.steps import StepOutput, step_output
+from dlmkit.samplers.steps import BoundScheduler, StepOutput, step_output
 from dlmkit.schedules.gaussian import LinearGaussianSchedule
 from dlmkit.types import ELFState
 
@@ -309,10 +309,10 @@ class ELFSampler(Sampler):
             gamma=self.gamma,
             guidance_scale=self.guidance_scale,
             noise_scale=cast(LinearGaussianSchedule, schedule).noise_scale,
-        )
+        ).bind(model)
 
 
-class ELFScheduler:
+class ELFScheduler(BoundScheduler):
     """The step form of :class:`ELFSampler`.
 
     It uses three of the protocol's extensions: ``set_timesteps`` draws the

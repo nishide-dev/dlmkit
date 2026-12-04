@@ -29,7 +29,7 @@ from dlmkit.samplers.base import (
     predicted,
     representation_dim,
 )
-from dlmkit.samplers.steps import StepOutput, step_output
+from dlmkit.samplers.steps import BoundScheduler, StepOutput, step_output
 from dlmkit.schedules.gaussian import DifferentiableGaussianSchedule, GaussianSchedule
 from dlmkit.schedules.time_grids import TimeGrid
 from dlmkit.types import DiffusionState
@@ -173,10 +173,10 @@ class GaussianAncestralSampler(Sampler):
             representation=cast(HasTokenDecoding, model.representation),
             time_grid=self.time_grid,
             float64_posterior=self.float64_posterior,
-        )
+        ).bind(model)
 
 
-class GaussianAncestralScheduler:
+class GaussianAncestralScheduler(BoundScheduler):
     """The step form of :class:`GaussianAncestralSampler`.
 
     ``timesteps`` are the grid's times but the last; ``step`` takes ``x0``, and
@@ -449,10 +449,10 @@ class GaussianODESampler(Sampler):
             representation=cast(HasTokenDecoding, model.representation),
             time_grid=self.time_grid,
             method=self.method,
-        )
+        ).bind(model)
 
 
-class GaussianODEScheduler:
+class GaussianODEScheduler(BoundScheduler):
     """The step form of :class:`GaussianODESampler`.
 
     Heun follows the pattern of Diffusers' second-order schedulers: the model

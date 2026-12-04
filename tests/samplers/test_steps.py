@@ -19,8 +19,8 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid
 from tests.golden import golden
-from tests.models.test_golden_tiny import _model
-from tests.samplers.golden_samplers import SAMPLERS, run
+from tests.support.golden_models import golden_model
+from tests.support.golden_samplers import SAMPLERS, recording_predict, run
 
 # One case per family, and the samplers each accepts.
 CASES = {
@@ -66,7 +66,7 @@ def _same(first: Any, second: Any) -> None:
 def test_step_form_equals_the_sampler(
     golden_case, name: str, label: str, seed: int
 ) -> None:
-    model = _model(golden_case(name))
+    model = golden_model(golden_case(name))
     sampler = SAMPLERS[label]()
     loop = StepSampler(sampler.scheduler(model))
     _same(run(sampler.sample, model, seed=seed), run(loop.sample, model, seed=seed))
@@ -87,7 +87,7 @@ def _prompt() -> dict[str, Any]:
 def test_step_form_equals_the_sampler_with_a_prompt(
     golden_case, name: str, label: str, prompt: dict[str, Any]
 ) -> None:
-    model = _model(golden_case(name))
+    model = golden_model(golden_case(name))
     sampler = SAMPLERS[label]()
     seq_len = 6 if "prompt_mask" in prompt else 10
     loop = StepSampler(sampler.scheduler(model))
@@ -111,7 +111,7 @@ def test_step_form_equals_the_sampler_with_a_prompt(
 def test_num_inference_steps_gives_the_sampler_with_that_many_steps(
     golden_case, name: str, label: str, steps: int
 ) -> None:
-    model = _model(golden_case(name))
+    model = golden_model(golden_case(name))
     config: dict[str, Any] = SAMPLERS[label]().to_config()
     if "time_grid" in config:
         config["time_grid"]["num_steps"] = steps
@@ -165,7 +165,7 @@ class PlainMaskedScheduler:
 
 def test_a_scheduler_written_from_scratch_runs_in_the_loop(golden_case) -> None:
     case = golden_case("mdlm_ddit")
-    model = _model(case)
+    model = golden_model(case)
     scheduler: StepScheduler = PlainMaskedScheduler(mask_token_id=63, num_steps=8)
     result = run(StepSampler(scheduler).sample, model)
     # The same method as the built-in sampler, so the recorded sample.
@@ -176,7 +176,7 @@ def test_a_scheduler_written_from_scratch_runs_in_the_loop(golden_case) -> None:
 
 
 def test_step_returns_a_tuple_without_return_dict(golden_case) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
     scheduler.set_timesteps()
     sample = model.process.sample_prior((1, 4), device=torch.device("cpu"))
@@ -190,7 +190,7 @@ def test_step_returns_a_tuple_without_return_dict(golden_case) -> None:
 def test_a_scheduler_is_rejected_on_an_incompatible_model(golden_case) -> None:
     from dlmkit.exceptions import IncompatibleComponentsError
 
-    model = _model(golden_case("gaussian_transformer"))
+    model = golden_model(golden_case("gaussian_transformer"))
     with pytest.raises(IncompatibleComponentsError):
         MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
 
@@ -200,7 +200,112 @@ def test_the_loop_rejects_a_model_without_the_schedulers_prediction(
 ) -> None:
     from dlmkit.exceptions import IncompatibleComponentsError
 
-    model = _model(golden_case("sedd_absorbing_ddit"))  # provides log_score only
+    model = golden_model(golden_case("sedd_absorbing_ddit"))  # provides log_score only
     scheduler = PlainMaskedScheduler(mask_token_id=63, num_steps=2)
     with pytest.raises(IncompatibleComponentsError, match="log_probs"):
         StepSampler(scheduler).sample(model, batch_size=1, seq_len=4)
+
+
+@pytest.mark.parametrize(
+    ("built_for", "used_with", "label"),
+    [
+        ("mdlm_ddit", "mdlm_transformer", "masked_reveal"),
+        ("mdlm_ddit", "mdlm_transformer", "confidence"),
+        ("sedd_absorbing_ddit", "sedd_absorbing_transformer", "sedd_preset"),
+        ("gaussian_transformer", "gaussian_velocity_ddit", "ode_heun"),
+        ("gaussian_transformer", "gaussian_velocity_ddit", "ancestral"),
+    ],
+)
+def test_a_step_form_refuses_a_model_it_was_not_built_for(
+    golden_case, built_for: str, used_with: str, label: str
+) -> None:
+    first = golden_model(golden_case(built_for))
+    second = golden_model(golden_case(used_with))
+    loop = StepSampler(SAMPLERS[label]().scheduler(first))
+    with (
+        recording_predict(second) as states,
+        pytest.raises(ValueError, match="built for another model"),
+    ):
+        loop.sample(second, batch_size=1, seq_len=4)
+    assert not states
+
+
+class OverwritingScheduler(PlainMaskedScheduler):
+    """Writes token 7 at position 0 after every step, prompt or not."""
+
+    def step(self, model_output, timestep, sample, *, generator=None, return_dict=True):
+        out = super().step(model_output, timestep, sample, generator=generator)
+        assert isinstance(out, StepOutput) and out.prev_sample is not None
+        x = out.prev_sample.clone()
+        x[:, 0] = 7
+        return StepOutput(prev_sample=x)
+
+
+class DeclaredOverwritingScheduler(OverwritingScheduler):
+    supports_prompt = True
+
+
+def test_the_loop_keeps_the_prompt_against_a_scheduler_that_overwrites_it(
+    golden_case,
+) -> None:
+    model = golden_model(golden_case("mdlm_ddit"))
+    prompt = torch.tensor([[3, 4], [5, 6]])
+    with recording_predict(model) as states:
+        out = StepSampler(DeclaredOverwritingScheduler(63, 4)).sample(
+            model, prompt_ids=prompt, seq_len=6, generator=torch.Generator()
+        )
+    assert torch.equal(out.tokens[:, :2], prompt)
+    for state in states:
+        assert torch.equal(state.x[:, :2], prompt)
+
+
+def test_the_loop_refuses_a_prompt_for_a_scheduler_that_does_not_declare_it(
+    golden_case,
+) -> None:
+    from dlmkit.exceptions import IncompatibleComponentsError
+
+    model = golden_model(golden_case("mdlm_ddit"))
+    with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
+        StepSampler(OverwritingScheduler(63, 4)).sample(
+            model, prompt_ids=torch.tensor([[3]]), seq_len=6
+        )
+
+
+class Interrupted(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [
+        ("mdlm_transformer", "masked_reveal"),
+        ("mdlm_transformer", "confidence"),
+        ("sedd_absorbing_ddit", "analytic_float64"),
+        ("gaussian_velocity_ddit", "ode_heun"),
+        ("gaussian_velocity_ddit", "ancestral"),
+        ("elf", "elf_preset"),
+    ],
+)
+def test_set_timesteps_resets_the_state_after_an_interrupted_run(
+    golden_case, name: str, label: str
+) -> None:
+    model = golden_model(golden_case(name))
+    sampler = SAMPLERS[label]()
+    loop = StepSampler(sampler.scheduler(model))
+    original = model.predict
+    calls = 0
+
+    def failing(state):
+        nonlocal calls
+        calls += 1
+        if calls == 2:  # in the middle of the run (for Heun, between its two calls)
+            raise Interrupted
+        return original(state)
+
+    model.__dict__["predict"] = failing
+    try:
+        with pytest.raises(Interrupted):
+            loop.sample(model, batch_size=2, seq_len=8, generator=torch.Generator())
+    finally:
+        del model.__dict__["predict"]
+    _same(run(sampler.sample, model), run(loop.sample, model))

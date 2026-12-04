@@ -36,7 +36,7 @@ from dlmkit.samplers.base import (
     SamplingModel,
     predicted,
 )
-from dlmkit.samplers.steps import StepOutput, step_output
+from dlmkit.samplers.steps import BoundScheduler, StepOutput, step_output
 from dlmkit.schedules.time_grids import TimeGrid
 from dlmkit.types import DiffusionState
 
@@ -214,10 +214,10 @@ class InterpolatingAncestralSampler(Sampler):
         self.check(model)
         return InterpolatingAncestralScheduler(
             process=model.process, time_grid=self.time_grid
-        )
+        ).bind(model)
 
 
-class InterpolatingAncestralScheduler:
+class InterpolatingAncestralScheduler(BoundScheduler):
     """The step form of :class:`InterpolatingAncestralSampler`.
 
     ``timesteps`` are the grid's times but the last; ``set_timesteps(n)``
@@ -226,6 +226,7 @@ class InterpolatingAncestralScheduler:
     """
 
     prediction = "log_probs"
+    supports_prompt = True
 
     def __init__(self, *, process: GenerativeProcess, time_grid: TimeGrid) -> None:
         self.process = process
@@ -461,10 +462,10 @@ class AnalyticScoreSampler(Sampler):
             time_grid=self.time_grid,
             sampling_dtype=self.sampling_dtype,
             final_step=self.final_step,
-        )
+        ).bind(model)
 
 
-class AnalyticScoreScheduler:
+class AnalyticScoreScheduler(BoundScheduler):
     """The step form of :class:`AnalyticScoreSampler`.
 
     ``timesteps`` are the grid times the model is called at; ``step`` takes
@@ -472,6 +473,7 @@ class AnalyticScoreScheduler:
     """
 
     prediction = "log_score"
+    supports_prompt = True
 
     def __init__(
         self,

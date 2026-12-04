@@ -261,9 +261,10 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 
 - 系列は、`batch_size` と `seq_len` で与えるか、プロンプトで与える。プロンプトは、接頭の `prompt_ids`(`[B, P]`、`seq_len` が全体の長さで `P` より長い)か、`prompt_ids` と `prompt_mask`(どちらも `[B, L]`、マスクが True の位置を固定する)である。どの系列にも、生成する位置が1つ以上残らなければならない。
 - `generator`: 乱数はすべてこれから引く。`None` なら、サンプリングする装置の torch の既定の生成器から引く(以前の実装と同じ)。
-- `device`: サンプリングする装置。省略すると、モデルの `device`(なければ最初のパラメータの装置、それもなければ CPU)。生成器は、この装置のものでなければならない。乱数はすべてこの装置で引くので、別の装置の生成器は、モデルを呼ぶ前に `ValueError` にする(torch は最初の乱数を引くところで失敗し、そのときにはモデルを呼んだ後のことがある)。連続の状態は、過程の事前分布が引く型(既定は float32)で持ち、ネットワークがパラメータの型に丸めて読む(2 節の「数値の型」)。
+- `device`: サンプリングする装置。省略すると、モデルの `device`(なければ最初のパラメータの装置、それもなければ CPU)。生成器は、この装置のものでなければならない。装置は種類と番号で比べる(番号の無い CUDA は今の CUDA の装置、ほかの種類の番号なしは 0 番として扱う。`cuda:0` の生成器で `cuda:1` にサンプリングすることはできない)。乱数はすべてこの装置で引くので、別の装置の生成器は、モデルを呼ぶ前に `ValueError` にする(torch は最初の乱数を引くところで失敗し、そのときにはモデルを呼んだ後のことがある)。
+- 長さ: モデルのネットワークが設定に長さの上限(`max_position_embeddings`、ELF)を持てば、それより長いキャンバスを、乱数を引く前、モデルを呼ぶ前に `ValueError` にする。上限を持たないモデルには、上限を作らない。連続の状態は、過程の事前分布が引く型(既定は float32)で持ち、ネットワークがパラメータの型に丸めて読む(2 節の「数値の型」)。
 - 返り値は `SamplerOutput`(transformers の `ModelOutput`): `tokens`(`[B, L]`、プロンプトの位置はプロンプトのトークン)、`nfe`(モデルを呼んだ回数)、連続の手法では `final_state`(表現の `decode` か `unembed` に渡した状態、`[B, L, D]`。離散の手法では `None`)。
-- 呼び出しは、引数、生成器、部品の組み合わせ(`check(model)`)、プロンプトの順に確かめてから、`sampling_mode`(評価モード、勾配なし、終わると各モジュールのモードを戻す)の中でループを回す。組み合わせが合わなければ、モデルを呼ぶ前に `IncompatibleComponentsError` になる。サンプラーは、目的関数と同じ形で求めるものを宣言する(`requires`、`requires_representation`、`requires_prediction`)。宣言で表せない検査は `check` を上書きして足す。
+- 呼び出しは、引数、長さ、生成器、部品の組み合わせ(`check(model)`)、プロンプトの順に確かめてから、`sampling_mode`(評価モード、勾配なし、終わると各モジュールのモードを戻す)の中でループを回す。組み合わせが合わなければ、モデルを呼ぶ前に `IncompatibleComponentsError` になる。サンプラーは、目的関数と同じ形で求めるものを宣言する(`requires`、`requires_representation`、`requires_prediction`)。宣言で表せない検査は `check` を上書きして足す。
 - モデルの型は問わない。`process`、`representation`、`parameterization`、`predict` を持つもの(`SamplingModel`、構造的な Protocol)なら何でもよい。持っていれば、`device`、`network.vocab_size`(プロンプトのトークンの範囲)、`network.state_type`(ELF)も読む。
 
 返り値の名前を transformers の `generate` に合わせて `sequences` にする案もあったが、離散と連続の両方で意味が同じ `tokens` にし、連続の手法の最後の状態を別の欄にした。
@@ -275,7 +276,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | サンプラー | 登録名 | 過程 | 予測 | 選択肢 |
 |---|---|---|---|---|
 | `MaskedAncestralSampler` | `masked_ancestral` | 吸収(`HasMaskingSchedule`) | `log_probs` | `time_grid`、`sampling_dtype`、`final_step`(`"reveal"` / `"argmax"`) |
-| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | 吸収 | `log_probs` | `num_steps` |
+| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | 吸収(パラメータ化が `zero_mask_probability` を保証すること) | `log_probs` | `num_steps` |
 | `InterpolatingAncestralSampler` | `interpolating_ancestral` | 吸収と一様(`HasInterpolatingMarginal`) | `log_probs` | `time_grid` |
 | `AnalyticScoreSampler` | `analytic_score` | 吸収と一様 | `log_score` | `time_grid`、`sampling_dtype`、`final_step`(`"to_zero"` / `"denoise"`) |
 | `GaussianAncestralSampler` | `gaussian_ancestral` | ガウス | `x0` | `time_grid`、`float64_posterior` |
@@ -285,6 +286,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 以前の実装との違いは次のとおりである。数値は変わらない(10 節)。
 
 - `sampling_dtype` は、名前(`"float32"`、`"float64"`)で持つ。torch の dtype も受け付け、名前にして持つ。設定は JSON の値だけを持つためである。
+- `ConfidenceUnmaskingSampler` は、選んだ位置を明かしたと数えるので、マスクのトークンに確率を置かない予測を求める。パラメータ化が `guarantees` に `zero_mask_probability` を挙げなければ(SUBS は挙げる)、`IncompatibleComponentsError` で拒む。以前の実装は確かめていなかった。固定値の該当する組はどれも SUBS なので、記録した値は変わらない。
 - `fixed_first_token`(位置 0 のトークンを固定する選択肢)は、プロンプトに置き換えた。1トークンの接頭のプロンプトで同じ結果になる(固定値の `masked_float64` は、これで一致を確かめている)。
 - 呼び方は `sample(model, *, batch_size, seq_len, device, generator)` から上の形になり、`device` は省略できる。返り値は `SampleOutput(tokens, nfe)` から `SamplerOutput` になり、連続の手法の最後の状態を持つ。
 
@@ -292,8 +294,9 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 
 プロンプトを受け付けるのは、吸収の拡散のサンプラー(`MaskedAncestralSampler`、`ConfidenceUnmaskingSampler`、吸収の過程での `InterpolatingAncestralSampler` と `AnalyticScoreSampler`)である。事前分布(すべてマスク)を引いた直後にプロンプトのトークンを置く。その位置はマスクではないので、吸収の拡散のどのステップも(最後のステップも)変えず、モデルは最初の呼び出しから、それをきれいな文脈として見る。これは学習の文脈の位置(3 節の「予測と損失」: きれいなまま、注意され、採点しない)と同じ扱いである。注意のマスクは渡さない(すべての位置が有効)。
 
+- `prompt_mask` は固定する位置だけを示す。すべての位置が注意され、詰め物の位置は無い(注意のマスクは渡さない)。長さの違うプロンプトのバッチは、今は呼び手が行ごとに扱う(たとえば長さごとに呼ぶ)。行ごとの有効な位置のマスクは、チャットのモデルの移植の時に改めて考える。
 - 確信度の unmasking は、明かす数とモデルの時刻を、生成する位置について数える。マスクの割合は「残っているマスクの数 / 生成する位置の数」で、学習で目標の位置がマスクされる割合と同じ意味になる。そのため、生成する位置の数がすべての系列で同じでなければならない(違えば `ValueError`)。
-- 一様の拡散、ガウス、ELF のサンプラーと、プロンプトを宣言しない利用者のサンプラー(`supports_prompt = False`)は、プロンプトを `IncompatibleComponentsError` で拒む。一様の拡散では、マスクでない位置もステップごとに変わりうるからである。
+- 一様の拡散、ガウス、ELF のサンプラーと、プロンプトを宣言しない(`supports_prompt = True` を持たない)利用者のサンプラーとスケジューラーは、プロンプトを `IncompatibleComponentsError` で拒む。一様の拡散では、マスクでない位置もステップごとに変わりうるからである。
 - プロンプトのトークンは、マスクのトークンであってはならず、ネットワークが `vocab_size` を持てばその範囲になければならない(どちらも、モデルを呼ぶ前に `ValueError`)。
 - 正確な予測(位置ごとに、見えている位置で条件付けた分布)のモデルでは、生成した位置はプロンプトで条件付けた分布に従う(`tests/samplers/test_prompt.py` が、相関のある小さな分布で確かめる)。
 
@@ -310,7 +313,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 `StepScheduler` は構造的な Protocol で、Diffusers を import しない。形は Diffusers のスケジューラーの慣習に合わせた。
 
 - `set_timesteps(num_inference_steps=None, device=None)`: 1回の実行のために `timesteps` と内部の状態を用意する。`None` はスケジューラー自身のステップ数。
-- `timesteps`: ループが回る時刻。モデルを1回呼ぶごとに1つで、減少する(`t = 1` が雑音)。
+- `timesteps`: ループが回る時刻。モデルを1回呼ぶごとに1つで、増えない(`t = 1` が雑音。Heun のような2次のスケジューラーは同じ時刻を繰り返す)。
 - `step(model_output, timestep, sample, *, generator=None, return_dict=True)`: 次の状態。`return_dict` なら `prev_sample` を持つ `StepOutput`、そうでなければ `(prev_sample,)`。
 
 汎用のループは、あれば次の任意の拡張を読む。組み込みの1ステップの形は、このどれかを使う。
@@ -322,11 +325,14 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | `set_timesteps(..., num_positions=)` | ステップが生成する位置の数に依る | `ConfidenceUnmaskingScheduler` |
 | `model_state(sample, timestep, *, generator=None)` | モデルを呼ぶ状態(既定は `sample` とその時刻) | 確信度(時刻が状態のマスクの割合で決まる)、ELF(呼ぶ前に再雑音化して乱数を引き、`ELFState` の欄を足す) |
 | `decode(sample)` | 連続の手法の最後の状態をトークンにする | ガウスの2つ、ELF |
-| `check(model)` | モデルを呼ぶ前に拒む | (組み込みは `sampler.scheduler(model)` が確かめる) |
+| `check(model)` | モデルを呼ぶ前に拒む。モデルの部品を持つスケジューラーは、ここで渡されたモデルがそのモデルかを確かめる | 組み込みのすべて(作ったモデルと別のモデルを `ValueError` で拒む) |
+| `supports_prompt = True` | プロンプトを受け付ける(宣言しなければ拒む) | 吸収の拡散の4つ |
 
-`StepSampler(scheduler, num_inference_steps=None).sample(...)` は、サンプラーと同じ呼び方をする。順に、`set_timesteps`、事前分布(`[B, L]`、表現があれば `[B, L, D]`)を生成器で引いてプロンプトを置く、`timesteps` の各時刻でモデルの状態を作り `model.predict` で予測して `prediction` の欄を `step` に渡す、最後に `decode`(あれば)。モデルを呼ぶ前に、パラメータ化が `prediction` の欄を出さないモデルを `IncompatibleComponentsError` で拒む。
+`StepSampler(scheduler, num_inference_steps=None).sample(...)` は、サンプラーと同じ呼び方をする。順に、`set_timesteps`、事前分布(`[B, L]`、表現があれば `[B, L, D]`)を生成器で引いてプロンプトを置く、`timesteps` の各時刻でモデルの状態を作り `model.predict` で予測して `prediction` の欄を `step` に渡す、各ステップの後にプロンプトのトークンを置き直す(スケジューラーはそれを変えられない)、最後に `decode`(あれば。その後にもう一度置き直す)。モデルを呼ぶ前に、スケジューラーの `check(model)` を呼び、パラメータ化が `prediction` の欄を出さないモデルと、`supports_prompt` を宣言しないスケジューラーへのプロンプトを `IncompatibleComponentsError` で拒む。
 
-組み込みのサンプラーは、それぞれ1ステップの形を持つ。`sampler.scheduler(model)` が、モデルの部品(スケジュール、マスクの id、表現)を持った対の1ステップのオブジェクト(`MaskedAncestralScheduler` など)を返す。サンプラーと同じクラスにせず対のクラスにしたのは、ループを持つクラスの「状態は呼び出しの中にだけある」という性質を保つためである。1ステップの形は、Diffusers のスケジューラーと同じく、実行の状態(ステップの添字、Heun の1回目の速度、ELF の自己条件付けと再雑音化した状態、`log pi`)をインスタンスに持つ。ステップの添字は `step` の呼び出しを数えて持ち、`timestep` の値からは引かない(Diffusers の提案中の慣習(PR #14741)の格子 `1 − i/n` と、DLMKit の `LinearTimeGrid` の格子は、同じ値のはずの時刻が 1 ulp 違うことがあり、時刻の完全一致で添字を引くと引けない場合があるため)。Heun は Diffusers の2次のスケジューラーと同じく、1区間に2回呼び、`timesteps` に区間の2つの時刻を並べる。`set_timesteps(n)` は、`LinearTimeGrid` のステップ数を `n` に替える(ほかの格子では `ValueError`)。汎用のループで1ステップの形を回した結果は、ループを持つ形とビット単位で一致する(トークン、NFE、呼び出しの時刻、最後の状態、その後の生成器。固定値の全部と、乱数の種、プロンプト、ステップ数を変えた組で確かめた)。
+スケジューラーは1回の実行の状態を持つので、1つのインスタンスは同時に1つのサンプリングにしか使えない(2つの `StepSampler` が1つのスケジューラーを同時に回してはならない)。`set_timesteps` は状態をすべて作り直す(途中で例外が起きた実行の後も。テストがある)。`step` を直接呼ぶときは、`set_timesteps` の後、`timesteps` の順に1つずつ呼ぶ。
+
+組み込みのサンプラーは、それぞれ1ステップの形を持つ。`sampler.scheduler(model)` が、モデルの部品(スケジュール、マスクの id、表現)を持った対の1ステップのオブジェクト(`MaskedAncestralScheduler` など)を返す。それはそのモデルに結び付いており(参照を持つ)、別のモデルで回すと `check` が `ValueError` で拒む。持っている部品を別のモデルの部品と照らし合わせる案より単純で、黙って別のモデルの規則で回すことが無い。サンプラーと同じクラスにせず対のクラスにしたのは、ループを持つクラスの「状態は呼び出しの中にだけある」という性質を保つためである。1ステップの形は、Diffusers のスケジューラーと同じく、実行の状態(ステップの添字、Heun の1回目の速度、ELF の自己条件付けと再雑音化した状態、`log pi`)をインスタンスに持つ。ステップの添字は `step` の呼び出しを数えて持ち、`timestep` の値からは引かない(Diffusers の提案中の慣習(PR #14741)の格子 `1 − i/n` と、DLMKit の `LinearTimeGrid` の格子は、同じ値のはずの時刻が 1 ulp 違うことがあり、時刻の完全一致で添字を引くと引けない場合があるため)。Heun は Diffusers の2次のスケジューラーと同じく、1区間に2回呼び、`timesteps` に区間の2つの時刻を並べる。`set_timesteps(n)` は、`LinearTimeGrid` のステップ数を `n` に替える(ほかの格子では `ValueError`)。汎用のループで1ステップの形を回した結果は、ループを持つ形とビット単位で一致する(トークン、NFE、呼び出しの時刻、最後の状態、その後の生成器。固定値の全部と、乱数の種、プロンプト、ステップ数を変えた組で確かめた)。
 
 Diffusers のスケジューラーとの橋渡し(1ステップのオブジェクトを `SchedulerMixin` で包む、Diffusers のスケジューラーを DLMKit のモデルで使う)は、段 7 で `dlmkit.integrations` に置く。
 

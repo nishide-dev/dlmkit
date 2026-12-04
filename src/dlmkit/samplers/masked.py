@@ -13,6 +13,7 @@ import torch
 from torch import Tensor
 
 from dlmkit._validation import positive_int
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import (
     ancestral_step,
     argmax_unmask,
@@ -20,7 +21,7 @@ from dlmkit.functional.masked import (
     reveal_counts,
     unmask_probability,
 )
-from dlmkit.protocols import HasMaskingSchedule
+from dlmkit.protocols import HasMaskingSchedule, _guarantees
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
     check_time_grid,
@@ -36,7 +37,7 @@ from dlmkit.samplers.base import (
     SamplingModel,
     predicted,
 )
-from dlmkit.samplers.steps import StepOutput, step_output
+from dlmkit.samplers.steps import BoundScheduler, StepOutput, step_output
 from dlmkit.schedules.interpolating import InterpolatingSchedule
 from dlmkit.schedules.time_grids import TimeGrid
 from dlmkit.types import DiffusionState
@@ -266,10 +267,10 @@ class MaskedAncestralSampler(Sampler):
             time_grid=self.time_grid,
             sampling_dtype=self.sampling_dtype,
             final_step=self.final_step,
-        )
+        ).bind(model)
 
 
-class MaskedAncestralScheduler:
+class MaskedAncestralScheduler(BoundScheduler):
     """The step form of :class:`MaskedAncestralSampler`.
 
     ``timesteps`` are the grid's times the model is called at: all but the
@@ -280,6 +281,7 @@ class MaskedAncestralScheduler:
     """
 
     prediction = "log_probs"
+    supports_prompt = True
 
     def __init__(
         self,
@@ -374,7 +376,11 @@ class ConfidenceUnmaskingSampler(Sampler):
     positions to generate. A prompt must leave the same number of positions
     to generate in every sequence.
 
-    :meth:`check` evaluates the schedule's ``alpha`` on a grid of 1,025 times
+    A chosen position counts as revealed, so the prediction must put no
+    probability on the mask token: :meth:`check` requires a parameterization
+    that lists ``"zero_mask_probability"`` in its ``guarantees`` (such as
+    ``SUBSParameterization``). It also evaluates the schedule's ``alpha`` on a
+    grid of 1,025 times
     and rejects one that rises by more than ``1e-6`` anywhere.
 
     Args:
@@ -397,11 +403,19 @@ class ConfidenceUnmaskingSampler(Sampler):
 
         Raises:
             IncompatibleComponentsError: If the model's components do not
-                provide what this sampler requires.
+                provide what this sampler requires, or the parameterization
+                does not guarantee ``zero_mask_probability``.
             ValueError: If the schedule's ``alpha`` rises or is not finite on
                 a grid over ``[0, 1]``.
         """
         super().check(model)
+        if "zero_mask_probability" not in _guarantees(model.parameterization):
+            raise IncompatibleComponentsError(
+                f"{type(self).__name__} counts every chosen position as revealed, "
+                "so it requires a parameterization that guarantees "
+                f"zero_mask_probability, but {type(model.parameterization).__name__} "
+                "does not declare it in `guarantees`"
+            )
         _check_non_increasing(cast(HasMaskingSchedule, model.process).schedule)
 
     def generate(
@@ -438,10 +452,10 @@ class ConfidenceUnmaskingSampler(Sampler):
             schedule=process.schedule,
             mask_token_id=process.mask_token_id,
             num_steps=self.num_steps,
-        )
+        ).bind(model)
 
 
-class ConfidenceUnmaskingScheduler:
+class ConfidenceUnmaskingScheduler(BoundScheduler):
     """The step form of :class:`ConfidenceUnmaskingSampler`.
 
     Its steps depend on the number of positions to generate, which
@@ -451,6 +465,7 @@ class ConfidenceUnmaskingScheduler:
     """
 
     prediction = "log_probs"
+    supports_prompt = True
 
     def __init__(
         self, *, schedule: InterpolatingSchedule, mask_token_id: int, num_steps: int

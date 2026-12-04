@@ -13,8 +13,13 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.samplers import StepSampler
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.models.test_golden_tiny import _model
-from tests.samplers.golden_samplers import CALL_OPTIONS, SAMPLERS, run
+from tests.support.golden_models import WEIGHTS, golden_model
+from tests.support.golden_samplers import (
+    CALL_OPTIONS,
+    PUBLISHED_SAMPLERS,
+    SAMPLERS,
+    run,
+)
 
 NAMES = golden.tiny_case_names()
 RECORDED = [
@@ -22,6 +27,26 @@ RECORDED = [
     for name in NAMES
     for label in golden.load_tiny_case(name).meta["samples"]
 ]
+
+
+def test_every_recorded_sample_is_there() -> None:
+    # A record that went missing would otherwise drop out of the comparison.
+    assert len(NAMES) == 12
+    rejected = [
+        (name, label)
+        for name, label in RECORDED
+        if "incompatible" in golden.load_tiny_case(name).meta["samples"][label]
+    ]
+    assert len(RECORDED) - len(rejected) == 41
+    assert len(rejected) == 41
+
+
+def test_every_published_sample_is_compared() -> None:
+    # The published samples' manifest is in git; their tensors are not.
+    models = golden.published_manifest()["models"]
+    recorded = {name for name, entry in models.items() if "sample" in entry}
+    assert recorded == set(WEIGHTS) == set(PUBLISHED_SAMPLERS)
+    assert len(recorded) == 4
 
 
 def test_every_recorded_sampler_has_a_construction() -> None:
@@ -53,7 +78,7 @@ def _check(case: GoldenCase, label: str, result) -> None:
 @pytest.mark.parametrize(("name", "label"), RECORDED)
 def test_samples_match(golden_case, name: str, label: str) -> None:
     case = golden_case(name)
-    model = _model(case)
+    model = golden_model(case)
     sampler = SAMPLERS[label]()
     options = CALL_OPTIONS.get(label, {})
     if "incompatible" in case.meta["samples"][label]:
@@ -66,7 +91,7 @@ def test_samples_match(golden_case, name: str, label: str) -> None:
 @pytest.mark.parametrize(("name", "label"), RECORDED)
 def test_step_forms_match(golden_case, name: str, label: str) -> None:
     case = golden_case(name)
-    model = _model(case)
+    model = golden_model(case)
     sampler = SAMPLERS[label]()
     if "incompatible" in case.meta["samples"][label]:
         with pytest.raises(IncompatibleComponentsError):
@@ -78,7 +103,7 @@ def test_step_forms_match(golden_case, name: str, label: str) -> None:
 
 def test_sampling_leaves_the_global_generator_alone(golden_case) -> None:
     case = golden_case("mdlm_ddit")
-    model = _model(case)
+    model = golden_model(case)
     torch.manual_seed(123)
     before = torch.random.get_rng_state()
     SAMPLERS["masked_reveal"]().sample(

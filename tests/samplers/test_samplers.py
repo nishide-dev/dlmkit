@@ -27,8 +27,8 @@ from dlmkit.samplers import (
     default_sampler,
 )
 from dlmkit.schedules import LinearTimeGrid
-from tests.models.test_golden_tiny import _model
-from tests.samplers.golden_samplers import SAMPLERS, recording_predict
+from tests.support.golden_models import golden_model
+from tests.support.golden_samplers import SAMPLERS, recording_predict
 
 # One compatible case per recorded sampler.
 CASE_OF = {
@@ -66,7 +66,7 @@ def _equal(first: SamplerOutput, second: SamplerOutput) -> bool:
 def test_every_draw_comes_from_the_generator(
     golden_case, label: str, form: str
 ) -> None:
-    model = _model(golden_case(CASE_OF[label]))
+    model = golden_model(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     sample = (
         sampler.sample
@@ -91,7 +91,7 @@ def test_every_draw_comes_from_the_generator(
 def test_without_a_generator_the_default_generator_is_used(
     golden_case, label: str
 ) -> None:
-    model = _model(golden_case(CASE_OF[label]))
+    model = golden_model(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     torch.manual_seed(3)
     first = _sample(sampler.sample, model, seed=None)
@@ -104,7 +104,7 @@ def test_without_a_generator_the_default_generator_is_used(
 
 
 def test_a_generator_on_another_device_is_rejected_before_any_call(golden_case) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     with (
         recording_predict(model) as states,
         pytest.raises(ValueError, match="generator"),
@@ -123,7 +123,7 @@ def test_a_generator_on_another_device_is_rejected_before_any_call(golden_case) 
 
 
 def test_the_output_is_a_model_output(golden_case) -> None:
-    model = _model(golden_case("gaussian_transformer"))
+    model = golden_model(golden_case("gaussian_transformer"))
     out = SAMPLERS["ancestral"]().sample(
         model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
     )
@@ -133,20 +133,20 @@ def test_the_output_is_a_model_output(golden_case) -> None:
     assert out.final_state is not None and out.final_state.shape == (2, 8, 8)
     assert out["nfe"] == 8
     discrete = SAMPLERS["masked_reveal"]().sample(
-        _model(golden_case("mdlm_ddit")), batch_size=1, seq_len=4
+        golden_model(golden_case("mdlm_ddit")), batch_size=1, seq_len=4
     )
     assert discrete.final_state is None
     assert discrete.to_tuple() == (discrete.tokens, discrete.nfe)
 
 
 def test_the_device_defaults_to_the_models(golden_case) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     out = SAMPLERS["masked_reveal"]().sample(model, batch_size=1, seq_len=4)
     assert out.tokens is not None and out.tokens.device == model.device
 
 
 def test_training_modes_are_restored_and_no_gradient_is_kept(golden_case) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     model.train()
     model.network.eval()
     modes = {name: module.training for name, module in model.named_modules()}
@@ -171,7 +171,7 @@ def test_training_modes_are_restored_and_no_gradient_is_kept(golden_case) -> Non
 def test_the_call_checks_its_arguments(
     golden_case, arguments: dict[str, Any], error: type[Exception], match: str
 ) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     for sample in (
         SAMPLERS["masked_reveal"]().sample,
         StepSampler(SAMPLERS["masked_reveal"]().scheduler(model)).sample,
@@ -193,7 +193,7 @@ def test_samplers_round_trip_through_their_configuration(label: str) -> None:
 
 @pytest.mark.parametrize("label", list(CASE_OF))
 def test_the_rebuilt_sampler_samples_like_the_original(golden_case, label: str) -> None:
-    model = _model(golden_case(CASE_OF[label]))
+    model = golden_model(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     rebuilt = Sampler.from_config(json.loads(json.dumps(to_config(sampler))))
     assert _equal(_sample(sampler.sample, model, 0), _sample(rebuilt.sample, model, 0))
@@ -298,7 +298,7 @@ def test_constructors_check_their_arguments(
 def test_incompatible_models_are_rejected_before_any_call(
     golden_case, label: str, case: str
 ) -> None:
-    model = _model(golden_case(case))
+    model = golden_model(golden_case(case))
     with recording_predict(model) as states, pytest.raises(IncompatibleComponentsError):
         SAMPLERS[label]().sample(model, batch_size=1, seq_len=4)
     assert not states
@@ -368,10 +368,55 @@ class CountingSampler(Sampler):
 
 
 def test_a_user_sampler_gets_the_shared_call_and_has_no_step_form(golden_case) -> None:
-    model = _model(golden_case("mdlm_ddit"))
+    model = golden_model(golden_case("mdlm_ddit"))
     out = CountingSampler().sample(model, batch_size=2, seq_len=3)
     assert out.tokens is not None and out.tokens.shape == (2, 3)
     with pytest.raises(NotImplementedError, match="no step form"):
         CountingSampler().scheduler(model)
     with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
         CountingSampler().sample(model, prompt_ids=torch.tensor([[1]]), seq_len=3)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "current", "same"),
+    [
+        ("cpu", "cpu", 0, True),
+        ("cpu", torch.device("cpu"), 0, True),
+        ("cuda:0", "cuda:0", 0, True),
+        ("cuda:0", "cuda:1", 0, False),
+        ("cuda", "cuda:1", 1, True),
+        ("cuda", "cuda:1", 0, False),
+        ("cuda:1", "cuda", 1, True),
+        ("cuda", "cuda", 0, True),
+        ("cuda:0", "cpu", 0, False),
+        ("mps", "mps:0", 0, True),
+        ("meta", "cpu", 0, False),
+    ],
+)
+def test_devices_are_compared_with_their_index(
+    monkeypatch: pytest.MonkeyPatch, first: Any, second: Any, current: int, same: bool
+) -> None:
+    from dlmkit.samplers import base
+
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: current)
+    assert base.same_device(torch.device(first), torch.device(second)) is same
+
+
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_a_canvas_longer_than_the_model_takes_is_refused_first(
+    golden_case, form: str
+) -> None:
+    model = golden_model(golden_case("elf"))  # max_position_embeddings 16
+    sampler = SAMPLERS["elf_preset"]()
+    sample = (
+        sampler.sample
+        if form == "loop"
+        else StepSampler(sampler.scheduler(model)).sample
+    )
+    generator = torch.Generator().manual_seed(0)
+    state = generator.get_state()
+    with recording_predict(model) as states, pytest.raises(ValueError, match="16"):
+        sample(model, batch_size=1, seq_len=17, generator=generator)
+    assert not states
+    assert torch.equal(generator.get_state(), state)
+    assert sample(model, batch_size=1, seq_len=16).tokens.shape == (1, 16)

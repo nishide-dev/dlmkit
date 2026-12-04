@@ -59,6 +59,21 @@ SAMPLERS: dict[str, Callable[[], Sampler]] = {
     "elf_deterministic": lambda: ELFSampler(3, gamma=0.0, guidance_scale=1.0),
 }
 
+# The published goldens' samplers: each preset's sampler at 4 steps.
+PUBLISHED_SAMPLERS: dict[str, Callable[[], Sampler]] = {
+    "mdlm-owt": lambda: MaskedAncestralSampler(
+        LinearTimeGrid(4, t_end=1e-5), final_step="argmax"
+    ),
+    "sedd-small": lambda: AnalyticScoreSampler(
+        LinearTimeGrid(4, t_end=1e-5), final_step="denoise"
+    ),
+    "sedd-noeos-owt": lambda: AnalyticScoreSampler(
+        LinearTimeGrid(4, t_end=1e-5), final_step="denoise"
+    ),
+    "elf-b": lambda: ELFSampler(4, gamma=1.5, guidance_scale=3.0),
+}
+
+
 CALL_OPTIONS: dict[str, dict[str, Any]] = {
     "masked_float64": {"prompt_ids": torch.full((BATCH, 1), 3)},
 }

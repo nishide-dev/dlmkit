@@ -108,14 +108,32 @@ def sampling_device(model: object, device: torch.device | str | None) -> torch.d
     return torch.device("cpu")
 
 
+def same_device(first: torch.device, second: torch.device) -> bool:
+    """Whether two devices are the same device: the same type and index.
+
+    A CUDA device without an index is the current CUDA device; on another
+    device type a missing index is index 0 (the CPU has a single device).
+    """
+
+    def resolved(device: torch.device) -> tuple[str, int]:
+        if device.index is not None:
+            return device.type, device.index
+        if device.type == "cuda":
+            return device.type, torch.cuda.current_device()
+        return device.type, 0
+
+    return resolved(first) == resolved(second)
+
+
 def check_generator(generator: torch.Generator | None, device: torch.device) -> None:
     """Every draw is made on the sampling device with the generator, so the
-    generator must be on that device (torch would otherwise fail at the first
-    draw, after the model may have been called).
+    generator must be on that device, index included (torch would otherwise
+    fail at the first draw, after the model may have been called, or draw on
+    another device).
 
     Raises:
         TypeError: If ``generator`` is neither ``None`` nor a generator.
-        ValueError: If it is on another kind of device.
+        ValueError: If it is on another device (see :func:`same_device`).
     """
     if generator is None:
         return
@@ -124,11 +142,33 @@ def check_generator(generator: torch.Generator | None, device: torch.device) -> 
             "generator must be a torch.Generator or None, got "
             f"{type(generator).__name__}"
         )
-    if generator.device.type != device.type:
+    if not same_device(generator.device, device):
         raise ValueError(
             f"the generator is on {generator.device} but sampling runs on {device}; "
             "create it there (torch.Generator(device=...)), since every draw is "
             "made on the sampling device"
+        )
+
+
+def check_length(model: object, canvas: "Canvas") -> None:
+    """Refuse a canvas longer than the model declares it takes.
+
+    The bound is the network's ``config.max_position_embeddings`` when the
+    model has one (ELF); a model without it is not bounded here.
+
+    Raises:
+        ValueError: If ``canvas.seq_len`` is above the bound.
+    """
+    config = getattr(getattr(model, "network", None), "config", None)
+    bound = getattr(config, "max_position_embeddings", None)
+    if (
+        isinstance(bound, int)
+        and not isinstance(bound, bool)
+        and canvas.seq_len > bound
+    ):
+        raise ValueError(
+            f"seq_len {canvas.seq_len} is above the {bound} positions the model's "
+            "network takes (max_position_embeddings)"
         )
 
 
@@ -258,7 +298,9 @@ def make_canvas(
 def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
     """Check a prompt against the model, before any model call.
 
-    A prompt fixes tokens that the sampler keeps; only absorbing diffusion
+    The sampler (or scheduler) must declare ``supports_prompt = True``; an
+    object that does not declare it takes no prompt. A prompt fixes tokens
+    that the sampler keeps; only absorbing diffusion
     leaves a clean token unchanged at every step, as its training leaves a
     context position clean. The tokens must be ids of the network's
     vocabulary (when the network declares ``vocab_size``) other than the
@@ -273,7 +315,7 @@ def check_prompt(sampler: object, model: SamplingModel, canvas: Canvas) -> None:
     if canvas.prompt_ids is None or canvas.prompt_mask is None:
         return
     name = type(sampler).__name__
-    if not getattr(sampler, "supports_prompt", True):
+    if not getattr(sampler, "supports_prompt", False):
         raise IncompatibleComponentsError(f"{name} does not take a prompt")
     process = model.process
     if not satisfies(process, HasMaskingSchedule):
@@ -372,7 +414,12 @@ class Sampler(Component, ABC):
                 or with ``prompt_mask`` the full ``[B, L]`` canvas. Only the
                 samplers of absorbing diffusion take a prompt.
             prompt_mask: ``[B, L]`` bool, True where ``prompt_ids`` fixes the
-                token.
+                token. It marks fixed positions only: every position of the
+                canvas is attended to and none is padding. For confidence
+                unmasking every row must leave the same number of positions
+                to generate. A batch of prompts of different lengths needs
+                per-row handling by the caller for now (for example one call
+                per length); there is no padding mask yet.
             generator: The generator every random number is drawn from, on
                 the sampling device; ``None`` draws from torch's default
                 generator of that device. A fixed seed gives the same output
@@ -385,8 +432,10 @@ class Sampler(Component, ABC):
 
         Raises:
             TypeError, ValueError: For invalid arguments (see
-                :func:`make_canvas`), a generator on another device, or a
-                prompt token that is the mask token or outside the vocabulary.
+                :func:`make_canvas`), a canvas longer than the model's network
+                declares (``max_position_embeddings``), a generator on another
+                device, or a prompt token that is the mask token or outside the
+                vocabulary; all before any random draw or model call.
             IncompatibleComponentsError: If the model's components do not
                 provide what this sampler requires, or a prompt is given to a
                 sampler or a process that cannot keep it.
@@ -399,6 +448,7 @@ class Sampler(Component, ABC):
             prompt_mask=prompt_mask,
             device=device,
         )
+        check_length(model, canvas)
         check_generator(generator, device)
         self.check(model)
         check_prompt(self, model, canvas)

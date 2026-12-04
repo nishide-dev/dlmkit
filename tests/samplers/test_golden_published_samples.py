@@ -9,46 +9,25 @@ published weights (see tests/models/test_golden_published.py); without them
 the tests are skipped.
 """
 
-from collections.abc import Callable
-
 import pytest
 
 from dlmkit.samplers import (
-    AnalyticScoreSampler,
-    ELFSampler,
-    MaskedAncestralSampler,
-    Sampler,
     StepSampler,
     default_sampler,
 )
-from dlmkit.schedules import LinearTimeGrid
 from tests.golden import golden
-from tests.models.test_golden_published import WEIGHTS, _load
-from tests.samplers.golden_samplers import run
+from tests.support.golden_models import WEIGHTS, published_model
+from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 
 pytestmark = pytest.mark.golden_published
-
-# The goldens' samplers: each preset's sampler at 4 steps.
-SAMPLERS: dict[str, Callable[[], Sampler]] = {
-    "mdlm-owt": lambda: MaskedAncestralSampler(
-        LinearTimeGrid(4, t_end=1e-5), final_step="argmax"
-    ),
-    "sedd-small": lambda: AnalyticScoreSampler(
-        LinearTimeGrid(4, t_end=1e-5), final_step="denoise"
-    ),
-    "sedd-noeos-owt": lambda: AnalyticScoreSampler(
-        LinearTimeGrid(4, t_end=1e-5), final_step="denoise"
-    ),
-    "elf-b": lambda: ELFSampler(4, gamma=1.5, guidance_scale=3.0),
-}
 
 
 @pytest.mark.parametrize("form", ["loop", "steps"])
 @pytest.mark.parametrize("name", list(WEIGHTS))
 def test_published_samples_match(published_golden, name: str, form: str) -> None:
     recorded = published_golden(name)
-    model = _load(name)
-    sampler = SAMPLERS[name]()
+    model = published_model(name)
+    sampler = PUBLISHED_SAMPLERS[name]()
     # The preset's default sampler is the same method at its full step count.
     preset = default_sampler(model)
     assert type(preset) is type(sampler)

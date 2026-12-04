@@ -11,7 +11,7 @@ or only one step (an object of this protocol, driven by
 
 import inspect
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
 import torch
 from torch import Tensor
@@ -22,6 +22,7 @@ from dlmkit.samplers.base import (
     SamplerOutput,
     SamplingModel,
     check_generator,
+    check_length,
     check_prompt,
     make_canvas,
     predicted,
@@ -52,12 +53,16 @@ class StepScheduler(Protocol):
       (and any state of the steps) for one run; ``None`` keeps the scheduler's
       own number of steps.
     - ``timesteps``: the times the loop steps through, one per model call,
-      decreasing (``t = 1`` is noise, ``t = 0`` data).
+      non-increasing (``t = 1`` is noise, ``t = 0`` data; a second-order
+      scheduler such as Heun's repeats a time).
     - ``step(model_output, timestep, sample, *, generator=None,
       return_dict=True)``: the next state from the model's output at
       ``timestep``; with ``return_dict`` an object with ``prev_sample``,
       otherwise the tuple ``(prev_sample,)``. Every random number comes from
-      ``generator``.
+      ``generator``. The built-in step forms count their calls instead of
+      reading the step from ``timestep`` (a repeated or rounded time does not
+      identify it), so a caller that drives ``step`` directly calls it once
+      per entry of ``timesteps``, in that order, after ``set_timesteps``.
 
     Optional, read by :class:`StepSampler` when present (DLMKit's extensions;
     every built-in step form uses some of them):
@@ -77,7 +82,21 @@ class StepScheduler(Protocol):
       gives the model more inputs (ELF), defines it.
     - ``decode(sample)``: the tokens of the final state of a continuous
       method; without it the final state is the tokens.
-    - ``check(model)``: reject a model before any call.
+    - ``check(model)``: reject a model before any call. A scheduler that
+      holds components of a model (a schedule, a mask id, a representation)
+      checks here that it is given that model: the built-in step forms are
+      bound to the model ``sampler.scheduler(model)`` built them for and
+      refuse any other with ``ValueError``.
+    - ``supports_prompt = True``: the scheduler keeps fixed positions. An
+      object that does not declare it takes no prompt
+      (``IncompatibleComponentsError``). The built-in step forms of
+      absorbing diffusion declare it.
+
+    State: a scheduler holds the state of one run (its step counter, and, for
+    the built-in forms, Heun's first velocity or ELF's re-noised state), which
+    ``set_timesteps`` resets entirely, also after a run that raised. One
+    instance serves one sampling call at a time: two :class:`StepSampler`
+    objects must not drive the same scheduler concurrently.
 
     The protocol is structural: an object satisfies it by having these
     members, without inheriting from anything.
@@ -109,18 +128,22 @@ class StepSampler:
     model's representation) and puts the prompt's tokens in place; then for
     each time of ``timesteps`` it builds the model's state (``model_state``, or
     ``sample`` at that time), predicts with ``model.predict``, takes the
-    ``prediction`` field, and calls ``step``. The number of model calls is the
-    number of times. Last, ``decode`` (when present) turns the final state into
-    tokens. The loop runs under :func:`~dlmkit.samplers.sampling_mode`.
+    ``prediction`` field, calls ``step``, and puts the prompt's tokens back
+    in place (so a scheduler cannot change them). The number of model calls is
+    the number of times. Last, ``decode`` (when present) turns the final state
+    into tokens, with the prompt's tokens put in place once more. The loop
+    runs under :func:`~dlmkit.samplers.sampling_mode`.
 
     Before any model call it checks the arguments and the generator as every
     sampler does, calls the scheduler's ``check(model)`` when it has one, and
     rejects (``IncompatibleComponentsError``) a model whose parameterization
-    does not provide the scheduler's ``prediction``, and a prompt on a process
-    that is not absorbing.
+    does not provide the scheduler's ``prediction``, and a prompt given to a
+    scheduler that does not declare ``supports_prompt`` or on a process that
+    is not absorbing.
 
     The scheduler is used, not copied: it holds the state of one run, so one
-    ``StepSampler`` runs one call at a time.
+    ``StepSampler`` runs one call at a time, and two of them must not share a
+    scheduler concurrently.
 
     Args:
         scheduler: An object of the protocol, such as the step form of a
@@ -149,9 +172,9 @@ class StepSampler:
         """Generate sequences, with the arguments of
         :meth:`dlmkit.samplers.Sampler.sample`.
 
-        A prompt needs a process of absorbing diffusion; whether the scheduler
-        keeps it is the scheduler's matter (the built-in step forms of
-        absorbing diffusion leave every clean position unchanged).
+        A prompt needs a scheduler that declares ``supports_prompt`` and a
+        process of absorbing diffusion; the loop puts its tokens back after
+        every step and after decoding.
         """
         device = sampling_device(model, device)
         canvas = make_canvas(
@@ -161,6 +184,7 @@ class StepSampler:
             prompt_mask=prompt_mask,
             device=device,
         )
+        check_length(model, canvas)
         check_generator(generator, device)
         scheduler = self.scheduler
         check = getattr(scheduler, "check", None)
@@ -198,11 +222,40 @@ class StepSampler:
                 output = predicted(model.predict(state), field)
                 nfe += 1
                 result = scheduler.step(output, timestep, x, generator=generator)
-                x = result.prev_sample
+                # A scheduler that takes a prompt cannot change it.
+                x = canvas.place(result.prev_sample)
             decode = getattr(scheduler, "decode", None)
             if decode is None:
                 return SamplerOutput(tokens=x, nfe=nfe)
-            return SamplerOutput(tokens=decode(x), nfe=nfe, final_state=x)
+            return SamplerOutput(tokens=canvas.place(decode(x)), nfe=nfe, final_state=x)
+
+
+class BoundScheduler:
+    """The base of the built-in step forms: bound to the model they were
+    built for (``sampler.scheduler(model)`` binds it), they refuse another
+    model in :meth:`check`, which the generic loop calls before any model
+    call, since they hold that model's components (schedule, mask id,
+    representation)."""
+
+    supports_prompt = False
+    model: object | None = None
+
+    def bind(self, model: object) -> Self:
+        """Bind to ``model``; returns the scheduler itself."""
+        self.model = model
+        return self
+
+    def check(self, model: object) -> None:
+        """Refuse a model other than the one bound.
+
+        Raises:
+            ValueError: If ``model`` is not the bound model.
+        """
+        if self.model is not None and model is not self.model:
+            raise ValueError(
+                f"{type(self).__name__} was built for another model; build its "
+                "step form for this one with sampler.scheduler(model)"
+            )
 
 
 def step_output(prev_sample: Tensor, return_dict: bool) -> StepOutput | tuple[Tensor]:
