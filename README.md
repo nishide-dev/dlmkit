@@ -222,6 +222,8 @@ with tempfile.TemporaryDirectory() as directory:
         model=model,
         args=arguments,
         train_dataset=examples,
+        # Always gives labels (-100 at padding and over the prompt), which
+        # Trainer needs to report eval_loss; a custom collator should too.
         data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         # Seeds each step from (seed, step, process).
         callbacks=[StepSeedCallback()],
