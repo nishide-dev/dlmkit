@@ -15,6 +15,7 @@ from transformers import AutoModel
 from transformers.models.t5.configuration_t5 import T5Config
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
+from dlmkit.data import DiffusionLanguageModelCollator
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DDiTConfig,
@@ -279,6 +280,18 @@ def test_forward_refuses_ambiguous_inputs() -> None:
         model(input_ids=ids, labels=ids, timesteps=t)
     with pytest.raises(ValueError, match="generator belong to training"):
         model(input_ids=ids, timesteps=t, generator=torch.Generator())
+
+
+def test_a_collated_batch_in_a_prediction_call_names_the_inputs_to_pass() -> None:
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).eval()
+    batch = DiffusionLanguageModelCollator(pad_token_id=0)(
+        [{"input_ids": [1, 2, 3]}, {"input_ids": [4, 5]}]
+    )
+    with pytest.raises(ValueError, match="labels belong to training") as caught:
+        model(**batch, timesteps=torch.tensor([0.5, 0.5]))
+    message = str(caught.value)
+    assert "input_ids" in message and "attention_mask" in message
+    assert "without labels" in message
 
 
 def test_forward_without_a_generator_draws_from_the_default_one() -> None:
