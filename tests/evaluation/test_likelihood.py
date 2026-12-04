@@ -19,6 +19,7 @@ from dlmkit.evaluation import (
     evaluate,
     masked_diffusion_nelbo,
 )
+from dlmkit.evaluation._likelihood import stratified_times
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLMModel, mdlm_config, sedd_config
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
@@ -38,9 +39,16 @@ class ExactPosterior:
     distribution ``p0`` over short sequences, found by enumeration. It does
     not read the time, and each row is computed alone in float64."""
 
-    def __init__(self, p0: dict[tuple[int, ...], float]) -> None:
+    def __init__(
+        self,
+        p0: dict[tuple[int, ...], float],
+        schedule: InterpolatingSchedule | None = None,
+    ) -> None:
         self.p0 = p0
-        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK)
+        schedule = (
+            LogLinearInterpolatingSchedule(eps=0.0) if schedule is None else schedule
+        )
+        self.process = MaskedDiffusion(schedule, MASK)
         self.parameterization = _Provides()
         self.representation = None
 
@@ -141,9 +149,12 @@ def _replay(
     generator = torch.Generator().manual_seed(seed)
     values = torch.zeros(num_replicates, len(x0), dtype=torch.float64)
     for r in range(num_replicates):
-        offsets = torch.rand(num_samples, len(x0), generator=generator)
+        offsets = torch.rand(
+            num_samples, len(x0), dtype=torch.float64, generator=generator
+        )
         for k in range(num_samples):
-            t = 1 - (k + offsets[k]) / num_samples
+            lower = 1.0 - (k + 1) / num_samples
+            t = (lower + (1.0 - offsets[k]) / num_samples).to(torch.float32)
             corrupted = process.corrupt(
                 x0, t, attention_mask=valid, generator=generator
             )
@@ -234,8 +245,11 @@ class Pairs:
     a token is known once the other one is visible, and is 0 or 1 with
     probability 1/2 when both are masked."""
 
-    def __init__(self) -> None:
-        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 2)
+    def __init__(self, schedule: InterpolatingSchedule | None = None) -> None:
+        schedule = (
+            LogLinearInterpolatingSchedule(eps=0.0) if schedule is None else schedule
+        )
+        self.process = MaskedDiffusion(schedule, 2)
         self.parameterization = _Provides()
         self.representation = None
 
@@ -301,9 +315,17 @@ def test_a_cut_off_estimates_less_than_the_bound() -> None:
     )
     c = 2 * math.log(2)
     tolerance = math.sqrt(c**2 / (2 * k * 4 * batch * replicates) / 1e-3)
-    assert abs(bound.nelbo - 3 * c / 16) < tolerance
-    assert bound.nelbo < math.log(2) / 2 - tolerance
-    assert bound.t_min == 0.5
+    assert abs(bound.value - 3 * c / 16) < tolerance
+    assert bound.value < math.log(2) / 2 - tolerance
+    assert bound.t_min == 0.5 and not bound.is_bound
+    # A truncated integral is not a bound: no bound-named number.
+    with pytest.raises(ValueError, match="not a bound"):
+        _ = bound.nelbo
+    with pytest.raises(ValueError, match="not a bound"):
+        _ = bound.perplexity_bound
+    record = bound.to_dict()
+    assert "nelbo" not in record and "perplexity_bound" not in record
+    assert record["truncated_nelbo"] == bound.value
 
 
 def test_replicates_and_their_standard_error() -> None:
@@ -416,7 +438,24 @@ class Scaled(InterpolatingSchedule):
 
 
 class Relabelled(LogLinearInterpolatingSchedule):
-    """The same values under another class, which may override them."""
+    """A subclass with the same values."""
+
+
+class Sine(InterpolatingSchedule):
+    """``alpha(t) = 1 - sin(pi t / 2)``: decreasing, ``alpha(0) = 1`` and
+    ``alpha(1) = 1 - 1.0 = 0`` exactly in floating point (``sin(pi / 2)``
+    rounds to 1.0). The library has no interpolating schedule with these
+    endpoints other than ``LogLinearInterpolatingSchedule(eps=0.0)``, so the
+    tests define this one."""
+
+    def alpha(self, t: Tensor) -> Tensor:
+        return 1 - torch.sin(math.pi / 2 * t)
+
+    def alpha_prime(self, t: Tensor) -> Tensor:
+        return -math.pi / 2 * torch.cos(math.pi / 2 * t)
+
+    def one_minus_alpha(self, t: Tensor) -> Tensor:
+        return torch.sin(math.pi / 2 * t)
 
 
 @pytest.mark.parametrize(
@@ -424,7 +463,10 @@ class Relabelled(LogLinearInterpolatingSchedule):
     [
         (Scaled(0.9), r"alpha\(0\) = 0\.9"),
         (LogLinearInterpolatingSchedule(eps=1e-3), r"alpha\(1\) = 0\.001"),
-        (Relabelled(eps=0.0), "is not LogLinearInterpolatingSchedule"),
+        (
+            LogLinearInterpolatingSchedule(eps=1e-13),
+            r"alpha\(1\) = 1\.0003\d*e-13, not exactly 0",
+        ),
     ],
 )
 def test_schedules_outside_the_assumptions_are_refused(
@@ -434,6 +476,69 @@ def test_schedules_outside_the_assumptions_are_refused(
     model.process = MaskedDiffusion(schedule, MASK)
     with pytest.raises(IncompatibleComponentsError, match=message):
         check_masked_bound(model)
+
+
+@pytest.mark.parametrize("schedule", [Relabelled(eps=0.0), Sine()])
+def test_conforming_schedules_of_any_class_are_accepted(
+    schedule: InterpolatingSchedule,
+) -> None:
+    model = ExactPosterior(P0)
+    model.process = MaskedDiffusion(schedule, MASK)
+    check_masked_bound(model)
+
+
+def test_a_process_without_the_all_mask_prior_is_refused() -> None:
+    class Leaky(MaskedDiffusion):
+        def sample_prior(self, shape, *, device, generator=None):
+            return torch.zeros(shape, dtype=torch.long, device=device)
+
+    model = ExactPosterior(P0)
+    model.process = Leaky(LogLinearInterpolatingSchedule(eps=0.0), MASK)
+    with pytest.raises(IncompatibleComponentsError, match="all masks"):
+        check_masked_bound(model)
+
+
+def test_the_draws_under_another_schedule_are_the_enumerated_integrand() -> None:
+    model = ExactPosterior(P0, Sine())
+    x0 = torch.tensor([[0, 0, 1], [1, 1, 2]])
+    valid = torch.ones_like(x0, dtype=torch.bool)
+    bound = masked_diffusion_nelbo(
+        model,
+        x0,
+        num_samples=5,
+        num_replicates=2,
+        generator=torch.Generator().manual_seed(5),
+    )
+    expected = _replay(
+        model, model.process, x0, valid, valid, num_samples=5, num_replicates=2, seed=5
+    )
+    torch.testing.assert_close(bound.sequence_nll, expected, rtol=1e-12, atol=0.0)
+
+
+def test_the_estimator_converges_under_another_schedule() -> None:
+    # For a model that does not read the time, substituting a = alpha(t) in
+    # int_0^1 -alpha'(t) (1 - alpha)^(|M| - 1) alpha^(n - |M|) dt gives the
+    # same Beta integral for any schedule with alpha(0) = 1 and alpha(1) = 0:
+    # the exact bound with Pairs is log 2 per sequence under Sine too. A draw
+    # is v = w(t) 1{both masked} c with w = -alpha' / (1 - alpha), masked
+    # with probability (1 - alpha)^2, so E[v^2] = c^2 int_0^1 alpha'(t)^2 dt
+    # = c^2 pi^2 / 8. With one draw per stratum the variance of a sequence's
+    # stratified mean is at most E[v^2] / K; over B sequences of two tokens
+    # and R replicates, Var <= c^2 pi^2 / (8 K 4 B R), and Chebyshev's
+    # inequality at delta = 1e-3 gives the tolerance.
+    k, batch, replicates = 64, 16384, 4
+    c = 2 * math.log(2)
+    tolerance = math.sqrt(c**2 * math.pi**2 / (8 * k * 4 * batch * replicates) / 1e-3)
+    x0 = torch.tensor([[0, 0], [1, 1]]).repeat(batch // 2, 1)
+    bound = masked_diffusion_nelbo(
+        Pairs(Sine()),
+        x0,
+        num_samples=k,
+        num_replicates=replicates,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert abs(bound.nelbo - math.log(2) / 2) < tolerance
+    assert tolerance < 0.02
 
 
 def test_the_mdlm_preset_is_refused_and_can_be_swapped() -> None:
@@ -569,3 +674,68 @@ def test_invalid_likelihood_tasks(
 ) -> None:
     with pytest.raises(error):
         MaskedLikelihoodBound(*args, **kwargs)
+
+
+# --- the times of the strata -------------------------------------------------------
+
+
+@pytest.mark.parametrize("num_samples", [1, 7, 64, 4096])
+@pytest.mark.parametrize("t_min", [0.0, 0.25])
+def test_stratum_times_stay_inside_at_both_ends_of_the_offsets(
+    num_samples: int, t_min: float
+) -> None:
+    # The largest float64 below one, the largest float32 below one (for which
+    # k + offset rounds to k + 1 in float32 when k is large), and zero.
+    offsets = torch.tensor(
+        [math.nextafter(1.0, 0.0), 1.0 - 2.0**-24, 0.0], dtype=torch.float64
+    )
+    for k in (0, num_samples - 1):
+        t = stratified_times(offsets, k, num_samples, t_min)
+        assert t.dtype == torch.float32
+        assert bool((t > 0).all()) and bool((t <= 1).all())
+        assert bool((t >= t_min).all())
+        weight = 1 / t
+        assert bool(torch.isfinite(weight).all())
+    # The rounding that the construction avoids: in float32, 63 + (1 - 2^-24)
+    # is 64, so 1 - (k + offset) / K would be exactly 0.
+    offset32 = torch.tensor(1.0 - 2.0**-24, dtype=torch.float32)
+    assert float(1 - (63 + offset32) / 64) == 0.0
+
+
+def test_the_estimator_is_finite_with_offsets_at_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Every offset forced to the largest float64 below one, so every draw is
+    # at the smallest time of its stratum, the last stratum's next to 0.
+    real = torch.rand
+
+    def near_one(
+        *size: int, dtype: torch.dtype | None = None, **kwargs: object
+    ) -> Tensor:
+        if dtype == torch.float64:
+            return torch.full(size, math.nextafter(1.0, 0.0), dtype=torch.float64)
+        return real(*size, dtype=dtype, **kwargs)  # ty: ignore[no-matching-overload]  # passes the caller's arguments through
+
+    monkeypatch.setattr(torch, "rand", near_one)
+    bound = masked_diffusion_nelbo(
+        ExactPosterior(P0),
+        torch.tensor([[0, 0, 1], [1, 1, 2]]),
+        num_samples=64,
+        num_replicates=2,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert bool(torch.isfinite(bound.sequence_nll).all())
+
+
+def test_the_task_names_a_truncated_estimate_apart() -> None:
+    task = MaskedLikelihoodBound([[0, 0, 1], [1, 1, 2]], num_samples=2, t_min=0.25)
+    result = evaluate(
+        ExactPosterior(P0), task, generator=torch.Generator().manual_seed(0)
+    )
+    assert set(result.metrics) == {
+        "truncated_nelbo",
+        "truncated_nelbo_standard_error",
+        "truncated_bits_per_token",
+        "target_tokens",
+    }
+    assert set(result.per_example[0]) == {"truncated_nelbo", "target_tokens"}

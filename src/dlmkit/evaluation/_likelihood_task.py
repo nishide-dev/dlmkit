@@ -39,7 +39,11 @@ class MaskedLikelihoodBound(ModelScoringTask):
     does and does not guarantee: the estimator is heavy-tailed at small
     ``t``), ``bits_per_token``, ``perplexity_bound``, ``target_tokens``.
     Per example: ``nelbo`` (nats per target token of the example) and
-    ``target_tokens``.
+    ``target_tokens``. With ``t_min > 0`` the estimate is a truncated
+    integral, not a bound: the metrics are then ``truncated_nelbo``,
+    ``truncated_nelbo_standard_error``, ``truncated_bits_per_token`` and
+    ``target_tokens`` (no ``perplexity_bound``), and ``truncated_nelbo`` per
+    example.
 
     Args:
         sequences: The token ids of each example.
@@ -132,8 +136,9 @@ class MaskedLikelihoodBound(ModelScoringTask):
             generator=generator,
             t_min=self.t_min,
         )
+        name = "nelbo" if self.t_min == 0.0 else "truncated_nelbo"
         rows = [
-            {"nelbo": float(value), "target_tokens": float(count)}
+            {name: float(value), "target_tokens": float(count)}
             for value, count in zip(
                 bound.per_sequence.tolist(),
                 bound.tokens_per_sequence.tolist(),
@@ -158,6 +163,14 @@ class MaskedLikelihoodBound(ModelScoringTask):
             error = math.sqrt(variance / len(replicates))
         else:
             error = math.nan
+        if self.t_min > 0.0:
+            # The truncated integral is not a bound: no bound-named metric.
+            return {
+                "truncated_nelbo": nelbo,
+                "truncated_nelbo_standard_error": error,
+                "truncated_bits_per_token": nelbo / math.log(2),
+                "target_tokens": tokens,
+            }
         return {
             "nelbo": nelbo,
             "nelbo_standard_error": error,

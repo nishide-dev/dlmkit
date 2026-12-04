@@ -15,8 +15,9 @@ from dlmkit.protocols import HasMaskingSchedule, satisfies, unsatisfied
 from dlmkit.types import DiffusionState, Prediction
 
 ALPHA_TOLERANCE = 1e-12
-"""The absolute tolerance of the endpoint checks ``alpha(0) = 1`` and
-``alpha(1) = 0``, evaluated in float64."""
+"""The absolute tolerance of the check ``alpha(0) = 1``, evaluated in float64.
+``alpha(1) = 0`` is checked exactly: any positive clean probability at
+``t = 1`` makes the prior term infinite."""
 
 
 class _BoundModel(Protocol):
@@ -37,10 +38,12 @@ class LikelihoodBound:
     """What :func:`masked_diffusion_nelbo` returns.
 
     Attributes:
-        nelbo: The estimate, in nats per target token: the mean of
+        value: The estimate, in nats per target token: the mean of
             ``replicates``. With ``t_min = 0`` its expectation is the
             negative evidence lower bound, an upper bound on the model's
-            negative log-likelihood of the targets given the context.
+            negative log-likelihood of the targets given the context (read it
+            as :attr:`nelbo`); with ``t_min > 0`` it is the truncated
+            integral, which is not a bound.
         standard_error: The sample standard deviation of ``replicates`` over
             ``sqrt(R)`` (``nan`` for one replicate). See
             :func:`masked_diffusion_nelbo` for what it does and does not
@@ -57,7 +60,7 @@ class LikelihoodBound:
         t_min: The lower cut-off of the times (0 for the bound).
     """
 
-    nelbo: float
+    value: float
     standard_error: float
     replicates: Tensor
     sequence_nll: Tensor
@@ -68,53 +71,86 @@ class LikelihoodBound:
     t_min: float
 
     @property
+    def is_bound(self) -> bool:
+        """Whether the estimate is of the bound (``t_min = 0``)."""
+        return self.t_min == 0.0
+
+    def _bound(self, name: str) -> None:
+        if not self.is_bound:
+            raise ValueError(
+                f"with t_min = {self.t_min} the estimate is a truncated integral, "
+                f"not a bound: {name} is not defined (read value)"
+            )
+
+    @property
+    def nelbo(self) -> float:
+        """The bound's estimate (``t_min = 0`` only)."""
+        self._bound("nelbo")
+        return self.value
+
+    @property
     def bits_per_token(self) -> float:
-        """``nelbo / ln 2``."""
-        return self.nelbo / math.log(2)
+        """``value / ln 2``."""
+        return self.value / math.log(2)
 
     @property
     def perplexity_bound(self) -> float:
         """``exp(nelbo)``: an upper bound on the perplexity, in expectation
-        (with ``t_min = 0``)."""
-        return math.exp(self.nelbo)
+        (``t_min = 0`` only)."""
+        self._bound("perplexity_bound")
+        return math.exp(self.value)
 
     def to_dict(self) -> dict[str, float | int]:
-        """The scalars, for an evaluation record."""
-        return {
-            "nelbo": self.nelbo,
-            "nelbo_standard_error": self.standard_error,
-            "bits_per_token": self.bits_per_token,
-            "perplexity_bound": self.perplexity_bound,
+        """The scalars, for an evaluation record. With ``t_min > 0`` the
+        names say ``truncated`` and there is no perplexity bound."""
+        common = {
             "num_replicates": int(self.replicates.numel()),
             "num_samples": self.num_samples,
             "num_tokens": self.num_tokens,
             "t_min": self.t_min,
+        }
+        if not self.is_bound:
+            return {
+                "truncated_nelbo": self.value,
+                "truncated_nelbo_standard_error": self.standard_error,
+                "truncated_bits_per_token": self.bits_per_token,
+                **common,
+            }
+        return {
+            "nelbo": self.value,
+            "nelbo_standard_error": self.standard_error,
+            "bits_per_token": self.bits_per_token,
+            "perplexity_bound": self.perplexity_bound,
+            **common,
         }
 
 
 def check_masked_bound(model: object) -> HasMaskingSchedule:
     """Check that :func:`masked_diffusion_nelbo` applies to ``model``.
 
-    The bound's formula (``docs/discrete-diffusion.md``, 2.3, 6.5 and 6.7)
-    assumes, and this checks in order:
+    The bound's formula (``docs/discrete-diffusion.md``, 6.5 and 6.7) needs,
+    and this checks in order:
 
-    1. An absorbing (masked) process: ``HasMaskingSchedule``.
+    1. An absorbing (masked) process (``HasMaskingSchedule``) whose prior is
+       all masks (``sample_prior``).
     2. A model of tokens, without a representation.
     3. A parameterization that provides ``log_probs``.
-    4. ``alpha(0) = 1``: the latent at ``t = 0`` is the data, so no
-       reconstruction term is left out.
-    5. ``alpha(1) = 0``: every token is masked at ``t = 1``, so the prior term
-       of the all-mask prior is zero (it is infinite otherwise).
-    6. The schedule family the formula and its checks are derived for:
-       ``LogLinearInterpolatingSchedule`` itself (``alpha(t) = 1 - (1 - eps)
-       t``, here with ``eps = 0``); a subclass may override ``alpha`` and is
-       refused.
+    4. A schedule with the derivative the estimator uses (``alpha_prime`` and
+       ``one_minus_alpha``, as ``InterpolatingSchedule`` has them).
+    5. ``alpha(0) = 1`` within :data:`ALPHA_TOLERANCE` (float64): the latent at
+       ``t = 0`` is the data, so no reconstruction term is left out.
+    6. ``alpha(1) = 0`` exactly (float64): every token is masked at ``t = 1``,
+       so the prior term of the all-mask prior is zero. Any positive value
+       (``eps = 1e-13`` included) makes it infinite and is refused.
 
-    The endpoints are evaluated in float64 within :data:`ALPHA_TOLERANCE`.
-    Accepted: the MDLM assembly with ``LogLinearInterpolatingSchedule(eps=0)``
-    and the LLaDA and Dream presets. Refused: uniform and Gaussian diffusion,
-    ELF, log-score parameterizations (SEDD) and every other schedule,
-    including the MDLM preset's ``eps = 1e-3``.
+    Not checked, and assumed: ``alpha`` is differentiable and decreasing on
+    ``[0, 1]`` with ``alpha_prime`` its derivative (it cannot be verified
+    exactly from samples of the function). Any schedule class meeting these
+    is accepted, subclasses included. In the library,
+    ``LogLinearInterpolatingSchedule(eps=0.0)`` is the one schedule with
+    these endpoints: the MDLM assembly with it, and the LLaDA and Dream
+    presets. Refused: uniform and Gaussian diffusion, ELF, log-score
+    parameterizations (SEDD), and the MDLM preset's ``eps = 1e-3``.
 
     Returns:
         The process.
@@ -122,8 +158,6 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
     Raises:
         IncompatibleComponentsError: Naming the first violated assumption.
     """
-    from dlmkit.schedules.interpolating import LogLinearInterpolatingSchedule
-
     process = getattr(model, "process", None)
     if not satisfies(process, HasMaskingSchedule):
         missing = "; ".join(unsatisfied(process, HasMaskingSchedule))
@@ -142,7 +176,21 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
             f"the parameterization {type(parameterization).__name__} does not "
             "provide log_probs, which the masked-diffusion likelihood bound reads"
         )
+    prior = cast(GenerativeProcess, process).sample_prior(
+        (1, 4), device=torch.device("cpu"), generator=torch.Generator()
+    )
+    if not bool((prior == process.mask_token_id).all()):
+        raise IncompatibleComponentsError(
+            "the process's prior is not all masks: the bound's prior term is "
+            "derived for the all-mask prior of absorbing diffusion"
+        )
     schedule = process.schedule
+    for name in ("alpha_prime", "one_minus_alpha"):
+        if not callable(getattr(schedule, name, None)):
+            raise IncompatibleComponentsError(
+                f"the schedule {type(schedule).__name__} has no {name}, which the "
+                "estimator's weight -alpha'(t) / (1 - alpha(t)) uses"
+            )
     times = torch.tensor([0.0, 1.0], dtype=torch.float64)
     start, end = (float(v) for v in schedule.alpha(times).tolist())
     if abs(start - 1.0) > ALPHA_TOLERANCE:
@@ -151,21 +199,37 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
             f"{ALPHA_TOLERANCE}): the latent at t = 0 is not the data, and the "
             "bound would need a reconstruction term that is not implemented"
         )
-    if abs(end) > ALPHA_TOLERANCE:
+    if end != 0.0:
         raise IncompatibleComponentsError(
-            f"the schedule has alpha(1) = {end!r}, not 0 (tolerance "
-            f"{ALPHA_TOLERANCE}): with the all-mask prior, the prior term of the "
-            "bound is then infinite. A network that does not read the time can "
-            "be evaluated under LogLinearInterpolatingSchedule(eps=0.0), by "
-            "swapping the process"
-        )
-    if type(schedule) is not LogLinearInterpolatingSchedule:
-        raise IncompatibleComponentsError(
-            f"the schedule {type(schedule).__name__} is not "
-            "LogLinearInterpolatingSchedule, the family alpha(t) = 1 - (1 - eps) t "
-            "that the bound's formula is derived and checked for"
+            f"the schedule has alpha(1) = {end!r}, not exactly 0: with the "
+            "all-mask prior, any positive clean probability at t = 1 makes the "
+            "prior term of the bound infinite. A network that does not read the "
+            "time can be evaluated under LogLinearInterpolatingSchedule(eps=0.0), "
+            "by swapping the process"
         )
     return process
+
+
+def stratified_times(offsets: Tensor, k: int, num_samples: int, t_min: float) -> Tensor:
+    """The times of stratum ``k`` of ``num_samples`` from offsets in ``[0, 1)``.
+
+    Stratum ``k`` is ``(1 - (k + 1) / K, 1 - k / K]`` of the unit interval,
+    mapped onto ``(t_min, 1]``. The time is built from the distance above the
+    stratum's lower end, ``(1 - offset) / K``, which is exact in float64 and
+    at least ``2^-53 / K`` for an offset below one, so that no rounding of
+    ``k + offset`` can reach ``t = t_min`` (``t = 0`` would give an infinite
+    weight). The result is float32 (the times the model reads) and lies in
+    ``(0, 1]``, in ``[t_min, 1]`` for ``t_min > 0`` (the float32 rounding may
+    reach ``t_min`` itself, where the weight is finite).
+    """
+    offsets = offsets.to(torch.float64)
+    lower = 1.0 - (k + 1) / num_samples
+    unit = lower + (1.0 - offsets) / num_samples
+    t = t_min + (1.0 - t_min) * unit
+    # The smallest time, 2^-53 / K, is a normal float32 number (for any K
+    # below 2^70), so the rounding to float32 keeps it positive; rounding
+    # may only lift a sum just above one back to one.
+    return t.to(torch.float32).clamp(max=1.0)
 
 
 def _positive_int(name: str, value: object) -> int:
@@ -189,9 +253,9 @@ def masked_diffusion_nelbo(
 ) -> LikelihoodBound:
     """Estimate the negative evidence lower bound of masked diffusion.
 
-    For absorbing diffusion with ``alpha(t) = 1 - t`` (``alpha(0) = 1``,
-    ``alpha(1) = 0``), the continuous-time bound on ``-log p(x_0)`` (MDLM,
-    Sahoo et al., 2024; MD4, Shi et al., 2024; ``docs/discrete-diffusion.md``,
+    For absorbing diffusion with ``alpha(0) = 1`` and ``alpha(1) = 0``
+    (:func:`check_masked_bound`), the continuous-time bound on ``-log p(x_0)``
+    (MDLM, Sahoo et al., 2024; MD4, Shi et al., 2024; ``docs/discrete-diffusion.md``,
     6.5 and 6.7) is
 
         NELBO(x_0) = int_0^1 -alpha'(t) / (1 - alpha(t))
@@ -203,30 +267,33 @@ def masked_diffusion_nelbo(
 
     Estimator. ``R = num_replicates`` independent replicates, each a
     stratified estimate over ``K = num_samples`` strata of the time: for
-    stratum ``k`` and each sequence, ``u = (k + v) / K`` with ``v ~ U[0, 1)``
-    and ``t = t_min + (1 - t_min)(1 - u)``; the sequence is masked with the
+    stratum ``k`` and each sequence, ``v ~ U[0, 1)`` in float64 and ``t =
+    t_min + (1 - t_min)(1 - (k + v) / K)``, built as the distance above the
+    stratum's lower end so that ``t > 0`` (:func:`stratified_times`); the
+    sequence is masked with the
     model's process (context restored), the integrand is evaluated with
     ``model.predict`` (the weighting of ``MDLMObjective``) and multiplied by
     ``(1 - t_min) / K``. A replicate's estimate is its sum over the strata
-    and the batch divided by the number of target tokens; ``nelbo`` is the
+    and the batch divided by the number of target tokens; ``value`` is the
     mean of the replicates and ``standard_error`` their standard deviation
     over ``sqrt(R)``. Random numbers come from ``generator``, for each
     replicate in this order: the ``[K, B]`` offsets ``v``, then the masking
     of each stratum in turn.
 
-    Heavy tail. A target is masked with probability ``t`` and then weighted
-    by ``1 / t``: unless its negative log-likelihood given the rest vanishes,
-    a single draw has a contribution of about ``c / t`` with probability
-    about ``t``, so its second moment contains ``int_0 dt / t`` and is
-    infinite. Stratification keeps the first stratum ``(0, 1 / K]`` and does
-    not remove this. The estimate is unbiased (with ``t_min = 0``) and
-    converges as ``K R`` grows (the mean is finite), but more slowly than a
-    finite-variance estimate, and its error is dominated by rare draws with
-    small ``t``. ``standard_error`` describes the spread of the ``R``
-    replicates that were drawn: it is not a confidence bound, and it tends
-    to understate the error when no replicate drew such a rare event. Use it
-    to compare runs of the same estimator, and report it with ``K`` and
-    ``R``.
+    Heavy tail. With ``alpha(t) = 1 - t`` a target is masked with probability
+    ``t`` and then weighted by ``1 / t`` (any schedule with a finite
+    ``alpha'(0)`` behaves alike near ``t = 0``): unless its negative
+    log-likelihood given the rest vanishes, a single draw has a contribution
+    of about ``c / t`` with probability about ``t``, so its second moment
+    contains ``int_0 dt / t`` and is infinite. Stratification keeps the first
+    stratum ``(0, 1 / K]`` and does not remove this. The estimate is unbiased
+    (with ``t_min = 0``) and converges as ``K R`` grows (the mean is finite),
+    but more slowly than a finite-variance estimate, and its error is
+    dominated by rare draws with small ``t``. ``standard_error`` describes the
+    spread of the ``R`` replicates that were drawn: it is not a confidence
+    bound, and it tends to understate the error when no replicate drew such a
+    rare event. Use it to compare runs of the same estimator, and report it
+    with ``K`` and ``R``.
 
     Cut-off. With ``t_min > 0`` the times are drawn on ``(t_min, 1]`` and the
     result estimates ``int_{t_min}^1 f(t) dt``, which is below the bound by
@@ -310,11 +377,14 @@ def masked_diffusion_nelbo(
         with torch.no_grad():
             for r in range(num_replicates):
                 offsets = torch.rand(
-                    num_samples, batch, device=input_ids.device, generator=generator
+                    num_samples,
+                    batch,
+                    dtype=torch.float64,
+                    device=input_ids.device,
+                    generator=generator,
                 )
                 for k in range(num_samples):
-                    u = (k + offsets[k]) / num_samples
-                    t = low + (1 - low) * (1 - u)
+                    t = stratified_times(offsets[k], k, num_samples, low)
                     state = corrupt(
                         input_ids, t, attention_mask=valid, generator=generator
                     ).state
@@ -344,7 +414,7 @@ def masked_diffusion_nelbo(
         else math.nan
     )
     return LikelihoodBound(
-        nelbo=float(replicates.mean().item()),
+        value=float(replicates.mean().item()),
         standard_error=error,
         replicates=replicates,
         sequence_nll=values,

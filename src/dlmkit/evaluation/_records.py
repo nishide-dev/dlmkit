@@ -67,14 +67,16 @@ def generator_state_sha256(generator: torch.Generator) -> str:
 
 
 def weights_sha256(model: torch.nn.Module) -> str:
-    """The SHA-256 of a model's state dict in a defined order.
+    """The SHA-256 of a model's ``state_dict()``.
 
-    For each entry of ``model.state_dict()`` in sorted order of the names:
-    the name (UTF-8), a zero byte, the dtype and the shape as text, a zero
-    byte, and the raw bytes of the tensor copied contiguously to the CPU. A
-    tied tensor counts under each of its names. The cost is one read (and a
-    CPU copy) of every parameter and buffer: for a model of several GB,
-    seconds to minutes.
+    What it covers, exactly: the entries of ``model.state_dict()`` in sorted
+    order of their names; for each, the name (UTF-8), a zero byte, the dtype
+    and the shape as text, a zero byte, and the raw bytes of the tensor
+    copied contiguously to the CPU. Parameters and persistent buffers are
+    included; non-persistent buffers (not in the state dict) are not; a tied
+    tensor counts under each of its names. The order in which modules
+    register their tensors does not matter. The cost is one read (and a CPU
+    copy) of every entry: for a model of several GB, seconds to minutes.
     """
     digest = hashlib.sha256()
     state = model.state_dict()

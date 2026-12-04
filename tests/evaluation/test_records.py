@@ -269,3 +269,125 @@ def test_a_generator_on_another_device_fails_before_sampling() -> None:
             device="meta",
         )
     assert sampler.calls == 0
+
+
+# --- the weights hash ----------------------------------------------------------------
+
+
+class _AB(torch.nn.Module):
+    kept: Tensor
+    scratch: Tensor
+
+    def __init__(self, a_first: bool) -> None:
+        super().__init__()
+        a, b = torch.arange(3.0), torch.arange(4.0).view(2, 2)
+        if a_first:
+            self.a = torch.nn.Parameter(a)
+            self.b = torch.nn.Parameter(b)
+        else:
+            self.b = torch.nn.Parameter(b)
+            self.a = torch.nn.Parameter(a)
+        self.register_buffer("kept", torch.zeros(2))
+        self.register_buffer("scratch", torch.zeros(2), persistent=False)
+
+
+def test_the_weights_hash_does_not_depend_on_registration_order() -> None:
+    first, second = _AB(a_first=True), _AB(a_first=False)
+    assert list(first.state_dict()) != list(second.state_dict())
+    assert weights_sha256(first) == weights_sha256(second)
+
+
+def test_the_weights_hash_covers_persistent_buffers_only() -> None:
+    model = _AB(a_first=True)
+    before = weights_sha256(model)
+    model.scratch.add_(1)
+    assert weights_sha256(model) == before
+    model.kept.add_(1)
+    assert weights_sha256(model) != before
+
+
+# --- the step form through the runner ---------------------------------------------
+
+
+def test_a_prompted_task_through_the_generic_loop() -> None:
+    from dlmkit.samplers import StepSampler
+
+    model = _tiny()
+    puzzles, solutions = generate_sudoku(2, blanks=10, generator=torch.Generator())
+    loop = StepSampler(
+        MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax").scheduler(model)
+    )
+    assert loop.supports_prompt
+    result = evaluate(
+        model,
+        SudokuInfilling(puzzles, solutions),
+        sampler=loop,
+        generator=torch.Generator().manual_seed(0),
+        keep_tokens=True,
+    )
+    assert result.tokens is not None
+    for puzzle, row in zip(puzzles, result.tokens, strict=True):
+        assert all(ch == "0" or int(ch) == t for ch, t in zip(puzzle, row, strict=True))
+
+
+class _Counted(DiffusionLMModel):
+    """Counts the predictions it makes."""
+
+    calls = 0
+
+    def predict(self, state: Any) -> Any:
+        type(self).calls += 1
+        return super().predict(state)
+
+
+def test_an_incompatible_scheduler_fails_before_sampling() -> None:
+    from dlmkit.samplers import StepSampler
+
+    torch.manual_seed(0)
+    config = mdlm_config(
+        vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
+    )
+    model = _Counted(config)
+    other = _tiny()
+    # A step form bound to another model refuses this one in its check.
+    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(other))
+    _Counted.calls = 0
+    with pytest.raises(ValueError, match="built for another model"):
+        evaluate(
+            model,
+            UnconditionalGeneration(2, 4),
+            sampler=loop,
+            generator=torch.Generator(),
+        )
+    assert _Counted.calls == 0
+
+
+class _NoPrompt:
+    """A scheduler that declares no prompt support."""
+
+    timesteps = torch.tensor([1.0])
+
+    def set_timesteps(
+        self, num_inference_steps: int | None = None, device: object = None
+    ) -> None:
+        return None
+
+    def step(
+        self, model_output: Tensor, timestep: Tensor, sample: Tensor, **_: object
+    ) -> Any:
+        return SamplerOutput(tokens=sample)
+
+
+def test_a_scheduler_without_prompt_support_fails_before_sampling() -> None:
+    from dlmkit.samplers import StepSampler
+
+    loop = StepSampler(_NoPrompt())
+    assert not loop.supports_prompt
+    puzzles, solutions = generate_sudoku(1, blanks=10, generator=torch.Generator())
+    with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
+        evaluate(
+            _tiny(),
+            SudokuInfilling(puzzles, solutions),
+            sampler=loop,
+            generator=torch.Generator(),
+        )
