@@ -1,10 +1,12 @@
 """The component registry: every component is rebuilt from its registered name
 and JSON arguments, and the rebuilt one behaves like the original."""
 
+import inspect
 import json
 import math
 import subprocess
 import sys
+import typing
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -483,9 +485,9 @@ def test_the_constructors_error_is_the_cause() -> None:
     with pytest.raises(ComponentConfigError) as info:
         from_config(
             {
-                "type": "uniform",
-                "schedule": {"type": "cosine_gaussian"},
-                "vocab_size": VOCAB,
+                "type": "masked",
+                "schedule": {"type": "log_linear"},
+                "mask_token_id": "not an index",
             }
         )
     assert isinstance(info.value.__cause__, TypeError)
@@ -970,3 +972,96 @@ def test_a_nested_name_of_two_kinds_without_an_annotation_is_refused(
         match=r"config\.options\[0\]: 'elf' names .* several kinds",
     ):
         from_config({"type": "test.holder", "options": [{"type": "elf"}]})
+
+
+@pytest.mark.usefixtures("isolated_registry")
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("elf_sampler", "elf"), ("llada_sampler", "llada"), ("dream_sampler", "dream")],
+)
+def test_a_retired_sampler_name_cannot_be_registered_again(old: str, new: str) -> None:
+    with pytest.raises(ValueError, match=f"renamed {new!r}"):
+
+        @register(old)
+        class Mine(ConfidenceUnmaskingSampler):
+            pass
+
+    # So an old saved configuration still stops with the migration error.
+    with pytest.raises(ComponentConfigError, match=f"renamed {new!r}"):
+        Sampler.from_config({"type": old, "num_steps": 2})
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_retired_sampler_name_is_free_in_another_kind() -> None:
+    @register("elf_sampler")
+    class Mine(MDLMObjective):
+        pass
+
+    assert isinstance(Objective.from_config({"type": "elf_sampler"}), Mine)
+
+
+def _holder_of(annotation: object) -> type:
+    """A registered component whose argument ``item`` has ``annotation``."""
+
+    def __init__(self: object, item: object = None) -> None:
+        LogLinearInterpolatingSchedule.__init__(self)  # ty: ignore[invalid-argument-type]
+        vars(self)["item"] = item
+
+    __init__.__annotations__ = {"item": annotation, "return": None}
+    cls = type("Annotated", (LogLinearInterpolatingSchedule,), {"__init__": __init__})
+    return register("test.annotated")(cls)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_an_unrelated_unresolvable_annotation_keeps_the_arguments_kind() -> None:
+    class Holder(LogLinearInterpolatingSchedule):
+        def __init__(
+            self,
+            item: Sampler | None = None,
+            other: "NameOnlyForTypeCheckers | None" = None,  # noqa: F821  # ty: ignore[unresolved-reference]
+        ) -> None:
+            super().__init__()
+            self.item = item
+            self.other = other
+
+    register("test.unrelated")(Holder)
+    sampler = to_config(ELFSampler(4, gamma=1.5, guidance_scale=3.0))
+    built = from_config({"type": "test.unrelated", "item": sampler})
+    assert isinstance(vars(built)["item"], ELFSampler)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+@pytest.mark.parametrize(
+    "annotation",
+    [TimeSampler, TimeSampler | None, TimeSampler | TimeGrid],
+    ids=["kind", "kind-or-none", "union-of-two-kinds"],
+)
+def test_a_unique_name_of_another_kind_is_refused_where_the_kind_is_known(
+    annotation: object,
+) -> None:
+    _holder_of(annotation)
+    # "masked" is only a process; the argument takes a time sampler (or grid).
+    process = {"type": "masked", "schedule": {"type": "log_linear"}, "mask_token_id": 3}
+    with pytest.raises(
+        ComponentConfigError, match=r"config\.item: 'masked' is a GenerativeProcess"
+    ) as caught:
+        from_config({"type": "test.annotated", "item": process})
+    assert "TimeSampler" in str(caught.value)
+    # A name of the annotated kind (either member of a union) is built.
+    built = from_config({"type": "test.annotated", "item": {"type": "uniform_time"}})
+    assert isinstance(vars(built)["item"], UniformTimeSampler)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+@pytest.mark.parametrize(
+    "annotation",
+    [inspect.Parameter.empty, "NotResolvable", object, typing.Any, int | None],
+    ids=["missing", "unresolvable", "object", "any", "not-a-component"],
+)
+def test_without_a_component_annotation_a_unique_name_is_built(
+    annotation: object,
+) -> None:
+    _holder_of(annotation)
+    process = {"type": "masked", "schedule": {"type": "log_linear"}, "mask_token_id": 3}
+    built = from_config({"type": "test.annotated", "item": process})
+    assert isinstance(vars(built)["item"], MaskedDiffusion)

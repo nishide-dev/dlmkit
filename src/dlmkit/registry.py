@@ -56,11 +56,18 @@ Names are unique within a kind, not across kinds: the objective ``elf`` and
 the sampler ``elf`` are two names. The configuration does not record the
 kind (``{"type": name, ...}``), since the position of a configuration
 decides it: :meth:`Component.from_config` called on a kind's base looks the
-name up in that kind, and so does :func:`from_config` given ``kind``. Where
-the kind is not given, a name is looked up in every kind: a name that one
-kind has is resolved; a name that several kinds have is narrowed to the
-kinds that the constructor's annotation of the parameter names (a nested
-configuration), and refused if that leaves more than one.
+name up in that kind, and so does :func:`from_config` given ``kind``. A
+configuration nested in an argument is looked up in the kinds that the
+constructor's annotation of that argument names (a component class, or a
+union of them, ``None`` aside): a name of another kind is refused, and a name
+that several of those kinds have is refused as ambiguous. Where no kind is
+known (top level without ``kind``, or an argument whose annotation is
+missing, cannot be resolved or names no kind of component, such as ``Any``),
+a name is looked up in every kind: a name that one kind has is built (its
+constructor decides whether it fits), and a name that several kinds have is
+refused. The retired built-in names (see ``_RENAMED``) cannot be registered
+again in their kind, so a saved configuration that holds one always stops
+with an error that names the current name.
 
 The built-in components register themselves when their subpackages are
 imported. Their names are known in advance (a static table of kind and
@@ -78,6 +85,7 @@ This module imports neither torch nor any other dlmkit module at import time.
 import importlib
 import inspect
 import math
+import sys
 import threading
 import types
 import typing
@@ -156,7 +164,8 @@ _RENAMED = {
     (_SAMPLER, "dream_sampler"): "dream",
 }
 """Built-in names that were renamed, by kind, with the current name. They are
-not accepted; the error names the current one. The samplers had a suffix
+not accepted and cannot be registered again within their kind; the error
+names the current one. The samplers had a suffix
 while all kinds shared one set of names, to keep apart the sampler and the
 objective of the same method."""
 
@@ -187,6 +196,13 @@ def register(name: str) -> Callable[[_T], _T]:
     def apply(cls: _T) -> _T:
         kind = _kind_of(cls)
         _check_constructor(cls)
+        renamed = _RENAMED.get((_qualified(kind), name))
+        if renamed is not None:
+            raise ValueError(
+                f"the {kind.__name__} name {name!r} was renamed {renamed!r} and is "
+                "retired, so that a saved configuration that holds it stops with "
+                f"that message; register {_qualified(cls)} under another name"
+            )
         package = _BUILTIN_NAMES.get((_qualified(kind), name))
         if package is not None and not cls.__module__.startswith(package + "."):
             raise ValueError(
@@ -401,17 +417,37 @@ def _candidates(name: str, kinds: tuple[type, ...] | None) -> list[type]:
         ]
 
 
+def _annotation(cls: type, parameter: str) -> object:
+    """The constructor's annotation of ``parameter``, evaluated alone (an
+    unresolvable annotation of another parameter does not matter); ``None``
+    when it is missing or cannot be resolved."""
+    for each in _parameters(cls):
+        if each.name == parameter:
+            annotation = each.annotation
+            break
+    else:
+        return None
+    if annotation is inspect.Parameter.empty:
+        return None
+    if isinstance(annotation, str | typing.ForwardRef):
+        module = sys.modules.get(getattr(cls.__init__, "__module__", ""), None)
+        holder = types.SimpleNamespace(__annotations__={parameter: annotation})
+        try:
+            return typing.get_type_hints(
+                holder, globalns=vars(module) if module is not None else {}
+            )[parameter]
+        except Exception:
+            # Any failure to evaluate this annotation (a name imported only
+            # for type checking, a forward reference) leaves the kind unknown.
+            return None
+    return annotation
+
+
 def _parameter_kinds(cls: type, parameter: str) -> tuple[type, ...]:
     """The kinds that the constructor's annotation of ``parameter`` names: a
     component class, or a union of them (``None`` and other types left out).
     Empty when there is no such annotation or it cannot be resolved."""
-    try:
-        hints = typing.get_type_hints(cls.__init__)
-    except Exception:
-        # Any failure to evaluate an annotation (a name imported only for
-        # type checking, a forward reference) leaves the kind unknown.
-        return ()
-    hint = hints.get(parameter)
+    hint = _annotation(cls, parameter)
     if typing.get_origin(hint) in (Union, types.UnionType):
         members: tuple[object, ...] = typing.get_args(hint)
     else:
@@ -432,10 +468,19 @@ def _lookup(
     name: str, *, path: str, kinds: tuple[type, ...] | None, hint: tuple[type, ...]
 ) -> type:
     """The class registered as ``name``: in ``kinds`` when given; otherwise
-    in the one kind that has it, or among several, in the one of ``hint``."""
+    in the kinds of ``hint`` (the kinds that a nested argument's annotation
+    names) when there are any, or else in the one kind that has it."""
     found = _candidates(name, kinds)
-    if len(found) > 1 and hint:
-        found = [cls for cls in found if _kind_of(cls) in hint] or found
+    if hint and found:
+        matching = [cls for cls in found if _kind_of(cls) in hint]
+        if not matching:
+            have = ", ".join(sorted(_kind_of(cls).__name__ for cls in found))
+            expected = " or ".join(kind.__name__ for kind in hint)
+            raise ComponentConfigError(
+                f"{path}: {name!r} is a {have}, but this argument takes a "
+                f"{expected} (its annotation)"
+            )
+        found = matching
     if len(found) == 1:
         return found[0]
     if found:
