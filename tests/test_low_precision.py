@@ -19,7 +19,7 @@ from torch import Tensor, nn
 
 from dlmkit.functional.gaussian import gaussian_corrupt
 from dlmkit.objectives import ELFObjective, GaussianX0Objective
-from dlmkit.parameterizations import VelocityPrediction, X0Prediction
+from dlmkit.parameterizations import VelocityParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.schedules import CosineGaussianSchedule, LinearGaussianSchedule
 from dlmkit.types import DiffusionState, ELFState
@@ -108,7 +108,7 @@ def test_a_low_precision_embedding_model_trains_without_autocast(
     model = ComposedModel(
         process=GaussianDiffusion(CosineGaussianSchedule()),
         denoiser=network,
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
         representation=EmbeddingRepresentation(VOCAB, DIM).to(dtype),
     )
@@ -137,7 +137,7 @@ def test_the_rounding_cross_entropy_is_computed_in_float32() -> None:
     model = ComposedModel(
         process=GaussianDiffusion(CosineGaussianSchedule()),
         denoiser=EmbeddingDenoiser(Backbone(8, 1, 2), DIM).to(torch.bfloat16),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
         representation=representation,
     )
@@ -199,7 +199,7 @@ def test_a_low_precision_elf_model_trains_without_autocast(dtype: torch.dtype) -
     model = ComposedModel(
         process=GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
         denoiser=network,
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=ELFObjective(decode_probability=0.5, self_condition_probability=1.0),
         representation=representation,
     )
@@ -239,13 +239,13 @@ class _LinearRounding(nn.Module):
 def test_a_low_precision_velocity_model_trains_without_autocast(
     dtype: torch.dtype,
 ) -> None:
-    # VelocityPrediction computes x0 in float32; the objective hands it to the
+    # VelocityParameterization computes x0 in float32; the objective hands it to the
     # representation in the representation's (the clean state's) dtype.
     torch.manual_seed(0)
     model = ComposedModel(
         process=GaussianDiffusion(LinearGaussianSchedule()),
         denoiser=EmbeddingDenoiser(Backbone(8, 1, 2), DIM).to(dtype),
-        parameterization=VelocityPrediction(),
+        parameterization=VelocityParameterization(),
         objective=GaussianX0Objective(weighting="velocity"),
         representation=_LinearRounding(dtype),
     )
@@ -268,7 +268,7 @@ def test_float64_rounding_logits_keep_float64() -> None:
     model = ComposedModel(
         process=GaussianDiffusion(CosineGaussianSchedule()),
         denoiser=EmbeddingDenoiser(Backbone(8, 1, 2), DIM),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
         representation=_Float64Logits(VOCAB, DIM),
     )
@@ -306,7 +306,7 @@ def test_elf_hands_the_unembedding_the_clean_states_dtype(dtype: torch.dtype) ->
     model = ComposedModel(
         process=GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
         denoiser=_Float32Network(),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=ELFObjective(decode_probability=0.5, self_condition_probability=1.0),
         representation=_ELFRepresentation(dtype),
     )

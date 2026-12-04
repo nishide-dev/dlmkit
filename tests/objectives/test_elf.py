@@ -26,8 +26,8 @@ from dlmkit.functional.gaussian import (
 )
 from dlmkit.objectives.elf import ELFObjective
 from dlmkit.parameterizations.base import Parameterization
-from dlmkit.parameterizations.velocity import VelocityPrediction
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.velocity import VelocityParameterization
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.processes.gaussian import GaussianDiffusion
 from dlmkit.processes.masked import MaskedDiffusion
@@ -120,7 +120,7 @@ def _model(objective: ELFObjective | None = None, **kwargs: object) -> Recording
     arguments: dict = {
         "process": GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
         "denoiser": StandInDenoiser(),
-        "parameterization": X0Prediction(),
+        "parameterization": X0Parameterization(),
         "objective": ELFObjective() if objective is None else objective,
         "representation": StandInRepresentation(),
         **kwargs,
@@ -297,7 +297,7 @@ def test_guidance_bounds_at_the_boundary() -> None:
     assert torch.equal(model.calls[-1].state.guidance_scale, torch.full((8,), 2.0))
 
 
-class ShiftedX0(X0Prediction):
+class ShiftedX0(X0Parameterization):
     """Provides x0, but not the denoiser's output unchanged."""
 
     def forward(
@@ -306,18 +306,18 @@ class ShiftedX0(X0Prediction):
         return Prediction(x0=raw + 1)
 
 
-@pytest.mark.parametrize("parameterization", [VelocityPrediction(), ShiftedX0()])
+@pytest.mark.parametrize("parameterization", [VelocityParameterization(), ShiftedX0()])
 def test_rejects_a_parameterization_other_than_x0_prediction(
     parameterization: Parameterization,
 ) -> None:
     # Both heads are read from the raw output: the denoising head is the
     # clean state and the decoding head the input of the unembedding.
-    with pytest.raises(IncompatibleComponentsError, match="X0Prediction"):
+    with pytest.raises(IncompatibleComponentsError, match="X0Parameterization"):
         _model(parameterization=parameterization)
     model = _model()
-    with pytest.raises(IncompatibleComponentsError, match="X0Prediction"):
+    with pytest.raises(IncompatibleComponentsError, match="X0Parameterization"):
         model.parameterization = parameterization
-    assert type(model.parameterization) is X0Prediction
+    assert type(model.parameterization) is X0Parameterization
 
 
 class BentSchedule(LinearGaussianSchedule):

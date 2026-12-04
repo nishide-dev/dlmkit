@@ -132,8 +132,8 @@ PUBLIC = {
         "Parameterization",
         "SUBSParameterization",
         "SoftmaxParameterization",
-        "VelocityPrediction",
-        "X0Prediction",
+        "VelocityParameterization",
+        "X0Parameterization",
     },
     "dlmkit.objectives": {
         "D3PMObjective",

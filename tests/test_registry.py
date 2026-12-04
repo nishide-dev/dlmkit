@@ -32,8 +32,8 @@ from dlmkit.parameterizations import (
     Parameterization,
     SoftmaxParameterization,
     SUBSParameterization,
-    VelocityPrediction,
-    X0Prediction,
+    VelocityParameterization,
+    X0Parameterization,
 )
 from dlmkit.processes import (
     GaussianDiffusion,
@@ -103,8 +103,8 @@ def _built_in_examples() -> dict[str, object]:
         "subs": SUBSParameterization(),
         "softmax": SoftmaxParameterization(),
         "log_score": LogScoreParameterization(scale_by_noise=True),
-        "x0": X0Prediction(),
-        "velocity": VelocityPrediction(),
+        "x0": X0Parameterization(),
+        "velocity": VelocityParameterization(),
         "mdlm": MDLMObjective(UniformTimeSampler(eps=0.01, low_discrepancy=False)),
         "d3pm": D3PMObjective(num_steps=20, aux_weight=0.5),
         "score_entropy": ScoreEntropyObjective(
@@ -219,7 +219,7 @@ def _process_values(process: GenerativeProcess) -> list[Tensor]:
 def _parameterization_values(parameterization: Parameterization) -> list[Tensor]:
     generator = torch.Generator().manual_seed(0)
     t = torch.tensor([0.2, 0.9])
-    if isinstance(parameterization, X0Prediction | VelocityPrediction):
+    if isinstance(parameterization, X0Parameterization | VelocityParameterization):
         process: GenerativeProcess = GaussianDiffusion(CosineGaussianSchedule())
         x = torch.randn(2, 3, DIM, generator=generator)
         raw = torch.randn(2, 3, DIM, generator=generator)
@@ -288,13 +288,13 @@ def _objective_values(objective: Objective) -> list[Tensor]:
     elif isinstance(objective, GaussianX0Objective):
         process = GaussianDiffusion(LinearGaussianSchedule())
         denoiser = EmbeddingDenoiser(backbone, DIM)
-        parameterization = VelocityPrediction()
+        parameterization = VelocityParameterization()
         representation = EmbeddingRepresentation(VOCAB, DIM)
     else:
         assert isinstance(objective, ELFObjective)
         process = GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))
         denoiser = _ELFStandIn()
-        parameterization = X0Prediction()
+        parameterization = X0Parameterization()
         representation = _ELFRepresentation()
     for module in (denoiser, representation):
         if module is not None:

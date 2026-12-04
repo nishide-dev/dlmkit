@@ -12,7 +12,7 @@ from dlmkit.functional.masked import subs_log_probs
 from dlmkit.objectives.mdlm import MDLMObjective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.parameterizations.subs import SUBSParameterization
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.processes.masked import MaskedDiffusion
 from dlmkit.protocols import HasMaskingSchedule
@@ -54,7 +54,7 @@ def _model(parameterization: Parameterization) -> ComposedModel:
 
 def test_parameterization_is_a_module() -> None:
     assert issubclass(Parameterization, nn.Module)
-    assert isinstance(X0Prediction(), nn.Module)
+    assert isinstance(X0Parameterization(), nn.Module)
 
 
 def test_forward_is_the_abstract_method() -> None:
@@ -77,10 +77,10 @@ def test_process_is_a_required_keyword_argument() -> None:
 
     # The 0.1 call names the missing argument.
     with pytest.raises(TypeError, match="process"):
-        X0Prediction()(raw, state)
+        X0Parameterization()(raw, state)
     with pytest.raises(TypeError):
-        X0Prediction()(raw, state, process)
-    assert X0Prediction()(raw, state, process=process).x0 is raw
+        X0Parameterization()(raw, state, process)
+    assert X0Parameterization()(raw, state, process=process).x0 is raw
 
 
 def test_trainable_parameterization_is_registered_saved_and_trained(

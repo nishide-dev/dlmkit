@@ -20,7 +20,7 @@ from dlmkit.models import (
     sedd_config,
 )
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective, ScoreEntropyObjective
-from dlmkit.parameterizations import SoftmaxParameterization, X0Prediction
+from dlmkit.parameterizations import SoftmaxParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion, UniformDiffusion
 from dlmkit.schedules import CosineGaussianSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
@@ -144,7 +144,7 @@ def _gaussian() -> DiffusionLanguageModel:
         network=TransformerConfig(embedding_dim=8, **SIZES),
         representation=EmbeddingRepresentationConfig(vocab_size=VOCAB, embedding_dim=8),
         process=GaussianDiffusion(CosineGaussianSchedule()),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
     )
     return DiffusionLanguageModel(config)

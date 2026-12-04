@@ -123,7 +123,7 @@ out.loss.backward()
 - 重みを持つモジュール(ネットワーク、表現の `decode_logits` と `unembed_logits`)に渡すものは、きれいな状態が bf16 か fp16 なら、その型に丸めて渡す。部品の計算は float32 以上で行う。float32 と float64 の状態では何も丸めず、以前の実装とビット単位で同じ値になる。
 - ガウスの過程は、係数(時刻の分布が出す float32 の時刻から求めたもの)との積をいつもの型の昇格で計算する。きれいな状態が bf16 か fp16 のときだけ、結果をその型に1回丸める(雑音はきれいな状態の型で引く)。float32 の状態に float64 の係数を掛ければ、以前のとおり float64 になる。
 - ネットワークは、自分のパラメータの型で計算する。autocast は要らない。入力の連続の状態はパラメータの型に丸めてから読み、時刻の特徴、DDiT のノルム、RoPE の回転は float32 で計算してパラメータの型に戻す。ELF の入力の射影、接頭の位置(時刻と誘導の埋め込み)、2つの頭は、autocast を切って計算し、結果を float32 にする(以前の実装が float32 で計算した箇所)。層は必ずモジュールとして呼ぶ(`F.linear` や重みの直接の読み出しで迂回しない)ので、フックが働き、PEFT のアダプターや装置への退避の仕組みが層を包んでも効く。そのため、bf16 のパラメータではこれらの積も bf16 で計算し、結果を float32 にする。表現の埋め込みと ELF の unembedding も、モジュールとして呼ぶ(丸めのロジットのように表全体が要るときは、埋め込みをすべてのトークンの id で呼ぶ)。float32 のパラメータでは、以前の実装とビット単位で同じ計算になる。bf16 のパラメータで ELF の射影と頭を bf16 で計算することが、unembedding で選ばれるトークンに与える影響を、復号の経路(時刻 0 の `decode=True`。きれいな `x_0` と、目的関数の復号の行と同じ形の入力)で測った(`experiments/elf_bf16_unembedding.py`、結果は `docs/results/elf-bf16-unembedding.json`)。公開の ELF-B の重みと 4 つの文(115 位置)では、すべてを bf16 にしたモデル(DLMKit の計算)は float32 のモデルと 99.1% の位置(2つの入力のどちらでも)で同じトークンを選び、射影、接頭の位置、頭だけを float32 に残した bf16 のモデル(以前の実装の計算)は 98.3% と 97.4% だった。小さな乱数の ELF(256 位置)では、それぞれ 98.4%(2つの入力)と、98.8% と 99.2% だった。この測定の範囲では、射影と頭を bf16 で計算しても、bf16 そのものによる 1〜3% の不一致を超える違いは見られなかった。DDiT、Transformer、ELF の各ネットワークと、MDLM、SEDD(吸収と一様)、ガウスの埋め込み、ELF の組み立てたモデルで、bf16 のパラメータでの順伝播と、autocast なしの学習の1ステップ(損失と勾配が有限)を CPU で確かめている。
-- 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Prediction` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差を float32 で計算し、`VelocityPrediction` の float32 の `x_0` は、表現の `decode_logits` にはきれいな状態の型で渡す。丸めの交差エントロピーは、ロジットが float32 より低い精度なら float32 にして計算する(float64 のロジットは float64 のまま)。ELF の目的関数は、ネットワークと `unembed_logits` にはエンコーダーの型(bf16 か fp16 のとき)のものを渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
+- 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityParameterization` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Parameterization` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差を float32 で計算し、`VelocityParameterization` の float32 の `x_0` は、表現の `decode_logits` にはきれいな状態の型で渡す。丸めの交差エントロピーは、ロジットが float32 より低い精度なら float32 にして計算する(float64 のロジットは float64 のまま)。ELF の目的関数は、ネットワークと `unembed_logits` にはエンコーダーの型(bf16 か fp16 のとき)のものを渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
 - スケジュールの値の精度が要る箇所(D3PM の隣り合う時刻の差、速度の重み、スコアの尺度)は float64 で計算する。テストした装置は CPU と CUDA である。float64 を持たない装置での動作は確かめておらず、約束しない。
 
 以前の実装(v0.5.0)から移した関数と部品は、CPU で同じ入力に対して、値も勾配も以前の実装とビット単位で一致することを確かめた(比べるスクリプトはリポジトリに入れていない。主な式は記録した値のテストで守る)。
@@ -229,7 +229,7 @@ assert reloaded.config.objective == model.config.objective
 
 - `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`、`MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`、SUBS、`MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`。
 - `sedd_config(graph="absorbing")`: 時刻で条件付けた同じ大きさの DDiT を全雑音で呼び(`time_input="total_noise"`)、`LogScoreParameterization(scale_by_noise=True)`、`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`。`graph="uniform"` は、一様の拡散(`eps=1e-3`)と、雑音で尺度を変えない log-score。
-- `elf_config()`: T5-small の符号化器を `google-t5/t5-small`(リビジョン `df1b051`)で参照する `ELFRepresentationConfig`、`ELFConfig()`(ELF-B の大きさ)、`GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`、`X0Prediction`、公開の学習の値の `ELFObjective`(`mask_padding_in_denoiser=False`)。
+- `elf_config()`: T5-small の符号化器を `google-t5/t5-small`(リビジョン `df1b051`)で参照する `ELFRepresentationConfig`、`ELFConfig()`(ELF-B の大きさ)、`GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`、`X0Parameterization`、公開の学習の値の `ELFObjective`(`mask_padding_in_denoiser=False`)。
 
 どれも、ネットワークの大きさをキーワードで、またはネットワーク、スケジュール、目的関数、既定のサンプラーを丸ごと、1つ替えられる。既定のサンプラーは 4 節の「登録と既定のサンプラー」にある。
 
@@ -967,8 +967,8 @@ Diffusers の連続のスケジューラーの多く(この節で確かめたの
 
 | DLMKit のパラメータ化(埋める欄) | `prediction_type` | 備考 |
 |---|---|---|
-| `X0Prediction`(`x0`) | `"sample"` | 出力がそのまま `x_0` |
-| `VelocityPrediction`(`x0`) | `"v_prediction"` の定数倍 | 出力は速度 `u = dx_t/dt`。分散を保つスケジュールでは、Salimans と Ho の v の定数倍(`u = D v`。余弦のスケジュールで `D = π/2`)。線形のスケジュールでは、rectified flow と flow matching の速度の符号を変えたもの(時刻の向きが逆のため) |
+| `X0Parameterization`(`x0`) | `"sample"` | 出力がそのまま `x_0` |
+| `VelocityParameterization`(`x0`) | `"v_prediction"` の定数倍 | 出力は速度 `u = dx_t/dt`。分散を保つスケジュールでは、Salimans と Ho の v の定数倍(`u = D v`。余弦のスケジュールで `D = π/2`)。線形のスケジュールでは、rectified flow と flow matching の速度の符号を変えたもの(時刻の向きが逆のため) |
 | (無い) | `"epsilon"` | 雑音を予測するパラメータ化は、まだ無い |
 | `SUBSParameterization`(`log_probs`)、`SoftmaxParameterization`(`log_probs` と `logits`) | (無い) | Diffusers のテキストのスケジューラーは、`step` の `model_output` に生のロジットを受け取り、パラメータ化の選択肢を持たない |
 | `LogScoreParameterization`(`log_score`) | (無い) | SEDD のスコア |

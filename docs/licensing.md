@@ -139,9 +139,9 @@ DiffuCoder の重みのライセンス(`apple-amlr`)は、使用を非商用の�
 | `MaskedDiffusion`、`SUBSParameterization`、`MDLMObjective`、`dlmkit.functional.masked` | Sahoo et al. (2024), "Simple and Effective Masked Diffusion Language Models", arXiv:2406.07524 |
 | `UniformDiffusion`、`D3PMObjective`、`DiscreteTimeSampler`、`dlmkit.functional.interpolating` の事後分布と KL | Austin et al. (2021), "Structured Denoising Diffusion Models in Discrete State-Spaces", arXiv:2107.03006 |
 | `ScoreEntropyObjective`、`LogScoreParameterization`、スコアの関数 | Lou, Meng, Ermon (2024), "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution", arXiv:2310.16834。Ou et al., arXiv:2406.03736。Campbell et al. (2022), arXiv:2205.14987。Shi et al. (2024), arXiv:2406.04329 |
-| `GaussianDiffusion`、`GaussianX0Objective`、`X0Prediction`、`dlmkit.functional.gaussian` の事後分布 | Li et al. (2022), "Diffusion-LM Improves Controllable Text Generation"。Ho et al. (2020), "Denoising Diffusion Probabilistic Models" |
+| `GaussianDiffusion`、`GaussianX0Objective`、`X0Parameterization`、`dlmkit.functional.gaussian` の事後分布 | Li et al. (2022), "Diffusion-LM Improves Controllable Text Generation"。Ho et al. (2020), "Denoising Diffusion Probabilistic Models" |
 | `CosineGaussianSchedule` | Nichol & Dhariwal (2021) の cosine スケジュール(オフセットなし) |
-| `LinearGaussianSchedule`、`VelocityPrediction`、速度の重み | Liu et al. (2023), "Flow Straight and Fast"。Lipman et al. (2023), "Flow Matching for Generative Modeling"。Salimans & Ho (2022) |
+| `LinearGaussianSchedule`、`VelocityParameterization`、速度の重み | Liu et al. (2023), "Flow Straight and Fast"。Lipman et al. (2023), "Flow Matching for Generative Modeling"。Salimans & Ho (2022) |
 | `UniformTimeSampler` の低食い違いの引き方 | Kingma et al. (2021), "Variational Diffusion Models" |
 | `ELFObjective`、`dlmkit.functional.gaussian` の ELF の関数、`LogitNormalTimeSampler` | Hu et al. (2026), "ELF: Embedded Language Flows", arXiv:2605.10938 |
 | `newton_schulz` | Muon の更新の方向を求める5次の Newton–Schulz の反復。移したコードの docstring に出典の記載は無い(未確認) |

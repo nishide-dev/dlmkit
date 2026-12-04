@@ -20,7 +20,7 @@ from dlmkit.objectives.base import (
     Objective,
     reject_target_mask,
 )
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.protocols import (
     HasEncodingWithMask,
     HasGaussianSchedule,
@@ -130,7 +130,7 @@ class ELFObjective(Objective):
     ``LinearGaussianSchedule`` (the velocity is that of the straight path; a
     subclass may change the path), a representation that satisfies
     ``HasUnembedding`` and ``HasEncodingWithMask`` (its encoder is called as
-    ``encode(input_ids, attention_mask)``), exactly the ``X0Prediction``
+    ``encode(input_ids, attention_mask)``), exactly the ``X0Parameterization``
     parameterization (both heads are read from the denoiser's output
     unchanged), and a network with ``state_type = ELFState`` (checked by
     the model).
@@ -262,7 +262,7 @@ class ELFObjective(Objective):
             IncompatibleComponentsError: As ``Objective.check``, or if the
                 process's schedule is not of the class
                 ``LinearGaussianSchedule``, or the parameterization is not of
-                the class ``X0Prediction``. The representation's encoder is
+                the class ``X0Parameterization``. The representation's encoder is
                 checked by ``requires_representation``
                 (``HasEncodingWithMask``: it must take the mask as a second
                 positional argument).
@@ -281,12 +281,12 @@ class ELFObjective(Objective):
                 f"{type(schedule).__name__}"
             )
         # The class itself: both heads must reach the loss unchanged, and
-        # another parameterization that provides x0 (VelocityPrediction)
+        # another parameterization that provides x0 (VelocityParameterization)
         # converts the output, and returns the state at t = 0.
-        if type(parameterization) is not X0Prediction:
+        if type(parameterization) is not X0Parameterization:
             raise IncompatibleComponentsError(
-                f"{name} requires the parameterization X0Prediction, which passes "
-                "the denoiser's output through in both modes, but the model has "
+                f"{name} requires the parameterization X0Parameterization, which "
+                "passes the denoiser's output through in both modes, but the model has "
                 f"{type(parameterization).__name__}"
             )
 

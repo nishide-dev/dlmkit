@@ -13,7 +13,7 @@ from torch import Tensor
 
 from dlmkit import _devices
 from dlmkit.objectives.gaussian import GaussianX0Objective
-from dlmkit.parameterizations.velocity import VelocityPrediction
+from dlmkit.parameterizations.velocity import VelocityParameterization
 from dlmkit.processes.gaussian import GaussianDiffusion
 from dlmkit.schedules.gaussian import LinearGaussianSchedule
 from dlmkit.types import DiffusionState
@@ -36,7 +36,7 @@ def _model() -> ComposedModel:
     return ComposedModel(
         process=GaussianDiffusion(LinearGaussianSchedule()),
         denoiser=_Half(),
-        parameterization=VelocityPrediction(),
+        parameterization=VelocityParameterization(),
         objective=GaussianX0Objective(weighting="velocity"),
         representation=EmbeddingRepresentation(6, 4),
     )

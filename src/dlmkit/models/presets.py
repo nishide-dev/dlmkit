@@ -42,7 +42,7 @@ from dlmkit.parameterizations import (
     LogScoreParameterization,
     SoftmaxParameterization,
     SUBSParameterization,
-    X0Prediction,
+    X0Parameterization,
 )
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.samplers import (
@@ -307,7 +307,7 @@ def elf_config(
     - network: ``ELFConfig(embedding_dim=512, hidden_size=768, num_layers=12,
       num_heads=12, max_position_embeddings=1024, bottleneck_dim=128)``;
     - process: ``GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))``;
-    - parameterization: ``X0Prediction()``;
+    - parameterization: ``X0Parameterization()``;
     - objective: ``ELFObjective`` with the published training's values and
       ``mask_padding_in_denoiser=False``;
     - default sampler (``config.sampler``): ``ELFSampler(32, gamma=1.5,
@@ -363,7 +363,7 @@ def elf_config(
         network=net,
         representation=representation,
         process=GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=_elf_objective() if objective is None else objective,
         sampler=(
             ELFSampler(32, gamma=1.5, guidance_scale=3.0)

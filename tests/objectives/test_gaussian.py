@@ -18,7 +18,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.objectives.gaussian import GaussianX0Objective
 from dlmkit.objectives.mdlm import MDLMObjective
 from dlmkit.parameterizations.subs import SUBSParameterization
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.processes.gaussian import GaussianDiffusion
 from dlmkit.processes.masked import MaskedDiffusion
 from dlmkit.schedules.gaussian import CosineGaussianSchedule
@@ -61,7 +61,7 @@ def _model(
     return ComposedModel(
         process=GaussianDiffusion(CosineGaussianSchedule()),
         denoiser=EmbeddingDenoiser(backbone, embedding_dim=DIM),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=GaussianX0Objective(
             rounding_weight=rounding_weight, time_sampler=time_sampler
         ),
@@ -266,7 +266,7 @@ def test_gaussian_objective_rejects_masked_process() -> None:
         ComposedModel(
             process=MaskedDiffusion(LogLinearInterpolatingSchedule(), VOCAB_SIZE - 1),
             denoiser=EmbeddingDenoiser(backbone, embedding_dim=DIM),
-            parameterization=X0Prediction(),
+            parameterization=X0Parameterization(),
             objective=GaussianX0Objective(),
             representation=EmbeddingRepresentation(VOCAB_SIZE, DIM),
         )
@@ -291,7 +291,7 @@ def test_gaussian_objective_rejects_representation_without_rounding_logits() -> 
         ComposedModel(
             process=GaussianDiffusion(CosineGaussianSchedule()),
             denoiser=EmbeddingDenoiser(backbone, embedding_dim=DIM),
-            parameterization=X0Prediction(),
+            parameterization=X0Parameterization(),
             objective=GaussianX0Objective(),
             representation=_RepresentationWithoutRounding(),
         )
@@ -305,7 +305,7 @@ def test_gaussian_objective_requires_representation() -> None:
         ComposedModel(
             process=GaussianDiffusion(CosineGaussianSchedule()),
             denoiser=EmbeddingDenoiser(backbone, embedding_dim=DIM),
-            parameterization=X0Prediction(),
+            parameterization=X0Parameterization(),
             objective=GaussianX0Objective(),
         )
 

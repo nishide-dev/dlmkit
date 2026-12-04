@@ -27,8 +27,8 @@ from dlmkit.models import (
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective, ScoreEntropyObjective
 from dlmkit.parameterizations import (
     SoftmaxParameterization,
-    VelocityPrediction,
-    X0Prediction,
+    VelocityParameterization,
+    X0Parameterization,
 )
 from dlmkit.processes import GaussianDiffusion, UniformDiffusion
 from dlmkit.schedules import (
@@ -106,13 +106,13 @@ CASES: dict[str, Callable[[], DiffusionLanguageModelConfig]] = {
     "gaussian_transformer": lambda: _gaussian(
         _transformer(embedding_dim=8),
         CosineGaussianSchedule(),
-        X0Prediction(),
+        X0Parameterization(),
         GaussianX0Objective(),
     ),
     "gaussian_velocity_ddit": lambda: _gaussian(
         _ddit(True, embedding_dim=8),
         LinearGaussianSchedule(),
-        VelocityPrediction(),
+        VelocityParameterization(),
         GaussianX0Objective(weighting="velocity"),
     ),
     "elf": lambda: elf_config(

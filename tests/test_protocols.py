@@ -12,7 +12,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.objectives.base import DenoisingModel, Objective
 from dlmkit.objectives.mdlm import MDLMObjective
 from dlmkit.parameterizations.subs import SUBSParameterization
-from dlmkit.parameterizations.x0 import X0Prediction
+from dlmkit.parameterizations.x0 import X0Parameterization
 from dlmkit.processes.gaussian import GaussianDiffusion
 from dlmkit.processes.masked import MaskedDiffusion
 from dlmkit.protocols import (
@@ -156,12 +156,12 @@ def test_objective_rejects_parameterization_without_its_prediction() -> None:
         ComposedModel(
             process=MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK_ID),
             denoiser=TokenDenoiser(_backbone(), VOCAB_SIZE),
-            parameterization=X0Prediction(),
+            parameterization=X0Parameterization(),
             objective=MDLMObjective(),
         )
 
     assert str(info.value) == (
-        "MDLMObjective requires a prediction with log_probs, but X0Prediction "
+        "MDLMObjective requires a prediction with log_probs, but X0Parameterization "
         "provides x0"
     )
 

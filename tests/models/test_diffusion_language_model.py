@@ -29,7 +29,7 @@ from dlmkit.models import (
     sedd_config,
 )
 from dlmkit.objectives import GaussianX0Objective, MDLMObjective, ScoreEntropyObjective
-from dlmkit.parameterizations import SUBSParameterization, X0Prediction
+from dlmkit.parameterizations import SUBSParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.registry import ComponentConfigError, register
 from dlmkit.schedules import CosineGaussianSchedule, UniformTimeSampler
@@ -52,7 +52,7 @@ def _gaussian() -> DiffusionLanguageModelConfig:
         network=TransformerConfig(embedding_dim=8, **SIZES),
         representation=EmbeddingRepresentationConfig(vocab_size=64, embedding_dim=8),
         process=GaussianDiffusion(CosineGaussianSchedule()),
-        parameterization=X0Prediction(),
+        parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
     )
 
