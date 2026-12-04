@@ -443,18 +443,128 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ## 6. データ
 
-状態: 未実装
+状態: 実装済み(段 6)
 
-- DLMKit はデータセットを配布しない。データは Hub の ID とリビジョンで指す。
-- ライブラリは、系列の詰め方の関数、collator、評価の手順を持つ。`datasets` を使う部分は、extra `datasets` に置く。
+DLMKit はデータセットを持たず、配布もしない。データは Hub の ID とリビジョンで指し、`datasets`(extra `datasets`)で読む。ライブラリが持つのは、手法の定義の一部である前処理(トークン化の慣習、系列への詰め方、足す特別なトークン、長さ)を、純関数にしたものと、collator である。雑音を加えるものは置かない(雑音はモデルの目的関数が、明示した生成器で加える)。
+
+| 名前 | 内容 |
+|---|---|
+| `pack_documents(documents, block_size, *, separator_id=None, bos_id=None, eos_id=None)` | 各文書の後に `separator_id` を足し、順につないで1本の流れにし、`block_size` から枠のトークンの数を引いた長さで切り、各切れの前に `bos_id`、後に `eos_id` を置く。最後の切れに満たない余りは捨て、数える(`Packed` の `documents`、`tokens`、`dropped`)。標準のライブラリだけを使う純関数で、それ以外にトークンを失いも重ねもしない(テストが性質として確かめる) |
+| `truncate_and_pad(rows, max_length, *, pad_id=0)` | 行を保存されたまま(トークンを足さずに)`max_length` で切り、右を `pad_id` で詰め、`attention_mask`(1 と 0)を付ける |
+| `packing_map(block_size, *, column="input_ids", ...)` | `pack_documents` を `datasets.Dataset.map(..., batched=True)` の関数にしたもの。バッチごとに詰めるので、余りはバッチごとに捨てられ、結果は `batch_size` に依る |
+| `tokenize_documents(tokenizer, texts)` | 特別なトークンを足さないトークン化(transformers のトークナイザーか `tokenizers.Tokenizer`)。手法が足すトークンは、詰め方の関数で足す |
+| `load_hub_dataset(repo_id, *, revision, split, **kwargs)` | `datasets.load_dataset` に、完全なコミットの id のリビジョンを必須にして渡す(extra `datasets`)。キャッシュ、ストリーミング、トークンなどは `datasets` のまま |
+| `DiffusionLMCollator(pad_token_id)` | 例を右に詰めて学習のバッチにする(8 節の「バッチと collator」)。`dlmkit.training.DiffusionLMCollator` としても引ける |
+
+### 手法ごとの詰め方
+
+以前の実装(v0.5.0)が使った規則と、そこで確かめたこと、確かめていないことである。以前の実装の監査の記録(以前のリポジトリの `docs/preset-audit.md`)に、学習のデータの詰め方は「未決」として残っていた。この表は、その状態をそのまま引き継ぐ。
+
+| 手法 | 規則 | DLMKit での書き方 | 確かめたこと | 未確認 |
+|---|---|---|---|---|
+| MDLM(OpenWebText) | GPT-2 のトークナイザーで特別なトークンを足さずに符号化し、各文書の後に EOS(50256)を足してつなぎ、1,022 トークンずつ切って、前後に BOS と EOS(どちらも 50256)を置く。長さ 1,024 | `pack_documents(docs, 1024, separator_id=50256, bos_id=50256, eos_id=50256)` | 以前の実装が MDLM の検証の系列を作った関数(`recipes/mdlm_owt` の `wrap_documents`)と、固定した入力で同じ系列と数になる(固定値) | MDLM 自身のデータの処理は、文書の組ごとに余りを捨てる(組み方は読み込みのバッチとプロセスに依る)。`pack_documents` は1本の流れの最後の余りだけを捨て、`packing_map` はバッチごとに捨てる。どちらも MDLM の組と同じではない。OpenWebText の今の parquet の行の順序が、MDLM の読んだ順序かは未確認。以前の実装はこの規則を検証の系列にだけ使い、学習には使っていない |
+| SEDD(small) | 各文書の後に EOS を足してつなぎ、1,024 で切る。前後には何も置かない | `pack_documents(docs, 1024, separator_id=50256)` | 以前の実装が WikiText-103 の探索的な比較に使った関数(`cut_rows`)と、固定した入力で同じ系列と数になる(固定値) | SEDD の学習の詰め方は、以前の実装でも未決のまま残った。WikiText-103 の比較の規則は、その比較のために決めたもので、配布元の組み方とも論文の表の手順とも同じとは言えない(WikiText の detokenize の規則は持ってきていない) |
+| SEDD no-EOS(BD3-LM の `sedd-noeos-owt`) | 何も足さずにつなぎ、1,024 で切る | `pack_documents(docs, 1024)` | 以前の実装の関数(`cut_without_end_tokens`)と、固定した入力で同じ系列と数になる(固定値) | これは BD3-LM の検証の規則である。BD3-LM の学習のスクリプトの設定どおりなら、学習のデータは文書の間に EOS が入り、前後に何も置かない(SEDD の行の規則と同じ)。ただし、配布元のコードはキャッシュがあればそれを読むので、実際の学習に使われたデータは未確認 |
+| ELF | T5 のトークナイザーでトークン化して保存された行を、そのまま 1,024 で切り、右を id 0 で詰め、有効な位置の印を `attention_mask` にする。EOS は保存された行にあれば残る(足さない) | `truncate_and_pad(rows, 1024, pad_id=0)` | 以前の実装の監査で、配布元の読み込みと学習のステップの規則と一致として扱った(以前の実装はデータの関数を持たず、固定値の比較は無い)。テストは小さな行で規則を確かめる | 標本では、長さ 1,024 の行の約半分が EOS を持たなかった。それが損失に与える影響は確かめていない |
+
+固定値の比較は、関数の規則が以前の実装と同じことを確かめる。上の「未確認」の項目(どの規則で配布の重みが学習されたか)は、この比較では確かめられない。
+
+### collator を `dlmkit.data` に置いた理由
+
+段 4 は学習の collator を `dlmkit.training` に置いた。段 6 で `dlmkit.data` に移し、`dlmkit.training` からも同じクラスを引けるようにした。collator は Lightning にも transformers にも依存せず、データの形(学習の入力の辞書)を決めるものなので、詰め方の関数と同じ場所にあるほうが探しやすい。まだリリースしていないので、互換のための名前は `dlmkit.training` の再輸出だけにした。
 
 ## 7. 評価
 
-状態: 未実装
+状態: 実装済み(段 6)。`lm-evaluation-harness` への出口は段 7
 
-- DLMKit 自身の「課題」の型を持つ。課題は、データ、生成の条件、採点を1つにまとめる。
-- 指標、尤度の推定、比較の規則(種をまたいだ区間、同等性の判定)を持つ。
-- `lm-evaluation-harness` は、つなぐ先の1つとして扱う。
+DLMKit の評価は、自前の「課題」の型を中心にする。自己回帰の言語モデルの評価の道具(`lm-evaluation-harness` など)の型に合わせない。拡散言語モデルには、それらが表せない評価があるからである: 位置を固定した穴埋め(数独など)、生成の設定(サンプラー、ステップ数)を評価の条件の一部にすること、モデルを呼ぶ回数(NFE)と質の兼ね合い、固定した採点器での生成パープレキシティやエントロピーや尤度の上界のような拡散言語モデルに固有の指標。`lm-evaluation-harness` は、段 7 で、任意のつなぐ先の1つとして扱う。
+
+### 課題
+
+`Task` は次の3つを決める。
+
+- 例がどこから来るか(`examples()`): Hub のデータセットとリビジョン、または生成したもの。順序は固定である。
+- 例をどう生成の依頼にするか(`request(example) -> GenerationRequest`): キャンバスの長さ `seq_len`、固定する位置とそのトークン(`prompt_ids` と `prompt_mask`、どちらも `[seq_len]`)、残りの自由な位置。接頭のプロンプトも、キャンバスのどこにでも置く固定の位置も、同じ形で表す。
+- 出力をどう採点するか(`score(examples, tokens) -> TaskScores`): 例ごとの指標と、集計に使う和。集計は `aggregate`(既定は例ごとの指標の平均)。
+
+課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。組み込みの名前(`sudoku_infilling`、`unconditional_generation`)は予約されていて、組み込みのモジュールの外のクラスは登録できない。利用者の課題は、登録するモジュールを import した後に引ける。
+
+組み込みの課題は2つにとどめた。
+
+| 課題 | 登録名 | 例 | 依頼 | 指標 |
+|---|---|---|---|---|
+| `SudokuInfilling` | `sudoku_infilling` | 81 桁の問題と、あれば解(下の「数独」) | 81 位置のキャンバス。与えられた数字を固定し、空のマスを自由にする | `solved`、`exact_match`、`cell_accuracy` |
+| `UnconditionalGeneration` | `unconditional_generation` | 生成する(`num_samples` 個の番号) | プロンプトなしの `seq_len` 位置 | `generative_perplexity`(採点器があれば)、`scored_tokens`、`samples_without_targets`、`entropy` |
+
+### 実行と記録
+
+`evaluate(model, sampler, task, *, generator, batch_size=32, device=None, keep_tokens=False) -> EvaluationResult` が課題を実行する。依頼を、キャンバスの長さ、プロンプトの有無、自由な位置の数が同じものごとにまとめ(確信度の unmasking は行ごとの自由な位置の数が同じであることを求める)、最初の例の順に、`batch_size` 個ずつ、サンプラーの共通の呼び方(4 節)で生成する。乱数はすべて `generator` から引く。返り値は、課題の指標、例ごとの指標、条件、任意で生成したトークンを持ち、`to_dict()` と `to_json()` で JSON にできる(無限大と NaN は文字列にする)。条件として記録するものは次のとおりである。
+
+- 課題の名前と引数(`task.config()`)。
+- サンプラーの設定(登録した部品なら `to_config(sampler)`、そうでなければクラスと `repr`)。
+- NFE: バッチごとの値と、その和。
+- 生成器の最初の種(`initial_seed()`)と装置。バッチの大きさと例の数。
+- モデル: クラス、transformers のモデルなら設定の `name_or_path` と設定の JSON の SHA-256、パラメータの数。
+- Python、DLMKit、torch、transformers の版。
+
+NFE と質の兼ね合いは、サンプラーの設定(ステップ数など)ごとに同じ課題を実行し、記録の `nfe` と指標を並べて見る。種をまたいだ区間は、種ごとに実行して下の比較の規則に渡す。
+
+### 採点器
+
+生成パープレキシティは、固定した採点器で測る。`GPT2_LARGE` は `openai-community/gpt2-large` のコミット `32b71b12589c2f8d625668d2335a01cac3249519` の `config.json`、`model.safetensors`、`tokenizer.json` を、大きさと SHA-256 で固定したもの(`ScorerPin`)である。以前の実装の `dlmkit.eval` から移した。
+
+- `load_scorer(pin=GPT2_LARGE, directory=None, *, download=False, cache_dir=None, local_files_only=False)`: ディレクトリを渡さなければ、huggingface_hub のキャッシュから読む(`hf_hub_download` を固定したリポジトリとコミットで呼ぶ。最初の使用でダウンロードし、約 3.2 GB、後はキャッシュを読む)。ディレクトリを渡せば、そこにある3つのファイルを読む(`download=True` なら、欠けたものだけを匿名で取ってくる)。どちらでも、ファイルの大きさと SHA-256 を確かめてから、確かめたバイト列だけを解釈する。読み込みは厳密で(すべてのテンソルが float32 で形が合い、余分なテンソルは固定で宣言した因果マスクだけ)、pickle、remote code、`from_pretrained` を使わない。出力の射影は入力の埋め込みに結ぶ。
+- `score_texts(scorer, texts, *, max_length=1024, eos_targets)`: 各テキストを特別なトークンを足さずに符号化し(文字の `<|endoftext|>` は EOS の id になる)、最初の `max_length` 個に切り、1本ずつ(バッチ 1、詰め物なし、注意のマスクなし、BOS なし)float32 で、TF32 を切り、決定的なアルゴリズムで、autocast を切って計算する。位置 `j ≥ 1` の目標を、それより前の位置から採点する(位置 0 は目標にならない)。`eos_targets="exclude"` は EOS でない目標、`"first"` はそれに系列の最初の EOS を足したもの。目標が無いテキストも、数 0 として返す(落とさない)。
+- `generative_perplexity(scorer, texts, *, eos_targets, reduction, max_length=1024)`: `score_texts` と `perplexity_from_nll` の組み合わせ。
+
+GPT-2 Large の重みは DLMKit に含まれず、配布しない。テストはダウンロードしない(小さな乱数の採点器を使う。下の「以前の実装との一致」)。
+
+### 指標
+
+- `perplexity_from_nll(nll, mask, reduction)`: `"tokens"` は採点した全トークンの重みを等しくした `exp(Σ m l / Σ m)`、`"samples"` は行ごとのパープレキシティの平均。float64 で計算する。
+- `unigram_entropy(tokens, vocab_size)`: 全位置をまとめた経験分布のエントロピー(nats)。`sequence_unigram_entropy(tokens)`: 行ごとのエントロピー(float64)。生成の退化(繰り返し)を見る。
+- `frequent_word_share(samples, reference_counts, *, min_count=5, drop_edge_words=True)`: 生成した語のうち、参照のテキストで `min_count` 回以上現れる語の割合(`text_words`、`token_words`、`reference_word_counts`)。
+- `UnconditionalGeneration` の `"tokens"` の集計は、バッチごとの行の和を足してから割るので、全部を1つの表にして `perplexity_from_nll` で計算した値と、float64 の丸めの範囲で違いうる(テストは相対 `1e-12` で比べる)。
+
+### 尤度の上界
+
+`masked_diffusion_nelbo(model, input_ids, attention_mask=None, *, num_samples, generator) -> LikelihoodBound` は、吸収の拡散の連続時間の負の ELBO(負の対数尤度の上界)を、モンテカルロで推定する([discrete-diffusion.md](discrete-diffusion.md) の 6.5 節と 6.7 節)。
+
+```text
+NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マスクした位置 i} −log p(x_0^i | x_t) ] dt
+```
+
+- 当てはまるもの: 過程が吸収の拡散(`HasMaskingSchedule`)で `α(1) = 0`、表現が無く、パラメータ化が `log_probs` を出すモデル。MDLM の組み立て(スケジュールを `α(1) = 0` にしたもの)、LLaDA と Dream のプリセット(`α(t) = 1 − t`)である。`check_masked_bound(model)` が確かめ、当てはまらなければ理由を示す `IncompatibleComponentsError` にする。
+- 拒むもの: 一様の拡散、ガウスの拡散、ELF(上界に別の項があり、実装していない)、スコアだけを出すパラメータ化(SEDD)、`α(1) > 0` のスケジュール(全マスクの事前分布では事前分布の項が無限大になる。MDLM のプリセットの `eps=1e-3` はこれに当たる)。時刻を読まないネットワーク(MDLM の DDiT)は、`model.swap(process=...)` で `α(1) = 0` のスケジュールに替えれば評価できる。
+- 推定: 各標本で、系列ごとに1つの時刻 `t = 1 − u`(`u ~ U[0, 1)`、つまり `t ∈ (0, 1]`)を引き、モデルの過程でマスクし、`model.predict` で被積分関数を求める(重みは `MDLMObjective` と同じ)。標本ごとの値はバッチの和を有効なトークンの数で割ったもの(nats/トークン)で、`nelbo` はその平均、`standard_error` は標本の標準偏差を `√K` で割ったもの。乱数は、標本ごとに時刻、マスクの順に、すべて `generator` から引く。評価モードで勾配なしに計算し、モードを戻す。
+- 分散: 小さな `t` でトークンがマスクされると重み `1/t` が大きく、分布の裾が重い。`standard_error` がそれを報告する。
+- `MDLMObjective` の指標 `diffusion_loss` との違い: そちらは `t ∈ [10⁻³, 1]` の被積分関数の平均で、上界ではない(discrete-diffusion.md の 8 節)。
+- `log_probs` がマスクのトークンに確率を置く予測(softmax のパラメータ化)でも、値は上界のままである(より緩い)。
+- テスト: 正確な事後分布を予測するモデル(長さ 2 の小さなデータの分布を列挙したもの)で、上界の期待値がデータのエントロピーに等しいこと(6.7 節の (F)、`α(1) = 0`)を、標本数から求めた標準誤差の 5 倍で確かめる。
+
+### 比較の規則
+
+以前の実装の `dlmkit.eval` から、そのまま移した。
+
+- `seed_cluster_interval(values, *, bootstrap_seed)`: 種を独立な単位にした、平均の両側 90 % の区間。`values` は `[S, n]`(種 `S` ごとに `n` 個の値)。主の区間は種ごとの平均に対する Student の t の区間、感度の確認は種ごとの平均を 10,000 回復元抽出したブートストラップの 5 % と 95 % の分位点。
+- `equivalence_verdict(interval, *, target, margin, conditions, inconclusive_only=False, protocol_invalid=())`: 公開値 `target` との、判断の幅 `margin` での判定。`"protocol-invalid"`(理由が渡された、または種が 12 未満)、`"consistent"`(2つの区間がどちらも `[target − margin, target + margin]` の中)、`"not consistent"`(2つとも同じ側の外)、`"inconclusive"`(それ以外)。ラベルは、目標、幅、前提の条件を必ず書く。
+
+### 数独
+
+拡散言語モデルの文献で数独を評価したものは、主に2つの慣習がある。
+
+- Ye et al. (2024), "Beyond Autoregression: Discrete Diffusion for Complex Reasoning and Planning"(arXiv:2410.14157、ICLR 2025)の 4.2 節: Kaggle の "1 million Sudoku games"(Park, 2016。列 `quizzes` と `solutions`)の最初の 10 万問を学習、その次の 1,000 問を試験に使う。9 × 9 の盤を行優先の 81 桁の列にし、空のマスを `0` にする。問題を入力、解を出力とする。指標は解けた問題の割合(正解率)。論文は正解率の定義(解との完全一致か、解として正しいか)を書いていない。
+- Kim et al. (2025), "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions"(arXiv:2502.06768)の 4.2 節と付録 D.2: Shah et al. (2024) の学習と試験のデータ(Radcliffe (2020) の Kaggle の 3 百万問から、決まった 7 つの戦略で解けるものを選んだもの)と、残りの問題からなる難しい集合を使う。指標は正しく解けた問題の割合。系列の形は、読んだ範囲に書かれていなかった。
+
+DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solutions`、解けた割合)を実装し、課題の名前を `sudoku_infilling` にした。依頼の形は Ye et al. と違う。Ye et al. は問題をプロンプトとして解をその後に生成するが、DLMKit は盤そのものをキャンバスにし、与えられた数字を固定して空のマスを生成する(拡散のモデルがそのまま扱える、位置を固定した穴埋めの形)。指標は、`solved`(数独の規則を満たし、与えられた数字を保つか。Ye et al. の「解けた割合」に当たる)、`exact_match`(参照の解と同じか。解が1つの問題では `solved` と同じ)、`cell_accuracy`(空のマスのうち参照の解の数字と同じものの割合)。数字のトークンは `digit_token_ids`(既定は数字 1〜9 が id 1〜9 の語彙)で読む。数字でないトークンがあれば、盤は解けていないとする。
+
+例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=...)`、extra `datasets`)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。DLMKit は数独のデータセットを固定しない。Park (2016) の Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
+
+テストは、解を知っている代わりのモデル(見えているマスと合う解に確率をすべて置く)で、マスクの祖先サンプリングと確信度の unmasking を通して、すべての問題が解けること、与えられた数字が保たれること、記録が JSON にできることを確かめる。小さな乱数のモデルでも、流れが通り、与えられた数字が固定されたままであることを確かめる(結果は悪い)。
+
+### 以前の実装との一致
+
+以前の実装(v0.5.0)の指標、採点器、比較の規則、詰め方の規則を、その固定された環境で固定した入力に対して動かし、値をテストのデータにした(`tests/golden/evaluation/`。作り方は `tests/golden/generate_evaluation_v0_5_0.py`)。比べ方は固定値の規則(10 節、`docs/validation.md`)に従う。小さな乱数の GPT-2 の形の採点器(バイト単位のトークナイザー、3つのファイルもテストのデータに入れた)での採点(id、負の対数尤度、目標の印、和、数、長さ、切り詰め)、パープレキシティ、エントロピー、区間はビット単位で一致し、t の分位点と語の割合(Python の float64 の計算)、判定のラベルは完全に一致した。固定した GPT-2 Large での採点は、手元のファイルで(印 `scorer_weights` のテスト、`DLMKIT_SCORER_WEIGHTS` に3つのファイルのディレクトリを渡す)ビット単位で一致した。CI はダウンロードしないので、このテストを飛ばす。
 
 ## 8. 学習と連携
 
@@ -466,7 +576,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### バッチと collator
 
-学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLMCollator(pad_token_id)` は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
+学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLMCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
 
 ### 乱数
 
@@ -516,6 +626,7 @@ Lightning の FSDP と DeepSpeed、複数の GPU での学習、`push_to_hub`、
 - 配布物は1つ(`dlmkit`)で、版も1つである。
 - 必須の依存は torch、transformers、safetensors、huggingface_hub である。
 - 任意の依存は extra で宣言する: `lightning`、`diffusers`、`peft`、`datasets`、`eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
+- `eval` は今は空である。固定した採点器(7 節)は必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。段 7 の `lm-evaluation-harness` への出口が、この extra に入る。
 - `import dlmkit` は、torch、transformers、任意のライブラリのどれも import しない。サブパッケージは、属性として初めて触れた時に import する。transformers のモデルのクラスの import には数秒かかるため、`import dlmkit` を軽く保つ(`tests/test_import_boundary.py` が確かめる)。
 - 型を `AutoConfig` / `AutoModel` に登録する処理は、それを必要とするサブパッケージの import の時に行う。
 - 上流のライブラリ(transformers、huggingface_hub)の仕組みは、そのまま使う。上流より厳しい検査を足さない。
@@ -529,6 +640,6 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 
 ## 10. 以前の実装の出力との一致
 
-状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーも一致を確かめた(段 3)。公開モデルの移植と配布元のネットワークとの一致は 5 節
+状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーも一致を確かめた(段 3)。評価の指標、採点器、比較の規則、詰め方の規則も一致を確かめた(段 6。7 節)。公開モデルの移植と配布元のネットワークとの一致は 5 節
 
 以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準、確かめた記録は `docs/validation.md` にある。段 2 では、小さなモデルの 12 通りすべてで、ネットワークの生の出力、予測、表現、損失と指標がビット単位で一致し、公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)でも、ネットワークの出力と予測がビット単位で一致した。段 3 では、小さなモデルの 12 通りで記録したすべてのサンプラー(41 組)のトークン、NFE、呼び出しの時刻、連続の手法の最後の状態、その後の生成器が、ループを持つ形でも1ステップの形でもビット単位で一致し、以前の実装が拒んだ組み合わせ(41 組)はサンプリングの開始の時に拒まれた。公開の重みの短いサンプルも、手元でビット単位で一致した。
