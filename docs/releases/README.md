@@ -51,7 +51,6 @@ Changes on `main` since DLMKit <版> that no release contains yet. At the next r
    ```
 
 5. タグの push で `.github/workflows/release.yml` が動き、タグとパッケージの版が一致すること、`docs/releases/<タグ>.md` があり空でないことを確かめてから、そのファイルを本文にして GitHub のリリースを作る。どれかが満たされなければ、リリースを作らずに失敗する。
-6. リリースの後、次の開発版(`0.1.1.dev0` など)に版を上げる。
 
 ## リポジトリを公開する前の確認
 
