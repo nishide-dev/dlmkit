@@ -2,7 +2,74 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
 
 ## Added
 
+- A port of the Nemotron-Labs-Diffusion network (`NemotronDiffusionModel`,
+  `NemotronDiffusionConfig`): transformers' own `Ministral3Model` with
+  bidirectional attention and the untied output layer, reading the published
+  safetensors without the publishers' code. `load_published` names the six
+  published models, `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`,
+  pinned to the revisions read. The network takes a padding mask `[B, L]` or
+  a structured attention mask `[B, 1, L, L]` (for instance a causal prefix
+  followed by a block that attends to every position; SDPA or eager attention
+  only). Masks of other shapes, or with values other than 0 and 1, are
+  refused.
+- `load_published_causal_lm` reads the same files into transformers'
+  `Ministral3ForCausalLM`: the autoregressive mode of the same weights.
+- `nemotron_diffusion_config()`, a preset with masked diffusion
+  (`alpha(t) = 1 - t`, mask token 100), the softmax parameterization and the
+  masked-diffusion loss of the published code's bidirectional paradigm. It
+  names no default sampler.
+- `DiffusionLanguageModelOutput.logits`: in prediction (`forward` with `timesteps`), the network's raw logits when the parameterization provides them (`SoftmaxParameterization`, as in the LLaDA and Dream presets), `None` otherwise, so that `out.logits` reads as it does for transformers' models. The other fields are unchanged.
+- The extra `lm-eval`, which installs lm-evaluation-harness for `dlmkit.integrations.lm_eval`. The extra `eval` stays as an alias of it.
+- `ComponentConfigError` can be imported from `dlmkit.exceptions`; `dlmkit.registry.ComponentConfigError` is the same class.
+- A section of `docs/architecture.md` on how DLMKit's names and shapes correspond to transformers, Diffusers, Lightning and torch (in Japanese).
 - `ConfidenceUnmaskingSampler(num_steps, confidence=...)`: `"margin"` ranks the masked positions by the gap between their two largest probabilities (the top-probability margin of Kim et al., 2025); `"max_probability"` (the default) is the previous rule. The step form has the same option. `dlmkit.functional.masked.confidence_unmask_step` takes `confidence` and `CONFIDENCE_RULES` names the rules.
 - Sudoku training data in `dlmkit.data`: `sudoku_symmetry` (a random Sudoku symmetry applied to a puzzle and its solution together), `balanced_subset` (rows drawn equally from rating buckets, the difficulty-balanced subsets used on Sudoku-Extreme) and `SudokuCollator` (batches whose givens are context, labelled `-100`, with optional symmetry augmentation).
 - `SudokuInfilling` reads `.` as an empty cell; `from_dataset` and `from_hub` take `rows` (the rows to use, recorded in the provenance) and `from_hub` takes `dataset_options` for `datasets.load_dataset` (Sudoku-Extreme's CSV files need `features` that read the answers as strings).
 - A validation against published numbers: a masked diffusion model trained from scratch on Sudoku-Extreme with the library, compared with the MDLM and adaptive MDLM solve rates of Helbling et al. (2026), with a pre-registered acceptance band (`docs/results/sudoku-validation.md`, `experiments/sudoku_validation/`).
+
+## Changed
+
+- `DiffusionLanguageModelCollator` always gives `labels`: an example without labels or a prompt is labelled with its own tokens, `-100` at padding. With the model's own loss (the Lightning module, or `Trainer` with its default settings), such labels train exactly as a batch without labels: the loss, metrics and random draws are bitwise the same. A custom collator should do the same for `Trainer.evaluate` to report a loss (see Fixed).
+- The error for `labels` in a prediction call (`forward` with `timesteps`) says what a prediction takes: `input_ids` or `latents`, `timesteps`, an optional `attention_mask` and the state fields the network reads, without `labels` and `generator`.
+- `DiffusionLanguageModule` asks the model for its output object when the model's configuration has `return_dict=False`, so such a saved configuration still trains.
+- The error for a missing lm-evaluation-harness names the extra `lm-eval`.
+- Typing only: `set_timesteps` of the step forms takes `device: str | torch.device | None`; `dlmkit.evaluation.evaluate` takes a `SamplingModel`; the model protocols and `DiffusionLanguageModelConfig`'s component arguments name the component classes (or their registry configurations) instead of `object` or `Any`.
+
+## Fixed
+
+- `transformers.Trainer.evaluate` reported no `eval_loss` for batches from `DiffusionLanguageModelCollator` without labels: `Trainer` computes an evaluation loss only when the batch holds every name of `TrainingArguments.label_names` (`labels`).
+- `DiffusionLanguageModel.forward(..., return_dict=False)` failed with a `TypeError` about the state's fields. It now returns the output's fields that are not `None` as a tuple, as transformers' models do; without `return_dict`, `config.return_dict` decides.
+
+## Validation
+
+- The Nemotron-Labs-Diffusion port, on the published 8B Instruct weights:
+  the diffusion-mode network call and `Ministral3ForCausalLM` from
+  `load_published_causal_lm` give the publisher's logits bit for bit, and so
+  does the publisher's block call computed with transformers' cache on the
+  port's backbone; the one-pass structured mask gives the same argmax with
+  differences within rounding (float32 on the CPU; the bfloat16
+  comparison on a GPU is not yet run). Recorded in
+  `docs/validation.md`.
+
+## Known limitations
+
+- Generation with the publishers' routines for Nemotron-Labs-Diffusion (block
+  decoding with a causal cache of the prefix, a first token per block
+  predicted autoregressively, threshold unmasking, an early stop at the
+  end-of-sequence token, self-speculation and its LoRA adapter) is not
+  available. DLMKit's masked samplers run on the port over the whole canvas,
+  but that is not the publishers' routine and the quality of its outputs is
+  unverified.
+- The publishers' joint training loss (an autoregressive loss plus a weighted
+  block-diffusion loss in one pass over the noisy and the clean sequence) is
+  not implemented; the preset's loss is the diffusion loss over the whole
+  sequence, normalised by the number of scored tokens rather than of masked
+  tokens.
+- Only the 8B Instruct weights were compared with the publisher's network;
+  the 3B and 14B models and the three Base models are unverified.
+
+## Compatibility
+
+- Batches from `DiffusionLanguageModelCollator` now always hold `labels`. Code that unpacks such a batch into a call without a `labels` argument fails, among them a prediction call `model(**batch, timesteps=...)`, which refuses `labels`; pass `input_ids` or `latents`, `timesteps`, an optional `attention_mask` and the state fields the network reads instead. With `Trainer`, `label_smoothing_factor > 0` fails, since label smoothing reads logits and the training output has none (it failed before too for batches with labels), and a `compute_loss_func` receives the labels and the model's output (the output object, or a tuple with `return_dict=False`) while the model is called without the labels (see `docs/architecture.md`, section 8).
+- In prediction with a parameterization that provides logits (softmax, as in the LLaDA and Dream presets), `forward(..., return_dict=False)` returns one more element, `logits`, after `log_probs`.
+- A model whose configuration has `return_dict=False` now returns tuples from `forward` when `return_dict` is not passed (as transformers' models do). Before, the configuration was ignored and the output was always a `DiffusionLanguageModelOutput`.

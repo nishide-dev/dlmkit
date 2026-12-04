@@ -134,7 +134,9 @@ class StepScheduler(Protocol):
     timesteps: Tensor
 
     def set_timesteps(
-        self, num_inference_steps: int | None = None, device: Any = None
+        self,
+        num_inference_steps: int | None = None,
+        device: str | torch.device | None = None,
     ) -> None: ...
 
     def step(

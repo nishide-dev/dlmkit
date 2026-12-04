@@ -310,7 +310,7 @@ def test_a_users_task_is_registered_and_run() -> None:
     with pytest.raises(ValueError, match="no task"):
         task_class("test_echo_alias")
 
-    model = object()
+    model = Solver([])  # never called
 
     class Uniform:
         """Samples without a model, for the registry test only."""
@@ -399,7 +399,7 @@ def test_the_record_is_json() -> None:
 
 def test_batch_size_must_be_positive() -> None:
     with pytest.raises(ValueError, match="batch_size"):
-        evaluate(object(), Echo(), generator=torch.Generator(), batch_size=0)
+        evaluate(Solver([]), Echo(), generator=torch.Generator(), batch_size=0)
 
 
 # --- unconditional generation -------------------------------------------------------

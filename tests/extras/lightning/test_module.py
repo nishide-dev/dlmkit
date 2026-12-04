@@ -250,6 +250,39 @@ def test_metrics_are_logged(
     assert len(trainer.logged_metrics) > 1
 
 
+def test_a_configuration_that_returns_tuples_still_trains(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    # A saved configuration may hold return_dict=False, which the composed
+    # model honours as transformers' models do; the module reads the output's
+    # fields whatever it says.
+    model = mdlm()
+    model.config.return_dict = False
+    trainer = make_trainer(max_steps=2)
+    trainer.fit(
+        DiffusionLanguageModule(model),
+        make_loader(batches(2)),
+        make_loader(batches(1)),
+    )
+    assert trainer.global_step == 2
+    assert "train/loss" in trainer.logged_metrics
+    assert "val/loss" in trainer.logged_metrics
+
+
+def test_a_batch_that_names_return_dict_is_not_given_it_twice(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    model = mdlm()
+    model.config.return_dict = False
+    trainer = make_trainer(max_steps=1)
+    batch: dict[str, Any] = {"input_ids": sequences()[:4], "return_dict": False}
+    trainer.fit(
+        DiffusionLanguageModule(model), make_loader([batch]), make_loader([batch])
+    )
+    assert trainer.global_step == 1
+    assert "val/loss" in trainer.logged_metrics
+
+
 def test_a_batch_must_be_a_mapping() -> None:
     module = DiffusionLanguageModule(mdlm())
     with pytest.raises(TypeError, match="mapping"):

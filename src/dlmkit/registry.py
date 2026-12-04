@@ -60,6 +60,8 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Self, TypeGuard, TypeVar
 
+from dlmkit.exceptions import ComponentConfigError
+
 __all__ = [
     "Component",
     "ComponentConfigError",
@@ -111,10 +113,6 @@ _BUILTIN_NAMES = {
     "dream_sampler": "dlmkit.samplers",
 }
 """The built-in names, each with the subpackage whose import registers it."""
-
-
-class ComponentConfigError(ValueError):
-    """A component cannot be written to, or built from, a configuration."""
 
 
 def register(name: str) -> Callable[[_T], _T]:
