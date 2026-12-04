@@ -36,14 +36,19 @@ OPTIONAL_LIBRARIES = (
     OptionalLibrary("diffusers", "diffusers", "diffusers"),
     OptionalLibrary("peft", "peft", "peft"),
     OptionalLibrary("datasets", "datasets", "datasets"),
-    OptionalLibrary("lm-eval", "lm_eval", "eval"),
+    OptionalLibrary("lm-eval", "lm_eval", "lm-eval"),
 )
+
+EXTRA_ALIASES = {"eval": "lm-eval"}
+"""Extras that install another extra and nothing else, by the extra they
+install: ``eval`` is the earlier name of ``lm-eval``, kept so that existing
+installations still resolve."""
 
 
 MODULES_WITH_EXTRAS = {
     "dlmkit.training._lightning": "lightning",
     "dlmkit.integrations.diffusers._scheduler": "diffusers",
-    "dlmkit.integrations.lm_eval._harness": "eval",
+    "dlmkit.integrations.lm_eval._harness": "lm-eval",
 }
 """The private modules that import an optional library when they are
 imported (a class derives from one of its classes), with the extra they need.

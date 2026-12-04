@@ -725,7 +725,7 @@ Lightning の FSDP と DeepSpeed、複数の GPU での学習、`push_to_hub`、
 - `DiffusionGemmaPipeline` は、0.43.0 と transformers 5.26 では組み込みのスケジューラーでも失敗する(`past_key_values` のキーワード。Diffusers の `main` で直った)。橋渡しはこのパイプラインを使わない。
 - 約束が PR #14741 のように変わると(`step` の引数、`check_eos_finished` などの補助メソッドのパイプラインへの移動、時刻の格子 `1 − i/n`)、`DLMKitScheduler` は書き直しになる。DLMKit の1ステップの形は `step` の呼び出しを数えて添字を持ち、時刻の値から引かないので、格子の 1 ulp の違い(4 節)には影響されない。
 
-### lm-evaluation-harness への出口(extra `eval`)
+### lm-evaluation-harness への出口(extra `lm-eval`)
 
 `dlmkit.integrations.lm_eval.HarnessLM` は、lm-evaluation-harness(PyPI の `lm-eval`、MIT)のモデルのインターフェース(`lm_eval.api.model.LM`)を実装し、harness が DLMKit のモデルをその課題で評価できるようにする。lm-eval 0.4.13(今の最新の版。`pyproject.toml` の下限)で確かめた。DLMKit の評価は自前の課題の型(7 節)で、これは汎用の LLM のベンチマークへの出口にすぎない。課題の型を harness に合わせることはしない。
 
@@ -758,7 +758,7 @@ harness のコマンドラインの `--model` には登録しない(Python か�
 
 **harness の応答のキャッシュは使えない。** 応答は種、リクエストの順とバッチの組み方、サンプラーの設定に依るが、harness のキャッシュ(`simple_evaluate(use_cache=...)`)の鍵はリクエストの引数だけである。キャッシュの応答は別の条件で出したものでありうるので、`HarnessLM` はキャッシュの付いたフックを渡されると `ValueError` で拒む。
 
-**テスト**(`tests/extras/eval/`)。小さな乱数の LLaDA と、テストの中で作った語の単位のトークナイザーを使う。harness は、テストの中で定義した2つの課題(`tmp_path` に書いた JSON Lines を harness の `json` の読み込みで読む。生成と多肢選択)を、ネットワークに触れずに実行できた。これで記録の中身を確かめ、各メソッドも、それが使うサンプラーと上界の関数に、同じ種の生成器で直接渡した結果と一致することを確かめる(左詰めのバッチ、空の文脈、文脈の末尾の空白、境界をまたいで結合する小さな BPE のトークナイザーでの分け方、切り詰め、キャッシュを含む拒むもの、大域の生成器を使わないこと)。
+**テスト**(`tests/extras/lm-eval/`)。小さな乱数の LLaDA と、テストの中で作った語の単位のトークナイザーを使う。harness は、テストの中で定義した2つの課題(`tmp_path` に書いた JSON Lines を harness の `json` の読み込みで読む。生成と多肢選択)を、ネットワークに触れずに実行できた。これで記録の中身を確かめ、各メソッドも、それが使うサンプラーと上界の関数に、同じ種の生成器で直接渡した結果と一致することを確かめる(左詰めのバッチ、空の文脈、文脈の末尾の空白、境界をまたいで結合する小さな BPE のトークナイザーでの分け方、切り詰め、キャッシュを含む拒むもの、大域の生成器を使わないこと)。
 
 ## 9. 依存の規則
 
@@ -766,9 +766,9 @@ harness のコマンドラインの `--model` には登録しない(Python か�
 
 - 配布物は1つ(`dlmkit`)で、版も1つである。
 - 必須の依存は torch、transformers、safetensors、huggingface_hub である。
-- 任意の依存は extra で宣言する: `accelerate`、`lightning`、`diffusers`、`peft`、`datasets`、`eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
+- 任意の依存は extra で宣言する: `accelerate`、`lightning`、`diffusers`、`peft`、`datasets`、`lm-eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
 - `accelerate` は、transformers の `Trainer` と、`device_map` での読み込みが要る(DLMKit 自身は、`device_map` で読んだモデルの部品からフックを外すときだけ import する)。下限 1.3.0 は、transformers 5.18.0 の `Trainer` が呼ぶ `unwrap_model(keep_torch_compile=...)` を受け付ける最初の版である(transformers 自身は 1.1.0 を宣言する)。
-- `eval` は `lm-eval`(lm-evaluation-harness)だけを入れる。8 節の出口のためである。固定した採点器(7 節)は extra を要らず、必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。
+- `lm-eval` は `lm-eval`(lm-evaluation-harness)だけを入れる。8 節の出口のためである。DLMKit 0.1.0 の名前 `eval` は、`lm-eval` を入れるだけの別名として残す(`dlmkit._optional.EXTRA_ALIASES`)。名前を変えたのは、中身が harness だけで、`dlmkit.evaluation` には extra が要らないからである。固定した採点器(7 節)は extra を要らず、必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。
 - 任意のライブラリを import の時に読むモジュール(`dlmkit.training._lightning`、`dlmkit.integrations.diffusers._scheduler`、`dlmkit.integrations.lm_eval._harness`)は `dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、パッケージが名前を使う時に import する。
 - `import dlmkit` は、torch、transformers、任意のライブラリのどれも import しない。サブパッケージは、属性として初めて触れた時に import する。transformers のモデルのクラスの import には数秒かかるため、`import dlmkit` を軽く保つ(`tests/test_import_boundary.py` が確かめる)。
 - 型を `AutoConfig` / `AutoModel` に登録する処理は、それを必要とするサブパッケージの import の時に行う。

@@ -1,4 +1,4 @@
-"""The exit to lm-evaluation-harness (extra ``eval``).
+"""The exit to lm-evaluation-harness (extra ``lm-eval``).
 
 DLMKit's own evaluation is :mod:`dlmkit.evaluation` (its tasks keep the
 generation settings, NFE and fixed positions in the record). This package

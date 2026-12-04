@@ -72,7 +72,7 @@ Alpha. 0.1.0 is the first release
   `LLaDA2Pipeline` accepts (absorbing diffusion, networks that do not read
   the time; what the pipeline cannot reproduce is refused with an error) and
   drives Diffusers' text schedulers, absorbing and uniform, with a DLMKit
-  model; `dlmkit.integrations.lm_eval` (extra `eval`) lets
+  model; `dlmkit.integrations.lm_eval` (extra `lm-eval`) lets
   lm-evaluation-harness evaluate a DLMKit model, with log-likelihoods as
   estimates of the masked-diffusion bound, which are not comparable with an
   autoregressive model's exact log-likelihoods.
@@ -100,7 +100,8 @@ missing one is reported with the extra to install:
 - `peft`: LoRA and other adapters (the PEFT API, unchanged).
 - `datasets`: reading datasets from the Hub (`dlmkit.data`, Sudoku).
 - `diffusers`: the Diffusers bridge.
-- `eval`: the lm-evaluation-harness exit.
+- `lm-eval`: the lm-evaluation-harness exit (`eval` is an alias of it, kept
+  from DLMKit 0.1.0).
 
 Quantized loading uses transformers' own integrations; install bitsandbytes
 or torchao separately.
@@ -584,7 +585,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 
 The tests that need an extra live in `tests/extras/<name>` and are skipped when
 its libraries are missing; with
-`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,eval,lightning,peft` (as in
+`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,peft` (as in
 CI) such a skip fails the run. The torchao tests run with
 `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
 The DDP test starts two processes; `-m "not ddp"` deselects it.

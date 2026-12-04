@@ -66,3 +66,10 @@ def test_a_broken_dependency_of_the_library_propagates(fake_library: str) -> Non
 def test_an_unregistered_library_is_refused() -> None:
     with pytest.raises(KeyError, match="not a registered optional library"):
         _optional.import_optional("json")
+
+
+def test_lm_eval_is_named_by_its_own_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "lm_eval", None)
+
+    with pytest.raises(ImportError, match=r"pip install 'dlmkit\[lm-eval\]'"):
+        _optional.import_optional("lm_eval")
