@@ -10,7 +10,11 @@ from dlmkit import _devices
 from dlmkit._dtypes import at_least_float32, to_module_input
 from dlmkit._validation import nonnegative_finite
 from dlmkit.functional.gaussian import velocity_loss_weight
-from dlmkit.objectives.base import DenoisingModel, Objective
+from dlmkit.objectives.base import (
+    DenoisingModel,
+    Objective,
+    reject_target_mask,
+)
 from dlmkit.protocols import (
     HasDifferentiableGaussianSchedule,
     HasGaussianSchedule,
@@ -117,6 +121,7 @@ class GaussianX0Objective(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         """Return the loss with its metrics (see the class).
 
@@ -128,11 +133,17 @@ class GaussianX0Objective(Objective):
             attention_mask: ``[B, L]`` bool, True at valid positions.
             generator: Random number generator for the times and the noise;
                 dropout in the denoiser draws from the global random state.
+            target_mask: Not supported: a target mask raises ``ValueError``.
 
         Raises:
             ValueError: If the batch has no valid token, or, with
                 ``weighting="velocity"``, a time drawn is not positive.
         """
+        reject_target_mask(
+            self,
+            target_mask,
+            "keeping a context clean in the embedding space is not implemented",
+        )
         valid = (
             torch.ones_like(input_ids, dtype=torch.bool)
             if attention_mask is None

@@ -10,8 +10,9 @@ be swapped in one line while the rest stays fixed. The library is designed for t
 Hugging Face ecosystem: every part that holds weights is to be a transformers
 `PreTrainedModel`, so that saving, loading, the Hub, PEFT, quantization and
 `device_map` work as they do for any transformers model, and published diffusion
-language models are to load through the same entry point. None of this is
-implemented yet (see [Status](#status)).
+language models are to load through the same entry point. The composed model
+and its networks are implemented; samplers and the ports of other published
+models are not yet (see [Status](#status)).
 
 ## Status
 
@@ -20,7 +21,14 @@ Pre-alpha, being rebuilt on the Hugging Face ecosystem. The mathematics
 processes (`dlmkit.processes`), noise schedules and time distributions
 (`dlmkit.schedules`), parameterizations (`dlmkit.parameterizations`) and
 objectives (`dlmkit.objectives`), each reconstructible from a plain configuration
-(`dlmkit.registry`). Networks, the composed model and samplers are not there yet.
+(`dlmkit.registry`). The networks (DDiT, Transformer, ELF) and the
+representations are transformers `PreTrainedModel`s, registered with
+`AutoConfig` and `AutoModel` when `dlmkit.models` is imported, and the composed
+model `dlmkit.models.DiffusionLMModel` is one `PreTrainedModel` with one
+configuration and the loss inside `forward`. Presets build MDLM, SEDD and ELF,
+and `load_published` reads the published mdlm-owt, sedd-small, sedd-noeos-owt
+and ELF-B weights; all reproduce the earlier implementation's outputs bit for bit
+on the CPU. Samplers are not there yet.
 The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
 and [docs/architecture.md](docs/architecture.md) describes the intended design.
 Nothing has been released; the first release will be 0.1.0.
@@ -47,6 +55,31 @@ noisy = process.corrupt(
 print(noisy.state.x)
 ```
 
+```python
+import tempfile
+
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.schedules import UniformTimeSampler
+
+# MDLM at a small size: a DDiT network, masked diffusion, SUBS and the MDLM
+# objective, as one transformers model with one config.json.
+config = mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+model = DiffusionLMModel(config)
+
+# Train: the loss is computed inside forward.
+batch = torch.randint(0, 63, (4, 16))
+loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
+loss.backward()
+
+# Swap exactly one component; the saved configuration follows.
+model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+with tempfile.TemporaryDirectory() as directory:
+    model.save_pretrained(directory)
+    reloaded = DiffusionLMModel.from_pretrained(directory)
+assert reloaded.config.objective == model.config.objective
+```
+
 ## Installation for development
 
 DLMKit needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
@@ -69,12 +102,14 @@ print(dlmkit.__version__)
 
 ## Planned usage
 
-The example below shows the intended shape of the API. It is not implemented
-yet, and names and arguments may change.
+The example below shows the intended shape of the parts of the API that are not
+implemented yet (samplers, ports of published models, the checked use of PEFT);
+names and arguments may change.
 
 ```python planned
 import torch
-from dlmkit import DiffusionLMModel, objectives, samplers
+from dlmkit import samplers
+from dlmkit.models import DiffusionLMModel
 
 # Load a published model: a DLMKit port of its network reads the published weights.
 model = DiffusionLMModel.from_pretrained(
@@ -85,12 +120,6 @@ model = DiffusionLMModel.from_pretrained(
 sampler = samplers.ConfidenceUnmasking(num_steps=64)
 generator = torch.Generator().manual_seed(0)
 out = sampler.sample(model, prompt_ids, length=128, generator=generator)
-
-# Swap exactly one component; the saved configuration follows.
-model.swap(objective=objectives.MaskedNELBO(weighting="simple"))
-
-# Train: the loss is computed inside forward.
-loss = model(input_ids=batch["input_ids"], labels=batch["input_ids"]).loss
 
 # LoRA through PEFT, unchanged.
 from peft import LoraConfig, get_peft_model

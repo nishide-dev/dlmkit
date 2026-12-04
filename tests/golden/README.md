@@ -129,8 +129,9 @@ def test_something(golden_case):
     golden.assert_matches(actual, expected, what="mdlm_ddit log_probs")
 ```
 
-The state dict's names are the earlier implementation's; a re-implementation
-with other names maps them in its test.
+The state dict's names are the earlier implementation's;
+`dlmkit.models.convert_legacy_state_dict` maps them to the names of
+`DiffusionLMModel`.
 
 ## Matching
 

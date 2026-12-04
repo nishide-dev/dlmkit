@@ -26,4 +26,11 @@ DLMKit は、以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様�
 
 ## 記録
 
-まだ、一致を確かめた実装は無い。
+### 段 2: ネットワーク、表現、組み立てたモデル(2026 年 12 月)
+
+テストは `tests/models/test_golden_tiny.py`(小さなモデル)と `tests/models/test_golden_published.py`(公開の重み、印 `golden_published`)にある。以前の実装の状態辞書は `convert_legacy_state_dict` で、公開の重みは `load_published` で読んだ。
+
+- 小さなモデルの 12 通りすべて: 3つの状態(`a`、`b`、`c`)のそれぞれで、背骨の入力(位置引数のすべて)と出力、ネットワークの時刻の入力(SEDD では全雑音)と生の出力、予測のすべての欄。ガウスと ELF の4通りでは表現の写像(符号化、丸めのロジットと丸め、ELF の unembedding)。記録したすべての目的関数の損失と指標(固定した生成器、学習のモード)と、その後の生成器の次の乱数。以前の実装が拒んだ目的関数(`case.json` の `incompatible`)は、`swap` が `IncompatibleComponentsError` で拒み、設定が変わらないことも確かめた。このリポジトリの固定した環境(torch 2.15.0、transformers 5.26.0)、1スレッドで、すべてビット単位で一致した。transformers 5.18.0 と torch 2.7.0(CPU 版)の使い捨ての環境では、許容誤差つきの基準で一致した。
+- 公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B): 2つの時刻のそれぞれで、背骨の入力と出力、ネットワークの時刻の入力と出力、予測。ELF-B では unembedding のロジットと、T5-small の符号化(マスクあり)も。固定した環境、1スレッドで、すべてビット単位で一致した。transformers 5.18.0 と torch 2.7.0 の環境では、許容誤差つきの基準で一致した。
+- 公開の重みとの比較は、重みと固定値のファイルがある環境でだけ動く任意のテストで、CI では動かない(重みは配布しない)。最後に手元で動かしたのは 2026 年 12 月 4 日で、環境は Python 3.11、torch 2.15.0、transformers 5.26.0(このリポジトリの固定した環境)と、使い捨ての環境の torch 2.7.0+cpu、transformers 5.18.0 である。
+- サンプルの固定値(`sample/...`)は段 3 で比べる。

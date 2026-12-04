@@ -21,7 +21,7 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 
 ## 2. 部品
 
-状態: 数式、過程、スケジュール、パラメータ化、目的関数と登録表は実装済み。ネットワークと表現は未実装(段 2)
+状態: 実装済み(数式、過程、スケジュール、パラメータ化、目的関数、登録表は段 1、ネットワークと表現は段 2)
 
 手法は、次の部品の組み合わせで表す。部品を1つ差し替えるだけで、手法の一部を変えられることを重視する。
 
@@ -29,10 +29,10 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 |---|---|---|---|
 | 過程(process) | 前向きの過程。データから時刻 `t` の状態を作る(吸収 `MaskedDiffusion`、一様 `UniformDiffusion`、ガウス `GaussianDiffusion`) | `dlmkit.processes` | 実装済み |
 | スケジュール | ノイズのスケジュール、学習の時刻の分布(`TimeSampler`)、推論の時刻の格子(`TimeGrid`) | `dlmkit.schedules` | 実装済み |
-| ネットワーク | 状態(と時刻)から出力を作る。`PreTrainedModel` | `dlmkit.models` | 未実装 |
+| ネットワーク | 状態(と時刻)から出力を作る。`PreTrainedModel`(`DDiTModel`、`TransformerModel`、`ELFModel`) | `dlmkit.models` | 実装済み |
 | パラメータ化 | ネットワークの出力を、目的関数とサンプラーが使う量(`x_0` の分布、スコア、`x_0`、速度)に写す | `dlmkit.parameterizations` | 実装済み |
 | 目的関数 | 損失(MDLM、D3PM、スコアエントロピー、ガウスの `x_0`、ELF) | `dlmkit.objectives` | 実装済み |
-| 表現(任意) | 離散のトークンと連続の空間の間の写像(埋め込み、凍結した符号化器、...) | `dlmkit.models` | 未実装 |
+| 表現(任意) | 離散のトークンと連続の空間の間の写像。`PreTrainedModel`(学習する埋め込み `EmbeddingRepresentation`、凍結した T5 の符号化器と学習する unembedding の `ELFRepresentation`) | `dlmkit.models` | 実装済み |
 
 数式は `dlmkit.functional` の純関数にある(`masked`、`interpolating`、`uniform`、`gaussian` と、族によらない分類の抽出)。離散拡散の数式の導出と論文との照合は [discrete-diffusion.md](discrete-diffusion.md) にあり、コードの docstring はその節を引用する。部品が共有する名前は、最上位の4つのモジュールにある: `dlmkit.types`(状態、予測、損失の入れ物)、`dlmkit.protocols`(能力の約束と組み合わせの検査)、`dlmkit.exceptions`(`IncompatibleComponentsError`)、`dlmkit.registry`(登録表)。これらは、サブパッケージと同じく、属性として初めて触れた時に import する。
 
@@ -57,7 +57,7 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 
 表現に求める能力は、目的関数が `requires_representation` に宣言する。ELF の目的関数は、エンコーダーを `encode(input_ids, attention_mask)` と呼ぶので、`dlmkit.protocols.HasEncodingWithMask`(マスクを2つ目の位置引数として受け取る `encode`)を要求する。能力の検査は、メソッドがあることに加えて、能力の呼び方(宣言の位置引数の数と、キーワードだけの引数の名前)を、メソッドの `inspect.signature` に仮の値で当てはめ(`bind`)、呼べることを確かめる。余分な必須の引数(位置でもキーワードだけでも)を求めるメソッドは満たさず、省略できる余分な引数や `*args` を持つメソッド、`functools.partial`、束縛したメソッドは満たす。シグネチャを読めない呼び出し可能なもの(組み込みの関数など)は、確かめずに受け付ける。`encode(input_ids)` だけを持つ表現は、組み立ての時に `IncompatibleComponentsError` になる。
 
-目的関数は `objective(model, input_ids, attention_mask, generator=...)` と呼ばれ、時刻を引き、過程で壊し、`model.predict` で予測し、損失(`LossOutput`)を返す。段 2 のモデルは、この呼び出しを `forward` の中で行う。ELF のように1回の損失で何度も予測する目的関数があるので、予測を1つだけ受け取る形にはしなかった。
+目的関数は `objective(model, input_ids, attention_mask, generator=...)` と呼ばれ、時刻を引き、過程で壊し、`model.predict` で予測し、損失(`LossOutput`)を返す。組み立てたモデル(3 節)は、この呼び出しを `forward` の中で行う。ELF のように1回の損失で何度も予測する目的関数があるので、予測を1つだけ受け取る形にはしなかった。
 
 ```python
 import torch
@@ -95,7 +95,7 @@ out.loss.backward()
 
 ### 登録表
 
-部品は、登録名と JSON の値の引数から作り直せる(`dlmkit.registry`)。段 2 のモデルは、ネットワーク以外の部品をこの形で設定(`config.json`)に持つ。登録表は transformers を使わず、素の辞書を扱うので、`PreTrainedConfig` の中に入れ子にできる。
+部品は、登録名と JSON の値の引数から作り直せる(`dlmkit.registry`)。組み立てたモデルは、重みを持たない部品をこの形で設定(`config.json`)に持つ。登録表は transformers を使わず、素の辞書を扱うので、`PreTrainedConfig` の中に入れ子にできる。
 
 - `@register("name")` でクラスを登録する。名前が別のクラスに登録済みなら、登録の時に `ValueError` になる。同じクラスを別の名前で登録することもできない。組み込みの名前は最初から予約されている(名前と、それを登録するサブパッケージの表を、登録表が import せずに持つ)。組み込みのサブパッケージの外のクラスを組み込みの名前で登録すると、組み込みを import する前でも後でも `ValueError` になる。
 - 登録するクラスの約束: 構築のどの引数も、同じ名前の属性に、構築がそれから同じ振る舞いを作り直せる値で持つ(渡されたそのままの値か、構築が同じ意味で受け付ける正規化した値。整数のような値なら `int`、`None` なら補った既定の部品)。構築の引数はどれもキーワードで渡せなければならない。位置だけの引数、`*args`、`**kwargs`、`type` という名前の引数を持つクラスは、登録の時に `TypeError` になる。
@@ -113,7 +113,7 @@ out.loss.backward()
 
 - 重みを持つモジュール(ネットワーク、表現の `decode_logits` と `unembed_logits`)に渡すものは、きれいな状態が bf16 か fp16 なら、その型に丸めて渡す。部品の計算は float32 以上で行う。float32 と float64 の状態では何も丸めず、以前の実装とビット単位で同じ値になる。
 - ガウスの過程は、係数(時刻の分布が出す float32 の時刻から求めたもの)との積をいつもの型の昇格で計算する。きれいな状態が bf16 か fp16 のときだけ、結果をその型に1回丸める(雑音はきれいな状態の型で引く)。float32 の状態に float64 の係数を掛ければ、以前のとおり float64 になる。
-- ネットワークは、自分の型で計算する。autocast は要らない(bf16 と fp16 の代役のモデルで、autocast なしの学習の1ステップを確かめている)。
+- ネットワークは、自分のパラメータの型で計算する。autocast は要らない。入力の連続の状態はパラメータの型に丸めてから読み、時刻の特徴、DDiT のノルム、RoPE の回転は float32 で計算してパラメータの型に戻す。ELF の入力の射影、接頭の位置(時刻と誘導の埋め込み)、2つの頭は、autocast を切って計算し、結果を float32 にする(以前の実装が float32 で計算した箇所)。層は必ずモジュールとして呼ぶ(`F.linear` や重みの直接の読み出しで迂回しない)ので、フックが働き、PEFT のアダプターや装置への退避の仕組みが層を包んでも効く。そのため、bf16 のパラメータではこれらの積も bf16 で計算し、結果を float32 にする。表現の埋め込みと ELF の unembedding も、モジュールとして呼ぶ(丸めのロジットのように表全体が要るときは、埋め込みをすべてのトークンの id で呼ぶ)。float32 のパラメータでは、以前の実装とビット単位で同じ計算になる。bf16 で ELF の射影と頭を bf16 で計算することが、unembedding で選ばれるトークンに与える数値の影響は、まだ測っていない(学習の段で確かめる)。DDiT、Transformer、ELF の各ネットワークと、MDLM、SEDD(吸収と一様)、ガウスの埋め込み、ELF の組み立てたモデルで、bf16 のパラメータでの順伝播と、autocast なしの学習の1ステップ(損失と勾配が有限)を CPU で確かめている。
 - 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Prediction` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差を float32 で計算し、`VelocityPrediction` の float32 の `x_0` は、表現の `decode_logits` にはきれいな状態の型で渡す。丸めの交差エントロピーは、ロジットが float32 より低い精度なら float32 にして計算する(float64 のロジットは float64 のまま)。ELF の目的関数は、ネットワークと `unembed_logits` にはエンコーダーの型(bf16 か fp16 のとき)のものを渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
 - スケジュールの値の精度が要る箇所(D3PM の隣り合う時刻の差、速度の重み、スコアの尺度)は float64 で計算する。テストした装置は CPU と CUDA である。float64 を持たない装置での動作は確かめておらず、約束しない。
 
@@ -121,25 +121,126 @@ out.loss.backward()
 
 ## 3. モデルの形
 
-状態: 未実装
+状態: 実装済み(段 2)
 
-組み立て全体が1つのモデル(`DiffusionLMModel`、`PreTrainedModel`)である。
+組み立て全体が1つのモデル `DiffusionLMModel`(`PreTrainedModel`)である。設定は1つの `config.json`(`DiffusionLMConfig`)で、損失は `forward` の中で計算する。
 
-- 設定は1つの `config.json` で、ネットワークの設定を入れ子に持ち、ほかの部品を登録名と引数で持つ。
-- 損失は `forward` の中で計算する。`model(input_ids=..., labels=...).loss` が学習の入口である。損失を `forward` の中に置くのは、標準の学習のループ(`Trainer` や、`forward` を呼ぶ DDP の包み)が、つなぎのコードなしに使えるようにするためである。私たちの確認では、包んだ `forward` の外で目的関数を呼ぶと、その計算は勾配の同期に加わらなかった。
-- 部品は1行で差し替える(`model.swap(objective=...)`)。差し替えは設定に書き戻され、保存して読み戻すと、差し替えた後の状態になる。
-- ネットワークは、それぞれ単独でも使える `PreTrainedModel` で、`AutoConfig` / `AutoModel` に登録する。`import dlmkit` の後で、その型が使える。`auto_map` と `trust_remote_code` は使わない。
-- 利用者の部品は、インストールした Python のパッケージの中で登録する。登録した部品は、保存と読み込みで往復する。
-- 予測は必ずモデルから得る。目的関数とサンプラーは、ネットワークを直接呼ばない。
+### 設定
 
-transformers の文書に無い内部の動きに頼る箇所がある(`from_pretrained` がメタデバイスの上でモデルを作ること、`post_init` が直下の子からだけ属性を集めること、既定の重みの初期化など)。頼る箇所はテストで確かめ、ネットワークを単独の `PreTrainedModel` に保つことで、組み立ての形が立ち行かなくなった時の退き先にする。
+重みを持つもの(ネットワークと表現)は、`AutoConfig` に登録した設定を入れ子に持つ。重みを持たない部品は、登録名と引数(2 節の登録表)で持つ。
+
+```json
+{
+  "model_type": "dlmkit_diffusion_lm",
+  "network": {"model_type": "dlmkit_ddit", "vocab_size": 50258, "hidden_size": 768, "...": "..."},
+  "representation": null,
+  "process": {"type": "masked", "mask_token_id": 50257, "schedule": {"type": "log_linear", "eps": 0.001}},
+  "parameterization": {"type": "subs"},
+  "objective": {"type": "mdlm", "time_sampler": {"type": "uniform_time", "eps": 0.001, "low_discrepancy": true, "independent_strata": true}},
+  "time_input": "t"
+}
+```
+
+- `__init__` は設定から全部を作り直す。ネットワークと表現は `AutoModel.from_config` で作り、直下の子 `network` と `representation` に置く。部品は `dlmkit.registry.from_config` で作り、直下の子 `process`、`parameterization`、`objective` に置く。入れ子の設定は、組み立てたモデルの設定とネットワークの設定で同じオブジェクトを指す(どちらを変えても保存される)。
+- `time_input` は、ネットワークに渡す時刻: `"t"`(時刻そのもの)か `"total_noise"`(離散の族の全雑音 `-log alpha_t`。SEDD の条件付け)。全雑音は、モデルが過程から float64 で計算し、float32 に丸めて渡す。
+- 組み立ての時と差し替えの時に、組み合わせを確かめる(`check_assembly`)。順に、`dlmkit.protocols.check_components`(目的関数とパラメータ化の宣言)、`time_input = "total_noise"` なら過程が `HasInterpolatingMarginal` を満たし、`t = 1` の全雑音が float64 と float32 で有限であること、ネットワークの `vocab_size` が過程の `vocab_size` と等しく `mask_token_id` を含むこと、ネットワークの `embedding_dim` が表現のものと等しいこと、ネットワークが読む状態の型(`state_type`)と目的関数が作る状態の型が同じであること。合わなければ `IncompatibleComponentsError` になる。
+- 重みを持たない部品に重みは無いので、状態辞書には現れない。
+
+### ネットワークの呼び方
+
+ネットワークは、それぞれ単独で使える `PreTrainedModel` で、設定のクラスとともに `AutoConfig` / `AutoModel` に登録する(`dlmkit.models` を import した時。`auto_map` と `trust_remote_code` は使わない)。呼び方はどれも同じである。
+
+```text
+network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ...) -> NetworkOutput
+```
+
+- `input_ids`(トークン `[B, L]`)か `latents`(連続の状態 `[B, L, D]`)の、ネットワークが読む方を1つだけ渡す。もう一方を渡すと `ValueError` になる。
+- `timesteps`: `[B]`。ネットワークの時刻の入力(`t`、または組み立てたモデルが選んだ全雑音)。
+- `attention_mask`: `[B, L]`。有効な位置が True(または 1)。transformers の慣習の整数のマスクも読む。
+- そのネットワークだけの入力は、その後にキーワードで渡す(ELF: `self_condition`、`guidance_scale`、`decode`)。
+- 返り値は `NetworkOutput` で、`logits` が生の出力である(トークンを読むネットワークでは語彙の上のロジット `[B, L, V]`、連続の状態を読むものでは `[B, L, D]`)。意味は、パラメータ化が与える。
+
+| ネットワーク | 設定 | 読むもの | 備考 |
+|---|---|---|---|
+| `DDiTModel` | `DDiTConfig`(`model_type` `dlmkit_ddit`) | `vocab_size` ならトークン、`embedding_dim` を与えれば連続の状態 | MDLM と SEDD の参考実装の DiT の形と名前。`time_conditioning` |
+| `TransformerModel` | `TransformerConfig`(`dlmkit_transformer`) | 同上 | DLMKit 自身の、時刻で条件付けた双方向の Transformer |
+| `ELFModel` | `ELFConfig`(`dlmkit_elf`) | 連続の状態と `ELFState` の欄 | 文の長さの上限は `max_position_embeddings`。transformers 5.26 は、`max_length` という属性を持つモデルの設定の保存を、生成の引数とみなして拒むため |
+
+ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
+
+初期化は、各モジュールの `reset_parameters` に書いた規則で行う(出力の頭と adaLN-Zero の回帰は 0、DDiT と Transformer のトークンの埋め込みは `U(-1/sqrt(H), 1/sqrt(H))`、ELF は Xavier の一様分布と `N(0, 0.02^2)`)。ネットワークの `_init_weights` はそれを呼ぶだけなので、新しく作ったネットワークと、`from_pretrained` で重みが欠けていたものは、同じ規則で初期化される。
+
+表現も `PreTrainedModel` である。`EmbeddingRepresentation`(`EmbeddingRepresentationConfig`)は、ガウスの埋め込みの拡散の、学習する埋め込みである。`ELFRepresentation`(`ELFRepresentationConfig`)は、凍結した T5 の符号化器と、学習する unembedding を持つ。符号化器は、モデルの重みに含めるか(`encoder_source` が `None`)、出所で参照する(`encoder_source` に Hub のリポジトリかローカルのディレクトリ、`encoder_revision` にリビジョン)。参照する符号化器は `save_pretrained` が書かず、組み立てたモデルと表現の `from_pretrained` が出所から読む(`token`、`cache_dir`、`local_files_only`、`proxies` を渡す。`revision` は外のチェックポイントのリビジョンなので渡さず、符号化器は設定の `encoder_revision` で読む)。設定から作るだけでは、何もダウンロードしない。表現は、符号化器が読み込んだ重みを持つか(出所から、チェックポイントから、または `load_state_dict` で)を覚えていて、乱数の重みのままなら `encode`(したがって学習)を、出所と読み方を示す `RuntimeError` で拒む。小さな乱数の符号化器で試すときは、設定の `allow_random_encoder=True` で明示する。出所を読めないときは、出所とリビジョンを示す `OSError` に、出所に符号化器の重みの一部が欠けているときは `ValueError` になる。この守りは、設定から作ったモデル(プリセットなど)を、参照した符号化器を読まずに使う間違いを捕まえるためのもので、チェックポイントに既に入っている重みの出所は確かめない。
+
+### 予測と損失
+
+- `predict(state)` が、状態から予測への唯一の道である。ネットワークを、状態(`input_ids` か `latents`)、時刻の入力、マスク、`state_inputs` の欄で呼び、パラメータ化をその出力に当てる。目的関数とサンプラーは、ネットワークを直接呼ばない。
+- `forward` は2通りに働く。`timesteps` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timesteps` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`)を返す。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
+- 学習の位置は3種類である。詰め物(`attention_mask` が False)は、注意されず、雑音を入れず、採点しない。文脈(`labels` が `-100`、transformers の無視する印、の有効な位置)は、きれいなまま(雑音を入れない)で注意され、採点しない。そのトークンは `input_ids` から読む。目標(ほかの有効な位置)は、雑音を入れて採点し、きれいなトークンは `labels`(なければ `input_ids`)から読む。これはプロンプトと応答の学習の形である(プロンプトを `input_ids` に置き、そのラベルを `-100` にする)。文脈は、目的関数の呼び出しの `target_mask`(目標で True)として渡す。目的関数は、過程で壊した後に文脈の位置をきれいなトークンに戻し(乱数は全部の位置で引くので、引く乱数は `target_mask` によらない)、採点を目標の位置に限る。損失と指標は、目標のトークン1つあたりに正規化する(分母は有効な目標の数)。文脈をきれいに保つことが定まっているのは吸収の拡散なので、`target_mask` を実装したのは、吸収の過程の `MDLMObjective`、`D3PMObjective`、`ScoreEntropyObjective` である。一様の拡散、ガウスの拡散、ELF の目的関数は、文脈のある学習のバッチを `ValueError` で拒む(別のものを黙って学習しない)。`-100` を有効な位置に持たないバッチは `target_mask` を渡さず、以前とビット単位で同じ損失になる。`target_mask` の引数を持たない利用者の目的関数も、文脈のないバッチではそのまま動く。
+- 学習の乱数: 目的関数は、時刻と雑音を `forward` の `generator` から引く。`None` なら、装置の torch の既定の生成器から引く。`Trainer` は `forward(**batch)` を生成器なしで呼ぶので、`Trainer` の `seed`(または `transformers.set_seed`)が既定の生成器を固定し、実行が再現する。分散の実行では、各プロセスが同じ種で固定されるため、同じステップで同じ乱数を引く。プロセスごとに別の乱数にしたいとき、または `(seed, step, rank)` から作る生成器を使いたいときは、`generator` を明示して渡す(段 4 で、そのための学習の入口を用意する)。モデルの中に乱数の状態を持たせる案は採らなかった。`forward` の結果が呼んだ回数に依り、保存と再開で再現しなくなるためである。dropout は、いつも既定の生成器から引く。
+
+### 差し替え
+
+`model.swap(objective=...)` は、部品を1行で差し替える。キーワードは `process`、`parameterization`、`objective` で、部品か、その登録の設定(辞書)を渡す。新しい組み合わせを組み立ての時と同じに確かめ、設定に書き戻す。組み合わせが合わないとき(`IncompatibleComponentsError`)と、部品を設定に書けないとき(登録していないクラス、`ComponentConfigError`)は、何も変えない。登録していない部品を保存の時ではなく差し替えの時に拒むのは、設定がいつもモデルを表すようにするためである。`model.objective = ...` のような代入は、`swap` を案内する `AttributeError` になる。ネットワークを替えるときは、設定の `network` を替えて新しいモデルを作る。
 
 ```python
-import dlmkit
+import tempfile
 
-# Subpackages are imported on first access; `import dlmkit` alone is cheap.
-assert dlmkit.samplers.__name__ == "dlmkit.samplers"
+import torch
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.schedules import UniformTimeSampler
+
+config = mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+model = DiffusionLMModel(config)
+batch = torch.randint(0, 63, (4, 16))
+loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
+loss.backward()
+
+model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+assert model.config.objective["time_sampler"]["low_discrepancy"] is False
+with tempfile.TemporaryDirectory() as directory:
+    model.save_pretrained(directory)
+    reloaded = DiffusionLMModel.from_pretrained(directory)
+assert reloaded.config.objective == model.config.objective
 ```
+
+### 保存と読み込み
+
+`save_pretrained` は `config.json` と `model.safetensors` を書く。`dlmkit.models` を import した後は、`AutoModel.from_pretrained` が `DiffusionLMModel`(またはネットワークだけを保存したものならそのネットワーク)を返す。保存と読み戻しで、重みと、固定した生成器での損失はビット単位で一致する。差し替えて保存し読み戻すと、差し替えた後の部品になる。利用者の部品は、インストールした Python のパッケージの中で `@register` し、そのパッケージを import してから読み込む。`from_pretrained(..., dtype=torch.bfloat16)` は、すべての部分を bf16 で作る。
+
+### プリセット
+
+`dlmkit.models` の3つの関数が、以前の実装の `create_mdlm`、`create_sedd`、`create_elf` と同じモデルの設定を返す。モデルは `DiffusionLMModel(config)` で作る(乱数の重み、ダウンロードなし)。
+
+- `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`、`MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`、SUBS、`MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`。
+- `sedd_config(graph="absorbing")`: 時刻で条件付けた同じ大きさの DDiT を全雑音で呼び(`time_input="total_noise"`)、`LogScoreParameterization(scale_by_noise=True)`、`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`。`graph="uniform"` は、一様の拡散(`eps=1e-3`)と、雑音で尺度を変えない log-score。
+- `elf_config()`: T5-small の符号化器を `google-t5/t5-small`(リビジョン `df1b051`)で参照する `ELFRepresentationConfig`、`ELFConfig()`(ELF-B の大きさ)、`GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`、`X0Prediction`、公開の学習の値の `ELFObjective`(`mask_padding_in_denoiser=False`)。
+
+どれも、ネットワークの大きさをキーワードで、またはネットワーク、スケジュール、目的関数を丸ごと、1つ替えられる。
+
+### 以前の実装と公開の重みの読み込み
+
+- `convert_legacy_state_dict(state_dict)`: 以前の実装(v0.5.0)の状態辞書を、`DiffusionLMModel` の名前にする。ネットワークの中の名前は以前と同じなので、接頭辞だけが変わる(`denoiser.` が `network.`、`representation.` はそのまま)。`tests/golden/` の固定値の重みは、これで読む。
+- `load_published(name, weights, *, encoder=None)`: 公開の重みを、プリセットのモデルに名前を付け替えて読む。`"mdlm-owt"`(`model.safetensors`)、`"sedd-small"`(`pytorch_model.bin`、`torch.load(weights_only=True)` で読む)、`"sedd-noeos-owt"`(誰も読まない2つのスカラーを捨てる)、`"elf-b"`(`checkpoint_95085` の移動平均 `ema_params1`。`(in, out)` で保存された2つの行列は転置して読む。T5-small の符号化器は `encoder`(ローカルの写し)か、設定の出所から読む)。DDiT のファイルが持つ RoPE の周波数は、式と比べてから捨てる(ネットワークは毎回計算する)。モデルのすべてのパラメータが、形の合うテンソルをちょうど1つ受け取ることを確かめる。読み込んだモデルを `save_pretrained` すると DLMKit の名前で書くので、読み戻しに付け替えは要らない。
+
+### transformers の内部への依存
+
+transformers の文書に無い内部の振る舞いに頼る箇所と、その手当て。どれも、手当てを外すと失敗するテストがある(`tests/models/`)。
+
+| 振る舞い | 手当て | テスト |
+|---|---|---|
+| `from_pretrained` は `__init__` を `torch.device("meta")` の中で呼ぶ。部品の検査はスケジュールから数値を読む(SEDD の全雑音) | 部品の構築と検査を `torch.device("cpu")` の中で行う(部品は重みを持たない) | `test_construction_on_the_meta_device_builds_the_components_on_the_cpu` |
+| 量子化器(torchao など)は、変換するモデルの `get_input_embeddings` を呼ぶ | 組み立てたモデルは、ネットワークの `get_input_embeddings` を返す | `test_input_embeddings_are_the_networks` |
+| `post_init` は、`_no_split_modules`、`_keys_to_ignore_on_save` などを直下の子からだけ集める | ネットワークと表現を直下の子に置く | `test_properties_of_the_parts_reach_the_composed_model` |
+| 入れ子の `PreTrainedModel` は `__init__` で作られ、その `from_pretrained` の上書きは呼ばれない | 組み立てたモデルの `from_pretrained` が、各部分の `load_referenced_weights` を呼ぶ | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
+| 読み込みは、読んだパラメータの `requires_grad` を戻す | 同じ `load_referenced_weights` が、符号化器を凍結し直す | `test_the_encoder_stays_frozen_after_loading` |
+| `from_pretrained(..., output_loading_info=True)` は `(model, info)` を返す | 2つの上書きは、内部でいつも読み込みの情報を受け取り(欠けた鍵で、重みに含めた符号化器が読み込まれたかを決める)、呼び手が求めたときだけ `(model, info)` を返す | `test_loading_info_is_returned_as_transformers_returns_it` |
+| 既定の `_init_weights` は線形層と埋め込みを `N(0, 0.02^2)` で上書きし、何もしない `_init_weights` では欠けた重みが初期化されない | 各モジュールの `reset_parameters` に規則を書き、`_init_weights` はそれを呼ぶ(`transformers.initialization` の関数は、読み込んだ重みを上書きしない) | `test_fresh_networks_follow_the_initialisation_rule`、`test_weights_missing_from_a_checkpoint_follow_the_rule` |
+| transformers 5.26 は、`max_length` を持つモデルの設定の保存を拒む | ELF の上限は `max_position_embeddings` | `test_elf_bound_has_a_name_transformers_saves` |
+| 参照する符号化器の共有した埋め込みがファイルに無いと、読み込みが「壊れたチェックポイント」と記録する | 参照するときは表現の共有の対応表を空にし、`load_encoder` が共有し直す | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
+
+ネットワークを単独の `PreTrainedModel` に保つのは、組み立ての形が立ち行かなくなった時の退き先でもある(ネットワークだけを保存し、部品を別に持つ形に移れる)。これらは transformers 5.18.0(torch 2.7.0)と 5.26.0(torch 2.15.0)で確かめた。
 
 ## 4. サンプラー
 
@@ -152,7 +253,7 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 
 ## 5. 公開モデルの移植
 
-状態: 未実装
+状態: 未実装(LLaDA と Dream は段 5。以前の実装で検証した MDLM、SEDD、ELF-B の公開の重みは、3 節の `load_published` で読む)
 
 公開されている拡散言語モデルは、配布元のコード(remote code)を動かさずに、DLMKit の側で書いたネットワークが、公開の safetensors を直接読む。
 
@@ -197,8 +298,15 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 - 型を `AutoConfig` / `AutoModel` に登録する処理は、それを必要とするサブパッケージの import の時に行う。
 - 上流のライブラリ(transformers、huggingface_hub)の仕組みは、そのまま使う。上流より厳しい検査を足さない。
 
+```python
+import dlmkit
+
+# Subpackages are imported on first access; `import dlmkit` alone is cheap.
+assert dlmkit.samplers.__name__ == "dlmkit.samplers"
+```
+
 ## 10. 以前の実装の出力との一致
 
-状態: 固定値は用意済み。比べる実装は未実装
+状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーは未実装(段 3)
 
-以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準は `docs/validation.md` にある。
+以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準、確かめた記録は `docs/validation.md` にある。段 2 では、小さなモデルの 12 通りすべてで、ネットワークの生の出力、予測、表現、損失と指標がビット単位で一致し、公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)でも、ネットワークの出力と予測がビット単位で一致した。

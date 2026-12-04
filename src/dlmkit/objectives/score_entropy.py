@@ -24,7 +24,14 @@ from dlmkit.functional.interpolating import (
     score_entropy,
     score_entropy_from_log_score,
 )
-from dlmkit.objectives.base import DenoisingModel, Objective
+from dlmkit.objectives.base import (
+    DenoisingModel,
+    Objective,
+    check_target_mask,
+    keep_context,
+    reject_target_mask,
+    scored_positions,
+)
 from dlmkit.protocols import (
     HasInterpolatingMarginal,
     HasMaskingSchedule,
@@ -207,6 +214,7 @@ class ScoreEntropyObjective(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         """Return the loss with metrics ``diffusion_loss`` (nats / token) and
         ``diffusion_loss_bits``.
@@ -218,6 +226,10 @@ class ScoreEntropyObjective(Objective):
                 token; under masked diffusion no valid position may hold the
                 mask token.
             attention_mask: ``[B, L]`` bool, True at valid positions.
+            target_mask: ``[B, L]`` bool, False at context positions, which
+                are kept clean, attended to and not scored (masked diffusion
+                only; uniform diffusion raises ``ValueError``); the loss and the
+                metrics are then per scored (valid target) token.
             generator: Random number generator for the times and the
                 corruption, drawn in the order of ``MDLMObjective``; dropout
                 in the denoiser draws from the global random state.
@@ -231,11 +243,22 @@ class ScoreEntropyObjective(Objective):
                 a NaN or ``+inf`` where it is read.
         """
         x0 = input_ids
+        check_target_mask(target_mask, x0)
         # The model checked the process against `requires` when it was assembled.
         process = cast(HasInterpolatingMarginal, model.process)
-        num_tokens = x0.numel() if attention_mask is None else int(attention_mask.sum())
+        if not satisfies(process, HasMaskingSchedule):
+            reject_target_mask(
+                self,
+                target_mask,
+                "under uniform diffusion a clean context position is still read "
+                "by the loss and a kept-clean position is not a state of the "
+                "process",
+            )
+        scored = scored_positions(attention_mask, target_mask)
+        num_tokens = x0.numel() if scored is None else int(scored.sum())
         if num_tokens == 0:
-            raise ValueError("the batch has no valid token")
+            what = "valid token" if target_mask is None else "valid target token"
+            raise ValueError(f"the batch has no {what}")
         if satisfies(process, HasMaskingSchedule):
             is_mask = x0 == process.mask_token_id
             if attention_mask is not None:
@@ -251,6 +274,7 @@ class ScoreEntropyObjective(Objective):
         state = model.process.corrupt(
             x0, t, attention_mask=attention_mask, generator=generator
         ).state
+        state = keep_context(state, x0, target_mask)
         prediction = model.predict(state)
         log_probs = (
             prediction.log_score
@@ -282,7 +306,7 @@ class ScoreEntropyObjective(Objective):
             schedule.one_minus_alpha(t64).to(dtype),
             schedule.alpha_prime(t64).to(dtype),
             log_pi,
-            attention_mask,
+            scored,
         )
         loss = values.sum() / num_tokens
         diffusion_loss = loss.detach()

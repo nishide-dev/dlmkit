@@ -15,7 +15,11 @@ from dlmkit.functional.gaussian import (
     sample_elf_guidance_scale,
     sample_logit_normal,
 )
-from dlmkit.objectives.base import DenoisingModel, Objective
+from dlmkit.objectives.base import (
+    DenoisingModel,
+    Objective,
+    reject_target_mask,
+)
 from dlmkit.parameterizations.x0 import X0Prediction
 from dlmkit.protocols import (
     HasEncodingWithMask,
@@ -293,6 +297,7 @@ class ELFObjective(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         """Return the loss with its metrics (see the class).
 
@@ -303,10 +308,16 @@ class ELFObjective(Objective):
                 token.
             attention_mask: ``[B, L]`` bool, True at valid positions.
             generator: Random number generator for every draw.
+            target_mask: Not supported: a target mask raises ``ValueError``.
 
         Raises:
             ValueError: If the batch has no valid token.
         """
+        reject_target_mask(
+            self,
+            target_mask,
+            "keeping a context clean in the encoder's space is not implemented",
+        )
         valid = (
             torch.ones_like(input_ids, dtype=torch.bool)
             if attention_mask is None

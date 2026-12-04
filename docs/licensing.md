@@ -52,6 +52,24 @@ LLaDA のネットワークのコードにはライセンスの記載が無い�
 | `google-research/google-research` の `d3pm/`(GitHub) | `90d8da31512e2945f3b4d3a04c02e4419333ad44` | Apache-2.0 | `d3pm/text/diffusion.py`(一部) |
 | `lillian039/ELF`(GitHub、枝 `pytorch_elf`) | `b29d8833609e9ab7f67cd9da39435ac5cea04837` | MIT | `src/train_step.py`、`src/modules/model.py` ほか |
 
+## ネットワークと表現の出典
+
+`dlmkit.models` のネットワーク(`DDiTModel`、`TransformerModel`、`ELFModel`)と表現(`EmbeddingRepresentation`、`ELFRepresentation`)の中のモジュールは、以前の実装(v0.5.0、このプロジェクト自身のコード)の `backbones`、`denoisers`、`representations`、`hf` から移した。それを `PreTrainedModel` にする殻は、このプロジェクトで書いた。公開の重みの名前の対応(`dlmkit.models.conversion`)は、以前の実装の読み込みの表から移した。その表は、公開のファイルの名前と形から書かれている。
+
+| 部品 | 論文と、元にした記述 |
+|---|---|
+| `DDiTModel` | Peebles & Xie (2023), "Scalable Diffusion Models with Transformers"(adaLN-Zero)。Su et al. (2021), "RoFormer"(RoPE)。形とパラメータの名前は MDLM(Sahoo et al., 2024)と SEDD(Lou et al., 2024)の参考実装の DiT に合わせた(以前の実装が、上の表の参考実装を読んで記述から書いた) |
+| `TransformerModel` | 同じ2つの論文と、Vaswani et al. (2017)、Ho et al. (2020) の時刻の正弦波の特徴 |
+| `ELFModel`、`ELFRepresentation` | Hu et al. (2026), "ELF: Embedded Language Flows"。以前の実装は、論文の記述と公開の重みの名前、形、数から書き、慣習を配布元の PyTorch のコード(上の表の `lillian039/ELF`)を文として読んで確かめた。T5 の符号化器は transformers の `T5EncoderModel` を使う |
+| `EmbeddingRepresentation` | Li et al. (2022), "Diffusion-LM Improves Controllable Text Generation" |
+
+## 段 2 で読んだもの
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| transformers(5.26.0、5.18.0) | `modeling_utils.py` の `post_init`、`initialize_weights`、`_init_weights`、`tie_weights`、`get_input_embeddings`、`_from_config`。`configuration_utils.py` の入れ子の設定と `to_diff_dict`、生成の引数の検査。`initialization.py`。`models/auto` の登録と `from_config`。`models/t5/modeling_t5.py` の `T5EncoderModel` の共有する重み | Apache-2.0 | リポジトリの `LICENSE` |
+| 公開の重み(上の表と下の表の5つ) | safetensors のヘッダーと、`pytorch_model.bin` と ELF-B のチェックポイントのテンソルの名前(`torch.load(weights_only=True)` で読んだ。配布元のコードは読んでいない)。T5-small の `config.json` | 下の表 | 下の表 |
+
 ## 以前の実装との比較に使う公開の重み
 
 `tests/golden/published/manifest.json` は、以前の実装(v0.5.0)が次の公開の重みで計算した出力を記録する。重みと、出力のテンソルは、リポジトリに入れず、配布しない。マニフェストには、ファイルの出所と SHA-256、入力のトークン、出力の要約(argmax のトークン、いくつかの値、サンプルのトークン)だけを書く。ライセンスは、以前の実装が重みを読み込むときに確かめて記録したものである。T5-small だけは、この作業で確かめた。

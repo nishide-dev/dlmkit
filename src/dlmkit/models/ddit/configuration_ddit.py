@@ -1,0 +1,84 @@
+"""The configuration of the DDiT network."""
+
+from typing import Any, ClassVar
+
+from transformers import PreTrainedConfig
+
+from dlmkit._validation import positive_int
+from dlmkit.models._config import check_widths
+
+
+class DDiTConfig(PreTrainedConfig):
+    """The configuration of :class:`~dlmkit.models.DDiTModel`.
+
+    The network has the shape of the DiT shared by the MDLM and SEDD reference
+    implementations (Sahoo et al., 2024; Lou et al., 2024). The defaults are
+    the size of their OpenWebText models (GPT-2's vocabulary and the mask
+    token).
+
+    Args:
+        vocab_size: Number of token ids, the mask token included; the network
+            reads tokens and returns logits over them. Ignored (stored as
+            ``None``) when ``embedding_dim`` is given.
+        embedding_dim: Width ``D`` of a continuous state. When given, the
+            network reads continuous states ``[B, L, D]`` through an input
+            projection and returns ``[B, L, D]`` (Gaussian embedding
+            diffusion); otherwise it reads tokens.
+        hidden_size: Width ``H``; divisible by ``num_heads``, with an even
+            per-head dimension (required by the rotary embedding).
+        num_layers: Number of blocks.
+        num_heads: Number of attention heads.
+        cond_dim: Width of the time condition.
+        dropout: Dropout rate on the output of each residual branch, in
+            ``[0, 1]``.
+        time_conditioning: If False (the MDLM setting), the time input is
+            replaced by 0, so the modulation is a learned constant.
+        **kwargs: The arguments of ``PreTrainedConfig``.
+
+    Raises:
+        TypeError: If a width is not an integer.
+        ValueError: If a width is below 1, ``hidden_size`` is not divisible by
+            ``num_heads``, the per-head dimension is odd, or ``dropout`` is
+            outside ``[0, 1]``.
+    """
+
+    model_type = "dlmkit_ddit"
+    attribute_map: ClassVar[dict[str, str]] = {
+        "num_hidden_layers": "num_layers",
+        "num_attention_heads": "num_heads",
+    }
+
+    def __init__(
+        self,
+        vocab_size: int | None = 50258,
+        embedding_dim: int | None = None,
+        hidden_size: int = 768,
+        num_layers: int = 12,
+        num_heads: int = 12,
+        cond_dim: int = 128,
+        dropout: float = 0.1,
+        time_conditioning: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        widths = check_widths(
+            vocab_size=vocab_size,
+            embedding_dim=embedding_dim,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            num_heads=num_heads,
+            dropout=dropout,
+        )
+        self.vocab_size = widths.vocab_size
+        self.embedding_dim = widths.embedding_dim
+        self.hidden_size = widths.hidden_size
+        self.num_layers = widths.num_layers
+        self.num_heads = widths.num_heads
+        self.cond_dim = positive_int("cond_dim", cond_dim)
+        self.dropout = widths.dropout
+        if not isinstance(time_conditioning, bool):
+            raise TypeError(
+                f"time_conditioning must be a bool, got {time_conditioning!r}"
+            )
+        self.time_conditioning = time_conditioning
+        kwargs.setdefault("tie_word_embeddings", False)
+        super().__init__(**kwargs)

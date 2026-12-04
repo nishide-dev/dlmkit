@@ -1,5 +1,6 @@
 """The base class of objectives, and what an objective needs of the model."""
 
+import dataclasses
 from abc import ABC, abstractmethod
 from typing import Protocol
 
@@ -118,6 +119,7 @@ class Objective(Component, nn.Module, ABC):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         """Return the loss of ``model`` on a batch of clean token sequences.
 
@@ -125,8 +127,70 @@ class Objective(Component, nn.Module, ABC):
             model: The model being trained (see :class:`DenoisingModel`).
             input_ids: Clean token ids, ``[B, L]`` long.
             attention_mask: ``[B, L]`` bool, True at valid (non-padding)
-                positions; ``None`` when every position is valid.
+                positions; ``None`` when every position is valid. An invalid
+                position is not attended to, not noised and not scored.
             generator: Random number generator for the times and the
                 corruption. It does not control dropout in the network, which
                 draws from the global random state.
+            target_mask: ``[B, L]`` bool, True at the positions to generate
+                (the targets), False at the context: a valid context position
+                is kept clean (never noised), is attended to, and is not
+                scored. ``None`` makes every valid position a target. An
+                objective that cannot keep a context clean raises
+                ``ValueError`` for a target mask (see
+                :func:`reject_target_mask`); the losses are normalised per
+                scored (valid target) token.
         """
+
+
+def check_target_mask(target_mask: Tensor | None, input_ids: Tensor) -> None:
+    """Raise ``TypeError`` or ``ValueError`` for a target mask that is not a
+    ``torch.bool`` tensor of the shape of ``input_ids``."""
+    if target_mask is None:
+        return
+    if not isinstance(target_mask, Tensor) or target_mask.dtype != torch.bool:
+        raise TypeError("target_mask must be a torch.bool tensor")
+    if target_mask.shape != input_ids.shape:
+        raise ValueError(
+            f"target_mask must have the shape of input_ids {list(input_ids.shape)}, "
+            f"got {list(target_mask.shape)}"
+        )
+
+
+def scored_positions(
+    attention_mask: Tensor | None, target_mask: Tensor | None
+) -> Tensor | None:
+    """The positions a loss scores: valid and targets (``None``: every one)."""
+    if target_mask is None:
+        return attention_mask
+    if attention_mask is None:
+        return target_mask
+    return attention_mask & target_mask
+
+
+def keep_context(
+    state: DiffusionState, x0: Tensor, target_mask: Tensor | None
+) -> DiffusionState:
+    """``state`` with the context positions (``target_mask`` False) restored to
+    the clean tokens ``x0``. The corruption is drawn for every position first,
+    so the random numbers drawn do not depend on the target mask."""
+    if target_mask is None:
+        return state
+    return dataclasses.replace(state, x=torch.where(target_mask, state.x, x0))
+
+
+def reject_target_mask(objective: object, target_mask: Tensor | None, why: str) -> None:
+    """Raise ``ValueError`` when an objective that cannot keep a context clean
+    is given a target mask.
+
+    Args:
+        objective: The objective (for the message).
+        target_mask: The target mask, or ``None`` (accepted).
+        why: Why the objective cannot keep a context clean.
+    """
+    if target_mask is not None:
+        raise ValueError(
+            f"{type(objective).__name__} does not support a target mask (context "
+            f"positions kept clean, labels of -100): {why}. Train it on batches "
+            "whose every valid position is a target"
+        )

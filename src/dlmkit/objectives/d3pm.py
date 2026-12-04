@@ -15,7 +15,14 @@ from dlmkit._family import check_interpolating_components, check_prior_log_probs
 from dlmkit._validation import nonnegative_finite, positive_int
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import posterior_kl, prior_kl
-from dlmkit.objectives.base import DenoisingModel, Objective
+from dlmkit.objectives.base import (
+    DenoisingModel,
+    Objective,
+    check_target_mask,
+    keep_context,
+    reject_target_mask,
+    scored_positions,
+)
 from dlmkit.protocols import (
     HasInterpolatingMarginal,
     HasMaskingSchedule,
@@ -205,6 +212,7 @@ class D3PMObjective(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         """Return the loss with metrics ``nll_bound``, ``bpc`` and ``aux_ce``.
 
@@ -215,6 +223,10 @@ class D3PMObjective(Objective):
                 token; under masked diffusion no valid position may hold the
                 mask token.
             attention_mask: ``[B, L]`` bool, True at valid positions.
+            target_mask: ``[B, L]`` bool, False at context positions, which
+                are kept clean, attended to and not scored (masked diffusion
+                only; uniform diffusion raises ``ValueError``); the loss and the
+                metrics are then per scored (valid target) token.
             generator: Random number generator for the times and the
                 corruption; dropout in the denoiser draws from the global
                 random state.
@@ -226,11 +238,22 @@ class D3PMObjective(Objective):
                 breaks the support rules of the family (the note, 3.6).
         """
         x0 = input_ids
+        check_target_mask(target_mask, x0)
         # The model checked the process against `requires` when it was assembled.
         process = cast(HasInterpolatingMarginal, model.process)
-        num_tokens = x0.numel() if attention_mask is None else int(attention_mask.sum())
+        if not satisfies(process, HasMaskingSchedule):
+            reject_target_mask(
+                self,
+                target_mask,
+                "under uniform diffusion a clean context position is still read "
+                "by the loss and a kept-clean position is not a state of the "
+                "process",
+            )
+        scored = scored_positions(attention_mask, target_mask)
+        num_tokens = x0.numel() if scored is None else int(scored.sum())
         if num_tokens == 0:
-            raise ValueError("the batch has no valid token")
+            what = "valid token" if target_mask is None else "valid target token"
+            raise ValueError(f"the batch has no {what}")
         if satisfies(process, HasMaskingSchedule):
             is_mask = x0 == process.mask_token_id
             if attention_mask is not None:
@@ -242,6 +265,7 @@ class D3PMObjective(Objective):
         state = model.process.corrupt(
             x0, t, attention_mask=attention_mask, generator=generator
         ).state
+        state = keep_context(state, x0, target_mask)
         log_probs = model.predict(state).log_probs
         assert log_probs is not None  # `requires_prediction`; predict checks it
         dtype = log_probs.dtype
@@ -274,7 +298,7 @@ class D3PMObjective(Objective):
             state.x,
             *(value.to(dtype) for value in sched),
             log_pi,
-            attention_mask,
+            scored,
         )
         end = torch.ones_like(t64)
         prior = prior_kl(
@@ -282,10 +306,10 @@ class D3PMObjective(Objective):
             schedule.alpha(end).to(pi_dtype),
             schedule.one_minus_alpha(end).to(pi_dtype),
             log_pi,
-            attention_mask,
+            scored,
         )
         bound = (prior.to(dtype) + self.num_steps * kl).sum() / num_tokens
-        aux = _cross_entropy(log_probs, x0, state.x, log_pi, attention_mask)
+        aux = _cross_entropy(log_probs, x0, state.x, log_pi, scored)
         aux = aux.sum() / num_tokens
         # With lambda = 0 the term is left out, not multiplied by 0: a
         # prediction with exactly zero probability on a clean token makes the
