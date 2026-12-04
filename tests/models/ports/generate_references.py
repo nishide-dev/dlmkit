@@ -7,8 +7,13 @@ their weights (``trust_remote_code``), which DLMKit itself never does. Run it
 in a throwaway environment with the publisher's pinned transformers, after
 reading that code, offline, without credentials in the environment:
 
-- LLaDA: transformers 4.38.2 (the version the publisher's README names);
-- Dream: transformers 4.46.2 (the version in the published ``config.json``);
+- LLaDA (8B Base and Instruct, 1.5): transformers 4.38.2 (the version the
+  publisher's README names);
+- Dream (v0 Base and Instruct): transformers 4.46.2 (the version in the
+  published ``config.json``);
+- DiffuCoder: transformers at commit
+  ``acdbe627e323dbc822f21499fead789b439cf45b`` (the version the publisher's
+  GitHub repository ``apple/ml-diffucoder`` pins in its ``setup.py``);
 - both: the torch release of this repository's lock file, so that the GPU
   kernels on both sides of the comparison are the same.
 
@@ -44,6 +49,13 @@ import torch
 from transformers import AutoModel, AutoTokenizer
 
 MODELS: dict[str, dict[str, Any]] = {
+    "llada-8b-base": {
+        "repository": "GSAI-ML/LLaDA-8B-Base",
+        "revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+        "mask_token_id": 126336,
+        "pad_token_id": 126081,
+        "family": "llada",
+    },
     "llada-8b-instruct": {
         "repository": "GSAI-ML/LLaDA-8B-Instruct",
         "revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07",
@@ -51,11 +63,33 @@ MODELS: dict[str, dict[str, Any]] = {
         "pad_token_id": 126081,
         "family": "llada",
     },
+    "llada-1.5": {
+        "repository": "GSAI-ML/LLaDA-1.5",
+        "revision": "84346fd91ba60252d260022201ad6fc5a3468fb2",
+        "mask_token_id": 126336,
+        "pad_token_id": 126081,
+        "family": "llada",
+    },
+    "dream-v0-base-7b": {
+        "repository": "Dream-org/Dream-v0-Base-7B",
+        "revision": "6572adb5535263e4d1a337b56942ba48b6dee2a9",
+        "mask_token_id": 151666,
+        "pad_token_id": 151643,
+        "family": "dream",
+    },
     "dream-v0-instruct-7b": {
         "repository": "Dream-org/Dream-v0-Instruct-7B",
         "revision": "05334cb9faaf763692dcf9d8737c642be2b2a6ae",
         "mask_token_id": 151666,
         "pad_token_id": 151643,
+        "family": "dream",
+    },
+    "diffucoder-7b-cpgrpo": {
+        "repository": "apple/DiffuCoder-7B-cpGRPO",
+        "revision": "98bc42bfd871eeec92fd0a8439ab34f75b405204",
+        "mask_token_id": 151666,
+        # The tokenizer's padding token, <|dlm_pad|>.
+        "pad_token_id": 151667,
         "family": "dream",
     },
 }

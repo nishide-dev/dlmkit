@@ -101,6 +101,23 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 
 テストは、Diffusers の `LLaDA2Pipeline` と組み込みのスケジューラーをそのまま動かし、harness の `simple_evaluate` を、テストの中で定義した小さな課題で動かす。どちらのコードもリポジトリには入れない。
 
+## ネットワークを共有する公開モデル(LLaDA 1.5、DiffuCoder、Base の重み)で読んだもの
+
+LLaDA 1.5 と DiffuCoder は、既存の移植のネットワークをそのまま使うので、新しいネットワークのコードは書いていない。足したのは、`PORTS` の名前、プリセット `diffucoder_config`(既存の `DreamSampler` の設定を変えたもの)、参照の記録とテストだけである。配布元のコードは、ファイルを既に読んだ兄弟のモデルのものと比べ(git の blob の id と差分)、違う箇所だけを読んだ。配布元のコードを動かしたのは、比較の参照の出力を作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。読んだのは 2026 年 12 月 4 日である。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| LLaDA 1.5 の重みのリポジトリ(`GSAI-ML/LLaDA-1.5`、リビジョン `84346fd`) | `config.json`、safetensors、`README.md`(モデルカード)、`generation_config.json`、トークナイザーのファイル。`modeling_llada.py` は LLaDA-8B-Instruct と同じ blob、`configuration_llada.py` は最後の改行だけが違う(差分を読んだ) | MIT | Hub の API の `cardData.license` とモデルカード |
+| LLaDA 1.5 の GitHub(`ML-GSAI/LLaDA-1.5`、コミット `70d7b73`) | `README.md`(推論は LLaDA-8B-Instruct の `generate.py` を使うとの記述)。リポジトリには README と画像だけがある | GitHub の API はライセンスを示していない | GitHub の API の応答 |
+| LLaDA-8B-Base の重み(`GSAI-ML/LLaDA-8B-Base`、リビジョン `0f2787f`) | safetensors、`README.md`、トークナイザーのファイル。`modeling_llada.py`、`configuration_llada.py`、`config.json` は Instruct と同じ blob | MIT | Hub の API の `cardData.license` |
+| Dream-v0-Base-7B の重み(`Dream-org/Dream-v0-Base-7B`、リビジョン `6572adb`) | safetensors、`README.md`、`generation_config.json`。`modeling_dream.py`、`configuration_dream.py`、`generation_utils.py`、トークナイザーのファイルは Instruct と同じ blob | Apache-2.0 | Hub の API の `cardData.license` |
+| DiffuCoder の重みのリポジトリ(`apple/DiffuCoder-7B-Base` の `a2c3305`、`-Instruct` の `4fdd458`、`-cpGRPO` の `98bc42b`) | `config.json`、`generation_config.json`、`README.md`、トークナイザーのファイルと `chat_template.jinja`、safetensors の頭(Base は float16、ほかは bf16)。重みは cpGRPO だけをダウンロードした。`modeling_dream.py`、`configuration_dream.py`、`tokenization_dream.py` は Dream と同じ blob。`generation_utils.py` は Dream との差分(3 か所)を読んだ。`training_args.bin`(pickle)は開いていない | 重みは `apple-amlr`(Apple Machine Learning Research Model License)。コードのファイルは先頭に Dream の Apache-2.0 の記載がある | Hub の API の `cardData.license`、ファイルの先頭の記載 |
+| DiffuCoder の GitHub(`apple/ml-diffucoder`、コミット `9f34510`) | `README.md`(推論の例と勧める設定)、`inference_demo.py`、`setup.py`(固定した transformers のコミット `acdbe627`)、`LICENSE` | Apple のサンプルコードのライセンス(`LICENSE`。GitHub の API は `NOASSERTION`) | リポジトリの `LICENSE` |
+| Apple Machine Learning Research Model License の本文 | 全文 | — | DiffuCoder のリポジトリには本文が無いので、同じ名前のライセンスを置く Apple の別のリポジトリ(`apple/ml-fastvlm` の `LICENSE_MODEL`)で読んだ |
+| transformers(コミット `acdbe627e323dbc822f21499fead789b439cf45b`、4.52.0.dev0) | DiffuCoder の参照の環境に入れただけで、コードは読んでいない | Apache-2.0 | リポジトリの `LICENSE` |
+
+DiffuCoder の重みのライセンス(`apple-amlr`)は、使用を非商用の科学研究(実験、分析、試験)に限り、重みとその派生物(重みの変更、再学習、微調整で作ったもの)を配布するときは本文の写しと帰属の表示を求める。DLMKit は重みを配布せず、DiffuCoder のコードも含まない。参照のファイル(`tests/models/ports/references/diffucoder-7b-cpgrpo.*`)は、配布元のネットワークが出したロジットの要約と生成のトークンだけで、重みも派生のモデルも含まない。重みを読んで使う利用者は、このライセンスに従う(研究の目的に限る)。DLMKit の Apache-2.0 とは別の条件である。
+
 ## エコシステムとの対応(architecture.md の 11 節)で読んだもの
 
 名前、署名、既定値と振る舞いを確かめるためだけに読んだ。コードは取り込んでいない。

@@ -2,6 +2,8 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
 
 ## Added
 
+- `load_published` reads four more published models into the existing ports: `llada-1.5` (`GSAI-ML/LLaDA-1.5`, LLaDA's network) and `diffucoder-7b-base`, `diffucoder-7b-instruct`, `diffucoder-7b-cpgrpo` (`apple/DiffuCoder-7B-*`, Dream's network), each pinned to a full commit of its repository. Their network code is the same file as that of the port's sibling and their `config.json` differs from the sibling's only in fields the converter ignores.
+- The preset `diffucoder_config()`: the model of `dream_config()` with the default sampler `DreamSampler(eps=1e-12)`. DiffuCoder's copy of Dream's routine `diffusion_generate` ends its time grid at `1e-12` whatever `eps` it is given; this is the only change of behaviour from Dream's routine.
 - Three evaluation tasks, each tied to a named convention of the literature (`docs/architecture.md`, section 7):
   - `sudoku_4x4_prompted` (`Sudoku4x4Prompted`): 4 x 4 Sudoku as zero-shot prompt completion in the convention of d1 (Zhao et al., 2025, arXiv:2504.12216): the puzzle in a fixed instruction through the chat template, the answer string read from the generated text, and the share of empty cells filled correctly, pooled over puzzles. `training_pairs(exclude=...)` gives prompt and completion texts for fine-tuning without the test puzzles.
   - `countdown_prompted` (`CountdownPrompted`): Countdown with three numbers in the same convention; the last `\boxed{...}` expression must use each number once and equal the target. The expression is evaluated without `eval`.
@@ -32,6 +34,7 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
 - `ComponentConfigError` can be imported from `dlmkit.exceptions`; `dlmkit.registry.ComponentConfigError` is the same class.
 - A section of `docs/architecture.md` on how DLMKit's names and shapes correspond to transformers, Diffusers, Lightning and torch (in Japanese).
 
+
 ## Changed
 
 - `SoftmaxParameterization` computes `log_probs` when it is first read (`SoftmaxPrediction`); `LLaDASampler` and `DreamSampler`, which read only `logits`, no longer allocate a float32 tensor of the batch, the length and the vocabulary at every step (9 GiB for LLaDA at 32 rows of about 600 tokens, which ran out of memory on a 48 GiB GPU). `Prediction.has(field)` tells whether a field is available without computing it; `model.predict` checks `provides` with it.
@@ -57,6 +60,8 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
   differences within rounding (float32 on the CPU; the bfloat16
   comparison on a GPU is not yet run). Recorded in
   `docs/validation.md`.
+- The Base weights `GSAI-ML/LLaDA-8B-Base` and `Dream-org/Dream-v0-Base-7B`, configured in 0.1.0 but not checked, and the new `GSAI-ML/LLaDA-1.5` and `apple/DiffuCoder-7B-cpGRPO`, were downloaded and checked against the publishers' networks and routines run with their pinned transformers versions: see `docs/validation.md` for the inputs, environments and results. `diffucoder-7b-base` and `diffucoder-7b-instruct` were compared by files only (same network code, configuration differing in ignored fields); their weights were not downloaded.
+- The opt-in real-weight tests (marker `published_ports`) now cover six models; with `DLMKIT_PORT_WEIGHTS` set, each of them must be present.
 
 ## Known limitations
 
@@ -74,6 +79,7 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
   tokens.
 - Only the 8B Instruct weights were compared with the publisher's network;
   the 3B and 14B models and the three Base models are unverified.
+- DiffuCoder's weights are under the Apple Machine Learning Research Model License (non-commercial research only). DLMKit does not distribute weights; users of these weights follow that licence.
 
 ## Compatibility
 

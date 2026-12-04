@@ -196,6 +196,7 @@ PUBLIC = {
         "TransformerConfig",
         "TransformerModel",
         "convert_legacy_state_dict",
+        "diffucoder_config",
         "dream_config",
         "elf_config",
         "llada_config",
