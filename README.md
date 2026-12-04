@@ -2,9 +2,8 @@
 
 [日本語](docs/README-ja.md)
 
-DLMKit is being built as a PyTorch library for research on diffusion language
-models, discrete (masked, uniform) and continuous (Gaussian, embedding-space)
-alike. A model is assembled from components (a forward process, a network, a
+DLMKit is a PyTorch library for research on diffusion language models,
+discrete (masked, uniform) and continuous (Gaussian, embedding-space) alike. A model is assembled from components (a forward process, a network, a
 parameterization, an objective), so that one component can be swapped in one
 line while the rest stays fixed. The library is built on the Hugging Face
 ecosystem: every part that holds weights is a transformers `PreTrainedModel`,
@@ -14,8 +13,9 @@ load through the same entry point.
 
 ## Status
 
-Pre-alpha; nothing has been released yet (the first release will be 0.1.0).
-What is implemented:
+Alpha. 0.1.0 is the first release
+([release notes](docs/releases/v0.1.0.md)); the API may still change in later
+0.x releases. What it contains:
 
 - The mathematics as pure functions (`dlmkit.functional`) and the components
   without weights: forward processes (`dlmkit.processes`), noise schedules and
@@ -78,13 +78,13 @@ The [roadmap](docs/roadmap.md) lists the stages and
 
 ## Installation
 
-DLMKit needs Python 3.11 or later. It is not on a package index yet: install
-it from the Git repository (append `@<commit or tag>` to the URL to pin a
-version).
+DLMKit needs Python 3.11 or later. It is not on a package index: install it
+from the Git repository, at a release tag such as `v0.1.0` (or another tag or
+commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.0"
 ```
 
 The required dependencies are torch, transformers, safetensors and

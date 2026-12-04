@@ -21,6 +21,8 @@ SECTIONS = (
     "Added",
     "Changed",
     "Fixed",
+    "Supported versions",
+    "Validation",
     "Known limitations",
     "Compatibility",
 )

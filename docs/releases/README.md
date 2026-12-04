@@ -7,6 +7,7 @@
 | 版 | ノート |
 |---|---|
 | (未リリース) | [unreleased.md](unreleased.md) |
+| 0.1.0 | [v0.1.0.md](v0.1.0.md) |
 
 `unreleased.md` は、最後のリリースの後に `main` に入った変更を、次のリリースまで書きためるファイルである。リリースの直後は、次の1段落だけから始める(`<版>` は出したばかりの版)。節は、変更を書き足すときに足す。
 
@@ -26,6 +27,8 @@ Changes on `main` since DLMKit <版> that no release contains yet. At the next r
 | `## Added` | 追加したもの |
 | `## Changed` | 振る舞いの変わったもの |
 | `## Fixed` | 直した不具合。何が起きていたかを書く |
+| `## Supported versions` | 対応する Python と依存の版、CI で確かめる版 |
+| `## Validation` | 何をどう確かめたか(比べたもの、環境、CI か手元か、日付)と、確かめていないこと。`docs/validation.md` の記録から取り、強めも弱めもしない |
 | `## Known limitations` | その版で分かっている制約と不具合 |
 | `## Compatibility` | 以前の版から移るときに影響するもの(保存したモデル、公開する名前、設定) |
 
@@ -54,5 +57,5 @@ Changes on `main` since DLMKit <版> that no release contains yet. At the next r
 最初の公開の前に、次を済ませる。
 
 - [ ] **CI を、共有の機械のセルフホストのランナーから移す。** GitHub ホストのランナーか、隔離した使い捨てのランナーに移し、外部からの PR のコードが共有の機械で決して動かないようにする。今の `ci.yml` と `release.yml` は、共有の機械のセルフホストのランナー(ラベル `dlmkit-ci`)で動く。
-- [ ] **ワークフローのアクションを、コミットの SHA で固定する。** `actions/checkout` と `astral-sh/setup-uv` を、版のタグではなく完全なコミットの SHA で書き、版をコメントに残す。タグは付け替えられるためである。
+- [x] **ワークフローのアクションを、コミットの SHA で固定する。** `actions/checkout` と `astral-sh/setup-uv` を、版のタグではなく完全なコミットの SHA で書き、版をコメントに残す。タグは付け替えられるためである。
 - [ ] 追跡するファイル、Issue、PR に、内部の作業の記録とマシンに固有のものが無いことを確かめる。
