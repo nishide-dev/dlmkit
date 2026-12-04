@@ -13,4 +13,9 @@
 - ライブラリの機能。複数の実験で使うものは `src/dlmkit/` に入れる。
 - データセットや重みそのもの。Hub の ID とリビジョンで指す。`data/` と `outputs/` は git の管理外である。
 
-まだ実験は無い。
+## 置いてあるもの
+
+| スクリプト | 内容 | 結果 |
+|---|---|---|
+| `elf_bf16_unembedding.py` | ELF の射影と頭を bf16 で計算することが、unembedding の選ぶトークンに与える影響(小さな乱数のモデルと、手元にあれば公開の ELF-B の重み) | `docs/results/elf-bf16-unembedding.json` |
+| `bitsandbytes_check.py` | bitsandbytes の 8 bit と 4 bit の読み込みと、4 bit の上の LoRA の1ステップ(GPU 1枚で手で動かす) | `docs/results/bitsandbytes-check.json` |

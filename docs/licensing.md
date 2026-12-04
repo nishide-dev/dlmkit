@@ -112,6 +112,17 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 | `GaussianODESampler` | Song et al. (2021) の確率流の ODE。Karras et al. (2022) の Algorithm 1(Heun)。Lipman et al. (2023) |
 | `ELFSampler` | Hu et al. (2026), "ELF: Embedded Language Flows" |
 
+## 段 4 で読んだもの
+
+`dlmkit.training` の Lightning のモジュール、`EMACallback`、`Muon` と `muon_param_groups` は、以前の実装(v0.5.0、このプロジェクト自身のコード)の `lightning` パッケージから移した。ルートの `conftest.py` の extra のテストの見張りは、以前の実装のリポジトリのルートの `conftest.py` を簡単にしたものである。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| transformers(5.26.0) | `trainer.py` の学習のループ(`on_step_begin` を呼ぶ位置、勾配の累積)と `accepts_loss_kwargs` / `num_items_in_batch` の扱い、`trainer_callback.py` | Apache-2.0 | リポジトリの `LICENSE` |
+| accelerate(1.16.0) | `big_modeling.py` の `dispatch_model`、`hooks.py` の `AlignDevicesHook` と `remove_hook_from_module`、`utils/operations.py` の `send_to_device` | Apache-2.0 | リポジトリの `LICENSE` |
+| Lightning(2.6.6) | `loops/fit_loop.py`(評価のモードのモジュールの警告と、フックの順序)、`fabric/plugins/environments/slurm.py` の警告 | Apache-2.0 | リポジトリの `LICENSE` |
+| pytest-xdist(3.8.0) | `remote.py` と `dsession.py` の、収集の報告を制御のプロセスに送る扱い | MIT | リポジトリの `LICENSE` |
+
 ## 以前の実装との比較に使う公開の重み
 
 `tests/golden/published/manifest.json` は、以前の実装(v0.5.0)が次の公開の重みで計算した出力を記録する。重みと、出力のテンソルは、リポジトリに入れず、配布しない。マニフェストには、ファイルの出所と SHA-256、入力のトークン、出力の要約(argmax のトークン、いくつかの値、サンプルのトークン)だけを書く。ライセンスは、以前の実装が重みを読み込むときに確かめて記録したものである。T5-small だけは、この作業で確かめた。

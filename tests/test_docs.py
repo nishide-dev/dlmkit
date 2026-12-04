@@ -8,7 +8,11 @@ and then reported as skipped, so that every planned example is visible in the
 test summary until it is implemented and its fence becomes ``python``. A
 block fenced as ``python downloads`` shows an implemented API that needs files
 the tests do not have (published weights from the Hub): it is compiled and
-reported as skipped.
+reported as skipped. A block fenced as ``python extra=<name>`` needs the
+libraries of ``tests/extras/<name>``: it is compiled here, and the tests of
+that directory run the blocks of each document in order in one namespace
+(:func:`run_extra_examples`), so that the guard of the extras' tests covers
+them.
 """
 
 import re
@@ -30,6 +34,10 @@ PLANNED_BLOCK = re.compile(r"^```python planned\n(.*?)^```$", re.MULTILINE | re.
 DOWNLOAD_BLOCK = re.compile(
     r"^```python downloads\n(.*?)^```$", re.MULTILINE | re.DOTALL
 )
+EXTRA_BLOCK = re.compile(
+    r"^```python extra=([a-z]+)\n(.*?)^```$", re.MULTILINE | re.DOTALL
+)
+EXTRAS = sorted(p.name for p in (ROOT / "tests" / "extras").iterdir() if p.is_dir())
 FENCED_BLOCK = re.compile(r"^```[^\n]*\n.*?^```$", re.MULTILINE | re.DOTALL)
 HEADING = re.compile(r"^(#{1,6}) (.*)$", re.MULTILINE)
 LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
@@ -106,12 +114,30 @@ def test_downloading_examples_are_valid_python(
 
 def test_every_python_block_is_runnable_or_planned() -> None:
     # A typo in the fence (``python plan``, ``py``) would hide a block.
+    allowed = {"python", "python planned", "python downloads"}
+    allowed |= {f"python extra={extra}" for extra in EXTRAS}
     for name in DOCUMENTS:
         fences = re.findall(r"^```(py\S*.*)$", _read(name), re.MULTILINE)
-        assert set(fences) <= {"python", "python planned", "python downloads"}, (
-            name,
-            fences,
-        )
+        assert set(fences) <= allowed, (name, fences)
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_examples_of_extras_are_valid_python(name: str) -> None:
+    for index, (_, block) in enumerate(EXTRA_BLOCK.findall(_read(name))):
+        compile(block, f"{name} example of an extra {index}", "exec")
+
+
+def run_extra_examples(extra: str) -> int:
+    """Run the blocks fenced ``python extra=<extra>`` of every document, in
+    order, one namespace per document; return how many ran."""
+    count = 0
+    for name in DOCUMENTS:
+        namespace: dict[str, object] = {}
+        for block_extra, block in EXTRA_BLOCK.findall(_read(name)):
+            if block_extra == extra:
+                exec(compile(block, f"{name} example ({extra})", "exec"), namespace)
+                count += 1
+    return count
 
 
 @pytest.mark.parametrize(

@@ -113,7 +113,7 @@ out.loss.backward()
 
 - 重みを持つモジュール(ネットワーク、表現の `decode_logits` と `unembed_logits`)に渡すものは、きれいな状態が bf16 か fp16 なら、その型に丸めて渡す。部品の計算は float32 以上で行う。float32 と float64 の状態では何も丸めず、以前の実装とビット単位で同じ値になる。
 - ガウスの過程は、係数(時刻の分布が出す float32 の時刻から求めたもの)との積をいつもの型の昇格で計算する。きれいな状態が bf16 か fp16 のときだけ、結果をその型に1回丸める(雑音はきれいな状態の型で引く)。float32 の状態に float64 の係数を掛ければ、以前のとおり float64 になる。
-- ネットワークは、自分のパラメータの型で計算する。autocast は要らない。入力の連続の状態はパラメータの型に丸めてから読み、時刻の特徴、DDiT のノルム、RoPE の回転は float32 で計算してパラメータの型に戻す。ELF の入力の射影、接頭の位置(時刻と誘導の埋め込み)、2つの頭は、autocast を切って計算し、結果を float32 にする(以前の実装が float32 で計算した箇所)。層は必ずモジュールとして呼ぶ(`F.linear` や重みの直接の読み出しで迂回しない)ので、フックが働き、PEFT のアダプターや装置への退避の仕組みが層を包んでも効く。そのため、bf16 のパラメータではこれらの積も bf16 で計算し、結果を float32 にする。表現の埋め込みと ELF の unembedding も、モジュールとして呼ぶ(丸めのロジットのように表全体が要るときは、埋め込みをすべてのトークンの id で呼ぶ)。float32 のパラメータでは、以前の実装とビット単位で同じ計算になる。bf16 で ELF の射影と頭を bf16 で計算することが、unembedding で選ばれるトークンに与える数値の影響は、まだ測っていない(学習の段で確かめる)。DDiT、Transformer、ELF の各ネットワークと、MDLM、SEDD(吸収と一様)、ガウスの埋め込み、ELF の組み立てたモデルで、bf16 のパラメータでの順伝播と、autocast なしの学習の1ステップ(損失と勾配が有限)を CPU で確かめている。
+- ネットワークは、自分のパラメータの型で計算する。autocast は要らない。入力の連続の状態はパラメータの型に丸めてから読み、時刻の特徴、DDiT のノルム、RoPE の回転は float32 で計算してパラメータの型に戻す。ELF の入力の射影、接頭の位置(時刻と誘導の埋め込み)、2つの頭は、autocast を切って計算し、結果を float32 にする(以前の実装が float32 で計算した箇所)。層は必ずモジュールとして呼ぶ(`F.linear` や重みの直接の読み出しで迂回しない)ので、フックが働き、PEFT のアダプターや装置への退避の仕組みが層を包んでも効く。そのため、bf16 のパラメータではこれらの積も bf16 で計算し、結果を float32 にする。表現の埋め込みと ELF の unembedding も、モジュールとして呼ぶ(丸めのロジットのように表全体が要るときは、埋め込みをすべてのトークンの id で呼ぶ)。float32 のパラメータでは、以前の実装とビット単位で同じ計算になる。bf16 のパラメータで ELF の射影と頭を bf16 で計算することが、unembedding で選ばれるトークンに与える影響を、復号の経路(時刻 0 の `decode=True`。きれいな `x_0` と、目的関数の復号の行と同じ形の入力)で測った(`experiments/elf_bf16_unembedding.py`、結果は `docs/results/elf-bf16-unembedding.json`)。公開の ELF-B の重みと 4 つの文(115 位置)では、すべてを bf16 にしたモデル(DLMKit の計算)は float32 のモデルと 99.1% の位置(2つの入力のどちらでも)で同じトークンを選び、射影、接頭の位置、頭だけを float32 に残した bf16 のモデル(以前の実装の計算)は 98.3% と 97.4% だった。小さな乱数の ELF(256 位置)では、それぞれ 98.4%(2つの入力)と、98.8% と 99.2% だった。この測定の範囲では、射影と頭を bf16 で計算しても、bf16 そのものによる 1〜3% の不一致を超える違いは見られなかった。DDiT、Transformer、ELF の各ネットワークと、MDLM、SEDD(吸収と一様)、ガウスの埋め込み、ELF の組み立てたモデルで、bf16 のパラメータでの順伝播と、autocast なしの学習の1ステップ(損失と勾配が有限)を CPU で確かめている。
 - 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Prediction` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差を float32 で計算し、`VelocityPrediction` の float32 の `x_0` は、表現の `decode_logits` にはきれいな状態の型で渡す。丸めの交差エントロピーは、ロジットが float32 より低い精度なら float32 にして計算する(float64 のロジットは float64 のまま)。ELF の目的関数は、ネットワークと `unembed_logits` にはエンコーダーの型(bf16 か fp16 のとき)のものを渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
 - スケジュールの値の精度が要る箇所(D3PM の隣り合う時刻の差、速度の重み、スコアの尺度)は float64 で計算する。テストした装置は CPU と CUDA である。float64 を持たない装置での動作は確かめておらず、約束しない。
 
@@ -181,7 +181,7 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 - `predict(state)` が、状態から予測への唯一の道である。ネットワークを、状態(`input_ids` か `latents`)、時刻の入力、マスク、`state_inputs` の欄で呼び、パラメータ化をその出力に当てる。目的関数とサンプラーは、ネットワークを直接呼ばない。
 - `forward` は2通りに働く。`timesteps` を渡さなければ学習で、目的関数の損失を `loss` と `metrics` で返す。`timesteps` を渡すと予測で、雑音の入った状態(`input_ids` か `latents`)に対する予測の欄(`log_probs`、`x0`、`log_score`)を返す。予測に `labels` や `generator` を渡すこと、どちらのモードでも `input_ids` と `latents` を両方渡すことは、`ValueError` で拒む。
 - 学習の位置は3種類である。詰め物(`attention_mask` が False)は、注意されず、雑音を入れず、採点しない。文脈(`labels` が `-100`、transformers の無視する印、の有効な位置)は、きれいなまま(雑音を入れない)で注意され、採点しない。そのトークンは `input_ids` から読む。目標(ほかの有効な位置)は、雑音を入れて採点し、きれいなトークンは `labels`(なければ `input_ids`)から読む。これはプロンプトと応答の学習の形である(プロンプトを `input_ids` に置き、そのラベルを `-100` にする)。文脈は、目的関数の呼び出しの `target_mask`(目標で True)として渡す。目的関数は、過程で壊した後に文脈の位置をきれいなトークンに戻し(乱数は全部の位置で引くので、引く乱数は `target_mask` によらない)、採点を目標の位置に限る。損失と指標は、目標のトークン1つあたりに正規化する(分母は有効な目標の数)。文脈をきれいに保つことが定まっているのは吸収の拡散なので、`target_mask` を実装したのは、吸収の過程の `MDLMObjective`、`D3PMObjective`、`ScoreEntropyObjective` である。一様の拡散、ガウスの拡散、ELF の目的関数は、文脈のある学習のバッチを `ValueError` で拒む(別のものを黙って学習しない)。`-100` を有効な位置に持たないバッチは `target_mask` を渡さず、以前とビット単位で同じ損失になる。`target_mask` の引数を持たない利用者の目的関数も、文脈のないバッチではそのまま動く。
-- 学習の乱数: 目的関数は、時刻と雑音を `forward` の `generator` から引く。`None` なら、装置の torch の既定の生成器から引く。`Trainer` は `forward(**batch)` を生成器なしで呼ぶので、`Trainer` の `seed`(または `transformers.set_seed`)が既定の生成器を固定し、実行が再現する。分散の実行では、各プロセスが同じ種で固定されるため、同じステップで同じ乱数を引く。プロセスごとに別の乱数にしたいとき、または `(seed, step, rank)` から作る生成器を使いたいときは、`generator` を明示して渡す(段 4 で、そのための学習の入口を用意する)。モデルの中に乱数の状態を持たせる案は採らなかった。`forward` の結果が呼んだ回数に依り、保存と再開で再現しなくなるためである。dropout は、いつも既定の生成器から引く。
+- 学習の乱数: 目的関数は、時刻と雑音を `forward` の `generator` から引く。`None` なら、装置の torch の既定の生成器から引く。`Trainer` は `forward(**batch)` を生成器なしで呼ぶので、`Trainer` の `seed`(または `transformers.set_seed`)が既定の生成器を固定し、実行が再現する。分散の実行では、各プロセスが同じ種で固定されるため、同じステップで同じ乱数を引く。プロセスごとに別の乱数にしたいとき、または `(seed, step, rank)` から作る生成器を使いたいときは、`generator` を明示して渡す。Lightning のモジュールはそうし、`Trainer` には既定の生成器をステップごとに種付けするコールバックがある(8 節)。モデルの中に乱数の状態を持たせる案は採らなかった。`forward` の結果が呼んだ回数に依り、保存と再開で再現しなくなるためである。dropout は、いつも既定の生成器から引く。
 
 ### 差し替え
 
@@ -230,7 +230,7 @@ assert reloaded.config.objective == model.config.objective
 
 ### transformers の内部への依存
 
-transformers の文書に無い内部の振る舞いに頼る箇所と、その手当て。どれも、手当てを外すと失敗するテストがある(`tests/models/`)。
+transformers の文書に無い内部の振る舞いに頼る箇所と、その手当て。どれも、手当てを外すと失敗するテストがある(`tests/models/`、`tests/training/`)。
 
 | 振る舞い | 手当て | テスト |
 |---|---|---|
@@ -246,6 +246,8 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 | transformers の注意のマスクは、設定の `is_causal` が False なら双方向になる | Dream の設定は `is_causal = False` を持つ | `test_attention_is_bidirectional`、`test_the_dream_check_detects_causal_attention` |
 | `from_pretrained` はメタデバイスでモデルを作り、永続でない buffer を初期化しない。本体の RoPE の buffer は、入れ子の `PreTrainedModel` の `_init_weights` が初期化する | LLaDA の RoPE の表は buffer にせず、最初の使用の時に CPU で作る。Dream の `Qwen2Model` は入れ子の `PreTrainedModel` のまま置く | `test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise`(読み込みの後のロジットがビット単位で一致) |
 | 4 次元の注意のマスクは、そのまま注意の関数に渡される | Dream の移植は、詰め物のあるバッチに配布元の生成と同じ 4 次元の bool のマスクを渡す | `test_padded_positions_do_not_reach_the_valid_ones`、印 `published_ports` のテスト |
+| `Trainer` は、`**kwargs` を受ける `forward` に、ラベルのあるバッチで `num_items_in_batch` を渡す(組み立てたモデルの余分なキーワードは予測の状態の欄で、学習では拒む) | `accepts_loss_kwargs = False`(`Trainer` が読む属性)。損失はバッチの目標のトークンあたりなので、勾配の累積の尺度は `Trainer` が合わせる | `test_prompt_completion_fine_tuning`(`tests/training/`) |
+| `device_map` で読むと、accelerate はすべての子のモジュールにフックを付け、フックはモジュールの入力を装置へ移す。重みを持たない部品は入力にモデル自身を受け取り、一部を退避したモデルは移せない | 組み立てたモデルの `from_pretrained` が、パラメータもバッファも(どの深さにも)持たない部品(`process`、`parameterization`、`objective`。組み込みのものはどれもそう)のフックを外す。テンソルを持つ利用者の部品は、テンソルを置くフックを保つ(そのような目的関数は、モデルの一部を退避した間は動かない) | `test_offloading_to_the_cpu_and_the_disk_keeps_the_outputs` |
 | 参照する符号化器の共有した埋め込みがファイルに無いと、読み込みが「壊れたチェックポイント」と記録する | 参照するときは表現の共有の対応表を空にし、`load_encoder` が共有し直す | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
 
 ネットワークを単独の `PreTrainedModel` に保つのは、組み立ての形が立ち行かなくなった時の退き先でもある(ネットワークだけを保存し、部品を別に持つ形に移れる)。これらは transformers 5.18.0(torch 2.7.0)と 5.26.0(torch 2.15.0)で確かめた(移植の小さなモデルのテストも両方で通る)。
@@ -492,12 +494,56 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ## 8. 学習と連携
 
-状態: 未実装
+状態: 学習、PEFT、`device_map`、量子化は実装済み(段 4)。Diffusers との橋渡しは未実装(段 7)
 
-- 損失が `forward` の中にあるので、transformers の `Trainer` は派生させずに使える。
-- Lightning のモジュールは `dlmkit.training` に置き、extra `lightning` で入れる。
+損失が `forward` の中にあるので、transformers の `Trainer` は派生させずに使え、DDP などの分散の仕組み(`forward` を包む)の下で勾配が同期される。
+
+損失の正規化の約束は、ふつうのものである。各 `forward` は、そのバッチの目標のトークンあたりの平均を返す。勾配の累積と分散の学習(`Trainer`、Lightning、DDP)は、バッチごとのこの平均を同じ重みで平均する。バッチの目標のトークンの数が違うとき、これは最適化のステップの全部の目標のトークンについての1つの平均ではない(2つのマイクロバッチで、目標が 2 と 24 のときの勾配を `test_accumulated_micro_batches_average_their_means` が固定している)。学習の補助は `dlmkit.training` にあり、どの名前も初めて使った時に import する(`import dlmkit.training` は Lightning も transformers も import しない)。
+
+### バッチと collator
+
+学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLMCollator(pad_token_id)` は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
+
+### 乱数
+
+| 入口 | 目的関数の乱数 | dropout(既定の生成器) |
+|---|---|---|
+| `forward` を直接 | `generator`、無ければ既定の生成器 | 既定の生成器 |
+| `Trainer` | 既定の生成器(`Trainer` の `seed` で固定。全プロセスで同じ) | 同じ |
+| `Trainer` と `StepSeedCallback` | ステップの始めに `derive_seed("train", seed, global_step, process_index, "default")` で種付けした既定の生成器 | 同じ |
+| `DiffusionLMModule` | `derive_seed("train", seed, global_step, global_rank, micro_batch, "generator")` で種付けした、バッチの装置の生成器 | ステップの間だけ `..., "default"` で種付けし、後で戻す |
+
+`derive_seed(*parts)` は、部分を `/` でつないだ ASCII の文字列の BLAKE2b の最初の 8 バイト(リトルエンディアン)である。足し算(`seed + step`)と違い、隣り合う部分の種が関係しない。`micro_batch` は、勾配の累積の組の中のバッチの位置である。こうして、同じ種、初期値、データの2回の学習は同じ重みになり、DDP のプロセスは別の乱数を引き、再開した学習は中断しない学習と同じ乱数を引き、学習の乱数は検証の頻度によらない。ステップの種が決めるのは、目的関数の乱数と dropout だけである。データの順序、データローダーのワーカーとその種、分散の構成(プロセスの数と、それぞれが受け取るデータ)は、利用者が固定する。中断して再開した Lightning の学習が中断しない学習と同じ重みになるのは、データローダーが止まった位置から再開するとき(位置を状態に持ち、Lightning がチェックポイントに保存するローダー)で、勾配の累積と dropout のある小さなモデルでテストしている(`test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one`)。`StepSeedCallback` は、各ステップの始めに既定の生成器を種付けし、戻さない。ステップの間に既定の生成器から引くもの(データローダー、利用者のコールバック、ステップの終わりの評価)は同じ列を使うので、同じステップの後のマイクロバッチの乱数を変える。目的関数のための別の生成器は無い。CPU と CUDA の生成器は同じ種から別の列を出すので、値は装置の種類に依る。
+
+### Lightning(extra `lightning`)
+
+`DiffusionLMModule(model, *, seed=0, val_seed=0, learning_rate, weight_decay, betas, eps, warmup_steps, warmup_offset, optimizer, max_grad_norm)` は、`DiffusionLMModel`(または PEFT の包み)を部分モジュール `model` として持ち、ステップで `model(**batch, generator=...)` を呼び、損失を `<stage>/loss`、指標を `<stage>/<名前>` で記録する。以前の実装のモジュールから、検証したプリセットが使う設定を移した。
+
+- 最適化: `"adamw"`(学習するパラメータだけ。勾配のクリップは Lightning の `gradient_clip_val`)か `"muon"`(`Muon` と `muon_param_groups`。`nn.Linear` の重みに Muon、ほかに Nesterov の Adam、`max_grad_norm` で全体の勾配のノルムを最適化器の中でクリップ。`gradient_clip_val` との併用は拒む)。線形の warmup(`warmup_offset` で始めのステップの率をずらせる)。以前の実装の学習のプリセットは、ELF を Muon で、MDLM と SEDD を AdamW で学習する設定だった。
+- 検証: `val_seed` から `("val", val_seed, rank, dataloader_idx, batch_idx)` で種を作る。検証の損失は重みと検証のデータの関数になり、学習の乱数に影響しない。
+- `fit` の始めにモデルを学習のモードにする(`from_pretrained` は評価のモードで返す)。自分で評価のモードを保つ部分(ELF の凍結した符号化器)はそのまま。
+- `EMACallback(decay)`: 重みの指数移動平均。平均は、モデルの型によらず float32(float64 の値は float64)で持ち、モデルに入れる時にモデルの型に丸める(bf16 で持つと、`decay` が 0.9999 のとき更新が丸めで消え、平均が動かない)。チェックポイントの平均は読む時に変換するので、別の精度で再開できる。検証、`test`、`predict` を平均の重みで行い、後で学習の重みに戻す。チェックポイントに平均を保存する。`with ema.ema_weights(module): module.model.save_pretrained(...)` で平均を transformers のモデルとして保存できる。
+- 移さなかったもの: 学習のプリセットの束(`mdlm_training` など)、チェックポイントから重みを読む関数、サンプルを評価するコールバック、text8 のデータ。
+- Lightning を import するモジュール(`dlmkit.training._lightning`)は `dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、ほかのモジュールは extra なしで import できる(`scripts/check_wheel.sh` は、挙げたモジュールが extra を名指す `ImportError` になることを確かめる)。
+- `precision="bf16-true"`(パラメータを bf16 にし、autocast なし)で、MDLM と ELF の小さなモデルの学習のステップを CPU で確かめている。
+
+### PEFT
+
+PEFT の API をそのまま使う: `get_peft_model(model, LoraConfig(target_modules=[...]))`(`task_type` なし、ネットワークの層の名前を明示する。DDiT なら `attn_qkv`、`attn_out`)、`peft_model.save_pretrained`(アダプターだけ)、`PeftModel.from_pretrained(DiffusionLMModel.from_pretrained(base), adapter)`、`merge_and_unload()`(`DiffusionLMModel` が戻る)。読み戻したアダプターで、損失と固定した生成器でのサンプルがビット単位で一致する。学習するのは LoRA の重みだけである。transformers の `load_adapter` は使わない(移植したネットワークで PEFT と違うロジットを出した。原因は未確認)。補助は要らなかった。
+
+### `device_map` と量子化
+
+- `from_pretrained(..., device_map="auto", max_memory=..., offload_folder=...)` で一部を CPU と disk に退避しても、損失と予測はビット単位で一致する。ELF の背骨を `"auto"` が分けると、背骨が直接持つパラメータ(時刻、誘導、モードのトークン)について accelerate が警告する(出力は同じ)。テストは ELF を明示した対応表で確かめる。
+- torchao: `TorchAoConfig(Int8WeightOnlyConfig())` で読むと、線形層の重みが int8 になり、損失は float32 との差が小さい(依存のグループ `torchao` のテスト)。
+- bitsandbytes: 8 bit と 4 bit(nf4)の読み込みと、4 bit の上の LoRA を、GPU で手で確かめた(CI では動かさない。`docs/validation.md`)。bitsandbytes の層は重みを整数で持ち、入力を自分で型変換する。ネットワークは層の入力の型を重みの型から決めるが、重みが浮動小数点でなければ float32 にする(`tests/models/test_quantized_layers.py`)。
+
+### 確かめていないこと
+
+Lightning の FSDP と DeepSpeed、複数の GPU での学習、`push_to_hub`、CI での bitsandbytes。
+
+### Diffusers(未実装)
+
 - Diffusers との橋渡し(1ステップのオブジェクトを `SchedulerMixin` で包む、Diffusers のスケジューラーを DLMKit のモデルで使う)は `dlmkit.integrations` に置き、extra `diffusers` で入れる。Diffusers を土台にはしない。テキストの拡散のパイプラインは若く、モデルに時刻を渡さず、過程がパイプラインごとに固定されているからである。
-- PEFT は、そのまま使う(`get_peft_model`、`PeftModel.from_pretrained`)。補助が要るときだけ `dlmkit.integrations` に置く。
 
 ## 9. 依存の規則
 

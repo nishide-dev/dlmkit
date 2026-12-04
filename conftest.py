@@ -14,6 +14,33 @@ The limit is written to those variables too, so the processes the tests start
 inherit it. A run in one process (``-n 0`` or no ``-n``), including one
 started by a test inside a worker, keeps the environment as it is.
 
+The CPU only
+------------
+
+The tests run on the CPU. When ``CUDA_VISIBLE_DEVICES`` is not set, this file
+sets it to the empty string before anything can initialise CUDA, for the
+whole run and the processes it starts: otherwise a test that calls no CUDA
+function still creates a CUDA context (some 400 MiB) on the first visible GPU
+of every worker that takes an optimizer step (torch's optimizers check
+whether a CUDA graph is being captured), and from then on every
+``torch.manual_seed`` of that worker also seeds every visible GPU. A run that
+sets the variable (to give a test a GPU on purpose) keeps it.
+
+Guard of the extras' tests
+--------------------------
+
+The tests that need an optional library live in ``tests/extras/<name>/``,
+one directory per extra (or test-only dependency group) ``<name>``; each
+directory's ``conftest.py`` skips its tests when the library is missing.
+Where the libraries are meant to be installed (CI), the environment variable
+``DLMKIT_TEST_EXTRAS`` names those directories, comma-separated. A run then
+fails if, under a named directory, a module was skipped while collected, a
+test was skipped or was an expected failure, or no test ran at all. The
+controlling process judges: it receives every report, also from the
+pytest-xdist workers (which forward skipped collection reports too). It
+removes the variable from its environment once read, so that the pytest runs
+that tests start are not judged by it.
+
 Temporary directories
 ---------------------
 
@@ -35,6 +62,91 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
+
+EXTRAS_TESTS = Path(__file__).resolve().parent / "tests" / "extras"
+"""Holds one directory of tests per optional dependency."""
+EXTRAS_VARIABLE = "DLMKIT_TEST_EXTRAS"
+"""Names the directories of ``EXTRAS_TESTS`` whose libraries are installed."""
+
+
+class _Guard:
+    """The state of the guard in the controlling process (or the only one)."""
+
+    def __init__(self, config: pytest.Config, names: list[str]) -> None:
+        self.rootpath = config.rootpath
+        self.problems: dict[str, list[str]] = {name: [] for name in names}
+        self.ran: set[str] = set()
+
+    def directory(self, nodeid: str) -> str | None:
+        """The guarded directory that holds the test or module ``nodeid``."""
+        path = (self.rootpath / nodeid.split("::")[0]).resolve()
+        if not path.is_relative_to(EXTRAS_TESTS):
+            return None
+        parts = path.relative_to(EXTRAS_TESTS).parts
+        if len(parts) < 2 or parts[0] not in self.problems:
+            return None
+        return parts[0]
+
+    def all_problems(self) -> list[str]:
+        return [
+            problem
+            for name, found in sorted(self.problems.items())
+            for problem in (
+                found if name in self.ran else [*found, f"no test of {name} ran"]
+            )
+        ]
+
+
+_guard: list[_Guard] = []  # one guard while a run judges, else none
+
+
+def _start_guard(config: pytest.Config) -> None:
+    # Removed once read, so that the pytest runs that tests start (with their
+    # own trees) are not judged by it.
+    names = [n.strip() for n in os.environ.pop(EXTRAS_VARIABLE, "").split(",")]
+    names = [name for name in names if name]
+    for name in names:
+        if not (EXTRAS_TESTS / name).is_dir():
+            raise pytest.UsageError(
+                f"{EXTRAS_VARIABLE} names {name!r}, which is not a directory of "
+                "tests/extras"
+            )
+    if names:
+        _guard.append(_Guard(config, names))
+
+
+def pytest_collectreport(report: pytest.CollectReport) -> None:
+    name = _guard[0].directory(report.nodeid) if _guard else None
+    if name is not None and report.skipped:
+        _guard[0].problems[name].append(f"{report.nodeid} was skipped while collected")
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    name = _guard[0].directory(report.nodeid) if _guard else None
+    if name is None:
+        return
+    # An expected failure is reported as skipped too.
+    if report.skipped:
+        _guard[0].problems[name].append(f"{report.nodeid} was skipped")
+    elif report.when == "call":
+        _guard[0].ran.add(name)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    problems = _guard[0].all_problems() if _guard else []
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    for problem in problems:
+        if reporter is not None:
+            reporter.write_line(
+                f"error: {problem} (tests/extras), but {EXTRAS_VARIABLE} says its "
+                "libraries are installed",
+                red=True,
+            )
+    if problems:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def restore_write_permission(root: Path) -> None:
@@ -99,6 +211,8 @@ def worker_threads(workers: int, environment: dict[str, str]) -> int:
 def pytest_configure(config: pytest.Config) -> None:
     worker_input: dict[str, Any] | None = getattr(config, "workerinput", None)
     if worker_input is None:
+        # The controlling process (or the only one) judges the guard.
+        _start_guard(config)
         return
     threads = worker_threads(int(worker_input["workercount"]), dict(os.environ))
     for name in _THREAD_VARIABLES:

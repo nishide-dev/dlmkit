@@ -8,7 +8,12 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 from transformers.utils import ModelOutput
 
-from dlmkit.models._layers import TokenEmbedding, ZeroLinear, reset_module
+from dlmkit.models._layers import (
+    TokenEmbedding,
+    ZeroLinear,
+    input_dtype,
+    reset_module,
+)
 from dlmkit.types import DiffusionState
 
 
@@ -144,5 +149,5 @@ class BackboneNetwork(DiffusionNetwork):
         """Embed or project ``state``, run the backbone and project out."""
         if self.reads_tokens:
             return self.head(self.backbone(self.embedding(state), time, mask))
-        h = self.in_proj(state.to(self.in_proj.weight.dtype))
+        h = self.in_proj(state.to(input_dtype(self.in_proj)))
         return self.out_proj(self.backbone(h, time, mask))

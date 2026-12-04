@@ -47,6 +47,25 @@ DLMKit は、以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様�
 - 比較が意味を持つことの確かめ: 生成器の種を 6 にすると、トークン(離散)か最後の状態(連続)が固定値と一致しなくなった(手元で、`mdlm_ddit`、`elf`、`gaussian_transformer`、`sedd_uniform_ddit` の各1組で確かめた。ELF の小さなモデルでは、トークンは種によらず同じだったが、最後の状態は違った)。
 - レビューを受けて足した検査(1ステップの形を作ったモデルに結び付けること、汎用のループでプロンプトを置き直すこと、確信度の unmasking がパラメータ化の `zero_mask_probability` を求めること、装置の番号の比較、長さの上限)の後も、上の比較はすべてビット単位で一致した。確信度の unmasking を記録した4つの組はどれも SUBS で、この保証を持つ。テストは、記録した小さなモデルが 12 通り、サンプラーの組が 41 組、拒まれた組が 41 組、公開の重みのサンプルが 4 つあることも確かめる(記録が欠けると失敗する)。
 
+### 段 4: 学習、PEFT、`device_map`、量子化(2026 年 12 月)
+
+学習の入口は以前の実装の固定値と比べるものではないので、振る舞いをテストで確かめた。どれも CPU の小さなモデルで、CI で動く(bitsandbytes を除く)。
+
+- 学習(`tests/extras/lightning/test_module.py`): Lightning のモジュールで 60 ステップ学習すると、固定した生成器で測った損失が 0.5 より大きく下がる。同じ種の2回の学習の重みはビット単位で一致し、種を変えると一致しない。検証を挟んでも学習の重みは変わらない。各ステップのモデルが受け取る生成器の種と、既定の生成器の最初の乱数が、`(seed, step, rank, micro_batch)` から決まる値と一致する。MDLM と ELF の bf16 の学習のステップ(`precision="bf16-true"`、autocast なし)で損失が有限で、重みが動く。ELF のプリセットの Muon は、凍結した符号化器を動かさない。
+- DDP(`tests/extras/lightning/test_ddp.py`、印 `ddp`): Lightning の DDP で、CPU(gloo)の2つのプロセスが1ステップ学習する。2つのプロセスの損失は違い(別の乱数を引いた)、勾配はビット単位で同じで、各プロセスだけの勾配(同じ種で別に計算したもの)の平均と相対誤差 `1e-5` 以内で一致し、ステップの後の重みはビット単位で同じである。
+- `Trainer`(`tests/training/test_trainer.py`): 派生させずに学習でき、`save_model` の出力が `from_pretrained` で同じ重みに戻る。`StepSeedCallback` で2回の学習の重みがビット単位で一致する。プロンプトと応答の例を `DiffusionLMCollator` で詰めると、プロンプトのラベルが `-100` のバッチがモデルに渡る。
+- プロンプトと応答の形(`tests/extras/lightning/test_module.py`): 文脈の位置はきれいなままネットワークに届き、目標の位置は雑音が入る。
+- 再開と乱数(`tests/extras/lightning/test_module.py`): 勾配の累積(2)と dropout のある小さな MDLM で、6 ステップを続けて学習した重みと、1 ステップで止めてチェックポイントから 6 ステップまで再開した重みが、ビット単位で一致する(位置を状態に持つデータローダー)。種を付けたステップの後(例外で抜けた時も)、既定の生成器の状態は前と同じである。勾配の累積は、目標のトークンが 2 と 24 の2つのマイクロバッチの平均の勾配を、各バッチの平均の勾配の平均として与える。
+- EMA(`tests/extras/lightning/test_ema.py`): bf16 のパラメータと既定の `decay` 0.9999 で、平均が float32 で動き、float32 で計算したものとビット単位で一致する。float32 で保存したチェックポイントを bf16 で、その逆も、再開できる。
+- PEFT(`tests/extras/peft/test_lora.py`): LoRA だけが学習し、土台の重みは変わらない。保存したアダプターを `PeftModel.from_pretrained` で読み戻すと、損失と、固定した生成器での `MaskedAncestralSampler` のサンプル(`PeftModel` をそのまま渡す)がビット単位で一致する。`merge_and_unload` は `DiffusionLMModel` を返し、損失は統合の前と相対誤差 `1e-5` 以内で、保存して読み戻すとビット単位で一致する。
+- `device_map`(`tests/models/test_offload.py`): `device_map="auto"` で一部を CPU と disk に退避した MDLM と、ネットワークを disk に退避した ELF で、損失と予測がビット単位で一致する。
+- torchao(`tests/extras/torchao/`、依存のグループ `torchao`): `Int8WeightOnlyConfig` で読むと線形層の重みが torchao の int8 のテンソルになり、損失は float32 との差が `0.05` 以内である。
+- bitsandbytes(手で1回、GPU 1枚。CI では動かさない): `experiments/bitsandbytes_check.py` の結果は `docs/results/bitsandbytes-check.json` にある。環境は torch 2.15.0+cu132、transformers 5.26.0、bitsandbytes 0.50.2、peft 0.22.0。乱数の重みの小さな MDLM(語彙 512、幅 256、4 層)で、float32 の損失 6.0953 に対し、8 bit(`Linear8bitLt`)で 6.0977、4 bit(nf4、計算は bf16、`Linear4bit`)で 6.0924 だった。4 bit の上の LoRA(`prepare_model_for_kbit_training` の後)は1回の逆伝播で勾配が有限だった。最初の試行では 8 bit と 4 bit のどちらも順伝播で失敗した。DDiT の時刻の特徴を最初の線形層の重みの型(整数)に変換していたためで、重みが浮動小数点でなければ float32 を渡すように直した(`tests/models/test_quantized_layers.py`)。
+- ELF の bf16: 射影と頭を bf16 で計算することの影響を `experiments/elf_bf16_unembedding.py` で測った。結果は `docs/results/elf-bf16-unembedding.json` にあり、要約は `docs/architecture.md` の 2 節「数値の型」にある。公開の ELF-B の重みは、以前の実装のチェックアウトの手元の写しを読んだ(ダウンロードしていない)。
+- 依存の下限: 使い捨ての環境(Python 3.11、torch 2.7.0+cpu、transformers 5.18.0、safetensors 0.8.0、huggingface-hub 1.31.0、lightning 2.5.0、peft 0.22.0)で、`tests/extras/lightning`、`tests/extras/peft`、`tests/training`、`tests/models/test_offload.py`、`tests/models/test_quantized_layers.py`、`tests/test_extras_guard.py` が通った(162 件)。transformers 5.18.0 は accelerate 1.1.0 以上を宣言するが、その `Trainer` は 1.2.1 で `unwrap_model(keep_torch_compile=...)` の `TypeError` になり、1.3.0 で通った。開発の環境の下限を 1.3.0 にした。
+- 確かめていないこと: Lightning の FSDP と DeepSpeed、複数の GPU、`push_to_hub`、CI での bitsandbytes。
+- 全体の並列の実行(約 50 回)で、テストの1つ(`tests/test_low_precision.py::test_float64_rounding_logits_keep_float64`)が1回失敗し、再現していない。原因は分かっていない。CPU の最適化器のステップが見える GPU に CUDA を初期化するので、テストの実行は、`CUDA_VISIBLE_DEVICES` が設定されていなければ GPU を隠すようにした。
+
 ### 段 5: 公開モデルの移植と配布元のネットワーク(2026 年 12 月 4 日)
 
 移植(`LLaDAModel`、`DreamModel`)を `load_published` で公開の重みから読み、固定した入力に対するネットワークのロジットを、配布元のネットワークのロジットと比べた。比べるのはロジットのテンソル全体の SHA-256 で、ビット単位の一致を求める。参照のファイルと作り方は `tests/models/ports/`(`references/`、`generate_references.py`)にあり、テストは印 `published_ports` の `tests/models/ports/test_published_ports.py` である。CI では動かない(重みは配布しない)。
