@@ -240,6 +240,7 @@ class SudokuInfilling(GenerationTask):
         puzzle_column: str = "quizzes",
         solution_column: str | None = "solutions",
         rows: Sequence[int] | None = None,
+        dataset_options: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> "SudokuInfilling":
         """The task on a split of a dataset on the Hugging Face Hub, read with
@@ -248,21 +249,36 @@ class SudokuInfilling(GenerationTask):
         DLMKit does not pin a Sudoku dataset: the caller names the repository,
         the revision (a commit id, so that the examples do not change) and the
         split, and checks the dataset's licence. ``rows`` chooses rows as in
-        :meth:`from_dataset`; ``kwargs`` go to the task. For example,
-        Sudoku-Extreme (``sapientinc/sudoku-extreme``, whose dataset card
-        declares no licence) at the commit DLMKit's validation used::
+        :meth:`from_dataset`; ``dataset_options`` go to
+        ``datasets.load_dataset`` (for example ``features`` or
+        ``cache_dir``); ``kwargs`` go to the task. For example, Sudoku-Extreme
+        (``sapientinc/sudoku-extreme``, whose dataset card declares no
+        licence) at the commit DLMKit's validation used. Its CSV files need
+        the column types: ``datasets`` would read the 81-digit answers as
+        integers, which overflow::
 
+            features = datasets.Features(
+                {
+                    "source": datasets.Value("string"),
+                    "question": datasets.Value("string"),
+                    "answer": datasets.Value("string"),
+                    "rating": datasets.Value("int64"),
+                }
+            )
             SudokuInfilling.from_hub(
                 "sapientinc/sudoku-extreme",
                 revision="58942f96baeb572ca3127e2a9e9c70f330783d6b",
                 split="test",
                 puzzle_column="question",
                 solution_column="answer",
+                dataset_options={"features": features},
             )
         """
         from dlmkit.data import load_hub_dataset
 
-        dataset = load_hub_dataset(repo_id, revision=revision, split=split)
+        dataset = load_hub_dataset(
+            repo_id, revision=revision, split=split, **(dataset_options or {})
+        )
         task = cls.from_dataset(
             dataset,
             puzzle_column=puzzle_column,

@@ -89,7 +89,22 @@ def test_sudoku_extreme_rows_from_the_hub(monkeypatch: pytest.MonkeyPatch) -> No
             "rating": [0, 1, 2, 3],
         }
     )
-    monkeypatch.setattr(datasets, "load_dataset", lambda *a, **k: local)
+    seen: list[dict] = []
+
+    def fake(repo_id: str, **kwargs: object) -> datasets.Dataset:
+        seen.append(kwargs)
+        return local
+
+    monkeypatch.setattr(datasets, "load_dataset", fake)
+    # The 81-digit answers would be read as integers (and overflow) without
+    # the column types.
+    features = datasets.Features(
+        {
+            "question": datasets.Value("string"),
+            "answer": datasets.Value("string"),
+            "rating": datasets.Value("int64"),
+        }
+    )
     task = SudokuInfilling.from_hub(
         "org/sudoku",
         revision=REVISION,
@@ -97,7 +112,9 @@ def test_sudoku_extreme_rows_from_the_hub(monkeypatch: pytest.MonkeyPatch) -> No
         puzzle_column="question",
         solution_column="answer",
         rows=[3, 0],
+        dataset_options={"features": features},
     )
+    assert seen == [{"revision": REVISION, "split": "test", "features": features}]
     assert [e["puzzle"] for e in task.examples()] == [puzzles[3], puzzles[0]]
     data = task.provenance()
     assert data["num_rows"] == 4 and data["num_selected_rows"] == 2
