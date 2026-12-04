@@ -10,6 +10,10 @@ Such a test is skipped, with the reason in the summary, unless
 Both fixtures set one intra-op thread for the test (the condition of the
 bitwise comparison) and restore the earlier count.
 
+Tests marked ``scorer_weights`` compare the pinned GPT-2 Large scorer with
+the earlier implementation's scores; they are skipped unless
+``DLMKIT_SCORER_WEIGHTS`` names the directory that holds its files.
+
 Tests marked ``published_ports`` compare the ports of published networks
 with the publishers' logits on the published weights; they are skipped unless
 ``DLMKIT_PORT_WEIGHTS`` names the directory that holds the weights.
@@ -26,11 +30,14 @@ from torch import nn
 from tests.golden.golden import (
     PUBLISHED_ENVIRONMENT_VARIABLE,
     PUBLISHED_MARKER,
+    SCORER_WEIGHTS_MARKER,
+    SCORER_WEIGHTS_VARIABLE,
     GoldenCase,
     PublishedGolden,
     load_tiny_case,
     published_directory,
     published_or_skip,
+    scorer_weights_directory,
 )
 
 PORTS_MARKER = "published_ports"
@@ -49,6 +56,11 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             reason=f"published weights of the ports: set {PORTS_ENVIRONMENT_VARIABLE} "
             "to the directory that holds them (tests/models/ports/"
             "test_published_ports.py)"
+        )
+    if scorer_weights_directory() is None:
+        skips[SCORER_WEIGHTS_MARKER] = pytest.mark.skip(
+            reason=f"the pinned GPT-2 Large scorer: set {SCORER_WEIGHTS_VARIABLE} "
+            "to the directory that holds its three files (tests/golden/README.md)"
         )
     for item in items:
         for marker, skip in skips.items():

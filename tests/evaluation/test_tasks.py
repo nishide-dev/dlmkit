@@ -1,0 +1,427 @@
+"""Tasks, their registry, the runner and its record, Sudoku and unconditional
+generation, end to end with samplers."""
+
+import json
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
+
+import pytest
+import torch
+from torch import Tensor
+
+from dlmkit.evaluation import (
+    EvaluationResult,
+    GenerationRequest,
+    ScorerPin,
+    SudokuInfilling,
+    Task,
+    TaskScores,
+    UnconditionalGeneration,
+    evaluate,
+    generate_sudoku,
+    generative_perplexity,
+    is_solution,
+    load_scorer,
+    make_task,
+    register_task,
+    registered_tasks,
+    sequence_unigram_entropy,
+    task_class,
+)
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.parameterizations import SUBSParameterization
+from dlmkit.processes import MaskedDiffusion
+from dlmkit.samplers import (
+    ConfidenceUnmaskingSampler,
+    MaskedAncestralSampler,
+    SamplerOutput,
+)
+from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
+from dlmkit.types import DiffusionState, Prediction
+from tests.golden import golden
+
+# A puzzle and its solution in the 81-digit convention (row-major, 0 empty).
+SOLUTION = (
+    "534678912672195348198342567859761423426853791713924856961537284287419635345286179"
+)
+PUZZLE = (
+    "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
+)
+
+# --- Sudoku --------------------------------------------------------------------
+
+
+def test_the_reference_puzzle_and_solution() -> None:
+    assert is_solution(PUZZLE, SOLUTION)
+    assert not is_solution(PUZZLE, SOLUTION[:-2] + "97")  # breaks a row
+    changed = "6" + SOLUTION[1:]  # a given changed
+    assert not is_solution(PUZZLE, changed)
+    assert not is_solution(PUZZLE, SOLUTION[:-1] + "?")
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_generated_puzzles_are_valid(seed: int) -> None:
+    puzzles, solutions = generate_sudoku(
+        5, blanks=30, generator=torch.Generator().manual_seed(seed)
+    )
+    for puzzle, solution in zip(puzzles, solutions, strict=True):
+        assert is_solution(puzzle, solution)
+        assert puzzle.count("0") == 30
+    again = generate_sudoku(5, blanks=30, generator=torch.Generator().manual_seed(seed))
+    assert again == (puzzles, solutions)
+
+
+def test_the_request_fixes_the_givens() -> None:
+    task = SudokuInfilling([PUZZLE], [SOLUTION])
+    request = task.request(task.examples()[0])
+    assert request.seq_len == 81
+    assert request.prompt_mask is not None and request.prompt_ids is not None
+    assert request.prompt_mask.tolist() == [ch != "0" for ch in PUZZLE]
+    givens = [
+        int(t)
+        for t, m in zip(request.prompt_ids, request.prompt_mask, strict=True)
+        if m
+    ]
+    assert givens == [int(ch) for ch in PUZZLE if ch != "0"]
+    assert request.num_free == PUZZLE.count("0")
+
+
+def test_scoring() -> None:
+    task = SudokuInfilling([PUZZLE, PUZZLE], [SOLUTION, SOLUTION])
+    right = torch.tensor([int(ch) for ch in SOLUTION])
+    wrong = right.clone()
+    blanks = [i for i, ch in enumerate(PUZZLE) if ch == "0"]
+    wrong[blanks[0]], wrong[blanks[1]] = right[blanks[1]], right[blanks[0]]
+    scores = task.score(task.examples(), torch.stack([right, wrong]))
+    first, second = scores.per_example
+    assert first == {"solved": 1.0, "exact_match": 1.0, "cell_accuracy": 1.0}
+    assert second["solved"] == 0.0 and second["exact_match"] == 0.0
+    assert second["cell_accuracy"] == pytest.approx(1 - 2 / len(blanks))
+    assert task.aggregate([scores])["solved"] == 0.5
+
+
+def test_other_digit_tokens() -> None:
+    ids = [20 + d for d in range(9)]
+    task = SudokuInfilling([PUZZLE], [SOLUTION], digit_token_ids=ids)
+    tokens = torch.tensor([[20 + int(ch) - 1 for ch in SOLUTION]])
+    assert task.score(task.examples(), tokens).per_example[0]["solved"] == 1.0
+    tokens[0, 3] = 0  # not a digit
+    assert task.score(task.examples(), tokens).per_example[0]["solved"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "error"),
+    [
+        (([PUZZLE[:-1]],), {}, ValueError),
+        (([SOLUTION],), {}, ValueError),  # no empty cell
+        (([PUZZLE], [PUZZLE]), {}, ValueError),  # a solution with zeros
+        (([PUZZLE], ["1" * 81]), {}, ValueError),  # does not solve it
+        (([PUZZLE], [SOLUTION, SOLUTION]), {}, ValueError),
+        (([PUZZLE],), {"digit_token_ids": [1] * 9}, ValueError),
+        ((PUZZLE,), {}, TypeError),
+    ],
+)
+def test_invalid_sudoku_tasks(
+    args: tuple, kwargs: dict, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        SudokuInfilling(*args, **kwargs)
+
+
+def test_from_a_table() -> None:
+    task = SudokuInfilling.from_dataset(
+        {"quizzes": [PUZZLE, PUZZLE], "solutions": [SOLUTION, SOLUTION]}, limit=1
+    )
+    assert len(task.examples()) == 1
+    assert task.config()["with_solutions"] is True
+
+
+class Solver:
+    """A stand-in model whose prediction puts all its mass on the solution
+    consistent with the visible cells (one of a known list), so that a
+    sampler that supports prompts returns that solution."""
+
+    def __init__(self, solutions: Sequence[str]) -> None:
+        self.solutions = [torch.tensor([int(c) for c in s]) for s in solutions]
+        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(), 10)
+        self.parameterization = SUBSParameterization()
+        self.representation = None
+        self.calls = 0
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        self.calls += 1
+        rows = []
+        for x in state.x:
+            visible = x != 10
+            match = [s for s in self.solutions if torch.equal(s[visible], x[visible])]
+            assert len(match) == 1
+            rows.append(torch.nn.functional.one_hot(match[0], 11).float())
+        logits = torch.stack(rows).log()
+        return Prediction(log_probs=torch.log_softmax(logits, dim=-1))
+
+
+@pytest.mark.parametrize(
+    "sampler",
+    [
+        MaskedAncestralSampler(LinearTimeGrid(6), final_step="argmax"),
+        ConfidenceUnmaskingSampler(num_steps=5),
+    ],
+    ids=["ancestral", "confidence"],
+)
+def test_sudoku_end_to_end_with_a_solving_stand_in(sampler: Any) -> None:
+    puzzles, solutions = generate_sudoku(
+        5, blanks=40, generator=torch.Generator().manual_seed(0)
+    )
+    puzzles.append(PUZZLE)
+    solutions.append(SOLUTION)
+    task = SudokuInfilling(puzzles, solutions)
+    model = Solver(solutions)
+    result = evaluate(
+        model,
+        sampler,
+        task,
+        generator=torch.Generator().manual_seed(0),
+        batch_size=4,
+        keep_tokens=True,
+    )
+    assert result.metrics == {"solved": 1.0, "exact_match": 1.0, "cell_accuracy": 1.0}
+    assert result.tokens is not None
+    assert ["".join(map(str, row)) for row in result.tokens] == solutions
+    conditions = result.conditions
+    assert conditions["nfe"] == sum(conditions["nfe_per_batch"])
+    assert conditions["sampler"]["config"]["type"] in (
+        "masked_ancestral",
+        "confidence_unmasking",
+    )
+    json.loads(result.to_json())
+
+
+def test_sudoku_end_to_end_with_a_tiny_model() -> None:
+    # The plumbing with a real model and sampler: the grids are poor, but the
+    # givens stay fixed and every metric is computed.
+    torch.manual_seed(0)
+    model = DiffusionLMModel(
+        mdlm_config(
+            vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
+        )
+    )
+    puzzles, solutions = generate_sudoku(
+        3, blanks=20, generator=torch.Generator().manual_seed(1)
+    )
+    task = make_task("sudoku_infilling", puzzles=puzzles, solutions=solutions)
+    result = evaluate(
+        model,
+        MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
+        task,
+        generator=torch.Generator().manual_seed(2),
+        keep_tokens=True,
+    )
+    assert set(result.metrics) == {"solved", "exact_match", "cell_accuracy"}
+    assert result.tokens is not None
+    for puzzle, row in zip(puzzles, result.tokens, strict=True):
+        assert all(ch == "0" or int(ch) == t for ch, t in zip(puzzle, row, strict=True))
+    assert result.conditions["nfe"] == 5
+    assert result.conditions["model"]["class"].endswith(".DiffusionLMModel")
+    assert len(result.conditions["model"]["config_sha256"]) == 64
+    assert result.conditions["generator"]["initial_seed"] == 2
+    again = evaluate(
+        model,
+        MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
+        task,
+        generator=torch.Generator().manual_seed(2),
+        keep_tokens=True,
+    )
+    assert again.tokens == result.tokens
+
+
+# --- the registry ----------------------------------------------------------------
+
+
+def test_the_built_in_tasks_are_registered() -> None:
+    assert {"sudoku_infilling", "unconditional_generation"} <= set(registered_tasks())
+    assert task_class("sudoku_infilling") is SudokuInfilling
+    assert task_class("unconditional_generation") is UnconditionalGeneration
+    with pytest.raises(KeyError, match="no task"):
+        task_class("no_such_task")
+
+
+class Echo(Task):
+    """A user's task: generate free sequences and score their first token."""
+
+    def __init__(self, count: int = 3) -> None:
+        self.count = count
+
+    def examples(self) -> list[dict[str, Any]]:
+        return [{"index": i} for i in range(self.count)]
+
+    def request(self, example: Mapping[str, Any]) -> GenerationRequest:
+        return GenerationRequest(seq_len=4)
+
+    def score(
+        self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
+    ) -> TaskScores:
+        return TaskScores(per_example=[{"first": float(row[0])} for row in tokens])
+
+
+def test_a_users_task_is_registered_and_run() -> None:
+    register_task("test_echo")(Echo)
+    assert task_class("test_echo") is Echo
+    assert make_task("test_echo", count=2).name == "test_echo"
+    register_task("test_echo")(Echo)  # the same class again is fine
+    with pytest.raises(ValueError, match="taken"):
+        register_task("test_echo")(type("Other", (Echo,), {}))
+    with pytest.raises(ValueError, match="reserved"):
+        register_task("sudoku_infilling")(type("Mine", (Echo,), {}))
+    with pytest.raises(TypeError):
+        register_task("test_not_a_task")(object)  # ty: ignore[invalid-argument-type]  # the refused case
+
+    model = object()
+
+    class Uniform:
+        """Samples without a model, for the registry test only."""
+
+        def sample(
+            self,
+            model: object,
+            *,
+            batch_size: int | None = None,
+            seq_len: int | None = None,
+            **_: object,
+        ) -> SamplerOutput:
+            assert batch_size is not None and seq_len is not None
+            tokens = torch.arange(batch_size * seq_len).view(batch_size, seq_len)
+            return SamplerOutput(tokens=tokens, nfe=1)
+
+    result = evaluate(
+        model, Uniform(), make_task("test_echo"), generator=torch.Generator()
+    )
+    assert result.metrics == {"first": 4.0}  # rows start at 0, 4, 8
+    assert result.conditions["sampler"]["class"].endswith(".Uniform")
+    assert result.conditions["task"]["name"] == "test_echo"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"seq_len": 0}, "positive"),
+        ({"seq_len": 2, "prompt_ids": torch.zeros(2)}, "both"),
+        (
+            {
+                "seq_len": 2,
+                "prompt_ids": torch.zeros(3),
+                "prompt_mask": torch.zeros(3, dtype=torch.bool),
+            },
+            "shape",
+        ),
+        (
+            {"seq_len": 2, "prompt_ids": torch.zeros(2), "prompt_mask": torch.zeros(2)},
+            "boolean",
+        ),
+        (
+            {
+                "seq_len": 2,
+                "prompt_ids": torch.zeros(2),
+                "prompt_mask": torch.ones(2, dtype=torch.bool),
+            },
+            "no position",
+        ),
+    ],
+)
+def test_invalid_requests(kwargs: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        GenerationRequest(**kwargs)
+
+
+def test_the_record_is_json() -> None:
+    result = EvaluationResult(
+        task="t",
+        metrics={"a": 1.0, "b": math.nan, "c": math.inf},
+        per_example=[{"a": 1.0}],
+        conditions={"x": 1},
+    )
+    record = json.loads(result.to_json())
+    assert record["metrics"] == {"a": 1.0, "b": "nan", "c": "inf"}
+
+
+def test_batch_size_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="batch_size"):
+        evaluate(object(), object(), Echo(), generator=torch.Generator(), batch_size=0)  # ty: ignore[invalid-argument-type]  # never sampled
+
+
+# --- unconditional generation -------------------------------------------------------
+
+
+def _tiny_scorer() -> Any:
+    recorded = golden.load_evaluation("tiny")
+    files = {
+        n: (int(e[0]), str(e[1])) for n, e in recorded.values["scorer_files"].items()
+    }
+    pin = ScorerPin(
+        repository="test/tiny-gpt2",
+        revision="0123456789abcdef0123456789abcdef01234567",
+        files=files,
+    )
+    return load_scorer(pin, golden.EVALUATION / "scorer")
+
+
+ALPHABET = "abcdefgh"
+
+
+def _decode(ids: list[int]) -> str:
+    return "".join(ALPHABET[i % len(ALPHABET)] for i in ids)
+
+
+@pytest.mark.parametrize("reduction", ["tokens", "samples"])
+def test_unconditional_generation_with_the_tiny_scorer(
+    reduction: Literal["tokens", "samples"],
+) -> None:
+    torch.manual_seed(0)
+    model = DiffusionLMModel(
+        mdlm_config(vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
+    )
+    scorer = _tiny_scorer()
+    task = UnconditionalGeneration(
+        5,
+        12,
+        decode=_decode,
+        scorer=scorer,
+        reduction=reduction,
+        max_length=16,
+    )
+    result = evaluate(
+        model,
+        MaskedAncestralSampler(LinearTimeGrid(3), final_step="argmax"),
+        task,
+        generator=torch.Generator().manual_seed(0),
+        batch_size=2,
+        keep_tokens=True,
+    )
+    assert result.tokens is not None
+    texts = [_decode(row) for row in result.tokens]
+    expected = generative_perplexity(
+        scorer,
+        texts,
+        eos_targets="exclude",
+        reduction=reduction,
+        max_length=16,
+    )
+    assert result.metrics["generative_perplexity"] == pytest.approx(expected, rel=1e-12)
+    entropy = sequence_unigram_entropy(torch.tensor(result.tokens)).mean()
+    assert result.metrics["entropy"] == pytest.approx(float(entropy), rel=1e-12)
+    assert result.metrics["samples_without_targets"] == 0.0
+    assert result.metrics["scored_tokens"] == 5 * 11
+    assert (
+        result.conditions["task"]["arguments"]["scorer"]["repository"]
+        == "test/tiny-gpt2"
+    )
+    assert result.conditions["nfe_per_batch"] == [4, 4, 4]
+    json.loads(result.to_json())
+
+
+def test_unconditional_generation_without_a_scorer() -> None:
+    task = UnconditionalGeneration(2, 4)
+    scores = task.score(task.examples(), torch.tensor([[1, 1, 2, 2], [3, 3, 3, 3]]))
+    assert task.aggregate([scores]) == {"entropy": pytest.approx(math.log(2) / 2)}
+    with pytest.raises(ValueError, match="decode"):
+        UnconditionalGeneration(2, 4, scorer=object())

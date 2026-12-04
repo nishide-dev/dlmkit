@@ -98,6 +98,7 @@ include = ["src", "tests", "conftest.py", "examples", "experiments"]
 # whose modules this environment does not have, and the publishers' pinned
 # transformers releases; see each script's docstring.
 exclude = [
+    "tests/golden/generate_evaluation_v0_5_0.py",
     "tests/golden/generate_v0_5_0.py",
     "tests/models/ports/generate_references.py",
 ]
@@ -127,6 +128,7 @@ addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-r
 pythonpath = [".", "tests"]
 markers = [
     "golden_published: compares with the published-weight goldens, which are not in the repository; skipped unless DLMKIT_GOLDEN_PUBLISHED names their directory",
+    "scorer_weights: compares the pinned GPT-2 Large scorer with the earlier implementation's scores; skipped unless DLMKIT_SCORER_WEIGHTS names the directory of its files",
     "published_ports: compares the ports with the publishers' networks on the published weights, which are not in the repository; skipped unless DLMKIT_PORT_WEIGHTS names their directory",
 ]
 xfail_strict = true
