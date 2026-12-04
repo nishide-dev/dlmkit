@@ -184,6 +184,7 @@ class LLaDAModel(OwnNamesOnSave):
     _supports_sdpa = True
 
     reads_tokens = True
+    reads_time = False
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
 

@@ -16,8 +16,10 @@ from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
     DiffusionNetwork,
+    DreamModel,
     ELFConfig,
     ELFModel,
+    LLaDAModel,
     TransformerConfig,
     TransformerModel,
     convert_legacy_state_dict,
@@ -267,3 +269,31 @@ def test_standalone_network_reads_an_earlier_state_dict(
     golden.assert_matches(
         out.logits, golden_data.tensor("predict/a/denoiser/output"), what=case
     )
+
+
+@pytest.mark.parametrize("time_conditioning", [False, True])
+def test_the_ddit_says_whether_it_reads_the_time(time_conditioning: bool) -> None:
+    config = DDiTConfig(
+        vocab_size=8,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+        dropout=0.0,
+        time_conditioning=time_conditioning,
+    )
+    network = DDiTModel(config).eval()
+    tokens = torch.tensor([[1, 2, 3]])
+    # Every parameter random: the output and the adaLN layers start at zero.
+    with torch.no_grad():
+        for parameter in network.parameters():
+            parameter.normal_(generator=torch.Generator().manual_seed(0))
+    early = network(tokens, timesteps=torch.tensor([0.1])).logits
+    late = network(tokens, timesteps=torch.tensor([0.9])).logits
+    assert network.reads_time is time_conditioning
+    assert (not torch.equal(early, late)) is time_conditioning
+
+
+def test_the_networks_say_whether_they_read_the_time() -> None:
+    assert TransformerModel.reads_time and ELFModel.reads_time
+    assert not LLaDAModel.reads_time and not DreamModel.reads_time

@@ -59,6 +59,10 @@ class DiffusionNetwork(PreTrainedModel):
 
     - ``reads_tokens``: whether the network reads ``input_ids`` (else
       ``latents``).
+    - ``reads_time``: whether the output depends on ``timesteps``. A network
+      that accepts and ignores them (LLaDA, Dream, the DDiT without time
+      conditioning) says False; a caller that has no time to give (a
+      Diffusers text pipeline) can drive only such a network.
     - ``vocab_size`` (token networks): the size of the vocabulary, compared
       with the process's ``vocab_size`` and ``mask_token_id``.
     - ``embedding_dim`` (continuous networks): the width ``D``, compared with
@@ -77,6 +81,7 @@ class DiffusionNetwork(PreTrainedModel):
 
     main_input_name = "input_ids"
     reads_tokens: bool = True
+    reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
 
