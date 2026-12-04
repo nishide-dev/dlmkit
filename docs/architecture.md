@@ -19,8 +19,6 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 - PEFT(LoRA など)、bitsandbytes や torchao による量子化、`device_map` による装置への分散と CPU への退避。
 - `Trainer` と、Lightning からの利用。
 
-試作では、組み立てたモデルを `PreTrainedModel` にした形で、保存と読み戻しが、重み、損失、固定した生成器でのサンプルについてビット単位で一致した。PEFT の LoRA、`device_map` による退避、量子化も動いた。
-
 ## 2. 部品
 
 状態: 数式、過程、スケジュール、パラメータ化、目的関数と登録表は実装済み。ネットワークと表現は未実装(段 2)
@@ -127,7 +125,7 @@ out.loss.backward()
 組み立て全体が1つのモデル(`DiffusionLMModel`、`PreTrainedModel`)である。
 
 - 設定は1つの `config.json` で、ネットワークの設定を入れ子に持ち、ほかの部品を登録名と引数で持つ。
-- 損失は `forward` の中で計算する。`model(input_ids=..., labels=...).loss` が学習の入口である。分散学習(DDP)で勾配がランクの間で同期されるのは、損失が `forward` の中にある時だけだからである。
+- 損失は `forward` の中で計算する。`model(input_ids=..., labels=...).loss` が学習の入口である。損失を `forward` の中に置くのは、標準の学習のループ(`Trainer` や、`forward` を呼ぶ DDP の包み)が、つなぎのコードなしに使えるようにするためである。私たちの確認では、包んだ `forward` の外で目的関数を呼ぶと、その計算は勾配の同期に加わらなかった。
 - 部品は1行で差し替える(`model.swap(objective=...)`)。差し替えは設定に書き戻され、保存して読み戻すと、差し替えた後の状態になる。
 - ネットワークは、それぞれ単独でも使える `PreTrainedModel` で、`AutoConfig` / `AutoModel` に登録する。`import dlmkit` の後で、その型が使える。`auto_map` と `trust_remote_code` は使わない。
 - 利用者の部品は、インストールした Python のパッケージの中で登録する。登録した部品は、保存と読み込みで往復する。
@@ -150,8 +148,6 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 - 主役は、ループ全体を自分で持つクラスである。状態は呼び出しの中にだけある。
 - それに加えて、1ステップの形の約束(Protocol)と、それを回す汎用のループを置く。1ステップの形は、Diffusers のスケジューラーの慣習(`set_timesteps`、`timesteps`、`step(model_output, timestep, sample, generator=...)`)に合わせる。研究者は、ループ全体を書くか、1ステップだけを書くかを選べる。
 - この Protocol は構造的で、Diffusers を import しない。
-
-試作では、既存の7つのサンプラーのどれも、1ステップの形に移して単純なループで回すと、ループを持つ形とビット単位で同じトークンを返した。
 
 ## 5. 公開モデルの移植
 
@@ -200,8 +196,8 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 - 型を `AutoConfig` / `AutoModel` に登録する処理は、それを必要とするサブパッケージの import の時に行う。
 - 上流のライブラリ(transformers、huggingface_hub)の仕組みは、そのまま使う。上流より厳しい検査を足さない。
 
-## 10. 以前の試作の結果とのつながり
+## 10. 以前の実装の出力との一致
 
 状態: 未実装
 
-以前の試作で検証した手法(MDLM、SEDD、ELF)について、固定した入力に対するロジットと、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出す。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。
+以前の実装で記録した固定値(MDLM、SEDD、ELF の、固定した入力に対するロジットと、固定した生成器でのサンプル。ハッシュ付き)は、このリポジトリのテストのデータとして置く。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。
