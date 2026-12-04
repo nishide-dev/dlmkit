@@ -201,7 +201,11 @@ class LLaDASampler(Sampler):
             to generate; ``None`` for one block.
         temperature: Sampling temperature, 0 for the argmax.
         remasking: ``"low_confidence"`` or ``"random"``.
-        cfg_scale: Classifier-free guidance scale, 0 for none.
+        cfg_scale: Classifier-free guidance scale, 0 for none: the logits
+            are ``u + (cfg_scale + 1)(c - u)`` for the conditional ``c`` and
+            unconditional ``u`` logits. Not interchangeable with
+            ``ELFSampler``'s ``guidance_scale``, a learned input of ELF's
+            network.
 
     Raises:
         TypeError, ValueError: For an option out of range; when sampling
@@ -211,6 +215,7 @@ class LLaDASampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("logits",)
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(
@@ -320,6 +325,7 @@ class LLaDAScheduler(BoundScheduler):
 
     prediction = "logits"
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(self, sampler: LLaDASampler, model: SamplingModel) -> None:
@@ -537,6 +543,7 @@ class DreamSampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("logits",)
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(
@@ -677,6 +684,7 @@ class DreamScheduler(BoundScheduler):
 
     prediction = "logits"
     supports_prompt = True
+    supports_padding = True
     fixed_by_position = True
 
     def __init__(self, sampler: DreamSampler, model: SamplingModel) -> None:

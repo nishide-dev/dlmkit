@@ -198,6 +198,7 @@ class MaskedAncestralSampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
     supports_prompt = True
+    supports_padding = True
 
     def __init__(
         self,
@@ -281,6 +282,7 @@ class MaskedAncestralScheduler(BoundScheduler):
 
     prediction = "log_probs"
     supports_prompt = True
+    supports_padding = True
 
     def __init__(self, sampler: MaskedAncestralSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
@@ -384,6 +386,7 @@ class ConfidenceUnmaskingSampler(Sampler):
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
     supports_prompt = True
+    supports_padding = True
 
     def __init__(self, num_steps: int) -> None:
         self.num_steps = positive_int("num_steps", num_steps)
@@ -464,6 +467,7 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
 
     prediction = "log_probs"
     supports_prompt = True
+    supports_padding = True
 
     def __init__(
         self, sampler: ConfidenceUnmaskingSampler, model: SamplingModel

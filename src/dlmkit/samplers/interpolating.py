@@ -161,6 +161,7 @@ class InterpolatingAncestralSampler(Sampler):
     requires = (HasInterpolatingMarginal,)
     requires_prediction = ("log_probs",)
     supports_prompt = True
+    supports_padding = True
 
     def __init__(self, time_grid: TimeGrid) -> None:
         self.time_grid = check_time_grid(time_grid)
@@ -228,6 +229,7 @@ class InterpolatingAncestralScheduler(BoundScheduler):
 
     prediction = "log_probs"
     supports_prompt = True
+    supports_padding = True
 
     def __init__(
         self, sampler: InterpolatingAncestralSampler, model: SamplingModel
@@ -398,6 +400,7 @@ class AnalyticScoreSampler(Sampler):
     requires = (HasInterpolatingMarginal,)
     requires_prediction = ("log_score",)
     supports_prompt = True
+    supports_padding = True
 
     def __init__(
         self,
@@ -475,6 +478,7 @@ class AnalyticScoreScheduler(BoundScheduler):
 
     prediction = "log_score"
     supports_prompt = True
+    supports_padding = True
 
     def __init__(self, sampler: AnalyticScoreSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)

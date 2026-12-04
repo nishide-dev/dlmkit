@@ -286,6 +286,7 @@ def _preflight(
     from dlmkit.samplers.base import (
         check_generator,
         check_length,
+        check_padding,
         check_prompt,
         make_canvas,
         sampling_device,
@@ -306,6 +307,8 @@ def _preflight(
             # A sampler without the hook: the checks every sampler makes.
             check_length(model, canvas)
             check_prompt(sampler, model, canvas)
+        # Whatever its own hook checks, padding needs the declared capability.
+        check_padding(sampler, canvas)
 
 
 def evaluate(
@@ -329,8 +332,10 @@ def evaluate(
       Requests are grouped by canvas length, prompt and number of free
       positions and generated in batches of at most ``batch_size``, in a
       fixed order. A request's padding (``GenerationRequest.attention_mask``)
-      is passed to the sampler's ``attention_mask``. With ``pad_token_id``
-      and a sampler that takes prompts (``supports_prompt``), prompted
+      is passed to the sampler's ``attention_mask``; a sampler must declare
+      ``supports_padding`` to take it (otherwise a padded batch fails the
+      preflight with ``IncompatibleComponentsError``). With ``pad_token_id``
+      and a sampler that declares ``supports_padding``, prompted
       requests of different lengths that leave the same number of free
       positions share a batch: the shorter ones are left-padded with
       ``pad_token_id`` (fixed, not attended to), and the task scores each
@@ -467,9 +472,9 @@ def evaluate(
     else:
         assert sampler is not None
         requests = [task.request(example) for example in examples]
-        # Padding by the runner needs a sampler that takes prompts (padding
-        # is a kind of fixed position).
-        pad = pad_token_id if getattr(sampler, "supports_prompt", False) else None
+        # Padding by the runner needs a sampler that declares padding support;
+        # for any other, requests of different lengths are generated apart.
+        pad = pad_token_id if getattr(sampler, "supports_padding", False) else None
         calls = _calls(requests, batch_size, generator.device, pad)
         _preflight(model, sampler, calls, generator, device)
         nfe_per_batch: list[int | None] = []

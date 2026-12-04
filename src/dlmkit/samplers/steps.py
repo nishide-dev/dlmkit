@@ -26,6 +26,7 @@ from dlmkit.samplers.base import (
     SamplingModel,
     check_generator,
     check_length,
+    check_padding,
     check_prompt,
     make_canvas,
     predicted,
@@ -111,6 +112,10 @@ class StepScheduler(Protocol):
       ``num_inference_steps`` when the method takes that keyword). The
       built-in step forms run their sampler's
       :meth:`~dlmkit.samplers.Sampler.check_canvas`.
+    - ``supports_padding``: whether the loop takes padding with this
+      scheduler; when the scheduler does not set it, the loop takes padding
+      for a scheduler that declares ``supports_prompt`` (it keeps padding
+      fixed and passes the mask to the model itself).
     - ``supports_prompt = True``: the scheduler keeps fixed positions. An
       object that does not declare it takes no prompt
       (``IncompatibleComponentsError``). The built-in step forms of
@@ -191,6 +196,17 @@ class StepSampler:
         return bool(getattr(self.scheduler, "supports_prompt", False))
 
     @property
+    def supports_padding(self) -> bool:
+        """Whether the loop takes padding: the scheduler's declaration
+        (``supports_padding``), or, for a scheduler that declares
+        ``supports_prompt`` only, True, since the loop itself keeps padding
+        fixed and passes the mask to the model."""
+        declared = getattr(self.scheduler, "supports_padding", None)
+        if declared is not None:
+            return bool(declared)
+        return self.supports_prompt
+
+    @property
     def fixed_by_position(self) -> bool:
         """Whether the loop's scheduler tells fixed positions by position
         (``fixed_by_position``), so that padding may hold the mask token."""
@@ -238,6 +254,7 @@ class StepSampler:
         scheduler = self.scheduler
         check_length(model, canvas)
         check_prompt(scheduler, model, canvas)
+        check_padding(self, canvas)
         if "num_positions" in inspect.signature(scheduler.set_timesteps).parameters:
             canvas.num_free()
         check = getattr(scheduler, "check_canvas", None)

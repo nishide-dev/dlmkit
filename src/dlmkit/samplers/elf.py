@@ -193,6 +193,10 @@ class ELFSampler(Sampler):
     (zero in the first step and in the decoding call); ``guidance_scale`` the
     scale ``omega`` in every call. ELF learns the guidance in training, so the
     scale is an input of the network, and no second, unguided call is made.
+    It is not interchangeable with ``LLaDASampler``'s ``cfg_scale``, which
+    combines two predictions as ``u + (cfg_scale + 1)(c - u)`` (0 is no
+    guidance there); here no formula is applied to the outputs, and the
+    network gives the scale its learned meaning.
 
     Random draws, all from ``generator`` on the sampling device: the grid,
     then the prior, then one standard normal tensor of the state's shape

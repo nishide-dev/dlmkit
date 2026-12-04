@@ -172,3 +172,34 @@ def test_sample_refuses_through_the_same_check() -> None:
     with pytest.raises(ValueError, match="refused by the subclass"):
         Refusing(LinearTimeGrid(2)).sample(model, batch_size=1, seq_len=4)
     assert _Counted.calls == 0
+
+
+def test_padding_needs_the_declared_capability() -> None:
+    model = _mdlm()
+    ids = torch.tensor([[1, 1, 2], [3, 4, 5]])
+    canvas = make_canvas(
+        batch_size=None,
+        seq_len=5,
+        prompt_ids=ids,
+        prompt_mask=None,
+        device=torch.device("cpu"),
+        attention_mask=torch.tensor([[0, 1, 1], [1, 1, 1]]),
+    )
+
+    class NoPadding(MaskedAncestralSampler):
+        supports_padding = False
+
+    assert MaskedAncestralSampler.supports_padding
+    _refused(
+        NoPadding(LinearTimeGrid(2)),
+        model,
+        canvas,
+        IncompatibleComponentsError,
+        "does not take padding",
+    )
+    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
+    loop = StepSampler(scheduler)
+    assert loop.supports_padding
+    loop.check_canvas(model, canvas)
+    scheduler.supports_padding = False  # a step form without padding support
+    _refused(loop, model, canvas, IncompatibleComponentsError, "does not take padding")

@@ -472,6 +472,10 @@ class _Recording:
     def supports_prompt(self) -> bool:
         return self.sampler.supports_prompt
 
+    @property
+    def supports_padding(self) -> bool:
+        return self.sampler.supports_padding
+
     def check(self, model: Any) -> None:
         self.sampler.check(model)
 
@@ -618,7 +622,70 @@ def test_a_model_scoring_task_takes_no_pad_token() -> None:
     with pytest.raises(ValueError, match="pad_token_id"):
         evaluate(
             _tiny(),
-            MaskedLikelihoodBound([[0, 1]], num_samples=1),
+            MaskedLikelihoodBound([[0, 1]], num_time_samples=1),
             generator=torch.Generator(),
             pad_token_id=0,
         )
+
+
+class _PromptsWithoutPadding:
+    """A user's sampler that takes prompts but declares no padding support
+    (its sample has no attention_mask); it counts its calls."""
+
+    supports_prompt = True
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def sample(
+        self,
+        model: object,
+        *,
+        batch_size: int | None = None,
+        seq_len: int | None = None,
+        prompt_ids: Tensor | None = None,
+        prompt_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+        device: object = None,
+    ) -> SamplerOutput:
+        self.calls += 1
+        assert prompt_ids is not None
+        return SamplerOutput(tokens=prompt_ids.clone(), nfe=1)
+
+
+def test_a_padded_batch_for_a_sampler_without_padding_fails_before_sampling() -> None:
+    # The first batch (lengths 5) has no padding; the second (length 7) holds
+    # the task's own padding, which this sampler cannot take.
+    sampler = _PromptsWithoutPadding()
+    with pytest.raises(IncompatibleComponentsError, match="padding"):
+        evaluate(_tiny(), _Prompts(), sampler=sampler, generator=torch.Generator())
+    assert sampler.calls == 0
+
+
+def test_the_runner_pads_only_for_a_sampler_that_declares_padding() -> None:
+    class Unpadded(GenerationTask):
+        def examples(self) -> list[dict[str, Any]]:
+            return [{"i": 0}, {"i": 1}]
+
+        def request(self, example: Mapping[str, Any]) -> GenerationRequest:
+            length = 4 + example["i"]
+            mask = torch.arange(length) < 1 + example["i"]
+            ids = torch.ones(length, dtype=torch.long)
+            return GenerationRequest(seq_len=length, prompt_ids=ids, prompt_mask=mask)
+
+        def score(
+            self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
+        ) -> TaskScores:
+            return TaskScores(per_example=[{"x": 1.0} for _ in examples])
+
+    sampler = _PromptsWithoutPadding()
+    result = evaluate(
+        _tiny(),
+        Unpadded(),
+        sampler=sampler,
+        generator=torch.Generator(),
+        pad_token_id=0,
+    )
+    # Grouped by length instead: two calls, nothing padded.
+    assert sampler.calls == 2
+    assert result.conditions["padding"]["runner_padded_examples"] == 0
