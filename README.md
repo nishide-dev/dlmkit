@@ -109,10 +109,13 @@ print(dlmkit.__version__)
 
 ## Quick start
 
-The plain blocks below form one script: run them in order, since later
-blocks use names defined in earlier ones (such as `torch`, `model`, `batch`
-and the imports; the documentation tests run them that way). The blocks that need an extra or the published
-weights are each complete.
+The plain blocks (fenced `python` with no extra) form one script: run them in
+order, since later blocks use names defined in earlier ones (such as `torch`,
+`model`, `batch` and the imports). The blocks that need an extra (they import
+Lightning, PEFT, transformers' `Trainer` or Diffusers) or the published
+weights are separate scripts, each complete in itself: run each in its own
+namespace, not between the plain blocks, whose names they reuse. The
+documentation tests run them that way.
 
 ```python
 import torch
@@ -347,7 +350,7 @@ bound_model = DiffusionLMModel(
 )
 bound = evaluate(
     bound_model,
-    MaskedLikelihoodBound(batch.tolist(), num_samples=8, num_replicates=4),
+    MaskedLikelihoodBound(batch.tolist(), num_time_samples=8, num_replicates=4),
     generator=torch.Generator().manual_seed(0),
 )
 print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
@@ -356,7 +359,8 @@ print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 `load_published` takes two groups of names with different contracts. The
 earlier implementation's validated checkpoints (`"mdlm-owt"`, `"sedd-small"`,
 `"sedd-noeos-owt"`, `"elf-b"`) are read from a local file or directory that
-you give, without loading options, into a float32 model on the CPU. The
+you give into a float32 model on the CPU, without loading options (except
+`"elf-b"`, whose options go to the loading of its T5 encoder). The
 ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"dream-v0-base-7b"`,
 `"dream-v0-instruct-7b"`) are downloaded from the Hub at the revision they
 were checked against (or read from a directory) and take transformers'
@@ -498,7 +502,7 @@ lm = HarnessLM(
     sampler=LLaDASampler(num_steps=64),
     seed=0,
     max_gen_toks=64,
-    likelihood_samples=128,
+    likelihood_time_samples=128,
 )
 results = lm_eval.simple_evaluate(model=lm, tasks=["arc_easy"])
 print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])

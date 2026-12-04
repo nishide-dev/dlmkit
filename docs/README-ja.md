@@ -47,7 +47,7 @@ print(dlmkit.__version__)
 
 ## 使い方の例
 
-次のふつうのコードブロックは、1つのスクリプトである。後のブロックは前のブロックで定めた名前(`torch`、`model`、`batch`、import したものなど)を使うので、順に動かす(文書のテストもそう動かす)。extra か公開の重みを要るブロックは、それぞれ単独で動く。
+次のふつうのコードブロック(extra の無い `python` のブロック)は、1つのスクリプトである。後のブロックは前のブロックで定めた名前(`torch`、`model`、`batch`、import したものなど)を使うので、順に動かす。extra を要るブロック(Lightning、PEFT、transformers の `Trainer`、Diffusers を import するもの)と公開の重みを要るブロックは、それぞれ単独で完結した別のスクリプトである。ふつうのブロックの名前を使い直すので、ふつうのブロックの間で動かさず、それぞれを別の名前空間で動かす。文書のテストもそう動かす。
 
 ```python
 import torch
@@ -282,13 +282,13 @@ bound_model = DiffusionLMModel(
 )
 bound = evaluate(
     bound_model,
-    MaskedLikelihoodBound(batch.tolist(), num_samples=8, num_replicates=4),
+    MaskedLikelihoodBound(batch.tolist(), num_time_samples=8, num_replicates=4),
     generator=torch.Generator().manual_seed(0),
 )
 print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
-`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法のチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)は、渡したローカルのファイルかディレクトリから、読み込みの選択肢なしで、CPU の float32 のモデルに読む。移植(`"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`)は、確かめたリビジョンで Hub からダウンロードし(またはディレクトリから読み)、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision`、`token`、`output_loading_info` など)を受け取る。次の2つのブロックは LLaDA-8B-Instruct の重み(bf16 で約 16 GB)をダウンロードし、GPU を要る。
+`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法のチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)は、渡したローカルのファイルかディレクトリから、CPU の float32 のモデルに読み、読み込みの選択肢を取らない(`"elf-b"` だけは、T5 の符号化器の読み込みの選択肢を取る)。移植(`"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`)は、確かめたリビジョンで Hub からダウンロードし(またはディレクトリから読み)、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision`、`token`、`output_loading_info` など)を受け取る。次の2つのブロックは LLaDA-8B-Instruct の重み(bf16 で約 16 GB)をダウンロードし、GPU を要る。
 
 ```python downloads
 import torch
@@ -424,7 +424,7 @@ lm = HarnessLM(
     sampler=LLaDASampler(num_steps=64),
     seed=0,
     max_gen_toks=64,
-    likelihood_samples=128,
+    likelihood_time_samples=128,
 )
 results = lm_eval.simple_evaluate(model=lm, tasks=["arc_easy"])
 print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
