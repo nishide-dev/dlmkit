@@ -1,14 +1,19 @@
 """Sudoku as fixed-position infilling.
 
-The data convention is that of Ye et al. (2024), "Beyond Autoregression:
-Discrete Diffusion for Complex Reasoning and Planning" (section 4.2): a 9 x 9
-puzzle is a string of 81 digits in row-major order, ``0`` at an empty cell,
-and its solution the 81 digits of the solved grid (the column names
-``quizzes`` and ``solutions`` of the Kaggle "1 million Sudoku games" set they
-use). Their metric is the share of puzzles solved. The request differs from
-theirs: they generate the solution after the puzzle as a prompt; here the
-canvas is the grid itself, the givens are fixed and the empty cells are
-generated, which is the infilling form a diffusion model can take directly.
+The grid is the canvas: a 9 x 9 puzzle is a string of 81 digits in
+row-major order, ``0`` at an empty cell; the givens are fixed positions and
+the empty cells are generated; the metric is the share of puzzles solved.
+This is the request form and metric of the small-model structured-reasoning
+line evaluated on Sudoku-Extreme (Wang et al., 2025, the Hierarchical
+Reasoning Model) and on the set of Shah et al. (2024) used by Kim et al.
+(2025): models trained from scratch on 81-token grids with the clues
+clamped, scored by the exact solve rate. Ye et al. (2024), "Beyond
+Autoregression: Discrete Diffusion for Complex Reasoning and Planning", use
+the same 81-digit strings (the column names ``quizzes`` and ``solutions`` of
+the Kaggle "1 million Sudoku games" set) but generate the solution after the
+puzzle as a prompt. LLM-scale diffusion models are evaluated on other
+conventions (4 x 4 grids in a text prompt; see ``sudoku_4x4_prompted``). The
+conventions are compared in ``docs/architecture.md`` (section 7, "Sudoku").
 """
 
 import hashlib
@@ -115,8 +120,9 @@ def generate_sudoku(
 
 @register_task("sudoku_infilling")
 class SudokuInfilling(GenerationTask):
-    """Sudoku as fixed-position infilling, in the data convention of Ye et
-    al. (2024): 81-digit puzzles with ``0`` at the empty cells.
+    """9 x 9 Sudoku as fixed-position infilling: 81-digit puzzles with ``0``
+    at the empty cells (another character with ``blank`` when read from a
+    table), the givens fixed and the empty cells generated.
 
     Each example is a puzzle and, if known, its solution. The request is a
     canvas of 81 positions: the givens are fixed to their digits' tokens and
@@ -125,15 +131,14 @@ class SudokuInfilling(GenerationTask):
     grid invalid. Metrics per example, averaged by the task:
 
     - ``solved``: 1 if the grid solves the puzzle (:func:`is_solution`), else
-      0. This is the share of solved puzzles that Ye et al. report.
+      0. Its mean is the solve rate of the conventions above.
     - ``exact_match`` (with solutions): 1 if the grid equals the reference
       solution. For a puzzle with one solution it equals ``solved``.
     - ``cell_accuracy`` (with solutions): the share of the empty cells that
       hold the reference digit.
 
     Args:
-        puzzles: 81-digit strings, ``0`` (or ``.``, the convention of
-            Sudoku-Extreme) at an empty cell.
+        puzzles: 81-digit strings, ``0`` at an empty cell.
         solutions: The solutions, 81 digits 1-9 each, or ``None``.
         digit_token_ids: The token ids of the digits 1 to 9, in order (by
             default 1 to 9, a vocabulary in which a digit is its own id).
@@ -155,10 +160,7 @@ class SudokuInfilling(GenerationTask):
     ) -> None:
         if isinstance(puzzles, str):
             raise TypeError("puzzles must be a sequence of strings, not a string")
-        puzzles = [
-            p.replace(".", "0") if isinstance(p, str) else p
-            for p in list(puzzles)[:limit]
-        ]
+        puzzles = list(puzzles)[:limit]
         if solutions is not None:
             if isinstance(solutions, str):
                 raise TypeError("solutions must be a sequence of strings, not a string")
@@ -198,20 +200,27 @@ class SudokuInfilling(GenerationTask):
         puzzle_column: str = "quizzes",
         solution_column: str | None = "solutions",
         rows: Sequence[int] | None = None,
+        blank: str = "0",
         **kwargs: Any,
     ) -> "SudokuInfilling":
         """The task on the rows of a table: a ``datasets.Dataset``, or any
         mapping of column names to sequences. The default column names are
-        those of the Kaggle set that Ye et al. use; Sudoku-Extreme (Wang et
-        al., 2025) names them ``question`` and ``answer``.
+        those of the Kaggle set that Ye et al. use; ``blank`` is the
+        character of an empty cell in the puzzles (``"."`` in
+        Sudoku-Extreme's ``question`` column), read as ``0``.
 
         ``rows`` chooses the rows, in that order (for example a fixed subset
         of a large test split), before ``limit``; their number and the
         SHA-256 of their JSON list go to the provenance.
         """
+        if not isinstance(blank, str) or len(blank) != 1 or blank in DIGITS:
+            raise ValueError(
+                f"blank must be one character other than 1-9, got {blank!r}"
+            )
         source: dict[str, Any] = {
             "puzzle_column": puzzle_column,
             "solution_column": solution_column,
+            "blank": blank,
         }
         columns = [puzzle_column] + (
             [] if solution_column is None else [solution_column]
@@ -225,8 +234,9 @@ class SudokuInfilling(GenerationTask):
             encoded = json.dumps(chosen, separators=(",", ":")).encode()
             source["num_selected_rows"] = len(chosen)
             source["selected_rows_sha256"] = hashlib.sha256(encoded).hexdigest()
+        puzzles = [str(p).replace(blank, "0") for p in dataset[puzzle_column]]
         solutions = None if solution_column is None else list(dataset[solution_column])
-        task = cls(list(dataset[puzzle_column]), solutions, **kwargs)
+        task = cls(puzzles, solutions, **kwargs)
         task._source = source
         return task
 
@@ -241,6 +251,7 @@ class SudokuInfilling(GenerationTask):
         solution_column: str | None = "solutions",
         rows: Sequence[int] | None = None,
         dataset_options: Mapping[str, Any] | None = None,
+        blank: str = "0",
         **kwargs: Any,
     ) -> "SudokuInfilling":
         """The task on a split of a dataset on the Hugging Face Hub, read with
@@ -248,8 +259,8 @@ class SudokuInfilling(GenerationTask):
 
         DLMKit does not pin a Sudoku dataset: the caller names the repository,
         the revision (a commit id, so that the examples do not change) and the
-        split, and checks the dataset's licence. ``rows`` chooses rows as in
-        :meth:`from_dataset`; ``dataset_options`` go to
+        split, and checks the dataset's licence. ``rows`` and ``blank`` are as
+        in :meth:`from_dataset`; ``dataset_options`` go to
         ``datasets.load_dataset`` (for example ``features`` or
         ``cache_dir``); ``kwargs`` go to the task. For example, Sudoku-Extreme
         (``sapientinc/sudoku-extreme``, whose dataset card declares no
@@ -271,6 +282,7 @@ class SudokuInfilling(GenerationTask):
                 split="test",
                 puzzle_column="question",
                 solution_column="answer",
+                blank=".",
                 dataset_options={"features": features},
             )
         """
@@ -284,9 +296,11 @@ class SudokuInfilling(GenerationTask):
             puzzle_column=puzzle_column,
             solution_column=solution_column,
             rows=rows,
+            blank=blank,
             **kwargs,
         )
         task._source = {
+            "blank": blank,
             "repo_id": repo_id,
             "revision": revision,
             "split": split,

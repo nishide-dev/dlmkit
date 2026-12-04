@@ -4,9 +4,9 @@ networks (the references in ``tests/models/ports/references``, recorded with
 
 Marked ``published_ports``: these tests need the published weights, which
 are not distributed; ``DLMKIT_PORT_WEIGHTS`` names a directory with one
-subdirectory per model, named as in ``dlmkit.models.conversion.PORTS``
-(``llada-8b-instruct``, ``dream-v0-instruct-7b``), each holding the published
-repository's files at the revision of the references. Without it the tests
+subdirectory per model of ``MODELS``, named as in
+``dlmkit.models.conversion.PORTS`` (``llada-8b-instruct``, ...), each holding
+the published repository's files at the revision of the references. Without it the tests
 are skipped; with it set, a missing model directory fails. The GPU tests run
 in bfloat16 on the first visible CUDA device (select one with
 ``CUDA_VISIBLE_DEVICES``) and are skipped without one; the CPU tests run in
@@ -37,7 +37,16 @@ pytestmark = pytest.mark.published_ports
 
 WEIGHTS_VARIABLE = "DLMKIT_PORT_WEIGHTS"
 REFERENCES = Path(__file__).parent / "references"
-MODELS = ("llada-8b-instruct", "dream-v0-instruct-7b")
+GPU_CASES = ("s16", "m16", "m128", "m512b2", "pad", "chat", "chatpad")
+CPU_CASES = ("s16", "m16", "pad")
+MODELS = (
+    "llada-8b-base",
+    "llada-8b-instruct",
+    "llada-1.5",
+    "dream-v0-base-7b",
+    "dream-v0-instruct-7b",
+    "diffucoder-7b-cpgrpo",
+)
 
 
 def _weights(name: str) -> Path:
@@ -77,6 +86,11 @@ def _compare(
     # The references are the publishers' raw outputs; Dream's port shifts its
     # own to their positions, which is checked against the raw ones.
     shift = getattr(network.config, "shift_logits", None)
+    # The recorded cases, so that a reference without them fails rather than
+    # passing without a comparison.
+    expected_cases = GPU_CASES if device == "cuda" else CPU_CASES
+    assert list(reference["inputs"]) == list(expected_cases)
+    assert list(reference["logits"]) == list(expected_cases)
     failures = []
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():
@@ -157,7 +171,7 @@ def test_the_tokenizer_class_and_chat_template_give_the_publishers_ids(
             messages, add_generation_prompt=True, tokenize=False
         )
         assert tokenizer(text, add_special_tokens=False)["input_ids"] == expected
-    if name.startswith("dream"):
+    if not name.startswith("llada"):
         assert tokenizer.mask_token == "<|mask|>"
         assert (
             tokenizer.mask_token_id

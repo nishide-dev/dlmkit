@@ -1,0 +1,2098 @@
+{
+ "plan": "infilling",
+ "seed": 0,
+ "environment": {
+  "python": "3.11.17",
+  "dlmkit": "0.1.0",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "13.2"
+ },
+ "started": "2026-12-05T01:57:46+0900",
+ "runs": [
+  {
+   "model": "llada-8b-instruct",
+   "weights": {
+    "repository": "GSAI-ML/LLaDA-8B-Instruct",
+    "revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07",
+    "files": {
+     ".gitattributes": {
+      "bytes": 1519,
+      "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361"
+     },
+     "README.md": {
+      "bytes": 431,
+      "sha256": "2cfd5f0b03a37974a64657fc3eef4f17f6b968c26ce9c80f00f6be1b5861f22a"
+     },
+     "config.json": {
+      "bytes": 1385,
+      "sha256": "5f99fefe855fdb5100bb6cadb57bdb09fae723ad54811f95c00ecacf29d58a6a"
+     },
+     "configuration_llada.py": {
+      "bytes": 12000,
+      "sha256": "c947a64d8b735affa69d5adeb416c83ce607c8925270884e4471ae11068e2bfe"
+     },
+     "generation_config.json": {
+      "bytes": 128,
+      "sha256": "00b3d1ffda2ca0a45633deb52ca4413dda046e7c94e9b05b73ed4a565b0677b3"
+     },
+     "model-00001-of-00006.safetensors": {
+      "bytes": 2109747184,
+      "sha256": "ff6699df9635a267fb4ac801ea8012d39b21bb22ed290d5a57128521b889c230"
+     },
+     "model-00002-of-00006.safetensors": {
+      "bytes": 2948598128,
+      "sha256": "b8ddf571b47f57ce654913877f3625d2c7b9a4c3f81cb6f41f6c3055473b0281"
+     },
+     "model-00003-of-00006.safetensors": {
+      "bytes": 2986883656,
+      "sha256": "8347db2fd61a3b5bad2970c2f83ecb84b93632e276a41ca169dcc5efae15462c"
+     },
+     "model-00004-of-00006.safetensors": {
+      "bytes": 2952797224,
+      "sha256": "93d8706872e7432d5cd40c9a61f9f9d270c101828cef2adaf27c67743d3dcf1a"
+     },
+     "model-00005-of-00006.safetensors": {
+      "bytes": 2919239128,
+      "sha256": "ff5f765eb7ec8bfdbe3b962a9e920d71de43d55e04eb4844710c0efcc8855092"
+     },
+     "model-00006-of-00006.safetensors": {
+      "bytes": 2113931792,
+      "sha256": "f25d4cc57b24a79a840d49c3b25d9a22dd5caf3a9766f591e4625377901194e2"
+     },
+     "model.safetensors.index.json": {
+      "bytes": 24941,
+      "sha256": "28b4ec27206e42e7ade630450e6ce618bd197acf34d35120e8e86d2bb910a408"
+     },
+     "modeling_llada.py": {
+      "bytes": 61443,
+      "sha256": "98bac7e53fef0bb7ca01e3716c11a7f710d183e10dbb9783b88db9dbba2e3766"
+     },
+     "special_tokens_map.json": {
+      "bytes": 747,
+      "sha256": "e9f1f0f6fa133da3169ae69b1969c51cced047a900050893d7a0711c6bd063aa"
+     },
+     "tokenizer.json": {
+      "bytes": 6098988,
+      "sha256": "071eb20fe7bd601550b1b7838ff696d6c93b88f51257f753303d3df23163c381"
+     },
+     "tokenizer_config.json": {
+      "bytes": 51692,
+      "sha256": "b9a6102c39a4f42f47f0d63fc6cee58a2381199d90f2a4f39b3f6871f32b4119"
+     }
+    },
+    "load_seconds": 17.360903024673462
+   },
+   "task": "humaneval_infilling",
+   "setting": "oracle length, 32 steps, one block, greedy",
+   "data": {
+    "source": {
+     "repo_id": "loubnabnl/humaneval_infilling",
+     "revision": "ad46002f24b153968a3d0949e6fa9576780530ba",
+     "data_file": "data/HumanEval-SingleLineInfilling.jsonl"
+    },
+    "licence": "MIT",
+    "sha256": "6fffc71ec2f1674372fcc177511f92312f1a27a9eacd8e43255c9f5ee9eca8c8",
+    "selection": "Every fifth example (indices 0, 5, 10, ...) of the single-line set."
+   },
+   "seconds": 794.3321919441223,
+   "result": {
+    "task": "humaneval_infilling",
+    "metrics": {
+     "exact_match": 0.6811594202898551,
+     "middle_tokens": 9.38647342995169
+    },
+    "per_example": [
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 15.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 18.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 20.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 20.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 20.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 20.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 34.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 23.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 24.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 20.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 15.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 20.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 27.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 18.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 18.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 20.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 27.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 18.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 33.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 21.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     }
+    ],
+    "conditions": {
+     "task": {
+      "name": "humaneval_infilling",
+      "kind": "generation",
+      "arguments": {
+       "num_problems": 207,
+       "middle_length": "oracle (tokens of the reference middle)",
+       "tokenization": "TokenizersBackend.encode(add_special_tokens=False) per part; decode(skip_special_tokens=False)",
+       "leading_ids": [
+        126080
+       ],
+       "reference_roundtrip_failures": 0,
+       "metric": "exact_match after normalise_lines; pass rate not computed"
+      },
+      "data": {
+       "num_examples": 207,
+       "examples_sha256": "6f4098baf0fee0a7d32a11f2d1c85430d3ee563a8c76188977a8774df7ecc5b3"
+      }
+     },
+     "generator": {
+      "device": "cuda",
+      "initial_seed": 0,
+      "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+     },
+     "device": "cuda:0",
+     "batch_size": 32,
+     "num_examples": 207,
+     "model": {
+      "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+      "name_or_path": "<llada-8b-instruct>",
+      "commit_hash": null,
+      "config_sha256": "3044db1c29212e2eb1c53224c403fc2a913c492a52b9213d8c8bc056b083255a",
+      "num_parameters": 8015581184,
+      "weights_sha256": "fc10668d5a227786caea503d70266c20262b9f91af1810d043a9ca8f99819829"
+     },
+     "environment": {
+      "python": "3.11.17",
+      "dlmkit": "0.1.0",
+      "torch": "2.15.0+cu132",
+      "transformers": "5.26.0"
+     },
+     "sampler": {
+      "config": {
+       "type": "llada_sampler",
+       "num_steps": 32,
+       "block_length": null,
+       "temperature": 0.0,
+       "remasking": "low_confidence",
+       "cfg_scale": 0.0
+      }
+     },
+     "nfe": 768,
+     "nfe_per_batch": [
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32
+     ],
+     "examples_per_batch": [
+      9,
+      24,
+      27,
+      18,
+      32,
+      2,
+      2,
+      3,
+      4,
+      4,
+      8,
+      16,
+      11,
+      7,
+      7,
+      7,
+      13,
+      6,
+      1,
+      1,
+      1,
+      2,
+      1,
+      1
+     ],
+     "nfe_per_example": 32.0,
+     "padding": {
+      "pad_token_id": 126081,
+      "runner_padded_examples": 179,
+      "task_padded_examples": 0
+     }
+    },
+    "tokens": null
+   }
+  },
+  {
+   "model": "dream-v0-instruct-7b",
+   "weights": {
+    "repository": "Dream-org/Dream-v0-Instruct-7B",
+    "revision": "05334cb9faaf763692dcf9d8737c642be2b2a6ae",
+    "files": {
+     ".gitattributes": {
+      "bytes": 1519,
+      "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361"
+     },
+     "README.md": {
+      "bytes": 408,
+      "sha256": "2072b6f8e7eddcaf158ed8017dcb73af639cf13d2ddaef5c5a30d266a9635eeb"
+     },
+     "added_tokens.json": {
+      "bytes": 656,
+      "sha256": "32ad9d49fafda64e737853737fe3be3e33cce3f719a159ed73f04cbd81a690ce"
+     },
+     "config.json": {
+      "bytes": 927,
+      "sha256": "11afc7fe7a1881e73dcd70cca6868aaaf8eb89ad45ea5fc6426c3fb82dec9340"
+     },
+     "configuration_dream.py": {
+      "bytes": 3197,
+      "sha256": "24d038962ccf16361595494461000ec0c1b043653c7494d7fc835c96f121f0b9"
+     },
+     "generation_config.json": {
+      "bytes": 326,
+      "sha256": "e4fa42a31ef22740804534395c7a18f335a3c1f9abd9db83a6941b1c8748b2ee"
+     },
+     "generation_utils.py": {
+      "bytes": 22332,
+      "sha256": "7f8ad01484898946b3c9c9d5ebc85e5ac726061d0fa7b4a522c4b8110c13a921"
+     },
+     "merges.txt": {
+      "bytes": 1671853,
+      "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+     },
+     "model-00001-of-00004.safetensors": {
+      "bytes": 4877660776,
+      "sha256": "3014d84950f2f3afcce622508b6625e9cd911b9c340f4206e35e6a3177aec993"
+     },
+     "model-00002-of-00004.safetensors": {
+      "bytes": 4932751008,
+      "sha256": "78fc44a7eae29c3d13bba010ca12584f4220798d41c9e617579a33c47222aa57"
+     },
+     "model-00003-of-00004.safetensors": {
+      "bytes": 4330865200,
+      "sha256": "eac5afaf9a0e0b4a23c7ac1dbe5f538ccdf9fac5c0db7919fd9625a92c378e48"
+     },
+     "model-00004-of-00004.safetensors": {
+      "bytes": 1089994880,
+      "sha256": "398da65f1f599ca8d594a9d7a077a3b7c4eb0ddfdff8e7e004c3d259712b3cb7"
+     },
+     "model.safetensors.index.json": {
+      "bytes": 27752,
+      "sha256": "998a078123ffc97763690de7f2a677eb89168af5eaf8a5e12e6bc24d18e25bdb"
+     },
+     "modeling_dream.py": {
+      "bytes": 36763,
+      "sha256": "3166e789f0d69beb1f4fbdee2317953d1c1c3b9bc21479b109afc5dd059de5b3"
+     },
+     "special_tokens_map.json": {
+      "bytes": 661,
+      "sha256": "fa14641fdc084244b0a530556b1d5bfcb9fa0ed9151a780ffec3b44ba96a0dfe"
+     },
+     "tokenization_dream.py": {
+      "bytes": 14028,
+      "sha256": "1d7f04104fa673831f48256e3cd42cd0bbd1bddd801b4abea5c74cc47d98bdd2"
+     },
+     "tokenizer_config.json": {
+      "bytes": 7486,
+      "sha256": "b0e9c1a6299d8832a1362d6b24f007de8a2acfe0243d8a3a1d1b57aa8250f7ee"
+     },
+     "vocab.json": {
+      "bytes": 3383407,
+      "sha256": "87a257b04b17642a0688c98cd1df89c398bda4fee532d6f88b38a659ecb4ac8d"
+     }
+    },
+    "load_seconds": 18.191927671432495
+   },
+   "task": "humaneval_infilling",
+   "setting": "oracle length, 32 steps, entropy, greedy",
+   "data": {
+    "source": {
+     "repo_id": "loubnabnl/humaneval_infilling",
+     "revision": "ad46002f24b153968a3d0949e6fa9576780530ba",
+     "data_file": "data/HumanEval-SingleLineInfilling.jsonl"
+    },
+    "licence": "MIT",
+    "sha256": "6fffc71ec2f1674372fcc177511f92312f1a27a9eacd8e43255c9f5ee9eca8c8",
+    "selection": "Every fifth example (indices 0, 5, 10, ...) of the single-line set."
+   },
+   "seconds": 550.6823360919952,
+   "result": {
+    "task": "humaneval_infilling",
+    "metrics": {
+     "exact_match": 0.6811594202898551,
+     "middle_tokens": 8.473429951690822
+    },
+    "per_example": [
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 18.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 2.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 16.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 16.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 15.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 16.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 33.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 18.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 15.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 22.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 21.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 15.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 16.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 16.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 26.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 10.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 3.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 14.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 13.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 17.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 11.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 16.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 24.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 5.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 16.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 32.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 4.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 0.0,
+      "middle_tokens": 19.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 9.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 6.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 7.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 8.0
+     },
+     {
+      "exact_match": 1.0,
+      "middle_tokens": 12.0
+     }
+    ],
+    "conditions": {
+     "task": {
+      "name": "humaneval_infilling",
+      "kind": "generation",
+      "arguments": {
+       "num_problems": 207,
+       "middle_length": "oracle (tokens of the reference middle)",
+       "tokenization": "Qwen2Tokenizer.encode(add_special_tokens=False) per part; decode(skip_special_tokens=False)",
+       "leading_ids": [],
+       "reference_roundtrip_failures": 0,
+       "metric": "exact_match after normalise_lines; pass rate not computed"
+      },
+      "data": {
+       "num_examples": 207,
+       "examples_sha256": "6f4098baf0fee0a7d32a11f2d1c85430d3ee563a8c76188977a8774df7ecc5b3"
+      }
+     },
+     "generator": {
+      "device": "cuda",
+      "initial_seed": 0,
+      "state_sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+     },
+     "device": "cuda:0",
+     "batch_size": 32,
+     "num_examples": 207,
+     "model": {
+      "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+      "name_or_path": "<dream-v0-instruct-7b>",
+      "commit_hash": null,
+      "config_sha256": "b89bfc91dbf9459d76e27a2d8679d87646e94b99f46dc403485a442836d8f2a4",
+      "num_parameters": 7615616512,
+      "weights_sha256": "35f37d01e2f4849275adbb059a119e6fee4c434f24134a07fdd149c9dd10e004"
+     },
+     "environment": {
+      "python": "3.11.17",
+      "dlmkit": "0.1.0",
+      "torch": "2.15.0+cu132",
+      "transformers": "5.26.0"
+     },
+     "sampler": {
+      "config": {
+       "type": "dream_sampler",
+       "num_steps": 32,
+       "eps": 0.001,
+       "algorithm": "entropy",
+       "temperature": 0.0,
+       "top_p": null,
+       "top_k": 50,
+       "algorithm_temperature": null
+      }
+     },
+     "nfe": 800,
+     "nfe_per_batch": [
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32
+     ],
+     "examples_per_batch": [
+      14,
+      25,
+      32,
+      1,
+      29,
+      30,
+      9,
+      10,
+      3,
+      2,
+      5,
+      1,
+      7,
+      7,
+      6,
+      7,
+      5,
+      3,
+      5,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "nfe_per_example": 32.0,
+     "padding": {
+      "pad_token_id": 151643,
+      "runner_padded_examples": 178,
+      "task_padded_examples": 0
+     }
+    },
+    "tokens": null
+   }
+  }
+ ],
+ "finished": "2026-12-05T02:20:56+0900"
+}

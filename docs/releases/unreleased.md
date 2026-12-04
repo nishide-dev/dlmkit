@@ -2,6 +2,17 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
 
 ## Added
 
+- `load_published` reads four more published models into the existing ports: `llada-1.5` (`GSAI-ML/LLaDA-1.5`, LLaDA's network) and `diffucoder-7b-base`, `diffucoder-7b-instruct`, `diffucoder-7b-cpgrpo` (`apple/DiffuCoder-7B-*`, Dream's network), each pinned to a full commit of its repository. Their network code is the same file as that of the port's sibling and their `config.json` differs from the sibling's only in fields the converter ignores.
+- The preset `diffucoder_config()`: the model of `dream_config()` with the default sampler `DreamSampler(eps=1e-12)`. DiffuCoder's copy of Dream's routine `diffusion_generate` ends its time grid at `1e-12` whatever `eps` it is given; this is the only change of behaviour from Dream's routine.
+- Three evaluation tasks, each tied to a named convention of the literature (`docs/architecture.md`, section 7):
+  - `sudoku_4x4_prompted` (`Sudoku4x4Prompted`): 4 x 4 Sudoku as zero-shot prompt completion in the convention of d1 (Zhao et al., 2025, arXiv:2504.12216): the puzzle in a fixed instruction through the chat template, the answer string read from the generated text, and the share of empty cells filled correctly, pooled over puzzles. `training_pairs(exclude=...)` gives prompt and completion texts for fine-tuning without the test puzzles.
+  - `countdown_prompted` (`CountdownPrompted`): Countdown with three numbers in the same convention; the last `\boxed{...}` expression must use each number once and equal the target. The expression is evaluated without `eval`.
+  - `humaneval_infilling` (`HumanEvalInfilling`): HumanEval single-line infilling (Fried et al., 2022; the set of Bavarian et al., 2022) on a fixed canvas, the prefix and suffix fixed and the oracle number of middle positions free, scored by exact match. `HumanEvalInfilling.from_hub()` reads a pinned Hub copy of the set (extra `datasets`). The pass rate, which needs the generated code to be executed, is not computed.
+- The prompted tasks share `PromptedTask`; the d1 scorers reproduce the paper's LLaDA-8B-Instruct numbers when applied to d1's published generations.
+- `sweep_samplers(model, task, samplers, seed=...)` runs one generation task over several sampler settings with the same examples and seed and returns a `SamplerSweep` (one record per setting and a table of NFE and metrics).
+- The evaluation record of a generation task gives `examples_per_batch` and `nfe_per_example`, the mean number of model calls that generated an example.
+- `SudokuInfilling.from_dataset` and `from_hub` take `blank`, the character of an empty cell (`"."` in Sudoku-Extreme).
+- `experiments/model_comparison.py` evaluates published models on these tasks under fixed, recorded settings; the results are in `docs/results/model-comparison.md`.
 - A port of the Nemotron-Labs-Diffusion network (`NemotronDiffusionModel`,
   `NemotronDiffusionConfig`): transformers' own `Ministral3Model` with
   bidirectional attention and the untied output layer, reading the published
@@ -26,8 +37,11 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
 - Sudoku training data in `dlmkit.data`: `sudoku_symmetry` (a random Sudoku symmetry applied to a puzzle and its solution together), `balanced_subset` (rows drawn equally from rating buckets, the difficulty-balanced subsets used on Sudoku-Extreme) and `SudokuCollator` (batches whose givens are context, labelled `-100`, with optional symmetry augmentation).
 - `SudokuInfilling` reads `.` as an empty cell; `from_dataset` and `from_hub` take `rows` (the rows to use, recorded in the provenance) and `from_hub` takes `dataset_options` for `datasets.load_dataset` (Sudoku-Extreme's CSV files need `features` that read the answers as strings).
 
+
 ## Changed
 
+- `SoftmaxParameterization` computes `log_probs` when it is first read (`SoftmaxPrediction`); `LLaDASampler` and `DreamSampler`, which read only `logits`, no longer allocate a float32 tensor of the batch, the length and the vocabulary at every step (9 GiB for LLaDA at 32 rows of about 600 tokens, which ran out of memory on a 48 GiB GPU). `Prediction.has(field)` tells whether a field is available without computing it; `model.predict` checks `provides` with it.
+- The documentation of `SudokuInfilling` no longer presents it as the Sudoku benchmark of the literature: its form (the grid as the canvas, the clues fixed, the share solved) is that of the small-model reasoning line (Sudoku-Extreme, Sudoku-Shah); `docs/architecture.md` compares the four Sudoku conventions.
 - `DiffusionLanguageModelCollator` always gives `labels`: an example without labels or a prompt is labelled with its own tokens, `-100` at padding. With the model's own loss (the Lightning module, or `Trainer` with its default settings), such labels train exactly as a batch without labels: the loss, metrics and random draws are bitwise the same. A custom collator should do the same for `Trainer.evaluate` to report a loss (see Fixed).
 - The error for `labels` in a prediction call (`forward` with `timesteps`) says what a prediction takes: `input_ids` or `latents`, `timesteps`, an optional `attention_mask` and the state fields the network reads, without `labels` and `generator`.
 - `DiffusionLanguageModule` asks the model for its output object when the model's configuration has `return_dict=False`, so such a saved configuration still trains.
@@ -51,6 +65,8 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
   differences within rounding (float32 on the CPU; the bfloat16
   comparison on a GPU is not yet run). Recorded in
   `docs/validation.md`.
+- The Base weights `GSAI-ML/LLaDA-8B-Base` and `Dream-org/Dream-v0-Base-7B`, configured in 0.1.0 but not checked, and the new `GSAI-ML/LLaDA-1.5` and `apple/DiffuCoder-7B-cpGRPO`, were downloaded and checked against the publishers' networks and routines run with their pinned transformers versions: see `docs/validation.md` for the inputs, environments and results. `diffucoder-7b-base` and `diffucoder-7b-instruct` were compared by files only (same network code, configuration differing in ignored fields); their weights were not downloaded.
+- The opt-in real-weight tests (marker `published_ports`) now cover six models; with `DLMKIT_PORT_WEIGHTS` set, each of them must be present.
 
 ## Known limitations
 
@@ -68,6 +84,7 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
   tokens.
 - Only the 8B Instruct weights were compared with the publisher's network;
   the 3B and 14B models and the three Base models are unverified.
+- DiffuCoder's weights are under the Apple Machine Learning Research Model License (non-commercial research only). DLMKit does not distribute weights; users of these weights follow that licence.
 
 ## Compatibility
 

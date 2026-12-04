@@ -347,6 +347,7 @@ def _task(split: str, rows: list[int]) -> SudokuInfilling:
         puzzle_column=DATA["puzzle_column"],
         solution_column=DATA["solution_column"],
         rows=rows,
+        blank=".",
         dataset_options={"features": _features()},
     )
 
