@@ -30,11 +30,13 @@ def _roots(modules: set[str]) -> set[str]:
 
 
 def test_import_dlmkit_loads_no_heavy_or_optional_library() -> None:
-    loaded = _roots(_loaded_modules_after("import dlmkit"))
+    modules = _loaded_modules_after("import dlmkit")
+    roots = _roots(modules)
 
-    assert "dlmkit" in loaded
-    assert loaded.isdisjoint(OPTIONAL + HEAVY), loaded & set(OPTIONAL + HEAVY)
-    assert not any(name.startswith("dlmkit.") for name in loaded)
+    assert "dlmkit" in modules
+    assert roots.isdisjoint(OPTIONAL + HEAVY), roots & set(OPTIONAL + HEAVY)
+    # No subpackage is imported before it is accessed.
+    assert not any(name.startswith("dlmkit.") for name in modules)
 
 
 def test_importing_every_module_loads_no_optional_library() -> None:
