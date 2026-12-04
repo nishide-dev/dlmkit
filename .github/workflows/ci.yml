@@ -76,7 +76,7 @@ jobs:
       - name: Pytest
         env:
           BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest
-          DLMKIT_TEST_EXTRAS: datasets,diffusers,eval,lightning,peft
+          DLMKIT_TEST_EXTRAS: accelerate,datasets,diffusers,eval,lightning,peft
         run: uv run --locked --all-extras pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
 
       # Quantized loading with torchao, in its own dependency group: installed

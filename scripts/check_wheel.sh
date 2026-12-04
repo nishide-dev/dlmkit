@@ -94,7 +94,7 @@ for name, extra in MODULES_WITH_EXTRAS.items():
         assert f"dlmkit[{extra}]" in str(error), error
     else:
         raise AssertionError(f"{name} imported without the extra {extra}")
-for name in ("lightning", "diffusers", "peft", "datasets"):
+for name in ("accelerate", "lightning", "diffusers", "peft", "datasets"):
     assert importlib.util.find_spec(name) is None, f"{name} is installed"
 
 from transformers import AutoModel, PreTrainedModel  # noqa: E402, F401

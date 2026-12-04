@@ -31,6 +31,7 @@ class OptionalLibrary:
 
 
 OPTIONAL_LIBRARIES = (
+    OptionalLibrary("accelerate", "accelerate", "accelerate"),
     OptionalLibrary("lightning", "lightning", "lightning"),
     OptionalLibrary("diffusers", "diffusers", "diffusers"),
     OptionalLibrary("peft", "peft", "peft"),
