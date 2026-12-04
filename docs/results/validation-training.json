@@ -2391,12 +2391,12 @@
     },
     "ema_diffusion_loss_bits": {
      "mean": 4.516827583312988,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     },
     "training_diffusion_loss_bits": {
      "mean": 2.848116874694824,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     }
    }
@@ -2707,12 +2707,12 @@
     },
     "ema_diffusion_loss_bits": {
      "mean": 4.516827583312988,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     },
     "training_diffusion_loss_bits": {
      "mean": 2.848116874694824,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     }
    }
@@ -2982,12 +2982,12 @@
     },
     "ema_diffusion_loss_bits": {
      "mean": 4.200569152832031,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     },
     "training_diffusion_loss_bits": {
      "mean": 2.3576841354370117,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     }
    }
@@ -3257,12 +3257,12 @@
     },
     "ema_diffusion_loss_bits": {
      "mean": 4.112449645996094,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     },
     "training_diffusion_loss_bits": {
      "mean": 2.3749406337738037,
-     "standard_error": NaN,
+     "standard_error": null,
      "n": 1
     }
    }

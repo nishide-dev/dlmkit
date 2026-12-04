@@ -222,11 +222,13 @@ def validate(
     return results
 
 
-def mean_and_standard_error(values: list[float]) -> dict[str, float]:
+def mean_and_standard_error(values: list[float]) -> dict[str, float | None]:
+    """The mean and its standard error; the error is ``None`` (JSON ``null``)
+    for a single value."""
     n = len(values)
     mean = sum(values) / n
     if n < 2:
-        return {"mean": mean, "standard_error": math.nan, "n": n}
+        return {"mean": mean, "standard_error": None, "n": n}
     variance = sum((v - mean) ** 2 for v in values) / (n - 1)
     return {"mean": mean, "standard_error": math.sqrt(variance / n), "n": n}
 
@@ -329,7 +331,7 @@ def weights_sha256(model: torch.nn.Module) -> str:
 
 def write_record(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2, allow_nan=True) + "\n")
+    path.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
 
 
 class Clock:

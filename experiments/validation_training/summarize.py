@@ -25,9 +25,21 @@ TOLERANCE = 0.03
 BF16_TOLERANCE = 0.15
 
 
+def _without_nan(value: Any) -> Any:
+    """Records written before standard errors of one value became ``null``
+    hold NaN there; JSON has no NaN, so it is written as ``null``."""
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _without_nan(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_nan(v) for v in value]
+    return value
+
+
 def load(name: str) -> dict[str, Any] | None:
     path = OUT / name / "record.json"
-    return json.loads(path.read_text()) if path.exists() else None
+    return _without_nan(json.loads(path.read_text())) if path.exists() else None
 
 
 def finite_history(record: dict[str, Any]) -> bool:
@@ -101,7 +113,7 @@ def main() -> None:
             "finite": finite_history(bf16) and finite_history(fp32),
             "comparable": abs(x - y) <= BF16_TOLERANCE,
         }
-    RESULT.write_text(json.dumps(summary, indent=1, allow_nan=True) + "\n")
+    RESULT.write_text(json.dumps(summary, indent=1, allow_nan=False) + "\n")
     print(json.dumps(summary["verdicts"], indent=1))
 
 

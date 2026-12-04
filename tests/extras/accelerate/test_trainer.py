@@ -268,6 +268,27 @@ def test_ema_weights_restores_a_model_moved_inside_the_block(tmp_path: Path) -> 
     assert same(state(trained), training)
 
 
+def test_a_failed_swap_leaves_every_weight_unchanged(tmp_path: Path) -> None:
+    trained = model()
+    ema = EMATrainerCallback(decay=0.5)
+    Trainer(
+        model=trained,
+        args=arguments(tmp_path, max_steps=2),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[ema],
+    ).train()
+    assert ema.average is not None
+    # A model with one entry more than the average, last in its state_dict:
+    # the swap fails after the other weights were overwritten.
+    list(trained.modules())[-1].register_buffer("extra", torch.zeros(3))
+    assert list(trained.state_dict())[-1].endswith("extra")
+    training = state(trained)
+    with pytest.raises(KeyError, match="extra"), ema.ema_weights(trained):
+        pass
+    assert same(state(trained), training)
+
+
 def test_the_average_of_bf16_weights_is_kept_in_float32(tmp_path: Path) -> None:
     trained = model().to(torch.bfloat16)
     initial = state(trained)

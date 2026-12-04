@@ -90,7 +90,14 @@ class EMATrainerCallback(TrainerCallback):
 
     The average is not part of ``Trainer``'s checkpoints, so a run resumed
     from one is refused (``ValueError`` when training begins after step 0)
-    rather than restarting the average from the loaded weights.
+    rather than restarting the average from the loaded weights. The refusal
+    detects only a ``Trainer`` resume from a checkpoint: a model loaded from
+    ``save_model`` or ``save_pretrained`` output and trained in a new run
+    starts a new average, and that output holds the earlier average only if
+    it was saved inside ``ema_weights``.
+
+    Checked with one process on one device; distributed, sharded and
+    multi-GPU training are not verified.
 
     Args:
         decay: Weight of the previous average, in ``[0, 1]``.
@@ -135,14 +142,19 @@ class EMATrainerCallback(TrainerCallback):
     def ema_weights(self, model: nn.Module) -> Generator[None]:
         """Copy the average into ``model`` (rounded to its dtype), and the
         training weights back on exit, also when the block raises or moves
-        the model to another device or dtype."""
+        the model to another device or dtype, and when the swap itself fails
+        (a model whose ``state_dict`` entries differ from the average's)."""
         if self.average is None:
             raise ValueError("there is no average before training begins")
+        average = self.average
         training = {k: v.detach().clone() for k, v in model.state_dict().items()}
-        with torch.no_grad():
-            for name, value in model.state_dict().items():
-                value.copy_(self.average[name])
         try:
+            # Inside the protected region: if the swap fails part way (a model
+            # whose entries differ from the average), the weights already
+            # overwritten are restored.
+            with torch.no_grad():
+                for name, value in model.state_dict().items():
+                    value.copy_(average[name])
             yield
         finally:
             # The block may have moved the model (to another device or dtype),
