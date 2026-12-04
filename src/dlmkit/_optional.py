@@ -38,6 +38,13 @@ OPTIONAL_LIBRARIES = (
 )
 
 
+MODULES_WITH_EXTRAS = {"dlmkit.training._lightning": "lightning"}
+"""The private modules that import an optional library when they are
+imported (a class derives from one of its classes), with the extra they need.
+Their package imports each only when one of its names is first used; every
+other module of ``dlmkit`` imports without any extra."""
+
+
 def _library(import_root: str) -> OptionalLibrary:
     for library in OPTIONAL_LIBRARIES:
         if library.import_root == import_root:

@@ -11,8 +11,8 @@ Hugging Face ecosystem: every part that holds weights is to be a transformers
 `PreTrainedModel`, so that saving, loading, the Hub, PEFT, quantization and
 `device_map` work as they do for any transformers model, and published diffusion
 language models are to load through the same entry point. The composed model,
-its networks, the samplers and the ports of LLaDA and Dream are
-implemented (see [Status](#status)).
+its networks, the samplers, training (transformers' `Trainer`, Lightning, PEFT)
+and the ports of LLaDA and Dream are implemented (see [Status](#status)).
 
 ## Status
 
@@ -37,7 +37,12 @@ implementation's outputs and samples bit for bit on the CPU. The published
 LLaDA-8B and Dream-7B models load through DLMKit's ports of their networks
 (`load_published("llada-8b-instruct")`, no remote code), whose logits match the
 publishers' networks bit for bit on fixed inputs (bfloat16 on a GPU, float32 on
-the CPU), with presets for fine-tuning them (`llada_config`, `dream_config`).
+the CPU), with presets for fine-tuning them (`llada_config`, `dream_config`). Training
+works with transformers' `Trainer` (no subclass) and with the Lightning module
+`dlmkit.training.DiffusionLMModule` (extra `lightning`), whose steps draw from
+seeds derived from the run's seed, the step and the process; LoRA works through
+the PEFT API, `device_map` offloading and quantized loading (torchao,
+bitsandbytes) through transformers.
 Evaluation (`dlmkit.evaluation`) has DLMKit's own tasks (where examples come
 from, how each becomes a generation request, how outputs are scored; registered
 by name), a runner that records the metrics with their conditions (sampler,
@@ -123,6 +128,98 @@ print(default_sampler(model).to_config()["type"])  # masked_ancestral
 ```
 
 ```python
+from transformers import Trainer, TrainingArguments
+
+from dlmkit.training import DiffusionLMCollator, StepSeedCallback
+
+# Fine-tune on prompt-completion pairs with transformers' Trainer, unchanged:
+# the prompt is context (kept clean, not scored), the completion is noised.
+examples = [{"prompt_ids": [1, 2, 3], "completion_ids": [4, 5, 6, 7]}] * 8
+with tempfile.TemporaryDirectory() as directory:
+    arguments = TrainingArguments(
+        directory,
+        max_steps=2,
+        per_device_train_batch_size=4,
+        use_cpu=True,
+        report_to=[],
+        disable_tqdm=True,
+        # Keep prompt_ids and completion_ids for the collator.
+        remove_unused_columns=False,
+    )
+    trainer = Trainer(
+        model=model,
+        args=arguments,
+        train_dataset=examples,
+        data_collator=DiffusionLMCollator(pad_token_id=0),
+        # Seeds each step from (seed, step, process).
+        callbacks=[StepSeedCallback()],
+    )
+    trainer.train()
+    trainer.save_model(directory)
+    reloaded = DiffusionLMModel.from_pretrained(directory)
+```
+
+```python extra=lightning
+import tempfile
+
+import lightning as L
+
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.training import DiffusionLMCollator, DiffusionLMModule, EMACallback
+
+# Lightning: each step draws from seeds derived from (seed, step, rank), so two
+# runs give the same weights and the processes of a DDP run draw differently.
+model = DiffusionLMModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+collate = DiffusionLMCollator(pad_token_id=0)
+batch = collate([{"input_ids": [5, 6, 7, 8, 9]}, {"input_ids": [1, 2, 3]}] * 2)
+module = DiffusionLMModule(model, seed=0, learning_rate=3e-4, warmup_steps=10)
+ema = EMACallback(decay=0.999)
+with tempfile.TemporaryDirectory() as directory:
+    trainer = L.Trainer(
+        max_steps=2,
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        callbacks=[ema],
+        default_root_dir=directory,
+    )
+    # Any iterable of batches, such as a DataLoader with collate_fn=collate.
+    trainer.fit(module, iter([batch] * 2), iter([batch]))
+    # Save the moving average as a transformers model.
+    with ema.ema_weights(module):
+        model.save_pretrained(directory)
+```
+
+```python extra=peft
+import tempfile
+
+import torch
+from peft import LoraConfig, PeftModel, get_peft_model
+
+from dlmkit.models import DiffusionLMModel, mdlm_config
+
+# LoRA through the PEFT API, with the network's layer names as targets.
+base = DiffusionLMModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+batch = torch.randint(0, 63, (4, 16))
+with tempfile.TemporaryDirectory() as directory:
+    base.save_pretrained(f"{directory}/base")
+    lora = get_peft_model(
+        base, LoraConfig(r=8, target_modules=["attn_qkv", "attn_out"])
+    )
+    lora(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+    lora.save_pretrained(f"{directory}/adapter")  # the adapter alone
+    reloaded = PeftModel.from_pretrained(
+        DiffusionLMModel.from_pretrained(f"{directory}/base"), f"{directory}/adapter"
+    )
+    merged = reloaded.merge_and_unload()  # a DiffusionLMModel again
+```
+
+```python
 from dlmkit.models import llada_config
 
 # A port of a published network (LLaDA) with LLaDA's training loss, at a tiny
@@ -202,12 +299,13 @@ DLMKit needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
 ```bash
 git clone https://github.com/nishide-dev/dlmkit.git
 cd dlmkit
-uv sync
+uv sync --all-extras
 ```
 
 The required dependencies are torch, transformers, safetensors and
 huggingface_hub. Optional integrations are extras, imported only when used:
-`lightning`, `diffusers`, `peft`, `datasets` and `eval`.
+`lightning`, `diffusers`, `peft`, `datasets` and `eval` (`uv sync` without
+`--all-extras` leaves them out, and their tests are then skipped).
 
 ```python
 import dlmkit
@@ -219,7 +317,8 @@ print(dlmkit.__version__)
 
 The example below shows the intended shape of the parts of the API that are not
 implemented yet (generation with the published models checked against the
-publishers' routines, the checked use of PEFT); names and arguments may change.
+publishers' routines, LoRA on the published ports); names and arguments may
+change.
 
 ```python planned
 import torch
@@ -260,6 +359,12 @@ The documents under `docs/` are in Japanese.
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24
 ```
+
+The tests that need an extra live in `tests/extras/<name>` and are skipped when
+its libraries are missing; with `DLMKIT_TEST_EXTRAS=lightning,peft` (as in CI)
+such a skip fails the run. The torchao tests run with
+`DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
+The DDP test starts two processes; `-m "not ddp"` deselects it.
 
 `bash scripts/check_wheel.sh` builds the wheel, installs it without extras into a
 fresh environment and imports it (`--python 3.15` for another Python, `--lowest`

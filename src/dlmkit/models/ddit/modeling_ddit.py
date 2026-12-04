@@ -46,7 +46,7 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers import initialization as init
 
-from dlmkit.models._layers import ZeroLinear, bool_mask
+from dlmkit.models._layers import ZeroLinear, bool_mask, input_dtype
 from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 
@@ -90,9 +90,7 @@ class _TimeEmbedding(nn.Module):
         )
 
     def forward(self, t: Tensor) -> Tensor:
-        first = self.mlp[0]
-        assert isinstance(first, nn.Linear)
-        return self.mlp(_time_features(t).to(first.weight.dtype))
+        return self.mlp(_time_features(t).to(input_dtype(self.mlp[0])))
 
 
 class _Norm(nn.Module):

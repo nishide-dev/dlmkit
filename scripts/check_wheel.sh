@@ -82,8 +82,18 @@ import dlmkit
 
 assert dlmkit.__version__ == importlib.metadata.version("dlmkit")
 assert "site-packages" in dlmkit.__file__, dlmkit.__file__
+from dlmkit._optional import MODULES_WITH_EXTRAS  # noqa: E402
 for info in pkgutil.walk_packages(dlmkit.__path__, "dlmkit."):
-    importlib.import_module(info.name)
+    if info.name not in MODULES_WITH_EXTRAS:
+        importlib.import_module(info.name)
+# A module that needs an extra names it when the extra is missing.
+for name, extra in MODULES_WITH_EXTRAS.items():
+    try:
+        importlib.import_module(name)
+    except ImportError as error:
+        assert f"dlmkit[{extra}]" in str(error), error
+    else:
+        raise AssertionError(f"{name} imported without the extra {extra}")
 for name in ("lightning", "diffusers", "peft", "datasets"):
     assert importlib.util.find_spec(name) is None, f"{name} is installed"
 

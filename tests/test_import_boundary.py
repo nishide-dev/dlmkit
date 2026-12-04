@@ -11,6 +11,7 @@ import sys
 import pytest
 
 import dlmkit
+from dlmkit._optional import MODULES_WITH_EXTRAS, OPTIONAL_LIBRARIES
 
 OPTIONAL = ("lightning", "diffusers", "peft", "datasets")
 HEAVY = ("torch", "transformers", "safetensors", "huggingface_hub")
@@ -40,16 +41,50 @@ def test_import_dlmkit_loads_no_heavy_or_optional_library() -> None:
 
 
 def test_importing_every_module_loads_no_optional_library() -> None:
+    # Except the modules listed with the extra they need, which their package
+    # imports only when one of its names is used, and the module that imports
+    # transformers' Trainer callbacks: transformers itself imports PEFT there
+    # when it is installed (the wheel check imports that module without
+    # extras).
+    skipped = {*MODULES_WITH_EXTRAS, "dlmkit.training._trainer"}
     statement = (
         "import importlib, pkgutil, dlmkit\n"
         "for info in pkgutil.walk_packages(dlmkit.__path__, 'dlmkit.'):\n"
-        "    importlib.import_module(info.name)"
+        f"    if info.name not in {sorted(skipped)!r}:\n"
+        "        importlib.import_module(info.name)"
     )
     modules = _loaded_modules_after(statement)
 
     assert {f"dlmkit.{name}" for name in dlmkit.SUBPACKAGES} <= modules
     assert {f"dlmkit.{name}" for name in dlmkit.MODULES} <= modules
     assert _roots(modules).isdisjoint(OPTIONAL)
+
+
+def test_the_modules_with_extras_exist_and_need_only_their_library() -> None:
+    import importlib.util
+
+    for module, extra in MODULES_WITH_EXTRAS.items():
+        assert importlib.util.find_spec(module) is not None, module
+        library = next(lib for lib in OPTIONAL_LIBRARIES if lib.extra == extra)
+        # Without the library, the import names the extra to install.
+        code = (
+            "import sys\n"
+            f"sys.modules[{library.import_root!r}] = None\n"
+            "try:\n"
+            f"    import {module}\n"
+            "except ImportError as error:\n"
+            "    print(error)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert f"pip install 'dlmkit[{extra}]'" in result.stdout, result.stdout
+
+
+def test_import_dlmkit_training_needs_no_optional_library() -> None:
+    modules = _loaded_modules_after("import dlmkit.training")
+
+    assert _roots(modules).isdisjoint((*OPTIONAL, "transformers"))
 
 
 COMPONENT_PACKAGES = (
