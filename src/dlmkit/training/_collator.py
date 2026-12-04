@@ -51,8 +51,9 @@ class DiffusionLMCollator:
 
     Raises:
         ValueError: For an empty list of examples, an example with neither
-            ``input_ids`` nor ``prompt_ids`` and ``completion_ids``, or
-            labels of another length than the input ids.
+            ``input_ids`` nor both ``prompt_ids`` and ``completion_ids`` (one
+            of the two alone, also beside ``input_ids``), or labels of
+            another length than the input ids.
     """
 
     def __init__(self, pad_token_id: int) -> None:
@@ -67,13 +68,15 @@ class DiffusionLMCollator:
             raise ValueError("no examples to collate")
         rows: list[tuple[list[int], list[int] | None]] = []
         for index, example in enumerate(examples):
-            if "prompt_ids" in example or "completion_ids" in example:
+            if "prompt_ids" in example and "completion_ids" in example:
                 prompt = _ids(example, "prompt_ids")
                 completion = _ids(example, "completion_ids")
                 rows.append(
                     (prompt + completion, [IGNORE_INDEX] * len(prompt) + completion)
                 )
-            elif "input_ids" in example:
+            elif "input_ids" in example and not (
+                "prompt_ids" in example or "completion_ids" in example
+            ):
                 ids = _ids(example, "input_ids")
                 labels = _ids(example, "labels") if "labels" in example else None
                 if labels is not None and len(labels) != len(ids):

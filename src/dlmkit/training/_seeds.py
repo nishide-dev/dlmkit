@@ -1,33 +1,52 @@
 """Seeds derived from a run's seed and the position of a step in the run."""
 
 import hashlib
+import json
+import re
 from collections.abc import Generator
 from contextlib import contextmanager
 
 import torch
 
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+
+
+def _encode(part: int | str) -> str:
+    """An integer in decimal; a name (a letter or ``_``, then letters,
+    digits, ``_``, ``.`` or ``-``) as itself; any other string as a JSON
+    string (quoted, escaped, ASCII). The three forms start differently and
+    none of the first two contains ``/``, so joined with ``/`` they decode
+    one way only."""
+    if isinstance(part, bool) or not isinstance(part, int | str):
+        raise TypeError(f"seed parts must be int or str, got {part!r}")
+    if isinstance(part, int):
+        return str(part)
+    return part if _NAME.fullmatch(part) else json.dumps(part, ensure_ascii=True)
+
 
 def derive_seed(*parts: int | str) -> int:
     """A seed for ``torch.Generator.manual_seed`` determined by ``parts``.
 
-    The first 8 bytes, little-endian, of the BLAKE2b digest of the parts
-    written as ASCII text and joined with ``/``: an integer in ``[0, 2**64)``.
-    Hashing keeps the seeds of neighbouring parts unrelated (a sum such as
-    ``seed + step`` would give seed 1 at step 0 the numbers of seed 0 at
-    step 1).
+    The parts are written as text and joined with ``/``: an integer in
+    decimal, a name such as ``"train"`` (a letter or ``_``, then letters,
+    digits, ``_``, ``.`` or ``-``) as itself, any other string as a quoted
+    JSON string, so that different tuples of parts never give the same text
+    (``("a/b",)`` and ``("a", "b")``, ``("1",)`` and ``(1,)`` differ). The
+    seed is the first 8 bytes, little-endian, of the BLAKE2b digest of that
+    text: an integer in ``[0, 2**64)``. Hashing keeps the seeds of
+    neighbouring parts unrelated (a sum such as ``seed + step`` would give
+    seed 1 at step 0 the numbers of seed 0 at step 1). Different texts can
+    still collide in 64 bits, with the probability of a random collision.
 
     Args:
-        *parts: Integers and ASCII strings, such as ``("train", seed, step,
+        *parts: Integers and strings, such as ``("train", seed, step,
             rank)``.
 
     Raises:
         TypeError: If a part is not an ``int`` or a ``str`` (``bool``
             included).
     """
-    for part in parts:
-        if isinstance(part, bool) or not isinstance(part, int | str):
-            raise TypeError(f"seed parts must be int or str, got {part!r}")
-    text = "/".join(str(part) for part in parts).encode("ascii")
+    text = "/".join(_encode(part) for part in parts).encode("ascii")
     return int.from_bytes(hashlib.blake2b(text, digest_size=8).digest(), "little")
 
 

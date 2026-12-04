@@ -56,6 +56,8 @@ def test_the_batch_trains_the_model_with_the_prompt_as_context() -> None:
     [
         ([], "no examples"),
         ([{"labels": [1]}], "needs input_ids"),
+        ([{"prompt_ids": [1]}], "needs input_ids"),
+        ([{"completion_ids": [1]}], "needs input_ids"),
         ([{"input_ids": [1, 2], "labels": [1]}], "1 labels for 2 input ids"),
         ([{"input_ids": torch.zeros(2, 2, dtype=torch.long)}], "one sequence"),
     ],
