@@ -183,6 +183,7 @@ PUBLIC = {
         "sedd_config",
     },
     "dlmkit.data": {
+        "DiffusionLMCollator",
         "Packed",
         "load_hub_dataset",
         "pack_documents",
