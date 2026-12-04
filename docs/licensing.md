@@ -54,7 +54,7 @@ LLaDA のネットワークのコードにはライセンスの記載が無い�
 
 ## ネットワークと表現の出典
 
-`dlmkit.models` のネットワーク(`DDiTModel`、`TransformerModel`、`ELFModel`)と表現(`EmbeddingRepresentation`、`ELFRepresentation`)の中のモジュールは、以前の実装(v0.5.0、このプロジェクト自身のコード)の `backbones`、`denoisers`、`representations`、`hf` から移した。それを `PreTrainedModel` にする殻は、設計の検証の試作(S2、このプロジェクト自身のコード)を元に書いた。公開の重みの名前の対応(`dlmkit.models.conversion`)は、以前の実装の読み込みの表から移した。その表は、公開のファイルの名前と形から書かれている。
+`dlmkit.models` のネットワーク(`DDiTModel`、`TransformerModel`、`ELFModel`)と表現(`EmbeddingRepresentation`、`ELFRepresentation`)の中のモジュールは、以前の実装(v0.5.0、このプロジェクト自身のコード)の `backbones`、`denoisers`、`representations`、`hf` から移した。それを `PreTrainedModel` にする殻は、このプロジェクトで書いた。公開の重みの名前の対応(`dlmkit.models.conversion`)は、以前の実装の読み込みの表から移した。その表は、公開のファイルの名前と形から書かれている。
 
 | 部品 | 論文と、元にした記述 |
 |---|---|
