@@ -1,0 +1,407 @@
+"""Distributions of diffusion time used during training."""
+
+import math
+from abc import ABC, abstractmethod
+
+import torch
+from torch import Tensor
+
+from dlmkit._validation import positive_int
+from dlmkit.registry import Component, register
+
+
+class TimeSampler(Component, ABC):
+    """The distribution of diffusion time ``t`` during training."""
+
+    @abstractmethod
+    def sample(
+        self,
+        batch_size: int,
+        *,
+        device: torch.device,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Return one time per sequence, ``[batch_size]`` float32 in ``[0, 1]``.
+
+        An objective may need a narrower range: ``MDLMObjective`` needs every
+        ``t > 0`` and raises ``ValueError`` otherwise, so a sampler for it
+        keeps ``t`` away from ``0`` (as ``UniformTimeSampler`` does with its
+        ``eps``). ``GaussianX0Objective`` accepts the whole of ``[0, 1]``.
+        """
+
+
+@register("uniform_time")
+class UniformTimeSampler(TimeSampler):
+    """Draw ``t`` uniformly from ``[eps, 1]``.
+
+    Each ``u`` in ``[0, 1)`` is mapped to ``t = eps + (1 - eps) u``, in
+    ``[eps, 1)`` in exact arithmetic. The returned float32 times lie in
+    ``[eps32, 1]``, where ``eps32`` is ``eps`` rounded to float32 (which may
+    be slightly below ``eps``), and a time can round up to ``1``.
+
+    Without ``low_discrepancy`` the ``B`` values ``u_i`` of a batch are
+    independent and uniform (``B`` random draws), computed in the default
+    dtype as before: under a float64 default dtype this mode returns float64.
+
+    With ``low_discrepancy`` (the default) the batch is stratified by one
+    offset it shares, as in the low-discrepancy sampler of VDM (Kingma et al.,
+    2021): a single uniform draw ``u_0`` and ``u_i = (u_0 + i / B) mod 1`` for
+    ``i = 0, ..., B - 1``. What holds, in exact arithmetic:
+
+    - Each sequence's position ``u_i`` is uniform on ``[0, 1)`` whatever its
+      place in the batch, since ``(u_0 + c) mod 1`` is uniform for any
+      constant ``c``. An objective that applies no weight to the time is
+      therefore unbiased for any fixed batch, in any order, as with
+      independent times (up to the float32 rounding of the times, below).
+    - The batch covers the range evenly: of the ``B`` equal strata of ``[0,
+      1)``, each holds exactly one ``u_i``. Which sequence gets which stratum
+      is a rotation of the positions, the same for every batch up to the
+      shift ``floor(B u_0)``.
+
+    How it is computed. With ``B u_0 = k_0 + f`` (``k_0`` an integer, ``f``
+    in ``[0, 1)``), sequence ``i`` gets the stratum ``(k_0 + i) mod B``,
+    computed in integers, and the shared fraction ``f``, computed exactly in
+    float64: ``u_0`` is drawn as float32 whatever the default dtype (24
+    significant bits), and ``B`` is below ``2^29`` (larger batches raise
+    ``ValueError``), so ``B u_0`` is exact. So every batch has exactly one
+    position in each stratum for every offset, and the positions are exactly
+    ``(u_0 + i / B) mod 1`` of the ``u_0`` drawn. The time ``eps + (1 - eps)
+    u_i`` is then computed in float64 and rounded once to float32 (on MPS,
+    which has no float64, on the CPU), whatever the default dtype. The
+    returned times are therefore uniform only up to that discretisation: a
+    time near a stratum boundary may round across it. The smallest position,
+    ``0``, gives exactly ``eps`` in float64 and so ``eps32`` after the one
+    rounding, and every time is at least ``eps32`` and at most ``1``.
+
+    What does not hold: the times of a batch are not independent (all are
+    determined by ``u_0``), and even coverage need not lower the variance of
+    the loss of a given batch, since the sequences differ. Only one random
+    number is drawn per batch, so a seeded generator is left in another state
+    than after the ``B`` draws of the independent mode.
+
+    With ``independent_strata`` (and ``low_discrepancy``) each stratum gets
+    its own draw instead of a shared offset, as the MDLM reference
+    implementation draws its training times: ``B`` independent uniform draws
+    ``u_i`` (float32, from ``generator``) and, for sequence ``i``, ``t_i = eps
+    + (1 - eps) (i + u_i) / B``, computed in float64 and rounded once to
+    float32. In exact real arithmetic the batch has one time in each stratum;
+    the computed values may land on or across a stratum boundary after
+    rounding. Strata are assigned in
+    order: sequence ``i`` always gets stratum ``i``, so its own time is
+    uniform on that stratum only. The pooled times of a batch are uniform on
+    ``[eps, 1]``, but for a fixed batch each sequence's loss is integrated over
+    its own stratum only: the expected estimate depends on which sequence sits
+    at which position, and reordering a fixed batch changes it. The estimate
+    is unbiased when sequences are assigned to positions exchangeably and
+    independently of the strata, as with shuffled data loading; reductions
+    that weight sequences by unequal token counts add to the dependence on
+    position. With ``B = 1`` the time is uniform on ``[eps, 1]``. Position 0
+    with a draw of 0 gives exactly ``eps`` in float64 (``eps32`` after
+    rounding); with ``B >= 2`` a time can round up to exactly ``1``.
+
+    Args:
+        eps: Smallest time, in ``(0, 1)``, whose float32 rounding must also be
+            strictly between ``0`` and ``1``; keeps ``t`` away from ``0``,
+            where the MDLM weight is undefined.
+        low_discrepancy: Stratify the batch as described above.
+        independent_strata: Draw within each stratum independently, with the
+            strata in batch order (needs ``low_discrepancy``).
+
+    Raises:
+        ValueError: If ``eps`` or its float32 rounding is not strictly
+            between ``0`` and ``1``, or if ``independent_strata`` is set
+            without ``low_discrepancy``.
+    """
+
+    def __init__(
+        self,
+        eps: float = 1e-3,
+        low_discrepancy: bool = True,
+        independent_strata: bool = False,
+    ) -> None:
+        if not 0 < eps < 1:
+            raise ValueError(f"eps must be in (0, 1), got {eps}")
+        eps32 = float(torch.tensor(eps, dtype=torch.float32, device="cpu"))
+        if not 0 < eps32 < 1:
+            raise ValueError(
+                f"eps must round to a float32 strictly between 0 and 1 (the "
+                f"times are float32), got {eps}, which rounds to {eps32}"
+            )
+        if independent_strata and not low_discrepancy:
+            raise ValueError(
+                "independent_strata needs low_discrepancy (it is a way of "
+                "stratifying the batch)"
+            )
+        self.eps = eps
+        self.low_discrepancy = low_discrepancy
+        self.independent_strata = independent_strata
+
+    def sample(
+        self,
+        batch_size: int,
+        *,
+        device: torch.device,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Return times ``[batch_size]`` float32 in ``[eps32, 1]`` (see the class).
+
+        Raises:
+            ValueError: With ``low_discrepancy``, if ``batch_size`` is at least
+                ``2^29``.
+        """
+        if not self.low_discrepancy:
+            u = torch.rand(batch_size, generator=generator, device=device)
+            return self.eps + (1 - self.eps) * u
+        if batch_size >= _MAX_STRATIFIED_BATCH:
+            raise ValueError(
+                f"batch_size must be below 2^29 for the stratified times (B u_0 "
+                f"exact in float64), got {batch_size}"
+            )
+        if self.independent_strata:
+            draws = torch.rand(
+                batch_size, generator=generator, device=device, dtype=torch.float32
+            )
+            # MPS has no float64: compute there on the CPU and move the result.
+            work = torch.device("cpu") if draws.device.type == "mps" else draws.device
+            t = _independent_strata_times(draws.to(work), self.eps)
+            return t.to(dtype=torch.float32, device=draws.device)
+        offset = torch.rand(1, generator=generator, device=device, dtype=torch.float32)
+        # MPS has no float64: compute there on the CPU and move the result.
+        work = torch.device("cpu") if offset.device.type == "mps" else offset.device
+        strata, fraction = _stratified_positions(offset.to(work), batch_size)
+        u = (strata + fraction) / batch_size
+        t = self.eps + (1 - self.eps) * u
+        return t.to(dtype=torch.float32, device=offset.device)
+
+
+def _independent_strata_times(draws: Tensor, eps: float) -> Tensor:
+    """``eps + (1 - eps) (i + draws_i) / B`` in float64, before rounding."""
+    batch_size = draws.shape[0]
+    index = torch.arange(batch_size, device=draws.device, dtype=torch.float64)
+    return eps + (1 - eps) * (index + draws.double()) / batch_size
+
+
+@register("logit_normal_time")
+class LogitNormalTimeSampler(TimeSampler):
+    """Draw ``t = eps + (1 - eps) sigmoid(mean + std n)`` with ``n`` standard normal.
+
+    The logit-normal distribution of times of Esser et al. (2024), "Scaling
+    Rectified Flow Transformers for High-Resolution Image Synthesis" (eq. 19:
+    ``u ~ N(m, s)`` mapped through the logistic function), whose time runs
+    like this library's (``t = 0`` is data); ``mean = 0``, ``std = 1``, the
+    default, ranked best there. A positive ``mean`` puts more times near ``t =
+    1`` (noise): ELF's setting ``(-1.5, 0.8)``, written for a time where ``t =
+    1`` is data, is ``mean = 1.5``, ``std = 0.8`` here. The affine map onto
+    ``[eps, 1]`` keeps ``t`` away from 0, like ``UniformTimeSampler``'s
+    ``eps``; the distribution is therefore not exactly the untruncated one.
+
+    ``n = Phi^-1(u)`` with ``u`` drawn as ``UniformTimeSampler`` draws it:
+    stratified by one offset shared by the batch (``low_discrepancy``, the
+    default) or independently. The time is computed in float64 and rounded
+    once to float32, so the returned times lie in ``[eps32, 1]`` (``u = 0``
+    gives ``eps``; a time can round up to 1). As for the uniform sampler, the
+    stratified times of a batch are not independent.
+
+    Args:
+        mean: Location of the normal before the logistic map, finite.
+        std: Its standard deviation, finite and positive.
+        eps: Smallest time, in ``(0, 1)``, whose float32 rounding must also be
+            strictly between 0 and 1.
+        low_discrepancy: Stratify the batch.
+
+    Raises:
+        ValueError: If ``mean`` or ``std`` is not finite, ``std`` is not
+            positive, or ``eps`` or its float32 rounding is not strictly
+            between 0 and 1.
+    """
+
+    def __init__(
+        self,
+        mean: float = 0.0,
+        std: float = 1.0,
+        eps: float = 1e-3,
+        low_discrepancy: bool = True,
+    ) -> None:
+        if not math.isfinite(mean):
+            raise ValueError(f"mean must be finite, got {mean}")
+        if not (math.isfinite(std) and std > 0):
+            raise ValueError(f"std must be finite and positive, got {std}")
+        self._uniform = UniformTimeSampler(eps=eps, low_discrepancy=low_discrepancy)
+        self.mean = mean
+        self.std = std
+        self.eps = eps
+        self.low_discrepancy = low_discrepancy
+
+    def _positions(
+        self, batch_size: int, device: torch.device, generator: torch.Generator | None
+    ) -> Tensor:
+        """``u`` in ``[0, 1)``, float64, on the device of the computation."""
+        if not self.low_discrepancy:
+            u = torch.rand(batch_size, generator=generator, device=device)
+            return u.double() if u.device.type != "mps" else u.cpu().double()
+        if batch_size >= _MAX_STRATIFIED_BATCH:
+            raise ValueError(
+                f"batch_size must be below 2^29 for the stratified times (B u_0 "
+                f"exact in float64), got {batch_size}"
+            )
+        offset = torch.rand(1, generator=generator, device=device, dtype=torch.float32)
+        work = torch.device("cpu") if offset.device.type == "mps" else offset.device
+        strata, fraction = _stratified_positions(offset.to(work), batch_size)
+        return (strata + fraction) / batch_size
+
+    def sample(
+        self,
+        batch_size: int,
+        *,
+        device: torch.device,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Return times ``[batch_size]`` float32 in ``[eps32, 1]`` (see the class).
+
+        Raises:
+            ValueError: With ``low_discrepancy``, if ``batch_size`` is at least
+                ``2^29``.
+        """
+        u = self._positions(batch_size, device, generator)
+        n = torch.special.ndtri(u)
+        t = self.eps + (1 - self.eps) * torch.sigmoid(self.mean + self.std * n)
+        return t.to(dtype=torch.float32, device=device)
+
+
+# A float32 offset has 24 significant bits, so B u_0 is exact in float64
+# (53 bits) for B below 2^29.
+_MAX_STRATIFIED_BATCH = 2**29
+
+
+def _stratified_positions(offset: Tensor, batch_size: int) -> tuple[Tensor, Tensor]:
+    """The strata and the shared fraction of ``u_i = (u_0 + i / B) mod 1``.
+
+    With ``B u_0 = k_0 + f``, ``k_0`` an integer and ``f`` in ``[0, 1)``,
+    ``u_i = (k_i + f) / B`` with ``k_i = (k_0 + i) mod B``. Returns the strata
+    ``k_i`` (long, ``[B]``) and ``f`` (float64, ``[1]``), on ``offset``'s
+    device. The strata are a rotation of ``0, ..., B - 1`` by construction,
+    whatever the rounding. ``f`` is exact, so that ``(k_i + f) / B`` equals
+    ``(u_0 + i / B) mod 1`` in exact arithmetic, when ``B u_0`` is exact in
+    float64: for a float32 ``u_0`` (24 significant bits) and ``B < 2^29``.
+
+    Args:
+        offset: ``u_0``, float32, shape ``[1]``, in ``[0, 1)``.
+        batch_size: ``B``, below ``2^29``.
+
+    Raises:
+        TypeError: If ``offset`` is not float32, for which ``B u_0`` need not
+            be exact.
+    """
+    if offset.dtype != torch.float32:
+        raise TypeError(f"offset must be float32, got {offset.dtype}")
+    scaled = offset.double() * batch_size
+    first = torch.floor(scaled)
+    # Exact: scaled and its floor are within a factor of 2 of each other
+    # (or the floor is 0).
+    fraction = scaled - first
+    position = torch.arange(batch_size, device=offset.device)
+    strata = (first.long() + position) % batch_size
+    return strata, fraction
+
+
+# Fewer steps than 2^23, as for LinearTimeGrid(t_end=0): the float32 grid
+# points i / T are then distinct, and round(t * T) recovers i exactly.
+_MAX_STEPS = 2**23
+
+
+@register("discrete_time")
+class DiscreteTimeSampler(TimeSampler):
+    """Draw D3PM's discrete times ``t = i / T``, ``i`` uniform on ``{1, ..., T}``.
+
+    The times of the discrete-time bound of ``D3PMObjective``
+    (``docs/discrete-diffusion.md``, 5.2): step ``i`` goes from ``t_i = i /
+    T`` to ``t_{i-1} = (i - 1) / T``. Each time is computed as ``i / T`` in
+    float64 and rounded once to float32, so ``round(t * T)`` gives ``i`` back
+    exactly; ``i = T`` gives exactly ``1``.
+
+    What is uniform. Without ``low_discrepancy`` the indices are independent
+    and uniform. With it, the batch is stratified and each sequence's index is
+    still uniform on ``{1, ..., T}`` whatever its position in the batch: a
+    random permutation ``k`` of the batch and an independent uniform ``r_b``
+    in ``{0, ..., T - 1}`` give the cell ``c_b = k(b) T + r_b``, uniform on
+    ``{0, ..., B T - 1}``, and ``i_b = floor(c_b / B) + 1``, uniform on
+    ``{1, ..., T}`` since each index has ``B`` cells. The cells of a batch fall
+    in ``B`` different blocks of ``T`` consecutive cells, so the indices of a
+    batch cover ``{1, ..., T}`` evenly (with ``B`` dividing ``T``, one index in
+    each block of ``T / B`` consecutive indices). The indices of a batch are
+    then not independent. Even coverage need not lower the variance of the
+    loss of a given batch: the sequences differ, and the permutation decides
+    which sequence gets which part of the grid. Assigning stratum ``b`` to
+    sequence ``b`` instead would cover the grid as evenly, but each sequence's
+    index would then be uniform only within its stratum, not on the grid.
+
+    So in both modes each sequence's time is uniform on the grid, and
+    ``D3PMObjective``'s estimate ``L_prior + T l_i`` of each sequence's bound
+    is unbiased; its batch sum is unbiased for any fixed batch, in any order.
+
+    ``D3PMObjective`` accepts this class only, not a subclass. It does not
+    detect a replacement set on an instance (such as an instance attribute
+    ``sample``) or a change to ``num_steps`` or ``low_discrepancy`` after the
+    objective is built.
+
+    Args:
+        num_steps: ``T``, an integer of at least one and below ``2^23``.
+        low_discrepancy: Stratify the batch as described above.
+
+    Raises:
+        TypeError: If ``num_steps`` is not an integer or ``low_discrepancy``
+            is not a ``bool``.
+        ValueError: If ``num_steps`` is below one or at least ``2^23``.
+    """
+
+    def __init__(self, num_steps: int, low_discrepancy: bool = True) -> None:
+        num_steps = positive_int("num_steps", num_steps)
+        if num_steps >= _MAX_STEPS:
+            raise ValueError(f"num_steps must be below 2^23, got {num_steps}")
+        if not isinstance(low_discrepancy, bool):
+            raise TypeError(
+                f"low_discrepancy must be a bool, got {type(low_discrepancy).__name__}"
+            )
+        self.num_steps = num_steps
+        self.low_discrepancy = low_discrepancy
+
+    def sample(
+        self,
+        batch_size: int,
+        *,
+        device: torch.device,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Return times ``[batch_size]`` float32, each ``float32(i / T)``."""
+        i = _discrete_indices(
+            self.num_steps,
+            self.low_discrepancy,
+            batch_size,
+            device=device,
+            generator=generator,
+        )
+        return (i.double() / self.num_steps).float()
+
+
+def _discrete_indices(
+    num_steps: int,
+    low_discrepancy: bool,
+    batch_size: int,
+    *,
+    device: torch.device,
+    generator: torch.Generator | None,
+) -> Tensor:
+    """The indices ``i`` of ``DiscreteTimeSampler``, long, in ``[1, T]``.
+
+    With ``low_discrepancy`` the permutation is drawn first, then the
+    offsets; without it, the indices directly.
+    """
+    if not low_discrepancy:
+        return torch.randint(
+            1, num_steps + 1, (batch_size,), generator=generator, device=device
+        )
+    order = torch.randperm(batch_size, generator=generator, device=device)
+    offset = torch.randint(
+        0, num_steps, (batch_size,), generator=generator, device=device
+    )
+    return (order * num_steps + offset) // batch_size + 1

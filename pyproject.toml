@@ -89,6 +89,8 @@ python-version = "3.11"
 # The project environment, named explicitly so that ty finds it however it is
 # started (`uv run`, an editor's language server, another directory).
 python = ".venv"
+# The stand-ins that tests share (tests/doubles.py), imported as `doubles`.
+extra-paths = ["tests"]
 
 [tool.ty.src]
 include = ["src", "tests", "conftest.py", "examples", "experiments"]
@@ -112,6 +114,8 @@ minversion = "8.0"
 testpaths = ["tests"]
 # importlib mode lets test files in different folders share a basename.
 addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
+# The stand-ins that tests share (tests/doubles.py) are imported as `doubles`.
+pythonpath = ["tests"]
 xfail_strict = true
 # A passed test's tmp_path is removed at its teardown, and a passed run's
 # base directory at its end; a failed test's is kept for inspection. One
