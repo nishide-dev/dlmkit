@@ -3,8 +3,8 @@
 import pytest
 import torch
 
+from dlmkit.data import DiffusionLMCollator
 from dlmkit.models import DiffusionLMModel, mdlm_config
-from dlmkit.training import DiffusionLMCollator
 
 
 def test_sequences_are_padded_on_the_right() -> None:
@@ -71,3 +71,9 @@ def test_malformed_examples_are_rejected(examples: list, message: str) -> None:
 def test_the_pad_id_is_a_non_negative_integer(pad: int, error: type[Exception]) -> None:
     with pytest.raises(error):
         DiffusionLMCollator(pad_token_id=pad)
+
+
+def test_the_training_package_gives_the_same_class() -> None:
+    import dlmkit.training
+
+    assert dlmkit.training.DiffusionLMCollator is DiffusionLMCollator

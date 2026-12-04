@@ -3,7 +3,8 @@
 - :class:`DiffusionLMModule` (extra ``lightning``): the Lightning module, with
   per-step seeds derived from ``(seed, step, rank)``, AdamW or Muon, warmup;
   :class:`EMACallback` keeps an exponential moving average of the weights.
-- :class:`DiffusionLMCollator`: pads examples into a batch of ``input_ids``,
+- :class:`DiffusionLMCollator` (defined in :mod:`dlmkit.data`, also
+  reachable here): pads examples into a batch of ``input_ids``,
   ``attention_mask`` and, for prompt-completion data, ``labels`` with ``-100``
   on the prompt; for ``Trainer`` and for Lightning alike.
 - :class:`StepSeedCallback`: a ``Trainer`` callback that seeds torch's default
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     # The redundant aliases mark the names as re-exported.
-    from dlmkit.training._collator import DiffusionLMCollator as DiffusionLMCollator
+    from dlmkit.data._collator import DiffusionLMCollator as DiffusionLMCollator
     from dlmkit.training._lightning import DiffusionLMModule as DiffusionLMModule
     from dlmkit.training._lightning import EMACallback as EMACallback
     from dlmkit.training._muon import Muon as Muon
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from dlmkit.training._trainer import StepSeedCallback as StepSeedCallback
 
 _DEFINED_IN = {
-    "DiffusionLMCollator": "dlmkit.training._collator",
+    "DiffusionLMCollator": "dlmkit.data._collator",
     "DiffusionLMModule": "dlmkit.training._lightning",
     "EMACallback": "dlmkit.training._lightning",
     "Muon": "dlmkit.training._muon",

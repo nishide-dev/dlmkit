@@ -1,1 +1,59 @@
-"""Packing functions and collators."""
+"""Data for diffusion language models: the preprocessing that is part of a
+method's definition, as pure functions.
+
+- :func:`pack_documents` (:class:`Packed`): documents joined into a stream and
+  cut into fixed-length sequences, with optional separator and framing
+  tokens (the MDLM and SEDD conventions).
+- :func:`truncate_and_pad`: rows as stored, cut and padded with an attention
+  mask (the ELF convention).
+- :func:`packing_map`: :func:`pack_documents` as a batched
+  ``datasets.Dataset.map`` function.
+- :func:`tokenize_documents`: token ids without special tokens.
+- :class:`DiffusionLMCollator`: pads examples into a training batch of the
+  composed model (also reachable as ``dlmkit.training.DiffusionLMCollator``).
+- :func:`load_hub_dataset` (extra ``datasets``): a Hub dataset at a fixed
+  revision.
+
+DLMKit does not hold or redistribute datasets, and nothing here adds noise
+(the model's objective does, with an explicit generator). Each name is
+imported when it is first used, so ``import dlmkit.data`` needs no extra.
+"""
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    # The redundant aliases mark the names as re-exported.
+    from dlmkit.data._collator import DiffusionLMCollator as DiffusionLMCollator
+    from dlmkit.data._hub import load_hub_dataset as load_hub_dataset
+    from dlmkit.data._packing import Packed as Packed
+    from dlmkit.data._packing import pack_documents as pack_documents
+    from dlmkit.data._packing import packing_map as packing_map
+    from dlmkit.data._packing import tokenize_documents as tokenize_documents
+    from dlmkit.data._packing import truncate_and_pad as truncate_and_pad
+
+_DEFINED_IN = {
+    "DiffusionLMCollator": "dlmkit.data._collator",
+    "Packed": "dlmkit.data._packing",
+    "load_hub_dataset": "dlmkit.data._hub",
+    "pack_documents": "dlmkit.data._packing",
+    "packing_map": "dlmkit.data._packing",
+    "tokenize_documents": "dlmkit.data._packing",
+    "truncate_and_pad": "dlmkit.data._packing",
+}
+"""The module that defines each public name, imported on first use."""
+
+__all__ = sorted(_DEFINED_IN)
+
+
+def __getattr__(name: str) -> Any:
+    module = _DEFINED_IN.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

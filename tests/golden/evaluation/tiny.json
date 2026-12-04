@@ -1,0 +1,208 @@
+{
+ "scorer_files": {
+  "config.json": [
+   750,
+   "e6078602e2d0cc763007381dc95cced67e7565ba500359b33763b64de857bd06"
+  ],
+  "model.safetensors": [
+   17904,
+   "b625c4c51da8dcc6f322fa03ae55a501fefca00eebd901e17c9c5032d9765683"
+  ],
+  "tokenizer.json": [
+   2718,
+   "0cf090dc21448da78410dd7b59ac5820fecce6eb20652be2963e8078ba0e9f18"
+  ]
+ },
+ "texts": [
+  "hello world",
+  "a<|endoftext|>b",
+  "",
+  "x",
+  "<|endoftext|>abc<|endoftext|>de",
+  "the quick brown fox jumps over the lazy dog",
+  "caf\u00e9 na\u00efve",
+  "<|endoftext|>",
+  "ab<|endoftext|><|endoftext|>c"
+ ],
+ "score/exclude/16/perplexity/tokens": "0x1.d98416f94e8c4p+8",
+ "score/exclude/16/perplexity/samples": "0x1.02cac270bc6ebp+9",
+ "score/exclude/6/perplexity/tokens": "0x1.039e2fbc86e3bp+9",
+ "score/exclude/6/perplexity/samples": "0x1.20490237363d7p+9",
+ "score/first/16/perplexity/tokens": "0x1.041ca5c16ee7cp+9",
+ "score/first/16/perplexity/samples": "0x1.75a642bbdfcb1p+9",
+ "score/first/6/perplexity/tokens": "0x1.3489211ebc25ep+9",
+ "score/first/6/perplexity/samples": "0x1.932482825999bp+9",
+ "perplexity/tokens": "0x1.5a113255bbe3bp+4",
+ "perplexity/samples": "0x1.7d7043e902543p+4",
+ "words/reference": "the cat sat on the mat the cat ran the end on on on cat mat",
+ "words/samples": [
+  "a the cat sat dog b",
+  "x on mat the y",
+  "z",
+  "the cat the cat the"
+ ],
+ "words/share/2/True": "0x1.999999999999ap-1",
+ "words/share/3/True": "0x1.6666666666666p-1",
+ "words/share/2/False": "0x1.2d2d2d2d2d2d3p-1",
+ "interval/s12": {
+  "estimate": "0x1.90bae819ac6abp+5",
+  "t_interval": [
+   "0x1.8f2cdc8946ef9p+5",
+   "0x1.9248f3aa11e5dp+5"
+  ],
+  "bootstrap_interval": [
+   "0x1.8f5e950e42fe9p+5",
+   "0x1.92237e239b489p+5"
+  ],
+  "num_seeds": 12,
+  "samples_per_seed": 25
+ },
+ "verdict/s12/50.0/2.6": {
+  "verdict": "consistent",
+  "label": "consistent with 50.0 within the judgement margin \u00b12.6, conditional on: checkpoint identity assumed",
+  "reasons": []
+ },
+ "verdict/s12/60.0/1.0": {
+  "verdict": "not consistent",
+  "label": "not consistent with 60.0: outside the judgement margin \u00b11.0 on the same side for both intervals, conditional on: checkpoint identity assumed",
+  "reasons": []
+ },
+ "verdict/s12/50.5/0.5": {
+  "verdict": "inconclusive",
+  "label": "inconclusive against 50.5 with the judgement margin \u00b10.5, conditional on: checkpoint identity assumed",
+  "reasons": []
+ },
+ "interval/s3": {
+  "estimate": "0x1.8a802cab99537p+5",
+  "t_interval": [
+   "0x1.7f45d330a722ep+5",
+   "0x1.95ba86268b840p+5"
+  ],
+  "bootstrap_interval": [
+   "0x1.866855e8d06bfp+5",
+   "0x1.8e98036e623afp+5"
+  ],
+  "num_seeds": 3,
+  "samples_per_seed": 4
+ },
+ "verdict/s3/50.0/2.6": {
+  "verdict": "protocol-invalid",
+  "label": "protocol-invalid: no equivalence verdict for the comparison with 50.0 (judgement margin \u00b12.6, conditional on: checkpoint identity assumed); reasons: 3 seeds, fewer than 12",
+  "reasons": [
+   "3 seeds, fewer than 12"
+  ]
+ },
+ "verdict/s3/60.0/1.0": {
+  "verdict": "protocol-invalid",
+  "label": "protocol-invalid: no equivalence verdict for the comparison with 60.0 (judgement margin \u00b11.0, conditional on: checkpoint identity assumed); reasons: 3 seeds, fewer than 12",
+  "reasons": [
+   "3 seeds, fewer than 12"
+  ]
+ },
+ "verdict/s3/50.5/0.5": {
+  "verdict": "protocol-invalid",
+  "label": "protocol-invalid: no equivalence verdict for the comparison with 50.5 (judgement margin \u00b10.5, conditional on: checkpoint identity assumed); reasons: 3 seeds, fewer than 12",
+  "reasons": [
+   "3 seeds, fewer than 12"
+  ]
+ },
+ "verdict/invalid": {
+  "verdict": "protocol-invalid",
+  "label": "protocol-invalid: no equivalence verdict for the comparison with 52.0 (judgement margin \u00b12.6, conditional on: reduction inferred); reasons: a seed had no scored target"
+ },
+ "student_t": {
+  "0.5/1": "0x1.0000000000000p-201",
+  "0.5/2": "0x1.0000000000000p-201",
+  "0.5/5": "0x1.0000000000000p-201",
+  "0.5/11": "0x1.0000000000000p-201",
+  "0.5/30": "0x1.0000000000000p-201",
+  "0.5/1000": "0x1.0000000000000p-201",
+  "0.9/1": "0x1.89f188bdcd7a8p+1",
+  "0.9/2": "0x1.e2b7dddfefa62p+0",
+  "0.9/5": "0x1.79d3897a63a2ep+0",
+  "0.9/11": "0x1.5d09c4f245e9ap+0",
+  "0.9/30": "0x1.4f775bee3e3d4p+0",
+  "0.9/1000": "0x1.484b48591b224p+0",
+  "0.95/1": "0x1.9414813ba6618p+2",
+  "0.95/2": "0x1.75c2166634956p+1",
+  "0.95/5": "0x1.01ed1ae7a962ap+1",
+  "0.95/11": "0x1.cbbf1b83b77d6p+0",
+  "0.95/30": "0x1.b27fb080b3742p+0",
+  "0.95/1000": "0x1.a5791509111b2p+0",
+  "0.975/1": "0x1.96993aacc4d0ap+3",
+  "0.975/2": "0x1.135ea98e146b2p+2",
+  "0.975/5": "0x1.4908d359dff34p+1",
+  "0.975/11": "0x1.19b9e1b8c996cp+1",
+  "0.975/30": "0x1.05692f10aaedep+1",
+  "0.975/1000": "0x1.f65bda9fcfef2p+0"
+ },
+ "packing/documents": [
+  [
+   5,
+   6,
+   7
+  ],
+  [],
+  [
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14
+  ],
+  [
+   15
+  ],
+  [
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26
+  ]
+ ],
+ "packing/mdlm/3": [
+  27,
+  0
+ ],
+ "packing/no_separator/3": [
+  22,
+  1
+ ],
+ "packing/separator/3": [
+  27,
+  0
+ ],
+ "packing/mdlm/4": [
+  27,
+  1
+ ],
+ "packing/no_separator/4": [
+  22,
+  2
+ ],
+ "packing/separator/4": [
+  27,
+  3
+ ],
+ "packing/mdlm/8": [
+  27,
+  3
+ ],
+ "packing/no_separator/8": [
+  22,
+  6
+ ],
+ "packing/separator/8": [
+  27,
+  3
+ ]
+}

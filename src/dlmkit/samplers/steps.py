@@ -163,6 +163,36 @@ class StepSampler:
         self.scheduler = scheduler
         self.num_inference_steps = num_inference_steps
 
+    @property
+    def supports_prompt(self) -> bool:
+        """Whether the loop takes a prompt: the scheduler's declaration
+        (``supports_prompt``), so that the loop can be inspected like a
+        sampler that owns its loop."""
+        return bool(getattr(self.scheduler, "supports_prompt", False))
+
+    def check(self, model: SamplingModel) -> None:
+        """Reject ``model`` before any call, as :meth:`sample` does: the
+        scheduler's ``check(model)`` when it has one, then the prediction field
+        the scheduler steps on, which the model's parameterization must
+        provide.
+
+        Raises:
+            IncompatibleComponentsError: If the scheduler's check fails or the
+                parameterization does not provide the field.
+        """
+        scheduler = self.scheduler
+        check = getattr(scheduler, "check", None)
+        if callable(check):
+            check(model)
+        field = getattr(scheduler, "prediction", "log_probs")
+        provides = getattr(model.parameterization, "provides", ())
+        if field not in provides:
+            raise IncompatibleComponentsError(
+                f"{type(scheduler).__name__} steps on the prediction's {field}, but "
+                f"{type(model.parameterization).__name__} provides "
+                f"{', '.join(provides) if provides else 'no field'}"
+            )
+
     def sample(
         self,
         model: SamplingModel,
@@ -192,18 +222,9 @@ class StepSampler:
         check_length(model, canvas)
         check_generator(generator, device)
         scheduler = self.scheduler
-        check = getattr(scheduler, "check", None)
-        if callable(check):
-            check(model)
+        self.check(model)
         check_prompt(scheduler, model, canvas)
         field = getattr(scheduler, "prediction", "log_probs")
-        provides = getattr(model.parameterization, "provides", ())
-        if field not in provides:
-            raise IncompatibleComponentsError(
-                f"{type(scheduler).__name__} steps on the prediction's {field}, but "
-                f"{type(model.parameterization).__name__} provides "
-                f"{', '.join(provides) if provides else 'no field'}"
-            )
         options: dict[str, Any] = {}
         accepted = inspect.signature(scheduler.set_timesteps).parameters
         if "generator" in accepted:

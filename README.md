@@ -43,6 +43,15 @@ works with transformers' `Trainer` (no subclass) and with the Lightning module
 seeds derived from the run's seed, the step and the process; LoRA works through
 the PEFT API, `device_map` offloading and quantized loading (torchao,
 bitsandbytes) through transformers.
+Evaluation (`dlmkit.evaluation`) has DLMKit's own tasks (where examples come
+from, how each becomes a generation request, how outputs are scored; registered
+by name), a runner that records the metrics with their conditions (sampler,
+number of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
+generative perplexity, entropy, a likelihood bound for masked diffusion, the
+rules for comparing with a published value, and Sudoku as fixed-position
+infilling; the metrics give the earlier implementation's values bit for bit.
+`dlmkit.data` holds the packing conventions of MDLM, SEDD and ELF as pure
+functions; datasets are referenced by Hub id and revision, not distributed.
 The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
 and [docs/architecture.md](docs/architecture.md) describes the intended design.
 Nothing has been released; the first release will be 0.1.0.
@@ -227,6 +236,55 @@ tiny = llada_config(
 model = DiffusionLMModel(tiny)
 loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
 loss.backward()
+```
+
+```python
+from dlmkit.evaluation import (
+    MaskedLikelihoodBound,
+    SudokuInfilling,
+    evaluate,
+    generate_sudoku,
+)
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
+
+# A generation task: Sudoku as fixed-position infilling (the givens are fixed,
+# the empty cells generated). The record holds the metrics with what produced
+# them: the data's hash, the sampler's configuration, the number of model
+# calls, the generator's seed and state, the model and the versions.
+puzzles, solutions = generate_sudoku(
+    4, blanks=30, generator=torch.Generator().manual_seed(0)
+)
+digits = DiffusionLMModel(
+    mdlm_config(vocab_size=11, hidden_size=32, num_layers=2, num_heads=2)
+)
+result = evaluate(
+    digits,
+    SudokuInfilling(puzzles, solutions),
+    sampler=MaskedAncestralSampler(LinearTimeGrid(8), final_step="argmax"),
+    generator=torch.Generator().manual_seed(0),
+)
+print(result.metrics["solved"], result.conditions["nfe"])
+record = result.to_json()
+
+# A model-scoring task, without a sampler: an upper bound on the negative
+# log-likelihood of held-out sequences under masked diffusion (it needs
+# alpha(1) = 0), in nats per token, with the spread of independent replicates.
+bound_model = DiffusionLMModel(
+    mdlm_config(
+        vocab_size=64,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        schedule=LogLinearInterpolatingSchedule(eps=0.0),
+    )
+)
+bound = evaluate(
+    bound_model,
+    MaskedLikelihoodBound(batch.tolist(), num_samples=8, num_replicates=4),
+    generator=torch.Generator().manual_seed(0),
+)
+print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
 ```python downloads
