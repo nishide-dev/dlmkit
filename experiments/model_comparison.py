@@ -11,22 +11,29 @@ Plans:
 
 - ``unconditional``: mdlm-owt, sedd-small, sedd-noeos-owt and ELF-B, each
   with its preset's default sampler, 128 unconditional samples of 1,024
-  tokens scored by the pinned GPT-2 Large (generative perplexity, entropy).
+  tokens scored by the pinned GPT-2 Large (generative perplexity, entropy);
+  ``unconditional-<model>`` runs one of them.
 - ``mdlm-sweep``: mdlm-owt, 64 samples per setting, ancestral sampling with
   128, 256 and 1,000 steps in float32 and 1,000 steps in float64, with one
   seed (:func:`dlmkit.evaluation.sweep_samplers`).
 - ``d1-rescore`` (CPU): the d1 repository's published LLaDA-8B-Instruct
   generations for Sudoku and Countdown re-scored with DLMKit's scorers
   (checks the answer extraction and scoring against the paper's table).
-- ``d1-llada-<length>`` (``128``, ``256``, ``512``): LLaDA-8B-Instruct on
-  ``sudoku_4x4_prompted`` and ``countdown_prompted`` in the d1 convention
-  (``length / 2`` steps, blocks of 32, greedy), the 256 test examples of
-  d1's evaluation.
-- ``llm``: LLaDA-8B-Instruct and Dream-v0-Instruct-7B on the two prompted
-  tasks at length 256 and on HumanEval single-line infilling (every fifth
-  example), with the settings written in ``LLM_SETTINGS``.
-- ``llada-sweep``: LLaDA-8B-Instruct on ``sudoku_4x4_prompted`` at length 256
-  with 64, 128 and 256 steps (blocks of 32, greedy).
+- ``d1-llada-<length>-<task>`` (length ``128``, ``256`` or ``512``, task
+  ``sudoku`` or ``countdown``; ``d1-llada-<length>`` runs both): LLaDA-8B-
+  Instruct on ``sudoku_4x4_prompted`` or ``countdown_prompted`` in the d1
+  convention (``length / 2`` steps, blocks of 32, greedy), the 256 test
+  examples of d1's evaluation. A suffix ``-part<k>of<n>`` runs the k-th of n
+  contiguous parts of the examples (to keep one run within an hour of one
+  GPU); ``--combine`` merges the parts' records.
+- ``dream-<task>``: Dream-v0-Instruct-7B on the same examples at length 256
+  with 128 steps, the ``entropy`` algorithm and temperature 0 (a setting
+  chosen here; d1 does not evaluate Dream).
+- ``infilling``: LLaDA-8B-Instruct and Dream-v0-Instruct-7B on HumanEval
+  single-line infilling (every fifth example), 32 steps, greedy.
+- ``llada-sweep``: LLaDA-8B-Instruct on ``sudoku_4x4_prompted`` at length 128
+  with 16, 32 and 64 steps (blocks of 32, greedy), the same examples and
+  seed.
 
 Local files (``--file NAME=PATH``, repeatable; only those a plan uses are
 needed):
@@ -185,6 +192,20 @@ def humaneval_rows(files: dict[str, Path]) -> list[dict[str, Any]]:
     with opener(path, "rt") as handle:
         rows = [json.loads(line) for line in handle if line.strip()]
     return rows[::5]
+
+
+def part(rows: Callable, index: int, count: int) -> Callable:
+    """Part ``index`` (from 1) of ``count`` contiguous parts of the rows that
+    ``rows`` gives, for runs split to stay within the GPU time of one run;
+    :func:`combine` merges the parts' records."""
+
+    def select(files: dict[str, Path]) -> list[dict[str, Any]]:
+        chosen = rows(files)
+        size = -(-len(chosen) // count)
+        return chosen[(index - 1) * size : index * size]
+
+    select.__doc__ = f"{rows.__doc__} Part {index} of {count} (contiguous)."
+    return select
 
 
 def data_identity(files: dict[str, Path], task: str) -> dict[str, Any]:
@@ -365,6 +386,11 @@ float64 draws."""
 
 
 def plan(name: str) -> list[Run]:
+    match = re.fullmatch(
+        r"unconditional-(mdlm-owt|sedd-small|sedd-noeos-owt|elf-b)", name
+    )
+    if match:
+        return [r for r in plan("unconditional") if r.model == match.group(1)]
     if name == "unconditional":
         return [
             Run(model, "unconditional_generation", "preset default sampler",
@@ -379,50 +405,56 @@ def plan(name: str) -> list[Run]:
             for steps, dtype in ((128, "float32"), (256, "float32"), (1000, "float32"),
                                  (1000, "float64"))
         ]  # fmt: skip
-    match = re.fullmatch(r"d1-llada-(128|256|512)", name)
+    if re.fullmatch(r"d1-llada-(128|256|512)", name):
+        return plan(f"{name}-sudoku") + plan(f"{name}-countdown")
+    match = re.fullmatch(
+        r"d1-llada-(128|256|512)-(sudoku|countdown)(?:-part(\d)of(\d))?", name
+    )
     if match:
         length = int(match.group(1))
+        task = (
+            f"{match.group(2)}_4x4_prompted"
+            if match.group(2) == "sudoku"
+            else ("countdown_prompted")
+        )
+        rows = d1_sudoku_rows if match.group(2) == "sudoku" else d1_countdown_rows
+        if match.group(3):
+            rows = part(rows, int(match.group(3)), int(match.group(4)))
         return [
             Run("llada-8b-instruct", task, f"d1: length {length}, {length // 2} steps, "
                 "block 32, greedy", prompted(task, length, rows),
-                llada(length // 2, 32), {"batch_size": 32, "pad_token_id": pad_id})
-            for task, rows in (("sudoku_4x4_prompted", d1_sudoku_rows),
-                               ("countdown_prompted", d1_countdown_rows))
+                llada(length // 2, 32),
+                {"batch_size": 16 if length == 512 else 32, "pad_token_id": pad_id})
         ]  # fmt: skip
-    if name == "llm":
-        runs = []
-        for model in ("llada-8b-instruct", "dream-v0-instruct-7b"):
-            prompted_sampler = (
-                llada(128, 32) if model.startswith("llada") else dream(128)
-            )
-            label = (
-                "length 256, 128 steps, block 32, greedy"
-                if model.startswith("llada")
-                else "length 256, 128 steps, entropy, greedy"
-            )
-            runs += [
-                Run(model, "sudoku_4x4_prompted", label,
-                    prompted("sudoku_4x4_prompted", 256, d1_sudoku_rows),
-                    prompted_sampler, {"batch_size": 32, "pad_token_id": pad_id}),
-                Run(model, "countdown_prompted", label,
-                    prompted("countdown_prompted", 256, d1_countdown_rows),
-                    prompted_sampler, {"batch_size": 32, "pad_token_id": pad_id}),
-                Run(model, "humaneval_infilling",
-                    "oracle length, 32 steps, one block, greedy"
-                    if model.startswith("llada")
-                    else "oracle length, 32 steps, entropy, greedy",
-                    infilling,
-                    llada(32, None) if model.startswith("llada") else dream(32),
-                    {"batch_size": 32, "pad_token_id": pad_id}),
-            ]  # fmt: skip
-        return runs
+    match = re.fullmatch(r"dream-(sudoku|countdown)", name)
+    if match:
+        task = (
+            "sudoku_4x4_prompted"
+            if match.group(1) == "sudoku"
+            else ("countdown_prompted")
+        )
+        rows = d1_sudoku_rows if match.group(1) == "sudoku" else d1_countdown_rows
+        return [
+            Run("dream-v0-instruct-7b", task, "length 256, 128 steps, entropy, greedy",
+                prompted(task, 256, rows), dream(128),
+                {"batch_size": 32, "pad_token_id": pad_id})
+        ]  # fmt: skip
+    if name == "infilling":
+        return [
+            Run("llada-8b-instruct", "humaneval_infilling",
+                "oracle length, 32 steps, one block, greedy", infilling,
+                llada(32, None), {"batch_size": 32, "pad_token_id": pad_id}),
+            Run("dream-v0-instruct-7b", "humaneval_infilling",
+                "oracle length, 32 steps, entropy, greedy", infilling, dream(32),
+                {"batch_size": 32, "pad_token_id": pad_id}),
+        ]  # fmt: skip
     if name == "llada-sweep":
         return [
             Run("llada-8b-instruct", "sudoku_4x4_prompted",
-                f"length 256, {steps} steps, block 32, greedy",
-                prompted("sudoku_4x4_prompted", 256, d1_sudoku_rows), llada(steps, 32),
+                f"length 128, {steps} steps, block 32, greedy",
+                prompted("sudoku_4x4_prompted", 128, d1_sudoku_rows), llada(steps, 32),
                 {"batch_size": 32, "pad_token_id": pad_id})
-            for steps in (64, 128, 256)
+            for steps in (16, 32, 64)
         ]  # fmt: skip
     raise ValueError(f"unknown plan {name!r}")
 
@@ -478,6 +510,68 @@ def rescore_d1(files: dict[str, Path]) -> dict[str, Any]:
     return results
 
 
+# --- merging the parts of split runs ---------------------------------------------
+
+
+def merged_metrics(task: str, rows: list[dict[str, float]]) -> dict[str, float]:
+    """The task's aggregate over the rows of every part (the prompted tasks'
+    rules: pooled cells for Sudoku, means otherwise)."""
+    if task == "sudoku_4x4_prompted":
+        empty = sum(r["empty_cells"] for r in rows)
+        return {
+            "cell_accuracy": sum(r["correct_cells"] for r in rows) / empty,
+            "solved": sum(r["solved"] for r in rows) / len(rows),
+            "answer_found": sum(r["answer_found"] for r in rows) / len(rows),
+        }
+    names = sorted({name for row in rows for name in row})
+    return {name: sum(r[name] for r in rows) / len(rows) for name in names}
+
+
+def combine(paths: list[Path]) -> dict[str, Any]:
+    """One record from the records of the parts of split runs: the runs with
+    the same model, task and setting are merged (their per-example metrics
+    concatenated in the order of the parts, the task's metrics recomputed,
+    each part's conditions kept)."""
+    merged: dict[tuple[str, str, str], dict[str, Any]] = {}
+    parts = []
+    for path in paths:
+        record = json.loads(path.read_text())
+        parts.append({"plan": record["plan"], "environment": record["environment"]})
+        for run in record["runs"]:
+            key = (run["model"], run["task"], run["setting"])
+            entry = merged.setdefault(
+                key,
+                {
+                    **{k: v for k, v in run.items() if k != "result"},
+                    "parts": [],
+                    "seconds": 0.0,
+                },
+            )
+            entry["parts"].append(run["result"])
+            entry["seconds"] += run["seconds"]
+    runs = []
+    for (_, task, _), entry in merged.items():
+        results = entry.pop("parts")
+        rows = [row for result in results for row in result["per_example"]]
+        examples = [r["conditions"]["num_examples"] for r in results]
+        budget = sum(
+            r["conditions"]["nfe_per_example"] * n
+            for r, n in zip(results, examples, strict=True)
+        ) / sum(examples)
+        entry["result"] = {
+            "task": task,
+            "metrics": merged_metrics(task, rows),
+            "per_example": rows,
+            "conditions": {
+                "num_examples": sum(examples),
+                "nfe_per_example": budget,
+                "parts": [r["conditions"] for r in results],
+            },
+        }
+        runs.append(entry)
+    return {"plan": "combined", "parts": parts, "runs": runs}
+
+
 # --- running ------------------------------------------------------------------------
 
 
@@ -505,6 +599,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("outputs/comparison"))
     parser.add_argument("--hash-files", action="store_true")
     parser.add_argument("--weights-sha256", action="store_true")
+    parser.add_argument(
+        "--combine",
+        type=Path,
+        nargs="+",
+        help="merge the records of the parts of split runs into --plan's files",
+    )
     args = parser.parse_args()
     files = {
         name: Path(path).expanduser()
@@ -517,6 +617,11 @@ def main() -> None:
         "environment": environment(),
         "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
+    if args.combine:
+        record = combine(args.combine)
+        record["plan"] = args.plan
+        write(args.output, args.plan, record, files)
+        return
     if args.plan == "d1-rescore":
         record["rescore"] = rescore_d1(files)
         write(args.output, args.plan, redact(record, files), files)

@@ -7,11 +7,19 @@ likelihood bound and the rules for comparing a metric with a published value.
   examples with the model), registered by name (:func:`register_task`,
   :func:`make_task`, :func:`task_class`, :func:`registered_tasks`); built
   in: :class:`SudokuInfilling` (``"sudoku_infilling"``),
+  :class:`Sudoku4x4Prompted` (``"sudoku_4x4_prompted"``),
+  :class:`CountdownPrompted` (``"countdown_prompted"``),
+  :class:`HumanEvalInfilling` (``"humaneval_infilling"``),
   :class:`UnconditionalGeneration` (``"unconditional_generation"``) and
-  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``).
+  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``), with
+  their scoring functions (:func:`extract_sudoku_answer`,
+  :func:`score_sudoku_answer`, :func:`extract_countdown_expression`,
+  :func:`check_countdown_answer`, :func:`normalise_lines`).
 - :func:`evaluate` runs a task with a model, a generator and, for a
   generation task, a sampler, and returns an :class:`EvaluationResult` with
-  the metrics and the conditions.
+  the metrics and the conditions; :func:`sweep_samplers` runs a generation
+  task over several sampler settings with the same examples and seed
+  (:class:`SamplerSweep`).
 - The pinned scorer: :data:`GPT2_LARGE`, :class:`ScorerPin`,
   :func:`load_scorer` (:class:`Scorer`), :func:`score_texts`
   (:class:`ScoredTexts`).
