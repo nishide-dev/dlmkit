@@ -408,6 +408,18 @@ class ConfidenceUnmaskingSampler(Sampler):
             )
         _check_non_increasing(cast(HasMaskingSchedule, model.process).schedule)
 
+    def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
+        """The base checks, then the same number of positions to generate in
+        every row (the reveals and the model time are counted on them).
+
+        Raises:
+            ValueError: If the rows leave different numbers of free positions,
+                or as :meth:`Sampler.check_canvas`.
+            IncompatibleComponentsError: As :meth:`Sampler.check_canvas`.
+        """
+        super().check_canvas(model, canvas)
+        canvas.num_free()
+
     def generate(
         self,
         model: SamplingModel,
