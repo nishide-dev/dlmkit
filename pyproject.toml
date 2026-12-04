@@ -45,7 +45,10 @@ peft = ["peft>=0.22.0"]
 # The first release that accepts the same huggingface-hub range as
 # transformers (>=1.31, <3).
 datasets = ["datasets>=5.1.0"]
-# The scoring models and harness connectors come with the evaluation code.
+# Empty for now: the pinned scorer of dlmkit.evaluation (GPT-2 Large) needs
+# only the required dependencies (transformers, with the tokenizers it
+# requires, safetensors, huggingface_hub). The lm-evaluation-harness exit
+# will come here.
 eval = []
 
 [project.urls]
