@@ -110,8 +110,8 @@ print(dlmkit.__version__)
 ## Quick start
 
 The plain blocks below form one script: run them in order, since later
-blocks use `torch`, `model` and `batch` from earlier ones (the documentation
-tests run them that way). The blocks that need an extra or the published
+blocks use names defined in earlier ones (such as `torch`, `model`, `batch`
+and the imports; the documentation tests run them that way). The blocks that need an extra or the published
 weights are each complete.
 
 ```python
