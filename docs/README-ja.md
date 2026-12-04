@@ -11,11 +11,11 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 - 純関数の数式(`dlmkit.functional`)と、重みを持たない部品。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。
 - transformers のモデルとしてのネットワーク(DDiT、Transformer、ELF)と表現、組み立てたモデル `dlmkit.models.DiffusionLMModel`(設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel`)。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。
 - モデルの外に置くサンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)。呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成し、Diffusers のスケジューラーの形の1ステップの形を持つ(汎用のループがそれを回すと同じ結果になる)。部品、ネットワーク、サンプラーは、記録した組(小さなモデルと、上の4つの公開の重み)で、以前の実装の出力とサンプルに CPU でビット単位で一致する。
-- 公開の LLaDA-8B と Dream-7B のネットワークの移植(`load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`)。**Instruct** の重みでは、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致した(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32。版は [docs/validation.md](validation.md) に記録した)。**Base** の重みは同じ設定で読み込めるが、一致は確かめていない。既定のサンプラーは、記録した 16 通りの設定(Instruct の重み、GPU の bf16)で、配布元の生成のルーチンとトークン単位で同じ結果を出す。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-公開モデルの移植))。
+- 公開の LLaDA-8B と Dream-7B のネットワークの移植(`load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`)。**Instruct** の重みでは、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致した(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32。版は [docs/validation.md](validation.md) に記録した)。**Base** の重みは、ダウンロードも読み込みもしていない。公開の設定のファイルを Instruct のものと比べただけである(同じ値だった)。既定のサンプラーは、記録した 16 通りの設定(Instruct の重み、GPU の bf16)で、配布元の生成のルーチンとトークン単位で同じ結果を出す。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-公開モデルの移植))。
 - transformers の `Trainer`(派生させない。extra `accelerate`)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)での学習。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。
 - 評価(`dlmkit.evaluation`): DLMKit 自身の課題(名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界、公開値と比べる規則、位置を固定した穴埋めとしての数独。
 - `dlmkit.data`: MDLM、SEDD、ELF の系列の詰め方の純関数。データセットは Hub の ID とリビジョンで指し、配布しない。
-- 任意の2つの橋渡し: `dlmkit.integrations.diffusers`(extra `diffusers`)は、DLMKit のどの1ステップの形も、変更なしの `LLaDA2Pipeline` が受け付ける Diffusers のスケジューラーとして包み、Diffusers のテキストのスケジューラーを DLMKit のモデルで回す。`dlmkit.integrations.lm_eval`(extra `eval`)は、lm-evaluation-harness が DLMKit のモデルを評価できるようにする。対数尤度は吸収の拡散の上界の推定で、自己回帰のモデルの正確な対数尤度とは比べられない。
+- 任意の2つの橋渡し: `dlmkit.integrations.diffusers`(extra `diffusers`)は、DLMKit の1ステップの形を、変更なしの `LLaDA2Pipeline` が受け付ける Diffusers のスケジューラーとして包み(吸収の拡散で、時刻を読まないネットワーク。パイプラインが再現できないものは例外で拒む)、Diffusers のテキストのスケジューラー(吸収と一様)を DLMKit のモデルで回す。`dlmkit.integrations.lm_eval`(extra `eval`)は、lm-evaluation-harness が DLMKit のモデルを評価できるようにする。対数尤度は吸収の拡散の上界の推定で、自己回帰のモデルの正確な対数尤度とは比べられない。
 
 段階は[ロードマップ](roadmap.md)に、設計は [architecture.md](architecture.md) にある。
 
@@ -444,7 +444,7 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 
 - サンプリングは、その間モデルを評価モードにし、終わると各モジュールのモードを戻す。学習中のモデル、または別の呼び出しがサンプリングしているモデルのオブジェクトを、別のスレッドからサンプリングしない。
 - 公開モデルの移植での LoRA は、各 Instruct の移植で、4bit の重みの上の順伝播、逆伝播、最適化の1ステップを確かめただけである。アダプターの保存と読み戻しは、DLMKit 自身のネットワークでだけテストしている。
-- 配布元のルーチンの、特定のトークンのロジットを変える選択肢(LLaDA の `logits_eos_inf`、`confidence_eos_eot_inf`)は再現していない。
+- 配布元のルーチンの、特定のトークンのロジットを変える選択肢(LLaDA の `logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押し)と、LLaDA の `var_generate` は再現していない。Dream の文脈に応じた雑音の再割り当て(CART)は実装していない。プリセットの目的関数は、バッチの採点するトークンの数で割る。LLaDA の SFT のように、系列ごとに応答の長さで割るのではない。
 
 ## 文書
 

@@ -531,7 +531,7 @@ DLMKit はデータセットを持たず、配布もしない。データは Hub
 
 ### collator を `dlmkit.data` に置いた理由
 
-段 4 は学習の collator を `dlmkit.training` に置いた。段 6 で `dlmkit.data` に移し、`dlmkit.training` からも同じクラスを引けるようにした。collator は Lightning にも transformers にも依存せず、データの形(学習の入力の辞書)を決めるものなので、詰め方の関数と同じ場所にあるほうが探しやすい。最初のリリースの前だったので、互換のための名前は `dlmkit.training` の再輸出だけにした。
+collator(`DiffusionLMCollator`)は `dlmkit.data` にあり、`dlmkit.training` からも同じクラスを引ける。collator は Lightning にも transformers にも依存せず、データの形(学習の入力の辞書)を決めるものなので、詰め方の関数と同じ場所に置く。
 
 ## 7. 評価
 

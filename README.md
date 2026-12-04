@@ -42,8 +42,9 @@ Alpha. 0.1.0 is the first release
   **Instruct** weights, the ports' logits match the publishers' networks bit
   for bit on seven fixed inputs (bfloat16 on one GPU model, and three of the
   inputs in float32 on the CPU, with the versions recorded in
-  [docs/validation.md](docs/validation.md)); the **Base** weights load with
-  the same configuration but are not verified. Their default samplers
+  [docs/validation.md](docs/validation.md)). The **Base** weights were not
+  downloaded or loaded: only their published configuration files were
+  compared with the Instruct ones (the same values). Their default samplers
   reproduce the publishers' generation routines token for token in the 16
   recorded configurations (Instruct weights, bfloat16 on a GPU); other option
   combinations are not verified, and the routines' defaults are not a
@@ -66,9 +67,11 @@ Alpha. 0.1.0 is the first release
 - `dlmkit.data`: the packing conventions of MDLM, SEDD and ELF as pure
   functions; datasets are referenced by Hub id and revision, not distributed.
 - Two optional bridges: `dlmkit.integrations.diffusers` (extra `diffusers`)
-  wraps any DLMKit step form as a Diffusers scheduler that an unmodified
-  `LLaDA2Pipeline` accepts and drives Diffusers' text schedulers with a
-  DLMKit model; `dlmkit.integrations.lm_eval` (extra `eval`) lets
+  wraps a DLMKit step form as a Diffusers scheduler that an unmodified
+  `LLaDA2Pipeline` accepts (absorbing diffusion, networks that do not read
+  the time; what the pipeline cannot reproduce is refused with an error) and
+  drives Diffusers' text schedulers, absorbing and uniform, with a DLMKit
+  model; `dlmkit.integrations.lm_eval` (extra `eval`) lets
   lm-evaluation-harness evaluate a DLMKit model, with log-likelihoods as
   estimates of the masked-diffusion bound, which are not comparable with an
   autoregressive model's exact log-likelihoods.
@@ -543,8 +546,11 @@ hardware, software versions, results and what is not verified.
   optimizer step over 4-bit weights on each Instruct port; saving and
   reloading their adapters is tested on DLMKit's own networks only.
 - The published-model routines' options that change particular tokens'
-  logits (LLaDA's `logits_eos_inf`, `confidence_eos_eot_inf`) are not
-  reproduced.
+  logits (LLaDA's `logits_eos_inf`, `confidence_eos_eot_inf` and the
+  end-of-thinking boost) and LLaDA's `var_generate` are not reproduced.
+  Dream's context-adaptive noise rescheduling (CART) is not implemented, and
+  the presets' objective normalises per target token of the batch, not per
+  sequence by answer length as LLaDA's supervised fine-tuning does.
 
 ## Documentation
 
