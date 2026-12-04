@@ -164,7 +164,7 @@ def _check_model(sampler: object, model: SamplingModel) -> None:
         )
 
 
-@register("elf_sampler")
+@register("elf")
 class ELFSampler(Sampler):
     """ELF's stochastic sampler with a learned guidance scale.
 

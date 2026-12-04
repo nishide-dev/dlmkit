@@ -285,7 +285,7 @@ def test_the_presets_default_to_the_routines_defaults() -> None:
     assert to_config(default_sampler(llada)) == to_config(LLaDASampler())
     assert to_config(default_sampler(dream)) == to_config(DreamSampler())
     assert to_config(DreamSampler()) == {
-        "type": "dream_sampler",
+        "type": "dream",
         "num_steps": 512,
         "eps": 1e-3,
         "algorithm": "origin",

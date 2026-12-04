@@ -253,8 +253,12 @@ class DiffusionLanguageModel(OwnNamesOnSave):
     @staticmethod
     def _build(name: str, value: object) -> Any:
         """The component ``name`` from its configuration, or as given."""
-        component = from_config(value) if isinstance(value, Mapping) else value
         kind = _KINDS[name]
+        # The position in the configuration gives the kind: the objective
+        # "elf" and the sampler "elf" are different components.
+        component = (
+            from_config(value, kind=kind) if isinstance(value, Mapping) else value
+        )
         if not isinstance(component, kind):
             raise TypeError(
                 f"{name} must be a {kind.__name__}, got {type(component).__name__}"

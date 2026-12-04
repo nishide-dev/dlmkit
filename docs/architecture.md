@@ -99,22 +99,25 @@ out.loss.backward()
 
 部品は、登録名と JSON の値の引数から作り直せる(`dlmkit.registry`)。組み立てたモデルは、重みを持たない部品をこの形で設定(`config.json`)に持つ。登録表は transformers を使わず、素の辞書を扱うので、`PreTrainedConfig` の中に入れ子にできる。
 
-- `@register("name")` でクラスを登録する。名前が別のクラスに登録済みなら、登録の時に `ValueError` になる。同じクラスを別の名前で登録することもできない。組み込みの名前は最初から予約されている(名前と、それを登録するサブパッケージの表を、登録表が import せずに持つ)。組み込みのサブパッケージの外のクラスを組み込みの名前で登録すると、組み込みを import する前でも後でも `ValueError` になる。
+- 名前は部品の種類ごとにある。種類は、登録するクラスの基底クラスのうち `dlmkit.registry.Component` を直接継承するもので決まる(`GenerativeProcess`、`InterpolatingSchedule`、`GaussianSchedule`、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`、`Sampler`。利用者が `Component` を直接継承したクラスは、それ自体が新しい種類になる)。どの深さの派生クラスも、その基底の種類に属する。`Component` の派生でないクラスと、2つの種類に属するクラス(`Component` を直接継承する基底を2つ持つもの)は、登録の時に `TypeError` になる。目的関数の `elf` とサンプラーの `elf` は別の名前である。
+- `@register("name")` でクラスをその種類に登録する。同じ種類の中で名前が別のクラスに登録済みなら、登録の時に `ValueError` になる。同じクラスを別の名前で登録することもできない。組み込みの名前は、その種類の中で最初から予約されている(種類と名前と、それを登録するサブパッケージの表を、登録表が import せずに持つ。種類は基底クラスの完全な名前で書く)。組み込みのサブパッケージの外のクラスを、同じ種類の組み込みの名前で登録すると、組み込みを import する前でも後でも `ValueError` になる。別の種類なら、組み込みの名前でも登録できる。
 - 登録するクラスの約束: 構築のどの引数も、同じ名前の属性に、構築がそれから同じ振る舞いを作り直せる値で持つ(渡されたそのままの値か、構築が同じ意味で受け付ける正規化した値。整数のような値なら `int`、`None` なら補った既定の部品)。構築の引数はどれもキーワードで渡せなければならない。位置だけの引数、`*args`、`**kwargs`、`type` という名前の引数を持つクラスは、登録の時に `TypeError` になる。
 - `to_config(component)` は `{"type": "name", **引数}` を返す。引数は、構築の引数と同じ名前の属性から読む。そのため、構築の時に補った既定値(`MDLMObjective()` の時刻の分布など)も、その値で書かれる。ライブラリの既定が後で変わっても、保存した部品の意味は変わらない。
 - 書式は再帰的で、曖昧さが無い。`"type"` の鍵を持つ写像は、どの深さでも必ず部品の設定である。そのため、素の写像の引数が `"type"` の鍵を持つと、設定を書く時に `ComponentConfigError` になる(既定値がそれを含むクラスは、登録の時に `TypeError`)。部品は、引数そのものとしても、引数のリスト、タプル、素の写像の中のどの深さにも置け、入れ子の設定として書かれ、作り直される。ほかの値は JSON の値(`None`、`bool`、`int`、有限の `float`、`str`、リスト、文字列の鍵の写像)だけで、それ以外(テンソル、無限大や NaN、バイト列)は、書く時も読む時も `ComponentConfigError` になる。リストとタプルはリストとして書かれ、リストとして作り直される。
-- `from_config(config)` は部品を作る。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの名前は、そのサブパッケージを import していなくても引ける(初めて引いた時に import する)。利用者の部品は、登録するモジュールを import した後に引ける。
+- `from_config(config, kind=None)` は部品を作る。設定の JSON の形(`{"type": name, ...}`)は種類を書かない。種類は設定の位置で決まるからである。`kind`(種類の基底クラスか、その派生)を渡すと、その種類の中で名前を引く。組み立てたモデルは `process`、`parameterization`、`objective` をそれぞれの種類で、`default_sampler` はサンプラーの種類で引く。`kind` が無いときは、すべての種類で引く。1つの種類だけが持つ名前はそれを作り、複数の種類が持つ名前は `ComponentConfigError` になる(`Sampler.from_config(...)` のように種類から作るか、`kind=` を渡すよう示す)。入れ子の設定は、構築のその引数の型の注釈が部品の種類(または、その和)を示せば、複数の種類が持つ名前をその種類に絞る(`MDLMObjective` の `time_sampler` は `TimeSampler`)。それでも複数なら拒む。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの名前は、そのサブパッケージを import していなくても引ける(初めて引いた時に import する)。利用者の部品は、登録するモジュールを import した後に引ける。
+- 名前を変えた組み込みの部品の古い名前(サンプラーの `elf_sampler`、`llada_sampler`、`dream_sampler`)は受け付けず、新しい名前を示す `ComponentConfigError` になる。古い名前を持つ保存済みの設定(`config.json` の `sampler` など)は、別のクラスを黙って作らず、この例外で止まる。
+- `registered()` は、種類の基底クラスから、その種類の名前とクラスの辞書への辞書を返す(`registered()[Sampler]["elf"]`)。
 - 登録と名前の解決は、再入できるロックで守る。組み込みのサブパッケージの import はロックの外で行い(その import の中の登録がロックを取るため)、その後でロックを取って引く。
-- 部品の基底クラス(`GenerativeProcess`、スケジュール、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`)は `to_config()` と `from_config()` をメソッドとしても持つ。`GenerativeProcess.from_config(...)` は、作ったものが過程でなければ拒む。
+- 部品の基底クラス(`GenerativeProcess`、スケジュール、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`、`Sampler`)は `to_config()` と `from_config()` をメソッドとしても持つ。`GenerativeProcess.from_config(...)` は、過程の種類の中で名前を引き、`MaskedDiffusion.from_config(...)` のような具体的なクラスでは、作ったものがそのクラスでなければ拒む。
 
-組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf_sampler`(4 節)。
+組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf`、`llada`、`dream`(4 節)。
 
 ### 登録の約束(部品と課題)
 
 拡張を書く人のために、2つの登録表(部品の `dlmkit.registry.register` と、評価の課題の `dlmkit.evaluation.register_task`)は同じ約束を持つ。
 
 - 1つのクラスに1つの名前。同じクラスを同じ名前でもう一度登録しても何も起きない。別のクラスが持つ名前と、別の名前で登録済みのクラスは `ValueError` で拒む(別名は作れない)。派生クラスは別のクラスなので、自分の名前で登録する(部品の `to_config` は、登録したクラスそのものだけを書き、派生クラスを親の名前で書かない)。
-- 名前は空でない文字列で、そうでなければ `TypeError`。組み込みの名前は予約されていて、組み込みのモジュールの外のクラスをその名前で登録すると `ValueError`。
+- 名前は空でない文字列で、そうでなければ `TypeError`。組み込みの名前は予約されていて、組み込みのモジュールの外のクラスをその名前で登録すると `ValueError`(部品の名前は種類ごとなので、予約も種類ごと)。
 - 知らない名前を引くと `ValueError`(部品の `from_config` は、その派生の `ComponentConfigError`。課題の `task_class` と `make_task` は `ValueError`)。登録したモジュールを import した後に引ける。
 - 登録と名前の解決は、再入できるロックで守る。
 
@@ -305,9 +308,9 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | `AnalyticScoreSampler` | `analytic_score` | 吸収と一様 | `log_score` | `time_grid`、`sampling_dtype`、`final_step`(`"to_zero"` / `"denoise"`) |
 | `GaussianAncestralSampler` | `gaussian_ancestral` | ガウス | `x0` | `time_grid`、`float64_posterior` |
 | `GaussianODESampler` | `gaussian_ode` | ガウス(微分を持つスケジュール) | `x0` | `time_grid`、`method`(`"euler"` / `"heun"`) |
-| `ELFSampler` | `elf_sampler` | ガウス(`LinearGaussianSchedule`) | `x0` | `num_steps`、`gamma`、`guidance_scale` |
-| `LLaDASampler` | `llada_sampler` | 吸収 | `logits` | `num_steps`、`block_length`、`temperature`、`remasking`、`cfg_scale`(5 節) |
-| `DreamSampler` | `dream_sampler` | 吸収 | `logits` | `num_steps`、`eps`、`algorithm`、`temperature`、`top_p`、`top_k`、`algorithm_temperature`(5 節) |
+| `ELFSampler` | `elf` | ガウス(`LinearGaussianSchedule`) | `x0` | `num_steps`、`gamma`、`guidance_scale` |
+| `LLaDASampler` | `llada` | 吸収 | `logits` | `num_steps`、`block_length`、`temperature`、`remasking`、`cfg_scale`(5 節) |
+| `DreamSampler` | `dream` | 吸収 | `logits` | `num_steps`、`eps`、`algorithm`、`temperature`、`top_p`、`top_k`、`algorithm_temperature`(5 節) |
 
 引数の名前について。ステップ数は、ループを持つサンプラーでは `num_steps`、汎用のループ `StepSampler` と Diffusers のスケジューラーを包む `DiffusersSchedulerSampler` では Diffusers の慣習の `num_inference_steps` である(1ステップの形の約束が Diffusers のスケジューラーの形に合わせたものだから)。ガイダンスの強さは、`LLaDASampler` の `cfg_scale`(条件付きと無条件のロジットを `u + (cfg_scale + 1)(c - u)` で合わせる。0 がガイダンスなし)と、`ELFSampler` の `guidance_scale`(ELF のネットワークが入力として読む、学習した尺度 `omega`。出力に式を当てない)で、式も値の意味も違うので、2つの尺度は互いに置き換えられない。生成器は、サンプラーでは省略でき(`None` なら装置の既定の生成器から引く)、評価の `evaluate` と `masked_diffusion_nelbo` では必須である(記録に種と状態を書き、結果を再現できるようにするため)。
 
@@ -998,7 +1001,7 @@ DLMKit の部品の設定は `{"type": "<登録名>", **引数}` で、どの深
 - Diffusers の `ConfigMixin` は、設定の JSON にクラスの名前 `_class_name` を書く。作るクラスは呼び手が選び(`SomeScheduler.from_config(config)` は、`_class_name` が別のクラスでも `SomeScheduler` を作る。スケジューラーの取り替えに使われる)、パイプラインでは `model_index.json` がライブラリとクラスの名前で部品を指す。設定の中に別の部品を入れ子にはしない。
 - Hydra の `_target_` は、呼び出すものの import のパスで、`hydra.utils.instantiate` がそれを import して呼ぶ。
 
-DLMKit が `type` に登録名を使うのは、保存した `config.json` から作れるものを、登録したクラスだけに限るためである(設定のファイルが任意の import のパスを指せない)。組み込みの名前は予約されていて、利用者の部品は、それを登録するモジュールを import した後に読める。
+DLMKit が `type` に登録名を使うのは、保存した `config.json` から作れるものを、登録したクラスだけに限るためである(設定のファイルが任意の import のパスを指せない)。組み込みの名前は予約されていて、利用者の部品は、それを登録するモジュールを import した後に読める。登録名は部品の種類ごとにあり、種類は設定の中の位置(`objective`、`sampler` など)で決まるので、JSON に種類を書かない。Diffusers の `SomeScheduler.from_config(config)` が呼び手のクラスで作るのと同じく、`Sampler.from_config(config)` は呼び手の種類の中で名前を引く。
 
 ### 部品が `nn.Module` である理由
 

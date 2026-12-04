@@ -154,10 +154,14 @@ process = processes.MaskedDiffusion(
 )
 
 # Every component is written to a configuration by its registered name and
-# arguments, and rebuilt from it.
+# arguments, and rebuilt from it. Names are unique within a kind of component
+# (the objective "elf" and the sampler "elf" are two components), so the
+# configuration is read with its kind.
 config = process.to_config()
 assert config["type"] == "masked" and config["schedule"]["type"] == "log_linear"
-assert registry.from_config(config).to_config() == config
+rebuilt = registry.from_config(config, kind=processes.GenerativeProcess)
+assert rebuilt.to_config() == config
+assert processes.GenerativeProcess.from_config(config).to_config() == config
 
 # Random functions take an explicit generator; t = 0 is data, t = 1 is noise.
 x0 = torch.tensor([[0, 1, 2, 1]])

@@ -124,7 +124,7 @@ def _llada_logits(logits: Tensor, cfg_scale: float) -> Tensor:
     return guided_logits(conditional, unconditional, cfg_scale)
 
 
-@register("llada_sampler")
+@register("llada")
 class LLaDASampler(Sampler):
     """LLaDA's generation (Nie et al., 2025), as its published routine
     ``generate`` does it.

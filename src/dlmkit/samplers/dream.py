@@ -47,7 +47,7 @@ from dlmkit.types import DiffusionState
 _DREAM_ALGORITHMS = ("origin", "maskgit_plus", "topk_margin", "entropy")
 
 
-@register("dream_sampler")
+@register("dream")
 class DreamSampler(Sampler):
     """Dream's generation (Ye et al., 2025), as its published routine
     ``diffusion_generate`` does it.
