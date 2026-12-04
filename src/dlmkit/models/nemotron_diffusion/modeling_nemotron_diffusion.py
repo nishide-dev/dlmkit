@@ -8,11 +8,11 @@ bidirectionally, so the port runs transformers' own ``Ministral3Model`` with
   shift), as in the publishers' diffusion mode;
 - without a mask, attention is bidirectional over the whole sequence: the
   publishers' diffusion-mode call on a sequence without a cache;
-- a structured mask ``[B, 1, L, L]`` (or ``[B, L, L]``, True where the query
-  may attend to the key) is passed to the attention as given, with the
-  positions ``0 .. L - 1``. A causal prefix followed by a block that attends
-  to every position is what the publishers' block decoding computes with a
-  cache of the prefix;
+- a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
+  key) is given to the attention as an additive bias, with the positions
+  ``0 .. L - 1``; it needs the SDPA or eager attention. A causal prefix
+  followed by a block that attends to every position is what the
+  publishers' block decoding computes with a cache of the prefix;
 - a padding mask ``[B, L]`` hides the padded keys, and the positions are
   counted from each row's first valid token, so that a left-padded row gives
   the outputs of the sequence alone. The publishers' diffusion mode ignores
@@ -28,19 +28,41 @@ publishers is copied (``docs/licensing.md``).
 
 from typing import ClassVar
 
+import torch
 from torch import Tensor, nn
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3Model,
     Ministral3PreTrainedModel,
 )
 
-from dlmkit.models._layers import bool_mask
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronDiffusionConfig,
 )
 from dlmkit.types import DiffusionState
+
+
+def _checked_mask(mask: Tensor | None, shape: tuple[int, ...]) -> Tensor | None:
+    """The mask as booleans, after checking its shape and values: a padding
+    mask ``[B, L]`` or a structured mask ``[B, 1, L, L]`` for tokens of shape
+    ``[B, L]``, with the values 0 and 1 only (or booleans)."""
+    if mask is None:
+        return None
+    batch, length = shape
+    if tuple(mask.shape) not in ((batch, length), (batch, 1, length, length)):
+        raise ValueError(
+            f"attention_mask has the shape [B, L] (padding) or [B, 1, L, L] "
+            f"(structured) with B = {batch}, L = {length}; got {tuple(mask.shape)}"
+        )
+    if mask.dtype != torch.bool:
+        if mask.is_complex() or not bool(((mask == 0) | (mask == 1)).all()):
+            raise ValueError(
+                "attention_mask holds booleans, or the values 0 and 1 only "
+                "(1 where attention is allowed); additive masks are not accepted"
+            )
+        mask = mask != 0
+    return mask
 
 
 class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
@@ -80,6 +102,22 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     def get_output_embeddings(self) -> nn.Module:
         return self.lm_head
 
+    def _structured_bias(self, allowed: Tensor) -> Tensor:
+        """The structured mask as the additive bias that transformers' SDPA
+        and eager attention both apply as given: 0 where the query may
+        attend, the most negative value of the activations' dtype elsewhere
+        (eager attention adds a boolean mask to the scores rather than
+        excluding its false entries)."""
+        implementation = self.config._attn_implementation
+        if implementation not in ("sdpa", "eager"):
+            raise ValueError(
+                f"a structured attention_mask needs the sdpa or eager attention; "
+                f"the network uses {implementation!r}"
+            )
+        dtype = self.model.embed_tokens.weight.dtype
+        bias = torch.zeros(allowed.shape, dtype=dtype, device=allowed.device)
+        return bias.masked_fill(~allowed, torch.finfo(dtype).min)
+
     def forward(
         self,
         input_ids: Tensor | None = None,
@@ -94,33 +132,24 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
         Args:
             input_ids: The tokens.
             timesteps: Not read (the network has no time input).
-            attention_mask: Either ``[B, L]``, true (or 1) at valid positions,
-                or a structured mask ``[B, 1, L, L]`` or ``[B, L, L]``, true
-                (or 1) where the query may attend to the key.
+            attention_mask: Either a padding mask ``[B, L]``, true at valid
+                positions, or a structured mask ``[B, 1, L, L]``, true where
+                the query may attend to the key; boolean, or integer or
+                floating point with the values 0 and 1 only. A structured
+                mask needs the SDPA or eager attention.
             latents: Not accepted (the network reads tokens).
 
         Raises:
-            ValueError: If ``latents`` is given, ``input_ids`` is missing, or
-                the mask has another shape.
+            ValueError: If ``latents`` is given, ``input_ids`` is missing, the
+                mask has another shape or other values, or a structured mask
+                is given to another attention implementation.
         """
         del timesteps
         tokens = check_inputs(self, input_ids, latents)
-        mask = bool_mask(attention_mask)
+        mask = _checked_mask(attention_mask, tokens.shape)
         positions = None
-        if mask is not None and mask.dim() == 3:
-            mask = mask.unsqueeze(1)
         if mask is not None and mask.dim() == 4:
-            batch, length = tokens.shape
-            if mask.shape[1] != 1 or mask.shape[2:] != (length, length):
-                raise ValueError(
-                    f"a structured attention_mask has the shape [B, 1, L, L] with "
-                    f"L = {length}; got {tuple(mask.shape)}"
-                )
-            if mask.shape[0] not in (1, batch):
-                raise ValueError(
-                    f"a structured attention_mask has 1 or {batch} rows; got "
-                    f"{mask.shape[0]}"
-                )
+            mask = self._structured_bias(mask)
         elif mask is not None and bool(mask.all()):
             mask = None
         elif mask is not None:

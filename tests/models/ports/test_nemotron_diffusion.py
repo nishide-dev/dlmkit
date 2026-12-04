@@ -236,34 +236,99 @@ def test_the_same_weights_run_causally_with_transformers_causal_class() -> None:
     assert torch.equal(logits, switched)
 
 
-def test_a_structured_mask_is_applied_as_given() -> None:
-    # A causal prefix followed by a block that attends to every position:
-    # what the publishers' block decoding computes with a cache of the prefix.
+def _prefix_block_mask(length: int, prefix: int) -> Tensor:
+    """A causal prefix followed by a block that attends to every position:
+    what the publishers' block decoding computes with a cache of the prefix."""
+    allowed = torch.ones(length, length, dtype=torch.bool).tril()
+    allowed[prefix:] = True
+    return allowed[None, None]
+
+
+@pytest.mark.parametrize("implementation", ["sdpa", "eager"])
+def test_a_structured_mask_is_applied_as_given(implementation: str) -> None:
     network = _network()
+    network.set_attn_implementation(implementation)
     tokens = _tokens(batch=1, length=12)
     prefix = 8
-    allowed = torch.ones(12, 12, dtype=torch.bool).tril()
-    allowed[prefix:] = True
+    mask = _prefix_block_mask(12, prefix)
     with torch.no_grad():
-        structured = network(
-            input_ids=tokens, attention_mask=allowed[None, None]
-        ).logits
-        as_three_dims = network(input_ids=tokens, attention_mask=allowed[None]).logits
-        as_integers = network(
-            input_ids=tokens, attention_mask=allowed[None, None].long()
-        ).logits
+        structured = network(input_ids=tokens, attention_mask=mask).logits
+        as_integers = network(input_ids=tokens, attention_mask=mask.long()).logits
+        as_floats = network(input_ids=tokens, attention_mask=mask.float()).logits
         causal_prefix = network.lm_head(
             network.model(
                 input_ids=tokens[:, :prefix], is_causal=True
             ).last_hidden_state
         )
         bidirectional = network(input_ids=tokens).logits
-    assert torch.equal(structured, as_three_dims)
     assert torch.equal(structured, as_integers)
+    assert torch.equal(structured, as_floats)
     torch.testing.assert_close(structured[:, :prefix], causal_prefix)
     assert not torch.allclose(structured[:, prefix:], bidirectional[:, prefix:])
-    with pytest.raises(ValueError, match="attention_mask"):
-        network(input_ids=tokens, attention_mask=torch.ones(1, 2, 12, 12))
+
+
+@pytest.mark.parametrize("implementation", ["sdpa", "eager"])
+def test_a_forbidden_key_does_not_reach_its_query(implementation: str) -> None:
+    network = _network()
+    network.set_attn_implementation(implementation)
+    tokens = _tokens(batch=1, length=12)
+    changed = tokens.clone()
+    changed[0, 10] = (changed[0, 10] + 1) % MASK
+    mask = _prefix_block_mask(12, 8)
+    with torch.no_grad():
+        before = network(input_ids=tokens, attention_mask=mask).logits
+        after = network(input_ids=changed, attention_mask=mask).logits
+    # Position 10 is in the block: no prefix query may attend to it.
+    assert torch.equal(before[:, :8], after[:, :8])
+    assert not torch.equal(before[:, 8:], after[:, 8:])
+
+
+def test_the_attention_backends_agree_on_a_structured_mask() -> None:
+    network = _network()
+    tokens = _tokens(batch=2, length=12)
+    mask = _prefix_block_mask(12, 8).expand(2, 1, 12, 12)
+    with torch.no_grad():
+        sdpa = network(input_ids=tokens, attention_mask=mask).logits
+        network.set_attn_implementation("eager")
+        eager = network(input_ids=tokens, attention_mask=mask).logits
+    torch.testing.assert_close(sdpa, eager)
+
+
+def test_a_structured_mask_is_refused_by_other_attention_backends() -> None:
+    network = _network()
+    network.set_attn_implementation("flex_attention")
+    with pytest.raises(ValueError, match="sdpa"):
+        network(input_ids=_tokens(batch=1), attention_mask=_prefix_block_mask(12, 8))
+
+
+@pytest.mark.parametrize(
+    ("mask", "message"),
+    [
+        (torch.ones(2, 12, 12, dtype=torch.bool), "shape"),
+        (torch.ones(2, 1, 1, 12, 12, dtype=torch.bool), "shape"),
+        (torch.ones(2, 11, dtype=torch.bool), "shape"),
+        (torch.ones(2, 2, 12, 12, dtype=torch.bool), "shape"),
+        (torch.ones(2, 1, 12, 11, dtype=torch.bool), "shape"),
+        # Broadcastable, but not one mask per row.
+        (torch.ones(1, 1, 12, 12, dtype=torch.bool), "shape"),
+        (torch.ones(1, 12, dtype=torch.bool), "shape"),
+        # An additive mask (0 and the most negative value) is not accepted.
+        (
+            torch.zeros(2, 1, 12, 12).masked_fill(
+                torch.ones(12, 12).triu(1).bool(), -1e9
+            ),
+            "0 and 1",
+        ),
+        (torch.full((2, 12), 2), "0 and 1"),
+        (torch.full((2, 12), 0.5), "0 and 1"),
+    ],
+)
+def test_masks_of_other_shapes_or_values_are_refused(
+    mask: Tensor, message: str
+) -> None:
+    network = _network()
+    with pytest.raises(ValueError, match=message):
+        network(input_ids=_tokens(), attention_mask=mask)
 
 
 def test_padded_positions_do_not_reach_the_valid_ones() -> None:
