@@ -1,0 +1,578 @@
+"""Capability protocols, and the checks that components fit together.
+
+An objective declares what it needs of the model's components in three
+attributes (a sampler will declare the same):
+
+- ``requires``: protocols the process must satisfy,
+- ``requires_representation``: protocols the representation must satisfy,
+- ``requires_prediction``: fields of ``Prediction`` the parameterization must
+  fill, as declared in its ``provides``.
+
+Each is a tuple, usually set on the class; a component whose needs depend on
+its configuration sets them on the instance in ``__init__``.
+
+A parameterization declares the protocols the process must satisfy in
+``requires``, the fields it fills in ``provides`` and the properties its
+prediction has in ``guarantees``; the other two are reserved.
+
+:func:`check_components` checks an objective and a parameterization against
+the other components. The model calls it when it is assembled and when a
+component is replaced, so an incompatible combination fails before training
+starts.
+
+A component satisfies a protocol when it has every method of the protocol and
+every annotated attribute, each an instance of its annotation. The check is
+nominal for attribute types: a schedule must subclass ``InterpolatingSchedule`` or
+``GaussianSchedule``, since both kinds have an ``alpha(t)`` of different
+meaning and only the class tells them apart, and an ``int`` attribute must be
+a Python ``int`` (not a NumPy integer or a tensor). An annotation that is
+neither a class nor a union of classes cannot be checked and raises
+``TypeError``.
+
+The protocols are not ``runtime_checkable``: ``isinstance`` checks only that
+the members exist, so it would call a masked process a Gaussian one (both have
+a ``schedule``). ``isinstance`` on them raises ``TypeError``; use
+:func:`satisfies` or :func:`unsatisfied`.
+"""
+
+import dataclasses
+import inspect
+import types
+import typing
+from typing import Any, Protocol, TypeGuard, TypeVar, get_type_hints
+
+import torch
+from torch import Tensor
+
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.schedules.gaussian import (
+    DifferentiableGaussianSchedule,
+    GaussianSchedule,
+)
+from dlmkit.schedules.interpolating import (
+    InterpolatingSchedule,
+    LogLinearInterpolatingSchedule,
+)
+from dlmkit.types import Prediction
+
+__all__ = [
+    "HasDifferentiableGaussianSchedule",
+    "HasEncodingWithMask",
+    "HasGaussianSchedule",
+    "HasInterpolatingMarginal",
+    "HasMaskingSchedule",
+    "HasTokenDecoding",
+    "HasTokenEncoding",
+    "HasUnembedding",
+    "check_components",
+    "check_requirements",
+    "satisfies",
+    "unsatisfied",
+]
+
+
+class HasMaskingSchedule(Protocol):
+    """A process that masks tokens: absorbing-state diffusion with a mask token.
+
+    The protocol names a capability of the process, not a class of schedule:
+    it has a ``mask_token_id`` and noises tokens by replacing them with it.
+    ``schedule`` is the family's schedule (``InterpolatingSchedule``), whose
+    ``alpha(t)`` is here the probability that a token is not masked at time
+    ``t``. Uniform diffusion has the same kind of schedule but no mask token,
+    so it does not satisfy this protocol.
+    """
+
+    schedule: InterpolatingSchedule
+    mask_token_id: int
+
+
+class HasInterpolatingMarginal(Protocol):
+    """A process whose marginal interpolates between the data and a prior.
+
+    The discrete diffusion family: masked (absorbing-state) and
+    uniform diffusion. Each position is noised independently with the marginal
+
+        q(x_t = j | x_0 = v) = alpha_t delta(j, v) + (1 - alpha_t) pi_j     (M)
+
+    where ``alpha_t = schedule.alpha(t)`` and ``pi = exp(prior_log_probs(V,
+    ...))``. The components of the family (the math of
+    :mod:`dlmkit.functional.interpolating` and the components built on
+    it) read only these two members. ``1 - alpha_t`` is read from
+    ``schedule.one_minus_alpha(t)`` rather than computed by subtraction.
+
+    The schedule must be a ``LogLinearInterpolatingSchedule``: the guarantees of
+    the family are derived for ``alpha_t = 1 - (1 - eps) t`` only, and the check
+    of this protocol is nominal, so another schedule fails it. The
+    components of the family also reject a subclass that overrides ``alpha``,
+    ``alpha_prime`` or ``one_minus_alpha`` in its class.
+
+    ``prior_log_probs(vocab_size, *, dtype, device)`` returns ``log pi`` as a
+    ``[vocab_size]`` tensor of the given dtype (float32 or float64) on the given
+    device. The states are the token ids ``0, ..., V - 1`` that the last
+    dimension of the denoiser's output lists; ``V`` is the number of token
+    ids (it includes the mask token of a masked process),
+    and the components pass the size of the prediction's last dimension. A
+    masked process returns the point mass on its mask token (``0`` there and
+    ``-inf`` elsewhere); a uniform process returns ``-log V`` everywhere.
+    ``vocab_size`` is read with ``operator.index``: ``bool`` and non-integers
+    raise ``TypeError``; a size below two, an unsupported dtype, or a size that
+    does not fit the process raise ``ValueError``. ``pi`` is computed on each
+    call, not stored, so that the state dict does not change.
+
+    A process that satisfies this protocol also promises what the code does not
+    check, and the components of the family rely on it:
+
+    1. ``corrupt`` draws each position independently from (M) and leaves the
+       positions where ``attention_mask`` is False unchanged.
+    2. The transition between two times is ``q(x_t | x_s)`` of the same form
+       with ``alpha_t / alpha_s``: the process is a Markov chain.
+    3. ``sample_prior`` draws each position independently from ``pi``. This is
+       the distribution of ``x_1`` only when ``alpha_1 = 0``.
+    4. The form of ``pi`` follows from ``HasMaskingSchedule``: a process that
+       also satisfies ``HasMaskingSchedule`` has ``pi`` the point mass on its
+       ``mask_token_id`` (absorbing; the mask token never occurs in clean
+       data); one that does not has ``pi`` uniform over all ``V`` states.
+
+    Promise 4 lets a component tell an absorbing process from a uniform one
+    before it knows ``V``, and the components check at run time that
+    ``prior_log_probs`` agrees with it. The classification is structural: a
+    custom process that exposes an ``InterpolatingSchedule`` as ``schedule`` and an
+    ``int`` ``mask_token_id`` for another purpose is classified as absorbing,
+    and unless its ``pi`` is the point mass on that id it breaks promise 4 and
+    is not a correct process of the family. The run-time check catches a
+    disagreement with ``prior_log_probs``; it cannot check the distribution
+    that ``corrupt`` draws from or the Markov property.
+
+    Independent of ``HasMaskingSchedule``: neither extends the other.
+    """
+
+    schedule: LogLinearInterpolatingSchedule
+
+    def prior_log_probs(
+        self, vocab_size: int, *, dtype: torch.dtype, device: torch.device
+    ) -> Tensor:
+        """``log pi`` over ``vocab_size`` states, ``[vocab_size]``."""
+        ...
+
+
+class HasGaussianSchedule(Protocol):
+    """A process that adds Gaussian noise according to a Gaussian schedule."""
+
+    schedule: GaussianSchedule
+
+
+class HasDifferentiableGaussianSchedule(Protocol):
+    """A Gaussian process whose schedule also gives ``alpha'`` and ``sigma'``.
+
+    What the probability-flow ODE sampler needs to turn a prediction of
+    ``x_0`` into the velocity ``dx_t / dt``. A process that satisfies it also
+    satisfies ``HasGaussianSchedule``.
+    """
+
+    schedule: DifferentiableGaussianSchedule
+
+
+class HasTokenEncoding(Protocol):
+    """A representation that embeds tokens and scores states against them.
+
+    What training needs: the objective embeds the data with ``encode`` and
+    computes the rounding loss from ``decode_logits``.
+    """
+
+    def encode(self, input_ids: Tensor) -> Tensor:
+        """Embed tokens, ``[B, L]`` long -> ``[B, L, D]``."""
+        ...
+
+    def decode_logits(self, x: Tensor) -> Tensor:
+        """Rounding logits over tokens, ``[B, L, D]`` -> ``[B, L, V]``."""
+        ...
+
+
+class HasTokenDecoding(Protocol):
+    """A representation that rounds continuous states to tokens.
+
+    What sampling needs: the sampler draws its prior in ``embedding_dim``
+    dimensions and turns its final state into tokens with ``decode``.
+
+    ``embedding_dim`` is the width ``D`` of the continuous state, the size of
+    its last dimension. A representation that exposes it promises that
+    meaning, and the model checks that it equals the network's
+    ``embedding_dim`` when it is assembled and when a component is replaced.
+    """
+
+    embedding_dim: int
+
+    def decode(self, x: Tensor) -> Tensor:
+        """Round to tokens, ``[B, L, D]`` -> ``[B, L]`` long."""
+        ...
+
+
+class HasEncodingWithMask(Protocol):
+    """A representation whose encoder takes the validity mask.
+
+    What ``ELFObjective`` calls: ``encode(input_ids, attention_mask)``, with
+    the mask as the second positional argument (``None`` when every position
+    is valid), so that an encoder that attends can leave padding out. The
+    encoder must accept two positional arguments; an ``encode(input_ids)``
+    that takes the ids alone does not satisfy the protocol and is refused when
+    the model is assembled.
+    """
+
+    def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
+        """Embed tokens, ``[B, L]`` long (and ``[B, L]`` bool) -> ``[B, L, D]``."""
+        ...
+
+
+class HasUnembedding(Protocol):
+    """A representation that turns a decoder output into token logits.
+
+    What a method whose denoiser has a decoding head needs (ELF): the head
+    returns ``y`` of width ``embedding_dim``, and the representation maps it to
+    logits over tokens with a learned unembedding. ``y`` need not lie in the
+    space the representation encodes tokens into, which is why the methods
+    are not ``decode_logits`` and ``decode``: a representation that only
+    unembeds satisfies neither ``HasTokenEncoding`` nor ``HasTokenDecoding``,
+    so the components that round a denoising output with them reject it.
+
+    ``embedding_dim`` is the width ``D`` of ``y``, the size of its last
+    dimension.
+    """
+
+    embedding_dim: int
+
+    def unembed_logits(self, y: Tensor) -> Tensor:
+        """Logits over tokens, ``[B, L, D]`` -> ``[B, L, V]``."""
+        ...
+
+    def unembed(self, y: Tensor) -> Tensor:
+        """The most likely tokens, ``[B, L, D]`` -> ``[B, L]`` long."""
+        ...
+
+
+def _methods(protocol: type) -> list[str]:
+    names: list[str] = []
+    for base in protocol.__mro__:
+        if base in (object, Protocol, typing.Generic):
+            continue
+        names.extend(
+            name
+            for name, value in vars(base).items()
+            if not name.startswith("_") and callable(value) and name not in names
+        )
+    return names
+
+
+def _accepts(hint: Any, value: object, where: str) -> bool:
+    if isinstance(hint, type):
+        return isinstance(value, hint)
+    if isinstance(hint, types.UnionType) or typing.get_origin(hint) is typing.Union:
+        return any(_accepts(arg, value, where) for arg in typing.get_args(hint))
+    raise TypeError(f"cannot check the annotation {hint!r} of {where}")
+
+
+def _type_name(hint: Any) -> str:
+    return hint.__name__ if isinstance(hint, type) else str(hint)
+
+
+def unsatisfied(component: object, protocol: type) -> list[str]:
+    """Describe each member of ``protocol`` that ``component`` lacks.
+
+    Tells, without raising, why a custom component does not satisfy a
+    protocol: ``unsatisfied(MyProcess(), HasInterpolatingMarginal)`` gives,
+    for instance, ``["method 'prior_log_probs' is missing"]``.
+
+    Returns:
+        A ``list[str]`` with one entry per missing method, missing attribute,
+        or attribute whose value is not an instance of its annotation; empty
+        if and only if ``component`` satisfies ``protocol``. The number of
+        entries and their being empty are stable; the wording of an entry is
+        not.
+
+    Raises:
+        TypeError: If an attribute annotation of ``protocol`` is neither a class
+            nor a union of classes.
+    """
+    problems: list[str] = []
+    for name, hint in get_type_hints(protocol).items():
+        if not hasattr(component, name):
+            problems.append(f"attribute '{name}' is missing")
+            continue
+        value = getattr(component, name)
+        if not _accepts(hint, value, f"{protocol.__name__}.{name}"):
+            problems.append(
+                f"attribute '{name}' has type {type(value).__name__}, "
+                f"expected {_type_name(hint)}"
+            )
+    for name in _methods(protocol):
+        method = getattr(component, name, None)
+        if not callable(method):
+            problems.append(f"method '{name}' is missing")
+            continue
+        if not _binds(method, getattr(protocol, name)):
+            problems.append(
+                f"method '{name}' cannot be called as the protocol calls it "
+                f"({_call_description(getattr(protocol, name))})"
+            )
+    return problems
+
+
+def _intended_call(declared: object) -> tuple[int, tuple[str, ...]] | None:
+    """How the protocol calls ``declared``: the number of positional arguments
+    (``self`` excluded) and the names passed by keyword (the keyword-only
+    parameters of the declaration)."""
+    try:
+        signature = inspect.signature(declared)  # ty: ignore[invalid-argument-type]
+    except (TypeError, ValueError):
+        return None
+    parameters = list(signature.parameters.values())[1:]  # without `self`
+    positional = sum(
+        p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in parameters
+    )
+    keywords = tuple(p.name for p in parameters if p.kind is p.KEYWORD_ONLY)
+    return positional, keywords
+
+
+def _call_description(declared: object) -> str:
+    call = _intended_call(declared)
+    if call is None:
+        return "unknown call"
+    positional, keywords = call
+    words = [f"{positional} positional argument(s)"]
+    if keywords:
+        words.append(f"keywords {', '.join(keywords)}")
+    return " and ".join(words)
+
+
+def _binds(method: object, declared: object) -> bool:
+    """Whether ``method`` accepts the call the protocol makes to ``declared``.
+
+    The call is bound to the method's signature with placeholders, so that a
+    method that needs more (an extra required positional or keyword-only
+    argument) or takes fewer arguments fails, and one with optional extras or
+    ``*args`` passes. A signature that cannot be read (a builtin, for
+    instance) is not held against the component.
+    """
+    call = _intended_call(declared)
+    if call is None:
+        return True
+    try:
+        signature = inspect.signature(method)  # ty: ignore[invalid-argument-type]
+    except (TypeError, ValueError):
+        return True
+    positional, keywords = call
+    try:
+        signature.bind(*([None] * positional), **dict.fromkeys(keywords))
+    except TypeError:
+        return False
+    return True
+
+
+_T = TypeVar("_T")
+
+
+def satisfies(component: object, protocol: type[_T]) -> TypeGuard[_T]:
+    """Whether ``component`` satisfies ``protocol`` (see :func:`unsatisfied`)."""
+    return not unsatisfied(component, protocol)
+
+
+_PREDICTION_FIELDS = tuple(field.name for field in dataclasses.fields(Prediction))
+
+_GUARANTEES = ("zero_mask_probability",)
+"""The names a parameterization may list in ``guarantees``.
+
+``"zero_mask_probability"``: when the process satisfies ``HasMaskingSchedule``,
+at every position where ``state.x`` is ``process.mask_token_id`` (a masked
+position) the prediction's ``log_probs[..., mask_token_id]`` is exactly
+``-inf``, and the distribution there is float32 or float64, has no NaN and is
+normalized within rounding. Nothing is promised at the other positions.
+"""
+
+
+def _not_a_tuple(
+    owner: object, name: str, what: str, value: object, entry: type
+) -> TypeError:
+    """The error for a declaration that is not a tuple of ``entry``.
+
+    A bare entry is most likely a forgotten trailing comma, so the message
+    says how to write a single entry.
+    """
+    hint = "; write (X,) for a single entry" if isinstance(value, entry) else ""
+    return TypeError(
+        f"{type(owner).__name__}.{name} must be a tuple of {what}, got {value!r}{hint}"
+    )
+
+
+def _protocols(owner: object, name: str) -> tuple[type, ...]:
+    value = getattr(owner, name, ())
+    if not isinstance(value, tuple) or not all(isinstance(p, type) for p in value):
+        raise _not_a_tuple(owner, name, "protocol classes", value, type)
+    return value
+
+
+def _fields(owner: object, name: str) -> tuple[str, ...]:
+    value = getattr(owner, name, ())
+    if not isinstance(value, tuple) or not all(isinstance(f, str) for f in value):
+        raise _not_a_tuple(owner, name, "Prediction field names", value, str)
+    for field in value:
+        if field not in _PREDICTION_FIELDS:
+            raise ValueError(
+                f"{type(owner).__name__}.{name} names {field}, which is not a "
+                f"field of Prediction ({', '.join(_PREDICTION_FIELDS)})"
+            )
+    return value
+
+
+def _guarantees(parameterization: object) -> tuple[str, ...]:
+    """The parameterization's ``guarantees``, after checking their shape.
+
+    Empty when the attribute is absent.
+
+    Raises:
+        TypeError: If it is not a tuple of strings.
+        ValueError: If it names a guarantee that is not known.
+    """
+    value = getattr(parameterization, "guarantees", ())
+    if not isinstance(value, tuple) or not all(isinstance(g, str) for g in value):
+        raise _not_a_tuple(
+            parameterization, "guarantees", "guarantee names", value, str
+        )
+    for name in value:
+        if name not in _GUARANTEES:
+            raise ValueError(
+                f"{type(parameterization).__name__}.guarantees names {name}, which "
+                f"is not a known guarantee ({', '.join(_GUARANTEES)})"
+            )
+    return value
+
+
+def check_requirements(
+    consumer: object,
+    *,
+    process: object,
+    representation: object | None,
+    parameterization: object,
+) -> None:
+    """Check that the components provide what ``consumer`` declares it requires.
+
+    Args:
+        consumer: An objective, a sampler or a parameterization, with the
+            attributes ``requires``, ``requires_representation`` and
+            ``requires_prediction`` (each empty when absent; a parameterization
+            has only ``requires``).
+        process: The model's process.
+        representation: The model's representation, or ``None``.
+        parameterization: The model's parameterization; its ``provides`` lists
+            the prediction fields it fills and its ``guarantees`` the
+            properties of its prediction (each empty when absent).
+
+    The shapes of all declarations are checked first, in this order: the
+    consumer's three, the parameterization's ``provides``, its
+    ``guarantees``. Then the process's protocols, the representation's
+    protocols and the prediction fields.
+
+    Raises:
+        IncompatibleComponentsError: Naming the consumer, the component, the
+            protocol or prediction field it lacks, and what is missing.
+        TypeError: If a declaration is not a tuple of protocol classes, of
+            field names or of guarantee names (such as ``("log_probs")``, a
+            string, for ``("log_probs",)``).
+        ValueError: If a declaration names a field that ``Prediction`` does
+            not have, or a guarantee that is not known (the only one is
+            ``"zero_mask_probability"``).
+    """
+    name = type(consumer).__name__
+    requires = _protocols(consumer, "requires")
+    requires_representation = _protocols(consumer, "requires_representation")
+    requires_prediction = _fields(consumer, "requires_prediction")
+    provides = _fields(parameterization, "provides")
+    _guarantees(parameterization)
+    for protocol in requires:
+        problems = unsatisfied(process, protocol)
+        if problems:
+            raise IncompatibleComponentsError(
+                f"{name} requires a process satisfying {protocol.__name__}, "
+                f"but {type(process).__name__} does not: {'; '.join(problems)}"
+            )
+    for protocol in requires_representation:
+        if representation is None:
+            raise IncompatibleComponentsError(
+                f"{name} requires a representation satisfying "
+                f"{protocol.__name__}, but the model has none"
+            )
+        problems = unsatisfied(representation, protocol)
+        if problems:
+            raise IncompatibleComponentsError(
+                f"{name} requires a representation satisfying "
+                f"{protocol.__name__}, but {type(representation).__name__} "
+                f"does not: {'; '.join(problems)}"
+            )
+    missing = [field for field in requires_prediction if field not in provides]
+    if missing:
+        raise IncompatibleComponentsError(
+            f"{name} requires a prediction with {', '.join(missing)}, but "
+            f"{type(parameterization).__name__} provides "
+            f"{', '.join(provides) if provides else 'no field'}"
+        )
+
+
+_RESERVED = ("requires_representation", "requires_prediction")
+"""Declarations of objectives that a parameterization may not have."""
+
+
+class _ChecksComponents(Protocol):
+    """An objective, as :func:`check_components` sees it."""
+
+    def check(
+        self, *, process: object, representation: object, parameterization: object
+    ) -> None: ...
+
+
+def check_components(
+    *,
+    process: object,
+    parameterization: object,
+    objective: _ChecksComponents,
+    representation: object | None = None,
+) -> None:
+    """Check that an objective and a parameterization fit the other components.
+
+    In this order: the objective, with ``objective.check(process=...,
+    representation=..., parameterization=...)`` (its declarations, and
+    whatever its override adds); the parameterization's declarations (it may
+    not define ``requires_representation`` or ``requires_prediction``, which
+    mean nothing for it); the parameterization's ``requires`` against the
+    process, with :func:`check_requirements`. The components are not
+    changed.
+
+    Args:
+        process: The process.
+        parameterization: The parameterization.
+        objective: The objective (anything with the ``check`` method of
+            ``Objective``).
+        representation: The representation, or ``None``.
+
+    Raises:
+        IncompatibleComponentsError: If a component lacks what another
+            requires.
+        TypeError: If a declaration is malformed, or the parameterization
+            defines a reserved declaration.
+        ValueError: If a declaration names an unknown field or guarantee.
+    """
+    objective.check(
+        process=process,
+        representation=representation,
+        parameterization=parameterization,
+    )
+    for name in _RESERVED:
+        if hasattr(parameterization, name):
+            raise TypeError(
+                f"{type(parameterization).__name__} defines {name}, but a "
+                "Parameterization declares only `requires`, `provides` and "
+                "`guarantees`"
+            )
+    check_requirements(
+        parameterization,
+        process=process,
+        representation=representation,
+        parameterization=parameterization,
+    )

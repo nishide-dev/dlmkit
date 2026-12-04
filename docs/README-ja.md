@@ -6,7 +6,29 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 
 ## 現在の状態
 
-プレアルファ。Hugging Face のエコシステムの上に作り直している。パッケージはインストールでき、import できるが、モデル、目的関数、サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク、組み立てたモデル、サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+
+```python
+import torch
+from dlmkit import processes, registry, schedules
+
+process = processes.MaskedDiffusion(
+    schedules.LogLinearInterpolatingSchedule(eps=1e-3), mask_token_id=3
+)
+
+# Every component is written to a configuration by its registered name and
+# arguments, and rebuilt from it.
+config = process.to_config()
+assert config["type"] == "masked" and config["schedule"]["type"] == "log_linear"
+assert registry.from_config(config).to_config() == config
+
+# Random functions take an explicit generator; t = 0 is data, t = 1 is noise.
+x0 = torch.tensor([[0, 1, 2, 1]])
+noisy = process.corrupt(
+    x0, torch.tensor([0.5]), generator=torch.Generator().manual_seed(0)
+)
+print(noisy.state.x)
+```
 
 ## 開発用のインストール
 

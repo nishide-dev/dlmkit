@@ -48,7 +48,31 @@ def test_importing_every_module_loads_no_optional_library() -> None:
     modules = _loaded_modules_after(statement)
 
     assert {f"dlmkit.{name}" for name in dlmkit.SUBPACKAGES} <= modules
+    assert {f"dlmkit.{name}" for name in dlmkit.MODULES} <= modules
     assert _roots(modules).isdisjoint(OPTIONAL)
+
+
+COMPONENT_PACKAGES = (
+    "functional",
+    "processes",
+    "schedules",
+    "parameterizations",
+    "objectives",
+)
+
+
+def test_the_components_need_torch_only() -> None:
+    # The mathematics and the components without weights do not depend on
+    # transformers, so that they can be used, and nested in a model's
+    # configuration, independently of it.
+    statement = "\n".join(
+        f"import dlmkit.{name}" for name in (*COMPONENT_PACKAGES, *dlmkit.MODULES)
+    )
+    loaded = _roots(_loaded_modules_after(statement))
+
+    assert "torch" in loaded
+    assert loaded.isdisjoint({"transformers", "safetensors", "huggingface_hub"})
+    assert loaded.isdisjoint(OPTIONAL)
 
 
 def test_subpackages_load_on_attribute_access() -> None:
@@ -67,6 +91,19 @@ def test_every_subpackage_directory_is_listed() -> None:
         if entry.is_dir() and entry.joinpath("__init__.py").is_file()
     }
     assert directories == set(dlmkit.SUBPACKAGES)
+
+
+def test_every_public_top_level_module_is_listed() -> None:
+    from importlib.resources import files
+
+    modules = {
+        entry.name.removesuffix(".py")
+        for entry in files("dlmkit").iterdir()
+        if entry.is_file()
+        and entry.name.endswith(".py")
+        and not entry.name.startswith("_")
+    }
+    assert modules == set(dlmkit.MODULES)
 
 
 def test_attribute_access_and_dir() -> None:

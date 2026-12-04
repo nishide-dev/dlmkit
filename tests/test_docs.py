@@ -16,7 +16,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 README_JA = ROOT / "docs" / "README-ja.md"
-DOCUMENTS = ["README.md", "docs/README-ja.md", "docs/architecture.md"]
+DOCUMENTS = [
+    "README.md",
+    "docs/README-ja.md",
+    "docs/architecture.md",
+    "docs/discrete-diffusion.md",
+]
 PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 PLANNED_BLOCK = re.compile(r"^```python planned\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 FENCED_BLOCK = re.compile(r"^```[^\n]*\n.*?^```$", re.MULTILINE | re.DOTALL)

@@ -89,6 +89,8 @@ python-version = "3.11"
 # The project environment, named explicitly so that ty finds it however it is
 # started (`uv run`, an editor's language server, another directory).
 python = ".venv"
+# The stand-ins that tests share (tests/doubles.py), imported as `doubles`.
+extra-paths = ["tests"]
 
 [tool.ty.src]
 include = ["src", "tests", "conftest.py", "examples", "experiments"]
@@ -115,9 +117,10 @@ minversion = "8.0"
 testpaths = ["tests"]
 # importlib mode lets test files in different folders share a basename.
 addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
-# The repository root, so that tests import shared helpers as
-# `tests.golden.golden` (importlib mode does not add test directories).
-pythonpath = ["."]
+# importlib mode does not add test directories: the repository root, so that
+# tests import shared helpers as `tests.golden.golden`, and `tests`, so that
+# the stand-ins that tests share (tests/doubles.py) are imported as `doubles`.
+pythonpath = [".", "tests"]
 markers = [
     "golden_published: compares with the published-weight goldens, which are not in the repository; skipped unless DLMKIT_GOLDEN_PUBLISHED names their directory",
 ]

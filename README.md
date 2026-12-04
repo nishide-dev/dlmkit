@@ -15,11 +15,37 @@ implemented yet (see [Status](#status)).
 
 ## Status
 
-Pre-alpha, being rebuilt on the Hugging Face ecosystem. The package installs and
-imports, but it contains no models, objectives or samplers yet. The
-[roadmap](docs/roadmap.md) lists the stages and their completion conditions, and
-[docs/architecture.md](docs/architecture.md) describes the intended design.
+Pre-alpha, being rebuilt on the Hugging Face ecosystem. The mathematics
+(`dlmkit.functional`) and the components without weights are in place: forward
+processes (`dlmkit.processes`), noise schedules and time distributions
+(`dlmkit.schedules`), parameterizations (`dlmkit.parameterizations`) and
+objectives (`dlmkit.objectives`), each reconstructible from a plain configuration
+(`dlmkit.registry`). Networks, the composed model and samplers are not there yet.
+The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
+and [docs/architecture.md](docs/architecture.md) describes the intended design.
 Nothing has been released; the first release will be 0.1.0.
+
+```python
+import torch
+from dlmkit import processes, registry, schedules
+
+process = processes.MaskedDiffusion(
+    schedules.LogLinearInterpolatingSchedule(eps=1e-3), mask_token_id=3
+)
+
+# Every component is written to a configuration by its registered name and
+# arguments, and rebuilt from it.
+config = process.to_config()
+assert config["type"] == "masked" and config["schedule"]["type"] == "log_linear"
+assert registry.from_config(config).to_config() == config
+
+# Random functions take an explicit generator; t = 0 is data, t = 1 is noise.
+x0 = torch.tensor([[0, 1, 2, 1]])
+noisy = process.corrupt(
+    x0, torch.tensor([0.5]), generator=torch.Generator().manual_seed(0)
+)
+print(noisy.state.x)
+```
 
 ## Installation for development
 

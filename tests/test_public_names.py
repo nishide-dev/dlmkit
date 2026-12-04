@@ -1,0 +1,159 @@
+"""The public names of each subpackage and module, and how they are reached.
+
+A name added to or removed from an ``__all__`` must be added to or removed from
+this list too, so that a change of the public API is a visible decision.
+"""
+
+import importlib
+import subprocess
+import sys
+
+import pytest
+
+import dlmkit
+
+PUBLIC = {
+    "dlmkit.exceptions": {"IncompatibleComponentsError"},
+    "dlmkit.types": {
+        "CorruptionOutput",
+        "DiffusionState",
+        "ELFState",
+        "LossOutput",
+        "Prediction",
+    },
+    "dlmkit.protocols": {
+        "HasDifferentiableGaussianSchedule",
+        "HasEncodingWithMask",
+        "HasGaussianSchedule",
+        "HasInterpolatingMarginal",
+        "HasMaskingSchedule",
+        "HasTokenDecoding",
+        "HasTokenEncoding",
+        "HasUnembedding",
+        "check_components",
+        "check_requirements",
+        "satisfies",
+        "unsatisfied",
+    },
+    "dlmkit.registry": {
+        "Component",
+        "ComponentConfigError",
+        "JSONValue",
+        "from_config",
+        "register",
+        "registered",
+        "to_config",
+    },
+    "dlmkit.functional": {
+        "newton_schulz",
+        "sample_categorical",
+        "sample_exponential_race",
+    },
+    "dlmkit.functional.masked": {
+        "ancestral_step",
+        "argmax_unmask",
+        "confidence_unmask_step",
+        "mask_tokens",
+        "masked_nll",
+        "mdlm_weight",
+        "reveal_counts",
+        "subs_log_probs",
+        "unmask_probability",
+    },
+    "dlmkit.functional.interpolating": {
+        "analytic_score_log_probs",
+        "log_score_from_x0",
+        "marginal_log_probs",
+        "posterior_kl",
+        "posterior_log_probs",
+        "prior_kl",
+        "reverse_log_probs",
+        "score_entropy",
+        "score_entropy_from_log_score",
+        "total_noise",
+    },
+    "dlmkit.functional.uniform": {"resample_tokens"},
+    "dlmkit.functional.gaussian": {
+        "elf_flow_step",
+        "elf_guidance_scale",
+        "elf_guided_velocity",
+        "elf_renoise",
+        "elf_renoise_time",
+        "elf_time_grid",
+        "elf_velocity",
+        "gaussian_corrupt",
+        "gaussian_posterior",
+        "sample_elf_guidance_scale",
+        "sample_logit_normal",
+        "velocity_from_x0",
+        "velocity_loss_weight",
+        "x0_from_velocity",
+    },
+    "dlmkit.processes": {
+        "GaussianDiffusion",
+        "GenerativeProcess",
+        "MaskedDiffusion",
+        "UniformDiffusion",
+    },
+    "dlmkit.schedules": {
+        "CosineGaussianSchedule",
+        "DifferentiableGaussianSchedule",
+        "DiscreteTimeSampler",
+        "GaussianSchedule",
+        "InterpolatingSchedule",
+        "LinearGaussianSchedule",
+        "LinearTimeGrid",
+        "LogLinearInterpolatingSchedule",
+        "LogitNormalTimeSampler",
+        "TimeGrid",
+        "TimeSampler",
+        "UniformTimeSampler",
+    },
+    "dlmkit.parameterizations": {
+        "LogScoreParameterization",
+        "Parameterization",
+        "SUBSParameterization",
+        "SoftmaxParameterization",
+        "VelocityPrediction",
+        "X0Prediction",
+    },
+    "dlmkit.objectives": {
+        "D3PMObjective",
+        "DenoisingModel",
+        "ELFObjective",
+        "GaussianX0Objective",
+        "MDLMObjective",
+        "Objective",
+        "ScoreEntropyObjective",
+    },
+}
+
+
+@pytest.mark.parametrize("module_name", sorted(PUBLIC))
+def test_all_lists_the_public_names(module_name: str) -> None:
+    module = importlib.import_module(module_name)
+    assert set(module.__all__) == PUBLIC[module_name]
+    for name in module.__all__:
+        assert hasattr(module, name), name
+
+
+def test_top_level_modules_load_on_attribute_access() -> None:
+    assert set(dlmkit.MODULES) == {"exceptions", "protocols", "registry", "types"}
+    assert set(dlmkit.MODULES) <= set(dlmkit.__all__)
+    assert set(dlmkit.MODULES) <= set(dir(dlmkit))
+    for name in dlmkit.MODULES:
+        assert getattr(dlmkit, name).__name__ == f"dlmkit.{name}"
+
+
+def test_a_public_name_is_reached_through_the_lazy_subpackage() -> None:
+    code = (
+        "import sys, dlmkit\n"
+        "before = 'dlmkit.processes' in sys.modules\n"
+        "process = dlmkit.processes.MaskedDiffusion(\n"
+        "    dlmkit.schedules.LogLinearInterpolatingSchedule(), 3)\n"
+        "print(before, type(process).__name__, 'dlmkit.processes' in sys.modules)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.split() == ["False", "MaskedDiffusion", "True"]
