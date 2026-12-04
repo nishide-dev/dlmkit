@@ -1,0 +1,976 @@
+{
+ "backbone": "ddit-time",
+ "backbone_class": "DDiTBackbone",
+ "build": {
+  "factory": "create_mdlm",
+  "kwargs": {
+   "backbone": "DDiTBackbone(32, 2, 2, cond_dim=16, time_conditioning=True)",
+   "vocab_size": 64
+  }
+ },
+ "components": {
+  "denoiser": "TokenDenoiser",
+  "objective": "MDLMObjective",
+  "parameterization": "SUBSParameterization",
+  "process": "MaskedDiffusion",
+  "representation": "NoneType"
+ },
+ "description": "MDLM with a time-conditioned DDiT.",
+ "family": "absorbing",
+ "losses": {
+  "d3pm": {
+   "incompatible": "D3PMObjective with the absorbing process MaskedDiffusion requires a schedule with eps = 0, but its LogLinearInterpolatingSchedule has eps = 0.001: the prior term KL(q(x_1 | x_0) || pi) is infinite when x_0 survives to t = 1; use LogLinearInterpolatingSchedule(eps=0)",
+   "objective": "D3PMObjective(num_steps=16)"
+  },
+  "mdlm": {
+   "class": "MDLMObjective",
+   "objective": "MDLMObjective()",
+   "padded": {
+    "generator_state_sha256": "e0b6728bf85ac6fdba3c116bc51e27230bc5d3b9281573b5f5de3c80a13d5f1b",
+    "loss": "0x1.5674d20000000p+1",
+    "loss_decimal": 2.6754400730133057,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.5674d20000000p+1",
+     "diffusion_loss_bits": "0x1.ee0f600000000p+1"
+    },
+    "mode": "train"
+   },
+   "plain": {
+    "generator_state_sha256": "e0b6728bf85ac6fdba3c116bc51e27230bc5d3b9281573b5f5de3c80a13d5f1b",
+    "loss": "0x1.6b1ea60000000p+1",
+    "loss_decimal": 2.8368728160858154,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.6b1ea60000000p+1",
+     "diffusion_loss_bits": "0x1.05ef7e0000000p+2"
+    },
+    "mode": "train"
+   }
+  },
+  "mdlm_strata": {
+   "class": "MDLMObjective",
+   "objective": "MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))",
+   "padded": {
+    "generator_state_sha256": "8b61596cf7dd1067b1097b8c94a8ce01c9c2b12125f1788e7f42d7eb52adfdef",
+    "loss": "0x1.5107cc0000000p+1",
+    "loss_decimal": 2.6330504417419434,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.5107cc0000000p+1",
+     "diffusion_loss_bits": "0x1.e63b700000000p+1"
+    },
+    "mode": "train"
+   },
+   "plain": {
+    "generator_state_sha256": "8b61596cf7dd1067b1097b8c94a8ce01c9c2b12125f1788e7f42d7eb52adfdef",
+    "loss": "0x1.5cc21a0000000p+1",
+    "loss_decimal": 2.7246735095977783,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.5cc21a0000000p+1",
+     "diffusion_loss_bits": "0x1.f726d80000000p+1"
+    },
+    "mode": "train"
+   }
+  },
+  "model": {
+   "class": "MDLMObjective",
+   "objective": "the case's own objective",
+   "padded": {
+    "generator_state_sha256": "8b61596cf7dd1067b1097b8c94a8ce01c9c2b12125f1788e7f42d7eb52adfdef",
+    "loss": "0x1.5107cc0000000p+1",
+    "loss_decimal": 2.6330504417419434,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.5107cc0000000p+1",
+     "diffusion_loss_bits": "0x1.e63b700000000p+1"
+    },
+    "mode": "train"
+   },
+   "plain": {
+    "generator_state_sha256": "8b61596cf7dd1067b1097b8c94a8ce01c9c2b12125f1788e7f42d7eb52adfdef",
+    "loss": "0x1.5cc21a0000000p+1",
+    "loss_decimal": 2.7246735095977783,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.5cc21a0000000p+1",
+     "diffusion_loss_bits": "0x1.f726d80000000p+1"
+    },
+    "mode": "train"
+   }
+  },
+  "score_entropy": {
+   "class": "ScoreEntropyObjective",
+   "objective": "ScoreEntropyObjective()",
+   "padded": {
+    "generator_state_sha256": "e0b6728bf85ac6fdba3c116bc51e27230bc5d3b9281573b5f5de3c80a13d5f1b",
+    "loss": "0x1.5674d20000000p+1",
+    "loss_decimal": 2.6754400730133057,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.5674d20000000p+1",
+     "diffusion_loss_bits": "0x1.ee0f600000000p+1"
+    },
+    "mode": "train"
+   },
+   "plain": {
+    "generator_state_sha256": "e0b6728bf85ac6fdba3c116bc51e27230bc5d3b9281573b5f5de3c80a13d5f1b",
+    "loss": "0x1.6b1ea80000000p+1",
+    "loss_decimal": 2.8368730545043945,
+    "metric_names": [
+     "diffusion_loss",
+     "diffusion_loss_bits"
+    ],
+    "metrics": {
+     "diffusion_loss": "0x1.6b1ea80000000p+1",
+     "diffusion_loss_bits": "0x1.05ef7e0000000p+2"
+    },
+    "mode": "train"
+   }
+  },
+  "score_entropy_independent": {
+   "incompatible": "ScoreEntropyObjective requires a prediction with log_score, but SUBSParameterization provides log_probs",
+   "objective": "ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from='log_score')"
+  },
+  "score_entropy_log_score": {
+   "incompatible": "ScoreEntropyObjective requires a prediction with log_score, but SUBSParameterization provides log_probs",
+   "objective": "ScoreEntropyObjective(score_from='log_score')"
+  }
+ },
+ "name": "mdlm_ddit_time",
+ "predict": {
+  "a": {
+   "none": [
+    "predict/a/state/attention_mask",
+    "predict/a/state/total_noise",
+    "predict/a/backbone/input/2",
+    "predict/a/denoiser/input/attention_mask",
+    "predict/a/denoiser/input/total_noise",
+    "predict/a/prediction/x0",
+    "predict/a/prediction/log_score"
+   ],
+   "predict/a/denoiser/input/class": "DiffusionState",
+   "predict/a/state/class": "DiffusionState"
+  },
+  "b": {
+   "none": [
+    "predict/b/state/total_noise",
+    "predict/b/denoiser/input/total_noise",
+    "predict/b/prediction/x0",
+    "predict/b/prediction/log_score"
+   ],
+   "predict/b/denoiser/input/class": "DiffusionState",
+   "predict/b/state/class": "DiffusionState"
+  }
+ },
+ "repr": "DiffusionLM(\n  (process): MaskedDiffusion(\n    (schedule): LogLinearInterpolatingSchedule()\n  )\n  (denoiser): TokenDenoiser(\n    (backbone): DDiTBackbone(\n      (sigma_map): _TimeEmbedding(\n        (mlp): Sequential(\n          (0): Linear(in_features=256, out_features=16, bias=True)\n          (1): SiLU()\n          (2): Linear(in_features=16, out_features=16, bias=True)\n        )\n      )\n      (blocks): ModuleList(\n        (0-1): 2 x _Block(\n          (norm1): _Norm()\n          (attn_qkv): Linear(in_features=32, out_features=96, bias=False)\n          (attn_out): Linear(in_features=32, out_features=32, bias=False)\n          (norm2): _Norm()\n          (mlp): Sequential(\n            (0): Linear(in_features=32, out_features=128, bias=True)\n            (1): GELU(approximate='tanh')\n            (2): Linear(in_features=128, out_features=32, bias=True)\n          )\n          (branch_dropout): Dropout(p=0.0, inplace=False)\n          (adaLN_modulation): Linear(in_features=16, out_features=192, bias=True)\n        )\n      )\n      (output_layer): _OutputLayer(\n        (norm_final): _Norm()\n        (adaLN_modulation): Linear(in_features=16, out_features=64, bias=True)\n      )\n    )\n    (embedding): Embedding(64, 32)\n    (head): Linear(in_features=32, out_features=64, bias=True)\n  )\n  (parameterization): SUBSParameterization()\n  (objective): MDLMObjective()\n)",
+ "representation": {},
+ "samples": {
+  "analytic_float64": {
+   "incompatible": "AnalyticScoreSampler requires a prediction with log_score, but SUBSParameterization provides log_probs",
+   "sampler": "AnalyticScoreSampler(LinearTimeGrid(8, t_end=1e-5), sampling_dtype=float64, final_step='denoise')"
+  },
+  "analytic_to_zero": {
+   "incompatible": "AnalyticScoreSampler requires a prediction with log_score, but SUBSParameterization provides log_probs",
+   "sampler": "AnalyticScoreSampler(LinearTimeGrid(8, t_end=0.0))"
+  },
+  "confidence": {
+   "batch_size": 2,
+   "generator_state_sha256": "65b9e17615987f83eb89f899718593cb6c51a41e1968216afe42d3d8303f2132",
+   "model_calls": 5,
+   "nfe": 5,
+   "sampler": "ConfidenceUnmaskingSampler(5)",
+   "seed": 5,
+   "seq_len": 16,
+   "tokens_sha256": "d46d2ec33387ddcca5bfbeeaf84f1d5d16803d0de5abeabcd3bb71e18335b98d"
+  },
+  "interpolating": {
+   "batch_size": 2,
+   "generator_state_sha256": "af53392205f7ed33557756e6bf998f2f2a1fa8ac0d97ec0c8c583ee4e4605200",
+   "model_calls": 8,
+   "nfe": 8,
+   "sampler": "InterpolatingAncestralSampler(LinearTimeGrid(8, t_end=0.0))",
+   "seed": 5,
+   "seq_len": 16,
+   "tokens_sha256": "8b1a417f05178695a7215050a884a4f0b08e0ccc80aa7dfd59f093f15edcc541"
+  },
+  "masked_float64": {
+   "batch_size": 2,
+   "generator_state_sha256": "551b3cfb8e4b9081b0b38de22c6bf26e12cce2f0eadcc809ad52276f5c0407ee",
+   "model_calls": 8,
+   "nfe": 8,
+   "sampler": "MaskedAncestralSampler(LinearTimeGrid(8), sampling_dtype=float64, fixed_first_token=3)",
+   "seed": 5,
+   "seq_len": 16,
+   "tokens_sha256": "61e940d6d1a8f3b6bb50616ccb3fc8abcbc875cb88674775a69245e6afb3da1b"
+  },
+  "masked_reveal": {
+   "batch_size": 2,
+   "generator_state_sha256": "5fe1c31f20b265ed2afd7890474c4e8f998272a920d0d7982b93ba303fa80a1b",
+   "model_calls": 8,
+   "nfe": 8,
+   "sampler": "MaskedAncestralSampler(LinearTimeGrid(8))",
+   "seed": 5,
+   "seq_len": 16,
+   "tokens_sha256": "56f9cfd0c087e057d4ebf9683ab813606426d28e216d1d92da62bc2b56556781"
+  },
+  "mdlm_preset": {
+   "batch_size": 2,
+   "generator_state_sha256": "5fe1c31f20b265ed2afd7890474c4e8f998272a920d0d7982b93ba303fa80a1b",
+   "model_calls": 9,
+   "nfe": 9,
+   "sampler": "mdlm_sampler(num_steps=8)",
+   "seed": 5,
+   "seq_len": 16,
+   "tokens_sha256": "72978b55ae5a846f64ff1412b378c256cca881060b38eb9d8c6c9bd932598742"
+  },
+  "sedd_preset": {
+   "incompatible": "AnalyticScoreSampler requires a prediction with log_score, but SUBSParameterization provides log_probs",
+   "sampler": "sedd_sampler(num_steps=8)"
+  }
+ },
+ "seeds": {
+  "global": 0,
+  "inputs": 27989,
+  "loss": 3,
+  "sample": 5,
+  "weights": 26989
+ },
+ "state_dict": [
+  [
+   "denoiser.backbone.sigma_map.mlp.0.weight",
+   [
+    16,
+    256
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.sigma_map.mlp.0.bias",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.sigma_map.mlp.2.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.sigma_map.mlp.2.bias",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.norm1.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn_qkv.weight",
+   [
+    96,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn_out.weight",
+   [
+    32,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.norm2.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.0.weight",
+   [
+    128,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.0.bias",
+   [
+    128
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.2.weight",
+   [
+    32,
+    128
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.2.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.adaLN_modulation.weight",
+   [
+    192,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.adaLN_modulation.bias",
+   [
+    192
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.norm1.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn_qkv.weight",
+   [
+    96,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn_out.weight",
+   [
+    32,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.norm2.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.0.weight",
+   [
+    128,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.0.bias",
+   [
+    128
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.2.weight",
+   [
+    32,
+    128
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.2.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.adaLN_modulation.weight",
+   [
+    192,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.adaLN_modulation.bias",
+   [
+    192
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.output_layer.norm_final.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.output_layer.adaLN_modulation.weight",
+   [
+    64,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.output_layer.adaLN_modulation.bias",
+   [
+    64
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.embedding.weight",
+   [
+    64,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.head.weight",
+   [
+    64,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.head.bias",
+   [
+    64
+   ],
+   "float32"
+  ]
+ ],
+ "tensors": {
+  "batch/padded/attention_mask": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "batch/padded/input_ids": {
+   "dtype": "int64",
+   "sha256": "4636e163a6b7c2ca0759840d5e99573dbdf0fd20f6190db5b6c709fb872af120",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "batch/plain/input_ids": {
+   "dtype": "int64",
+   "sha256": "1ca0d179fd72164c447bc7748f38dec50e7aad2ffc02c4ce1cc696e714d6b0ac",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "loss/mdlm/padded/generator_next": {
+   "dtype": "float32",
+   "sha256": "b675b4d5b12f110b13d71339ab224b44822d26e9d084edfea3a4b177e94f6270",
+   "shape": [
+    8
+   ]
+  },
+  "loss/mdlm/padded/loss": {
+   "dtype": "float32",
+   "sha256": "f7e9a85286565d20f67a871879d2a93e236651bcc61a0eda8914fd092d5f71f4",
+   "shape": []
+  },
+  "loss/mdlm/padded/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "f7e9a85286565d20f67a871879d2a93e236651bcc61a0eda8914fd092d5f71f4",
+   "shape": []
+  },
+  "loss/mdlm/padded/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "bac9b31c66a4561f12f7c723ef71477bfba6941bcd13170f9de86ccff8b74751",
+   "shape": []
+  },
+  "loss/mdlm/plain/generator_next": {
+   "dtype": "float32",
+   "sha256": "b675b4d5b12f110b13d71339ab224b44822d26e9d084edfea3a4b177e94f6270",
+   "shape": [
+    8
+   ]
+  },
+  "loss/mdlm/plain/loss": {
+   "dtype": "float32",
+   "sha256": "afa23ba54209ae04bfe47e54b32642dae363b69f1edd6e6fa404679b4a2b56e5",
+   "shape": []
+  },
+  "loss/mdlm/plain/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "afa23ba54209ae04bfe47e54b32642dae363b69f1edd6e6fa404679b4a2b56e5",
+   "shape": []
+  },
+  "loss/mdlm/plain/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "3aa108249096688ca707a298702ff52ba4bbf0eadf184fc89fc75581127295cf",
+   "shape": []
+  },
+  "loss/mdlm_strata/padded/generator_next": {
+   "dtype": "float32",
+   "sha256": "de7ae9a9655f9ed2f5d8b126a96c24274d04152c39b31e3f7666c473fee06f72",
+   "shape": [
+    8
+   ]
+  },
+  "loss/mdlm_strata/padded/loss": {
+   "dtype": "float32",
+   "sha256": "3272e18578854cfdba2a66f3e99831594dfe8a99ac3fa8c1d82b240b1d85a42d",
+   "shape": []
+  },
+  "loss/mdlm_strata/padded/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "3272e18578854cfdba2a66f3e99831594dfe8a99ac3fa8c1d82b240b1d85a42d",
+   "shape": []
+  },
+  "loss/mdlm_strata/padded/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "2546a58f64a2997e1ff25812fc86cf0fd8322b7aacf31dd1abd0deacde0290f1",
+   "shape": []
+  },
+  "loss/mdlm_strata/plain/generator_next": {
+   "dtype": "float32",
+   "sha256": "de7ae9a9655f9ed2f5d8b126a96c24274d04152c39b31e3f7666c473fee06f72",
+   "shape": [
+    8
+   ]
+  },
+  "loss/mdlm_strata/plain/loss": {
+   "dtype": "float32",
+   "sha256": "b5d003ed4fec7fc316f5b2ea4a4f565f8d050a3f92ab3101326914a2e5ecb181",
+   "shape": []
+  },
+  "loss/mdlm_strata/plain/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "b5d003ed4fec7fc316f5b2ea4a4f565f8d050a3f92ab3101326914a2e5ecb181",
+   "shape": []
+  },
+  "loss/mdlm_strata/plain/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "b67335e9917c8208bc5881bf6e3b661d4b073152b113960609b1b5fdb3c88272",
+   "shape": []
+  },
+  "loss/model/padded/generator_next": {
+   "dtype": "float32",
+   "sha256": "de7ae9a9655f9ed2f5d8b126a96c24274d04152c39b31e3f7666c473fee06f72",
+   "shape": [
+    8
+   ]
+  },
+  "loss/model/padded/loss": {
+   "dtype": "float32",
+   "sha256": "3272e18578854cfdba2a66f3e99831594dfe8a99ac3fa8c1d82b240b1d85a42d",
+   "shape": []
+  },
+  "loss/model/padded/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "3272e18578854cfdba2a66f3e99831594dfe8a99ac3fa8c1d82b240b1d85a42d",
+   "shape": []
+  },
+  "loss/model/padded/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "2546a58f64a2997e1ff25812fc86cf0fd8322b7aacf31dd1abd0deacde0290f1",
+   "shape": []
+  },
+  "loss/model/plain/generator_next": {
+   "dtype": "float32",
+   "sha256": "de7ae9a9655f9ed2f5d8b126a96c24274d04152c39b31e3f7666c473fee06f72",
+   "shape": [
+    8
+   ]
+  },
+  "loss/model/plain/loss": {
+   "dtype": "float32",
+   "sha256": "b5d003ed4fec7fc316f5b2ea4a4f565f8d050a3f92ab3101326914a2e5ecb181",
+   "shape": []
+  },
+  "loss/model/plain/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "b5d003ed4fec7fc316f5b2ea4a4f565f8d050a3f92ab3101326914a2e5ecb181",
+   "shape": []
+  },
+  "loss/model/plain/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "b67335e9917c8208bc5881bf6e3b661d4b073152b113960609b1b5fdb3c88272",
+   "shape": []
+  },
+  "loss/score_entropy/padded/generator_next": {
+   "dtype": "float32",
+   "sha256": "b675b4d5b12f110b13d71339ab224b44822d26e9d084edfea3a4b177e94f6270",
+   "shape": [
+    8
+   ]
+  },
+  "loss/score_entropy/padded/loss": {
+   "dtype": "float32",
+   "sha256": "f7e9a85286565d20f67a871879d2a93e236651bcc61a0eda8914fd092d5f71f4",
+   "shape": []
+  },
+  "loss/score_entropy/padded/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "f7e9a85286565d20f67a871879d2a93e236651bcc61a0eda8914fd092d5f71f4",
+   "shape": []
+  },
+  "loss/score_entropy/padded/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "bac9b31c66a4561f12f7c723ef71477bfba6941bcd13170f9de86ccff8b74751",
+   "shape": []
+  },
+  "loss/score_entropy/plain/generator_next": {
+   "dtype": "float32",
+   "sha256": "b675b4d5b12f110b13d71339ab224b44822d26e9d084edfea3a4b177e94f6270",
+   "shape": [
+    8
+   ]
+  },
+  "loss/score_entropy/plain/loss": {
+   "dtype": "float32",
+   "sha256": "e54a178e049beeb695d3796d41101b3ddb61ed3b59124b44c33cd361c6356760",
+   "shape": []
+  },
+  "loss/score_entropy/plain/metrics/diffusion_loss": {
+   "dtype": "float32",
+   "sha256": "e54a178e049beeb695d3796d41101b3ddb61ed3b59124b44c33cd361c6356760",
+   "shape": []
+  },
+  "loss/score_entropy/plain/metrics/diffusion_loss_bits": {
+   "dtype": "float32",
+   "sha256": "3aa108249096688ca707a298702ff52ba4bbf0eadf184fc89fc75581127295cf",
+   "shape": []
+  },
+  "predict/a/backbone/input/0": {
+   "dtype": "float32",
+   "sha256": "98ec461357eef3443605b876db7818f4c95da9318508dc645f98b10505bc48a3",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/a/backbone/input/1": {
+   "dtype": "float32",
+   "sha256": "44a08c27861dc72e9c727461793b59e2fba15dec1bbcd51047f3fcc727999c62",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/backbone/output": {
+   "dtype": "float32",
+   "sha256": "b4b59ea6e0b2736836b63f8e6b43e47abfaf88e60dd717c1fc7c6549cb02b916",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/a/denoiser/input/t": {
+   "dtype": "float32",
+   "sha256": "44a08c27861dc72e9c727461793b59e2fba15dec1bbcd51047f3fcc727999c62",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/denoiser/input/x": {
+   "dtype": "int64",
+   "sha256": "5327b9029c4ec72e54f3da2a9f013d055be489838d9d4144ab491de8f0c4e20c",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/a/denoiser/output": {
+   "dtype": "float32",
+   "sha256": "707ae112e13a93ba0d0760a9ab7330f205cae00b284a5499c298315e22292dcb",
+   "shape": [
+    3,
+    16,
+    64
+   ]
+  },
+  "predict/a/prediction/log_probs": {
+   "dtype": "float32",
+   "sha256": "2901d854c2de395661a51e79b885fe7fd2e508c3127feb38f5f628f0c21e236b",
+   "shape": [
+    3,
+    16,
+    64
+   ]
+  },
+  "predict/a/state/t": {
+   "dtype": "float32",
+   "sha256": "44a08c27861dc72e9c727461793b59e2fba15dec1bbcd51047f3fcc727999c62",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/state/x": {
+   "dtype": "int64",
+   "sha256": "5327b9029c4ec72e54f3da2a9f013d055be489838d9d4144ab491de8f0c4e20c",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/backbone/input/0": {
+   "dtype": "float32",
+   "sha256": "fa369b0068abf14508fe70df64595e91862afb0fd54c960bdfe42515f91952dd",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/b/backbone/input/1": {
+   "dtype": "float32",
+   "sha256": "fa865968050959ab1a3999bd99874be3ad8be75f3aec76ee49fb7c9f2e6cb6f3",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/backbone/input/2": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/backbone/output": {
+   "dtype": "float32",
+   "sha256": "d3a82e7f01975456633a4143bca740d1560f234e6d10aab6913354dcec0a4a8f",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/b/denoiser/input/attention_mask": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/denoiser/input/t": {
+   "dtype": "float32",
+   "sha256": "fa865968050959ab1a3999bd99874be3ad8be75f3aec76ee49fb7c9f2e6cb6f3",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/denoiser/input/x": {
+   "dtype": "int64",
+   "sha256": "98ee30249057c67059339ba96479689cc67e30ab69da85e10dac723de42392b2",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/denoiser/output": {
+   "dtype": "float32",
+   "sha256": "e56f8f1a16a9fd59eede73a226a9dbe172b8e4f98e0acab1b87547171248a299",
+   "shape": [
+    3,
+    16,
+    64
+   ]
+  },
+  "predict/b/prediction/log_probs": {
+   "dtype": "float32",
+   "sha256": "24c98e4269dfe33d0df8fd8adf53b6134d8982eccbc26dd46ceda33222d46691",
+   "shape": [
+    3,
+    16,
+    64
+   ]
+  },
+  "predict/b/state/attention_mask": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/state/t": {
+   "dtype": "float32",
+   "sha256": "fa865968050959ab1a3999bd99874be3ad8be75f3aec76ee49fb7c9f2e6cb6f3",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/state/x": {
+   "dtype": "int64",
+   "sha256": "98ee30249057c67059339ba96479689cc67e30ab69da85e10dac723de42392b2",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "sample/confidence/call_times": {
+   "dtype": "float32",
+   "sha256": "358ea82e88a24e3de79550fff4042caadde8e8f5f5ef69954984ca879996b951",
+   "shape": [
+    5,
+    2
+   ]
+  },
+  "sample/confidence/generator_next": {
+   "dtype": "float32",
+   "sha256": "5ea33269beea5678a0ca4fcea631c087f0e6222b706ce80bacf8e6f5df164aed",
+   "shape": [
+    8
+   ]
+  },
+  "sample/confidence/tokens": {
+   "dtype": "int64",
+   "sha256": "d46d2ec33387ddcca5bfbeeaf84f1d5d16803d0de5abeabcd3bb71e18335b98d",
+   "shape": [
+    2,
+    16
+   ]
+  },
+  "sample/interpolating/call_times": {
+   "dtype": "float32",
+   "sha256": "c808b8dcaba3eb65ae7068c8ce37f6f9ce81de031a47b436fb9647b54ab414d1",
+   "shape": [
+    8,
+    2
+   ]
+  },
+  "sample/interpolating/generator_next": {
+   "dtype": "float32",
+   "sha256": "8f1a2173a7c31aeae1c04ff910f8a3b56e950d9066417da5b2901081695e9951",
+   "shape": [
+    8
+   ]
+  },
+  "sample/interpolating/tokens": {
+   "dtype": "int64",
+   "sha256": "8b1a417f05178695a7215050a884a4f0b08e0ccc80aa7dfd59f093f15edcc541",
+   "shape": [
+    2,
+    16
+   ]
+  },
+  "sample/masked_float64/call_times": {
+   "dtype": "float32",
+   "sha256": "84214aca95e80a002eef8de83f9bf88a4c77efdd20002f111fcf21ba58315aa4",
+   "shape": [
+    8,
+    2
+   ]
+  },
+  "sample/masked_float64/generator_next": {
+   "dtype": "float32",
+   "sha256": "460b2b693e89d938759e033d4034efb02e8213236d551a6888513d212ef47dad",
+   "shape": [
+    8
+   ]
+  },
+  "sample/masked_float64/tokens": {
+   "dtype": "int64",
+   "sha256": "61e940d6d1a8f3b6bb50616ccb3fc8abcbc875cb88674775a69245e6afb3da1b",
+   "shape": [
+    2,
+    16
+   ]
+  },
+  "sample/masked_reveal/call_times": {
+   "dtype": "float32",
+   "sha256": "84214aca95e80a002eef8de83f9bf88a4c77efdd20002f111fcf21ba58315aa4",
+   "shape": [
+    8,
+    2
+   ]
+  },
+  "sample/masked_reveal/generator_next": {
+   "dtype": "float32",
+   "sha256": "e26663c7522afa22635f1b676e3643213a96d93fca985993affbebe35271b99c",
+   "shape": [
+    8
+   ]
+  },
+  "sample/masked_reveal/tokens": {
+   "dtype": "int64",
+   "sha256": "56f9cfd0c087e057d4ebf9683ab813606426d28e216d1d92da62bc2b56556781",
+   "shape": [
+    2,
+    16
+   ]
+  },
+  "sample/mdlm_preset/call_times": {
+   "dtype": "float32",
+   "sha256": "5fce8249d4eb7340db89de9c67e73dfdc9bcdaabb3fc30e1989a59e24590b90a",
+   "shape": [
+    9,
+    2
+   ]
+  },
+  "sample/mdlm_preset/generator_next": {
+   "dtype": "float32",
+   "sha256": "e26663c7522afa22635f1b676e3643213a96d93fca985993affbebe35271b99c",
+   "shape": [
+    8
+   ]
+  },
+  "sample/mdlm_preset/tokens": {
+   "dtype": "int64",
+   "sha256": "72978b55ae5a846f64ff1412b378c256cca881060b38eb9d8c6c9bd932598742",
+   "shape": [
+    2,
+    16
+   ]
+  }
+ },
+ "weights": "every parameter overwritten with 0.2 * N(0, 1) from torch.Generator().manual_seed(26989), in the order of named_parameters, after the model was built under torch.manual_seed(0)"
+}
