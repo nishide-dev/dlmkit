@@ -15,6 +15,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
+from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.diffusion_lm.configuration_diffusion_lm import (
     COMPONENTS,
     DiffusionLMConfig,
@@ -158,7 +159,7 @@ def check_assembly(
         )
 
 
-class DiffusionLMModel(PreTrainedModel):
+class DiffusionLMModel(OwnNamesOnSave):
     """A diffusion language model composed of a process, a network, a
     parameterization, an objective and an optional representation, as one
     ``PreTrainedModel`` with one configuration (:class:`DiffusionLMConfig`).
@@ -179,6 +180,9 @@ class DiffusionLMModel(PreTrainedModel):
       ``timesteps`` it returns the prediction for a noisy state instead.
     - ``swap(objective=...)`` replaces a component in one line and writes it
       to the configuration, so that ``save_pretrained`` saves it.
+    - ``save_pretrained`` writes the model's own parameter names, also after
+      loading a checkpoint under other names with ``key_mapping`` (as
+      ``dlmkit.models.load_published`` does for the ports).
 
     The components are read-only attributes: assign them with :meth:`swap`.
     """

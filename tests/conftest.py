@@ -9,8 +9,13 @@ Such a test is skipped, with the reason in the summary, unless
 ``DLMKIT_GOLDEN_PUBLISHED`` names the directory that holds the files.
 Both fixtures set one intra-op thread for the test (the condition of the
 bitwise comparison) and restore the earlier count.
+
+Tests marked ``published_ports`` compare the ports of published networks
+with the publishers' logits on the published weights; they are skipped unless
+``DLMKIT_PORT_WEIGHTS`` names the directory that holds the weights.
 """
 
+import os
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 
@@ -28,17 +33,27 @@ from tests.golden.golden import (
     published_or_skip,
 )
 
+PORTS_MARKER = "published_ports"
+PORTS_ENVIRONMENT_VARIABLE = "DLMKIT_PORT_WEIGHTS"
+
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    if published_directory() is not None:
-        return
-    skip = pytest.mark.skip(
-        reason=f"published-weight goldens: set {PUBLISHED_ENVIRONMENT_VARIABLE} "
-        "to the directory that holds them (tests/golden/README.md)"
-    )
+    skips = {}
+    if published_directory() is None:
+        skips[PUBLISHED_MARKER] = pytest.mark.skip(
+            reason=f"published-weight goldens: set {PUBLISHED_ENVIRONMENT_VARIABLE} "
+            "to the directory that holds them (tests/golden/README.md)"
+        )
+    if not os.environ.get(PORTS_ENVIRONMENT_VARIABLE, ""):
+        skips[PORTS_MARKER] = pytest.mark.skip(
+            reason=f"published weights of the ports: set {PORTS_ENVIRONMENT_VARIABLE} "
+            "to the directory that holds them (tests/models/ports/"
+            "test_published_ports.py)"
+        )
     for item in items:
-        if item.get_closest_marker(PUBLISHED_MARKER) is not None:
-            item.add_marker(skip)
+        for marker, skip in skips.items():
+            if item.get_closest_marker(marker) is not None:
+                item.add_marker(skip)
 
 
 @contextmanager

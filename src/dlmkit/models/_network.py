@@ -80,22 +80,20 @@ class DiffusionNetwork(PreTrainedModel):
 
 
 def check_inputs(
-    network: DiffusionNetwork,
+    network: nn.Module,
     input_ids: Tensor | None,
     latents: Tensor | None,
 ) -> Tensor:
-    """The state the network reads: ``input_ids`` or ``latents``.
+    """The state the network reads: ``input_ids`` or ``latents``, as its
+    ``reads_tokens`` attribute says (tokens when it has none).
 
     Raises:
         ValueError: If the other one is given, or the one it reads is missing.
     """
-    name, other = (
-        ("input_ids", "latents") if network.reads_tokens else ("latents", "input_ids")
-    )
-    given, unused = (
-        (input_ids, latents) if network.reads_tokens else (latents, input_ids)
-    )
-    kind = "tokens" if network.reads_tokens else "continuous states"
+    reads_tokens = getattr(network, "reads_tokens", True)
+    name, other = ("input_ids", "latents") if reads_tokens else ("latents", "input_ids")
+    given, unused = (input_ids, latents) if reads_tokens else (latents, input_ids)
+    kind = "tokens" if reads_tokens else "continuous states"
     if unused is not None:
         raise ValueError(
             f"{type(network).__name__} reads {kind} ({name}); {other} was given"
