@@ -10,8 +10,8 @@ be swapped in one line while the rest stays fixed. The library is designed for t
 Hugging Face ecosystem: every part that holds weights is to be a transformers
 `PreTrainedModel`, so that saving, loading, the Hub, PEFT, quantization and
 `device_map` work as they do for any transformers model, and published diffusion
-language models are to load through the same entry point. The composed model
-and its networks are implemented; samplers and the ports of other published
+language models are to load through the same entry point. The composed model,
+its networks and the samplers are implemented; the ports of other published
 models are not yet (see [Status](#status)).
 
 ## Status
@@ -27,8 +27,13 @@ representations are transformers `PreTrainedModel`s, registered with
 model `dlmkit.models.DiffusionLMModel` is one `PreTrainedModel` with one
 configuration and the loss inside `forward`. Presets build MDLM, SEDD and ELF,
 and `load_published` reads the published mdlm-owt, sedd-small, sedd-noeos-owt
-and ELF-B weights; all reproduce the earlier implementation's outputs bit for bit
-on the CPU. Samplers are not there yet.
+and ELF-B weights. The samplers (`dlmkit.samplers`: masked ancestral, confidence
+unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian ancestral,
+the probability-flow ODE and ELF's) stay outside the model, share one call,
+take an explicit generator and keep a prompt fixed under absorbing diffusion;
+each also has a step form in the shape of a Diffusers scheduler, which a generic
+loop drives to the same result. All of this reproduces the earlier
+implementation's outputs and samples bit for bit on the CPU.
 The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
 and [docs/architecture.md](docs/architecture.md) describes the intended design.
 Nothing has been released; the first release will be 0.1.0.
@@ -80,6 +85,30 @@ with tempfile.TemporaryDirectory() as directory:
 assert reloaded.config.objective == model.config.objective
 ```
 
+```python
+from dlmkit.samplers import ConfidenceUnmaskingSampler, StepSampler, default_sampler
+
+# Sample outside the model, every random number from the generator given; the
+# prompt's tokens stay fixed and the model sees them as clean context.
+sampler = ConfidenceUnmaskingSampler(num_steps=8)
+prompt = batch[:2, :4]
+out = sampler.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
+
+# The same sampler as one step in the shape of a Diffusers scheduler, driven
+# by the generic loop: the same tokens, bit for bit.
+loop = StepSampler(sampler.scheduler(model))
+again = loop.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(again.tokens, out.tokens)
+
+# The preset names its default sampler in the configuration.
+print(default_sampler(model).to_config()["type"])  # masked_ancestral
+```
+
 ## Installation for development
 
 DLMKit needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
@@ -103,8 +132,8 @@ print(dlmkit.__version__)
 ## Planned usage
 
 The example below shows the intended shape of the parts of the API that are not
-implemented yet (samplers, ports of published models, the checked use of PEFT);
-names and arguments may change.
+implemented yet (ports of published models, the checked use of PEFT); names and
+arguments may change.
 
 ```python planned
 import torch
@@ -115,11 +144,13 @@ from dlmkit.models import DiffusionLMModel
 model = DiffusionLMModel.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
 )
-
-# The sampler lives outside the model and takes an explicit generator.
-sampler = samplers.ConfidenceUnmasking(num_steps=64)
-generator = torch.Generator().manual_seed(0)
-out = sampler.sample(model, prompt_ids, length=128, generator=generator)
+sampler = samplers.ConfidenceUnmaskingSampler(num_steps=64)
+out = sampler.sample(
+    model,
+    prompt_ids=prompt_ids,
+    seq_len=192,
+    generator=torch.Generator().manual_seed(0),
+)
 
 # LoRA through PEFT, unchanged.
 from peft import LoraConfig, get_peft_model
