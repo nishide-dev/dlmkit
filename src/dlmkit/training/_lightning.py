@@ -24,6 +24,13 @@ from lightning.pytorch.utilities.types import (  # noqa: E402
 )
 from torch import Tensor, nn  # noqa: E402
 
+from dlmkit.training._ema import (  # noqa: E402
+    accumulator,
+    accumulator_dtype,
+    check_decay,
+    start_average,
+    update_average,
+)
 from dlmkit.training._muon import Muon, muon_param_groups  # noqa: E402
 from dlmkit.training._seeds import seeded_step  # noqa: E402
 
@@ -325,15 +332,14 @@ def _diffusion_module(pl_module: L.LightningModule) -> DiffusionLanguageModule:
     return pl_module
 
 
-def _accumulator(value: Tensor, like: Tensor | None = None) -> Tensor:
-    """``value`` as an entry of the average: on the device of ``like`` (or of
-    ``value``), and, for floating point, in float64 if ``like`` (or ``value``)
-    is float64, else float32. A new tensor, detached."""
-    like = value if like is None else like
-    dtype = value.dtype
-    if like.is_floating_point():
-        dtype = torch.float64 if like.dtype == torch.float64 else torch.float32
-    return value.detach().to(device=like.device, dtype=dtype, copy=True)
+def _converted(value: Tensor, like: Tensor) -> Tensor:
+    """``value`` as an entry of the average of ``like``: itself when it
+    already has the accumulator's device and dtype (no copy at every step),
+    else converted (a loaded average, another precision or device)."""
+    dtype = accumulator_dtype(like) if like.is_floating_point() else value.dtype
+    if value.device == like.device and value.dtype == dtype:
+        return value
+    return accumulator(value, like=like)
 
 
 class EMACallback(L.Callback):
@@ -365,8 +371,7 @@ class EMACallback(L.Callback):
     """
 
     def __init__(self, decay: float = 0.9999) -> None:
-        if not 0.0 <= decay <= 1.0:
-            raise ValueError(f"decay must be in [0, 1], got {decay}")
+        check_decay(decay)
         self.decay = decay
         # Keyed like the trained model's state_dict.
         self._ema: dict[str, Tensor] | None = None
@@ -482,32 +487,22 @@ class EMACallback(L.Callback):
         loaded average is converted, so a checkpoint resumes under another
         precision or device.
         """
-        state = model.state_dict()
         if self._ema is None:
-            self._ema = {name: _accumulator(value) for name, value in state.items()}
-        elif self._ema.keys() != state.keys():
+            self._ema = start_average(model)
+            return self._ema
+        state = model.state_dict()
+        if self._ema.keys() != state.keys():
             raise ValueError(
                 "the EMA state does not match the model: "
                 f"{sorted(self._ema.keys() ^ state.keys())}"
             )
-        else:
-            self._ema = {
-                name: _accumulator(value, like=state[name])
-                for name, value in self._ema.items()
-            }
+        self._ema = {
+            name: _converted(value, state[name]) for name, value in self._ema.items()
+        }
         return self._ema
 
-    @torch.no_grad()
     def _update(self, model: nn.Module) -> None:
-        ema = self._averages(model)
-        parameters = {
-            name for name, _ in model.named_parameters(remove_duplicate=False)
-        }
-        for name, value in model.state_dict().items():
-            if name in parameters and ema[name].is_floating_point():
-                ema[name].lerp_(value.to(ema[name].dtype), 1 - self.decay)
-            else:
-                ema[name].copy_(value)
+        update_average(self._averages(model), model, self.decay)
 
     @torch.no_grad()
     def _swap_in(self, pl_module: L.LightningModule) -> None:

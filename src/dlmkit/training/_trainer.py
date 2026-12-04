@@ -1,8 +1,12 @@
-"""A callback for transformers' ``Trainer``: per-step seeds."""
+"""Callbacks for transformers' ``Trainer``: per-step seeds and the moving
+average of the weights."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any
 
 import torch
+from torch import Tensor, nn
 from transformers import (
     TrainerCallback,
     TrainerControl,
@@ -10,6 +14,7 @@ from transformers import (
     TrainingArguments,
 )
 
+from dlmkit.training._ema import check_decay, start_average, update_average
 from dlmkit.training._seeds import derive_seed
 
 
@@ -62,3 +67,84 @@ class StepSeedCallback(TrainerCallback):
         torch.manual_seed(
             derive_seed("train", seed, state.global_step, args.process_index, "default")
         )
+
+
+class EMATrainerCallback(TrainerCallback):
+    """Keep an exponential moving average of the weights that ``Trainer``
+    trains.
+
+    The average starts from the model's weights when training begins and,
+    after every optimizer step, every floating-point parameter is averaged
+    as ``ema = decay * ema + (1 - decay) * param``; buffers are copied. It is
+    kept in float32 (float64 for float64 entries) whatever the model's dtype,
+    as :class:`~dlmkit.training.EMACallback` does for Lightning, and is the
+    attribute :attr:`average`, keyed like the model's ``state_dict``.
+
+    ``Trainer`` neither evaluates on the average nor saves it. Evaluate or
+    save it by swapping it into the model::
+
+        ema = EMATrainerCallback(decay=0.999)
+        Trainer(model=model, args=args, ..., callbacks=[ema]).train()
+        with ema.ema_weights(model):
+            model.save_pretrained(directory)
+
+    The average is not part of ``Trainer``'s checkpoints, so a run resumed
+    from one is refused (``ValueError`` when training begins after step 0)
+    rather than restarting the average from the loaded weights.
+
+    Args:
+        decay: Weight of the previous average, in ``[0, 1]``.
+    """
+
+    def __init__(self, decay: float = 0.9999) -> None:
+        check_decay(decay)
+        self.decay = decay
+        self.average: dict[str, Tensor] | None = None
+
+    def on_train_begin(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        model: nn.Module | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if model is None:
+            raise ValueError("EMATrainerCallback needs the model from Trainer")
+        if state.global_step > 0:
+            raise ValueError(
+                f"training begins at step {state.global_step}: the moving average "
+                "is not saved in Trainer's checkpoints, so a resumed run cannot "
+                "continue it"
+            )
+        self.average = start_average(model)
+
+    def on_step_end(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        model: nn.Module | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if self.average is None or model is None:
+            raise ValueError("the average starts when training begins")
+        update_average(self.average, model, self.decay)
+
+    @contextmanager
+    def ema_weights(self, model: nn.Module) -> Generator[None]:
+        """Copy the average into ``model`` (rounded to its dtype), and the
+        training weights back on exit, also when the block raises."""
+        if self.average is None:
+            raise ValueError("there is no average before training begins")
+        state = model.state_dict()
+        training = {name: value.detach().clone() for name, value in state.items()}
+        with torch.no_grad():
+            for name, value in state.items():
+                value.copy_(self.average[name])
+        try:
+            yield
+        finally:
+            with torch.no_grad():
+                for name, value in state.items():
+                    value.copy_(training[name])
