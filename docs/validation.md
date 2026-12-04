@@ -97,3 +97,23 @@ Dream の移植は出力を1つずらす(`shift_logits`)。比べたのは、ず
 | ピークの GPU のメモリ | 6.45 GiB | 6.31 GiB |
 
 transformers 5.26 は bitsandbytes の量子化で Hub のカーネルを読みに行き、オフラインでは失敗したので、`use_kernels=False` を渡した。これはテストにしていない(段 4 で PEFT と量子化を全般に確かめる)。
+
+### 段 5: 公開モデルの生成のルーチン(2026 年 12 月 4 日)
+
+`LLaDASampler` と `DreamSampler` を移植の上で動かし、出したトークンを、配布元の生成のルーチン(LLaDA は GitHub `ML-GSAI/LLaDA` の `generate.py`、コミット `9182493720ed723ef8031210d85959364e51cbe0`、Dream は重みのリポジトリの `generation_utils.py` の `diffusion_generate`)が配布元のネットワークで出したトークンと比べた。比べるのは出力のトークンの列全体で、完全な一致を求める。参照のファイルと作り方は `tests/models/ports/`(`references/*.generation.json`、`generate_generation_references.py`)にあり、テストは印 `published_ports` の `tests/models/ports/test_published_generation.py` である。CI では動かない。
+
+**参照の作り方。** ロジットの参照と同じ隔離した使い捨ての環境(配布元のコードを読んだ後、オフライン、認証情報なし、`python -I`)で、配布元のネットワークを bf16 で GPU に置き、ルーチンを呼んだ。LLaDA の `generate.py` は、写しを使い捨ての場所に置いて読み込んだ。問いは3つ(参照のファイルの `prompts`)で、配布元のトークナイザーのチャットの雛形を当て、左詰めにした。種のある実行は、呼ぶ直前に `torch.manual_seed(seed)` を呼んだ。環境はロジットの参照と同じ版(Python 3.11.17、torch 2.15.0+cu132、LLaDA は transformers 4.38.2、Dream は 4.46.2)と、同じ GPU の型(NVIDIA RTX 6000 Ada Generation)を1枚である。
+
+| モデル | 実行 |
+|---|---|
+| LLaDA-8B-Instruct | `defaults`(ルーチンの既定: 128 ステップ、128 トークン、1つのブロック、温度 0)、`t0`(32 ステップ、32 トークン)、`t0_blocks`(64 トークン、16 のブロック)、`t0_padded`(3 つの問いの左詰め、16 のブロック)、`t07`(温度 0.7、種 0)、`t05_padded`(左詰め、温度 0.5、種 2)、`random`(`remasking="random"`、種 1)、`cfg`(`cfg_scale=1.0`、2 つの問いの左詰め) |
+| Dream-v0-Instruct-7B | `defaults`(`max_new_tokens=64` だけを渡す。ルーチンの実際の値は 512 ステップ、`eps=1e-3`、`"origin"`、温度 1.0、`top_k=50`、`top_p=1.0`、種 0)、`entropy_t0`、`maskgit_plus_t0`、`topk_margin_t0`(16 ステップ、32 トークン、温度 0)、`entropy_t0_padded`(3 つの問いの左詰め)、`entropy_t02_top_p`(温度 0.2、`top_p=0.95`、種 0)、`origin_t02`(2 つの問いの左詰め、温度 0.2、種 1)、`maskgit_plus_alg_temp`(3 つの問い、温度 0.5、`alg_temp=0.5`、種 2) |
+
+Dream のルーチンの実際の既定値は、参照のファイルの `routine_defaults` に、ルーチン自身が作った設定から記録した。
+
+**結果。** 移植を `load_published(..., dtype=torch.bfloat16)` で読み、同じ GPU の型を1枚(`CUDA_VISIBLE_DEVICES` で限った)で、このリポジトリの固定した環境(torch 2.15.0+cu132、transformers 5.26.0)で動かした。サンプラーには、同じ種の CUDA の生成器を渡した。16 通りすべてで、ループを持つ形と、1ステップの形を汎用のループで回した形の両方が、ルーチンと同じトークンを出した。
+
+Dream で温度が正の実行では、ルーチンのトークンの引き方(`torch.distributions.Categorical` の検証の後に引き、検証が失敗すればそのステップの全行で最も確率の高いトークンにする)を数えた。約 560 ステップのうち、検証の失敗(最も確率の高いトークンへの切り替え)は 1 回で(`maskgit_plus_alg_temp`)、ほかは引いた。どちらの道でも一致したので、両方の道を確かめたことになる。
+
+**未確認。** Base の2つのモデル、別の GPU の型、別の torch のリリース、CPU での生成、ここに挙げていない選択肢の組み合わせ(たとえば LLaDA の `"random"` とブロック、ガイダンスと温度)での一致は未確認である。LLaDA の `logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押しは再現していない。
+

@@ -44,6 +44,17 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 
 重み: LLaDA-8B-Base と LLaDA-8B-Instruct は MIT、Dream-v0-Base-7B と Dream-v0-Instruct-7B は Apache-2.0 である(Hub のモデルカードの `license`)。DLMKit は重みを配布しない。`tests/models/ports/references/` の参照のファイルは、配布元のネットワークがこれらの重みで出したロジットの要約(SHA-256、argmax のトークン、固定した座標の 32 個の値)と入力のトークンだけを持ち、テンソルは持たない。
 
+## 段 5(公開モデルの生成)で読んだもの
+
+`LLaDASampler`、`DreamSampler` と `dlmkit.functional.remasking` は、次のものを読んで、振る舞いの記述から書いた。コードは写していない。配布元のコードを動かしたのは、比較の参照のトークンを作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| LLaDA の GitHub(`ML-GSAI/LLaDA`、コミット `9182493720ed723ef8031210d85959364e51cbe0`)の `generate.py` | `generate`(ブロック、明かす数の配分、Gumbel の雑音、low-confidence と random の remasking、分類器なしガイダンス、詰め物の扱い)、`add_gumbel_noise`、`get_num_transfer_tokens`。`chat.py` の呼び方 | GitHub の API はライセンスを示していない | 振る舞いだけを使った。ルーチンの表現は取り込んでいない |
+| Dream の `generation_utils.py`(`Dream-org/Dream-v0-Instruct-7B`、リビジョン `05334cb`)と `generation_config.json` | `diffusion_generate`、`_sample`(時刻の格子、4 つのアルゴリズム、明かす数)、`sample_tokens`、`top_p_logits`、`top_k_logits`、`DreamGenerationConfig` とその既定値の作り方 | Apache-2.0 | ファイルの先頭の記載 |
+| transformers 4.46.2 の `GenerationConfig.from_model_config` と、その版の `PretrainedConfig` の生成の既定値 | Dream のルーチンが暗黙に使う `temperature=1.0`、`top_k=50`、`top_p=1.0` の出どころ | Apache-2.0 | リポジトリの `LICENSE` |
+| torch 2.15.0 の `torch.distributions.Categorical` | 正規化、検証、`sample` の引き方 | BSD-3-Clause | リポジトリの `LICENSE` |
+
 ## 数式と、重みを持たない部品の出典
 
 `dlmkit.functional`、`dlmkit.processes`、`dlmkit.schedules`、`dlmkit.parameterizations`、`dlmkit.objectives` は、DLMKit の以前の社内の試作(同じ作者による、このプロジェクト自身のコード)の版 v0.5.0 から移した。そのコードは論文の数式から書かれており、出典は各 docstring にある。離散拡散の数式の照合は [discrete-diffusion.md](discrete-diffusion.md) の 1 節に、読んだ論文と版とともにある。

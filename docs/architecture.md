@@ -262,10 +262,11 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 
 ```text
 sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None,
-               generator=None, device=None) -> SamplerOutput
+               attention_mask=None, generator=None, device=None) -> SamplerOutput
 ```
 
 - 系列は、`batch_size` と `seq_len` で与えるか、プロンプトで与える。プロンプトは、接頭の `prompt_ids`(`[B, P]`、`seq_len` が全体の長さで `P` より長い)か、`prompt_ids` と `prompt_mask`(どちらも `[B, L]`、マスクが True の位置を固定する)である。どの系列にも、生成する位置が1つ以上残らなければならない。
+- `attention_mask`(プロンプトがあるときだけ): 詰め物の位置が False(または 0)のマスクで、`prompt_ids` と同じ形である(トークナイザーが左詰めのバッチに返す `attention_mask` をそのまま渡せる)。下の「詰め物」を参照。
 - `generator`: 乱数はすべてこれから引く。`None` なら、サンプリングする装置の torch の既定の生成器から引く(以前の実装と同じ)。
 - `device`: サンプリングする装置。省略すると、モデルの `device`(なければ最初のパラメータの装置、それもなければ CPU)。生成器は、この装置のものでなければならない。装置は種類と番号で比べる(番号の無い CUDA は今の CUDA の装置、ほかの種類の番号なしは 0 番として扱う。`cuda:0` の生成器で `cuda:1` にサンプリングすることはできない)。乱数はすべてこの装置で引くので、別の装置の生成器は、モデルを呼ぶ前に `ValueError` にする(torch は最初の乱数を引くところで失敗し、そのときにはモデルを呼んだ後のことがある)。
 - 長さ: モデルのネットワークが設定に長さの上限(`max_position_embeddings`、ELF)を持てば、それより長いキャンバスを、乱数を引く前、モデルを呼ぶ前に `ValueError` にする。上限を持たないモデルには、上限を作らない。連続の状態は、過程の事前分布が引く型(既定は float32)で持ち、ネットワークがパラメータの型に丸めて読む(2 節の「数値の型」)。
@@ -277,7 +278,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 
 ### 組み込みのサンプラー
 
-以前の実装(v0.5.0)の7つを移した。数式は `dlmkit.functional` の純関数を呼び、ループだけをサンプラーが持つ。
+以前の実装(v0.5.0)の7つを移した。数式は `dlmkit.functional` の純関数を呼び、ループだけをサンプラーが持つ。段 5 で、公開モデルの生成のルーチンを再現する2つを足した(5 節の「生成」)。
 
 | サンプラー | 登録名 | 過程 | 予測 | 選択肢 |
 |---|---|---|---|---|
@@ -288,6 +289,8 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | `GaussianAncestralSampler` | `gaussian_ancestral` | ガウス | `x0` | `time_grid`、`float64_posterior` |
 | `GaussianODESampler` | `gaussian_ode` | ガウス(微分を持つスケジュール) | `x0` | `time_grid`、`method`(`"euler"` / `"heun"`) |
 | `ELFSampler` | `elf_sampler` | ガウス(`LinearGaussianSchedule`) | `x0` | `num_steps`、`gamma`、`guidance_scale` |
+| `LLaDASampler` | `llada_sampler` | 吸収 | `logits` | `num_steps`、`block_length`、`temperature`、`remasking`、`cfg_scale`(5 節) |
+| `DreamSampler` | `dream_sampler` | 吸収 | `logits` | `num_steps`、`eps`、`algorithm`、`temperature`、`top_p`、`top_k`、`algorithm_temperature`(5 節) |
 
 以前の実装との違いは次のとおりである。数値は変わらない(10 節)。
 
@@ -298,21 +301,32 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 
 ### プロンプト
 
-プロンプトを受け付けるのは、吸収の拡散のサンプラー(`MaskedAncestralSampler`、`ConfidenceUnmaskingSampler`、吸収の過程での `InterpolatingAncestralSampler` と `AnalyticScoreSampler`)である。事前分布(すべてマスク)を引いた直後にプロンプトのトークンを置く。その位置はマスクではないので、吸収の拡散のどのステップも(最後のステップも)変えず、モデルは最初の呼び出しから、それをきれいな文脈として見る。これは学習の文脈の位置(3 節の「予測と損失」: きれいなまま、注意され、採点しない)と同じ扱いである。注意のマスクは渡さない(すべての位置が有効)。
+プロンプトを受け付けるのは、吸収の拡散のサンプラー(`MaskedAncestralSampler`、`ConfidenceUnmaskingSampler`、吸収の過程での `InterpolatingAncestralSampler` と `AnalyticScoreSampler`)である。事前分布(すべてマスク)を引いた直後にプロンプトのトークンを置く。その位置はマスクではないので、吸収の拡散のどのステップも(最後のステップも)変えず、モデルは最初の呼び出しから、それをきれいな文脈として見る。これは学習の文脈の位置(3 節の「予測と損失」: きれいなまま、注意され、採点しない)と同じ扱いである。詰め物が無ければ、注意のマスクは渡さない(すべての位置が有効)。
 
-- `prompt_mask` は固定する位置だけを示す。すべての位置が注意され、詰め物の位置は無い(注意のマスクは渡さない)。長さの違うプロンプトのバッチは、今は呼び手が行ごとに扱う(たとえば長さごとに呼ぶ)。行ごとの有効な位置のマスクは、チャットのモデルの移植の時に改めて考える。
+- `prompt_mask` は固定する位置を示す。詰め物は `attention_mask` で示す(下の「詰め物」)。
 - 確信度の unmasking は、明かす数とモデルの時刻を、生成する位置について数える。マスクの割合は「残っているマスクの数 / 生成する位置の数」で、学習で目標の位置がマスクされる割合と同じ意味になる。そのため、生成する位置の数がすべての系列で同じでなければならない(違えば `ValueError`)。
 - 一様の拡散、ガウス、ELF のサンプラーと、プロンプトを宣言しない(`supports_prompt = True` を持たない)利用者のサンプラーとスケジューラーは、プロンプトを `IncompatibleComponentsError` で拒む。一様の拡散では、マスクでない位置もステップごとに変わりうるからである。
 - プロンプトのトークンは、マスクのトークンであってはならず、ネットワークが `vocab_size` を持てばその範囲になければならない(どちらも、モデルを呼ぶ前に `ValueError`)。
 - 正確な予測(位置ごとに、見えている位置で条件付けた分布)のモデルでは、生成した位置はプロンプトで条件付けた分布に従う(`tests/samplers/test_prompt.py` が、相関のある小さな分布で確かめる)。
 
-ブロックごとの半自己回帰のキャンバス、分類器なしガイダンス、EOS による早い停止は、範囲の外である。
+ブロックごとの半自己回帰のキャンバスと分類器なしガイダンスは、LLaDA のルーチンを再現する `LLaDASampler` だけが持つ(5 節)。EOS による早い停止は、範囲の外である。
+
+### 詰め物
+
+長さの違うプロンプトのバッチ(チャットの問いなど)は、左に詰めて1つの長さにし、`attention_mask` で詰め物を示す。これは段 3 で残した制限(詰め物のマスクが無い)を、段 5 で解いたものである。足したのは `sample` の1つの引数だけで、意味は次のとおり。
+
+- 詰め物の位置は固定する: `prompt_ids` のトークン(詰め物のトークン)のまま、生成せず、生成する位置の数に数えない(確信度の unmasking の明かす数とモデルの時刻、LLaDA の配分は、生成する位置について数える)。
+- 注意しない: サンプラーは、モデルを呼ぶたびに状態の `attention_mask`(`[B, L]` の bool。生成する位置は有効)を渡し、ネットワークがそれを読む。
+- 接頭のプロンプトでは、マスクは接頭の分(`[B, P]`)で、その後の生成する位置は有効とする。`prompt_mask` を使う全体のキャンバスでは、マスクもキャンバス全体(`[B, L]`)である。
+- 詰め物の無いマスク(すべて有効)は捨てる。そのため、マスクを渡さない呼び出しと渡す呼び出しはビット単位で同じで、既存の呼び出しと固定値は変わらない(`tests/samplers/test_padding.py`)。
+- 受け付けるのは、プロンプトを受け付けるサンプラーとスケジューラーである(詰め物は固定する位置なので、`supports_prompt` を宣言しないものは `IncompatibleComponentsError` で拒む)。汎用のループは、スケジューラーの `model_state` が `attention_mask` のキーワードを取ればそれを渡し、取らなければ返った状態に入れる。
+- 確信度の unmasking と LLaDA は、生成する位置の数がすべての行で同じであることを求める。左に詰めて同じ数だけ生成すれば満たす。
 
 ### 登録と既定のサンプラー
 
 サンプラーは、ほかの部品と同じく登録した部品である(2 節の「登録表」)。`to_config(sampler)` は `{"type": "masked_ancestral", "time_grid": {...}, ...}` を返し、`from_config` で作り直せる。
 
-組み立てたモデルの設定は、既定のサンプラーを `sampler` に持つ(登録の設定、または `None`)。モデル自身はそれを使わない。`dlmkit.samplers.default_sampler(model)` がそれを作る。プリセットは、再現する手法のサンプラーを入れる: `mdlm_config` は `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`、`sedd_config` は `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`、`elf_config` は `ELFSampler(32, gamma=1.5, guidance_scale=3.0)`(以前の実装の `mdlm_sampler`、`sedd_sampler`、`elf_sampler` の既定)。どのプリセットも `sampler=` で替えられる。作ったモデルでは `model.config.sampler = to_config(sampler)` で替え、`save_pretrained` が保存する。設定に入れる形にしたのは、保存したモデルが「どう生成するか」を一緒に持てるようにするためで、サンプラーをモデルの子にはしない(サンプラーは重みを持たず、1つのモデルを何通りにも生成できるようにする)。設定の `sampler` は、組み立ての時には作らず、確かめない(使う時に作り、そのときに組み合わせを確かめる)。
+組み立てたモデルの設定は、既定のサンプラーを `sampler` に持つ(登録の設定、または `None`)。モデル自身はそれを使わない。`dlmkit.samplers.default_sampler(model)` がそれを作る。プリセットは、再現する手法のサンプラーを入れる: `mdlm_config` は `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`、`sedd_config` は `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`、`elf_config` は `ELFSampler(32, gamma=1.5, guidance_scale=3.0)`(以前の実装の `mdlm_sampler`、`sedd_sampler`、`elf_sampler` の既定)。`llada_config` は `LLaDASampler()`、`dream_config` は `DreamSampler()`(配布元の生成のルーチンの既定。5 節)。どのプリセットも `sampler=` で替えられる。作ったモデルでは `model.config.sampler = to_config(sampler)` で替え、`save_pretrained` が保存する。設定に入れる形にしたのは、保存したモデルが「どう生成するか」を一緒に持てるようにするためで、サンプラーをモデルの子にはしない(サンプラーは重みを持たず、1つのモデルを何通りにも生成できるようにする)。設定の `sampler` は、組み立ての時には作らず、確かめない(使う時に作り、そのときに組み合わせを確かめる)。
 
 ### 1ステップの形の約束
 
@@ -351,7 +365,7 @@ Diffusers のスケジューラーとの橋渡し(1ステップのオブジェ�
 
 ## 5. 公開モデルの移植
 
-状態: ネットワーク、組み立てたモデル、読み込み、配布元のネットワークとの一致は実装済み(段 5)。配布元の生成のルーチンとトークン単位で一致する生成は未実装(段 3 のサンプラーの上で、後続の作業で行う)。以前の実装で検証した MDLM、SEDD、ELF-B の公開の重みは、3 節の `load_published` で読む
+状態: 実装済み(段 5。ネットワーク、組み立てたモデル、読み込み、配布元のネットワークとのロジットの一致、配布元の生成のルーチンとトークン単位で一致する生成)。以前の実装で検証した MDLM、SEDD、ELF-B の公開の重みは、3 節の `load_published` で読む
 
 ### 移植とは
 
@@ -430,7 +444,28 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### 生成
 
-配布元の生成のルーチンとトークン単位で一致する生成は、段 3 のサンプラーの上で、後続の作業で作る(未実装)。プリセットはまだ既定のサンプラー(`config.sampler`)を持たない。設計の検証の試作で分かった約束: Dream の配布元のルーチンは、`generation_config` を渡さないと transformers 4.46.2 の `GenerationConfig` の既定値から `top_k=50` を暗黙に使う。LLaDA のルーチンは信頼度を bf16 の softmax で求める。サンプラーの側でこれらを再現し、テストにする。
+2つのサンプラーが、配布元の生成のルーチンを再現する(`dlmkit.samplers.published`、1ステップの式は `dlmkit.functional.remasking`)。どちらもループを持つ形と1ステップの形(`LLaDAScheduler`、`DreamScheduler`)を持ち、汎用のループで回した結果はビット単位で一致する。乱数はすべて渡した生成器から引く(配布元のルーチンは torch の大域の生成器から引くが、同じ種の生成器で同じ順に引くので、同じ乱数になる)。
+
+`LLaDASampler` は、LLaDA の GitHub の `generate.py` の `generate` である。
+
+- 生成する位置を `block_length` のブロックに分けて前から埋める(既定は1つのブロック。短いブロックは LLaDA の半自己回帰の remasking)。ステップの数をブロックに均等に割り、各ブロックの初めのマスクの数を、そのステップに `n // steps` ずつ、最初の `n % steps` ステップに1つ多く配る。
+- 各ステップでモデルを1回呼び、ロジットに `temperature` の Gumbel の雑音を float64 で足した argmax を候補にする(温度 0 なら argmax)。確信度は、ロジットの型(bf16 のネットワークでは bf16)の softmax での候補の確率(`"low_confidence"`)か、一様乱数(`"random"`)で、今のブロックより後の位置は選ばない。各行で、確信度の高い順に配った数だけ明かす(行ごとの `torch.topk`)。
+- `cfg_scale` が正なら、バッチと、プロンプト(詰め物を含む)をマスクにした写しを1回の呼び出しで予測し、`u + (scale + 1)(c - u)` で合わせる。2倍のバッチを1回で呼ぶのは、2回に分けると行列積の核が変わり、ビット単位で一致しないからである。モデルを呼ぶ回数は `num_steps` のままである。
+- 再現しないもの: 特定のトークンのロジットを変える選択肢(`logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押し)と、`var_generate`。
+- 既定(`LLaDASampler()`、`llada_config` の既定のサンプラー)は `generate` の既定: 128 ステップ、1つのブロック、温度 0、`"low_confidence"`、ガイダンスなし。生成する長さはサンプラーではなく `seq_len` で決める(ルーチンの既定は 128 トークン)。
+
+`DreamSampler` は、Dream の重みのリポジトリの `generation_utils.py` の `diffusion_generate` である。
+
+- 時刻の格子は `linspace(1, eps, num_steps + 1)`(float32)で、各ステップは格子の1つ目の時刻でモデルを1回呼ぶ。
+- `algorithm="origin"`: 各マスクの位置を確率 `1 - s/t`(最後は 1)で明かし、トークンを引く。これは `alpha(t) = 1 - t`、この格子、`final_step="reveal"` の `MaskedAncestralSampler` と同じアルゴリズムだが、トークンの引き方(温度、top-p、top-k、ロジットの型の softmax、`Categorical` の検証)がルーチンのものなので、同じトークンにはならない。そのため既存のサンプラーに選択肢を足さず、別のサンプラーにした。
+- `"maskgit_plus"`、`"topk_margin"`、`"entropy"`: 各マスクの位置にトークンと確信度(確率、上位2つの確率の差、負のエントロピー)を求め、各行で `int(m (1 - s/t))`(最後のステップはすべて。`m` は行あたりのマスクの数の平均)の位置を、確信度の高い順に(`algorithm_temperature` が正なら確信度の softmax から引いて)明かす。
+- トークンの引き方: 温度で割り、top-p、top-k の順に絞り、ロジットの型で softmax をとる。温度が正なら `torch.distributions.Categorical` と同じく正規化し直して検証し、`torch.multinomial` で引く。配布元のルーチンは、この検証(または引くこと)が失敗すると、そのステップの全部の行で最も確率の高いトークンに切り替える。bf16 ではそれが時々起きる(参照の実行では、温度が正の約 560 ステップのうち 1 回)。サンプラーも同じにする。
+- 既定(`DreamSampler()`、`dream_config` の既定のサンプラー)は、`diffusion_generate` に生成の設定を渡さないときにルーチンが使う値である: 512 ステップ、`eps=1e-3`、`"origin"`、温度 1.0、`top_k=50`、top-p なし。ルーチンは設定をモデルの設定から作り(`DreamGenerationConfig.from_model_config`)、transformers 4.46.2 のモデルの設定が持っていた生成の古い既定値(`temperature=1.0`、`top_k=50`、`top_p=1.0`)がそこに入る。リポジトリの `generation_config.json` の `top_k: null` は、ルーチンが読まない。参照の実行で、ルーチンの実際の値を記録して確かめた。
+- ずらし: Dream の移植は、出力を位置に合わせてずらす(各行の最初の有効な位置は自分の出力。上の表)。ルーチンは全部の行を物理的な位置で1つずらすが、ルーチンが出力を読むのはプロンプトの後の位置だけなので、生成は同じになる。
+
+**パラメータ化とマスクのトークン。** 配布元のルーチンはどちらも、マスクのトークンを選ぶトークンから除かない(LLaDA は語彙全体の argmax、Dream は語彙全体の softmax から引く)。マスクのトークンを選んだ位置は、明かした扱いのままマスクで残り、後のステップの数はそれを補わない(マスクが残れば、後のステップで再び選ばれうる)。確率は語彙全体で正規化する。これは移植のプリセットの `SoftmaxParameterization`(マスクのトークンにも確率を置く)と合う。2つのサンプラーは、`zero_mask_probability` の保証を求めない(`ConfidenceUnmaskingSampler` の検査は変えない)。代わりに、ネットワークの生のロジットを予測の欄 `logits`(`Prediction.logits`、ネットワークの型のまま)として求める。ルーチンの出力は bf16 のロジットの上の計算(bf16 の softmax の同順位など)にビット単位で依り、float32 の `log_probs` からは再現できないからである。`SoftmaxParameterization` は、`log_probs` に加えて `logits` を出す(同じテンソルを渡すだけで、計算と記憶は増えない)。`logits` を出さないパラメータ化(SUBS など)のモデルは、2つのサンプラーが `IncompatibleComponentsError` で拒む。
+
+**一致。** 配布元のルーチンを、配布元のコードと固定した環境(ロジットの参照と同じ)で動かし、出したトークンを参照のファイル(`tests/models/ports/references/*.generation.json`、作り方は `generate_generation_references.py`)に置いた。LLaDA は 8 通り(ルーチンの既定、温度 0、ブロック、3 つの問いの左詰めのバッチ、温度 0.7 と 0.5、`"random"`、ガイダンス)、Dream は 8 通り(既定、3 つの確信度、左詰めのバッチ、温度 0.2 と top-p、`"origin"` の温度 0.2、`algorithm_temperature`)で、種のある実行は `torch.manual_seed` の後に呼んだ。印 `published_ports` のテスト(`tests/models/ports/test_published_generation.py`)が、移植の上のサンプラーで同じトークンになることを、ループの形と1ステップの形の両方で確かめる。GPU の bf16 で 16 通りすべてが一致した(`docs/validation.md`)。
 
 ### 移植の足し方
 
@@ -438,6 +473,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 2. transformers 本体のクラスで同じ数値になるなら、それを使う(Dream)。ならなければ、本体の部品で組める範囲を使って小さな子クラスを書く(LLaDA)。数値の約束は設定の欄にする。ネットワークの呼び方(3 節)を持たせ、`save_pretrained` が自分の名前で書くようにする(`OwnNamesOnSave`)。
 3. 公開の `config.json` を設定に写す関数と、名前の付け替えを `dlmkit.models.conversion` に書き、`PORTS` に名前、リポジトリ、リビジョン、トークナイザーのクラスを足す。プリセットを `dlmkit.models.presets` に足す。
 4. 配布元のロジットの参照を `generate_references.py` で作り(配布元の固定した環境、オフライン、認証情報なし)、印 `published_ports` のテストと、小さな乱数の設定の CI のテストを足す。
+5. 配布元の生成のルーチンを読み、既存のサンプラーで同じトークンになるか確かめる。ならなければ、1ステップの式を `dlmkit.functional` の純関数にし、ループを持つ形と1ステップの形のサンプラーを書く。ルーチンの出したトークンを `generate_generation_references.py` で記録し、一致をテストにする。既定のサンプラーを、ルーチンの既定にする。
 
 ## 6. データ
 

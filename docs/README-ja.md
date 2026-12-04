@@ -6,7 +6,7 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 
 ## 現在の状態
 
-プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。サンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)はモデルの外にあり、呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成する。どれも Diffusers のスケジューラーの形の1ステップの形を持ち、汎用のループがそれを回すと同じ結果になる。これらはすべて、以前の実装の出力とサンプルに CPU でビット単位で一致する。公開の LLaDA-8B と Dream-7B は、DLMKit が書いたネットワークの移植で読み込む(`load_published("llada-8b-instruct")`。remote code は使わない)。そのロジットは、固定した入力で配布元のネットワークとビット単位で一致する(GPU の bf16 と CPU の float32)。それらを追加学習するためのプリセットもある(`llada_config`、`dream_config`)。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。サンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)はモデルの外にあり、呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成する。どれも Diffusers のスケジューラーの形の1ステップの形を持ち、汎用のループがそれを回すと同じ結果になる。これらはすべて、以前の実装の出力とサンプルに CPU でビット単位で一致する。公開の LLaDA-8B と Dream-7B は、DLMKit が書いたネットワークの移植で読み込む(`load_published("llada-8b-instruct")`。remote code は使わない)。そのロジットは、固定した入力で配布元のネットワークとビット単位で一致する(GPU の bf16 と CPU の float32)。それらを追加学習するためのプリセットもある(`llada_config`、`dream_config`)。その既定のサンプラーは、配布元の生成のルーチンとトークン単位で同じ結果を出す。長さの違う問いのバッチは、トークナイザーの詰め物のマスク(`attention_mask`)とともにサンプリングする。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
 
 ```python
 import torch
@@ -92,6 +92,8 @@ tiny = llada_config(
     num_attention_heads=4,
     max_position_embeddings=64,
     mask_token_id=63,
+    pad_token_id=0,
+    eos_token_id=0,
 )
 model = DiffusionLMModel(tiny)
 loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
@@ -99,11 +101,45 @@ loss.backward()
 ```
 
 ```python downloads
-from dlmkit.models import load_published
+import torch
+from transformers import PreTrainedTokenizerFast
 
-# The published LLaDA-8B-Instruct weights, read by DLMKit's port of the
-# network (no remote code), at the revision the port was checked against.
-model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS
+from dlmkit.samplers import default_sampler
+
+# LLaDA-8B-Instruct, read by DLMKit's port of the network (no remote code).
+port = PORTS["llada-8b-instruct"]
+model = load_published("llada-8b-instruct", dtype=torch.bfloat16).to("cuda")
+tokenizer = PreTrainedTokenizerFast.from_pretrained(
+    port.repository, revision=port.revision, padding_side="left"
+)
+
+# The published chat template, applied by the transformers tokenizer.
+questions = ["What is the capital of France?", "Write a haiku about the sea."]
+texts = [
+    tokenizer.apply_chat_template(
+        [{"role": "user", "content": question}],
+        add_generation_prompt=True,
+        tokenize=False,
+    )
+    for question in questions
+]
+prompt = tokenizer(texts, add_special_tokens=False, padding=True, return_tensors="pt")
+
+# The default sampler reproduces LLaDA's own routine (128 steps, 128 tokens);
+# the padding of the shorter prompt is neither attended to nor generated.
+out = default_sampler(model).sample(
+    model,
+    prompt_ids=prompt["input_ids"],
+    attention_mask=prompt["attention_mask"],
+    seq_len=prompt["input_ids"].shape[1] + 128,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
+answers = tokenizer.batch_decode(
+    out.tokens[:, prompt["input_ids"].shape[1] :], skip_special_tokens=True
+)
+print(answers)
 ```
 
 ## 開発用のインストール
@@ -126,22 +162,13 @@ print(dlmkit.__version__)
 
 ## 予定している使い方
 
-次の例は、API のうちまだ実装していない部分(配布元のルーチンと確かめた、公開モデルでの生成、確かめた PEFT の使い方)の、目指す形を示す。名前と引数は変わりうる。
+次の例は、API のうちまだ実装していない部分(確かめた PEFT の使い方)の、目指す形を示す。名前と引数は変わりうる。
 
 ```python planned
 import torch
-from dlmkit import samplers
 from dlmkit.models import load_published
 
-# Load a published model: a DLMKit port of its network reads the published weights.
 model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
-sampler = samplers.ConfidenceUnmaskingSampler(num_steps=64)
-out = sampler.sample(
-    model,
-    prompt_ids=prompt_ids,
-    seq_len=192,
-    generator=torch.Generator().manual_seed(0),
-)
 
 # LoRA through PEFT, unchanged.
 from peft import LoraConfig, get_peft_model
