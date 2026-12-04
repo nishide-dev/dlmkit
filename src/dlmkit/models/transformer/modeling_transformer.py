@@ -1,0 +1,212 @@
+"""DLMKit's own Transformer network: time-conditioned and bidirectional.
+
+Design, implemented from the papers:
+
+- Positions: rotary position embedding (RoPE; Su et al., 2021), computed for
+  the actual sequence length on every call, the rotation in float32.
+- Time conditioning: sinusoidal features of ``1000 t`` (Vaswani et al., 2017;
+  as used for diffusion timesteps by Ho et al., 2020) through an MLP, then
+  adaLN-Zero (Peebles & Xie, 2023): every block regresses the shift and scale
+  of its layer norms and a gate on each residual branch from the time
+  embedding. The regressions start at zero, so a fresh block is the identity.
+- Normalization: pre-norm LayerNorm without learned affine parameters.
+- Around the backbone: a token embedding drawn from ``U(-1/sqrt(H),
+  1/sqrt(H))`` and a zero-initialised projection to the vocabulary, or linear
+  projections from and to the width of a continuous state.
+
+The network computes in the dtype of its parameters; the time features and
+the rotation are computed in float32 and rounded to it.
+"""
+
+import math
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor, nn
+
+from dlmkit.models._layers import ZeroLinear, bool_mask
+from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
+from dlmkit.models.transformer.configuration_transformer import TransformerConfig
+
+ROPE_BASE = 10_000.0
+# t in [0, 1] is scaled to the range of discrete diffusion timesteps (0..1000),
+# for which the sinusoidal frequencies below were designed.
+TIME_SCALE = 1000.0
+TIME_MAX_PERIOD = 10_000.0
+MLP_RATIO = 4
+NORM_EPS = 1e-6
+
+
+def _time_features(t: Tensor, dim: int) -> Tensor:
+    """Sinusoidal features of time, ``[B]`` -> ``[B, dim]`` float32."""
+    half = dim // 2
+    exponents = torch.arange(half, device=t.device, dtype=torch.float32) / half
+    freqs = torch.exp(-math.log(TIME_MAX_PERIOD) * exponents)
+    angles = TIME_SCALE * t.float().unsqueeze(-1) * freqs
+    return torch.cat([angles.cos(), angles.sin()], dim=-1)
+
+
+def _rotary_angles(length: int, head_dim: int, device: torch.device) -> Tensor:
+    """Rotation angles ``position * theta_i``, ``[L, head_dim / 2]`` float32."""
+    half = head_dim // 2
+    exponents = torch.arange(half, device=device, dtype=torch.float32) / half
+    inv_freq = ROPE_BASE**-exponents
+    positions = torch.arange(length, device=device, dtype=torch.float32)
+    return positions.unsqueeze(-1) * inv_freq
+
+
+def _apply_rotary(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
+    """Rotate the pairs ``(x[..., i], x[..., i + d/2])`` by the given angles,
+    in float32, and cast back."""
+    x1, x2 = x.float().chunk(2, dim=-1)
+    rotated = torch.cat([x1 * cos - x2 * sin, x1 * sin + x2 * cos], dim=-1)
+    return rotated.to(x.dtype)
+
+
+def _modulate(x: Tensor, shift: Tensor, scale: Tensor) -> Tensor:
+    return x * (1 + scale) + shift
+
+
+class TransformerBlock(nn.Module):
+    """A pre-norm Transformer block with adaLN-Zero time conditioning."""
+
+    def __init__(self, hidden_size: int, num_heads: int, dropout: float) -> None:
+        super().__init__()
+        self.num_heads = num_heads
+        self.dropout = dropout
+        self.attn_norm = nn.LayerNorm(
+            hidden_size, eps=NORM_EPS, elementwise_affine=False
+        )
+        self.qkv = nn.Linear(hidden_size, 3 * hidden_size)
+        self.attn_out = nn.Linear(hidden_size, hidden_size)
+        self.mlp_norm = nn.LayerNorm(
+            hidden_size, eps=NORM_EPS, elementwise_affine=False
+        )
+        self.mlp = nn.Sequential(
+            nn.Linear(hidden_size, MLP_RATIO * hidden_size),
+            nn.GELU(approximate="tanh"),
+            nn.Linear(MLP_RATIO * hidden_size, hidden_size),
+        )
+        self.residual_dropout = nn.Dropout(dropout)
+        self.modulation = ZeroLinear(hidden_size, 6 * hidden_size)
+
+    def forward(
+        self, h: Tensor, cond: Tensor, angles: Tensor, key_mask: Tensor | None
+    ) -> Tensor:
+        shift1, scale1, gate1, shift2, scale2, gate2 = (
+            self.modulation(cond).unsqueeze(1).chunk(6, dim=-1)
+        )
+        x = _modulate(self.attn_norm(h), shift1, scale1)
+        h = h + gate1 * self.residual_dropout(self._attention(x, angles, key_mask))
+        x = _modulate(self.mlp_norm(h), shift2, scale2)
+        return h + gate2 * self.residual_dropout(self.mlp(x))
+
+    def _attention(self, x: Tensor, angles: Tensor, key_mask: Tensor | None) -> Tensor:
+        batch, length, hidden = x.shape
+        head_dim = hidden // self.num_heads
+        qkv = self.qkv(x).view(batch, length, 3, self.num_heads, head_dim)
+        q, k, v = qkv.permute(2, 0, 3, 1, 4)  # each [B, heads, L, head_dim]
+        cos, sin = angles.cos(), angles.sin()
+        q, k = _apply_rotary(q, cos, sin), _apply_rotary(k, cos, sin)
+        out = F.scaled_dot_product_attention(
+            q,
+            k,
+            v,
+            attn_mask=key_mask,
+            dropout_p=self.dropout if self.training else 0.0,
+        )
+        return self.attn_out(out.transpose(1, 2).reshape(batch, length, hidden))
+
+
+class TransformerBackbone(nn.Module):
+    """The Transformer over hidden states: ``h`` ``[B, L, H]`` and the time
+    ``[B]`` (and a ``[B, L]`` bool validity mask) to ``[B, L, H]``.
+
+    Invalid positions are never attended to; their own outputs are
+    unspecified. Each sequence must have at least one valid position.
+    """
+
+    def __init__(
+        self, hidden_size: int, num_layers: int, num_heads: int, dropout: float
+    ) -> None:
+        super().__init__()
+        self.hidden_size = hidden_size
+        self.head_dim = hidden_size // num_heads
+        self.time_mlp = nn.Sequential(
+            nn.Linear(hidden_size, hidden_size),
+            nn.SiLU(),
+            nn.Linear(hidden_size, hidden_size),
+        )
+        self.blocks = nn.ModuleList(
+            TransformerBlock(hidden_size, num_heads, dropout) for _ in range(num_layers)
+        )
+        self.out_norm = nn.LayerNorm(
+            hidden_size, eps=NORM_EPS, elementwise_affine=False
+        )
+        self.out_modulation = ZeroLinear(hidden_size, 2 * hidden_size)
+
+    def forward(
+        self, h: Tensor, t: Tensor, attention_mask: Tensor | None = None
+    ) -> Tensor:
+        first = self.time_mlp[0]
+        assert isinstance(first, nn.Linear)
+        features = _time_features(t, self.hidden_size).to(first.weight.dtype)
+        # SiLU before every adaLN regression, as in DiT; computed once and shared.
+        cond = F.silu(self.time_mlp(features))
+        angles = _rotary_angles(h.shape[1], self.head_dim, h.device)
+        key_mask = None
+        if attention_mask is not None:
+            key_mask = attention_mask[:, None, None, :]  # [B, 1, 1, L]
+        for block in self.blocks:
+            h = block(h, cond, angles, key_mask)
+        shift, scale = self.out_modulation(cond).unsqueeze(1).chunk(2, dim=-1)
+        return _modulate(self.out_norm(h), shift, scale)
+
+
+class TransformerModel(BackboneNetwork):
+    """The Transformer network as a standalone ``PreTrainedModel``.
+
+    The same layers around the backbone as :class:`~dlmkit.models.DDiTModel`
+    (``embedding`` and ``head``, or ``in_proj`` and ``out_proj``); the call
+    is the networks' common one (see
+    :class:`~dlmkit.models.DiffusionNetwork`).
+    """
+
+    config_class = TransformerConfig
+    config: TransformerConfig
+    _no_split_modules = ["TransformerBlock"]  # noqa: RUF012 - transformers reads and replaces it
+
+    def __init__(self, config: TransformerConfig) -> None:
+        super().__init__(config)
+        self.backbone = TransformerBackbone(
+            config.hidden_size, config.num_layers, config.num_heads, config.dropout
+        )
+        self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
+        self.post_init()
+
+    def forward(
+        self,
+        input_ids: Tensor | None = None,
+        timesteps: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        *,
+        latents: Tensor | None = None,
+    ) -> NetworkOutput:
+        """Run the network.
+
+        Args:
+            input_ids: Tokens ``[B, L]``, for a network that reads tokens.
+            timesteps: The time input ``[B]``.
+            attention_mask: ``[B, L]``, true or 1 at valid positions.
+            latents: A continuous state ``[B, L, D]``, for a network that
+                reads continuous states.
+
+        Raises:
+            ValueError: If the state the network does not read is given, the
+                one it reads is missing, or ``timesteps`` is missing.
+        """
+        state = check_inputs(self, input_ids, latents)
+        if timesteps is None:
+            raise ValueError("TransformerModel needs timesteps")
+        logits = self.run_ends(state, timesteps, bool_mask(attention_mask))
+        return NetworkOutput(logits=logits)

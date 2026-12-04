@@ -1,0 +1,171 @@
+"""The configurations of the ELF network and the ELF representation."""
+
+import math
+from collections.abc import Mapping
+from typing import Any, ClassVar, SupportsFloat
+
+from transformers import PreTrainedConfig
+from transformers.models.t5.configuration_t5 import T5Config
+
+from dlmkit._validation import check_vocab_size, positive_int
+from dlmkit.models._config import check_heads
+
+T5_SMALL_SOURCE = "google-t5/t5-small"
+"""The Hub repository of the T5-small encoder that ELF-B embeds text with."""
+
+T5_SMALL_REVISION = "df1b051c49625cf57a3d0d8d3863ed4d13564fe4"
+"""The revision of ``T5_SMALL_SOURCE`` that ELF-B was checked with."""
+
+T5_SMALL_ENCODER: Mapping[str, Any] = {
+    "vocab_size": 32128,
+    "d_model": 512,
+    "d_kv": 64,
+    "d_ff": 2048,
+    "num_layers": 6,
+    "num_heads": 8,
+    "relative_attention_num_buckets": 32,
+    "dropout_rate": 0.1,
+    "layer_norm_epsilon": 1e-6,
+    "initializer_factor": 1.0,
+    "is_encoder_decoder": True,
+    "pad_token_id": 0,
+    "eos_token_id": 1,
+    "decoder_start_token_id": 0,
+}
+"""The structural fields of the configuration of ``T5_SMALL_SOURCE`` at
+``T5_SMALL_REVISION``; the fields for generation and the list of
+architectures are left out (the encoder does not read them)."""
+
+
+class ELFConfig(PreTrainedConfig):
+    """The configuration of :class:`~dlmkit.models.ELFModel`, the network of
+    Embedded Language Flows (Hu et al., 2026). The defaults are ELF-B's.
+
+    Args:
+        embedding_dim: Width ``D`` of the state (the encoder's width).
+        hidden_size: Width ``H`` of the backbone; divisible by ``num_heads``,
+            with an even per-head dimension.
+        num_layers: Number of blocks.
+        num_heads: Number of attention heads.
+        max_position_embeddings: The longest text, in positions, that the
+            rotation table covers. (Named as transformers' configurations
+            name this bound: transformers 5.26 refuses to save a model
+            configuration holding ``max_length``, which it reads as a
+            generation parameter.)
+        bottleneck_dim: Inner width of the input projection.
+        **kwargs: The arguments of ``PreTrainedConfig``.
+
+    Raises:
+        TypeError: If a width is not an integer.
+        ValueError: If a width is below 1, ``hidden_size`` is not divisible by
+            ``num_heads``, or the per-head dimension is odd.
+    """
+
+    model_type = "dlmkit_elf"
+    attribute_map: ClassVar[dict[str, str]] = {
+        "num_hidden_layers": "num_layers",
+        "num_attention_heads": "num_heads",
+    }
+
+    def __init__(
+        self,
+        embedding_dim: int = 512,
+        hidden_size: int = 768,
+        num_layers: int = 12,
+        num_heads: int = 12,
+        max_position_embeddings: int = 1024,
+        bottleneck_dim: int = 128,
+        **kwargs: Any,
+    ) -> None:
+        self.embedding_dim = positive_int("embedding_dim", embedding_dim)
+        self.hidden_size = positive_int("hidden_size", hidden_size)
+        self.num_layers = positive_int("num_layers", num_layers)
+        self.num_heads = positive_int("num_heads", num_heads)
+        check_heads(self.hidden_size, self.num_heads)
+        self.max_position_embeddings = positive_int(
+            "max_position_embeddings", max_position_embeddings
+        )
+        self.bottleneck_dim = positive_int("bottleneck_dim", bottleneck_dim)
+        kwargs.setdefault("tie_word_embeddings", False)
+        super().__init__(**kwargs)
+
+
+def _finite(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, SupportsFloat):
+        raise TypeError(f"{name} must be a real number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return number
+
+
+class ELFRepresentationConfig(PreTrainedConfig):
+    """The configuration of :class:`~dlmkit.models.ELFRepresentation`: a frozen
+    T5 encoder, a scalar normalisation and a learned unembedding.
+
+    The encoder is either part of the model's weights (``encoder_source``
+    ``None``: ``save_pretrained`` writes it and ``from_pretrained`` reads it)
+    or referenced: ``encoder_source`` names the pretrained T5 (a Hub
+    repository or a local directory) and ``encoder_revision`` its revision;
+    then the encoder's weights are not saved, and ``from_pretrained`` of the
+    composed model reads them from that source.
+
+    Args:
+        encoder: The T5 configuration of the encoder (a ``T5Config`` or the
+            contents of its ``config.json``); T5-small's by default.
+        vocab_size: Number of tokens of the unembedding (ELF-B: the 32,100
+            tokens of the T5 tokenizer, fewer than the encoder's 32,128 rows).
+        latent_mean: The scalar subtracted from the encoder's states.
+        latent_std: The positive scalar the result is divided by.
+        encoder_source: The pretrained encoder to read, or ``None``.
+        encoder_revision: The revision of ``encoder_source`` (a commit hash
+            pins the weights), or ``None`` for the default branch.
+        **kwargs: The arguments of ``PreTrainedConfig``.
+
+    Raises:
+        TypeError: If ``vocab_size`` is not an integer or a scalar is not a
+            real number.
+        ValueError: If ``vocab_size`` is below 2, a scalar is not finite,
+            ``latent_std`` is not positive, the encoder's configuration is not
+            a T5 one, or a revision is given without a source.
+    """
+
+    model_type = "dlmkit_elf_representation"
+    sub_configs = {"encoder": T5Config}  # noqa: RUF012 - read by transformers as given
+
+    def __init__(
+        self,
+        encoder: T5Config | Mapping[str, Any] | None = None,
+        vocab_size: int = 32100,
+        latent_mean: float = 0.0,
+        latent_std: float = 0.2,
+        encoder_source: str | None = None,
+        encoder_revision: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if encoder is None:
+            encoder = T5Config(**T5_SMALL_ENCODER)
+        elif isinstance(encoder, Mapping):
+            fields = dict(encoder)
+            model_type = fields.pop("model_type", "t5")
+            if model_type != "t5":
+                raise ValueError(
+                    f"the encoder must be a T5 configuration, got {model_type!r}"
+                )
+            encoder = T5Config(**fields)
+        elif not isinstance(encoder, T5Config):
+            raise ValueError(
+                f"the encoder must be a T5 configuration, got {type(encoder).__name__}"
+            )
+        if encoder_revision is not None and encoder_source is None:
+            raise ValueError("encoder_revision was given without encoder_source")
+        self.encoder = encoder
+        self.vocab_size = check_vocab_size(vocab_size)
+        self.latent_mean = _finite("latent_mean", latent_mean)
+        self.latent_std = _finite("latent_std", latent_std)
+        if self.latent_std <= 0:
+            raise ValueError(f"latent_std must be positive, got {latent_std!r}")
+        self.encoder_source = encoder_source
+        self.encoder_revision = encoder_revision
+        kwargs.setdefault("tie_word_embeddings", False)
+        super().__init__(**kwargs)
