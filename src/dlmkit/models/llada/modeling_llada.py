@@ -17,10 +17,14 @@ on it bit for bit in bfloat16:
   valid keys, float32's lowest value for padded ones), which each layer casts
   to the activations' dtype and clamps to that dtype's lowest finite value;
   without padding no mask is passed;
-- the attention calls may not use the backends listed in
-  ``sdpa_disabled_backends`` (the published network disables the
-  memory-efficient kernel for the whole process; the port does it only
-  inside its own attention calls, with ``torch.nn.attention.sdpa_kernel``).
+- with ``exact_attention_kernel`` (the default), the attention calls do not
+  use torch's memory-efficient backend. The published network disables it
+  for the whole process when it is built; the port sets torch's process-wide
+  backend flags with ``torch.nn.attention.sdpa_kernel`` for the duration of
+  each attention call and restores them afterwards. Other threads of the
+  process see the restricted setting during the call, so with the option on
+  the model must not run concurrently with other attention calls in the same
+  process. With the option off, the flags are never touched.
 """
 
 from typing import Any, ClassVar
@@ -35,7 +39,7 @@ from transformers.models.llama.modeling_llama import LlamaMLP, LlamaRMSNorm
 from dlmkit.models._layers import bool_mask
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._saving import OwnNamesOnSave
-from dlmkit.models.llada.configuration_llada import SDPA_BACKENDS, LLaDAConfig
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.types import DiffusionState
 
 
@@ -64,14 +68,14 @@ class LLaDAAttention(nn.Module):
             width, self.num_key_value_heads * self.head_dim, bias=False
         )
         self.o_proj = nn.Linear(self.num_heads * self.head_dim, width, bias=False)
-        disabled = set(config.sdpa_disabled_backends)
+        # Every backend but the memory-efficient one (and the ERROR value).
         self.backends: list[SDPBackend] | None = (
             [
-                SDPBackend.__members__[name]
-                for name in SDPA_BACKENDS
-                if name not in disabled
+                backend
+                for name, backend in SDPBackend.__members__.items()
+                if name not in ("ERROR", "EFFICIENT_ATTENTION")
             ]
-            if disabled
+            if config.exact_attention_kernel
             else None
         )
 
@@ -107,6 +111,7 @@ class LLaDAAttention(nn.Module):
         if self.backends is None:
             out = F.scaled_dot_product_attention(q, k, v, attn_mask=bias)
         else:
+            # Process-wide flags, set for this call and restored after it.
             with sdpa_kernel(self.backends):
                 out = F.scaled_dot_product_attention(q, k, v, attn_mask=bias)
         out = out.transpose(1, 2).contiguous().view(batch, length, width)
@@ -248,9 +253,9 @@ class LLaDAModel(OwnNamesOnSave):
         valid = bool_mask(attention_mask)
         bias = None
         if valid is not None and not bool(valid.all()):
+            # A key bias [B, 1, 1, L], broadcast over the queries.
             keys = valid.to(torch.float).view(batch, 1, 1, length)
             bias = (1.0 - keys) * torch.finfo(torch.float).min
-            bias = torch.zeros(1, 1, length, length, device=bias.device) + bias
         for layer in self.model.layers:
             hidden = layer(hidden, sin, cos, bias)
         return NetworkOutput(logits=self.lm_head(self.model.norm(hidden)))

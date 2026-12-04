@@ -45,20 +45,33 @@ VOCAB = 64
 MASK = 63
 
 # The published config.json of LLaDA-8B (Base and Instruct have the same) and
-# of Dream-7B (likewise), the fields that describe the network.
+# of Dream-7B (likewise, but for Instruct's _name_or_path).
 LLADA_8B_PUBLISHED: dict[str, Any] = {
     "activation_type": "silu",
     "alibi": False,
+    "alibi_bias_max": 8.0,
+    "architectures": ["LLaDAModelLM"],
+    "attention_dropout": 0.0,
     "attention_layer_norm": False,
+    "attention_layer_norm_with_affine": True,
+    "auto_map": {
+        "AutoConfig": "configuration_llada.LLaDAConfig",
+        "AutoModelForCausalLM": "modeling_llada.LLaDAModelLM",
+        "AutoModel": "modeling_llada.LLaDAModelLM",
+    },
     "bias_for_layer_norm": False,
     "block_group_size": 1,
     "block_type": "llama",
     "d_model": 4096,
+    "embedding_dropout": 0.0,
     "embedding_size": 126464,
     "eos_token_id": 126081,
     "flash_attention": False,
     "include_bias": False,
     "include_qkv_bias": False,
+    "init_cutoff_factor": None,
+    "init_device": "meta",
+    "init_fn": "mitchell",
     "init_std": 0.02,
     "input_emb_norm": False,
     "layer_norm_type": "rms",
@@ -73,15 +86,25 @@ LLADA_8B_PUBLISHED: dict[str, Any] = {
     "n_kv_heads": 32,
     "n_layers": 32,
     "pad_token_id": 126081,
+    "precision": "amp_bf16",
+    "residual_dropout": 0.0,
     "rms_norm_eps": 1e-05,
     "rope": True,
     "rope_full_precision": True,
     "rope_theta": 500000.0,
     "scale_logits": False,
+    "transformers_version": "4.46.3",
+    "use_cache": False,
     "vocab_size": 126464,
     "weight_tying": False,
 }
 DREAM_7B_PUBLISHED: dict[str, Any] = {
+    "architectures": ["DreamModel"],
+    "attention_dropout": 0.0,
+    "auto_map": {
+        "AutoConfig": "configuration_dream.DreamConfig",
+        "AutoModel": "modeling_dream.DreamModel",
+    },
     "bos_token_id": 151643,
     "eos_token_id": 151643,
     "hidden_act": "silu",
@@ -101,6 +124,9 @@ DREAM_7B_PUBLISHED: dict[str, Any] = {
     "rope_theta": 1000000.0,
     "sliding_window": None,
     "tie_word_embeddings": False,
+    "torch_dtype": "bfloat16",
+    "transformers_version": "4.46.2",
+    "use_cache": True,
     "use_mrope": False,
     "use_sliding_window": False,
     "vocab_size": 152064,
@@ -234,10 +260,9 @@ def test_padded_positions_do_not_reach_the_valid_ones(name: str) -> None:
         logits = network(input_ids=tokens, attention_mask=valid).logits
         again = network(input_ids=other, attention_mask=valid.long()).logits
         unpadded = network(input_ids=tokens[:1]).logits
-    # Dream's outputs are shifted: position i holds the network's output at
-    # i - 1, so the first valid output position is one later.
-    first = 4 if name == "llada" else 5
-    assert torch.equal(logits[1, first:], again[1, first:])
+    # Every valid position, the first one of the padded row included (Dream
+    # keeps the network's own output there instead of a padded query's).
+    assert torch.equal(logits[1, 4:], again[1, 4:])
     assert torch.isfinite(logits).all()
     # A row without padding is computed as without a mask (up to the
     # attention kernel, which may differ with a mask).
@@ -255,7 +280,86 @@ def test_dream_counts_positions_from_the_first_valid_token() -> None:
     # The valid tokens get the positions 0 .. 7 as without padding; only the
     # sums inside the attention over more (masked) keys may differ in the
     # last bits.
-    torch.testing.assert_close(left_padded[:, 4:], alone[:, 1:], rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(left_padded[:, 3:], alone, rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize("name", list(PORT_NETWORKS))
+def test_a_left_padded_row_gives_the_logits_of_the_sequence_alone(name: str) -> None:
+    network = _network(name)
+    tokens = _tokens(batch=2, length=10)
+    # Row 1 is row 0's last seven tokens, left-padded with three tokens that
+    # differ from row 0's first three.
+    padded = tokens.clone()
+    padded[1, 3:] = tokens[0, 3:]
+    padded[1, :3] = (tokens[0, :3] + 5) % MASK
+    valid = torch.ones(2, 10, dtype=torch.bool)
+    valid[1, :3] = False
+    with torch.no_grad():
+        batch = network(input_ids=padded, attention_mask=valid).logits
+        alone = network(input_ids=tokens[:1, 3:]).logits
+    torch.testing.assert_close(batch[1, 3:], alone[0], rtol=1e-5, atol=1e-5)
+
+
+def test_dream_keeps_each_rows_first_valid_output() -> None:
+    torch.manual_seed(0)
+    network = DreamModel(_dream()).eval()
+    tokens = _tokens()
+    valid = torch.ones(2, 12, dtype=torch.bool)
+    valid[1, :4] = False
+    with torch.no_grad():
+        shifted = network(input_ids=tokens, attention_mask=valid).logits
+        network.config.shift_logits = False
+        raw = network(input_ids=tokens, attention_mask=valid).logits
+    # Row 0 has no padding: position 0 keeps its own output, the rest are
+    # shifted by one. Row 1: its first valid position (4) keeps its own
+    # output, the later ones are shifted.
+    assert torch.equal(shifted[0, 0], raw[0, 0])
+    assert torch.equal(shifted[0, 1:], raw[0, :-1])
+    assert torch.equal(shifted[1, 4], raw[1, 4])
+    assert torch.equal(shifted[1, 5:], raw[1, 4:-1])
+
+
+@pytest.mark.parametrize("preset", [llada_config, dream_config])
+def test_a_left_padded_prompt_completion_batch_trains(
+    preset: Callable[..., Any],
+) -> None:
+    network = _llada() if preset is llada_config else _dream()
+    model = DiffusionLMModel(preset(network=network))
+    tokens = _tokens(batch=2, length=12)
+    valid = torch.ones(2, 12, dtype=torch.bool)
+    valid[1, :4] = False
+    labels = tokens.clone()
+    labels[~valid] = -100
+    labels[0, :3] = -100
+    labels[1, 4:6] = -100
+    seen: dict[str, Tensor] = {}
+    model.network.register_forward_hook(
+        lambda module, args, kwargs, output: seen.update(noisy=kwargs["input_ids"]),
+        with_kwargs=True,
+    )
+    out = model(
+        input_ids=tokens,
+        attention_mask=valid,
+        labels=labels,
+        generator=torch.Generator().manual_seed(0),
+    )
+    out.loss.backward()
+    assert math.isfinite(out.loss.item())
+    # Padding and prompts stay clean.
+    clean = ~valid | (labels == -100)
+    assert torch.equal(seen["noisy"][clean], tokens[clean])
+    # A target at the first valid position of the padded row is predicted
+    # from the row's own output there.
+    state_t = torch.full((2,), 0.5)
+    noisy = tokens.clone()
+    noisy[1, 4] = MASK
+    with torch.no_grad():
+        batch = model(input_ids=noisy, attention_mask=valid, timesteps=state_t)
+        alone = model(input_ids=noisy[1:, 4:], timesteps=state_t[:1])
+    assert batch.log_probs is not None and alone.log_probs is not None
+    torch.testing.assert_close(
+        batch.log_probs[1, 4:], alone.log_probs[0], rtol=1e-5, atol=1e-5
+    )
 
 
 def test_dream_shifts_its_outputs_to_their_positions() -> None:
@@ -320,29 +424,61 @@ def test_llada_rotates_in_float32_with_bf16_parameters() -> None:
     assert torch.equal(attention.rotate(x, sin, cos), rounded)
 
 
-@pytest.mark.parametrize(
-    ("disabled", "inside"), [(["EFFICIENT_ATTENTION"], False), ([], True)]
-)
-def test_the_attention_backends_are_restricted_inside_the_network_only(
-    monkeypatch: pytest.MonkeyPatch, disabled: list[str], inside: bool
+def _flags() -> tuple[bool, ...]:
+    return (
+        torch.backends.cuda.flash_sdp_enabled(),
+        torch.backends.cuda.mem_efficient_sdp_enabled(),
+        torch.backends.cuda.math_sdp_enabled(),
+        torch.backends.cuda.cudnn_sdp_enabled(),
+    )
+
+
+def test_the_exact_kernel_excludes_the_memory_efficient_backend_and_restores_the_flags(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    network = LLaDAModel(_llada(sdpa_disabled_backends=disabled)).eval()
-    seen: list[bool] = []
+    # Sequential calls only: the flags are process-wide while an attention
+    # call runs (other threads would see them), and restored after it.
+    network = LLaDAModel(_llada()).eval()
+    assert network.config.exact_attention_kernel
+    seen: list[tuple[bool, ...]] = []
     attention = F.scaled_dot_product_attention
 
     def recording(*args: Any, **kwargs: Any) -> Tensor:
-        seen.append(torch.backends.cuda.mem_efficient_sdp_enabled())
+        seen.append(_flags())
         return attention(*args, **kwargs)
 
     monkeypatch.setattr(F, "scaled_dot_product_attention", recording)
-    assert torch.backends.cuda.mem_efficient_sdp_enabled()
+    before = _flags()
+    assert before == (True, True, True, True)
     with torch.no_grad():
         network(input_ids=_tokens())
-    assert seen == [inside] * network.config.num_hidden_layers
-    # The process-wide setting is untouched afterwards.
-    assert torch.backends.cuda.mem_efficient_sdp_enabled()
-    assert torch.backends.cuda.flash_sdp_enabled()
-    assert torch.backends.cuda.math_sdp_enabled()
+    assert seen == [(True, False, True, True)] * network.config.num_hidden_layers
+    assert _flags() == before
+
+
+def test_without_the_exact_kernel_the_flags_are_never_touched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dlmkit.models.llada import modeling_llada
+
+    network = LLaDAModel(_llada(exact_attention_kernel=False)).eval()
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("sdpa_kernel was called")
+
+    monkeypatch.setattr(modeling_llada, "sdpa_kernel", refuse)
+    seen: list[tuple[bool, ...]] = []
+    attention = F.scaled_dot_product_attention
+
+    def recording(*args: Any, **kwargs: Any) -> Tensor:
+        seen.append(_flags())
+        return attention(*args, **kwargs)
+
+    monkeypatch.setattr(F, "scaled_dot_product_attention", recording)
+    before = _flags()
+    with torch.no_grad():
+        network(input_ids=_tokens())
+    assert seen == [before] * network.config.num_hidden_layers
 
 
 def test_llada_turns_key_padding_into_an_additive_bias(
@@ -365,7 +501,8 @@ def test_llada_turns_key_padding_into_an_additive_bias(
         network(input_ids=_tokens(), attention_mask=valid)
     bias = masks[-1]
     assert bias is not None and bias.dtype == torch.bfloat16
-    assert bias.shape == (2, 1, 12, 12)
+    # A key bias, broadcast over the queries.
+    assert bias.shape == (2, 1, 1, 12)
     lowest = torch.finfo(torch.bfloat16).min
     assert bool((bias[1, :, :, :4] == lowest).all())
     assert bool((bias[1, :, :, 4:] == 0).all()) and bool((bias[0] == 0).all())
@@ -377,7 +514,7 @@ def test_llada_turns_key_padding_into_an_additive_bias(
         ({"hidden_size": 30}, "even per-head dimension"),
         ({"num_key_value_heads": 3}, "must divide"),
         ({"mask_token_id": VOCAB}, "mask_token_id"),
-        ({"sdpa_disabled_backends": ["NO_SUCH"]}, "unknown attention backends"),
+        ({"exact_attention_kernel": 1}, "exact_attention_kernel"),
         ({"rope_theta": 0.0}, "rope_theta"),
     ],
 )
@@ -392,7 +529,7 @@ def test_llada_configuration_rejects_bad_values(
         "num_attention_heads": 4,
         "mask_token_id": MASK,
     }
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises((TypeError, ValueError), match=message):
         LLaDAConfig(**{**sizes, **options})
 
 
@@ -558,6 +695,12 @@ def test_a_checkpoint_with_an_unknown_tensor_is_refused(
         (llada_config_from_published, LLADA_8B_PUBLISHED, "block_type", "sequential"),
         (dream_config_from_published, DREAM_7B_PUBLISHED, "use_sliding_window", True),
         (dream_config_from_published, DREAM_7B_PUBLISHED, "rope_scaling", {"x": 1}),
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "attention_dropout", 0.1),
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "residual_dropout", 0.1),
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "embedding_dropout", 0.1),
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "clip_qkv", 8.0),
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "new_option", 1),
+        (dream_config_from_published, DREAM_7B_PUBLISHED, "new_option", 1),
     ],
 )
 def test_unsupported_published_options_are_refused(
@@ -568,6 +711,45 @@ def test_unsupported_published_options_are_refused(
 ) -> None:
     with pytest.raises(ValueError, match=key):
         convert({**published, key: value})
+
+
+def test_the_converters_read_what_the_ports_implement() -> None:
+    llada = llada_config_from_published(LLADA_8B_PUBLISHED)
+    assert (llada.hidden_size, llada.num_hidden_layers, llada.vocab_size) == (
+        4096,
+        32,
+        126464,
+    )
+    # Dream's attention dropout is implemented by transformers' Qwen2.
+    dream = dream_config_from_published(
+        {**DREAM_7B_PUBLISHED, "attention_dropout": 0.1}
+    )
+    assert dream.attention_dropout == 0.1
+    # Fields that do not change the network are accepted and ignored.
+    for convert, published, key, value in (
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "precision", "fp32"),
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "init_fn", "normal"),
+        (llada_config_from_published, LLADA_8B_PUBLISHED, "flash_attention", True),
+        (dream_config_from_published, DREAM_7B_PUBLISHED, "torch_dtype", "float32"),
+        (dream_config_from_published, DREAM_7B_PUBLISHED, "use_cache", True),
+    ):
+        convert({**published, key: value})
+
+
+def test_the_real_weight_tests_fail_for_a_missing_model_once_configured(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tests.models.ports.test_published_ports import WEIGHTS_VARIABLE, _weights
+
+    monkeypatch.delenv(WEIGHTS_VARIABLE, raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        _weights("llada-8b-instruct")
+    monkeypatch.setenv(WEIGHTS_VARIABLE, str(tmp_path))
+    with pytest.raises(pytest.fail.Exception, match="llada-8b-instruct"):
+        _weights("llada-8b-instruct")
+    (tmp_path / "llada-8b-instruct").mkdir()
+    (tmp_path / "llada-8b-instruct" / "config.json").write_text("{}")
+    assert _weights("llada-8b-instruct") == tmp_path / "llada-8b-instruct"
 
 
 def test_without_weights_the_checked_revision_is_downloaded(

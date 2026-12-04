@@ -2,16 +2,11 @@
 
 import math
 import operator
-from collections.abc import Sequence
 from typing import Any, SupportsFloat, SupportsIndex
 
-from torch.nn.attention import SDPBackend
 from transformers import PreTrainedConfig
 
 from dlmkit._validation import check_vocab_size, positive_int
-
-SDPA_BACKENDS = tuple(name for name in SDPBackend.__members__ if name != "ERROR")
-"""The names of torch's scaled-dot-product attention backends."""
 
 
 def _positive_float(name: str, value: object) -> float:
@@ -56,13 +51,19 @@ class LLaDAConfig(PreTrainedConfig):
         rope_full_precision: Rotate queries and keys in float32 and return to
             their dtype (the publishers' setting); if False, rotate in their
             dtype with the table rounded to it.
-        sdpa_disabled_backends: Names of torch's attention backends
-            (``torch.nn.attention.SDPBackend``) that the network's attention
-            calls may not use. The publishers' network disables the
-            memory-efficient kernel for the whole process when it is built;
-            the port applies the same restriction inside its own attention
-            calls only (``torch.nn.attention.sdpa_kernel``). Empty: no
-            restriction.
+        exact_attention_kernel: Exclude torch's memory-efficient attention
+            backend from the network's attention calls, as the publishers'
+            network does (it disables that backend for the whole process when
+            it is built). With padding, another backend is otherwise chosen
+            and the bfloat16 logits differ from the publishers' in the last
+            bits. The port sets torch's process-wide backend flags with
+            ``torch.nn.attention.sdpa_kernel`` for the duration of each
+            attention call and restores them afterwards; meanwhile other
+            threads of the process see the restricted setting, so with this
+            option the model must not run concurrently with other attention
+            calls in the same process. False: the attention calls leave the
+            flags alone (results may differ from the publishers' in the last
+            bits).
         initializer_range: Standard deviation of the initial weights.
         **kwargs: The arguments of ``PreTrainedConfig`` (``pad_token_id`` and
             ``eos_token_id`` default to the published 126081).
@@ -70,8 +71,7 @@ class LLaDAConfig(PreTrainedConfig):
     Raises:
         TypeError: If a size is not an integer or a real number.
         ValueError: If a size is out of range, the heads do not divide the
-            widths, the mask token is outside the vocabulary, or a backend
-            name is unknown.
+            widths, or the mask token is outside the vocabulary.
     """
 
     model_type = "dlmkit_llada"
@@ -92,7 +92,7 @@ class LLaDAConfig(PreTrainedConfig):
         max_position_embeddings: int = 4096,
         mask_token_id: int = 126336,
         rope_full_precision: bool = True,
-        sdpa_disabled_backends: Sequence[str] = ("EFFICIENT_ATTENTION",),
+        exact_attention_kernel: bool = True,
         initializer_range: float = 0.02,
         **kwargs: Any,
     ) -> None:
@@ -138,15 +138,11 @@ class LLaDAConfig(PreTrainedConfig):
                 f"rope_full_precision must be a bool, got {rope_full_precision!r}"
             )
         self.rope_full_precision = rope_full_precision
-        if isinstance(sdpa_disabled_backends, str):
-            raise TypeError("sdpa_disabled_backends must be a sequence of names")
-        disabled = list(sdpa_disabled_backends)
-        unknown = [name for name in disabled if name not in SDPA_BACKENDS]
-        if unknown:
-            raise ValueError(
-                f"unknown attention backends {unknown}; known: {list(SDPA_BACKENDS)}"
+        if not isinstance(exact_attention_kernel, bool):
+            raise TypeError(
+                f"exact_attention_kernel must be a bool, got {exact_attention_kernel!r}"
             )
-        self.sdpa_disabled_backends = disabled
+        self.exact_attention_kernel = exact_attention_kernel
         self.initializer_range = _positive_float("initializer_range", initializer_range)
         kwargs.setdefault("tie_word_embeddings", False)
         kwargs.setdefault("pad_token_id", 126081)
