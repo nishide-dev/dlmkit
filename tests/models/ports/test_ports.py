@@ -822,6 +822,9 @@ def test_the_presets_have_the_published_structure() -> None:
             ).to_config()
         )
         assert config.time_input == "t"
+        # No default sampler until one is checked against the publishers'
+        # generation routine.
+        assert config.sampler is None
 
 
 def test_the_fine_tuning_loss_is_llada_s() -> None:

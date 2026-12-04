@@ -57,6 +57,7 @@ class DiffusionLMConfig(PreTrainedConfig):
                       "schedule": {"type": "log_linear", "eps": 0.001}},
           "parameterization": {"type": "subs"},
           "objective": {"type": "mdlm", "time_sampler": {...}},
+          "sampler": {"type": "masked_ancestral", "time_grid": {...}, ...},
           "time_input": "t"
         }
 
@@ -69,6 +70,10 @@ class DiffusionLMConfig(PreTrainedConfig):
         objective: The objective.
         representation: The representation's configuration, or ``None`` for
             a model whose process runs on tokens.
+        sampler: The default sampler (a registered sampler or its
+            configuration), or ``None``. The model does not use it;
+            :func:`dlmkit.samplers.default_sampler` builds it, so that a
+            preset or a saved model names how it is sampled.
         time_input: What the network is conditioned on: ``"t"``, the time
             itself, or ``"total_noise"``, the total noise level
             ``-log alpha_t`` of the discrete family (SEDD's conditioning;
@@ -98,6 +103,7 @@ class DiffusionLMConfig(PreTrainedConfig):
         objective: object = None,
         representation: PreTrainedConfig | Mapping[str, Any] | None = None,
         time_input: str = "t",
+        sampler: object = None,
         **kwargs: Any,
     ) -> None:
         if time_input not in TIME_INPUTS:
@@ -109,5 +115,6 @@ class DiffusionLMConfig(PreTrainedConfig):
         self.process = _component_config(process, "process")
         self.parameterization = _component_config(parameterization, "parameterization")
         self.objective = _component_config(objective, "objective")
+        self.sampler = _component_config(sampler, "sampler")
         self.time_input = time_input
         super().__init__(**kwargs)

@@ -100,6 +100,13 @@ _BUILTIN_NAMES = {
     "score_entropy": "dlmkit.objectives",
     "gaussian_x0": "dlmkit.objectives",
     "elf": "dlmkit.objectives",
+    "masked_ancestral": "dlmkit.samplers",
+    "confidence_unmasking": "dlmkit.samplers",
+    "interpolating_ancestral": "dlmkit.samplers",
+    "analytic_score": "dlmkit.samplers",
+    "gaussian_ancestral": "dlmkit.samplers",
+    "gaussian_ode": "dlmkit.samplers",
+    "elf_sampler": "dlmkit.samplers",
 }
 """The built-in names, each with the subpackage whose import registers it."""
 

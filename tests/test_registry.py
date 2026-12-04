@@ -42,6 +42,16 @@ from dlmkit.processes import (
     UniformDiffusion,
 )
 from dlmkit.registry import ComponentConfigError, from_config, register, to_config
+from dlmkit.samplers import (
+    AnalyticScoreSampler,
+    ConfidenceUnmaskingSampler,
+    ELFSampler,
+    GaussianAncestralSampler,
+    GaussianODESampler,
+    InterpolatingAncestralSampler,
+    MaskedAncestralSampler,
+    Sampler,
+)
 from dlmkit.schedules import (
     CosineGaussianSchedule,
     DiscreteTimeSampler,
@@ -100,6 +110,23 @@ def _built_in_examples() -> dict[str, object]:
         ),
         "gaussian_x0": GaussianX0Objective(0.5, weighting="velocity"),
         "elf": ELFObjective(decode_probability=0.5, mask_padding_in_denoiser=False),
+        "masked_ancestral": MaskedAncestralSampler(
+            LinearTimeGrid(4, t_end=0.01), sampling_dtype="float64", final_step="argmax"
+        ),
+        "confidence_unmasking": ConfidenceUnmaskingSampler(3),
+        "interpolating_ancestral": InterpolatingAncestralSampler(
+            LinearTimeGrid(4, t_end=0.0)
+        ),
+        "analytic_score": AnalyticScoreSampler(
+            LinearTimeGrid(4, t_end=1e-5),
+            sampling_dtype="float32",
+            final_step="denoise",
+        ),
+        "gaussian_ancestral": GaussianAncestralSampler(
+            LinearTimeGrid(4), float64_posterior=True
+        ),
+        "gaussian_ode": GaussianODESampler(LinearTimeGrid(4, t_end=0.0), method="heun"),
+        "elf_sampler": ELFSampler(4, gamma=1.0, guidance_scale=2.0),
     }
 
 
@@ -291,7 +318,16 @@ def _behaviour(component: object) -> list[Tensor]:
     return _objective_values(component)
 
 
-@pytest.mark.parametrize("name", sorted(_built_in_examples()))
+@pytest.mark.parametrize(
+    "name",
+    # A sampler's behaviour needs a model; tests/samplers/test_samplers.py
+    # samples with a rebuilt sampler.
+    sorted(
+        name
+        for name, component in _built_in_examples().items()
+        if not isinstance(component, Sampler)
+    ),
+)
 def test_the_rebuilt_component_behaves_like_the_original(name: str) -> None:
     component = _built_in_examples()[name]
     rebuilt = _round_trip(component)

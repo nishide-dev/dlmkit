@@ -40,9 +40,16 @@ from dlmkit.parameterizations import (
     X0Prediction,
 )
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
+from dlmkit.samplers import (
+    AnalyticScoreSampler,
+    ELFSampler,
+    MaskedAncestralSampler,
+    Sampler,
+)
 from dlmkit.schedules import (
     InterpolatingSchedule,
     LinearGaussianSchedule,
+    LinearTimeGrid,
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
@@ -92,6 +99,7 @@ def mdlm_config(
     network: PreTrainedConfig | None = None,
     schedule: InterpolatingSchedule | None = None,
     objective: Objective | None = None,
+    sampler: Sampler | None = None,
     **network_options: Any,
 ) -> DiffusionLMConfig:
     """MDLM (Sahoo et al., 2024): masked diffusion, SUBS, the MDLM objective.
@@ -102,7 +110,11 @@ def mdlm_config(
     eps=1e-3), mask_token_id=50257)``, ``SUBSParameterization()`` and
     ``MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))``
     (times drawn independently within ordered strata, the reference
-    implementation's way).
+    implementation's way). The default sampler (``config.sampler``) is
+    ``MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5),
+    final_step="argmax")``: the reference implementation's 1,000 updates over
+    ``linspace(1, 1e-5, 1001)``, then the argmax of one more prediction for
+    the masks left (1,001 model calls).
 
     Args:
         vocab_size: Number of token ids, the mask included; by default the
@@ -112,6 +124,7 @@ def mdlm_config(
             vocabulary must hold the mask token).
         schedule: Another schedule of the masked process.
         objective: Another objective.
+        sampler: Another default sampler.
         **network_options: Arguments of ``DDiTConfig`` that replace the
             preset's (``hidden_size``, ``num_layers``, ``dropout``, ...).
 
@@ -140,6 +153,13 @@ def mdlm_config(
             if objective is None
             else objective
         ),
+        sampler=(
+            MaskedAncestralSampler(
+                LinearTimeGrid(1000, t_end=1e-5), final_step="argmax"
+            )
+            if sampler is None
+            else sampler
+        ),
     )
 
 
@@ -150,6 +170,7 @@ def sedd_config(
     network: PreTrainedConfig | None = None,
     schedule: InterpolatingSchedule | None = None,
     objective: Objective | None = None,
+    sampler: Sampler | None = None,
     **network_options: Any,
 ) -> DiffusionLMConfig:
     """SEDD (Lou et al., 2024): score entropy on a log-score that the network
@@ -164,7 +185,12 @@ def sedd_config(
     ``LogScoreParameterization(scale_by_noise=True)`` and
     ``ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False),
     score_from="log_score")`` (independent uniform times, the reference
-    implementation's way).
+    implementation's way). The default sampler (``config.sampler``) is
+    ``AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5),
+    final_step="denoise")``: the reference implementation's 1,024 analytic
+    updates over ``linspace(1, 1e-5, 1025)`` and a final denoising step (1,025
+    model calls); ``sedd-noeos-owt`` publishes no sampling settings of its
+    own, and gets the same.
 
     With ``graph="uniform"``: uniform diffusion over the whole vocabulary
     (``UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), vocab_size)``,
@@ -178,6 +204,7 @@ def sedd_config(
         network: Another network configuration in place of the DDiT.
         schedule: Another schedule of the process.
         objective: Another objective.
+        sampler: Another default sampler.
         **network_options: Arguments of ``DDiTConfig`` that replace the
             preset's.
 
@@ -219,6 +246,11 @@ def sedd_config(
             if objective is None
             else objective
         ),
+        sampler=(
+            AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")
+            if sampler is None
+            else sampler
+        ),
         time_input="total_noise",
     )
 
@@ -252,6 +284,7 @@ def elf_config(
     allow_random_encoder: bool = False,
     network: ELFConfig | None = None,
     objective: Objective | None = None,
+    sampler: Sampler | None = None,
     **network_options: Any,
 ) -> DiffusionLMConfig:
     """ELF (Hu et al., 2026): a flow in a frozen T5 encoder's space, with a
@@ -269,7 +302,10 @@ def elf_config(
     - process: ``GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))``;
     - parameterization: ``X0Prediction()``;
     - objective: ``ELFObjective`` with the published training's values and
-      ``mask_padding_in_denoiser=False``.
+      ``mask_padding_in_denoiser=False``;
+    - default sampler (``config.sampler``): ``ELFSampler(32, gamma=1.5,
+      guidance_scale=3.0)``, the publishers' unconditional 32-step stochastic
+      configuration (their 64-step one uses ``gamma=1.0``).
 
     Args:
         encoder: Another T5 configuration of the encoder. Then the encoder is
@@ -286,6 +322,7 @@ def elf_config(
         network: Another ``ELFConfig``; its ``embedding_dim`` must be the
             encoder's width.
         objective: Another objective.
+        sampler: Another default sampler.
         **network_options: Arguments of ``ELFConfig`` that replace the
             preset's (``hidden_size``, ``num_layers``, ``num_heads``,
             ``max_position_embeddings``, ``bottleneck_dim``).
@@ -321,11 +358,16 @@ def elf_config(
         process=GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
         parameterization=X0Prediction(),
         objective=_elf_objective() if objective is None else objective,
+        sampler=(
+            ELFSampler(32, gamma=1.5, guidance_scale=3.0)
+            if sampler is None
+            else sampler
+        ),
     )
 
 
 def _masked_diffusion_fine_tuning(
-    network: PreTrainedConfig, objective: Objective | None
+    network: PreTrainedConfig, objective: Objective | None, sampler: Sampler | None
 ) -> DiffusionLMConfig:
     # The loss of LLaDA's pre-training and fine-tuning (Nie et al., 2025,
     # eq. 3 and the published training guidelines): a mask ratio ``p`` drawn
@@ -346,6 +388,7 @@ def _masked_diffusion_fine_tuning(
             if objective is None
             else objective
         ),
+        sampler=sampler,
     )
 
 
@@ -353,6 +396,7 @@ def llada_config(
     *,
     network: LLaDAConfig | None = None,
     objective: Objective | None = None,
+    sampler: Sampler | None = None,
     **network_options: Any,
 ) -> DiffusionLMConfig:
     """LLaDA (Nie et al., 2025): DLMKit's port of the LLaDA network with
@@ -383,6 +427,9 @@ def llada_config(
     Args:
         network: Another ``LLaDAConfig``.
         objective: Another objective.
+        sampler: A default sampler (``config.sampler``); none by default,
+            since no sampler has yet been checked against the publishers'
+            generation routine.
         **network_options: Arguments of ``LLaDAConfig`` that replace the
             defaults (``num_hidden_layers``, ``hidden_size``, ...).
 
@@ -391,13 +438,14 @@ def llada_config(
             is rejected by its component.
     """
     net = _network(network, network_options, LLaDAConfig)
-    return _masked_diffusion_fine_tuning(net, objective)
+    return _masked_diffusion_fine_tuning(net, objective, sampler)
 
 
 def dream_config(
     *,
     network: DreamConfig | None = None,
     objective: Objective | None = None,
+    sampler: Sampler | None = None,
     **network_options: Any,
 ) -> DiffusionLMConfig:
     """Dream (Ye et al., 2025): DLMKit's port of the Dream network with masked
@@ -420,6 +468,9 @@ def dream_config(
     Args:
         network: Another ``DreamConfig``.
         objective: Another objective.
+        sampler: A default sampler (``config.sampler``); none by default,
+            since no sampler has yet been checked against the publishers'
+            generation routine.
         **network_options: Arguments of ``DreamConfig`` that replace the
             defaults.
 
@@ -428,4 +479,4 @@ def dream_config(
             is rejected by its component.
     """
     net = _network(network, network_options, DreamConfig)
-    return _masked_diffusion_fine_tuning(net, objective)
+    return _masked_diffusion_fine_tuning(net, objective, sampler)
