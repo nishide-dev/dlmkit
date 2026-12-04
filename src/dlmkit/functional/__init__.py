@@ -8,6 +8,8 @@ own ``__all__``:
   and uniform diffusion.
 - :mod:`dlmkit.functional.uniform`: uniform diffusion only.
 - :mod:`dlmkit.functional.gaussian`: Gaussian diffusion.
+- :mod:`dlmkit.functional.remasking`: the steps of the published generation
+  routines of LLaDA and Dream (masked diffusion).
 
 This package itself exports only what belongs to no family: categorical
 sampling and the Newton-Schulz iteration of the Muon update.

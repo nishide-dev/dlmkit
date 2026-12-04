@@ -39,6 +39,8 @@ from dlmkit.models.conversion import (
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion
+from dlmkit.registry import to_config
+from dlmkit.samplers import DreamSampler, LLaDASampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 
 VOCAB = 64
@@ -822,9 +824,9 @@ def test_the_presets_have_the_published_structure() -> None:
             ).to_config()
         )
         assert config.time_input == "t"
-        # No default sampler until one is checked against the publishers'
-        # generation routine.
-        assert config.sampler is None
+    # The default samplers are the publishers' routines' defaults.
+    assert llada.sampler == to_config(LLaDASampler())
+    assert dream.sampler == to_config(DreamSampler())
 
 
 def test_the_fine_tuning_loss_is_llada_s() -> None:

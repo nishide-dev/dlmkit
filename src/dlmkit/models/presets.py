@@ -42,7 +42,9 @@ from dlmkit.parameterizations import (
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.samplers import (
     AnalyticScoreSampler,
+    DreamSampler,
     ELFSampler,
+    LLaDASampler,
     MaskedAncestralSampler,
     Sampler,
 )
@@ -367,7 +369,7 @@ def elf_config(
 
 
 def _masked_diffusion_fine_tuning(
-    network: PreTrainedConfig, objective: Objective | None, sampler: Sampler | None
+    network: PreTrainedConfig, objective: Objective | None, sampler: Sampler
 ) -> DiffusionLMConfig:
     # The loss of LLaDA's pre-training and fine-tuning (Nie et al., 2025,
     # eq. 3 and the published training guidelines): a mask ratio ``p`` drawn
@@ -427,9 +429,10 @@ def llada_config(
     Args:
         network: Another ``LLaDAConfig``.
         objective: Another objective.
-        sampler: A default sampler (``config.sampler``); none by default,
-            since no sampler has yet been checked against the publishers'
-            generation routine.
+        sampler: Another default sampler (``config.sampler``); by default
+            ``LLaDASampler()``, the defaults of LLaDA's published routine
+            ``generate`` (128 steps, one block, temperature 0, low-confidence
+            remasking), whose tokens it reproduces on the published weights.
         **network_options: Arguments of ``LLaDAConfig`` that replace the
             defaults (``num_hidden_layers``, ``hidden_size``, ...).
 
@@ -438,7 +441,9 @@ def llada_config(
             is rejected by its component.
     """
     net = _network(network, network_options, LLaDAConfig)
-    return _masked_diffusion_fine_tuning(net, objective, sampler)
+    return _masked_diffusion_fine_tuning(
+        net, objective, LLaDASampler() if sampler is None else sampler
+    )
 
 
 def dream_config(
@@ -468,9 +473,12 @@ def dream_config(
     Args:
         network: Another ``DreamConfig``.
         objective: Another objective.
-        sampler: A default sampler (``config.sampler``); none by default,
-            since no sampler has yet been checked against the publishers'
-            generation routine.
+        sampler: Another default sampler (``config.sampler``); by default
+            ``DreamSampler()``, what Dream's published routine
+            ``diffusion_generate`` uses without a generation configuration
+            (512 steps, ``eps=1e-3``, the ``"origin"`` algorithm,
+            temperature 1, ``top_k=50``), whose tokens it reproduces on the
+            published weights.
         **network_options: Arguments of ``DreamConfig`` that replace the
             defaults.
 
@@ -479,4 +487,6 @@ def dream_config(
             is rejected by its component.
     """
     net = _network(network, network_options, DreamConfig)
-    return _masked_diffusion_fine_tuning(net, objective, sampler)
+    return _masked_diffusion_fine_tuning(
+        net, objective, DreamSampler() if sampler is None else sampler
+    )

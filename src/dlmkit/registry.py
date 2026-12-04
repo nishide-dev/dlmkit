@@ -107,6 +107,8 @@ _BUILTIN_NAMES = {
     "gaussian_ancestral": "dlmkit.samplers",
     "gaussian_ode": "dlmkit.samplers",
     "elf_sampler": "dlmkit.samplers",
+    "llada_sampler": "dlmkit.samplers",
+    "dream_sampler": "dlmkit.samplers",
 }
 """The built-in names, each with the subpackage whose import registers it."""
 

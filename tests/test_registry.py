@@ -45,10 +45,12 @@ from dlmkit.registry import ComponentConfigError, from_config, register, to_conf
 from dlmkit.samplers import (
     AnalyticScoreSampler,
     ConfidenceUnmaskingSampler,
+    DreamSampler,
     ELFSampler,
     GaussianAncestralSampler,
     GaussianODESampler,
     InterpolatingAncestralSampler,
+    LLaDASampler,
     MaskedAncestralSampler,
     Sampler,
 )
@@ -127,6 +129,18 @@ def _built_in_examples() -> dict[str, object]:
         ),
         "gaussian_ode": GaussianODESampler(LinearTimeGrid(4, t_end=0.0), method="heun"),
         "elf_sampler": ELFSampler(4, gamma=1.0, guidance_scale=2.0),
+        "llada_sampler": LLaDASampler(
+            8, block_length=4, temperature=0.5, remasking="random", cfg_scale=1.0
+        ),
+        "dream_sampler": DreamSampler(
+            8,
+            eps=0.01,
+            algorithm="entropy",
+            temperature=0.2,
+            top_p=0.95,
+            top_k=None,
+            algorithm_temperature=0.5,
+        ),
     }
 
 
