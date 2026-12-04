@@ -45,10 +45,26 @@ if TYPE_CHECKING:
     from dlmkit.evaluation._comparison import (
         seed_cluster_interval as seed_cluster_interval,
     )
+    from dlmkit.evaluation._countdown import (
+        CountdownPrompted as CountdownPrompted,
+    )
+    from dlmkit.evaluation._countdown import (
+        check_countdown_answer as check_countdown_answer,
+    )
+    from dlmkit.evaluation._countdown import (
+        extract_countdown_expression as extract_countdown_expression,
+    )
     from dlmkit.evaluation._entropy import (
         sequence_unigram_entropy as sequence_unigram_entropy,
     )
     from dlmkit.evaluation._entropy import unigram_entropy as unigram_entropy
+    from dlmkit.evaluation._infilling import (
+        HUMANEVAL_INFILLING as HUMANEVAL_INFILLING,
+    )
+    from dlmkit.evaluation._infilling import (
+        HumanEvalInfilling as HumanEvalInfilling,
+    )
+    from dlmkit.evaluation._infilling import normalise_lines as normalise_lines
     from dlmkit.evaluation._likelihood import LikelihoodBound as LikelihoodBound
     from dlmkit.evaluation._likelihood import (
         check_masked_bound as check_masked_bound,
@@ -79,6 +95,21 @@ if TYPE_CHECKING:
     from dlmkit.evaluation._sudoku import SudokuInfilling as SudokuInfilling
     from dlmkit.evaluation._sudoku import generate_sudoku as generate_sudoku
     from dlmkit.evaluation._sudoku import is_solution as is_solution
+    from dlmkit.evaluation._sudoku4x4 import (
+        Sudoku4x4Prompted as Sudoku4x4Prompted,
+    )
+    from dlmkit.evaluation._sudoku4x4 import (
+        extract_sudoku_answer as extract_sudoku_answer,
+    )
+    from dlmkit.evaluation._sudoku4x4 import (
+        generate_sudoku_4x4 as generate_sudoku_4x4,
+    )
+    from dlmkit.evaluation._sudoku4x4 import is_solution_4x4 as is_solution_4x4
+    from dlmkit.evaluation._sudoku4x4 import (
+        score_sudoku_answer as score_sudoku_answer,
+    )
+    from dlmkit.evaluation._sweep import SamplerSweep as SamplerSweep
+    from dlmkit.evaluation._sweep import sweep_samplers as sweep_samplers
     from dlmkit.evaluation._tasks import GenerationRequest as GenerationRequest
     from dlmkit.evaluation._tasks import GenerationTask as GenerationTask
     from dlmkit.evaluation._tasks import ModelScoringTask as ModelScoringTask
@@ -105,8 +136,14 @@ _DEFINED_IN = {
     "SeedClusterInterval": "_comparison",
     "equivalence_verdict": "_comparison",
     "seed_cluster_interval": "_comparison",
+    "CountdownPrompted": "_countdown",
+    "check_countdown_answer": "_countdown",
+    "extract_countdown_expression": "_countdown",
     "sequence_unigram_entropy": "_entropy",
     "unigram_entropy": "_entropy",
+    "HUMANEVAL_INFILLING": "_infilling",
+    "HumanEvalInfilling": "_infilling",
+    "normalise_lines": "_infilling",
     "LikelihoodBound": "_likelihood",
     "check_masked_bound": "_likelihood",
     "masked_diffusion_nelbo": "_likelihood",
@@ -123,6 +160,13 @@ _DEFINED_IN = {
     "SudokuInfilling": "_sudoku",
     "generate_sudoku": "_sudoku",
     "is_solution": "_sudoku",
+    "Sudoku4x4Prompted": "_sudoku4x4",
+    "extract_sudoku_answer": "_sudoku4x4",
+    "generate_sudoku_4x4": "_sudoku4x4",
+    "is_solution_4x4": "_sudoku4x4",
+    "score_sudoku_answer": "_sudoku4x4",
+    "SamplerSweep": "_sweep",
+    "sweep_samplers": "_sweep",
     "GenerationRequest": "_tasks",
     "GenerationTask": "_tasks",
     "ModelScoringTask": "_tasks",
