@@ -247,6 +247,8 @@ class DDiTModel(BackboneNetwork):
             time_conditioning=config.time_conditioning,
         )
         self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
+        # Without time conditioning the backbone replaces the time with zeros.
+        self.reads_time = config.time_conditioning
         self.post_init()
 
     def forward(

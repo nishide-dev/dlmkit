@@ -56,6 +56,7 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     main_input_name = "input_ids"
 
     reads_tokens = True
+    reads_time = False
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
 

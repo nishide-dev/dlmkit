@@ -101,7 +101,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 ## CI
 
 - `.github/workflows/ci.yml` の1つのジョブ `check` が、セルフホストのランナー(ラベル `dlmkit-ci`)で動く。GitHub ホストのランナーは使えない。
-- `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=lightning,peft` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。
+- `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=datasets,diffusers,eval,lightning,peft` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。
 - テストする Python の版を変えるときは、`ci.yml` と `pyproject.toml` の classifiers を合わせる(`tests/test_packaging.py` が検査する)。
 - uv の版は `ci.yml` の `UV_VERSION` で固定し、setup-uv は `require-checksums: true` で動かす。uv を上げるときは、そのチェックサムが固定している setup-uv の `src/download/checksum/known-checksums.json` にあることを確かめ、無ければ setup-uv も上げる(setup-uv は `v10.4.0` のように版まで書く)。
 

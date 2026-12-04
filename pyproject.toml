@@ -37,7 +37,9 @@ dependencies = [
 # extra in the error when one is missing).
 [project.optional-dependencies]
 lightning = ["lightning>=2.5"]
-# The first release with text diffusion pipelines and schedulers.
+# The first release with text diffusion pipelines and schedulers, and the
+# only one the bridge (dlmkit.integrations.diffusers) is tested with: the
+# conventions of the text pipelines and schedulers are still changing.
 diffusers = ["diffusers>=0.43.0"]
 # The release that was checked with transformers 5.x (LoRA, saved adapters,
 # merging) on composed and ported models.
@@ -45,11 +47,11 @@ peft = ["peft>=0.22.0"]
 # The first release that accepts the same huggingface-hub range as
 # transformers (>=1.31, <3).
 datasets = ["datasets>=5.1.0"]
-# Empty for now: the pinned scorer of dlmkit.evaluation (GPT-2 Large) needs
-# only the required dependencies (transformers, with the tokenizers it
-# requires, safetensors, huggingface_hub). The lm-evaluation-harness exit
-# will come here.
-eval = []
+# lm-evaluation-harness, for the exit to general LLM benchmarks
+# (dlmkit.integrations.lm_eval); 0.4.13, the current release, is the one it
+# is tested with. The pinned scorer of dlmkit.evaluation (GPT-2 Large) needs
+# no extra.
+eval = ["lm-eval>=0.4.13"]
 
 [project.urls]
 Repository = "https://github.com/nishide-dev/dlmkit"

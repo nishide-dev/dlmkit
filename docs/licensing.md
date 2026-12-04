@@ -63,6 +63,17 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 | transformers 4.46.2 の `GenerationConfig.from_model_config` と、その版の `PretrainedConfig` の生成の既定値 | Dream のルーチンが暗黙に使う `temperature=1.0`、`top_k=50`、`top_p=1.0` の出どころ | Apache-2.0 | リポジトリの `LICENSE` |
 | torch 2.15.0 の `torch.distributions.Categorical` | 正規化、検証、`sample` の引き方 | BSD-3-Clause | リポジトリの `LICENSE` |
 
+## 段 7(Diffusers と lm-evaluation-harness への橋渡し)で読んだもの
+
+`dlmkit.integrations` は、上流のコードを写さず、その振る舞い(パイプラインが呼ぶもの、読むもの、要求の型)に合わせて書いた。`DLMKitScheduler`、`DiffusersSchedulerSampler`、`PipelineModel` の形は、設計の検証の試作(このプロジェクト自身のコード)の包みから移した。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| Diffusers(0.43.0) | `pipelines/llada2/pipeline_llada2.py` の `__init__` と `__call__`(ブロックのループ、ネットワークの呼び方、`step` に渡す引数、`transfer_index` の書き方、2つの補助メソッドの呼び方)、`schedulers/scheduling_block_refinement.py`、`scheduling_discrete_ddim.py`、`scheduling_entropy_bound.py` の `__init__`、`set_timesteps`、`step` の署名と出力、`configuration_utils.py` の `register_to_config`(設定から外した引数があると位置引数の名前がずれること) | Apache-2.0 | パッケージのメタデータと、リポジトリの `LICENSE` |
+| lm-evaluation-harness(`lm-eval` 0.4.13) | `lm_eval/api/model.py`(`LM` の3つのリクエストのメソッドの約束、`CacheHook`、`_encode_pair` の空白の扱い)、`api/instance.py`、`evaluator.py` の `simple_evaluate`(`get_model_info` を結果の `config` に入れること、種)、`models/utils.py` の停止の文字列の扱い、`loggers/utils.py` の `add_tokenizer_info`、課題の設定の `dataset_path` と `dataset_kwargs` | MIT | パッケージに入った `LICENSE`(EleutherAI) |
+
+テストは、Diffusers の `LLaDA2Pipeline` と組み込みのスケジューラーをそのまま動かし、harness の `simple_evaluate` を、テストの中で定義した小さな課題で動かす。どちらのコードもリポジトリには入れない。
+
 ## 数式と、重みを持たない部品の出典
 
 `dlmkit.functional`、`dlmkit.processes`、`dlmkit.schedules`、`dlmkit.parameterizations`、`dlmkit.objectives` は、DLMKit の以前の社内の試作(同じ作者による、このプロジェクト自身のコード)の版 v0.5.0 から移した。そのコードは論文の数式から書かれており、出典は各 docstring にある。離散拡散の数式の照合は [discrete-diffusion.md](discrete-diffusion.md) の 1 節に、読んだ論文と版とともにある。
