@@ -32,8 +32,12 @@ from dlmkit.models.conversion import (
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion
-from dlmkit.samplers import default_sampler
-from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
+from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler, default_sampler
+from dlmkit.schedules import (
+    LinearTimeGrid,
+    LogLinearInterpolatingSchedule,
+    UniformTimeSampler,
+)
 
 VOCAB = 64
 MASK = 60
@@ -565,3 +569,23 @@ def test_the_composed_port_trains_in_bf16() -> None:
         for p in model.parameters()
         if p.requires_grad
     )
+
+
+@pytest.mark.parametrize(
+    "sampler",
+    [MaskedAncestralSampler(LinearTimeGrid(4)), LLaDASampler(num_steps=4)],
+    ids=["masked_ancestral", "llada"],
+)
+def test_masked_samplers_run_over_the_whole_canvas(sampler: Any) -> None:
+    # Runs, but is not the publishers' block decoding (no causal prefix cache,
+    # no autoregressive first token per block): nothing more is claimed.
+    model = DiffusionLanguageModel(nemotron_diffusion_config(network=_config()))
+    prompt = _tokens(batch=2, length=4)
+    out = sampler.sample(
+        model,
+        prompt_ids=prompt,
+        seq_len=8,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert out.tokens.shape == (2, 8)
+    assert torch.equal(out.tokens[:, :4], prompt)
