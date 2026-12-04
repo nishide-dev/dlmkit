@@ -321,7 +321,8 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 - 注意しない: サンプラーは、モデルを呼ぶたびに状態の `attention_mask`(`[B, L]` の bool。生成する位置は有効)を渡し、ネットワークがそれを読む。
 - 接頭のプロンプトでは、マスクは接頭の分(`[B, P]`)で、その後の生成する位置は有効とする。`prompt_mask` を使う全体のキャンバスでは、マスクもキャンバス全体(`[B, L]`)である。
 - 詰め物の無いマスク(すべて有効)は捨てる。そのため、マスクを渡さない呼び出しと渡す呼び出しはビット単位で同じで、既存の呼び出しと固定値は変わらない(`tests/samplers/test_padding.py`)。
-- 受け付けるのは、プロンプトを受け付けるサンプラーとスケジューラーである(詰め物は固定する位置なので、`supports_prompt` を宣言しないものは `IncompatibleComponentsError` で拒む)。汎用のループは、スケジューラーの `model_state` が `attention_mask` のキーワードを取ればそれを渡し、取らなければ返った状態に入れる。
+- 受け付けるのは、プロンプトを受け付けるサンプラーとスケジューラーである(詰め物は固定する位置なので、`supports_prompt` を宣言しないものは `IncompatibleComponentsError` で拒む)。汎用のループは、スケジューラーの `model_state` が `attention_mask` のキーワードを取ればそれを渡し、取らなければ返った状態に入れる。後者で、返った状態のバッチと長さがマスクと合わなければ(状態の形を変えるスケジューラー)、`ValueError` にする。状態の形を変えるスケジューラーは、`attention_mask` を受け取って自分で状態に入れなければならない。
+- 詰め物のトークンが拡散のマスクのトークンと同じ id のとき: `LLaDASampler` と `DreamSampler`(と、その1ステップの形)は、固定した位置と生成する位置を、トークンではなく位置で区別する(`fixed_by_position = True`。更新の関数は「生成する位置で、かつ今マスク」の位置だけを書く)。そのため、そのような詰め物も生成せず、数えない。ほかの組み込みのサンプラーは、生成する位置をマスクのトークンで見分けるので、そのような詰め物を生成してしまう。それらは、詰め物がマスクのトークンを持つ呼び出しを `ValueError` で拒む(詰め物の約束の制限。別のトークンで詰めれば使える)。プロンプト(詰め物でない固定した位置)がマスクのトークンを持つ呼び出しは、どのサンプラーでも拒む。
 - 確信度の unmasking と LLaDA は、生成する位置の数がすべての行で同じであることを求める。左に詰めて同じ数だけ生成すれば満たす。
 
 ### 登録と既定のサンプラー
@@ -344,7 +345,9 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 |---|---|---|
 | `prediction` | `model_output` にする予測の欄(既定は `"log_probs"`) | `AnalyticScoreScheduler`(`log_score`)、ガウスと ELF(`x0`) |
 | `set_timesteps(..., generator=)` | 時刻を生成器から引く | `ELFScheduler` |
-| `set_timesteps(..., num_positions=)` | ステップが生成する位置の数に依る | `ConfidenceUnmaskingScheduler` |
+| `set_timesteps(..., num_positions=)` | ステップが生成する位置の数に依る | `ConfidenceUnmaskingScheduler`、`LLaDAScheduler` |
+| `set_timesteps(..., fixed_positions=)` | 固定した位置(プロンプトと詰め物、`[B, L]` の bool)を受け取り、位置で区別する | `LLaDAScheduler`、`DreamScheduler` |
+| `remaining_masks(sample)` | 出力に残ったマスクの数(行ごと)。ループは出力の `num_masked` にする | `LLaDAScheduler`、`DreamScheduler` |
 | `model_state(sample, timestep, *, generator=None)` | モデルを呼ぶ状態(既定は `sample` とその時刻) | 確信度(時刻が状態のマスクの割合で決まる)、ELF(呼ぶ前に再雑音化して乱数を引き、`ELFState` の欄を足す) |
 | `decode(sample)` | 連続の手法の最後の状態をトークンにする | ガウスの2つ、ELF |
 | `check(model)` | モデルを呼ぶ前に拒む。モデルに結び付くスケジューラーは、ここで渡されたモデルがそのモデルかと、今の部品が合うかを確かめる | 組み込みのすべて(作ったモデルと別のモデルを `ValueError` で拒み、サンプラーの検査をやり直す) |
@@ -454,7 +457,8 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 - 各ステップでモデルを1回呼び、ロジットに `temperature` の Gumbel の雑音を float64 で足した argmax を候補にする(温度 0 なら argmax)。確信度は、ロジットの型(bf16 のネットワークでは bf16)の softmax での候補の確率(`"low_confidence"`)か、一様乱数(`"random"`)で、今のブロックより後の位置は選ばない。各行で、確信度の高い順に配った数だけ明かす(行ごとの `torch.topk`)。
 - `cfg_scale` が正なら、バッチと、プロンプト(詰め物を含む)をマスクにした写しを1回の呼び出しで予測し、`u + (scale + 1)(c - u)` で合わせる。2倍のバッチを1回で呼ぶのは、2回に分けると行列積の核が変わり、ビット単位で一致しないからである。モデルを呼ぶ回数は `num_steps` のままである。
 - 再現しないもの: 特定のトークンのロジットを変える選択肢(`logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押し)と、`var_generate`。
-- 既定(`LLaDASampler()`、`llada_config` の既定のサンプラー)は `generate` の既定: 128 ステップ、1つのブロック、温度 0、`"low_confidence"`、ガイダンスなし。生成する長さはサンプラーではなく `seq_len` で決める(ルーチンの既定は 128 トークン)。
+- 既定(`LLaDASampler()`、`llada_config` の既定のサンプラー)は `generate` の既定: 128 ステップ、1つのブロック、温度 0、`"low_confidence"`、ガイダンスなし。生成する長さはサンプラーではなく `seq_len` で決める(ルーチンの既定は 128 トークン)。この既定はルーチンの既定を再現するもので、最もよい生成の設定として勧めるものではない。
+- ルーチンとの違い(参照の実行には現れない場合だけ): 行の書ける位置(生成する位置で、かつマスク)が、そのステップに配った数より少ないとき、それだけを明かす。ルーチンは、そのとき今のブロックより後のマスクの位置にも候補を書く(前のステップでマスクのトークンを選んだときにだけ起きる)。
 
 `DreamSampler` は、Dream の重みのリポジトリの `generation_utils.py` の `diffusion_generate` である。
 
@@ -462,10 +466,13 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 - `algorithm="origin"`: 各マスクの位置を確率 `1 - s/t`(最後は 1)で明かし、トークンを引く。これは `alpha(t) = 1 - t`、この格子、`final_step="reveal"` の `MaskedAncestralSampler` と同じアルゴリズムだが、トークンの引き方(温度、top-p、top-k、ロジットの型の softmax、`Categorical` の検証)がルーチンのものなので、同じトークンにはならない。そのため既存のサンプラーに選択肢を足さず、別のサンプラーにした。
 - `"maskgit_plus"`、`"topk_margin"`、`"entropy"`: 各マスクの位置にトークンと確信度(確率、上位2つの確率の差、負のエントロピー)を求め、各行で `int(m (1 - s/t))`(最後のステップはすべて。`m` は行あたりのマスクの数の平均)の位置を、確信度の高い順に(`algorithm_temperature` が正なら確信度の softmax から引いて)明かす。
 - トークンの引き方: 温度で割り、top-p、top-k の順に絞り、ロジットの型で softmax をとる。温度が正なら `torch.distributions.Categorical` と同じく正規化し直して検証し、`torch.multinomial` で引く。配布元のルーチンは、この検証(または引くこと)が失敗すると、そのステップの全部の行で最も確率の高いトークンに切り替える。bf16 ではそれが時々起きる(参照の実行では、温度が正の約 560 ステップのうち 1 回)。サンプラーも同じにする。
-- 既定(`DreamSampler()`、`dream_config` の既定のサンプラー)は、`diffusion_generate` に生成の設定を渡さないときにルーチンが使う値である: 512 ステップ、`eps=1e-3`、`"origin"`、温度 1.0、`top_k=50`、top-p なし。ルーチンは設定をモデルの設定から作り(`DreamGenerationConfig.from_model_config`)、transformers 4.46.2 のモデルの設定が持っていた生成の古い既定値(`temperature=1.0`、`top_k=50`、`top_p=1.0`)がそこに入る。リポジトリの `generation_config.json` の `top_k: null` は、ルーチンが読まない。参照の実行で、ルーチンの実際の値を記録して確かめた。
+- 既定(`DreamSampler()`、`dream_config` の既定のサンプラー)は、`diffusion_generate` に生成の設定を渡さないときにルーチンが使う値である: 512 ステップ、`eps=1e-3`、`"origin"`、温度 1.0、`top_k=50`、top-p なし。ルーチンは設定をモデルの設定から作り(`DreamGenerationConfig.from_model_config`)、transformers 4.46.2 のモデルの設定が持っていた生成の古い既定値(`temperature=1.0`、`top_k=50`、`top_p=1.0`)がそこに入る。リポジトリの `generation_config.json` の `top_k: null` は、ルーチンが読まない。参照の実行で、ルーチンの実際の値を記録して確かめた。この既定は、配布元が固定した transformers での実際の設定を再現するもので、最もよい生成の設定として勧めるものではない。
+- ルーチンとの違い(参照の実行には現れない場合だけ): 確信度のアルゴリズムは、全部の行に同じ数(行あたりのマスクの数の平均から決める)を明かす。すべての行がその数以上の書ける位置を持てば、選び方はルーチンと同じ(バッチ全体の1回の `topk` か `multinomial`)である。書ける位置がその数より少ない行があるとき(全体のキャンバスで行ごとにプロンプトの長さが違う、または前のステップでマスクのトークンを選んだ)、ルーチンはその行でも同じ数を選び、プロンプトや詰め物の位置にマスクのトークンを書くか、引くことに失敗する。サンプラーは、その行では書ける位置だけを(行ごとの `topk` か `multinomial` で)すべて明かし、書ける位置の無い行は変えない。固定した位置は、どちらの形でも書かない。
 - ずらし: Dream の移植は、出力を位置に合わせてずらす(各行の最初の有効な位置は自分の出力。上の表)。ルーチンは全部の行を物理的な位置で1つずらすが、ルーチンが出力を読むのはプロンプトの後の位置だけなので、生成は同じになる。
 
-**パラメータ化とマスクのトークン。** 配布元のルーチンはどちらも、マスクのトークンを選ぶトークンから除かない(LLaDA は語彙全体の argmax、Dream は語彙全体の softmax から引く)。マスクのトークンを選んだ位置は、明かした扱いのままマスクで残り、後のステップの数はそれを補わない(マスクが残れば、後のステップで再び選ばれうる)。確率は語彙全体で正規化する。これは移植のプリセットの `SoftmaxParameterization`(マスクのトークンにも確率を置く)と合う。2つのサンプラーは、`zero_mask_probability` の保証を求めない(`ConfidenceUnmaskingSampler` の検査は変えない)。代わりに、ネットワークの生のロジットを予測の欄 `logits`(`Prediction.logits`、ネットワークの型のまま)として求める。ルーチンの出力は bf16 のロジットの上の計算(bf16 の softmax の同順位など)にビット単位で依り、float32 の `log_probs` からは再現できないからである。`SoftmaxParameterization` は、`log_probs` に加えて `logits` を出す(同じテンソルを渡すだけで、計算と記憶は増えない)。`logits` を出さないパラメータ化(SUBS など)のモデルは、2つのサンプラーが `IncompatibleComponentsError` で拒む。
+**パラメータ化とマスクのトークン。** 配布元のルーチンはどちらも、マスクのトークンを選ぶトークンから除かない(LLaDA は語彙全体の argmax、Dream は語彙全体の softmax から引く)。マスクのトークンを選んだ位置は、明かした扱いのままマスクで残り、後のステップの数はそれを補わない(マスクが残れば、後のステップで再び選ばれうる)。確率は語彙全体で正規化する。これは移植のプリセットの `SoftmaxParameterization`(マスクのトークンにも確率を置く)と合う。2つのサンプラーは、`zero_mask_probability` の保証を求めない(`ConfidenceUnmaskingSampler` の検査は変えない)。代わりに、ネットワークの生のロジットを予測の欄 `logits`(`Prediction.logits`、ネットワークの型のまま)として求める。ルーチンの出力は bf16 のロジットの上の計算(bf16 の softmax の同順位など)にビット単位で依り、float32 の `log_probs` からは再現できないからである。`SoftmaxParameterization` は、`log_probs` に加えて `logits` を出す(同じテンソルを渡すだけで、計算と記憶は増えない)。`logits` を出さないパラメータ化(SUBS など)のモデルは、2つのサンプラーが `IncompatibleComponentsError` で拒む。マスクのトークンが出力に残りうるので、2つのサンプラーの出力(`SamplerOutput`)は、生成した位置に残ったマスクの数を行ごとに `num_masked`(`[B]`)に持つ(ほかのサンプラーでは `None`)。呼び手はトークンを走査しなくてよい。
+
+**書き方。** 1ステップの関数(`dlmkit.functional.remasking`)は、ルーチンを読んで振る舞いを書き出し、その仕様(何を計算するか、トークンを決める同順位と端の規則)を各関数の docstring に書いてから、DLMKit の書き方で実装した(たとえば nucleus の絞り込みは、並べた累積確率から自分の形で作った保持のマスクを逆の置換で戻す。位置の選択は、書ける位置のマスクと torch の関数で表す)。ルーチンと同じにしたのは、出力のビットを決める数値の演算とその順序(ロジットの型の softmax、float64 の Gumbel の式、温度、top-p、top-k、softmax の順、累積和の取り方、行ごとの `topk`、`Categorical` の正規化と検証、乱数を引く順)だけで、その箇所にはコメントでそう書いた。
 
 **一致。** 配布元のルーチンを、配布元のコードと固定した環境(ロジットの参照と同じ)で動かし、出したトークンを参照のファイル(`tests/models/ports/references/*.generation.json`、作り方は `generate_generation_references.py`)に置いた。LLaDA は 8 通り(ルーチンの既定、温度 0、ブロック、3 つの問いの左詰めのバッチ、温度 0.7 と 0.5、`"random"`、ガイダンス)、Dream は 8 通り(既定、3 つの確信度、左詰めのバッチ、温度 0.2 と top-p、`"origin"` の温度 0.2、`algorithm_temperature`)で、種のある実行は `torch.manual_seed` の後に呼んだ。印 `published_ports` のテスト(`tests/models/ports/test_published_generation.py`)が、移植の上のサンプラーで同じトークンになることを、ループの形と1ステップの形の両方で確かめる。GPU の bf16 で 16 通りすべてが一致した(`docs/validation.md`)。
 

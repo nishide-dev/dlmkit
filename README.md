@@ -44,8 +44,10 @@ seeds derived from the run's seed, the step and the process; LoRA works through
 the PEFT API, `device_map` offloading and quantized loading (torchao,
 bitsandbytes) through transformers.
 Their default samplers reproduce the publishers' generation routines token for
-token, and a batch of prompts of different lengths is sampled with the
-tokenizer's padding mask (`attention_mask`).
+token, with the routines' defaults (for Dream, its effective configuration under
+the publisher's pinned transformers), which are not a recommendation of
+best-quality settings; a batch of prompts of different lengths is sampled with
+the tokenizer's padding mask (`attention_mask`).
 The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
 and [docs/architecture.md](docs/architecture.md) describes the intended design.
 Nothing has been released; the first release will be 0.1.0.

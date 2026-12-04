@@ -46,7 +46,15 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 
 ## 段 5(公開モデルの生成)で読んだもの
 
-`LLaDASampler`、`DreamSampler` と `dlmkit.functional.remasking` は、次のものを読んで、振る舞いの記述から書いた。コードは写していない。配布元のコードを動かしたのは、比較の参照のトークンを作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。
+`LLaDASampler`、`DreamSampler` と `dlmkit.functional.remasking` は、次のものを読んだうえで、その振る舞いの記述から書いた。配布元のコードを動かしたのは、比較の参照のトークンを作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。
+
+書き方の経緯と、配布元と共有するもの:
+
+- 最初の版(PR #19 の初版)では、nucleus の絞り込み(Dream の `top_p_logits`)と確信度のステップの組み立て(Dream の `_sample`)が、配布元の文の並び、名前、手口(ずらした切り出しと複製、`scatter`、型の最小値での埋め方、添字の代入)をほぼ文ごとに追っていると、外部のレビューで指摘された。そこで、この PR で `dlmkit.functional.remasking` のすべての関数と `dlmkit.samplers.published` を配布元の文と突き合わせ、まず各関数の docstring に仕様(何を計算するか、トークンを決める同順位と端の規則)を書き、それから DLMKit の書き方で書き直した。書き直した関数: `transfer_counts`、`gumbel_scores`、`llada_step`、`top_p_filter`、`top_k_filter`、`dream_tokens`(とその補助の `_probabilities`、`_categorical_draw`)、`dream_origin_step`、`dream_transfer_count`、`dream_confidence_step`(と補助の `_select`、`_rowwise_top`)、`guided_logits`。
+- 配布元と同じにしたのは、出力のトークンをビット単位で決めるものだけである: 演算の型(ロジットの型の softmax、Gumbel の float64)、式とその順序(`exp(l) / (-log U)^T`、`u + (s + 1)(c - u)`、温度で割ってから top-p、top-k、softmax、`p log(p + 1e-10)` の和、行あたりのマスクの数の平均の float32 の計算と切り捨て)、nucleus の境界(直前までの累積和で比べること)、`torch.topk` を行ごとに取るかバッチ全体で取るか、`Categorical` の正規化と検証とその失敗のときの切り替え、乱数を引く順と形、絞り込みで埋める値(型の有限の最小値)。これらの箇所には、コードのコメントで「配布元のルーチンとのビット単位の一致で決まる」と書いた。
+- ライセンス: Dream のコードは Apache-2.0(ファイルの先頭の記載)、LLaDA の GitHub のリポジトリはライセンスを示していない(GitHub の API)。LLaDA のコードの表現は取り込んでいない。
+
+前の PR(#16)で入れた移植のネットワーク(`dlmkit/models/llada/modeling_llada.py`、`dlmkit/models/dream/modeling_dream.py`)も、同じく配布元のファイル(`modeling_llada.py`、Dream の生成のルーチン)と突き合わせた。層の構成(射影、RoPE の回転、SDPA、正規化)は Llama の形の一般的な書き方で、配布元に固有の手口はなかった。配布元の式をそのまま追っていた次の箇所を、この PR で書き直した(参照のロジットとの一致はビット単位のまま): LLaDA の詰め物のバイアス(`(1 - m) * min` の形を、`torch.where` で 0 と最小値を選ぶ形に)、バイアスの型の変換(`-inf` を探して埋める形を、型の最小値で `clamp` する形に)、RoPE の回転の式の書き方、Dream の位置(`cumsum - 1` と `masked_fill` を `torch.where` に)、4 次元のマスク(外積の書き方)、出力のずらし方(`cat` による1つずらしを、`roll` と「自分の出力を持つ位置」のマスクに)。
 
 | もの | 読んだもの | ライセンス | 根拠 |
 |---|---|---|---|
