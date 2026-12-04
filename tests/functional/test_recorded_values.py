@@ -8,6 +8,11 @@ its floating-point operations or in the order of its random draws changes
 them; such a change must be deliberate, and the values recorded again.
 
 Each value is written as ``float.hex`` so that it is exact.
+
+Recorded in: torch 2.15.0 (the +cu132 build, computing on the CPU), Python
+3.11, x86-64 Linux, default threading. The comparisons are exact; another
+torch build or CPU may round transcendental functions differently in the last
+bits.
 """
 
 import math

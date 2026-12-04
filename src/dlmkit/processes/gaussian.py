@@ -43,7 +43,10 @@ class GaussianDiffusion(GenerativeProcess):
         Returns:
             The corrupted state, carrying ``t`` and ``attention_mask``, and the
             noise: ``x_t = alpha(t) x_0 + sigma(t) noise`` at valid positions;
-            at invalid positions ``x_t = x_0`` and the noise is zero.
+            at invalid positions ``x_t = x_0`` and the noise is zero. Both are
+            in the dtype of ``x0`` (see
+            :func:`~dlmkit.functional.gaussian.gaussian_corrupt`), so a bf16
+            or fp16 state reaches the network in its own precision.
 
         Raises:
             TypeError: If ``attention_mask`` is not ``torch.bool``.

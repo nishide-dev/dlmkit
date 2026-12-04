@@ -57,6 +57,8 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 - `representation`: 表現、または `None`。
 - `predict(state)`: 状態に対する予測。パラメータ化をネットワークの出力に当てたもので、パラメータ化が `provides` に挙げた欄を必ず埋める。
 
+表現に求める能力は、目的関数が `requires_representation` に宣言する。ELF の目的関数は、エンコーダーを `encode(input_ids, attention_mask)` と呼ぶので、`dlmkit.protocols.HasEncodingWithMask`(マスクを2つ目の位置引数として受け取る `encode`)を要求する。能力の検査は、メソッドがあることに加えて、能力が渡す数の位置引数を受け取れることを `inspect.signature` で確かめる(`*args` は受け取れるとみなす)。`encode(input_ids)` だけを持つ表現は、組み立ての時に `IncompatibleComponentsError` になる。
+
 目的関数は `objective(model, input_ids, attention_mask, generator=...)` と呼ばれ、時刻を引き、過程で壊し、`model.predict` で予測し、損失(`LossOutput`)を返す。段 2 のモデルは、この呼び出しを `forward` の中で行う。ELF のように1回の損失で何度も予測する目的関数があるので、予測を1つだけ受け取る形にはしなかった。
 
 ```python
@@ -97,21 +99,24 @@ out.loss.backward()
 
 部品は、登録名と JSON の値の引数から作り直せる(`dlmkit.registry`)。段 2 のモデルは、ネットワーク以外の部品をこの形で設定(`config.json`)に持つ。登録表は transformers を使わず、素の辞書を扱うので、`PreTrainedConfig` の中に入れ子にできる。
 
-- `@register("name")` でクラスを登録する。名前が別のクラスに登録済みなら、登録の時に `ValueError` になる。同じクラスを別の名前で登録することもできない。
-- `to_config(component)` は `{"type": "name", **引数}` を返す。引数は、構築の引数と同じ名前の属性から読む(登録するクラスは、構築の引数を同じ名前の属性に持つ)。そのため、構築の時に補った既定値(`MDLMObjective()` の時刻の分布など)も、その値で書かれる。ライブラリの既定が後で変わっても、保存した部品の意味は変わらない。
-- 引数が部品なら、入れ子の設定になる(過程はスケジュールを、目的関数は時刻の分布を持つ)。値は `None`、`bool`、`int`、`float`、`str`、リスト、文字列の鍵の辞書だけで、それ以外は `ComponentConfigError` になる。
-- `from_config(config)` は部品を作る。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの部品の名前は、そのサブパッケージを import していなくても引ける。利用者の部品は、登録するモジュールを import した後に引ける。
+- `@register("name")` でクラスを登録する。名前が別のクラスに登録済みなら、登録の時に `ValueError` になる。同じクラスを別の名前で登録することもできない。組み込みの名前は最初から予約されている(名前と、それを登録するサブパッケージの表を、登録表が import せずに持つ)。組み込みのサブパッケージの外のクラスを組み込みの名前で登録すると、組み込みを import する前でも後でも `ValueError` になる。
+- 登録するクラスの約束: 構築のどの引数も、同じ名前の属性に、構築がそれから同じ振る舞いを作り直せる値で持つ(渡されたそのままの値か、構築が同じ意味で受け付ける正規化した値。整数のような値なら `int`、`None` なら補った既定の部品)。構築の引数はどれもキーワードで渡せなければならない。位置だけの引数、`*args`、`**kwargs`、`type` という名前の引数を持つクラスは、登録の時に `TypeError` になる。
+- `to_config(component)` は `{"type": "name", **引数}` を返す。引数は、構築の引数と同じ名前の属性から読む。そのため、構築の時に補った既定値(`MDLMObjective()` の時刻の分布など)も、その値で書かれる。ライブラリの既定が後で変わっても、保存した部品の意味は変わらない。
+- 書式は再帰的で、曖昧さが無い。`"type"` の鍵を持つ写像は、どの深さでも必ず部品の設定である。そのため、素の写像の引数が `"type"` の鍵を持つと、設定を書く時に `ComponentConfigError` になる(既定値がそれを含むクラスは、登録の時に `TypeError`)。部品は、引数そのものとしても、引数のリスト、タプル、素の写像の中のどの深さにも置け、入れ子の設定として書かれ、作り直される。ほかの値は JSON の値(`None`、`bool`、`int`、有限の `float`、`str`、リスト、文字列の鍵の写像)だけで、それ以外(テンソル、無限大や NaN、バイト列)は、書く時も読む時も `ComponentConfigError` になる。リストとタプルはリストとして書かれ、リストとして作り直される。
+- `from_config(config)` は部品を作る。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの名前は、そのサブパッケージを import していなくても引ける(初めて引いた時に import する)。利用者の部品は、登録するモジュールを import した後に引ける。
+- 登録と名前の解決は、再入できるロックで守る。組み込みのサブパッケージの import はロックの外で行い(その import の中の登録がロックを取るため)、その後でロックを取って引く。
 - 部品の基底クラス(`GenerativeProcess`、スケジュール、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`)は `to_config()` と `from_config()` をメソッドとしても持つ。`GenerativeProcess.from_config(...)` は、作ったものが過程でなければ拒む。
 
 組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。
 
 ### 数値の型
 
-部品は float32 を前提にした定数を持たない。ネットワークの出力の型(bf16 など)は、次のとおり扱う。
+部品は float32 を前提にした定数を持たない。部品とネットワークの間の型の境界は、次のとおりである。
 
-- 確率とスコアの正規化は float32 で行う(以前の実装と同じ)。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。
-- `X0Prediction` は出力をそのまま渡す。ガウスと ELF の目的関数は、二乗誤差を float32 で計算する。
-- スケジュールの値の精度が要る箇所(D3PM の隣り合う時刻の差、速度の重み、スコアの尺度)は float64 で計算する。float64 の無い装置(MPS)では CPU で計算する。
+- 壊した状態は、きれいな状態の型で返す。ガウスの過程は、係数(時刻の分布が出す float32 の時刻から求めたもの)との積をいつもの型の昇格で計算し、きれいな状態の型に1回だけ丸める。雑音もその型で引く。bf16 や fp16 の埋め込みは、その精度のままネットワークに届く(float32 と float64 の状態では、以前の実装とビット単位で同じ)。
+- ネットワークは、自分の型で計算する。autocast は要らない(bf16 と fp16 の代役のモデルで、autocast なしの学習の1ステップを確かめている)。
+- 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Prediction` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差と丸めの交差エントロピー(ロジットを float32 にする)を float32 で計算する。ELF の目的関数は、ネットワークにはエンコーダーの型の状態を渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
+- スケジュールの値の精度が要る箇所(D3PM の隣り合う時刻の差、速度の重み、スコアの尺度)は float64 で計算する。テストした装置は CPU と CUDA である。float64 を持たない装置での動作は確かめておらず、約束しない。
 
 以前の実装(v0.5.0)から移した関数と部品は、CPU で同じ入力に対して、値も勾配も以前の実装とビット単位で一致することを確かめた(比べるスクリプトはリポジトリに入れていない。主な式は記録した値のテストで守る)。
 

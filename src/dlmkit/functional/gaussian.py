@@ -55,11 +55,18 @@ def gaussian_corrupt(
         generator: Random number generator.
 
     Returns:
-        ``(x_t, noise)``, both shaped like ``x0``.
+        ``(x_t, noise)``, both shaped like ``x0`` and in the dtype of ``x0``.
+        The noise is drawn in that dtype. ``x_t`` is computed with the usual
+        type promotion of ``alpha``, ``sigma`` and ``x0`` (so the products of
+        float32 coefficients and a bf16 or fp16 state are float32) and then
+        rounded once to the dtype of ``x0``: a low-precision state stays in
+        its precision on its way to the network. For a float32 or float64
+        state with coefficients of the same or a lower precision the rounding
+        does nothing.
     """
     noise = torch.randn(x0.shape, generator=generator, device=x0.device, dtype=x0.dtype)
     xt = _per_sequence(alpha, x0) * x0 + _per_sequence(sigma, x0) * noise
-    return xt, noise
+    return xt.to(x0.dtype), noise
 
 
 def gaussian_posterior(

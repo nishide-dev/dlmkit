@@ -36,6 +36,7 @@ a ``schedule``). ``isinstance`` on them raises ``TypeError``; use
 """
 
 import dataclasses
+import inspect
 import types
 import typing
 from typing import Any, Protocol, TypeGuard, TypeVar, get_type_hints
@@ -56,6 +57,7 @@ from dlmkit.types import Prediction
 
 __all__ = [
     "HasDifferentiableGaussianSchedule",
+    "HasEncodingWithMask",
     "HasGaussianSchedule",
     "HasInterpolatingMarginal",
     "HasMaskingSchedule",
@@ -205,6 +207,22 @@ class HasTokenDecoding(Protocol):
         ...
 
 
+class HasEncodingWithMask(Protocol):
+    """A representation whose encoder takes the validity mask.
+
+    What ``ELFObjective`` calls: ``encode(input_ids, attention_mask)``, with
+    the mask as the second positional argument (``None`` when every position
+    is valid), so that an encoder that attends can leave padding out. The
+    encoder must accept two positional arguments; an ``encode(input_ids)``
+    that takes the ids alone does not satisfy the protocol and is refused when
+    the model is assembled.
+    """
+
+    def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
+        """Embed tokens, ``[B, L]`` long (and ``[B, L]`` bool) -> ``[B, L, D]``."""
+        ...
+
+
 class HasUnembedding(Protocol):
     """A representation that turns a decoder output into token logits.
 
@@ -286,9 +304,41 @@ def unsatisfied(component: object, protocol: type) -> list[str]:
                 f"expected {_type_name(hint)}"
             )
     for name in _methods(protocol):
-        if not callable(getattr(component, name, None)):
+        method = getattr(component, name, None)
+        if not callable(method):
             problems.append(f"method '{name}' is missing")
+            continue
+        needed = _positional_count(getattr(protocol, name), bound=False)
+        taken = _positional_count(method, bound=True)
+        if needed is not None and taken is not None and taken < needed:
+            problems.append(
+                f"method '{name}' takes {taken} positional argument(s), the "
+                f"protocol passes {needed}"
+            )
     return problems
+
+
+def _positional_count(function: object, *, bound: bool) -> int | None:
+    """How many positional arguments ``function`` takes (``self`` excluded).
+
+    Large for ``*args``; ``None`` when the signature cannot be read (a
+    builtin, for instance), which is not held against the component.
+    """
+    try:
+        signature = inspect.signature(function)  # ty: ignore[invalid-argument-type]
+    except (TypeError, ValueError):
+        return None
+    count = 0
+    for parameter in signature.parameters.values():
+        if parameter.kind is parameter.VAR_POSITIONAL:
+            return 2**31
+        if parameter.kind in (
+            parameter.POSITIONAL_ONLY,
+            parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            count += 1
+    # A protocol's method is read from the class, with `self`.
+    return count if bound else count - 1
 
 
 _T = TypeVar("_T")

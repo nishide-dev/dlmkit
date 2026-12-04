@@ -23,6 +23,7 @@ PUBLIC = {
     },
     "dlmkit.protocols": {
         "HasDifferentiableGaussianSchedule",
+        "HasEncodingWithMask",
         "HasGaussianSchedule",
         "HasInterpolatingMarginal",
         "HasMaskingSchedule",

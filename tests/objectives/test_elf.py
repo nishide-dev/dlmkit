@@ -224,6 +224,46 @@ def test_rejects_a_representation_that_cannot_encode() -> None:
         _model(representation=UnembedOnly())
 
 
+class _UnembeddingOnly(nn.Module):
+    """The stand-in representation without its encoder."""
+
+    table: Tensor
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.embedding_dim = DIM
+        self.register_buffer("table", torch.randn(VOCAB, DIM))
+        self.unembedding = nn.Linear(DIM, VOCAB)
+
+    def unembed_logits(self, y: Tensor) -> Tensor:
+        return self.unembedding(y)
+
+    def unembed(self, y: Tensor) -> Tensor:
+        return self.unembed_logits(y).argmax(-1)
+
+
+def test_rejects_a_representation_whose_encode_takes_no_mask() -> None:
+    # The objective calls encode(input_ids, attention_mask): an encoder that
+    # takes the ids alone is refused when the model is assembled, not at the
+    # first loss.
+    class IdsOnly(_UnembeddingOnly):
+        def encode(self, input_ids: Tensor) -> Tensor:
+            return self.table[input_ids]
+
+    with pytest.raises(IncompatibleComponentsError, match="HasEncodingWithMask"):
+        _model(representation=IdsOnly())
+
+
+def test_accepts_an_encode_with_variadic_arguments() -> None:
+    class Variadic(_UnembeddingOnly):
+        def encode(self, *args: Tensor | None) -> Tensor:
+            ids = args[0]
+            assert ids is not None
+            return self.table[ids]
+
+    _model(representation=Variadic())
+
+
 def test_rejects_a_process_without_a_gaussian_schedule() -> None:
     process = MaskedDiffusion(LogLinearInterpolatingSchedule(), mask_token_id=0)
     with pytest.raises(IncompatibleComponentsError, match="HasGaussianSchedule"):

@@ -16,18 +16,18 @@ from dlmkit.functional.gaussian import (
 )
 from dlmkit.objectives.base import DenoisingModel, Objective
 from dlmkit.parameterizations.x0 import X0Prediction
-from dlmkit.protocols import HasGaussianSchedule, HasUnembedding
+from dlmkit.protocols import (
+    HasEncodingWithMask,
+    HasGaussianSchedule,
+    HasUnembedding,
+)
 from dlmkit.registry import register
 from dlmkit.schedules.gaussian import LinearGaussianSchedule
 from dlmkit.types import ELFState, LossOutput
 
 
-class _EncodingUnembedding(HasUnembedding, Protocol):
+class _EncodingUnembedding(HasUnembedding, HasEncodingWithMask, Protocol):
     """What the objective calls on the representation (for the type checker)."""
-
-    def encode(
-        self, input_ids: Tensor, attention_mask: Tensor | None = None
-    ) -> Tensor: ...
 
 
 def _real(name: str, value: object) -> float:
@@ -124,7 +124,8 @@ class ELFObjective(Objective):
     Requires a Gaussian process whose schedule is exactly a
     ``LinearGaussianSchedule`` (the velocity is that of the straight path; a
     subclass may change the path), a representation that satisfies
-    ``HasUnembedding`` and has ``encode``, exactly the ``X0Prediction``
+    ``HasUnembedding`` and ``HasEncodingWithMask`` (its encoder is called as
+    ``encode(input_ids, attention_mask)``), exactly the ``X0Prediction``
     parameterization (both heads are read from the denoiser's output
     unchanged), and a network with ``state_type = ELFState`` (checked by
     the model).
@@ -175,7 +176,7 @@ class ELFObjective(Objective):
     """
 
     requires = (HasGaussianSchedule,)
-    requires_representation = (HasUnembedding,)
+    requires_representation = (HasUnembedding, HasEncodingWithMask)
     requires_prediction = ("x0",)
     state_type = ELFState
 
@@ -255,9 +256,11 @@ class ELFObjective(Objective):
         Raises:
             IncompatibleComponentsError: As ``Objective.check``, or if the
                 process's schedule is not of the class
-                ``LinearGaussianSchedule``, the parameterization is not of the
-                class ``X0Prediction``, or the representation has no callable
-                ``encode``.
+                ``LinearGaussianSchedule``, or the parameterization is not of
+                the class ``X0Prediction``. The representation's encoder is
+                checked by ``requires_representation``
+                (``HasEncodingWithMask``: it must take the mask as a second
+                positional argument).
         """
         super().check(
             process=process,
@@ -280,11 +283,6 @@ class ELFObjective(Objective):
                 f"{name} requires the parameterization X0Prediction, which passes "
                 "the denoiser's output through in both modes, but the model has "
                 f"{type(parameterization).__name__}"
-            )
-        if not callable(getattr(representation, "encode", None)):
-            raise IncompatibleComponentsError(
-                f"{type(self).__name__} requires a representation with an "
-                f"`encode` method, but {type(representation).__name__} has none"
             )
 
     def forward(
@@ -362,7 +360,12 @@ class ELFObjective(Objective):
         )
         decode_input = signal * x0 + (1 - signal) * self.decode_noise_scale * noise
 
-        target = elf_velocity(x0, z, t, min_time=self.min_time)
+        # The network sees states in the encoder's dtype; the velocities and
+        # the loss are computed in float32 when that dtype is a lower
+        # precision (float32 and float64 states compute in their own dtype).
+        work = x0.dtype if x0.dtype in (torch.float32, torch.float64) else torch.float32
+        x0_work, z_work = x0.to(work), z.to(work)
+        target = elf_velocity(x0_work, z_work, t, min_time=self.min_time)
         previous = torch.zeros_like(x0)
         guided = (self_condition & ~decode).nonzero().squeeze(1)
         if guided.numel() > 0:
@@ -388,10 +391,15 @@ class ELFObjective(Objective):
                 )
                 cond = _x0(model.predict(state).x0)
             uncond = uncond.to(z.dtype)
+            z_rows_work = z_work[guided]
             target[guided] = elf_guided_velocity(
                 target[guided],
-                elf_velocity(cond.to(z.dtype), z_rows, t_rows, min_time=self.min_time),
-                elf_velocity(uncond, z_rows, t_rows, min_time=self.min_time),
+                elf_velocity(
+                    cond.to(work), z_rows_work, t_rows, min_time=self.min_time
+                ),
+                elf_velocity(
+                    uncond.to(work), z_rows_work, t_rows, min_time=self.min_time
+                ),
                 omega_rows,
             )
             previous[guided] = uncond
@@ -409,7 +417,7 @@ class ELFObjective(Objective):
 
         denoising = valid & ~decode[:, None]
         decoding = valid & decode[:, None]
-        predicted = elf_velocity(prediction.to(z.dtype), z, t, min_time=self.min_time)
+        predicted = elf_velocity(prediction.to(work), z_work, t, min_time=self.min_time)
         squared = (predicted.float() - target.float()).pow(2).mean(-1)
         squared_sum = torch.where(denoising, squared, 0.0).sum()
         # Computed also without decoding rows (on no rows, a sum of nothing,

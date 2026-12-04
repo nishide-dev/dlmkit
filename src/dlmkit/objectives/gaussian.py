@@ -164,7 +164,8 @@ class GaussianX0Objective(Objective):
         assert x0_pred is not None  # `requires_prediction`; predict checks it
         token_mse = ((x0_pred.float() - target.float()) ** 2).mean(-1)
         ce = F.cross_entropy(
-            representation.decode_logits(x0_pred).transpose(1, 2),
+            # In float32, also for low-precision logits (the normalisation).
+            representation.decode_logits(x0_pred).float().transpose(1, 2),
             input_ids,
             reduction="none",
         )

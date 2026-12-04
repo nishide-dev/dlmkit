@@ -2,6 +2,7 @@
 and JSON arguments, and the rebuilt one behaves like the original."""
 
 import json
+import math
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -462,7 +463,7 @@ def test_a_users_component_round_trips() -> None:
 
 @pytest.mark.usefixtures("isolated_registry")
 def test_a_name_registered_for_another_class_is_rejected() -> None:
-    with pytest.raises(ValueError, match="'log_linear' is already registered"):
+    with pytest.raises(ValueError, match="'log_linear' is reserved"):
 
         @register("log_linear")
         class Other(LogLinearInterpolatingSchedule):
@@ -497,6 +498,20 @@ def _variadic_kwargs(self: object, **kwargs: int) -> None: ...
 def _named_type(self: object, type: str) -> None: ...
 
 
+def _positional_only(self: object, scale: float, /) -> None: ...
+
+
+def _kwargs_only(self: object, **options: float) -> None: ...
+
+
+def _type_mapping_default(self: object, options: object = {"type": "x"}) -> None: ...
+
+
+def _nested_type_mapping_default(
+    self: object, options: object = ({"a": {"type": "x"}},)
+) -> None: ...
+
+
 @pytest.mark.usefixtures("isolated_registry")
 @pytest.mark.parametrize(
     ("init", "match"),
@@ -504,6 +519,10 @@ def _named_type(self: object, type: str) -> None: ...
         (_variadic_args, r"\*args"),
         (_variadic_kwargs, r"\*\*kwargs"),
         (_named_type, "named 'type'"),
+        (_positional_only, "positional-only"),
+        (_kwargs_only, r"\*\*options"),
+        (_type_mapping_default, "default .* 'type' key"),
+        (_nested_type_mapping_default, "default .* 'type' key"),
     ],
 )
 def test_constructors_that_a_configuration_cannot_name_are_rejected(
@@ -536,3 +555,165 @@ def test_built_in_names_are_known_without_importing_their_packages() -> None:
         " 'schedule': {'type': 'log_linear'}})).__name__)"
     )
     assert _run(code) == "MaskedDiffusion"
+
+
+# --- The format is unambiguous and recursive ------------------------------------------
+
+
+@pytest.fixture
+def holder(isolated_registry: None) -> type:
+    """A registered component that keeps one free-form argument."""
+
+    @register("test.holder")
+    class Holder(LogLinearInterpolatingSchedule):
+        def __init__(self, options: object = None) -> None:
+            super().__init__()
+            self.options = options
+
+    return Holder
+
+
+def test_components_nested_in_a_mapping_round_trip(holder: type) -> None:
+    schedule = LogLinearInterpolatingSchedule(eps=0.25)
+    config = to_config(holder({"inner": {"schedule": schedule, "scale": 2.0}}))
+    assert config["options"] == {
+        "inner": {"schedule": {"type": "log_linear", "eps": 0.25}, "scale": 2.0}
+    }
+    rebuilt = from_config(json.loads(json.dumps(config)))
+    inner = vars(rebuilt)["options"]["inner"]
+    assert isinstance(inner["schedule"], LogLinearInterpolatingSchedule)
+    assert inner["schedule"].eps == 0.25 and inner["scale"] == 2.0
+    assert to_config(rebuilt) == config
+
+
+def test_components_nested_in_a_sequence_round_trip(holder: type) -> None:
+    grids = (LinearTimeGrid(4), [LinearTimeGrid(2, t_end=0.0), 3])
+    config = to_config(holder(grids))
+    assert config["options"] == [
+        {"type": "linear_time_grid", "num_steps": 4, "t_start": 1.0, "t_end": 0.001},
+        [{"type": "linear_time_grid", "num_steps": 2, "t_start": 1.0, "t_end": 0.0}, 3],
+    ]
+    rebuilt = from_config(config)
+    options = vars(rebuilt)["options"]
+    # Sequences are written as lists and rebuilt as lists.
+    assert isinstance(options, list) and isinstance(options[1], list)
+    assert isinstance(options[0], LinearTimeGrid) and options[0].num_steps == 4
+    assert isinstance(options[1][0], LinearTimeGrid) and options[1][1] == 3
+    assert to_config(rebuilt) == config
+
+
+def test_a_plain_mapping_with_a_type_key_is_rejected_when_written(holder: type) -> None:
+    with pytest.raises(ComponentConfigError, match=r"\.options: a plain mapping"):
+        to_config(holder({"type": "not a component", "x": 1}))
+    with pytest.raises(ComponentConfigError, match=r"options\[0\]\['a'\]: a plain"):
+        to_config(holder([{"a": {"type": 1}}]))
+
+
+def test_a_mapping_with_a_type_key_is_always_read_as_a_component(holder: type) -> None:
+    config = {"type": "test.holder", "options": {"type": "no_such_component"}}
+    with pytest.raises(ComponentConfigError, match=r"config\.options: no component"):
+        from_config(config)
+
+
+@pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan])
+def test_non_finite_floats_are_rejected_both_ways(holder: type, value: float) -> None:
+    with pytest.raises(ComponentConfigError, match="finite"):
+        to_config(holder({"a": [value]}))
+    with pytest.raises(ComponentConfigError, match="finite"):
+        from_config({"type": "test.holder", "options": {"a": [value]}})
+
+
+@pytest.mark.parametrize("value", [torch.zeros(2), object(), {1: "a"}, b"bytes"])
+def test_non_json_leaves_are_rejected_when_read(holder: type, value: object) -> None:
+    with pytest.raises(ComponentConfigError, match=r"config\.options"):
+        from_config({"type": "test.holder", "options": [value]})
+
+
+# --- Built-in names are reserved, and the registry is thread-safe ---------------------
+
+
+def test_the_table_of_built_in_names_matches_the_registrations() -> None:
+    built_in = {
+        name: cls.__module__
+        for name, cls in registry.registered().items()
+        if cls.__module__.startswith("dlmkit.")
+    }
+    assert set(built_in) == set(registry._BUILTIN_NAMES)
+    for name, module in built_in.items():
+        assert module.startswith(registry._BUILTIN_NAMES[name] + ".")
+
+
+def test_a_built_in_name_is_reserved_before_the_built_ins_are_imported() -> None:
+    code = (
+        "import sys\n"
+        "from dlmkit.registry import from_config, register\n"
+        "class Mine:\n"
+        "    def __init__(self, mask_token_id=0):\n"
+        "        self.mask_token_id = mask_token_id\n"
+        "try:\n"
+        "    register('masked')(Mine)\n"
+        "except ValueError as error:\n"
+        "    print('refused', 'reserved' in str(error))\n"
+        "print('dlmkit.processes' in sys.modules)\n"
+        "built = from_config({'type': 'masked', 'mask_token_id': 3,"
+        " 'schedule': {'type': 'log_linear'}})\n"
+        "print(type(built).__module__)"
+    )
+    assert _run(code).split() == ["refused", "True", "False", "dlmkit.processes.masked"]
+
+
+def test_a_built_in_name_is_reserved_after_the_built_ins_are_imported() -> None:
+    class Mine:
+        def __init__(self, eps: float = 0.0) -> None:
+            self.eps = eps
+
+    with pytest.raises(ValueError, match="'log_linear' is reserved"):
+        register("log_linear")(Mine)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_concurrent_registrations_leave_consistent_indexes() -> None:
+    import threading
+
+    classes = [type(f"C{i}", (), {}) for i in range(200)]
+    outcomes: list[str] = []
+    start = threading.Barrier(8)
+
+    def work(offset: int) -> None:
+        start.wait()
+        for i, cls in enumerate(classes):
+            # Every thread tries every class, half of them under a shared
+            # contested name and half under its own name.
+            name = f"test.c{i}" if i % 2 else f"test.c{i}.t{offset}"
+            try:
+                register(name)(cls)
+                outcomes.append("ok")
+            except ValueError:
+                outcomes.append("refused")
+
+    threads = [threading.Thread(target=work, args=(k,)) for k in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for name, cls in registry._BY_NAME.items():
+        assert registry._BY_CLASS[cls] == name
+    for cls in classes:
+        assert registry._BY_NAME[registry._BY_CLASS[cls]] is cls
+
+
+def test_concurrent_lazy_resolution_of_built_in_names() -> None:
+    code = (
+        "import threading\n"
+        "from dlmkit.registry import from_config\n"
+        "names = []\n"
+        "barrier = threading.Barrier(8)\n"
+        "def work():\n"
+        "    barrier.wait()\n"
+        "    names.append(type(from_config({'type': 'mdlm'})).__name__)\n"
+        "threads = [threading.Thread(target=work) for _ in range(8)]\n"
+        "[t.start() for t in threads]\n"
+        "[t.join() for t in threads]\n"
+        "print(sorted(set(names)), len(names))"
+    )
+    assert _run(code) == "['MDLMObjective'] 8"

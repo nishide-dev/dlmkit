@@ -516,3 +516,30 @@ def test_the_embedding_representation_does_not_unembed() -> None:
         "method 'unembed_logits' is missing",
         "method 'unembed' is missing",
     ]
+
+
+class _OneArgument:
+    def encode(self, input_ids: Tensor) -> Tensor:
+        return input_ids
+
+
+class _TwoArguments:
+    def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
+        return input_ids
+
+
+class _KeywordMask:
+    def encode(
+        self, input_ids: Tensor, *, attention_mask: Tensor | None = None
+    ) -> Tensor:
+        return input_ids
+
+
+def test_a_protocol_method_needs_its_positional_arguments() -> None:
+    from dlmkit.protocols import HasEncodingWithMask
+
+    assert satisfies(_TwoArguments(), HasEncodingWithMask)
+    assert unsatisfied(_OneArgument(), HasEncodingWithMask) == [
+        "method 'encode' takes 1 positional argument(s), the protocol passes 2"
+    ]
+    assert not satisfies(_KeywordMask(), HasEncodingWithMask)
