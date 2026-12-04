@@ -121,6 +121,19 @@
    ],
    "predict/b/denoiser/input/class": "ELFState",
    "predict/b/state/class": "ELFState"
+  },
+  "c": {
+   "none": [
+    "predict/c/state/attention_mask",
+    "predict/c/state/total_noise",
+    "predict/c/backbone/input/4",
+    "predict/c/denoiser/input/attention_mask",
+    "predict/c/denoiser/input/total_noise",
+    "predict/c/prediction/log_probs",
+    "predict/c/prediction/log_score"
+   ],
+   "predict/c/denoiser/input/class": "ELFState",
+   "predict/c/state/class": "ELFState"
   }
  },
  "repr": "DiffusionLM(\n  (process): GaussianDiffusion(\n    (schedule): LinearGaussianSchedule(noise_scale=2.0)\n  )\n  (denoiser): ELFDenoiser(\n    (backbone): ELFBackbone(\n      (time_embedder): _ValueEmbedding(\n        (mlp): Sequential(\n          (0): Linear(in_features=256, out_features=32, bias=True)\n          (1): SiLU()\n          (2): Linear(in_features=32, out_features=32, bias=True)\n        )\n      )\n      (guidance_embedder): _ValueEmbedding(\n        (mlp): Sequential(\n          (0): Linear(in_features=256, out_features=32, bias=True)\n          (1): SiLU()\n          (2): Linear(in_features=32, out_features=32, bias=True)\n        )\n      )\n      (blocks): ModuleList(\n        (0-1): 2 x _Block(\n          (norm1): _RMSNorm()\n          (attn): _Attention(\n            (qkv): Linear(in_features=32, out_features=96, bias=True)\n            (q_norm): _RMSNorm()\n            (k_norm): _RMSNorm()\n            (proj): Linear(in_features=32, out_features=32, bias=True)\n          )\n          (norm2): _RMSNorm()\n          (mlp): _SwiGLU(\n            (w12): Linear(in_features=32, out_features=170, bias=True)\n            (w3): Linear(in_features=85, out_features=32, bias=True)\n          )\n        )\n      )\n    )\n    (self_cond_proj): Linear(in_features=32, out_features=16, bias=True)\n    (text_proj): _TextProjection(\n      (proj1): Linear(in_features=16, out_features=8, bias=False)\n      (proj2): Linear(in_features=8, out_features=32, bias=True)\n    )\n    (final_layer): _FinalLayer(\n      (norm): _RMSNorm()\n      (linear): Linear(in_features=32, out_features=16, bias=True)\n    )\n    (decode_proj): Linear(in_features=32, out_features=16, bias=True)\n  )\n  (parameterization): X0Prediction()\n  (objective): ELFObjective()\n  (representation): ELFRepresentation(\n    (encoder): T5EncoderModel(\n      (shared): Embedding(64, 16)\n      (encoder): T5Stack(\n        (embed_tokens): Embedding(64, 16)\n        (block): ModuleList(\n          (0): T5Block(\n            (layer): ModuleList(\n              (0): T5LayerSelfAttention(\n                (SelfAttention): T5Attention(\n                  (q): Linear(in_features=16, out_features=16, bias=False)\n                  (k): Linear(in_features=16, out_features=16, bias=False)\n                  (v): Linear(in_features=16, out_features=16, bias=False)\n                  (o): Linear(in_features=16, out_features=16, bias=False)\n                  (relative_attention_bias): Embedding(32, 4)\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n              (1): T5LayerFF(\n                (DenseReluDense): T5DenseActDense(\n                  (wi): Linear(in_features=16, out_features=32, bias=False)\n                  (wo): Linear(in_features=32, out_features=16, bias=False)\n                  (dropout): Dropout(p=0.0, inplace=False)\n                  (act): ReLU()\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n            )\n          )\n          (1): T5Block(\n            (layer): ModuleList(\n              (0): T5LayerSelfAttention(\n                (SelfAttention): T5Attention(\n                  (q): Linear(in_features=16, out_features=16, bias=False)\n                  (k): Linear(in_features=16, out_features=16, bias=False)\n                  (v): Linear(in_features=16, out_features=16, bias=False)\n                  (o): Linear(in_features=16, out_features=16, bias=False)\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n              (1): T5LayerFF(\n                (DenseReluDense): T5DenseActDense(\n                  (wi): Linear(in_features=16, out_features=32, bias=False)\n                  (wo): Linear(in_features=32, out_features=16, bias=False)\n                  (dropout): Dropout(p=0.0, inplace=False)\n                  (act): ReLU()\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n            )\n          )\n        )\n        (final_layer_norm): T5LayerNorm()\n        (dropout): Dropout(p=0.0, inplace=False)\n      )\n    )\n    (unembedding): Linear(in_features=16, out_features=60, bias=True)\n  )\n)",
@@ -1069,6 +1082,141 @@
   "predict/b/state/x": {
    "dtype": "float32",
    "sha256": "075b95e8a10c635dae4e1a9e0ee7ff5906bea7af0fabbc1b609886f255e8d1f3",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/backbone/input/0": {
+   "dtype": "float32",
+   "sha256": "ed61a8b35e062fbe87e7223a070e57edbec26dc7da91ee068621c25cb661e15a",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/c/backbone/input/1": {
+   "dtype": "float32",
+   "sha256": "f5fb3bf0d1c2ea93d13d567fd307d3e54b347f44e63a926615e2dd7e0d4c85aa",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/backbone/input/2": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/backbone/input/3": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/backbone/output": {
+   "dtype": "float32",
+   "sha256": "b3117843a14b461ecda9d7ea7d0f69629d3a314c820c8298ef1baae0bd800dfa",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/c/denoiser/input/decode": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/self_condition": {
+   "dtype": "float32",
+   "sha256": "ac1bb03326ab12aaafbb2a11b6aa6439b4be811d0a8242892b538c905f826b19",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/denoiser/input/t": {
+   "dtype": "float32",
+   "sha256": "a828b5502ead57d982991f704ea0a8401d5b8ed9b9c03ce2030c14a4c5775f9b",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/x": {
+   "dtype": "float32",
+   "sha256": "e6897c2f71057b8ee7e44b2e79582e5f58614442ab993ad13e5f5b8e18705bda",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/denoiser/output": {
+   "dtype": "float32",
+   "sha256": "47272c6ee6fbfa84ba65a4efbcaefe2fd9ae4b1b912bcecfe9d13cee87702681",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/prediction/x0": {
+   "dtype": "float32",
+   "sha256": "47272c6ee6fbfa84ba65a4efbcaefe2fd9ae4b1b912bcecfe9d13cee87702681",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/state/decode": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/state/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/state/self_condition": {
+   "dtype": "float32",
+   "sha256": "ac1bb03326ab12aaafbb2a11b6aa6439b4be811d0a8242892b538c905f826b19",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/state/t": {
+   "dtype": "float32",
+   "sha256": "a828b5502ead57d982991f704ea0a8401d5b8ed9b9c03ce2030c14a4c5775f9b",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/state/x": {
+   "dtype": "float32",
+   "sha256": "e6897c2f71057b8ee7e44b2e79582e5f58614442ab993ad13e5f5b8e18705bda",
    "shape": [
     3,
     16,

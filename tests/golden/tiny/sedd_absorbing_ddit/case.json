@@ -156,6 +156,18 @@
    ],
    "predict/b/denoiser/input/class": "DiffusionState",
    "predict/b/state/class": "DiffusionState"
+  },
+  "c": {
+   "none": [
+    "predict/c/state/attention_mask",
+    "predict/c/state/total_noise",
+    "predict/c/backbone/input/2",
+    "predict/c/denoiser/input/attention_mask",
+    "predict/c/prediction/log_probs",
+    "predict/c/prediction/x0"
+   ],
+   "predict/c/denoiser/input/class": "DiffusionState",
+   "predict/c/state/class": "DiffusionState"
   }
  },
  "repr": "DiffusionLM(\n  (process): MaskedDiffusion(\n    (schedule): LogLinearInterpolatingSchedule()\n  )\n  (denoiser): TokenDenoiser(\n    (backbone): DDiTBackbone(\n      (sigma_map): _TimeEmbedding(\n        (mlp): Sequential(\n          (0): Linear(in_features=256, out_features=128, bias=True)\n          (1): SiLU()\n          (2): Linear(in_features=128, out_features=128, bias=True)\n        )\n      )\n      (blocks): ModuleList(\n        (0-1): 2 x _Block(\n          (norm1): _Norm()\n          (attn_qkv): Linear(in_features=32, out_features=96, bias=False)\n          (attn_out): Linear(in_features=32, out_features=32, bias=False)\n          (norm2): _Norm()\n          (mlp): Sequential(\n            (0): Linear(in_features=32, out_features=128, bias=True)\n            (1): GELU(approximate='tanh')\n            (2): Linear(in_features=128, out_features=32, bias=True)\n          )\n          (branch_dropout): Dropout(p=0.0, inplace=False)\n          (adaLN_modulation): Linear(in_features=128, out_features=192, bias=True)\n        )\n      )\n      (output_layer): _OutputLayer(\n        (norm_final): _Norm()\n        (adaLN_modulation): Linear(in_features=128, out_features=64, bias=True)\n      )\n    )\n    (embedding): Embedding(64, 32)\n    (head): Linear(in_features=32, out_features=64, bias=True)\n  )\n  (parameterization): LogScoreParameterization()\n  (objective): ScoreEntropyObjective()\n)",
@@ -782,6 +794,86 @@
   "predict/b/state/x": {
    "dtype": "int64",
    "sha256": "726dcd64f1a8bc77deb5405a24e2bfc1f0a89f2deb21de8b0d11237b5de14059",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/c/backbone/input/0": {
+   "dtype": "float32",
+   "sha256": "71f19b9b3812ed061840f15ab496bf99026dc86652497cd911daf6da805647dd",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/c/backbone/input/1": {
+   "dtype": "float32",
+   "sha256": "f23e3d8d40af10a5d4a2cb7b31e819fb7123e17da7cfc86e8f3a52d642dc2f02",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/backbone/output": {
+   "dtype": "float32",
+   "sha256": "b7190a854c3d17f77e31320240d333c4619ab4ea8975f3cdd538445201f06da3",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/c/denoiser/input/t": {
+   "dtype": "float32",
+   "sha256": "a828b5502ead57d982991f704ea0a8401d5b8ed9b9c03ce2030c14a4c5775f9b",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/total_noise": {
+   "dtype": "float32",
+   "sha256": "f23e3d8d40af10a5d4a2cb7b31e819fb7123e17da7cfc86e8f3a52d642dc2f02",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/x": {
+   "dtype": "int64",
+   "sha256": "75427aa3b5600373d90abf1ecdd11c19321c137da14fc35143d290dd9eee912f",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/c/denoiser/output": {
+   "dtype": "float32",
+   "sha256": "75c75e8cb3b44bd5fbb6db7a7ea90b788745092d05e998d505d54ff5e34c6650",
+   "shape": [
+    3,
+    16,
+    64
+   ]
+  },
+  "predict/c/prediction/log_score": {
+   "dtype": "float32",
+   "sha256": "3aadca4495a3ccc984decf2c2ab318a5ddad948c0311a061bac0b42d9cd6edea",
+   "shape": [
+    3,
+    16,
+    64
+   ]
+  },
+  "predict/c/state/t": {
+   "dtype": "float32",
+   "sha256": "a828b5502ead57d982991f704ea0a8401d5b8ed9b9c03ce2030c14a4c5775f9b",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/state/x": {
+   "dtype": "int64",
+   "sha256": "75427aa3b5600373d90abf1ecdd11c19321c137da14fc35143d290dd9eee912f",
    "shape": [
     3,
     16

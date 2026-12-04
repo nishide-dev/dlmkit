@@ -847,7 +847,10 @@ def absorbing_tokens(generator: torch.Generator, vocab: int, mask_id: int) -> Te
 def predict_states(
     case: Case, model: DiffusionLM, generator: torch.Generator
 ) -> dict[str, DiffusionState]:
-    """Two fixed states: ``a`` without a padding mask, ``b`` with one."""
+    """Three fixed states: ``a`` without a padding mask, ``b`` with one, and
+    ``c``, which is ``a`` at other times (the same rows permuted in time), so
+    that a model that ignores or misuses the time cannot match both ``a`` and
+    ``c``. ``c`` draws nothing from ``generator``."""
     times = {
         "a": torch.tensor([0.05, 0.5, 0.95]),
         "b": torch.tensor([1.0, 0.3, 1e-3]),
@@ -883,6 +886,7 @@ def predict_states(
                 self_condition=condition,
                 guidance_scale=guidance,
             )
+    states["c"] = dataclasses.replace(states["a"], t=torch.tensor([0.95, 0.05, 0.5]))
     return states
 
 
