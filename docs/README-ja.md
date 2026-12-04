@@ -2,11 +2,11 @@
 
 [English](../README.md)(英語版を正とする)
 
-DLMKit は、拡散言語モデルの研究のための PyTorch のライブラリとして作っている途中である。離散(マスク、一様)の拡散と、連続(ガウス、埋め込み空間)の拡散を、同じ形で扱うことを目指す。目指す設計では、モデルは部品(前向きの過程、ネットワーク、パラメータ化、目的関数)を組み立てて作り、ほかを固定したまま、部品を1つだけ1行で差し替えられる。土台は Hugging Face のエコシステムとし、重みを持つ部分はすべて transformers の `PreTrainedModel` にする。そうすることで、保存と読み込み、Hub、PEFT、量子化、`device_map` が、ほかの transformers のモデルと同じように使え、公開されている拡散言語モデルも同じ入口から読み込めるようにする。組み立てたモデルとネットワークは実装した。サンプラーと、ほかの公開モデルの移植はまだ無い([現在の状態](#現在の状態)を参照)。
+DLMKit は、拡散言語モデルの研究のための PyTorch のライブラリとして作っている途中である。離散(マスク、一様)の拡散と、連続(ガウス、埋め込み空間)の拡散を、同じ形で扱うことを目指す。目指す設計では、モデルは部品(前向きの過程、ネットワーク、パラメータ化、目的関数)を組み立てて作り、ほかを固定したまま、部品を1つだけ1行で差し替えられる。土台は Hugging Face のエコシステムとし、重みを持つ部分はすべて transformers の `PreTrainedModel` にする。そうすることで、保存と読み込み、Hub、PEFT、量子化、`device_map` が、ほかの transformers のモデルと同じように使え、公開されている拡散言語モデルも同じ入口から読み込めるようにする。組み立てたモデル、ネットワーク、学習(transformers の `Trainer`、Lightning、PEFT)は実装した。サンプラーと、ほかの公開モデルの移植はまだ無い([現在の状態](#現在の状態)を参照)。
 
 ## 現在の状態
 
-プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。どれも、以前の実装の出力と CPU でビット単位で一致する。サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。どれも、以前の実装の出力と CPU でビット単位で一致する。学習は、transformers の `Trainer`(派生させない)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)で行える。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
 
 ```python
 import torch
@@ -55,6 +55,98 @@ with tempfile.TemporaryDirectory() as directory:
 assert reloaded.config.objective == model.config.objective
 ```
 
+```python
+from transformers import Trainer, TrainingArguments
+
+from dlmkit.training import DiffusionLMCollator, StepSeedCallback
+
+# Fine-tune on prompt-completion pairs with transformers' Trainer, unchanged:
+# the prompt is context (kept clean, not scored), the completion is noised.
+examples = [{"prompt_ids": [1, 2, 3], "completion_ids": [4, 5, 6, 7]}] * 8
+with tempfile.TemporaryDirectory() as directory:
+    arguments = TrainingArguments(
+        directory,
+        max_steps=2,
+        per_device_train_batch_size=4,
+        use_cpu=True,
+        report_to=[],
+        disable_tqdm=True,
+        # Keep prompt_ids and completion_ids for the collator.
+        remove_unused_columns=False,
+    )
+    trainer = Trainer(
+        model=model,
+        args=arguments,
+        train_dataset=examples,
+        data_collator=DiffusionLMCollator(pad_token_id=0),
+        # Seeds each step from (seed, step, process).
+        callbacks=[StepSeedCallback()],
+    )
+    trainer.train()
+    trainer.save_model(directory)
+    reloaded = DiffusionLMModel.from_pretrained(directory)
+```
+
+```python extra=lightning
+import tempfile
+
+import lightning as L
+
+from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.training import DiffusionLMCollator, DiffusionLMModule, EMACallback
+
+# Lightning: each step draws from seeds derived from (seed, step, rank), so two
+# runs give the same weights and the processes of a DDP run draw differently.
+model = DiffusionLMModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+collate = DiffusionLMCollator(pad_token_id=0)
+batch = collate([{"input_ids": [5, 6, 7, 8, 9]}, {"input_ids": [1, 2, 3]}] * 2)
+module = DiffusionLMModule(model, seed=0, learning_rate=3e-4, warmup_steps=10)
+ema = EMACallback(decay=0.999)
+with tempfile.TemporaryDirectory() as directory:
+    trainer = L.Trainer(
+        max_steps=2,
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        callbacks=[ema],
+        default_root_dir=directory,
+    )
+    # Any iterable of batches, such as a DataLoader with collate_fn=collate.
+    trainer.fit(module, iter([batch] * 2), iter([batch]))
+    # Save the moving average as a transformers model.
+    with ema.ema_weights(module):
+        model.save_pretrained(directory)
+```
+
+```python extra=peft
+import tempfile
+
+import torch
+from peft import LoraConfig, PeftModel, get_peft_model
+
+from dlmkit.models import DiffusionLMModel, mdlm_config
+
+# LoRA through the PEFT API, with the network's layer names as targets.
+base = DiffusionLMModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+batch = torch.randint(0, 63, (4, 16))
+with tempfile.TemporaryDirectory() as directory:
+    base.save_pretrained(f"{directory}/base")
+    lora = get_peft_model(
+        base, LoraConfig(r=8, target_modules=["attn_qkv", "attn_out"])
+    )
+    lora(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+    lora.save_pretrained(f"{directory}/adapter")  # the adapter alone
+    reloaded = PeftModel.from_pretrained(
+        DiffusionLMModel.from_pretrained(f"{directory}/base"), f"{directory}/adapter"
+    )
+    merged = reloaded.merge_and_unload()  # a DiffusionLMModel again
+```
+
 ## 開発用のインストール
 
 Python 3.11 以上と [uv](https://docs.astral.sh/uv/) が要る。
@@ -62,10 +154,10 @@ Python 3.11 以上と [uv](https://docs.astral.sh/uv/) が要る。
 ```bash
 git clone https://github.com/nishide-dev/dlmkit.git
 cd dlmkit
-uv sync
+uv sync --all-extras
 ```
 
-必須の依存は torch、transformers、safetensors、huggingface_hub である。任意の連携は extra で入れ、使う時にだけ import する: `lightning`、`diffusers`、`peft`、`datasets`、`eval`。
+必須の依存は torch、transformers、safetensors、huggingface_hub である。任意の連携は extra で入れ、使う時にだけ import する: `lightning`、`diffusers`、`peft`、`datasets`、`eval`(`--all-extras` を付けない `uv sync` は extra を入れず、そのテストは飛ばされる)。
 
 ```python
 import dlmkit
@@ -75,7 +167,7 @@ print(dlmkit.__version__)
 
 ## 予定している使い方
 
-次の例は、API のうちまだ実装していない部分(サンプラー、公開モデルの移植、確かめた PEFT の使い方)の、目指す形を示す。名前と引数は変わりうる。
+次の例は、API のうちまだ実装していない部分(サンプラー、公開モデルの移植)の、目指す形を示す。名前と引数は変わりうる。
 
 ```python planned
 import torch
@@ -91,13 +183,6 @@ model = DiffusionLMModel.from_pretrained(
 sampler = samplers.ConfidenceUnmasking(num_steps=64)
 generator = torch.Generator().manual_seed(0)
 out = sampler.sample(model, prompt_ids, length=128, generator=generator)
-
-# LoRA through PEFT, unchanged.
-from peft import LoraConfig, get_peft_model
-
-model = get_peft_model(model, LoraConfig(target_modules=["q_proj", "v_proj"]))
-
-model.save_pretrained("out/my-model")
 ```
 
 ## 文書
@@ -112,6 +197,8 @@ model.save_pretrained("out/my-model")
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24
 ```
+
+extra を要るテストは `tests/extras/<名前>` にあり、そのライブラリが無いと飛ばされる。`DLMKIT_TEST_EXTRAS=lightning,peft`(CI と同じ)を付けると、そのような飛ばしが実行を失敗させる。torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao` で動かす。DDP のテストは2つのプロセスを起動する。`-m "not ddp"` で外せる。
 
 `bash scripts/check_wheel.sh` は、wheel を作り、extra なしで新しい環境に入れて import する(別の Python は `--python 3.15`、必須の依存の下限は `--lowest`)。
 

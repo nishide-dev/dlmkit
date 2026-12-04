@@ -70,6 +70,17 @@ LLaDA のネットワークのコードにはライセンスの記載が無い�
 | transformers(5.26.0、5.18.0) | `modeling_utils.py` の `post_init`、`initialize_weights`、`_init_weights`、`tie_weights`、`get_input_embeddings`、`_from_config`。`configuration_utils.py` の入れ子の設定と `to_diff_dict`、生成の引数の検査。`initialization.py`。`models/auto` の登録と `from_config`。`models/t5/modeling_t5.py` の `T5EncoderModel` の共有する重み | Apache-2.0 | リポジトリの `LICENSE` |
 | 公開の重み(上の表と下の表の5つ) | safetensors のヘッダーと、`pytorch_model.bin` と ELF-B のチェックポイントのテンソルの名前(`torch.load(weights_only=True)` で読んだ。配布元のコードは読んでいない)。T5-small の `config.json` | 下の表 | 下の表 |
 
+## 段 4 で読んだもの
+
+`dlmkit.training` の Lightning のモジュール、`EMACallback`、`Muon` と `muon_param_groups` は、以前の実装(v0.5.0、このプロジェクト自身のコード)の `lightning` パッケージから移した。ルートの `conftest.py` の extra のテストの見張りは、以前の実装のリポジトリのルートの `conftest.py` を簡単にしたものである。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| transformers(5.26.0) | `trainer.py` の学習のループ(`on_step_begin` を呼ぶ位置、勾配の累積)と `accepts_loss_kwargs` / `num_items_in_batch` の扱い、`trainer_callback.py` | Apache-2.0 | リポジトリの `LICENSE` |
+| accelerate(1.16.0) | `big_modeling.py` の `dispatch_model`、`hooks.py` の `AlignDevicesHook` と `remove_hook_from_module`、`utils/operations.py` の `send_to_device` | Apache-2.0 | リポジトリの `LICENSE` |
+| Lightning(2.6.6) | `loops/fit_loop.py`(評価のモードのモジュールの警告と、フックの順序)、`fabric/plugins/environments/slurm.py` の警告 | Apache-2.0 | リポジトリの `LICENSE` |
+| pytest-xdist(3.8.0) | `remote.py` と `dsession.py` の、収集の報告を制御のプロセスに送る扱い | MIT | リポジトリの `LICENSE` |
+
 ## 以前の実装との比較に使う公開の重み
 
 `tests/golden/published/manifest.json` は、以前の実装(v0.5.0)が次の公開の重みで計算した出力を記録する。重みと、出力のテンソルは、リポジトリに入れず、配布しない。マニフェストには、ファイルの出所と SHA-256、入力のトークン、出力の要約(argmax のトークン、いくつかの値、サンプルのトークン)だけを書く。ライセンスは、以前の実装が重みを読み込むときに確かめて記録したものである。T5-small だけは、この作業で確かめた。
