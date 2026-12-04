@@ -503,8 +503,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         fields. ``labels`` and ``generator`` belong to training and are
         refused here, so a batch from
         :class:`~dlmkit.data.DiffusionLanguageModelCollator` (which always
-        holds ``labels``) is not unpacked into a prediction call: pass its
-        ``input_ids`` and ``attention_mask``.
+        holds ``labels``) is not unpacked into a prediction call: pass
+        ``input_ids`` or ``latents``, ``timesteps``, an optional
+        ``attention_mask`` and the state fields the network reads.
 
         ``return_dict=False`` (or ``config.return_dict`` False, when
         ``return_dict`` is not given) returns the output's fields that are
@@ -554,8 +555,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             if given:
                 raise ValueError(
                     f"{' and '.join(given)} belong to training; a prediction "
-                    "(with timesteps) does not take them: pass input_ids (or "
-                    "latents), timesteps and attention_mask, without labels and "
+                    "(with timesteps) does not take them: pass input_ids or "
+                    "latents, timesteps, an optional attention_mask and the "
+                    "state fields the network reads, without labels and "
                     "generator (a collated training batch holds labels)"
                 )
             return self._prediction(input_ids, latents, timesteps, mask, state_fields)

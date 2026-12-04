@@ -290,8 +290,14 @@ def test_a_collated_batch_in_a_prediction_call_names_the_inputs_to_pass() -> Non
     with pytest.raises(ValueError, match="labels belong to training") as caught:
         model(**batch, timesteps=torch.tensor([0.5, 0.5]))
     message = str(caught.value)
-    assert "input_ids" in message and "attention_mask" in message
-    assert "without labels" in message
+    for part in (
+        "input_ids or latents",
+        "timesteps",
+        "an optional attention_mask",
+        "the state fields the network reads",
+        "without labels and generator",
+    ):
+        assert part in message, part
 
 
 def test_forward_without_a_generator_draws_from_the_default_one() -> None:

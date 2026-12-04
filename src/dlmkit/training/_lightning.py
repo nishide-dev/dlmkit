@@ -246,9 +246,11 @@ class DiffusionLanguageModule(L.LightningModule):
         # asks for tuples (return_dict False, as transformers' models honour
         # it) is asked for its output object. Other models are called as they
         # are, since their forward need not take return_dict.
+        inputs = dict(batch)
         config = getattr(self.model, "config", None)
-        options = {} if getattr(config, "return_dict", True) else {"return_dict": True}
-        output = self.model(**batch, generator=generator, **options)
+        if not getattr(config, "return_dict", True):
+            inputs["return_dict"] = True
+        output = self.model(**inputs, generator=generator)
         metrics = getattr(output, "metrics", None) or {}
         if "loss" in metrics:
             raise ValueError(

@@ -737,9 +737,9 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 
 学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLanguageModelCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`labels` はいつも入れる。ラベルもプロンプトも持たない例は、自分のトークンをラベルにする。トークンと同じラベル(`-100` は詰め物だけ)は、ラベルの無いバッチと同じ学習になる(有効な位置がすべて目標。固定値の損失がラベルの有無によらずビット単位で一致することを、`tests/models/test_golden_tiny.py` が確かめる)。`labels` をいつも入れるのは、`Trainer` が評価の損失(`eval_loss`)を、`TrainingArguments.label_names`(既定では `forward` の引数から読んだ `["labels"]`)の名前がすべてバッチにあるときだけ計算するからである。自分の collator を使うときも、`labels`(`input_ids` と同じで、詰め物は `-100`)を入れる。入れないと、`Trainer.evaluate` は損失を返さない。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
 
-- collator のバッチは学習の入力なので、予測(`timesteps` を渡す `forward`)に `model(**batch, timesteps=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には `input_ids` と `attention_mask` だけを渡す。
-- 損失は組み立てたモデルの `forward` の中にあり、ロジットとラベルから計算する損失ではない。そのため、`TrainingArguments(label_smoothing_factor=...)` の正の値(ラベルの平滑化)は使えない。`Trainer` の平滑化は出力の `logits` を読むので、学習の出力(`loss` と `metrics`)では `KeyError: 'logits'` で失敗する(transformers 5.26 で確かめた)。
-- `Trainer(compute_loss_func=...)` を渡すと、`Trainer` は(ラベルの平滑化のときと同じく)モデルを呼ぶ前にバッチから `labels` を取り除き、関数に、モデルの出力(`DiffusionLanguageModelOutput`。`loss` と `metrics` を持ち、ロジットは持たない)、取り除いた `labels`、`num_items_in_batch` を渡す。モデルは `labels` なしで呼ばれるので、プロンプトと応答のバッチでは、文脈の位置(ラベル `-100`)も目標として雑音を入れ、採点する。DLMKit の損失を使うなら、`compute_loss_func` は渡さない。
+- collator のバッチは学習の入力なので、予測(`timesteps` を渡す `forward`)に `model(**batch, timesteps=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には、`input_ids` か `latents`、`timesteps`、任意で `attention_mask`、ネットワークが読む状態の欄を渡し、`labels` と `generator` は渡さない。
+- 損失は組み立てたモデルの `forward` の中にあり、ロジットとラベルから計算する損失ではない。そのため、`TrainingArguments(label_smoothing_factor=...)` の正の値(ラベルの平滑化)は使えない。`Trainer` の平滑化は出力のロジットを読むが、学習の出力はロジットを持たないので、失敗する。構造化した出力(`DiffusionLanguageModelOutput`)では `logits` の欄が無く、`config.return_dict=False` のタプルでは最初の要素(損失)をロジットとして読む(どちらも transformers 5.26 で確かめた)。
+- `Trainer(compute_loss_func=...)` を渡すと、`Trainer` は(ラベルの平滑化のときと同じく)モデルを呼ぶ前にバッチから `labels` を取り除き、関数に、モデルの出力、取り除いた `labels`、`num_items_in_batch` を渡す。出力は、構造化した出力なら `DiffusionLanguageModelOutput`(`loss` と `metrics` を持ち、ロジットは持たない)、`config.return_dict=False` なら `(loss, metrics)` のタプルである。モデルは `labels` なしで呼ばれるので、プロンプトと応答のバッチでは、文脈の位置(ラベル `-100`)も目標として雑音を入れ、採点する。DLMKit の損失を使うなら、`compute_loss_func` は渡さない。
 
 ### 乱数
 
@@ -879,7 +879,7 @@ DLMKit の名前と形を、transformers、Diffusers、Lightning、torch の近�
 
 ### 過程と、Diffusers の `add_noise` と `step`
 
-Diffusers のスケジューラー(`SchedulerMixin`)は、1つのオブジェクトに、前向きに雑音を加えることと、逆向きの1ステップ(`step(model_output, timestep, sample)`)と、ノイズのスケジュールを持つ。この節で確かめた `DDPMScheduler` では、前向きは `add_noise(original_samples, noise, timesteps)`、スケジュールは設定の `num_train_timesteps`、`beta_schedule` などである(flow matching の `FlowMatchEulerDiscreteScheduler` は、前向きを `scale_noise` で行う。スケジューラーごとに名前と形が違う)。DLMKit は、これを分けて持つ。
+Diffusers の `DDPMScheduler` は、1つのオブジェクトに、前向きに雑音を加えること(`add_noise(original_samples, noise, timesteps)`)と、逆向きの1ステップ(`step(model_output, timestep, sample)`)と、ノイズのスケジュール(設定の `num_train_timesteps`、`beta_schedule` など)を持つ。flow matching の `FlowMatchEulerDiscreteScheduler` は、前向きを `scale_noise` で行う。テキストのスケジューラーは下に書く。スケジューラーごとに、持つものと名前と形が違う。DLMKit は、これらを分けて持つ。
 
 - 過程(`dlmkit.processes`): 前向きの `corrupt(x0, t, generator=...)` と、事前分布の `sample_prior`。`add_noise` は呼び手が引いた雑音を受け取るが、`corrupt` は渡された生成器から自分で引く。吸収の拡散では、雑音は足すテンソルではなく、各トークンを隠すかどうかの抽選だからである。
 - スケジュール(`dlmkit.schedules`): 過程が持つ部品。学習の時刻の分布と、推論の時刻の格子も、ここにある(2 節)。
