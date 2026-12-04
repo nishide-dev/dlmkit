@@ -60,6 +60,19 @@ Alpha. 0.1.0 is the first release
   match the publisher bit for bit: do not run it alongside other attention
   computations in the same process, or set `exact_attention_kernel=False`
   ([architecture, section 5](docs/architecture.md#5-公開モデルの移植)).
+- A port of the published Nemotron-Labs-Diffusion networks, **network
+  only** (`load_published("nemotron-labs-diffusion-8b-instruct")`; 3B, 8B and
+  14B, Base and Instruct): transformers' own `Ministral3Model` with
+  bidirectional attention (the diffusion mode), and the same weights in
+  transformers' `Ministral3ForCausalLM` (the autoregressive mode,
+  `load_published_causal_lm`). For the **8B Instruct** weights, both modes'
+  logits match the publisher's network bit for bit (float32 on the CPU on
+  short inputs; the bfloat16 comparison on a GPU is not yet run);
+  the other five models are unverified. **Generation with the publisher's
+  routine is not available** (block decoding with a causal prefix cache):
+  the preset `nemotron_diffusion_config` names no default sampler, and
+  DLMKit's masked samplers, which run on this network over the whole canvas,
+  are not the publisher's routine and their output quality is unverified.
 - Training with transformers' `Trainer` (no subclass; extra `accelerate`) and
   the Lightning module `dlmkit.training.DiffusionLanguageModule` (extra
   `lightning`), whose steps draw from seeds derived from the run's seed, the
@@ -78,7 +91,7 @@ Alpha. 0.1.0 is the first release
   `LLaDA2Pipeline` accepts (absorbing diffusion, networks that do not read
   the time; what the pipeline cannot reproduce is refused with an error) and
   drives Diffusers' text schedulers, absorbing and uniform, with a DLMKit
-  model; `dlmkit.integrations.lm_eval` (extra `eval`) lets
+  model; `dlmkit.integrations.lm_eval` (extra `lm-eval`) lets
   lm-evaluation-harness evaluate a DLMKit model, with log-likelihoods as
   estimates of the masked-diffusion bound, which are not comparable with an
   autoregressive model's exact log-likelihoods.
@@ -106,7 +119,8 @@ missing one is reported with the extra to install:
 - `peft`: LoRA and other adapters (the PEFT API, unchanged).
 - `datasets`: reading datasets from the Hub (`dlmkit.data`, Sudoku).
 - `diffusers`: the Diffusers bridge.
-- `eval`: the lm-evaluation-harness exit.
+- `lm-eval`: the lm-evaluation-harness exit (`eval` is an alias of it, kept
+  from DLMKit 0.1.0).
 
 Quantized loading uses transformers' own integrations; install bitsandbytes
 or torchao separately.
@@ -227,6 +241,8 @@ with tempfile.TemporaryDirectory() as directory:
         model=model,
         args=arguments,
         train_dataset=examples,
+        # Always gives labels (-100 at padding and over the prompt), which
+        # Trainer needs to report eval_loss; a custom collator should too.
         data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         # Seeds each step from (seed, step, process).
         callbacks=[StepSeedCallback()],
@@ -378,8 +394,9 @@ you give into a float32 model on the CPU, without loading options (except
 `"elf-b"`, whose options go to the loading of its T5 encoder). The
 ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`,
 `"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`,
-`"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"`) are downloaded from the
-Hub at the revision they
+`"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"`, and
+`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`) are downloaded from
+the Hub at the revision they
 were checked against (or read from a directory) and take transformers'
 loading options (`dtype`, `device_map`, `quantization_config`, `revision`,
 `token`, `output_loading_info`, ...). The first two blocks below download the
@@ -583,7 +600,9 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - **Opt-in local runs** (published weights, not in CI): the comparisons with
   the earlier implementation on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
-  routines (Instruct weights, on a GPU); the pinned GPT-2 Large scorer; and
+  routines (Instruct weights, on a GPU), and the Nemotron-Labs-Diffusion
+  port's two attention modes (8B Instruct, on a GPU and on the CPU); the
+  pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
   Instruct ports.
 
@@ -601,6 +620,9 @@ hardware, software versions, results and what is not verified.
 - The published-model routines' options that change particular tokens'
   logits (LLaDA's `logits_eos_inf`, `confidence_eos_eot_inf` and the
   end-of-thinking boost) and LLaDA's `var_generate` are not reproduced.
+  Nemotron-Labs-Diffusion's generation routines (block decoding with a
+  causal prefix cache, self-speculation and its LoRA adapter) and its joint
+  autoregressive and block-diffusion training loss are not implemented.
   Dream's context-adaptive noise rescheduling (CART) is not implemented, and
   the presets' objective normalises per target token of the batch, not per
   sequence by answer length as LLaDA's supervised fine-tuning does.
@@ -631,7 +653,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 
 The tests that need an extra live in `tests/extras/<name>` and are skipped when
 its libraries are missing; with
-`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,eval,lightning,peft` (as in
+`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,peft` (as in
 CI) such a skip fails the run. The torchao tests run with
 `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
 The DDP test starts two processes; `-m "not ddp"` deselects it.

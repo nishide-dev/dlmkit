@@ -15,7 +15,7 @@ import dlmkit
 from dlmkit._optional import MODULES_WITH_EXTRAS
 
 PUBLIC = {
-    "dlmkit.exceptions": {"IncompatibleComponentsError"},
+    "dlmkit.exceptions": {"ComponentConfigError", "IncompatibleComponentsError"},
     "dlmkit.types": {
         "CorruptionOutput",
         "DiffusionState",
@@ -190,6 +190,8 @@ PUBLIC = {
         "EmbeddingRepresentationConfig",
         "LLaDAConfig",
         "LLaDAModel",
+        "NemotronDiffusionConfig",
+        "NemotronDiffusionModel",
         "NetworkOutput",
         "TransformerConfig",
         "TransformerModel",
@@ -200,6 +202,7 @@ PUBLIC = {
         "llada_config",
         "load_published",
         "mdlm_config",
+        "nemotron_diffusion_config",
         "sedd_config",
     },
     "dlmkit.data": {
@@ -278,6 +281,15 @@ def test_all_lists_the_public_names(module_name: str) -> None:
     for name in module.__all__:
         if not _needs_a_missing_extra(module_name, name):
             assert hasattr(module, name), name
+
+
+def test_the_exceptions_module_holds_every_exception_of_the_library() -> None:
+    from dlmkit import exceptions, registry
+
+    # One class, reachable from both modules: an except clause on either name
+    # catches what the registry raises.
+    assert exceptions.ComponentConfigError is registry.ComponentConfigError
+    assert issubclass(exceptions.ComponentConfigError, ValueError)
 
 
 def test_top_level_modules_load_on_attribute_access() -> None:

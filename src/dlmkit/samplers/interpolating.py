@@ -7,7 +7,7 @@ absorbing diffusion both take a prompt: a position that is not masked is
 carried over by every step, so the prompt's tokens are never changed.
 """
 
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
 import torch
 from torch import Tensor
@@ -240,7 +240,9 @@ class InterpolatingAncestralScheduler(BoundScheduler):
         self._log_pi: Tensor | None = None
 
     def set_timesteps(
-        self, num_inference_steps: int | None = None, device: Any = None
+        self,
+        num_inference_steps: int | None = None,
+        device: str | torch.device | None = None,
     ) -> None:
         self.process = self.begin().process
         grid = grid_with_steps(self.time_grid, num_inference_steps)
@@ -489,7 +491,9 @@ class AnalyticScoreScheduler(BoundScheduler):
         self._log_pi: Tensor | None = None
 
     def set_timesteps(
-        self, num_inference_steps: int | None = None, device: Any = None
+        self,
+        num_inference_steps: int | None = None,
+        device: str | torch.device | None = None,
     ) -> None:
         self.process = self.begin().process
         grid = grid_with_steps(self.time_grid, num_inference_steps)

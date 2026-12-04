@@ -174,8 +174,21 @@ def _batch(case: GoldenCase, key: str) -> tuple[Tensor, Tensor | None]:
     return batch["input_ids"], batch.get("attention_mask")
 
 
+def _collated_labels(input_ids: Tensor, attention_mask: Tensor | None) -> Tensor:
+    """The labels a collator gives plain sequences: the tokens, ``-100`` at
+    padding."""
+    if attention_mask is None:
+        return input_ids.clone()
+    return torch.where(
+        attention_mask.bool(), input_ids, torch.full_like(input_ids, -100)
+    )
+
+
+@pytest.mark.parametrize("labelled", [False, True], ids=["no_labels", "labels"])
 @pytest.mark.parametrize("name", NAMES)
-def test_losses_match(golden_case, name: str) -> None:
+def test_losses_match(golden_case, name: str, labelled: bool) -> None:
+    # Labels equal to the tokens (-100 at padding) give the same numbers as
+    # no labels: every valid position stays a target.
     case = golden_case(name)
     for label, entry in case.meta["losses"].items():
         model = golden_model(case)
@@ -193,8 +206,12 @@ def test_losses_match(golden_case, name: str) -> None:
             input_ids, attention_mask = _batch(case, key)
             torch.manual_seed(0)
             generator = torch.Generator().manual_seed(3)
+            labels = _collated_labels(input_ids, attention_mask) if labelled else None
             out = model(
-                input_ids=input_ids, attention_mask=attention_mask, generator=generator
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                labels=labels,
+                generator=generator,
             )
             prefix = f"loss/{label}/{key}"
             golden.assert_matches(out.loss, case.tensor(f"{prefix}/loss"), what=prefix)

@@ -180,6 +180,43 @@ DiffuCoder のサンプラーは `DreamSampler(..., eps=1e-12)`(`diffucoder_conf
 
 **未確認。** `diffucoder-7b-base` と `diffucoder-7b-instruct` は、重みをダウンロードしていない(この作業のディスクの上限の中で、ネットワークを共有するモデルを 1 つ確かめれば足りると判断した)。そのネットワークのコードは cpGRPO と同じファイル(git の blob が同じ)で、`config.json` は変換が無視する欄だけが違う(`docs/architecture.md` の 5 節)ので、同じ移植で読めるが、ロジットとトークンの一致は未確認である。Base の重みは float16 で保存されている。LLaDA 1.5 と Base の2つで、Instruct で行った 4bit の量子化の上の LoRA は確かめていない。
 
+### Nemotron-Labs-Diffusion の移植と配布元のネットワーク(2026 年 12 月 4 日)
+
+`NemotronDiffusionModel`(拡散のモード)を `load_published` で、transformers の `Ministral3ForCausalLM`(自己回帰のモード)を `load_published_causal_lm` で、公開の 8B Instruct の重みから読み、固定した入力に対するロジットを、配布元のネットワークのロジットと比べた。参照のファイルと作り方は `tests/models/ports/`(`references/nemotron-labs-diffusion-8b-instruct.{gpu,cpu}.json`、`generate_nemotron_diffusion_references.py`)にあり、テストは印 `published_ports` の `tests/models/ports/test_published_nemotron_diffusion.py` である。CI では動かない。
+
+**重み。** `nvidia/Nemotron-Labs-Diffusion-8B` のリビジョン `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc` の `model.safetensors`(16,979,144,720 バイト、SHA-256 `14de6f8fee56e551a397b692f962bd5acb108e9f86cf86413de15326f3359384`。Hub の LFS の記録と一致)を、認証なしでダウンロードした(gated でない)。309 個のテンソルで、すべて bf16。`linear_spec_lora/` の LoRA はダウンロードしていない。
+
+**参照の作り方。** 配布元のコード(重みのリポジトリの `modeling_ministral.py`、`modeling_nemotron_labs_diffusion.py`、`configuration_nemotron_labs_diffusion.py`)を読んだ後、使い捨ての環境で `trust_remote_code` で動かし、ロジットの要約だけを書き出した。環境は Python 3.11.17、torch 2.15.0(このリポジトリの `uv.lock` と同じ版)、transformers 5.0.0(公開の `config.json` の `transformers_version`)、tokenizers 0.22.2、safetensors 0.8.0 で、環境変数を空にし(認証情報なし)、空のディレクトリを HOME にし、`HF_HUB_OFFLINE=1`、`python -I` で動かした。読み込みは `use_safetensors=True` で、pickle は開いていない。使い終えた環境は消した。配布元のネットワークは注意の向きを層ごとの属性で切り替えるので、参照の実行はその属性を設定してから呼んだ:
+
+- `bidirectional`: 全層を双方向にして、列全体を1回通す(キャッシュなし)。拡散のモードの呼び出し。
+- `causal`: 全層を因果にして、配布元のルーチンと同じく因果のマスクを求めて通す。自己回帰のモードの呼び出し。
+- `block`: 配布元のブロックの復号の1回の呼び出し。接頭を因果の注意で通してキャッシュを作り、ブロックを双方向にして、キャッシュを読むだけで通す。ブロックのロジットだけを記録した。
+
+配布元のネットワークの RoPE の表(`inv_freq`)の SHA-256 は `a736a0fd…` で、transformers 5.26.0 の `Ministral3Config` が同じ設定から作る表と同じだった。
+
+**記録した入力。** CPU の参照のファイルにある 4 通り(乱数は種 1234。乱数のトークンは特別なトークンを避けて `[1000, 131072)` から引いた。トークンは参照のファイルにある): `s16`(`bidirectional`、1×16)、`m16`(`bidirectional`、1×16、40 % をマスク)、`causal_s16`(`causal`、1×16)、`block_short`(`block`、接頭 12、ブロック 8、ブロックの半分をマスク)。詰め物のある入力は無い(配布元の拡散のモードは `attention_mask` を捨てる)。
+
+**まだ記録していない入力。** 参照の生成のスクリプトは、GPU の実行では、さらに次の入力を作る。どれも参照のファイルは無く、結果も無い: `m128`、`m512b2`、`chat`(チャットの雛形の問い + 64 個のマスク)、`causal_s128`、`causal_s512b2`、`causal_chat`、`block_first`(問いの後の最初のブロック。最初のトークンは、その実行で配布元のネットワークが予測するもの)、`block_later`(2 つ目の問いと 32 トークンの後の、半分を明かしたブロック)。
+
+**比べ方。** `bidirectional` は、移植のネットワークの呼び出しのロジットのテンソル全体の SHA-256。`causal` は、`load_published_causal_lm` で読んだ `Ministral3ForCausalLM` のロジットの SHA-256。`block` は2通り: (1) 移植の背骨 `network.model` を transformers の `DynamicCache` と順伝播の引数 `is_causal` で2回呼び(接頭は因果、ブロックは双方向)、出力層を当てたもののブロックの SHA-256。(2) 移植のネットワークの呼び出しで、列全体を構造のマスク(接頭は因果、ブロックの行はすべての位置に注意する)で1回通したもののブロックの位置。(2) は行列の形が違うので、すべての位置の argmax と、固定した 32 個の座標の差で比べる(CPU の float32 では、差が 1e-3 以下であることを求める。観測した差のおよそ 200 倍である)。構造のマスクは、移植が加算のバイアスにして注意に渡す。
+
+**GPU、bf16。** 未確認。GPU の bf16 での比較は行っていない(参照のファイル `nemotron-labs-diffusion-8b-instruct.gpu.json` は無い)。印 `published_ports` の GPU のテストは、参照のファイルが無いあいだは飛ばし、構造のマスクで1回通す形の bf16 の比較は、差の上限を測っていないので、未確認として飛ばす。
+
+**CPU、float32。** `s16`、`m16`、`causal_s16`、`block_short` を、演算のスレッドを1つにして比べた(Intel Xeon w7-3465X、torch の CPU の能力は AVX512)。
+
+| 場合 | 結果 |
+|---|---|
+| `s16`、`m16`(拡散のモード) | ビット単位で一致 |
+| `causal_s16`(`Ministral3ForCausalLM`) | ビット単位で一致 |
+| `block_short`、キャッシュで2回 | ビット単位で一致 |
+| `block_short`、構造のマスクで1回 | argmax はすべての位置で一致。固定した 32 個の座標の差の最大は 5.36e-6。キャッシュで2回呼んだもの(ビット単位で参照と同じ)とのテンソル全体の差の最大は 2.43e-5 |
+
+**トークナイザー。** `PreTrainedTokenizerFast` の `apply_chat_template` が、配布元の環境の `AutoTokenizer` と同じトークンの列を出した(参照のファイルの2つの問い)。マスクのトークン 100 は `<SPECIAL_100>` だった。
+
+**欠けた鍵。** `load_published` と `load_published_causal_lm` のどちらの読み込みも、欠けた鍵、余った鍵、形の違う鍵は 0 だった。
+
+**未確認。** 8B Instruct 以外の 5 つ(3B と 14B の Instruct、3 つの Base)は重みをダウンロードしておらず、一致は未確認である(配布元のコードは同じ MD5 で、`config.json` の違いは 5 節に書いた)。16384 位置より長い入力(Llama 4 の問いの尺度が 1 でなくなる)、詰め物のある入力、別の GPU の型、別の torch のリリースでの一致も未確認である。配布元の生成のルーチンは再現しておらず、比べていない。
+
 ### 段 6: 評価の指標、採点器、比較の規則、詰め方(2026 年 12 月 4 日)
 
 以前の実装のタグ `v0.5.0` を `git archive` で作業用のディレクトリに出し、その固定された環境(Python 3.11.17、torch 2.15.0+cu132、transformers 5.24.1、tokenizers 0.23.3、safetensors 0.8.0)で、`CUDA_VISIBLE_DEVICES=""`、1 スレッド、決定的なアルゴリズムで `tests/golden/generate_evaluation_v0_5_0.py` を動かし、固定した入力に対する値を `tests/golden/evaluation/` に書いた(`manifest.json` が各ファイルの SHA-256 と環境を持つ)。
@@ -201,7 +238,7 @@ DiffuCoder のサンプラーは `DreamSampler(..., eps=1e-12)`(`diffucoder_conf
 
 ### 段 7: Diffusers と lm-evaluation-harness への橋渡し(2026 年 12 月 4 日)
 
-以前の実装には無かった機能なので、固定値とは比べず、振る舞いをテストで確かめた(`tests/extras/diffusers/`、`tests/extras/eval/`。architecture.md の 8 節)。どれも小さな乱数のモデルを CPU で使い、何もダウンロードしない。CI は両方の extra を入れて動かす。
+以前の実装には無かった機能なので、固定値とは比べず、振る舞いをテストで確かめた(`tests/extras/diffusers/`、`tests/extras/eval/`(今の名前は `tests/extras/lm-eval/`)。architecture.md の 8 節)。どれも小さな乱数のモデルを CPU で使い、何もダウンロードしない。CI は両方の extra を入れて動かす。
 
 - 1ステップの形と `LLaDA2Pipeline`: テストの中で書いた研究者のスケジューラーが、汎用のループで対のループを持つサンプラーと、3つの種でトークンと NFE がビット単位で一致した。同じオブジェクトを `DLMKitScheduler` で包み、変更なしの `LLaDA2Pipeline` で1つのブロック(プロンプト 4 + 生成 12)を回すと、汎用のループと同じトークンになった。組み込みの1ステップの形(MDLM と LLaDA のマスクの祖先サンプリング、確信度の unmasking、`LLaDASampler` の温度 0.5)も、同じ条件でそれぞれのサンプラーとビット単位で一致した。
 - `DiffusersSchedulerSampler`: `BlockRefinementScheduler` が MDLM のマスクをすべて明かし、`DiscreteDDIMScheduler` と `EntropyBoundScheduler` が一様の拡散のモデルで動いた。モデルに渡した時刻が、スケジューラーの `alpha = i/n` に当たる時刻と一致した。
@@ -209,7 +246,7 @@ DiffuCoder のサンプラーは `DreamSampler(..., eps=1e-12)`(`diffucoder_conf
 - `HarnessLM`: 各メソッドの出力が、同じ種の生成器でサンプラーと上界の関数を直接呼んだ結果と一致した。境界をまたいで結合する小さな BPE のトークナイザーで、文脈と続きを harness と同じに分けた。harness の応答のキャッシュを拒んだ。harness の `simple_evaluate` が、テストで定義した生成と多肢選択の課題を実行し、設定を結果に記録した。
 - 乱数: どの実行も大域の生成器の状態を変えず、それを乱しても同じ結果になった。
 
-環境は2つで、どちらでも新しいテスト 47 件(`tests/extras/diffusers` の 36 件、文書の例を含む。`tests/extras/eval` の 11 件)がすべて通った。
+環境は2つで、どちらでも新しいテスト 47 件(`tests/extras/diffusers` の 36 件、文書の例を含む。`tests/extras/eval`(今の名前は `tests/extras/lm-eval`)の 11 件)がすべて通った。
 
 | 環境 | torch | transformers | Diffusers | lm-eval | datasets | huggingface_hub |
 |---|---|---|---|---|---|---|

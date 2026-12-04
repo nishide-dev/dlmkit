@@ -22,7 +22,9 @@ from dlmkit.evaluation import (
 from dlmkit.evaluation._likelihood import stratified_times
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel, mdlm_config, sedd_config
+from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
+from dlmkit.processes.base import GenerativeProcess
 from dlmkit.schedules import InterpolatingSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
 
@@ -30,8 +32,16 @@ V = 3  # clean tokens 0, 1, 2; the mask is 3
 MASK = V
 
 
-class _Provides:
+class _Provides(Parameterization):
+    """Declares the log-probabilities that the stand-in models predict
+    themselves (they never call it)."""
+
     provides = ("log_probs",)
+
+    def forward(
+        self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
+    ) -> Prediction:
+        raise AssertionError("the stand-in model predicts without it")
 
 
 class ExactPosterior:

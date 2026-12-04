@@ -823,21 +823,25 @@ SIBLING_CONFIG_DIFFERENCES: dict[str, dict[str, Any]] = {
 }
 
 
+LLADA_AND_DREAM_PORTS = {
+    "llada-8b-base",
+    "llada-8b-instruct",
+    "llada-1.5",
+    "dream-v0-base-7b",
+    "dream-v0-instruct-7b",
+    "diffucoder-7b-base",
+    "diffucoder-7b-instruct",
+    "diffucoder-7b-cpgrpo",
+}
+
+
 def test_the_ports_name_the_published_repositories_at_full_revisions() -> None:
-    assert set(PORTS) == {
-        "llada-8b-base",
-        "llada-8b-instruct",
-        "llada-1.5",
-        "dream-v0-base-7b",
-        "dream-v0-instruct-7b",
-        "diffucoder-7b-base",
-        "diffucoder-7b-instruct",
-        "diffucoder-7b-cpgrpo",
-    }
+    assert set(PORTS) >= LLADA_AND_DREAM_PORTS
     for name, spec in PORTS.items():
-        # The name is the repository's, in lower case.
-        assert spec.repository.split("/")[1].lower() == name
         assert re.fullmatch(r"[0-9a-f]{40}", spec.revision), name
+    for name in LLADA_AND_DREAM_PORTS:
+        # The name is the repository's, in lower case.
+        assert PORTS[name].repository.split("/")[1].lower() == name
     assert PORTS["llada-1.5"].repository == "GSAI-ML/LLaDA-1.5"
     assert PORTS["diffucoder-7b-cpgrpo"].repository == "apple/DiffuCoder-7B-cpGRPO"
 
@@ -859,7 +863,7 @@ def test_models_sharing_a_network_convert_to_the_siblings_configuration(
     )
 
 
-@pytest.mark.parametrize("name", sorted(PORTS))
+@pytest.mark.parametrize("name", sorted(LLADA_AND_DREAM_PORTS))
 def test_every_port_name_reads_the_published_layout_into_its_preset(
     tmp_path: Path, name: str
 ) -> None:

@@ -15,6 +15,7 @@ from transformers import AutoModel
 from transformers.models.t5.configuration_t5 import T5Config
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
+from dlmkit.data import DiffusionLanguageModelCollator
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DDiTConfig,
@@ -281,6 +282,24 @@ def test_forward_refuses_ambiguous_inputs() -> None:
         model(input_ids=ids, timesteps=t, generator=torch.Generator())
 
 
+def test_a_collated_batch_in_a_prediction_call_names_the_inputs_to_pass() -> None:
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).eval()
+    batch = DiffusionLanguageModelCollator(pad_token_id=0)(
+        [{"input_ids": [1, 2, 3]}, {"input_ids": [4, 5]}]
+    )
+    with pytest.raises(ValueError, match="labels belong to training") as caught:
+        model(**batch, timesteps=torch.tensor([0.5, 0.5]))
+    message = str(caught.value)
+    for part in (
+        "input_ids or latents",
+        "timesteps",
+        "an optional attention_mask",
+        "the state fields the network reads",
+        "without labels and generator",
+    ):
+        assert part in message, part
+
+
 def test_forward_without_a_generator_draws_from_the_default_one() -> None:
     model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).train()
     ids, mask = _batch()
@@ -316,12 +335,75 @@ def test_forward_with_timesteps_is_the_prediction(name: str) -> None:
             out = model(latents=x, timesteps=t, **extra)
     with torch.no_grad():
         prediction = model.predict(state)
-    for field in ("log_probs", "x0", "log_score"):
+    for field in ("log_probs", "x0", "log_score", "logits"):
         expected = getattr(prediction, field)
         actual = getattr(out, field)
         assert (actual is None) == (expected is None), field
         if expected is not None:
             assert torch.equal(actual, expected), field
+
+
+@pytest.mark.parametrize(
+    ("parameterization", "has_logits"), [("softmax", True), ("subs", False)]
+)
+def test_the_prediction_has_logits_when_the_parameterization_gives_them(
+    parameterization: str, has_logits: bool
+) -> None:
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).eval()
+    model.swap(parameterization={"type": parameterization})
+    x = torch.randint(0, 63, (3, 12), generator=torch.Generator().manual_seed(0))
+    t = torch.tensor([0.2, 0.5, 0.9])
+    with torch.no_grad():
+        out = model(input_ids=x, timesteps=t)
+        raw = model.network(input_ids=x, timesteps=t).logits
+    if has_logits:
+        # The network's raw output, as transformers' models give ``logits``.
+        assert out.logits is not None
+        assert torch.equal(out.logits, raw)
+        assert out["logits"] is out.logits
+    else:
+        assert out.logits is None
+        assert "logits" not in out
+
+
+def test_return_dict_false_gives_the_fields_as_a_tuple() -> None:
+    # As transformers' models: the output's fields that are not None, in order.
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]()))
+    model.swap(parameterization={"type": "softmax"})
+    ids, mask = _batch()
+    t = torch.tensor([0.2, 0.5, 0.9])
+    model.eval()
+    with torch.no_grad():
+        out = model(input_ids=ids, timesteps=t)
+        plain = model(input_ids=ids, timesteps=t, return_dict=False)
+        assert model(input_ids=ids, timesteps=t, return_dict=True).keys() == out.keys()
+    assert isinstance(plain, tuple) and len(plain) == 2
+    assert torch.equal(plain[0], out.log_probs)
+    assert torch.equal(plain[1], out.logits)
+    model.train()
+    out = model(
+        input_ids=ids, attention_mask=mask, generator=torch.Generator().manual_seed(0)
+    )
+    plain = model(
+        input_ids=ids,
+        attention_mask=mask,
+        generator=torch.Generator().manual_seed(0),
+        return_dict=False,
+    )
+    assert isinstance(plain, tuple) and len(plain) == 2
+    assert torch.equal(plain[0], out.loss)
+    assert plain[1].keys() == out.metrics.keys()
+
+
+def test_the_configured_return_dict_is_the_default() -> None:
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).eval()
+    ids, _ = _batch()
+    t = torch.tensor([0.2, 0.5, 0.9])
+    model.config.return_dict = False
+    with torch.no_grad():
+        assert isinstance(model(input_ids=ids, timesteps=t), tuple)
+        out = model(input_ids=ids, timesteps=t, return_dict=True)
+    assert out.log_probs is not None
 
 
 def test_predict_refuses_a_state_the_network_cannot_read() -> None:
