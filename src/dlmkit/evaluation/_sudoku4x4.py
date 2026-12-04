@@ -174,7 +174,8 @@ class Sudoku4x4Prompted(PromptedTask):
       divided by the empty cells, both summed over all puzzles (the
       convention's number).
     - ``solved``: the share of puzzles with every empty cell right.
-    - ``answer_found``: the share of answers from which a string was read.
+    - ``answer_found``: the share of answers from which a nonempty answer
+      string was extracted (it is not checked to be 16 digits).
 
     Per example: ``correct_cells``, ``empty_cells``, ``solved`` and
     ``answer_found``.

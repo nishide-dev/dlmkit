@@ -178,3 +178,52 @@ def test_countdown_end_to_end(sampler: Any) -> None:
     assert result.metrics == {"correct": 2 / 3, "uses_numbers": 1.0}
     assert result.conditions["task"]["name"] == "countdown_prompted"
     json.loads(result.to_json())
+
+
+# --- the convention's rule where it is permissive, and the safety bounds ----------
+
+
+@pytest.mark.parametrize(
+    ("expression", "numbers", "target", "expected"),
+    [
+        # The convention's checker allows every character of "**" and "//"
+        # and evaluates them, so a power or a floor division can be correct.
+        ("2**3", [2, 3], 8, (True, True)),
+        ("8//3", [8, 3], 2, (True, True)),
+        # It matches maximal runs of digits, so a decimal counts as two
+        # integers: "1.2" uses 1 and 2.
+        ("1.2*5", [1, 2, 5], 6, (True, True)),
+    ],
+)
+def test_the_convention_s_permissive_cases(
+    expression: str, numbers: list[int], target: int, expected: tuple[bool, bool]
+) -> None:
+    assert check_countdown_answer(expression, numbers, target) == expected
+
+
+def test_the_spaced_boxed_form_takes_precedence_as_in_the_convention() -> None:
+    # The convention's extraction looks for "\boxed " anywhere first, so an
+    # earlier "\boxed 1+2 $" wins over a later "\boxed{3+4}".
+    text = "\\boxed 1+2 $ then \\boxed{3+4}"
+    assert extract_countdown_expression(text) == "1+2 "
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "+".join(["1"] * 1500),  # longer than the bound
+        "+".join(["1"] * 150),  # more syntax-tree nodes than the bound
+        "1-(" * 55 + "1" + ")" * 55,  # a syntax tree deeper than the bound
+        "-" * 80 + "1",  # a deep chain of unary signs
+        "9**9**9",  # an exponent above the bound
+        "999**999",  # an integer power above the bit bound
+        "10.0**308*10",  # float overflow
+        "1/(2-2)",  # division by zero
+        "0**-1",
+        "(-8)**0.5",  # a complex value
+    ],
+)
+def test_malformed_or_oversized_expressions_are_incorrect(expression: str) -> None:
+    numbers = [int(d) for d in __import__("re").findall(r"\d+", expression)]
+    _, correct = check_countdown_answer(expression, numbers, 1)
+    assert correct is False

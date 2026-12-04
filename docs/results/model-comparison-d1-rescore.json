@@ -7,7 +7,7 @@
   "torch": "2.15.0+cu132",
   "transformers": "5.26.0"
  },
- "started": "2026-12-04T23:47:21+0900",
+ "started": "2026-12-05T04:26:58+0900",
  "rescore": {
   "sudoku_128": {
    "files": {

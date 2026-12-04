@@ -209,7 +209,7 @@ DLMKit はデータセットを含まず、配布しない。文書が名前を�
 | `loubnabnl/humaneval_infilling`(Hub。`HumanEvalInfilling.from_hub()` の既定のコミット) | MIT | Hub のデータセットのカードの印と、元の `openai/human-eval-infilling` の `LICENSE` |
 | d1 の `dataset/4x4_test_sudoku.csv`、`dataset/countdown_cd3_test.jsonl`、`dataset/4x4_sudoku_unique_puzzles.csv`(GitHub) | Apache-2.0(リポジトリの `LICENSE`) | リポジトリの `LICENSE`。ファイルごとの別のライセンスの記載は無い。DLMKit は固定せず、比較のスクリプトが固定したコミットのファイルを手元で読む |
 
-## 評価の課題の追加(Issue #29)で読んだもの
+## 評価の課題の追加で読んだもの
 
 課題の慣習を確かめるために、次の論文と配布元のコードを読んだ。コードは読むだけで写していない。振る舞い(プロンプトの文字列、答えの読み方、採点の規則)を書き出し、DLMKit の書き方で実装した。指示文の文字列は慣習そのもの(同じ文字列でなければ同じ慣習にならない)なので、同じ文字列を持つ。答えを読む正規表現も、慣習の答えの読み方そのものとして同じ型を書いた。
 

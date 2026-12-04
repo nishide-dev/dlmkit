@@ -5,9 +5,11 @@ Diffusion Large Language Models via Reinforcement Learning" (arXiv:2504.12216),
 which evaluates instruction-tuned diffusion language models on Countdown with
 three numbers zero-shot: the problem (the numbers and the target) is put in a
 fixed instruction, the chat template is applied, the answer is generated on a
-fixed number of positions after it, the last ``\\boxed{...}`` expression is
-read from the answer, and the answer is correct when the expression uses each
-given number exactly once and evaluates to the target. The prompt, the
+fixed number of positions after it, an expression is read from the answer
+(:func:`extract_countdown_expression`: mostly the last ``\\boxed{...}``, with
+the convention's fallbacks), and the answer is correct when the integers in
+the expression are the given numbers and it evaluates to the target
+(:func:`check_countdown_answer`). The prompt, the
 extraction and the check are written here from the description of that
 procedure; see ``docs/architecture.md`` (section 7, "Countdown") for the
 points where the convention leaves room and what DLMKit does there.
@@ -42,9 +44,23 @@ TOLERANCE = 1e-5
 target for a correct answer."""
 
 MAX_EXPONENT = 1024
-"""The largest exponent that the checker evaluates (``**`` is among the
-characters the convention allows); a larger one makes the answer incorrect
-instead of evaluating a number of unbounded size."""
+"""The largest absolute exponent that the checker evaluates (``**`` is among
+the characters the convention's checker allows); a larger one makes the
+answer incorrect instead of evaluating a number of unbounded size."""
+
+MAX_POWER_BITS = 10_000
+"""The largest size in bits of an integer power (``bit_length(base) *
+exponent``) that the checker evaluates; a larger one is incorrect."""
+
+MAX_LENGTH = 1_000
+"""The longest expression, in characters, that the checker reads; a longer
+one is incorrect (and does not count as using the numbers)."""
+
+MAX_NODES = 200
+"""The most syntax-tree nodes of an expression that the checker evaluates."""
+
+MAX_DEPTH = 50
+"""The deepest syntax tree of an expression that the checker evaluates."""
 
 _ALLOWED = re.compile(r"[\d+\-*/().\s]+")
 _EQUATION = re.compile(r"([0-9+\-*/() ]+)=[0-9. ]+")
@@ -85,10 +101,14 @@ def _unbox(text: str) -> str:
 def extract_countdown_expression(text: str) -> str:
     """The expression an answer gives, read as the convention reads it.
 
-    1. The content of the last ``\\boxed{...}`` (``\\boxed `` up to the next
-       ``$``, if that form appears); without ``\\boxed`` (or ``\\fbox``), the
-       whole text. If the last ``\\boxed{`` is not closed, the content of the
-       first ``<answer>...</answer>`` (stripped), else the whole text.
+    1. If ``\\boxed `` (with a space) appears anywhere, the text after its
+       last occurrence up to the next ``$`` (this form takes precedence over
+       any ``\\boxed{...}``, earlier or later, as in the convention).
+       Otherwise, from the last ``\\boxed`` (or, without one, the last
+       ``\\fbox``) to its matching closing brace: the content inside
+       ``\\boxed{...}``, or the ``\\fbox{...}`` group unchanged. Without
+       either, the whole text. If that last group is not closed, the content
+       of the first ``<answer>...</answer>`` (stripped), else the whole text.
     2. ``\\div`` becomes ``/``, ``\\times`` and ``\\cdot`` become ``*``.
     3. If it holds ``expression = number``, the expression before the first
        such ``=`` (stripped).
@@ -122,6 +142,15 @@ _UNARY: dict[type, Callable[[Any], Any]] = {
 }
 
 
+def _power(base: int | float, exponent: int | float) -> int | float:
+    if abs(exponent) > MAX_EXPONENT:
+        raise ValueError("exponent too large")
+    integers = isinstance(base, int) and isinstance(exponent, int)
+    if integers and exponent > 0 and base.bit_length() * exponent > MAX_POWER_BITS:
+        raise ValueError("power too large")
+    return base**exponent
+
+
 def _value(node: ast.AST) -> int | float:
     # Python's arithmetic on the literals the allowed characters can form:
     # integers and decimals, + - * / // ** and parentheses; anything else
@@ -136,13 +165,27 @@ def _value(node: ast.AST) -> int | float:
     if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
         left = _value(node.left)
         right = _value(node.right)
-        if isinstance(node.op, ast.Pow) and abs(right) > MAX_EXPONENT:
-            raise ValueError("exponent too large")
-        result = _BINARY[type(node.op)](left, right)
+        if isinstance(node.op, ast.Pow):
+            result = _power(left, right)
+        else:
+            result = _BINARY[type(node.op)](left, right)
         if isinstance(result, complex):
             raise ValueError("not a real number")
         return result
     raise ValueError("not an arithmetic expression")
+
+
+def _bounded(tree: ast.AST) -> bool:
+    # Iterative, so that a deep tree cannot exhaust the interpreter's stack.
+    stack = [(tree, 1)]
+    nodes = 0
+    while stack:
+        node, depth = stack.pop()
+        nodes += 1
+        if nodes > MAX_NODES or depth > MAX_DEPTH:
+            return False
+        stack.extend((child, depth + 1) for child in ast.iter_child_nodes(node))
+    return True
 
 
 def _evaluate(expression: str) -> float | None:
@@ -150,29 +193,51 @@ def _evaluate(expression: str) -> float | None:
         return None
     try:
         tree = ast.parse(expression.strip(), mode="eval")
+        if not _bounded(tree):
+            return None
         return float(_value(tree.body))
-    except (SyntaxError, ValueError, ArithmeticError, TypeError):
+    except (
+        SyntaxError,
+        ValueError,
+        ArithmeticError,
+        TypeError,
+        RecursionError,
+        MemoryError,
+    ):
         return None
 
 
 def check_countdown_answer(
     expression: str | None, numbers: Sequence[int], target: float
 ) -> tuple[bool, bool]:
-    """Whether ``expression`` uses the numbers, and whether it is correct.
+    """Whether ``expression`` uses the numbers, and whether it is correct,
+    by the rule of the convention's checker (made safe; the differences are
+    listed below).
 
-    It uses the numbers when the integers it contains (maximal runs of
-    digits) are exactly ``numbers`` as a multiset. It is correct when it also
-    holds only digits, ``+ - * / ( ) .`` and whitespace, is an arithmetic
-    expression (integer and decimal literals, ``+ - * / // **`` and unary
-    signs, evaluated with Python's arithmetic) and its value is within
-    :data:`TOLERANCE` of ``target``. A division by zero, an exponent above
-    :data:`MAX_EXPONENT` or any other expression that does not evaluate makes
-    it incorrect.
+    - Uses the numbers: the integers formed by its maximal runs of digits,
+      as a multiset, equal ``numbers``. As in the convention, a decimal such
+      as ``1.2`` counts as the two integers 1 and 2.
+    - Correct: it uses the numbers, holds only digits, ``+ - * / ( ) .`` and
+      whitespace, parses as a Python arithmetic expression (integer and
+      decimal literals, ``+ - * / // **``, unary signs, parentheses; ``**``
+      and ``//`` are allowed because the convention's character set and
+      evaluation allow them), and its value is within :data:`TOLERANCE` of
+      ``target``.
+
+    Differences from the convention's checker, for safety (every such case is
+    scored incorrect, never raised): an expression longer than
+    :data:`MAX_LENGTH` characters (also not counted as using the numbers),
+    with more than :data:`MAX_NODES` syntax-tree nodes or deeper than
+    :data:`MAX_DEPTH`, with an exponent above :data:`MAX_EXPONENT` in
+    absolute value or an integer power above :data:`MAX_POWER_BITS` bits, or
+    with a complex value (the convention compares the magnitude of the
+    difference) is incorrect. A division by zero, an overflow or any
+    expression that does not evaluate is incorrect, as in the convention.
 
     Returns:
         ``(uses_numbers, correct)``.
     """
-    if expression is None:
+    if expression is None or len(expression) > MAX_LENGTH:
         return False, False
     used = sorted(int(digits) for digits in re.findall(r"\d+", expression))
     uses_numbers = used == sorted(int(n) for n in numbers)
