@@ -24,15 +24,24 @@ class GenerationRequest:
     positions are not read for generation, but must be tokens of the
     vocabulary other than the mask token.
 
+    ``attention_mask`` (``[seq_len]`` bool, with a prompt only) marks
+    padding with False, as a tokenizer's mask of a left-padded prompt does.
+    Padding is fixed (it keeps the token of ``prompt_ids``), is not counted
+    among the free positions and is not attended to: the runner passes the
+    mask to the sampler's ``attention_mask`` (see
+    :meth:`dlmkit.samplers.Sampler.sample`).
+
     Raises:
         ValueError: If ``seq_len`` is not positive, only one of the two prompt
-            tensors is given, their shapes differ from ``[seq_len]``, the mask
-            is not boolean, or it leaves no free position.
+            tensors is given, ``attention_mask`` is given without them, a
+            shape differs from ``[seq_len]``, a mask is not boolean, or no
+            free position is left.
     """
 
     seq_len: int
     prompt_ids: Tensor | None = None
     prompt_mask: Tensor | None = None
+    attention_mask: Tensor | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.seq_len, bool) or not isinstance(self.seq_len, int):
@@ -41,29 +50,46 @@ class GenerationRequest:
             raise ValueError(f"seq_len must be positive, got {self.seq_len}")
         if (self.prompt_ids is None) != (self.prompt_mask is None):
             raise ValueError("give both prompt_ids and prompt_mask, or neither")
+        if self.attention_mask is not None and self.prompt_ids is None:
+            raise ValueError(
+                "attention_mask marks the padding of a prompt and needs prompt_ids "
+                "and prompt_mask"
+            )
         if self.prompt_ids is not None and self.prompt_mask is not None:
-            for name, value in (
+            tensors = [
                 ("prompt_ids", self.prompt_ids),
                 ("prompt_mask", self.prompt_mask),
-            ):
+            ]
+            if self.attention_mask is not None:
+                tensors.append(("attention_mask", self.attention_mask))
+            for name, value in tensors:
                 if tuple(value.shape) != (self.seq_len,):
                     raise ValueError(
                         f"{name} must have shape [{self.seq_len}], got "
                         f"{tuple(value.shape)}"
                     )
-            if self.prompt_mask.dtype != torch.bool:
-                raise ValueError(
-                    f"prompt_mask must be boolean, got {self.prompt_mask.dtype}"
-                )
-            if bool(self.prompt_mask.all()):
+                if name != "prompt_ids" and value.dtype != torch.bool:
+                    raise ValueError(f"{name} must be boolean, got {value.dtype}")
+            if self.num_free == 0:
                 raise ValueError("the request leaves no position to generate")
+
+    @property
+    def fixed(self) -> Tensor | None:
+        """``[seq_len]`` bool, True at the fixed positions (the prompt and its
+        padding), or ``None`` without a prompt."""
+        if self.prompt_mask is None:
+            return None
+        if self.attention_mask is None:
+            return self.prompt_mask
+        return self.prompt_mask | ~self.attention_mask
 
     @property
     def num_free(self) -> int:
         """The number of positions to generate."""
-        if self.prompt_mask is None:
+        fixed = self.fixed
+        if fixed is None:
             return self.seq_len
-        return self.seq_len - int(self.prompt_mask.sum())
+        return self.seq_len - int(fixed.sum())
 
 
 @dataclass(frozen=True)
@@ -188,6 +214,7 @@ class ModelScoringTask(Task):
 _TaskType = TypeVar("_TaskType", bound=type[Task])
 
 _TASKS: dict[str, type[Task]] = {}
+_NAMES: dict[type[Task], str] = {}
 _LOCK = threading.RLock()
 
 BUILTIN_TASKS = {
@@ -202,14 +229,23 @@ first lookup)."""
 def register_task(name: str) -> Callable[[_TaskType], _TaskType]:
     """Register a :class:`Task` subclass under ``name`` (a class decorator).
 
-    The built-in names are reserved for the built-in tasks.
+    The conventions are those of the component registry
+    (:func:`dlmkit.registry.register`): one class, one name. Registering the
+    same class under the same name again does nothing; a name taken by
+    another class, a class already registered under another name and a
+    built-in name used outside its module are refused. The class's
+    :attr:`Task.name` is set to ``name``. A subclass of a registered task is
+    a class of its own and is registered under a name of its own.
 
     Raises:
-        TypeError: If the decorated class is not a ``Task`` subclass.
-        ValueError: If ``name`` is empty or already taken by another class.
+        TypeError: If ``name`` is not a non-empty string, or the decorated
+            class is not a subclass of ``GenerationTask`` or
+            ``ModelScoringTask``.
+        ValueError: If ``name`` is reserved for a built-in task or taken by
+            another class, or the class is registered under another name.
     """
     if not isinstance(name, str) or not name:
-        raise ValueError(f"a task name must be a non-empty string, got {name!r}")
+        raise TypeError(f"a task name must be a non-empty str, got {name!r}")
 
     def decorate(cls: _TaskType) -> _TaskType:
         if not (
@@ -222,12 +258,19 @@ def register_task(name: str) -> Callable[[_TaskType], _TaskType]:
         if module is not None and cls.__module__ != module:
             raise ValueError(f"the task name {name!r} is reserved for a built-in task")
         with _LOCK:
+            if _TASKS.get(name) is cls:
+                return cls
             existing = _TASKS.get(name)
-            if existing is not None and existing is not cls:
+            if existing is not None:
                 raise ValueError(
                     f"the task name {name!r} is taken by {existing.__qualname__}"
                 )
+            if cls in _NAMES:
+                raise ValueError(
+                    f"{cls.__qualname__} is already registered as {_NAMES[cls]!r}"
+                )
             _TASKS[name] = cls
+            _NAMES[cls] = name
             cls.name = name
         return cls
 
@@ -238,7 +281,7 @@ def task_class(name: str) -> type[Task]:
     """The task class registered under ``name``.
 
     Raises:
-        KeyError: If no task is registered under ``name``.
+        ValueError: If no task is registered under ``name``.
     """
     module = BUILTIN_TASKS.get(name)
     if module is not None:
@@ -248,14 +291,19 @@ def task_class(name: str) -> type[Task]:
     with _LOCK:
         found = _TASKS.get(name)
         if found is None:
-            raise KeyError(
-                f"no task is registered as {name!r}; registered: {registered_tasks()}"
+            raise ValueError(
+                f"no task is registered as {name!r}; registered: {registered_tasks()}; "
+                "import the module that registers it first"
             )
         return found
 
 
 def make_task(name: str, /, **arguments: Any) -> Task:
-    """Make the task registered under ``name`` with ``arguments``."""
+    """Make the task registered under ``name`` with ``arguments``.
+
+    Raises:
+        ValueError: If no task is registered under ``name``.
+    """
     return task_class(name)(**arguments)
 
 

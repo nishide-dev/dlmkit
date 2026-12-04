@@ -642,6 +642,30 @@ def test_the_likelihood_task_over_several_batches() -> None:
     assert len(result.per_example) == 5
 
 
+def test_one_replicate_has_no_standard_error() -> None:
+    # One replicate is accepted; its standard error is unavailable, reported
+    # as NaN in the metrics and as the string "nan" in the JSON record.
+    task = MaskedLikelihoodBound([[0, 0, 1]], num_samples=2, num_replicates=1)
+    result = evaluate(
+        ExactPosterior(P0), task, generator=torch.Generator().manual_seed(0)
+    )
+    assert math.isfinite(result.metrics["nelbo"])
+    assert math.isnan(result.metrics["nelbo_standard_error"])
+    assert json.loads(result.to_json())["metrics"]["nelbo_standard_error"] == "nan"
+
+
+def test_a_device_other_than_the_generators_is_refused() -> None:
+    # One meaning for both kinds of task: the device the evaluation runs on,
+    # which the generator must be on.
+    task = MaskedLikelihoodBound([[0, 0, 1]], num_samples=1)
+    with pytest.raises(ValueError, match="generator is on"):
+        evaluate(ExactPosterior(P0), task, generator=torch.Generator(), device="meta")
+    result = evaluate(
+        ExactPosterior(P0), task, generator=torch.Generator(), device="cpu"
+    )
+    assert result.conditions["device"] == "cpu"
+
+
 def test_the_runner_checks_the_kind_of_task() -> None:
     task = MaskedLikelihoodBound([[0, 0, 1]], num_samples=1)
     with pytest.raises(ValueError, match="takes no sampler"):

@@ -37,7 +37,9 @@ class MaskedLikelihoodBound(ModelScoringTask):
     ``nelbo_standard_error`` (from the ``num_replicates`` independent
     replicates, each summed over all batches; see the estimator for what it
     does and does not guarantee: the estimator is heavy-tailed at small
-    ``t``), ``bits_per_token``, ``perplexity_bound``, ``target_tokens``.
+    ``t``; with one replicate it is unavailable and reported as NaN, which
+    the JSON record writes as the string ``"nan"``), ``bits_per_token``,
+    ``perplexity_bound``, ``target_tokens``.
     Per example: ``nelbo`` (nats per target token of the example) and
     ``target_tokens``. With ``t_min > 0`` the estimate is a truncated
     integral, not a bound: the metrics are then ``truncated_nelbo``,
@@ -49,8 +51,9 @@ class MaskedLikelihoodBound(ModelScoringTask):
         sequences: The token ids of each example.
         target_masks: One mask per example, or ``None`` to score every token.
         num_samples: Strata (time draws) per replicate and batch.
-        num_replicates: Independent replicates, at least 2 for a standard
-            error.
+        num_replicates: Independent replicates. One is accepted, but the
+            standard error needs at least 2: with one, the metric
+            ``nelbo_standard_error`` is NaN (``"nan"`` in the JSON record).
         pad_token_id: The id written at padded positions (any token of the
             vocabulary other than the mask).
         t_min: The time cut-off of the estimator (0, the bound, by default).

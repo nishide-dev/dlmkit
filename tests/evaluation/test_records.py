@@ -391,3 +391,234 @@ def test_a_scheduler_without_prompt_support_fails_before_sampling() -> None:
             sampler=loop,
             generator=torch.Generator(),
         )
+
+
+class _TwoLengths(GenerationTask):
+    """Prefix prompts that leave 8 free positions, then one that leaves 6."""
+
+    def examples(self) -> list[dict[str, Any]]:
+        return [{"free": 8}, {"free": 8}, {"free": 6}]
+
+    def request(self, example: Mapping[str, Any]) -> GenerationRequest:
+        length = 2 + example["free"]
+        mask = torch.zeros(length, dtype=torch.bool)
+        mask[:2] = True
+        ids = torch.ones(length, dtype=torch.long)
+        return GenerationRequest(seq_len=length, prompt_ids=ids, prompt_mask=mask)
+
+    def score(
+        self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
+    ) -> TaskScores:
+        return TaskScores(per_example=[{"x": 1.0} for _ in examples])
+
+
+class _CountedLLaDA(DiffusionLMModel):
+    """Counts the predictions it makes."""
+
+    calls = 0
+
+    def predict(self, state: Any) -> Any:
+        type(self).calls += 1
+        return super().predict(state)
+
+
+@pytest.mark.parametrize("form", ["sampler", "step"])
+def test_a_later_batch_breaking_the_samplers_rule_fails_before_sampling(
+    form: str,
+) -> None:
+    from dlmkit.models import llada_config
+    from dlmkit.samplers import LLaDASampler, StepSampler
+
+    torch.manual_seed(0)
+    model = _CountedLLaDA(
+        llada_config(
+            vocab_size=64,
+            hidden_size=32,
+            intermediate_size=48,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            max_position_embeddings=64,
+            mask_token_id=63,
+            pad_token_id=0,
+            eos_token_id=0,
+        )
+    )
+    sampler = LLaDASampler(4, block_length=4)
+    runner: Any = (
+        sampler if form == "sampler" else StepSampler(sampler.scheduler(model))
+    )
+    generator = torch.Generator().manual_seed(0)
+    state = generator.get_state()
+    _CountedLLaDA.calls = 0
+    # The first batch (8 free positions, two blocks) fits; the second (6)
+    # is not a whole number of blocks of 4.
+    with pytest.raises(ValueError, match="block_length"):
+        evaluate(model, _TwoLengths(), sampler=runner, generator=generator)
+    assert _CountedLLaDA.calls == 0
+    assert torch.equal(generator.get_state(), state)
+
+
+# --- padded requests ----------------------------------------------------------------
+
+
+class _Recording:
+    """Wraps a sampler and records the arguments of each call."""
+
+    def __init__(self, sampler: Any) -> None:
+        self.sampler = sampler
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def supports_prompt(self) -> bool:
+        return self.sampler.supports_prompt
+
+    def check(self, model: Any) -> None:
+        self.sampler.check(model)
+
+    def check_canvas(self, model: Any, canvas: Any) -> None:
+        self.sampler.check_canvas(model, canvas)
+
+    def sample(self, model: Any, **arguments: Any) -> Any:
+        self.calls.append(arguments)
+        return self.sampler.sample(model, **arguments)
+
+
+class _Prompts(GenerationTask):
+    """Prefix prompts of different lengths, each followed by 3 free positions;
+    the last example carries padding of its own."""
+
+    PROMPTS = ([1, 2], [3, 4, 5, 6], [7, 8, 9], [9, 9, 4, 5])
+
+    def examples(self) -> list[dict[str, Any]]:
+        return [{"i": i} for i in range(len(self.PROMPTS))]
+
+    def request(self, example: Mapping[str, Any]) -> GenerationRequest:
+        prompt = self.PROMPTS[example["i"]]
+        length = len(prompt) + 3
+        ids = torch.tensor([*prompt, 1, 1, 1])
+        mask = torch.arange(length) < len(prompt)
+        if example["i"] == 3:
+            # The first two positions are padding: fixed, not attended to.
+            valid = torch.arange(length) >= 2
+            return GenerationRequest(
+                seq_len=length, prompt_ids=ids, prompt_mask=mask, attention_mask=valid
+            )
+        return GenerationRequest(seq_len=length, prompt_ids=ids, prompt_mask=mask)
+
+    def score(
+        self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
+    ) -> TaskScores:
+        rows = []
+        for example, row in zip(examples, tokens, strict=True):
+            prompt = self.PROMPTS[example["i"]]
+            assert row.shape[0] == len(prompt) + 3
+            assert row[: len(prompt)].tolist() == prompt
+            rows.append({"length": float(row.shape[0])})
+        return TaskScores(per_example=rows)
+
+
+def test_requests_with_padding_reach_the_sampler() -> None:
+    model = _tiny()
+    sampler = _Recording(MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax"))
+    result = evaluate(
+        model,
+        _Prompts(),
+        sampler=sampler,
+        generator=torch.Generator().manual_seed(0),
+        keep_tokens=True,
+    )
+    # Without a pad token, requests of different lengths are generated apart;
+    # the request with padding of its own passes its mask to the sampler, in
+    # the batch of the request of its length.
+    assert [call["prompt_ids"].shape[1] for call in sampler.calls] == [5, 7, 6]
+    masks = [call.get("attention_mask") for call in sampler.calls]
+    assert masks[0] is None and masks[2] is None and masks[1] is not None
+    assert masks[1].tolist() == [
+        [True] * 7,
+        [False, False, True, True, True, True, True],
+    ]
+    assert result.conditions["padding"] == {
+        "pad_token_id": None,
+        "runner_padded_examples": 0,
+        "task_padded_examples": 1,
+    }
+    assert [len(row) for row in result.tokens or []] == [5, 7, 6, 7]
+
+
+def test_requests_of_different_lengths_are_padded_into_one_batch() -> None:
+    model = _tiny()
+    sampler = _Recording(MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax"))
+    result = evaluate(
+        model,
+        _Prompts(),
+        sampler=sampler,
+        generator=torch.Generator().manual_seed(0),
+        keep_tokens=True,
+        pad_token_id=0,
+    )
+    # One call: every request leaves 3 free positions; the shorter ones are
+    # left-padded with the pad token to the longest (7).
+    assert len(sampler.calls) == 1
+    call = sampler.calls[0]
+    assert call["prompt_ids"].shape == (4, 7)
+    assert call["prompt_ids"][0, :2].tolist() == [0, 0]
+    assert call["attention_mask"].tolist() == [
+        [False, False, True, True, True, True, True],
+        [True] * 7,
+        [False, True, True, True, True, True, True],
+        [False, False, True, True, True, True, True],
+    ]
+    assert result.conditions["padding"] == {
+        "pad_token_id": 0,
+        "runner_padded_examples": 2,
+        "task_padded_examples": 1,
+    }
+    assert result.conditions["nfe_per_batch"] == [3]  # two steps and the argmax
+    # The tokens and the scores are those of each request, without the
+    # runner's padding.
+    assert [len(row) for row in result.tokens or []] == [5, 7, 6, 7]
+    assert [row["length"] for row in result.per_example] == [5.0, 7.0, 6.0, 7.0]
+
+
+def test_a_sampler_without_prompts_is_not_given_padding() -> None:
+    sampler = Counting()
+    result = evaluate(
+        _tiny(),
+        UnconditionalGeneration(2, 4),
+        sampler=sampler,
+        generator=torch.Generator(),
+        pad_token_id=0,
+    )
+    assert sampler.calls == 1
+    assert result.conditions["padding"]["runner_padded_examples"] == 0
+
+
+def test_padding_needs_a_prompt_and_a_free_position() -> None:
+    with pytest.raises(ValueError, match="needs prompt_ids"):
+        GenerationRequest(seq_len=2, attention_mask=torch.tensor([False, True]))
+    with pytest.raises(ValueError, match="no position"):
+        GenerationRequest(
+            seq_len=2,
+            prompt_ids=torch.zeros(2, dtype=torch.long),
+            prompt_mask=torch.tensor([True, False]),
+            attention_mask=torch.tensor([True, False]),
+        )
+    request = GenerationRequest(
+        seq_len=3,
+        prompt_ids=torch.zeros(3, dtype=torch.long),
+        prompt_mask=torch.tensor([False, True, False]),
+        attention_mask=torch.tensor([False, True, True]),
+    )
+    assert request.num_free == 1
+
+
+def test_a_model_scoring_task_takes_no_pad_token() -> None:
+    from dlmkit.evaluation import MaskedLikelihoodBound
+
+    with pytest.raises(ValueError, match="pad_token_id"):
+        evaluate(
+            _tiny(),
+            MaskedLikelihoodBound([[0, 1]], num_samples=1),
+            generator=torch.Generator(),
+            pad_token_id=0,
+        )

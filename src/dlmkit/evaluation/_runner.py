@@ -27,6 +27,7 @@ from dlmkit.evaluation._tasks import (
 
 
 class _Sampler(Protocol):
+    # ``attention_mask`` is passed only for a batch with padding.
     def sample(
         self,
         model: Any,
@@ -56,7 +57,11 @@ class EvaluationResult:
               SHA-256 of in-memory examples, and their number).
             - ``sampler`` (generation tasks): the sampler's registered
               configuration, or its class and ``repr``; ``nfe`` and
-              ``nfe_per_batch``, the model calls.
+              ``nfe_per_batch``, the model calls; ``padding``, the
+              ``pad_token_id`` given and the numbers of examples padded by
+              the runner (``runner_padded_examples``) and by the task's
+              requests (``task_padded_examples``).
+            - ``device``: the device the evaluation ran on.
             - ``generator``: its device, ``initial_seed()`` and the SHA-256
               of its state when the run started (so that a generator that
               has already drawn is told apart from a fresh one).
@@ -155,22 +160,20 @@ def environment() -> dict[str, str | None]:
     }
 
 
-def _prompt(request: GenerationRequest) -> tuple[Tensor, Tensor]:
-    # Requests are batched with others that have a prompt only.
-    if request.prompt_ids is None or request.prompt_mask is None:
-        raise AssertionError("a request without a prompt in a batch of prompts")
-    return request.prompt_ids, request.prompt_mask
-
-
-def _batches(requests: Sequence[GenerationRequest], batch_size: int) -> list[list[int]]:
+def _batches(
+    requests: Sequence[GenerationRequest], batch_size: int, pad: bool
+) -> list[list[int]]:
     # Examples whose requests share the canvas length, the presence of a
     # prompt and the number of free positions are generated together (the
     # confidence unmasking sampler needs the same number of free positions
     # in every row), in chunks of batch_size, in the order of their first
-    # example.
-    groups: dict[tuple[int, bool, int], list[int]] = {}
+    # example. With padding, prompted requests of different lengths share a
+    # batch when they leave the same number of free positions.
+    groups: dict[tuple[int | None, bool, int], list[int]] = {}
     for index, request in enumerate(requests):
-        key = (request.seq_len, request.prompt_mask is not None, request.num_free)
+        prompted = request.prompt_ids is not None
+        length = None if pad and prompted else request.seq_len
+        key = (length, prompted, request.num_free)
         groups.setdefault(key, []).append(index)
     batches: list[list[int]] = []
     for indices in groups.values():
@@ -181,29 +184,92 @@ def _batches(requests: Sequence[GenerationRequest], batch_size: int) -> list[lis
 
 @dataclass(frozen=True)
 class _Call:
-    """The arguments of one ``sampler.sample`` call."""
+    """The arguments of one ``sampler.sample`` call, and the left padding the
+    runner added to each of its rows."""
 
     indices: list[int]
     batch_size: int | None
     seq_len: int
     prompt_ids: Tensor | None
     prompt_mask: Tensor | None
+    attention_mask: Tensor | None
+    padding: list[int]
+
+    def arguments(self) -> dict[str, Any]:
+        """The keyword arguments of ``sample`` (``attention_mask`` only when
+        a row has padding, so that a sampler without it is called as
+        before)."""
+        arguments: dict[str, Any] = {
+            "batch_size": self.batch_size,
+            "seq_len": self.seq_len,
+            "prompt_ids": self.prompt_ids,
+            "prompt_mask": self.prompt_mask,
+        }
+        if self.attention_mask is not None:
+            arguments["attention_mask"] = self.attention_mask
+        return arguments
 
 
 def _calls(
-    requests: Sequence[GenerationRequest], batch_size: int, target: torch.device
+    requests: Sequence[GenerationRequest],
+    batch_size: int,
+    target: torch.device,
+    pad_token_id: int | None,
 ) -> list[_Call]:
     calls = []
-    for indices in _batches(requests, batch_size):
+    for indices in _batches(requests, batch_size, pad_token_id is not None):
         batch = [requests[i] for i in indices]
         first = batch[0]
         if first.prompt_ids is None:
-            calls.append(_Call(indices, len(batch), first.seq_len, None, None))
-        else:
-            prompts = [_prompt(r) for r in batch]
-            ids = torch.stack([p for p, _ in prompts]).to(target)
-            mask = torch.stack([m for _, m in prompts]).to(target)
-            calls.append(_Call(indices, None, first.seq_len, ids, mask))
+            calls.append(
+                _Call(
+                    indices,
+                    len(batch),
+                    first.seq_len,
+                    None,
+                    None,
+                    None,
+                    [0] * len(batch),
+                )
+            )
+            continue
+        length = max(r.seq_len for r in batch)
+        ids, fixed, valid, padding = [], [], [], []
+        for request in batch:
+            assert request.prompt_ids is not None and request.prompt_mask is not None
+            extra = length - request.seq_len
+            padding.append(extra)
+            own = (
+                torch.ones(request.seq_len, dtype=torch.bool)
+                if request.attention_mask is None
+                else request.attention_mask.cpu()
+            )
+            ids.append(
+                torch.cat(
+                    [
+                        torch.full((extra,), pad_token_id or 0, dtype=torch.long),
+                        request.prompt_ids.cpu().long(),
+                    ]
+                )
+            )
+            fixed.append(
+                torch.cat(
+                    [torch.ones(extra, dtype=torch.bool), request.prompt_mask.cpu()]
+                )
+            )
+            valid.append(torch.cat([torch.zeros(extra, dtype=torch.bool), own]))
+        mask = torch.stack(valid)
+        calls.append(
+            _Call(
+                indices,
+                None,
+                length,
+                torch.stack(ids).to(target),
+                torch.stack(fixed).to(target),
+                None if bool(mask.all()) else mask.to(target),
+                padding,
+            )
+        )
     return calls
 
 
@@ -230,16 +296,16 @@ def _preflight(
     check = getattr(sampler, "check", None)
     if callable(check):
         check(model)
+    check_canvas = getattr(sampler, "check_canvas", None)
     for call in calls:
-        canvas = make_canvas(
-            batch_size=call.batch_size,
-            seq_len=call.seq_len,
-            prompt_ids=call.prompt_ids,
-            prompt_mask=call.prompt_mask,
-            device=sampling,
-        )
-        check_length(model, canvas)
-        check_prompt(sampler, model, canvas)
+        arguments = {"attention_mask": None, **call.arguments()}
+        canvas = make_canvas(device=sampling, **arguments)
+        if callable(check_canvas):
+            check_canvas(model, canvas)
+        else:
+            # A sampler without the hook: the checks every sampler makes.
+            check_length(model, canvas)
+            check_prompt(sampler, model, canvas)
 
 
 def evaluate(
@@ -252,6 +318,7 @@ def evaluate(
     device: torch.device | str | None = None,
     keep_tokens: bool = False,
     weights_sha256: bool = False,
+    pad_token_id: int | None = None,
 ) -> EvaluationResult:
     """Run ``task`` and record the conditions that produced its numbers.
 
@@ -261,15 +328,24 @@ def evaluate(
       ``sampler`` (required) and ``model``, and the task scores the tokens.
       Requests are grouped by canvas length, prompt and number of free
       positions and generated in batches of at most ``batch_size``, in a
-      fixed order. Before the first sample, every batch is checked as the
-      samplers check their arguments (generator device and index, the
-      sampler's ``check(model)``, the canvas, the length bound of the
-      model's network, prompt support): an incompatible request fails before
-      anything is generated. A failure during sampling or scoring propagates
-      and returns no partial result.
+      fixed order. A request's padding (``GenerationRequest.attention_mask``)
+      is passed to the sampler's ``attention_mask``. With ``pad_token_id``
+      and a sampler that takes prompts (``supports_prompt``), prompted
+      requests of different lengths that leave the same number of free
+      positions share a batch: the shorter ones are left-padded with
+      ``pad_token_id`` (fixed, not attended to), and the task scores each
+      request's own canvas without that padding. Left padding moves the
+      positions of a request, so the sampled tokens can differ from those
+      of the request alone. Before the first sample, every batch is checked
+      as the samplers check their arguments (generator device and index,
+      the sampler's ``check(model)``, then its ``check_canvas(model,
+      canvas)``: the length bound of the model's network, prompt and padding
+      support, and the sampler's own rules about the canvas): an
+      incompatible request fails before anything is generated. A failure
+      during sampling or scoring propagates and returns no partial result.
     - :class:`ModelScoringTask`: the task scores its examples with ``model``
-      and ``generator``, in batches of at most ``batch_size``; no sampler (a
-      sampler given is an error).
+      and ``generator``, in batches of at most ``batch_size``; no sampler and
+      no ``pad_token_id`` (either given is an error).
 
     Every random number comes from ``generator``. Memory: the examples, the
     per-example scores and each batch's :class:`TaskScores` are kept until
@@ -282,22 +358,34 @@ def evaluate(
     Args:
         model: The model.
         task: The task.
-        generator: The generator of every random number, on the sampling
-            device; its device, initial seed and the hash of its state at the
-            start are recorded.
+        generator: The generator of every random number, on ``device``; its
+            device, initial seed and the hash of its state at the start are
+            recorded.
         sampler: For a generation task: anything with the samplers'
             ``sample(...)`` call.
         batch_size: The most examples at once.
-        device: The sampling device (by default the model's).
+        device: The device the evaluation runs on, for both kinds of task:
+            by default the model's (``model.device``, else its first
+            parameter's, else the CPU). The generator must be on it; a
+            generation task samples on it, and a model-scoring task allocates
+            on the generator's device, which is then this one. Recorded in
+            the conditions.
         keep_tokens: Keep the generated tokens in the result.
         weights_sha256: Record the SHA-256 of the model's state dict (one
             read of every parameter; seconds to minutes for a large model).
+        pad_token_id: For a generation task, the token that left-pads
+            prompted requests of different lengths into one batch (see
+            above); ``None`` (the default) generates requests of different
+            lengths apart. Recorded in the conditions with the numbers of
+            examples padded by the runner and by the task.
 
     Raises:
         ValueError: If the task has no example, ``batch_size`` is not
             positive, a generation task has no sampler or a model-scoring
-            task has one, or a preflight check fails.
-        TypeError: If the task is neither kind.
+            task has one or a ``pad_token_id``, the generator is not on
+            ``device``, or a preflight check fails.
+        TypeError: If the task is neither kind, or ``pad_token_id`` is not an
+            integer.
         IncompatibleComponentsError: If the sampler cannot take a request.
     """
     if (
@@ -318,6 +406,22 @@ def evaluate(
         raise ValueError(
             f"the model-scoring task {label} scores with the model and takes no sampler"
         )
+    if isinstance(task, ModelScoringTask) and pad_token_id is not None:
+        raise ValueError(
+            f"pad_token_id pads generation requests; the model-scoring task {label} "
+            "pads its own batches"
+        )
+    if pad_token_id is not None and (
+        isinstance(pad_token_id, bool) or not isinstance(pad_token_id, int)
+    ):
+        raise TypeError(f"pad_token_id must be an integer, got {pad_token_id!r}")
+    from dlmkit.samplers.base import check_generator, sampling_device
+
+    # One meaning of `device` for both kinds of task: the device the
+    # evaluation runs on (by default the model's), which the generator must
+    # be on; a model-scoring task allocates on the generator's device.
+    running = sampling_device(model, device)
+    check_generator(generator, running)
     examples = list(task.examples())
     if not examples:
         raise ValueError(f"the task {label} has no example")
@@ -333,6 +437,7 @@ def evaluate(
             "initial_seed": generator.initial_seed(),
             "state_sha256": generator_state_sha256(generator),
         },
+        "device": str(running),
         "batch_size": batch_size,
         "num_examples": len(examples),
         "model": model_identity(model, hash_weights=weights_sha256),
@@ -362,32 +467,48 @@ def evaluate(
     else:
         assert sampler is not None
         requests = [task.request(example) for example in examples]
-        calls = _calls(requests, batch_size, generator.device)
+        # Padding by the runner needs a sampler that takes prompts (padding
+        # is a kind of fixed position).
+        pad = pad_token_id if getattr(sampler, "supports_prompt", False) else None
+        calls = _calls(requests, batch_size, generator.device, pad)
         _preflight(model, sampler, calls, generator, device)
         nfe_per_batch: list[int | None] = []
         for call in calls:
             output = sampler.sample(
-                model,
-                batch_size=call.batch_size,
-                seq_len=call.seq_len,
-                prompt_ids=call.prompt_ids,
-                prompt_mask=call.prompt_mask,
-                generator=generator,
-                device=device,
+                model, **call.arguments(), generator=generator, device=device
             )
             generated = output.tokens.detach().to("cpu")
             nfe = getattr(output, "nfe", None)
             nfe_per_batch.append(None if nfe is None else int(nfe))
-            batch_examples = [examples[i] for i in call.indices]
-            record(call.indices, task.score(batch_examples, generated))
-            if tokens is not None:
-                for position, index in enumerate(call.indices):
-                    tokens[index] = generated[position].tolist()
+            # The task scores each request's own canvas, without the runner's
+            # padding: rows of one length at a time.
+            lengths: dict[int, list[int]] = {}
+            for position, extra in enumerate(call.padding):
+                lengths.setdefault(extra, []).append(position)
+            for extra, positions in lengths.items():
+                indices = [call.indices[p] for p in positions]
+                rows = generated[positions, extra:]
+                record(indices, task.score([examples[i] for i in indices], rows))
+                if tokens is not None:
+                    for row, index in zip(rows, indices, strict=True):
+                        tokens[index] = row.tolist()
             del output, generated
         known = [n for n in nfe_per_batch if n is not None]
         conditions["sampler"] = _sampler_config(sampler)
         conditions["nfe"] = sum(known) if len(known) == len(nfe_per_batch) else None
         conditions["nfe_per_batch"] = nfe_per_batch
+        conditions["padding"] = {
+            "pad_token_id": pad_token_id,
+            "runner_padded_examples": sum(
+                1 for call in calls for extra in call.padding if extra > 0
+            ),
+            "task_padded_examples": sum(
+                1
+                for request in requests
+                if request.attention_mask is not None
+                and not bool(request.attention_mask.all())
+            ),
+        }
     return EvaluationResult(
         task=task.name,
         metrics=task.aggregate(scores),
