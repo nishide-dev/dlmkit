@@ -182,3 +182,59 @@ def test_predict_does_not_compute_the_log_probabilities() -> None:
     state = DiffusionState(x=torch.full((2, 8), 39), t=torch.ones(2))
     prediction = model.predict(state)
     assert prediction.computed() == ()
+
+
+def _grad_raw_and_state() -> tuple[torch.Tensor, DiffusionState]:
+    raw, state = _raw_and_state()
+    return raw.clone().requires_grad_(True), state
+
+
+def test_a_prediction_made_with_grad_keeps_the_graph_when_first_read_without() -> None:
+    raw, state = _grad_raw_and_state()
+    prediction = SoftmaxParameterization()(raw, state, process=_process())
+    with torch.no_grad():
+        first = prediction.log_probs
+    assert first is not None and first.requires_grad
+    first.sum().backward()
+    assert raw.grad is not None
+
+
+def test_a_prediction_made_without_grad_has_no_graph_when_first_read_with() -> None:
+    raw, state = _grad_raw_and_state()
+    with torch.no_grad():
+        prediction = SoftmaxParameterization()(raw, state, process=_process())
+    log_probs = prediction.log_probs
+    assert log_probs is not None and not log_probs.requires_grad
+
+
+def test_the_prediction_behaves_as_a_dataclass_before_and_after_reading() -> None:
+    import dataclasses
+
+    raw, state = _raw_and_state()
+    prediction = SoftmaxParameterization()(raw, state, process=_process())
+    assert "derived from logits" in repr(prediction)
+    assert prediction.computed() == ()  # repr does not compute
+    # Assignment replaces the derived value, as for the plain field.
+    other = SoftmaxParameterization()(raw, state, process=_process())
+    other.log_probs = None
+    assert other.log_probs is None and not other.has("log_probs")
+    replacement = torch.zeros_like(raw)
+    other.log_probs = replacement
+    assert other.log_probs is replacement
+    # replace() gives a valid prediction before and after the first read.
+    copied = dataclasses.replace(prediction, x0=None)
+    assert torch.equal(copied.log_probs, raw.float().log_softmax(-1))
+    assert torch.equal(prediction.log_probs, copied.log_probs)
+    assert "derived from logits" not in repr(prediction)
+    again = dataclasses.replace(prediction)
+    assert again.logits is raw
+    assert dataclasses.asdict(again)["logits"] is not None
+
+
+def test_has_reads_only_prediction_fields() -> None:
+    from dlmkit.types import Prediction
+
+    prediction = Prediction(logits=torch.zeros(1))
+    assert prediction.has("logits") and not prediction.has("log_probs")
+    with pytest.raises(ValueError, match="not a field"):
+        prediction.has("has")

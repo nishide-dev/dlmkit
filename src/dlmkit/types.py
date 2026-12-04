@@ -3,6 +3,7 @@
 Shapes follow the library conventions: tokens ``[B, L]`` long, time ``[B]``.
 """
 
+import dataclasses
 from dataclasses import dataclass, field
 
 from torch import Tensor
@@ -81,13 +82,20 @@ class Prediction:
     logits: Tensor | None = None
 
     def has(self, field: str) -> bool:
-        """Whether the prediction holds ``field``, without computing a field
-        that a subclass derives on first access."""
+        """Whether the prediction holds the field ``field`` (one of its
+        dataclass fields), without computing a field that a subclass derives
+        on first read.
+
+        Raises:
+            ValueError: If ``field`` is not a field of the prediction.
+        """
+        if field not in {f.name for f in dataclasses.fields(self)}:
+            raise ValueError(f"{field!r} is not a field of {type(self).__name__}")
         return getattr(self, field) is not None
 
     def computed(self) -> tuple[str, ...]:
-        """The fields derived on first access that have been computed (none
-        for a prediction whose fields are all given)."""
+        """The fields derived on first read that have been computed (none for
+        a prediction whose fields are all given)."""
         return ()
 
 
