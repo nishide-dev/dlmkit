@@ -88,6 +88,7 @@ PUBLIC = {
         "top_k_filter",
         "top_p_filter",
         "transfer_counts",
+        "writable_positions",
     },
     "dlmkit.functional.gaussian": {
         "elf_flow_step",
