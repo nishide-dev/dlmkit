@@ -144,3 +144,41 @@ def test_keeps_the_logits_as_given(dtype: torch.dtype) -> None:
     raw, state = _raw_and_state(dtype)
     prediction = SoftmaxParameterization()(raw, state, process=_process())
     assert prediction.logits is raw
+
+
+def test_the_log_probabilities_are_computed_only_when_read() -> None:
+    # A sampler that reads only the logits (the published routines' samplers)
+    # must not pay for a float32 log-softmax over the vocabulary, which for a
+    # large vocabulary is the largest tensor of a step.
+    raw, state = _raw_and_state(torch.bfloat16)
+    prediction = SoftmaxParameterization()(raw, state, process=_process())
+    assert prediction.logits is raw
+    assert prediction.has("log_probs") and prediction.has("logits")
+    assert not prediction.has("x0")
+    assert prediction.computed() == ()
+    log_probs = prediction.log_probs
+    assert prediction.computed() == ("log_probs",)
+    assert log_probs is not None and log_probs.dtype == torch.float32
+    assert torch.equal(log_probs, raw.float().log_softmax(dim=-1))
+    assert prediction.log_probs is log_probs  # computed once
+
+
+def test_predict_does_not_compute_the_log_probabilities() -> None:
+    from dlmkit.models import DiffusionLanguageModel, LLaDAConfig, llada_config
+
+    torch.manual_seed(0)
+    network = LLaDAConfig(
+        vocab_size=40,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        mask_token_id=39,
+        bos_token_id=36,
+        eos_token_id=37,
+        pad_token_id=38,
+    )
+    model = DiffusionLanguageModel(llada_config(network=network))
+    state = DiffusionState(x=torch.full((2, 8), 39), t=torch.ones(2))
+    prediction = model.predict(state)
+    assert prediction.computed() == ()

@@ -80,6 +80,16 @@ class Prediction:
     log_score: Tensor | None = None
     logits: Tensor | None = None
 
+    def has(self, field: str) -> bool:
+        """Whether the prediction holds ``field``, without computing a field
+        that a subclass derives on first access."""
+        return getattr(self, field) is not None
+
+    def computed(self) -> tuple[str, ...]:
+        """The fields derived on first access that have been computed (none
+        for a prediction whose fields are all given)."""
+        return ()
+
 
 @dataclass
 class LossOutput:

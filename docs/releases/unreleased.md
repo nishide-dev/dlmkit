@@ -14,4 +14,6 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
 
 ## Changed
 
+- `SoftmaxParameterization` computes `log_probs` when it is first read (`SoftmaxPrediction`); `LLaDASampler` and `DreamSampler`, which read only `logits`, no longer allocate a float32 tensor of the batch, the length and the vocabulary at every step (9 GiB for LLaDA at 32 rows of about 600 tokens, which ran out of memory on a 48 GiB GPU). `Prediction.has(field)` tells whether a field is available without computing it; `model.predict` checks `provides` with it.
+
 - The documentation of `SudokuInfilling` no longer presents it as the Sudoku benchmark of the literature: its form (the grid as the canvas, the clues fixed, the share solved) is that of the small-model reasoning line (Sudoku-Extreme, Sudoku-Shah); `docs/architecture.md` compares the four Sudoku conventions.
