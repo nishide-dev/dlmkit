@@ -235,7 +235,11 @@ class MaskedAncestralSampler(Sampler):
         num_steps = len(times) - 1
         reveal_all = self.final_step == "reveal"
         for i in range(num_steps):
-            state = DiffusionState(x=x, t=times[i].expand(batch_size))
+            state = DiffusionState(
+                x=x,
+                t=times[i].expand(batch_size),
+                attention_mask=canvas.attention_mask,
+            )
             log_probs = predicted(model.predict(state), "log_probs")
             unmask_prob = _ancestral_unmask_probability(
                 alphas, i, num_steps, reveal_all, x
@@ -250,7 +254,9 @@ class MaskedAncestralSampler(Sampler):
             )
         if reveal_all:
             return SamplerOutput(tokens=x, nfe=num_steps)
-        state = DiffusionState(x=x, t=times[-1].expand(batch_size))
+        state = DiffusionState(
+            x=x, t=times[-1].expand(batch_size), attention_mask=canvas.attention_mask
+        )
         log_probs = predicted(model.predict(state), "log_probs")
         if dtype is not None:
             log_probs = log_probs.to(dtype)
@@ -421,7 +427,8 @@ class ConfidenceUnmaskingSampler(Sampler):
         for count in counts:
             fraction = torch.full((batch_size,), num_masked / num_free, device=device)
             t = process.schedule.time_at_masked_fraction(fraction)
-            log_probs = predicted(model.predict(DiffusionState(x=x, t=t)), "log_probs")
+            state = DiffusionState(x=x, t=t, attention_mask=canvas.attention_mask)
+            log_probs = predicted(model.predict(state), "log_probs")
             x = confidence_unmask_step(
                 log_probs, x, count, process.mask_token_id, generator=generator
             )
@@ -487,13 +494,16 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
         timestep: Tensor,
         *,
         generator: torch.Generator | None = None,
+        attention_mask: Tensor | None = None,
     ) -> DiffusionState:
         num_masked = self._num_free - sum(self._counts[: self._index])
         fraction = torch.full(
             (sample.shape[0],), num_masked / self._num_free, device=sample.device
         )
         return DiffusionState(
-            x=sample, t=self.schedule.time_at_masked_fraction(fraction)
+            x=sample,
+            t=self.schedule.time_at_masked_fraction(fraction),
+            attention_mask=attention_mask,
         )
 
     def step(

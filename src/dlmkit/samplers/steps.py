@@ -12,7 +12,7 @@ or only one step (an object of this protocol, driven by
 import copy
 import inspect
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol, Self, SupportsIndex
 
 import torch
@@ -84,7 +84,10 @@ class StepScheduler(Protocol):
       model is called on before the step; by default ``sample`` at
       ``timestep``. A scheduler whose model time depends on the state
       (confidence unmasking), or that changes the state before the call and
-      gives the model more inputs (ELF), defines it.
+      gives the model more inputs (ELF), defines it. With an
+      ``attention_mask`` keyword it receives the padding mask (``None``
+      without padding) and puts it on the state itself (LLaDA's guidance
+      calls the model on a doubled batch); otherwise the loop sets it.
     - ``decode(sample)``: the tokens of the final state of a continuous
       method; without it the final state is the tokens.
     - ``check(model)``: reject a model before any call. A scheduler that
@@ -171,6 +174,7 @@ class StepSampler:
         seq_len: int | None = None,
         prompt_ids: Tensor | None = None,
         prompt_mask: Tensor | None = None,
+        attention_mask: Tensor | None = None,
         generator: torch.Generator | None = None,
         device: torch.device | str | None = None,
     ) -> SamplerOutput:
@@ -179,7 +183,10 @@ class StepSampler:
 
         A prompt needs a scheduler that declares ``supports_prompt`` and a
         process of absorbing diffusion; the loop puts its tokens back after
-        every step and after decoding.
+        every step and after decoding. With padding (``attention_mask``), the
+        model's states carry the mask: the loop passes it to ``model_state``
+        when that takes an ``attention_mask`` keyword, and otherwise sets it
+        on the state.
         """
         device = sampling_device(model, device)
         canvas = make_canvas(
@@ -188,6 +195,7 @@ class StepSampler:
             prompt_ids=prompt_ids,
             prompt_mask=prompt_mask,
             device=device,
+            attention_mask=attention_mask,
         )
         check_length(model, canvas)
         check_generator(generator, device)
@@ -218,12 +226,25 @@ class StepSampler:
             x = model.process.sample_prior(shape, device=device, generator=generator)
             x = canvas.place(x)
             model_state = getattr(scheduler, "model_state", None)
+            mask_options: dict[str, Any] = {}
+            if model_state is not None and (
+                "attention_mask" in inspect.signature(model_state).parameters
+            ):
+                mask_options["attention_mask"] = canvas.attention_mask
             nfe = 0
             for timestep in scheduler.timesteps:
                 if model_state is None:
-                    state = DiffusionState(x=x, t=timestep.expand(canvas.batch_size))
+                    state = DiffusionState(
+                        x=x,
+                        t=timestep.expand(canvas.batch_size),
+                        attention_mask=canvas.attention_mask,
+                    )
                 else:
-                    state = model_state(x, timestep, generator=generator)
+                    state = model_state(
+                        x, timestep, generator=generator, **mask_options
+                    )
+                    if not mask_options and canvas.attention_mask is not None:
+                        state = replace(state, attention_mask=canvas.attention_mask)
                 output = predicted(model.predict(state), field)
                 nfe += 1
                 result = scheduler.step(output, timestep, x, generator=generator)
