@@ -19,6 +19,7 @@ from dlmkit.training import (
     Muon,
     derive_seed,
 )
+from dlmkit.training._seeds import seeded_step
 
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
 VOCAB = 64  # the mask token is 63
@@ -161,6 +162,9 @@ def test_each_step_draws_from_the_seeds_of_its_step_and_micro_batch(
         make_loader(batches(4)),
         make_loader(batches(1)),
     )
+    # The steps restored the default generator: the fit left it as it was
+    # (the batches come from a plain iterable, which draws nothing).
+    assert torch.equal(torch.random.get_rng_state(), before)
     parts = [(step, micro) for step in range(2) for micro in range(2)]
     assert recording.seeds == [
         derive_seed("train", 5, step, 0, micro, "generator") for step, micro in parts
@@ -172,8 +176,6 @@ def test_each_step_draws_from_the_seeds_of_its_step_and_micro_batch(
         torch.manual_seed(derive_seed("train", 5, step, 0, micro, "default"))
         expected.append(float(torch.rand(())))
     assert recording.default_draws == expected
-    torch.random.set_rng_state(before)
-    assert torch.equal(torch.random.get_rng_state(), before)
 
 
 def test_without_a_seed_the_steps_draw_from_the_default_generators(
@@ -410,3 +412,143 @@ def test_prompt_completion_batches_keep_the_prompt_clean(
         # The context reaches the network clean; the targets are noised.
         assert torch.equal(x[context], batch["input_ids"][context])
     assert any(bool((x[target] == mask_token).any()) for x in seen)
+
+
+def test_a_seeded_step_restores_the_default_generator() -> None:
+    before = torch.random.get_rng_state()
+    with seeded_step(("train", 0, 0, 0, 0), torch.device("cpu")) as generator:
+        inside = float(torch.rand(()))
+        drawn = float(torch.rand((), generator=generator))
+    assert torch.equal(torch.random.get_rng_state(), before)
+    torch.manual_seed(derive_seed("train", 0, 0, 0, 0, "default"))
+    assert inside == float(torch.rand(()))
+    expected = torch.Generator().manual_seed(
+        derive_seed("train", 0, 0, 0, 0, "generator")
+    )
+    assert drawn == float(torch.rand((), generator=expected))
+
+
+def test_a_seeded_step_restores_the_default_generator_when_it_raises() -> None:
+    before = torch.random.get_rng_state()
+    with (
+        pytest.raises(RuntimeError, match="inside"),
+        seeded_step(("train", 0, 0, 0, 0), torch.device("cpu")),
+    ):
+        torch.rand(3)
+        raise RuntimeError("inside")
+    assert torch.equal(torch.random.get_rng_state(), before)
+
+
+class _ResumableLoader:
+    """A sized iterable of batches that keeps its position in its state."""
+
+    def __init__(self, batches: list[dict[str, Tensor]]) -> None:
+        self.batches = batches
+        self.position = 0
+
+    def __iter__(self) -> Any:
+        while self.position < len(self.batches):
+            self.position += 1
+            yield self.batches[self.position - 1]
+        self.position = 0
+
+    def __len__(self) -> int:
+        return len(self.batches)
+
+    def state_dict(self) -> dict[str, int]:
+        return {"position": self.position}
+
+    def load_state_dict(self, state: dict[str, int]) -> None:
+        self.position = state["position"]
+
+
+def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    # Dropout on and two batches per optimizer step; the run is interrupted
+    # after an optimizer step in the middle of an epoch. The data must resume
+    # where it stopped: the loader here keeps its position in its state, which
+    # Lightning saves in the checkpoint.
+    ids = torch.randint(0, 60, (8, 12), generator=torch.Generator().manual_seed(3))
+    data = [{"input_ids": ids[2 * i : 2 * i + 2]} for i in range(4)]
+
+    def run(max_steps: int, ckpt_path: Path | None = None) -> L.Trainer:
+        trainer = make_trainer(
+            max_steps=max_steps,
+            accumulate_grad_batches=2,
+            limit_val_batches=0,
+            default_root_dir=tmp_path,
+        )
+        module = DiffusionLMModule(
+            mdlm(dropout=0.1), seed=11, learning_rate=1e-2, warmup_steps=3
+        )
+        trainer.fit(
+            module,
+            _ResumableLoader(data),
+            make_loader(batches(1)),
+            ckpt_path=ckpt_path,
+        )
+        return trainer
+
+    uninterrupted = run(6)
+    first = run(1)
+    path = tmp_path / "interrupted.ckpt"
+    first.save_checkpoint(path)
+    resumed = run(6, ckpt_path=path)
+    assert resumed.global_step == uninterrupted.global_step == 6
+    a = state(uninterrupted.lightning_module.get_submodule("model"))
+    b = state(resumed.lightning_module.get_submodule("model"))
+    assert same(a, b)
+
+
+class _Gradients(L.Callback):
+    def __init__(self) -> None:
+        self.grads: dict[str, Tensor] = {}
+
+    def on_before_optimizer_step(
+        self, trainer: L.Trainer, pl_module: L.LightningModule, optimizer: Any
+    ) -> None:
+        model = pl_module.get_submodule("model")
+        self.grads = {
+            n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None
+        }
+
+
+def test_accumulated_micro_batches_average_their_means(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    # Each forward returns the mean over its batch's target tokens; gradient
+    # accumulation averages those means, whatever the numbers of target tokens
+    # (here 2 and 24). It is not one mean over all the target tokens of the
+    # optimizer step: changing that is a decision, and this test then changes.
+    ids = sequences(4, 12)
+    few = {"input_ids": ids[:2], "labels": ids[:2].clone()}
+    few["labels"][:, 1:] = -100  # one target token per row
+    many = {"input_ids": ids[2:], "labels": ids[2:].clone()}  # 12 per row
+    gradients = _Gradients()
+    make_trainer(
+        max_steps=1,
+        accumulate_grad_batches=2,
+        limit_val_batches=0,
+        callbacks=[gradients],
+    ).fit(
+        DiffusionLMModule(mdlm(), seed=2), make_loader([few, many]), make_loader([few])
+    )
+
+    local = []
+    for micro, batch in enumerate((few, many)):
+        model = mdlm().train()
+        with seeded_step(("train", 2, 0, 0, micro), torch.device("cpu")) as g:
+            model(**batch, generator=g).loss.backward()
+        local.append(
+            {n: p.grad for n, p in model.named_parameters() if p.grad is not None}
+        )
+    weighted_differs = False
+    for name, grad in gradients.grads.items():
+        mean_of_means = (local[0][name] + local[1][name]) / 2
+        torch.testing.assert_close(grad, mean_of_means, rtol=1e-5, atol=1e-7)
+        per_token = (2 * local[0][name] + 24 * local[1][name]) / 26
+        weighted_differs |= not torch.allclose(grad, per_token, rtol=1e-3, atol=1e-6)
+    assert weighted_differs

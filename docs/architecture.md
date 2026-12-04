@@ -241,7 +241,7 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 | 既定の `_init_weights` は線形層と埋め込みを `N(0, 0.02^2)` で上書きし、何もしない `_init_weights` では欠けた重みが初期化されない | 各モジュールの `reset_parameters` に規則を書き、`_init_weights` はそれを呼ぶ(`transformers.initialization` の関数は、読み込んだ重みを上書きしない) | `test_fresh_networks_follow_the_initialisation_rule`、`test_weights_missing_from_a_checkpoint_follow_the_rule` |
 | transformers 5.26 は、`max_length` を持つモデルの設定の保存を拒む | ELF の上限は `max_position_embeddings` | `test_elf_bound_has_a_name_transformers_saves` |
 | `Trainer` は、`**kwargs` を受ける `forward` に、ラベルのあるバッチで `num_items_in_batch` を渡す(組み立てたモデルの余分なキーワードは予測の状態の欄で、学習では拒む) | `accepts_loss_kwargs = False`(`Trainer` が読む属性)。損失はバッチの目標のトークンあたりなので、勾配の累積の尺度は `Trainer` が合わせる | `test_prompt_completion_fine_tuning`(`tests/training/`) |
-| `device_map` で読むと、accelerate はすべての子のモジュールにフックを付け、フックはモジュールの入力を装置へ移す。重みを持たない部品は入力にモデル自身を受け取り、一部を退避したモデルは移せない | 組み立てたモデルの `from_pretrained` が、重みを持たない部品(`process`、`parameterization`、`objective`)のフックを外す | `test_offloading_to_the_cpu_and_the_disk_keeps_the_outputs` |
+| `device_map` で読むと、accelerate はすべての子のモジュールにフックを付け、フックはモジュールの入力を装置へ移す。重みを持たない部品は入力にモデル自身を受け取り、一部を退避したモデルは移せない | 組み立てたモデルの `from_pretrained` が、パラメータもバッファも(どの深さにも)持たない部品(`process`、`parameterization`、`objective`。組み込みのものはどれもそう)のフックを外す。テンソルを持つ利用者の部品は、テンソルを置くフックを保つ(そのような目的関数は、モデルの一部を退避した間は動かない) | `test_offloading_to_the_cpu_and_the_disk_keeps_the_outputs` |
 | 参照する符号化器の共有した埋め込みがファイルに無いと、読み込みが「壊れたチェックポイント」と記録する | 参照するときは表現の共有の対応表を空にし、`load_encoder` が共有し直す | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
 
 ネットワークを単独の `PreTrainedModel` に保つのは、組み立ての形が立ち行かなくなった時の退き先でもある(ネットワークだけを保存し、部品を別に持つ形に移れる)。これらは transformers 5.18.0(torch 2.7.0)と 5.26.0(torch 2.15.0)で確かめた。
@@ -376,7 +376,9 @@ Diffusers のスケジューラーとの橋渡し(1ステップのオブジェ�
 
 状態: 学習、PEFT、`device_map`、量子化は実装済み(段 4)。Diffusers との橋渡しは未実装(段 7)
 
-損失が `forward` の中にあるので、transformers の `Trainer` は派生させずに使え、DDP などの分散の仕組み(`forward` を包む)の下で勾配が同期される。学習の補助は `dlmkit.training` にあり、どの名前も初めて使った時に import する(`import dlmkit.training` は Lightning も transformers も import しない)。
+損失が `forward` の中にあるので、transformers の `Trainer` は派生させずに使え、DDP などの分散の仕組み(`forward` を包む)の下で勾配が同期される。
+
+損失の正規化の約束は、ふつうのものである。各 `forward` は、そのバッチの目標のトークンあたりの平均を返す。勾配の累積と分散の学習(`Trainer`、Lightning、DDP)は、バッチごとのこの平均を同じ重みで平均する。バッチの目標のトークンの数が違うとき、これは最適化のステップの全部の目標のトークンについての1つの平均ではない(2つのマイクロバッチで、目標が 2 と 24 のときの勾配を `test_accumulated_micro_batches_average_their_means` が固定している)。学習の補助は `dlmkit.training` にあり、どの名前も初めて使った時に import する(`import dlmkit.training` は Lightning も transformers も import しない)。
 
 ### バッチと collator
 
@@ -391,7 +393,7 @@ Diffusers のスケジューラーとの橋渡し(1ステップのオブジェ�
 | `Trainer` と `StepSeedCallback` | ステップの始めに `derive_seed("train", seed, global_step, process_index, "default")` で種付けした既定の生成器 | 同じ |
 | `DiffusionLMModule` | `derive_seed("train", seed, global_step, global_rank, micro_batch, "generator")` で種付けした、バッチの装置の生成器 | ステップの間だけ `..., "default"` で種付けし、後で戻す |
 
-`derive_seed(*parts)` は、部分を `/` でつないだ ASCII の文字列の BLAKE2b の最初の 8 バイト(リトルエンディアン)である。足し算(`seed + step`)と違い、隣り合う部分の種が関係しない。`micro_batch` は、勾配の累積の組の中のバッチの位置である。こうして、同じ種、初期値、データの2回の学習は同じ重みになり、DDP のプロセスは別の乱数を引き、再開した学習は中断しない学習と同じ乱数を引き、学習の乱数は検証の頻度によらない。CPU と CUDA の生成器は同じ種から別の列を出すので、値は装置の種類に依る。
+`derive_seed(*parts)` は、部分を `/` でつないだ ASCII の文字列の BLAKE2b の最初の 8 バイト(リトルエンディアン)である。足し算(`seed + step`)と違い、隣り合う部分の種が関係しない。`micro_batch` は、勾配の累積の組の中のバッチの位置である。こうして、同じ種、初期値、データの2回の学習は同じ重みになり、DDP のプロセスは別の乱数を引き、再開した学習は中断しない学習と同じ乱数を引き、学習の乱数は検証の頻度によらない。ステップの種が決めるのは、目的関数の乱数と dropout だけである。データの順序、データローダーのワーカーとその種、分散の構成(プロセスの数と、それぞれが受け取るデータ)は、利用者が固定する。中断して再開した Lightning の学習が中断しない学習と同じ重みになるのは、データローダーが止まった位置から再開するとき(位置を状態に持ち、Lightning がチェックポイントに保存するローダー)で、勾配の累積と dropout のある小さなモデルでテストしている(`test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one`)。`StepSeedCallback` は、各ステップの始めに既定の生成器を種付けし、戻さない。ステップの間に既定の生成器から引くもの(データローダー、利用者のコールバック、ステップの終わりの評価)は同じ列を使うので、同じステップの後のマイクロバッチの乱数を変える。目的関数のための別の生成器は無い。CPU と CUDA の生成器は同じ種から別の列を出すので、値は装置の種類に依る。
 
 ### Lightning(extra `lightning`)
 
@@ -400,7 +402,7 @@ Diffusers のスケジューラーとの橋渡し(1ステップのオブジェ�
 - 最適化: `"adamw"`(学習するパラメータだけ。勾配のクリップは Lightning の `gradient_clip_val`)か `"muon"`(`Muon` と `muon_param_groups`。`nn.Linear` の重みに Muon、ほかに Nesterov の Adam、`max_grad_norm` で全体の勾配のノルムを最適化器の中でクリップ。`gradient_clip_val` との併用は拒む)。線形の warmup(`warmup_offset` で始めのステップの率をずらせる)。以前の実装の学習のプリセットは、ELF を Muon で、MDLM と SEDD を AdamW で学習する設定だった。
 - 検証: `val_seed` から `("val", val_seed, rank, dataloader_idx, batch_idx)` で種を作る。検証の損失は重みと検証のデータの関数になり、学習の乱数に影響しない。
 - `fit` の始めにモデルを学習のモードにする(`from_pretrained` は評価のモードで返す)。自分で評価のモードを保つ部分(ELF の凍結した符号化器)はそのまま。
-- `EMACallback(decay)`: 重みの指数移動平均。検証、`test`、`predict` を平均の重みで行い、後で学習の重みに戻す。チェックポイントに平均を保存する。`with ema.ema_weights(module): module.model.save_pretrained(...)` で平均を transformers のモデルとして保存できる。
+- `EMACallback(decay)`: 重みの指数移動平均。平均は、モデルの型によらず float32(float64 の値は float64)で持ち、モデルに入れる時にモデルの型に丸める(bf16 で持つと、`decay` が 0.9999 のとき更新が丸めで消え、平均が動かない)。チェックポイントの平均は読む時に変換するので、別の精度で再開できる。検証、`test`、`predict` を平均の重みで行い、後で学習の重みに戻す。チェックポイントに平均を保存する。`with ema.ema_weights(module): module.model.save_pretrained(...)` で平均を transformers のモデルとして保存できる。
 - 移さなかったもの: 学習のプリセットの束(`mdlm_training` など)、チェックポイントから重みを読む関数、サンプルを評価するコールバック、text8 のデータ。
 - Lightning を import するモジュール(`dlmkit.training._lightning`)は `dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、ほかのモジュールは extra なしで import できる(`scripts/check_wheel.sh` は、挙げたモジュールが extra を名指す `ImportError` になることを確かめる)。
 - `precision="bf16-true"`(パラメータを bf16 にし、autocast なし)で、MDLM と ELF の小さなモデルの学習のステップを CPU で確かめている。

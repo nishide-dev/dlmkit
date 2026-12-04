@@ -33,8 +33,14 @@ class StepSeedCallback(TrainerCallback):
 
     The generators are seeded with :func:`~dlmkit.training.derive_seed` of
     those parts through ``torch.manual_seed`` (the CPU and every CUDA
-    device). Everything that draws from them after the step starts (dropout,
-    a data loader started during the step) follows the seeded state.
+    device), and are not restored afterwards: everything that draws from
+    them after the step starts (the objective, dropout, a data loader or a
+    user's callback that draws during the step, an evaluation that runs at
+    the step's end) shares that stream, so such draws change the numbers of
+    the later micro-batches of the same step. Unlike the Lightning module,
+    there is no separate generator for the objective. The order of the data
+    and its loader's workers are fixed by ``Trainer``'s own seeds, not by
+    this callback.
 
     Args:
         seed: The run's seed; ``None`` takes ``TrainingArguments.seed``.
