@@ -23,7 +23,7 @@ What is implemented:
   (`dlmkit.parameterizations`) and objectives (`dlmkit.objectives`), each
   reconstructible from a plain configuration (`dlmkit.registry`).
 - The networks (DDiT, Transformer, ELF) and representations as transformers
-  models, and the composed model `dlmkit.models.DiffusionLMModel`: one
+  models, and the composed model `dlmkit.models.DiffusionLanguageModel`: one
   `PreTrainedModel` with one configuration and the loss inside `forward`.
   Presets build MDLM, SEDD and ELF, and `load_published` reads the published
   mdlm-owt, sedd-small, sedd-noeos-owt and ELF-B weights.
@@ -53,7 +53,7 @@ What is implemented:
   computations in the same process, or set `exact_attention_kernel=False`
   ([architecture, section 5](docs/architecture.md#5-公開モデルの移植)).
 - Training with transformers' `Trainer` (no subclass; extra `accelerate`) and
-  the Lightning module `dlmkit.training.DiffusionLMModule` (extra
+  the Lightning module `dlmkit.training.DiffusionLanguageModule` (extra
   `lightning`), whose steps draw from seeds derived from the run's seed, the
   step and the process; LoRA through the PEFT API; `device_map` offloading
   and quantized loading (torchao, bitsandbytes) through transformers.
@@ -142,14 +142,14 @@ print(noisy.state.x)
 ```python
 import tempfile
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.objectives import MDLMObjective
 from dlmkit.schedules import UniformTimeSampler
 
 # MDLM at a small size: a DDiT network, masked diffusion, SUBS and the MDLM
 # objective, as one transformers model with one config.json.
 config = mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
-model = DiffusionLMModel(config)
+model = DiffusionLanguageModel(config)
 
 # Train: the loss is computed inside forward.
 batch = torch.randint(0, 63, (4, 16))
@@ -160,7 +160,7 @@ loss.backward()
 model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
 with tempfile.TemporaryDirectory() as directory:
     model.save_pretrained(directory)
-    reloaded = DiffusionLMModel.from_pretrained(directory)
+    reloaded = DiffusionLanguageModel.from_pretrained(directory)
 assert reloaded.config.objective == model.config.objective
 ```
 
@@ -193,12 +193,12 @@ import tempfile
 
 from transformers import Trainer, TrainingArguments
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
-from dlmkit.training import DiffusionLMCollator, StepSeedCallback
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
 
 # Fine-tune on prompt-completion pairs with transformers' Trainer, unchanged:
 # the prompt is context (kept clean, not scored), the completion is noised.
-model = DiffusionLMModel(
+model = DiffusionLanguageModel(
     mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 )
 examples = [{"prompt_ids": [1, 2, 3], "completion_ids": [4, 5, 6, 7]}] * 8
@@ -217,13 +217,13 @@ with tempfile.TemporaryDirectory() as directory:
         model=model,
         args=arguments,
         train_dataset=examples,
-        data_collator=DiffusionLMCollator(pad_token_id=0),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         # Seeds each step from (seed, step, process).
         callbacks=[StepSeedCallback()],
     )
     trainer.train()
     trainer.save_model(directory)
-    reloaded = DiffusionLMModel.from_pretrained(directory)
+    reloaded = DiffusionLanguageModel.from_pretrained(directory)
 ```
 
 ```python extra=lightning
@@ -231,17 +231,21 @@ import tempfile
 
 import lightning as L
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
-from dlmkit.training import DiffusionLMCollator, DiffusionLMModule, EMACallback
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import (
+    DiffusionLanguageModelCollator,
+    DiffusionLanguageModule,
+    EMACallback,
+)
 
 # Lightning: each step draws from seeds derived from (seed, step, rank), so two
 # runs give the same weights and the processes of a DDP run draw differently.
-model = DiffusionLMModel(
+model = DiffusionLanguageModel(
     mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 )
-collate = DiffusionLMCollator(pad_token_id=0)
+collate = DiffusionLanguageModelCollator(pad_token_id=0)
 batch = collate([{"input_ids": [5, 6, 7, 8, 9]}, {"input_ids": [1, 2, 3]}] * 2)
-module = DiffusionLMModule(model, seed=0, learning_rate=3e-4, warmup_steps=10)
+module = DiffusionLanguageModule(model, seed=0, learning_rate=3e-4, warmup_steps=10)
 ema = EMACallback(decay=0.999)
 with tempfile.TemporaryDirectory() as directory:
     trainer = L.Trainer(
@@ -266,10 +270,10 @@ import tempfile
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 
 # LoRA through the PEFT API, with the network's layer names as targets.
-base = DiffusionLMModel(
+base = DiffusionLanguageModel(
     mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 )
 batch = torch.randint(0, 63, (4, 16))
@@ -281,9 +285,10 @@ with tempfile.TemporaryDirectory() as directory:
     lora(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss.backward()
     lora.save_pretrained(f"{directory}/adapter")  # the adapter alone
     reloaded = PeftModel.from_pretrained(
-        DiffusionLMModel.from_pretrained(f"{directory}/base"), f"{directory}/adapter"
+        DiffusionLanguageModel.from_pretrained(f"{directory}/base"),
+        f"{directory}/adapter",
     )
-    merged = reloaded.merge_and_unload()  # a DiffusionLMModel again
+    merged = reloaded.merge_and_unload()  # a DiffusionLanguageModel again
 ```
 
 ```python
@@ -302,7 +307,7 @@ tiny = llada_config(
     pad_token_id=0,
     eos_token_id=0,
 )
-model = DiffusionLMModel(tiny)
+model = DiffusionLanguageModel(tiny)
 loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
 loss.backward()
 ```
@@ -324,7 +329,7 @@ from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 puzzles, solutions = generate_sudoku(
     4, blanks=30, generator=torch.Generator().manual_seed(0)
 )
-digits = DiffusionLMModel(
+digits = DiffusionLanguageModel(
     mdlm_config(vocab_size=11, hidden_size=32, num_layers=2, num_heads=2)
 )
 result = evaluate(
@@ -339,7 +344,7 @@ record = result.to_json()
 # A model-scoring task, without a sampler: an upper bound on the negative
 # log-likelihood of held-out sequences under masked diffusion (it needs
 # alpha(1) = 0), in nats per token, with the spread of independent replicates.
-bound_model = DiffusionLMModel(
+bound_model = DiffusionLanguageModel(
     mdlm_config(
         vocab_size=64,
         hidden_size=32,
@@ -442,12 +447,12 @@ import torch
 from diffusers.pipelines.llada2.pipeline_llada2 import LLaDA2Pipeline
 
 from dlmkit.integrations.diffusers import DLMKitScheduler, PipelineModel
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
 # MDLM's network ignores the time, which Diffusers' text pipelines never pass.
-model = DiffusionLMModel(
+model = DiffusionLanguageModel(
     mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 ).eval()
 sampler = MaskedAncestralSampler(LinearTimeGrid(8))

@@ -28,7 +28,7 @@ class StepSeedCallback(TrainerCallback):
     state. ``Trainer`` itself needs no subclass::
 
         Trainer(model=model, args=args, train_dataset=dataset,
-                data_collator=DiffusionLMCollator(pad_token_id),
+                data_collator=DiffusionLanguageModelCollator(pad_token_id),
                 callbacks=[StepSeedCallback()])
 
     The generators are seeded with :func:`~dlmkit.training.derive_seed` of

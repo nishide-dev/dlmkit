@@ -1,14 +1,14 @@
-"""DiffusionLMCollator: padding, attention masks, labels for context."""
+"""DiffusionLanguageModelCollator: padding, attention masks, labels for context."""
 
 import pytest
 import torch
 
-from dlmkit.data import DiffusionLMCollator
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.data import DiffusionLanguageModelCollator
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 
 
 def test_sequences_are_padded_on_the_right() -> None:
-    batch = DiffusionLMCollator(pad_token_id=9)(
+    batch = DiffusionLanguageModelCollator(pad_token_id=9)(
         [{"input_ids": [1, 2, 3]}, {"input_ids": torch.tensor([4])}]
     )
     assert set(batch) == {"input_ids", "attention_mask"}
@@ -18,7 +18,7 @@ def test_sequences_are_padded_on_the_right() -> None:
 
 
 def test_a_prompt_is_context() -> None:
-    batch = DiffusionLMCollator(pad_token_id=0)(
+    batch = DiffusionLanguageModelCollator(pad_token_id=0)(
         [
             {"prompt_ids": [5, 6], "completion_ids": [7]},
             {"prompt_ids": [1], "completion_ids": [2, 3, 4]},
@@ -30,7 +30,7 @@ def test_a_prompt_is_context() -> None:
 
 
 def test_given_labels_are_kept_and_others_take_their_tokens() -> None:
-    batch = DiffusionLMCollator(pad_token_id=0)(
+    batch = DiffusionLanguageModelCollator(pad_token_id=0)(
         [
             {"input_ids": [1, 2, 3], "labels": [-100, 2, 3]},
             {"input_ids": [4, 5], "other": "dropped"},
@@ -40,10 +40,10 @@ def test_given_labels_are_kept_and_others_take_their_tokens() -> None:
 
 
 def test_the_batch_trains_the_model_with_the_prompt_as_context() -> None:
-    collate = DiffusionLMCollator(pad_token_id=0)
+    collate = DiffusionLanguageModelCollator(pad_token_id=0)
     batch = collate([{"prompt_ids": [1, 2], "completion_ids": [3, 4, 5]}] * 2)
     torch.manual_seed(0)
-    model = DiffusionLMModel(
+    model = DiffusionLanguageModel(
         mdlm_config(vocab_size=8, hidden_size=16, num_layers=1, num_heads=2,
                     cond_dim=8)
     )  # fmt: skip
@@ -64,16 +64,18 @@ def test_the_batch_trains_the_model_with_the_prompt_as_context() -> None:
 )
 def test_malformed_examples_are_rejected(examples: list, message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        DiffusionLMCollator(pad_token_id=0)(examples)
+        DiffusionLanguageModelCollator(pad_token_id=0)(examples)
 
 
 @pytest.mark.parametrize(("pad", "error"), [(-1, ValueError), (True, TypeError)])
 def test_the_pad_id_is_a_non_negative_integer(pad: int, error: type[Exception]) -> None:
     with pytest.raises(error):
-        DiffusionLMCollator(pad_token_id=pad)
+        DiffusionLanguageModelCollator(pad_token_id=pad)
 
 
 def test_the_training_package_gives_the_same_class() -> None:
     import dlmkit.training
 
-    assert dlmkit.training.DiffusionLMCollator is DiffusionLMCollator
+    assert (
+        dlmkit.training.DiffusionLanguageModelCollator is DiffusionLanguageModelCollator
+    )

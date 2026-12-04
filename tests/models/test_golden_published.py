@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import torch
 
-from dlmkit.models import DiffusionLMModel, ELFRepresentation
+from dlmkit.models import DiffusionLanguageModel, ELFRepresentation
 from dlmkit.types import DiffusionState, ELFState
 from tests.golden import golden
 from tests.support.golden_models import WEIGHTS, published_model
@@ -109,7 +109,7 @@ def test_a_converted_model_is_saved_under_dlmkit_names(tmp_path: Path) -> None:
     directory = tmp_path / "model"
     try:
         model.save_pretrained(directory)
-        reloaded = DiffusionLMModel.from_pretrained(directory)
+        reloaded = DiffusionLanguageModel.from_pretrained(directory)
     finally:
         # About 680 MB.
         shutil.rmtree(directory, ignore_errors=True)

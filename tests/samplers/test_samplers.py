@@ -9,7 +9,7 @@ import torch
 from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLMModel, mdlm_config, sedd_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config, sedd_config
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import (
     AnalyticScoreSampler,
@@ -324,12 +324,12 @@ def test_the_default_sampler_is_saved_with_the_model() -> None:
     config = mdlm_config(
         vocab_size=8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8, dropout=0.0
     )
-    model = DiffusionLMModel(config)
+    model = DiffusionLanguageModel(config)
     assert isinstance(default_sampler(model), MaskedAncestralSampler)
     model.config.sampler = to_config(ConfidenceUnmaskingSampler(3))
     with tempfile.TemporaryDirectory() as directory:
         model.save_pretrained(directory)
-        reloaded = DiffusionLMModel.from_pretrained(directory)
+        reloaded = DiffusionLanguageModel.from_pretrained(directory)
     sampler = default_sampler(reloaded)
     assert isinstance(sampler, ConfidenceUnmaskingSampler)
     assert sampler.num_steps == 3
@@ -341,7 +341,7 @@ def test_a_model_without_a_default_sampler() -> None:
     config = mdlm_config(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1)
     config.sampler = None
     with pytest.raises(ValueError, match="names no sampler"):
-        default_sampler(DiffusionLMModel(config))
+        default_sampler(DiffusionLanguageModel(config))
 
 
 class CountingSampler(Sampler):

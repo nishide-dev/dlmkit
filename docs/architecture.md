@@ -132,7 +132,7 @@ out.loss.backward()
 
 状態: 実装済み(段 2)
 
-組み立て全体が1つのモデル `DiffusionLMModel`(`PreTrainedModel`)である。設定は1つの `config.json`(`DiffusionLMConfig`)で、損失は `forward` の中で計算する。
+組み立て全体が1つのモデル `DiffusionLanguageModel`(`PreTrainedModel`)である。設定は1つの `config.json`(`DiffusionLanguageModelConfig`)で、損失は `forward` の中で計算する。
 
 ### 設定
 
@@ -140,7 +140,7 @@ out.loss.backward()
 
 ```json
 {
-  "model_type": "dlmkit_diffusion_lm",
+  "model_type": "dlmkit_diffusion_language_model",
   "network": {"model_type": "dlmkit_ddit", "vocab_size": 50258, "hidden_size": 768, "...": "..."},
   "representation": null,
   "process": {"type": "masked", "mask_token_id": 50257, "schedule": {"type": "log_linear", "eps": 0.001}},
@@ -200,12 +200,12 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 import tempfile
 
 import torch
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.objectives import MDLMObjective
 from dlmkit.schedules import UniformTimeSampler
 
 config = mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
-model = DiffusionLMModel(config)
+model = DiffusionLanguageModel(config)
 batch = torch.randint(0, 63, (4, 16))
 loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
 loss.backward()
@@ -214,17 +214,17 @@ model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
 assert model.config.objective["time_sampler"]["low_discrepancy"] is False
 with tempfile.TemporaryDirectory() as directory:
     model.save_pretrained(directory)
-    reloaded = DiffusionLMModel.from_pretrained(directory)
+    reloaded = DiffusionLanguageModel.from_pretrained(directory)
 assert reloaded.config.objective == model.config.objective
 ```
 
 ### 保存と読み込み
 
-`save_pretrained` は `config.json` と `model.safetensors` を書く。`dlmkit.models` を import した後は、`AutoModel.from_pretrained` が `DiffusionLMModel`(またはネットワークだけを保存したものならそのネットワーク)を返す。保存と読み戻しで、重みと、固定した生成器での損失はビット単位で一致する。差し替えて保存し読み戻すと、差し替えた後の部品になる。利用者の部品は、インストールした Python のパッケージの中で `@register` し、そのパッケージを import してから読み込む。`from_pretrained(..., dtype=torch.bfloat16)` は、すべての部分を bf16 で作る。
+`save_pretrained` は `config.json` と `model.safetensors` を書く。`dlmkit.models` を import した後は、`AutoModel.from_pretrained` が `DiffusionLanguageModel`(またはネットワークだけを保存したものならそのネットワーク)を返す。保存と読み戻しで、重みと、固定した生成器での損失はビット単位で一致する。差し替えて保存し読み戻すと、差し替えた後の部品になる。利用者の部品は、インストールした Python のパッケージの中で `@register` し、そのパッケージを import してから読み込む。`from_pretrained(..., dtype=torch.bfloat16)` は、すべての部分を bf16 で作る。
 
 ### プリセット
 
-`dlmkit.models` の3つの関数が、以前の実装の `create_mdlm`、`create_sedd`、`create_elf` と同じモデルの設定を返す。モデルは `DiffusionLMModel(config)` で作る(乱数の重み、ダウンロードなし)。公開モデルの移植のプリセット `llada_config()` と `dream_config()` は 5 節にある。
+`dlmkit.models` の3つの関数が、以前の実装の `create_mdlm`、`create_sedd`、`create_elf` と同じモデルの設定を返す。モデルは `DiffusionLanguageModel(config)` で作る(乱数の重み、ダウンロードなし)。公開モデルの移植のプリセット `llada_config()` と `dream_config()` は 5 節にある。
 
 - `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`、`MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`、SUBS、`MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`。
 - `sedd_config(graph="absorbing")`: 時刻で条件付けた同じ大きさの DDiT を全雑音で呼び(`time_input="total_noise"`)、`LogScoreParameterization(scale_by_noise=True)`、`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`。`graph="uniform"` は、一様の拡散(`eps=1e-3`)と、雑音で尺度を変えない log-score。
@@ -234,7 +234,7 @@ assert reloaded.config.objective == model.config.objective
 
 ### 以前の実装と公開の重みの読み込み
 
-- `convert_legacy_state_dict(state_dict)`: 以前の実装(v0.5.0)の状態辞書を、`DiffusionLMModel` の名前にする。ネットワークの中の名前は以前と同じなので、接頭辞だけが変わる(`denoiser.` が `network.`、`representation.` はそのまま)。`tests/golden/` の固定値の重みは、これで読む。
+- `convert_legacy_state_dict(state_dict)`: 以前の実装(v0.5.0)の状態辞書を、`DiffusionLanguageModel` の名前にする。ネットワークの中の名前は以前と同じなので、接頭辞だけが変わる(`denoiser.` が `network.`、`representation.` はそのまま)。`tests/golden/` の固定値の重みは、これで読む。
 - `load_published(name, weights, *, encoder=None)`: 公開の重みを、プリセットのモデルに名前を付け替えて読む(公開モデルの移植の4つの名前は 5 節)。`"mdlm-owt"`(`model.safetensors`)、`"sedd-small"`(`pytorch_model.bin`、`torch.load(weights_only=True)` で読む)、`"sedd-noeos-owt"`(誰も読まない2つのスカラーを捨てる)、`"elf-b"`(`checkpoint_95085` の移動平均 `ema_params1`。`(in, out)` で保存された2つの行列は転置して読む。T5-small の符号化器は `encoder`(ローカルの写し)か、設定の出所から読む)。DDiT のファイルが持つ RoPE の周波数は、式と比べてから捨てる(ネットワークは毎回計算する)。モデルのすべてのパラメータが、形の合うテンソルをちょうど1つ受け取ることを確かめる。読み込んだモデルを `save_pretrained` すると DLMKit の名前で書くので、読み戻しに付け替えは要らない。
 
 ### transformers の内部への依存
@@ -388,7 +388,7 @@ Diffusers のスケジューラーとの橋渡し(1ステップの形を `Schedu
 
 ### 移植とは
 
-移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLMModel` のネットワークになる。どちらのネットワークも時刻を読まない(`timesteps` を受け取り、読まない)。
+移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLanguageModel` のネットワークになる。どちらのネットワークも時刻を読まない(`timesteps` を受け取り、読まない)。
 
 | 移植 | 公開のモデル | 作り | 配布元の数値の約束で、移植が再現するもの |
 |---|---|---|---|
@@ -429,17 +429,17 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 1. 公開のリポジトリ(`weights` が無ければ、移植を確かめたリビジョン。`weights` にはローカルのディレクトリか Hub のリポジトリを渡せる)の `config.json` を、JSON として読む(`PreTrainedConfig.get_config_dict`。`auto_map` は辿らない)。
 2. それを移植のネットワークの設定に写す(`llada_config_from_published`、`dream_config_from_published`)。設定のすべての欄を、読む欄、移植が実装する値でなければ拒む欄(ALiBi、バイアス、結んだ埋め込み、スライドする窓、LLaDA のドロップアウトの率など)、ネットワークに関係しないので無視する欄(版、`auto_map`、学習の精度、新しい重みの初期化など)に分け、どれでもない欄も `ValueError` で拒む。分け方は各関数の docstring にある。
-3. プリセット(下)でモデルの設定を作り、`DiffusionLMModel.from_pretrained(source, config=..., key_mapping=..., use_safetensors=True, **options)` で safetensors を読む。transformers の読み込みを、そのまま使う: メタデバイスでの構築、`dtype`、`device_map`、量子化、シャードされたファイル、Hub のキャッシュ、`revision`、`token`。pickle のファイルは開かない。
+3. プリセット(下)でモデルの設定を作り、`DiffusionLanguageModel.from_pretrained(source, config=..., key_mapping=..., use_safetensors=True, **options)` で safetensors を読む。transformers の読み込みを、そのまま使う: メタデバイスでの構築、`dtype`、`device_map`、量子化、シャードされたファイル、Hub のキャッシュ、`revision`、`token`。pickle のファイルは開かない。
 4. 欠けた鍵、余った鍵、形の違う鍵が1つでもあれば、`ValueError` にする(transformers は、欠けた重みを警告だけで乱数で初期化する)。
 5. `output_loading_info=True` なら、transformers の `from_pretrained` と同じく `(model, info)` を返す(`info` は `missing_keys`、`unexpected_keys`、`mismatched_keys`、`error_msgs`。前の3つは、4 で拒むので空)。検証した手法の4つの名前は、これを `TypeError` で拒む。
 
-`dtype` を渡さないと、transformers の既定の float32 で作る(8B のモデルで約 32 GB)。配布の精度は bf16 なので、`dtype=torch.bfloat16`(または checkpoint から読む `"auto"`)を渡す。読んだモデルの `save_pretrained` は DLMKit の名前で書き、`DiffusionLMModel.from_pretrained` だけで読み戻せる(3 節の transformers の内部への依存の表)。
+`dtype` を渡さないと、transformers の既定の float32 で作る(8B のモデルで約 32 GB)。配布の精度は bf16 なので、`dtype=torch.bfloat16`(または checkpoint から読む `"auto"`)を渡す。読んだモデルの `save_pretrained` は DLMKit の名前で書き、`DiffusionLanguageModel.from_pretrained` だけで読み戻せる(3 節の transformers の内部への依存の表)。
 
 トークナイザーとチャットの雛形は、transformers のものをそのまま使う。DLMKit はテキストの層を足さない。`AutoTokenizer` は、配布元の `tokenizer_config.json`(LLaDA は `trust_remote_code: true`、Dream は自前のクラス `DreamTokenizer` と `auto_map`)のために配布元のコードを動かすかを尋ねるので、`PORTS[name].tokenizer_class` のクラスで読む: LLaDA は `PreTrainedTokenizerFast`、Dream は `Qwen2Tokenizer`。どちらも `apply_chat_template` で配布元の雛形を当て、配布元のトークナイザーと同じトークンの列になる(印 `published_ports` のテスト)。LLaDA のマスクのトークン(126336)はトークナイザーに登録されておらず、設定の `mask_token_id` だけにある。Dream のマスクのトークンは `<|mask|>`(151666)で、トークナイザーの `mask_token` である。
 
 ### プリセットと、学習の目的関数
 
-`llada_config()` と `dream_config()` は、公開のモデルの形の `DiffusionLMConfig` を返す。過程、パラメータ化、目的関数は両方で同じである。
+`llada_config()` と `dream_config()` は、公開のモデルの形の `DiffusionLanguageModelConfig` を返す。過程、パラメータ化、目的関数は両方で同じである。
 
 - 過程: `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`。`alpha(t) = 1 - t` なので、マスクの割合は `t` そのものである。マスクのトークンは LLaDA が 126336、Dream が 151666。
 - パラメータ化: `SoftmaxParameterization()`。配布元の交差エントロピーと同じく、マスクのトークンも正規化に含める。
@@ -514,7 +514,7 @@ DLMKit はデータセットを持たず、配布もしない。データは Hub
 | `packing_map(block_size, *, column="input_ids", ...)` | `pack_documents` を `datasets.Dataset.map(..., batched=True)` の関数にしたもの。バッチごとに詰めるので、余りはバッチごとに捨てられ、結果は `batch_size` に依る |
 | `tokenize_documents(tokenizer, texts)` | 特別なトークンを足さないトークン化(transformers のトークナイザーか `tokenizers.Tokenizer`)。手法が足すトークンは、詰め方の関数で足す |
 | `load_hub_dataset(repo_id, *, revision, split, **kwargs)` | `datasets.load_dataset` に、完全なコミットの id のリビジョンを必須にして渡す(extra `datasets`)。キャッシュ、ストリーミング、トークンなどは `datasets` のまま |
-| `DiffusionLMCollator(pad_token_id)` | 例を右に詰めて学習のバッチにする(8 節の「バッチと collator」)。`dlmkit.training.DiffusionLMCollator` としても引ける |
+| `DiffusionLanguageModelCollator(pad_token_id)` | 例を右に詰めて学習のバッチにする(8 節の「バッチと collator」)。`dlmkit.training.DiffusionLanguageModelCollator` としても引ける |
 
 ### 手法ごとの詰め方
 
@@ -655,7 +655,7 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 
 ### バッチと collator
 
-学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLMCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
+学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLanguageModelCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
 
 ### 乱数
 
@@ -664,13 +664,13 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 | `forward` を直接 | `generator`、無ければ既定の生成器 | 既定の生成器 |
 | `Trainer` | 既定の生成器(`Trainer` の `seed` で固定。全プロセスで同じ) | 同じ |
 | `Trainer` と `StepSeedCallback` | ステップの始めに `derive_seed("train", seed, global_step, process_index, "default")` で種付けした既定の生成器 | 同じ |
-| `DiffusionLMModule` | `derive_seed("train", seed, global_step, global_rank, micro_batch, "generator")` で種付けした、バッチの装置の生成器 | ステップの間だけ `..., "default"` で種付けし、後で戻す |
+| `DiffusionLanguageModule` | `derive_seed("train", seed, global_step, global_rank, micro_batch, "generator")` で種付けした、バッチの装置の生成器 | ステップの間だけ `..., "default"` で種付けし、後で戻す |
 
 `derive_seed(*parts)` は、部分を `/` でつないだ ASCII の文字列の BLAKE2b の最初の 8 バイト(リトルエンディアン)である。足し算(`seed + step`)と違い、隣り合う部分の種が関係しない。`micro_batch` は、勾配の累積の組の中のバッチの位置である。こうして、同じ種、初期値、データの2回の学習は同じ重みになり、DDP のプロセスは別の乱数を引き、再開した学習は中断しない学習と同じ乱数を引き、学習の乱数は検証の頻度によらない。ステップの種が決めるのは、目的関数の乱数と dropout だけである。データの順序、データローダーのワーカーとその種、分散の構成(プロセスの数と、それぞれが受け取るデータ)は、利用者が固定する。中断して再開した Lightning の学習が中断しない学習と同じ重みになるのは、データローダーが止まった位置から再開するとき(位置を状態に持ち、Lightning がチェックポイントに保存するローダー)で、勾配の累積と dropout のある小さなモデルでテストしている(`test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one`)。`StepSeedCallback` は、各ステップの始めに既定の生成器を種付けし、戻さない。ステップの間に既定の生成器から引くもの(データローダー、利用者のコールバック、ステップの終わりの評価)は同じ列を使うので、同じステップの後のマイクロバッチの乱数を変える。目的関数のための別の生成器は無い。CPU と CUDA の生成器は同じ種から別の列を出すので、値は装置の種類に依る。
 
 ### Lightning(extra `lightning`)
 
-`DiffusionLMModule(model, *, seed=0, val_seed=0, learning_rate, weight_decay, betas, eps, warmup_steps, warmup_offset, optimizer, max_grad_norm)` は、`DiffusionLMModel`(または PEFT の包み)を部分モジュール `model` として持ち、ステップで `model(**batch, generator=...)` を呼び、損失を `<stage>/loss`、指標を `<stage>/<名前>` で記録する。以前の実装のモジュールから、検証したプリセットが使う設定を移した。
+`DiffusionLanguageModule(model, *, seed=0, val_seed=0, learning_rate, weight_decay, betas, eps, warmup_steps, warmup_offset, optimizer, max_grad_norm)` は、`DiffusionLanguageModel`(または PEFT の包み)を部分モジュール `model` として持ち、ステップで `model(**batch, generator=...)` を呼び、損失を `<stage>/loss`、指標を `<stage>/<名前>` で記録する。以前の実装のモジュールから、検証したプリセットが使う設定を移した。
 
 - 最適化: `"adamw"`(学習するパラメータだけ。勾配のクリップは Lightning の `gradient_clip_val`)か `"muon"`(`Muon` と `muon_param_groups`。`nn.Linear` の重みに Muon、ほかに Nesterov の Adam、`max_grad_norm` で全体の勾配のノルムを最適化器の中でクリップ。`gradient_clip_val` との併用は拒む)。線形の warmup(`warmup_offset` で始めのステップの率をずらせる)。以前の実装の学習のプリセットは、ELF を Muon で、MDLM と SEDD を AdamW で学習する設定だった。
 - 検証: `val_seed` から `("val", val_seed, rank, dataloader_idx, batch_idx)` で種を作る。検証の損失は重みと検証のデータの関数になり、学習の乱数に影響しない。
@@ -682,7 +682,7 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 
 ### PEFT
 
-PEFT の API をそのまま使う: `get_peft_model(model, LoraConfig(target_modules=[...]))`(`task_type` なし、ネットワークの層の名前を明示する。DDiT なら `attn_qkv`、`attn_out`)、`peft_model.save_pretrained`(アダプターだけ)、`PeftModel.from_pretrained(DiffusionLMModel.from_pretrained(base), adapter)`、`merge_and_unload()`(`DiffusionLMModel` が戻る)。読み戻したアダプターで、損失と固定した生成器でのサンプルがビット単位で一致する。学習するのは LoRA の重みだけである。transformers の `load_adapter` は使わない(移植したネットワークで PEFT と違うロジットを出した。原因は未確認)。補助は要らなかった。
+PEFT の API をそのまま使う: `get_peft_model(model, LoraConfig(target_modules=[...]))`(`task_type` なし、ネットワークの層の名前を明示する。DDiT なら `attn_qkv`、`attn_out`)、`peft_model.save_pretrained`(アダプターだけ)、`PeftModel.from_pretrained(DiffusionLanguageModel.from_pretrained(base), adapter)`、`merge_and_unload()`(`DiffusionLanguageModel` が戻る)。読み戻したアダプターで、損失と固定した生成器でのサンプルがビット単位で一致する。学習するのは LoRA の重みだけである。transformers の `load_adapter` は使わない(移植したネットワークで PEFT と違うロジットを出した。原因は未確認)。補助は要らなかった。
 
 ### `device_map` と量子化
 

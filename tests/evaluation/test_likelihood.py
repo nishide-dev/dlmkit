@@ -21,7 +21,7 @@ from dlmkit.evaluation import (
 )
 from dlmkit.evaluation._likelihood import stratified_times
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLMModel, mdlm_config, sedd_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config, sedd_config
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
 from dlmkit.schedules import InterpolatingSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
@@ -202,7 +202,7 @@ def test_the_estimators_draws_are_the_enumerated_integrand() -> None:
 
 def test_the_draws_of_a_tiny_network_are_the_enumerated_integrand() -> None:
     torch.manual_seed(0)
-    model = DiffusionLMModel(
+    model = DiffusionLanguageModel(
         mdlm_config(
             vocab_size=5,
             mask_token_id=4,
@@ -399,7 +399,9 @@ def test_rows_without_a_target_are_refused() -> None:
         )
 
 
-def _tiny(schedule: LogLinearInterpolatingSchedule | None = None) -> DiffusionLMModel:
+def _tiny(
+    schedule: LogLinearInterpolatingSchedule | None = None,
+) -> DiffusionLanguageModel:
     torch.manual_seed(0)
     config = mdlm_config(
         vocab_size=9,
@@ -409,7 +411,7 @@ def _tiny(schedule: LogLinearInterpolatingSchedule | None = None) -> DiffusionLM
         num_heads=2,
         cond_dim=8,
     )
-    return DiffusionLMModel(config)
+    return DiffusionLanguageModel(config)
 
 
 def test_a_composed_model_keeps_its_mode() -> None:
@@ -562,7 +564,7 @@ def test_sedd_is_refused(graph: Literal["absorbing", "uniform"]) -> None:
         graph=graph, vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
     )
     with pytest.raises(IncompatibleComponentsError):
-        check_masked_bound(DiffusionLMModel(config))
+        check_masked_bound(DiffusionLanguageModel(config))
 
 
 def test_uniform_diffusion_is_refused() -> None:

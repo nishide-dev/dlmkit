@@ -7,8 +7,8 @@ import torch
 
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionLMConfig,
-    DiffusionLMModel,
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     ELFConfig,
     ELFRepresentationConfig,
     convert_legacy_state_dict,
@@ -21,9 +21,9 @@ from dlmkit.models.conversion import _convert_ddit, _convert_elf
 from dlmkit.models.elf.configuration_elf import T5_SMALL_REVISION, T5_SMALL_SOURCE
 
 
-def _meta(config: DiffusionLMConfig) -> DiffusionLMModel:
+def _meta(config: DiffusionLanguageModelConfig) -> DiffusionLanguageModel:
     with torch.device("meta"):
-        return DiffusionLMModel(config)
+        return DiffusionLanguageModel(config)
 
 
 def test_mdlm_preset() -> None:

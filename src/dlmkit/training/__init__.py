@@ -1,9 +1,9 @@
 """Training a composed model with Lightning or with transformers' ``Trainer``.
 
-- :class:`DiffusionLMModule` (extra ``lightning``): the Lightning module, with
+- :class:`DiffusionLanguageModule` (extra ``lightning``): the Lightning module, with
   per-step seeds derived from ``(seed, step, rank)``, AdamW or Muon, warmup;
   :class:`EMACallback` keeps an exponential moving average of the weights.
-- :class:`DiffusionLMCollator` (defined in :mod:`dlmkit.data`, also
+- :class:`DiffusionLanguageModelCollator` (defined in :mod:`dlmkit.data`, also
   reachable here): pads examples into a batch of ``input_ids``,
   ``attention_mask`` and, for prompt-completion data, ``labels`` with ``-100``
   on the prompt; for ``Trainer`` and for Lightning alike.
@@ -22,8 +22,12 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     # The redundant aliases mark the names as re-exported.
-    from dlmkit.data._collator import DiffusionLMCollator as DiffusionLMCollator
-    from dlmkit.training._lightning import DiffusionLMModule as DiffusionLMModule
+    from dlmkit.data._collator import (
+        DiffusionLanguageModelCollator as DiffusionLanguageModelCollator,
+    )
+    from dlmkit.training._lightning import (
+        DiffusionLanguageModule as DiffusionLanguageModule,
+    )
     from dlmkit.training._lightning import EMACallback as EMACallback
     from dlmkit.training._muon import Muon as Muon
     from dlmkit.training._muon import muon_param_groups as muon_param_groups
@@ -31,8 +35,8 @@ if TYPE_CHECKING:
     from dlmkit.training._trainer import StepSeedCallback as StepSeedCallback
 
 _DEFINED_IN = {
-    "DiffusionLMCollator": "dlmkit.data._collator",
-    "DiffusionLMModule": "dlmkit.training._lightning",
+    "DiffusionLanguageModelCollator": "dlmkit.data._collator",
+    "DiffusionLanguageModule": "dlmkit.training._lightning",
     "EMACallback": "dlmkit.training._lightning",
     "Muon": "dlmkit.training._muon",
     "StepSeedCallback": "dlmkit.training._trainer",
@@ -42,8 +46,8 @@ _DEFINED_IN = {
 """The module that defines each public name, imported on first use."""
 
 __all__ = [
-    "DiffusionLMCollator",
-    "DiffusionLMModule",
+    "DiffusionLanguageModelCollator",
+    "DiffusionLanguageModule",
     "EMACallback",
     "Muon",
     "StepSeedCallback",

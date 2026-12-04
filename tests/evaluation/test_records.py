@@ -27,14 +27,14 @@ from dlmkit.evaluation._records import (
 )
 from dlmkit.evaluation._runner import EvaluationResult, model_identity
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.samplers import MaskedAncestralSampler, SamplerOutput
 from dlmkit.schedules import LinearTimeGrid
 
 
-def _tiny(seed: int = 0) -> DiffusionLMModel:
+def _tiny(seed: int = 0) -> DiffusionLanguageModel:
     torch.manual_seed(seed)
-    return DiffusionLMModel(
+    return DiffusionLanguageModel(
         mdlm_config(
             vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
         )
@@ -330,7 +330,7 @@ def test_a_prompted_task_through_the_generic_loop() -> None:
         assert all(ch == "0" or int(ch) == t for ch, t in zip(puzzle, row, strict=True))
 
 
-class _Counted(DiffusionLMModel):
+class _Counted(DiffusionLanguageModel):
     """Counts the predictions it makes."""
 
     calls = 0
@@ -412,7 +412,7 @@ class _TwoLengths(GenerationTask):
         return TaskScores(per_example=[{"x": 1.0} for _ in examples])
 
 
-class _CountedLLaDA(DiffusionLMModel):
+class _CountedLLaDA(DiffusionLanguageModel):
     """Counts the predictions it makes."""
 
     calls = 0

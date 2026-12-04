@@ -20,7 +20,7 @@ from transformers import PreTrainedConfig
 
 from dlmkit.functional.masked import mdlm_weight
 from dlmkit.models import (
-    DiffusionLMModel,
+    DiffusionLanguageModel,
     DreamConfig,
     DreamModel,
     LLaDAConfig,
@@ -326,7 +326,7 @@ def test_a_left_padded_prompt_completion_batch_trains(
     preset: Callable[..., Any],
 ) -> None:
     network = _llada() if preset is llada_config else _dream()
-    model = DiffusionLMModel(preset(network=network))
+    model = DiffusionLanguageModel(preset(network=network))
     tokens = _tokens(batch=2, length=12)
     valid = torch.ones(2, 12, dtype=torch.bool)
     valid[1, :4] = False
@@ -628,12 +628,12 @@ def test_a_port_returns_the_loading_info_when_asked(tmp_path: Path, name: str) -
     model, info = load_published(
         PORT_NAMES[name], tmp_path / "published", output_loading_info=True
     )
-    assert isinstance(model, DiffusionLMModel)
+    assert isinstance(model, DiffusionLanguageModel)
     assert not info["missing_keys"] and not info["unexpected_keys"]
     alone = load_published(
         PORT_NAMES[name], tmp_path / "published", output_loading_info=False
     )
-    assert isinstance(alone, DiffusionLMModel)
+    assert isinstance(alone, DiffusionLanguageModel)
 
 
 def test_a_validated_method_takes_no_loading_info(tmp_path: Path) -> None:
@@ -651,7 +651,7 @@ def test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise(
     saved = load_file(tmp_path / "saved" / "model.safetensors")
     assert sorted(saved) == sorted(model.state_dict())
     assert not any("transformer" in key for key in saved)
-    reloaded, info = DiffusionLMModel.from_pretrained(
+    reloaded, info = DiffusionLanguageModel.from_pretrained(
         tmp_path / "saved", output_loading_info=True
     )
     assert not info["missing_keys"] and not info["unexpected_keys"]
@@ -863,7 +863,7 @@ def test_the_fine_tuning_loss_is_llada_s() -> None:
         rtol=1e-4,
         atol=0,
     )
-    model = DiffusionLMModel(llada_config(network=_llada()))
+    model = DiffusionLanguageModel(llada_config(network=_llada()))
     seen: dict[str, Tensor] = {}
 
     def keep(module: Any, args: tuple, kwargs: dict, output: Any) -> None:
@@ -890,7 +890,7 @@ def test_the_composed_ports_train_save_and_take_context(
     tmp_path: Path, preset: Callable[..., Any]
 ) -> None:
     network = _llada() if preset is llada_config else _dream()
-    model = DiffusionLMModel(preset(network=network))
+    model = DiffusionLanguageModel(preset(network=network))
     assert model.get_input_embeddings() is model.network.get_input_embeddings()
     assert set(model._no_split_modules or ()) >= set(
         model.network._no_split_modules or ()
@@ -911,7 +911,7 @@ def test_the_composed_ports_train_save_and_take_context(
 @pytest.mark.parametrize("preset", [llada_config, dream_config])
 def test_the_composed_ports_train_in_bf16(preset: Callable[..., Any]) -> None:
     network = _llada() if preset is llada_config else _dream()
-    model = DiffusionLMModel(preset(network=network)).to(torch.bfloat16)
+    model = DiffusionLanguageModel(preset(network=network)).to(torch.bfloat16)
     loss = model(
         input_ids=_tokens(batch=2, length=10),
         generator=torch.Generator().manual_seed(0),
@@ -927,7 +927,7 @@ def test_the_composed_ports_train_in_bf16(preset: Callable[..., Any]) -> None:
 
 def test_llada_supports_gradient_checkpointing() -> None:
     torch.manual_seed(0)
-    model = DiffusionLMModel(llada_config(network=_llada()))
+    model = DiffusionLanguageModel(llada_config(network=_llada()))
     model.train()
     batch = _tokens(batch=2, length=10)
     plain = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss

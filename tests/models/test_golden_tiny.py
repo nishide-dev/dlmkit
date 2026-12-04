@@ -18,7 +18,9 @@ from dlmkit.models import (
     ELFRepresentation,
     EmbeddingRepresentation,
 )
-from dlmkit.models.diffusion_lm.modeling_diffusion_lm import _total_noise
+from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
+    _total_noise,
+)
 from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,

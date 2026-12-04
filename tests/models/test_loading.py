@@ -13,7 +13,7 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 
 import dlmkit.models.elf.modeling_elf as modeling_elf
 from dlmkit.models import (
-    DiffusionLMModel,
+    DiffusionLanguageModel,
     ELFRepresentation,
     ELFRepresentationConfig,
     elf_config,
@@ -33,7 +33,7 @@ TINY_T5 = T5Config(
 IDS = torch.randint(0, 60, (2, 8), generator=torch.Generator().manual_seed(0))
 
 
-def _elf(source: str | None = None, **options: Any) -> DiffusionLMModel:
+def _elf(source: str | None = None, **options: Any) -> DiffusionLanguageModel:
     config = elf_config(
         encoder=TINY_T5,
         encoder_source=source,
@@ -43,10 +43,10 @@ def _elf(source: str | None = None, **options: Any) -> DiffusionLMModel:
         **SIZES,
         **options,
     )
-    return DiffusionLMModel(config)
+    return DiffusionLanguageModel(config)
 
 
-def _train(model: DiffusionLMModel) -> torch.Tensor:
+def _train(model: DiffusionLanguageModel) -> torch.Tensor:
     out = model(input_ids=IDS, generator=torch.Generator().manual_seed(1))
     assert out.loss is not None
     return out.loss
@@ -89,29 +89,31 @@ def test_an_encoder_in_the_weights_counts_once_loaded(tmp_path: Path) -> None:
     model.load_state_dict(source.state_dict())
     assert torch.equal(_train(model), _train(source))
     model.save_pretrained(tmp_path / "full")
-    assert bool(_train(DiffusionLMModel.from_pretrained(tmp_path / "full")).isfinite())
+    assert bool(
+        _train(DiffusionLanguageModel.from_pretrained(tmp_path / "full")).isfinite()
+    )
     # A checkpoint without the encoder leaves it random, and refused.
     path = tmp_path / "full" / "model.safetensors"
     state = {k: v for k, v in load_file(path).items() if ".encoder." not in k}
     save_file(state, path, metadata={"format": "pt"})
     with pytest.raises(RuntimeError, match="part of the model"):
-        _train(DiffusionLMModel.from_pretrained(tmp_path / "full"))
+        _train(DiffusionLanguageModel.from_pretrained(tmp_path / "full"))
 
 
 def test_loading_info_is_returned_as_transformers_returns_it(
     tmp_path: Path, t5_source: str
 ) -> None:
-    model = DiffusionLMModel(mdlm_config(vocab_size=64, cond_dim=16, **SIZES))
+    model = DiffusionLanguageModel(mdlm_config(vocab_size=64, cond_dim=16, **SIZES))
     model.save_pretrained(tmp_path / "mdlm")
     path = tmp_path / "mdlm" / "model.safetensors"
     state = load_file(path)
     del state["network.head.bias"]
     state["network.extra"] = torch.zeros(1)
     save_file(state, path, metadata={"format": "pt"})
-    loaded, info = DiffusionLMModel.from_pretrained(
+    loaded, info = DiffusionLanguageModel.from_pretrained(
         tmp_path / "mdlm", output_loading_info=True
     )
-    assert isinstance(loaded, DiffusionLMModel)
+    assert isinstance(loaded, DiffusionLanguageModel)
     assert "network.head.bias" in info["missing_keys"]
     assert "network.extra" in info["unexpected_keys"]
 
@@ -141,7 +143,7 @@ def test_hub_options_reach_the_referenced_encoder(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(modeling_elf.T5EncoderModel, "from_pretrained", recording)
-    loader: Any = DiffusionLMModel if composed else ELFRepresentation
+    loader: Any = DiffusionLanguageModel if composed else ELFRepresentation
     loader.from_pretrained(tmp_path / "saved", local_files_only=True, revision="main")
     (kwargs,) = calls
     assert kwargs["local_files_only"] is True

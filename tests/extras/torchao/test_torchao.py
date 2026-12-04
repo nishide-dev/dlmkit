@@ -11,10 +11,10 @@ from torchao.quantization import (  # ty: ignore[import-not-found]
 )
 from transformers import TorchAoConfig
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 
 
-def _loss(model: DiffusionLMModel) -> torch.Tensor:
+def _loss(model: DiffusionLanguageModel) -> torch.Tensor:
     ids = torch.randint(0, 63, (4, 16), generator=torch.Generator().manual_seed(2))
     with torch.no_grad():
         loss = model(input_ids=ids, generator=torch.Generator().manual_seed(3)).loss
@@ -28,14 +28,14 @@ def test_int8_weight_only_loading(tmp_path: Path) -> None:
         vocab_size=64, hidden_size=64, num_layers=2, num_heads=4, cond_dim=16,
         dropout=0.0,
     )  # fmt: skip
-    model = DiffusionLMModel(config)
+    model = DiffusionLanguageModel(config)
     generator = torch.Generator().manual_seed(1)
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.add_(0.05 * torch.randn(parameter.shape, generator=generator))
     model.save_pretrained(tmp_path)
-    whole = DiffusionLMModel.from_pretrained(tmp_path)
-    quantized = DiffusionLMModel.from_pretrained(
+    whole = DiffusionLanguageModel.from_pretrained(tmp_path)
+    quantized = DiffusionLanguageModel.from_pretrained(
         tmp_path, quantization_config=TorchAoConfig(Int8WeightOnlyConfig())
     )
     qkv = quantized.network.get_submodule("backbone.blocks.0.attn_qkv").weight

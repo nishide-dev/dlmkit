@@ -13,10 +13,10 @@ from dlmkit.models._network import BackboneNetwork, DiffusionNetwork, NetworkOut
 from dlmkit.models.conversion import convert_legacy_state_dict, load_published
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.ddit.modeling_ddit import DDiTModel
-from dlmkit.models.diffusion_lm.configuration_diffusion_lm import DiffusionLMConfig
-from dlmkit.models.diffusion_lm.modeling_diffusion_lm import (
-    DiffusionLMModel,
-    DiffusionLMOutput,
+from dlmkit.models.diffusion_language_model import (
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
+    DiffusionLanguageModelOutput,
 )
 from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.dream.modeling_dream import DreamModel
@@ -42,9 +42,9 @@ __all__ = [
     "BackboneNetwork",
     "DDiTConfig",
     "DDiTModel",
-    "DiffusionLMConfig",
-    "DiffusionLMModel",
-    "DiffusionLMOutput",
+    "DiffusionLanguageModel",
+    "DiffusionLanguageModelConfig",
+    "DiffusionLanguageModelOutput",
     "DiffusionNetwork",
     "DreamConfig",
     "DreamModel",
@@ -76,7 +76,7 @@ _MODELS = (
     (ELFRepresentationConfig, ELFRepresentation),
     (LLaDAConfig, LLaDAModel),
     (DreamConfig, DreamModel),
-    (DiffusionLMConfig, DiffusionLMModel),
+    (DiffusionLanguageModelConfig, DiffusionLanguageModel),
 )
 
 
