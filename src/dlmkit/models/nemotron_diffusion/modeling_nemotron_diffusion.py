@@ -107,7 +107,9 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
         and eager attention both apply as given: 0 where the query may
         attend, the most negative value of the activations' dtype elsewhere
         (eager attention adds a boolean mask to the scores rather than
-        excluding its false entries)."""
+        excluding its false entries). The dtype is the parameters' (the
+        input embeddings'), as for transformers' own masks, also under
+        autocast."""
         implementation = self.config._attn_implementation
         if implementation not in ("sdpa", "eager"):
             raise ValueError(
@@ -135,8 +137,13 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
             attention_mask: Either a padding mask ``[B, L]``, true at valid
                 positions, or a structured mask ``[B, 1, L, L]``, true where
                 the query may attend to the key; boolean, or integer or
-                floating point with the values 0 and 1 only. A structured
-                mask needs the SDPA or eager attention.
+                floating point with the values 0 and 1 only (a boolean mask
+                skips the scan of its values, the form to prefer for a
+                structured mask reused across many calls). A structured mask
+                needs the SDPA or eager attention, and every query row must
+                allow at least one key (itself, for instance): the output of
+                a row that allows none is undefined, as with transformers'
+                own additive masks.
             latents: Not accepted (the network reads tokens).
 
         Raises:
