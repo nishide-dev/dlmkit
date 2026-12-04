@@ -227,3 +227,46 @@ def test_malformed_or_oversized_expressions_are_incorrect(expression: str) -> No
     numbers = [int(d) for d in __import__("re").findall(r"\d+", expression)]
     _, correct = check_countdown_answer(expression, numbers, 1)
     assert correct is False
+
+
+def test_the_equation_search_is_linear_on_a_long_answer() -> None:
+    import time
+
+    started = time.perf_counter()
+    assert extract_countdown_expression("1" * 200_000) == "1" * 200_000
+    # A quadratic search takes minutes on this input; a linear one well
+    # under a second. The bound is generous for a loaded machine.
+    assert time.perf_counter() - started < 10.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x 1 + 2 = 3 y",
+        "a=1 b 2*3=6",
+        "(1+2)=3.0 and 4=4",
+        "1+2= 3",
+        "1+2=x 3*4=12",
+        "== 5",
+        "7 =",
+        "no equals",
+        "1 + 2 =3=4",
+    ],
+)
+def test_the_equation_search_matches_the_convention_s_pattern(text: str) -> None:
+    import re
+
+    found = re.search(r"([0-9+\-*/() ]+)=[0-9. ]+", text)
+    expected = found.group(1).strip() if found else text
+    assert extract_countdown_expression(text) == expected
+
+
+def test_a_number_beyond_the_integer_string_limit_is_incorrect() -> None:
+    import sys
+
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(640)
+    try:
+        assert check_countdown_answer("1" * 641, [1], 1) == (False, False)
+    finally:
+        sys.set_int_max_str_digits(limit)

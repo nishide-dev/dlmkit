@@ -63,7 +63,8 @@ MAX_DEPTH = 50
 """The deepest syntax tree of an expression that the checker evaluates."""
 
 _ALLOWED = re.compile(r"[\d+\-*/().\s]+")
-_EQUATION = re.compile(r"([0-9+\-*/() ]+)=[0-9. ]+")
+_EQUATION_RUN = re.compile(r"[0-9+\-*/() ]+")
+_EQUATION_VALUE = frozenset("0123456789. ")
 _ANSWER = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
 
 
@@ -122,10 +123,24 @@ def extract_countdown_expression(text: str) -> str:
     expression = (
         expression.replace("\\div", "/").replace("\\times", "*").replace("\\cdot", "*")
     )
-    equation = _EQUATION.search(expression)
-    if equation:
-        expression = equation.group(1).strip()
+    equation = _equation(expression)
+    if equation is not None:
+        expression = equation.strip()
     return expression
+
+
+def _equation(text: str) -> str | None:
+    """The first match of ``([0-9+\\-*/() ]+)=[0-9. ]+`` in ``text`` (its
+    group), found in linear time: the group cannot hold ``=``, so a match
+    starts at the start of a maximal run of the group's characters that is
+    followed by ``=`` and one of ``0-9``, ``.`` or a space, and the group is
+    the whole run (a backtracking search of the pattern takes quadratic time
+    on a long run without ``=``)."""
+    for run in _EQUATION_RUN.finditer(text):
+        end = run.end()
+        if text[end : end + 1] == "=" and text[end + 1 : end + 2] in _EQUATION_VALUE:
+            return run.group()
+    return None
 
 
 _BINARY: dict[type, Callable[[Any, Any], Any]] = {
@@ -226,7 +241,8 @@ def check_countdown_answer(
 
     Differences from the convention's checker, for safety (every such case is
     scored incorrect, never raised): an expression longer than
-    :data:`MAX_LENGTH` characters (also not counted as using the numbers),
+    :data:`MAX_LENGTH` characters or with a run of digits beyond the
+    interpreter's integer-string limit (neither counted as using the numbers),
     with more than :data:`MAX_NODES` syntax-tree nodes or deeper than
     :data:`MAX_DEPTH`, with an exponent above :data:`MAX_EXPONENT` in
     absolute value or an integer power above :data:`MAX_POWER_BITS` bits, or
@@ -239,7 +255,11 @@ def check_countdown_answer(
     """
     if expression is None or len(expression) > MAX_LENGTH:
         return False, False
-    used = sorted(int(digits) for digits in re.findall(r"\d+", expression))
+    try:
+        used = sorted(int(digits) for digits in re.findall(r"\d+", expression))
+    except ValueError:
+        # A run of digits beyond the interpreter's integer-string limit.
+        return False, False
     uses_numbers = used == sorted(int(n) for n in numbers)
     if not uses_numbers:
         return False, False
