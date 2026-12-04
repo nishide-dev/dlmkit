@@ -2,14 +2,16 @@
 
 [日本語](docs/README-ja.md)
 
-DLMKit is a PyTorch library for research on diffusion language models, discrete
-(masked, uniform) and continuous (Gaussian, embedding-space) alike. A model is
-assembled from components (a forward process, a network, a parameterization, an
-objective), so that one component can be swapped in one line while the rest stays
-fixed. It is built on the Hugging Face ecosystem: every part that holds weights is
-a transformers `PreTrainedModel`, so saving, loading, the Hub, PEFT, quantization
-and `device_map` work as they do for any transformers model, and published
-diffusion language models load through the same entry point.
+DLMKit is being built as a PyTorch library for research on diffusion language
+models, discrete (masked, uniform) and continuous (Gaussian, embedding-space)
+alike. In the intended design, a model is assembled from components (a forward
+process, a network, a parameterization, an objective), so that one component can
+be swapped in one line while the rest stays fixed. The library is designed for the
+Hugging Face ecosystem: every part that holds weights is to be a transformers
+`PreTrainedModel`, so that saving, loading, the Hub, PEFT, quantization and
+`device_map` work as they do for any transformers model, and published diffusion
+language models are to load through the same entry point. None of this is
+implemented yet (see [Status](#status)).
 
 ## Status
 

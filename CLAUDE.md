@@ -81,7 +81,7 @@ bash scripts/check_wheel.sh --lowest     # 必須の依存の下限で
 **テスト**
 
 - 振る舞いを変えるときは、先に失敗するテストを書く。統計的なテストは乱数を固定し、許容誤差をサンプル数から導く。
-- 警告を出さない。警告を消すフィルターを足すときは、理由を書く。今は `pyproject.toml` の `filterwarnings` は空で、`scripts/check_wheel.sh` が Python 3.15 での `kernels` の `DeprecationWarning` を1つだけ無視する(理由はスクリプトにある)。
+- 警告を出さない。警告を消すフィルターを足すときは、理由を書く。今は `pyproject.toml` の `filterwarnings` は空で、`scripts/check_wheel.sh` が Python 3.15 での `kernels` の `DeprecationWarning` を、決まった3つのメッセージに限って無視する(理由はスクリプトにある)。
 - テストは pytest-xdist で並列に動く。ルートの `conftest.py` が、ワーカーのスレッドを合わせて 24 に抑え、テストの一時ディレクトリの書き込みの権限を後で戻す。書き込みの権限を外すテストは自分でも戻し、大きなファイルを書くテストは自分で消す。
 
 **型検査**
