@@ -1,5 +1,5 @@
 """Configurations of the validated methods (MDLM, SEDD, ELF) and of the ports
-of published models (LLaDA, Dream).
+of published models (LLaDA, Dream, Nemotron-Labs-Diffusion).
 
 Each function returns a :class:`~dlmkit.models.DiffusionLanguageModelConfig`; build the
 model with ``DiffusionLanguageModel(config)`` (random weights, nothing downloaded)
@@ -7,8 +7,8 @@ or load published weights with :func:`dlmkit.models.load_published`. With no
 arguments, MDLM, SEDD and ELF give the structure of the method's published
 OpenWebText weights and the training configuration of the earlier
 implementation's presets (which approximate the papers' setups, checked
-against them); LLaDA and Dream give the structure of the published models and the
-masked-diffusion loss of fine-tuning. One part
+against them); LLaDA, Dream and Nemotron-Labs-Diffusion give the structure of
+the published models and the masked-diffusion loss of fine-tuning. One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any
 component.
@@ -33,6 +33,9 @@ from dlmkit.models.elf.configuration_elf import (
     ELFRepresentationConfig,
 )
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
+    NemotronDiffusionConfig,
+)
 from dlmkit.objectives import ELFObjective, MDLMObjective, ScoreEntropyObjective
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import (
@@ -371,7 +374,7 @@ def elf_config(
 
 
 def _masked_diffusion_fine_tuning(
-    network: PreTrainedConfig, objective: Objective | None, sampler: Sampler
+    network: PreTrainedConfig, objective: Objective | None, sampler: Sampler | None
 ) -> DiffusionLanguageModelConfig:
     # The loss of LLaDA's pre-training and fine-tuning (Nie et al., 2025,
     # eq. 3 and the published training guidelines): a mask ratio ``p`` drawn
@@ -492,3 +495,54 @@ def dream_config(
     return _masked_diffusion_fine_tuning(
         net, objective, DreamSampler() if sampler is None else sampler
     )
+
+
+def nemotron_diffusion_config(
+    *,
+    network: NemotronDiffusionConfig | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """Nemotron-Labs-Diffusion (NVIDIA, 2026): DLMKit's port of the network in
+    its diffusion mode (bidirectional attention) with masked diffusion and
+    the masked-diffusion loss of its bidirectional paradigm.
+
+    With no arguments, the structure of the published 8B Instruct model
+    (``nvidia/Nemotron-Labs-Diffusion-8B``): ``NemotronDiffusionConfig()``
+    (34 layers, width 4096, 131,072 token ids, mask token 100),
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    mask_token_id=100)`` (``alpha(t) = 1 - t``: the mask ratio is ``t``),
+    ``SoftmaxParameterization()`` and ``MDLMObjective(UniformTimeSampler(
+    eps=1e-3, low_discrepancy=False))``: the diffusion loss of the published
+    code's bidirectional paradigm, LLaDA's (a mask ratio drawn uniformly from
+    ``[1e-3, 1]``, the masked tokens' cross-entropy weighted by its inverse).
+
+    No default sampler (``config.sampler`` is None): the publishers decode
+    block by block with a causal cache of the prefix, a first token of each
+    block predicted autoregressively, threshold unmasking and an early stop
+    at the end-of-sequence token, which DLMKit does not reproduce yet. A
+    masked sampler over the whole canvas runs on this network
+    (``sampler.sample(model, ...)``), but it is not the publishers' routine
+    and the quality of its outputs is unverified.
+
+    Not expressed (``docs/architecture.md``): the publishers' joint training
+    loss, an autoregressive loss plus a weighted block-diffusion loss
+    computed in one forward pass over the noisy and the clean sequence with a
+    block-structured mask, averaged over the batch's loss tokens; and the
+    normalisation of the diffusion loss by the number of masked tokens
+    (DLMKit divides by the number of scored tokens).
+
+    Args:
+        network: Another ``NemotronDiffusionConfig``.
+        objective: Another objective.
+        sampler: A default sampler (``config.sampler``); None by default.
+        **network_options: Arguments of ``NemotronDiffusionConfig`` that
+            replace the defaults.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    net = _network(network, network_options, NemotronDiffusionConfig)
+    return _masked_diffusion_fine_tuning(net, objective, sampler)

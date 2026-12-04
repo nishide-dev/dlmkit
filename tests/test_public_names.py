@@ -190,6 +190,8 @@ PUBLIC = {
         "EmbeddingRepresentationConfig",
         "LLaDAConfig",
         "LLaDAModel",
+        "NemotronDiffusionConfig",
+        "NemotronDiffusionModel",
         "NetworkOutput",
         "TransformerConfig",
         "TransformerModel",
@@ -199,6 +201,7 @@ PUBLIC = {
         "llada_config",
         "load_published",
         "mdlm_config",
+        "nemotron_diffusion_config",
         "sedd_config",
     },
     "dlmkit.data": {
