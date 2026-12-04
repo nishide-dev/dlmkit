@@ -261,48 +261,140 @@ DREAM_KEY_MAPPING: dict[str, str] = {}
 """The renaming of the published Dream checkpoint: none."""
 
 
-def _published_value(config: Mapping[str, Any], key: str, expected: object) -> None:
-    value = config.get(key, expected)
-    if value != expected:
+def _check_published(
+    config: Mapping[str, Any],
+    read: frozenset[str],
+    refused: Mapping[str, object],
+    ignored: frozenset[str],
+) -> None:
+    """Refuse a published configuration with a field that is neither read,
+    nor at the value the port implements, nor known to be irrelevant."""
+    for key, expected in refused.items():
+        value = config.get(key, expected)
+        if value != expected:
+            raise ValueError(
+                f"the published configuration has {key} = {value!r}; the port "
+                f"implements only {expected!r}"
+            )
+    unknown = sorted(set(config) - read - set(refused) - ignored)
+    if unknown:
         raise ValueError(
-            f"the published configuration has {key} = {value!r}; the port "
-            f"supports only {expected!r}"
+            f"the published configuration has fields the port does not know: "
+            f"{unknown}; they may change the network"
         )
+
+
+_LLADA_READ = frozenset(
+    {
+        "d_model",
+        "embedding_size",
+        "vocab_size",
+        "mlp_hidden_size",
+        "mlp_ratio",
+        "n_layers",
+        "n_heads",
+        "n_kv_heads",
+        "rms_norm_eps",
+        "rope_theta",
+        "max_sequence_length",
+        "mask_token_id",
+        "rope_full_precision",
+        "init_std",
+        "pad_token_id",
+        "eos_token_id",
+    }
+)
+_LLADA_REFUSED: dict[str, object] = {
+    "activation_type": "silu",
+    "alibi": False,
+    "attention_layer_norm": False,
+    "block_type": "llama",
+    "block_group_size": 1,
+    "include_bias": False,
+    "include_qkv_bias": False,
+    "input_emb_norm": False,
+    "layer_norm_type": "rms",
+    "layer_norm_with_affine": True,
+    "bias_for_layer_norm": False,
+    "multi_query_attention": None,
+    "rope": True,
+    "scale_logits": False,
+    "weight_tying": False,
+    "attention_dropout": 0.0,
+    "residual_dropout": 0.0,
+    "embedding_dropout": 0.0,
+    "clip_qkv": None,
+    # Also where the publishers' network builds its rotary table: on the
+    # CPU for "meta", which the port reproduces.
+    "init_device": "meta",
+}
+_LLADA_IGNORED = frozenset(
+    {
+        # Not part of the network.
+        "_name_or_path",
+        "architectures",
+        "auto_map",
+        "model_type",
+        "transformers_version",
+        # Without effect when ALiBi or the attention normalisation is off,
+        # which the refused fields require.
+        "alibi_bias_max",
+        "attention_layer_norm_with_affine",
+        # Initialisation of fresh weights, irrelevant to loaded ones
+        # (init_std is read as initializer_range).
+        "init_cutoff_factor",
+        "init_fn",
+        # The publishers' training precision; the dtype is chosen at loading.
+        "precision",
+        # A kernel library of the publishers' network, not its function.
+        "flash_attention",
+        # The publishers' network has no cache either.
+        "use_cache",
+    }
+)
 
 
 def llada_config_from_published(config: Mapping[str, Any]) -> LLaDAConfig:
     """The :class:`~dlmkit.models.LLaDAConfig` of a published LLaDA
     ``config.json`` (read as a dict).
 
-    The published configuration names the options of the publishers' network;
-    the port supports the values of the published LLaDA-8B models and refuses
-    others (a pre-norm "llama" block with RMSNorm, SwiGLU, rotary
-    embeddings, no biases, untied output layer, no ALiBi, no extra
-    normalisations, unscaled logits). ``flash_attention`` selects a kernel
-    library in the publishers' network and is not read.
+    Every field is accounted for:
+
+    - read: ``d_model``, ``embedding_size`` (else ``vocab_size``),
+      ``mlp_hidden_size`` (else ``mlp_ratio`` times ``d_model``),
+      ``n_layers``, ``n_heads``, ``n_kv_heads``, ``rms_norm_eps``,
+      ``rope_theta``, ``max_sequence_length``, ``mask_token_id``,
+      ``rope_full_precision``, ``init_std``, ``pad_token_id``,
+      ``eos_token_id``;
+    - checked, and refused unless at the value of the published LLaDA-8B
+      models, which the port implements: ``activation_type`` ("silu"),
+      ``alibi``, ``attention_layer_norm``, ``include_bias``,
+      ``include_qkv_bias``, ``input_emb_norm``, ``bias_for_layer_norm``,
+      ``scale_logits``, ``weight_tying`` (False), ``block_type`` ("llama"),
+      ``block_group_size`` (1), ``layer_norm_type`` ("rms"),
+      ``layer_norm_with_affine``, ``rope`` (True), ``multi_query_attention``,
+      ``clip_qkv`` (None), ``init_device`` ("meta", which also makes the
+      publishers' network build its rotary table on the CPU, as the port
+      does), and the dropout rates ``attention_dropout``,
+      ``residual_dropout``, ``embedding_dropout`` (0.0; the port has no
+      dropout);
+    - ignored, as irrelevant to the network: ``_name_or_path``,
+      ``architectures``, ``auto_map``, ``model_type``,
+      ``transformers_version`` (not part of the network), ``alibi_bias_max``
+      and ``attention_layer_norm_with_affine`` (without effect when ALiBi and
+      the attention normalisation are off), ``init_cutoff_factor``,
+      ``init_fn`` (initialisation of fresh weights),
+      ``precision`` (the training precision; the dtype is chosen at
+      loading), ``flash_attention`` (a kernel library of the publishers'
+      network), ``use_cache`` (neither network has a cache).
+
+    Any other field is refused, since it may change the network.
 
     Raises:
-        ValueError: If the configuration sets an option the port does not
-            support.
+        ValueError: If a checked field has another value, or a field is
+            unknown.
     """
-    for key, expected in (
-        ("activation_type", "silu"),
-        ("alibi", False),
-        ("attention_layer_norm", False),
-        ("block_type", "llama"),
-        ("block_group_size", 1),
-        ("include_bias", False),
-        ("include_qkv_bias", False),
-        ("input_emb_norm", False),
-        ("layer_norm_type", "rms"),
-        ("layer_norm_with_affine", True),
-        ("bias_for_layer_norm", False),
-        ("multi_query_attention", None),
-        ("rope", True),
-        ("scale_logits", False),
-        ("weight_tying", False),
-    ):
-        _published_value(config, key, expected)
+    _check_published(config, _LLADA_READ, _LLADA_REFUSED, _LLADA_IGNORED)
     d_model = config["d_model"]
     intermediate = config.get("mlp_hidden_size") or config["mlp_ratio"] * d_model
     return LLaDAConfig(
@@ -323,22 +415,81 @@ def llada_config_from_published(config: Mapping[str, Any]) -> LLaDAConfig:
     )
 
 
+_DREAM_READ = frozenset(
+    {
+        "vocab_size",
+        "hidden_size",
+        "intermediate_size",
+        "num_hidden_layers",
+        "num_attention_heads",
+        "num_key_value_heads",
+        "hidden_act",
+        "max_position_embeddings",
+        "max_window_layers",
+        "rms_norm_eps",
+        "rope_theta",
+        "attention_dropout",
+        "initializer_range",
+        "mask_token_id",
+        "pad_token_id",
+        "bos_token_id",
+        "eos_token_id",
+    }
+)
+_DREAM_REFUSED: dict[str, object] = {
+    "use_sliding_window": False,
+    "rope_scaling": None,
+    "use_mrope": False,
+    "tie_word_embeddings": False,
+}
+_DREAM_IGNORED = frozenset(
+    {
+        # Not part of the network.
+        "_name_or_path",
+        "architectures",
+        "auto_map",
+        "model_type",
+        "transformers_version",
+        # The distributed precision; the dtype is chosen at loading.
+        "torch_dtype",
+        # The port runs without a cache (a training and denoising network).
+        "use_cache",
+        # Without effect when use_sliding_window is off, which is required.
+        "sliding_window",
+    }
+)
+
+
 def dream_config_from_published(config: Mapping[str, Any]) -> DreamConfig:
     """The :class:`~dlmkit.models.DreamConfig` of a published Dream
     ``config.json`` (read as a dict).
 
+    Every field is accounted for:
+
+    - read: ``vocab_size``, ``hidden_size``, ``intermediate_size``,
+      ``num_hidden_layers``, ``num_attention_heads``,
+      ``num_key_value_heads``, ``hidden_act``, ``max_position_embeddings``,
+      ``max_window_layers``, ``rms_norm_eps``, ``rope_theta``,
+      ``attention_dropout`` (implemented by transformers' Qwen2),
+      ``initializer_range``, ``mask_token_id``, ``pad_token_id``,
+      ``bos_token_id``, ``eos_token_id``;
+    - checked, and refused unless at the published Dream-7B value:
+      ``use_sliding_window``, ``use_mrope``, ``tie_word_embeddings`` (False),
+      ``rope_scaling`` (None);
+    - ignored, as irrelevant to the network: ``_name_or_path``,
+      ``architectures``, ``auto_map``, ``model_type``,
+      ``transformers_version`` (not part of the network), ``torch_dtype``
+      (the dtype is chosen at loading), ``use_cache`` (the port runs without
+      a cache), ``sliding_window`` (without effect when
+      ``use_sliding_window`` is off).
+
+    Any other field is refused, since it may change the network.
+
     Raises:
-        ValueError: If the configuration sets an option the port does not
-            support (sliding-window attention, rotary scaling, multimodal
-            rotary embeddings, tied embeddings).
+        ValueError: If a checked field has another value, or a field is
+            unknown.
     """
-    for key, expected in (
-        ("use_sliding_window", False),
-        ("rope_scaling", None),
-        ("use_mrope", False),
-        ("tie_word_embeddings", False),
-    ):
-        _published_value(config, key, expected)
+    _check_published(config, _DREAM_READ, _DREAM_REFUSED, _DREAM_IGNORED)
     return DreamConfig(
         vocab_size=config["vocab_size"],
         hidden_size=config["hidden_size"],
