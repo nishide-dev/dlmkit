@@ -124,6 +124,7 @@ class _FamilyObjective(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         raise NotImplementedError
 
@@ -149,6 +150,7 @@ class _NoRequirements(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         raise NotImplementedError
 

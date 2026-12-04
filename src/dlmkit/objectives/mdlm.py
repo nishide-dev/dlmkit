@@ -7,7 +7,13 @@ import torch
 from torch import Tensor
 
 from dlmkit.functional.masked import masked_nll, mdlm_weight
-from dlmkit.objectives.base import DenoisingModel, Objective
+from dlmkit.objectives.base import (
+    DenoisingModel,
+    Objective,
+    check_target_mask,
+    keep_context,
+    scored_positions,
+)
 from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.registry import register
 from dlmkit.schedules.time_samplers import TimeSampler, UniformTimeSampler
@@ -70,6 +76,7 @@ class MDLMObjective(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         """Return the loss with metrics ``diffusion_loss`` and
         ``diffusion_loss_bits``.
@@ -85,22 +92,26 @@ class MDLMObjective(Objective):
             generator: Random number generator for the times and the
                 corruption; dropout in the denoiser draws from the global random
                 state.
+            target_mask: ``[B, L]`` bool, False at context positions, which
+                are kept clean, attended to and not scored; the loss and the
+                metrics are then per scored (valid target) token.
 
         Raises:
-            ValueError: If the batch has no valid token, a valid position holds
+            ValueError: If the batch has no scored token, a valid position holds
                 the mask token, or the time sampler drew a ``t <= 0``.
         """
         x0 = input_ids
+        check_target_mask(target_mask, x0)
         # The model checked the process against `requires` when it was assembled.
         masking = cast(HasMaskingSchedule, model.process)
         is_mask = x0 == masking.mask_token_id
-        if attention_mask is None:
-            num_tokens = x0.numel()
-        else:
-            num_tokens = int(attention_mask.sum())
+        if attention_mask is not None:
             is_mask = is_mask & attention_mask
+        scored = scored_positions(attention_mask, target_mask)
+        num_tokens = x0.numel() if scored is None else int(scored.sum())
         if num_tokens == 0:
-            raise ValueError("the batch has no valid token")
+            what = "valid token" if target_mask is None else "valid target token"
+            raise ValueError(f"the batch has no {what}")
         if is_mask.any():
             raise ValueError("input_ids holds the mask token at a valid position")
         t = self.time_sampler.sample(x0.shape[0], device=x0.device, generator=generator)
@@ -112,10 +123,11 @@ class MDLMObjective(Objective):
         state = model.process.corrupt(
             x0, t, attention_mask=attention_mask, generator=generator
         ).state
+        state = keep_context(state, x0, target_mask)
         log_probs = model.predict(state).log_probs
         assert log_probs is not None  # `requires_prediction`; predict checks it
         weight = mdlm_weight(masking.schedule.alpha(t), masking.schedule.alpha_prime(t))
-        nll = masked_nll(log_probs, x0, state.x, masking.mask_token_id, attention_mask)
+        nll = masked_nll(log_probs, x0, state.x, masking.mask_token_id, scored)
         loss = (weight * nll).sum() / num_tokens
         diffusion_loss = loss.detach()
         return LossOutput(

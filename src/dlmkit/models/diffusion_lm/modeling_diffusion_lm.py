@@ -1,7 +1,8 @@
 """The composed diffusion language model: one ``PreTrainedModel``."""
 
+import inspect
 import math
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
@@ -13,6 +14,7 @@ from transformers.utils import ModelOutput
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
+from dlmkit.models._loading import hub_options, load_with_info
 from dlmkit.models.diffusion_lm.configuration_diffusion_lm import (
     COMPONENTS,
     DiffusionLMConfig,
@@ -29,10 +31,6 @@ _KINDS: dict[str, type] = {
     "parameterization": Parameterization,
     "objective": Objective,
 }
-
-_LOADING_OPTIONS = ("cache_dir", "token", "local_files_only", "proxies")
-"""Options of ``from_pretrained`` passed on to the reading of a referenced
-pretrained part (the encoder of ELF)."""
 
 IGNORE_INDEX = -100
 """The label of a position that the loss leaves out, as in transformers."""
@@ -255,28 +253,46 @@ class DiffusionLMModel(PreTrainedModel):
         reset_module(module)
 
     @classmethod
-    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Self:
+    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Any:
         """``PreTrainedModel.from_pretrained``, then each part that references
         pretrained weights reads them, and frozen parts are frozen again.
 
         transformers builds the nested models with their ``__init__``, not
         their ``from_pretrained``, and loading resets ``requires_grad``; both
-        are completed here (``load_referenced_weights`` of the network and
-        the representation, when they have it). ``cache_dir``, ``token``,
-        ``local_files_only`` and ``proxies`` are passed on to that reading.
+        are completed here (``load_referenced_weights`` of the network and the
+        representation, when they have it, with the keys the checkpoint
+        lacked). ``cache_dir``, ``token``, ``local_files_only`` and ``proxies``
+        are passed on to that reading; ``revision`` is not (it names the
+        revision of this checkpoint, and a referenced part has its own). With
+        ``output_loading_info=True`` the result is ``(model, loading_info)``,
+        as transformers returns it.
         """
-        model = super().from_pretrained(*args, **kwargs)
-        options = {key: kwargs[key] for key in _LOADING_OPTIONS if key in kwargs}
-        model.load_referenced_weights(**options)
-        return model
+        model, info = load_with_info(super().from_pretrained, args, kwargs)
+        model._load_references(info["missing_keys"], hub_options(kwargs))
+        return (model, info) if kwargs.get("output_loading_info") else model
+
+    def _load_references(
+        self, missing_keys: Collection[str], options: dict[str, Any]
+    ) -> None:
+        for name in ("network", "representation"):
+            load = getattr(getattr(self, name), "load_referenced_weights", None)
+            if callable(load):
+                prefix = name + "."
+                missing = [
+                    key.removeprefix(prefix)
+                    for key in missing_keys
+                    if key.startswith(prefix)
+                ]
+                load(missing_keys=missing, **options)
 
     def load_referenced_weights(self, **kwargs: Any) -> None:
         """Read the weights of the parts referenced by source and revision (the
         frozen encoder of ELF) and freeze the frozen parts again.
 
-        ``from_pretrained`` calls it; call it after building a model from a
+        ``from_pretrained`` does this; call it after building a model from a
         configuration whose parts reference pretrained weights, which
-        building alone never downloads.
+        building alone never downloads (until then, ELF's representation
+        refuses to encode).
 
         Args:
             **kwargs: Passed to the parts' readers (``token``,
@@ -402,50 +418,103 @@ class DiffusionLMModel(PreTrainedModel):
     ) -> DiffusionLMOutput:
         """The loss on clean sequences, or the prediction for a noisy state.
 
-        Training (no ``timesteps``): the clean sequences are ``labels`` when
-        given, else ``input_ids``. A label of ``-100`` (transformers' ignored
-        label) marks a position that the loss leaves out, like padding in
-        ``attention_mask``. The objective draws its times and noise from
-        ``generator``; ``None`` draws them from torch's default generator of
-        the device (so ``transformers.set_seed``, or the ``seed`` of
-        ``Trainer``, makes a run reproducible; every process of a distributed
-        run then draws the same numbers unless it is seeded differently).
-        Dropout always draws from the default generator.
+        Training (no ``timesteps``). Three kinds of position:
+
+        - padding (``attention_mask`` False): not attended to, not noised,
+          not scored;
+        - context (``labels`` of ``-100``, transformers' ignored label, at a
+          valid position): kept clean (never noised), attended to, not
+          scored; its token is read from ``input_ids``. This is the shape of
+          prompt-completion training: the prompt in ``input_ids`` with labels
+          of ``-100``;
+        - target (every other valid position): noised and scored, its clean
+          token read from ``labels`` (or ``input_ids`` without labels).
+
+        The objective receives the context as a ``target_mask`` and
+        normalises the loss and the metrics per target token. Only the
+        objectives of masked (absorbing) diffusion keep a context clean (MDLM,
+        D3PM, score entropy); the others raise ``ValueError`` for a batch with
+        context positions. A batch without ``-100`` at a valid position passes
+        no target mask, exactly as without labels.
+
+        The objective draws its times and noise from ``generator``; ``None``
+        draws them from torch's default generator of the device (so
+        ``transformers.set_seed``, or the ``seed`` of ``Trainer``, makes a run
+        reproducible; every process of a distributed run then draws the same
+        numbers unless it is seeded differently). Dropout always draws from
+        the default generator.
 
         Prediction (``timesteps`` given): the state ``input_ids`` (tokens) or
         ``latents`` (continuous) at ``timesteps``, with the extra fields of the
         state the network reads as keywords (ELF: ``decode``,
         ``self_condition``, ``guidance_scale``); returns the prediction's
-        fields.
+        fields. ``labels`` and ``generator`` belong to training and are
+        refused here.
 
         Raises:
-            ValueError: If the inputs of the chosen mode are missing.
+            ValueError: If both ``input_ids`` and ``latents`` are given, the
+                inputs of the chosen mode are missing or of another shape,
+                ``labels`` or ``generator`` come with ``timesteps``, context
+                positions have no ``input_ids``, or the objective cannot keep a
+                context clean.
             TypeError: If extra keywords are given in training.
         """
+        if input_ids is not None and latents is not None:
+            raise ValueError("give input_ids or latents, not both")
         mask = bool_mask(attention_mask)
-        if timesteps is None:
-            if state_fields or latents is not None:
-                names = sorted(
-                    {*state_fields, *(["latents"] if latents is not None else [])}
+        if timesteps is not None:
+            given = [
+                name
+                for name, value in (("labels", labels), ("generator", generator))
+                if value is not None
+            ]
+            if given:
+                raise ValueError(
+                    f"{' and '.join(given)} belong to training; a prediction "
+                    "(with timesteps) does not take them"
                 )
-                raise TypeError(
-                    f"{', '.join(names)} are inputs of a prediction (with timesteps)"
-                )
-            if labels is not None:
-                ignored = labels == IGNORE_INDEX
-                clean = labels.masked_fill(ignored, 0)
-                if bool(ignored.any()):
-                    mask = ~ignored if mask is None else mask & ~ignored
-            elif input_ids is not None:
-                clean = input_ids
-            else:
-                raise ValueError("give the clean sequences as input_ids or labels")
+            return self._prediction(input_ids, latents, timesteps, mask, state_fields)
+        if state_fields or latents is not None:
+            names = sorted(
+                {*state_fields, *(["latents"] if latents is not None else [])}
+            )
+            raise TypeError(
+                f"{', '.join(names)} are inputs of a prediction (with timesteps)"
+            )
+        clean, target_mask = _targets(input_ids, labels, mask)
+        if target_mask is None:
+            # Without context positions, the call of an objective that predates
+            # target masks.
             out = self.objective(self, clean, mask, generator=generator)
-            return DiffusionLMOutput(loss=out.loss, metrics=out.metrics)
+        else:
+            if (
+                "target_mask"
+                not in inspect.signature(self.objective.forward).parameters
+            ):
+                raise ValueError(
+                    f"{type(self.objective).__name__} does not take a target_mask, "
+                    "so it cannot train on a batch with context positions "
+                    "(labels of -100 at valid positions)"
+                )
+            out = self.objective(
+                self, clean, mask, generator=generator, target_mask=target_mask
+            )
+        return DiffusionLMOutput(loss=out.loss, metrics=out.metrics)
+
+    def _prediction(
+        self,
+        input_ids: Tensor | None,
+        latents: Tensor | None,
+        timesteps: Tensor,
+        mask: Tensor | None,
+        state_fields: dict[str, Tensor],
+    ) -> DiffusionLMOutput:
         network = self.network
-        x = input_ids if getattr(network, "reads_tokens", True) else latents
+        reads_tokens = getattr(network, "reads_tokens", True)
+        x = input_ids if reads_tokens else latents
         if x is None:
-            raise ValueError("give the noisy state as input_ids or latents")
+            name = "input_ids" if reads_tokens else "latents"
+            raise ValueError(f"{type(network).__name__} reads {name}; give it")
         state_type = getattr(network, "state_type", DiffusionState)
         state = state_type(x=x, t=timesteps, attention_mask=mask, **state_fields)
         prediction = self.predict(state)
@@ -454,3 +523,34 @@ class DiffusionLMModel(PreTrainedModel):
             x0=prediction.x0,
             log_score=prediction.log_score,
         )
+
+
+def _targets(
+    input_ids: Tensor | None, labels: Tensor | None, mask: Tensor | None
+) -> tuple[Tensor, Tensor | None]:
+    """The clean sequences and the target mask (``None`` when every valid
+    position is a target) of a training batch."""
+    if labels is None:
+        if input_ids is None:
+            raise ValueError("give the clean sequences as input_ids or labels")
+        return input_ids, None
+    if input_ids is not None and input_ids.shape != labels.shape:
+        raise ValueError(
+            f"labels {list(labels.shape)} and input_ids {list(input_ids.shape)} "
+            "must have the same shape"
+        )
+    ignored = labels == IGNORE_INDEX
+    if not bool(ignored.any()):
+        return labels, None
+    context = ignored if mask is None else ignored & mask
+    filler = torch.zeros_like(labels) if input_ids is None else input_ids
+    clean = torch.where(ignored, filler, labels)
+    if not bool(context.any()):
+        # -100 only at padding, which is neither attended to nor scored.
+        return clean, None
+    if input_ids is None:
+        raise ValueError(
+            "labels of -100 at valid positions mark context, whose tokens are "
+            "read from input_ids; give input_ids"
+        )
+    return clean, ~ignored

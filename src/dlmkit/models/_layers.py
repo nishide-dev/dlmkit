@@ -13,7 +13,6 @@ initialisation the functions of ``torch.nn.init`` are guarded the same way.
 import math
 
 import torch
-import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers import PreTrainedModel
 from transformers import initialization as init
@@ -74,18 +73,20 @@ def reset_module(module: nn.Module) -> None:
 
 
 def linear_float32(layer: nn.Linear, x: Tensor) -> Tensor:
-    """``layer(x)`` computed in float32 whatever the dtype of the layer.
+    """``layer`` applied to ``x``, as a float32 result.
 
-    For a float32 layer this is the layer's own call (hooks included); for a
-    layer in a lower precision the weight and the bias are upcast for the
-    product, so that a float32 region of a network stays float32 when the
-    parameters are bf16 or fp16.
+    The layer is always called (its hooks run, an adapter that replaces or
+    wraps it applies, offloading hooks see it). The input is given in the
+    dtype of the layer's parameters: with float32 parameters the product is
+    computed in float32 (the computation of the earlier implementation, bit
+    for bit); with bf16 or fp16 parameters it is computed in that dtype and
+    the result is upcast to float32.
     """
-    x = x.float()
-    if layer.weight.dtype == torch.float32:
-        return layer(x)
-    bias = None if layer.bias is None else layer.bias.float()
-    return F.linear(x, layer.weight.float(), bias)
+    weight = getattr(layer, "weight", None)
+    dtype = weight.dtype if isinstance(weight, Tensor) else torch.float32
+    if not dtype.is_floating_point:
+        dtype = torch.float32
+    return layer(x.to(dtype)).float()
 
 
 def bool_mask(attention_mask: Tensor | None) -> Tensor | None:

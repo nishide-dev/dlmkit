@@ -144,6 +144,7 @@ class _Placeholder(Objective):
         attention_mask: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
     ) -> LossOutput:
         raise NotImplementedError
 

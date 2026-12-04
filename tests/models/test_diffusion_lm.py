@@ -59,6 +59,7 @@ def _elf(source: str | None = None) -> DiffusionLMConfig:
     return elf_config(
         encoder=TINY_T5,
         encoder_source=source,
+        allow_random_encoder=source is None,
         vocab_size=60,
         max_position_embeddings=16,
         bottleneck_dim=4,
@@ -252,23 +253,22 @@ def test_construction_checks_the_network_against_the_components() -> None:
         DiffusionLMModel(total_noise)
 
 
-def test_forward_reads_labels_with_the_ignored_index() -> None:
+def test_forward_refuses_ambiguous_inputs() -> None:
     model = _randomized(DiffusionLMModel(CONFIGS["mdlm"]())).train()
-    ids, mask = _batch()
-    labels = ids.masked_fill(~mask, -100)
-    by_mask = model(
-        input_ids=ids, attention_mask=mask, generator=torch.Generator().manual_seed(1)
-    ).loss
-    by_labels = model(
-        input_ids=torch.zeros_like(ids),
-        labels=labels,
-        generator=torch.Generator().manual_seed(1),
-    ).loss
-    assert torch.equal(by_labels, by_mask)
+    ids, _ = _batch()
+    t = torch.full((3,), 0.5)
     with pytest.raises(ValueError, match="clean sequences"):
         model()
     with pytest.raises(TypeError, match="prediction"):
         model(input_ids=ids, decode=torch.zeros(3, dtype=torch.bool))
+    with pytest.raises(ValueError, match="not both"):
+        model(input_ids=ids, latents=torch.zeros(3, 12, 8))
+    with pytest.raises(ValueError, match="not both"):
+        model(input_ids=ids, latents=torch.zeros(3, 12, 8), timesteps=t)
+    with pytest.raises(ValueError, match="labels belong to training"):
+        model(input_ids=ids, labels=ids, timesteps=t)
+    with pytest.raises(ValueError, match="generator belong to training"):
+        model(input_ids=ids, timesteps=t, generator=torch.Generator())
 
 
 def test_forward_without_a_generator_draws_from_the_default_one() -> None:

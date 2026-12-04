@@ -243,6 +243,7 @@ def elf_config(
     encoder_source: str | None = None,
     encoder_revision: str | None = None,
     vocab_size: int = 32100,
+    allow_random_encoder: bool = False,
     network: ELFConfig | None = None,
     objective: Objective | None = None,
     **network_options: Any,
@@ -273,6 +274,9 @@ def elf_config(
         encoder_revision: Its revision; by default T5-small's when the source
             is T5-small's.
         vocab_size: Number of tokens of the unembedding.
+        allow_random_encoder: Let the representation encode with random
+            encoder weights (for tests with a tiny random encoder); see
+            ``ELFRepresentationConfig``.
         network: Another ``ELFConfig``; its ``embedding_dim`` must be the
             encoder's width.
         objective: Another objective.
@@ -297,6 +301,7 @@ def elf_config(
         latent_std=0.2,
         encoder_source=encoder_source,
         encoder_revision=encoder_revision,
+        allow_random_encoder=allow_random_encoder,
     )
     width = int(representation.encoder.d_model)
     net = _network(

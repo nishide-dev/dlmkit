@@ -120,6 +120,10 @@ class ELFRepresentationConfig(PreTrainedConfig):
         encoder_source: The pretrained encoder to read, or ``None``.
         encoder_revision: The revision of ``encoder_source`` (a commit hash
             pins the weights), or ``None`` for the default branch.
+        allow_random_encoder: Let ``encode`` run while the encoder has random
+            weights (for tests with a tiny random encoder). Otherwise a model
+            built from the configuration refuses to encode until the
+            encoder's weights are loaded.
         **kwargs: The arguments of ``PreTrainedConfig``.
 
     Raises:
@@ -141,8 +145,14 @@ class ELFRepresentationConfig(PreTrainedConfig):
         latent_std: float = 0.2,
         encoder_source: str | None = None,
         encoder_revision: str | None = None,
+        allow_random_encoder: bool = False,
         **kwargs: Any,
     ) -> None:
+        if not isinstance(allow_random_encoder, bool):
+            raise TypeError(
+                f"allow_random_encoder must be a bool, got {allow_random_encoder!r}"
+            )
+        self.allow_random_encoder = allow_random_encoder
         if encoder is None:
             encoder = T5Config(**T5_SMALL_ENCODER)
         elif isinstance(encoder, Mapping):

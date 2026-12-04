@@ -44,6 +44,8 @@ the input, not only on CUDA.
 """
 
 import math
+import re
+from collections.abc import Collection
 from typing import Any, Self
 
 import torch
@@ -62,6 +64,7 @@ from dlmkit.models._layers import (
     linear_float32,
     reset_module,
 )
+from dlmkit.models._loading import hub_options, load_with_info
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
 from dlmkit.models.elf.configuration_elf import ELFConfig, ELFRepresentationConfig
 from dlmkit.types import ELFState
@@ -71,6 +74,17 @@ EMBEDDING_FEATURES = 256
 MAX_PERIOD = 10_000.0
 ROPE_BASE = 10_000.0
 NORM_EPS = 1e-6
+
+_ENCODER_KEY = re.compile(r"(^|\.)encoder\.")
+"""A key of the representation's encoder, with or without a prefix."""
+
+
+def _mark_encoder_loaded(module: "ELFRepresentation", incompatible: Any) -> None:
+    """After ``load_state_dict``: the encoder holds loaded weights when none of
+    its keys was missing."""
+    if not any(_ENCODER_KEY.search(key) for key in incompatible.missing_keys):
+        module.encoder_loaded = True
+
 
 # Positions per chunk of ``ELFRepresentation.unembed``: one chunk's float32
 # logits over ELF-B's 32,100 tokens take about 1.05 GB.
@@ -465,6 +479,10 @@ class ELFRepresentation(PreTrainedModel):
             ]
             self._keys_to_ignore_on_load_missing = [r"(^|\.)encoder\."]
         self.post_init()
+        # Whether the encoder holds pretrained weights (read from the
+        # reference, a checkpoint or a state dict); encode refuses random ones.
+        self.encoder_loaded = False
+        self.register_load_state_dict_post_hook(_mark_encoder_loaded)
         if config.encoder_source is not None:
             # The referenced encoder is not in a checkpoint of this model, so
             # transformers would report its tied embedding as corrupted on
@@ -510,33 +528,64 @@ class ELFRepresentation(PreTrainedModel):
             raise ValueError("no encoder source: give one or set encoder_source")
         if revision is not None:
             kwargs["revision"] = revision
-        loaded = T5EncoderModel.from_pretrained(where, **kwargs)
+        try:
+            loaded = T5EncoderModel.from_pretrained(where, **kwargs)
+        except OSError as error:
+            raise OSError(
+                f"cannot read the frozen T5 encoder of {type(self).__name__} from "
+                f"{where!r} (revision {revision or 'default'}): {error}"
+            ) from error
         self.encoder.tie_weights()
         state = loaded.state_dict()
         target = self.encoder.state_dict()
         with torch.no_grad():
             for name, tensor in target.items():
                 tensor.copy_(state[name])
+        self.encoder_loaded = True
         self.freeze_encoder()
 
-    def load_referenced_weights(self, **kwargs: Any) -> None:
+    def load_referenced_weights(
+        self, missing_keys: Collection[str] | None = None, **kwargs: Any
+    ) -> None:
         """Read the referenced encoder (when ``config.encoder_source`` is set)
         and freeze the encoder again.
 
         Called after loading by ``from_pretrained`` of this class and of the
-        composed model; ``kwargs`` go to :meth:`load_encoder`.
+        composed model, with the keys the checkpoint lacked (relative to this
+        model): an encoder that is part of the weights counts as loaded when
+        none of its keys was missing. Call it without ``missing_keys`` after
+        building the model from a configuration that references an encoder.
+
+        Args:
+            missing_keys: The keys of this model that a checkpoint just loaded
+                lacked, or ``None`` when no checkpoint was loaded.
+            **kwargs: Passed to :meth:`load_encoder` (``token``,
+                ``cache_dir``, ``local_files_only``, ...).
         """
         if self.config.encoder_source is not None:
             self.load_encoder(**kwargs)
+        elif missing_keys is not None and not any(
+            _ENCODER_KEY.search(key) for key in missing_keys
+        ):
+            self.encoder_loaded = True
         self.freeze_encoder()
 
     @classmethod
-    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Self:
+    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Any:
         """``PreTrainedModel.from_pretrained``, then
-        :meth:`load_referenced_weights`."""
-        model = super().from_pretrained(*args, **kwargs)
-        model.load_referenced_weights()
-        return model
+        :meth:`load_referenced_weights`.
+
+        ``cache_dir``, ``token``, ``local_files_only`` and ``proxies`` are
+        passed on to the reading of a referenced encoder; ``revision`` is not
+        (it names the revision of this checkpoint, and the encoder has its
+        own, ``config.encoder_revision``). With ``output_loading_info=True``
+        the result is ``(model, loading_info)``, as transformers returns it.
+        """
+        model, info = load_with_info(super().from_pretrained, args, kwargs)
+        model.load_referenced_weights(
+            missing_keys=info["missing_keys"], **hub_options(kwargs)
+        )
+        return (model, info) if kwargs.get("output_loading_info") else model
 
     def train(self, mode: bool = True) -> Self:
         """Set the mode of the unembedding; the encoder stays in evaluation."""
@@ -553,13 +602,40 @@ class ELFRepresentation(PreTrainedModel):
 
         ``attention_mask`` (``[B, L]``, true at the tokens to attend to) is
         passed to the encoder.
+
+        Raises:
+            RuntimeError: If the encoder still has random weights (built from
+                a configuration and not loaded), unless the configuration sets
+                ``allow_random_encoder``.
         """
+        if not (self.encoder_loaded or self.config.allow_random_encoder):
+            raise RuntimeError(self._random_encoder_message())
         mask = None if attention_mask is None else attention_mask.long()
         with torch.no_grad():
             hidden = self.encoder(
                 input_ids=input_ids, attention_mask=mask
             ).last_hidden_state
         return (hidden - self.latent_mean) / self.latent_std
+
+    def _random_encoder_message(self) -> str:
+        source = self.config.encoder_source
+        if source is None:
+            how = (
+                "its weights are part of the model and were not loaded; load the "
+                "model with from_pretrained, or its state dict with load_state_dict"
+            )
+        else:
+            revision = self.config.encoder_revision or "the default branch"
+            how = (
+                f"its weights are referenced ({source!r} at {revision}) and not "
+                "read yet; call model.load_referenced_weights() (from_pretrained "
+                "does it)"
+            )
+        return (
+            f"the frozen T5 encoder of {type(self).__name__} has random weights: "
+            f"{how}. Set allow_random_encoder=True in ELFRepresentationConfig to "
+            "use random weights on purpose (tests)"
+        )
 
     def unembed_logits(self, y: Tensor) -> Tensor:
         """Logits ``y U^T + c``, ``[B, L, D]`` -> ``[B, L, V]``, in float32 with
@@ -574,11 +650,7 @@ class ELFRepresentation(PreTrainedModel):
                 f"{self.embedding_dim}"
             )
         with torch.autocast(device_type=y.device.type, enabled=False):
-            return F.linear(
-                y.float(),
-                self.unembedding.weight.float(),
-                self.unembedding.bias.float(),
-            )
+            return linear_float32(self.unembedding, y)
 
     def unembed(self, y: Tensor) -> Tensor:
         """The most likely tokens, ``[B, L, D]`` -> ``[B, L]`` long.

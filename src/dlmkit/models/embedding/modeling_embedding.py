@@ -3,6 +3,7 @@ embedding diffusion (Li et al., 2022, "Diffusion-LM")."""
 
 import math
 
+import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers import PreTrainedModel
@@ -42,16 +43,22 @@ class EmbeddingRepresentation(PreTrainedModel):
     def get_input_embeddings(self) -> nn.Module:
         return self.embedding
 
-    def _table(self) -> Tensor:
-        """The embeddings in use, ``[V, D]``."""
-        weight = self.embedding.weight
+    def _normalized(self, rows: Tensor) -> Tensor:
+        """``rows`` of the embedding as used: rescaled to norm ``sqrt(D)``
+        when ``normalize``."""
         if not self.normalize:
-            return weight
-        return math.sqrt(weight.shape[-1]) * F.normalize(weight, dim=-1)
+            return rows
+        return math.sqrt(rows.shape[-1]) * F.normalize(rows, dim=-1)
+
+    def _table(self) -> Tensor:
+        """The embeddings in use, ``[V, D]``: the embedding module called on
+        every token id, so that its hooks and adapters apply."""
+        ids = torch.arange(self.vocab_size, device=self.embedding.weight.device)
+        return self._normalized(self.embedding(ids))
 
     def encode(self, input_ids: Tensor) -> Tensor:
         """Embed tokens, ``[B, L]`` long -> ``[B, L, D]``."""
-        return F.embedding(input_ids, self._table())
+        return self._normalized(self.embedding(input_ids))
 
     def decode_logits(self, x: Tensor) -> Tensor:
         """Rounding logits ``-||x - e_v||^2 / 2``, ``[B, L, D]`` -> ``[B, L, V]``,
