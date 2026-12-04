@@ -146,3 +146,11 @@ def test_attribute_access_and_dir() -> None:
     assert set(dlmkit.SUBPACKAGES) <= set(dir(dlmkit))
     with pytest.raises(AttributeError, match="no attribute 'missing'"):
         _ = dlmkit.missing
+
+
+def test_data_and_evaluation_import_without_heavy_libraries() -> None:
+    # Their names are imported on first use: the packages themselves load
+    # neither torch nor transformers, nor any optional library.
+    loaded = _roots(_loaded_modules_after("import dlmkit.data, dlmkit.evaluation"))
+
+    assert loaded.isdisjoint(OPTIONAL + HEAVY)

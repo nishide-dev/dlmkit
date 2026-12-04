@@ -332,3 +332,53 @@ def assert_matches(
             f"{what}: largest difference {difference.item():.3e} exceeds the "
             f"absolute tolerance {atol} ({context})"
         )
+
+
+EVALUATION = GOLDEN / "evaluation"
+"""The evaluation family: the earlier implementation's metrics, scorer,
+comparison rules and packing on fixed inputs (``generate_evaluation_v0_5_0.py``)."""
+SCORER_WEIGHTS_VARIABLE = "DLMKIT_SCORER_WEIGHTS"
+SCORER_WEIGHTS_MARKER = "scorer_weights"
+
+
+@dataclass(frozen=True)
+class EvaluationGolden:
+    """One file pair of the evaluation family: ``<name>.json`` (numbers
+    written with ``float.hex``) and ``<name>.safetensors``."""
+
+    values: dict[str, Any]
+    tensors: dict[str, Tensor]
+
+    def number(self, key: str) -> float:
+        """The recorded float ``key``, exactly."""
+        return float.fromhex(self.values[key])
+
+
+@cache
+def evaluation_manifest() -> dict[str, Any]:
+    """The manifest of the evaluation family (do not modify the result)."""
+    return _read_json(EVALUATION / "manifest.json")
+
+
+def load_evaluation(name: str) -> EvaluationGolden:
+    """Read ``tiny`` or ``gpt2_large`` of the evaluation family after
+    checking the SHA-256 of its files.
+
+    Raises:
+        KeyError: For another name.
+    """
+    if name not in ("tiny", "gpt2_large"):
+        raise KeyError(f"no evaluation golden {name!r}")
+    files = [f"{name}.json", f"{name}.safetensors"]
+    _check_files(EVALUATION, files, evaluation_manifest()["files"])
+    return EvaluationGolden(
+        values=_read_json(EVALUATION / f"{name}.json"),
+        tensors=load_file(EVALUATION / f"{name}.safetensors"),
+    )
+
+
+def scorer_weights_directory() -> Path | None:
+    """The directory named by ``DLMKIT_SCORER_WEIGHTS`` (the pinned GPT-2
+    Large files), or ``None`` when the variable is unset."""
+    value = os.environ.get(SCORER_WEIGHTS_VARIABLE, "")
+    return Path(value) if value else None

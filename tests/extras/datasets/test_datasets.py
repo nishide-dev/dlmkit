@@ -1,0 +1,75 @@
+"""``datasets`` with the packing functions and the Sudoku task; nothing is
+downloaded (a Hub read is replaced by a local dataset)."""
+
+import datasets
+import pytest
+
+from dlmkit.data import load_hub_dataset, pack_documents, packing_map
+from dlmkit.evaluation import SudokuInfilling, generate_sudoku
+
+REVISION = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_packing_map_packs_each_batch() -> None:
+    documents = [[i] * (i % 5 + 1) for i in range(1, 40)]
+    dataset = datasets.Dataset.from_dict({"input_ids": documents, "text": ["x"] * 39})
+    packed = dataset.map(
+        packing_map(8, separator_id=0, bos_id=1, eos_id=0),
+        batched=True,
+        batch_size=10,
+        remove_columns=dataset.column_names,
+    )
+    expected = [
+        row
+        for start in range(0, 39, 10)
+        for row in pack_documents(
+            documents[start : start + 10], 8, separator_id=0, bos_id=1, eos_id=0
+        ).sequences
+    ]
+    assert packed["input_ids"] == expected
+    assert packed.column_names == ["input_ids"]
+
+
+def test_load_hub_dataset_passes_the_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[tuple, dict]] = []
+    local = datasets.Dataset.from_dict({"a": [1]})
+
+    def fake(*args: object, **kwargs: object) -> datasets.Dataset:
+        calls.append((args, kwargs))
+        return local
+
+    monkeypatch.setattr(datasets, "load_dataset", fake)
+    assert load_hub_dataset("org/name", revision=REVISION, split="test") is local
+    assert calls == [(("org/name",), {"revision": REVISION, "split": "test"})]
+
+
+@pytest.mark.parametrize("revision", ["main", REVISION.upper(), REVISION[:7]])
+def test_load_hub_dataset_needs_a_commit(revision: str) -> None:
+    with pytest.raises(ValueError, match="commit id"):
+        load_hub_dataset("org/name", revision=revision, split="test")
+
+
+def test_sudoku_from_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    import torch
+
+    puzzles, solutions = generate_sudoku(
+        4, blanks=10, generator=torch.Generator().manual_seed(0)
+    )
+    local = datasets.Dataset.from_dict({"quizzes": puzzles, "solutions": solutions})
+    seen: list[dict] = []
+
+    def fake(repo_id: str, **kwargs: object) -> datasets.Dataset:
+        seen.append({"repo_id": repo_id, **kwargs})
+        return local
+
+    monkeypatch.setattr(datasets, "load_dataset", fake)
+    task = SudokuInfilling.from_hub(
+        "org/sudoku", revision=REVISION, split="test", limit=3
+    )
+    assert seen == [{"repo_id": "org/sudoku", "revision": REVISION, "split": "test"}]
+    assert [e["puzzle"] for e in task.examples()] == puzzles[:3]
+    data = task.provenance()
+    assert data["repo_id"] == "org/sudoku" and data["revision"] == REVISION
+    assert data["split"] == "test" and data["num_rows"] == 4
+    assert data["puzzle_column"] == "quizzes" and data["solution_column"] == "solutions"
+    assert data["num_examples"] == 3 and len(data["examples_sha256"]) == 64

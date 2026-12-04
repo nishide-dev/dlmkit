@@ -131,6 +131,31 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 | Lightning(2.6.6) | `loops/fit_loop.py`(評価のモードのモジュールの警告と、フックの順序)、`fabric/plugins/environments/slurm.py` の警告 | Apache-2.0 | リポジトリの `LICENSE` |
 | pytest-xdist(3.8.0) | `remote.py` と `dsession.py` の、収集の報告を制御のプロセスに送る扱い | MIT | リポジトリの `LICENSE` |
 
+## 段 6(評価とデータ)で読んだもの
+
+`dlmkit.evaluation` の採点器、指標、比較の規則と、`dlmkit.data` の詰め方の規則は、以前の実装(v0.5.0、このプロジェクト自身のコード)の `eval` パッケージ、`dlmkit.core.metrics`、レシピ(`recipes/mdlm_owt`、`recipes/sedd_owt`)から移した。課題の型、実行の関数、尤度の上界、数独の課題は、このプロジェクトで書いた。
+
+| 部品 | 出典 |
+|---|---|
+| `masked_diffusion_nelbo` | Sahoo et al. (2024), arXiv:2406.07524 の連続時間の上界。Shi et al. (2024), arXiv:2406.04329。[discrete-diffusion.md](discrete-diffusion.md) の 6.5 と 6.7 |
+| `SudokuInfilling` | Ye et al. (2024), "Beyond Autoregression: Discrete Diffusion for Complex Reasoning and Planning", arXiv:2410.14157 の 4.2 節(データの形と指標。HTML 版を読んだ)。比べた別の慣習: Kim et al. (2025), "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions", arXiv:2502.06768 の 4.2 節と付録 D.2(HTML 版)。配布元のリポジトリ `HKUNLP/diffusion-vs-ar` は README だけを読み、コードは読んでいない |
+| `pack_documents` の規則 | Sahoo et al. (2024)(MDLM)、Lou et al. (2024)(SEDD)、Arriola et al. (2025)(BD3-LM)の規則を、以前の実装の監査の記録(配布元のコードを文として読んだもの)から引き継いだ。この段では配布元のコードを読んでいない |
+| `truncate_and_pad` の規則 | Hu et al. (2026), "ELF: Embedded Language Flows" の規則を、以前の実装の監査の記録から引き継いだ |
+
+### 採点器の重み
+
+`GPT2_LARGE` が指す `openai-community/gpt2-large`(コミット `32b71b12589c2f8d625668d2335a01cac3249519`)の重みは、OpenAI の Modified MIT License で公開されている(以前の実装が確かめて記録したもの)。DLMKit は重みを含まず、配布しない。`load_scorer` は利用者の環境に、固定したコミットのファイルをダウンロードする。採点器で測った値を報告するときは、GPT-2 Large で測ったと書く。テストのデータ(`tests/golden/evaluation/scorer/`)の採点器は、以前の実装のテストと同じ形の、乱数の重みの小さなモデルで、GPT-2 Large の重みを含まない。
+
+### 指すだけのデータセット
+
+DLMKit はデータセットを含まず、配布しない。文書が名前を挙げるデータセットは次のとおりである。使う人がライセンスを確かめる。
+
+| データセット | ライセンス | 根拠 |
+|---|---|---|
+| `Skylion007/openwebtext`(MDLM と SEDD の規則の説明) | CC0-1.0 | 以前の実装がデータセットのカードで確かめて記録したもの |
+| Kaggle "1 million Sudoku games"(Park, 2016。Ye et al. が使った数独) | 未確認 | Kaggle のページの本文を読めなかった。Hub に公式の写しは見つからなかった |
+| `fhyfhy/diffusion-vs-ar-hard-sudoku`(Hub) | other(カードは、元の集合ごとにライセンスが違うと書く) | Hub のデータセットのカード。内容と出所は確かめていない。DLMKit は固定しない |
+
 ## 以前の実装との比較に使う公開の重み
 
 `tests/golden/published/manifest.json` は、以前の実装(v0.5.0)が次の公開の重みで計算した出力を記録する。重みと、出力のテンソルは、リポジトリに入れず、配布しない。マニフェストには、ファイルの出所と SHA-256、入力のトークン、出力の要約(argmax のトークン、いくつかの値、サンプルのトークン)だけを書く。ライセンスは、以前の実装が重みを読み込むときに確かめて記録したものである。T5-small だけは、この作業で確かめた。

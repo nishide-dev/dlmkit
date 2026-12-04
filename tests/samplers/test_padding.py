@@ -207,3 +207,24 @@ class _DoublingScheduler(_UserScheduler):
 def test_the_generic_loop_refuses_a_mask_that_does_not_fit_the_state() -> None:
     with pytest.raises(ValueError, match="must take an attention_mask"):
         _run(StepSampler(_DoublingScheduler()), _model(), attention_mask=VALID)
+
+
+def test_the_generic_loop_exposes_its_schedulers_declarations() -> None:
+    from dlmkit.models import DiffusionLMModel, llada_config
+    from dlmkit.samplers import LLaDASampler
+
+    model = DiffusionLMModel(
+        llada_config(
+            vocab_size=VOCAB,
+            hidden_size=32,
+            intermediate_size=48,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            mask_token_id=MASK,
+            pad_token_id=0,
+            eos_token_id=0,
+        )
+    )
+    loop = StepSampler(LLaDASampler(4).scheduler(model))
+    assert loop.supports_prompt and loop.fixed_by_position
+    assert not StepSampler(_UserScheduler()).fixed_by_position

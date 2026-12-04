@@ -45,7 +45,10 @@ peft = ["peft>=0.22.0"]
 # The first release that accepts the same huggingface-hub range as
 # transformers (>=1.31, <3).
 datasets = ["datasets>=5.1.0"]
-# The scoring models and harness connectors come with the evaluation code.
+# Empty for now: the pinned scorer of dlmkit.evaluation (GPT-2 Large) needs
+# only the required dependencies (transformers, with the tokenizers it
+# requires, safetensors, huggingface_hub). The lm-evaluation-harness exit
+# will come here.
 eval = []
 
 [project.urls]
@@ -106,6 +109,7 @@ include = ["src", "tests", "conftest.py", "examples", "experiments"]
 # whose modules this environment does not have, and the publishers' pinned
 # transformers releases; see each script's docstring.
 exclude = [
+    "tests/golden/generate_evaluation_v0_5_0.py",
     "tests/golden/generate_v0_5_0.py",
     "tests/models/ports/generate_references.py",
     "tests/models/ports/generate_generation_references.py",
@@ -138,6 +142,7 @@ markers = [
     "ddp: starts processes that train with DDP on the CPU (gloo); deselect with -m 'not ddp' on a platform that cannot start them",
     "golden_published: compares with the published-weight goldens, which are not in the repository; skipped unless DLMKIT_GOLDEN_PUBLISHED names their directory",
     "published_ports: compares the ports with the publishers' networks on the published weights, which are not in the repository; skipped unless DLMKIT_PORT_WEIGHTS names their directory",
+    "scorer_weights: compares the pinned GPT-2 Large scorer with the earlier implementation's scores; skipped unless DLMKIT_SCORER_WEIGHTS names the directory of its files",
 ]
 xfail_strict = true
 # A passed test's tmp_path is removed at its teardown, and a passed run's

@@ -1,0 +1,7 @@
+{
+ "texts": [
+  "The quick brown fox jumps over the lazy dog.",
+  "In 1905, Albert Einstein published four papers.<|endoftext|>A new text",
+  "<|endoftext|>Diffusion language models generate text by denoising."
+ ]
+}

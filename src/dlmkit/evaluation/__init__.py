@@ -1,1 +1,158 @@
-"""Evaluation tasks, metrics, likelihoods and comparison rules."""
+"""Evaluation of diffusion language models: tasks, a runner, metrics, a
+likelihood bound and the rules for comparing a metric with a published value.
+
+- Tasks: :class:`Task` of two kinds, :class:`GenerationTask` (a
+  :class:`GenerationRequest` per example, a sampler generates, the task
+  scores the tokens) and :class:`ModelScoringTask` (the task scores its
+  examples with the model), registered by name (:func:`register_task`,
+  :func:`make_task`, :func:`task_class`, :func:`registered_tasks`); built
+  in: :class:`SudokuInfilling` (``"sudoku_infilling"``),
+  :class:`UnconditionalGeneration` (``"unconditional_generation"``) and
+  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``).
+- :func:`evaluate` runs a task with a model, a generator and, for a
+  generation task, a sampler, and returns an :class:`EvaluationResult` with
+  the metrics and the conditions.
+- The pinned scorer: :data:`GPT2_LARGE`, :class:`ScorerPin`,
+  :func:`load_scorer` (:class:`Scorer`), :func:`score_texts`
+  (:class:`ScoredTexts`).
+- Metrics: :func:`generative_perplexity` (:class:`GenerativePerplexity`),
+  :func:`perplexity_from_nll`,
+  :func:`unigram_entropy`, :func:`sequence_unigram_entropy`,
+  :func:`frequent_word_share` (with :func:`text_words`,
+  :func:`token_words`, :func:`reference_word_counts`), and the likelihood
+  bound :func:`masked_diffusion_nelbo` (:class:`LikelihoodBound`,
+  :func:`check_masked_bound`).
+- Comparison: :func:`seed_cluster_interval` and :func:`equivalence_verdict`.
+
+Each name is imported when it is first used, so ``import dlmkit.evaluation``
+imports neither torch nor transformers nor any optional library.
+"""
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    # The redundant aliases mark the names as re-exported.
+    from dlmkit.evaluation._comparison import (
+        EquivalenceVerdict as EquivalenceVerdict,
+    )
+    from dlmkit.evaluation._comparison import (
+        SeedClusterInterval as SeedClusterInterval,
+    )
+    from dlmkit.evaluation._comparison import (
+        equivalence_verdict as equivalence_verdict,
+    )
+    from dlmkit.evaluation._comparison import (
+        seed_cluster_interval as seed_cluster_interval,
+    )
+    from dlmkit.evaluation._entropy import (
+        sequence_unigram_entropy as sequence_unigram_entropy,
+    )
+    from dlmkit.evaluation._entropy import unigram_entropy as unigram_entropy
+    from dlmkit.evaluation._likelihood import LikelihoodBound as LikelihoodBound
+    from dlmkit.evaluation._likelihood import (
+        check_masked_bound as check_masked_bound,
+    )
+    from dlmkit.evaluation._likelihood import (
+        masked_diffusion_nelbo as masked_diffusion_nelbo,
+    )
+    from dlmkit.evaluation._likelihood_task import (
+        MaskedLikelihoodBound as MaskedLikelihoodBound,
+    )
+    from dlmkit.evaluation._loading import Scorer as Scorer
+    from dlmkit.evaluation._loading import load_scorer as load_scorer
+    from dlmkit.evaluation._perplexity import (
+        GenerativePerplexity as GenerativePerplexity,
+    )
+    from dlmkit.evaluation._perplexity import (
+        generative_perplexity as generative_perplexity,
+    )
+    from dlmkit.evaluation._perplexity import (
+        perplexity_from_nll as perplexity_from_nll,
+    )
+    from dlmkit.evaluation._pins import GPT2_LARGE as GPT2_LARGE
+    from dlmkit.evaluation._pins import ScorerPin as ScorerPin
+    from dlmkit.evaluation._runner import EvaluationResult as EvaluationResult
+    from dlmkit.evaluation._runner import evaluate as evaluate
+    from dlmkit.evaluation._scoring import ScoredTexts as ScoredTexts
+    from dlmkit.evaluation._scoring import score_texts as score_texts
+    from dlmkit.evaluation._sudoku import SudokuInfilling as SudokuInfilling
+    from dlmkit.evaluation._sudoku import generate_sudoku as generate_sudoku
+    from dlmkit.evaluation._sudoku import is_solution as is_solution
+    from dlmkit.evaluation._tasks import GenerationRequest as GenerationRequest
+    from dlmkit.evaluation._tasks import GenerationTask as GenerationTask
+    from dlmkit.evaluation._tasks import ModelScoringTask as ModelScoringTask
+    from dlmkit.evaluation._tasks import Task as Task
+    from dlmkit.evaluation._tasks import TaskScores as TaskScores
+    from dlmkit.evaluation._tasks import make_task as make_task
+    from dlmkit.evaluation._tasks import register_task as register_task
+    from dlmkit.evaluation._tasks import registered_tasks as registered_tasks
+    from dlmkit.evaluation._tasks import task_class as task_class
+    from dlmkit.evaluation._unconditional import (
+        UnconditionalGeneration as UnconditionalGeneration,
+    )
+    from dlmkit.evaluation._words import (
+        frequent_word_share as frequent_word_share,
+    )
+    from dlmkit.evaluation._words import (
+        reference_word_counts as reference_word_counts,
+    )
+    from dlmkit.evaluation._words import text_words as text_words
+    from dlmkit.evaluation._words import token_words as token_words
+
+_DEFINED_IN = {
+    "EquivalenceVerdict": "_comparison",
+    "SeedClusterInterval": "_comparison",
+    "equivalence_verdict": "_comparison",
+    "seed_cluster_interval": "_comparison",
+    "sequence_unigram_entropy": "_entropy",
+    "unigram_entropy": "_entropy",
+    "LikelihoodBound": "_likelihood",
+    "check_masked_bound": "_likelihood",
+    "masked_diffusion_nelbo": "_likelihood",
+    "Scorer": "_loading",
+    "load_scorer": "_loading",
+    "generative_perplexity": "_perplexity",
+    "perplexity_from_nll": "_perplexity",
+    "GPT2_LARGE": "_pins",
+    "ScorerPin": "_pins",
+    "EvaluationResult": "_runner",
+    "evaluate": "_runner",
+    "ScoredTexts": "_scoring",
+    "score_texts": "_scoring",
+    "SudokuInfilling": "_sudoku",
+    "generate_sudoku": "_sudoku",
+    "is_solution": "_sudoku",
+    "GenerationRequest": "_tasks",
+    "GenerationTask": "_tasks",
+    "ModelScoringTask": "_tasks",
+    "MaskedLikelihoodBound": "_likelihood_task",
+    "GenerativePerplexity": "_perplexity",
+    "Task": "_tasks",
+    "TaskScores": "_tasks",
+    "make_task": "_tasks",
+    "register_task": "_tasks",
+    "registered_tasks": "_tasks",
+    "task_class": "_tasks",
+    "UnconditionalGeneration": "_unconditional",
+    "frequent_word_share": "_words",
+    "reference_word_counts": "_words",
+    "text_words": "_words",
+    "token_words": "_words",
+}
+"""The private module that defines each public name, imported on first use."""
+
+__all__ = sorted(_DEFINED_IN)
+
+
+def __getattr__(name: str) -> Any:
+    module = _DEFINED_IN.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(f"{__name__}.{module}"), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

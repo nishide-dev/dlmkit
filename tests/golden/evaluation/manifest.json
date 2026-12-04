@@ -1,0 +1,31 @@
+{
+ "files": {
+  "gpt2_large.json": "616fd10ff10fd4077214e106d8652c50b02b4e259dd7e62f27a6090751939c21",
+  "gpt2_large.safetensors": "53d89ea17f698853bfe6895710b2a674191b513d964242b9cc2fdef7b22cec92",
+  "scorer/config.json": "e6078602e2d0cc763007381dc95cced67e7565ba500359b33763b64de857bd06",
+  "scorer/model.safetensors": "b625c4c51da8dcc6f322fa03ae55a501fefca00eebd901e17c9c5032d9765683",
+  "scorer/tokenizer.json": "0cf090dc21448da78410dd7b59ac5820fecce6eb20652be2963e8078ba0e9f18",
+  "tiny.json": "61a9371997cdb6a6df337bd6e8d5d4677dc4d5ef441e72b026bd8e39098c9f3f",
+  "tiny.safetensors": "50743f43b913959d3d8951fbc0b2537fd228ba51451ca0226114dfc748c68b41"
+ },
+ "gpt2_large": {
+  "environment": {
+   "earlier_implementation": "v0.5.0",
+   "python": "3.11.17",
+   "safetensors": "0.8.0",
+   "tokenizers": "0.23.3",
+   "torch": "2.15.0+cu132",
+   "transformers": "5.24.1"
+  }
+ },
+ "tiny": {
+  "environment": {
+   "earlier_implementation": "v0.5.0",
+   "python": "3.11.17",
+   "safetensors": "0.8.0",
+   "tokenizers": "0.23.3",
+   "torch": "2.15.0+cu132",
+   "transformers": "5.24.1"
+  }
+ }
+}

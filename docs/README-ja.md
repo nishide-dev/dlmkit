@@ -6,7 +6,7 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 
 ## 現在の状態
 
-プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。サンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)はモデルの外にあり、呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成する。どれも Diffusers のスケジューラーの形の1ステップの形を持ち、汎用のループがそれを回すと同じ結果になる。これらはすべて、以前の実装の出力とサンプルに CPU でビット単位で一致する。公開の LLaDA-8B と Dream-7B は、DLMKit が書いたネットワークの移植で読み込む(`load_published("llada-8b-instruct")`。remote code は使わない)。そのロジットは、固定した入力で配布元のネットワークとビット単位で一致する(GPU の bf16 と CPU の float32)。それらを追加学習するためのプリセットもある(`llada_config`、`dream_config`)。その既定のサンプラーは、配布元の生成のルーチンの既定(Dream は、配布元が固定した transformers での実際の設定)で、ルーチンとトークン単位で同じ結果を出す。この既定は、最もよい生成の設定として勧めるものではない。長さの違う問いのバッチは、トークナイザーの詰め物のマスク(`attention_mask`)とともにサンプリングする。学習は、transformers の `Trainer`(派生させない)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)で行える。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+プレアルファ。Hugging Face のエコシステムの上に作り直している。数式(`dlmkit.functional`)と、重みを持たない部品はそろった。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。ネットワーク(DDiT、Transformer、ELF)と表現は transformers の `PreTrainedModel` で、`dlmkit.models` を import すると `AutoConfig` と `AutoModel` に登録される。組み立てたモデル `dlmkit.models.DiffusionLMModel` は、設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel` である。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。サンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)はモデルの外にあり、呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成する。どれも Diffusers のスケジューラーの形の1ステップの形を持ち、汎用のループがそれを回すと同じ結果になる。これらはすべて、以前の実装の出力とサンプルに CPU でビット単位で一致する。公開の LLaDA-8B と Dream-7B は、DLMKit が書いたネットワークの移植で読み込む(`load_published("llada-8b-instruct")`。remote code は使わない)。そのロジットは、固定した入力で配布元のネットワークとビット単位で一致する(GPU の bf16 と CPU の float32)。それらを追加学習するためのプリセットもある(`llada_config`、`dream_config`)。その既定のサンプラーは、配布元の生成のルーチンの既定(Dream は、配布元が固定した transformers での実際の設定)で、ルーチンとトークン単位で同じ結果を出す。この既定は、最もよい生成の設定として勧めるものではない。長さの違う問いのバッチは、トークナイザーの詰め物のマスク(`attention_mask`)とともにサンプリングする。学習は、transformers の `Trainer`(派生させない)と、Lightning のモジュール `dlmkit.training.DiffusionLMModule`(extra `lightning`)で行える。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。評価(`dlmkit.evaluation`)は、DLMKit 自身の課題(例をどこから取るか、例をどう生成の依頼にするか、出力をどう採点するか。名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界、公開値と比べる規則、位置を固定した穴埋めとしての数独を持つ。指標は、以前の実装の値とビット単位で一致する。`dlmkit.data` は、MDLM、SEDD、ELF の系列の詰め方を純関数で持つ。データセットは Hub の ID とリビジョンで指し、配布しない。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
 
 ```python
 import torch
@@ -190,6 +190,55 @@ tiny = llada_config(
 model = DiffusionLMModel(tiny)
 loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
 loss.backward()
+```
+
+```python
+from dlmkit.evaluation import (
+    MaskedLikelihoodBound,
+    SudokuInfilling,
+    evaluate,
+    generate_sudoku,
+)
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
+
+# A generation task: Sudoku as fixed-position infilling (the givens are fixed,
+# the empty cells generated). The record holds the metrics with what produced
+# them: the data's hash, the sampler's configuration, the number of model
+# calls, the generator's seed and state, the model and the versions.
+puzzles, solutions = generate_sudoku(
+    4, blanks=30, generator=torch.Generator().manual_seed(0)
+)
+digits = DiffusionLMModel(
+    mdlm_config(vocab_size=11, hidden_size=32, num_layers=2, num_heads=2)
+)
+result = evaluate(
+    digits,
+    SudokuInfilling(puzzles, solutions),
+    sampler=MaskedAncestralSampler(LinearTimeGrid(8), final_step="argmax"),
+    generator=torch.Generator().manual_seed(0),
+)
+print(result.metrics["solved"], result.conditions["nfe"])
+record = result.to_json()
+
+# A model-scoring task, without a sampler: an upper bound on the negative
+# log-likelihood of held-out sequences under masked diffusion (it needs
+# alpha(1) = 0), in nats per token, with the spread of independent replicates.
+bound_model = DiffusionLMModel(
+    mdlm_config(
+        vocab_size=64,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        schedule=LogLinearInterpolatingSchedule(eps=0.0),
+    )
+)
+bound = evaluate(
+    bound_model,
+    MaskedLikelihoodBound(batch.tolist(), num_samples=8, num_replicates=4),
+    generator=torch.Generator().manual_seed(0),
+)
+print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
 ```python downloads

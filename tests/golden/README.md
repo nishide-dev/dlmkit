@@ -119,6 +119,41 @@ that holds the files:
 DLMKIT_GOLDEN_PUBLISHED=<directory> uv run pytest -m golden_published
 ```
 
+## The evaluation family
+
+`evaluation/` holds what the earlier implementation's evaluation code computed
+on fixed inputs, written by `generate_evaluation_v0_5_0.py` (run in the
+earlier implementation's own environment, on the CPU, with one thread):
+
+- `scorer/`: the three files of a tiny GPT-2-shaped scorer with seeded random
+  weights and a byte-level tokenizer (the form of the earlier implementation's
+  own tests of its evaluator); no GPT-2 Large weights.
+- `tiny.json` and `tiny.safetensors`: the scores of fixed texts under that
+  scorer (two `eos_targets`, two `max_length`), perplexities, entropies, the
+  frequent-word share, Student's t quantiles, seed-cluster intervals and
+  equivalence verdicts, and the sequences of the three packing rules of the
+  earlier recipes. Floats in the JSON are written with `float.hex`.
+- `gpt2_large.json` and `gpt2_large.safetensors`: the scores of three texts
+  under the pinned GPT-2 Large. The test that compares with them is marked
+  `scorer_weights` and is skipped unless `DLMKIT_SCORER_WEIGHTS` names a
+  directory with the pinned `config.json`, `model.safetensors` and
+  `tokenizer.json`.
+- `manifest.json`: the environment and every file's SHA-256.
+
+`golden.load_evaluation(name)` reads `tiny` or `gpt2_large` after checking the
+hashes. The tensors are compared with `assert_matches` under the rule below.
+
+To regenerate (the export and its environment as for the other families):
+
+```bash
+CUDA_VISIBLE_DEVICES="" uv run --project <export> --no-sync python \
+    tests/golden/generate_evaluation_v0_5_0.py tiny \
+    --export <export> --output tests/golden/evaluation
+CUDA_VISIBLE_DEVICES="" uv run --project <export> --no-sync python \
+    tests/golden/generate_evaluation_v0_5_0.py gpt2-large \
+    --output tests/golden/evaluation --weights <directory of the pinned files>
+```
+
 ## Using the goldens in a test
 
 ```python
