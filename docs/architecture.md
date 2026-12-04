@@ -487,7 +487,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### 生成
 
-2つのサンプラーが、配布元の生成のルーチンを再現する(`dlmkit.samplers.published`、1ステップの式は `dlmkit.functional.remasking`)。どちらもループを持つ形と1ステップの形(`LLaDAScheduler`、`DreamScheduler`)を持ち、汎用のループで回した結果はビット単位で一致する。乱数はすべて渡した生成器から引く(配布元のルーチンは torch の大域の生成器から引くが、同じ種の生成器で同じ順に引くので、同じ乱数になる)。
+2つのサンプラーが、配布元の生成のルーチンを再現する(`dlmkit.samplers.llada` と `dlmkit.samplers.dream`、1ステップの式は `dlmkit.functional.remasking`)。どちらもループを持つ形と1ステップの形(`LLaDAScheduler`、`DreamScheduler`)を持ち、汎用のループで回した結果はビット単位で一致する。乱数はすべて渡した生成器から引く(配布元のルーチンは torch の大域の生成器から引くが、同じ種の生成器で同じ順に引くので、同じ乱数になる)。
 
 `LLaDASampler` は、LLaDA の GitHub の `generate.py` の `generate` である。
 
