@@ -54,6 +54,19 @@ Alpha. 0.1.0 is the first release
   match the publisher bit for bit: do not run it alongside other attention
   computations in the same process, or set `exact_attention_kernel=False`
   ([architecture, section 5](docs/architecture.md#5-公開モデルの移植)).
+- A port of the published Nemotron-Labs-Diffusion networks, **network
+  only** (`load_published("nemotron-labs-diffusion-8b-instruct")`; 3B, 8B and
+  14B, Base and Instruct): transformers' own `Ministral3Model` with
+  bidirectional attention (the diffusion mode), and the same weights in
+  transformers' `Ministral3ForCausalLM` (the autoregressive mode,
+  `load_published_causal_lm`). For the **8B Instruct** weights, both modes'
+  logits match the publisher's network bit for bit (float32 on the CPU on
+  short inputs; the bfloat16 comparison on a GPU is not yet run);
+  the other five models are unverified. **Generation with the publisher's
+  routine is not available** (block decoding with a causal prefix cache):
+  the preset `nemotron_diffusion_config` names no default sampler, and
+  DLMKit's masked samplers, which run on this network over the whole canvas,
+  are not the publisher's routine and their output quality is unverified.
 - Training with transformers' `Trainer` (no subclass; extra `accelerate`) and
   the Lightning module `dlmkit.training.DiffusionLanguageModule` (extra
   `lightning`), whose steps draw from seeds derived from the run's seed, the
@@ -371,7 +384,8 @@ earlier implementation's validated checkpoints (`"mdlm-owt"`, `"sedd-small"`,
 you give into a float32 model on the CPU, without loading options (except
 `"elf-b"`, whose options go to the loading of its T5 encoder). The
 ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"dream-v0-base-7b"`,
-`"dream-v0-instruct-7b"`) are downloaded from the Hub at the revision they
+`"dream-v0-instruct-7b"`, and `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`)
+are downloaded from the Hub at the revision they
 were checked against (or read from a directory) and take transformers'
 loading options (`dtype`, `device_map`, `quantization_config`, `revision`,
 `token`, `output_loading_info`, ...). The two blocks below download the
@@ -536,7 +550,9 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - **Opt-in local runs** (published weights, not in CI): the comparisons with
   the earlier implementation on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
-  routines (Instruct weights, on a GPU); the pinned GPT-2 Large scorer; and
+  routines (Instruct weights, on a GPU), and the Nemotron-Labs-Diffusion
+  port's two attention modes (8B Instruct, on a GPU and on the CPU); the
+  pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
   Instruct ports.
 
@@ -554,6 +570,9 @@ hardware, software versions, results and what is not verified.
 - The published-model routines' options that change particular tokens'
   logits (LLaDA's `logits_eos_inf`, `confidence_eos_eot_inf` and the
   end-of-thinking boost) and LLaDA's `var_generate` are not reproduced.
+  Nemotron-Labs-Diffusion's generation routines (block decoding with a
+  causal prefix cache, self-speculation and its LoRA adapter) and its joint
+  autoregressive and block-diffusion training loss are not implemented.
   Dream's context-adaptive noise rescheduling (CART) is not implemented, and
   the presets' objective normalises per target token of the batch, not per
   sequence by answer length as LLaDA's supervised fine-tuning does.

@@ -63,6 +63,33 @@ LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植�
 | transformers 4.46.2 の `GenerationConfig.from_model_config` と、その版の `PretrainedConfig` の生成の既定値 | Dream のルーチンが暗黙に使う `temperature=1.0`、`top_k=50`、`top_p=1.0` の出どころ | Apache-2.0 | リポジトリの `LICENSE` |
 | torch 2.15.0 の `torch.distributions.Categorical` | 正規化、検証、`sample` の引き方 | BSD-3-Clause | リポジトリの `LICENSE` |
 
+## Nemotron-Labs-Diffusion の移植で読んだもの
+
+`dlmkit.models.nemotron_diffusion`、`dlmkit.models.conversion` の Nemotron-Labs-Diffusion の付け替え、設定の写し、`load_published_causal_lm`、`nemotron_diffusion_config` は、次のものを読んで、振る舞いの記述から書いた。ネットワークは transformers 本体の `Ministral3Model` と `Ministral3ForCausalLM` をそのまま使い、配布元のコードを含まない。言い換えたものも取り込んでいない。配布元のコードを動かしたのは、比較の参照のロジットを作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| 配布元のネットワークのコード(`nvidia/Nemotron-Labs-Diffusion-8B` の `modeling_nemotron_labs_diffusion.py` と `modeling_ministral.py`、リビジョン `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc`。6 つの大きさのリポジトリで同じ MD5) | 全文。注意の層の向きの切り替え(層の属性 `diffusion_lm`)、双方向の道の SDPA の呼び方(マスクなし、`is_causal=False`)、因果の道のマスク、キャッシュを読むだけの道、RoPE と問いの尺度、出力層、学習の順伝播の損失(`forward_process` と、`bidirectional` と `block_diff` の損失)、生成のルーチン(`generate`、`ar_generate`、`linear_spec_generate`)、FlexAttention のブロックのマスク | ファイルにライセンスの記載が無い | ファイルの先頭を読んだ。コードの表現は取り込んでいない |
+| 配布元の設定のコード(同じリポジトリの `configuration_nemotron_labs_diffusion.py`) | 欄の名前と既定値 | Apache-2.0(ファイルの先頭の記載) | ファイルの先頭 |
+| 6 つの公開のリポジトリの `config.json`、`tokenizer_config.json`、`special_tokens_map.json`、`generation_config.json`、モデルカード(3B-Base `4bd78816ba988ca8b71b8f432b00b682572b236c`、3B `0d51902da1f8869f83413ce642fab402fa5641e0`、8B-Base `59ff0ffee284112fc6ccf37493ced41a11031434`、8B `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc`、14B-Base `ca30a6db6274c0b01d4eb21e6f1cb28222ea0c63`、14B `f8c3e2c078e193599b8882d965b1001c456ba738`) | 欄の名前と値、トークナイザーのクラス、チャットの雛形、ライセンスの指定 | 下の「重みのライセンス」 | Hub の API の `cardData`(2026 年 12 月 4 日) |
+| 技術報告(研究のページの PDF、"Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding"、SHA-256 `7f30d82a…`) | 2.1 節の目的関数(式 1〜3、`α = 0.3`、2 段の学習)と global loss averaging(式 4、5) | 未確認(PDF にライセンスの記載を探していない) | 数式だけを使った |
+| GitHub `NVlabs/Nemotron-Labs-Diffusion`(コミット `2aabcf75ecf70264d4047ff090d842450853f2e4`)の `LICENSE` | 全文 | 下の「重みのライセンス」 | ファイル |
+| transformers 5.26.0 | `models/ministral3`(設定、モデル、`get_llama_4_attn_scale`)、`masking_utils.py`(`create_causal_mask` と `create_bidirectional_mask`、4 次元のマスクの扱い)、`integrations/sdpa_attention.py`(`is_causal` の決め方と GQA)、`utils/generic.py` の `merge_with_config_defaults`(`is_causal` の引数が設定より優先されること) | Apache-2.0 | リポジトリの `LICENSE` |
+| transformers 5.0.0 | `modeling_rope_utils.py` の YaRN の表(5.26.0 と同じ値になることを確かめた) | Apache-2.0 | リポジトリの `LICENSE` |
+
+### 重みのライセンス
+
+6 つの重みのリポジトリのモデルカードは、どれも `license: other`、`license_name: nvidia-nemotron-open-model-license` で、本文に "Use of this model is governed by the [NVIDIA Nemotron Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-nemotron-open-model-license/)." とある。そのページ(2026 年 12 月 4 日に全文を読んだ。"Last Modified: December 15, 2025")の要点:
+
+- 冒頭: "Works are commercially usable."、"You are free to create and distribute Derivative Works."、"NVIDIA does not claim ownership to any outputs generated using the Works or Derivative Works."
+- 2 節: "NVIDIA hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable license to reproduce, prepare Derivative Works of, publicly display, publicly perform, sublicense, and distribute the Work and such Derivative Works in source or object form." 特許または著作権の訴訟を起こすと、その作品の許諾が終わる。
+- 3 節(再配布): ライセンスの写しを渡すこと、源の形の派生物に著作権、特許、商標、帰属の表示を残すこと、作品に "NOTICE" のファイルがあれば "Licensed by NVIDIA Corporation under the NVIDIA Nemotron Model License." を含む Notice のファイルを付けること。
+- 安全の仕組みの回避で許諾が終わる条項と、Trustworthy AI の条項は、全文に無い。
+
+一方、GitHub のリポジトリ `NVlabs/Nemotron-Labs-Diffusion` の `LICENSE`(上の表のコミット)は二重のライセンスで、"SOURCE CODE - Apache License 2.0"(すべてのソースコード)と "MODEL WEIGHTS - NVIDIA Open Model License"("All trained model checkpoints and weights")を挙げ、後者の本文に "NVIDIA OPEN MODEL LICENSE AGREEMENT"("Last Modified: October 24, 2025")を載せる。この本文は上と次の点で違う: 許諾が "revocable" である(2.2)。"If You circumvent any safety guardrails or safety measures built in to the Model without providing comparable alternatives, Your rights under this Agreement shall terminate."(2.1)。NVIDIA の Trustworthy AI の条項に従うことを求める(2.3)。再配布の帰属の文は "Licensed by NVIDIA Corporation under the NVIDIA Open Model License." である(3 節)。
+
+GitHub のリポジトリ自体は重みを含まない。重みのあるリポジトリ(Hugging Face)のモデルカードは前者を指し、GitHub の `LICENSE` は後者を重みに当てる。2 つの文書のどちらが重みに効くかを配布元は明記しておらず、この食い違いは解かれていない(未確認)。DLMKit の使い方(重みを配布せず、利用者の手元で公開の safetensors を読み、ロジットを計算し、学習や変換をすること)は、どちらの本文でも許諾の範囲にある。変換した重みを配布する利用者は、どちらの本文の条件に従うかを自分で確かめる必要がある。`tests/models/ports/references/` の参照のファイルは、配布元のネットワークがこの重みで出したロジットの要約(SHA-256、argmax のトークン、固定した座標の 32 個の値)と入力のトークンだけを持ち、重みもテンソルも持たない。
+
 ## 段 7(Diffusers と lm-evaluation-harness への橋渡し)で読んだもの
 
 `dlmkit.integrations` は、上流のコードを写さず、その振る舞い(パイプラインが呼ぶもの、読むもの、要求の型)に合わせて書いた。`DLMKitScheduler`、`DiffusersSchedulerSampler`、`PipelineModel` の形は、設計の検証の試作(このプロジェクト自身のコード)の包みから移した。

@@ -52,7 +52,12 @@ BLOCK_TOLERANCE = {"gpu": 0.25, "cpu": 1e-3}
 
 
 def _reference(mode: str) -> dict[str, Any]:
-    return json.loads((REFERENCES / f"{NAME}.{mode}.json").read_text())
+    path = REFERENCES / f"{NAME}.{mode}.json"
+    if not path.is_file():
+        # Recorded only where the publisher's network could be run
+        # (docs/validation.md says which).
+        pytest.skip(f"no reference recorded for {NAME} in mode {mode}")
+    return json.loads(path.read_text())
 
 
 def _structured_mask(length: int, prefix: int, device: str) -> Tensor:
@@ -197,7 +202,7 @@ def test_float32_autoregressive_mode_on_the_cpu_matches_the_publishers(
 
 def test_the_tokenizer_class_and_chat_template_give_the_publishers_ids() -> None:
     weights = _weights(NAME)
-    reference = _reference("gpu")
+    reference = _reference("cpu")
     tokenizer_class = getattr(transformers, PORTS[NAME].tokenizer_class)
     tokenizer = tokenizer_class.from_pretrained(weights)
     for messages, expected in zip(
