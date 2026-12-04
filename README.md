@@ -10,9 +10,9 @@ be swapped in one line while the rest stays fixed. The library is designed for t
 Hugging Face ecosystem: every part that holds weights is to be a transformers
 `PreTrainedModel`, so that saving, loading, the Hub, PEFT, quantization and
 `device_map` work as they do for any transformers model, and published diffusion
-language models are to load through the same entry point. The composed model
-and its networks are implemented; samplers and the ports of other published
-models are not yet (see [Status](#status)).
+language models are to load through the same entry point. The composed model,
+its networks and the ports of LLaDA and Dream are implemented; samplers are not
+yet (see [Status](#status)).
 
 ## Status
 
@@ -28,7 +28,11 @@ model `dlmkit.models.DiffusionLMModel` is one `PreTrainedModel` with one
 configuration and the loss inside `forward`. Presets build MDLM, SEDD and ELF,
 and `load_published` reads the published mdlm-owt, sedd-small, sedd-noeos-owt
 and ELF-B weights; all reproduce the earlier implementation's outputs bit for bit
-on the CPU. Samplers are not there yet.
+on the CPU. The published LLaDA-8B and Dream-7B models load through DLMKit's
+ports of their networks (`load_published("llada-8b-instruct")`, no remote
+code), whose logits match the publishers' networks bit for bit on fixed inputs
+(bfloat16 on a GPU, float32 on the CPU), with presets for fine-tuning them
+(`llada_config`, `dream_config`). Samplers are not there yet.
 The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
 and [docs/architecture.md](docs/architecture.md) describes the intended design.
 Nothing has been released; the first release will be 0.1.0.
@@ -80,6 +84,33 @@ with tempfile.TemporaryDirectory() as directory:
 assert reloaded.config.objective == model.config.objective
 ```
 
+```python
+from dlmkit.models import llada_config
+
+# A port of a published network (LLaDA) with LLaDA's training loss, at a tiny
+# size with random weights; nothing is downloaded.
+tiny = llada_config(
+    vocab_size=64,
+    hidden_size=32,
+    intermediate_size=64,
+    num_hidden_layers=2,
+    num_attention_heads=4,
+    max_position_embeddings=64,
+    mask_token_id=63,
+)
+model = DiffusionLMModel(tiny)
+loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
+loss.backward()
+```
+
+```python downloads
+from dlmkit.models import load_published
+
+# The published LLaDA-8B-Instruct weights, read by DLMKit's port of the
+# network (no remote code), at the revision the port was checked against.
+model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
+```
+
 ## Installation for development
 
 DLMKit needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
@@ -103,18 +134,16 @@ print(dlmkit.__version__)
 ## Planned usage
 
 The example below shows the intended shape of the parts of the API that are not
-implemented yet (samplers, ports of published models, the checked use of PEFT);
-names and arguments may change.
+implemented yet (samplers, generation with the published models, the checked use
+of PEFT); names and arguments may change.
 
 ```python planned
 import torch
 from dlmkit import samplers
-from dlmkit.models import DiffusionLMModel
+from dlmkit.models import load_published
 
 # Load a published model: a DLMKit port of its network reads the published weights.
-model = DiffusionLMModel.from_pretrained(
-    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
-)
+model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
 
 # The sampler lives outside the model and takes an explicit generator.
 sampler = samplers.ConfidenceUnmasking(num_steps=64)
