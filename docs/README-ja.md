@@ -112,7 +112,10 @@ model = DiffusionLMModel.from_pretrained(
 )
 sampler = samplers.ConfidenceUnmaskingSampler(num_steps=64)
 out = sampler.sample(
-    model, prompt_ids=prompt_ids, seq_len=192, generator=torch.Generator().manual_seed(0)
+    model,
+    prompt_ids=prompt_ids,
+    seq_len=192,
+    generator=torch.Generator().manual_seed(0),
 )
 
 # LoRA through PEFT, unchanged.
