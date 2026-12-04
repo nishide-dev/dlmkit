@@ -222,6 +222,22 @@ DLMKit はデータセットを含まず、配布しない。文書が名前を�
 | `Skylion007/openwebtext`(MDLM と SEDD の規則の説明) | CC0-1.0 | 以前の実装がデータセットのカードで確かめて記録したもの |
 | Kaggle "1 million Sudoku games"(Park, 2016。Ye et al. が使った数独) | 未確認 | Kaggle のページの本文を読めなかった。Hub に公式の写しは見つからなかった |
 | `fhyfhy/diffusion-vs-ar-hard-sudoku`(Hub) | other(カードは、元の集合ごとにライセンスが違うと書く) | Hub のデータセットのカード。内容と出所は確かめていない。DLMKit は固定しない |
+| `sapientinc/sudoku-extreme`(Hub。Sudoku-Extreme) | 未確認(カードに記載が無い) | Hub のデータセットのカード。DLMKit は固定しない |
+| `loubnabnl/humaneval_infilling`(Hub。`HumanEvalInfilling.from_hub()` の既定のコミット) | MIT | Hub のデータセットのカードの印と、元の `openai/human-eval-infilling` の `LICENSE` |
+| d1 の `dataset/4x4_test_sudoku.csv`、`dataset/countdown_cd3_test.jsonl`、`dataset/4x4_sudoku_unique_puzzles.csv`(GitHub) | Apache-2.0(リポジトリの `LICENSE`) | リポジトリの `LICENSE`。ファイルごとの別のライセンスの記載は無い。DLMKit は固定せず、比較のスクリプトが固定したコミットのファイルを手元で読む |
+
+## 評価の課題の追加で読んだもの
+
+課題の慣習を確かめるために、次の論文と配布元のコードを読んだ。コードは読むだけで写していない。振る舞い(プロンプトの文字列、答えの読み方、採点の規則)を書き出し、DLMKit の書き方で実装した。指示文の文字列は慣習そのもの(同じ文字列でなければ同じ慣習にならない)なので、同じ文字列を持つ。答えを読む正規表現も、慣習の答えの読み方そのものとして同じ型を書いた。
+
+| 読んだもの | ライセンス | 使い方 |
+|---|---|---|
+| GitHub `dllm-reasoning/d1` のコミット `faf85d6dcea40477c722c467023c73b08a46cb82`: `eval/sudoku.py`、`eval/countdown.py`、`eval/gsm8k.py`、`eval/parsers.py`、`eval/parse_and_get_acc.py`、`eval/eval.py`、`eval/generate.py`、`eval/run_eval.sh`、`diffu-grpo/data_utils.py` | Apache-2.0(リポジトリの `LICENSE`) | `sudoku_4x4_prompted`、`countdown_prompted` の指示文、プロンプトの作り方、答えの読み方、採点、評価の設定。データのファイル(`dataset/`)と公開の生成(`eval/eval_baselines/`)は、比較の手元の実行に、git の管理外の `data/` へ固定したコミットから取って使い、リポジトリに入れない |
+| Zhao et al. (2025), arXiv:2504.12216(d1)の HTML 版 | arXiv | 評価の設定と表 1 の値 |
+| GitHub `DreamLM/Dream` のコミット `31f94a60d187e3fd481fee3bbc2c732eb94a879c`: `eval/eval_planning.py`、`eval/eval_dream_gen_planning.sh`、`eval/sudoku_metric.py`、`eval/cd_metric.py`、`eval/data/` の形 | Apache-2.0 | 数独の慣習の表の Dream 7B の行(実装していない) |
+| GitHub `sapientinc/HRM` のコミット `ac15626f8db096a63c775b84c9dc868776a6feda` の `dataset/build_sudoku_dataset.py`、Hub の `sapientinc/sudoku-extreme`(コミット `58942f96baeb572ca3127e2a9e9c70f330783d6b`)のカード | リポジトリは Apache-2.0。データセットはカードにライセンスの記載が無い | 数独の慣習の表の Sudoku-Extreme の行(データの形) |
+| Fried et al. (2022), arXiv:2204.05999(InCoder)の PDF の 4.1 節。Gong et al. (2024), arXiv:2410.17891(DiffuLLaMA)の HTML 版 | arXiv | `humaneval_infilling` の作り方と指標 |
+| GitHub `openai/human-eval-infilling` のコミット `88062ff9859c875d04db115b698ed4b0f0395170` の `data/HumanEval-SingleLineInfilling.jsonl.gz` | MIT | Hub の写しと行が等しいことの確認(手元の `data/` で。リポジトリに入れない)。コード(`human_eval_infilling/`)は読んでいない |
 
 ## 以前の実装との比較に使う公開の重み
 

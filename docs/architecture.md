@@ -508,7 +508,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 - DiffuCoder: 配布元の `generation_utils.py` は Dream のものの写しで、`_sample` が時刻の格子の終わりを設定の `eps` によらず `1e-12` にすることだけが、生成を変える違いである(上の「ネットワークを共有する公開モデル」)。`DreamSampler(eps=1e-12)` で同じになる。`diffucoder_config` の既定のサンプラーはこれで、ほかの値は、DiffuCoder の配布元が固定した transformers でルーチンが実際に使った値を参照の実行で記録して決めた(`references/diffucoder-7b-cpgrpo.generation.json` の `routine_defaults`)。
 - ずらし: Dream の移植は、出力を位置に合わせてずらす(各行の最初の有効な位置は自分の出力。上の表)。ルーチンは全部の行を物理的な位置で1つずらすが、ルーチンが出力を読むのはプロンプトの後の位置だけなので、生成は同じになる。
 
-**パラメータ化とマスクのトークン。** 配布元のルーチンはどちらも、マスクのトークンを選ぶトークンから除かない(LLaDA は語彙全体の argmax、Dream は語彙全体の softmax から引く)。マスクのトークンを選んだ位置は、明かした扱いのままマスクで残り、後のステップの数はそれを補わない(マスクが残れば、後のステップで再び選ばれうる)。確率は語彙全体で正規化する。これは移植のプリセットの `SoftmaxParameterization`(マスクのトークンにも確率を置く)と合う。2つのサンプラーは、`zero_mask_probability` の保証を求めない(`ConfidenceUnmaskingSampler` の検査は変えない)。代わりに、ネットワークの生のロジットを予測の欄 `logits`(`Prediction.logits`、ネットワークの型のまま)として求める。ルーチンの出力は bf16 のロジットの上の計算(bf16 の softmax の同順位など)にビット単位で依り、float32 の `log_probs` からは再現できないからである。`SoftmaxParameterization` は、`log_probs` に加えて `logits` を出す(同じテンソルを渡すだけで、計算と記憶は増えない)。`logits` を出さないパラメータ化(SUBS など)のモデルは、2つのサンプラーが `IncompatibleComponentsError` で拒む。マスクのトークンが出力に残りうるので、2つのサンプラーの出力(`SamplerOutput`)は、生成した位置に残ったマスクの数を行ごとに `num_masked`(`[B]`)に持つ(ほかのサンプラーでは `None`)。呼び手はトークンを走査しなくてよい。
+**パラメータ化とマスクのトークン。** 配布元のルーチンはどちらも、マスクのトークンを選ぶトークンから除かない(LLaDA は語彙全体の argmax、Dream は語彙全体の softmax から引く)。マスクのトークンを選んだ位置は、明かした扱いのままマスクで残り、後のステップの数はそれを補わない(マスクが残れば、後のステップで再び選ばれうる)。確率は語彙全体で正規化する。これは移植のプリセットの `SoftmaxParameterization`(マスクのトークンにも確率を置く)と合う。2つのサンプラーは、`zero_mask_probability` の保証を求めない(`ConfidenceUnmaskingSampler` の検査は変えない)。代わりに、ネットワークの生のロジットを予測の欄 `logits`(`Prediction.logits`、ネットワークの型のまま)として求める。ルーチンの出力は bf16 のロジットの上の計算(bf16 の softmax の同順位など)にビット単位で依り、float32 の `log_probs` からは再現できないからである。`SoftmaxParameterization` は、`log_probs` に加えて `logits` を出す(`logits` はネットワークの出力のテンソルそのもの)。`log_probs`(float32 の log-softmax)は、最初に読まれた時に計算する(`SoftmaxPrediction`)。2つのサンプラーは `logits` だけを読むので、float32 の `[B, L, V]` のテンソルを作らない。語彙が 126,464 の LLaDA では、32 行、長さ約 600 のバッチで、このテンソルが 9 GiB になり、GPU 1 枚(48 GiB)のメモリを超えたため、こうした。予測の型は、欄を計算せずに持つかを答える `has(field)` を持ち、`model.predict` の `provides` の検査はそれを使う。`logits` を出さないパラメータ化(SUBS など)のモデルは、2つのサンプラーが `IncompatibleComponentsError` で拒む。マスクのトークンが出力に残りうるので、2つのサンプラーの出力(`SamplerOutput`)は、生成した位置に残ったマスクの数を行ごとに `num_masked`(`[B]`)に持つ(ほかのサンプラーでは `None`)。呼び手はトークンを走査しなくてよい。
 
 **書き方。** 1ステップの関数(`dlmkit.functional.remasking`)は、ルーチンを読んで振る舞いを書き出し、その仕様(何を計算するか、トークンを決める同順位と端の規則)を各関数の docstring に書いてから、DLMKit の書き方で実装した(たとえば nucleus の絞り込みは、並べた累積確率から自分の形で作った保持のマスクを逆の置換で戻す。位置の選択は、書ける位置のマスクと torch の関数で表す)。ルーチンと同じにしたのは、出力のビットを決める数値の演算とその順序(ロジットの型の softmax、float64 の Gumbel の式、温度、top-p、top-k、softmax の順、累積和の取り方、行ごとの `topk`、`Categorical` の正規化と検証、乱数を引く順)だけで、その箇所にはコメントでそう書いた。
 
@@ -650,13 +650,18 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 
 課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。登録の約束は部品の登録表と同じである(2 節の「登録の約束」)。利用者の課題は、登録するモジュールを import した後に引ける。
 
-組み込みの課題は3つにとどめた。
+組み込みの課題は6つで、どれも文献の名前のある慣習に結び付ける(下の各節)。
 
 | 課題 | 種類 | 登録名 | 例 | 指標 |
 |---|---|---|---|---|
-| `SudokuInfilling` | 生成 | `sudoku_infilling` | 81 桁の問題と、あれば解(下の「数独」)。81 位置のキャンバスで、与えられた数字を固定し、空のマスを自由にする | `solved`、`exact_match`、`cell_accuracy` |
+| `SudokuInfilling` | 生成 | `sudoku_infilling` | 9 × 9 の 81 桁の問題と、あれば解(下の「数独」)。81 位置のキャンバスで、与えられた数字を固定し、空のマスを自由にする | `solved`、`exact_match`、`cell_accuracy` |
+| `Sudoku4x4Prompted` | 生成 | `sudoku_4x4_prompted` | 4 × 4 の 16 桁の問題と解。d1 の指示文とチャットの雛形のプロンプトの後に、`gen_length` 個の自由な位置(下の「数独」) | `cell_accuracy`(空のマスの正答を全問題で足して割る)、`solved`、`answer_found` |
+| `CountdownPrompted` | 生成 | `countdown_prompted` | 数の組と目標。d1 の指示文とチャットの雛形のプロンプトの後に、`gen_length` 個の自由な位置(下の「Countdown」) | `correct`、`uses_numbers` |
+| `HumanEvalInfilling` | 生成 | `humaneval_infilling` | HumanEval の1行の穴埋め。接頭と接尾を固定し、参照の行のトークンの数だけ自由な位置を置く(下の「コードの穴埋め」) | `exact_match`、`middle_tokens` |
 | `UnconditionalGeneration` | 生成 | `unconditional_generation` | 生成する(`num_samples` 個の番号)。プロンプトなしの `seq_len` 位置 | `generative_perplexity`(採点器があれば)、`scored_tokens`、`samples_without_targets`、`truncated_texts`、`dropped_tokens`、`entropy` |
 | `MaskedLikelihoodBound` | モデルで採点 | `masked_likelihood_bound` | 与えた系列と、任意で採点する位置の印(残りは文脈) | `nelbo`、`nelbo_standard_error`、`bits_per_token`、`perplexity_bound`、`target_tokens` |
+
+プロンプトで解く2つの課題(`sudoku_4x4_prompted`、`countdown_prompted`)は、共通の基底 `PromptedTask`(`dlmkit.evaluation._prompted`)を持つ。プロンプトは、トークナイザーの `apply_chat_template` を、1つの利用者の発言 `指示文 + "\n\n" + 問い` に生成の合図を足して当て、その後に `"<reasoning>"` を置いた文字列を、特別なトークンを足さずに符号化したものである。自由な位置は `tokenizer.decode(..., skip_special_tokens=False)` で文字列にして採点する。プロンプトの長さは例ごとに違うので、`evaluate(..., pad_token_id=tokenizer.pad_token_id)` で左に詰めて1つのバッチにする(詰め物は注意しない)。記録には、`gen_length`、指示文と雛形の SHA-256、トークナイザーのクラスと `name_or_path` を書く。
 
 ### 実行と記録
 
@@ -670,12 +675,12 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 条件として記録するものは次のとおりである。
 
 - 課題: 名前、種類、引数、データの出所(`data`)。Hub から読んだ数独は、リポジトリ、リビジョン、分割、列、読んだ行の数を持つ。どの課題も、使った例の数とその SHA-256 を持つ。
-- サンプラー(生成の課題): 登録した部品なら `to_config(sampler)`、そうでなければクラスと `repr`。NFE: バッチごとの値と、その和。
+- サンプラー(生成の課題): 登録した部品なら `to_config(sampler)`、そうでなければクラスと `repr`。NFE: バッチごとの値(`nfe_per_batch`)、その和(`nfe`)、バッチごとの例の数(`examples_per_batch`)と、例ごとの生成の予算 `nfe_per_example`(各例が属するバッチのモデルの呼び出しの数の、例についての平均。1回の呼び出しはバッチのすべての行を評価する)。
 - 生成器: 装置、最初の種(`initial_seed()`)、実行の始めの状態の SHA-256。同じ種でも、既に乱数を引いた生成器は状態の SHA-256 で見分けられる。
 - モデル: クラス、パラメータの数。transformers のモデルなら、設定の `name_or_path`、Hub から読んだときのコミット(`_commit_hash`)、設定の JSON の SHA-256。`weights_sha256=True` のときだけ、`state_dict()` の SHA-256。覆うものは正確に、`state_dict()` の項目を名前の順に並べ、項目ごとに名前、dtype と形、CPU に連続に写した生のバイト列である。パラメータと永続のバッファを含み、永続でないバッファ(状態辞書に無い)は含まない。結ばれたテンソルは名前ごとに数える。モジュールがテンソルを登録した順にはよらない。これはすべてのパラメータを1回読むので、大きなモデルでは数秒から数分かかる。これを使わない記録では、設定が同じ2つのチェックポイントは見分けられない。
 - バッチの大きさ、例の数、Python、DLMKit、torch、transformers の版。
 
-NFE と質の兼ね合いは、サンプラーの設定(ステップ数など)ごとに同じ課題を実行し、記録の `nfe` と指標を並べて見る。種をまたいだ区間は、種ごとに実行して下の比較の規則に渡す。
+NFE と質の兼ね合いは、`sweep_samplers(model, task, {"steps=64": ..., "steps=256": ...}, seed=0, **evaluate の引数)` で測る。設定ごとに、評価の装置の新しい生成器を同じ種で作って `evaluate` を呼ぶので、設定の間で違うのはサンプラーだけである(同じ例、同じバッチ、同じ最初の乱数)。返り値 `SamplerSweep` は設定ごとの `EvaluationResult` を持ち、`table()` は設定ごとに、サンプラーの設定、`nfe`、`nfe_per_example`、指標を並べ、`to_json()` は表と全部の記録を1つの JSON にする。新しい抽象(課題の種類やサンプラーの型)は足していない。`evaluate` を繰り返すだけで同じことができるが、生成器を設定ごとに同じ種で作り直すこと(使い回すと、2つ目の設定は別の乱数で始まる)と、表の形をそろえることを、毎回書かずに済むようにした。種をまたいだ区間は、種ごとに実行して下の比較の規則に渡す。
 
 ### 採点器
 
@@ -728,16 +733,47 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 
 ### 数独
 
-拡散言語モデルの文献で数独を評価したものは、主に2つの慣習がある。
+拡散言語モデルの文献の数独には、少なくとも4つの慣習があり、盤の大きさ、入力の形、指標が違う。違う慣習の数は比べられない。DLMKit の `sudoku_infilling` と `sudoku_4x4_prompted` は、それぞれ下の表の1つの慣習に当たる。どちらも「文献の数独のベンチマーク」そのものではなく、どの慣習の数と比べられるかは、この表で決まる。
 
-- Ye et al. (2024), "Beyond Autoregression: Discrete Diffusion for Complex Reasoning and Planning"(arXiv:2410.14157、ICLR 2025)の 4.2 節: Kaggle の "1 million Sudoku games"(Park, 2016。列 `quizzes` と `solutions`)の最初の 10 万問を学習、その次の 1,000 問を試験に使う。9 × 9 の盤を行優先の 81 桁の列にし、空のマスを `0` にする。問題を入力、解を出力とする。指標は解けた問題の割合(正解率)。論文は正解率の定義(解との完全一致か、解として正しいか)を書いていない。
-- Kim et al. (2025), "Train for the Worst, Plan for the Best: Understanding Token Ordering in Masked Diffusions"(arXiv:2502.06768)の 4.2 節と付録 D.2: Shah et al. (2024) の学習と試験のデータ(Radcliffe (2020) の Kaggle の 3 百万問から、決まった 7 つの戦略で解けるものを選んだもの)と、残りの問題からなる難しい集合を使う。指標は正しく解けた問題の割合。系列の形は、読んだ範囲に書かれていなかった。
+| 慣習 | 盤 | データと試験の大きさ | 入力の形 | 指標 | 生成の設定 | 数を報告する論文 | DLMKit |
+|---|---|---|---|---|---|---|---|
+| Ye et al. (2024)、arXiv:2410.14157 の 4.2 節(小さなモデルを一から学習) | 9 × 9 | Kaggle の "1 million Sudoku games"(Park, 2016。列 `quizzes`、`solutions`)の最初の 10 万問で学習、次の 1,000 問で試験。ライセンスは未確認 | 81 桁(`0` が空)の問題をプロンプトにし、その後に解の 81 桁を生成する | 解けた問題の割合(解との完全一致か、解として正しいかは書かれていない) | 論文の設定(未確認) | Ye et al. (2024) | データの形と指標は `sudoku_infilling` で扱える。依頼の形(プロンプトの後に解)は実装していない |
+| 小さなモデルの構造的な推論の系統: Sudoku-Extreme(Wang et al. (2025)、"Hierarchical Reasoning Model"、arXiv:2506.21734)と Sudoku-Shah(Shah et al. (2024) のデータ。Kim et al. (2025)、arXiv:2502.06768 が使う) | 9 × 9 | Sudoku-Extreme: Hub の `sapientinc/sudoku-extreme`(`train.csv` 約 380 万問、`test.csv` 約 42 万問、列 `source`、`question`(空は `.`)、`answer`、`rating`)。データセットのカードにライセンスの記載が無く、ライセンスは未確認(HRM のリポジトリ `sapientinc/HRM` は Apache-2.0 だが、データセットには及ばない)。HRM と後の論文は、学習の分割から 1,000 問を選んで学習し、試験の分割の決まった部分で評価する(選び方は論文ごと) | 盤そのものが 81 トークン(語彙 10)のキャンバスで、与えられた数字を固定し、空のマスを生成する | 盤が完全に解けた割合。NFE(と FLOPs)を効率として報告する | 論文ごと | Wang et al. (2025)、Kim et al. (2025)、Helbling et al. (2026)、"Flow Reasoning Models"、arXiv:2606.29150(MDLM 3.9 %、適応的な順序の MDLM 19.1 % などを Sudoku-Extreme で報告する。この論文の本文は DLMKit の作業では読んでおらず、値は未確認) | `sudoku_infilling` が入力の形と指標に合う。データは使う人がリポジトリ、コミット、分割を名指しする(Sudoku-Extreme は `from_hub(..., puzzle_column="question", solution_column="answer", blank=".")`)。DLMKit はデータを固定せず、配布しない |
+| Dream 7B(Ye et al. (2025)、arXiv:2508.15487)の計画の課題(LLM の規模の Base のモデルを少数ショットで) | 4 × 4 | Dream のリポジトリ(`DreamLM/Dream`、Apache-2.0)の `eval/data/sudoku_4x4_10.jsonl`(与えられた数字が 10 個の盤、108 行。最初の 8 行をショットにし、残りの 100 問で評価する) | 4 行の数字(`0` が空)の盤を、課題の説明と 8 つの例の後に `Input:` / `Output:` の形で置いた生の文字列(チャットの雛形なし) | 解として正しい(与えられた数字を保ち、行、列、2 × 2 の箱がそれぞれ 1〜4 を1回ずつ持つ)割合 | 24 トークン、24 ステップ、`entropy`、温度 0、バッチ 1(`eval/eval_dream_gen_planning.sh`) | Dream 7B の表(Dream-v0-Base-7B 81.0、LLaDA-8B-Base 46.0 など。DLMKit の作業では論文の表を読んでおらず、値は未確認) | 実装していない。要るもの: 生のプロンプトの少数ショットの課題(`PromptedTask` と同じ形で、雛形を使わない)、答えの読み方(最初の空行までを取り、空白を除き、盤の長さで切る)、照合のための Base の重み(手元に無い) |
+| d1(Zhao et al. (2025)、arXiv:2504.12216。LLM の規模の Instruct のモデルを零ショットで) | 4 × 4 | d1 のリポジトリ(`dllm-reasoning/d1`、Apache-2.0)の `dataset/4x4_test_sudoku.csv`(500 問)から、評価のスクリプトの NumPy の種 42 で選んだ 256 問。学習(強化学習)の集合は同じリポジトリの `dataset/4x4_sudoku_unique_puzzles.csv`(100 万問) | 16 桁(`0` が空)の問題を、指示文とともにチャットの雛形の1つの発言にし、`<reasoning>` を前置きした後に `gen_length` 個の位置を生成する | 空のマスのうち参照の数字と同じものの数を、全問題で足して空のマスの総数で割る(百分率) | 長さ 128 / 256 / 512、長さの半分のステップ(1ステップに2トークン)、32 のブロックの半自己回帰、温度 0 | d1 の表 1(LLaDA-8B-Instruct 11.7 / 6.7 / 5.5)と、d1 の手順を引き継いだ後の論文 | `sudoku_4x4_prompted` |
 
-DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solutions`、解けた割合)を実装し、課題の名前を `sudoku_infilling` にした。依頼の形は Ye et al. と違う。Ye et al. は問題をプロンプトとして解をその後に生成するが、DLMKit は盤そのものをキャンバスにし、与えられた数字を固定して空のマスを生成する(拡散のモデルがそのまま扱える、位置を固定した穴埋めの形)。指標は、`solved`(数独の規則を満たし、与えられた数字を保つか。Ye et al. の「解けた割合」に当たる)、`exact_match`(参照の解と同じか。解が1つの問題では `solved` と同じ)、`cell_accuracy`(空のマスのうち参照の解の数字と同じものの割合)。数字のトークンは `digit_token_ids`(既定は数字 1〜9 が id 1〜9 の語彙)で読む。数字でないトークンがあれば、盤は解けていないとする。
+`sudoku_infilling`(9 × 9 の穴埋め)。盤そのものをキャンバスにし、与えられた数字を固定して空のマスを生成する。これは上の表の2行目の系統の形と指標であり、組み合わせるデータは Sudoku-Extreme か Sudoku-Shah が自然である。Ye et al. の慣習とは、データの形(81 桁、`0` が空、列名 `quizzes` と `solutions`)と指標を共有するが、依頼の形が違う。指標は、`solved`(数独の規則を満たし、与えられた数字を保つか。解けた割合)、`exact_match`(参照の解と同じか。解が1つの問題では `solved` と同じ)、`cell_accuracy`(空のマスのうち参照の解の数字と同じものの割合)。数字のトークンは `digit_token_ids`(既定は数字 1〜9 が id 1〜9 の語彙)で読む。数字でないトークンがあれば、盤は解けていないとする。
 
-例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=...)`、extra `datasets`)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。Hub から読んだときは、リポジトリ、リビジョン、分割、列、読んだ行の数を、表から読んだときは列を、記録のデータの出所に書く(使った例の数と SHA-256 はいつも書く)。数字のトークンの id は整数でなければならない(`1.0` や `"1"` は `TypeError`)。DLMKit は数独のデータセットを固定しない。Park (2016) の Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
+例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=...)`、extra `datasets`)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。表の空のマスの文字は `blank`(既定 `"0"`。Sudoku-Extreme は `"."`)で指定する。Hub から読んだときは、リポジトリ、リビジョン、分割、列、空のマスの文字、読んだ行の数を、表から読んだときは列と空のマスの文字を、記録のデータの出所に書く(使った例の数と SHA-256 はいつも書く)。数字のトークンの id は整数でなければならない(`1.0` や `"1"` は `TypeError`)。DLMKit は 9 × 9 の数独のデータセットを固定しない。Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Sudoku-Extreme はライセンスの記載が無い。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
 
 テストは、解を知っている代わりのモデル(見えているマスと合う解に確率をすべて置く)で、マスクの祖先サンプリングと確信度の unmasking を通して、すべての問題が解けること、与えられた数字が保たれること、記録が JSON にできることを確かめる。小さな乱数のモデルでも、流れが通り、与えられた数字が固定されたままであることを確かめる(結果は悪い)。
+
+`sudoku_4x4_prompted`(d1 の慣習)。d1 の評価のコード(`eval/sudoku.py`、`eval/parse_and_get_acc.py`、`eval/gsm8k.py` のプロンプトの作り方、`eval/eval.py`。固定したコミット `faf85d6dcea40477c722c467023c73b08a46cb82`)を読み、振る舞いを書き出して実装した。
+
+- プロンプト: 利用者の発言は、d1 の指示文(前後の改行を含む。`dlmkit.evaluation._sudoku4x4.SYSTEM_PROMPT`)、`"\n\n"`、問い `"Solve the following Sudoku puzzle: <16 桁>\n"`。チャットの雛形に生成の合図を足し、`"<reasoning>"` を後に置く。d1 はこの文字列を、トークナイザーの既定(特別なトークンを足す)で符号化する。LLaDA と Dream のトークナイザーは、この文字列に特別なトークンを足さないことを確かめたので、DLMKit は足さずに符号化する(同じトークンになる)。
+- 答えの読み方: 生成した位置を特別なトークンを残して文字列にし、次の型を順に試して、最初に空白でない捕捉を得たものを答えにする(`.` は改行にも合う): `<answer>` の後の ```` ``` ```` で囲んだ数字と空白、`<answer>` から最初の `</answer>`、`<|eot_id|>`、`<|endoftext|>` まで、`</answer>` の後からそれらの印か末尾まで、`</answer>` の直前の 16 桁、単独の 16 桁。答えから空白を除く。数字であることは確かめない。
+- 採点: 答えが空なら、その問題の正答は 0。そうでなければ、16 文字に満たない答えは `0` で右を埋め、長い答えは 16 文字で切り、空のマスの位置で参照の解と同じ文字を数える。指標 `cell_accuracy` は、正答のマスの数の総和を空のマスの数の総和で割る(問題ごとの割合の平均ではない)。DLMKit は、すべての空のマスが正しい割合 `solved` と、空でない答えを読み出せた割合 `answer_found`(読み出した答えが 16 文字の数字かは確かめない) も返す(d1 は報告しない)。
+- 学習の組: `training_pair(example)` は、プロンプトの文字列と、目標の補完(既定は `"\n</reasoning>\n<answer>\n<解>\n</answer>"`。推論は空)を返す。`training_pairs(exclude=test_task.puzzles)` は、試験の問題と同じ文字列の問題を除く(4 × 4 の解の盤は 288 通りしかないので、解の盤の重なりは避けられない。除くのは問題の文字列である)。
+- 照合: d1 が公開した LLaDA-8B-Instruct の生成(`eval/eval_baselines/`、長さごとに 256 問)を DLMKit の採点で採点し直すと、3 つの長さの集計の値が、表 1 の値と小数第 1 位に丸めて一致した(`docs/results/model-comparison.md`)。集計の値の一致であり、答えごとの判定が d1 と同じことは確かめていない。
+
+### Countdown
+
+`countdown_prompted` は d1 の Countdown(3つの数)の慣習である。d1 の `eval/countdown.py` と `eval/parse_and_get_acc.py`(上と同じコミット)を読んで実装した。Countdown を拡散言語モデルの評価に使った先行の論文に Ye et al. (2024) と Dream 7B(4つの数、8 ショット、生のプロンプト、`a-b=c,...` の形の式の列。実装していない)がある。d1 の形を選んだのは、問題と答えの確かめ方が公開されていて、LLaDA-8B-Instruct の零ショットの値(表 1: 長さ 128 / 256 / 512 で 20.7 / 19.5 / 16.0)があるからである。
+
+- データ: d1 のリポジトリの `dataset/countdown_cd3_test.jsonl`(256 行、`{"input": "30,100,93", "output": "23"}`)。d1 の評価はその 256 行をすべて使う(並べ替えるだけ)。DLMKit はデータを固定しない(`from_rows`、`from_hub`)。
+- プロンプト: d1 の指示文(`dlmkit.evaluation._countdown.SYSTEM_PROMPT`。原文の "Respond" の前の空白の欠けも含む)、`"\n\n"`、問い `"Numbers: [a, b, c]\nTarget: t"`。後は数独と同じ。
+- 式の読み方(`extract_countdown_expression`)。d1 の読み方を、その順に再現する。(1) `\boxed `(空白つき)が文字列のどこかにあれば、その最後の出現の後から次の `$` まで(この形は、前にも後にもある `\boxed{...}` より優先する。d1 と同じ)。そうでなければ、最後の `\boxed`(無ければ最後の `\fbox`)から、括弧の対応をとった閉じ括弧まで: `\boxed{...}` なら中身、`\fbox{...}` ならその形のまま。どちらも無ければ文字列全体。最後の組が閉じていなければ、最初の `<answer>...</answer>` の中身(空白を除く)、無ければ文字列全体。(2) `\div` を `/` に、`\times` と `\cdot` を `*` にする。(3) `式 = 数` の形(d1 の正規表現 `([0-9+\-*/() ]+)=[0-9. ]+` の最初の一致)があれば、その式の部分を取る。DLMKit は同じ一致を線形の時間で探す(正規表現の後戻りは、`=` の無い長い数字の列で 2 乗の時間がかかる)。
+- 正誤(`check_countdown_answer`)。d1 の判定を、安全な範囲でそのまま再現する。`uses_numbers`: 式の中の連続した数字の列を整数にしたものの多重集合が、与えられた数の多重集合と等しい(d1 と同じく、小数 `1.2` は整数 1 と 2 に数える)。`correct`: そのうえで、式が数字、`+ - * / ( ) .`、空白だけからなり、Python の算術の式(整数と小数の定数、`+ - * / // **`、符号、括弧)として評価でき、目標との差が `1e-5` 未満。d1 は制限した `eval` で評価し、許す文字に `**` と `//` が入るので、DLMKit もそれらを受け付ける(`2**3`、`8//3` は正しくなりうる)。DLMKit は `eval` を使わず、構文木をこれらの演算だけで評価する。0 での割り算、あふれ、評価できない式は、d1 と同じく正しくない。安全のための d1 との違い(どれも例外にせず正しくないとする): 1,000 文字を超える式(数を使ったとも数えない)、Python の整数の文字列の長さの上限を超える数字の列を持つ式(同じ)、構文木の節が 200 を超えるか深さが 50 を超える式、指数の絶対値が 1024 を超えるか、整数のべきが 10,000 ビットを超える式、値が複素数の式(d1 は差の絶対値で比べる)。d1 の公開した 768 個の Countdown の生成では、この違いで判定が変わる答えは無かった(安全の制限を足す前と後の DLMKit の採点を答えごとに比べた)。
+- 照合: 数独と同じく、d1 の公開した生成を採点し直すと、3 つの長さの集計の値が表 1 と丸めて一致した(集計の値の一致)。
+
+### コードの穴埋め
+
+`humaneval_infilling` は、HumanEval の1行の穴埋めである。Fried et al. (2022)、"InCoder"、arXiv:2204.05999 の 4.1 節が作り方(各関数の正準な実装の空でない行を1つずつ隠し、前のコードと後のコードを与えて、その行を埋める)と指標(機能の通過率と完全一致)を定め、Bavarian et al. (2022)、arXiv:2207.14255 が 1,033 例の集合(`HumanEval-SingleLineInfilling`)を公開した。拡散言語モデルでは Gong et al. (2024)(DiffuLLaMA)、arXiv:2410.17891 が通過率を報告する。
+
+- データ: Hub の `loubnabnl/humaneval_infilling`(MIT)のコミット `ad46002f24b153968a3d0949e6fa9576780530ba` の `data/HumanEval-SingleLineInfilling.jsonl`(`HUMANEVAL_INFILLING`、`HumanEvalInfilling.from_hub()` の既定)。その行が、GitHub の `openai/human-eval-infilling`(MIT)のコミット `88062ff9859c875d04db115b698ed4b0f0395170` の `data/HumanEval-SingleLineInfilling.jsonl.gz` の行とすべて等しいことを確かめた(1,033 行)。Hub のリポジトリは読み込みのスクリプトを持ち、今の `datasets` はそれを動かさないので、ファイルを JSON lines として読む。
+- キャンバス: `leading_ids + encode(接頭) + [自由] * n + encode(接尾)`。`n` は参照の行を符号化したトークンの数(正しい長さを与える。拡散のモデルは長さを決めたキャンバスを埋めるため。DiffuLLaMA は拡散のモデルの長さの決め方を書いておらず、自己回帰のモデルを正しい長さで切ると書く)。3つの部分は別々に、特別なトークンを足さずに符号化する。境界のトークン化は全体を符号化したときと違いうる。参照の行が `decode(encode(行))` で戻らない例の数を、設定の `reference_roundtrip_failures` に記録する。
+- 指標: `exact_match`(生成した行と参照の行が、各行の末尾の空白と末尾の空行を除いて等しい。字下げは比べる)。InCoder の完全一致は、正規化を書いていない。通過率は、生成したコードを試験とともに実行する必要があり、DLMKit は生成したコードを実行しないので計算しない(`keep_tokens=True` で生成を残せば、ベンチマークの道具で実行できる)。
+- 書いていないこと: 複数行と任意の範囲の穴埋め(同じ形のファイルなので `from_hub(data_file=...)` で読めるが、指標の名前と既定の集合は1行のもの)。可変の長さの穴埋め(DreamOn など)。
 
 ### 以前の実装との一致
 

@@ -218,7 +218,10 @@ _NAMES: dict[type[Task], str] = {}
 _LOCK = threading.RLock()
 
 BUILTIN_TASKS = {
+    "countdown_prompted": "dlmkit.evaluation._countdown",
+    "humaneval_infilling": "dlmkit.evaluation._infilling",
     "masked_likelihood_bound": "dlmkit.evaluation._likelihood_task",
+    "sudoku_4x4_prompted": "dlmkit.evaluation._sudoku4x4",
     "sudoku_infilling": "dlmkit.evaluation._sudoku",
     "unconditional_generation": "dlmkit.evaluation._unconditional",
 }

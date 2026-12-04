@@ -19,3 +19,4 @@
 |---|---|---|
 | `elf_bf16_unembedding.py` | ELF の射影と頭を bf16 で計算することが、unembedding の選ぶトークンに与える影響(小さな乱数のモデルと、手元にあれば公開の ELF-B の重み) | `docs/results/elf-bf16-unembedding.json` |
 | `bitsandbytes_check.py` | bitsandbytes の 8 bit と 4 bit の読み込みと、4 bit の上の LoRA の1ステップ(GPU 1枚で手で動かす) | `docs/results/bitsandbytes-check.json` |
+| `model_comparison.py` | 公開の重み(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B、LLaDA-8B-Instruct、Dream-v0-Instruct-7B)を、決めた設定で DLMKit の課題に通し、記録と表を書く(GPU 1枚で手で動かす。何もダウンロードしない。手元のファイルは `--file 名前=パス` で渡し、記録ではパスを名前に置き換える)。計画(`--plan`)ごとに1つの JSON と Markdown の表 | `docs/results/model-comparison.md`(と、同じ場所の JSON) |
