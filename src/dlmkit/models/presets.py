@@ -1,8 +1,8 @@
 """Configurations of the validated methods (MDLM, SEDD, ELF) and of the ports
 of published models (LLaDA, Dream).
 
-Each function returns a :class:`~dlmkit.models.DiffusionLMConfig`; build the
-model with ``DiffusionLMModel(config)`` (random weights, nothing downloaded)
+Each function returns a :class:`~dlmkit.models.DiffusionLanguageModelConfig`; build the
+model with ``DiffusionLanguageModel(config)`` (random weights, nothing downloaded)
 or load published weights with :func:`dlmkit.models.load_published`. With no
 arguments, MDLM, SEDD and ELF give the structure of the method's published
 OpenWebText weights and the training configuration of the earlier
@@ -21,7 +21,9 @@ from transformers import PreTrainedConfig
 from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
-from dlmkit.models.diffusion_lm.configuration_diffusion_lm import DiffusionLMConfig
+from dlmkit.models.diffusion_language_model import (
+    DiffusionLanguageModelConfig,
+)
 from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.elf.configuration_elf import (
     T5_SMALL_ENCODER,
@@ -103,7 +105,7 @@ def mdlm_config(
     objective: Objective | None = None,
     sampler: Sampler | None = None,
     **network_options: Any,
-) -> DiffusionLMConfig:
+) -> DiffusionLanguageModelConfig:
     """MDLM (Sahoo et al., 2024): masked diffusion, SUBS, the MDLM objective.
 
     With no arguments: ``DDiTConfig(vocab_size=50258, hidden_size=768,
@@ -143,7 +145,7 @@ def mdlm_config(
             **{**_OWT_DDIT, "time_conditioning": False, **options},
         ),
     )
-    return DiffusionLMConfig(
+    return DiffusionLanguageModelConfig(
         network=net,
         process=MaskedDiffusion(
             LogLinearInterpolatingSchedule(eps=1e-3) if schedule is None else schedule,
@@ -174,7 +176,7 @@ def sedd_config(
     objective: Objective | None = None,
     sampler: Sampler | None = None,
     **network_options: Any,
-) -> DiffusionLMConfig:
+) -> DiffusionLanguageModelConfig:
     """SEDD (Lou et al., 2024): score entropy on a log-score that the network
     outputs directly, the network conditioned on the total noise.
 
@@ -236,7 +238,7 @@ def sedd_config(
         parameterization = LogScoreParameterization()
     else:
         raise ValueError(f"graph must be 'absorbing' or 'uniform', got {graph!r}")
-    return DiffusionLMConfig(
+    return DiffusionLanguageModelConfig(
         network=net,
         process=process,
         parameterization=parameterization,
@@ -288,7 +290,7 @@ def elf_config(
     objective: Objective | None = None,
     sampler: Sampler | None = None,
     **network_options: Any,
-) -> DiffusionLMConfig:
+) -> DiffusionLanguageModelConfig:
     """ELF (Hu et al., 2026): a flow in a frozen T5 encoder's space, with a
     decoding head.
 
@@ -354,7 +356,7 @@ def elf_config(
         network_options,
         lambda **options: ELFConfig(**{"embedding_dim": width, **options}),
     )
-    return DiffusionLMConfig(
+    return DiffusionLanguageModelConfig(
         network=net,
         representation=representation,
         process=GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
@@ -370,7 +372,7 @@ def elf_config(
 
 def _masked_diffusion_fine_tuning(
     network: PreTrainedConfig, objective: Objective | None, sampler: Sampler
-) -> DiffusionLMConfig:
+) -> DiffusionLanguageModelConfig:
     # The loss of LLaDA's pre-training and fine-tuning (Nie et al., 2025,
     # eq. 3 and the published training guidelines): a mask ratio ``p`` drawn
     # uniformly from ``[eps, 1]`` with ``eps = 1e-3``, each token masked with
@@ -379,7 +381,7 @@ def _masked_diffusion_fine_tuning(
     # ratio is ``t`` itself, the MDLM weight ``-alpha'(t) / (1 - alpha(t))``
     # is ``1 / t``, and the softmax parameterization keeps the mask token in
     # the normalisation, as their cross-entropy does.
-    return DiffusionLMConfig(
+    return DiffusionLanguageModelConfig(
         network=network,
         process=MaskedDiffusion(
             LogLinearInterpolatingSchedule(eps=0.0), network.mask_token_id
@@ -400,7 +402,7 @@ def llada_config(
     objective: Objective | None = None,
     sampler: Sampler | None = None,
     **network_options: Any,
-) -> DiffusionLMConfig:
+) -> DiffusionLanguageModelConfig:
     """LLaDA (Nie et al., 2025): DLMKit's port of the LLaDA network with
     masked diffusion and LLaDA's training loss.
 
@@ -423,7 +425,7 @@ def llada_config(
     over the batch, where DLMKit divides the batch's sum by its number of
     scored tokens; the two agree when the responses have equal lengths.
 
-    Build with random weights: ``DiffusionLMModel(llada_config(...))``; load
+    Build with random weights: ``DiffusionLanguageModel(llada_config(...))``; load
     the published weights with :func:`dlmkit.models.load_published`.
 
     Args:
@@ -452,7 +454,7 @@ def dream_config(
     objective: Objective | None = None,
     sampler: Sampler | None = None,
     **network_options: Any,
-) -> DiffusionLMConfig:
+) -> DiffusionLanguageModelConfig:
     """Dream (Ye et al., 2025): DLMKit's port of the Dream network with masked
     diffusion and the masked-diffusion loss.
 

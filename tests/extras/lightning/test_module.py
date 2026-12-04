@@ -12,10 +12,10 @@ import torch
 from torch import Tensor
 from transformers.models.t5.configuration_t5 import T5Config
 
-from dlmkit.models import DiffusionLMModel, elf_config, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, elf_config, mdlm_config
 from dlmkit.training import (
-    DiffusionLMCollator,
-    DiffusionLMModule,
+    DiffusionLanguageModelCollator,
+    DiffusionLanguageModule,
     Muon,
     derive_seed,
 )
@@ -29,13 +29,13 @@ TINY_T5 = T5Config(
 )  # fmt: skip
 
 
-def mdlm(dropout: float = 0.0, seed: int = 0) -> DiffusionLMModel:
+def mdlm(dropout: float = 0.0, seed: int = 0) -> DiffusionLanguageModel:
     torch.manual_seed(seed)
     config = mdlm_config(vocab_size=VOCAB, dropout=dropout, cond_dim=16, **SIZES)
-    return DiffusionLMModel(config)
+    return DiffusionLanguageModel(config)
 
 
-def elf(seed: int = 0) -> DiffusionLMModel:
+def elf(seed: int = 0) -> DiffusionLanguageModel:
     torch.manual_seed(seed)
     config = elf_config(
         encoder=TINY_T5,
@@ -45,7 +45,7 @@ def elf(seed: int = 0) -> DiffusionLMModel:
         bottleneck_dim=4,
         **SIZES,
     )
-    return DiffusionLMModel(config)
+    return DiffusionLanguageModel(config)
 
 
 def sequences(count: int = 8, length: int = 12) -> Tensor:
@@ -68,7 +68,7 @@ def same(a: dict[str, Tensor], b: dict[str, Tensor]) -> bool:
     return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
 
 
-def mean_loss(model: DiffusionLMModel, ids: Tensor) -> float:
+def mean_loss(model: DiffusionLanguageModel, ids: Tensor) -> float:
     model.eval()
     with torch.no_grad():
         losses = [
@@ -85,7 +85,7 @@ def test_training_lowers_the_loss(
     before = mean_loss(model, sequences())
     trainer = make_trainer(max_steps=60)
     trainer.fit(
-        DiffusionLMModule(model, learning_rate=3e-3),
+        DiffusionLanguageModule(model, learning_rate=3e-3),
         make_loader(batches(60)),
         make_loader(batches(1)),
     )
@@ -111,7 +111,7 @@ def fit(
     else:
         options.update(val_check_interval=validate_every, check_val_every_n_epoch=None)
     make_trainer(**options).fit(
-        DiffusionLMModule(model, seed=seed, learning_rate=1e-2),
+        DiffusionLanguageModule(model, seed=seed, learning_rate=1e-2),
         make_loader(batches(steps * 2)),
         make_loader(batches(2)),
     )
@@ -140,7 +140,7 @@ class _Recording(torch.nn.Module):
     """Wraps a model and records the seed of each generator it is called with,
     and the first number drawn from the default generator."""
 
-    def __init__(self, model: DiffusionLMModel) -> None:
+    def __init__(self, model: DiffusionLanguageModel) -> None:
         super().__init__()
         self.model = model
         self.seeds: list[int] = []
@@ -158,7 +158,7 @@ def test_each_step_draws_from_the_seeds_of_its_step_and_micro_batch(
     recording = _Recording(mdlm())
     before = torch.random.get_rng_state()
     make_trainer(max_steps=2, accumulate_grad_batches=2, limit_val_batches=0).fit(
-        DiffusionLMModule(recording, seed=5),
+        DiffusionLanguageModule(recording, seed=5),
         make_loader(batches(4)),
         make_loader(batches(1)),
     )
@@ -193,7 +193,7 @@ def test_without_a_seed_the_steps_draw_from_the_default_generators(
             return self.model(**kwargs)
 
     make_trainer(max_steps=1, limit_val_batches=0).fit(
-        DiffusionLMModule(Spy(), seed=None),
+        DiffusionLanguageModule(Spy(), seed=None),
         make_loader(batches(1)),
         make_loader(batches(1)),
     )
@@ -210,12 +210,14 @@ def test_the_rank_is_part_of_the_seed() -> None:
 def test_seeded_validation_is_a_function_of_the_weights(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    module = DiffusionLMModule(mdlm(), val_seed=1)
+    module = DiffusionLanguageModule(mdlm(), val_seed=1)
     trainer = make_trainer()
     first = trainer.validate(module, make_loader(batches(2)), verbose=False)
     second = trainer.validate(module, make_loader(batches(2)), verbose=False)
     other = make_trainer().validate(
-        DiffusionLMModule(mdlm(), val_seed=2), make_loader(batches(2)), verbose=False
+        DiffusionLanguageModule(mdlm(), val_seed=2),
+        make_loader(batches(2)),
+        verbose=False,
     )
     assert first == second
     assert first[0]["val/loss"] != other[0]["val/loss"]
@@ -227,10 +229,10 @@ def test_fit_puts_a_loaded_model_in_training_mode(
     make_loader: Callable[..., Any],
 ) -> None:
     mdlm(dropout=0.1).save_pretrained(tmp_path / "model")
-    model = DiffusionLMModel.from_pretrained(tmp_path / "model")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path / "model")
     assert not model.training
     make_trainer(max_steps=1, limit_val_batches=0).fit(
-        DiffusionLMModule(model), make_loader(batches(1)), make_loader(batches(1))
+        DiffusionLanguageModule(model), make_loader(batches(1)), make_loader(batches(1))
     )
     assert all(module.training for module in model.modules())
 
@@ -240,14 +242,16 @@ def test_metrics_are_logged(
 ) -> None:
     trainer = make_trainer(max_steps=1, limit_val_batches=0)
     trainer.fit(
-        DiffusionLMModule(mdlm()), make_loader(batches(1)), make_loader(batches(1))
+        DiffusionLanguageModule(mdlm()),
+        make_loader(batches(1)),
+        make_loader(batches(1)),
     )
     assert "train/loss" in trainer.logged_metrics
     assert len(trainer.logged_metrics) > 1
 
 
 def test_a_batch_must_be_a_mapping() -> None:
-    module = DiffusionLMModule(mdlm())
+    module = DiffusionLanguageModule(mdlm())
     with pytest.raises(TypeError, match="mapping"):
         module._step(sequences(), "train", None)  # ty: ignore[invalid-argument-type]
 
@@ -276,7 +280,7 @@ def test_warmup(
 ) -> None:
     rates = _LearningRates()
     make_trainer(max_steps=6, limit_val_batches=0, callbacks=[rates]).fit(
-        DiffusionLMModule(
+        DiffusionLanguageModule(
             mdlm(), learning_rate=1.0, warmup_steps=4, warmup_offset=offset
         ),
         make_loader(batches(6)),
@@ -290,7 +294,7 @@ def test_warmup(
 def test_adamw_trains_only_the_trainable_parameters() -> None:
     model = mdlm()
     model.network.get_input_embeddings().requires_grad_(False)
-    optimizer = DiffusionLMModule(model, weight_decay=0.1).configure_optimizers()
+    optimizer = DiffusionLanguageModule(model, weight_decay=0.1).configure_optimizers()
     assert isinstance(optimizer, torch.optim.AdamW)
     (group,) = optimizer.param_groups
     trainable = [p for p in model.parameters() if p.requires_grad]
@@ -313,12 +317,12 @@ def test_adamw_trains_only_the_trainable_parameters() -> None:
 )
 def test_invalid_settings_are_rejected(options: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        DiffusionLMModule(mdlm(), **options)
+        DiffusionLanguageModule(mdlm(), **options)
 
 
 def test_seeds_must_be_integers() -> None:
     with pytest.raises(TypeError, match="seed"):
-        DiffusionLMModule(mdlm(), seed=1.5)  # ty: ignore[invalid-argument-type]
+        DiffusionLanguageModule(mdlm(), seed=1.5)  # ty: ignore[invalid-argument-type]
 
 
 def test_muon_trains_the_elf_preset(
@@ -327,7 +331,7 @@ def test_muon_trains_the_elf_preset(
     # ELF's preset trains with Muon on the Linear weights and Adam on the rest,
     # clipped inside the optimizer; the frozen encoder is left out.
     model = elf()
-    module = DiffusionLMModule(
+    module = DiffusionLanguageModule(
         model, optimizer="muon", learning_rate=1e-3, max_grad_norm=1.0
     )
     optimizer = module.configure_optimizers()
@@ -355,7 +359,7 @@ def test_muon_trains_the_elf_preset(
 def test_muon_refuses_the_trainers_clipping(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    module = DiffusionLMModule(elf(), optimizer="muon")
+    module = DiffusionLanguageModule(elf(), optimizer="muon")
     with pytest.raises(ValueError, match="gradient_clip_val"):
         make_trainer(max_steps=1, gradient_clip_val=1.0, limit_val_batches=0).fit(
             module, make_loader(batches(1)), make_loader(batches(1))
@@ -372,7 +376,7 @@ def test_a_bf16_step_without_autocast(
     options: dict[str, Any] = (
         {} if name == "mdlm" else {"optimizer": "muon", "max_grad_norm": 1.0}
     )
-    module = DiffusionLMModule(model, learning_rate=1e-3, **options)
+    module = DiffusionLanguageModule(model, learning_rate=1e-3, **options)
     before = state(model.network)
     trainer = make_trainer(max_steps=2, precision="bf16-true", limit_val_batches=0)
     trainer.fit(module, make_loader(batches(2)), make_loader(batches(1)))
@@ -385,7 +389,7 @@ def test_a_bf16_step_without_autocast(
 def test_prompt_completion_batches_keep_the_prompt_clean(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    collate = DiffusionLMCollator(pad_token_id=0)
+    collate = DiffusionLanguageModelCollator(pad_token_id=0)
     examples = [
         {"prompt_ids": [5, 6, 7], "completion_ids": [8, 9, 10, 11]},
         {"prompt_ids": [1, 2], "completion_ids": [3]},
@@ -402,7 +406,9 @@ def test_prompt_completion_batches_keep_the_prompt_clean(
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(model, "predict", recording)
         make_trainer(max_steps=3, limit_val_batches=0).fit(
-            DiffusionLMModule(model), make_loader([batch] * 3), make_loader([batch])
+            DiffusionLanguageModule(model),
+            make_loader([batch] * 3),
+            make_loader([batch]),
         )
     assert len(seen) == 3
     context = (batch["labels"] == -100) & batch["attention_mask"].bool()
@@ -481,7 +487,7 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
             limit_val_batches=0,
             default_root_dir=tmp_path,
         )
-        module = DiffusionLMModule(
+        module = DiffusionLanguageModule(
             mdlm(dropout=0.1), seed=11, learning_rate=1e-2, warmup_steps=3
         )
         trainer.fit(
@@ -534,7 +540,9 @@ def test_accumulated_micro_batches_average_their_means(
         limit_val_batches=0,
         callbacks=[gradients],
     ).fit(
-        DiffusionLMModule(mdlm(), seed=2), make_loader([few, many]), make_loader([few])
+        DiffusionLanguageModule(mdlm(), seed=2),
+        make_loader([few, many]),
+        make_loader([few]),
     )
 
     local = []

@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.samplers import (
     ConfidenceUnmaskingSampler,
     GaussianAncestralSampler,
@@ -28,9 +28,9 @@ VALID = torch.tensor([[1, 1, 1], [0, 1, 1], [0, 0, 1]])
 SEQ_LEN = 8
 
 
-def _model() -> DiffusionLMModel:
+def _model() -> DiffusionLanguageModel:
     torch.manual_seed(0)
-    return DiffusionLMModel(
+    return DiffusionLanguageModel(
         mdlm_config(vocab_size=VOCAB, hidden_size=32, num_layers=2, num_heads=2)
     ).eval()
 
@@ -47,7 +47,7 @@ SAMPLERS = {
 }
 
 
-def _recording(model: DiffusionLMModel) -> list[DiffusionState]:
+def _recording(model: DiffusionLanguageModel) -> list[DiffusionState]:
     states: list[DiffusionState] = []
     predict = model.predict
 
@@ -210,10 +210,10 @@ def test_the_generic_loop_refuses_a_mask_that_does_not_fit_the_state() -> None:
 
 
 def test_the_generic_loop_exposes_its_schedulers_declarations() -> None:
-    from dlmkit.models import DiffusionLMModel, llada_config
+    from dlmkit.models import DiffusionLanguageModel, llada_config
     from dlmkit.samplers import LLaDASampler
 
-    model = DiffusionLMModel(
+    model = DiffusionLanguageModel(
         llada_config(
             vocab_size=VOCAB,
             hidden_size=32,

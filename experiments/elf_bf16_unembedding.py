@@ -36,7 +36,7 @@ from torch import Tensor
 from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit.models import (
-    DiffusionLMModel,
+    DiffusionLanguageModel,
     ELFRepresentation,
     elf_config,
     load_published,
@@ -58,7 +58,7 @@ FLOAT32_PARAMETERS = (
 )
 
 
-def variants(model: DiffusionLMModel) -> dict[str, DiffusionLMModel]:
+def variants(model: DiffusionLanguageModel) -> dict[str, DiffusionLanguageModel]:
     reference = model.float().eval()
     bf16 = copy.deepcopy(reference).to(torch.bfloat16)
     mixed = copy.deepcopy(bf16)
@@ -74,7 +74,7 @@ def variants(model: DiffusionLMModel) -> dict[str, DiffusionLMModel]:
 
 
 @torch.no_grad()
-def tokens(model: DiffusionLMModel, x: Tensor, mask: Tensor) -> Tensor:
+def tokens(model: DiffusionLanguageModel, x: Tensor, mask: Tensor) -> Tensor:
     batch = x.shape[0]
     out = model.network(
         latents=x,
@@ -90,7 +90,7 @@ def tokens(model: DiffusionLMModel, x: Tensor, mask: Tensor) -> Tensor:
     return logits.argmax(-1)
 
 
-def compare(model: DiffusionLMModel, ids: Tensor, mask: Tensor) -> dict[str, Any]:
+def compare(model: DiffusionLanguageModel, ids: Tensor, mask: Tensor) -> dict[str, Any]:
     models = variants(model)
     representation = models["float32"].representation
     assert isinstance(representation, ELFRepresentation)
@@ -128,7 +128,7 @@ def tiny() -> dict[str, Any]:
         vocab_size=64, d_model=16, d_kv=4, d_ff=32, num_layers=2, num_heads=4,
         dropout_rate=0.0,
     )  # fmt: skip
-    model = DiffusionLMModel(
+    model = DiffusionLanguageModel(
         elf_config(
             encoder=encoder,
             allow_random_encoder=True,

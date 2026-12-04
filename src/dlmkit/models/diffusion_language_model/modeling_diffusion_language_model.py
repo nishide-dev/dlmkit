@@ -17,16 +17,17 @@ from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
 from dlmkit.models._saving import OwnNamesOnSave
-from dlmkit.models.diffusion_lm.configuration_diffusion_lm import (
-    COMPONENTS,
-    DiffusionLMConfig,
-)
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import HasInterpolatingMarginal, check_components, unsatisfied
 from dlmkit.registry import from_config, to_config
 from dlmkit.types import DiffusionState, Prediction
+
+from .configuration_diffusion_language_model import (
+    COMPONENTS,
+    DiffusionLanguageModelConfig,
+)
 
 _KINDS: dict[str, type] = {
     "process": GenerativeProcess,
@@ -39,8 +40,8 @@ IGNORE_INDEX = -100
 
 
 @dataclass
-class DiffusionLMOutput(ModelOutput):
-    """The output of :class:`DiffusionLMModel`.
+class DiffusionLanguageModelOutput(ModelOutput):
+    """The output of :class:`DiffusionLanguageModel`.
 
     In training (``forward`` with clean sequences), ``loss`` and ``metrics``;
     in prediction (``forward`` with ``timesteps``), the fields of the
@@ -160,10 +161,10 @@ def check_assembly(
         )
 
 
-class DiffusionLMModel(OwnNamesOnSave):
+class DiffusionLanguageModel(OwnNamesOnSave):
     """A diffusion language model composed of a process, a network, a
     parameterization, an objective and an optional representation, as one
-    ``PreTrainedModel`` with one configuration (:class:`DiffusionLMConfig`).
+    ``PreTrainedModel`` with one configuration (:class:`DiffusionLanguageModelConfig`).
 
     ``__init__`` rebuilds every part from the configuration: the network and
     the representation (``PreTrainedModel``s, children ``network`` and
@@ -188,8 +189,8 @@ class DiffusionLMModel(OwnNamesOnSave):
     The components are read-only attributes: assign them with :meth:`swap`.
     """
 
-    config_class = DiffusionLMConfig
-    config: DiffusionLMConfig
+    config_class = DiffusionLanguageModelConfig
+    config: DiffusionLanguageModelConfig
     main_input_name = "input_ids"
     # transformers' Trainer passes `num_items_in_batch` to a forward that takes
     # **kwargs when the batch has labels; the extra keywords of this forward
@@ -204,13 +205,15 @@ class DiffusionLMModel(OwnNamesOnSave):
     parameterization: Parameterization
     objective: Objective
 
-    def __init__(self, config: DiffusionLMConfig) -> None:
+    def __init__(self, config: DiffusionLanguageModelConfig) -> None:
         super().__init__(config)
         if config.network is None:
-            raise ValueError("DiffusionLMConfig has no network")
+            raise ValueError("DiffusionLanguageModelConfig has no network")
         missing = [name for name in COMPONENTS if getattr(config, name) is None]
         if missing:
-            raise ValueError(f"DiffusionLMConfig has no {', '.join(missing)}")
+            raise ValueError(
+                f"DiffusionLanguageModelConfig has no {', '.join(missing)}"
+            )
         dtype = torch.get_default_dtype()
         self.network = AutoModel.from_config(config.network, dtype=dtype)
         # One configuration object for the nested model and the composed one,
@@ -452,7 +455,7 @@ class DiffusionLMModel(OwnNamesOnSave):
         timesteps: Tensor | None = None,
         latents: Tensor | None = None,
         **state_fields: Tensor,
-    ) -> DiffusionLMOutput:
+    ) -> DiffusionLanguageModelOutput:
         """The loss on clean sequences, or the prediction for a noisy state.
 
         Training (no ``timesteps``). Three kinds of position:
@@ -541,7 +544,7 @@ class DiffusionLMModel(OwnNamesOnSave):
             out = self.objective(
                 self, clean, mask, generator=generator, target_mask=target_mask
             )
-        return DiffusionLMOutput(loss=out.loss, metrics=out.metrics)
+        return DiffusionLanguageModelOutput(loss=out.loss, metrics=out.metrics)
 
     def _prediction(
         self,
@@ -550,7 +553,7 @@ class DiffusionLMModel(OwnNamesOnSave):
         timesteps: Tensor,
         mask: Tensor | None,
         state_fields: dict[str, Tensor],
-    ) -> DiffusionLMOutput:
+    ) -> DiffusionLanguageModelOutput:
         network = self.network
         reads_tokens = getattr(network, "reads_tokens", True)
         x = input_ids if reads_tokens else latents
@@ -560,7 +563,7 @@ class DiffusionLMModel(OwnNamesOnSave):
         state_type = getattr(network, "state_type", DiffusionState)
         state = state_type(x=x, t=timesteps, attention_mask=mask, **state_fields)
         prediction = self.predict(state)
-        return DiffusionLMOutput(
+        return DiffusionLanguageModelOutput(
             log_probs=prediction.log_probs,
             x0=prediction.x0,
             log_score=prediction.log_score,

@@ -14,8 +14,8 @@ import torch
 
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionLMConfig,
-    DiffusionLMModel,
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     EmbeddingRepresentationConfig,
     TransformerConfig,
     convert_legacy_state_dict,
@@ -62,8 +62,8 @@ def _transformer(**ends: Any) -> TransformerConfig:
     return TransformerConfig(**ends, **SIZES)
 
 
-def _uniform(network: Any) -> DiffusionLMConfig:
-    return DiffusionLMConfig(
+def _uniform(network: Any) -> DiffusionLanguageModelConfig:
+    return DiffusionLanguageModelConfig(
         network=network,
         process=UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), VOCAB),
         parameterization=SoftmaxParameterization(),
@@ -72,7 +72,7 @@ def _uniform(network: Any) -> DiffusionLMConfig:
 
 
 def _gaussian(network: Any, schedule: Any, parameterization: Any, objective: Any):
-    return DiffusionLMConfig(
+    return DiffusionLanguageModelConfig(
         network=network,
         representation=EmbeddingRepresentationConfig(VOCAB, 8),
         process=GaussianDiffusion(schedule),
@@ -83,7 +83,7 @@ def _gaussian(network: Any, schedule: Any, parameterization: Any, objective: Any
 
 # How the earlier implementation built each case (case.json, "build"), in the
 # new API.
-CASES: dict[str, Callable[[], DiffusionLMConfig]] = {
+CASES: dict[str, Callable[[], DiffusionLanguageModelConfig]] = {
     "mdlm_ddit": lambda: mdlm_config(vocab_size=VOCAB, **SIZES, dropout=0.0),
     "mdlm_ddit_time": lambda: mdlm_config(network=_ddit(True, vocab_size=VOCAB)),
     "mdlm_transformer": lambda: mdlm_config(network=_transformer(vocab_size=VOCAB)),
@@ -125,10 +125,10 @@ CASES: dict[str, Callable[[], DiffusionLMConfig]] = {
 }
 
 
-def golden_model(case: GoldenCase) -> DiffusionLMModel:
+def golden_model(case: GoldenCase) -> DiffusionLanguageModel:
     """The model of a tiny case, with its recorded weights, in eval mode."""
     torch.manual_seed(0)
-    model = DiffusionLMModel(CASES[case.name]())
+    model = DiffusionLanguageModel(CASES[case.name]())
     model.load_state_dict(convert_legacy_state_dict(case.state_dict), strict=True)
     return model.eval()
 
@@ -171,7 +171,7 @@ def _weights(name: str) -> Path:
     return path
 
 
-def published_model(name: str) -> DiffusionLMModel:
+def published_model(name: str) -> DiffusionLanguageModel:
     """The published model ``name``, read from ``DLMKIT_PUBLISHED_WEIGHTS``
     (the test is skipped without it)."""
     path = _weights(name)

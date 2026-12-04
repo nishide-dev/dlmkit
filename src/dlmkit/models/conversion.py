@@ -24,8 +24,10 @@ from safetensors.torch import load_file
 from torch import Tensor
 from transformers import PreTrainedConfig
 
-from dlmkit.models.diffusion_lm.configuration_diffusion_lm import DiffusionLMConfig
-from dlmkit.models.diffusion_lm.modeling_diffusion_lm import DiffusionLMModel
+from dlmkit.models.diffusion_language_model import (
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
+)
 from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.elf.modeling_elf import ELFRepresentation
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
@@ -35,7 +37,7 @@ _LEGACY_PREFIXES = {"denoiser.": "network.", "representation.": "representation.
 
 def convert_legacy_state_dict(state_dict: Mapping[str, Tensor]) -> dict[str, Tensor]:
     """The state dict of an earlier-implementation model (DLMKit v0.5.0) under
-    the names of :class:`~dlmkit.models.DiffusionLMModel`.
+    the names of :class:`~dlmkit.models.DiffusionLanguageModel`.
 
     The networks keep the earlier modules' names, so only the prefixes
     change: ``denoiser.`` becomes ``network.``, and ``representation.`` stays.
@@ -145,8 +147,8 @@ def _elf_key(key: str) -> tuple[str, bool]:
 @dataclass(frozen=True)
 class _Published:
     filename: str
-    config: Callable[[], DiffusionLMConfig]
-    convert: Callable[[dict[str, Any], DiffusionLMConfig], dict[str, Tensor]]
+    config: Callable[[], DiffusionLanguageModelConfig]
+    convert: Callable[[dict[str, Any], DiffusionLanguageModelConfig], dict[str, Tensor]]
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -160,10 +162,12 @@ def _read(path: Path) -> dict[str, Any]:
 
 def _convert_ddit(
     prefix: str, scalars: tuple[str, ...] = ()
-) -> Callable[[dict[str, Any], DiffusionLMConfig], dict[str, Tensor]]:
+) -> Callable[[dict[str, Any], DiffusionLanguageModelConfig], dict[str, Tensor]]:
     rename = _ddit_key(prefix)
 
-    def convert(source: dict[str, Any], config: DiffusionLMConfig) -> dict[str, Tensor]:
+    def convert(
+        source: dict[str, Any], config: DiffusionLanguageModelConfig
+    ) -> dict[str, Tensor]:
         network = config.network
         assert network is not None
         head_dim = network.hidden_size // network.num_heads
@@ -182,7 +186,7 @@ def _convert_ddit(
 
 
 def _convert_elf(
-    source: dict[str, Any], config: DiffusionLMConfig
+    source: dict[str, Any], config: DiffusionLanguageModelConfig
 ) -> dict[str, Tensor]:
     del config
     weights = source.get(_ELF_AVERAGE)
@@ -197,19 +201,19 @@ def _convert_elf(
     return converted
 
 
-def _mdlm() -> DiffusionLMConfig:
+def _mdlm() -> DiffusionLanguageModelConfig:
     from dlmkit.models.presets import mdlm_config
 
     return mdlm_config()
 
 
-def _sedd() -> DiffusionLMConfig:
+def _sedd() -> DiffusionLanguageModelConfig:
     from dlmkit.models.presets import sedd_config
 
     return sedd_config()
 
 
-def _elf() -> DiffusionLMConfig:
+def _elf() -> DiffusionLanguageModelConfig:
     from dlmkit.models.presets import elf_config
 
     return elf_config()
@@ -533,19 +537,19 @@ class PublishedPort:
     repository: str
     revision: str
     network_config: Callable[[Mapping[str, Any]], PreTrainedConfig]
-    preset: Callable[..., DiffusionLMConfig]
+    preset: Callable[..., DiffusionLanguageModelConfig]
     key_mapping: Mapping[str, str]
     tokenizer_class: str
 
 
-def _llada_preset(network: PreTrainedConfig) -> DiffusionLMConfig:
+def _llada_preset(network: PreTrainedConfig) -> DiffusionLanguageModelConfig:
     from dlmkit.models.presets import llada_config
 
     assert isinstance(network, LLaDAConfig)
     return llada_config(network=network)
 
 
-def _dream_preset(network: PreTrainedConfig) -> DiffusionLMConfig:
+def _dream_preset(network: PreTrainedConfig) -> DiffusionLanguageModelConfig:
     from dlmkit.models.presets import dream_config
 
     assert isinstance(network, DreamConfig)
@@ -609,7 +613,7 @@ _FILE_OPTIONS = (
 
 def _load_port(
     name: str, weights: str | os.PathLike[str] | None, options: dict[str, Any]
-) -> tuple[DiffusionLMModel, dict[str, Any]]:
+) -> tuple[DiffusionLanguageModel, dict[str, Any]]:
     spec = PORTS[name]
     if weights is None:
         source = spec.repository
@@ -623,7 +627,7 @@ def _load_port(
     # then the composed model's prefix.
     key_mapping = {**spec.key_mapping, **_NETWORK_PREFIX}
     options.setdefault("use_safetensors", True)
-    model, info = DiffusionLMModel.from_pretrained(
+    model, info = DiffusionLanguageModel.from_pretrained(
         source,
         config=config,
         key_mapping=key_mapping,
@@ -650,7 +654,7 @@ def load_published(
     encoder: str | os.PathLike[str] | None = None,
     output_loading_info: Literal[False] = False,
     **options: Any,
-) -> DiffusionLMModel: ...
+) -> DiffusionLanguageModel: ...
 
 
 @overload
@@ -661,7 +665,7 @@ def load_published(
     encoder: str | os.PathLike[str] | None = None,
     output_loading_info: Literal[True],
     **options: Any,
-) -> tuple[DiffusionLMModel, dict[str, Any]]: ...
+) -> tuple[DiffusionLanguageModel, dict[str, Any]]: ...
 
 
 def load_published(
@@ -671,7 +675,7 @@ def load_published(
     encoder: str | os.PathLike[str] | None = None,
     output_loading_info: bool = False,
     **options: Any,
-) -> DiffusionLMModel | tuple[DiffusionLMModel, dict[str, Any]]:
+) -> DiffusionLanguageModel | tuple[DiffusionLanguageModel, dict[str, Any]]:
     """Read a published checkpoint into a DLMKit model.
 
     The names fall into two groups with different contracts:
@@ -693,7 +697,7 @@ def load_published(
     model (a referenced encoder aside) receives exactly one tensor of its
     shape, and every tensor of the checkpoint is used or dropped by the rule
     below. ``save_pretrained`` then writes DLMKit's names, and the saved
-    model is read back with ``DiffusionLMModel.from_pretrained`` alone.
+    model is read back with ``DiffusionLanguageModel.from_pretrained`` alone.
 
     **Validated methods** (the earlier implementation's outputs are
     reproduced; ``weights`` is required; the model is returned in eval mode on
@@ -723,7 +727,7 @@ def load_published(
     configuration (options the port does not support are refused), the
     preset (:func:`~dlmkit.models.llada_config`,
     :func:`~dlmkit.models.dream_config`) is built around it, and the
-    safetensors are read by ``DiffusionLMModel.from_pretrained`` with the
+    safetensors are read by ``DiffusionLanguageModel.from_pretrained`` with the
     port's renaming (``key_mapping``); the publishers' code is never run and
     nothing is read with pickle. ``options`` go to ``from_pretrained``:
     ``dtype`` (``torch.bfloat16``, the published precision, or ``"auto"``;
@@ -762,7 +766,7 @@ def load_published(
             is refused). Refused for the other names.
         **options: For ``"elf-b"``, passed to ``T5EncoderModel.from_pretrained``
             (``local_files_only``, ...); for the ports, passed to
-            ``DiffusionLMModel.from_pretrained``; refused for the others.
+            ``DiffusionLanguageModel.from_pretrained``; refused for the others.
 
     Returns:
         The model, or for a port with ``output_loading_info=True`` the model
@@ -801,7 +805,7 @@ def load_published(
     if path.is_dir():
         path = path / spec.filename
     config = spec.config()
-    model = DiffusionLMModel(config)
+    model = DiffusionLanguageModel(config)
     converted = spec.convert(_read(path), config)
     expected = set(model.state_dict()) - set(model._keys_to_ignore_on_save or ())
     missing = sorted(expected - set(converted))

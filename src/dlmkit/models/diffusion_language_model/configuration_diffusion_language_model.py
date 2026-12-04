@@ -8,11 +8,12 @@ from transformers import AutoConfig, PreTrainedConfig
 from dlmkit.registry import JSONValue, to_config
 
 TIME_INPUTS = ("t", "total_noise")
-"""What the network may be conditioned on (``DiffusionLMConfig.time_input``)."""
+"""What the network may be conditioned on
+(``DiffusionLanguageModelConfig.time_input``)."""
 
 COMPONENTS = ("process", "parameterization", "objective")
 """The components without weights that the configuration holds by registry
-configuration, and that ``DiffusionLMModel.swap`` replaces."""
+configuration, and that ``DiffusionLanguageModel.swap`` replaces."""
 
 
 def _model_config(value: object, name: str) -> PreTrainedConfig | None:
@@ -40,8 +41,8 @@ def _component_config(value: object, name: str) -> dict[str, JSONValue] | None:
     return to_config(value)
 
 
-class DiffusionLMConfig(PreTrainedConfig):
-    """The configuration of :class:`~dlmkit.models.DiffusionLMModel`: one
+class DiffusionLanguageModelConfig(PreTrainedConfig):
+    """The configuration of :class:`~dlmkit.models.DiffusionLanguageModel`: one
     ``config.json`` for the whole composed model.
 
     The parts that hold weights are nested model configurations (each a
@@ -50,7 +51,7 @@ class DiffusionLMConfig(PreTrainedConfig):
     **arguments}``, see :mod:`dlmkit.registry`)::
 
         {
-          "model_type": "dlmkit_diffusion_lm",
+          "model_type": "dlmkit_diffusion_language_model",
           "network": {"model_type": "dlmkit_ddit", "hidden_size": 768, ...},
           "representation": null,
           "process": {"type": "masked", "mask_token_id": 50257,
@@ -92,7 +93,7 @@ class DiffusionLMConfig(PreTrainedConfig):
             dict.
     """
 
-    model_type = "dlmkit_diffusion_lm"
+    model_type = "dlmkit_diffusion_language_model"
     sub_configs = {"network": AutoConfig, "representation": AutoConfig}  # noqa: RUF012 - read by transformers as given
 
     def __init__(

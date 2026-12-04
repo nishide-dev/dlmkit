@@ -29,7 +29,7 @@ from dlmkit.evaluation import (
     sequence_unigram_entropy,
     task_class,
 )
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.samplers import (
@@ -201,7 +201,7 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
     # The plumbing with a real model and sampler: the grids are poor, but the
     # givens stay fixed and every metric is computed.
     torch.manual_seed(0)
-    model = DiffusionLMModel(
+    model = DiffusionLanguageModel(
         mdlm_config(
             vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
         )
@@ -222,7 +222,7 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
     for puzzle, row in zip(puzzles, result.tokens, strict=True):
         assert all(ch == "0" or int(ch) == t for ch, t in zip(puzzle, row, strict=True))
     assert result.conditions["nfe"] == 5
-    assert result.conditions["model"]["class"].endswith(".DiffusionLMModel")
+    assert result.conditions["model"]["class"].endswith(".DiffusionLanguageModel")
     assert len(result.conditions["model"]["config_sha256"]) == 64
     assert result.conditions["generator"]["initial_seed"] == 2
     again = evaluate(
@@ -406,7 +406,7 @@ def test_unconditional_generation_with_the_tiny_scorer(
     reduction: Literal["tokens", "samples"],
 ) -> None:
     torch.manual_seed(0)
-    model = DiffusionLMModel(
+    model = DiffusionLanguageModel(
         mdlm_config(vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     )
     scorer = _tiny_scorer()

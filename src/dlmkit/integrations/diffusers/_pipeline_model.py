@@ -55,7 +55,7 @@ class PipelineModel(nn.Module):
     DLMKit model has that call, and this wrapper is not meant for it.
 
     Args:
-        model: A composed model (``DiffusionLMModel`` or any model with
+        model: A composed model (``DiffusionLanguageModel`` or any model with
             ``process``, ``representation``, ``parameterization``,
             ``network`` and ``predict``).
         prediction: The prediction field returned as ``logits``: the field

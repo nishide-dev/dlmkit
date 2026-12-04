@@ -38,8 +38,8 @@ def _batch_size(batch: Mapping[str, Any]) -> int:
     raise ValueError("a batch needs input_ids or labels")
 
 
-class DiffusionLMModule(L.LightningModule):
-    """Train a :class:`~dlmkit.models.DiffusionLMModel` (or a PEFT model that
+class DiffusionLanguageModule(L.LightningModule):
+    """Train a :class:`~dlmkit.models.DiffusionLanguageModel` (or a PEFT model that
     wraps one) with Lightning.
 
     The module holds the model as its submodule ``model``. A step calls
@@ -48,7 +48,7 @@ class DiffusionLMModule(L.LightningModule):
     ``forward``, synchronise the gradients. A batch is a mapping of the
     model's training inputs: ``input_ids``, and optionally ``attention_mask``
     and ``labels`` (``-100`` marks context, as in transformers; see
-    :class:`~dlmkit.training.DiffusionLMCollator`). Each step logs the loss
+    :class:`~dlmkit.training.DiffusionLanguageModelCollator`). Each step logs the loss
     as ``<stage>/loss`` and every metric of the output as ``<stage>/<name>``
     (``stage`` is ``train`` or ``val``); a metric named ``loss`` is rejected.
     The loss of a step is the mean over its batch's target tokens; with
@@ -316,10 +316,11 @@ EMA_CHECKPOINT_KEY = "ema_state_dict"
 """Checkpoint key under which :class:`EMACallback` saves the averaged weights."""
 
 
-def _diffusion_module(pl_module: L.LightningModule) -> DiffusionLMModule:
-    if not isinstance(pl_module, DiffusionLMModule):
+def _diffusion_module(pl_module: L.LightningModule) -> DiffusionLanguageModule:
+    if not isinstance(pl_module, DiffusionLanguageModule):
         raise TypeError(
-            f"EMACallback requires a DiffusionLMModule, got {type(pl_module).__name__}"
+            "EMACallback requires a DiffusionLanguageModule, "
+            f"got {type(pl_module).__name__}"
         )
     return pl_module
 

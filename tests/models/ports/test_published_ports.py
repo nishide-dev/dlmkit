@@ -30,7 +30,7 @@ import torch
 import transformers
 from torch import Tensor
 
-from dlmkit.models import DiffusionLMModel, load_published
+from dlmkit.models import DiffusionLanguageModel, load_published
 from dlmkit.models.conversion import PORTS
 
 pytestmark = pytest.mark.published_ports
@@ -70,7 +70,9 @@ def one_thread() -> Iterator[None]:
         torch.set_num_threads(threads)
 
 
-def _compare(model: DiffusionLMModel, reference: dict[str, Any], device: str) -> None:
+def _compare(
+    model: DiffusionLanguageModel, reference: dict[str, Any], device: str
+) -> None:
     network = model.network
     # The references are the publishers' raw outputs; Dream's port shifts its
     # own to their positions, which is checked against the raw ones.
