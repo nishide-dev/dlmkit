@@ -126,8 +126,11 @@ def _value(node: ast.AST) -> int | float:
     # Python's arithmetic on the literals the allowed characters can form:
     # integers and decimals, + - * / // ** and parentheses; anything else
     # (a call such as "3(4)") is not an arithmetic expression.
-    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-        return node.value
+    if isinstance(node, ast.Constant):
+        value = node.value
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return value
+        raise ValueError("not a number")
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
         return _UNARY[type(node.op)](_value(node.operand))
     if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:

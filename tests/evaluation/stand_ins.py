@@ -20,23 +20,19 @@ class CharTokenizer:
     chat_template = "<u>{content}</u><a>"
 
     def apply_chat_template(
-        self,
-        messages: Sequence[dict[str, str]],
-        *,
-        add_generation_prompt: bool,
-        tokenize: bool,
+        self, messages: Sequence[dict[str, str]], /, **kwargs: object
     ) -> str:
-        assert add_generation_prompt and not tokenize
+        assert kwargs == {"add_generation_prompt": True, "tokenize": False}
         (message,) = messages
         assert message["role"] == "user"
         return f"<u>{message['content']}</u><a>"
 
-    def encode(self, text: str, *, add_special_tokens: bool) -> list[int]:
-        assert not add_special_tokens
+    def encode(self, text: str, /, **kwargs: object) -> list[int]:
+        assert kwargs == {"add_special_tokens": False}
         return [ord(ch) for ch in text]
 
-    def decode(self, ids: Sequence[int], *, skip_special_tokens: bool) -> str:
-        assert not skip_special_tokens
+    def decode(self, ids: Sequence[int], /, **kwargs: object) -> str:
+        assert kwargs == {"skip_special_tokens": False}
         return "".join(chr(i) for i in ids)
 
 

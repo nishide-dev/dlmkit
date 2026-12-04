@@ -116,23 +116,13 @@ def test_the_config_counts_middles_that_do_not_roundtrip() -> None:
     json.dumps(config)
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "error"),
-    [
-        ({"tokenization": ""}, ValueError),
-        ({"problems": [{"prompt": "x"}]}, ValueError),
-    ],
-)
-def test_invalid_tasks(kwargs: dict, error: type[Exception]) -> None:
-    arguments = {
-        "problems": PROBLEMS,
-        "encode": encode,
-        "decode": decode,
-        "tokenization": "characters",
-        **kwargs,
-    }
-    with pytest.raises(error):
-        HumanEvalInfilling(**arguments)
+def test_invalid_tasks() -> None:
+    with pytest.raises(ValueError, match="tokenization"):
+        HumanEvalInfilling(PROBLEMS, encode=encode, decode=decode, tokenization="")
+    with pytest.raises(ValueError, match="lacks"):
+        HumanEvalInfilling(
+            [{"prompt": "x"}], encode=encode, decode=decode, tokenization="characters"
+        )
 
 
 def test_an_empty_middle_is_refused_at_its_request() -> None:

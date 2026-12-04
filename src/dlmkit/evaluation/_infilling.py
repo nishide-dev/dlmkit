@@ -112,7 +112,7 @@ class HumanEvalInfilling(GenerationTask):
     ) -> None:
         if not isinstance(tokenization, str) or not tokenization.strip():
             raise ValueError("tokenization must describe encode and decode")
-        rows = []
+        rows: list[dict[str, Any]] = []
         for index, row in enumerate(list(problems)[:limit]):
             missing = {"prompt", "suffix", "canonical_solution"} - set(row)
             if missing:

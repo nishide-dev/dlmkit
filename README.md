@@ -63,8 +63,11 @@ Alpha. 0.1.0 is the first release
   a runner that records the metrics with their conditions (sampler, number
   of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
   generative perplexity, entropy, a likelihood bound for masked diffusion,
-  the rules for comparing with a published value, and Sudoku as
-  fixed-position infilling.
+  the rules for comparing with a published value, sweeps over sampler
+  settings with the generation budget (NFE) of each, and tasks tied to
+  named conventions: 9 x 9 Sudoku as fixed-position infilling, 4 x 4 Sudoku
+  and Countdown as zero-shot prompt completion (the d1 convention), and
+  HumanEval single-line infilling on a fixed canvas.
 - `dlmkit.data`: the packing conventions of MDLM, SEDD and ELF as pure
   functions; datasets are referenced by Hub id and revision, not distributed.
 - Two optional bridges: `dlmkit.integrations.diffusers` (extra `diffusers`)
