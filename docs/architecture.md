@@ -296,7 +296,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | サンプラー | 登録名 | 過程 | 予測 | 選択肢 |
 |---|---|---|---|---|
 | `MaskedAncestralSampler` | `masked_ancestral` | 吸収(`HasMaskingSchedule`) | `log_probs` | `time_grid`、`sampling_dtype`、`final_step`(`"reveal"` / `"argmax"`) |
-| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | 吸収(パラメータ化が `zero_mask_probability` を保証すること) | `log_probs` | `num_steps` |
+| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | 吸収(パラメータ化が `zero_mask_probability` を保証すること) | `log_probs` | `num_steps`、`confidence`(`"max_probability"` / `"margin"`) |
 | `InterpolatingAncestralSampler` | `interpolating_ancestral` | 吸収と一様(`HasInterpolatingMarginal`) | `log_probs` | `time_grid` |
 | `AnalyticScoreSampler` | `analytic_score` | 吸収と一様 | `log_score` | `time_grid`、`sampling_dtype`、`final_step`(`"to_zero"` / `"denoise"`) |
 | `GaussianAncestralSampler` | `gaussian_ancestral` | ガウス | `x0` | `time_grid`、`float64_posterior` |
@@ -311,6 +311,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 
 - `sampling_dtype` は、名前(`"float32"`、`"float64"`)で持つ。torch の dtype も受け付け、名前にして持つ。設定は JSON の値だけを持つためである。
 - `ConfidenceUnmaskingSampler` は、選んだ位置を明かしたと数えるので、マスクのトークンに確率を置かない予測を求める。パラメータ化が `guarantees` に `zero_mask_probability` を挙げなければ(SUBS は挙げる)、`IncompatibleComponentsError` で拒む。以前の実装は確かめていなかった。固定値の該当する組はどれも SUBS なので、記録した値は変わらない。
+- `ConfidenceUnmaskingSampler` の `confidence` は、明かす位置の順位の付け方である。`"max_probability"`(既定。以前の実装と同じ)は予測の分布の最大の確率、`"margin"` は上位2つの確率の差(Kim et al. (2025) の top probability と top probability margin)で、どちらも float32 で比べ、同点は `torch.topk` に任せる。規則は位置を選ぶだけで、トークンは同じく分布から引く。数独の公開値との比較のために足した(`docs/results/sudoku-validation.md`)。1ステップの形もこれを持ち、汎用のループで回した結果はループを持つ形とビット単位で一致する。
 - `fixed_first_token`(位置 0 のトークンを固定する選択肢)は、プロンプトに置き換えた。1トークンの接頭のプロンプトで同じ結果になる(固定値の `masked_float64` は、これで一致を確かめている)。
 - 呼び方は `sample(model, *, batch_size, seq_len, device, generator)` から上の形になり、`device` は省略できる。返り値は `SampleOutput(tokens, nfe)` から `SamplerOutput` になり、連続の手法の最後の状態を持つ。
 
@@ -515,6 +516,9 @@ DLMKit はデータセットを持たず、配布もしない。データは Hub
 | `tokenize_documents(tokenizer, texts)` | 特別なトークンを足さないトークン化(transformers のトークナイザーか `tokenizers.Tokenizer`)。手法が足すトークンは、詰め方の関数で足す |
 | `load_hub_dataset(repo_id, *, revision, split, **kwargs)` | `datasets.load_dataset` に、完全なコミットの id のリビジョンを必須にして渡す(extra `datasets`)。キャッシュ、ストリーミング、トークンなどは `datasets` のまま |
 | `DiffusionLanguageModelCollator(pad_token_id)` | 例を右に詰めて学習のバッチにする(8 節の「バッチと collator」)。`dlmkit.training.DiffusionLanguageModelCollator` としても引ける |
+| `sudoku_symmetry(puzzle, solution, *, generator=None)` | 数独の対称性(確率 1/2 の転置、帯と帯の中の行、柱と柱の中の列の並べ替え、数字の付け替え)を1つ引き、問題と解に同じものを当てる(Wang et al. (2025) の HRM の水増し)。各写像が行、列、箱を行、列、箱に写すことをテストが確かめるので、解けた盤は解けた盤に、与えられた数字は同じ数のまま写る |
+| `balanced_subset(ratings, count, *, edges=(0, 5, 20, 50), exclude=(), generator=None)` | 難しさの区間から同じ数ずつ引いた行の番号(足りない区間の分は残りから一様に)。既定の区間は、Helbling et al. (2026) が Sudoku-Extreme で使った `rating` の区間 |
+| `SudokuCollator(*, digit_token_ids, symmetry_probability=0.0, generator=None)` | 数独の例(`puzzle` と `solution`)を、解のトークンの `input_ids` と、与えられた数字を文脈(`-100`)にした `labels` にする。確率 `symmetry_probability` で `sudoku_symmetry` を当てる |
 
 ### 手法ごとの詰め方
 
@@ -637,7 +641,7 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 
 DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solutions`、解けた割合)を実装し、課題の名前を `sudoku_infilling` にした。依頼の形は Ye et al. と違う。Ye et al. は問題をプロンプトとして解をその後に生成するが、DLMKit は盤そのものをキャンバスにし、与えられた数字を固定して空のマスを生成する(拡散のモデルがそのまま扱える、位置を固定した穴埋めの形)。指標は、`solved`(数独の規則を満たし、与えられた数字を保つか。Ye et al. の「解けた割合」に当たる)、`exact_match`(参照の解と同じか。解が1つの問題では `solved` と同じ)、`cell_accuracy`(空のマスのうち参照の解の数字と同じものの割合)。数字のトークンは `digit_token_ids`(既定は数字 1〜9 が id 1〜9 の語彙)で読む。数字でないトークンがあれば、盤は解けていないとする。
 
-例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=...)`、extra `datasets`)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。Hub から読んだときは、リポジトリ、リビジョン、分割、列、読んだ行の数を、表から読んだときは列を、記録のデータの出所に書く(使った例の数と SHA-256 はいつも書く)。数字のトークンの id は整数でなければならない(`1.0` や `"1"` は `TypeError`)。DLMKit は数独のデータセットを固定しない。Park (2016) の Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
+空のマスは `0` のほか `.`(Sudoku-Extreme の慣習)でもよい。例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=..., rows=..., dataset_options=...)`、extra `datasets`。`rows` は使う行とその順、`dataset_options` は `datasets.load_dataset` に渡す。Sudoku-Extreme の CSV は、列の型を `features` で文字列にしないと、81 桁の解が整数として読まれてあふれる)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。Hub から読んだときは、リポジトリ、リビジョン、分割、列、読んだ行の数を、表から読んだときは列を、`rows` を渡したときは選んだ行の数とその JSON の SHA-256 を、記録のデータの出所に書く(使った例の数と SHA-256 はいつも書く)。数字のトークンの id は整数でなければならない(`1.0` や `"1"` は `TypeError`)。DLMKit は数独のデータセットを固定しない。Park (2016) の Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。Sudoku-Extreme(`sapientinc/sudoku-extreme`、Wang et al. (2025) の HRM が公開したもの。データセットのカードにライセンスの記載は無い)で、マスクの拡散のモデルを学習して公開値と比べた記録は [results/sudoku-validation.md](results/sudoku-validation.md) にある。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
 
 テストは、解を知っている代わりのモデル(見えているマスと合う解に確率をすべて置く)で、マスクの祖先サンプリングと確信度の unmasking を通して、すべての問題が解けること、与えられた数字が保たれること、記録が JSON にできることを確かめる。小さな乱数のモデルでも、流れが通り、与えられた数字が固定されたままであることを確かめる(結果は悪い)。
 

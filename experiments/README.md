@@ -19,3 +19,4 @@
 |---|---|---|
 | `elf_bf16_unembedding.py` | ELF の射影と頭を bf16 で計算することが、unembedding の選ぶトークンに与える影響(小さな乱数のモデルと、手元にあれば公開の ELF-B の重み) | `docs/results/elf-bf16-unembedding.json` |
 | `bitsandbytes_check.py` | bitsandbytes の 8 bit と 4 bit の読み込みと、4 bit の上の LoRA の1ステップ(GPU 1枚で手で動かす) | `docs/results/bitsandbytes-check.json` |
+| `sudoku_validation/`(`config.json`、`run.py`) | マスクの拡散のモデルを Sudoku-Extreme で学習し、公開値(Helbling et al., 2026 の表 1)と比べる。部分集合を引く、学習、評価、まとめの4つの命令(GPU 1枚) | `docs/results/sudoku-validation.md`、`docs/results/sudoku-validation/` |
