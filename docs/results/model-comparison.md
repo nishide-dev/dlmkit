@@ -41,8 +41,10 @@
 |---|---|---|---|---|---|---|---|
 | 4 × 4 の数独(`cell_accuracy`) | 128 | 256 | 64 | 10.45 | 11.7 | −1.25 | 再現した |
 | Countdown(`correct`) | 128 | 256 | 64 | 21.09 | 20.7 | +0.39 | 再現した |
+| 4 × 4 の数独(`cell_accuracy`) | 256 | 256 | 128 | 6.49 | 6.7 | −0.21 | 再現した |
+| Countdown(`correct`) | 256 | 256 | 128 | 21.09 | 19.5 | +1.59 | 再現した |
 
-数独の長さ 128 の値は `cell_accuracy` 0.1044921875(正答のマス / 空のマス)、`solved` 0.00390625(256 問のうち 1 問)、`answer_found` 1.0。Countdown の長さ 128 は `correct` 0.2109375(54 問)、`uses_numbers` 0.47265625。数独の 256 問のプロンプトは、LLaDA のトークナイザーで同じ長さになり、詰め物は無かった(`runner_padded_examples` 0)。Countdown では 183 問が詰め物を持った。
+数独の長さ 128 の値は `cell_accuracy` 0.1044921875(正答のマス / 空のマス)、`solved` 0.00390625(256 問のうち 1 問)、`answer_found` 1.0。Countdown の長さ 128 は `correct` 0.2109375(54 問)、`uses_numbers` 0.47265625。長さ 256 は、数独が `cell_accuracy` 0.06494140625、`solved` 0、`answer_found` 0.98046875、Countdown が `correct` 0.2109375(54 問。長さ 128 と同じ数だが、同じ問題かは比べていない)、`uses_numbers` 0.3984375。数独の 256 問のプロンプトは、LLaDA のトークナイザーで同じ長さになり、詰め物は無かった(`runner_padded_examples` 0)。Countdown では 183 問が詰め物を持った。
 
 ## 小さな無条件のモデル
 

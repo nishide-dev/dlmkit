@@ -384,15 +384,16 @@ def pad_id(context: Context) -> int:
 
 UNCONDITIONAL = (
     ("mdlm-owt", 128, 32),
-    ("sedd-small", 64, 16),
-    ("sedd-noeos-owt", 64, 16),
+    ("sedd-small", 32, 8),
+    ("sedd-noeos-owt", 32, 8),
     ("elf-b", 64, 32),
 )
 """The unconditional runs: model, samples, batch size. SEDD's analytic
-sampler holds float64 tensors of the batch, the length and the vocabulary
-(about 12 GiB at a batch of 32), so it runs in batches of 16; the SEDD and
-ELF runs take 64 samples to stay within an hour of one GPU (the mdlm-owt
-run took 51 minutes for 128)."""
+sampler holds several float64 tensors of the batch, the length and the
+vocabulary at once (6 GiB each at a batch of 16, which ran out of the 48 GiB
+of one GPU), so it runs in batches of 8 and takes 32 samples to stay within
+an hour of one GPU; ELF-B takes 64 (the mdlm-owt run took 51 minutes for
+128)."""
 
 DTYPES = {"float32": None, "float64": "float64"}
 """The sweep's sampling precisions: the preset's default (float32 draws) and
