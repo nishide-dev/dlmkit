@@ -84,9 +84,11 @@ class LLaDAAttention(nn.Module):
         else in ``x``'s dtype; returned in ``x``'s dtype."""
         work = x.float() if self.full_precision else x
         with torch.autocast(x.device.type, enabled=False):
-            sin, cos = sin.type_as(work), cos.type_as(work)
-            rotated = ((work * cos) + (_rotate_half(work) * sin)).to(work.dtype)
-        return rotated.type_as(x)
+            # x cos + rotate_half(x) sin, in the working dtype.
+            rotated = work * cos.to(work.dtype) + _rotate_half(work) * sin.to(
+                work.dtype
+            )
+        return rotated.to(x.dtype)
 
     def forward(
         self, hidden: Tensor, sin: Tensor, cos: Tensor, bias: Tensor | None
@@ -102,8 +104,9 @@ class LLaDAAttention(nn.Module):
         q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
         q, k = self.rotate(q, sin, cos), self.rotate(k, sin, cos)
         if bias is not None and bias.dtype != k.dtype:
-            bias = bias.to(k.dtype)
-            bias = bias.masked_fill(bias == float("-inf"), torch.finfo(k.dtype).min)
+            # float32's lowest value overflows to -inf in a narrower dtype;
+            # the bias is clamped to that dtype's lowest finite value instead.
+            bias = bias.to(k.dtype).clamp(min=torch.finfo(k.dtype).min)
         if self.num_key_value_heads != self.num_heads:
             repeats = self.num_heads // self.num_key_value_heads
             k = k.repeat_interleave(repeats, dim=1, output_size=self.num_heads)
@@ -253,9 +256,11 @@ class LLaDAModel(OwnNamesOnSave):
         valid = bool_mask(attention_mask)
         bias = None
         if valid is not None and not bool(valid.all()):
-            # A key bias [B, 1, 1, L], broadcast over the queries.
-            keys = valid.to(torch.float).view(batch, 1, 1, length)
-            bias = (1.0 - keys) * torch.finfo(torch.float).min
+            # A key bias [B, 1, 1, L], broadcast over the queries: 0 for a
+            # valid key, float32's lowest value for a padded one.
+            bias = torch.where(
+                valid.view(batch, 1, 1, length), 0.0, torch.finfo(torch.float).min
+            )
         for layer in self.model.layers:
             hidden = layer(hidden, sin, cos, bias)
         return NetworkOutput(logits=self.lm_head(self.model.norm(hidden)))
