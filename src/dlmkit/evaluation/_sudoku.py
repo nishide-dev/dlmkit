@@ -11,6 +11,8 @@ canvas is the grid itself, the givens are fixed and the empty cells are
 generated, which is the infilling form a diffusion model can take directly.
 """
 
+import hashlib
+import json
 import math
 import operator
 from collections.abc import Mapping, Sequence
@@ -130,7 +132,8 @@ class SudokuInfilling(GenerationTask):
       hold the reference digit.
 
     Args:
-        puzzles: 81-digit strings, ``0`` at an empty cell.
+        puzzles: 81-digit strings, ``0`` (or ``.``, the convention of
+            Sudoku-Extreme) at an empty cell.
         solutions: The solutions, 81 digits 1-9 each, or ``None``.
         digit_token_ids: The token ids of the digits 1 to 9, in order (by
             default 1 to 9, a vocabulary in which a digit is its own id).
@@ -152,7 +155,10 @@ class SudokuInfilling(GenerationTask):
     ) -> None:
         if isinstance(puzzles, str):
             raise TypeError("puzzles must be a sequence of strings, not a string")
-        puzzles = list(puzzles)[:limit]
+        puzzles = [
+            p.replace(".", "0") if isinstance(p, str) else p
+            for p in list(puzzles)[:limit]
+        ]
         if solutions is not None:
             if isinstance(solutions, str):
                 raise TypeError("solutions must be a sequence of strings, not a string")
@@ -191,17 +197,37 @@ class SudokuInfilling(GenerationTask):
         *,
         puzzle_column: str = "quizzes",
         solution_column: str | None = "solutions",
+        rows: Sequence[int] | None = None,
         **kwargs: Any,
     ) -> "SudokuInfilling":
         """The task on the rows of a table: a ``datasets.Dataset``, or any
         mapping of column names to sequences. The default column names are
-        those of the Kaggle set that Ye et al. use."""
-        solutions = None if solution_column is None else list(dataset[solution_column])
-        task = cls(list(dataset[puzzle_column]), solutions, **kwargs)
-        task._source = {
+        those of the Kaggle set that Ye et al. use; Sudoku-Extreme (Wang et
+        al., 2025) names them ``question`` and ``answer``.
+
+        ``rows`` chooses the rows, in that order (for example a fixed subset
+        of a large test split), before ``limit``; their number and the
+        SHA-256 of their JSON list go to the provenance.
+        """
+        source: dict[str, Any] = {
             "puzzle_column": puzzle_column,
             "solution_column": solution_column,
         }
+        columns = [puzzle_column] + (
+            [] if solution_column is None else [solution_column]
+        )
+        if rows is not None:
+            chosen = [operator.index(row) for row in rows]
+            if hasattr(dataset, "select"):
+                dataset = dataset.select(chosen)
+            else:
+                dataset = {c: [dataset[c][row] for row in chosen] for c in columns}
+            encoded = json.dumps(chosen, separators=(",", ":")).encode()
+            source["num_selected_rows"] = len(chosen)
+            source["selected_rows_sha256"] = hashlib.sha256(encoded).hexdigest()
+        solutions = None if solution_column is None else list(dataset[solution_column])
+        task = cls(list(dataset[puzzle_column]), solutions, **kwargs)
+        task._source = source
         return task
 
     @classmethod
@@ -213,6 +239,7 @@ class SudokuInfilling(GenerationTask):
         split: str,
         puzzle_column: str = "quizzes",
         solution_column: str | None = "solutions",
+        rows: Sequence[int] | None = None,
         **kwargs: Any,
     ) -> "SudokuInfilling":
         """The task on a split of a dataset on the Hugging Face Hub, read with
@@ -220,7 +247,18 @@ class SudokuInfilling(GenerationTask):
 
         DLMKit does not pin a Sudoku dataset: the caller names the repository,
         the revision (a commit id, so that the examples do not change) and the
-        split, and checks the dataset's licence. ``kwargs`` go to the task.
+        split, and checks the dataset's licence. ``rows`` chooses rows as in
+        :meth:`from_dataset`; ``kwargs`` go to the task. For example,
+        Sudoku-Extreme (``sapientinc/sudoku-extreme``, whose dataset card
+        declares no licence) at the commit DLMKit's validation used::
+
+            SudokuInfilling.from_hub(
+                "sapientinc/sudoku-extreme",
+                revision="58942f96baeb572ca3127e2a9e9c70f330783d6b",
+                split="test",
+                puzzle_column="question",
+                solution_column="answer",
+            )
         """
         from dlmkit.data import load_hub_dataset
 
@@ -229,14 +267,14 @@ class SudokuInfilling(GenerationTask):
             dataset,
             puzzle_column=puzzle_column,
             solution_column=solution_column,
+            rows=rows,
             **kwargs,
         )
         task._source = {
             "repo_id": repo_id,
             "revision": revision,
             "split": split,
-            "puzzle_column": puzzle_column,
-            "solution_column": solution_column,
+            **(task._source or {}),
             "num_rows": len(dataset[puzzle_column]),
         }
         return task

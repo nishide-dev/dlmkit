@@ -73,3 +73,31 @@ def test_sudoku_from_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     assert data["split"] == "test" and data["num_rows"] == 4
     assert data["puzzle_column"] == "quizzes" and data["solution_column"] == "solutions"
     assert data["num_examples"] == 3 and len(data["examples_sha256"]) == 64
+
+
+def test_sudoku_extreme_rows_from_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    import torch
+
+    puzzles, solutions = generate_sudoku(
+        4, blanks=10, generator=torch.Generator().manual_seed(0)
+    )
+    # The columns and the blank of Sudoku-Extreme (Wang et al., 2025).
+    local = datasets.Dataset.from_dict(
+        {
+            "question": [p.replace("0", ".") for p in puzzles],
+            "answer": solutions,
+            "rating": [0, 1, 2, 3],
+        }
+    )
+    monkeypatch.setattr(datasets, "load_dataset", lambda *a, **k: local)
+    task = SudokuInfilling.from_hub(
+        "org/sudoku",
+        revision=REVISION,
+        split="test",
+        puzzle_column="question",
+        solution_column="answer",
+        rows=[3, 0],
+    )
+    assert [e["puzzle"] for e in task.examples()] == [puzzles[3], puzzles[0]]
+    data = task.provenance()
+    assert data["num_rows"] == 4 and data["num_selected_rows"] == 2
