@@ -240,18 +240,18 @@ loss.backward()
 
 ```python
 from dlmkit.evaluation import (
+    MaskedLikelihoodBound,
     SudokuInfilling,
     evaluate,
     generate_sudoku,
-    masked_diffusion_nelbo,
 )
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 
-# A task: Sudoku as fixed-position infilling (the givens are fixed, the empty
-# cells generated). The runner records the metrics with the conditions: the
-# sampler's configuration, the number of model calls, the seed, the model and
-# the versions.
+# A generation task: Sudoku as fixed-position infilling (the givens are fixed,
+# the empty cells generated). The record holds the metrics with what produced
+# them: the data's hash, the sampler's configuration, the number of model
+# calls, the generator's seed and state, the model and the versions.
 puzzles, solutions = generate_sudoku(
     4, blanks=30, generator=torch.Generator().manual_seed(0)
 )
@@ -260,15 +260,16 @@ digits = DiffusionLMModel(
 )
 result = evaluate(
     digits,
-    MaskedAncestralSampler(LinearTimeGrid(8), final_step="argmax"),
     SudokuInfilling(puzzles, solutions),
+    sampler=MaskedAncestralSampler(LinearTimeGrid(8), final_step="argmax"),
     generator=torch.Generator().manual_seed(0),
 )
 print(result.metrics["solved"], result.conditions["nfe"])
 record = result.to_json()
 
-# An upper bound on the negative log-likelihood of masked diffusion, in nats
-# per token, with its Monte Carlo standard error; it needs alpha(1) = 0.
+# A model-scoring task, without a sampler: an upper bound on the negative
+# log-likelihood of held-out sequences under masked diffusion (it needs
+# alpha(1) = 0), in nats per token, with the spread of independent replicates.
 bound_model = DiffusionLMModel(
     mdlm_config(
         vocab_size=64,
@@ -278,10 +279,12 @@ bound_model = DiffusionLMModel(
         schedule=LogLinearInterpolatingSchedule(eps=0.0),
     )
 )
-bound = masked_diffusion_nelbo(
-    bound_model, batch, num_samples=8, generator=torch.Generator().manual_seed(0)
+bound = evaluate(
+    bound_model,
+    MaskedLikelihoodBound(batch.tolist(), num_samples=8, num_replicates=4),
+    generator=torch.Generator().manual_seed(0),
 )
-print(bound.nelbo, bound.standard_error)
+print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
 ```python downloads

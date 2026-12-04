@@ -481,31 +481,41 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 
 ### 課題
 
-`Task` は次の3つを決める。
+課題(`Task`)は、例がどこから来るか(`examples()`: Hub のデータセットとリビジョン、または生成したもの。順序は固定)と、どう採点するかを決める。課題には2つの種類があり、実行の関数はクラスで見分ける。
 
-- 例がどこから来るか(`examples()`): Hub のデータセットとリビジョン、または生成したもの。順序は固定である。
-- 例をどう生成の依頼にするか(`request(example) -> GenerationRequest`): キャンバスの長さ `seq_len`、固定する位置とそのトークン(`prompt_ids` と `prompt_mask`、どちらも `[seq_len]`)、残りの自由な位置。接頭のプロンプトも、キャンバスのどこにでも置く固定の位置も、同じ形で表す。
-- 出力をどう採点するか(`score(examples, tokens) -> TaskScores`): 例ごとの指標と、集計に使う和。集計は `aggregate`(既定は例ごとの指標の平均)。
+- 生成の課題(`GenerationTask`): 例を生成の依頼にし(`request(example) -> GenerationRequest`: キャンバスの長さ `seq_len`、固定する位置とそのトークン(`prompt_ids` と `prompt_mask`、どちらも `[seq_len]`)、残りの自由な位置)、サンプラーが生成し、課題が生成したトークンを採点する(`score(examples, tokens) -> TaskScores`)。課題はモデルを呼ばない。接頭のプロンプトも、キャンバスのどこにでも置く固定の位置も、同じ形で表す。
+- モデルで採点する課題(`ModelScoringTask`): 課題が、例をモデルと生成器で直接採点する(`score_with_model(model, examples, *, generator) -> TaskScores`)。サンプラーは使わない。尤度のように、与えた系列をモデルで評価するものに使う。
 
-課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。組み込みの名前(`sudoku_infilling`、`unconditional_generation`)は予約されていて、組み込みのモジュールの外のクラスは登録できない。利用者の課題は、登録するモジュールを import した後に引ける。
+どちらも、例ごとの指標と、バッチをまたいで足す数(`TaskScores.totals`)を返し、`aggregate` が集計する(既定は例ごとの指標の平均)。`config()` は引数を、`provenance()` は例の出所を記録に書く(既定は例の数と、例の正準な JSON の SHA-256)。
 
-組み込みの課題は2つにとどめた。
+3つ目の種類を足すときは、`Task` を派生させた基底クラス(固有の `kind` と、その種類が実装する抽象メソッド)を `dlmkit.evaluation._tasks` に置き、`evaluate` にその種類の分岐を1つ足す。登録表(`register_task`)は、その基底クラスも受け付けるように広げる。今ある2つの種類の約束は変えない。
 
-| 課題 | 登録名 | 例 | 依頼 | 指標 |
+課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。組み込みの名前は予約されていて、組み込みのモジュールの外のクラスは登録できない。利用者の課題は、登録するモジュールを import した後に引ける。
+
+組み込みの課題は3つにとどめた。
+
+| 課題 | 種類 | 登録名 | 例 | 指標 |
 |---|---|---|---|---|
-| `SudokuInfilling` | `sudoku_infilling` | 81 桁の問題と、あれば解(下の「数独」) | 81 位置のキャンバス。与えられた数字を固定し、空のマスを自由にする | `solved`、`exact_match`、`cell_accuracy` |
-| `UnconditionalGeneration` | `unconditional_generation` | 生成する(`num_samples` 個の番号) | プロンプトなしの `seq_len` 位置 | `generative_perplexity`(採点器があれば)、`scored_tokens`、`samples_without_targets`、`entropy` |
+| `SudokuInfilling` | 生成 | `sudoku_infilling` | 81 桁の問題と、あれば解(下の「数独」)。81 位置のキャンバスで、与えられた数字を固定し、空のマスを自由にする | `solved`、`exact_match`、`cell_accuracy` |
+| `UnconditionalGeneration` | 生成 | `unconditional_generation` | 生成する(`num_samples` 個の番号)。プロンプトなしの `seq_len` 位置 | `generative_perplexity`(採点器があれば)、`scored_tokens`、`samples_without_targets`、`truncated_texts`、`dropped_tokens`、`entropy` |
+| `MaskedLikelihoodBound` | モデルで採点 | `masked_likelihood_bound` | 与えた系列と、任意で採点する位置の印(残りは文脈) | `nelbo`、`nelbo_standard_error`、`bits_per_token`、`perplexity_bound`、`target_tokens` |
 
 ### 実行と記録
 
-`evaluate(model, sampler, task, *, generator, batch_size=32, device=None, keep_tokens=False) -> EvaluationResult` が課題を実行する。依頼を、キャンバスの長さ、プロンプトの有無、自由な位置の数が同じものごとにまとめ(確信度の unmasking は行ごとの自由な位置の数が同じであることを求める)、最初の例の順に、`batch_size` 個ずつ、サンプラーの共通の呼び方(4 節)で生成する。乱数はすべて `generator` から引く。返り値は、課題の指標、例ごとの指標、条件、任意で生成したトークンを持ち、`to_dict()` と `to_json()` で JSON にできる(無限大と NaN は文字列にする)。条件として記録するものは次のとおりである。
+`evaluate(model, task, *, generator, sampler=None, batch_size=32, device=None, keep_tokens=False, weights_sha256=False) -> EvaluationResult` が課題を実行する。乱数はすべて `generator` から引く。
 
-- 課題の名前と引数(`task.config()`)。
-- サンプラーの設定(登録した部品なら `to_config(sampler)`、そうでなければクラスと `repr`)。
-- NFE: バッチごとの値と、その和。
-- 生成器の最初の種(`initial_seed()`)と装置。バッチの大きさと例の数。
-- モデル: クラス、transformers のモデルなら設定の `name_or_path` と設定の JSON の SHA-256、パラメータの数。
-- Python、DLMKit、torch、transformers の版。
+- 生成の課題: `sampler` が要る(無ければ `ValueError`)。依頼を、キャンバスの長さ、プロンプトの有無、自由な位置の数が同じものごとにまとめ(確信度の unmasking は行ごとの自由な位置の数が同じであることを求める)、最初の例の順に、`batch_size` 個ずつ、サンプラーの共通の呼び方(4 節)で生成する。最初のサンプルの前に、すべてのバッチを、サンプラーが `sample` の始めに行うのと同じ検査にかける(生成器の装置と番号、サンプラーの `check(model)`、キャンバス、ネットワークの長さの上限、プロンプトを受け付けるか)。そのため、合わない依頼は何も生成する前に失敗する。生成や採点の途中の失敗は、そのまま伝わり、途中までの結果は返さない。
+- モデルで採点する課題: サンプラーは取らない(渡せば `ValueError`)。例を `batch_size` 個ずつ課題に渡す。
+
+返り値は、課題の指標、例ごとの指標、条件、任意で生成したトークン(`keep_tokens=True` のときだけ持つ)である。`to_dict()` と `to_json()` は記録全体を再帰的に JSON の値にする(無限大と NaN は文字列、テンソルと NumPy のスカラーはその値)。JSON にできない値は、その位置(`$.conditions.task.arguments.x` のような道)を示す `TypeError` にする。メモリ: 例、例ごとの指標、各バッチの `TaskScores` は最後まで持つ(結果の一部である)。生成したトークンは `keep_tokens` のときだけ持ち、各バッチのテンソルは採点の後に手放す。
+
+条件として記録するものは次のとおりである。
+
+- 課題: 名前、種類、引数、データの出所(`data`)。Hub から読んだ数独は、リポジトリ、リビジョン、分割、列、読んだ行の数を持つ。どの課題も、使った例の数とその SHA-256 を持つ。
+- サンプラー(生成の課題): 登録した部品なら `to_config(sampler)`、そうでなければクラスと `repr`。NFE: バッチごとの値と、その和。
+- 生成器: 装置、最初の種(`initial_seed()`)、実行の始めの状態の SHA-256。同じ種でも、既に乱数を引いた生成器は状態の SHA-256 で見分けられる。
+- モデル: クラス、パラメータの数。transformers のモデルなら、設定の `name_or_path`、Hub から読んだときのコミット(`_commit_hash`)、設定の JSON の SHA-256。`weights_sha256=True` のときだけ、状態辞書の SHA-256(名前の順に、名前、dtype と形、CPU に写した生のバイト列。結ばれたテンソルは名前ごとに数える)。これはすべてのパラメータを1回読むので、大きなモデルでは数秒から数分かかる。これを使わない記録では、設定が同じ2つのチェックポイントは見分けられない。
+- バッチの大きさ、例の数、Python、DLMKit、torch、transformers の版。
 
 NFE と質の兼ね合いは、サンプラーの設定(ステップ数など)ごとに同じ課題を実行し、記録の `nfe` と指標を並べて見る。種をまたいだ区間は、種ごとに実行して下の比較の規則に渡す。
 
@@ -515,7 +525,7 @@ NFE と質の兼ね合いは、サンプラーの設定(ステップ数など)�
 
 - `load_scorer(pin=GPT2_LARGE, directory=None, *, download=False, cache_dir=None, local_files_only=False)`: ディレクトリを渡さなければ、huggingface_hub のキャッシュから読む(`hf_hub_download` を固定したリポジトリとコミットで呼ぶ。最初の使用でダウンロードし、約 3.2 GB、後はキャッシュを読む)。ディレクトリを渡せば、そこにある3つのファイルを読む(`download=True` なら、欠けたものだけを匿名で取ってくる)。どちらでも、ファイルの大きさと SHA-256 を確かめてから、確かめたバイト列だけを解釈する。読み込みは厳密で(すべてのテンソルが float32 で形が合い、余分なテンソルは固定で宣言した因果マスクだけ)、pickle、remote code、`from_pretrained` を使わない。出力の射影は入力の埋め込みに結ぶ。
 - `score_texts(scorer, texts, *, max_length=1024, eos_targets)`: 各テキストを特別なトークンを足さずに符号化し(文字の `<|endoftext|>` は EOS の id になる)、最初の `max_length` 個に切り、1本ずつ(バッチ 1、詰め物なし、注意のマスクなし、BOS なし)float32 で、TF32 を切り、決定的なアルゴリズムで、autocast を切って計算する。位置 `j ≥ 1` の目標を、それより前の位置から採点する(位置 0 は目標にならない)。`eos_targets="exclude"` は EOS でない目標、`"first"` はそれに系列の最初の EOS を足したもの。目標が無いテキストも、数 0 として返す(落とさない)。
-- `generative_perplexity(scorer, texts, *, eos_targets, reduction, max_length=1024)`: `score_texts` と `perplexity_from_nll` の組み合わせ。
+- `generative_perplexity(scorer, texts, *, eos_targets, reduction, max_length=1024, truncation="error")`: `score_texts` と `perplexity_from_nll` の組み合わせ。返り値 `GenerativePerplexity` は、値、採点した目標の数、切り詰めたテキストの数、落とした id の数、位置ごとの採点を持つ。`max_length` を超えるテキストは、`truncation="allow"` でなければ `ValueError` にする(接頭だけを採点した値を、黙って同じ指標として出さないため)。`ScoredTexts` は切り詰める前の id の数(`encoded_lengths`)も持つ。
 
 GPT-2 Large の重みは DLMKit に含まれず、配布しない。テストはダウンロードしない(小さな乱数の採点器を使う。下の「以前の実装との一致」)。
 
@@ -524,23 +534,30 @@ GPT-2 Large の重みは DLMKit に含まれず、配布しない。テストは
 - `perplexity_from_nll(nll, mask, reduction)`: `"tokens"` は採点した全トークンの重みを等しくした `exp(Σ m l / Σ m)`、`"samples"` は行ごとのパープレキシティの平均。float64 で計算する。
 - `unigram_entropy(tokens, vocab_size)`: 全位置をまとめた経験分布のエントロピー(nats)。`sequence_unigram_entropy(tokens)`: 行ごとのエントロピー(float64)。生成の退化(繰り返し)を見る。
 - `frequent_word_share(samples, reference_counts, *, min_count=5, drop_edge_words=True)`: 生成した語のうち、参照のテキストで `min_count` 回以上現れる語の割合(`text_words`、`token_words`、`reference_word_counts`)。
-- `UnconditionalGeneration` の `"tokens"` の集計は、バッチごとの行の和を足してから割るので、全部を1つの表にして `perplexity_from_nll` で計算した値と、float64 の丸めの範囲で違いうる(テストは相対 `1e-12` で比べる)。
+- `UnconditionalGeneration` は、生成したトークンをテキストにする `decode` と、その説明 `decoding`(たとえば `"gpt2 tokenizer.decode, skip_special_tokens=False"`。採点器があれば必須)を受け取り、`decoding` と切り詰めの方針 `truncation`(既定 `"error"`)を記録に書く。何をテキストにして採点したかで値が変わるからである。`truncated_texts` と `dropped_tokens` を指標として返す。`"tokens"` の集計は、バッチごとの行の和を足してから割るので、全部を1つの表にして `perplexity_from_nll` で計算した値と、float64 の丸めの範囲で違いうる(テストは相対 `1e-12` で比べる)。
 
 ### 尤度の上界
 
-`masked_diffusion_nelbo(model, input_ids, attention_mask=None, *, num_samples, generator) -> LikelihoodBound` は、吸収の拡散の連続時間の負の ELBO(負の対数尤度の上界)を、モンテカルロで推定する([discrete-diffusion.md](discrete-diffusion.md) の 6.5 節と 6.7 節)。
+`masked_diffusion_nelbo(model, input_ids, attention_mask=None, *, target_mask=None, num_samples, num_replicates=4, generator, t_min=0.0) -> LikelihoodBound` は、吸収の拡散の連続時間の負の ELBO(負の対数尤度の上界)を、モンテカルロで推定する([discrete-diffusion.md](discrete-diffusion.md) の 6.5 節と 6.7 節)。
 
 ```text
-NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マスクした位置 i} −log p(x_0^i | x_t) ] dt
+NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マスクした目標の位置 i} −log p(x_0^i | x_t) ] dt
 ```
 
-- 当てはまるもの: 過程が吸収の拡散(`HasMaskingSchedule`)で `α(1) = 0`、表現が無く、パラメータ化が `log_probs` を出すモデル。MDLM の組み立て(スケジュールを `α(1) = 0` にしたもの)、LLaDA と Dream のプリセット(`α(t) = 1 − t`)である。`check_masked_bound(model)` が確かめ、当てはまらなければ理由を示す `IncompatibleComponentsError` にする。
-- 拒むもの: 一様の拡散、ガウスの拡散、ELF(上界に別の項があり、実装していない)、スコアだけを出すパラメータ化(SEDD)、`α(1) > 0` のスケジュール(全マスクの事前分布では事前分布の項が無限大になる。MDLM のプリセットの `eps=1e-3` はこれに当たる)。時刻を読まないネットワーク(MDLM の DDiT)は、`model.swap(process=...)` で `α(1) = 0` のスケジュールに替えれば評価できる。
-- 推定: 各標本で、系列ごとに1つの時刻 `t = 1 − u`(`u ~ U[0, 1)`、つまり `t ∈ (0, 1]`)を引き、モデルの過程でマスクし、`model.predict` で被積分関数を求める(重みは `MDLMObjective` と同じ)。標本ごとの値はバッチの和を有効なトークンの数で割ったもの(nats/トークン)で、`nelbo` はその平均、`standard_error` は標本の標準偏差を `√K` で割ったもの。乱数は、標本ごとに時刻、マスクの順に、すべて `generator` から引く。評価モードで勾配なしに計算し、モードを戻す。
-- 分散: 小さな `t` でトークンがマスクされると重み `1/t` が大きく、分布の裾が重い。`standard_error` がそれを報告する。
-- `MDLMObjective` の指標 `diffusion_loss` との違い: そちらは `t ∈ [10⁻³, 1]` の被積分関数の平均で、上界ではない(discrete-diffusion.md の 8 節)。
+- 前提(`check_masked_bound(model)` が順に確かめ、破れた前提を名指す `IncompatibleComponentsError` にする): 吸収の拡散(`HasMaskingSchedule`)、表現が無い、パラメータ化が `log_probs` を出す、`α(0) = 1`(時刻 0 の潜在変数がデータで、復元の項が要らない)、`α(1) = 0`(全マスクの事前分布の項が 0。`α(1) > 0` では無限大)、スケジュールが `LogLinearInterpolatingSchedule` そのもの(式と、その検査を導いたのはこの族 `α(t) = 1 − (1 − ε)t` だけである。discrete-diffusion.md の 2.3 節。値を上書きできる派生クラスも拒む)。端の値は float64 で、絶対の許容誤差 `1e-12`(`ALPHA_TOLERANCE`)で比べる。当てはまるのは、MDLM の組み立てを `ε = 0` にしたもの、LLaDA と Dream のプリセットである。一様の拡散、ガウスの拡散、ELF、スコアだけを出すパラメータ化(SEDD)、MDLM のプリセット(`ε = 10⁻³`)は拒む。時刻を読まないネットワーク(MDLM の DDiT)は、`model.swap(process=...)` で `ε = 0` にすれば評価できる。
+- 文脈: `target_mask` が False の有効な位置は文脈で、マスクせず、採点しない(学習の文脈と同じ扱い)。結果は `−log p(目標 | 文脈)` の上界になる。目標の無い行(すべて詰め物、またはすべて文脈)は `ValueError` にする(0/0 にしない)。
+- 推定: `R = num_replicates` 個の独立な反復で、それぞれ時刻を `K = num_samples` 個の層に分けて引く(層化)。層 `k` では、系列ごとに `u = (k + v)/K`(`v ~ U[0, 1)`)、`t = t_min + (1 − t_min)(1 − u)` とし、モデルの過程でマスクして(文脈を戻し)、`model.predict` で被積分関数を求め(重みは `MDLMObjective` と同じ)、`(1 − t_min)/K` を掛けて足す。反復ごとの推定値は、層とバッチの和を目標のトークンの数で割ったもの(nats/トークン)で、`nelbo` はその平均、`standard_error` は反復の標準偏差を `√R` で割ったもの。乱数は、反復ごとに `[K, B]` の `v`、次に各層のマスクの順に、すべて `generator` から引く。評価モードで勾配なしに計算し、モードを戻す。
+- 裾の重さ: 目標は確率 `t` でマスクされ、重み `1/t` が掛かる。目標の、ほかのトークンを与えた負の対数尤度が 0 でなければ、1回の引きは確率およそ `t` でおよそ `c/t` を与えるので、その2次のモーメントは `∫_0 dt/t` を含み、無限大である。層化しても最初の層 `(0, 1/K]` が残るので、これは消えない。推定は(`t_min = 0` で)不偏で、平均は有限なので `K R` を増やせば収束するが、分散が有限の推定より遅く、誤差は小さな `t` の稀な引きに支配される。`standard_error` は、引いた `R` 個の反復のばらつきを表すだけで、信頼区間ではない。どの反復もそうした稀な引きを含まなかったときは、誤差を小さく見せがちである。同じ推定の実行どうしを比べるのに使い、`K` と `R` とともに報告する。
+- 打ち切り: `t_min > 0` では時刻を `(t_min, 1]` から引き、結果は `∫_{t_min}^1 f(t) dt` の推定になる。これは上界より `∫_0^{t_min} f(t) dt ≥ 0`(およそ `t_min` と、0 の近くの被積分関数(各目標の、ほかのすべてのトークンを与えた負の対数尤度の和)の積)だけ小さく、もう負の対数尤度の上界ではない。2次のモーメントは有限になる(`log(1/t_min)` のように増える)。既定は 0(打ち切りなし)。
 - `log_probs` がマスクのトークンに確率を置く予測(softmax のパラメータ化)でも、値は上界のままである(より緩い)。
-- テスト: 正確な事後分布を予測するモデル(長さ 2 の小さなデータの分布を列挙したもの)で、上界の期待値がデータのエントロピーに等しいこと(6.7 節の (F)、`α(1) = 0`)を、標本数から求めた標準誤差の 5 倍で確かめる。
+- `MDLMObjective` の指標 `diffusion_loss` との違い: そちらは `t ∈ [10⁻³, 1]` の被積分関数の平均で、上界ではない(discrete-diffusion.md の 8 節)。
+- モデルで採点する課題 `MaskedLikelihoodBound(sequences, *, target_masks=None, num_samples, num_replicates=4, pad_token_id=0, t_min=0.0)` がこれを使う。バッチごとに右を詰めて推定し、反復 `r` の値をすべてのバッチで足してから目標のトークンの数で割るので、記録の `nelbo_standard_error` も全体の反復のばらつきである。
+
+テスト(`tests/evaluation/test_likelihood.py`)は、確率に頼らない確かめ方を主にする。
+
+- 正確な値: 時刻を読まないモデルでは、`n` 個の目標のうちマスクする集合 `M` ごとの値 `c_M` を列挙すれば、上界は `Σ_M c_M (|M| − 1)!(n − |M|)!/n!`(ベータ積分)で、厳密に求まる。正確な事後分布を予測するモデルで、データの分布で平均した値がデータのエントロピーに等しいこと(6.7 節の (F))を、相対 `1e-12` で確かめる。
+- 推定の各部分: 推定と同じ順に生成器を呼んで引きを再現し、各引きの被積分関数を列挙した `c_M` から読んだ値と、推定の反復ごと・系列ごとの値を比べる(正確な事後分布で相対 `1e-12`、時刻を読まない小さな DDiT で float32 の丸めの範囲)。文脈の位置を含む。
+- 収束: 1つの目標だけのマスクでは負の対数尤度が 0 になる分布(`(0, 0)` と `(1, 1)` が 1/2 ずつ)では分散が有限で、層ごとの分散を閉じた形で求められる。層化した推定の分散の上界から、チェビシェフの不等式(外れる確率 `10⁻³`)で許容誤差を導き(テストに導出を書いた)、正確な値 `log 2 / 2` と比べる。打ち切りの値も同じ方法で確かめる。
 
 ### 比較の規則
 
@@ -558,7 +575,7 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 
 DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solutions`、解けた割合)を実装し、課題の名前を `sudoku_infilling` にした。依頼の形は Ye et al. と違う。Ye et al. は問題をプロンプトとして解をその後に生成するが、DLMKit は盤そのものをキャンバスにし、与えられた数字を固定して空のマスを生成する(拡散のモデルがそのまま扱える、位置を固定した穴埋めの形)。指標は、`solved`(数独の規則を満たし、与えられた数字を保つか。Ye et al. の「解けた割合」に当たる)、`exact_match`(参照の解と同じか。解が1つの問題では `solved` と同じ)、`cell_accuracy`(空のマスのうち参照の解の数字と同じものの割合)。数字のトークンは `digit_token_ids`(既定は数字 1〜9 が id 1〜9 の語彙)で読む。数字でないトークンがあれば、盤は解けていないとする。
 
-例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=...)`、extra `datasets`)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。DLMKit は数独のデータセットを固定しない。Park (2016) の Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
+例は、Hub のデータセットから(`SudokuInfilling.from_hub(repo_id, revision=..., split=...)`、extra `datasets`)、表から(`from_dataset`)、文字列の列から、または生成して(`generate_sudoku(count, blanks=..., generator=...)`)作る。Hub から読んだときは、リポジトリ、リビジョン、分割、列、読んだ行の数を、表から読んだときは列を、記録のデータの出所に書く(使った例の数と SHA-256 はいつも書く)。数字のトークンの id は整数でなければならない(`1.0` や `"1"` は `TypeError`)。DLMKit は数独のデータセットを固定しない。Park (2016) の Kaggle の集合は Hub に公式の写しが無く、ライセンスも確かめられなかった。Ye et al. の配布物の形を写した Hub の集合(`fhyfhy/diffusion-vs-ar-hard-sudoku`。ライセンスは「other」で、元の集合ごとに違うと書いている)はあるが、内容も出所も確かめていない。使う人が、リポジトリ、コミット、分割を名指しし、ライセンスを確かめる。`generate_sudoku` は、基本の模様の数字を入れ替え、帯の中の行、帯、柱の中の列、柱を並べ替えた正しい盤から、指定した数のマスを空にする。解が1つとは限らず、すべての数独を覆わないので、ベンチマークではない(テストと小さな実行のためのもの)。
 
 テストは、解を知っている代わりのモデル(見えているマスと合う解に確率をすべて置く)で、マスクの祖先サンプリングと確信度の unmasking を通して、すべての問題が解けること、与えられた数字が保たれること、記録が JSON にできることを確かめる。小さな乱数のモデルでも、流れが通り、与えられた数字が固定されたままであることを確かめる(結果は悪い)。
 

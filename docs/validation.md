@@ -134,4 +134,4 @@ transformers 5.26 は bitsandbytes の量子化で Hub のカーネルを読み�
 
 比べ方は上の「一致の基準」に従う(このリポジトリの torch 2.15.0 と 1 スレッドでは、ビット単位)。テストは `tests/evaluation/test_golden_metrics.py` と `tests/data/test_packing.py` にある。GPT-2 Large のテストは、`DLMKIT_SCORER_WEIGHTS` に 3 つのファイルのディレクトリを渡して動かす。
 
-確かめていないこと: 課題(`SudokuInfilling`、`UnconditionalGeneration`)、実行の関数、尤度の上界は、以前の実装に無かったので、固定値と比べていない(それぞれ数学的なテストと、代わりのモデルでの端から端までのテストがある)。詰め方の規則が配布の重みの学習に使われた規則かは、architecture.md の 6 節の表のとおり未確認である。
+確かめていないこと: 課題(`SudokuInfilling`、`UnconditionalGeneration`、`MaskedLikelihoodBound`)、実行の関数、尤度の上界は、以前の実装に無かったので、固定値と比べていない。尤度の上界は、列挙とベータ積分で求めた正確な値と、推定の各引きの値と、層化した推定の収束(導いた許容誤差)で確かめた(architecture.md の 7 節)。課題と実行の関数は、代わりのモデルでの端から端までのテストで確かめた。詰め方の規則が配布の重みの学習に使われた規則かは、architecture.md の 6 節の表のとおり未確認である。
