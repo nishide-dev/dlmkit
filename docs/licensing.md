@@ -26,3 +26,28 @@ Apache-2.0 である。全文はリポジトリのルートの `LICENSE` にあ�
 | transformers(5.18.0、5.24.1、5.26.0) | 注意のマスク、`from_pretrained` の読み込みと名前の付け替え、Llama と Qwen2 のモデル | Apache-2.0 | リポジトリの `LICENSE` |
 
 LLaDA のネットワークのコードにはライセンスの記載が無いため、その表現を取り込まないよう特に注意する。LLaDA の移植は、そのコードを写さず、振る舞いの記述(双方向の注意、RoPE を float32 で回すこと、sin/cos の表を CPU で作ること、パラメータの名前)から書く。Dream は transformers 本体の `Qwen2ForCausalLM` で読み込めるため、配布元のコードを含まない。
+
+## 数式と、重みを持たない部品の出典
+
+`dlmkit.functional`、`dlmkit.processes`、`dlmkit.schedules`、`dlmkit.parameterizations`、`dlmkit.objectives` は、DLMKit の以前の社内の試作(同じ作者による、このプロジェクト自身のコード)の版 v0.5.0 から移した。そのコードは論文の数式から書かれており、出典は各 docstring にある。離散拡散の数式の照合は [discrete-diffusion.md](discrete-diffusion.md) の 1 節に、読んだ論文と版とともにある。
+
+| 部品 | 論文 |
+|---|---|
+| `MaskedDiffusion`、`SUBSParameterization`、`MDLMObjective`、`dlmkit.functional.masked` | Sahoo et al. (2024), "Simple and Effective Masked Diffusion Language Models", arXiv:2406.07524 |
+| `UniformDiffusion`、`D3PMObjective`、`DiscreteTimeSampler`、`dlmkit.functional.interpolating` の事後分布と KL | Austin et al. (2021), "Structured Denoising Diffusion Models in Discrete State-Spaces", arXiv:2107.03006 |
+| `ScoreEntropyObjective`、`LogScoreParameterization`、スコアの関数 | Lou, Meng, Ermon (2024), "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution", arXiv:2310.16834。Ou et al., arXiv:2406.03736。Campbell et al. (2022), arXiv:2205.14987。Shi et al. (2024), arXiv:2406.04329 |
+| `GaussianDiffusion`、`GaussianX0Objective`、`X0Prediction`、`dlmkit.functional.gaussian` の事後分布 | Li et al. (2022), "Diffusion-LM Improves Controllable Text Generation"。Ho et al. (2020), "Denoising Diffusion Probabilistic Models" |
+| `CosineGaussianSchedule` | Nichol & Dhariwal (2021) の cosine スケジュール(オフセットなし) |
+| `LinearGaussianSchedule`、`VelocityPrediction`、速度の重み | Liu et al. (2023), "Flow Straight and Fast"。Lipman et al. (2023), "Flow Matching for Generative Modeling"。Salimans & Ho (2022) |
+| `UniformTimeSampler` の低食い違いの引き方 | Kingma et al. (2021), "Variational Diffusion Models" |
+| `ELFObjective`、`dlmkit.functional.gaussian` の ELF の関数、`LogitNormalTimeSampler` | Hu et al. (2026), "ELF: Embedded Language Flows", arXiv:2605.10938 |
+| `newton_schulz` | Muon の更新の方向を求める5次の Newton–Schulz の反復。移したコードの docstring に出典の記載は無い(未確認) |
+
+以前の試作では、論文の読み方と配布されたモデルとの照合のために、次の参考実装を読んだ(写していない)。移した部品のコードに、これらのコードは含まれていない。
+
+| リポジトリ | 版 | ライセンス | 読んだもの(部品に関わるもの) |
+|---|---|---|---|
+| `kuleshov-group/mdlm`(GitHub) | `22cd7e54c2f27c21971297ca6186c26896de8bb8` | Apache-2.0 | `diffusion.py`、`noise_schedule.py`(一部) |
+| `louaaron/Score-Entropy-Discrete-Diffusion`(GitHub) | `0605786da5ccb5747545e26d66fdf477187598b6` | MIT | `losses.py`、`noise_lib.py`(一部) |
+| `google-research/google-research` の `d3pm/`(GitHub) | `90d8da31512e2945f3b4d3a04c02e4419333ad44` | Apache-2.0 | `d3pm/text/diffusion.py`(一部) |
+| `lillian039/ELF`(GitHub、枝 `pytorch_elf`) | `b29d8833609e9ab7f67cd9da39435ac5cea04837` | MIT | `src/train_step.py`、`src/modules/model.py` ほか |
