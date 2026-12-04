@@ -404,3 +404,22 @@ def test_a_copied_step_form_stays_bound_to_the_same_model() -> None:
     assert copy.copy(scheduler).model is model
     with pytest.raises(TypeError, match="cannot be pickled"):
         pickle.dumps(scheduler)
+
+
+def test_the_generic_loop_exposes_its_schedulers_declarations() -> None:
+    # The loop can be inspected like a sampler that owns its loop: prompt
+    # support and the model check come from its scheduler.
+    from dlmkit.models import DiffusionLMModel, mdlm_config
+    from dlmkit.samplers import MaskedAncestralSampler, StepSampler
+    from dlmkit.schedules import LinearTimeGrid
+
+    torch.manual_seed(0)
+    config = mdlm_config(
+        vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
+    )
+    model, other = DiffusionLMModel(config), DiffusionLMModel(config)
+    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model))
+    assert loop.supports_prompt is True
+    loop.check(model)
+    with pytest.raises(ValueError, match="built for another model"):
+        loop.check(other)
