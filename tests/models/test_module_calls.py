@@ -138,3 +138,23 @@ def test_a_lora_adapter_on_these_layers_changes_the_output() -> None:
     with torch.no_grad():
         out = adapted(**inputs).logits
     assert not torch.equal(out, reference)
+
+
+def test_the_table_is_built_where_the_input_is() -> None:
+    # An offloading hook keeps the weight on the meta device until the module
+    # runs and moves it in then; the ids must not follow the meta weight.
+    config = EmbeddingRepresentationConfig(vocab_size=10, embedding_dim=4)
+    representation = EmbeddingRepresentation(config)
+    x = torch.randn(1, 3, 4)
+    with torch.no_grad():
+        expected = representation.decode_logits(x)
+    stored = representation.embedding.weight.detach().clone()
+    representation.embedding.to("meta")
+
+    def onload(module: nn.Module, args: tuple) -> None:
+        module.weight = nn.Parameter(stored.to(args[0].device))
+
+    handle = representation.embedding.register_forward_pre_hook(onload)
+    with torch.no_grad():
+        assert torch.equal(representation.decode_logits(x), expected)
+    handle.remove()

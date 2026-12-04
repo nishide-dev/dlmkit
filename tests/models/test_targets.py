@@ -20,8 +20,8 @@ from dlmkit.models import (
     sedd_config,
 )
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective, ScoreEntropyObjective
-from dlmkit.parameterizations import X0Prediction
-from dlmkit.processes import GaussianDiffusion
+from dlmkit.parameterizations import SoftmaxParameterization, X0Prediction
+from dlmkit.processes import GaussianDiffusion, UniformDiffusion
 from dlmkit.schedules import CosineGaussianSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
 
@@ -151,6 +151,14 @@ def _gaussian() -> DiffusionLMModel:
 
 
 UNSUPPORTED: dict[str, Callable[[], DiffusionLMModel]] = {
+    "uniform_d3pm": lambda: DiffusionLMModel(
+        DiffusionLMConfig(
+            network=TransformerConfig(vocab_size=VOCAB, **SIZES),
+            process=UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), VOCAB),
+            parameterization=SoftmaxParameterization(),
+            objective=D3PMObjective(16),
+        )
+    ),
     "uniform": lambda: DiffusionLMModel(
         sedd_config(graph="uniform", vocab_size=VOCAB, cond_dim=16, **SIZES)
     ),
@@ -239,3 +247,74 @@ def test_context_needs_its_tokens() -> None:
     _, mask, labels = _prompt_completion()
     with pytest.raises(ValueError, match="give input_ids"):
         model(attention_mask=mask, labels=labels)
+
+
+def _manual_mdlm_loss(
+    model: DiffusionLMModel, kwargs: dict[str, Any], clean: Tensor, target: Tensor
+) -> Tensor:
+    """The MDLM loss by hand from the network's recorded input."""
+    xt, t, mask = kwargs["input_ids"], kwargs["timesteps"], kwargs["attention_mask"]
+    with torch.no_grad():
+        log_probs = model.predict(DiffusionState(x=xt, t=t, attention_mask=mask))
+    assert log_probs.log_probs is not None
+    nll = -log_probs.log_probs.gather(-1, clean[..., None])[..., 0]
+    schedule = LogLinearInterpolatingSchedule(eps=1e-3)
+    weight = mdlm_weight(schedule.alpha(t), schedule.alpha_prime(t))
+    scored = target & (xt == MASK)
+    return (weight[:, None] * torch.where(scored, nll, 0.0)).sum() / target.sum()
+
+
+def test_labels_are_the_targets_and_input_ids_the_context() -> None:
+    model = _mdlm()
+    ids, mask, labels = _prompt_completion()
+    # Labels that differ from input_ids at the targets: the labels are the
+    # clean targets; input_ids supplies only the context.
+    labels = labels.where(labels == -100, (labels + 7) % MASK)
+    ids_seen = ids.clone()
+    ids_seen[:, 5:] = 0
+    target = (labels != -100) & mask
+    clean = torch.where(labels == -100, ids, labels)
+    for seed in range(4):
+        recorder = _Recorder(model)
+        out = model(
+            input_ids=ids_seen,
+            attention_mask=mask,
+            labels=labels,
+            generator=torch.Generator().manual_seed(seed),
+        )
+        recorder.handle.remove()
+        ((kwargs, _),) = recorder.calls
+        xt = kwargs["input_ids"]
+        assert torch.equal(xt[~target & mask], ids_seen[~target & mask])
+        unmasked = target & (xt != MASK)
+        assert torch.equal(xt[unmasked], labels[unmasked])
+        assert out.loss is not None
+        torch.testing.assert_close(
+            out.loss.detach(), _manual_mdlm_loss(model, kwargs, clean, target)
+        )
+
+
+def test_a_row_without_targets_contributes_nothing() -> None:
+    model = _mdlm()
+    ids, mask, labels = _prompt_completion()
+    labels[2] = -100  # row 2 is all context
+    target = (labels != -100) & mask
+    for seed in range(4):
+        recorder = _Recorder(model)
+        out = model(
+            input_ids=ids,
+            attention_mask=mask,
+            labels=labels,
+            generator=torch.Generator().manual_seed(seed),
+        )
+        recorder.handle.remove()
+        ((kwargs, logits),) = recorder.calls
+        assert torch.equal(kwargs["input_ids"][2], ids[2])
+        assert out.loss is not None
+        # The denominator counts the targets of the other rows only.
+        torch.testing.assert_close(
+            out.loss.detach(), _manual_mdlm_loss(model, kwargs, ids, target)
+        )
+        out.loss.backward()
+        assert logits.grad is not None and not logits.grad[2].any()
+        model.zero_grad()

@@ -50,10 +50,14 @@ class EmbeddingRepresentation(PreTrainedModel):
             return rows
         return math.sqrt(rows.shape[-1]) * F.normalize(rows, dim=-1)
 
-    def _table(self) -> Tensor:
+    def _table(self, device: torch.device) -> Tensor:
         """The embeddings in use, ``[V, D]``: the embedding module called on
-        every token id, so that its hooks and adapters apply."""
-        ids = torch.arange(self.vocab_size, device=self.embedding.weight.device)
+        every token id, so that its hooks and adapters apply.
+
+        The ids are made on ``device``, the device of the computation, not
+        read from the weight, which an offloading hook may keep on the meta
+        device until the module runs."""
+        ids = torch.arange(self.vocab_size, device=device)
         return self._normalized(self.embedding(ids))
 
     def encode(self, input_ids: Tensor) -> Tensor:
@@ -64,7 +68,7 @@ class EmbeddingRepresentation(PreTrainedModel):
         """Rounding logits ``-||x - e_v||^2 / 2``, ``[B, L, D]`` -> ``[B, L, V]``,
         in float32."""
         x = x.float()
-        table = self._table().float()
+        table = self._table(x.device).float()
         return (
             x @ table.T
             - 0.5 * (x * x).sum(-1, keepdim=True)

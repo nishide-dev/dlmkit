@@ -46,7 +46,7 @@ the input, not only on CUDA.
 import math
 import re
 from collections.abc import Collection
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import torch
 import torch.nn.functional as F
@@ -518,6 +518,8 @@ class ELFRepresentation(PreTrainedModel):
                 ``local_files_only``, ...).
 
         Raises:
+            OSError: If the source cannot be read.
+            ValueError: If the source lacks some of the encoder's weights.
             ValueError: If neither ``source`` nor ``config.encoder_source`` is
                 given.
         """
@@ -529,12 +531,22 @@ class ELFRepresentation(PreTrainedModel):
         if revision is not None:
             kwargs["revision"] = revision
         try:
-            loaded = T5EncoderModel.from_pretrained(where, **kwargs)
+            result = T5EncoderModel.from_pretrained(
+                where, output_loading_info=True, **kwargs
+            )
         except OSError as error:
             raise OSError(
                 f"cannot read the frozen T5 encoder of {type(self).__name__} from "
                 f"{where!r} (revision {revision or 'default'}): {error}"
             ) from error
+        # With output_loading_info, transformers returns (model, info).
+        loaded, info = cast(tuple[T5EncoderModel, dict[str, Any]], result)
+        missing = sorted(info["missing_keys"])
+        if missing:
+            raise ValueError(
+                f"the T5 encoder at {where!r} (revision {revision or 'default'}) "
+                f"lacks the weights {missing}; it would be partly random"
+            )
         self.encoder.tie_weights()
         state = loaded.state_dict()
         target = self.encoder.state_dict()
@@ -607,6 +619,11 @@ class ELFRepresentation(PreTrainedModel):
             RuntimeError: If the encoder still has random weights (built from
                 a configuration and not loaded), unless the configuration sets
                 ``allow_random_encoder``.
+
+        The guard catches a model built from a configuration (a preset, say)
+        and used without loading its referenced encoder. It does not verify
+        the provenance of weights already stored in a checkpoint, nor a later
+        partial ``load_state_dict(strict=False)``.
         """
         if not (self.encoder_loaded or self.config.allow_random_encoder):
             raise RuntimeError(self._random_encoder_message())

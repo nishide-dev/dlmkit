@@ -147,3 +147,16 @@ def test_hub_options_reach_the_referenced_encoder(
     assert kwargs["local_files_only"] is True
     # The outer revision is the checkpoint's; the encoder keeps its own.
     assert "revision" not in kwargs
+
+
+def test_a_source_missing_encoder_weights_is_refused(t5_source: str) -> None:
+    path = Path(t5_source) / "model.safetensors"
+    state = load_file(path)
+    name = next(key for key in state if "SelfAttention.q" in key)
+    del state[name]
+    save_file(state, path, metadata={"format": "pt"})
+    model = _elf(t5_source)
+    with pytest.raises(ValueError, match="lacks the weights"):
+        model.load_referenced_weights()
+    with pytest.raises(RuntimeError, match="random weights"):
+        _train(model)
