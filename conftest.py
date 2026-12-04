@@ -14,6 +14,18 @@ The limit is written to those variables too, so the processes the tests start
 inherit it. A run in one process (``-n 0`` or no ``-n``), including one
 started by a test inside a worker, keeps the environment as it is.
 
+The CPU only
+------------
+
+The tests run on the CPU. When ``CUDA_VISIBLE_DEVICES`` is not set, this file
+sets it to the empty string before anything can initialise CUDA, for the
+whole run and the processes it starts: otherwise a test that calls no CUDA
+function still creates a CUDA context (some 400 MiB) on the first visible GPU
+of every worker that takes an optimizer step (torch's optimizers check
+whether a CUDA graph is being captured), and from then on every
+``torch.manual_seed`` of that worker also seeds every visible GPU. A run that
+sets the variable (to give a test a GPU on purpose) keeps it.
+
 Guard of the extras' tests
 --------------------------
 
@@ -50,6 +62,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
 EXTRAS_TESTS = Path(__file__).resolve().parent / "tests" / "extras"
 """Holds one directory of tests per optional dependency."""

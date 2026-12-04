@@ -87,6 +87,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 - 振る舞いを変えるときは、先に失敗するテストを書く。統計的なテストは乱数を固定し、許容誤差をサンプル数から導く。
 - 警告を出さない。警告を消すフィルターを足すときは、理由を書く。今は `pyproject.toml` の `filterwarnings` に Lightning の4つ(古い `LeafSpec`、CPU で学習するときの GPU と SLURM の案内、評価のモードのモジュールの警告。理由はそこにある)があり、`scripts/check_wheel.sh` が Python 3.15 での `kernels` の `DeprecationWarning` を、決まった3つのメッセージに限って無視する(理由はスクリプトにある)。
 - extra(または依存のグループ)を要るテストは `tests/extras/<名前>/` に置き、そのディレクトリの `conftest.py` が `pytest.importorskip` で、ライブラリが無ければ飛ばす。環境変数 `DLMKIT_TEST_EXTRAS`(カンマ区切りの名前)がそのディレクトリを挙げると、ルートの `conftest.py` が、そこでの飛ばし、期待した失敗、収集の飛ばし、1つもテストが動かないことを、実行の失敗にする(xdist でも)。CI はすべてのディレクトリを挙げる(`tests/test_extras_guard.py` が確かめる)。文書の ```` ```python extra=<名前> ```` のコード例は、そのディレクトリのテストが動かす。
+- テストは CPU で動く。`CUDA_VISIBLE_DEVICES` が無ければ、ルートの `conftest.py` が空にする(CPU のテストでも、最適化器のステップが見える最初の GPU に CUDA の文脈を作るため)。GPU を使うテストを意図して動かすときだけ、変数を明示する。
 - DDP のテスト(印 `ddp`)は2つのプロセスを起動する。プロセスを起動できない環境では `-m "not ddp"` で外す。
 - Lightning のような、import の時に任意のライブラリを読むモジュールは、`dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、パッケージの `__getattr__` で使う時に import する。
 - テストは pytest-xdist で並列に動く。ルートの `conftest.py` が、ワーカーのスレッドを合わせて 24 に抑え、テストの一時ディレクトリの書き込みの権限を後で戻す。書き込みの権限を外すテストは自分でも戻し、大きなファイルを書くテストは自分で消す。
