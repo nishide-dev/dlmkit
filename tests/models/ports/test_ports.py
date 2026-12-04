@@ -622,6 +622,26 @@ def test_load_published_reads_the_published_layout(tmp_path: Path, name: str) ->
 
 
 @pytest.mark.parametrize("name", list(PORT_NAMES))
+def test_a_port_returns_the_loading_info_when_asked(tmp_path: Path, name: str) -> None:
+    # transformers' contract for output_loading_info=True: (model, info).
+    _write_published(tmp_path / "published", name)
+    model, info = load_published(
+        PORT_NAMES[name], tmp_path / "published", output_loading_info=True
+    )
+    assert isinstance(model, DiffusionLMModel)
+    assert not info["missing_keys"] and not info["unexpected_keys"]
+    alone = load_published(
+        PORT_NAMES[name], tmp_path / "published", output_loading_info=False
+    )
+    assert isinstance(alone, DiffusionLMModel)
+
+
+def test_a_validated_method_takes_no_loading_info(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="output_loading_info"):
+        load_published("mdlm-owt", tmp_path, output_loading_info=True)
+
+
+@pytest.mark.parametrize("name", list(PORT_NAMES))
 def test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise(
     tmp_path: Path, name: str
 ) -> None:
