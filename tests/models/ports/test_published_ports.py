@@ -37,6 +37,8 @@ pytestmark = pytest.mark.published_ports
 
 WEIGHTS_VARIABLE = "DLMKIT_PORT_WEIGHTS"
 REFERENCES = Path(__file__).parent / "references"
+GPU_CASES = ("s16", "m16", "m128", "m512b2", "pad", "chat", "chatpad")
+CPU_CASES = ("s16", "m16", "pad")
 MODELS = (
     "llada-8b-base",
     "llada-8b-instruct",
@@ -84,6 +86,11 @@ def _compare(
     # The references are the publishers' raw outputs; Dream's port shifts its
     # own to their positions, which is checked against the raw ones.
     shift = getattr(network.config, "shift_logits", None)
+    # The recorded cases, so that a reference without them fails rather than
+    # passing without a comparison.
+    expected_cases = GPU_CASES if device == "cuda" else CPU_CASES
+    assert list(reference["inputs"]) == list(expected_cases)
+    assert list(reference["logits"]) == list(expected_cases)
     failures = []
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():

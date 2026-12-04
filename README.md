@@ -55,7 +55,7 @@ Alpha. 0.1.0 is the first release
   differ only in fields that do not change the network). Other option
   combinations are not verified, and the routines' defaults are not a
   recommendation of best-quality settings. DiffuCoder's weights are licensed
-  for non-commercial research only. By default, LLaDA's port limits
+  for non-commercial research only ([docs/licensing.md](docs/licensing.md)). By default, LLaDA's port limits
   torch's process-wide attention backends during each attention call to
   match the publisher bit for bit: do not run it alongside other attention
   computations in the same process, or set `exact_attention_kernel=False`

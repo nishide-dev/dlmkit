@@ -1079,8 +1079,10 @@ def load_published(
     safetensors are read by ``DiffusionLanguageModel.from_pretrained`` with the
     port's renaming (``key_mapping``); the publishers' code is never run and
     nothing is read with pickle. ``options`` go to ``from_pretrained``:
-    ``dtype`` (``torch.bfloat16``, the published precision, or ``"auto"``;
-    transformers' default is float32), ``device_map``, ``quantization_config``,
+    ``dtype`` (``"auto"`` keeps each checkpoint's stored precision, bfloat16
+    for every port but DiffuCoder-7B-Base, which is stored in float16;
+    ``torch.bfloat16`` converts to bfloat16, the precision the publishers'
+    networks run in; transformers' default is float32), ``device_map``, ``quantization_config``,
     ``revision``, ``token``, ``cache_dir``, ``local_files_only``, ... The
     model is returned in eval mode.
 

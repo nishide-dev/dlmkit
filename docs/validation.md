@@ -178,7 +178,7 @@ DiffuCoder のサンプラーは `DreamSampler(..., eps=1e-12)`(`diffucoder_conf
 
 **最後に動かした日。** 2026 年 12 月 5 日に、印 `published_ports` の 30 件(6 つのモデルのそれぞれで、GPU と CPU のロジット、トークナイザー、生成の2つの形)を、上と同じ型の GPU 1 枚と、このリポジトリの固定した環境で動かし、すべて通った。
 
-**未確認。** `diffucoder-7b-base` と `diffucoder-7b-instruct` は、重みをダウンロードしていない(この作業のディスクの上限の中で、ネットワークを共有するモデルを 1 つ確かめれば足りると判断した)。そのネットワークのコードは cpGRPO と同じファイル(git の blob が同じ)で、`config.json` は変換が無視する欄だけが違う(`docs/architecture.md` の 5 節)ので、同じ移植で読めるが、ロジットとトークンの一致は未確認である。Base の重みは float16 で保存されている。LLaDA 1.5 と Base の2つで、Instruct で行った 4bit の量子化の上の LoRA は確かめていない。
+**未確認。** `diffucoder-7b-base` と `diffucoder-7b-instruct` は、重みをダウンロードしておらず、確かめていない。そのネットワークのコードは cpGRPO と同じファイル(git の blob が同じ)で、`config.json` は変換が無視する欄だけが違う(`docs/architecture.md` の 5 節)ので、同じ移植で読めるが、ロジットとトークンの一致は未確認である。DiffuCoder-7B-Base の重みは float16 で保存されている。Instruct の2つで行った 4bit の量子化の上の LoRA は、LLaDA-8B-Base、LLaDA 1.5、Dream-v0-Base-7B、DiffuCoder-7B-cpGRPO のどれでも確かめていない(DiffuCoder-7B-Base と -Instruct は、上のとおり何も確かめていない)。
 
 ### Nemotron-Labs-Diffusion の移植と配布元のネットワーク(2026 年 12 月 4 日)
 
