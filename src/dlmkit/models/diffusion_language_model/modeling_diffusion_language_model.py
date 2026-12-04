@@ -444,7 +444,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         raw = network(**inputs).logits
         prediction = self.parameterization(raw, state, process=self.process)
         for field in self.parameterization.provides:
-            if getattr(prediction, field) is None:
+            if not prediction.has(field):
                 raise IncompatibleComponentsError(
                     f"{type(self.parameterization).__name__} declares {field} in "
                     "`provides` but returned a prediction without it"
