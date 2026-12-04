@@ -1,4 +1,6 @@
-# 以前の実装との一致の確かめ方
+# 以前の実装と配布元のネットワークとの一致の確かめ方
+
+この文書は2つの一致を扱う。以前の実装(v0.5.0)との一致(下の「固定値」から「記録」の段 2 まで)と、公開モデルの移植と配布元のネットワークとの一致(「段 5」)である。
 
 DLMKit は、以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)を、新しい構造の上に作り直す。作り直したものが以前の実装と同じ計算をすることを、以前の実装が出した値(固定値、ゴールデン)と比べて確かめる。以前の実装で行った検証(公開の重みの読み込み、配布元の出力との比較、検証学習)の結論は、この一致を通して DLMKit に引き継ぐ。
 
@@ -45,8 +47,6 @@ DLMKit は、以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様�
 - 比較が意味を持つことの確かめ: 生成器の種を 6 にすると、トークン(離散)か最後の状態(連続)が固定値と一致しなくなった(手元で、`mdlm_ddit`、`elf`、`gaussian_transformer`、`sedd_uniform_ddit` の各1組で確かめた。ELF の小さなモデルでは、トークンは種によらず同じだったが、最後の状態は違った)。
 - レビューを受けて足した検査(1ステップの形を作ったモデルに結び付けること、汎用のループでプロンプトを置き直すこと、確信度の unmasking がパラメータ化の `zero_mask_probability` を求めること、装置の番号の比較、長さの上限)の後も、上の比較はすべてビット単位で一致した。確信度の unmasking を記録した4つの組はどれも SUBS で、この保証を持つ。テストは、記録した小さなモデルが 12 通り、サンプラーの組が 41 組、拒まれた組が 41 組、公開の重みのサンプルが 4 つあることも確かめる(記録が欠けると失敗する)。
 
-- サンプルの固定値(`sample/...`)は段 3 で比べる。
-
 ### 段 4: 学習、PEFT、`device_map`、量子化(2026 年 12 月)
 
 学習の入口は以前の実装の固定値と比べるものではないので、振る舞いをテストで確かめた。どれも CPU の小さなモデルで、CI で動く(bitsandbytes を除く)。
@@ -65,3 +65,54 @@ DLMKit は、以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様�
 - 依存の下限: 使い捨ての環境(Python 3.11、torch 2.7.0+cpu、transformers 5.18.0、safetensors 0.8.0、huggingface-hub 1.31.0、lightning 2.5.0、peft 0.22.0)で、`tests/extras/lightning`、`tests/extras/peft`、`tests/training`、`tests/models/test_offload.py`、`tests/models/test_quantized_layers.py`、`tests/test_extras_guard.py` が通った(162 件)。transformers 5.18.0 は accelerate 1.1.0 以上を宣言するが、その `Trainer` は 1.2.1 で `unwrap_model(keep_torch_compile=...)` の `TypeError` になり、1.3.0 で通った。開発の環境の下限を 1.3.0 にした。
 - 確かめていないこと: Lightning の FSDP と DeepSpeed、複数の GPU、`push_to_hub`、CI での bitsandbytes。
 - 全体の並列の実行(約 50 回)で、テストの1つ(`tests/test_low_precision.py::test_float64_rounding_logits_keep_float64`)が1回失敗し、再現していない。原因は分かっていない。CPU の最適化器のステップが見える GPU に CUDA を初期化するので、テストの実行は、`CUDA_VISIBLE_DEVICES` が設定されていなければ GPU を隠すようにした。
+
+### 段 5: 公開モデルの移植と配布元のネットワーク(2026 年 12 月 4 日)
+
+移植(`LLaDAModel`、`DreamModel`)を `load_published` で公開の重みから読み、固定した入力に対するネットワークのロジットを、配布元のネットワークのロジットと比べた。比べるのはロジットのテンソル全体の SHA-256 で、ビット単位の一致を求める。参照のファイルと作り方は `tests/models/ports/`(`references/`、`generate_references.py`)にあり、テストは印 `published_ports` の `tests/models/ports/test_published_ports.py` である。CI では動かない(重みは配布しない)。
+
+**参照の作り方。** 配布元のコード(重みのリポジトリにある `modeling_llada.py`、`modeling_dream.py`)を読んだ後、使い捨ての環境で `trust_remote_code` で動かし、ロジットの要約だけを書き出した。環境は、環境変数を空にし(認証情報なし)、空の一時ディレクトリを HOME にし、`HF_HUB_OFFLINE=1`、`python -I` で動かした。読み込みは `use_safetensors=True` で、pickle は開いていない。使い終えた環境は消した。
+
+| | LLaDA-8B-Instruct | Dream-v0-Instruct-7B |
+|---|---|---|
+| 重み | `GSAI-ML/LLaDA-8B-Instruct`、`08b83a6feb34df1a6011b80c3c00c7563e963b07` | `Dream-org/Dream-v0-Instruct-7B`、`05334cb9faaf763692dcf9d8737c642be2b2a6ae` |
+| 配布元のネットワーク | `LLaDAModelLM`、transformers 4.38.2(配布元の README の指示)、tokenizers 0.15.2 | `DreamModel`、transformers 4.46.2(`config.json` の版)、tokenizers 0.20.3 |
+| 共通 | Python 3.11.17、torch 2.15.0+cu132(このリポジトリの `uv.lock` と同じ版。比べる両側で GPU の核を同じにするため。配布元が指定した torch での一致は未確認)、safetensors 0.8.0、accelerate 1.16.0 | 同じ |
+| 配布元のネットワークを作った後の SDPA の設定 | flash 有効、memory-efficient 無効(配布元のネットワークがプロセス全体にかける)、math 有効、cuDNN 有効 | すべて有効(既定のまま) |
+
+入力は 7 通り: `s16`(1×16、乱数のトークン)、`m16`(1×16、40 % をマスク)、`m128`(1×128、30 % をマスク)、`m512b2`(2×512、50 % をマスク)、`pad`(2×96、30 % をマスク、2 行目は左に 40 個の詰め物と `attention_mask`)、`chat`(チャットの雛形の問い + 64 個のマスク。LLaDA 1×89、Dream 1×95)、`chatpad`(長さの違う2つの問いを左詰め + 32 個のマスク。LLaDA 2×71、Dream 2×77)。乱数は種 1234 で、入力のトークンは参照のファイルに書いてある。Dream の詰め物のある入力には、配布元の生成のルーチンと同じ 4 次元の bool のマスクと位置を渡した。
+
+**GPU、bf16。** NVIDIA RTX 6000 Ada Generation 1 枚(`CUDA_VISIBLE_DEVICES` で1枚に限った)、CUDA 13.2、cuDNN 9.26.0、torch と transformers の数値の既定の設定(行列積の TF32 は無効、cuDNN の TF32 は有効)。移植の側は、このリポジトリの固定した環境(Python 3.11.17、torch 2.15.0+cu132、transformers 5.26.0)。
+
+| 入力 | LLaDA-8B-Instruct | Dream-v0-Instruct-7B |
+|---|---|---|
+| `s16`、`m16`、`m128`、`m512b2`、`chat` | ビット単位で一致 | ビット単位で一致 |
+| `pad`、`chatpad`(詰め物の位置を含むテンソル全体) | ビット単位で一致 | ビット単位で一致 |
+
+Dream の移植は出力を1つずらす(`shift_logits`)。比べたのは、ずらす前の出力である。ずらした出力が、ずらす前の出力を1つずらしたもの(各行の最初の有効な位置は、ずらす前のその位置の出力)と等しいことも、同じテストで確かめた。
+
+**CPU、float32。** `s16`、`m16` と、詰め物のある `pad` を、演算のスレッドを1つにして比べた(Intel Xeon w7-3465X、torch の CPU の能力は AVX512)。LLaDA、Dream とも、ビット単位で一致した。`pad` の CPU の参照は、レビューの後の再実行(下)で足した。
+
+**トークナイザー。** `PreTrainedTokenizerFast`(LLaDA)と `Qwen2Tokenizer`(Dream)の `apply_chat_template` が、配布元の環境の `AutoTokenizer`(配布元のコード)と同じトークンの列を出した(参照のファイルの2つの問い)。Dream の `mask_token` は `<|mask|>`(151666)だった。
+
+**欠けた鍵。** どちらの読み込みも、欠けた鍵、余った鍵、形の違う鍵は 0 だった(`load_published` は1つでもあれば失敗する)。
+
+**レビューの後の再実行(2026 年 12 月 4 日、同じ環境、同じ GPU の型を1枚)。** 移植を次のように変えた後、印 `published_ports` の 6 件をすべて再実行し、すべて通った(GPU の bf16 の 7 通り、CPU の float32 の 3 通りが、LLaDA、Dream ともビット単位で一致。トークナイザーも一致)。
+
+- LLaDA の詰め物のバイアスを `[B, 1, L, L]` から鍵の側だけの `[B, 1, 1, L]`(問いの次元に放送)に変えた。詰め物のある `pad` と `chatpad`(GPU)、`pad`(CPU)を含め、参照とビット単位で一致したので、この形を採った。
+- LLaDA の核の制限を、設定 `exact_attention_kernel`(既定で有効)にした。参照との比較は、有効の既定で行った。
+- Dream のずらし方で、左詰めの行の最初の有効な位置に、その位置のネットワークの出力を置くようにした。参照との比較は、ずらす前の出力で行うので、比較する値は変わらない。
+- 参照のファイルの CPU の分に `pad` を足し、記録する環境に torch の CPU の能力(`cpu_capability`)を足した。そのため、配布元の環境(上と同じ版)を作り直して CPU の参照を作り直した。前からある `s16` と `m16` の要約は、前のファイルと同じ値だった。
+
+**未確認。** Base の2つのモデル(`GSAI-ML/LLaDA-8B-Base` の `0f2787f2d87eac5eed8a087d5ecd24277e6255b2`、`Dream-org/Dream-v0-Base-7B` の `6572adb5535263e4d1a337b56942ba48b6dee2a9`)は、重みをダウンロードしておらず、一致は未確認である。その `config.json` は、Instruct のものと同じ値だった(Dream は `_name_or_path` の欄だけが違う)。別の GPU の型、別の torch のリリース、4096 より長い入力での一致も未確認である。
+
+**4bit の量子化の上の LoRA(手での確認)。** 同じ日に、移植を `load_published(..., dtype=torch.bfloat16, quantization_config=BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16), device_map={"": 0}, use_kernels=False)` で読み、PEFT の `get_peft_model(model, LoraConfig(r=8, lora_alpha=16, target_modules=["q_proj", "v_proj"]))` で包み、乱数のトークン(2×64)で `forward` の損失、逆伝播、AdamW の 1 ステップを動かした(peft 0.22.0、bitsandbytes 0.50.2、transformers 5.26.0、torch 2.15.0+cu132、同じ GPU)。
+
+| | LLaDA-8B-Instruct | Dream-v0-Instruct-7B |
+|---|---|---|
+| 読み込みの後の GPU のメモリ | 5.59 GiB | 5.45 GiB |
+| 学習する引数 / 全体(4bit で詰めた数) | 4,194,304 / 4,530,114,560 | 2,523,136 / 4,355,495,424 |
+| 損失 | 14.2448 | 12.7133 |
+| 勾配 | すべて有限。LoRA の B の 64 個の行列に 0 でない勾配(A は B が 0 で初期化されるので最初のステップの勾配は 0) | すべて有限。B の 56 個の行列に 0 でない勾配 |
+| ピークの GPU のメモリ | 6.45 GiB | 6.31 GiB |
+
+transformers 5.26 は bitsandbytes の量子化で Hub のカーネルを読みに行き、オフラインでは失敗したので、`use_kernels=False` を渡した。これはテストにしていない(段 4 で PEFT と量子化を全般に確かめる)。

@@ -166,7 +166,8 @@ def _weights(name: str) -> Path:
         pytest.skip(f"{WEIGHTS_VARIABLE} is not set (the published weights)")
     path = Path(directory).expanduser() / WEIGHTS[name]
     if not path.exists():
-        pytest.skip(f"{WEIGHTS[name]} is not in {WEIGHTS_VARIABLE}")
+        # Configured but incomplete: a failure, not a run without comparisons.
+        pytest.fail(f"{WEIGHTS[name]} is not in {WEIGHTS_VARIABLE} ({directory})")
     return path
 
 

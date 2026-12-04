@@ -21,7 +21,7 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 
 ## 2. 部品
 
-状態: 実装済み(数式、過程、スケジュール、パラメータ化、目的関数、登録表は段 1、ネットワークと表現は段 2)
+状態: 実装済み(数式、過程、スケジュール、パラメータ化、目的関数、登録表は段 1、ネットワークと表現は段 2、公開モデルの移植のネットワークは段 5)
 
 手法は、次の部品の組み合わせで表す。部品を1つ差し替えるだけで、手法の一部を変えられることを重視する。
 
@@ -29,7 +29,7 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 |---|---|---|---|
 | 過程(process) | 前向きの過程。データから時刻 `t` の状態を作る(吸収 `MaskedDiffusion`、一様 `UniformDiffusion`、ガウス `GaussianDiffusion`) | `dlmkit.processes` | 実装済み |
 | スケジュール | ノイズのスケジュール、学習の時刻の分布(`TimeSampler`)、推論の時刻の格子(`TimeGrid`) | `dlmkit.schedules` | 実装済み |
-| ネットワーク | 状態(と時刻)から出力を作る。`PreTrainedModel`(`DDiTModel`、`TransformerModel`、`ELFModel`) | `dlmkit.models` | 実装済み |
+| ネットワーク | 状態(と時刻)から出力を作る。`PreTrainedModel`(`DDiTModel`、`TransformerModel`、`ELFModel`、公開モデルの移植の `LLaDAModel`、`DreamModel`) | `dlmkit.models` | 実装済み |
 | パラメータ化 | ネットワークの出力を、目的関数とサンプラーが使う量(`x_0` の分布、スコア、`x_0`、速度)に写す | `dlmkit.parameterizations` | 実装済み |
 | 目的関数 | 損失(MDLM、D3PM、スコアエントロピー、ガウスの `x_0`、ELF) | `dlmkit.objectives` | 実装済み |
 | 表現(任意) | 離散のトークンと連続の空間の間の写像。`PreTrainedModel`(学習する埋め込み `EmbeddingRepresentation`、凍結した T5 の符号化器と学習する unembedding の `ELFRepresentation`) | `dlmkit.models` | 実装済み |
@@ -167,6 +167,8 @@ network(input_ids=None, timesteps=None, attention_mask=None, *, latents=None, ..
 | `DDiTModel` | `DDiTConfig`(`model_type` `dlmkit_ddit`) | `vocab_size` ならトークン、`embedding_dim` を与えれば連続の状態 | MDLM と SEDD の参考実装の DiT の形と名前。`time_conditioning` |
 | `TransformerModel` | `TransformerConfig`(`dlmkit_transformer`) | 同上 | DLMKit 自身の、時刻で条件付けた双方向の Transformer |
 | `ELFModel` | `ELFConfig`(`dlmkit_elf`) | 連続の状態と `ELFState` の欄 | 文の長さの上限は `max_position_embeddings`。transformers 5.26 は、`max_length` という属性を持つモデルの設定の保存を、生成の引数とみなして拒むため |
+| `LLaDAModel` | `LLaDAConfig`(`dlmkit_llada`) | トークン | LLaDA の移植(5 節)。時刻を読まない |
+| `DreamModel` | `DreamConfig`(`dlmkit_dream`) | トークン | Dream の移植(5 節)。transformers の `Qwen2Model` を双方向で使う。時刻を読まない |
 
 ネットワークは、組み立てたモデルが呼び方と比べる設定を属性で示す: `reads_tokens`、`vocab_size`(トークンを読むもの)、`embedding_dim`(連続の状態を読むもの)、`state_type`、`state_inputs`(状態のどの欄をどのキーワードで渡すか)。基底クラスは `DiffusionNetwork` で、DDiT と Transformer は `BackboneNetwork`(幅 `H` の背骨と、その前後の埋め込みと頭)を共有する。ネットワークの中のモジュールの名前は以前の実装と同じで、PEFT の `target_modules` には `attn_qkv`、`attn_out`(DDiT)などの名前を使える。`_no_split_modules` は各ブロックのクラス(`DDiTBlock`、`TransformerBlock`、`ELFBlock`、`T5Block`)である。
 
@@ -213,7 +215,7 @@ assert reloaded.config.objective == model.config.objective
 
 ### プリセット
 
-`dlmkit.models` の3つの関数が、以前の実装の `create_mdlm`、`create_sedd`、`create_elf` と同じモデルの設定を返す。モデルは `DiffusionLMModel(config)` で作る(乱数の重み、ダウンロードなし)。
+`dlmkit.models` の3つの関数が、以前の実装の `create_mdlm`、`create_sedd`、`create_elf` と同じモデルの設定を返す。モデルは `DiffusionLMModel(config)` で作る(乱数の重み、ダウンロードなし)。公開モデルの移植のプリセット `llada_config()` と `dream_config()` は 5 節にある。
 
 - `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`、`MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`、SUBS、`MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`。
 - `sedd_config(graph="absorbing")`: 時刻で条件付けた同じ大きさの DDiT を全雑音で呼び(`time_input="total_noise"`)、`LogScoreParameterization(scale_by_noise=True)`、`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`。`graph="uniform"` は、一様の拡散(`eps=1e-3`)と、雑音で尺度を変えない log-score。
@@ -224,7 +226,7 @@ assert reloaded.config.objective == model.config.objective
 ### 以前の実装と公開の重みの読み込み
 
 - `convert_legacy_state_dict(state_dict)`: 以前の実装(v0.5.0)の状態辞書を、`DiffusionLMModel` の名前にする。ネットワークの中の名前は以前と同じなので、接頭辞だけが変わる(`denoiser.` が `network.`、`representation.` はそのまま)。`tests/golden/` の固定値の重みは、これで読む。
-- `load_published(name, weights, *, encoder=None)`: 公開の重みを、プリセットのモデルに名前を付け替えて読む。`"mdlm-owt"`(`model.safetensors`)、`"sedd-small"`(`pytorch_model.bin`、`torch.load(weights_only=True)` で読む)、`"sedd-noeos-owt"`(誰も読まない2つのスカラーを捨てる)、`"elf-b"`(`checkpoint_95085` の移動平均 `ema_params1`。`(in, out)` で保存された2つの行列は転置して読む。T5-small の符号化器は `encoder`(ローカルの写し)か、設定の出所から読む)。DDiT のファイルが持つ RoPE の周波数は、式と比べてから捨てる(ネットワークは毎回計算する)。モデルのすべてのパラメータが、形の合うテンソルをちょうど1つ受け取ることを確かめる。読み込んだモデルを `save_pretrained` すると DLMKit の名前で書くので、読み戻しに付け替えは要らない。
+- `load_published(name, weights, *, encoder=None)`: 公開の重みを、プリセットのモデルに名前を付け替えて読む(公開モデルの移植の4つの名前は 5 節)。`"mdlm-owt"`(`model.safetensors`)、`"sedd-small"`(`pytorch_model.bin`、`torch.load(weights_only=True)` で読む)、`"sedd-noeos-owt"`(誰も読まない2つのスカラーを捨てる)、`"elf-b"`(`checkpoint_95085` の移動平均 `ema_params1`。`(in, out)` で保存された2つの行列は転置して読む。T5-small の符号化器は `encoder`(ローカルの写し)か、設定の出所から読む)。DDiT のファイルが持つ RoPE の周波数は、式と比べてから捨てる(ネットワークは毎回計算する)。モデルのすべてのパラメータが、形の合うテンソルをちょうど1つ受け取ることを確かめる。読み込んだモデルを `save_pretrained` すると DLMKit の名前で書くので、読み戻しに付け替えは要らない。
 
 ### transformers の内部への依存
 
@@ -240,11 +242,15 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 | `from_pretrained(..., output_loading_info=True)` は `(model, info)` を返す | 2つの上書きは、内部でいつも読み込みの情報を受け取り(欠けた鍵で、重みに含めた符号化器が読み込まれたかを決める)、呼び手が求めたときだけ `(model, info)` を返す | `test_loading_info_is_returned_as_transformers_returns_it` |
 | 既定の `_init_weights` は線形層と埋め込みを `N(0, 0.02^2)` で上書きし、何もしない `_init_weights` では欠けた重みが初期化されない | 各モジュールの `reset_parameters` に規則を書き、`_init_weights` はそれを呼ぶ(`transformers.initialization` の関数は、読み込んだ重みを上書きしない) | `test_fresh_networks_follow_the_initialisation_rule`、`test_weights_missing_from_a_checkpoint_follow_the_rule` |
 | transformers 5.26 は、`max_length` を持つモデルの設定の保存を拒む | ELF の上限は `max_position_embeddings` | `test_elf_bound_has_a_name_transformers_saves` |
+| `from_pretrained(..., key_mapping=...)` で読んだモデルは、`save_pretrained` の既定(`save_original_format=True`)で名前の付け替えを逆にかけ、チェックポイントの名前で保存する。それを付け替えなしで読むと、欠けた重みとして乱数で初期化し、警告だけを出す | 組み立てたモデルと移植のネットワークは、`save_original_format` の既定を False にする(`dlmkit.models._saving.OwnNamesOnSave`)。明示すれば transformers の振る舞いに戻る | `test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise`、`test_a_network_loaded_with_the_mapping_saves_its_own_names` |
+| transformers の注意のマスクは、設定の `is_causal` が False なら双方向になる | Dream の設定は `is_causal = False` を持つ | `test_attention_is_bidirectional`、`test_the_dream_check_detects_causal_attention` |
+| `from_pretrained` はメタデバイスでモデルを作り、永続でない buffer を初期化しない。本体の RoPE の buffer は、入れ子の `PreTrainedModel` の `_init_weights` が初期化する | LLaDA の RoPE の表は buffer にせず、最初の使用の時に CPU で作る。Dream の `Qwen2Model` は入れ子の `PreTrainedModel` のまま置く | `test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise`(読み込みの後のロジットがビット単位で一致) |
+| 4 次元の注意のマスクは、そのまま注意の関数に渡される | Dream の移植は、詰め物のあるバッチに配布元の生成と同じ 4 次元の bool のマスクを渡す | `test_padded_positions_do_not_reach_the_valid_ones`、印 `published_ports` のテスト |
 | `Trainer` は、`**kwargs` を受ける `forward` に、ラベルのあるバッチで `num_items_in_batch` を渡す(組み立てたモデルの余分なキーワードは予測の状態の欄で、学習では拒む) | `accepts_loss_kwargs = False`(`Trainer` が読む属性)。損失はバッチの目標のトークンあたりなので、勾配の累積の尺度は `Trainer` が合わせる | `test_prompt_completion_fine_tuning`(`tests/training/`) |
 | `device_map` で読むと、accelerate はすべての子のモジュールにフックを付け、フックはモジュールの入力を装置へ移す。重みを持たない部品は入力にモデル自身を受け取り、一部を退避したモデルは移せない | 組み立てたモデルの `from_pretrained` が、パラメータもバッファも(どの深さにも)持たない部品(`process`、`parameterization`、`objective`。組み込みのものはどれもそう)のフックを外す。テンソルを持つ利用者の部品は、テンソルを置くフックを保つ(そのような目的関数は、モデルの一部を退避した間は動かない) | `test_offloading_to_the_cpu_and_the_disk_keeps_the_outputs` |
 | 参照する符号化器の共有した埋め込みがファイルに無いと、読み込みが「壊れたチェックポイント」と記録する | 参照するときは表現の共有の対応表を空にし、`load_encoder` が共有し直す | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
 
-ネットワークを単独の `PreTrainedModel` に保つのは、組み立ての形が立ち行かなくなった時の退き先でもある(ネットワークだけを保存し、部品を別に持つ形に移れる)。これらは transformers 5.18.0(torch 2.7.0)と 5.26.0(torch 2.15.0)で確かめた。
+ネットワークを単独の `PreTrainedModel` に保つのは、組み立ての形が立ち行かなくなった時の退き先でもある(ネットワークだけを保存し、部品を別に持つ形に移れる)。これらは transformers 5.18.0(torch 2.7.0)と 5.26.0(torch 2.15.0)で確かめた(移植の小さなモデルのテストも両方で通る)。
 
 ## 4. サンプラー
 
@@ -347,15 +353,93 @@ Diffusers のスケジューラーとの橋渡し(1ステップのオブジェ�
 
 ## 5. 公開モデルの移植
 
-状態: 未実装(LLaDA と Dream は段 5。以前の実装で検証した MDLM、SEDD、ELF-B の公開の重みは、3 節の `load_published` で読む)
+状態: ネットワーク、組み立てたモデル、読み込み、配布元のネットワークとの一致は実装済み(段 5)。配布元の生成のルーチンとトークン単位で一致する生成は未実装(段 3 のサンプラーの上で、後続の作業で行う)。以前の実装で検証した MDLM、SEDD、ELF-B の公開の重みは、3 節の `load_published` で読む
 
-公開されている拡散言語モデルは、配布元のコード(remote code)を動かさずに、DLMKit の側で書いたネットワークが、公開の safetensors を直接読む。
+### 移植とは
 
-- transformers 本体のクラスで表せるものは、本体のクラスを使う。たとえば Dream は、`Qwen2ForCausalLM` に `config.is_causal = False` を与えるだけで、配布元のネットワークとロジットがビット単位で一致した。
-- 本体のクラスで数値が一致しないものは、小さな `PreTrainedModel` の子クラスを書く。LLaDA は、RoPE の回転の精度と、sin/cos の表を作る装置が配布元と違うと、bf16 で一致しない。
-- 厳密な一致は、配布元の数値の細部(RoPE の精度、表を作る装置、注意の計算の核の選び方、サンプラーの暗黙の既定値)に依る。移植ごとに、この種の条件を設定の欄とテストと文書に残し、固定した入力に対する配布元のロジットとの一致をテストにする。
-- 読み込みの時に名前を付け替えた(`key_mapping`)モデルは、保存の時に配布元の名前に戻る。保存と読み込みが対称になるよう、部品の名前を揃えるか、保存の時に名前を直す。
-- 欠けた鍵があっても `from_pretrained` は警告だけで乱数の重みを使う。移植のテストは、欠けた鍵が無いことを確かめる。
+移植は、公開されている拡散言語モデルのネットワークを、DLMKit の側で書いた `PreTrainedModel` で表したものである。配布元のコード(remote code)は動かさず、`trust_remote_code` も使わない。公開の safetensors を、名前を付け替えて直接読む。移植は、ほかのネットワークと同じ呼び方(3 節)を持ち、組み立てたモデル `DiffusionLMModel` のネットワークになる。どちらのネットワークも時刻を読まない(`timesteps` を受け取り、読まない)。
+
+| 移植 | 公開のモデル | 作り | 配布元の数値の約束で、移植が再現するもの |
+|---|---|---|---|
+| `LLaDAModel`(`LLaDAConfig`) | `GSAI-ML/LLaDA-8B-Base`、`GSAI-ML/LLaDA-8B-Instruct` | 小さな子クラス。正規化と順伝播の層は transformers の `LlamaRMSNorm` と `LlamaMLP`。注意と RoPE は自前 | RoPE の sin/cos の表を、float32 で、CPU で、`max_position_embeddings`(4096)の位置について作り、活性の装置に移す(CPU と CUDA の sin/cos は最後のビットが違う)。q と k は float32 にして回し、元の型に戻す(`rope_full_precision`)。鍵の詰め物は float32 の加算のバイアス(有効な鍵は 0、詰め物は float32 の最小値)にし、各層が活性の型に変えて、その型の有限の最小値に置き換える。詰め物が無ければマスクを渡さない。`exact_attention_kernel`(既定で有効)なら、注意の計算は memory-efficient の核を使わない |
+| `DreamModel`(`DreamConfig`) | `Dream-org/Dream-v0-Base-7B`、`Dream-org/Dream-v0-Instruct-7B` | transformers 本体の `Qwen2Model` に `is_causal = False` を与え、結ばない出力層を足す。名前の付け替えは無い | 配布元の出力は、位置 `i` で位置 `i + 1` の予測である。`shift_logits` で1つずらし、位置 `i` の出力を位置 `i` の予測にする。各行の最初の有効な位置は自分の出力を持つ(下)。詰め物のあるバッチには、配布元の生成と同じく、有効な位置どうしの組の `[B, 1, L, L]` の bool のマスクと、各行の最初の有効なトークンから数えた位置(詰め物は 1)を渡す |
+
+LLaDA の配布元のネットワークは、構築の時に SDPA の memory-efficient の核をプロセス全体で無効にする。制限しないと、マスクのある入力で別の核が選ばれ、bf16 のロジットが配布元とビット単位では一致しない(設計の検証の試作で、最大差 0.5〜0.875)。移植は、配布元とのビット単位の一致のために、設定の `exact_attention_kernel`(既定で有効)で同じ制限をかける。その方法は `torch.nn.attention.sdpa_kernel` で、torch のプロセス全体の核の設定を、注意の呼び出しのたびに、その呼び出しの間だけ変え、呼び出しの後に元に戻す。呼び出しの間は、同じプロセスのほかのスレッドからも、制限した設定が見える。そのため、この設定を有効にしたモデルを、同じプロセスのほかの注意の計算と並行して動かしてはならない(DLMKit はロックを取らない)。並行して動かすときや、配布元とのビット単位の一致が要らないときは、`exact_attention_kernel=False` にする。そのとき移植は核の設定に一切触れない。テストは、順に呼んだときに、呼び出しの中で memory-efficient の核が無効で、呼び出しの後に設定が元に戻ること(`test_the_exact_kernel_excludes_the_memory_efficient_backend_and_restores_the_flags`)と、設定を無効にすると `sdpa_kernel` が呼ばれず、設定が変わらないこと(`test_without_the_exact_kernel_the_flags_are_never_touched`)を確かめる。並行の実行での振る舞いは確かめていない。
+
+LLaDA の詰め物のバイアスは、鍵の側だけの `[B, 1, 1, L]` で、問いの次元には放送する(配布元は `[B, 1, L, L]` を作る)。メモリは系列の長さに比例する。この形で、実際の重みの参照(GPU の bf16 と CPU の float32 の、詰め物のある入力を含む)とビット単位で一致することを確かめた。
+
+Dream の出力のずらし方と詰め物。配布元の生成のルーチンは、どの行も物理的な位置で1つずらす。左詰めの行では、最初の有効な位置の出力が、その前の詰め物の問い(どの鍵にも注意しない)の出力になる。移植は、各行の最初の有効な位置には、ネットワークのその位置の出力を置く(詰め物の無い行では位置 0 で、配布元と同じ)。配布元のルーチンが出力を読むのは問いの後の位置だけなので、そこでは両者は同じである。参照との比較は、ずらす前の出力で行うので、この違いは参照の比較に影響しない。これで、左詰めの行の有効な位置の出力は、同じ列を詰め物なしで与えたときの出力と(注意の和の最後のビットを除き)同じになり、左詰めの行の最初の有効な位置を目標にした学習も意味を持つ(`test_a_left_padded_row_gives_the_logits_of_the_sequence_alone`、`test_a_left_padded_prompt_completion_batch_trains`)。
+
+LLaDA の部品の名前は transformers の Llama の名前(`model.embed_tokens`、`model.layers.N.self_attn.q_proj`、`model.layers.N.mlp.gate_proj`、`model.norm`、`lm_head`)で、配布元の名前(`model.transformer.wte`、`model.transformer.blocks.N.attn_out` など)からの付け替えは `dlmkit.models.conversion.LLADA_KEY_MAPPING`(12 の正規表現)にある。PEFT の `target_modules` は、両方の移植で `q_proj`、`k_proj`、`v_proj`、`o_proj`、`gate_proj`、`up_proj`、`down_proj` である。
+
+### 読み込み
+
+```python downloads
+import torch
+import transformers
+from dlmkit.models import load_published
+from dlmkit.models.conversion import PORTS
+
+# The published files at the revision the port was checked against
+# (or a local directory: load_published("llada-8b-instruct", "path/to/files")).
+model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
+tokenizer_class = getattr(transformers, PORTS["llada-8b-instruct"].tokenizer_class)
+tokenizer = tokenizer_class.from_pretrained(
+    PORTS["llada-8b-instruct"].repository,
+    revision=PORTS["llada-8b-instruct"].revision,
+)
+messages = [{"role": "user", "content": "What is the capital of France?"}]
+prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+```
+
+`load_published(name, weights=None, **options)` の4つの名前 `"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"` は、次の順に読む(`dlmkit.models.conversion.PORTS`)。
+
+1. 公開のリポジトリ(`weights` が無ければ、移植を確かめたリビジョン。`weights` にはローカルのディレクトリか Hub のリポジトリを渡せる)の `config.json` を、JSON として読む(`PreTrainedConfig.get_config_dict`。`auto_map` は辿らない)。
+2. それを移植のネットワークの設定に写す(`llada_config_from_published`、`dream_config_from_published`)。設定のすべての欄を、読む欄、移植が実装する値でなければ拒む欄(ALiBi、バイアス、結んだ埋め込み、スライドする窓、LLaDA のドロップアウトの率など)、ネットワークに関係しないので無視する欄(版、`auto_map`、学習の精度、新しい重みの初期化など)に分け、どれでもない欄も `ValueError` で拒む。分け方は各関数の docstring にある。
+3. プリセット(下)でモデルの設定を作り、`DiffusionLMModel.from_pretrained(source, config=..., key_mapping=..., use_safetensors=True, **options)` で safetensors を読む。transformers の読み込みを、そのまま使う: メタデバイスでの構築、`dtype`、`device_map`、量子化、シャードされたファイル、Hub のキャッシュ、`revision`、`token`。pickle のファイルは開かない。
+4. 欠けた鍵、余った鍵、形の違う鍵が1つでもあれば、`ValueError` にする(transformers は、欠けた重みを警告だけで乱数で初期化する)。
+
+`dtype` を渡さないと、transformers の既定の float32 で作る(8B のモデルで約 32 GB)。配布の精度は bf16 なので、`dtype=torch.bfloat16`(または checkpoint から読む `"auto"`)を渡す。読んだモデルの `save_pretrained` は DLMKit の名前で書き、`DiffusionLMModel.from_pretrained` だけで読み戻せる(3 節の transformers の内部への依存の表)。
+
+トークナイザーとチャットの雛形は、transformers のものをそのまま使う。DLMKit はテキストの層を足さない。`AutoTokenizer` は、配布元の `tokenizer_config.json`(LLaDA は `trust_remote_code: true`、Dream は自前のクラス `DreamTokenizer` と `auto_map`)のために配布元のコードを動かすかを尋ねるので、`PORTS[name].tokenizer_class` のクラスで読む: LLaDA は `PreTrainedTokenizerFast`、Dream は `Qwen2Tokenizer`。どちらも `apply_chat_template` で配布元の雛形を当て、配布元のトークナイザーと同じトークンの列になる(印 `published_ports` のテスト)。LLaDA のマスクのトークン(126336)はトークナイザーに登録されておらず、設定の `mask_token_id` だけにある。Dream のマスクのトークンは `<|mask|>`(151666)で、トークナイザーの `mask_token` である。
+
+### プリセットと、学習の目的関数
+
+`llada_config()` と `dream_config()` は、公開のモデルの形の `DiffusionLMConfig` を返す。過程、パラメータ化、目的関数は両方で同じである。
+
+- 過程: `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`。`alpha(t) = 1 - t` なので、マスクの割合は `t` そのものである。マスクのトークンは LLaDA が 126336、Dream が 151666。
+- パラメータ化: `SoftmaxParameterization()`。配布元の交差エントロピーと同じく、マスクのトークンも正規化に含める。
+- 目的関数: `MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))`。LLaDA の論文の式 3 と、配布元の学習の手引き(GitHub `ML-GSAI/LLaDA` の `GUIDELINES.md`)の損失である: 割合 `p` を `[1e-3, 1]` から一様に独立に引き、各トークンを確率 `p` でマスクし、マスクしたトークンの交差エントロピーを `1 / p` で重み付けし、和をトークンの数で割る。MDLM の重み `-alpha'(t) / (1 - alpha(t))` は `1 / t` になる。重みは `1 - alpha(t)` を float32 で計算するので、配布元の `1 / p` とは小さな `t` で相対 1e-5 程度違う(`test_the_fine_tuning_loss_is_llada_s`)。
+- プロンプトと応答の学習は、3 節の文脈の位置(`labels` が `-100`)で表す。文脈はきれいなまま注意され、採点されない。LLaDA の SFT は、応答の後を EOS で詰め、その EOS も応答として採点するので、それは有効な目標の位置として渡す。
+- 長さの上限: LLaDA は `max_position_embeddings = 4096`(配布元の RoPE の表の長さ。移植はそれより長い入力にも表を作るが、配布元との一致はこの長さまでしか確かめていない)。Dream は 131072(`Qwen2Config` の値)。
+
+既存の部品で表せず、作っていないもの:
+
+- LLaDA の SFT は、各系列の損失をその応答の長さで割ってからバッチで平均する。DLMKit は、バッチの和を採点するトークンの数で割る。応答の長さがそろっていれば同じ値になる。
+- LLaDA の事前学習は、データの 1 % を `[1, 4096]` の一様な長さに切る。データの側の扱いで、目的関数ではない。
+- Dream の論文の、文脈に応じたトークンごとの雑音の再割り当て(CART)。マスクしたトークンを `1 / t` ではなく文脈で重み付けする。目的関数として足す必要がある。
+- Dream の学習の `eps` の値は、論文に書かれておらず未確認である。Dream のプリセットは LLaDA と同じ値を使う。
+
+### 配布元のネットワークとの一致
+
+固定した入力(乱数のトークン、マスク、左詰めの詰め物、チャットの雛形の問いとマスク、の 7 通り)に対する配布元のネットワークのロジットを、配布元のコードと、配布元が固定した transformers(LLaDA 4.38.2、Dream 4.46.2)の使い捨ての環境で記録し、小さな参照のファイル(`tests/models/ports/references/`、ロジットのテンソル全体の SHA-256、すべての位置の argmax、固定した座標の値、数値の設定)としてリポジトリに置いた。作り方は `tests/models/ports/generate_references.py` にある。重みのダウンロードが要る比較は、印 `published_ports` のテスト(`tests/models/ports/test_published_ports.py`)で、`DLMKIT_PORT_WEIGHTS` が重みのディレクトリを指すときだけ動き(指していて、モデルのディレクトリが無ければ失敗する)、CI では動かない。GPU の bf16 で 7 通りすべて、CPU の float32 で短い 2 通りと詰め物のある 1 通りが、ビット単位で一致した(記録は `docs/validation.md`)。Base の2つのモデルは、手元に重みが無く、一致は未確認である(設定の `config.json` は Instruct と同じ値であることを確かめた)。
+
+重みの要らない性質は、小さな乱数の設定で CI のテストにする(`tests/models/ports/test_ports.py`): 構築、名前の付け替えが公開の名前をちょうど覆うこと、公開の配置のファイルからの読み込み、保存と読み戻しが DLMKit の名前でビット単位に一致すること、双方向の注意(後のトークンを変えると前の位置のロジットが変わる)、詰め物(左詰めの行が同じ列を単独で与えたときと同じ出力になること、左詰めのプロンプトと応答のバッチの学習)、bf16、SDPA の核の設定(順に呼んだときに呼び出しの後で元に戻ること、無効にすると触れないこと)、RoPE の表と回転の精度、配布元の設定の欄の扱い、プリセットの形と LLaDA の損失。
+
+### PEFT、量子化、`device_map`
+
+移植は、ほかのネットワークと同じく、層をモジュールとして呼び(`test_every_layer_is_called_as_a_module`)、`get_input_embeddings` を持ち、`_no_split_modules`(`LLaDADecoderLayer`、`Qwen2DecoderLayer`)が組み立てたモデルに届く。LLaDA は勾配のチェックポイントにも対応する。全般の確認は段 4 で行う。ここでは、実際の重みで、4bit の量子化(bitsandbytes の NF4)の上の LoRA(`q_proj`、`v_proj`)で 1 ステップ学習できることを手で確かめた(記録は `docs/validation.md`)。transformers 5.26 は bitsandbytes の量子化で Hub のカーネル(`kernels`)を読みに行くので、オフラインでは `use_kernels=False` を渡す。
+
+### 生成
+
+配布元の生成のルーチンとトークン単位で一致する生成は、段 3 のサンプラーの上で、後続の作業で作る(未実装)。プリセットはまだ既定のサンプラー(`config.sampler`)を持たない。設計の検証の試作で分かった約束: Dream の配布元のルーチンは、`generation_config` を渡さないと transformers 4.46.2 の `GenerationConfig` の既定値から `top_k=50` を暗黙に使う。LLaDA のルーチンは信頼度を bf16 の softmax で求める。サンプラーの側でこれらを再現し、テストにする。
+
+### 移植の足し方
+
+1. 配布元のネットワークのコードと設定を読み(写さない)、層の構成、数値の精度(正規化、RoPE、注意のマスク、計算の核)、名前、出力の位置の約束を書き出す。読んだものを `docs/licensing.md` に記録する。
+2. transformers 本体のクラスで同じ数値になるなら、それを使う(Dream)。ならなければ、本体の部品で組める範囲を使って小さな子クラスを書く(LLaDA)。数値の約束は設定の欄にする。ネットワークの呼び方(3 節)を持たせ、`save_pretrained` が自分の名前で書くようにする(`OwnNamesOnSave`)。
+3. 公開の `config.json` を設定に写す関数と、名前の付け替えを `dlmkit.models.conversion` に書き、`PORTS` に名前、リポジトリ、リビジョン、トークナイザーのクラスを足す。プリセットを `dlmkit.models.presets` に足す。
+4. 配布元のロジットの参照を `generate_references.py` で作り(配布元の固定した環境、オフライン、認証情報なし)、印 `published_ports` のテストと、小さな乱数の設定の CI のテストを足す。
 
 ## 6. データ
 
@@ -445,6 +529,6 @@ assert dlmkit.samplers.__name__ == "dlmkit.samplers"
 
 ## 10. 以前の実装の出力との一致
 
-状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーも一致を確かめた(段 3)
+状態: ネットワーク、表現、組み立てたモデルは一致を確かめた(段 2)。サンプラーも一致を確かめた(段 3)。公開モデルの移植と配布元のネットワークとの一致は 5 節
 
 以前の実装(v0.5.0)で検証した手法(MDLM、SEDD、一様の拡散、ガウスの埋め込みの拡散、ELF)について、固定した入力に対するネットワークの出力、予測、損失と、固定した生成器でのサンプルを、ハッシュ付きのファイルとして書き出し、このリポジトリのテストのデータとして置いた(`tests/golden/`)。DLMKit の実装がそれとビット単位で一致することを、CPU のテストにする。一致しない箇所は、理由を調べて記録する。固定値の内容と一致の基準、確かめた記録は `docs/validation.md` にある。段 2 では、小さなモデルの 12 通りすべてで、ネットワークの生の出力、予測、表現、損失と指標がビット単位で一致し、公開の重みの 4 つ(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B)でも、ネットワークの出力と予測がビット単位で一致した。段 3 では、小さなモデルの 12 通りで記録したすべてのサンプラー(41 組)のトークン、NFE、呼び出しの時刻、連続の手法の最後の状態、その後の生成器が、ループを持つ形でも1ステップの形でもビット単位で一致し、以前の実装が拒んだ組み合わせ(41 組)はサンプリングの開始の時に拒まれた。公開の重みの短いサンプルも、手元でビット単位で一致した。

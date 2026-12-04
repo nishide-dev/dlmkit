@@ -18,13 +18,23 @@ from dlmkit.models.diffusion_lm.modeling_diffusion_lm import (
     DiffusionLMModel,
     DiffusionLMOutput,
 )
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.models.elf.configuration_elf import ELFConfig, ELFRepresentationConfig
 from dlmkit.models.elf.modeling_elf import ELFModel, ELFRepresentation
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
 from dlmkit.models.embedding.modeling_embedding import EmbeddingRepresentation
-from dlmkit.models.presets import elf_config, mdlm_config, sedd_config
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
+from dlmkit.models.llada.modeling_llada import LLaDAModel
+from dlmkit.models.presets import (
+    dream_config,
+    elf_config,
+    llada_config,
+    mdlm_config,
+    sedd_config,
+)
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 from dlmkit.models.transformer.modeling_transformer import TransformerModel
 
@@ -36,17 +46,23 @@ __all__ = [
     "DiffusionLMModel",
     "DiffusionLMOutput",
     "DiffusionNetwork",
+    "DreamConfig",
+    "DreamModel",
     "ELFConfig",
     "ELFModel",
     "ELFRepresentation",
     "ELFRepresentationConfig",
     "EmbeddingRepresentation",
     "EmbeddingRepresentationConfig",
+    "LLaDAConfig",
+    "LLaDAModel",
     "NetworkOutput",
     "TransformerConfig",
     "TransformerModel",
     "convert_legacy_state_dict",
+    "dream_config",
     "elf_config",
+    "llada_config",
     "load_published",
     "mdlm_config",
     "sedd_config",
@@ -58,6 +74,8 @@ _MODELS = (
     (ELFConfig, ELFModel),
     (EmbeddingRepresentationConfig, EmbeddingRepresentation),
     (ELFRepresentationConfig, ELFRepresentation),
+    (LLaDAConfig, LLaDAModel),
+    (DreamConfig, DreamModel),
     (DiffusionLMConfig, DiffusionLMModel),
 )
 

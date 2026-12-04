@@ -224,10 +224,16 @@ def load_published(name: str) -> PublishedGolden:
 
 
 def published_or_skip(name: str) -> PublishedGolden:
-    """:func:`load_published`, skipping the test when the model is known but its
-    file cannot be read here. An unknown name raises ``KeyError``."""
+    """:func:`load_published`, skipping the test when the directory of the
+    goldens is not configured or the model's golden was never generated. Once
+    the directory is configured, a missing file fails the test (a typo in the
+    setting must not pass as a run without comparisons). An unknown name
+    raises ``KeyError``."""
     reason = published_unavailable(name)
     if reason is not None:
+        configured = published_directory() is not None
+        if configured and "skipped" not in _published_entry(name):
+            pytest.fail(reason)
         pytest.skip(reason)
     return load_published(name)
 

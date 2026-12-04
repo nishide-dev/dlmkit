@@ -27,6 +27,23 @@ Apache-2.0 である。全文はリポジトリのルートの `LICENSE` にあ�
 
 LLaDA のネットワークのコードにはライセンスの記載が無いため、その表現を取り込まないよう特に注意する。LLaDA の移植は、そのコードを写さず、振る舞いの記述(双方向の注意、RoPE を float32 で回すこと、sin/cos の表を CPU で作ること、パラメータの名前)から書く。Dream は transformers 本体の `Qwen2ForCausalLM` で読み込めるため、配布元のコードを含まない。
 
+## 段 5(公開モデルの移植)で読んだもの
+
+LLaDA と Dream の移植(`dlmkit.models.llada`、`dlmkit.models.dream`、`dlmkit.models.conversion` の付け替えと設定の写し)は、次のものを読んで、振る舞いの記述から書いた。配布元のコードは写していない。言い換えたものも取り込んでいない。配布元のコードを動かしたのは、比較の参照のロジットを作るためだけで、使い捨ての隔離した環境で行った(`docs/validation.md`)。
+
+| もの | 読んだもの | ライセンス | 根拠 |
+|---|---|---|---|
+| LLaDA のネットワークのコード(`GSAI-ML/LLaDA-8B-Instruct` の `modeling_llada.py`、リビジョン `08b83a6`) | RoPE の表と回転(`RotaryEmbedding`)、RMS 正規化、注意(`attention`、`_scaled_dot_product_attention`、`_cast_attn_bias`)、ブロックの順伝播(`LLaDALlamaBlock`)、モデルの順伝播の注意のマスクの扱いと出力、構築の時の SDPA の設定、初期化の名前 | ファイルにライセンスの記載が無い | ファイルの先頭を読んだ。コードの表現は取り込んでいない |
+| LLaDA の設定(`config.json`、`tokenizer_config.json`、Base は `0f2787f`、Instruct は `08b83a6`) | 欄の名前と値 | MIT(重みのリポジトリ) | Hub の API の `cardData.license`(2026 年 12 月 4 日) |
+| LLaDA の GitHub(`ML-GSAI/LLaDA`、設計の検証の試作が固定した版)の `GUIDELINES.md` | 事前学習と SFT の損失の式(マスクの割合、重み、正規化) | GitHub の API はライセンスを示していない | 数式だけを使った。プリセットの目的関数は DLMKit の既存の部品で表した |
+| Dream のネットワークと生成のコード(`Dream-org/Dream-v0-Instruct-7B` の `modeling_dream.py`、`generation_utils.py`、リビジョン `05334cb`) | 注意のマスクと位置の扱い、出力を1つずらす約束、詰め物のある入力に渡すマスクと位置、`top_k` の扱い | Apache-2.0 | ファイルの先頭の記載 |
+| Dream の設定(`config.json`、`tokenizer_config.json`、Base は `6572adb`、Instruct は `05334cb`) | 欄の名前と値、トークナイザーのクラス | Apache-2.0(重みのリポジトリ) | Hub の API の `cardData.license`(2026 年 12 月 4 日) |
+| transformers 5.26.0 | `core_model_loading.py`(読み込みの付け替えと、保存の時の逆の付け替え)、`conversion_mapping.py`、`modeling_utils.py`(`initialize_weights`、`_init_weights`、`dtype` の既定、`save_pretrained` の `save_original_format`)、`masking_utils.py`(`is_causal` と双方向のマスク)、`models/qwen2`(設定とモデル)、`models/llama/modeling_llama.py`(`LlamaRMSNorm`、`LlamaMLP`)、`modeling_layers.py`(`GradientCheckpointingLayer`)、`modeling_rope_utils.py` | Apache-2.0 | リポジトリの `LICENSE` |
+
+LLaDA の `modeling_llada.py` にはライセンスの記載が無い。移植は、そのコードの表現を取り込まず、上の表の振る舞い(双方向の注意、RoPE の表を CPU で float32 で作ること、q と k を float32 で回すこと、鍵の詰め物を float32 の加算のバイアスにして活性の型に変えること、memory-efficient の核を使わないこと)と、公開のチェックポイントの名前と形から書いた。正規化と順伝播の層は transformers の部品を使う。Dream の移植は transformers 本体の `Qwen2Model` を使い、配布元のコードを含まない。
+
+重み: LLaDA-8B-Base と LLaDA-8B-Instruct は MIT、Dream-v0-Base-7B と Dream-v0-Instruct-7B は Apache-2.0 である(Hub のモデルカードの `license`)。DLMKit は重みを配布しない。`tests/models/ports/references/` の参照のファイルは、配布元のネットワークがこれらの重みで出したロジットの要約(SHA-256、argmax のトークン、固定した座標の 32 個の値)と入力のトークンだけを持ち、テンソルは持たない。
+
 ## 数式と、重みを持たない部品の出典
 
 `dlmkit.functional`、`dlmkit.processes`、`dlmkit.schedules`、`dlmkit.parameterizations`、`dlmkit.objectives` は、DLMKit の以前の社内の試作(同じ作者による、このプロジェクト自身のコード)の版 v0.5.0 から移した。そのコードは論文の数式から書かれており、出典は各 docstring にある。離散拡散の数式の照合は [discrete-diffusion.md](discrete-diffusion.md) の 1 節に、読んだ論文と版とともにある。

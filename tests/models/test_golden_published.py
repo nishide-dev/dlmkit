@@ -6,7 +6,7 @@ Marked ``golden_published``: these tests need the recorded outputs
 not distributed; ``DLMKIT_PUBLISHED_WEIGHTS`` names the directory that holds
 them in the layout the goldens' generator reads (``pretrained/`` in the
 Hugging Face cache layout, and the ELF files beside it). Without either, the
-tests are skipped.
+tests are skipped; with both set, a missing file fails.
 """
 
 import shutil

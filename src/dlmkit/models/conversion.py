@@ -1,12 +1,15 @@
 """Reading weights saved under other names: the earlier implementation's state
-dicts, and the published checkpoints of the validated methods.
+dicts, the published checkpoints of the validated methods, and the published
+models that DLMKit ports (LLaDA, Dream).
 
-Both are converted on load into DLMKit's names, so a model saved afterwards
+All are converted on load into DLMKit's names, so a model saved afterwards
 with ``save_pretrained`` holds DLMKit's names and is read back with
-``from_pretrained`` alone. Nothing here downloads or runs code from a
-checkpoint: safetensors files are read with safetensors, pickle-based files
-with ``torch.load(weights_only=True)``, which rebuilds only tensors and plain
-containers.
+``from_pretrained`` alone. Nothing here runs code from a checkpoint:
+safetensors files are read with safetensors, pickle-based files with
+``torch.load(weights_only=True)``, which rebuilds only tensors and plain
+containers, and a published ``config.json`` is read as JSON (its ``auto_map``
+is never followed). Only the ports download, and only when no local
+directory is given.
 """
 
 import os
@@ -19,10 +22,13 @@ from typing import Any
 import torch
 from safetensors.torch import load_file
 from torch import Tensor
+from transformers import PreTrainedConfig
 
 from dlmkit.models.diffusion_lm.configuration_diffusion_lm import DiffusionLMConfig
 from dlmkit.models.diffusion_lm.modeling_diffusion_lm import DiffusionLMModel
+from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.elf.modeling_elf import ELFRepresentation
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 
 _LEGACY_PREFIXES = {"denoiser.": "network.", "representation.": "representation."}
 
@@ -222,12 +228,426 @@ PUBLISHED: dict[str, _Published] = {
 """The published checkpoints :func:`load_published` reads, by name."""
 
 
+# --- the published models that DLMKit ports -------------------------------------
+
+_LLADA_BLOCK = r"^model\.transformer\.blocks\.(\d+)\."
+# The parts of a published LLaDA block and their names in the port's block.
+_LLADA_BLOCK_PARTS = {
+    "q_proj": "self_attn.q_proj",
+    "k_proj": "self_attn.k_proj",
+    "v_proj": "self_attn.v_proj",
+    "attn_out": "self_attn.o_proj",
+    "attn_norm": "input_layernorm",
+    "ff_norm": "post_attention_layernorm",
+    "ff_proj": "mlp.gate_proj",
+    "up_proj": "mlp.up_proj",
+    "ff_out": "mlp.down_proj",
+}
+LLADA_KEY_MAPPING: dict[str, str] = {
+    r"^model\.transformer\.wte\.": "model.embed_tokens.",
+    r"^model\.transformer\.ln_f\.": "model.norm.",
+    r"^model\.transformer\.ff_out\.": "lm_head.",
+    **{
+        _LLADA_BLOCK + part + r"\.": r"model.layers.\1." + target + "."
+        for part, target in _LLADA_BLOCK_PARTS.items()
+    },
+}
+"""The names of the published LLaDA checkpoint (as regular expressions) and
+their names in :class:`~dlmkit.models.LLaDAModel`, for
+``from_pretrained(..., key_mapping=...)``. The published Dream checkpoint has
+the names of :class:`~dlmkit.models.DreamModel` and needs none."""
+
+DREAM_KEY_MAPPING: dict[str, str] = {}
+"""The renaming of the published Dream checkpoint: none."""
+
+
+def _check_published(
+    config: Mapping[str, Any],
+    read: frozenset[str],
+    refused: Mapping[str, object],
+    ignored: frozenset[str],
+) -> None:
+    """Refuse a published configuration with a field that is neither read,
+    nor at the value the port implements, nor known to be irrelevant."""
+    for key, expected in refused.items():
+        value = config.get(key, expected)
+        if value != expected:
+            raise ValueError(
+                f"the published configuration has {key} = {value!r}; the port "
+                f"implements only {expected!r}"
+            )
+    unknown = sorted(set(config) - read - set(refused) - ignored)
+    if unknown:
+        raise ValueError(
+            f"the published configuration has fields the port does not know: "
+            f"{unknown}; they may change the network"
+        )
+
+
+_LLADA_READ = frozenset(
+    {
+        "d_model",
+        "embedding_size",
+        "vocab_size",
+        "mlp_hidden_size",
+        "mlp_ratio",
+        "n_layers",
+        "n_heads",
+        "n_kv_heads",
+        "rms_norm_eps",
+        "rope_theta",
+        "max_sequence_length",
+        "mask_token_id",
+        "rope_full_precision",
+        "init_std",
+        "pad_token_id",
+        "eos_token_id",
+    }
+)
+_LLADA_REFUSED: dict[str, object] = {
+    "activation_type": "silu",
+    "alibi": False,
+    "attention_layer_norm": False,
+    "block_type": "llama",
+    "block_group_size": 1,
+    "include_bias": False,
+    "include_qkv_bias": False,
+    "input_emb_norm": False,
+    "layer_norm_type": "rms",
+    "layer_norm_with_affine": True,
+    "bias_for_layer_norm": False,
+    "multi_query_attention": None,
+    "rope": True,
+    "scale_logits": False,
+    "weight_tying": False,
+    "attention_dropout": 0.0,
+    "residual_dropout": 0.0,
+    "embedding_dropout": 0.0,
+    "clip_qkv": None,
+    # Also where the publishers' network builds its rotary table: on the
+    # CPU for "meta", which the port reproduces.
+    "init_device": "meta",
+}
+_LLADA_IGNORED = frozenset(
+    {
+        # Not part of the network.
+        "_name_or_path",
+        "architectures",
+        "auto_map",
+        "model_type",
+        "transformers_version",
+        # Without effect when ALiBi or the attention normalisation is off,
+        # which the refused fields require.
+        "alibi_bias_max",
+        "attention_layer_norm_with_affine",
+        # Initialisation of fresh weights, irrelevant to loaded ones
+        # (init_std is read as initializer_range).
+        "init_cutoff_factor",
+        "init_fn",
+        # The publishers' training precision; the dtype is chosen at loading.
+        "precision",
+        # A kernel library of the publishers' network, not its function.
+        "flash_attention",
+        # The publishers' network has no cache either.
+        "use_cache",
+    }
+)
+
+
+def llada_config_from_published(config: Mapping[str, Any]) -> LLaDAConfig:
+    """The :class:`~dlmkit.models.LLaDAConfig` of a published LLaDA
+    ``config.json`` (read as a dict).
+
+    Every field is accounted for:
+
+    - read: ``d_model``, ``embedding_size`` (else ``vocab_size``),
+      ``mlp_hidden_size`` (else ``mlp_ratio`` times ``d_model``),
+      ``n_layers``, ``n_heads``, ``n_kv_heads``, ``rms_norm_eps``,
+      ``rope_theta``, ``max_sequence_length``, ``mask_token_id``,
+      ``rope_full_precision``, ``init_std``, ``pad_token_id``,
+      ``eos_token_id``;
+    - checked, and refused unless at the value of the published LLaDA-8B
+      models, which the port implements: ``activation_type`` ("silu"),
+      ``alibi``, ``attention_layer_norm``, ``include_bias``,
+      ``include_qkv_bias``, ``input_emb_norm``, ``bias_for_layer_norm``,
+      ``scale_logits``, ``weight_tying`` (False), ``block_type`` ("llama"),
+      ``block_group_size`` (1), ``layer_norm_type`` ("rms"),
+      ``layer_norm_with_affine``, ``rope`` (True), ``multi_query_attention``,
+      ``clip_qkv`` (None), ``init_device`` ("meta", which also makes the
+      publishers' network build its rotary table on the CPU, as the port
+      does), and the dropout rates ``attention_dropout``,
+      ``residual_dropout``, ``embedding_dropout`` (0.0; the port has no
+      dropout);
+    - ignored, as irrelevant to the network: ``_name_or_path``,
+      ``architectures``, ``auto_map``, ``model_type``,
+      ``transformers_version`` (not part of the network), ``alibi_bias_max``
+      and ``attention_layer_norm_with_affine`` (without effect when ALiBi and
+      the attention normalisation are off), ``init_cutoff_factor``,
+      ``init_fn`` (initialisation of fresh weights),
+      ``precision`` (the training precision; the dtype is chosen at
+      loading), ``flash_attention`` (a kernel library of the publishers'
+      network), ``use_cache`` (neither network has a cache).
+
+    Any other field is refused, since it may change the network.
+
+    Raises:
+        ValueError: If a checked field has another value, or a field is
+            unknown.
+    """
+    _check_published(config, _LLADA_READ, _LLADA_REFUSED, _LLADA_IGNORED)
+    d_model = config["d_model"]
+    intermediate = config.get("mlp_hidden_size") or config["mlp_ratio"] * d_model
+    return LLaDAConfig(
+        vocab_size=config.get("embedding_size") or config["vocab_size"],
+        hidden_size=d_model,
+        intermediate_size=intermediate,
+        num_hidden_layers=config["n_layers"],
+        num_attention_heads=config["n_heads"],
+        num_key_value_heads=config.get("n_kv_heads"),
+        rms_norm_eps=config["rms_norm_eps"],
+        rope_theta=config["rope_theta"],
+        max_position_embeddings=config["max_sequence_length"],
+        mask_token_id=config["mask_token_id"],
+        rope_full_precision=config.get("rope_full_precision", True),
+        initializer_range=config.get("init_std", 0.02),
+        pad_token_id=config.get("pad_token_id"),
+        eos_token_id=config.get("eos_token_id"),
+    )
+
+
+_DREAM_READ = frozenset(
+    {
+        "vocab_size",
+        "hidden_size",
+        "intermediate_size",
+        "num_hidden_layers",
+        "num_attention_heads",
+        "num_key_value_heads",
+        "hidden_act",
+        "max_position_embeddings",
+        "max_window_layers",
+        "rms_norm_eps",
+        "rope_theta",
+        "attention_dropout",
+        "initializer_range",
+        "mask_token_id",
+        "pad_token_id",
+        "bos_token_id",
+        "eos_token_id",
+    }
+)
+_DREAM_REFUSED: dict[str, object] = {
+    "use_sliding_window": False,
+    "rope_scaling": None,
+    "use_mrope": False,
+    "tie_word_embeddings": False,
+}
+_DREAM_IGNORED = frozenset(
+    {
+        # Not part of the network.
+        "_name_or_path",
+        "architectures",
+        "auto_map",
+        "model_type",
+        "transformers_version",
+        # The distributed precision; the dtype is chosen at loading.
+        "torch_dtype",
+        # The port runs without a cache (a training and denoising network).
+        "use_cache",
+        # Without effect when use_sliding_window is off, which is required.
+        "sliding_window",
+    }
+)
+
+
+def dream_config_from_published(config: Mapping[str, Any]) -> DreamConfig:
+    """The :class:`~dlmkit.models.DreamConfig` of a published Dream
+    ``config.json`` (read as a dict).
+
+    Every field is accounted for:
+
+    - read: ``vocab_size``, ``hidden_size``, ``intermediate_size``,
+      ``num_hidden_layers``, ``num_attention_heads``,
+      ``num_key_value_heads``, ``hidden_act``, ``max_position_embeddings``,
+      ``max_window_layers``, ``rms_norm_eps``, ``rope_theta``,
+      ``attention_dropout`` (implemented by transformers' Qwen2),
+      ``initializer_range``, ``mask_token_id``, ``pad_token_id``,
+      ``bos_token_id``, ``eos_token_id``;
+    - checked, and refused unless at the published Dream-7B value:
+      ``use_sliding_window``, ``use_mrope``, ``tie_word_embeddings`` (False),
+      ``rope_scaling`` (None);
+    - ignored, as irrelevant to the network: ``_name_or_path``,
+      ``architectures``, ``auto_map``, ``model_type``,
+      ``transformers_version`` (not part of the network), ``torch_dtype``
+      (the dtype is chosen at loading), ``use_cache`` (the port runs without
+      a cache), ``sliding_window`` (without effect when
+      ``use_sliding_window`` is off).
+
+    Any other field is refused, since it may change the network.
+
+    Raises:
+        ValueError: If a checked field has another value, or a field is
+            unknown.
+    """
+    _check_published(config, _DREAM_READ, _DREAM_REFUSED, _DREAM_IGNORED)
+    return DreamConfig(
+        vocab_size=config["vocab_size"],
+        hidden_size=config["hidden_size"],
+        intermediate_size=config["intermediate_size"],
+        num_hidden_layers=config["num_hidden_layers"],
+        num_attention_heads=config["num_attention_heads"],
+        num_key_value_heads=config["num_key_value_heads"],
+        hidden_act=config["hidden_act"],
+        max_position_embeddings=config["max_position_embeddings"],
+        max_window_layers=config.get("max_window_layers", 28),
+        rms_norm_eps=config["rms_norm_eps"],
+        rope_parameters={"rope_type": "default", "rope_theta": config["rope_theta"]},
+        attention_dropout=config.get("attention_dropout", 0.0),
+        initializer_range=config.get("initializer_range", 0.02),
+        mask_token_id=config["mask_token_id"],
+        pad_token_id=config.get("pad_token_id"),
+        bos_token_id=config.get("bos_token_id"),
+        eos_token_id=config.get("eos_token_id"),
+    )
+
+
+@dataclass(frozen=True)
+class PublishedPort:
+    """A published model that :func:`load_published` reads into a port.
+
+    Attributes:
+        repository: Its Hub repository.
+        revision: The revision whose files were read when the port was
+            written; :func:`load_published` downloads it when no local
+            directory is given.
+        network_config: The network configuration of a published
+            ``config.json``.
+        preset: The composed model's configuration of a network
+            configuration.
+        key_mapping: The published names (regular expressions) and the
+            network's names.
+        tokenizer_class: The transformers tokenizer class that reads the
+            published tokenizer without the publishers' code.
+    """
+
+    repository: str
+    revision: str
+    network_config: Callable[[Mapping[str, Any]], PreTrainedConfig]
+    preset: Callable[..., DiffusionLMConfig]
+    key_mapping: Mapping[str, str]
+    tokenizer_class: str
+
+
+def _llada_preset(network: PreTrainedConfig) -> DiffusionLMConfig:
+    from dlmkit.models.presets import llada_config
+
+    assert isinstance(network, LLaDAConfig)
+    return llada_config(network=network)
+
+
+def _dream_preset(network: PreTrainedConfig) -> DiffusionLMConfig:
+    from dlmkit.models.presets import dream_config
+
+    assert isinstance(network, DreamConfig)
+    return dream_config(network=network)
+
+
+def _llada(repository: str, revision: str) -> PublishedPort:
+    return PublishedPort(
+        repository,
+        revision,
+        llada_config_from_published,
+        _llada_preset,
+        LLADA_KEY_MAPPING,
+        "PreTrainedTokenizerFast",
+    )
+
+
+def _dream(repository: str, revision: str) -> PublishedPort:
+    return PublishedPort(
+        repository,
+        revision,
+        dream_config_from_published,
+        _dream_preset,
+        DREAM_KEY_MAPPING,
+        "Qwen2Tokenizer",
+    )
+
+
+PORTS: dict[str, PublishedPort] = {
+    "llada-8b-base": _llada(
+        "GSAI-ML/LLaDA-8B-Base", "0f2787f2d87eac5eed8a087d5ecd24277e6255b2"
+    ),
+    "llada-8b-instruct": _llada(
+        "GSAI-ML/LLaDA-8B-Instruct", "08b83a6feb34df1a6011b80c3c00c7563e963b07"
+    ),
+    "dream-v0-base-7b": _dream(
+        "Dream-org/Dream-v0-Base-7B", "6572adb5535263e4d1a337b56942ba48b6dee2a9"
+    ),
+    "dream-v0-instruct-7b": _dream(
+        "Dream-org/Dream-v0-Instruct-7B", "05334cb9faaf763692dcf9d8737c642be2b2a6ae"
+    ),
+}
+"""The published models :func:`load_published` reads into DLMKit's ports, by
+name."""
+
+# The network's top-level modules in both ports, under the composed model.
+_NETWORK_PREFIX = {r"^model\.": "network.model.", r"^lm_head\.": "network.lm_head."}
+
+# Options of from_pretrained that concern where the files come from; they
+# are used for the published config.json too.
+_FILE_OPTIONS = (
+    "revision",
+    "cache_dir",
+    "token",
+    "local_files_only",
+    "proxies",
+    "force_download",
+    "subfolder",
+)
+
+
+def _load_port(
+    name: str, weights: str | os.PathLike[str] | None, options: dict[str, Any]
+) -> DiffusionLMModel:
+    spec = PORTS[name]
+    if weights is None:
+        source = spec.repository
+        options.setdefault("revision", spec.revision)
+    else:
+        source = os.fspath(weights)
+    file_options = {key: options[key] for key in _FILE_OPTIONS if key in options}
+    published, _ = PreTrainedConfig.get_config_dict(source, **file_options)
+    config = spec.preset(spec.network_config(published))
+    # transformers applies the renamings in turn: the network's names first,
+    # then the composed model's prefix.
+    key_mapping = {**spec.key_mapping, **_NETWORK_PREFIX}
+    options.setdefault("use_safetensors", True)
+    model, info = DiffusionLMModel.from_pretrained(
+        source,
+        config=config,
+        key_mapping=key_mapping,
+        output_loading_info=True,
+        **options,
+    )
+    problems = {
+        kind: sorted(info.get(kind) or ())
+        for kind in ("missing_keys", "unexpected_keys", "mismatched_keys")
+    }
+    if any(problems.values()):
+        raise ValueError(
+            f"{source} does not fit {name}: "
+            + ", ".join(f"{kind} {keys}" for kind, keys in problems.items())
+        )
+    return model
+
+
 def load_published(
     name: str,
-    weights: str | os.PathLike[str],
+    weights: str | os.PathLike[str] | None = None,
     *,
     encoder: str | os.PathLike[str] | None = None,
-    **encoder_options: Any,
+    **options: Any,
 ) -> DiffusionLMModel:
     """Read a published checkpoint into a DLMKit model.
 
@@ -235,8 +655,12 @@ def load_published(
     and the checkpoint's tensors are renamed into it: every parameter of the
     model (a referenced encoder aside) receives exactly one tensor of its
     shape, and every tensor of the checkpoint is used or dropped by the rule
-    below. The model is returned in eval mode on the CPU in float32;
-    ``save_pretrained`` then writes DLMKit's names.
+    below. ``save_pretrained`` then writes DLMKit's names, and the saved
+    model is read back with ``DiffusionLMModel.from_pretrained`` alone.
+
+    **Validated methods** (the earlier implementation's outputs are
+    reproduced; ``weights`` is required; the model is returned in eval mode on
+    the CPU in float32):
 
     - ``"mdlm-owt"``: ``model.safetensors`` of ``kuleshov-group/mdlm-owt``
       (``mdlm_config()``).
@@ -256,25 +680,69 @@ def load_published(
     The rotary frequencies the DDiT checkpoints store are checked against
     their formula and dropped (the network computes them).
 
+    **Ports of published models** (:data:`PORTS`; the publishers' logits are
+    reproduced, see ``docs/validation.md``): the published repository's
+    ``config.json`` is read as JSON and converted into the port's network
+    configuration (options the port does not support are refused), the
+    preset (:func:`~dlmkit.models.llada_config`,
+    :func:`~dlmkit.models.dream_config`) is built around it, and the
+    safetensors are read by ``DiffusionLMModel.from_pretrained`` with the
+    port's renaming (``key_mapping``); the publishers' code is never run and
+    nothing is read with pickle. ``options`` go to ``from_pretrained``:
+    ``dtype`` (``torch.bfloat16``, the published precision, or ``"auto"``;
+    transformers' default is float32), ``device_map``, ``quantization_config``,
+    ``revision``, ``token``, ``cache_dir``, ``local_files_only``, ... The
+    model is returned in eval mode.
+
+    - ``"llada-8b-base"``, ``"llada-8b-instruct"``: ``GSAI-ML/LLaDA-8B-Base``
+      and ``GSAI-ML/LLaDA-8B-Instruct`` (:class:`~dlmkit.models.LLaDAModel`).
+    - ``"dream-v0-base-7b"``, ``"dream-v0-instruct-7b"``:
+      ``Dream-org/Dream-v0-Base-7B`` and ``Dream-org/Dream-v0-Instruct-7B``
+      (:class:`~dlmkit.models.DreamModel`).
+
+    Without ``weights`` the files are downloaded from the repository at the
+    revision the port was checked against (``PORTS[name].revision``) unless
+    ``revision`` is given. Read the tokenizer with the class in
+    ``PORTS[name].tokenizer_class`` (``PreTrainedTokenizerFast`` for LLaDA,
+    ``Qwen2Tokenizer`` for Dream), whose ``apply_chat_template`` applies the
+    published chat template; ``AutoTokenizer`` would ask to run the
+    publishers' code.
+
     Args:
         name: One of the names above.
-        weights: The checkpoint file, or the directory that holds it under
-            its published file name (a Hub snapshot, for instance:
-            ``huggingface_hub.snapshot_download(repository, revision=...)``).
+        weights: For the validated methods, the checkpoint file, or the
+            directory that holds it under its published file name (a Hub
+            snapshot, for instance: ``huggingface_hub.snapshot_download(
+            repository, revision=...)``). For the ports, a local directory
+            with the published files, a Hub repository, or ``None`` for the
+            published repository.
         encoder: For ``"elf-b"``, where to read the T5 encoder from instead
             of its configured source.
-        **encoder_options: For ``"elf-b"``, passed to
-            ``T5EncoderModel.from_pretrained`` (``local_files_only``, ...).
+        **options: For ``"elf-b"``, passed to ``T5EncoderModel.from_pretrained``
+            (``local_files_only``, ...); for the ports, passed to
+            ``DiffusionLMModel.from_pretrained``; refused for the others.
 
     Raises:
         KeyError: If ``name`` is not known.
+        TypeError: If ``weights`` is missing for a validated method, or
+            options are given where none are read.
         ValueError: If the checkpoint's names, shapes or rotary frequencies do
-            not fit the model (missing or unexpected tensors included).
+            not fit the model (missing or unexpected tensors included), or a
+            published configuration sets an option a port does not support.
     """
+    if name in PORTS:
+        if encoder is not None:
+            raise TypeError(f"{name} has no encoder")
+        return _load_port(name, weights, options)
     if name not in PUBLISHED:
         raise KeyError(
-            f"no published checkpoint {name!r}; known: {', '.join(PUBLISHED)}"
+            f"no published checkpoint {name!r}; known: "
+            f"{', '.join([*PUBLISHED, *PORTS])}"
         )
+    if weights is None:
+        raise TypeError(f"{name} needs weights: the checkpoint file or its directory")
+    if options and name != "elf-b":
+        raise TypeError(f"{name} takes no options; got {', '.join(sorted(options))}")
     spec = PUBLISHED[name]
     path = Path(weights)
     if path.is_dir():
@@ -301,8 +769,8 @@ def load_published(
         representation = model.representation
         assert isinstance(representation, ELFRepresentation)
         if encoder is None:
-            representation.load_referenced_weights(**encoder_options)
+            representation.load_referenced_weights(**options)
         else:
-            representation.load_encoder(os.fspath(encoder), **encoder_options)
+            representation.load_encoder(os.fspath(encoder), **options)
     model.eval()
     return model

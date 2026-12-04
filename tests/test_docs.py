@@ -6,9 +6,11 @@ one namespace, like a notebook. A block fenced as ``python planned`` shows an
 API that is not implemented yet: it is compiled (so its syntax stays valid)
 and then reported as skipped, so that every planned example is visible in the
 test summary until it is implemented and its fence becomes ``python``. A
-block fenced as ``python extra=<name>`` needs the libraries of
-``tests/extras/<name>``: it is compiled here, and the tests of that directory
-run the blocks of each document in order in one namespace
+block fenced as ``python downloads`` shows an implemented API that needs files
+the tests do not have (published weights from the Hub): it is compiled and
+reported as skipped. A block fenced as ``python extra=<name>`` needs the
+libraries of ``tests/extras/<name>``: it is compiled here, and the tests of
+that directory run the blocks of each document in order in one namespace
 (:func:`run_extra_examples`), so that the guard of the extras' tests covers
 them.
 """
@@ -29,6 +31,9 @@ DOCUMENTS = [
 ]
 PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 PLANNED_BLOCK = re.compile(r"^```python planned\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+DOWNLOAD_BLOCK = re.compile(
+    r"^```python downloads\n(.*?)^```$", re.MULTILINE | re.DOTALL
+)
 EXTRA_BLOCK = re.compile(
     r"^```python extra=([a-z]+)\n(.*?)^```$", re.MULTILINE | re.DOTALL
 )
@@ -87,9 +92,30 @@ def test_planned_examples_are_valid_python(name: str, index: int, block: str) ->
     pytest.skip(f"{name}: planned example {index} shows an API not implemented yet")
 
 
+def _downloading() -> list[tuple[str, int, str]]:
+    return [
+        (name, index, block)
+        for name in DOCUMENTS
+        for index, block in enumerate(DOWNLOAD_BLOCK.findall(_read(name)))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "index", "block"),
+    _downloading(),
+    ids=[f"{name}-{index}" for name, index, _ in _downloading()],
+)
+def test_downloading_examples_are_valid_python(
+    name: str, index: int, block: str
+) -> None:
+    compile(block, f"{name} downloading example {index}", "exec")
+    pytest.skip(f"{name}: example {index} needs published weights from the Hub")
+
+
 def test_every_python_block_is_runnable_or_planned() -> None:
     # A typo in the fence (``python plan``, ``py``) would hide a block.
-    allowed = {"python", "python planned", *(f"python extra={e}" for e in EXTRAS)}
+    allowed = {"python", "python planned", "python downloads"}
+    allowed |= {f"python extra={extra}" for extra in EXTRAS}
     for name in DOCUMENTS:
         fences = re.findall(r"^```(py\S*.*)$", _read(name), re.MULTILINE)
         assert set(fences) <= allowed, (name, fences)
