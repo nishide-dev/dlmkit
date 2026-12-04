@@ -166,6 +166,7 @@ DLMKit はデータセットを含まず、配布しない。文書が名前を�
 | `Skylion007/openwebtext`(MDLM と SEDD の規則の説明) | CC0-1.0 | 以前の実装がデータセットのカードで確かめて記録したもの |
 | Kaggle "1 million Sudoku games"(Park, 2016。Ye et al. が使った数独) | 未確認 | Kaggle のページの本文を読めなかった。Hub に公式の写しは見つからなかった |
 | `fhyfhy/diffusion-vs-ar-hard-sudoku`(Hub) | other(カードは、元の集合ごとにライセンスが違うと書く) | Hub のデータセットのカード。内容と出所は確かめていない。DLMKit は固定しない |
+| text8(Mahoney、`http://mattmahoney.net/dc/text8.zip`。`dlmkit.data` の text8 の関数と検証学習) | 未確認(英語版 Wikipedia の文章から作られたもの。配布元のページにライセンスの記載を見つけていない) | 検証学習は、Hub の写し `ardMLX/text8`(リビジョン `cd695c9411cfd56dbb576aa3f5c5d8e48547f3c3`。カードにライセンスの記載なし)を、内容が元のファイルと同じ SHA-256 であることを確かめてから読んだ。DLMKit は内容を含まない |
 
 ## 以前の実装との比較に使う公開の重み
 

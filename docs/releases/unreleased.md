@@ -9,3 +9,7 @@ Changes on `main` since DLMKit 0.1.0 that no release contains yet. At the next r
 ## Changed
 
 - `EMACallback` no longer copies the whole average at every training step (it converted the average to the model's device and dtype even when nothing changed). The values are unchanged.
+
+## Validation
+
+- The text8 MDLM validation configuration of the earlier implementation (a 38.9M-parameter Transformer, 8,000 steps, EMA 0.999, `bf16-mixed`) was trained from scratch with DLMKit on one GPU, through `DiffusionLanguageModule` and through `Trainer` with `EMATrainerCallback`. The validation `diffusion_loss_bits` of the EMA weights (mean over five validation seeds) was 1.86964 and 1.87227, against 1.86707 for the earlier runs and a tolerance of ±0.03 fixed before the runs. A run resumed from a mid-epoch checkpoint reached the uninterrupted run's training and EMA weights bit for bit (deterministic algorithms), and 1,000 steps in `bf16-true` stayed finite and within 0.018 of `32-true`. Details, and what was not checked, are in `docs/results/validation-training.md`.
