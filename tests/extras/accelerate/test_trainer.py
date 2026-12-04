@@ -9,19 +9,23 @@ from torch import Tensor
 from torch.utils.data import Dataset
 from transformers import Trainer, TrainingArguments
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
-from dlmkit.training import DiffusionLMCollator, StepSeedCallback, derive_seed
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import (
+    DiffusionLanguageModelCollator,
+    StepSeedCallback,
+    derive_seed,
+)
 
 VOCAB = 32  # the mask token is 31
 
 
-def model(dropout: float = 0.0) -> DiffusionLMModel:
+def model(dropout: float = 0.0) -> DiffusionLanguageModel:
     torch.manual_seed(0)
     config = mdlm_config(
         vocab_size=VOCAB, hidden_size=32, num_layers=2, num_heads=2, cond_dim=16,
         dropout=dropout,
     )  # fmt: skip
-    return DiffusionLMModel(config)
+    return DiffusionLanguageModel(config)
 
 
 class Examples(Dataset[dict[str, list[int]]]):
@@ -73,13 +77,13 @@ def same(a: dict[str, Tensor], b: dict[str, Tensor]) -> bool:
     return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
 
 
-def train(path: Path, *, seed: int = 0, **options: Any) -> DiffusionLMModel:
+def train(path: Path, *, seed: int = 0, **options: Any) -> DiffusionLanguageModel:
     trained = model(dropout=0.1)
     Trainer(
         model=trained,
         args=arguments(path, seed=seed, **options),
         train_dataset=dataset(),
-        data_collator=DiffusionLMCollator(pad_token_id=0),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     ).train()
     return trained
@@ -92,14 +96,14 @@ def test_trainer_trains_and_save_model_reloads(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path),
         train_dataset=dataset(),
-        data_collator=DiffusionLMCollator(pad_token_id=0),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     )
     trainer.train()
     assert trainer.state.global_step == 4
     assert not same(state(trained), initial)
     trainer.save_model(str(tmp_path / "saved"))
-    reloaded = DiffusionLMModel.from_pretrained(tmp_path / "saved")
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "saved")
     assert same(state(reloaded), state(trained))
     assert reloaded.config.objective == trained.config.objective
 
@@ -115,7 +119,7 @@ def test_two_runs_with_one_seed_give_identical_weights(tmp_path: Path) -> None:
 def test_each_step_starts_from_the_seed_of_its_step(tmp_path: Path) -> None:
     draws: list[float] = []
 
-    class Spy(DiffusionLMModel):
+    class Spy(DiffusionLanguageModel):
         def forward(self, *args: Any, **kwargs: Any) -> Any:
             draws.append(float(torch.rand(())))
             return super().forward(*args, **kwargs)
@@ -134,7 +138,7 @@ def test_each_step_starts_from_the_seed_of_its_step(tmp_path: Path) -> None:
             remove_unused_columns=False,
         ),
         train_dataset=dataset(),
-        data_collator=DiffusionLMCollator(pad_token_id=0),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     ).train()
     expected = []
@@ -154,7 +158,7 @@ def test_the_callback_seed_overrides_the_arguments(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path / "b", seed=0),
         train_dataset=dataset(),
-        data_collator=DiffusionLMCollator(pad_token_id=0),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         callbacks=[StepSeedCallback(seed=9)],
     ).train()
     assert not same(first, state(trained))
@@ -178,7 +182,7 @@ def test_prompt_completion_fine_tuning(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path, max_steps=2, remove_unused_columns=False),
         train_dataset=Examples(examples),
-        data_collator=DiffusionLMCollator(pad_token_id=0),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
     ).train()
     assert len(seen) == 2
     for input_ids, labels in seen:

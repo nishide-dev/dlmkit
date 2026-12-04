@@ -22,7 +22,7 @@ from transformers import PreTrainedTokenizerFast
 from dlmkit.evaluation import masked_diffusion_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.integrations.lm_eval import HarnessLM
-from dlmkit.models import DiffusionLMModel, llada_config, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, llada_config, mdlm_config
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -57,7 +57,7 @@ def _tokenizer() -> PreTrainedTokenizerFast:
     )
 
 
-def _model() -> DiffusionLMModel:
+def _model() -> DiffusionLanguageModel:
     """A tiny LLaDA (masked diffusion with alpha(t) = 1 - t, to which the
     bound applies) with a length limit of 24 positions."""
     config = llada_config(
@@ -71,7 +71,7 @@ def _model() -> DiffusionLMModel:
         pad_token_id=0,
         eos_token_id=1,
     )
-    model = DiffusionLMModel(config)
+    model = DiffusionLanguageModel(config)
     generator = torch.Generator().manual_seed(5)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -83,7 +83,7 @@ def _sampler() -> MaskedAncestralSampler:
     return MaskedAncestralSampler(LinearTimeGrid(4))
 
 
-def _harness(model: DiffusionLMModel | None = None, **options: Any) -> HarnessLM:
+def _harness(model: DiffusionLanguageModel | None = None, **options: Any) -> HarnessLM:
     options.setdefault("max_gen_toks", 6)
     return HarnessLM(
         _model() if model is None else model,
@@ -217,7 +217,7 @@ def test_a_model_the_bound_does_not_apply_to_is_refused() -> None:
         vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
     )
     with pytest.raises(IncompatibleComponentsError):
-        _harness(DiffusionLMModel(config), likelihood_time_samples=4)
+        _harness(DiffusionLanguageModel(config), likelihood_time_samples=4)
 
 
 def _task_file(tmp_path: Path) -> Path:

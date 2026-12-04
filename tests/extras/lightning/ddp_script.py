@@ -12,19 +12,19 @@ from typing import Any
 import lightning as L
 import torch
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
-from dlmkit.training import DiffusionLMModule
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import DiffusionLanguageModule
 
 SEED = 7
 
 
-def build() -> DiffusionLMModel:
+def build() -> DiffusionLanguageModel:
     torch.manual_seed(0)
     config = mdlm_config(
         vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
         dropout=0.0,
     )  # fmt: skip
-    return DiffusionLMModel(config)
+    return DiffusionLanguageModel(config)
 
 
 def batch() -> dict[str, torch.Tensor]:
@@ -81,7 +81,7 @@ def main(output: Path) -> None:
         callbacks=[Record(output)],
         default_root_dir=output,
     )
-    module = DiffusionLMModule(build(), seed=SEED, learning_rate=1e-2)
+    module = DiffusionLanguageModule(build(), seed=SEED, learning_rate=1e-2)
     trainer.fit(module, Loader(), Loader())
 
 

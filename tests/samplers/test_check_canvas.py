@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLMModel, llada_config, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, llada_config, mdlm_config
 from dlmkit.samplers import (
     ConfidenceUnmaskingSampler,
     GaussianAncestralSampler,
@@ -23,7 +23,7 @@ from dlmkit.schedules import LinearTimeGrid
 MASK = 63
 
 
-class _Counted(DiffusionLMModel):
+class _Counted(DiffusionLanguageModel):
     """Counts its predictions."""
 
     calls = 0

@@ -19,9 +19,9 @@ def _ids(example: Mapping[str, Any], name: str) -> list[int]:
     return [int(token) for token in value]
 
 
-class DiffusionLMCollator:
+class DiffusionLanguageModelCollator:
     """Pad examples into a batch of
-    :class:`~dlmkit.models.DiffusionLMModel`'s training inputs.
+    :class:`~dlmkit.models.DiffusionLanguageModel`'s training inputs.
 
     An example is a mapping with either
 

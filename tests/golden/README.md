@@ -166,7 +166,7 @@ def test_something(golden_case):
 
 The state dict's names are the earlier implementation's;
 `dlmkit.models.convert_legacy_state_dict` maps them to the names of
-`DiffusionLMModel`.
+`DiffusionLanguageModel`.
 
 ## Matching
 

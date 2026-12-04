@@ -21,7 +21,7 @@ import torch
 import transformers
 from transformers import BitsAndBytesConfig
 
-from dlmkit.models import DiffusionLMModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
 
 
 def main() -> None:
@@ -42,7 +42,7 @@ def main() -> None:
         vocab_size=512, hidden_size=256, num_layers=4, num_heads=4, cond_dim=64,
         dropout=0.0,
     )  # fmt: skip
-    model = DiffusionLMModel(config)
+    model = DiffusionLanguageModel(config)
     generator = torch.Generator().manual_seed(1)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -57,7 +57,7 @@ def main() -> None:
             g = torch.Generator("cuda").manual_seed(3)
             return float(m(input_ids=ids, generator=g).loss)
 
-    full = DiffusionLMModel.from_pretrained(directory, device_map="cuda:0")
+    full = DiffusionLanguageModel.from_pretrained(directory, device_map="cuda:0")
     out["loss_float32"] = loss(full)
     configs = {
         "8bit": BitsAndBytesConfig(load_in_8bit=True),
@@ -69,7 +69,7 @@ def main() -> None:
     }
     for name, quantization in configs.items():
         try:
-            quantized = DiffusionLMModel.from_pretrained(
+            quantized = DiffusionLanguageModel.from_pretrained(
                 directory, quantization_config=quantization, device_map="cuda:0"
             )
             layer = quantized.network.get_submodule("backbone.blocks.0.attn_qkv")

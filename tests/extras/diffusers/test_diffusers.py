@@ -28,8 +28,8 @@ from dlmkit.integrations.diffusers import (
 )
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionLMConfig,
-    DiffusionLMModel,
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     llada_config,
     mdlm_config,
 )
@@ -55,7 +55,7 @@ VOCAB = 24
 MASK = VOCAB - 1
 
 
-def _randomize(model: DiffusionLMModel, seed: int = 7) -> DiffusionLMModel:
+def _randomize(model: DiffusionLanguageModel, seed: int = 7) -> DiffusionLanguageModel:
     """Random values for every parameter: the DDiT's output layer starts at
     zero, and a model with one output for every input would not tell a wrong
     state or step from a right one."""
@@ -67,7 +67,7 @@ def _randomize(model: DiffusionLMModel, seed: int = 7) -> DiffusionLMModel:
     return model
 
 
-def _mdlm(time_conditioning: bool = False) -> DiffusionLMModel:
+def _mdlm(time_conditioning: bool = False) -> DiffusionLanguageModel:
     config = mdlm_config(
         vocab_size=VOCAB,
         hidden_size=16,
@@ -77,10 +77,10 @@ def _mdlm(time_conditioning: bool = False) -> DiffusionLMModel:
         dropout=0.0,
         time_conditioning=time_conditioning,
     )
-    return _randomize(DiffusionLMModel(config))
+    return _randomize(DiffusionLanguageModel(config))
 
 
-def _llada() -> DiffusionLMModel:
+def _llada() -> DiffusionLanguageModel:
     config = llada_config(
         vocab_size=VOCAB,
         hidden_size=32,
@@ -92,11 +92,11 @@ def _llada() -> DiffusionLMModel:
         pad_token_id=0,
         eos_token_id=1,
     )
-    return _randomize(DiffusionLMModel(config))
+    return _randomize(DiffusionLanguageModel(config))
 
 
-def _uniform() -> DiffusionLMModel:
-    config = DiffusionLMConfig(
+def _uniform() -> DiffusionLanguageModel:
+    config = DiffusionLanguageModelConfig(
         network=DDiTConfig(
             vocab_size=VOCAB,
             hidden_size=16,
@@ -110,7 +110,7 @@ def _uniform() -> DiffusionLMModel:
         parameterization=SoftmaxParameterization(),
         objective=ScoreEntropyObjective(),
     )
-    return _randomize(DiffusionLMModel(config))
+    return _randomize(DiffusionLanguageModel(config))
 
 
 def _same_global_generator(run: Callable[[], Tensor]) -> Tensor:
@@ -213,7 +213,9 @@ class TopKAncestralSampler(Sampler):
         return SamplerOutput(tokens=x, nfe=self.num_steps)
 
 
-def _pipeline(model: DiffusionLMModel, scheduler: Any, prediction: str = "log_probs"):
+def _pipeline(
+    model: DiffusionLanguageModel, scheduler: Any, prediction: str = "log_probs"
+):
     pipe = LLaDA2Pipeline(model=PipelineModel(model, prediction), scheduler=scheduler)
     pipe.set_progress_bar_config(disable=True)
     return pipe
@@ -293,7 +295,9 @@ def test_the_researcher_scheduler_fills_several_blocks_after_a_prompt() -> None:
     assert len(calls) == 2 * 3 * 4
 
 
-STEP_FORMS: dict[str, tuple[Callable[[], DiffusionLMModel], Callable[[], Any], str]] = {
+STEP_FORMS: dict[
+    str, tuple[Callable[[], DiffusionLanguageModel], Callable[[], Any], str]
+] = {
     "masked_ancestral_mdlm": (
         _mdlm,
         lambda: MaskedAncestralSampler(LinearTimeGrid(5)),

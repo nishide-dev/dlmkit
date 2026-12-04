@@ -9,8 +9,8 @@ method's definition, as pure functions.
 - :func:`packing_map`: :func:`pack_documents` as a batched
   ``datasets.Dataset.map`` function.
 - :func:`tokenize_documents`: token ids without special tokens.
-- :class:`DiffusionLMCollator`: pads examples into a training batch of the
-  composed model (also reachable as ``dlmkit.training.DiffusionLMCollator``).
+- :class:`DiffusionLanguageModelCollator`: pads examples into a training batch of the
+  composed model (also reachable as ``dlmkit.training.DiffusionLanguageModelCollator``).
 - :func:`load_hub_dataset` (extra ``datasets``): a Hub dataset at a fixed
   revision.
 
@@ -24,7 +24,9 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     # The redundant aliases mark the names as re-exported.
-    from dlmkit.data._collator import DiffusionLMCollator as DiffusionLMCollator
+    from dlmkit.data._collator import (
+        DiffusionLanguageModelCollator as DiffusionLanguageModelCollator,
+    )
     from dlmkit.data._hub import load_hub_dataset as load_hub_dataset
     from dlmkit.data._packing import Packed as Packed
     from dlmkit.data._packing import pack_documents as pack_documents
@@ -33,7 +35,7 @@ if TYPE_CHECKING:
     from dlmkit.data._packing import truncate_and_pad as truncate_and_pad
 
 _DEFINED_IN = {
-    "DiffusionLMCollator": "dlmkit.data._collator",
+    "DiffusionLanguageModelCollator": "dlmkit.data._collator",
     "Packed": "dlmkit.data._packing",
     "load_hub_dataset": "dlmkit.data._hub",
     "pack_documents": "dlmkit.data._packing",

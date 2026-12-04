@@ -10,7 +10,12 @@ import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLMModel, dream_config, llada_config, mdlm_config
+from dlmkit.models import (
+    DiffusionLanguageModel,
+    dream_config,
+    llada_config,
+    mdlm_config,
+)
 from dlmkit.registry import to_config
 from dlmkit.samplers import (
     DreamSampler,
@@ -35,14 +40,14 @@ SIZES: dict[str, Any] = {
 }
 
 
-def _llada() -> DiffusionLMModel:
+def _llada() -> DiffusionLanguageModel:
     torch.manual_seed(0)
-    return DiffusionLMModel(llada_config(max_position_embeddings=64, **SIZES))
+    return DiffusionLanguageModel(llada_config(max_position_embeddings=64, **SIZES))
 
 
-def _dream() -> DiffusionLMModel:
+def _dream() -> DiffusionLanguageModel:
     torch.manual_seed(0)
-    return DiffusionLMModel(
+    return DiffusionLanguageModel(
         dream_config(num_key_value_heads=2, bos_token_id=0, **SIZES)
     )
 
@@ -121,7 +126,7 @@ def test_random_options_depend_on_the_seed() -> None:
     assert any(not torch.equal(outputs[0], other) for other in outputs[1:])
 
 
-def _recording(model: DiffusionLMModel) -> list[DiffusionState]:
+def _recording(model: DiffusionLanguageModel) -> list[DiffusionState]:
     states: list[DiffusionState] = []
     predict = model.predict
 
@@ -201,7 +206,7 @@ def test_dream_reveals_the_routines_counts() -> None:
 class _MaskEverywhere:
     """A model whose logits put all mass on the mask token."""
 
-    def __init__(self, model: DiffusionLMModel) -> None:
+    def __init__(self, model: DiffusionLanguageModel) -> None:
         self.inner = model
         self.process = model.process
         self.representation = None
@@ -230,7 +235,7 @@ def test_a_predicted_mask_leaves_the_position_masked(sampler: Sampler) -> None:
 
 
 def test_the_samplers_need_the_logits() -> None:
-    model = DiffusionLMModel(
+    model = DiffusionLanguageModel(
         mdlm_config(vocab_size=VOCAB, hidden_size=32, num_layers=1, num_heads=2)
     )
     for sampler in (LLaDASampler(4), DreamSampler(4)):

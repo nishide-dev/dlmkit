@@ -2,6 +2,7 @@
 component, the two modes of ``forward``, randomness, bf16, and the
 workarounds for the transformers internals the composed model relies on."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -17,8 +18,8 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionLMConfig,
-    DiffusionLMModel,
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     ELFRepresentation,
     EmbeddingRepresentationConfig,
     TransformerConfig,
@@ -45,8 +46,8 @@ TINY_T5 = T5Config(
 )
 
 
-def _gaussian() -> DiffusionLMConfig:
-    return DiffusionLMConfig(
+def _gaussian() -> DiffusionLanguageModelConfig:
+    return DiffusionLanguageModelConfig(
         network=TransformerConfig(embedding_dim=8, **SIZES),
         representation=EmbeddingRepresentationConfig(vocab_size=64, embedding_dim=8),
         process=GaussianDiffusion(CosineGaussianSchedule()),
@@ -55,7 +56,7 @@ def _gaussian() -> DiffusionLMConfig:
     )
 
 
-def _elf(source: str | None = None) -> DiffusionLMConfig:
+def _elf(source: str | None = None) -> DiffusionLanguageModelConfig:
     return elf_config(
         encoder=TINY_T5,
         encoder_source=source,
@@ -67,7 +68,7 @@ def _elf(source: str | None = None) -> DiffusionLMConfig:
     )
 
 
-CONFIGS: dict[str, Callable[[], DiffusionLMConfig]] = {
+CONFIGS: dict[str, Callable[[], DiffusionLanguageModelConfig]] = {
     "mdlm": lambda: mdlm_config(vocab_size=64, dropout=0.0, cond_dim=16, **SIZES),
     "sedd": lambda: sedd_config(vocab_size=64, dropout=0.0, cond_dim=16, **SIZES),
     "sedd_uniform": lambda: sedd_config(
@@ -78,7 +79,7 @@ CONFIGS: dict[str, Callable[[], DiffusionLMConfig]] = {
 }
 
 
-def _randomized(model: DiffusionLMModel) -> DiffusionLMModel:
+def _randomized(model: DiffusionLanguageModel) -> DiffusionLanguageModel:
     generator = torch.Generator().manual_seed(2)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -94,7 +95,7 @@ def _batch() -> tuple[Tensor, Tensor]:
     return ids, mask
 
 
-def _loss(model: DiffusionLMModel) -> Tensor:
+def _loss(model: DiffusionLanguageModel) -> Tensor:
     ids, mask = _batch()
     out = model(
         input_ids=ids,
@@ -118,10 +119,10 @@ def t5_source(tmp_path: Path) -> str:
 
 @pytest.mark.parametrize("name", sorted(CONFIGS))
 def test_save_and_reload_are_bitwise(name: str, tmp_path: Path) -> None:
-    model = _randomized(DiffusionLMModel(CONFIGS[name]()))
+    model = _randomized(DiffusionLanguageModel(CONFIGS[name]()))
     model.save_pretrained(tmp_path)
     reloaded = AutoModel.from_pretrained(tmp_path)
-    assert type(reloaded) is DiffusionLMModel
+    assert type(reloaded) is DiffusionLanguageModel
     assert reloaded.config.to_diff_dict() == model.config.to_diff_dict()
     for key, value in model.state_dict().items():
         assert torch.equal(reloaded.state_dict()[key], value), key
@@ -130,8 +131,15 @@ def test_save_and_reload_are_bitwise(name: str, tmp_path: Path) -> None:
     assert torch.equal(_loss(reloaded), _loss(model))
 
 
+def test_saved_config_names_the_class_and_the_model_type(tmp_path: Path) -> None:
+    DiffusionLanguageModel(CONFIGS["mdlm"]()).save_pretrained(tmp_path)
+    data = json.loads((tmp_path / "config.json").read_text())
+    assert data["model_type"] == "dlmkit_diffusion_language_model"
+    assert data["architectures"] == ["DiffusionLanguageModel"]
+
+
 def test_config_nests_the_network_and_names_the_components() -> None:
-    model = DiffusionLMModel(CONFIGS["sedd"]())
+    model = DiffusionLanguageModel(CONFIGS["sedd"]())
     data = model.config.to_dict()
     assert data["network"]["model_type"] == "dlmkit_ddit"
     assert data["process"] == {
@@ -143,27 +151,27 @@ def test_config_nests_the_network_and_names_the_components() -> None:
     assert data["time_input"] == "total_noise"
     # One configuration object for the nested network and the composed model.
     assert model.config.network is model.network.config
-    rebuilt = DiffusionLMConfig.from_dict(data)
+    rebuilt = DiffusionLanguageModelConfig.from_dict(data)
     assert isinstance(rebuilt.network, DDiTConfig)
     assert rebuilt.to_diff_dict() == model.config.to_diff_dict()
 
 
 def test_swap_replaces_one_component_and_the_config_follows(tmp_path: Path) -> None:
-    model = _randomized(DiffusionLMModel(CONFIGS["mdlm"]())).train()
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).train()
     objective = MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))
     assert model.swap(objective=objective) is model
     assert model.objective is objective
     assert model.config.objective == objective.to_config()
     swapped_loss = _loss(model)
     model.save_pretrained(tmp_path)
-    reloaded = DiffusionLMModel.from_pretrained(tmp_path).train()
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path).train()
     assert reloaded.config.objective == objective.to_config()
     assert isinstance(reloaded.objective, MDLMObjective)
     assert torch.equal(_loss(reloaded), swapped_loss)
 
 
 def test_swap_takes_a_configuration() -> None:
-    model = DiffusionLMModel(CONFIGS["mdlm"]())
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
     process = {
         "type": "masked",
         "mask_token_id": 63,
@@ -175,7 +183,7 @@ def test_swap_takes_a_configuration() -> None:
 
 
 def test_incompatible_swap_raises_and_changes_nothing() -> None:
-    model = DiffusionLMModel(CONFIGS["mdlm"]())
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
     before = model.config.to_dict()
     objective = model.objective
     with pytest.raises(IncompatibleComponentsError, match="log_score"):
@@ -193,7 +201,7 @@ def test_incompatible_swap_raises_and_changes_nothing() -> None:
 
 
 def test_swap_refuses_what_it_cannot_record() -> None:
-    model = DiffusionLMModel(CONFIGS["mdlm"]())
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
     before = model.config.to_dict()
 
     class Unregistered(MDLMObjective):
@@ -209,7 +217,7 @@ def test_swap_refuses_what_it_cannot_record() -> None:
 
 
 def test_components_are_assigned_through_swap() -> None:
-    model = DiffusionLMModel(CONFIGS["mdlm"]())
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
     with pytest.raises(AttributeError, match="swap"):
         model.objective = MDLMObjective()
 
@@ -220,12 +228,14 @@ class WeightedMDLM(MDLMObjective):
 
 
 def test_a_registered_user_component_round_trips(tmp_path: Path) -> None:
-    model = DiffusionLMModel(CONFIGS["mdlm"]())
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
     model.swap(objective=WeightedMDLM())
     assert model.config.objective is not None
     assert model.config.objective["type"] == "test_models_weighted_mdlm"
     model.save_pretrained(tmp_path)
-    assert type(DiffusionLMModel.from_pretrained(tmp_path).objective) is WeightedMDLM
+    assert (
+        type(DiffusionLanguageModel.from_pretrained(tmp_path).objective) is WeightedMDLM
+    )
 
 
 def test_construction_checks_the_network_against_the_components() -> None:
@@ -233,15 +243,15 @@ def test_construction_checks_the_network_against_the_components() -> None:
         network=DDiTConfig(vocab_size=32, cond_dim=16, **SIZES), mask_token_id=40
     )
     with pytest.raises(IncompatibleComponentsError, match="mask_token_id"):
-        DiffusionLMModel(config)
+        DiffusionLanguageModel(config)
     gaussian = _gaussian()
     gaussian.representation = EmbeddingRepresentationConfig(64, 6)
     with pytest.raises(IncompatibleComponentsError, match="embedding_dim"):
-        DiffusionLMModel(gaussian)
+        DiffusionLanguageModel(gaussian)
     elf = _elf()
     elf.objective = GaussianX0Objective().to_config()
     with pytest.raises(IncompatibleComponentsError):
-        DiffusionLMModel(elf)
+        DiffusionLanguageModel(elf)
     total_noise = CONFIGS["mdlm"]()
     total_noise.time_input = "total_noise"
     total_noise.process = {
@@ -250,11 +260,11 @@ def test_construction_checks_the_network_against_the_components() -> None:
         "schedule": {"type": "log_linear", "eps": 0.0},
     }
     with pytest.raises(IncompatibleComponentsError, match="total noise"):
-        DiffusionLMModel(total_noise)
+        DiffusionLanguageModel(total_noise)
 
 
 def test_forward_refuses_ambiguous_inputs() -> None:
-    model = _randomized(DiffusionLMModel(CONFIGS["mdlm"]())).train()
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).train()
     ids, _ = _batch()
     t = torch.full((3,), 0.5)
     with pytest.raises(ValueError, match="clean sequences"):
@@ -272,7 +282,7 @@ def test_forward_refuses_ambiguous_inputs() -> None:
 
 
 def test_forward_without_a_generator_draws_from_the_default_one() -> None:
-    model = _randomized(DiffusionLMModel(CONFIGS["mdlm"]())).train()
+    model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).train()
     ids, mask = _batch()
     torch.manual_seed(7)
     first = model(input_ids=ids, attention_mask=mask).loss
@@ -283,7 +293,7 @@ def test_forward_without_a_generator_draws_from_the_default_one() -> None:
 
 @pytest.mark.parametrize("name", ["mdlm", "sedd", "gaussian", "elf"])
 def test_forward_with_timesteps_is_the_prediction(name: str) -> None:
-    model = _randomized(DiffusionLMModel(CONFIGS[name]())).eval()
+    model = _randomized(DiffusionLanguageModel(CONFIGS[name]())).eval()
     t = torch.tensor([0.2, 0.5, 0.9])
     generator = torch.Generator().manual_seed(0)
     if name in ("mdlm", "sedd"):
@@ -315,14 +325,16 @@ def test_forward_with_timesteps_is_the_prediction(name: str) -> None:
 
 
 def test_predict_refuses_a_state_the_network_cannot_read() -> None:
-    model = DiffusionLMModel(_elf())
+    model = DiffusionLanguageModel(_elf())
     with pytest.raises(TypeError, match="ELFState"):
         model.predict(DiffusionState(x=torch.zeros(1, 4, 16), t=torch.ones(1)))
 
 
 @pytest.mark.parametrize("name", sorted(CONFIGS))
 def test_training_step_with_bf16_parameters(name: str) -> None:
-    model = _randomized(DiffusionLMModel(CONFIGS[name]())).to(torch.bfloat16).train()
+    model = (
+        _randomized(DiffusionLanguageModel(CONFIGS[name]())).to(torch.bfloat16).train()
+    )
     loss = _loss(model)
     assert loss.dtype == torch.float32
     assert bool(loss.isfinite())
@@ -333,8 +345,8 @@ def test_training_step_with_bf16_parameters(name: str) -> None:
 
 
 def test_from_pretrained_in_bf16_builds_every_part_in_bf16(tmp_path: Path) -> None:
-    DiffusionLMModel(CONFIGS["sedd"]()).save_pretrained(tmp_path)
-    model = DiffusionLMModel.from_pretrained(tmp_path, dtype=torch.bfloat16)
+    DiffusionLanguageModel(CONFIGS["sedd"]()).save_pretrained(tmp_path)
+    model = DiffusionLanguageModel.from_pretrained(tmp_path, dtype=torch.bfloat16)
     assert {p.dtype for p in model.parameters()} == {torch.bfloat16}
     assert bool(_loss(model).isfinite())
 
@@ -347,7 +359,7 @@ def test_construction_on_the_meta_device_builds_the_components_on_the_cpu() -> N
     # SEDD's total noise reads a number from the schedule, which a meta tensor
     # cannot give.
     with torch.device("meta"):
-        model = DiffusionLMModel(CONFIGS["sedd"]())
+        model = DiffusionLanguageModel(CONFIGS["sedd"]())
     assert next(model.network.parameters()).device.type == "meta"
     assert model.process.to_config() == model.config.process
 
@@ -355,14 +367,14 @@ def test_construction_on_the_meta_device_builds_the_components_on_the_cpu() -> N
 def test_input_embeddings_are_the_networks() -> None:
     # Quantizers (torchao, for instance) call get_input_embeddings on the
     # model they convert.
-    model = DiffusionLMModel(CONFIGS["mdlm"]())
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
     assert model.get_input_embeddings() is model.network.embedding
 
 
 def test_properties_of_the_parts_reach_the_composed_model(t5_source: str) -> None:
     # post_init collects these from the direct children only, so the network
     # and the representation are direct children.
-    model = DiffusionLMModel(_elf(t5_source))
+    model = DiffusionLanguageModel(_elf(t5_source))
     no_split, ignored = model._no_split_modules, model._keys_to_ignore_on_save
     assert isinstance(no_split, set) and isinstance(ignored, set)
     assert {"ELFBlock", "T5Block"} <= no_split
@@ -373,7 +385,7 @@ def test_properties_of_the_parts_reach_the_composed_model(t5_source: str) -> Non
 def test_a_referenced_encoder_is_read_on_loading_and_not_saved(
     t5_source: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    model = _randomized(DiffusionLMModel(_elf(t5_source)))
+    model = _randomized(DiffusionLanguageModel(_elf(t5_source)))
     model.load_referenced_weights()
     source = T5EncoderModel.from_pretrained(t5_source).state_dict()
     model.save_pretrained(tmp_path / "model")
@@ -381,7 +393,7 @@ def test_a_referenced_encoder_is_read_on_loading_and_not_saved(
         names = list(file.keys())
     assert names and not any(".encoder." in name for name in names)
     caplog.clear()
-    reloaded = DiffusionLMModel.from_pretrained(tmp_path / "model")
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "model")
     # The encoder's tied embedding is absent from the file by design;
     # transformers would otherwise log it as a corrupted checkpoint.
     assert "corrupted" not in caplog.text
@@ -402,11 +414,11 @@ def test_a_referenced_encoder_is_read_on_loading_and_not_saved(
 def test_the_encoder_stays_frozen_after_loading(tmp_path: Path) -> None:
     # Loading sets requires_grad on every parameter it reads; the composed
     # model freezes the encoder again.
-    model = DiffusionLMModel(_elf())
+    model = DiffusionLanguageModel(_elf())
     assert isinstance(model.representation, ELFRepresentation)
     assert not any(p.requires_grad for p in model.representation.encoder.parameters())
     model.save_pretrained(tmp_path)
-    reloaded = DiffusionLMModel.from_pretrained(tmp_path)
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
     representation = reloaded.representation
     assert isinstance(representation, ELFRepresentation)
     assert not any(p.requires_grad for p in representation.encoder.parameters())

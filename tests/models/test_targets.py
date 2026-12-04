@@ -11,8 +11,8 @@ from torch import Tensor
 
 from dlmkit.functional.masked import mdlm_weight
 from dlmkit.models import (
-    DiffusionLMConfig,
-    DiffusionLMModel,
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     EmbeddingRepresentationConfig,
     TransformerConfig,
     elf_config,
@@ -30,7 +30,7 @@ VOCAB = 64
 MASK = VOCAB - 1
 
 
-def _randomized(model: DiffusionLMModel) -> DiffusionLMModel:
+def _randomized(model: DiffusionLanguageModel) -> DiffusionLanguageModel:
     generator = torch.Generator().manual_seed(3)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -38,9 +38,9 @@ def _randomized(model: DiffusionLMModel) -> DiffusionLMModel:
     return model.train()
 
 
-def _mdlm(**options: Any) -> DiffusionLMModel:
+def _mdlm(**options: Any) -> DiffusionLanguageModel:
     config = mdlm_config(vocab_size=VOCAB, cond_dim=16, dropout=0.0, **SIZES, **options)
-    return _randomized(DiffusionLMModel(config))
+    return _randomized(DiffusionLanguageModel(config))
 
 
 def _prompt_completion() -> tuple[Tensor, Tensor, Tensor]:
@@ -59,7 +59,7 @@ def _prompt_completion() -> tuple[Tensor, Tensor, Tensor]:
 class _Recorder:
     """Records the network's inputs and keeps the gradient of its output."""
 
-    def __init__(self, model: DiffusionLMModel) -> None:
+    def __init__(self, model: DiffusionLanguageModel) -> None:
         self.calls: list[tuple[dict[str, Any], Tensor]] = []
         self.handle = model.network.register_forward_hook(self._hook, with_kwargs=True)
 
@@ -139,31 +139,31 @@ def test_masked_family_keeps_the_context_clean(objective: Callable[[], Any]) -> 
     assert logits.grad is not None and not logits.grad[context].any()
 
 
-def _gaussian() -> DiffusionLMModel:
-    config = DiffusionLMConfig(
+def _gaussian() -> DiffusionLanguageModel:
+    config = DiffusionLanguageModelConfig(
         network=TransformerConfig(embedding_dim=8, **SIZES),
         representation=EmbeddingRepresentationConfig(vocab_size=VOCAB, embedding_dim=8),
         process=GaussianDiffusion(CosineGaussianSchedule()),
         parameterization=X0Prediction(),
         objective=GaussianX0Objective(),
     )
-    return DiffusionLMModel(config)
+    return DiffusionLanguageModel(config)
 
 
-UNSUPPORTED: dict[str, Callable[[], DiffusionLMModel]] = {
-    "uniform_d3pm": lambda: DiffusionLMModel(
-        DiffusionLMConfig(
+UNSUPPORTED: dict[str, Callable[[], DiffusionLanguageModel]] = {
+    "uniform_d3pm": lambda: DiffusionLanguageModel(
+        DiffusionLanguageModelConfig(
             network=TransformerConfig(vocab_size=VOCAB, **SIZES),
             process=UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), VOCAB),
             parameterization=SoftmaxParameterization(),
             objective=D3PMObjective(16),
         )
     ),
-    "uniform": lambda: DiffusionLMModel(
+    "uniform": lambda: DiffusionLanguageModel(
         sedd_config(graph="uniform", vocab_size=VOCAB, cond_dim=16, **SIZES)
     ),
     "gaussian": _gaussian,
-    "elf": lambda: DiffusionLMModel(
+    "elf": lambda: DiffusionLanguageModel(
         elf_config(
             encoder={
                 "model_type": "t5",
@@ -250,7 +250,7 @@ def test_context_needs_its_tokens() -> None:
 
 
 def _manual_mdlm_loss(
-    model: DiffusionLMModel, kwargs: dict[str, Any], clean: Tensor, target: Tensor
+    model: DiffusionLanguageModel, kwargs: dict[str, Any], clean: Tensor, target: Tensor
 ) -> Tensor:
     """The MDLM loss by hand from the network's recorded input."""
     xt, t, mask = kwargs["input_ids"], kwargs["timesteps"], kwargs["attention_mask"]
