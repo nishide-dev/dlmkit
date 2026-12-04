@@ -19,16 +19,21 @@ class SoftmaxParameterization(Parameterization):
     float32 before the log-softmax, so the result is float32 also for
     half-precision logits and under autocast.
 
+    It also provides the logits themselves (``logits``, the network's output
+    as given, in its dtype), which the samplers that reproduce published
+    generation routines compute on.
+
     It needs nothing of the process (``requires`` is empty) and does not read
     it. It declares no ``guarantees``: it may put probability on any token,
     the mask token of an absorbing process included, so the components of the
     discrete diffusion family reject it with a masked process.
     """
 
-    provides = ("log_probs",)
+    provides = ("log_probs", "logits")
 
     def forward(
         self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
     ) -> Prediction:
-        """Map logits ``[B, L, V]`` to float32 log-probabilities ``[B, L, V]``."""
-        return Prediction(log_probs=raw.float().log_softmax(dim=-1))
+        """Map logits ``[B, L, V]`` to float32 log-probabilities ``[B, L, V]``,
+        and keep the logits."""
+        return Prediction(log_probs=raw.float().log_softmax(dim=-1), logits=raw)

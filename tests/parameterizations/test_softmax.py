@@ -35,7 +35,7 @@ def _process() -> UniformDiffusion:
 
 
 def test_declarations() -> None:
-    assert SoftmaxParameterization.provides == ("log_probs",)
+    assert SoftmaxParameterization.provides == ("log_probs", "logits")
     assert SoftmaxParameterization.requires == ()
     # It may put probability on any token, the mask of an absorbing process
     # included, so it promises nothing.
@@ -137,3 +137,10 @@ def test_passes_the_family_support_check_with_a_uniform_prior() -> None:
     )
 
     assert reverse.logsumexp(dim=-1).abs().max().item() <= 1e-5
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_keeps_the_logits_as_given(dtype: torch.dtype) -> None:
+    raw, state = _raw_and_state(dtype)
+    prediction = SoftmaxParameterization()(raw, state, process=_process())
+    assert prediction.logits is raw

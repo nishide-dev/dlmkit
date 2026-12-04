@@ -264,13 +264,13 @@ def test_malformed_declarations_are_rejected(
             {"requires_prediction": ("logprobs",)},
             ("log_probs",),
             "_Consumer.requires_prediction names logprobs, which is not a field "
-            "of Prediction (log_probs, x0, log_score)",
+            "of Prediction (log_probs, x0, log_score, logits)",
         ),
         (
             {},
             ("x_0",),
             "_Provider.provides names x_0, which is not a field of Prediction "
-            "(log_probs, x0, log_score)",
+            "(log_probs, x0, log_score, logits)",
         ),
     ],
 )
