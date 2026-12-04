@@ -65,6 +65,10 @@ only-include = ["src", "pyproject.toml", "README.md", "LICENSE"]
 
 [dependency-groups]
 dev = [
+    # transformers needs it for Trainer and for device_map (tests of both).
+    # transformers 5.18.0 declares 1.1.0, but its Trainer calls
+    # `unwrap_model(keep_torch_compile=...)`, which 1.3.0 is the first to take.
+    "accelerate>=1.3.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "pytest-xdist>=3.6",
@@ -72,6 +76,10 @@ dev = [
     # Pinned: a new ty release can report new diagnostics.
     "ty==1.1.0",
 ]
+# Quantized loading with torchao, tested in tests/extras/torchao (not in the
+# default environment: transformers imports torchao, when it is installed,
+# whenever it loads a model, and torchao logs deprecation notices then).
+torchao = ["torchao>=0.18.0"]
 
 [tool.ruff]
 line-length = 88
@@ -122,6 +130,7 @@ addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-r
 # the stand-ins that tests share (tests/doubles.py) are imported as `doubles`.
 pythonpath = [".", "tests"]
 markers = [
+    "ddp: starts processes that train with DDP on the CPU (gloo); deselect with -m 'not ddp' on a platform that cannot start them",
     "golden_published: compares with the published-weight goldens, which are not in the repository; skipped unless DLMKIT_GOLDEN_PUBLISHED names their directory",
 ]
 xfail_strict = true
@@ -134,5 +143,18 @@ xfail_strict = true
 # these removals succeed.
 tmp_path_retention_policy = "failed"
 tmp_path_retention_count = 1
-# Empty: a warning is fixed where it arises. An entry needs a stated reason.
-filterwarnings = []
+# A warning is fixed where it arises. An entry needs a stated reason.
+filterwarnings = [
+    # Lightning 2.6.6 still builds torch's deprecated LeafSpec in every fit.
+    "ignore:`isinstance\\(treespec, LeafSpec\\)` is deprecated:FutureWarning",
+    # Machine-dependent Lightning hints: the tests train on the CPU on purpose,
+    # and Lightning checks for SLURM in every fit wherever `srun` is installed.
+    "ignore:GPU available but not used:UserWarning",
+    "ignore:The `srun` command is available on your system but is not used:UserWarning",
+    # Lightning warns about every module in eval mode when training starts,
+    # with no exemption; the ELF representation keeps its frozen T5 encoder in
+    # eval mode by design (a test checks that its modules are the only ones).
+    # The category is named as UserWarning (Lightning's PossibleUserWarning
+    # derives from it) because environments without Lightning read this list.
+    "ignore:Found \\d+ module\\(s\\) in eval mode at the start of training\\.:UserWarning",
+]

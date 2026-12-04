@@ -1,1 +1,64 @@
-"""Training helpers (Lightning module, Trainer helpers)."""
+"""Training a composed model with Lightning or with transformers' ``Trainer``.
+
+- :class:`DiffusionLMModule` (extra ``lightning``): the Lightning module, with
+  per-step seeds derived from ``(seed, step, rank)``, AdamW or Muon, warmup;
+  :class:`EMACallback` keeps an exponential moving average of the weights.
+- :class:`DiffusionLMCollator`: pads examples into a batch of ``input_ids``,
+  ``attention_mask`` and, for prompt-completion data, ``labels`` with ``-100``
+  on the prompt; for ``Trainer`` and for Lightning alike.
+- :class:`StepSeedCallback`: a ``Trainer`` callback that seeds torch's default
+  generators at every step from ``(seed, step, rank)``.
+- :class:`Muon` and :func:`muon_param_groups`: Muon for matrices with a
+  Nesterov Adam for the other parameters.
+- :func:`derive_seed`: the seeds of a step.
+
+Each name is imported when it is first used, so ``import dlmkit.training``
+needs neither Lightning nor transformers.
+"""
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    # The redundant aliases mark the names as re-exported.
+    from dlmkit.training._collator import DiffusionLMCollator as DiffusionLMCollator
+    from dlmkit.training._lightning import DiffusionLMModule as DiffusionLMModule
+    from dlmkit.training._lightning import EMACallback as EMACallback
+    from dlmkit.training._muon import Muon as Muon
+    from dlmkit.training._muon import muon_param_groups as muon_param_groups
+    from dlmkit.training._seeds import derive_seed as derive_seed
+    from dlmkit.training._trainer import StepSeedCallback as StepSeedCallback
+
+_DEFINED_IN = {
+    "DiffusionLMCollator": "dlmkit.training._collator",
+    "DiffusionLMModule": "dlmkit.training._lightning",
+    "EMACallback": "dlmkit.training._lightning",
+    "Muon": "dlmkit.training._muon",
+    "StepSeedCallback": "dlmkit.training._trainer",
+    "derive_seed": "dlmkit.training._seeds",
+    "muon_param_groups": "dlmkit.training._muon",
+}
+"""The module that defines each public name, imported on first use."""
+
+__all__ = [
+    "DiffusionLMCollator",
+    "DiffusionLMModule",
+    "EMACallback",
+    "Muon",
+    "StepSeedCallback",
+    "derive_seed",
+    "muon_param_groups",
+]
+
+
+def __getattr__(name: str) -> Any:
+    module = _DEFINED_IN.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

@@ -43,8 +43,9 @@ jobs:
           # The runner keeps uv's own cache between runs.
           enable-cache: false
 
+      # The extras too, so that their tests (tests/extras) run.
       - name: Install
-        run: uv sync --locked
+        run: uv sync --locked --all-extras
 
       - name: Ruff check
         run: uv run ruff check .
@@ -70,10 +71,23 @@ jobs:
           mkdir -- "${dir}"
           echo "dir=${dir}" >> "${GITHUB_OUTPUT}"
 
+      # DLMKIT_TEST_EXTRAS names the extras installed above: the root
+      # conftest.py fails the run if one of their tests is skipped or none ran.
       - name: Pytest
         env:
           BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest
-        run: uv run pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
+          DLMKIT_TEST_EXTRAS: lightning,peft
+        run: uv run --locked --all-extras pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
+
+      # Quantized loading with torchao, in its own dependency group: installed
+      # after the main test run, which it would otherwise slow down (transformers
+      # imports torchao whenever it loads a model, if it is installed).
+      - name: Pytest, torchao
+        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+        env:
+          BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest-torchao
+          DLMKIT_TEST_EXTRAS: torchao
+        run: uv run --locked --all-extras --group torchao pytest tests/extras/torchao --basetemp="${BASETEMP}"
 
       # The wheel installed alone, without extras, into a fresh environment
       # with CPU torch, and every module imported: the project environment

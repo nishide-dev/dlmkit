@@ -5,12 +5,14 @@ this list too, so that a change of the public API is a visible decision.
 """
 
 import importlib
+import importlib.util
 import subprocess
 import sys
 
 import pytest
 
 import dlmkit
+from dlmkit._optional import MODULES_WITH_EXTRAS
 
 PUBLIC = {
     "dlmkit.exceptions": {"IncompatibleComponentsError"},
@@ -149,7 +151,24 @@ PUBLIC = {
         "mdlm_config",
         "sedd_config",
     },
+    "dlmkit.training": {
+        "DiffusionLMCollator",
+        "DiffusionLMModule",
+        "EMACallback",
+        "Muon",
+        "StepSeedCallback",
+        "derive_seed",
+        "muon_param_groups",
+    },
 }
+
+
+def _needs_a_missing_extra(module_name: str, name: str) -> bool:
+    """Whether ``name`` is defined in a module that needs an extra whose
+    library is not installed (its tests are in tests/extras)."""
+    defined_in = getattr(importlib.import_module(module_name), "_DEFINED_IN", {})
+    extra = MODULES_WITH_EXTRAS.get(defined_in.get(name, ""))
+    return extra is not None and importlib.util.find_spec(extra) is None
 
 
 @pytest.mark.parametrize("module_name", sorted(PUBLIC))
@@ -157,7 +176,8 @@ def test_all_lists_the_public_names(module_name: str) -> None:
     module = importlib.import_module(module_name)
     assert set(module.__all__) == PUBLIC[module_name]
     for name in module.__all__:
-        assert hasattr(module, name), name
+        if not _needs_a_missing_extra(module_name, name):
+            assert hasattr(module, name), name
 
 
 def test_top_level_modules_load_on_attribute_access() -> None:
