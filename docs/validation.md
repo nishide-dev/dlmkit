@@ -170,3 +170,7 @@ Dream で温度が正の実行では、ルーチンのトークンの引き方(`
 | 下限の使い捨ての環境(wheel と extra `diffusers`、`eval` を入れたもの。終わった後に消した) | 2.7.0+cpu | 5.18.0 | 0.43.0 | 0.4.13 | 5.2.0 | 2.5.0 |
 
 Diffusers 0.43.0 は huggingface_hub 1.32.0 以上を求めるので、下限の環境でも huggingface_hub は DLMKit の下限(1.31.0)より新しい。Diffusers と lm-eval は、今の最新の版が下限でもあり、ほかの版では確かめていない。GPU では確かめていない。
+
+### 0.2: 実際の大きさでの学習(MDLM の text8)
+
+0.1.0 までの学習の確かめは小さなモデルのテストだけだった。以前の実装の検証学習と同じ設定の MDLM(幅 512、8 層、38,889,500 個のパラメータ、8,000 ステップ)を、DLMKit の Lightning のモジュールと `Trainer` で text8 から学習し、以前の学習の値と比べた。比べる値と許容の幅は学習の前に決めた。再開、EMA、bf16 の学習も、この大きさで1度ずつ通した。記録は [results/validation-training.md](results/validation-training.md) にある。

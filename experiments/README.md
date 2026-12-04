@@ -18,4 +18,5 @@
 | スクリプト | 内容 | 結果 |
 |---|---|---|
 | `elf_bf16_unembedding.py` | ELF の射影と頭を bf16 で計算することが、unembedding の選ぶトークンに与える影響(小さな乱数のモデルと、手元にあれば公開の ELF-B の重み) | `docs/results/elf-bf16-unembedding.json` |
+| `validation_training/` | MDLM の text8 の検証学習。設定は `config.json`、学習は `train_lightning.py`(Lightning のモジュール)と `train_trainer.py`(`Trainer`)、まとめと判定は `summarize.py`。データは Hub の `ardMLX/text8` をリビジョンで指し、SHA-256 が元の text8 と同じことを確かめてから、`dlmkit.data.text8_sequences` で切る。GPU 1 枚で手で動かす(コマンドは結果の文書にある) | `docs/results/validation-training.md`、`docs/results/validation-training.json` |
 | `bitsandbytes_check.py` | bitsandbytes の 8 bit と 4 bit の読み込みと、4 bit の上の LoRA の1ステップ(GPU 1枚で手で動かす) | `docs/results/bitsandbytes-check.json` |
