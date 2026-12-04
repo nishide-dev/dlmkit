@@ -168,12 +168,7 @@ class GaussianAncestralSampler(Sampler):
     def scheduler(self, model: SamplingModel) -> "GaussianAncestralScheduler":
         """The step form for ``model`` (see :class:`GaussianAncestralScheduler`)."""
         self.check(model)
-        return GaussianAncestralScheduler(
-            schedule=cast(HasGaussianSchedule, model.process).schedule,
-            representation=cast(HasTokenDecoding, model.representation),
-            time_grid=self.time_grid,
-            float64_posterior=self.float64_posterior,
-        ).bind(model)
+        return GaussianAncestralScheduler(self, model)
 
 
 class GaussianAncestralScheduler(BoundScheduler):
@@ -186,25 +181,18 @@ class GaussianAncestralScheduler(BoundScheduler):
 
     prediction = "x0"
 
-    def __init__(
-        self,
-        *,
-        schedule: GaussianSchedule,
-        representation: HasTokenDecoding,
-        time_grid: TimeGrid,
-        float64_posterior: bool = False,
-    ) -> None:
-        self.schedule = schedule
-        self.representation = representation
-        self.time_grid = time_grid
-        self.float64_posterior = float64_posterior
-        self.timesteps = torch.empty(0)
+    def __init__(self, sampler: GaussianAncestralSampler, model: SamplingModel) -> None:
+        super().__init__(sampler, model)
+        self.time_grid = sampler.time_grid
+        self.float64_posterior = sampler.float64_posterior
         self._times = torch.empty(0)
-        self._index = 0
 
     def set_timesteps(
         self, num_inference_steps: int | None = None, device: Any = None
     ) -> None:
+        model = self.begin()
+        self.schedule = cast(HasGaussianSchedule, model.process).schedule
+        self.representation = cast(HasTokenDecoding, model.representation)
         grid = grid_with_steps(self.time_grid, num_inference_steps)
         device = torch.device("cpu" if device is None else device)
         times = grid_times(grid, device, start_at_one=True)
@@ -444,12 +432,7 @@ class GaussianODESampler(Sampler):
     def scheduler(self, model: SamplingModel) -> "GaussianODEScheduler":
         """The step form for ``model`` (see :class:`GaussianODEScheduler`)."""
         self.check(model)
-        return GaussianODEScheduler(
-            schedule=cast(HasDifferentiableGaussianSchedule, model.process).schedule,
-            representation=cast(HasTokenDecoding, model.representation),
-            time_grid=self.time_grid,
-            method=self.method,
-        ).bind(model)
+        return GaussianODEScheduler(self, model)
 
 
 class GaussianODEScheduler(BoundScheduler):
@@ -464,28 +447,21 @@ class GaussianODEScheduler(BoundScheduler):
 
     prediction = "x0"
 
-    def __init__(
-        self,
-        *,
-        schedule: DifferentiableGaussianSchedule,
-        representation: HasTokenDecoding,
-        time_grid: TimeGrid,
-        method: str = "euler",
-    ) -> None:
-        self.schedule = schedule
-        self.representation = representation
-        self.time_grid = time_grid
-        self.method = method
-        self.order = 2 if method == "heun" else 1
-        self.timesteps = torch.empty(0)
+    def __init__(self, sampler: GaussianODESampler, model: SamplingModel) -> None:
+        super().__init__(sampler, model)
+        self.time_grid = sampler.time_grid
+        self.method = sampler.method
+        self.order = 2 if sampler.method == "heun" else 1
         self._plan: list[tuple[int, str]] = []
-        self._index = 0
         self._before: Tensor | None = None
         self._first: Tensor | None = None
 
     def set_timesteps(
         self, num_inference_steps: int | None = None, device: Any = None
     ) -> None:
+        model = self.begin()
+        self.schedule = cast(HasDifferentiableGaussianSchedule, model.process).schedule
+        self.representation = cast(HasTokenDecoding, model.representation)
         grid = grid_with_steps(self.time_grid, num_inference_steps)
         device = torch.device("cpu" if device is None else device)
         times = grid_times(grid, device, start_at_one=True)

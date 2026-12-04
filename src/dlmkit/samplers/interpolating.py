@@ -19,7 +19,6 @@ from dlmkit._family import (
 )
 from dlmkit.functional import sample_categorical, sample_exponential_race
 from dlmkit.functional.interpolating import analytic_score_log_probs, reverse_log_probs
-from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import HasInterpolatingMarginal
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
@@ -212,9 +211,7 @@ class InterpolatingAncestralSampler(Sampler):
         """The step form for ``model`` (an
         :class:`InterpolatingAncestralScheduler`)."""
         self.check(model)
-        return InterpolatingAncestralScheduler(
-            process=model.process, time_grid=self.time_grid
-        ).bind(model)
+        return InterpolatingAncestralScheduler(self, model)
 
 
 class InterpolatingAncestralScheduler(BoundScheduler):
@@ -228,17 +225,18 @@ class InterpolatingAncestralScheduler(BoundScheduler):
     prediction = "log_probs"
     supports_prompt = True
 
-    def __init__(self, *, process: GenerativeProcess, time_grid: TimeGrid) -> None:
-        self.process = process
-        self.time_grid = time_grid
-        self.timesteps = torch.empty(0)
+    def __init__(
+        self, sampler: InterpolatingAncestralSampler, model: SamplingModel
+    ) -> None:
+        super().__init__(sampler, model)
+        self.time_grid = sampler.time_grid
         self._alpha = self._one_minus_alpha = torch.empty(0)
         self._log_pi: Tensor | None = None
-        self._index = 0
 
     def set_timesteps(
         self, num_inference_steps: int | None = None, device: Any = None
     ) -> None:
+        self.process = self.begin().process
         grid = grid_with_steps(self.time_grid, num_inference_steps)
         device = torch.device("cpu" if device is None else device)
         times = grid_times(grid, device, start_at_one=True)
@@ -457,12 +455,7 @@ class AnalyticScoreSampler(Sampler):
     def scheduler(self, model: SamplingModel) -> "AnalyticScoreScheduler":
         """The step form for ``model`` (see :class:`AnalyticScoreScheduler`)."""
         self.check(model)
-        return AnalyticScoreScheduler(
-            process=model.process,
-            time_grid=self.time_grid,
-            sampling_dtype=self.sampling_dtype,
-            final_step=self.final_step,
-        ).bind(model)
+        return AnalyticScoreScheduler(self, model)
 
 
 class AnalyticScoreScheduler(BoundScheduler):
@@ -475,26 +468,18 @@ class AnalyticScoreScheduler(BoundScheduler):
     prediction = "log_score"
     supports_prompt = True
 
-    def __init__(
-        self,
-        *,
-        process: GenerativeProcess,
-        time_grid: TimeGrid,
-        sampling_dtype: str | None = None,
-        final_step: str = "to_zero",
-    ) -> None:
-        self.process = process
-        self.time_grid = time_grid
-        self.dtype = sampling_dtype_option(sampling_dtype)
-        self.final_step = final_step
-        self.timesteps = torch.empty(0)
+    def __init__(self, sampler: AnalyticScoreSampler, model: SamplingModel) -> None:
+        super().__init__(sampler, model)
+        self.time_grid = sampler.time_grid
+        self.dtype = sampler.sampling_dtype
+        self.final_step = sampler.final_step
         self._alpha = self._one_minus_alpha = torch.empty(0)
         self._log_pi: Tensor | None = None
-        self._index = 0
 
     def set_timesteps(
         self, num_inference_steps: int | None = None, device: Any = None
     ) -> None:
+        self.process = self.begin().process
         grid = grid_with_steps(self.time_grid, num_inference_steps)
         device = torch.device("cpu" if device is None else device)
         times = _analytic_times(grid, self.final_step, device)

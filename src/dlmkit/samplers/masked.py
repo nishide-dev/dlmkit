@@ -260,14 +260,7 @@ class MaskedAncestralSampler(Sampler):
     def scheduler(self, model: SamplingModel) -> "MaskedAncestralScheduler":
         """The step form for ``model`` (see :class:`MaskedAncestralScheduler`)."""
         self.check(model)
-        process = cast(HasMaskingSchedule, model.process)
-        return MaskedAncestralScheduler(
-            schedule=process.schedule,
-            mask_token_id=process.mask_token_id,
-            time_grid=self.time_grid,
-            sampling_dtype=self.sampling_dtype,
-            final_step=self.final_step,
-        ).bind(model)
+        return MaskedAncestralScheduler(self, model)
 
 
 class MaskedAncestralScheduler(BoundScheduler):
@@ -283,28 +276,19 @@ class MaskedAncestralScheduler(BoundScheduler):
     prediction = "log_probs"
     supports_prompt = True
 
-    def __init__(
-        self,
-        *,
-        schedule: InterpolatingSchedule,
-        mask_token_id: int,
-        time_grid: TimeGrid,
-        sampling_dtype: str | None = None,
-        final_step: str = "reveal",
-    ) -> None:
-        self.schedule = schedule
-        self.mask_token_id = mask_token_id
-        self.time_grid = time_grid
-        self.dtype = sampling_dtype_option(sampling_dtype)
-        self.final_step = final_step
-        self.timesteps = torch.empty(0)
+    def __init__(self, sampler: MaskedAncestralSampler, model: SamplingModel) -> None:
+        super().__init__(sampler, model)
+        self.time_grid = sampler.time_grid
+        self.dtype = sampler.sampling_dtype
+        self.final_step = sampler.final_step
         self._alphas = torch.empty(0)
         self._num_steps = 0
-        self._index = 0
 
     def set_timesteps(
         self, num_inference_steps: int | None = None, device: Any = None
     ) -> None:
+        process = cast(HasMaskingSchedule, self.begin().process)
+        self.schedule, self.mask_token_id = process.schedule, process.mask_token_id
         grid = grid_with_steps(self.time_grid, num_inference_steps)
         device = torch.device("cpu" if device is None else device)
         times, self._alphas = _ancestral_times(
@@ -447,12 +431,7 @@ class ConfidenceUnmaskingSampler(Sampler):
     def scheduler(self, model: SamplingModel) -> "ConfidenceUnmaskingScheduler":
         """The step form for ``model`` (see :class:`ConfidenceUnmaskingScheduler`)."""
         self.check(model)
-        process = cast(HasMaskingSchedule, model.process)
-        return ConfidenceUnmaskingScheduler(
-            schedule=process.schedule,
-            mask_token_id=process.mask_token_id,
-            num_steps=self.num_steps,
-        ).bind(model)
+        return ConfidenceUnmaskingScheduler(self, model)
 
 
 class ConfidenceUnmaskingScheduler(BoundScheduler):
@@ -468,15 +447,12 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
     supports_prompt = True
 
     def __init__(
-        self, *, schedule: InterpolatingSchedule, mask_token_id: int, num_steps: int
+        self, sampler: ConfidenceUnmaskingSampler, model: SamplingModel
     ) -> None:
-        self.schedule = schedule
-        self.mask_token_id = mask_token_id
-        self.num_steps = positive_int("num_steps", num_steps)
-        self.timesteps = torch.empty(0)
+        super().__init__(sampler, model)
+        self.num_steps = sampler.num_steps
         self._counts: list[int] = []
         self._num_free = 0
-        self._index = 0
 
     def set_timesteps(
         self,
@@ -490,6 +466,8 @@ class ConfidenceUnmaskingScheduler(BoundScheduler):
                 "ConfidenceUnmaskingScheduler.set_timesteps needs num_positions, "
                 "the number of positions to generate in each sequence"
             )
+        process = cast(HasMaskingSchedule, self.begin().process)
+        self.schedule, self.mask_token_id = process.schedule, process.mask_token_id
         steps = self.num_steps if num_inference_steps is None else num_inference_steps
         self._num_free = positive_int("num_positions", num_positions)
         self._counts = reveal_counts(self._num_free, positive_int("num_steps", steps))

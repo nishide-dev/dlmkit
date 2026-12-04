@@ -9,9 +9,11 @@ or only one step (an object of this protocol, driven by
 :class:`StepSampler`).
 """
 
+import copy
 import inspect
+import weakref
 from dataclasses import dataclass
-from typing import Any, Protocol, Self
+from typing import TYPE_CHECKING, Any, Protocol, Self, SupportsIndex
 
 import torch
 from torch import Tensor
@@ -31,6 +33,9 @@ from dlmkit.samplers.base import (
     sampling_mode,
 )
 from dlmkit.types import DiffusionState
+
+if TYPE_CHECKING:
+    from dlmkit.samplers.base import Sampler
 
 
 @dataclass
@@ -231,31 +236,88 @@ class StepSampler:
 
 
 class BoundScheduler:
-    """The base of the built-in step forms: bound to the model they were
-    built for (``sampler.scheduler(model)`` binds it), they refuse another
-    model in :meth:`check`, which the generic loop calls before any model
-    call, since they hold that model's components (schedule, mask id,
-    representation)."""
+    """The base of the built-in step forms.
+
+    A step form is bound to the model ``sampler.scheduler(model)`` built it
+    for, through a weak reference: it does not keep the model (or its
+    weights) alive, and a copy (``copy.copy``, ``copy.deepcopy``) stays bound
+    to the same model. It holds the sampler's own settings, never the model's
+    components: each run reads them (schedule, mask id, process,
+    representation) from the model when ``set_timesteps`` starts, after
+    re-running the sampler's checks against them, so a component swapped on
+    the model between runs is used, or refused, in the next run.
+
+    :meth:`check` refuses another model; the generic loop calls it before any
+    model call. A bound step form cannot be pickled (it refers to its model
+    by a weak reference); pickle the sampler, a registered component, and
+    build the step form again.
+    """
 
     supports_prompt = False
-    model: object | None = None
 
-    def bind(self, model: object) -> Self:
-        """Bind to ``model``; returns the scheduler itself."""
-        self.model = model
-        return self
+    def __init__(self, sampler: "Sampler", model: object) -> None:
+        self.sampler = sampler
+        self._model = weakref.ref(model)
+        self.timesteps = torch.empty(0)
+        self._index = 0
+
+    @property
+    def model(self) -> Any:
+        """The bound model.
+
+        Raises:
+            RuntimeError: If it no longer exists.
+        """
+        model = self._model()
+        if model is None:
+            raise RuntimeError(
+                f"the model {type(self).__name__} was built for no longer exists"
+            )
+        return model
 
     def check(self, model: object) -> None:
-        """Refuse a model other than the one bound.
+        """Refuse a model other than the bound one, then run the sampler's
+        checks on the model's current components.
 
         Raises:
             ValueError: If ``model`` is not the bound model.
+            IncompatibleComponentsError: If the sampler's checks fail.
         """
-        if self.model is not None and model is not self.model:
+        if model is not self.model:
             raise ValueError(
                 f"{type(self).__name__} was built for another model; build its "
                 "step form for this one with sampler.scheduler(model)"
             )
+        self.sampler.check(model)
+
+    def begin(self) -> Any:
+        """Start a run: check the bound model and return it (the first thing
+        ``set_timesteps`` does)."""
+        model = self.model
+        self.check(model)
+        return model
+
+    def __copy__(self) -> Self:
+        copied = object.__new__(type(self))
+        copied.__dict__.update(self.__dict__)
+        return copied
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
+        copied = object.__new__(type(self))
+        memo[id(self)] = copied
+        for name, value in self.__dict__.items():
+            # The weak reference is shared: the copy is bound to the same model.
+            copied.__dict__[name] = (
+                value if name == "_model" else copy.deepcopy(value, memo)
+            )
+        return copied
+
+    def __reduce_ex__(self, protocol: SupportsIndex) -> Any:
+        raise TypeError(
+            f"{type(self).__name__} cannot be pickled: it refers to its model by a "
+            "weak reference; pickle the sampler and build the step form again "
+            "with sampler.scheduler(model)"
+        )
 
 
 def step_output(prev_sample: Tensor, return_dict: bool) -> StepOutput | tuple[Tensor]:

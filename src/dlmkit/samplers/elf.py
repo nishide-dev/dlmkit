@@ -302,14 +302,7 @@ class ELFSampler(Sampler):
     def scheduler(self, model: SamplingModel) -> "ELFScheduler":
         """The step form for ``model`` (see :class:`ELFScheduler`)."""
         self.check(model)
-        schedule = cast(HasGaussianSchedule, model.process).schedule
-        return ELFScheduler(
-            representation=cast(HasUnembedding, model.representation),
-            num_steps=self.num_steps,
-            gamma=self.gamma,
-            guidance_scale=self.guidance_scale,
-            noise_scale=cast(LinearGaussianSchedule, schedule).noise_scale,
-        ).bind(model)
+        return ELFScheduler(self, model)
 
 
 class ELFScheduler(BoundScheduler):
@@ -325,23 +318,12 @@ class ELFScheduler(BoundScheduler):
 
     prediction = "x0"
 
-    def __init__(
-        self,
-        *,
-        representation: HasUnembedding,
-        num_steps: int,
-        gamma: float,
-        guidance_scale: float,
-        noise_scale: float,
-    ) -> None:
-        self.representation = representation
-        self.num_steps = num_steps
-        self.gamma = gamma
-        self.guidance_scale = guidance_scale
-        self.noise_scale = noise_scale
-        self.timesteps = torch.empty(0)
+    def __init__(self, sampler: ELFSampler, model: SamplingModel) -> None:
+        super().__init__(sampler, model)
+        self.num_steps = sampler.num_steps
+        self.gamma = sampler.gamma
+        self.guidance_scale = sampler.guidance_scale
         self._flow: _ELFFlow | None = None
-        self._index = 0
 
     def set_timesteps(
         self,
@@ -350,6 +332,10 @@ class ELFScheduler(BoundScheduler):
         *,
         generator: torch.Generator | None = None,
     ) -> None:
+        model = self.begin()
+        self.representation = cast(HasUnembedding, model.representation)
+        schedule = cast(HasGaussianSchedule, model.process).schedule
+        self.noise_scale = cast(LinearGaussianSchedule, schedule).noise_scale
         steps = self.num_steps if num_inference_steps is None else num_inference_steps
         grid = elf_time_grid(
             steps,

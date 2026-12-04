@@ -309,3 +309,98 @@ def test_set_timesteps_resets_the_state_after_an_interrupted_run(
     finally:
         del model.__dict__["predict"]
     _same(run(sampler.sample, model), run(loop.sample, model))
+
+
+def test_a_bound_step_form_reads_the_models_current_process(golden_case) -> None:
+    from dlmkit.processes import MaskedDiffusion
+    from dlmkit.schedules import LogLinearInterpolatingSchedule
+
+    model = golden_model(golden_case("mdlm_ddit"))
+    sampler = SAMPLERS["masked_reveal"]()
+    loop = StepSampler(sampler.scheduler(model))
+    before = run(loop.sample, model)
+    model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.2), 62))
+    after = run(loop.sample, model)
+    fresh = run(StepSampler(sampler.scheduler(model)).sample, model)
+    _same(after, fresh)
+    _same(after, run(sampler.sample, model))
+    # The second run starts from the new mask token.
+    assert bool((before.calls[0].x == 63).all())
+    assert bool((after.calls[0].x == 62).all())
+
+
+def test_a_bound_confidence_step_form_rechecks_the_parameterization(
+    golden_case,
+) -> None:
+    from dlmkit.exceptions import IncompatibleComponentsError
+    from dlmkit.parameterizations import SoftmaxParameterization
+
+    model = golden_model(golden_case("mdlm_ddit"))
+    loop = StepSampler(SAMPLERS["confidence"]().scheduler(model))
+    model.swap(parameterization=SoftmaxParameterization())
+    with (
+        recording_predict(model) as states,
+        pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"),
+    ):
+        loop.sample(model, batch_size=1, seq_len=4)
+    assert not states
+
+
+@pytest.mark.parametrize("label", ["ancestral", "ode_euler"])
+def test_a_bound_step_form_decodes_with_the_models_current_representation(
+    golden_case, label: str
+) -> None:
+    from dlmkit.models import EmbeddingRepresentation, EmbeddingRepresentationConfig
+
+    model = golden_model(golden_case("gaussian_transformer"))
+    sampler = SAMPLERS[label]()
+    loop = StepSampler(sampler.scheduler(model))
+    torch.manual_seed(1)
+    representation = EmbeddingRepresentation(EmbeddingRepresentationConfig(64, 8))
+    model.representation = representation
+    result = run(loop.sample, model)
+    assert result.output.final_state is not None
+    with torch.no_grad():
+        decoded = representation.decode(result.output.final_state)
+    assert torch.equal(result.output.tokens, decoded)
+    _same(result, run(StepSampler(sampler.scheduler(model)).sample, model))
+
+
+def _small_model() -> Any:
+    from dlmkit.models import DiffusionLMModel, mdlm_config
+
+    return DiffusionLMModel(
+        mdlm_config(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8)
+    )
+
+
+def test_a_step_form_does_not_keep_its_model_alive() -> None:
+    import gc
+    import weakref
+
+    model = _small_model()
+    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
+    alive = weakref.ref(model)
+    del model
+    gc.collect()
+    assert alive() is None
+    with pytest.raises(RuntimeError, match="no longer exists"):
+        scheduler.set_timesteps()
+
+
+def test_a_copied_step_form_stays_bound_to_the_same_model() -> None:
+    import copy
+    import pickle
+
+    model = _small_model()
+    sampler = MaskedAncestralSampler(LinearTimeGrid(2))
+    scheduler = sampler.scheduler(model)
+    copied = copy.deepcopy(scheduler)
+    assert copied.model is model
+    _same(
+        run(StepSampler(scheduler).sample, model, seq_len=4),
+        run(StepSampler(copied).sample, model, seq_len=4),
+    )
+    assert copy.copy(scheduler).model is model
+    with pytest.raises(TypeError, match="cannot be pickled"):
+        pickle.dumps(scheduler)
