@@ -4,73 +4,115 @@
 
 DLMKit is being built as a PyTorch library for research on diffusion language
 models, discrete (masked, uniform) and continuous (Gaussian, embedding-space)
-alike. In the intended design, a model is assembled from components (a forward
-process, a network, a parameterization, an objective), so that one component can
-be swapped in one line while the rest stays fixed. The library is designed for the
-Hugging Face ecosystem: every part that holds weights is to be a transformers
-`PreTrainedModel`, so that saving, loading, the Hub, PEFT, quantization and
-`device_map` work as they do for any transformers model, and published diffusion
-language models are to load through the same entry point. The composed model,
-its networks, the samplers, training (transformers' `Trainer`, Lightning, PEFT)
-and the ports of LLaDA and Dream are implemented (see [Status](#status)).
+alike. A model is assembled from components (a forward process, a network, a
+parameterization, an objective), so that one component can be swapped in one
+line while the rest stays fixed. The library is built on the Hugging Face
+ecosystem: every part that holds weights is a transformers `PreTrainedModel`,
+so that saving, loading, the Hub, PEFT, quantization and `device_map` work as
+they do for any transformers model, and published diffusion language models
+load through the same entry point.
 
 ## Status
 
-Pre-alpha, being rebuilt on the Hugging Face ecosystem. The mathematics
-(`dlmkit.functional`) and the components without weights are in place: forward
-processes (`dlmkit.processes`), noise schedules and time distributions
-(`dlmkit.schedules`), parameterizations (`dlmkit.parameterizations`) and
-objectives (`dlmkit.objectives`), each reconstructible from a plain configuration
-(`dlmkit.registry`). The networks (DDiT, Transformer, ELF) and the
-representations are transformers `PreTrainedModel`s, registered with
-`AutoConfig` and `AutoModel` when `dlmkit.models` is imported, and the composed
-model `dlmkit.models.DiffusionLMModel` is one `PreTrainedModel` with one
-configuration and the loss inside `forward`. Presets build MDLM, SEDD and ELF,
-and `load_published` reads the published mdlm-owt, sedd-small, sedd-noeos-owt
-and ELF-B weights. The samplers (`dlmkit.samplers`: masked ancestral, confidence
-unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian ancestral,
-the probability-flow ODE and ELF's) stay outside the model, share one call,
-take an explicit generator and keep a prompt fixed under absorbing diffusion;
-each also has a step form in the shape of a Diffusers scheduler, which a generic
-loop drives to the same result. All of this reproduces the earlier
-implementation's outputs and samples bit for bit on the CPU. The published
-LLaDA-8B and Dream-7B models load through DLMKit's ports of their networks
-(`load_published("llada-8b-instruct")`, no remote code), whose logits match the
-publishers' networks bit for bit on fixed inputs (bfloat16 on a GPU, float32 on
-the CPU), with presets for fine-tuning them (`llada_config`, `dream_config`). Training
-works with transformers' `Trainer` (no subclass) and with the Lightning module
-`dlmkit.training.DiffusionLMModule` (extra `lightning`), whose steps draw from
-seeds derived from the run's seed, the step and the process; LoRA works through
-the PEFT API, `device_map` offloading and quantized loading (torchao,
-bitsandbytes) through transformers.
-Their default samplers reproduce the publishers' generation routines token for
-token, with the routines' defaults (for Dream, its effective configuration under
-the publisher's pinned transformers), which are not a recommendation of
-best-quality settings; a batch of prompts of different lengths is sampled with
-the tokenizer's padding mask (`attention_mask`).
-Evaluation (`dlmkit.evaluation`) has DLMKit's own tasks (where examples come
-from, how each becomes a generation request, how outputs are scored; registered
-by name), a runner that records the metrics with their conditions (sampler,
-number of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
-generative perplexity, entropy, a likelihood bound for masked diffusion, the
-rules for comparing with a published value, and Sudoku as fixed-position
-infilling; the metrics give the earlier implementation's values bit for bit.
-`dlmkit.data` holds the packing conventions of MDLM, SEDD and ELF as pure
-functions; datasets are referenced by Hub id and revision, not distributed.
-Two optional bridges connect DLMKit to other tools without building on them.
-`dlmkit.integrations.diffusers` (extra `diffusers`, tested with Diffusers
-0.43) wraps any DLMKit step form as a Diffusers scheduler that an unmodified
-`LLaDA2Pipeline` accepts, drives Diffusers' text schedulers with a DLMKit model,
-and gives a DLMKit model the network call of that pipeline (for networks that
-ignore the time, since the pipeline passes none).
-`dlmkit.integrations.lm_eval` (extra `eval`, tested with lm-eval 0.4.13) lets
-lm-evaluation-harness evaluate a DLMKit model: generation through a DLMKit
-sampler with recorded settings, and log-likelihoods as estimates of the
-masked-diffusion bound, which are not comparable with an autoregressive
-model's exact log-likelihoods.
-The [roadmap](docs/roadmap.md) lists the stages and their completion conditions,
-and [docs/architecture.md](docs/architecture.md) describes the intended design.
-Nothing has been released; the first release will be 0.1.0.
+Pre-alpha; nothing has been released yet (the first release will be 0.1.0).
+What is implemented:
+
+- The mathematics as pure functions (`dlmkit.functional`) and the components
+  without weights: forward processes (`dlmkit.processes`), noise schedules and
+  time distributions (`dlmkit.schedules`), parameterizations
+  (`dlmkit.parameterizations`) and objectives (`dlmkit.objectives`), each
+  reconstructible from a plain configuration (`dlmkit.registry`).
+- The networks (DDiT, Transformer, ELF) and representations as transformers
+  models, and the composed model `dlmkit.models.DiffusionLMModel`: one
+  `PreTrainedModel` with one configuration and the loss inside `forward`.
+  Presets build MDLM, SEDD and ELF, and `load_published` reads the published
+  mdlm-owt, sedd-small, sedd-noeos-owt and ELF-B weights.
+- Samplers outside the model (`dlmkit.samplers`: masked ancestral, confidence
+  unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian
+  ancestral, the probability-flow ODE and ELF's), with one call, an explicit
+  generator, prompts kept fixed under absorbing diffusion, and a step form in
+  the shape of a Diffusers scheduler that a generic loop drives to the same
+  result. The components, networks and samplers reproduce the earlier
+  implementation's outputs and samples bit for bit on the CPU for the
+  recorded configurations (tiny models, and the four published weights
+  above).
+- Ports of the published LLaDA-8B and Dream-7B networks
+  (`load_published("llada-8b-instruct")`; the publishers' code is never run),
+  with presets for fine-tuning them (`llada_config`, `dream_config`). For the
+  **Instruct** weights, the ports' logits match the publishers' networks bit
+  for bit on seven fixed inputs (bfloat16 on one GPU model, and three of the
+  inputs in float32 on the CPU, with the versions recorded in
+  [docs/validation.md](docs/validation.md)); the **Base** weights load with
+  the same configuration but are not verified. Their default samplers
+  reproduce the publishers' generation routines token for token in the 16
+  recorded configurations (Instruct weights, bfloat16 on a GPU); other option
+  combinations are not verified, and the routines' defaults are not a
+  recommendation of best-quality settings. By default, LLaDA's port limits
+  torch's process-wide attention backends during each attention call to
+  match the publisher bit for bit: do not run it alongside other attention
+  computations in the same process, or set `exact_attention_kernel=False`
+  ([architecture, section 5](docs/architecture.md#5-公開モデルの移植)).
+- Training with transformers' `Trainer` (no subclass; extra `accelerate`) and
+  the Lightning module `dlmkit.training.DiffusionLMModule` (extra
+  `lightning`), whose steps draw from seeds derived from the run's seed, the
+  step and the process; LoRA through the PEFT API; `device_map` offloading
+  and quantized loading (torchao, bitsandbytes) through transformers.
+- Evaluation (`dlmkit.evaluation`): DLMKit's own tasks (registered by name),
+  a runner that records the metrics with their conditions (sampler, number
+  of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
+  generative perplexity, entropy, a likelihood bound for masked diffusion,
+  the rules for comparing with a published value, and Sudoku as
+  fixed-position infilling.
+- `dlmkit.data`: the packing conventions of MDLM, SEDD and ELF as pure
+  functions; datasets are referenced by Hub id and revision, not distributed.
+- Two optional bridges: `dlmkit.integrations.diffusers` (extra `diffusers`)
+  wraps any DLMKit step form as a Diffusers scheduler that an unmodified
+  `LLaDA2Pipeline` accepts and drives Diffusers' text schedulers with a
+  DLMKit model; `dlmkit.integrations.lm_eval` (extra `eval`) lets
+  lm-evaluation-harness evaluate a DLMKit model, with log-likelihoods as
+  estimates of the masked-diffusion bound, which are not comparable with an
+  autoregressive model's exact log-likelihoods.
+
+The [roadmap](docs/roadmap.md) lists the stages and
+[docs/architecture.md](docs/architecture.md) describes the design.
+
+## Installation
+
+DLMKit needs Python 3.11 or later. It is not on a package index yet: install
+it from the Git repository (append `@<commit or tag>` to the URL to pin a
+version).
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git"
+```
+
+The required dependencies are torch, transformers, safetensors and
+huggingface_hub. Optional features are extras, imported only when used; a
+missing one is reported with the extra to install:
+
+- `accelerate`: transformers' `Trainer` and loading with `device_map`.
+- `lightning`: the Lightning training module.
+- `peft`: LoRA and other adapters (the PEFT API, unchanged).
+- `datasets`: reading datasets from the Hub (`dlmkit.data`, Sudoku).
+- `diffusers`: the Diffusers bridge.
+- `eval`: the lm-evaluation-harness exit.
+
+Quantized loading uses transformers' own integrations; install bitsandbytes
+or torchao separately.
+
+```python
+import dlmkit
+
+print(dlmkit.__version__)
+```
+
+## Quick start
+
+The plain blocks below form one script: run them in order, since later
+blocks use `torch`, `model` and `batch` from earlier ones (the documentation
+tests run them that way). The blocks that need an extra or the published
+weights are each complete.
 
 ```python
 import torch
@@ -143,13 +185,19 @@ assert torch.equal(again.tokens, out.tokens)
 print(default_sampler(model).to_config()["type"])  # masked_ancestral
 ```
 
-```python
+```python extra=accelerate
+import tempfile
+
 from transformers import Trainer, TrainingArguments
 
+from dlmkit.models import DiffusionLMModel, mdlm_config
 from dlmkit.training import DiffusionLMCollator, StepSeedCallback
 
 # Fine-tune on prompt-completion pairs with transformers' Trainer, unchanged:
 # the prompt is context (kept clean, not scored), the completion is noised.
+model = DiffusionLMModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
 examples = [{"prompt_ids": [1, 2, 3], "completion_ids": [4, 5, 6, 7]}] * 8
 with tempfile.TemporaryDirectory() as directory:
     arguments = TrainingArguments(
@@ -305,6 +353,17 @@ bound = evaluate(
 print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
+`load_published` takes two groups of names with different contracts. The
+earlier implementation's validated checkpoints (`"mdlm-owt"`, `"sedd-small"`,
+`"sedd-noeos-owt"`, `"elf-b"`) are read from a local file or directory that
+you give, without loading options, into a float32 model on the CPU. The
+ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"dream-v0-base-7b"`,
+`"dream-v0-instruct-7b"`) are downloaded from the Hub at the revision they
+were checked against (or read from a directory) and take transformers'
+loading options (`dtype`, `device_map`, `quantization_config`, `revision`,
+`token`, `output_loading_info`, ...). The two blocks below download the
+LLaDA-8B-Instruct weights (about 16 GB in bfloat16) and need a GPU.
+
 ```python downloads
 import torch
 from transformers import PreTrainedTokenizerFast
@@ -345,6 +404,33 @@ answers = tokenizer.batch_decode(
     out.tokens[:, prompt["input_ids"].shape[1] :], skip_special_tokens=True
 )
 print(answers)
+```
+
+```python downloads
+import torch
+from peft import LoraConfig, get_peft_model
+from transformers import BitsAndBytesConfig
+
+from dlmkit.models import load_published
+
+# LoRA through PEFT on a port over 4-bit weights (bitsandbytes, on a GPU), as
+# checked by hand on both Instruct ports. Offline, pass use_kernels=False:
+# transformers otherwise fetches kernels from the Hub.
+model = load_published(
+    "llada-8b-instruct",
+    dtype=torch.bfloat16,
+    quantization_config=BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_compute_dtype=torch.bfloat16,
+    ),
+    device_map={"": 0},
+)
+lora = get_peft_model(
+    model, LoraConfig(r=8, lora_alpha=16, target_modules=["q_proj", "v_proj"])
+)
+batch = torch.randint(0, 126336, (2, 64), device="cuda")  # below the mask id
+lora(input_ids=batch).loss.backward()
 ```
 
 ```python extra=diffusers
@@ -418,45 +504,43 @@ results = lm_eval.simple_evaluate(model=lm, tasks=["arc_easy"])
 print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 ```
 
-## Installation for development
+## Supported versions and validation
 
-DLMKit needs Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
+- **Python**: 3.11 or later. CI runs the tests on Python 3.11 and installs
+  and imports the wheel on Python 3.11 and 3.15.
+- **Required dependencies**: torch 2.7 or later, transformers 5.18.0 or
+  later, safetensors 0.8.0 or later, huggingface_hub 1.31.0 or later. The
+  tests run with the versions in `uv.lock` (torch 2.15.0, transformers
+  5.26.0). At the lower bounds (torch 2.7.0, transformers 5.18.0), CI only
+  imports the wheel; the model, sampler, training, PEFT, offloading and
+  bridge tests were run there by hand.
+- **Extras**: accelerate 1.3.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
+  diffusers 0.43.0 and lm-eval 0.4.13 or later. Diffusers and lm-eval are
+  tested with these releases only.
+- **CI** (CPU only, no downloads): the whole test suite with every extra,
+  including the comparisons with the earlier implementation's outputs on
+  tiny models, the documentation's examples, and the wheel checks above.
+- **Opt-in local runs** (published weights, not in CI): the comparisons with
+  the earlier implementation on the mdlm-owt, sedd-small, sedd-noeos-owt and
+  ELF-B weights; the ports against the publishers' networks and generation
+  routines (Instruct weights, on a GPU); the pinned GPT-2 Large scorer; and
+  manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
+  Instruct ports.
 
-```bash
-git clone https://github.com/nishide-dev/dlmkit.git
-cd dlmkit
-uv sync --all-extras
-```
+[docs/validation.md](docs/validation.md) records each comparison: inputs,
+hardware, software versions, results and what is not verified.
 
-The required dependencies are torch, transformers, safetensors and
-huggingface_hub. Optional integrations are extras, imported only when used:
-`lightning`, `diffusers`, `peft`, `datasets` and `eval` (`uv sync` without
-`--all-extras` leaves them out, and their tests are then skipped).
+## Limitations
 
-```python
-import dlmkit
-
-print(dlmkit.__version__)
-```
-
-## Planned usage
-
-The example below shows the intended shape of the parts of the API that are not
-implemented yet (LoRA on the published ports); names and arguments may change.
-
-```python planned
-import torch
-from dlmkit.models import load_published
-
-model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
-
-# LoRA through PEFT, unchanged.
-from peft import LoraConfig, get_peft_model
-
-model = get_peft_model(model, LoraConfig(target_modules=["q_proj", "v_proj"]))
-
-model.save_pretrained("out/my-model")
-```
+- Sampling switches the model to eval mode for its duration and restores each
+  module's mode afterwards. Do not sample a model object while it is being
+  trained, or sampled by another call, in another thread.
+- LoRA on the published ports is checked only by one forward, backward and
+  optimizer step over 4-bit weights on each Instruct port; saving and
+  reloading their adapters is tested on DLMKit's own networks only.
+- The published-model routines' options that change particular tokens'
+  logits (LLaDA's `logits_eos_inf`, `confidence_eos_eot_inf`) are not
+  reproduced.
 
 ## Documentation
 
@@ -464,6 +548,8 @@ The documents under `docs/` are in Japanese.
 
 - [docs/architecture.md](docs/architecture.md): the design (components, the model,
   samplers, ports of published models, data, evaluation, dependency rules)
+- [docs/validation.md](docs/validation.md): how agreement with the earlier
+  implementation and the publishers' networks is checked, and the records
 - [docs/roadmap.md](docs/roadmap.md): the stages and their completion conditions
 - [docs/licensing.md](docs/licensing.md): the licence and the handling of reference
   implementations
@@ -471,14 +557,19 @@ The documents under `docs/` are in Japanese.
 
 ## Development
 
+DLMKit is developed with [uv](https://docs.astral.sh/uv/):
+
 ```bash
+git clone https://github.com/nishide-dev/dlmkit.git
+cd dlmkit
+uv sync --all-extras
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24
 ```
 
 The tests that need an extra live in `tests/extras/<name>` and are skipped when
 its libraries are missing; with
-`DLMKIT_TEST_EXTRAS=datasets,diffusers,eval,lightning,peft` (as in CI)
-such a skip fails the run. The torchao tests run with
+`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,eval,lightning,peft` (as in
+CI) such a skip fails the run. The torchao tests run with
 `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
 The DDP test starts two processes; `-m "not ddp"` deselects it.
 

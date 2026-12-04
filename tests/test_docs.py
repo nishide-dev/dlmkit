@@ -47,8 +47,10 @@ LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
 README_SECTIONS = [
     ("#", "DLMKit", "DLMKit"),
     ("##", "Status", "現在の状態"),
-    ("##", "Installation for development", "開発用のインストール"),
-    ("##", "Planned usage", "予定している使い方"),
+    ("##", "Installation", "インストール"),
+    ("##", "Quick start", "使い方の例"),
+    ("##", "Supported versions and validation", "対応する版と検証"),
+    ("##", "Limitations", "制限"),
     ("##", "Documentation", "文書"),
     ("##", "Development", "開発"),
     ("##", "License", "ライセンス"),

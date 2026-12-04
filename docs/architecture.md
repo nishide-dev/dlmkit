@@ -107,6 +107,15 @@ out.loss.backward()
 
 組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf_sampler`(4 節)。
 
+### 登録の約束(部品と課題)
+
+拡張を書く人のために、2つの登録表(部品の `dlmkit.registry.register` と、評価の課題の `dlmkit.evaluation.register_task`)は同じ約束を持つ。
+
+- 1つのクラスに1つの名前。同じクラスを同じ名前でもう一度登録しても何も起きない。別のクラスが持つ名前と、別の名前で登録済みのクラスは `ValueError` で拒む(別名は作れない)。派生クラスは別のクラスなので、自分の名前で登録する(部品の `to_config` は、登録したクラスそのものだけを書き、派生クラスを親の名前で書かない)。
+- 名前は空でない文字列で、そうでなければ `TypeError`。組み込みの名前は予約されていて、組み込みのモジュールの外のクラスをその名前で登録すると `ValueError`。
+- 知らない名前を引くと `ValueError`(部品の `from_config` は、その派生の `ComponentConfigError`。課題の `task_class` と `make_task` は `ValueError`)。登録したモジュールを import した後に引ける。
+- 登録と名前の解決は、再入できるロックで守る。
+
 ### 数値の型
 
 部品は float32 を前提にした定数を持たない。部品とネットワークの間の型の境界は、次のとおりである。
@@ -230,7 +239,7 @@ assert reloaded.config.objective == model.config.objective
 
 ### transformers の内部への依存
 
-transformers の文書に無い内部の振る舞いに頼る箇所と、その手当て。どれも、手当てを外すと失敗するテストがある(`tests/models/`、`tests/training/`)。
+transformers の文書に無い内部の振る舞いに頼る箇所と、その手当て。どれも、手当てを外すと失敗するテストがある(`tests/models/`、`tests/extras/accelerate/`)。
 
 | 振る舞い | 手当て | テスト |
 |---|---|---|
@@ -246,7 +255,7 @@ transformers の文書に無い内部の振る舞いに頼る箇所と、その�
 | transformers の注意のマスクは、設定の `is_causal` が False なら双方向になる | Dream の設定は `is_causal = False` を持つ | `test_attention_is_bidirectional`、`test_the_dream_check_detects_causal_attention` |
 | `from_pretrained` はメタデバイスでモデルを作り、永続でない buffer を初期化しない。本体の RoPE の buffer は、入れ子の `PreTrainedModel` の `_init_weights` が初期化する | LLaDA の RoPE の表は buffer にせず、最初の使用の時に CPU で作る。Dream の `Qwen2Model` は入れ子の `PreTrainedModel` のまま置く | `test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise`(読み込みの後のロジットがビット単位で一致) |
 | 4 次元の注意のマスクは、そのまま注意の関数に渡される | Dream の移植は、詰め物のあるバッチに配布元の生成と同じ 4 次元の bool のマスクを渡す | `test_padded_positions_do_not_reach_the_valid_ones`、印 `published_ports` のテスト |
-| `Trainer` は、`**kwargs` を受ける `forward` に、ラベルのあるバッチで `num_items_in_batch` を渡す(組み立てたモデルの余分なキーワードは予測の状態の欄で、学習では拒む) | `accepts_loss_kwargs = False`(`Trainer` が読む属性)。損失はバッチの目標のトークンあたりなので、勾配の累積の尺度は `Trainer` が合わせる | `test_prompt_completion_fine_tuning`(`tests/training/`) |
+| `Trainer` は、`**kwargs` を受ける `forward` に、ラベルのあるバッチで `num_items_in_batch` を渡す(組み立てたモデルの余分なキーワードは予測の状態の欄で、学習では拒む) | `accepts_loss_kwargs = False`(`Trainer` が読む属性)。損失はバッチの目標のトークンあたりなので、勾配の累積の尺度は `Trainer` が合わせる | `test_prompt_completion_fine_tuning`(`tests/extras/accelerate/`) |
 | `device_map` で読むと、accelerate はすべての子のモジュールにフックを付け、フックはモジュールの入力を装置へ移す。重みを持たない部品は入力にモデル自身を受け取り、一部を退避したモデルは移せない | 組み立てたモデルの `from_pretrained` が、パラメータもバッファも(どの深さにも)持たない部品(`process`、`parameterization`、`objective`。組み込みのものはどれもそう)のフックを外す。テンソルを持つ利用者の部品は、テンソルを置くフックを保つ(そのような目的関数は、モデルの一部を退避した間は動かない) | `test_offloading_to_the_cpu_and_the_disk_keeps_the_outputs` |
 | 参照する符号化器の共有した埋め込みがファイルに無いと、読み込みが「壊れたチェックポイント」と記録する | 参照するときは表現の共有の対応表を空にし、`load_encoder` が共有し直す | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
 
@@ -273,7 +282,9 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 - `device`: サンプリングする装置。省略すると、モデルの `device`(なければ最初のパラメータの装置、それもなければ CPU)。生成器は、この装置のものでなければならない。装置は種類と番号で比べる(番号の無い CUDA は今の CUDA の装置、ほかの種類の番号なしは 0 番として扱う。`cuda:0` の生成器で `cuda:1` にサンプリングすることはできない)。乱数はすべてこの装置で引くので、別の装置の生成器は、モデルを呼ぶ前に `ValueError` にする(torch は最初の乱数を引くところで失敗し、そのときにはモデルを呼んだ後のことがある)。
 - 長さ: モデルのネットワークが設定に長さの上限(`max_position_embeddings`、ELF)を持てば、それより長いキャンバスを、乱数を引く前、モデルを呼ぶ前に `ValueError` にする。上限を持たないモデルには、上限を作らない。連続の状態は、過程の事前分布が引く型(既定は float32)で持ち、ネットワークがパラメータの型に丸めて読む(2 節の「数値の型」)。
 - 返り値は `SamplerOutput`(transformers の `ModelOutput`): `tokens`(`[B, L]`、プロンプトの位置はプロンプトのトークン)、`nfe`(モデルを呼んだ回数)、連続の手法では `final_state`(表現の `decode` か `unembed` に渡した状態、`[B, L, D]`。離散の手法では `None`)。
-- 呼び出しは、引数、長さ、生成器、部品の組み合わせ(`check(model)`)、プロンプトの順に確かめてから、`sampling_mode`(評価モード、勾配なし、終わると各モジュールのモードを戻す)の中でループを回す。組み合わせが合わなければ、モデルを呼ぶ前に `IncompatibleComponentsError` になる。サンプラーは、目的関数と同じ形で求めるものを宣言する(`requires`、`requires_representation`、`requires_prediction`)。宣言で表せない検査は `check` を上書きして足す。
+- 呼び出しは、引数、生成器、部品の組み合わせ(`check(model)`)、キャンバス(`check_canvas(model, canvas)`)の順に確かめてから、`sampling_mode`(評価モード、勾配なし、終わると各モジュールのモードを戻す)の中でループを回す。組み合わせが合わなければ、モデルを呼ぶ前に `IncompatibleComponentsError` になる。サンプラーは、目的関数と同じ形で求めるものを宣言する(`requires`、`requires_representation`、`requires_prediction`)。宣言で表せない検査は、モデルについてなら `check` を、キャンバスについてなら `check_canvas` を上書きして足す(どちらも基底のものを先に呼ぶ)。
+- `check_canvas(model, canvas)` は、乱数を引かず、モデルを呼ばずに、サンプラーがそのキャンバスを埋められるかを確かめる、サンプリングの前の検査の公開の入口である。基底は、ネットワークの長さの上限と、プロンプトと詰め物(サンプラーが `supports_prompt` を宣言すること、固定するトークンがマスクでなく語彙の中にあること、詰め物がマスクのトークンを持つのは `fixed_by_position` のサンプラーだけ)を確かめる。確信度の unmasking は行ごとの自由な位置の数がそろうことを、`LLaDASampler` はそれに加えてブロックとステップが割り切れることを足す。`sample()` はこれを呼び、評価の実行の関数は、すべてのバッチについて最初のサンプルの前に呼ぶ(7 節)。そのため、後のバッチが合わないときも、何も生成する前に失敗する。
+- `sampling_mode` が切り替えるモードは、モデルの各モジュールの属性で、スレッドの間で共有される。サンプリングの間は、ほかのスレッドから見てもモデルは評価モードで、終わると、始めの時のモードに戻す。そのため、学習中のモデル、または別の呼び出しがサンプリングしているモデルのオブジェクトを、別のスレッドからサンプリングしてはならない(学習が dropout なしで進み、戻す時に、その間にほかの呼び出しが変えたモードを上書きしうる)。DLMKit はロックを取らない。
 - モデルの型は問わない。`process`、`representation`、`parameterization`、`predict` を持つもの(`SamplingModel`、構造的な Protocol)なら何でもよい。持っていれば、`device`、`network.vocab_size`(プロンプトのトークンの範囲)、`network.state_type`(ELF)も読む。
 
 返り値の名前を transformers の `generate` に合わせて `sequences` にする案もあったが、離散と連続の両方で意味が同じ `tokens` にし、連続の手法の最後の状態を別の欄にした。
@@ -351,9 +362,10 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 | `model_state(sample, timestep, *, generator=None)` | モデルを呼ぶ状態(既定は `sample` とその時刻) | 確信度(時刻が状態のマスクの割合で決まる)、ELF(呼ぶ前に再雑音化して乱数を引き、`ELFState` の欄を足す) |
 | `decode(sample)` | 連続の手法の最後の状態をトークンにする | ガウスの2つ、ELF |
 | `check(model)` | モデルを呼ぶ前に拒む。モデルに結び付くスケジューラーは、ここで渡されたモデルがそのモデルかと、今の部品が合うかを確かめる | 組み込みのすべて(作ったモデルと別のモデルを `ValueError` で拒み、サンプラーの検査をやり直す) |
+| `check_canvas(model, canvas)` | 乱数を引く前、モデルを呼ぶ前に、埋められないキャンバスを拒む。`num_inference_steps` のキーワードを取れば、汎用のループのステップ数を渡す | 組み込みのすべて(サンプラーの `check_canvas`。`LLaDAScheduler` は汎用のループのステップ数でブロックを確かめる) |
 | `supports_prompt = True` | プロンプトを受け付ける(宣言しなければ拒む) | 吸収の拡散の4つ |
 
-`StepSampler(scheduler, num_inference_steps=None).sample(...)` は、サンプラーと同じ呼び方をする。順に、`set_timesteps`、事前分布(`[B, L]`、表現があれば `[B, L, D]`)を生成器で引いてプロンプトを置く、`timesteps` の各時刻でモデルの状態を作り `model.predict` で予測して `prediction` の欄を `step` に渡す、各ステップの後にプロンプトのトークンを置き直す(スケジューラーはそれを変えられない)、最後に `decode`(あれば。その後にもう一度置き直す)。モデルを呼ぶ前に、スケジューラーの `check(model)` を呼び、パラメータ化が `prediction` の欄を出さないモデルと、`supports_prompt` を宣言しないスケジューラーへのプロンプトを `IncompatibleComponentsError` で拒む。ループを持つサンプラーと同じく調べられるように、`StepSampler` は `supports_prompt`(スケジューラーの宣言をそのまま返す)と `check(model)`(スケジューラーの `check` と、予測の欄の確認)を持つ。評価の実行の関数は、これで、サンプリングの前の検査を区別なく行う(7 節)。
+`StepSampler(scheduler, num_inference_steps=None).sample(...)` は、サンプラーと同じ呼び方をする。順に、`set_timesteps`、事前分布(`[B, L]`、表現があれば `[B, L, D]`)を生成器で引いてプロンプトを置く、`timesteps` の各時刻でモデルの状態を作り `model.predict` で予測して `prediction` の欄を `step` に渡す、各ステップの後にプロンプトのトークンを置き直す(スケジューラーはそれを変えられない)、最後に `decode`(あれば。その後にもう一度置き直す)。モデルを呼ぶ前に、スケジューラーの `check(model)` を呼び、パラメータ化が `prediction` の欄を出さないモデルと、`supports_prompt` を宣言しないスケジューラーへのプロンプトを `IncompatibleComponentsError` で拒む。ループを持つサンプラーと同じく調べられるように、`StepSampler` は `supports_prompt`(スケジューラーの宣言をそのまま返す)、`check(model)`(スケジューラーの `check` と、予測の欄の確認)、`check_canvas(model, canvas)`(長さの上限、プロンプトと詰め物、`set_timesteps` が `num_positions` を取るときの自由な位置の数、スケジューラーの `check_canvas`)を持つ。評価の実行の関数は、これで、サンプリングの前の検査を区別なく行う(7 節)。
 
 スケジューラーは1回の実行の状態を持つので、1つのインスタンスは同時に1つのサンプリングにしか使えない(2つの `StepSampler` が1つのスケジューラーを同時に回してはならない)。`set_timesteps` は状態をすべて作り直す(途中で例外が起きた実行の後も。テストがある)。`step` を直接呼ぶときは、`set_timesteps` の後、`timesteps` の順に1つずつ呼ぶ。
 
@@ -409,12 +421,15 @@ messages = [{"role": "user", "content": "What is the capital of France?"}]
 prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 ```
 
-`load_published(name, weights=None, **options)` の4つの名前 `"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"` は、次の順に読む(`dlmkit.models.conversion.PORTS`)。
+`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法の4つ(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`。3 節)は、ローカルのチェックポイントを要り、読み込みの選択肢を取らず(`"elf-b"` は T5 の符号化器の選択肢を取る)、CPU の float32 のモデルを返す。移植の4つは、Hub から(またはディレクトリから)読み、transformers の読み込みの選択肢を受け取る。
+
+`load_published(name, weights=None, *, output_loading_info=False, **options)` の移植の4つの名前 `"llada-8b-base"`、`"llada-8b-instruct"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"` は、次の順に読む(`dlmkit.models.conversion.PORTS`)。
 
 1. 公開のリポジトリ(`weights` が無ければ、移植を確かめたリビジョン。`weights` にはローカルのディレクトリか Hub のリポジトリを渡せる)の `config.json` を、JSON として読む(`PreTrainedConfig.get_config_dict`。`auto_map` は辿らない)。
 2. それを移植のネットワークの設定に写す(`llada_config_from_published`、`dream_config_from_published`)。設定のすべての欄を、読む欄、移植が実装する値でなければ拒む欄(ALiBi、バイアス、結んだ埋め込み、スライドする窓、LLaDA のドロップアウトの率など)、ネットワークに関係しないので無視する欄(版、`auto_map`、学習の精度、新しい重みの初期化など)に分け、どれでもない欄も `ValueError` で拒む。分け方は各関数の docstring にある。
 3. プリセット(下)でモデルの設定を作り、`DiffusionLMModel.from_pretrained(source, config=..., key_mapping=..., use_safetensors=True, **options)` で safetensors を読む。transformers の読み込みを、そのまま使う: メタデバイスでの構築、`dtype`、`device_map`、量子化、シャードされたファイル、Hub のキャッシュ、`revision`、`token`。pickle のファイルは開かない。
 4. 欠けた鍵、余った鍵、形の違う鍵が1つでもあれば、`ValueError` にする(transformers は、欠けた重みを警告だけで乱数で初期化する)。
+5. `output_loading_info=True` なら、transformers の `from_pretrained` と同じく `(model, info)` を返す(`info` は `missing_keys`、`unexpected_keys`、`mismatched_keys`、`error_msgs`。前の3つは、4 で拒むので空)。検証した手法の4つの名前は、これを `TypeError` で拒む。
 
 `dtype` を渡さないと、transformers の既定の float32 で作る(8B のモデルで約 32 GB)。配布の精度は bf16 なので、`dtype=torch.bfloat16`(または checkpoint から読む `"auto"`)を渡す。読んだモデルの `save_pretrained` は DLMKit の名前で書き、`DiffusionLMModel.from_pretrained` だけで読み戻せる(3 節の transformers の内部への依存の表)。
 
@@ -526,14 +541,14 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 
 課題(`Task`)は、例がどこから来るか(`examples()`: Hub のデータセットとリビジョン、または生成したもの。順序は固定)と、どう採点するかを決める。課題には2つの種類があり、実行の関数はクラスで見分ける。
 
-- 生成の課題(`GenerationTask`): 例を生成の依頼にし(`request(example) -> GenerationRequest`: キャンバスの長さ `seq_len`、固定する位置とそのトークン(`prompt_ids` と `prompt_mask`、どちらも `[seq_len]`)、残りの自由な位置)、サンプラーが生成し、課題が生成したトークンを採点する(`score(examples, tokens) -> TaskScores`)。課題はモデルを呼ばない。接頭のプロンプトも、キャンバスのどこにでも置く固定の位置も、同じ形で表す。
+- 生成の課題(`GenerationTask`): 例を生成の依頼にし(`request(example) -> GenerationRequest`: キャンバスの長さ `seq_len`、固定する位置とそのトークン(`prompt_ids` と `prompt_mask`、どちらも `[seq_len]`)、任意で詰め物の印(`attention_mask`、`[seq_len]` の bool で詰め物が False。詰め物は固定し、自由な位置に数えず、注意しない)、残りの自由な位置)、サンプラーが生成し、課題が生成したトークンを採点する(`score(examples, tokens) -> TaskScores`)。課題はモデルを呼ばない。接頭のプロンプトも、キャンバスのどこにでも置く固定の位置も、同じ形で表す。
 - モデルで採点する課題(`ModelScoringTask`): 課題が、例をモデルと生成器で直接採点する(`score_with_model(model, examples, *, generator) -> TaskScores`)。サンプラーは使わない。尤度のように、与えた系列をモデルで評価するものに使う。
 
 どちらも、例ごとの指標と、バッチをまたいで足す数(`TaskScores.totals`)を返し、`aggregate` が集計する(既定は例ごとの指標の平均)。`config()` は引数を、`provenance()` は例の出所を記録に書く(既定は例の数と、例の正準な JSON の SHA-256)。
 
 3つ目の種類を足すときは、`Task` を派生させた基底クラス(固有の `kind` と、その種類が実装する抽象メソッド)を `dlmkit.evaluation._tasks` に置き、`evaluate` にその種類の分岐を1つ足す。登録表(`register_task`)は、その基底クラスも受け付けるように広げる。今ある2つの種類の約束は変えない。
 
-課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。組み込みの名前は予約されていて、組み込みのモジュールの外のクラスは登録できない。利用者の課題は、登録するモジュールを import した後に引ける。
+課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。登録の約束は部品の登録表と同じである(2 節の「登録の約束」)。利用者の課題は、登録するモジュールを import した後に引ける。
 
 組み込みの課題は3つにとどめた。
 
@@ -545,10 +560,10 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 
 ### 実行と記録
 
-`evaluate(model, task, *, generator, sampler=None, batch_size=32, device=None, keep_tokens=False, weights_sha256=False) -> EvaluationResult` が課題を実行する。乱数はすべて `generator` から引く。
+`evaluate(model, task, *, generator, sampler=None, batch_size=32, device=None, keep_tokens=False, weights_sha256=False, pad_token_id=None) -> EvaluationResult` が課題を実行する。乱数はすべて `generator` から引く。`device` は、課題の種類によらず、評価を動かす装置である(既定はモデルの装置。`model.device`、なければ最初のパラメータの装置、それもなければ CPU)。生成器はこの装置のものでなければならず、違えば何もする前に `ValueError` にする。生成の課題はこの装置でサンプリングし、モデルで採点する課題は生成器の装置(つまりこの装置)に入力を置く。記録の条件に `device` として書く。
 
-- 生成の課題: `sampler` が要る(無ければ `ValueError`)。汎用のループ `StepSampler` も、ループを持つサンプラーと同じく `supports_prompt`(スケジューラーの宣言)と `check(model)`(スケジューラーの `check` と、予測の欄の確認)を持つので、事前の検査は区別なく働く。依頼を、キャンバスの長さ、プロンプトの有無、自由な位置の数が同じものごとにまとめ(確信度の unmasking は行ごとの自由な位置の数が同じであることを求める)、最初の例の順に、`batch_size` 個ずつ、サンプラーの共通の呼び方(4 節)で生成する。最初のサンプルの前に、すべてのバッチを、サンプラーが `sample` の始めに行うのと同じ検査にかける(生成器の装置と番号、サンプラーの `check(model)`、キャンバス、ネットワークの長さの上限、プロンプトを受け付けるか)。そのため、合わない依頼は何も生成する前に失敗する。生成や採点の途中の失敗は、そのまま伝わり、途中までの結果は返さない。
-- モデルで採点する課題: サンプラーは取らない(渡せば `ValueError`)。例を `batch_size` 個ずつ課題に渡す。
+- 生成の課題: `sampler` が要る(無ければ `ValueError`)。汎用のループ `StepSampler` も、ループを持つサンプラーと同じく `supports_prompt`(スケジューラーの宣言)と `check(model)`(スケジューラーの `check` と、予測の欄の確認)を持つので、事前の検査は区別なく働く。依頼を、キャンバスの長さ、プロンプトの有無、自由な位置の数が同じものごとにまとめ(確信度の unmasking は行ごとの自由な位置の数が同じであることを求める)、最初の例の順に、`batch_size` 個ずつ、サンプラーの共通の呼び方(4 節)で生成する。依頼の詰め物は、サンプラーの `attention_mask` に渡す(詰め物のあるバッチだけに渡すので、`attention_mask` を取らない利用者のサンプラーも、詰め物の無い課題ではそのまま使える)。`pad_token_id` を渡し、サンプラーがプロンプトを受け付ける(`supports_prompt`)ときは、自由な位置の数が同じプロンプトのある依頼を、長さが違っても1つのバッチにまとめ、短いものを `pad_token_id` で左に詰める(詰め物は固定し、注意しない)。課題は、実行の関数が足した詰め物を除いた、各依頼のキャンバスを採点する。左に詰めると依頼の位置が動くので、単独で生成したときと同じトークンになるとは限らない。記録の条件の `padding` に、`pad_token_id` と、実行の関数が詰めた例の数(`runner_padded_examples`)、課題の依頼が詰め物を持つ例の数(`task_padded_examples`)を書く。最初のサンプルの前に、すべてのバッチを、サンプラーが `sample` の始めに行うのと同じ検査にかける(生成器の装置と番号、サンプラーの `check(model)`、`check_canvas(model, canvas)`: ネットワークの長さの上限、プロンプトと詰め物を受け付けるか、サンプラーに固有のキャンバスの規則。`check_canvas` を持たないサンプラーには、長さの上限とプロンプトの検査だけを行う)。そのため、合わない依頼は、後のバッチのものでも、何も生成する前に失敗する。生成や採点の途中の失敗は、そのまま伝わり、途中までの結果は返さない。
+- モデルで採点する課題: サンプラーと `pad_token_id` は取らない(渡せば `ValueError`)。例を `batch_size` 個ずつ課題に渡す。
 
 返り値は、課題の指標、例ごとの指標、条件、任意で生成したトークン(`keep_tokens=True` のときだけ持つ)である。`to_dict()` と `to_json()` は記録全体を再帰的に JSON の値にする(無限大と NaN は文字列、テンソルと NumPy のスカラーはその値)。JSON にできない値は、その位置(`$.conditions.task.arguments.x` のような道)を示す `TypeError` にする。メモリ: 例、例ごとの指標、各バッチの `TaskScores` は最後まで持つ(結果の一部である)。生成したトークンは `keep_tokens` のときだけ持ち、各バッチのテンソルは採点の後に手放す。
 
@@ -594,7 +609,7 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 - 打ち切り: `t_min > 0` では時刻を `(t_min, 1]` から引き、結果は `∫_{t_min}^1 f(t) dt` の推定になる。上界ではないので、上界の名前の数を出さない: `LikelihoodBound` は値を `value` に持ち、`nelbo` と `perplexity_bound` は `ValueError` にし、`to_dict()` は `truncated_nelbo`、`truncated_nelbo_standard_error`、`truncated_bits_per_token` を返す。課題も同じ名前にし、`perplexity_bound` を出さない。これは上界より `∫_0^{t_min} f(t) dt ≥ 0`(およそ `t_min` と、0 の近くの被積分関数(各目標の、ほかのすべてのトークンを与えた負の対数尤度の和)の積)だけ小さく、もう負の対数尤度の上界ではない。2次のモーメントは有限になる(`log(1/t_min)` のように増える)。既定は 0(打ち切りなし)。
 - `log_probs` がマスクのトークンに確率を置く予測(softmax のパラメータ化)でも、値は上界のままである(より緩い)。
 - `MDLMObjective` の指標 `diffusion_loss` との違い: そちらは `t ∈ [10⁻³, 1]` の被積分関数の平均で、上界ではない(discrete-diffusion.md の 8 節)。
-- モデルで採点する課題 `MaskedLikelihoodBound(sequences, *, target_masks=None, num_samples, num_replicates=4, pad_token_id=0, t_min=0.0)` がこれを使う。バッチごとに右を詰めて推定し、反復 `r` の値をすべてのバッチで足してから目標のトークンの数で割るので、記録の `nelbo_standard_error` も全体の反復のばらつきである。
+- モデルで採点する課題 `MaskedLikelihoodBound(sequences, *, target_masks=None, num_samples, num_replicates=4, pad_token_id=0, t_min=0.0)` がこれを使う。バッチごとに右を詰めて推定し、反復 `r` の値をすべてのバッチで足してから目標のトークンの数で割るので、記録の `nelbo_standard_error` も全体の反復のばらつきである。反復が1つでも受け付けるが、そのとき標準誤差は得られず、指標の `nelbo_standard_error` は NaN(JSON の記録では、ほかの有限でない数と同じく文字列 `"nan"`)になる。
 
 テスト(`tests/evaluation/test_likelihood.py`)は、確率に頼らない確かめ方を主にする。
 
@@ -749,7 +764,8 @@ harness のコマンドラインの `--model` には登録しない(Python か�
 
 - 配布物は1つ(`dlmkit`)で、版も1つである。
 - 必須の依存は torch、transformers、safetensors、huggingface_hub である。
-- 任意の依存は extra で宣言する: `lightning`、`diffusers`、`peft`、`datasets`、`eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
+- 任意の依存は extra で宣言する: `accelerate`、`lightning`、`diffusers`、`peft`、`datasets`、`eval`。任意のライブラリは、使う時にだけ `dlmkit._optional.import_optional` で import する。無ければ、入れるべき extra を名指しする `ImportError` になる。
+- `accelerate` は、transformers の `Trainer` と、`device_map` での読み込みが要る(DLMKit 自身は、`device_map` で読んだモデルの部品からフックを外すときだけ import する)。下限 1.3.0 は、transformers 5.18.0 の `Trainer` が呼ぶ `unwrap_model(keep_torch_compile=...)` を受け付ける最初の版である(transformers 自身は 1.1.0 を宣言する)。
 - `eval` は `lm-eval`(lm-evaluation-harness)だけを入れる。8 節の出口のためである。固定した採点器(7 節)は extra を要らず、必須の依存だけで動く: transformers の `GPT2LMHeadModel`、safetensors、huggingface_hub と、transformers が必須の依存として入れる tokenizers(`tokenizer.json` を読む)。
 - 任意のライブラリを import の時に読むモジュール(`dlmkit.training._lightning`、`dlmkit.integrations.diffusers._scheduler`、`dlmkit.integrations.lm_eval._harness`)は `dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、パッケージが名前を使う時に import する。
 - `import dlmkit` は、torch、transformers、任意のライブラリのどれも import しない。サブパッケージは、属性として初めて触れた時に import する。transformers のモデルのクラスの import には数秒かかるため、`import dlmkit` を軽く保つ(`tests/test_import_boundary.py` が確かめる)。
