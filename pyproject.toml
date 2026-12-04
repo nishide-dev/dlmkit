@@ -1,0 +1,126 @@
+[project]
+name = "dlmkit"
+version = "0.1.0.dev0"
+description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+# The Python versions are the ones CI tests (.github/workflows/ci.yml).
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = [
+    # transformers 5.19 and later fail to import some model classes (GPT-2,
+    # T5) with torch 2.5, and with torch 2.6 on a machine without an
+    # accelerator; 2.7 is the lowest release known to work with them.
+    "torch>=2.7",
+    # The lowest 5.x release with everything the design relies on: models
+    # built on the meta device by from_pretrained, `key_mapping` for reading
+    # published checkpoints under other parameter names, and `config.is_causal`
+    # read by the attention masks (bidirectional attention in the stock
+    # architectures).
+    "transformers>=5.18.0",
+    # The lower bounds that transformers 5.18.0 itself declares.
+    "safetensors>=0.8.0",
+    "huggingface-hub>=1.31.0",
+]
+
+# Optional integrations, imported only when used (dlmkit._optional names the
+# extra in the error when one is missing).
+[project.optional-dependencies]
+lightning = ["lightning>=2.5"]
+# The first release with text diffusion pipelines and schedulers.
+diffusers = ["diffusers>=0.43.0"]
+# The release that was checked with transformers 5.x (LoRA, saved adapters,
+# merging) on composed and ported models.
+peft = ["peft>=0.22.0"]
+# The first release that accepts the same huggingface-hub range as
+# transformers (>=1.31, <3).
+datasets = ["datasets>=5.1.0"]
+# The scoring models and harness connectors come with the evaluation code.
+eval = []
+
+[project.urls]
+Repository = "https://github.com/nishide-dev/dlmkit"
+Issues = "https://github.com/nishide-dev/dlmkit/issues"
+Changelog = "https://github.com/nishide-dev/dlmkit/tree/main/docs/releases"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dlmkit"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "pyproject.toml", "README.md", "LICENSE"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "pytest-xdist>=3.6",
+    "ruff>=0.11",
+    # Pinned: a new ty release can report new diagnostics.
+    "ty==1.1.0",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+# PGH: no blanket `# type: ignore` or `# noqa`; a suppression names its rules.
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PGH"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["dlmkit"]
+
+[tool.ty.environment]
+python-version = "3.11"
+# The project environment, named explicitly so that ty finds it however it is
+# started (`uv run`, an editor's language server, another directory).
+python = ".venv"
+
+[tool.ty.src]
+include = ["src", "tests", "conftest.py", "examples", "experiments"]
+
+[tool.ty.rules]
+# Names, attributes and imports that may be undefined on some path: each
+# would be a NameError, AttributeError or ImportError.
+possibly-unresolved-reference = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+# Every suppression names the rules it suppresses.
+blanket-ignore-comment = "error"
+
+[tool.ty.terminal]
+# Warnings fail the check too: among them are deprecations and suppression
+# comments that no longer suppress anything (after a ty update, for example).
+error-on-warning = true
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+# importlib mode lets test files in different folders share a basename.
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+# A passed test's tmp_path is removed at its teardown, and a passed run's
+# base directory at its end; a failed test's is kept for inspection. One
+# earlier run is kept, not none: with none, pytest does not lock the base
+# directory of a run, and a run that ends removes the base directories of
+# the runs still going on at the same time (every run of a user shares the
+# parent directory). The root conftest.py restores write permission so that
+# these removals succeed.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
+# Empty: a warning is fixed where it arises. An entry needs a stated reason.
+filterwarnings = []
