@@ -55,7 +55,7 @@ DLMKit の目指す設計を書く。各節の先頭に、実装の状態を示�
 - `representation`: 表現、または `None`。
 - `predict(state)`: 状態に対する予測。パラメータ化をネットワークの出力に当てたもので、パラメータ化が `provides` に挙げた欄を必ず埋める。
 
-表現に求める能力は、目的関数が `requires_representation` に宣言する。ELF の目的関数は、エンコーダーを `encode(input_ids, attention_mask)` と呼ぶので、`dlmkit.protocols.HasEncodingWithMask`(マスクを2つ目の位置引数として受け取る `encode`)を要求する。能力の検査は、メソッドがあることに加えて、能力が渡す数の位置引数を受け取れることを `inspect.signature` で確かめる(`*args` は受け取れるとみなす)。`encode(input_ids)` だけを持つ表現は、組み立ての時に `IncompatibleComponentsError` になる。
+表現に求める能力は、目的関数が `requires_representation` に宣言する。ELF の目的関数は、エンコーダーを `encode(input_ids, attention_mask)` と呼ぶので、`dlmkit.protocols.HasEncodingWithMask`(マスクを2つ目の位置引数として受け取る `encode`)を要求する。能力の検査は、メソッドがあることに加えて、能力の呼び方(宣言の位置引数の数と、キーワードだけの引数の名前)を、メソッドの `inspect.signature` に仮の値で当てはめ(`bind`)、呼べることを確かめる。余分な必須の引数(位置でもキーワードだけでも)を求めるメソッドは満たさず、省略できる余分な引数や `*args` を持つメソッド、`functools.partial`、束縛したメソッドは満たす。シグネチャを読めない呼び出し可能なもの(組み込みの関数など)は、確かめずに受け付ける。`encode(input_ids)` だけを持つ表現は、組み立ての時に `IncompatibleComponentsError` になる。
 
 目的関数は `objective(model, input_ids, attention_mask, generator=...)` と呼ばれ、時刻を引き、過程で壊し、`model.predict` で予測し、損失(`LossOutput`)を返す。段 2 のモデルは、この呼び出しを `forward` の中で行う。ELF のように1回の損失で何度も予測する目的関数があるので、予測を1つだけ受け取る形にはしなかった。
 
@@ -111,9 +111,10 @@ out.loss.backward()
 
 部品は float32 を前提にした定数を持たない。部品とネットワークの間の型の境界は、次のとおりである。
 
-- 壊した状態は、きれいな状態の型で返す。ガウスの過程は、係数(時刻の分布が出す float32 の時刻から求めたもの)との積をいつもの型の昇格で計算し、きれいな状態の型に1回だけ丸める。雑音もその型で引く。bf16 や fp16 の埋め込みは、その精度のままネットワークに届く(float32 と float64 の状態では、以前の実装とビット単位で同じ)。
+- 重みを持つモジュール(ネットワーク、表現の `decode_logits` と `unembed_logits`)に渡すものは、きれいな状態が bf16 か fp16 なら、その型に丸めて渡す。部品の計算は float32 以上で行う。float32 と float64 の状態では何も丸めず、以前の実装とビット単位で同じ値になる。
+- ガウスの過程は、係数(時刻の分布が出す float32 の時刻から求めたもの)との積をいつもの型の昇格で計算する。きれいな状態が bf16 か fp16 のときだけ、結果をその型に1回丸める(雑音はきれいな状態の型で引く)。float32 の状態に float64 の係数を掛ければ、以前のとおり float64 になる。
 - ネットワークは、自分の型で計算する。autocast は要らない(bf16 と fp16 の代役のモデルで、autocast なしの学習の1ステップを確かめている)。
-- 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Prediction` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差と丸めの交差エントロピー(ロジットを float32 にする)を float32 で計算する。ELF の目的関数は、ネットワークにはエンコーダーの型の状態を渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
+- 確率とスコアの正規化と、損失は float32 で計算する。`SUBSParameterization`、`SoftmaxParameterization`、`LogScoreParameterization` は出力を float32 にしてから計算する(autocast の下でも)。`VelocityPrediction` はスケジュールの値を float64 で求めて float32 に丸め、float32 で `x_0` を計算する。`X0Prediction` は出力をその型のまま渡す。ガウスの目的関数は、二乗誤差を float32 で計算し、`VelocityPrediction` の float32 の `x_0` は、表現の `decode_logits` にはきれいな状態の型で渡す。丸めの交差エントロピーは、ロジットが float32 より低い精度なら float32 にして計算する(float64 のロジットは float64 のまま)。ELF の目的関数は、ネットワークと `unembed_logits` にはエンコーダーの型(bf16 か fp16 のとき)のものを渡し、速度と損失は float32 で計算する(float32 と float64 の状態は、その型のまま)。
 - スケジュールの値の精度が要る箇所(D3PM の隣り合う時刻の差、速度の重み、スコアの尺度)は float64 で計算する。テストした装置は CPU と CUDA である。float64 を持たない装置での動作は確かめておらず、約束しない。
 
 以前の実装(v0.5.0)から移した関数と部品は、CPU で同じ入力に対して、値も勾配も以前の実装とビット単位で一致することを確かめた(比べるスクリプトはリポジトリに入れていない。主な式は記録した値のテストで守る)。

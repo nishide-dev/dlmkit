@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
+from dlmkit._dtypes import LOW_PRECISION, to_module_input
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.gaussian import (
     elf_guided_velocity,
@@ -363,7 +364,7 @@ class ELFObjective(Objective):
         # The network sees states in the encoder's dtype; the velocities and
         # the loss are computed in float32 when that dtype is a lower
         # precision (float32 and float64 states compute in their own dtype).
-        work = x0.dtype if x0.dtype in (torch.float32, torch.float64) else torch.float32
+        work = torch.float32 if x0.dtype in LOW_PRECISION else x0.dtype
         x0_work, z_work = x0.to(work), z.to(work)
         target = elf_velocity(x0_work, z_work, t, min_time=self.min_time)
         previous = torch.zeros_like(x0)
@@ -424,7 +425,11 @@ class ELFObjective(Objective):
         # exactly 0): the unembedding then takes part in the graph with a
         # zero gradient, as when every row is computed and masked.
         decode_rows = decode.nonzero().squeeze(1)
-        logits = representation.unembed_logits(prediction[decode_rows])
+        # The unembedding gets the prediction in the clean state's dtype when
+        # that is bf16 or fp16 (a weighted module's input).
+        logits = representation.unembed_logits(
+            to_module_input(prediction[decode_rows], x0.dtype)
+        )
         ce = F.cross_entropy(
             logits.float().transpose(1, 2), input_ids[decode_rows], reduction="none"
         )

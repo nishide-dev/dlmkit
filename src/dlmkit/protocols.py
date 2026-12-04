@@ -308,37 +308,63 @@ def unsatisfied(component: object, protocol: type) -> list[str]:
         if not callable(method):
             problems.append(f"method '{name}' is missing")
             continue
-        needed = _positional_count(getattr(protocol, name), bound=False)
-        taken = _positional_count(method, bound=True)
-        if needed is not None and taken is not None and taken < needed:
+        if not _binds(method, getattr(protocol, name)):
             problems.append(
-                f"method '{name}' takes {taken} positional argument(s), the "
-                f"protocol passes {needed}"
+                f"method '{name}' cannot be called as the protocol calls it "
+                f"({_call_description(getattr(protocol, name))})"
             )
     return problems
 
 
-def _positional_count(function: object, *, bound: bool) -> int | None:
-    """How many positional arguments ``function`` takes (``self`` excluded).
-
-    Large for ``*args``; ``None`` when the signature cannot be read (a
-    builtin, for instance), which is not held against the component.
-    """
+def _intended_call(declared: object) -> tuple[int, tuple[str, ...]] | None:
+    """How the protocol calls ``declared``: the number of positional arguments
+    (``self`` excluded) and the names passed by keyword (the keyword-only
+    parameters of the declaration)."""
     try:
-        signature = inspect.signature(function)  # ty: ignore[invalid-argument-type]
+        signature = inspect.signature(declared)  # ty: ignore[invalid-argument-type]
     except (TypeError, ValueError):
         return None
-    count = 0
-    for parameter in signature.parameters.values():
-        if parameter.kind is parameter.VAR_POSITIONAL:
-            return 2**31
-        if parameter.kind in (
-            parameter.POSITIONAL_ONLY,
-            parameter.POSITIONAL_OR_KEYWORD,
-        ):
-            count += 1
-    # A protocol's method is read from the class, with `self`.
-    return count if bound else count - 1
+    parameters = list(signature.parameters.values())[1:]  # without `self`
+    positional = sum(
+        p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in parameters
+    )
+    keywords = tuple(p.name for p in parameters if p.kind is p.KEYWORD_ONLY)
+    return positional, keywords
+
+
+def _call_description(declared: object) -> str:
+    call = _intended_call(declared)
+    if call is None:
+        return "unknown call"
+    positional, keywords = call
+    words = [f"{positional} positional argument(s)"]
+    if keywords:
+        words.append(f"keywords {', '.join(keywords)}")
+    return " and ".join(words)
+
+
+def _binds(method: object, declared: object) -> bool:
+    """Whether ``method`` accepts the call the protocol makes to ``declared``.
+
+    The call is bound to the method's signature with placeholders, so that a
+    method that needs more (an extra required positional or keyword-only
+    argument) or takes fewer arguments fails, and one with optional extras or
+    ``*args`` passes. A signature that cannot be read (a builtin, for
+    instance) is not held against the component.
+    """
+    call = _intended_call(declared)
+    if call is None:
+        return True
+    try:
+        signature = inspect.signature(method)  # ty: ignore[invalid-argument-type]
+    except (TypeError, ValueError):
+        return True
+    positional, keywords = call
+    try:
+        signature.bind(*([None] * positional), **dict.fromkeys(keywords))
+    except TypeError:
+        return False
+    return True
 
 
 _T = TypeVar("_T")

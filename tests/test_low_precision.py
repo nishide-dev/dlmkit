@@ -19,7 +19,7 @@ from torch import Tensor, nn
 
 from dlmkit.functional.gaussian import gaussian_corrupt
 from dlmkit.objectives import ELFObjective, GaussianX0Objective
-from dlmkit.parameterizations import X0Prediction
+from dlmkit.parameterizations import VelocityPrediction, X0Prediction
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.schedules import CosineGaussianSchedule, LinearGaussianSchedule
 from dlmkit.types import DiffusionState, ELFState
@@ -72,6 +72,17 @@ def test_float32_and_float64_corruption_is_unchanged() -> None:
         )
         assert xt.dtype == dtype
         assert torch.equal(xt, alpha[:, None, None] * x0 + sigma[:, None, None] * noise)
+
+
+def test_a_float32_state_with_float64_coefficients_is_promoted_as_before() -> None:
+    x0 = torch.randn(2, 3, DIM)
+    alpha = torch.tensor([0.9, 0.4], dtype=torch.float64)
+    sigma = torch.tensor([0.43, 0.91], dtype=torch.float64)
+    xt, noise = gaussian_corrupt(
+        x0, alpha, sigma, generator=torch.Generator().manual_seed(1)
+    )
+    assert xt.dtype == torch.float64 and noise.dtype == torch.float32
+    assert torch.equal(xt, alpha[:, None, None] * x0 + sigma[:, None, None] * noise)
 
 
 class _Recording(nn.Module):
@@ -202,3 +213,103 @@ def test_a_low_precision_elf_model_trains_without_autocast(dtype: torch.dtype) -
     assert all(
         p.grad is not None and bool(torch.isfinite(p.grad).all()) for p in trained
     )
+
+
+class _LinearRounding(nn.Module):
+    """A representation whose rounding logits come from a linear layer, so
+    that its input must be in the layer's dtype (no autocast)."""
+
+    def __init__(self, dtype: torch.dtype) -> None:
+        super().__init__()
+        self.embedding_dim = DIM
+        self.embedding = nn.Embedding(VOCAB, DIM).to(dtype)
+        self.head = nn.Linear(DIM, VOCAB).to(dtype)
+
+    def encode(self, input_ids: Tensor) -> Tensor:
+        return self.embedding(input_ids)
+
+    def decode_logits(self, x: Tensor) -> Tensor:
+        return self.head(x)
+
+    def decode(self, x: Tensor) -> Tensor:
+        return self.decode_logits(x).argmax(-1)
+
+
+@pytest.mark.parametrize("dtype", LOW)
+def test_a_low_precision_velocity_model_trains_without_autocast(
+    dtype: torch.dtype,
+) -> None:
+    # VelocityPrediction computes x0 in float32; the objective hands it to the
+    # representation in the representation's (the clean state's) dtype.
+    torch.manual_seed(0)
+    model = ComposedModel(
+        process=GaussianDiffusion(LinearGaussianSchedule()),
+        denoiser=EmbeddingDenoiser(Backbone(8, 1, 2), DIM).to(dtype),
+        parameterization=VelocityPrediction(),
+        objective=GaussianX0Objective(weighting="velocity"),
+        representation=_LinearRounding(dtype),
+    )
+    out = model.compute_loss(Batch(_ids()), generator=torch.Generator().manual_seed(1))
+    assert out.loss.dtype == torch.float32 and bool(torch.isfinite(out.loss))
+    out.loss.backward()
+    assert all(
+        p.grad is not None and bool(torch.isfinite(p.grad).all())
+        for p in model.parameters()
+    )
+
+
+class _Float64Logits(EmbeddingRepresentation):
+    def decode_logits(self, x: Tensor) -> Tensor:
+        return super().decode_logits(x).double()
+
+
+def test_float64_rounding_logits_keep_float64() -> None:
+    torch.manual_seed(0)
+    model = ComposedModel(
+        process=GaussianDiffusion(CosineGaussianSchedule()),
+        denoiser=EmbeddingDenoiser(Backbone(8, 1, 2), DIM),
+        parameterization=X0Prediction(),
+        objective=GaussianX0Objective(),
+        representation=_Float64Logits(VOCAB, DIM),
+    )
+    seen: list[Tensor] = []
+    original = torch.nn.functional.cross_entropy
+
+    def recording(logits: Tensor, *args: object, **kwargs: object) -> Tensor:
+        seen.append(logits)
+        return original(logits, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(torch.nn.functional, "cross_entropy", recording)
+        model.compute_loss(Batch(_ids()), generator=torch.Generator().manual_seed(1))
+    assert [logits.dtype for logits in seen] == [torch.float64]
+
+
+class _Float32Network(nn.Module):
+    """An ELF stand-in that computes and returns float32 whatever its input."""
+
+    state_type = ELFState
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.embedding_dim = DIM
+        self.linear = nn.Linear(DIM, DIM)
+
+    def forward(self, state: DiffusionState) -> Tensor:
+        assert isinstance(state, ELFState)
+        return self.linear((state.x + state.self_condition).float())
+
+
+@pytest.mark.parametrize("dtype", LOW)
+def test_elf_hands_the_unembedding_the_clean_states_dtype(dtype: torch.dtype) -> None:
+    torch.manual_seed(0)
+    model = ComposedModel(
+        process=GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
+        denoiser=_Float32Network(),
+        parameterization=X0Prediction(),
+        objective=ELFObjective(decode_probability=0.5, self_condition_probability=1.0),
+        representation=_ELFRepresentation(dtype),
+    )
+    out = model.compute_loss(Batch(_ids()), generator=torch.Generator().manual_seed(2))
+    assert bool(torch.isfinite(out.loss))
+    out.loss.backward()

@@ -7,6 +7,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from dlmkit import _devices
+from dlmkit._dtypes import at_least_float32, to_module_input
 from dlmkit._validation import nonnegative_finite
 from dlmkit.functional.gaussian import velocity_loss_weight
 from dlmkit.objectives.base import DenoisingModel, Objective
@@ -164,8 +165,12 @@ class GaussianX0Objective(Objective):
         assert x0_pred is not None  # `requires_prediction`; predict checks it
         token_mse = ((x0_pred.float() - target.float()) ** 2).mean(-1)
         ce = F.cross_entropy(
-            # In float32, also for low-precision logits (the normalisation).
-            representation.decode_logits(x0_pred).float().transpose(1, 2),
+            # The representation gets the prediction in the clean state's dtype
+            # when that is bf16 or fp16; the normalisation runs in float32 or
+            # higher (float64 logits keep float64).
+            at_least_float32(
+                representation.decode_logits(to_module_input(x0_pred, x0.dtype))
+            ).transpose(1, 2),
             input_ids,
             reduction="none",
         )

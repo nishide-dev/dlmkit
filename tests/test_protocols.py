@@ -540,6 +540,72 @@ def test_a_protocol_method_needs_its_positional_arguments() -> None:
 
     assert satisfies(_TwoArguments(), HasEncodingWithMask)
     assert unsatisfied(_OneArgument(), HasEncodingWithMask) == [
-        "method 'encode' takes 1 positional argument(s), the protocol passes 2"
+        "method 'encode' cannot be called as the protocol calls it "
+        "(2 positional argument(s))"
     ]
     assert not satisfies(_KeywordMask(), HasEncodingWithMask)
+
+
+def _encoders() -> dict[str, object]:
+    import functools
+
+    class RequiredKeyword:
+        def encode(self, ids: Tensor, mask: Tensor | None, *, scale: float) -> Tensor:
+            return ids
+
+    class ExtraPositional:
+        def encode(self, ids: Tensor, mask: Tensor | None, extra: int) -> Tensor:
+            return ids
+
+    class OptionalExtras:
+        def encode(
+            self, ids: Tensor, mask: Tensor | None = None, extra: int = 0, *, k: int = 1
+        ) -> Tensor:
+            return ids
+
+    class Variadic:
+        def encode(self, *args: Tensor) -> Tensor:
+            return args[0]
+
+    def free(prefix: str, ids: Tensor, mask: Tensor | None) -> Tensor:
+        return ids
+
+    class Partial:
+        encode = staticmethod(functools.partial(free, "x"))
+
+    class Bound:
+        def __init__(self) -> None:
+            self.encode = _TwoArguments().encode
+
+    return {
+        "required keyword": RequiredKeyword(),
+        "extra positional": ExtraPositional(),
+        "optional extras": OptionalExtras(),
+        "variadic": Variadic(),
+        "partial": Partial(),
+        "bound method": Bound(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "accepted"),
+    [
+        ("required keyword", False),
+        ("extra positional", False),
+        ("optional extras", True),
+        ("variadic", True),
+        ("partial", True),
+        ("bound method", True),
+    ],
+)
+def test_the_protocols_call_must_bind(name: str, accepted: bool) -> None:
+    from dlmkit.protocols import HasEncodingWithMask
+
+    assert satisfies(_encoders()[name], HasEncodingWithMask) is accepted
+
+
+def test_keyword_only_arguments_of_the_protocol_are_passed_by_keyword() -> None:
+    # prior_log_probs(vocab_size, *, dtype, device): the built-in processes
+    # take dtype and device as required keyword-only arguments.
+    process = MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK_ID)
+    assert satisfies(process, HasInterpolatingMarginal)
