@@ -49,7 +49,7 @@ from dlmkit.samplers import (
     StepSampler,
 )
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
-from dlmkit.types import DiffusionState
+from dlmkit.types import DiffusionState, ELFState
 
 VOCAB = 24
 MASK = VOCAB - 1
@@ -226,6 +226,7 @@ def _run_pipeline(
     block_length: int,
     steps: int,
     seed: int,
+    **options: Any,
 ) -> Tensor:
     return pipe(
         input_ids=prompt,
@@ -235,6 +236,7 @@ def _run_pipeline(
         mask_token_id=MASK,
         output_type="seq",
         generator=torch.Generator().manual_seed(seed),
+        **options,
     ).sequences
 
 
@@ -471,3 +473,119 @@ def test_a_step_form_that_doubles_the_batch_is_refused() -> None:
     pipe = _pipeline(model, DLMKitScheduler(sampler.scheduler(model)), "logits")
     with pytest.raises(ValueError, match="guidance"):
         _run_pipeline(pipe, PROMPT, 6, 10, 3, seed=0)
+
+
+# --- What the pipeline cannot reproduce is refused ---
+
+
+class _Altered(TopKAncestralScheduler):
+    """The researcher's scheduler with one change the pipeline cannot follow."""
+
+    def __init__(self, change: str) -> None:
+        super().__init__(MASK, num_steps=4, top_k=4)
+        self.change = change
+
+    def model_state(
+        self, sample: Tensor, timestep: Tensor, *, generator: Any = None
+    ) -> DiffusionState:
+        t = timestep.expand(sample.shape[0])
+        if self.change == "tokens":
+            return DiffusionState(x=sample.roll(1, dims=-1), t=t)
+        if self.change == "inputs":
+            return ELFState(
+                x=sample,
+                t=t,
+                decode=torch.zeros(sample.shape[0], dtype=torch.bool),
+                self_condition=torch.zeros(*sample.shape, 4),
+                guidance_scale=torch.ones(sample.shape[0]),
+            )
+        return DiffusionState(x=sample, t=t)
+
+    def step(self, model_output, timestep, sample, *, generator=None, return_dict=True):
+        (x,) = super().step(
+            model_output, timestep, sample, generator=generator, return_dict=False
+        )
+        if self.change == "prompt":
+            x = x.clone()
+            x[:, 0] = 1
+        if self.change == "committed" and self._index > 1:
+            committed = sample != MASK
+            committed[:, :4] = False  # the prompt
+            x = torch.where(committed, (sample + 1) % MASK, x)
+        return StepOutput(prev_sample=x)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("tokens", "token values"),
+        ("inputs", "inputs"),
+        ("prompt", "not a mask"),
+        ("committed", "not a mask"),
+    ],
+)
+def test_what_the_pipeline_cannot_reproduce_is_refused(
+    change: str, message: str
+) -> None:
+    pipe = _pipeline(_mdlm(), DLMKitScheduler(_Altered(change)))
+    with pytest.raises(ValueError, match=message):
+        _run_pipeline(pipe, PROMPT, 12, 16, 4, seed=0)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"temperature": 0.5},
+        {"top_k": 3},
+        {"top_p": 0.9},
+        {"sampling_method": "greedy"},
+        {"threshold": 0.9},
+        {"editing_threshold": 0.1},
+        {"minimal_topk": 2},
+        {"max_post_steps": 4},
+    ],
+    ids=lambda option: next(iter(option)),
+)
+def test_a_pipeline_option_the_step_form_cannot_honour_is_refused(
+    option: dict[str, Any],
+) -> None:
+    pipe = _pipeline(_mdlm(), DLMKitScheduler(TopKAncestralScheduler(MASK, 4, 4)))
+    with pytest.raises(ValueError, match=next(iter(option))):
+        _run_pipeline(pipe, PROMPT, 12, 16, 4, seed=0, **option)
+
+
+def test_the_pipelines_defaults_pass_and_eos_stopping_is_refused() -> None:
+    pipe = _pipeline(_mdlm(), DLMKitScheduler(TopKAncestralScheduler(MASK, 4, 4)))
+    defaults = {
+        "temperature": 0.0,
+        "threshold": 0.7,
+        "editing_threshold": 0.5,
+        "minimal_topk": 1,
+        "max_post_steps": 16,
+        "sampling_method": "multinomial",
+    }
+    _run_pipeline(pipe, PROMPT, 12, 16, 4, seed=0, **defaults)
+    with pytest.raises(ValueError, match="eos_early_stop"):
+        _run_pipeline(pipe, PROMPT, 12, 16, 4, seed=0, eos_token_id=1)
+    _run_pipeline(pipe, PROMPT, 12, 16, 4, seed=0, eos_token_id=1, eos_early_stop=False)
+
+
+class _FixedCount(TopKAncestralScheduler):
+    """A step form that keeps its own number of steps."""
+
+    def set_timesteps(self, num_inference_steps=None, device=None):
+        super().set_timesteps(None, device)
+
+
+def test_a_step_count_the_step_form_does_not_take_is_refused() -> None:
+    scheduler = DLMKitScheduler(_FixedCount(MASK, num_steps=6, top_k=4))
+    pipe = _pipeline(_mdlm(), scheduler)
+    # LLaDA2Pipeline runs min(num_inference_steps, gen_length // minimal_topk)
+    # steps: 4 here, where the step form keeps 6.
+    with pytest.raises(ValueError, match="gen_length // minimal_topk"):
+        _run_pipeline(pipe, PROMPT, 4, 8, 6, seed=0)
+
+
+def test_a_configured_ddim_corrector_is_refused() -> None:
+    with pytest.raises(ValueError, match="corrector_steps"):
+        DiffusersSchedulerSampler(DiscreteDDIMScheduler(corrector_steps=2), 4)

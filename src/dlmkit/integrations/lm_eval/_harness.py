@@ -46,7 +46,16 @@ class HarnessLM(LM):
       sampler's own settings decide everything else: a request's other
       generation arguments (``do_sample``, ``temperature``, ...) are refused
       unless their names are in ``ignored_generation_kwargs``.
-    - ``loglikelihood``: with ``likelihood_samples`` set, the log-likelihood
+    - ``loglikelihood``: the pair is encoded as the harness encodes it for
+      its own models: trailing whitespace of the context moves to the
+      continuation, the joined text is encoded, and the continuation's tokens
+      are those after as many tokens as the context alone encodes to; the
+      model sees the context's own tokens followed by them. Where a
+      tokenizer merges across the boundary, these are not exactly the tokens
+      of the joined text (the harness does the same), and a continuation
+      left with no token is refused (``ValueError``). With an empty context,
+      the continuation alone is scored, with no prefix token.
+      With ``likelihood_samples`` set, the log-likelihood
       of the continuation given the context is estimated by the negative of
       the masked-diffusion bound (:func:`~dlmkit.evaluation.masked_diffusion_nelbo`,
       context positions kept clean): a Monte Carlo estimate of a lower bound
@@ -69,6 +78,11 @@ class HarnessLM(LM):
     the model's length limit (``max_position_embeddings`` of its network)
     with the positions to generate or score is cut from the left, and the
     cuts are counted.
+
+    The harness's response cache (``simple_evaluate(use_cache=...)``) is
+    refused (``ValueError``): the responses depend on the seed, the order and
+    batching of the requests and the sampler's settings, none of which is in
+    the cache's key, so a cached response could come from other conditions.
 
     :meth:`get_model_info` puts the settings in the harness results
     (``results["config"]["dlmkit"]``): the model's identity, the sampler's
@@ -312,6 +326,19 @@ class HarnessLM(LM):
             values.extend(-float(v) for v in bound.sequence_nll.mean(dim=0))
         return values
 
+    def _encode_pair(
+        self, context: str, continuation: str
+    ) -> tuple[list[int], list[int]]:
+        """The context's tokens and the continuation's, the harness's way:
+        the continuation's tokens are those of the joined text after as many
+        tokens as the context alone has (with no context, the continuation
+        alone, without special tokens)."""
+        if not context:
+            return [], self._encode(continuation, False)
+        own = self._encode(context, self.add_special_tokens)
+        whole = self._encode(context + continuation, self.add_special_tokens)
+        return own, whole[len(own) :]
+
     def loglikelihood(self, requests: Sequence[Any]) -> list[tuple[float, bool]]:
         """The estimated lower bound on the continuation's log-likelihood
         given the context, and False (see the class)."""
@@ -327,15 +354,14 @@ class HarnessLM(LM):
                     context[:-spaces],
                     context[-spaces:] + continuation,
                 )
-            target = self._encode(continuation, False)
+            prefix, target = self._encode_pair(context, continuation)
             if not target:
-                raise ValueError("a loglikelihood request has an empty continuation")
-            prefix = self._fit(
-                self._encode(context, self.add_special_tokens),
-                len(target),
-                "continuation",
-            )
-            pairs.append((prefix, target))
+                raise ValueError(
+                    f"the continuation {continuation!r} has no token of its own after "
+                    f"{context!r}: the joined text encodes to no more tokens than "
+                    "the context alone"
+                )
+            pairs.append((self._fit(prefix, len(target), "continuation"), target))
         values = self._bounds(pairs, self._generator())
         self._counts["loglikelihood"] += len(pairs)
         results = [(value, False) for value in values]
@@ -364,6 +390,23 @@ class HarnessLM(LM):
         for request, value in zip(requests, values, strict=True):
             self.cache_hook.add_partial("loglikelihood_rolling", request.args, value)
         return values
+
+    def set_cache_hook(self, cache_hook: Any) -> None:
+        """Refuse the harness's response cache (``use_cache``): the responses
+        depend on the seed, the order and batching of the requests and the
+        sampler's settings, none of which is in the cache's key.
+
+        Raises:
+            ValueError: If the hook writes to a cache.
+        """
+        if getattr(cache_hook, "dbdict", None) is not None:
+            raise ValueError(
+                "HarnessLM cannot be used with the harness's response cache "
+                "(use_cache): its responses depend on the seed, the order and "
+                "batching of the requests and the sampler's settings, which the "
+                "cache's key does not hold"
+            )
+        super().set_cache_hook(cache_hook)
 
     # --- record ---
 

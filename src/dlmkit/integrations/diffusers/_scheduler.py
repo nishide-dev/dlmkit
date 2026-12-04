@@ -20,6 +20,7 @@ from diffusers.utils import BaseOutput  # noqa: E402
 from torch import Tensor  # noqa: E402
 
 from dlmkit.samplers.steps import StepScheduler  # noqa: E402
+from dlmkit.types import DiffusionState  # noqa: E402
 
 
 @dataclass
@@ -72,28 +73,41 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
       positions outside the prompt; ``fixed_positions``: the prompt's
       positions of the block, per row), and checks that the step form's
       ``mask_token_id`` (when it has one) is the pipeline's.
+    - The number of steps is the pipeline's: ``LLaDA2Pipeline`` (0.43) calls
+      ``set_timesteps(min(num_inference_steps, gen_length // minimal_topk))``
+      before any step, so with ``num_inference_steps > gen_length`` a block
+      gets ``gen_length`` steps. A step form whose ``timesteps`` do not
+      have that many entries after ``set_timesteps`` is refused
+      (``ValueError``).
     - At each step it passes ``model_output`` as it comes (the network's
       ``logits``; with a DLMKit model, :class:`PipelineModel` returns the
       prediction field the step form steps on), the step form's own time
-      (``timesteps[i]``) and the block, puts the prompt's tokens back, and
-      reports the changed positions as ``transfer_index``.
+      (``timesteps[i]``) and the block, and reports the changed positions
+      as ``transfer_index``. A step may change only the positions that hold
+      the mask token and are not the prompt's (it reveals them); a step that
+      changes any other position (a prompt token, or a token revealed
+      earlier) is refused, since the pipeline cannot tell an edit from a
+      reveal.
     - It stops a block once every step of the step form has run, or once no
       mask is left (the pipeline calls the network once more in that case:
       the pipeline counts the masks before the call).
-
     - A step form with ``model_state`` has it called before each step, as
       the generic loop calls it, for what it prepares (the LLaDA step form
-      finds the fixed positions there); the state it returns is not used,
-      since the pipeline has already called the network, without a time. A
-      ``model_state`` that changes the batch (LLaDA's classifier-free
-      guidance calls the model on a doubled batch) is refused
-      (``ValueError``): the pipeline calls the network once on the block.
+      finds the fixed positions there). The pipeline has already called the
+      network on the block's tokens without a time, so the returned state
+      must be what the network saw: the block's tokens, unchanged, as a
+      plain ``DiffusionState`` without an attention mask or other model
+      inputs. Any other state is refused (``ValueError``): a doubled batch
+      (LLaDA's classifier-free guidance), changed token values, or added
+      inputs (ELF's).
 
-    What is not carried over: the pipeline's sampling arguments
-    (``temperature``, ``top_p``, ``top_k``, ``sampling_method``,
-    ``threshold``, ``editing_threshold``, ``minimal_topk``) are not read; the
-    step form's own settings decide. There is no editing and no stop at EOS
-    (``eos_early_stop`` has no effect).
+    The step form's own settings decide sampling. The pipeline's sampling
+    and editing options (``temperature``, ``top_p``, ``top_k``,
+    ``sampling_method``, ``threshold``, ``editing_threshold``,
+    ``minimal_topk``, ``max_post_steps``) are accepted at their defaults,
+    which then have no effect, and refused with any other value
+    (``ValueError``). Stopping at EOS is refused: pass ``eos_early_stop=False``
+    when the pipeline has an EOS token.
 
     With one block that covers the prompt and the generated positions
     (``block_length = prompt length + gen_length``), the pipeline calls the
@@ -175,6 +189,13 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
                 f"the pipeline's mask token is {mask_token_id}, but "
                 f"{type(inner).__name__} steps with the mask token {own}"
             )
+        if len(inner.timesteps) != self.num_inference_steps:
+            raise ValueError(
+                f"{type(inner).__name__} has {len(inner.timesteps)} steps after "
+                f"set_timesteps({self.num_inference_steps}); LLaDA2Pipeline runs "
+                "min(num_inference_steps, gen_length // minimal_topk) steps per "
+                "block, and the step form must take that number"
+            )
         self._index = 0
         self._steps = len(inner.timesteps)
 
@@ -182,7 +203,7 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
         self, sample: Tensor, time: Tensor, generator: torch.Generator | None
     ) -> None:
         """Call the step form's ``model_state``, if any, for what it prepares;
-        refuse one that changes the batch."""
+        refuse a state other than the one the pipeline's network saw."""
         model_state = getattr(self.scheduler, "model_state", None)
         if model_state is None:
             return
@@ -197,6 +218,22 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
                 f"{tuple(sample.shape)} (classifier-free guidance doubles the "
                 "batch); the pipeline calls its network once on the block"
             )
+        name = type(self.scheduler).__name__
+        if not torch.equal(state.x, sample):
+            raise ValueError(
+                f"{name}.model_state changes the token values the model sees, but "
+                "LLaDA2Pipeline has already called its network on the block's own "
+                "tokens; this step form cannot run in the pipeline"
+            )
+        extra = type(state) is not DiffusionState or any(
+            value is not None for value in (state.attention_mask, state.total_noise)
+        )
+        if extra:
+            raise ValueError(
+                f"{name}.model_state gives the model inputs ({type(state).__name__}"
+                ") that LLaDA2Pipeline cannot pass: it calls its network with the "
+                "tokens, the attention mask and the positions only"
+            )
 
     def step(
         self,
@@ -208,7 +245,7 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
         prompt_mask: Tensor | None = None,
         generator: torch.Generator | None = None,
         return_dict: bool = True,
-        **ignored: Any,
+        **options: Any,
     ) -> DLMKitSchedulerOutput | tuple[Tensor, ...]:
         """One step of the wrapped step form on the block ``sample``.
 
@@ -223,8 +260,15 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
             generator: Passed to the step form.
             return_dict: Return a :class:`DLMKitSchedulerOutput`, or the
                 tuple of its fields.
-            **ignored: The pipeline's sampling arguments, not read.
+            **options: The pipeline's sampling and editing options, accepted
+                at the pipeline's defaults only.
+
+        Raises:
+            ValueError: For an option other than its default, a step that
+                changes a position that was not a mask, or what the class
+                lists.
         """
+        _check_options(options)
         index = int(timestep)
         batch, length = sample.shape
         fixed = (
@@ -244,8 +288,16 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
             self._prepare(sample, time, generator)
             self._index += 1
             result = inner.step(model_output, time, sample, generator=generator)
-            stepped = result[0] if isinstance(result, tuple) else result.prev_sample
-            prev = torch.where(fixed, sample, stepped)
+            prev = result[0] if isinstance(result, tuple) else result.prev_sample
+            revealable = ~fixed
+            if mask_token_id is not None:
+                revealable = revealable & (sample == mask_token_id)
+            if bool(((prev != sample) & ~revealable).any()):
+                raise ValueError(
+                    f"{type(inner).__name__}.step changed a position that was not "
+                    "a mask (a prompt token or a token revealed earlier); in "
+                    "LLaDA2Pipeline a step may only reveal masked positions"
+                )
         else:
             prev = sample
         transfer = prev != sample
@@ -264,13 +316,72 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
             )
         return output
 
-    def check_eos_finished(self, *, finished: Tensor, **ignored: Any) -> Tensor:
-        """``finished`` unchanged: this scheduler does not stop at EOS."""
-        return finished
+    def check_eos_finished(self, **ignored: Any) -> Tensor:
+        """Refuse: LLaDA2Pipeline calls this only to stop at EOS, which a DLMKit
+        step form does not do.
+
+        Raises:
+            ValueError: Always.
+        """
+        raise ValueError(
+            "DLMKitScheduler does not stop at EOS: the step form's own settings "
+            "decide sampling; call LLaDA2Pipeline with eos_early_stop=False"
+        )
 
     def check_block_should_continue(
-        self, step_idx: int, masks_remaining: bool, **ignored: Any
+        self, step_idx: int, masks_remaining: bool, **options: Any
     ) -> bool:
         """Step the block again while masks were left before the last step
-        and the step form has steps left."""
+        and the step form has steps left.
+
+        Raises:
+            ValueError: If ``max_post_steps`` is not the pipeline's default.
+        """
+        _check_options({"max_post_steps": options.get("max_post_steps", _UNSET)})
         return bool(masks_remaining) and step_idx < self._steps
+
+
+_UNSET = object()
+
+_PIPELINE_OPTIONS = (
+    "temperature",
+    "top_p",
+    "top_k",
+    "sampling_method",
+    "threshold",
+    "editing_threshold",
+    "minimal_topk",
+    "max_post_steps",
+)
+
+
+def _pipeline_defaults() -> dict[str, Any]:
+    """The defaults of ``LLaDA2Pipeline.__call__`` for its sampling and
+    editing options."""
+    pipeline = import_optional("diffusers.pipelines.llada2.pipeline_llada2")
+    parameters = inspect.signature(pipeline.LLaDA2Pipeline.__call__).parameters
+    return {
+        name: parameters[name].default
+        for name in _PIPELINE_OPTIONS
+        if name in parameters
+    }
+
+
+def _check_options(options: dict[str, Any]) -> None:
+    """Refuse a pipeline option that is not at the pipeline's default."""
+    defaults = _pipeline_defaults()
+    for name, value in options.items():
+        if value is _UNSET:
+            continue
+        if name not in defaults:
+            raise ValueError(
+                f"DLMKitScheduler.step does not take {name!r}: the step form's own "
+                "settings decide sampling"
+            )
+        if value != defaults[name]:
+            raise ValueError(
+                f"LLaDA2Pipeline was called with {name}={value!r}, but "
+                "DLMKitScheduler cannot honour it: the step form's own settings "
+                f"decide sampling; leave {name} at its default "
+                f"({defaults[name]!r})"
+            )

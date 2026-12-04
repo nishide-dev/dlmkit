@@ -78,7 +78,8 @@ class DiffusersSchedulerSampler(Sampler):
 
     Not supported: prompts, the corrector of ``DiscreteDDIMScheduler``
     (``step_correct`` needs another model call, which the scheduler cannot
-    make), the uniform mode of ``BlockRefinementScheduler``, other
+    make; a scheduler configured with ``corrector_steps`` is refused), the
+    uniform mode of ``BlockRefinementScheduler``, other
     schedulers. The scheduler is used, not copied: it holds the state of
     one run. It is kept as ``diffusers_scheduler``; the sampler has no step
     form of its own (``scheduler(model)`` is not defined): the Diffusers
@@ -93,6 +94,8 @@ class DiffusersSchedulerSampler(Sampler):
     Raises:
         TypeError: For another scheduler, or a ``step_options`` key that the
             scheduler's ``step`` does not take or that the sampler sets.
+        ValueError: For a ``DiscreteDDIMScheduler`` configured with
+            ``corrector_steps``, which the sampler would not run.
     """
 
     requires = (HasInterpolatingMarginal,)
@@ -105,6 +108,14 @@ class DiffusersSchedulerSampler(Sampler):
         step_options: dict[str, Any] | None = None,
     ) -> None:
         self.kind = _kind(scheduler)
+        corrector = getattr(scheduler.config, "corrector_steps", 0)
+        if corrector:
+            raise ValueError(
+                f"{type(scheduler).__name__} is configured with corrector_steps="
+                f"{corrector}, but DiffusersSchedulerSampler does not run the "
+                "corrector (step_correct needs another model call per corrector "
+                "step); configure corrector_steps=0"
+            )
         self.diffusers_scheduler = scheduler
         self.num_inference_steps = positive_int(
             "num_inference_steps", num_inference_steps

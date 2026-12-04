@@ -282,3 +282,45 @@ def test_the_harness_runs_tasks_and_records_the_settings(
     assert recorded["counts"]["generate_until"] == 3
     assert recorded["counts"]["loglikelihood"] == 6
     json.dumps(recorded, allow_nan=False)
+
+
+def _bpe_tokenizer() -> PreTrainedTokenizerFast:
+    """A character BPE without pre-tokenization whose merge ``a b -> ab``
+    crosses the boundary of a context ending in ``a`` and a continuation
+    starting with ``b``."""
+    vocab = {"<pad>": 0, "<eos>": 1, "a": 2, "b": 3, "c": 4, "ab": 5}
+    tokenizer = Tokenizer(models.BPE(vocab, [("a", "b")]))
+    return PreTrainedTokenizerFast(
+        tokenizer_object=tokenizer, pad_token="<pad>", eos_token="<eos>"
+    )
+
+
+def test_a_pair_is_encoded_whole_and_split_at_the_contexts_length() -> None:
+    tokenizer = _bpe_tokenizer()
+    assert tokenizer("cab", add_special_tokens=False)["input_ids"] == [4, 5]
+    lm = HarnessLM(_model(), tokenizer, seed=3, likelihood_samples=4)
+    # As the harness does: the joined text "cabc" is [c, ab, c]; the context
+    # "ca" alone is [c, a] (2 tokens), so the continuation is [c], what
+    # follows the first 2 tokens of the joined text; the model sees the
+    # context's own tokens followed by it.
+    (result,) = lm.loglikelihood([_request("loglikelihood", "ca", "bc")])
+    bound = masked_diffusion_nelbo(
+        lm.model,
+        torch.tensor([[4, 2, 4]]),
+        torch.ones(1, 3, dtype=torch.bool),
+        target_mask=torch.tensor([[False, False, True]]),
+        num_samples=4,
+        num_replicates=1,
+        generator=torch.Generator().manual_seed(3),
+    )
+    assert result == (-float(bound.sequence_nll.mean()), False)
+    # A continuation that the split leaves without a token is refused.
+    with pytest.raises(ValueError, match="no token"):
+        lm.loglikelihood([_request("loglikelihood", "ca", "b")])
+
+
+def test_the_harness_response_cache_is_refused(tmp_path: Path) -> None:
+    from lm_eval.api.model import CachingLM
+
+    with pytest.raises(ValueError, match="cache"):
+        CachingLM(_harness(), str(tmp_path / "cache.db"))
