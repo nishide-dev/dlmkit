@@ -33,8 +33,10 @@ python="${work_dir}/venv/bin/python"
 
 requirements=("${work_dir}"/dist/dlmkit-*.whl)
 if [ "${lowest}" = true ]; then
-    # Each required dependency `name>=bound` becomes `name==bound`.
-    mapfile -t bounds < <("${python}" -I - "${repo_root}/pyproject.toml" <<'EOF'
+    # Each required dependency `name>=bound` becomes `name==bound`. A command
+    # substitution in an assignment, so that a failure of the parser stops
+    # the script (set -e).
+    parsed="$("${python}" -I - "${repo_root}/pyproject.toml" <<'EOF'
 import re
 import sys
 import tomllib
@@ -47,18 +49,29 @@ for dependency in dependencies:
         sys.exit(f"no single lower bound in {dependency!r}")
     print(f"{match[1]}=={match[2]}")
 EOF
-    )
+    )"
+    if [ -z "${parsed}" ]; then
+        echo "no lower bounds found in pyproject.toml" >&2
+        exit 1
+    fi
+    mapfile -t bounds <<< "${parsed}"
     requirements+=("${bounds[@]}")
 fi
 
 uv pip install --quiet --python "${python}" --torch-backend cpu "${requirements[@]}"
 
 # From the work directory, so that the source tree is not importable. Warnings
-# are errors, except one: on Python 3.15 the compiled extension of `kernels`
-# (a dependency of transformers, imported with its model classes) declares a
-# type slot twice, which that Python deprecates when the module is imported.
+# are errors, except three: on Python 3.15 the compiled extension of `kernels`
+# 0.19 (a dependency of transformers, imported with its model classes) declares
+# a type slot twice in each of three types, which that Python deprecates when
+# the module is imported. Each filter matches one full message, its category
+# and the module the warning is attributed to.
+ignored=()
+for type_name in Backend BuildLayout DigestAlgorithm; do
+    ignored+=(-W "ignore:type builtins.${type_name} has multiple Py_tp_repr (66) slots. This is deprecated.:DeprecationWarning:importlib._bootstrap")
+done
 cd -- "${work_dir}"
-"${python}" -I -W error -W "ignore:type builtins.:DeprecationWarning" - <<'EOF'
+"${python}" -I -W error "${ignored[@]}" - <<'EOF'
 import importlib
 import importlib.metadata
 import importlib.util
