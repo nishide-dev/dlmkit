@@ -258,8 +258,11 @@ class LLaDAModel(OwnNamesOnSave):
         if valid is not None and not bool(valid.all()):
             # A key bias [B, 1, 1, L], broadcast over the queries: 0 for a
             # valid key, float32's lowest value for a padded one.
+            lowest = torch.finfo(torch.float32).min
             bias = torch.where(
-                valid.view(batch, 1, 1, length), 0.0, torch.finfo(torch.float).min
+                valid.view(batch, 1, 1, length),
+                torch.zeros((), dtype=torch.float32, device=valid.device),
+                torch.full((), lowest, dtype=torch.float32, device=valid.device),
             )
         for layer in self.model.layers:
             hidden = layer(hidden, sin, cos, bias)
