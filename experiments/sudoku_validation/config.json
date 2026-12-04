@@ -34,7 +34,7 @@
       1,
       2
     ],
-    "max_steps": null,
+    "max_steps": 40000,
     "batch_size": 128,
     "learning_rate": 0.0003,
     "weight_decay": 0.0,
@@ -48,7 +48,8 @@
     "precision": "bf16-mixed",
     "checkpoints": 10,
     "max_steps_cap": 100000,
-    "max_minutes": 50
+    "max_minutes": 50,
+    "measured_steps_per_second": 15.45
   },
   "evaluation": {
     "vanilla_steps": [
