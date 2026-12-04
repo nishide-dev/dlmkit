@@ -1,0 +1,78 @@
+# DLMKit
+
+[English](../README.md)(英語版を正とする)
+
+DLMKit は、拡散言語モデルの研究のための PyTorch のライブラリである。離散(マスク、一様)の拡散と、連続(ガウス、埋め込み空間)の拡散を、同じ形で扱う。モデルは部品(前向きの過程、ネットワーク、パラメータ化、目的関数)を組み立てて作り、ほかを固定したまま、部品を1つだけ1行で差し替えられる。土台は Hugging Face のエコシステムである。重みを持つ部分はすべて transformers の `PreTrainedModel` なので、保存と読み込み、Hub、PEFT、量子化、`device_map` が、ほかの transformers のモデルと同じように使える。公開されている拡散言語モデルも、同じ入口から読み込める。
+
+## 現在の状態
+
+プレアルファ。Hugging Face のエコシステムの上に作り直している。パッケージはインストールでき、import できるが、モデル、目的関数、サンプラーはまだ無い。段階と、それぞれの終わりの条件は[ロードマップ](roadmap.md)に、目指す設計は [architecture.md](architecture.md) にある。まだリリースしていない。最初のリリースは 0.1.0 になる。
+
+## 開発用のインストール
+
+Python 3.11 以上と [uv](https://docs.astral.sh/uv/) が要る。
+
+```bash
+git clone https://github.com/nishide-dev/dlmkit.git
+cd dlmkit
+uv sync
+```
+
+必須の依存は torch、transformers、safetensors、huggingface_hub である。任意の連携は extra で入れ、使う時にだけ import する: `lightning`、`diffusers`、`peft`、`datasets`、`eval`。
+
+```python
+import dlmkit
+
+print(dlmkit.__version__)
+```
+
+## 予定している使い方
+
+次の例は、目指す API の形を示す。まだ実装しておらず、名前と引数は変わりうる。
+
+```python planned
+import torch
+from dlmkit import DiffusionLMModel, objectives, samplers
+
+# Load a published model: a DLMKit port of its network reads the published weights.
+model = DiffusionLMModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
+)
+
+# The sampler lives outside the model and takes an explicit generator.
+sampler = samplers.ConfidenceUnmasking(num_steps=64)
+generator = torch.Generator().manual_seed(0)
+out = sampler.sample(model, prompt_ids, length=128, generator=generator)
+
+# Swap exactly one component; the saved configuration follows.
+model.swap(objective=objectives.MaskedNELBO(weighting="simple"))
+
+# Train: the loss is computed inside forward.
+loss = model(input_ids=batch["input_ids"], labels=batch["input_ids"]).loss
+
+# LoRA through PEFT, unchanged.
+from peft import LoraConfig, get_peft_model
+
+model = get_peft_model(model, LoraConfig(target_modules=["q_proj", "v_proj"]))
+
+model.save_pretrained("out/my-model")
+```
+
+## 文書
+
+- [architecture.md](architecture.md): 設計(部品、モデル、サンプラー、公開モデルの移植、データ、評価、依存の規則)
+- [roadmap.md](roadmap.md): 段階と、それぞれの終わりの条件
+- [licensing.md](licensing.md): ライセンスと、参考実装の扱い
+- [releases/](releases/README.md): リリースノートとリリースの手順
+
+## 開発
+
+```bash
+uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24
+```
+
+`bash scripts/check_wheel.sh` は、wheel を作り、extra なしで新しい環境に入れて import する(別の Python は `--python 3.15`、必須の依存の下限は `--lowest`)。
+
+## ライセンス
+
+Apache-2.0。[LICENSE](../LICENSE) を参照。

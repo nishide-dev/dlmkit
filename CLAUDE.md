@@ -1,0 +1,107 @@
+# DLMKit
+
+離散と連続の拡散言語モデルを、Hugging Face のエコシステムの上で、部品を差し替えて研究開発するための PyTorch のライブラリ。公開されている拡散言語モデルも、同じ入口で扱う。
+
+## 最初に読む文書
+
+| 文書 | 内容 |
+|---|---|
+| `docs/architecture.md` | 目指す設計と、その理由。節ごとに実装の状態を書く |
+| `docs/roadmap.md` | 段階と、それぞれの終わりの条件 |
+| `docs/licensing.md` | ライセンスと、参考実装の扱い。読んだものの記録 |
+| `docs/releases/` | リリースノートとリリースの手順 |
+
+設計判断の記録は、このリポジトリの外に置く。設計を変えるときは、実装の前に所有者に提案する。
+
+## 構成
+
+| 場所 | 内容 |
+|---|---|
+| `src/dlmkit/` | 配布物 `dlmkit`(1つ)。サブパッケージは `functional`、`processes`、`schedules`、`parameterizations`、`objectives`、`samplers`、`models`、`data`、`evaluation`、`training`、`integrations` |
+| `src/dlmkit/_optional.py` | 任意のライブラリと extra の表。`import_optional` |
+| `tests/` | テスト。リポジトリの検査(言語、引用、文書のコード例、リリースノート、パッケージ、import の境界)を含む |
+| `examples/` | 公開 API だけで書く短い例(パッケージに入らない) |
+| `experiments/` | 検証学習と比較(パッケージに入らない)。結果は `docs/results/` |
+| `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
+
+## 設計上の約束
+
+- 配布物は1つ(`dlmkit`)。必須の依存は torch、transformers、safetensors、huggingface_hub。Lightning、Diffusers、PEFT、datasets、評価のための依存は extra で、使う時に `dlmkit._optional.import_optional` で import する。`import dlmkit` は、torch、transformers、任意のライブラリのどれも import しない(サブパッケージは属性に触れた時に import する)。
+- 重みを持つものは、すべて transformers の `PreTrainedModel` である。組み立てたモデル(過程、ネットワーク、パラメータ化、目的関数、任意で表現)は、それ自体が1つの `PreTrainedModel` で、設定は1つ、損失は `forward` の中にある。部品は1行で差し替えられ、保存する設定もそれに従う。
+- サンプラーはモデルの外に置き、ループを自分で持ち、`torch.Generator` を明示して受け取る。それと並んで、1ステップの形の約束(Protocol)と汎用のループを置く。
+- 公開モデルは、配布元のコードを動かさず、DLMKit の側で書いたネットワークが公開の safetensors を読む。
+- 数式は `dlmkit.functional` の純関数に書き、数学的なテストを付ける。
+- 時刻は `t ∈ [0, 1]` で、`t = 0` がデータ、`t = 1` がノイズ。乱数を使う関数は `generator: torch.Generator | None` を受け取る。
+- 互換性のない部品の組み合わせは、組み立ての時か、サンプラーの開始の時に例外にする。基底クラスには、実装済みの手法がどれも使うものだけを入れる。
+- 上流のライブラリより厳しい検査を足さない。transformers と huggingface_hub の仕組みを、そのまま使う。
+
+## コマンド
+
+Python は uv が用意する(3.11 以上)。リポジトリのルートで実行する。
+
+```bash
+uv sync                                  # 環境を作る
+uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24   # コミット前の確認
+bash scripts/check_wheel.sh              # wheel を extra なしで新しい環境に入れて import する
+bash scripts/check_wheel.sh --python 3.15
+bash scripts/check_wheel.sh --lowest     # 必須の依存の下限で
+```
+
+テストの並列は `-n 24` にする(`-n auto` にしない)。1つのファイルだけを動かすときは `OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run pytest <file>`。GPU を使うときは、`CUDA_VISIBLE_DEVICES` で1枚に限る。`data/` と `outputs/` は git の管理外。
+
+## 開発ルール
+
+**言語**
+
+- コードと設定のファイルは、識別子、コメント、docstring、ログと出力の文字列まで英語で書く。コミットメッセージとリリースノートも英語。
+- `docs/` の文書、`examples/README.md`、`experiments/README.md` は日本語。
+- `README.md` は英語で、これを正とする。日本語版は `docs/README-ja.md` に置き、見出しの構成とコードブロックを英語版と同じに保つ(`tests/test_docs.py` が検査する)。README を変えるときは、同じ変更で両方を直す。
+- git が管理するファイルに日本語が入ると `tests/test_language.py` が失敗する。検査しないのは、`*.md`、ライセンス文、`uv.lock`、バイナリのファイル、このテストの `ALLOWED` に理由を付けて挙げたファイルだけ。
+- GitHub の Issue と PR は、タイトルを英語、本文を日本語で書く。
+- このリポジトリは公開を前提に書く。マシンに固有のもの(マウント名、アカウントを含む絶対パス、ホスト名、ユーザー名)と、内部の作業の記録を、追跡するファイル、コミット、Issue、PR に書かない。
+
+**コミットとブランチ**
+
+- Conventional Commits にスコープを付ける: `feat(models): ...`、`fix(samplers): ...`、`docs(architecture): ...`。種類は `feat`、`fix`、`refactor`、`docs`、`test`、`chore`、`perf`、`ci`、`build`。
+- 関連する Issue があれば、件名の末尾に `(#N)` を付ける。帰属の行(`Co-Authored-By` など)は付けない。
+- `main` には直接コミットしない。作業ブランチから PR を出す。結果の文書はコミットのハッシュを引用するので、マージはマージコミットで行い、スカッシュとリベースは使わない。
+
+**計画と文書**
+
+- 計画は GitHub の Issue に置く。リポジトリに計画用のファイルを作らない。
+- 実装を変えたら、`docs/architecture.md`(実装の状態の印を含む)と2つの README を、同じ変更の中で合わせる。これらの `python` のコードブロックは `tests/test_docs.py` が実行する。まだ実装していない API の例は ```` ```python planned ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。実装したら `python` に変える。
+- コードと設定のファイル(テストを含む)は、設計判断の記録、GitHub の Issue、PR を引用しない。番号で指す代わりに、理由そのものを短く書く(`tests/test_process_references.py` が検査する)。
+- 利用者に見える変更は `docs/releases/unreleased.md` に書き足す。
+- 結果の文書に書く数値は、すべて実行結果のファイルから取る。確かめていないことは「未確認」と書く。
+
+**参考実装**
+
+- 参考実装と配布元のコードは読んでよいが、写さない。論文の数式と振る舞いの記述から書く。読んだものは `docs/licensing.md` に記録する。
+
+**テスト**
+
+- 振る舞いを変えるときは、先に失敗するテストを書く。統計的なテストは乱数を固定し、許容誤差をサンプル数から導く。
+- 警告を出さない。警告を消すフィルターを足すときは、理由を書く。今は `pyproject.toml` の `filterwarnings` は空で、`scripts/check_wheel.sh` が Python 3.15 での `kernels` の `DeprecationWarning` を1つだけ無視する(理由はスクリプトにある)。
+- テストは pytest-xdist で並列に動く。ルートの `conftest.py` が、ワーカーのスレッドを合わせて 24 に抑え、テストの一時ディレクトリの書き込みの権限を後で戻す。書き込みの権限を外すテストは自分でも戻し、大きなファイルを書くテストは自分で消す。
+
+**型検査**
+
+- 型検査は ty で行う。設定はルートの `pyproject.toml` の `[tool.ty.*]` にあり、警告も失敗として扱う。
+- 診断はコードを直して消す。直せないものだけを、1か所ずつ `# ty: ignore[<規則>]` で抑制し、理由をコメントに書く。`Any` で型を弱めて黙らせない。
+- ty の版は `dev` グループで固定する(`ty==X.Y.Z`)。上げるときは `uv lock` と `uv sync` の後に `uv run ty check` を通し、版の更新とそれに伴う修正を別のコミットにする。
+
+## CI
+
+- `.github/workflows/ci.yml` の1つのジョブ `check` が、セルフホストのランナー(ラベル `dlmkit-ci`)で動く。GitHub ホストのランナーは使えない。
+- `check` は、`uv sync --locked`、ruff、ruff format、ty、`uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。
+- テストする Python の版を変えるときは、`ci.yml` と `pyproject.toml` の classifiers を合わせる(`tests/test_packaging.py` が検査する)。
+- uv の版は `ci.yml` の `UV_VERSION` で固定し、setup-uv は `require-checksums: true` で動かす。uv を上げるときは、そのチェックサムが固定している setup-uv の `src/download/checksum/known-checksums.json` にあることを確かめ、無ければ setup-uv も上げる(setup-uv は `v10.4.0` のように版まで書く)。
+
+## リリース
+
+手順の詳細は `docs/releases/README.md` にある。版は `0.1.0` から始まる。
+
+1. 作業ブランチで、`pyproject.toml` と `src/dlmkit/__init__.py` の版を上げ、`uv lock` を実行する。
+2. `docs/releases/unreleased.md` を `v<版>.md` にしてノートを仕上げる。
+3. PR をマージコミットでマージし、`main` のそのコミットに `v<版>` の注釈付きタグを付けて push する。
+4. `.github/workflows/release.yml` が、タグと版の一致とノートの存在を確かめ、ノートを本文にして GitHub のリリースを作る。
