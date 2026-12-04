@@ -1,0 +1,1352 @@
+{
+ "backbone": "elf",
+ "backbone_class": "ELFBackbone",
+ "build": {
+  "factory": "create_elf",
+  "kwargs": {
+   "bottleneck_dim": 8,
+   "encoder_config": {
+    "d_ff": 32,
+    "d_kv": 4,
+    "d_model": 16,
+    "dropout_rate": 0.0,
+    "model_type": "t5",
+    "num_heads": 4,
+    "num_layers": 2,
+    "vocab_size": 64
+   },
+   "hidden_size": 32,
+   "max_length": 16,
+   "num_heads": 2,
+   "num_layers": 2,
+   "vocab_size": 60
+  }
+ },
+ "components": {
+  "denoiser": "ELFDenoiser",
+  "objective": "ELFObjective",
+  "parameterization": "X0Prediction",
+  "process": "GaussianDiffusion",
+  "representation": "ELFRepresentation"
+ },
+ "description": "The ELF preset at tiny size, with a tiny random T5 encoder in place of T5-small.",
+ "family": "elf",
+ "losses": {
+  "model": {
+   "class": "ELFObjective",
+   "objective": "the case's own objective",
+   "padded": {
+    "generator_state_sha256": "52c2c5b81c3a6d4e19ca2a030cec7acdbe78c354387b6bd1eb8b2ff7850de9e6",
+    "loss": "0x1.890b2c0000000p+1",
+    "loss_decimal": 3.0706534385681152,
+    "metric_names": [
+     "decode_ce",
+     "velocity_mse"
+    ],
+    "metrics": {
+     "decode_ce": "0x1.10fcf00000000p+2",
+     "velocity_mse": "0x1.f5a5b80000000p-1"
+    },
+    "mode": "train"
+   },
+   "plain": {
+    "generator_state_sha256": "52c2c5b81c3a6d4e19ca2a030cec7acdbe78c354387b6bd1eb8b2ff7850de9e6",
+    "loss": "0x1.84bda80000000p+1",
+    "loss_decimal": 3.0370378494262695,
+    "metric_names": [
+     "decode_ce",
+     "velocity_mse"
+    ],
+    "metrics": {
+     "decode_ce": "0x1.0906260000000p+2",
+     "velocity_mse": "0x1.a881800000000p-1"
+    },
+    "mode": "train"
+   }
+  },
+  "padding_masked": {
+   "class": "ELFObjective",
+   "objective": "ELFObjective() (the class defaults: the denoiser gets the padding mask)",
+   "padded": {
+    "generator_state_sha256": "52c2c5b81c3a6d4e19ca2a030cec7acdbe78c354387b6bd1eb8b2ff7850de9e6",
+    "loss": "0x1.8924880000000p+1",
+    "loss_decimal": 3.071427345275879,
+    "metric_names": [
+     "decode_ce",
+     "velocity_mse"
+    ],
+    "metrics": {
+     "decode_ce": "0x1.1110de0000000p+2",
+     "velocity_mse": "0x1.f5a5b80000000p-1"
+    },
+    "mode": "train"
+   },
+   "plain": {
+    "generator_state_sha256": "52c2c5b81c3a6d4e19ca2a030cec7acdbe78c354387b6bd1eb8b2ff7850de9e6",
+    "loss": "0x1.84bda80000000p+1",
+    "loss_decimal": 3.0370378494262695,
+    "metric_names": [
+     "decode_ce",
+     "velocity_mse"
+    ],
+    "metrics": {
+     "decode_ce": "0x1.0906260000000p+2",
+     "velocity_mse": "0x1.a881800000000p-1"
+    },
+    "mode": "train"
+   }
+  }
+ },
+ "name": "elf",
+ "predict": {
+  "a": {
+   "none": [
+    "predict/a/state/attention_mask",
+    "predict/a/state/total_noise",
+    "predict/a/backbone/input/4",
+    "predict/a/denoiser/input/attention_mask",
+    "predict/a/denoiser/input/total_noise",
+    "predict/a/prediction/log_probs",
+    "predict/a/prediction/log_score"
+   ],
+   "predict/a/denoiser/input/class": "ELFState",
+   "predict/a/state/class": "ELFState"
+  },
+  "b": {
+   "none": [
+    "predict/b/state/total_noise",
+    "predict/b/denoiser/input/total_noise",
+    "predict/b/prediction/log_probs",
+    "predict/b/prediction/log_score"
+   ],
+   "predict/b/denoiser/input/class": "ELFState",
+   "predict/b/state/class": "ELFState"
+  },
+  "c": {
+   "none": [
+    "predict/c/state/attention_mask",
+    "predict/c/state/total_noise",
+    "predict/c/backbone/input/4",
+    "predict/c/denoiser/input/attention_mask",
+    "predict/c/denoiser/input/total_noise",
+    "predict/c/prediction/log_probs",
+    "predict/c/prediction/log_score"
+   ],
+   "predict/c/denoiser/input/class": "ELFState",
+   "predict/c/state/class": "ELFState"
+  }
+ },
+ "repr": "DiffusionLM(\n  (process): GaussianDiffusion(\n    (schedule): LinearGaussianSchedule(noise_scale=2.0)\n  )\n  (denoiser): ELFDenoiser(\n    (backbone): ELFBackbone(\n      (time_embedder): _ValueEmbedding(\n        (mlp): Sequential(\n          (0): Linear(in_features=256, out_features=32, bias=True)\n          (1): SiLU()\n          (2): Linear(in_features=32, out_features=32, bias=True)\n        )\n      )\n      (guidance_embedder): _ValueEmbedding(\n        (mlp): Sequential(\n          (0): Linear(in_features=256, out_features=32, bias=True)\n          (1): SiLU()\n          (2): Linear(in_features=32, out_features=32, bias=True)\n        )\n      )\n      (blocks): ModuleList(\n        (0-1): 2 x _Block(\n          (norm1): _RMSNorm()\n          (attn): _Attention(\n            (qkv): Linear(in_features=32, out_features=96, bias=True)\n            (q_norm): _RMSNorm()\n            (k_norm): _RMSNorm()\n            (proj): Linear(in_features=32, out_features=32, bias=True)\n          )\n          (norm2): _RMSNorm()\n          (mlp): _SwiGLU(\n            (w12): Linear(in_features=32, out_features=170, bias=True)\n            (w3): Linear(in_features=85, out_features=32, bias=True)\n          )\n        )\n      )\n    )\n    (self_cond_proj): Linear(in_features=32, out_features=16, bias=True)\n    (text_proj): _TextProjection(\n      (proj1): Linear(in_features=16, out_features=8, bias=False)\n      (proj2): Linear(in_features=8, out_features=32, bias=True)\n    )\n    (final_layer): _FinalLayer(\n      (norm): _RMSNorm()\n      (linear): Linear(in_features=32, out_features=16, bias=True)\n    )\n    (decode_proj): Linear(in_features=32, out_features=16, bias=True)\n  )\n  (parameterization): X0Prediction()\n  (objective): ELFObjective()\n  (representation): ELFRepresentation(\n    (encoder): T5EncoderModel(\n      (shared): Embedding(64, 16)\n      (encoder): T5Stack(\n        (embed_tokens): Embedding(64, 16)\n        (block): ModuleList(\n          (0): T5Block(\n            (layer): ModuleList(\n              (0): T5LayerSelfAttention(\n                (SelfAttention): T5Attention(\n                  (q): Linear(in_features=16, out_features=16, bias=False)\n                  (k): Linear(in_features=16, out_features=16, bias=False)\n                  (v): Linear(in_features=16, out_features=16, bias=False)\n                  (o): Linear(in_features=16, out_features=16, bias=False)\n                  (relative_attention_bias): Embedding(32, 4)\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n              (1): T5LayerFF(\n                (DenseReluDense): T5DenseActDense(\n                  (wi): Linear(in_features=16, out_features=32, bias=False)\n                  (wo): Linear(in_features=32, out_features=16, bias=False)\n                  (dropout): Dropout(p=0.0, inplace=False)\n                  (act): ReLU()\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n            )\n          )\n          (1): T5Block(\n            (layer): ModuleList(\n              (0): T5LayerSelfAttention(\n                (SelfAttention): T5Attention(\n                  (q): Linear(in_features=16, out_features=16, bias=False)\n                  (k): Linear(in_features=16, out_features=16, bias=False)\n                  (v): Linear(in_features=16, out_features=16, bias=False)\n                  (o): Linear(in_features=16, out_features=16, bias=False)\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n              (1): T5LayerFF(\n                (DenseReluDense): T5DenseActDense(\n                  (wi): Linear(in_features=16, out_features=32, bias=False)\n                  (wo): Linear(in_features=32, out_features=16, bias=False)\n                  (dropout): Dropout(p=0.0, inplace=False)\n                  (act): ReLU()\n                )\n                (layer_norm): T5LayerNorm()\n                (dropout): Dropout(p=0.0, inplace=False)\n              )\n            )\n          )\n        )\n        (final_layer_norm): T5LayerNorm()\n        (dropout): Dropout(p=0.0, inplace=False)\n      )\n    )\n    (unembedding): Linear(in_features=16, out_features=60, bias=True)\n  )\n)",
+ "representation": {
+  "class": "ELFRepresentation"
+ },
+ "samples": {
+  "elf_deterministic": {
+   "batch_size": 2,
+   "final_state_from": "representation.unembed",
+   "generator_state_sha256": "a8a4b9a7c588e7a5f3fb0905d51cb6b530285785d1614ad689f4e6371ffffe92",
+   "model_calls": 4,
+   "nfe": 4,
+   "sampler": "ELFSampler(3, gamma=0.0, guidance_scale=1.0)",
+   "seed": 5,
+   "seq_len": 16,
+   "tokens_sha256": "de598148e83d429ad5f2c8f0ee139cae09a7b684827021c0e3dd4a64b8414c0c"
+  },
+  "elf_preset": {
+   "batch_size": 2,
+   "final_state_from": "representation.unembed",
+   "generator_state_sha256": "1ab66df4729e20d43bc0ac516fffa1fdf556216a373a2d6cb09438b1c73079d9",
+   "model_calls": 5,
+   "nfe": 5,
+   "sampler": "elf_sampler(num_steps=4) (gamma 1.5, guidance scale 3.0)",
+   "seed": 5,
+   "seq_len": 16,
+   "tokens_sha256": "de598148e83d429ad5f2c8f0ee139cae09a7b684827021c0e3dd4a64b8414c0c"
+  }
+ },
+ "seeds": {
+  "global": 0,
+  "inputs": 46895,
+  "loss": 3,
+  "sample": 5,
+  "weights": 45895
+ },
+ "state_dict": [
+  [
+   "denoiser.backbone.time_tokens",
+   [
+    1,
+    4,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.guidance_tokens",
+   [
+    1,
+    4,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.mode_tokens",
+   [
+    1,
+    4,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.time_embedder.mlp.0.weight",
+   [
+    32,
+    256
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.time_embedder.mlp.0.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.time_embedder.mlp.2.weight",
+   [
+    32,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.time_embedder.mlp.2.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.guidance_embedder.mlp.0.weight",
+   [
+    32,
+    256
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.guidance_embedder.mlp.0.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.guidance_embedder.mlp.2.weight",
+   [
+    32,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.guidance_embedder.mlp.2.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.norm1.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn.qkv.weight",
+   [
+    96,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn.qkv.bias",
+   [
+    96
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn.q_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn.k_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn.proj.weight",
+   [
+    32,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.attn.proj.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.norm2.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.w12.weight",
+   [
+    170,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.w12.bias",
+   [
+    170
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.w3.weight",
+   [
+    32,
+    85
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.0.mlp.w3.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.norm1.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn.qkv.weight",
+   [
+    96,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn.qkv.bias",
+   [
+    96
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn.q_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn.k_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn.proj.weight",
+   [
+    32,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.attn.proj.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.norm2.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.w12.weight",
+   [
+    170,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.w12.bias",
+   [
+    170
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.w3.weight",
+   [
+    32,
+    85
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.backbone.blocks.1.mlp.w3.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.self_cond_proj.weight",
+   [
+    16,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.self_cond_proj.bias",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.text_proj.proj1.weight",
+   [
+    8,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.text_proj.proj2.weight",
+   [
+    32,
+    8
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.text_proj.proj2.bias",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.final_layer.norm.weight",
+   [
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.final_layer.linear.weight",
+   [
+    16,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.final_layer.linear.bias",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.decode_proj.weight",
+   [
+    16,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "denoiser.decode_proj.bias",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.shared.weight",
+   [
+    64,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.embed_tokens.weight",
+   [
+    64,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.0.SelfAttention.q.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.0.SelfAttention.k.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.0.SelfAttention.v.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.0.SelfAttention.o.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.0.SelfAttention.relative_attention_bias.weight",
+   [
+    32,
+    4
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.0.layer_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.1.DenseReluDense.wi.weight",
+   [
+    32,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.1.DenseReluDense.wo.weight",
+   [
+    16,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.0.layer.1.layer_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.0.SelfAttention.q.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.0.SelfAttention.k.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.0.SelfAttention.v.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.0.SelfAttention.o.weight",
+   [
+    16,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.0.layer_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.1.DenseReluDense.wi.weight",
+   [
+    32,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.1.DenseReluDense.wo.weight",
+   [
+    16,
+    32
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.block.1.layer.1.layer_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.encoder.encoder.final_layer_norm.weight",
+   [
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.unembedding.weight",
+   [
+    60,
+    16
+   ],
+   "float32"
+  ],
+  [
+   "representation.unembedding.bias",
+   [
+    60
+   ],
+   "float32"
+  ]
+ ],
+ "tensors": {
+  "batch/padded/attention_mask": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "batch/padded/input_ids": {
+   "dtype": "int64",
+   "sha256": "38f1fb4f91e157ffcf0f0e81c34946d356e4ee018cfebf75c59652b18f0cccfc",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "batch/plain/input_ids": {
+   "dtype": "int64",
+   "sha256": "e6052f8c0b9022c5dd99332b7ddb035f3b81b6f44056b72ecde9510976b97ca5",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "loss/model/padded/generator_next": {
+   "dtype": "float32",
+   "sha256": "7f303255e32be9b162a5767fff1c9e77bbaeb76031a3ee1c87becb48aac6713d",
+   "shape": [
+    8
+   ]
+  },
+  "loss/model/padded/loss": {
+   "dtype": "float32",
+   "sha256": "694dd139f54c8568e37fb9ff45aff3aa570c378d6f78c14625e7c04e42939cc1",
+   "shape": []
+  },
+  "loss/model/padded/metrics/decode_ce": {
+   "dtype": "float32",
+   "sha256": "97b4b85d0f579990b7542817acabca638e7a4b8cff8132e87ad2bf27a0fcd5e5",
+   "shape": []
+  },
+  "loss/model/padded/metrics/velocity_mse": {
+   "dtype": "float32",
+   "sha256": "17be56631f51904e0ee7357cbed0c43c361f5cf2f95a04174518832e0c794fa5",
+   "shape": []
+  },
+  "loss/model/plain/generator_next": {
+   "dtype": "float32",
+   "sha256": "7f303255e32be9b162a5767fff1c9e77bbaeb76031a3ee1c87becb48aac6713d",
+   "shape": [
+    8
+   ]
+  },
+  "loss/model/plain/loss": {
+   "dtype": "float32",
+   "sha256": "bc5203b241b5e81c0b75525e84a64a2da5feefc4efea5b1f2e19e637789ccd25",
+   "shape": []
+  },
+  "loss/model/plain/metrics/decode_ce": {
+   "dtype": "float32",
+   "sha256": "279a2529702117c689871d749e2f882ded3ab74e76592d3b0e79187317d3384b",
+   "shape": []
+  },
+  "loss/model/plain/metrics/velocity_mse": {
+   "dtype": "float32",
+   "sha256": "dcde1ca378e32dff230c638ee1fae6695c1cc46777104662780c761c9f28333d",
+   "shape": []
+  },
+  "loss/padding_masked/padded/generator_next": {
+   "dtype": "float32",
+   "sha256": "7f303255e32be9b162a5767fff1c9e77bbaeb76031a3ee1c87becb48aac6713d",
+   "shape": [
+    8
+   ]
+  },
+  "loss/padding_masked/padded/loss": {
+   "dtype": "float32",
+   "sha256": "cf25c4ae69a59cebbd4c8629a8882f352c63558cb6cc6414408a3e3cd6186d79",
+   "shape": []
+  },
+  "loss/padding_masked/padded/metrics/decode_ce": {
+   "dtype": "float32",
+   "sha256": "e208a674d4eed8ac6b77cfcaa70d8b81f5d7ca5623854bb31ca7bec88709c484",
+   "shape": []
+  },
+  "loss/padding_masked/padded/metrics/velocity_mse": {
+   "dtype": "float32",
+   "sha256": "17be56631f51904e0ee7357cbed0c43c361f5cf2f95a04174518832e0c794fa5",
+   "shape": []
+  },
+  "loss/padding_masked/plain/generator_next": {
+   "dtype": "float32",
+   "sha256": "7f303255e32be9b162a5767fff1c9e77bbaeb76031a3ee1c87becb48aac6713d",
+   "shape": [
+    8
+   ]
+  },
+  "loss/padding_masked/plain/loss": {
+   "dtype": "float32",
+   "sha256": "bc5203b241b5e81c0b75525e84a64a2da5feefc4efea5b1f2e19e637789ccd25",
+   "shape": []
+  },
+  "loss/padding_masked/plain/metrics/decode_ce": {
+   "dtype": "float32",
+   "sha256": "279a2529702117c689871d749e2f882ded3ab74e76592d3b0e79187317d3384b",
+   "shape": []
+  },
+  "loss/padding_masked/plain/metrics/velocity_mse": {
+   "dtype": "float32",
+   "sha256": "dcde1ca378e32dff230c638ee1fae6695c1cc46777104662780c761c9f28333d",
+   "shape": []
+  },
+  "predict/a/backbone/input/0": {
+   "dtype": "float32",
+   "sha256": "ed61a8b35e062fbe87e7223a070e57edbec26dc7da91ee068621c25cb661e15a",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/a/backbone/input/1": {
+   "dtype": "float32",
+   "sha256": "8da93accf47999be74dde05c1cee46e8b7d00b06d67f354f2df1ddccf0a4e5df",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/backbone/input/2": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/backbone/input/3": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/backbone/output": {
+   "dtype": "float32",
+   "sha256": "2c72d737d467ca04ed797bdd9744aa29eff4be49046c59f8c826d81828a137e5",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/a/denoiser/input/decode": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/denoiser/input/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/denoiser/input/self_condition": {
+   "dtype": "float32",
+   "sha256": "ac1bb03326ab12aaafbb2a11b6aa6439b4be811d0a8242892b538c905f826b19",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/a/denoiser/input/t": {
+   "dtype": "float32",
+   "sha256": "44a08c27861dc72e9c727461793b59e2fba15dec1bbcd51047f3fcc727999c62",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/denoiser/input/x": {
+   "dtype": "float32",
+   "sha256": "e6897c2f71057b8ee7e44b2e79582e5f58614442ab993ad13e5f5b8e18705bda",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/a/denoiser/output": {
+   "dtype": "float32",
+   "sha256": "6b640be6a7764938e344668dab4bb6f4b39cd2e294b3950631c23476fe3ee178",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/a/prediction/x0": {
+   "dtype": "float32",
+   "sha256": "6b640be6a7764938e344668dab4bb6f4b39cd2e294b3950631c23476fe3ee178",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/a/state/decode": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/state/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/state/self_condition": {
+   "dtype": "float32",
+   "sha256": "ac1bb03326ab12aaafbb2a11b6aa6439b4be811d0a8242892b538c905f826b19",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/a/state/t": {
+   "dtype": "float32",
+   "sha256": "44a08c27861dc72e9c727461793b59e2fba15dec1bbcd51047f3fcc727999c62",
+   "shape": [
+    3
+   ]
+  },
+  "predict/a/state/x": {
+   "dtype": "float32",
+   "sha256": "e6897c2f71057b8ee7e44b2e79582e5f58614442ab993ad13e5f5b8e18705bda",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/b/backbone/input/0": {
+   "dtype": "float32",
+   "sha256": "7e588376d4d5973ed7e4734a186d5106551412b2f759ed64f767f4b8075d07cd",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/b/backbone/input/1": {
+   "dtype": "float32",
+   "sha256": "4da5da9501c811b6ababffece7dbd625c9ae90d16b3449db671503a626532729",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/backbone/input/2": {
+   "dtype": "float32",
+   "sha256": "45a237f8d92fb998b3db7ac4d249a74bdd96e7a062334e65a4aea7373a663c5f",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/backbone/input/3": {
+   "dtype": "bool",
+   "sha256": "fb50dc0717ff266cf9baf82b1ce7a1c2ef6d9247859680b11a19fb7077f5f222",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/backbone/input/4": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/backbone/output": {
+   "dtype": "float32",
+   "sha256": "755c615d92d4657f3dfad1edcce470155cc54ffed53d6c214c0f5ba0fa45c967",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/b/denoiser/input/attention_mask": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/denoiser/input/decode": {
+   "dtype": "bool",
+   "sha256": "fb50dc0717ff266cf9baf82b1ce7a1c2ef6d9247859680b11a19fb7077f5f222",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/denoiser/input/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "45a237f8d92fb998b3db7ac4d249a74bdd96e7a062334e65a4aea7373a663c5f",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/denoiser/input/self_condition": {
+   "dtype": "float32",
+   "sha256": "beac5094acc4258f066f8e208d4ca0a8e1278061ab37184a80056aaa07bce1f8",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/b/denoiser/input/t": {
+   "dtype": "float32",
+   "sha256": "fa865968050959ab1a3999bd99874be3ad8be75f3aec76ee49fb7c9f2e6cb6f3",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/denoiser/input/x": {
+   "dtype": "float32",
+   "sha256": "075b95e8a10c635dae4e1a9e0ee7ff5906bea7af0fabbc1b609886f255e8d1f3",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/b/denoiser/output": {
+   "dtype": "float32",
+   "sha256": "b7d6de5e434034b459b005f4394b58408b4824286ba6869bbb41b38c0b39c1c9",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/b/prediction/x0": {
+   "dtype": "float32",
+   "sha256": "b7d6de5e434034b459b005f4394b58408b4824286ba6869bbb41b38c0b39c1c9",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/b/state/attention_mask": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "predict/b/state/decode": {
+   "dtype": "bool",
+   "sha256": "fb50dc0717ff266cf9baf82b1ce7a1c2ef6d9247859680b11a19fb7077f5f222",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/state/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "45a237f8d92fb998b3db7ac4d249a74bdd96e7a062334e65a4aea7373a663c5f",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/state/self_condition": {
+   "dtype": "float32",
+   "sha256": "beac5094acc4258f066f8e208d4ca0a8e1278061ab37184a80056aaa07bce1f8",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/b/state/t": {
+   "dtype": "float32",
+   "sha256": "fa865968050959ab1a3999bd99874be3ad8be75f3aec76ee49fb7c9f2e6cb6f3",
+   "shape": [
+    3
+   ]
+  },
+  "predict/b/state/x": {
+   "dtype": "float32",
+   "sha256": "075b95e8a10c635dae4e1a9e0ee7ff5906bea7af0fabbc1b609886f255e8d1f3",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/backbone/input/0": {
+   "dtype": "float32",
+   "sha256": "ed61a8b35e062fbe87e7223a070e57edbec26dc7da91ee068621c25cb661e15a",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/c/backbone/input/1": {
+   "dtype": "float32",
+   "sha256": "f5fb3bf0d1c2ea93d13d567fd307d3e54b347f44e63a926615e2dd7e0d4c85aa",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/backbone/input/2": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/backbone/input/3": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/backbone/output": {
+   "dtype": "float32",
+   "sha256": "b3117843a14b461ecda9d7ea7d0f69629d3a314c820c8298ef1baae0bd800dfa",
+   "shape": [
+    3,
+    16,
+    32
+   ]
+  },
+  "predict/c/denoiser/input/decode": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/self_condition": {
+   "dtype": "float32",
+   "sha256": "ac1bb03326ab12aaafbb2a11b6aa6439b4be811d0a8242892b538c905f826b19",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/denoiser/input/t": {
+   "dtype": "float32",
+   "sha256": "a828b5502ead57d982991f704ea0a8401d5b8ed9b9c03ce2030c14a4c5775f9b",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/denoiser/input/x": {
+   "dtype": "float32",
+   "sha256": "e6897c2f71057b8ee7e44b2e79582e5f58614442ab993ad13e5f5b8e18705bda",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/denoiser/output": {
+   "dtype": "float32",
+   "sha256": "47272c6ee6fbfa84ba65a4efbcaefe2fd9ae4b1b912bcecfe9d13cee87702681",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/prediction/x0": {
+   "dtype": "float32",
+   "sha256": "47272c6ee6fbfa84ba65a4efbcaefe2fd9ae4b1b912bcecfe9d13cee87702681",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/state/decode": {
+   "dtype": "bool",
+   "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/state/guidance_scale": {
+   "dtype": "float32",
+   "sha256": "ee4c3b0dda436909b4f8249509634e659bc0a8458ff0512053f2667e165c0955",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/state/self_condition": {
+   "dtype": "float32",
+   "sha256": "ac1bb03326ab12aaafbb2a11b6aa6439b4be811d0a8242892b538c905f826b19",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "predict/c/state/t": {
+   "dtype": "float32",
+   "sha256": "a828b5502ead57d982991f704ea0a8401d5b8ed9b9c03ce2030c14a4c5775f9b",
+   "shape": [
+    3
+   ]
+  },
+  "predict/c/state/x": {
+   "dtype": "float32",
+   "sha256": "e6897c2f71057b8ee7e44b2e79582e5f58614442ab993ad13e5f5b8e18705bda",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "representation/attention_mask": {
+   "dtype": "bool",
+   "sha256": "c4d266417a46ce43d961da9feb6776fb6f5dc31024e23ad2145e0a95808df2a0",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "representation/encode": {
+   "dtype": "float32",
+   "sha256": "dca28e6aee309123d16670539eb5f65110560e97d4e85aedabdf3be9d5e1d19e",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "representation/encode_masked": {
+   "dtype": "float32",
+   "sha256": "404bd2874f342d82ae50f2be255f6ff8c5004091eb35b39ed295f9a665bb5a1e",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "representation/input_ids": {
+   "dtype": "int64",
+   "sha256": "72f261177abf2264d724055bab8ba3c233f513acb12b338eaedc8d3d338b9aa4",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "representation/unembed": {
+   "dtype": "int64",
+   "sha256": "f86feec0a134357e8ca1d7ad9fd502bb1c9ae9aacdd9da6ccef2f05938d27969",
+   "shape": [
+    3,
+    16
+   ]
+  },
+  "representation/unembed_logits": {
+   "dtype": "float32",
+   "sha256": "158febb9a5d3c928aa4cccc5ba0b70e4e44b80eddcb9a10b5c540968a95a26d7",
+   "shape": [
+    3,
+    16,
+    60
+   ]
+  },
+  "representation/y": {
+   "dtype": "float32",
+   "sha256": "a6de8a4743faf9ef378693e83b30f51712feb39fbc35202b00c5e6298c239d0f",
+   "shape": [
+    3,
+    16,
+    16
+   ]
+  },
+  "sample/elf_deterministic/call_times": {
+   "dtype": "float32",
+   "sha256": "f6d58049a55610b8a23fef199fe0935afef1ca739b21b25a088707d8d68bea05",
+   "shape": [
+    4,
+    2
+   ]
+  },
+  "sample/elf_deterministic/final_state": {
+   "dtype": "float32",
+   "sha256": "33d8a025e9444e8d189d30083f483740b4f7a72eb7888a02ab656ddc61adf6ea",
+   "shape": [
+    2,
+    16,
+    16
+   ]
+  },
+  "sample/elf_deterministic/generator_next": {
+   "dtype": "float32",
+   "sha256": "f9ee31c56ec07ee8952d2ed8e300f948a173ebfd96011a6a93ccb6ee8fa55111",
+   "shape": [
+    8
+   ]
+  },
+  "sample/elf_deterministic/tokens": {
+   "dtype": "int64",
+   "sha256": "de598148e83d429ad5f2c8f0ee139cae09a7b684827021c0e3dd4a64b8414c0c",
+   "shape": [
+    2,
+    16
+   ]
+  },
+  "sample/elf_preset/call_times": {
+   "dtype": "float32",
+   "sha256": "0f91b3a5edbe83327f60185ff85b672178e29ab6257cf0f30a02780ac1db7cca",
+   "shape": [
+    5,
+    2
+   ]
+  },
+  "sample/elf_preset/final_state": {
+   "dtype": "float32",
+   "sha256": "623c7b9571fbbf896760ee8a689d4cacd5e14d22070b25cfaacccc8c719a8675",
+   "shape": [
+    2,
+    16,
+    16
+   ]
+  },
+  "sample/elf_preset/generator_next": {
+   "dtype": "float32",
+   "sha256": "08ccc32ffc32a04b7edb6d57a329612ccf83c2ead7171247e18ca4ff84e77aca",
+   "shape": [
+    8
+   ]
+  },
+  "sample/elf_preset/tokens": {
+   "dtype": "int64",
+   "sha256": "de598148e83d429ad5f2c8f0ee139cae09a7b684827021c0e3dd4a64b8414c0c",
+   "shape": [
+    2,
+    16
+   ]
+  }
+ },
+ "weights": "every parameter overwritten with 0.2 * N(0, 1) from torch.Generator().manual_seed(45895), in the order of named_parameters, after the model was built under torch.manual_seed(0)"
+}

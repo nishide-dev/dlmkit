@@ -51,3 +51,15 @@ LLaDA のネットワークのコードにはライセンスの記載が無い�
 | `louaaron/Score-Entropy-Discrete-Diffusion`(GitHub) | `0605786da5ccb5747545e26d66fdf477187598b6` | MIT | `losses.py`、`noise_lib.py`(一部) |
 | `google-research/google-research` の `d3pm/`(GitHub) | `90d8da31512e2945f3b4d3a04c02e4419333ad44` | Apache-2.0 | `d3pm/text/diffusion.py`(一部) |
 | `lillian039/ELF`(GitHub、枝 `pytorch_elf`) | `b29d8833609e9ab7f67cd9da39435ac5cea04837` | MIT | `src/train_step.py`、`src/modules/model.py` ほか |
+
+## 以前の実装との比較に使う公開の重み
+
+`tests/golden/published/manifest.json` は、以前の実装(v0.5.0)が次の公開の重みで計算した出力を記録する。重みと、出力のテンソルは、リポジトリに入れず、配布しない。マニフェストには、ファイルの出所と SHA-256、入力のトークン、出力の要約(argmax のトークン、いくつかの値、サンプルのトークン)だけを書く。ライセンスは、以前の実装が重みを読み込むときに確かめて記録したものである。T5-small だけは、この作業で確かめた。
+
+| 重み | ライセンス | 根拠 |
+|---|---|---|
+| `kuleshov-group/mdlm-owt`(`d0958fa`) | Apache-2.0 | Hub のモデルカードの `license` |
+| `louaaron/sedd-small`(`bf0d9f7`) | MIT | 重みのリポジトリにライセンスの記載が無く、配布元のプロジェクト(`louaaron/Score-Entropy-Discrete-Diffusion`)のライセンスに従うと所有者が判断した |
+| `kuleshov-group/sedd-noeos-owt`(`96e0118`) | Apache-2.0 | Hub のモデルカードの `license` |
+| `embedded-language-flows/ELF-B-owt-torch`(`146f841`) | MIT | 重みのリポジトリにライセンスの記載が無く、配布元のプロジェクト(`lillian039/ELF`)のライセンスに従うと所有者が判断した |
+| `google-t5/t5-small`(`df1b051`) | Apache-2.0 | Hub のモデルカードの `license`(2026 年 12 月に、Hub の API で、`main` の先頭が `df1b051` であることと合わせて確かめた) |

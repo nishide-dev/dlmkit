@@ -1,0 +1,2800 @@
+{
+ "environment": {
+  "deterministic_algorithms": true,
+  "device": "cpu",
+  "dlmkit_core": "0.5.0",
+  "dtype": "float32",
+  "legacy_commit": "b0ce3d40467efb9072f5d659728fcbd3796cb69a",
+  "legacy_tag": "v0.5.0",
+  "machine": "x86_64",
+  "numpy": "2.4.6",
+  "python": "3.11.17",
+  "safetensors": "0.8.0",
+  "threads": 1,
+  "torch": "2.15.0+cu132",
+  "transformers": "5.24.1"
+ },
+ "family": "published",
+ "format": 1,
+ "inputs": {
+  "batch": 3,
+  "length": 32,
+  "masks": "token models: row 0 masked where position % 6 == 2, row 1 entirely, row 2 at even positions; ELF: latent 2 * N(0, 1), rows 0-1 denoising and row 2 decoding, no self-condition, guidance scale 3",
+  "seed": 4000,
+  "times": [
+   "0x1.3333333333333p-2",
+   "0x1.999999999999ap-1"
+  ]
+ },
+ "models": {
+  "elf-b": {
+   "file": {
+    "bytes": 28525122,
+    "name": "elf-b.safetensors",
+    "sha256": "4071ad49c36fd5f521d1e832575c178bb2628704ebbdab47ea44e03f9c715166"
+   },
+   "note": "create_elf() with the T5-small encoder (google-t5/t5-small at revision df1b051c49625cf57a3d0d8d3863ed4d13564fe4) read by load_t5_encoder_weights, and the ELF-B checkpoint (entry ema_params1) read by load_elf_weights",
+   "predict": {
+    "t0": {
+     "none": [
+      "predict/t0/state/attention_mask",
+      "predict/t0/state/total_noise",
+      "predict/t0/backbone/input/4",
+      "predict/t0/denoiser/input/attention_mask",
+      "predict/t0/denoiser/input/total_noise",
+      "predict/t0/prediction/log_probs",
+      "predict/t0/prediction/log_score"
+     ],
+     "predict/t0/denoiser/input/class": "ELFState",
+     "predict/t0/state/class": "ELFState",
+     "summary": {
+      "argmax": [
+       [
+        3089,
+        4650,
+        187,
+        5302,
+        3751,
+        17103,
+        8963,
+        15362,
+        14662,
+        14662,
+        16326,
+        1374,
+        4911,
+        11018,
+        14662,
+        14662,
+        14539,
+        16326,
+        4164,
+        6761,
+        21603,
+        11122,
+        24783,
+        12733,
+        17564,
+        12600,
+        4895,
+        18583,
+        16889,
+        2176,
+        8437,
+        17875
+       ],
+       [
+        18912,
+        3481,
+        8437,
+        12676,
+        4650,
+        13133,
+        3256,
+        3005,
+        3481,
+        9773,
+        26841,
+        10109,
+        4650,
+        9128,
+        26841,
+        8437,
+        9377,
+        2496,
+        5394,
+        6820,
+        8237,
+        14662,
+        18583,
+        3165,
+        1489,
+        2234,
+        8437,
+        2644,
+        12946,
+        3573,
+        11248,
+        5041
+       ],
+       [
+        7260,
+        1164,
+        15899,
+        56,
+        1164,
+        1192,
+        2835,
+        7947,
+        5304,
+        3794,
+        3017,
+        165,
+        2458,
+        14491,
+        792,
+        8120,
+        6307,
+        4000,
+        13973,
+        1164,
+        8,
+        143,
+        19886,
+        13016,
+        3794,
+        11972,
+        18718,
+        17918,
+        5925,
+        14836,
+        17129,
+        5065
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.bd6bcc0000000p+0",
+       "0,2,13": "0x1.13fd300000000p-3",
+       "0,2,198": "-0x1.34a5100000000p-1",
+       "0,8,0": "-0x1.b240740000000p+0",
+       "0,8,13": "-0x1.05d7380000000p+0",
+       "0,8,198": "-0x1.33c6220000000p-3",
+       "1,0,0": "-0x1.c517960000000p+0",
+       "1,0,13": "0x1.d0f2f80000000p+0",
+       "1,0,198": "0x1.5089980000000p-3",
+       "1,31,0": "-0x1.bda9980000000p+0",
+       "1,31,13": "0x1.51c5c60000000p+0",
+       "1,31,198": "0x1.619c840000000p-1",
+       "2,3,0": "-0x1.daf0ee0000000p+1",
+       "2,3,13": "0x1.20875a0000000p+5",
+       "2,3,198": "-0x1.dba4c00000000p+0",
+       "2,4,0": "-0x1.d7f6cc0000000p+1",
+       "2,4,13": "0x1.76956e0000000p+4",
+       "2,4,198": "-0x1.576e2e0000000p+3"
+      }
+     },
+     "t": "0x1.3333340000000p-2"
+    },
+    "t1": {
+     "none": [
+      "predict/t1/state/attention_mask",
+      "predict/t1/state/total_noise",
+      "predict/t1/backbone/input/4",
+      "predict/t1/denoiser/input/attention_mask",
+      "predict/t1/denoiser/input/total_noise",
+      "predict/t1/prediction/log_probs",
+      "predict/t1/prediction/log_score"
+     ],
+     "predict/t1/denoiser/input/class": "ELFState",
+     "predict/t1/state/class": "ELFState",
+     "summary": {
+      "argmax": [
+       [
+        7072,
+        5535,
+        5695,
+        15487,
+        10402,
+        2638,
+        25471,
+        10305,
+        2456,
+        5979,
+        7965,
+        10305,
+        20695,
+        11482,
+        10460,
+        870,
+        11332,
+        1492,
+        8770,
+        4174,
+        187,
+        11191,
+        7965,
+        11465,
+        8285,
+        10305,
+        2456,
+        649,
+        8692,
+        9208,
+        1847,
+        5319
+       ],
+       [
+        9247,
+        15487,
+        8481,
+        8481,
+        2638,
+        8481,
+        5711,
+        8481,
+        8481,
+        4106,
+        4106,
+        5985,
+        8481,
+        8481,
+        8481,
+        8481,
+        6585,
+        3276,
+        5394,
+        776,
+        8481,
+        6585,
+        6585,
+        8481,
+        21170,
+        6571,
+        3196,
+        4752,
+        5394,
+        13668,
+        14527,
+        5394
+       ],
+       [
+        1853,
+        143,
+        13,
+        143,
+        143,
+        5024,
+        2418,
+        16,
+        19,
+        630,
+        223,
+        13,
+        7245,
+        7245,
+        14836,
+        630,
+        14836,
+        16,
+        7260,
+        9,
+        7245,
+        143,
+        5,
+        4483,
+        4483,
+        14836,
+        3794,
+        5065,
+        6774,
+        19,
+        879,
+        13
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.d227e00000000p+0",
+       "0,2,13": "-0x1.9dc5d60000000p+0",
+       "0,2,198": "0x1.1885c80000000p-1",
+       "0,8,0": "-0x1.c073560000000p+0",
+       "0,8,13": "-0x1.1fe3480000000p+0",
+       "0,8,198": "0x1.f5e9200000000p-4",
+       "1,0,0": "-0x1.a746e00000000p+0",
+       "1,0,13": "0x1.41a1c80000000p-2",
+       "1,0,198": "0x1.7208b00000000p-1",
+       "1,31,0": "-0x1.cd61120000000p+0",
+       "1,31,13": "0x1.761eb80000000p-1",
+       "1,31,198": "0x1.06c0ec0000000p+0",
+       "2,3,0": "-0x1.9ac6c00000000p+2",
+       "2,3,13": "0x1.e3f5140000000p+5",
+       "2,3,198": "-0x1.1bfa4a0000000p+4",
+       "2,4,0": "-0x1.7ad0da0000000p+2",
+       "2,4,13": "0x1.51ffa60000000p+6",
+       "2,4,198": "-0x1.26777a0000000p+2"
+      }
+     },
+     "t": "0x1.99999a0000000p-1"
+    }
+   },
+   "repository": "embedded-language-flows/ELF-B-owt-torch",
+   "revision": "146f84133c1389bfd4ef47f14ec7a955da22faa7",
+   "sample": {
+    "batch_size": 2,
+    "final_state_from": "representation.unembed",
+    "generator_state_sha256": "90d17ba28af3aec5aa114b6f43145d31668b2c82e0eec4dec09146c52b43e439",
+    "model_calls": 5,
+    "nfe": 5,
+    "sampler": "elf_sampler(num_steps=4) (gamma 1.5, guidance scale 3.0)",
+    "seed": 5,
+    "seq_len": 32,
+    "tokens": [
+     [
+      27,
+      11,
+      373,
+      118,
+      470,
+      14602,
+      91,
+      136,
+      10232,
+      3,
+      20317,
+      47,
+      6,
+      2492,
+      28,
+      17941,
+      7249,
+      5,
+      130,
+      1767,
+      1767,
+      5,
+      3021,
+      22834,
+      5,
+      100,
+      20043,
+      6,
+      59,
+      6,
+      17823,
+      17168
+     ],
+     [
+      499,
+      13,
+      1599,
+      10,
+      104,
+      126,
+      9632,
+      6,
+      479,
+      2924,
+      125,
+      19,
+      4355,
+      58,
+      15014,
+      39,
+      581,
+      7,
+      10,
+      3,
+      4044,
+      63,
+      19,
+      3,
+      4059,
+      5358,
+      1954,
+      106,
+      986,
+      23321,
+      8,
+      20265
+     ]
+    ],
+    "tokens_sha256": "491eab5581f47c187b458822a4135ae032a83ab1d80fc83793610c253300ce3e"
+   },
+   "source_files": {
+    "encoder": {
+     "bytes": 242043056,
+     "file": "model.safetensors",
+     "sha256": "bd944e5f1b3ad9b70dd9d00010a517059e19265671076b8b0a4a58d9491842bc"
+    },
+    "weights": {
+     "bytes": 836742776,
+     "file": "checkpoint_95085",
+     "sha256": "52c21bfb7f920e785e0e780645c411c94e4541af4cee8f85b6f555f826d4c283"
+    }
+   },
+   "tensors": {
+    "predict/t0/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "f1af6af3e26ac1fcf80e57c71ec19c755495f9632035f7d1338edfc2f54fc482",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "d6df51bc95c02dbbffb63bab802170482e2a7982f21fddbd52e71fd2abf017ff",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/backbone/input/2": {
+     "dtype": "float32",
+     "sha256": "e2dfce1e226913cd0e76fccbcdc6f157ad802d1d170f2f0ee53edc0f9159310f",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/backbone/input/3": {
+     "dtype": "bool",
+     "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/backbone/output": {
+     "dtype": "float32",
+     "sha256": "7c7c6152838c305415b4c600fc33382f3f608d25d22c7d8cda35063dde7606a0",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/denoiser/input/decode": {
+     "dtype": "bool",
+     "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/guidance_scale": {
+     "dtype": "float32",
+     "sha256": "e2dfce1e226913cd0e76fccbcdc6f157ad802d1d170f2f0ee53edc0f9159310f",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/self_condition": {
+     "dtype": "float32",
+     "sha256": "3381de4ca9f3a477f25989dfc8b744e7916046b7aa369f61a9a2f7dc0963ec9e",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t0/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/x": {
+     "dtype": "float32",
+     "sha256": "9413fba44921257b73c2c83a315317bca6e27016bca8f7a0c2ab2ea4bd7213da",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t0/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "173cfd85bddfe04e38375158defa4141658d7ee8d6fdaa44a263f2c8126d31bc",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t0/prediction/x0": {
+     "dtype": "float32",
+     "sha256": "173cfd85bddfe04e38375158defa4141658d7ee8d6fdaa44a263f2c8126d31bc",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t0/state/decode": {
+     "dtype": "bool",
+     "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/state/guidance_scale": {
+     "dtype": "float32",
+     "sha256": "e2dfce1e226913cd0e76fccbcdc6f157ad802d1d170f2f0ee53edc0f9159310f",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/state/self_condition": {
+     "dtype": "float32",
+     "sha256": "3381de4ca9f3a477f25989dfc8b744e7916046b7aa369f61a9a2f7dc0963ec9e",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t0/state/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/state/x": {
+     "dtype": "float32",
+     "sha256": "9413fba44921257b73c2c83a315317bca6e27016bca8f7a0c2ab2ea4bd7213da",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t0/unembed_logits": {
+     "dtype": "float32",
+     "sha256": "0d6434b441a13ee8072c845561113b67b51bb1623ec9d7e701b73aab1c95bc8a",
+     "shape": [
+      3,
+      32,
+      32100
+     ]
+    },
+    "predict/t1/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "f1af6af3e26ac1fcf80e57c71ec19c755495f9632035f7d1338edfc2f54fc482",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "80f323ed3a3529ad74b72f4a4b9db27156b70ccb83267478fa12b3f14719115e",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/backbone/input/2": {
+     "dtype": "float32",
+     "sha256": "e2dfce1e226913cd0e76fccbcdc6f157ad802d1d170f2f0ee53edc0f9159310f",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/backbone/input/3": {
+     "dtype": "bool",
+     "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/backbone/output": {
+     "dtype": "float32",
+     "sha256": "fa4a89ef650e6e7a8929a86150c56122be8c88fc54ac855175f8699faa35bb6c",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/denoiser/input/decode": {
+     "dtype": "bool",
+     "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/guidance_scale": {
+     "dtype": "float32",
+     "sha256": "e2dfce1e226913cd0e76fccbcdc6f157ad802d1d170f2f0ee53edc0f9159310f",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/self_condition": {
+     "dtype": "float32",
+     "sha256": "3381de4ca9f3a477f25989dfc8b744e7916046b7aa369f61a9a2f7dc0963ec9e",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t1/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/x": {
+     "dtype": "float32",
+     "sha256": "9413fba44921257b73c2c83a315317bca6e27016bca8f7a0c2ab2ea4bd7213da",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t1/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "8c74744686e3d091200782f531d43a442a4d6b5f6e21839d751d6e4f3b45e897",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t1/prediction/x0": {
+     "dtype": "float32",
+     "sha256": "8c74744686e3d091200782f531d43a442a4d6b5f6e21839d751d6e4f3b45e897",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t1/state/decode": {
+     "dtype": "bool",
+     "sha256": "cf7605ed1bc735f6c825554154627467e1cac9df54cee8699218ed434603c568",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/state/guidance_scale": {
+     "dtype": "float32",
+     "sha256": "e2dfce1e226913cd0e76fccbcdc6f157ad802d1d170f2f0ee53edc0f9159310f",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/state/self_condition": {
+     "dtype": "float32",
+     "sha256": "3381de4ca9f3a477f25989dfc8b744e7916046b7aa369f61a9a2f7dc0963ec9e",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t1/state/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/state/x": {
+     "dtype": "float32",
+     "sha256": "9413fba44921257b73c2c83a315317bca6e27016bca8f7a0c2ab2ea4bd7213da",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "predict/t1/unembed_logits": {
+     "dtype": "float32",
+     "sha256": "ea7fc55af35469a8d7289d501bb7415cc54da4c6227a009f1c918ab97190a1ef",
+     "shape": [
+      3,
+      32,
+      32100
+     ]
+    },
+    "representation/attention_mask": {
+     "dtype": "bool",
+     "sha256": "f08a7cb87bafd2b5fc1028b8188e58bfdf0ed34cd6419906c8afd6c265d52f68",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "representation/encode_masked": {
+     "dtype": "float32",
+     "sha256": "17281677038e24bb8431283946177e0876822bf5986eeb9b6e6b44047b6aee44",
+     "shape": [
+      3,
+      32,
+      512
+     ]
+    },
+    "representation/input_ids": {
+     "dtype": "int64",
+     "sha256": "40d5bb471ba3bd34a1b40bb5bdf9f265e8f370cef212e4722dfc0ffb756897aa",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "sample/call_times": {
+     "dtype": "float32",
+     "sha256": "0f91b3a5edbe83327f60185ff85b672178e29ab6257cf0f30a02780ac1db7cca",
+     "shape": [
+      5,
+      2
+     ]
+    },
+    "sample/final_state": {
+     "dtype": "float32",
+     "sha256": "f89c10381171c32255fe592f4ca7cf6044d7e3611136c3b939bfcb3cbe4dec77",
+     "shape": [
+      2,
+      32,
+      512
+     ]
+    },
+    "sample/generator_next": {
+     "dtype": "float32",
+     "sha256": "ad8c2f79e499e424c44b38e5e47fcfd0f58294739cd1f2eda659251200dd38b5",
+     "shape": [
+      8
+     ]
+    },
+    "sample/tokens": {
+     "dtype": "int64",
+     "sha256": "491eab5581f47c187b458822a4135ae032a83ab1d80fc83793610c253300ce3e",
+     "shape": [
+      2,
+      32
+     ]
+    }
+   }
+  },
+  "mdlm-owt": {
+   "file": {
+    "bytes": 78381584,
+    "name": "mdlm-owt.safetensors",
+    "sha256": "56d079097f363cb01c97938daf323d821621bbbcb48f2a47b002c71d8763ed2e"
+   },
+   "input_ids": [
+    [
+     46417,
+     11679,
+     50257,
+     19601,
+     28740,
+     33667,
+     4094,
+     11324,
+     50257,
+     44864,
+     31002,
+     27464,
+     47973,
+     18311,
+     50257,
+     29509,
+     15765,
+     15563,
+     43447,
+     4753,
+     50257,
+     24042,
+     7714,
+     2751,
+     37084,
+     7962,
+     50257,
+     3472,
+     24177,
+     35450,
+     44902,
+     33931
+    ],
+    [
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257
+    ],
+    [
+     50257,
+     46581,
+     50257,
+     18212,
+     50257,
+     9003,
+     50257,
+     33616,
+     50257,
+     7450,
+     50257,
+     23471,
+     50257,
+     37500,
+     50257,
+     19027,
+     50257,
+     8828,
+     50257,
+     43509,
+     50257,
+     9140,
+     50257,
+     7180,
+     50257,
+     41551,
+     50257,
+     24976,
+     50257,
+     35118,
+     50257,
+     43419
+    ]
+   ],
+   "note": "loaded with the earlier recipe's load_mdlm_owt",
+   "predict": {
+    "t0": {
+     "none": [
+      "predict/t0/state/attention_mask",
+      "predict/t0/state/total_noise",
+      "predict/t0/backbone/input/2",
+      "predict/t0/denoiser/input/attention_mask",
+      "predict/t0/denoiser/input/total_noise",
+      "predict/t0/prediction/x0",
+      "predict/t0/prediction/log_score"
+     ],
+     "predict/t0/denoiser/input/class": "DiffusionState",
+     "predict/t0/state/class": "DiffusionState",
+     "summary": {
+      "argmax": [
+       [
+        46417,
+        11679,
+        287,
+        19601,
+        28740,
+        33667,
+        4094,
+        11324,
+        278,
+        44864,
+        31002,
+        27464,
+        47973,
+        18311,
+        18311,
+        29509,
+        15765,
+        15563,
+        43447,
+        4753,
+        41453,
+        24042,
+        7714,
+        2751,
+        37084,
+        7962,
+        7962,
+        3472,
+        24177,
+        35450,
+        44902,
+        33931
+       ],
+       [
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262
+       ],
+       [
+        50256,
+        46581,
+        23415,
+        18212,
+        422,
+        9003,
+        60,
+        33616,
+        263,
+        7450,
+        494,
+        23471,
+        685,
+        37500,
+        67,
+        19027,
+        60,
+        8828,
+        1303,
+        43509,
+        1925,
+        9140,
+        1664,
+        7180,
+        11094,
+        41551,
+        329,
+        24976,
+        502,
+        35118,
+        35118,
+        43419
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.3fe5ea0000000p+3",
+       "0,2,13": "-0x1.0752140000000p+3",
+       "0,2,198": "-0x1.02cc3e0000000p+3",
+       "0,2,50256": "-0x1.472ae00000000p+3",
+       "0,8,0": "-0x1.28ca4c0000000p+3",
+       "0,8,13": "-0x1.a5b90c0000000p+2",
+       "0,8,198": "-0x1.0439ac0000000p+3",
+       "0,8,50256": "-0x1.7d6fa00000000p+3",
+       "1,0,0": "-0x1.d1abda0000000p+2",
+       "1,0,13": "-0x1.aee4140000000p+1",
+       "1,0,198": "-0x1.b02d640000000p+1",
+       "1,0,50256": "-0x1.8d37e20000000p+2",
+       "1,31,0": "-0x1.d1abd80000000p+2",
+       "1,31,13": "-0x1.aee40a0000000p+1",
+       "1,31,198": "-0x1.b02d6a0000000p+1",
+       "1,31,50256": "-0x1.8d37d80000000p+2",
+       "2,3,0": "-inf",
+       "2,3,13": "-inf",
+       "2,3,198": "-inf",
+       "2,3,50256": "-inf",
+       "2,4,0": "-0x1.be5ec40000000p+3",
+       "2,4,13": "-0x1.3943340000000p+3",
+       "2,4,198": "-0x1.750d780000000p+3",
+       "2,4,50256": "-0x1.d652340000000p+3"
+      }
+     },
+     "t": "0x1.3333340000000p-2"
+    },
+    "t1": {
+     "none": [
+      "predict/t1/state/attention_mask",
+      "predict/t1/state/total_noise",
+      "predict/t1/backbone/input/2",
+      "predict/t1/denoiser/input/attention_mask",
+      "predict/t1/denoiser/input/total_noise",
+      "predict/t1/prediction/x0",
+      "predict/t1/prediction/log_score"
+     ],
+     "predict/t1/denoiser/input/class": "DiffusionState",
+     "predict/t1/state/class": "DiffusionState",
+     "summary": {
+      "argmax": [
+       [
+        46417,
+        11679,
+        287,
+        19601,
+        28740,
+        33667,
+        4094,
+        11324,
+        278,
+        44864,
+        31002,
+        27464,
+        47973,
+        18311,
+        18311,
+        29509,
+        15765,
+        15563,
+        43447,
+        4753,
+        41453,
+        24042,
+        7714,
+        2751,
+        37084,
+        7962,
+        7962,
+        3472,
+        24177,
+        35450,
+        44902,
+        33931
+       ],
+       [
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262,
+        262
+       ],
+       [
+        50256,
+        46581,
+        23415,
+        18212,
+        422,
+        9003,
+        60,
+        33616,
+        263,
+        7450,
+        494,
+        23471,
+        685,
+        37500,
+        67,
+        19027,
+        60,
+        8828,
+        1303,
+        43509,
+        1925,
+        9140,
+        1664,
+        7180,
+        11094,
+        41551,
+        329,
+        24976,
+        502,
+        35118,
+        35118,
+        43419
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.3fe5ea0000000p+3",
+       "0,2,13": "-0x1.0752140000000p+3",
+       "0,2,198": "-0x1.02cc3e0000000p+3",
+       "0,2,50256": "-0x1.472ae00000000p+3",
+       "0,8,0": "-0x1.28ca4c0000000p+3",
+       "0,8,13": "-0x1.a5b90c0000000p+2",
+       "0,8,198": "-0x1.0439ac0000000p+3",
+       "0,8,50256": "-0x1.7d6fa00000000p+3",
+       "1,0,0": "-0x1.d1abda0000000p+2",
+       "1,0,13": "-0x1.aee4140000000p+1",
+       "1,0,198": "-0x1.b02d640000000p+1",
+       "1,0,50256": "-0x1.8d37e20000000p+2",
+       "1,31,0": "-0x1.d1abd80000000p+2",
+       "1,31,13": "-0x1.aee40a0000000p+1",
+       "1,31,198": "-0x1.b02d6a0000000p+1",
+       "1,31,50256": "-0x1.8d37d80000000p+2",
+       "2,3,0": "-inf",
+       "2,3,13": "-inf",
+       "2,3,198": "-inf",
+       "2,3,50256": "-inf",
+       "2,4,0": "-0x1.be5ec40000000p+3",
+       "2,4,13": "-0x1.3943340000000p+3",
+       "2,4,198": "-0x1.750d780000000p+3",
+       "2,4,50256": "-0x1.d652340000000p+3"
+      }
+     },
+     "t": "0x1.99999a0000000p-1"
+    }
+   },
+   "repository": "kuleshov-group/mdlm-owt",
+   "revision": "d0958fa851335ece6c15260ce0025f030673c0fb",
+   "sample": {
+    "batch_size": 2,
+    "generator_state_sha256": "4225a8909c42769bd26298a61dd3b769b3fcb5a121f72a56262572aa2c31aa74",
+    "model_calls": 5,
+    "nfe": 5,
+    "sampler": "mdlm_sampler(num_steps=4)",
+    "seed": 5,
+    "seq_len": 32,
+    "tokens": [
+     [
+      355,
+      262,
+      5093,
+      39042,
+      15321,
+      39042,
+      14320,
+      5348,
+      290,
+      262,
+      5021,
+      12,
+      20158,
+      5780,
+      17461,
+      2677,
+      7504,
+      1498,
+      290,
+      4684,
+      770,
+      4205,
+      318,
+      257,
+      1105,
+      12,
+      12239,
+      11,
+      1467,
+      1467,
+      352,
+      513
+     ],
+     [
+      706,
+      1549,
+      12,
+      67,
+      1312,
+      6,
+      77,
+      366,
+      831,
+      86,
+      1,
+      510,
+      284,
+      352,
+      25192,
+      2666,
+      12,
+      1659,
+      12,
+      64,
+      12,
+      1941,
+      12,
+      437,
+      12,
+      1659,
+      12,
+      505,
+      12,
+      1941,
+      3436,
+      11
+     ]
+    ],
+    "tokens_sha256": "29a709eaaa1f0111e0a87dfd849c545a07ffefb1453383a0ecf1e651eccec09f"
+   },
+   "source_files": {
+    "config": {
+     "bytes": 489,
+     "file": "config.json",
+     "sha256": "605429edee54b28322b94c3a018982ddb74bf94e3bf15f4ae7d5fbc73613138c"
+    },
+    "weights": {
+     "bytes": 678522728,
+     "file": "model.safetensors",
+     "sha256": "47149e73f7552f39ea9776dbe74d925d25237bcf2ed2e2ec03cdff9d51c82aa4"
+    }
+   },
+   "tensors": {
+    "predict/t0/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "49e29e05df87b56ed9ad55dbd54422a8f3132db53a9e931016505b70df79c26a",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/backbone/output": {
+     "dtype": "float32",
+     "sha256": "f0988f6d283de4bb118e72100cfd3dbc530520c0956cad6e9a048c3f325d33c6",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t0/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "c5b8d2ad8f34c84189db43f9af4f178c93282ead3c5635ee9a87d781c53610f1",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t0/prediction/log_probs": {
+     "dtype": "float32",
+     "sha256": "cfa718162047e212cbcc2e2d9a7319152edd16670bc9c82481ff61388afacf63",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t0/state/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/state/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t1/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "49e29e05df87b56ed9ad55dbd54422a8f3132db53a9e931016505b70df79c26a",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/backbone/output": {
+     "dtype": "float32",
+     "sha256": "f0988f6d283de4bb118e72100cfd3dbc530520c0956cad6e9a048c3f325d33c6",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t1/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "c5b8d2ad8f34c84189db43f9af4f178c93282ead3c5635ee9a87d781c53610f1",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t1/prediction/log_probs": {
+     "dtype": "float32",
+     "sha256": "cfa718162047e212cbcc2e2d9a7319152edd16670bc9c82481ff61388afacf63",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t1/state/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/state/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "sample/call_times": {
+     "dtype": "float32",
+     "sha256": "94a31c4952fa45476bf111e18a05eff3e33809d68c647621fa740ba944c09d0b",
+     "shape": [
+      5,
+      2
+     ]
+    },
+    "sample/generator_next": {
+     "dtype": "float32",
+     "sha256": "7cc2db4eaec433beaabeceaad9a0bedd52dd4d9e6f0e201a45f89c00dcaad609",
+     "shape": [
+      8
+     ]
+    },
+    "sample/tokens": {
+     "dtype": "int64",
+     "sha256": "29a709eaaa1f0111e0a87dfd849c545a07ffefb1453383a0ecf1e651eccec09f",
+     "shape": [
+      2,
+      32
+     ]
+    }
+   }
+  },
+  "sedd-noeos-owt": {
+   "file": {
+    "bytes": 78381808,
+    "name": "sedd-noeos-owt.safetensors",
+    "sha256": "3c0db6b4a345c4e97fff6e4d1832f9d660d411416784ac9922c436806eef6f85"
+   },
+   "input_ids": [
+    [
+     46417,
+     11679,
+     50257,
+     19601,
+     28740,
+     33667,
+     4094,
+     11324,
+     50257,
+     44864,
+     31002,
+     27464,
+     47973,
+     18311,
+     50257,
+     29509,
+     15765,
+     15563,
+     43447,
+     4753,
+     50257,
+     24042,
+     7714,
+     2751,
+     37084,
+     7962,
+     50257,
+     3472,
+     24177,
+     35450,
+     44902,
+     33931
+    ],
+    [
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257
+    ],
+    [
+     50257,
+     46581,
+     50257,
+     18212,
+     50257,
+     9003,
+     50257,
+     33616,
+     50257,
+     7450,
+     50257,
+     23471,
+     50257,
+     37500,
+     50257,
+     19027,
+     50257,
+     8828,
+     50257,
+     43509,
+     50257,
+     9140,
+     50257,
+     7180,
+     50257,
+     41551,
+     50257,
+     24976,
+     50257,
+     35118,
+     50257,
+     43419
+    ]
+   ],
+   "note": "loaded with the earlier recipe's load_sedd_noeos_owt",
+   "predict": {
+    "t0": {
+     "none": [
+      "predict/t0/state/attention_mask",
+      "predict/t0/state/total_noise",
+      "predict/t0/backbone/input/2",
+      "predict/t0/denoiser/input/attention_mask",
+      "predict/t0/prediction/log_probs",
+      "predict/t0/prediction/x0"
+     ],
+     "predict/t0/denoiser/input/class": "DiffusionState",
+     "predict/t0/state/class": "DiffusionState",
+     "summary": {
+      "argmax": [
+       [
+        46417,
+        11679,
+        50257,
+        19601,
+        28740,
+        33667,
+        4094,
+        11324,
+        50257,
+        44864,
+        31002,
+        27464,
+        47973,
+        18311,
+        50257,
+        29509,
+        15765,
+        15563,
+        43447,
+        4753,
+        50257,
+        24042,
+        7714,
+        2751,
+        37084,
+        7962,
+        50257,
+        3472,
+        24177,
+        35450,
+        44902,
+        33931
+       ],
+       [
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257
+       ],
+       [
+        50257,
+        46581,
+        50257,
+        18212,
+        50257,
+        9003,
+        50257,
+        33616,
+        50257,
+        7450,
+        50257,
+        23471,
+        50257,
+        37500,
+        50257,
+        19027,
+        50257,
+        8828,
+        50257,
+        43509,
+        1925,
+        9140,
+        50257,
+        7180,
+        50257,
+        41551,
+        50257,
+        24976,
+        50257,
+        35118,
+        50257,
+        43419
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.a6e30c0000000p+2",
+       "0,2,13": "-0x1.9bcd780000000p+2",
+       "0,2,198": "-0x1.42edfe0000000p+3",
+       "0,2,50256": "-0x1.77a9800000000p+4",
+       "0,8,0": "-0x1.c5bcca0000000p+2",
+       "0,8,13": "-0x1.7915780000000p+2",
+       "0,8,198": "-0x1.4202f00000000p+3",
+       "0,8,50256": "-0x1.1e3db40000000p+4",
+       "1,0,0": "-0x1.9d791a0000000p+2",
+       "1,0,13": "-0x1.619cec0000000p+1",
+       "1,0,198": "-0x1.0575180000000p+1",
+       "1,0,50256": "-0x1.4406320000000p+4",
+       "1,31,0": "-0x1.9d791c0000000p+2",
+       "1,31,13": "-0x1.619cf00000000p+1",
+       "1,31,198": "-0x1.05751c0000000p+1",
+       "1,31,50256": "-0x1.4406300000000p+4",
+       "2,3,0": "-inf",
+       "2,3,13": "-inf",
+       "2,3,198": "-inf",
+       "2,3,50256": "-inf",
+       "2,4,0": "-0x1.652a400000000p+3",
+       "2,4,13": "-0x1.60e4f40000000p+3",
+       "2,4,198": "-0x1.51f9900000000p+3",
+       "2,4,50256": "-0x1.aea2c80000000p+4"
+      }
+     },
+     "t": "0x1.3333340000000p-2"
+    },
+    "t1": {
+     "none": [
+      "predict/t1/state/attention_mask",
+      "predict/t1/state/total_noise",
+      "predict/t1/backbone/input/2",
+      "predict/t1/denoiser/input/attention_mask",
+      "predict/t1/prediction/log_probs",
+      "predict/t1/prediction/x0"
+     ],
+     "predict/t1/denoiser/input/class": "DiffusionState",
+     "predict/t1/state/class": "DiffusionState",
+     "summary": {
+      "argmax": [
+       [
+        46417,
+        11679,
+        50257,
+        19601,
+        28740,
+        33667,
+        4094,
+        11324,
+        50257,
+        44864,
+        31002,
+        27464,
+        47973,
+        18311,
+        50257,
+        29509,
+        15765,
+        15563,
+        43447,
+        4753,
+        50257,
+        24042,
+        7714,
+        2751,
+        37084,
+        7962,
+        50257,
+        3472,
+        24177,
+        35450,
+        44902,
+        33931
+       ],
+       [
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257
+       ],
+       [
+        50257,
+        46581,
+        50257,
+        18212,
+        50257,
+        9003,
+        50257,
+        33616,
+        50257,
+        7450,
+        50257,
+        23471,
+        50257,
+        37500,
+        50257,
+        19027,
+        50257,
+        8828,
+        50257,
+        43509,
+        50257,
+        9140,
+        50257,
+        7180,
+        50257,
+        41551,
+        50257,
+        24976,
+        50257,
+        35118,
+        50257,
+        43419
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.2494140000000p+3",
+       "0,2,13": "-0x1.24fee40000000p+3",
+       "0,2,198": "-0x1.8dd5860000000p+3",
+       "0,2,50256": "-0x1.9eebe00000000p+4",
+       "0,8,0": "-0x1.01d6240000000p+3",
+       "0,8,13": "-0x1.e204480000000p+2",
+       "0,8,198": "-0x1.7075340000000p+3",
+       "0,8,50256": "-0x1.50830c0000000p+4",
+       "1,0,0": "-0x1.1373f20000000p+3",
+       "1,0,13": "-0x1.369ad20000000p+2",
+       "1,0,198": "-0x1.2e48a80000000p+2",
+       "1,0,50256": "-0x1.74c5a40000000p+4",
+       "1,31,0": "-0x1.1373f20000000p+3",
+       "1,31,13": "-0x1.369ad40000000p+2",
+       "1,31,198": "-0x1.2e48aa0000000p+2",
+       "1,31,50256": "-0x1.74c5a40000000p+4",
+       "2,3,0": "-inf",
+       "2,3,13": "-inf",
+       "2,3,198": "-inf",
+       "2,3,50256": "-inf",
+       "2,4,0": "-0x1.9335060000000p+3",
+       "2,4,13": "-0x1.835c980000000p+3",
+       "2,4,198": "-0x1.87bf780000000p+3",
+       "2,4,50256": "-0x1.d23c940000000p+4"
+      }
+     },
+     "t": "0x1.99999a0000000p-1"
+    }
+   },
+   "repository": "kuleshov-group/sedd-noeos-owt",
+   "revision": "96e01180f8b5eb37515bc052911f0c05dd7e54f4",
+   "sample": {
+    "batch_size": 2,
+    "generator_state_sha256": "6b5b695d16386de016e43bc0a98a71d35ea925db5df20d93514d76f106d40ec8",
+    "model_calls": 5,
+    "nfe": 5,
+    "sampler": "sedd_sampler('noeos', num_steps=4)",
+    "seed": 5,
+    "seq_len": 32,
+    "tokens": [
+     [
+      477,
+      262,
+      6706,
+      577,
+      2242,
+      625,
+      251,
+      319,
+      290,
+      319,
+      13,
+      198,
+      198,
+      43468,
+      395,
+      4484,
+      7504,
+      1498,
+      284,
+      42145,
+      770,
+      318,
+      407,
+      314,
+      6405,
+      777,
+      40587,
+      40587,
+      40587,
+      40587,
+      11238,
+      4197
+     ],
+     [
+      3834,
+      11374,
+      41379,
+      11763,
+      13,
+      422,
+      1160,
+      82,
+      12,
+      18403,
+      286,
+      20572,
+      14,
+      35782,
+      5535,
+      3530,
+      422,
+      720,
+      17,
+      13,
+      4059,
+      1577,
+      13,
+      284,
+      12984,
+      82,
+      12,
+      18403,
+      286,
+      3834,
+      16864,
+      41379
+     ]
+    ],
+    "tokens_sha256": "4fa1bbf1c745f87afa6779da3db969117588d31ab369fd78aed09e53a6f5214b"
+   },
+   "source_files": {
+    "config": {
+     "bytes": 684,
+     "file": "config.json",
+     "sha256": "77a66a47998cf97fd8deb00d57425706a56656ef69df6bcc496c965f0fb958f7"
+    },
+    "weights": {
+     "bytes": 678522896,
+     "file": "model.safetensors",
+     "sha256": "86e7d46b80e20feafd5d75b303cf1ad305b02aba4c4a4a8ad8cdf847a53169db"
+    }
+   },
+   "tensors": {
+    "predict/t0/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "e3bc01222d903692a3817743be39930c911b95d23366a5c3eaacaa08656ef3a1",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "5af4c505c649663b623a2bb3678f30eae1f33b6699f00ecc08454e9c852a75f9",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/backbone/output": {
+     "dtype": "float32",
+     "sha256": "aac751f7a87f4c6d39629f0e86da06f33de1853f99a30a0e5606f6ecd86ad289",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/total_noise": {
+     "dtype": "float32",
+     "sha256": "5af4c505c649663b623a2bb3678f30eae1f33b6699f00ecc08454e9c852a75f9",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t0/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "5a5cc3dba557d8b7b927a908fc0ad7e9b036e536400e4074378d648c23f5b819",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t0/prediction/log_score": {
+     "dtype": "float32",
+     "sha256": "e53f632596f09dfee3aa2cdef4406ff8a0eace0f5602e1bcade0c8196f238961",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t0/state/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/state/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t1/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "e3bc01222d903692a3817743be39930c911b95d23366a5c3eaacaa08656ef3a1",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "3123711ac10c49d204fdf46bdc795703821b0737b26e9a3f4419b8d7e678a051",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/backbone/output": {
+     "dtype": "float32",
+     "sha256": "8416c674650654821cd0f56a42269a3467f384c46a1fdddba89b4f1488a7e575",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/total_noise": {
+     "dtype": "float32",
+     "sha256": "3123711ac10c49d204fdf46bdc795703821b0737b26e9a3f4419b8d7e678a051",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t1/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "03190b67bcbc8d3265173fec10e24d196dddd06ba3f482a74e256185bb816bd4",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t1/prediction/log_score": {
+     "dtype": "float32",
+     "sha256": "7ece7093c470c1e492f588ac141b2824694a52eb8274e3996ff648d75b2727ad",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t1/state/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/state/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "sample/call_times": {
+     "dtype": "float32",
+     "sha256": "94a31c4952fa45476bf111e18a05eff3e33809d68c647621fa740ba944c09d0b",
+     "shape": [
+      5,
+      2
+     ]
+    },
+    "sample/generator_next": {
+     "dtype": "float32",
+     "sha256": "ecd76265b2ed3af55037d4d7c08e497b5044b7e1f25ccc6581c8e5c0a56054e9",
+     "shape": [
+      8
+     ]
+    },
+    "sample/tokens": {
+     "dtype": "int64",
+     "sha256": "4fa1bbf1c745f87afa6779da3db969117588d31ab369fd78aed09e53a6f5214b",
+     "shape": [
+      2,
+      32
+     ]
+    }
+   }
+  },
+  "sedd-small": {
+   "file": {
+    "bytes": 78381808,
+    "name": "sedd-small.safetensors",
+    "sha256": "f9ccd576444319ff21f5439ba5491aa7c2ca278e2ac499d1d38b73895556faec"
+   },
+   "input_ids": [
+    [
+     46417,
+     11679,
+     50257,
+     19601,
+     28740,
+     33667,
+     4094,
+     11324,
+     50257,
+     44864,
+     31002,
+     27464,
+     47973,
+     18311,
+     50257,
+     29509,
+     15765,
+     15563,
+     43447,
+     4753,
+     50257,
+     24042,
+     7714,
+     2751,
+     37084,
+     7962,
+     50257,
+     3472,
+     24177,
+     35450,
+     44902,
+     33931
+    ],
+    [
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257,
+     50257
+    ],
+    [
+     50257,
+     46581,
+     50257,
+     18212,
+     50257,
+     9003,
+     50257,
+     33616,
+     50257,
+     7450,
+     50257,
+     23471,
+     50257,
+     37500,
+     50257,
+     19027,
+     50257,
+     8828,
+     50257,
+     43509,
+     50257,
+     9140,
+     50257,
+     7180,
+     50257,
+     41551,
+     50257,
+     24976,
+     50257,
+     35118,
+     50257,
+     43419
+    ]
+   ],
+   "note": "loaded with the earlier recipe's load_sedd_small (restricted torch.load after the acceptance stages)",
+   "predict": {
+    "t0": {
+     "none": [
+      "predict/t0/state/attention_mask",
+      "predict/t0/state/total_noise",
+      "predict/t0/backbone/input/2",
+      "predict/t0/denoiser/input/attention_mask",
+      "predict/t0/prediction/log_probs",
+      "predict/t0/prediction/x0"
+     ],
+     "predict/t0/denoiser/input/class": "DiffusionState",
+     "predict/t0/state/class": "DiffusionState",
+     "summary": {
+      "argmax": [
+       [
+        46417,
+        11679,
+        351,
+        19601,
+        28740,
+        33667,
+        4094,
+        11324,
+        50257,
+        44864,
+        31002,
+        27464,
+        47973,
+        18311,
+        50257,
+        29509,
+        15765,
+        15563,
+        43447,
+        4753,
+        50257,
+        24042,
+        7714,
+        2751,
+        37084,
+        7962,
+        50257,
+        3472,
+        24177,
+        35450,
+        44902,
+        33931
+       ],
+       [
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257
+       ],
+       [
+        50257,
+        46581,
+        50257,
+        18212,
+        50257,
+        9003,
+        50257,
+        33616,
+        50257,
+        7450,
+        50257,
+        23471,
+        50257,
+        37500,
+        50257,
+        19027,
+        50257,
+        8828,
+        50257,
+        43509,
+        1925,
+        9140,
+        50257,
+        7180,
+        50257,
+        41551,
+        50257,
+        24976,
+        50257,
+        35118,
+        50257,
+        43419
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.399d600000000p+3",
+       "0,2,13": "-0x1.fbddf00000000p+2",
+       "0,2,198": "-0x1.9dce8e0000000p+3",
+       "0,2,50256": "-0x1.22f1fc0000000p+4",
+       "0,8,0": "-0x1.3236100000000p+3",
+       "0,8,13": "-0x1.fc22ca0000000p+2",
+       "0,8,198": "-0x1.5310100000000p+3",
+       "0,8,50256": "-0x1.c90f3a0000000p+3",
+       "1,0,0": "-0x1.7d1fae0000000p+2",
+       "1,0,13": "-0x1.518c680000000p+1",
+       "1,0,198": "-0x1.38c3400000000p+1",
+       "1,0,50256": "-0x1.74a45c0000000p+2",
+       "1,31,0": "-0x1.7d1fb40000000p+2",
+       "1,31,13": "-0x1.518c680000000p+1",
+       "1,31,198": "-0x1.38c3480000000p+1",
+       "1,31,50256": "-0x1.74a45c0000000p+2",
+       "2,3,0": "-inf",
+       "2,3,13": "-inf",
+       "2,3,198": "-inf",
+       "2,3,50256": "-inf",
+       "2,4,0": "-0x1.4d2d880000000p+3",
+       "2,4,13": "-0x1.3710dc0000000p+3",
+       "2,4,198": "-0x1.6729fa0000000p+3",
+       "2,4,50256": "-0x1.f6b4a60000000p+3"
+      }
+     },
+     "t": "0x1.3333340000000p-2"
+    },
+    "t1": {
+     "none": [
+      "predict/t1/state/attention_mask",
+      "predict/t1/state/total_noise",
+      "predict/t1/backbone/input/2",
+      "predict/t1/denoiser/input/attention_mask",
+      "predict/t1/prediction/log_probs",
+      "predict/t1/prediction/x0"
+     ],
+     "predict/t1/denoiser/input/class": "DiffusionState",
+     "predict/t1/state/class": "DiffusionState",
+     "summary": {
+      "argmax": [
+       [
+        46417,
+        11679,
+        50257,
+        19601,
+        28740,
+        33667,
+        4094,
+        11324,
+        50257,
+        44864,
+        31002,
+        27464,
+        47973,
+        18311,
+        50257,
+        29509,
+        15765,
+        15563,
+        43447,
+        4753,
+        50257,
+        24042,
+        7714,
+        2751,
+        37084,
+        7962,
+        50257,
+        3472,
+        24177,
+        35450,
+        44902,
+        33931
+       ],
+       [
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257,
+        50257
+       ],
+       [
+        50257,
+        46581,
+        50257,
+        18212,
+        50257,
+        9003,
+        50257,
+        33616,
+        50257,
+        7450,
+        50257,
+        23471,
+        50257,
+        37500,
+        50257,
+        19027,
+        50257,
+        8828,
+        50257,
+        43509,
+        50257,
+        9140,
+        50257,
+        7180,
+        50257,
+        41551,
+        50257,
+        24976,
+        50257,
+        35118,
+        50257,
+        43419
+       ]
+      ],
+      "values": {
+       "0,2,0": "-0x1.8df4dc0000000p+3",
+       "0,2,13": "-0x1.4752680000000p+3",
+       "0,2,198": "-0x1.cbbe240000000p+3",
+       "0,2,50256": "-0x1.37044c0000000p+4",
+       "0,8,0": "-0x1.66f2860000000p+3",
+       "0,8,13": "-0x1.34c4ec0000000p+3",
+       "0,8,198": "-0x1.856d300000000p+3",
+       "0,8,50256": "-0x1.e877880000000p+3",
+       "1,0,0": "-0x1.0d16640000000p+3",
+       "1,0,13": "-0x1.38c7480000000p+2",
+       "1,0,198": "-0x1.3401e60000000p+2",
+       "1,0,50256": "-0x1.0347740000000p+3",
+       "1,31,0": "-0x1.0d16640000000p+3",
+       "1,31,13": "-0x1.38c7480000000p+2",
+       "1,31,198": "-0x1.3401e80000000p+2",
+       "1,31,50256": "-0x1.0347740000000p+3",
+       "2,3,0": "-inf",
+       "2,3,13": "-inf",
+       "2,3,198": "-inf",
+       "2,3,50256": "-inf",
+       "2,4,0": "-0x1.96396c0000000p+3",
+       "2,4,13": "-0x1.7759ae0000000p+3",
+       "2,4,198": "-0x1.ac88fa0000000p+3",
+       "2,4,50256": "-0x1.2e18a80000000p+4"
+      }
+     },
+     "t": "0x1.99999a0000000p-1"
+    }
+   },
+   "repository": "louaaron/sedd-small",
+   "revision": "bf0d9f70a1617e52b452d181f6734cd7ecffc20b",
+   "sample": {
+    "batch_size": 2,
+    "generator_state_sha256": "6b5b695d16386de016e43bc0a98a71d35ea925db5df20d93514d76f106d40ec8",
+    "model_calls": 5,
+    "nfe": 5,
+    "sampler": "sedd_sampler(num_steps=4)",
+    "seed": 5,
+    "seq_len": 32,
+    "tokens": [
+     [
+      625,
+      262,
+      20639,
+      577,
+      2242,
+      42170,
+      291,
+      30666,
+      290,
+      3623,
+      13,
+      198,
+      198,
+      32,
+      395,
+      4484,
+      7504,
+      1498,
+      11,
+      14946,
+      770,
+      318,
+      407,
+      314,
+      329,
+      777,
+      636,
+      466,
+      11238,
+      4197,
+      11238,
+      4197
+     ],
+     [
+      802,
+      15089,
+      2447,
+      1022,
+      8511,
+      422,
+      2520,
+      14,
+      11922,
+      14914,
+      284,
+      5093,
+      14,
+      35782,
+      18482,
+      3530,
+      422,
+      720,
+      17,
+      13,
+      2425,
+      1577,
+      13,
+      284,
+      25567,
+      82,
+      12,
+      18403,
+      286,
+      12588,
+      17319,
+      41379
+     ]
+    ],
+    "tokens_sha256": "ba4e5dcc3ce23a5dce0460f6d35e339dcef125a98ca13566bde681896e86f3a7"
+   },
+   "source_files": {
+    "config": {
+     "bytes": 1082,
+     "file": "config.json",
+     "sha256": "0dd2ade4935414ac3190fcf8e7ac6d38d4451c3ca83030a3410b33401439cfcb"
+    },
+    "weights": {
+     "bytes": 678556825,
+     "file": "pytorch_model.bin",
+     "sha256": "4a93557e3508c3e1ce7a179f5b5d361a822f038751806027246484ba9b4d01ee"
+    }
+   },
+   "tensors": {
+    "predict/t0/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "4cafadc6380d61025973d8335c024261680bd75f39598d88c27b23f6469d577f",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "5af4c505c649663b623a2bb3678f30eae1f33b6699f00ecc08454e9c852a75f9",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/backbone/output": {
+     "dtype": "float32",
+     "sha256": "62203739a3d3e22071446e2c174f6960d05704ba9d2cb7ea0c288c0431cffcb4",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t0/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/total_noise": {
+     "dtype": "float32",
+     "sha256": "5af4c505c649663b623a2bb3678f30eae1f33b6699f00ecc08454e9c852a75f9",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/denoiser/input/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t0/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "d8e001daae7f62ab1ab6c5ae7c334166bb587f958e2e7ea58888fdf647aa22d2",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t0/prediction/log_score": {
+     "dtype": "float32",
+     "sha256": "1a8765a7ddc0902b2ff9510ef1483622ff28ad95c573505c812a7d6022b053e1",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t0/state/t": {
+     "dtype": "float32",
+     "sha256": "c4be0f035fc77ce3b797c6acf4ead43bec2d631e9e4eae87a5a18397bfe5e312",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t0/state/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t1/backbone/input/0": {
+     "dtype": "float32",
+     "sha256": "4cafadc6380d61025973d8335c024261680bd75f39598d88c27b23f6469d577f",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/backbone/input/1": {
+     "dtype": "float32",
+     "sha256": "3123711ac10c49d204fdf46bdc795703821b0737b26e9a3f4419b8d7e678a051",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/backbone/output": {
+     "dtype": "float32",
+     "sha256": "25f4be1428c2765ee5cbf3f163dba86c17ccd8c905f01027780057facce02a79",
+     "shape": [
+      3,
+      32,
+      768
+     ]
+    },
+    "predict/t1/denoiser/input/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/total_noise": {
+     "dtype": "float32",
+     "sha256": "3123711ac10c49d204fdf46bdc795703821b0737b26e9a3f4419b8d7e678a051",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/denoiser/input/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "predict/t1/denoiser/output": {
+     "dtype": "float32",
+     "sha256": "c9eaa57cae00279f9b7d6a2e4bb0008e5176ea2dca727a2cc06ca532c19e0c32",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t1/prediction/log_score": {
+     "dtype": "float32",
+     "sha256": "d721b10f3c922a0a8dc4c0763d2c310bb64c2444aab5bc69ea785c3f59c67377",
+     "shape": [
+      3,
+      32,
+      50258
+     ]
+    },
+    "predict/t1/state/t": {
+     "dtype": "float32",
+     "sha256": "173a7c4c9d85ce8f8abda374c477b7626692a4ef1259414d1b669e07e73c5e52",
+     "shape": [
+      3
+     ]
+    },
+    "predict/t1/state/x": {
+     "dtype": "int64",
+     "sha256": "07a905a632a09343e643230e4d3f1641f44d229cc567412b5175d13c44f32981",
+     "shape": [
+      3,
+      32
+     ]
+    },
+    "sample/call_times": {
+     "dtype": "float32",
+     "sha256": "94a31c4952fa45476bf111e18a05eff3e33809d68c647621fa740ba944c09d0b",
+     "shape": [
+      5,
+      2
+     ]
+    },
+    "sample/generator_next": {
+     "dtype": "float32",
+     "sha256": "ecd76265b2ed3af55037d4d7c08e497b5044b7e1f25ccc6581c8e5c0a56054e9",
+     "shape": [
+      8
+     ]
+    },
+    "sample/tokens": {
+     "dtype": "int64",
+     "sha256": "ba4e5dcc3ce23a5dce0460f6d35e339dcef125a98ca13566bde681896e86f3a7",
+     "shape": [
+      2,
+      32
+     ]
+    }
+   }
+  }
+ }
+}
