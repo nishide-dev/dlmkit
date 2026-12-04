@@ -1,11 +1,14 @@
-"""Configurations of the validated methods: MDLM, SEDD and ELF.
+"""Configurations of the validated methods (MDLM, SEDD, ELF) and of the ports
+of published models (LLaDA, Dream).
 
 Each function returns a :class:`~dlmkit.models.DiffusionLMConfig`; build the
 model with ``DiffusionLMModel(config)`` (random weights, nothing downloaded)
 or load published weights with :func:`dlmkit.models.load_published`. With no
-arguments, each gives the structure of the method's published OpenWebText
-weights and the training configuration of the earlier implementation's
-audited presets (an audited approximation of the papers' setups). One part
+arguments, MDLM, SEDD and ELF give the structure of the method's published
+OpenWebText weights and the training configuration of the earlier
+implementation's audited presets (an audited approximation of the papers'
+setups); LLaDA and Dream give the structure of the published models and the
+masked-diffusion loss of fine-tuning. One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any
 component.
@@ -19,6 +22,7 @@ from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.diffusion_lm.configuration_diffusion_lm import DiffusionLMConfig
+from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.elf.configuration_elf import (
     T5_SMALL_ENCODER,
     T5_SMALL_REVISION,
@@ -26,10 +30,12 @@ from dlmkit.models.elf.configuration_elf import (
     ELFConfig,
     ELFRepresentationConfig,
 )
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.objectives import ELFObjective, MDLMObjective, ScoreEntropyObjective
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import (
     LogScoreParameterization,
+    SoftmaxParameterization,
     SUBSParameterization,
     X0Prediction,
 )
@@ -316,3 +322,110 @@ def elf_config(
         parameterization=X0Prediction(),
         objective=_elf_objective() if objective is None else objective,
     )
+
+
+def _masked_diffusion_fine_tuning(
+    network: PreTrainedConfig, objective: Objective | None
+) -> DiffusionLMConfig:
+    # The loss of LLaDA's pre-training and fine-tuning (Nie et al., 2025,
+    # eq. 3 and the published training guidelines): a mask ratio ``p`` drawn
+    # uniformly from ``[eps, 1]`` with ``eps = 1e-3``, each token masked with
+    # probability ``p``, the cross-entropy of the masked tokens over the whole
+    # vocabulary weighted by ``1 / p``. With ``alpha(t) = 1 - t`` the mask
+    # ratio is ``t`` itself, the MDLM weight ``-alpha'(t) / (1 - alpha(t))``
+    # is ``1 / t``, and the softmax parameterization keeps the mask token in
+    # the normalisation, as their cross-entropy does.
+    return DiffusionLMConfig(
+        network=network,
+        process=MaskedDiffusion(
+            LogLinearInterpolatingSchedule(eps=0.0), network.mask_token_id
+        ),
+        parameterization=SoftmaxParameterization(),
+        objective=(
+            MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))
+            if objective is None
+            else objective
+        ),
+    )
+
+
+def llada_config(
+    *,
+    network: LLaDAConfig | None = None,
+    objective: Objective | None = None,
+    **network_options: Any,
+) -> DiffusionLMConfig:
+    """LLaDA (Nie et al., 2025): DLMKit's port of the LLaDA network with
+    masked diffusion and LLaDA's training loss.
+
+    With no arguments, the structure of the published LLaDA-8B models
+    (``GSAI-ML/LLaDA-8B-Base``, ``GSAI-ML/LLaDA-8B-Instruct``):
+    ``LLaDAConfig()`` (32 layers, width 4096, 126,464 token ids, mask token
+    126336, sequences of up to 4096 positions),
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    mask_token_id=126336)`` (``alpha(t) = 1 - t``: the mask ratio is ``t``),
+    ``SoftmaxParameterization()`` and ``MDLMObjective(UniformTimeSampler(
+    eps=1e-3, low_discrepancy=False))``. The loss is LLaDA's: mask ratios
+    drawn independently and uniformly from ``[1e-3, 1]``, the cross-entropy
+    of the masked tokens over the whole vocabulary weighted by the inverse
+    of the ratio, divided by the number of scored tokens (the sequence
+    length times the batch size in pre-training; prompts given as context
+    positions, labels of ``-100``, are kept clean and not scored).
+
+    Not expressed (``docs/architecture.md``): LLaDA's supervised fine-tuning
+    divides each sequence's loss by its own response length before averaging
+    over the batch, where DLMKit divides the batch's sum by its number of
+    scored tokens; the two agree when the responses have equal lengths.
+
+    Build with random weights: ``DiffusionLMModel(llada_config(...))``; load
+    the published weights with :func:`dlmkit.models.load_published`.
+
+    Args:
+        network: Another ``LLaDAConfig``.
+        objective: Another objective.
+        **network_options: Arguments of ``LLaDAConfig`` that replace the
+            defaults (``num_hidden_layers``, ``hidden_size``, ...).
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    net = _network(network, network_options, LLaDAConfig)
+    return _masked_diffusion_fine_tuning(net, objective)
+
+
+def dream_config(
+    *,
+    network: DreamConfig | None = None,
+    objective: Objective | None = None,
+    **network_options: Any,
+) -> DiffusionLMConfig:
+    """Dream (Ye et al., 2025): DLMKit's port of the Dream network with masked
+    diffusion and the masked-diffusion loss.
+
+    With no arguments, the structure of the published Dream-7B models
+    (``Dream-org/Dream-v0-Base-7B``, ``Dream-org/Dream-v0-Instruct-7B``):
+    ``DreamConfig()`` (Qwen2.5-7B's shape, 152,064 token ids, mask token
+    151666, outputs shifted to their positions), with the process,
+    parameterization and objective of :func:`llada_config` (``alpha(t) = 1 -
+    t``, the softmax parameterization, the MDLM objective weighting the
+    masked tokens' cross-entropy by ``1 / t``, ``t`` uniform on ``[1e-3,
+    1]``).
+
+    Not expressed (``docs/architecture.md``): Dream's context-adaptive
+    token-level noise rescheduling (CART), which weights each masked token by
+    its context instead of by ``1 / t``; the value of ``eps`` in Dream's
+    training is not stated in its paper and is unverified.
+
+    Args:
+        network: Another ``DreamConfig``.
+        objective: Another objective.
+        **network_options: Arguments of ``DreamConfig`` that replace the
+            defaults.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    net = _network(network, network_options, DreamConfig)
+    return _masked_diffusion_fine_tuning(net, objective)
