@@ -10,7 +10,7 @@ There are two families:
 
 | Family | What | Where |
 |---|---|---|
-| `tiny` | Small models with seeded random weights; no download | `tiny/`, in git (about 4 MB) |
+| `tiny` | Small models with seeded random weights; no download | `tiny/`, in git (about 4.5 MB) |
 | `published` | The published weights of the validated presets | `published/manifest.json` in git; the tensors (about 260 MB) outside the repository |
 
 `golden.py` reads both, and `test_golden_data.py` checks that the files are
@@ -54,16 +54,18 @@ Each case directory holds three files:
 - `state_dict.safetensors`: the model's state dict (a tied tensor is stored
   under each of its names).
 - `tensors.safetensors`: the inputs and outputs, keyed by path:
-  - `predict/{a,b}/state/...`: two fixed states (`a` without a padding mask,
-    `b` with one; three rows with different times, masks at fixed positions
-    for absorbing diffusion, ELF rows in both modes).
-  - `predict/{a,b}/backbone/input/<i>`, `.../backbone/output`: the backbone's
+  - `predict/{a,b,c}/state/...`: three fixed states (`a` without a padding
+    mask, `b` with one; three rows with different times, masks at fixed
+    positions for absorbing diffusion, ELF rows in both modes; `c` is `a` with
+    its times permuted, so that a model that ignores or misuses the time
+    cannot match both `a` and `c`).
+  - `predict/{a,b,c}/backbone/input/<i>`, `.../backbone/output`: the backbone's
     positional inputs and output during `model.predict` (for SEDD, the total
     noise is the time input).
-  - `predict/{a,b}/denoiser/input/...`, `.../denoiser/output`: the state the
+  - `predict/{a,b,c}/denoiser/input/...`, `.../denoiser/output`: the state the
     denoiser received (with `total_noise` filled where the denoiser asks for
     it) and its raw output.
-  - `predict/{a,b}/prediction/<field>`: the fields of the `Prediction`.
+  - `predict/{a,b,c}/prediction/<field>`: the fields of the `Prediction`.
   - `representation/...`: the representation's encoding and rounding of fixed
     inputs (Gaussian and ELF cases).
   - `batch/{plain,padded}/...` and `loss/<objective>/{plain,padded}/...`: the
@@ -133,15 +135,29 @@ with other names maps them in its test.
 ## Matching
 
 A re-implementation matches when `golden.assert_matches` accepts every
-tensor it is compared with:
+tensor it is compared with. Shapes, dtypes and integer outputs (tokens, NFE)
+are always compared exactly. Floating-point tensors are compared in one of two
+modes, which the helper chooses and names in its failure message:
 
-- With the torch the goldens were recorded with (2.15.0, the version this
-  repository's lock file installs), on the CPU in float32 with one thread and
-  deterministic algorithms: bitwise equality, with NaN where the golden has
-  NaN. Integer outputs (tokens, NFE) are always compared exactly.
-- With another torch: the non-finite values at the same places, and every
-  finite value within `1e-5` times the largest finite magnitude of the golden
-  tensor.
+- `bitwise`, when the running torch release equals the recorded one (2.15.0,
+  the version this repository's lock file installs; the local build suffix
+  such as `+cu132` or `+cpu` is not compared, since CPU builds of one release
+  share their CPU kernels) and torch uses one intra-op thread: every value
+  equal bit for bit (so `-0.0` does not match `0.0`), except that a NaN
+  matches a NaN at the same place whatever its payload.
+- `tolerant`, otherwise: NaN and infinities at the same places with the same
+  values, and every finite value within `1e-5` times the largest finite
+  magnitude of the golden tensor. One large entry widens this tolerance for
+  every entry of the tensor, so small entries can be off by much more than
+  their own scale; a caller that needs them checked tightly passes `atol`, an
+  absolute bound that applies in addition.
+
+The fixtures `golden_case` and `published_golden` set one intra-op thread for
+the test that uses them and restore the earlier count afterwards. (The CI
+workers already run with one thread: the root `conftest.py` gives each of the
+24 workers `24 // 24 = 1`.) An unknown case or model name raises `KeyError`
+in both fixtures; only a known published model whose file is not available
+skips.
 
 What was measured (all on x86-64 CPUs):
 
@@ -158,8 +174,8 @@ What was measured (all on x86-64 CPUs):
   values and every sampled token were unchanged. ELF-B was unchanged under
   torch 2.7.0, but not with 8 threads.
 
-So a test runs with one thread (as the CI workers do) and expects bitwise
-equality under the locked torch. When the lock moves to another torch, the
+So a test runs with one thread and expects bitwise equality under the locked
+torch. When the lock moves to another torch, the
 tolerance above applies until the goldens are regenerated; a sampled token
 that changes is investigated rather than tolerated.
 
