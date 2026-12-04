@@ -25,6 +25,30 @@ pytestmark = pytest.mark.published_ports
 
 REFERENCES = Path(__file__).parent / "references"
 MODELS = ("llada-8b-instruct", "dream-v0-instruct-7b")
+# The recorded runs, so that a reference file without them fails rather than
+# passing without a comparison.
+RUNS = {
+    "llada-8b-instruct": [
+        "defaults",
+        "t0",
+        "t0_blocks",
+        "t0_padded",
+        "t07",
+        "t05_padded",
+        "random",
+        "cfg",
+    ],
+    "dream-v0-instruct-7b": [
+        "defaults",
+        "entropy_t0",
+        "maskgit_plus_t0",
+        "topk_margin_t0",
+        "entropy_t0_padded",
+        "entropy_t02_top_p",
+        "origin_t02",
+        "maskgit_plus_alg_temp",
+    ],
+}
 
 
 def _reference(name: str) -> dict[str, Any]:
@@ -82,6 +106,7 @@ def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> Non
     name, model = published
     reference = _reference(name)
     build = llada_sampler if name.startswith("llada") else dream_sampler
+    assert [run["name"] for run in reference["runs"]] == RUNS[name]
     failures = []
     for run in reference["runs"]:
         sampler, gen_length = build(run["options"])
@@ -97,6 +122,13 @@ def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> Non
             generator=generator,
         )
         tokens = out.tokens.cpu().tolist()
+        assert out.num_masked is not None
+        assert torch.equal(
+            out.num_masked.cpu(),
+            (out.tokens[:, prompt.shape[1] :] == model.process.mask_token_id)
+            .sum(-1)
+            .cpu(),
+        )
         if tokens != run["output_ids"]:
             expected = torch.tensor(run["output_ids"])
             agree = (out.tokens.cpu() == expected).float().mean().item()
