@@ -737,6 +737,10 @@ DLMKit は Ye et al. の慣習(81 桁、`0` が空、列名 `quizzes` と `solut
 
 学習のバッチは、組み立てたモデルの学習の入力の辞書である: `input_ids`、任意で `attention_mask` と `labels`(3 節の3種類の位置)。`DiffusionLanguageModelCollator(pad_token_id)`(`dlmkit.data` に置き、`dlmkit.training` からも引ける。6 節)は、例を右に詰めてバッチにする。例は `input_ids`(任意で同じ長さの `labels`)か、`prompt_ids` と `completion_ids` の組で、後者はプロンプトを文脈(ラベル `-100`)にする。`attention_mask` は transformers の慣習の 1 と 0、詰め物のラベルは `-100`。`labels` はいつも入れる。ラベルもプロンプトも持たない例は、自分のトークンをラベルにする。トークンと同じラベル(`-100` は詰め物だけ)は、ラベルの無いバッチと同じ学習になる(有効な位置がすべて目標。固定値の損失がラベルの有無によらずビット単位で一致することを、`tests/models/test_golden_tiny.py` が確かめる)。`labels` をいつも入れるのは、`Trainer` が評価の損失(`eval_loss`)を、`TrainingArguments.label_names`(既定では `forward` の引数から読んだ `["labels"]`)の名前がすべてバッチにあるときだけ計算するからである。自分の collator を使うときも、`labels`(`input_ids` と同じで、詰め物は `-100`)を入れる。入れないと、`Trainer.evaluate` は損失を返さない。`Trainer` の `data_collator` にも、`DataLoader` の `collate_fn` にも使える。`Trainer` は `forward` が名指さない列を落とすので、`prompt_ids` と `completion_ids` の例には `TrainingArguments(remove_unused_columns=False)` を渡す。
 
+- collator のバッチは学習の入力なので、予測(`timesteps` を渡す `forward`)に `model(**batch, timesteps=...)` と展開して渡すことはできない。予測は `labels` を `ValueError` で拒む。予測には `input_ids` と `attention_mask` だけを渡す。
+- 損失は組み立てたモデルの `forward` の中にあり、ロジットとラベルから計算する損失ではない。そのため、`TrainingArguments(label_smoothing_factor=...)` の正の値(ラベルの平滑化)は使えない。`Trainer` の平滑化は出力の `logits` を読むので、学習の出力(`loss` と `metrics`)では `KeyError: 'logits'` で失敗する(transformers 5.26 で確かめた)。
+- `Trainer(compute_loss_func=...)` を渡すと、`Trainer` は(ラベルの平滑化のときと同じく)モデルを呼ぶ前にバッチから `labels` を取り除き、関数に、モデルの出力(`DiffusionLanguageModelOutput`。`loss` と `metrics` を持ち、ロジットは持たない)、取り除いた `labels`、`num_items_in_batch` を渡す。モデルは `labels` なしで呼ばれるので、プロンプトと応答のバッチでは、文脈の位置(ラベル `-100`)も目標として雑音を入れ、採点する。DLMKit の損失を使うなら、`compute_loss_func` は渡さない。
+
 ### 乱数
 
 | 入口 | 目的関数の乱数 | dropout(既定の生成器) |
@@ -875,7 +879,7 @@ DLMKit の名前と形を、transformers、Diffusers、Lightning、torch の近�
 
 ### 過程と、Diffusers の `add_noise` と `step`
 
-Diffusers のスケジューラー(`SchedulerMixin`)は、1つのオブジェクトに、前向きに雑音を加えること(`add_noise(original_samples, noise, timesteps)`)と、逆向きの1ステップ(`step(model_output, timestep, sample)`)と、ノイズのスケジュール(設定の `num_train_timesteps`、`beta_schedule` など)を持つ。DLMKit は、これを分けて持つ。
+Diffusers のスケジューラー(`SchedulerMixin`)は、1つのオブジェクトに、前向きに雑音を加えることと、逆向きの1ステップ(`step(model_output, timestep, sample)`)と、ノイズのスケジュールを持つ。この節で確かめた `DDPMScheduler` では、前向きは `add_noise(original_samples, noise, timesteps)`、スケジュールは設定の `num_train_timesteps`、`beta_schedule` などである(flow matching の `FlowMatchEulerDiscreteScheduler` は、前向きを `scale_noise` で行う。スケジューラーごとに名前と形が違う)。DLMKit は、これを分けて持つ。
 
 - 過程(`dlmkit.processes`): 前向きの `corrupt(x0, t, generator=...)` と、事前分布の `sample_prior`。`add_noise` は呼び手が引いた雑音を受け取るが、`corrupt` は渡された生成器から自分で引く。吸収の拡散では、雑音は足すテンソルではなく、各トークンを隠すかどうかの抽選だからである。
 - スケジュール(`dlmkit.schedules`): 過程が持つ部品。学習の時刻の分布と、推論の時刻の格子も、ここにある(2 節)。
@@ -885,7 +889,7 @@ Diffusers のテキストのスケジューラー(`BlockRefinementScheduler`、`
 
 ### 時刻と、Diffusers の整数の timestep
 
-DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timesteps` で受け取る(3 節)。Diffusers の timestep は整数の添字で、その意味はスケジューラーごとに決まる。
+DLMKit の時刻は、連続の `t ∈ [0, 1]`(`t = 0` がデータ、`t = 1` が雑音)で、行ごとの浮動小数点(`[B]`)である。ネットワークは、それ(または全雑音)をキーワード `timesteps` で受け取る(3 節)。Diffusers の timestep の型と意味は、スケジューラーごとに決まる。下の表のスケジューラーでは整数の添字である。flow matching のスケジューラー(`FlowMatchEulerDiscreteScheduler`)は、連続の `sigmas` と、それに `num_train_timesteps` を掛けた浮動小数点の `timesteps` を使う。
 
 | スケジューラー | timestep | DLMKit の時刻との関係 |
 |---|---|---|
@@ -898,7 +902,7 @@ DLMKit の1ステップの形の `timesteps` は、DLMKit の時刻(浮動小数
 
 ### パラメータ化と `prediction_type`
 
-Diffusers の連続のスケジューラーは、ネットワークの出力の意味を設定の `prediction_type`(`"epsilon"`、`"sample"`、`"v_prediction"`)で選び、`step` の中で `x_0` に直す。DLMKit では、これがパラメータ化という部品で、スケジューラーではなくモデルの側にある(`model.predict` がネットワークの出力に当てる)。サンプラーと目的関数は、パラメータ化が埋めた予測の欄だけを読むので、同じサンプラーが別のパラメータ化のモデルを回せる。
+Diffusers の連続のスケジューラーの多く(この節で確かめたのは `DDPMScheduler`)は、ネットワークの出力の意味を設定の `prediction_type`(`"epsilon"`、`"sample"`、`"v_prediction"`)で選び、`step` の中で `x_0` に直す(`FlowMatchEulerDiscreteScheduler` はこの設定を持たず、出力を速度として読む)。DLMKit では、これがパラメータ化という部品で、スケジューラーではなくモデルの側にある(`model.predict` がネットワークの出力に当てる)。サンプラーと目的関数は、パラメータ化が埋めた予測の欄だけを読むので、同じサンプラーが別のパラメータ化のモデルを回せる。
 
 | DLMKit のパラメータ化(埋める欄) | `prediction_type` | 備考 |
 |---|---|---|
@@ -910,7 +914,7 @@ Diffusers の連続のスケジューラーは、ネットワークの出力の�
 
 ### 目的関数と、transformers の `loss/`
 
-transformers の `transformers.loss` は、モデルの出力とラベルから損失を計算する、状態を持たない関数の集まりである(`ForCausalLMLoss(logits, labels, vocab_size, ...)`、`ForMaskedLMLoss` など)。どの関数を使うかは、モデルのクラスの名前から決まり(`...ForCausalLM` なら `"ForCausalLM"`。`PreTrainedModel.loss_type` と `loss_function`)、関数はモデルを呼ばない。モデルが `forward` で出力を計算した後に、その出力を受け取るだけである。
+transformers の `transformers.loss` は、モデルの出力とラベルから損失を計算する、状態を持たない関数の集まりである(`ForCausalLMLoss(logits, labels, vocab_size, ...)`、`ForMaskedLMLoss` など)。どの関数を使うかは、既定ではモデルのクラスの名前から決まり(`...ForCausalLM` なら `"ForCausalLM"`。`PreTrainedModel.loss_type`)、モデルは `loss_function` を上書き(代入)して別の関数にできる。関数はモデルを呼ばない。モデルが `forward` で出力を計算した後に、その出力を受け取るだけである。
 
 DLMKit の目的関数(`dlmkit.objectives`)は、これとは役割が違う。設定(時刻の分布、重み付けなど)を持つ部品で、登録名と引数で `config.json` に書かれ、`model.swap(objective=...)` で1行で差し替えられる。そして、損失を計算するために自分でモデルを呼ぶ: 時刻を引き、過程で雑音を加え(どちらも渡された生成器から)、`model.predict` で予測し、損失を返す(2 節の「目的関数がモデルに求めるもの」)。拡散の学習では、損失を決めるのは出力の後の計算だけではなく、どの時刻でどう壊した入力をモデルに見せるかであり、ELF のように1回の損失で何度も予測する手法もあるからである。そのため、DLMKit の損失を `transformers.loss` の関数として登録したり、`loss_function` で差し替えたりはしない。組み立てたモデルの `forward` が目的関数を呼び、`loss` を返す(3 節)。
 
