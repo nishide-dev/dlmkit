@@ -14,8 +14,9 @@ load through the same entry point.
 
 ## Status
 
-Alpha. 0.1.0 is the first release
-([release notes](docs/releases/v0.1.0.md)); the API may still change in later
+Alpha. The current release is 0.1.1
+([release notes](docs/releases/v0.1.1.md)); the first was 0.1.0
+([release notes](docs/releases/v0.1.0.md)). The API may still change in later
 0.x releases. What it contains:
 
 - The mathematics as pure functions (`dlmkit.functional`) and the components
@@ -105,12 +106,12 @@ The [roadmap](docs/roadmap.md) lists the stages and
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.1.0` (or another tag or
+from the Git repository, at a release tag such as `v0.1.1` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.0"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.1"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.1"
 ```
 
 The required dependencies are torch, transformers, safetensors and
