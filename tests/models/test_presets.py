@@ -2,6 +2,8 @@
 ``create_sedd``, ``create_elf``), and the conversions rename checkpoints as
 documented."""
 
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -11,6 +13,7 @@ from dlmkit.models import (
     DiffusionLanguageModelConfig,
     ELFConfig,
     ELFRepresentationConfig,
+    convert_checkpoint,
     convert_legacy_state_dict,
     elf_config,
     load_published,
@@ -213,6 +216,17 @@ def test_elf_checkpoint_is_renamed_and_transposed() -> None:
         _convert_elf({"params": {}}, elf_config())
 
 
-def test_load_published_names_the_known_checkpoints() -> None:
+def test_load_published_names_the_verified_checkpoints() -> None:
+    with pytest.raises(KeyError, match="llada-8b-instruct"):
+        load_published("llada")
+
+
+def test_convert_checkpoint_names_its_checkpoints(tmp_path: Path) -> None:
     with pytest.raises(KeyError, match="mdlm-owt"):
-        load_published("llada", "missing")
+        convert_checkpoint("llada", tmp_path)
+    with pytest.raises(KeyError, match="load_published"):
+        convert_checkpoint("llada-8b-instruct", tmp_path)
+    with pytest.raises(TypeError, match="takes no options"):
+        convert_checkpoint("mdlm-owt", tmp_path, local_files_only=True)
+    with pytest.raises(TypeError, match="takes no options"):
+        convert_checkpoint("sedd-small", tmp_path, encoder=tmp_path)

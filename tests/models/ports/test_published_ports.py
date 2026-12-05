@@ -4,9 +4,10 @@ networks (the references in ``tests/models/ports/references``, recorded with
 
 Marked ``published_ports``: these tests need the published weights, which
 are not distributed; ``DLMKIT_PORT_WEIGHTS`` names a directory with one
-subdirectory per model of ``MODELS``, named as in
-``dlmkit.models.conversion.PORTS`` (``llada-8b-instruct``, ...), each holding
-the published repository's files at the revision of the references. Without it the tests
+subdirectory per model of ``MODELS``, named as the verified checkpoint
+(``llada-8b-instruct``, ...), each holding the published repository's files
+at the revision of the references, which are read with
+``DiffusionLanguageModel.from_pretrained(directory, preset=...)``. Without it the tests
 are skipped; with it set, a missing model directory fails. The GPU tests run
 in bfloat16 on the first visible CUDA device (select one with
 ``CUDA_VISIBLE_DEVICES``) and are skipped without one; the CPU tests run in
@@ -30,8 +31,10 @@ import torch
 import transformers
 from torch import Tensor
 
-from dlmkit.models import DiffusionLanguageModel, load_published
-from dlmkit.models.conversion import PORTS
+from dlmkit.models import DiffusionLanguageModel
+from tests.support.published import checkpoints, from_directory
+
+PORTS = checkpoints()
 
 pytestmark = pytest.mark.published_ports
 
@@ -138,7 +141,7 @@ def test_bf16_logits_on_the_gpu_match_the_publishers(name: str) -> None:
     if not torch.cuda.is_available():
         pytest.skip("no CUDA device")
     reference = _reference(name, "gpu")
-    model = load_published(name, weights, dtype=torch.bfloat16).to("cuda")
+    model = from_directory(name, weights, dtype=torch.bfloat16).to("cuda")
     try:
         _compare(model, reference, "cuda")
     finally:
@@ -152,7 +155,7 @@ def test_float32_logits_on_the_cpu_match_the_publishers(
 ) -> None:
     weights = _weights(name)
     reference = _reference(name, "cpu")
-    model = load_published(name, weights, dtype=torch.float32)
+    model = from_directory(name, weights, dtype=torch.float32)
     _compare(model, reference, "cpu")
 
 

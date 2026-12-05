@@ -32,7 +32,6 @@ from dlmkit.models import (
     diffucoder_config,
     dream_config,
     llada_config,
-    load_published,
 )
 from dlmkit.models import _published as published
 from dlmkit.models.dream import published as dream_published
@@ -43,6 +42,7 @@ from dlmkit.samplers import DreamSampler
 from dlmkit.schedules import UniformTimeSampler
 from tests.models.ports import test_nemotron_diffusion as nemotron_case
 from tests.models.ports import test_ports as port_case
+from tests.support.published import from_directory
 
 DIFFUCODER = "apple/DiffuCoder-7B-cpGRPO"
 DIFFUCODER_REVISION = "98bc42bfd871eeec92fd0a8439ab34f75b405204"
@@ -758,7 +758,7 @@ def test_a_named_format_reads_a_checkpoint_with_other_architectures(
         DiffusionLanguageModel.from_pretrained(tmp_path)
     by_preset = DiffusionLanguageModel.from_pretrained(tmp_path, preset="llada")
     _same_network(by_preset, reference)
-    by_name = load_published("llada-8b-instruct", tmp_path)
+    by_name = from_directory("llada-8b-instruct", tmp_path)
     _same_network(by_name, reference)
 
 

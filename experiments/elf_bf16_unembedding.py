@@ -38,8 +38,8 @@ from transformers.models.t5.configuration_t5 import T5Config
 from dlmkit.models import (
     DiffusionLanguageModel,
     ELFRepresentation,
+    convert_checkpoint,
     elf_config,
-    load_published,
 )
 
 # The parts that the earlier implementation computed in float32.
@@ -164,7 +164,7 @@ SENTENCES = [
 def elf_b(checkpoint: str, t5: str, tokenizer_path: str) -> dict[str, Any]:
     from transformers import AutoTokenizer
 
-    model = load_published("elf-b", checkpoint, encoder=t5)
+    model = convert_checkpoint("elf-b", checkpoint, encoder=t5)
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_path, local_files_only=True)
     assert tokenizer is not None
     batch = tokenizer(SENTENCES, padding=True, return_tensors="pt")

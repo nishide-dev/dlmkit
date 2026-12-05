@@ -38,14 +38,16 @@ import transformers
 from torch import Tensor
 from transformers import DynamicCache
 
-from dlmkit.models import load_published
-from dlmkit.models.conversion import PORTS, load_published_causal_lm
+from dlmkit.models.conversion import load_published_causal_lm
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _sha256,
     _weights,
     one_thread,  # noqa: F401 (a fixture)
 )
+from tests.support.published import checkpoints, from_directory
+
+PORTS = checkpoints()
 
 pytestmark = pytest.mark.published_ports
 
@@ -107,7 +109,7 @@ def _compare_cached_block(
 def _compare_port(
     reference: dict[str, Any], mode: str, device: str, dtype: Any
 ) -> None:
-    model = load_published(NAME, _weights(NAME), dtype=dtype).to(device)
+    model = from_directory(NAME, _weights(NAME), dtype=dtype).to(device)
     network = model.network
     failures = []
     try:
@@ -187,7 +189,7 @@ def test_float32_structured_mask_blocks_on_the_cpu_are_close_to_the_publishers(
 ) -> None:
     weights = _weights(NAME)
     reference = _reference("cpu")
-    model = load_published(NAME, weights, dtype=torch.float32)
+    model = from_directory(NAME, weights, dtype=torch.float32)
     failures = []
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():
