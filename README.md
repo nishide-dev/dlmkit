@@ -160,8 +160,9 @@ from dlmkit.models import DiffusionLanguageModel
 model = DiffusionLanguageModel.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
 )
-# The format, the commit read, whether those files were checked against the
-# publisher's outputs, and how the method (the preset) was chosen.
+# The format, the commit read, the known checkpoint those files belong to (if
+# any), whether its outputs were compared with the publisher's, and how the
+# method (the preset) was chosen.
 print(model.checkpoint_origin)
 ```
 
@@ -430,12 +431,17 @@ transformers' loading options (`dtype`, `device_map`, `quantization_config`,
 transformers does. A publisher's files describe the network only, so the
 method around it comes from `preset=`, else from the known repository, else
 from the format's default preset; `model.checkpoint_origin` records the format,
-the commit read, whether the files are a verified checkpoint, and how the
-method was chosen. `load_published(name)` reads a verified checkpoint
+the commit read, the known checkpoint the files belong to, whether its
+outputs were compared with the publisher's (`verified`), and how the method was
+chosen. `load_published(name)` reads a known checkpoint at its pinned revision
 (`"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`, `"dream-v0-base-7b"`,
 `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`, `"diffucoder-7b-instruct"`,
-`"diffucoder-7b-cpgrpo"`, `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`)
-at the revision that was checked against the publisher's outputs.
+`"diffucoder-7b-cpgrpo"`, `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`).
+The outputs of LLaDA-8B-Base and -Instruct, LLaDA 1.5, Dream-v0-Base and
+-Instruct-7B, DiffuCoder-7B-cpGRPO and Nemotron-Labs-Diffusion 8B Instruct at
+those revisions were compared with the publishers' (see
+[docs/validation.md](docs/validation.md)); the others are known and pinned but
+not output-validated.
 `convert_checkpoint(name, path)` reads the earlier implementation's validated
 checkpoints (`"mdlm-owt"`, `"sedd-small"`, `"sedd-noeos-owt"`, `"elf-b"`), which
 are not in transformers' layout, from a local file or directory into a float32
@@ -494,8 +500,9 @@ import torch
 
 from dlmkit.models import DiffusionLanguageModel, convert_checkpoint, load_published
 
-# A verified checkpoint by name: its repository at the revision that was
-# checked against the publisher's outputs, with its preset.
+# A known checkpoint by name: its repository at its pinned revision, with its
+# preset. LLaDA-8B-Base's outputs at that revision were compared with the
+# publisher's, so the files read are verified.
 base = load_published("llada-8b-base", dtype=torch.bfloat16)
 assert base.checkpoint_origin.verified
 
@@ -632,7 +639,7 @@ from dlmkit.integrations.lm_eval import HarnessLM
 from dlmkit.models import load_published
 from dlmkit.samplers import LLaDASampler
 
-# LLaDA-8B-Base at the revision checked against the publisher's outputs.
+# LLaDA-8B-Base at its pinned revision, whose outputs were validated.
 model = load_published("llada-8b-base", dtype=torch.bfloat16).to("cuda")
 tokenizer = PreTrainedTokenizerFast.from_pretrained(
     "GSAI-ML/LLaDA-8B-Base", revision=model.checkpoint_origin.commit

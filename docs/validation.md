@@ -162,11 +162,12 @@ These record values under fixed settings and are not compared with published val
 
 **Ports of published models**
 
-- The opt-in checks with real weights or recorded files (the ports against the publishers, the published-weight goldens, the pinned GPT-2 Large scorer) have not been re-run since the renames of 0.1.2; the CI tests run on the current code.
+- The pinned GPT-2 Large scorer check has not been re-run since the renames of 0.1.2 (the ports against the publishers and the published-weight goldens were re-run for 0.1.4, above); the CI tests run on the current code.
+- `load_published` reading from the Hub (through the local Hub cache at the pinned revision) was tried for LLaDA-8B-Instruct and Dream-v0-Instruct-7B only; the other names were checked through local copies read with `from_pretrained(directory, preset=...)`, or not at all (below).
 - Other GPU types, other torch releases, inputs longer than 4096 tokens, agreement under the torch release the publishers specify, generation on the CPU, and generation option combinations other than those recorded (for example LLaDA's random remasking with blocks, or guidance with a positive temperature); the behaviour of the exact attention kernel option under concurrent use.
-- DiffuCoder-7B-Base and DiffuCoder-7B-Instruct (weights not downloaded).
+- DiffuCoder-7B-Base and DiffuCoder-7B-Instruct (weights not downloaded). They are known checkpoints of `load_published`, pinned and read with the same port, but not output-validated (`KnownCheckpoint.validated` is false, so their `checkpoint_origin.verified` is false).
 - The 4-bit LoRA training step on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO (nor on DiffuCoder-7B-Base and -Instruct); real-size LoRA training on Dream (only one step was checked) and on the ports other than LLaDA-8B-Instruct.
-- Nemotron-Labs-Diffusion: the comparison in bfloat16 on a GPU; the 3B and 14B models and the three Base models; inputs longer than 16384 positions, padded inputs, other GPU types and other torch releases; the publisher's generation routine, which is not reproduced.
+- Nemotron-Labs-Diffusion: the comparison in bfloat16 on a GPU (there is no reference); the 3B and 14B models and the three Base models (known checkpoints, not output-validated); inputs longer than 16384 positions, padded inputs, other GPU types and other torch releases; the publisher's generation routine, which is not reproduced.
 - The time cut-off of Dream's training loss, which its paper does not state (`dream_config` uses LLaDA's `1e-3`).
 - SEDD medium has no recorded goldens (its weights were not available when the goldens were made).
 
