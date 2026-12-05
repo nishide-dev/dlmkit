@@ -10,7 +10,7 @@ from dlmkit.models._published import known_checkpoint, published_formats
 
 
 def checkpoints() -> dict[str, SimpleNamespace]:
-    """Each verified checkpoint by name, with its format's fields."""
+    """Each known checkpoint by name, with its format's fields."""
     return {
         checkpoint.name: SimpleNamespace(
             name=checkpoint.name,
@@ -31,7 +31,7 @@ def checkpoints() -> dict[str, SimpleNamespace]:
 def from_directory(
     name: str, path: str | os.PathLike[str], **options: Any
 ) -> DiffusionLanguageModel:
-    """A local copy of the verified checkpoint ``name``, read with its
+    """A local copy of the known checkpoint ``name``, read with its
     preset."""
     _, checkpoint = known_checkpoint(name)
     return DiffusionLanguageModel.from_pretrained(

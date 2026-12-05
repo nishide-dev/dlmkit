@@ -42,7 +42,7 @@ Alpha. The current release is 0.1.3
   above).
 - Ports of the published LLaDA and Dream networks, read from the publishers'
   repositories with `DiffusionLanguageModel.from_pretrained` (or by name at
-  the checked revision with `load_published("llada-8b-instruct")`; the
+  its pinned revision with `load_published("llada-8b-instruct")`; the
   publishers' code is never run),
   with presets for fine-tuning them (`llada_config`, `dream_config`,
   `diffucoder_config`). Eight published models load into the two ports:

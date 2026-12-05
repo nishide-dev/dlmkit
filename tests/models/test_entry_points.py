@@ -1,5 +1,5 @@
-"""The entry points by name: ``load_published`` (a verified checkpoint at its
-checked revision, through ``from_pretrained``) and ``convert_checkpoint`` (the
+"""The entry points by name: ``load_published`` (a known checkpoint at its
+pinned revision, through ``from_pretrained``) and ``convert_checkpoint`` (the
 checkpoints that are not in transformers' layout)."""
 
 from pathlib import Path

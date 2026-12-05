@@ -7,8 +7,8 @@ DLMKit ports is read: how its ``config.json`` is recognised (by content: the
 publisher code runs), how that configuration becomes the port's network
 configuration, how the safetensors' names map to the network's
 (``key_mapping``), which presets give the method around the network, and
-which repositories at which revisions were checked against the publishers'
-outputs.
+which repositories are known, at pinned revisions, with whether their outputs
+were compared with the publishers' (``KnownCheckpoint.validated``).
 
 The formats are listed in ``dlmkit.models._PUBLISHED_FORMATS`` (module
 names, next to the list of model classes) and imported the first time a
@@ -609,7 +609,7 @@ def log_origin(origin: CheckpointOrigin) -> None:
             "whose outputs were not compared with the publisher's"
         )
     else:
-        files = "not a verified checkpoint"
+        files = "not a known checkpoint at its pinned revision"
     method = (
         f"method from the format's default preset {origin.preset!r} (pass preset= "
         "to choose another)"

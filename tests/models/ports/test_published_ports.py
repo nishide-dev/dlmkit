@@ -4,7 +4,7 @@ networks (the references in ``tests/models/ports/references``, recorded with
 
 Marked ``published_ports``: these tests need the published weights, which
 are not distributed; ``DLMKIT_PORT_WEIGHTS`` names a directory with one
-subdirectory per model of ``MODELS``, named as the verified checkpoint
+subdirectory per model of ``MODELS``, named as the known checkpoint
 (``llada-8b-instruct``, ...), each holding the published repository's files
 at the revision of the references, which are read with
 ``DiffusionLanguageModel.from_pretrained(directory, preset=...)``. Without it the tests

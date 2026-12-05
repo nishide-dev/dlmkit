@@ -432,7 +432,7 @@ def test_a_guessed_method_or_unverified_files_are_logged_once(
     assert len(records) == 1
     assert records[0].levelno == logging.INFO
     message = records[0].getMessage()
-    assert "not a verified checkpoint" in message
+    assert "not a known checkpoint at its pinned revision" in message
     assert "default preset 'dream'" in message
     assert "preset=" in message
 

@@ -66,7 +66,7 @@ On 6 December 2026, with the code of the changes for 0.1.4 (Python 3.11.17, torc
 | Nemotron-Labs-Diffusion 8B Instruct, CPU float32 | Diffusion mode, autoregressive mode (`load_published_causal_lm`), block call with the cache, one-pass structured mask | Bit for bit, and the structured mask within its recorded bound |
 | The earlier implementation's published weights (`golden_published`) | mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B, read with `convert_checkpoint` | Bit for bit, predictions and samples in both forms |
 
-In addition, `load_published` itself (the Hub repository at the checked revision, read from the local Hub cache) was compared with the GPU references for LLaDA-8B-Instruct and Dream-v0-Instruct-7B: bit for bit, with `checkpoint_origin.verified` true. Not run: Nemotron-Labs-Diffusion in bfloat16 on a GPU (there is no reference), the other five Nemotron-Labs-Diffusion models and DiffuCoder-7B-Base and -Instruct (weights not downloaded), and `load_published` from the Hub for the other names.
+In addition, `load_published` itself (the Hub repository at the pinned revision, read from the local Hub cache) was compared with the GPU references for LLaDA-8B-Instruct and Dream-v0-Instruct-7B: bit for bit, with `checkpoint_origin.verified` true. Not run: Nemotron-Labs-Diffusion in bfloat16 on a GPU (there is no reference), the other five Nemotron-Labs-Diffusion models and DiffuCoder-7B-Base and -Instruct (weights not downloaded), and `load_published` from the Hub for the other names.
 
 ## Training, fine-tuning and integrations
 
