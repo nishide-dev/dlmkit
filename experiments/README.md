@@ -1,46 +1,46 @@
-# 実験
+# Experiments
 
-検証のための学習と、手法の比較を置く場所である。ここにあるものはパッケージに入らず、公開 API の利用者として DLMKit を使う。
+The place for validation training and comparisons of methods. What is here is not part of the package, and it uses DLMKit as a user of the public API.
 
-置くもの:
+What goes here:
 
-- 検証学習: 実装した手法が、論文に近い条件で期待どおりに学習することを確かめる、短い学習の設定とスクリプト。
-- 比較: 実行の前に、比べる対象、指標、判定の規則を書いておき、その手順で行う比較。
-- 記録は、既定で git の管理外の `outputs/` に書く。利用者向けの要約は `docs/validation.md` に書き、そこに書く数値は、すべて実行結果のファイルから取り、確かめていないことは「未確認」と書く。詳細な記録(事前の登録、実行の記録、環境の細目)は、メンテナーの記録に置き、リポジトリには入れない。
+- Validation training: short training configurations and scripts that check that an implemented method trains as expected under conditions close to the paper's.
+- Comparisons: comparisons made by a procedure in which the targets, the metrics and the decision rules are written down before the run.
+- Records are written by default to `outputs/`, which git does not track. The user-facing summary is written to `docs/validation.md`; every number written there is taken from the run's result files, and what was not verified is written as "not verified". The detailed records (preregistrations, run records, details of the environment) are kept in the maintainers' records, not in the repository.
 
-置かないもの:
+What does not go here:
 
-- ライブラリの機能。複数の実験で使うものは `src/dlmkit/` に入れる。
-- データセットや重みそのもの。Hub の ID とリビジョンで指す。`data/` と `outputs/` は git の管理外である。
+- Library features. Anything that several experiments use goes into `src/dlmkit/`.
+- Datasets and weights themselves. They are referred to by Hub id and revision. `data/` and `outputs/` are not tracked by git.
 
-## 置いてあるもの
+## What is here
 
-| スクリプト | 内容 | 記録の既定の書き出し先 |
+| Script | Contents | Default destination of the records |
 |---|---|---|
-| `elf_bf16_unembedding.py` | ELF の射影と頭を bf16 で計算することが、unembedding の選ぶトークンに与える影響(小さな乱数のモデルと、手元にあれば公開の ELF-B の重み) | 標準出力(JSON) |
-| `validation_training/` | MDLM の text8 の検証学習。設定は `config.json`、学習は `train_lightning.py`(Lightning のモジュール)と `train_trainer.py`(`Trainer`)、まとめと判定は `summarize.py`。データは Hub の `ardMLX/text8` をリビジョンで指し、SHA-256 が元の text8 と同じことを確かめてから、`dlmkit.data.text8_sequences` で切る。GPU 1 枚で手で動かす(コマンドは下の「text8 の検証学習のコマンド」) | `outputs/validation_training/`(実行ごとの `record.json` と、まとめの `validation-training.json`) |
-| `bitsandbytes_check.py` | bitsandbytes の 8 bit と 4 bit の読み込みと、4 bit の上の LoRA の1ステップ(GPU 1枚で手で動かす) | 標準出力(JSON) |
-| `model_comparison.py` | 公開の重み(mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B、LLaDA-8B-Instruct、Dream-v0-Instruct-7B)を、決めた設定で DLMKit の課題に通し、記録と表を書く(GPU 1枚で手で動かす。何もダウンロードしない。手元のファイルは `--file 名前=パス` で渡し、記録ではパスを名前に置き換える)。計画(`--plan`)ごとに1つの JSON と Markdown の表 | `outputs/comparison/`(`--output` で変える。計画ごとの `<計画>.json` と `<計画>.md`) |
-| `sudoku_validation/`(`config.json`、`run.py`) | マスクの拡散のモデルを Sudoku-Extreme で学習し、公開値(Helbling et al., 2026 の表 1)と比べる。部分集合を引く、学習、評価、難しさの内訳、まとめの5つの命令(GPU 1枚) | `outputs/sudoku_validation/`(チェックポイント)、`outputs/sudoku_validation/records/`(記録) |
-| `llada_qlora/`(`config.json`、`run.py`) | LLaDA-8B-Instruct を、d1 の慣習の 4 × 4 の数独の学習の組で QLoRA(4 bit の NF4 の上の LoRA)で微調整し、記録した零ショットの値と同じ設定で評価する。速さの測定、学習、検証の問題でのチェックポイントの選択、試験の問題での評価(GPU 1枚)と、学習と試験の解の盤の重なり、まとめ(GPU を使わない)の6つの命令。何もダウンロードしない | `outputs/llada_qlora/`(アダプター)、`outputs/llada_qlora/records/`(記録)。まとめは、零ショットの記録を `outputs/comparison/d1-llada-128.json`(`config.json` の `baseline`)から読む |
+| `elf_bf16_unembedding.py` | The effect that computing ELF's projections and heads in bf16 has on the tokens the unembedding selects (a small random model, and the published ELF-B weights if they are available locally) | Standard output (JSON) |
+| `validation_training/` | MDLM validation training on text8. The configuration is `config.json`, the training is `train_lightning.py` (the Lightning module) and `train_trainer.py` (`Trainer`), and the summary and verdict are `summarize.py`. The data is the Hub's `ardMLX/text8`, referred to by revision; after checking that its SHA-256 is the same as the original text8's, it is cut with `dlmkit.data.text8_sequences`. Run by hand on one GPU (the commands are in "Commands for the text8 validation training" below) | `outputs/validation_training/` (a `record.json` per run, and the summary `validation-training.json`) |
+| `bitsandbytes_check.py` | bitsandbytes 8-bit and 4-bit loading, and one step of LoRA on 4 bits (run by hand on one GPU) | Standard output (JSON) |
+| `model_comparison.py` | Runs published weights (mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B, LLaDA-8B-Instruct, Dream-v0-Instruct-7B) through DLMKit's tasks with fixed settings, and writes records and tables (run by hand on one GPU. It downloads nothing. Local files are passed with `--file name=path`, and in the records the paths are replaced by the names). One JSON file and one Markdown table per plan (`--plan`) | `outputs/comparison/` (changed with `--output`; `<plan>.json` and `<plan>.md` per plan) |
+| `sudoku_validation/` (`config.json`, `run.py`) | Trains a masked diffusion model on Sudoku-Extreme and compares it with the published numbers (Table 1 of Helbling et al., 2026). Five commands: drawing a subset, training, evaluation, a breakdown by difficulty, and a summary (one GPU) | `outputs/sudoku_validation/` (checkpoints), `outputs/sudoku_validation/records/` (records) |
+| `llada_qlora/` (`config.json`, `run.py`) | Fine-tunes LLaDA-8B-Instruct with QLoRA (LoRA on 4-bit NF4) on the 4 × 4 Sudoku training pairs of d1's convention, and evaluates it with the same settings as the recorded zero-shot values. Six commands: measuring the speed, training, choosing the checkpoint on validation puzzles, evaluating on test puzzles (one GPU), the overlap of the solution boards of training and test, and a summary (no GPU). It downloads nothing | `outputs/llada_qlora/` (adapters), `outputs/llada_qlora/records/` (records). The summary reads the zero-shot record from `outputs/comparison/d1-llada-128.json` (`baseline` in `config.json`) |
 
-## text8 の検証学習のコマンド
+## Commands for the text8 validation training
 
-リポジトリのルートで、GPU 1 枚(`CUDA_VISIBLE_DEVICES` で 1 枚に限る)で動かす。本番は `config.json` の `bf16-mixed` で、ほかの精度はコマンドのとおりである。
+Run them at the repository root on one GPU (limited to one with `CUDA_VISIBLE_DEVICES`). The main runs use `bf16-mixed` from `config.json`; the other precisions are as in the commands.
 
 ```bash
 E=experiments/validation_training
-# 本番(8,000 ステップ。学習の後に、検証の種 0〜4 の評価と生成をする)
+# Main runs (8,000 steps; after training, evaluation and generation with validation seeds 0-4)
 uv run python $E/train_lightning.py --name lightning
 uv run python $E/train_trainer.py --name trainer
-# 再開(決定的なアルゴリズム)
+# Resumption (deterministic algorithms)
 uv run python $E/train_lightning.py --name resume_uninterrupted --max-steps 400 --val-every-n-steps 200 --deterministic --final-evaluation seed0
 uv run python $E/train_lightning.py --name resume_first --max-steps 200 --val-every-n-steps 200 --deterministic --final-evaluation none
 uv run python $E/train_lightning.py --name resume_resumed --max-steps 400 --val-every-n-steps 200 --deterministic --final-evaluation seed0 \
     --ckpt-path outputs/validation_training/resume_first/final.ckpt
-# bf16 と float32(1,000 ステップ)
+# bf16 and float32 (1,000 steps)
 uv run python $E/train_lightning.py --name bf16_true --max-steps 1000 --val-every-n-steps 500 --precision bf16-true --final-evaluation seed0
 uv run python $E/train_lightning.py --name float32 --max-steps 1000 --val-every-n-steps 500 --precision 32-true --final-evaluation seed0
-# まとめと判定(CPU)
+# Summary and verdict (CPU)
 CUDA_VISIBLE_DEVICES="" uv run python $E/summarize.py
 ```

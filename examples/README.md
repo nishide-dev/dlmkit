@@ -1,5 +1,5 @@
-# 例
+# Examples
 
-DLMKit の公開 API だけで書いた、短い例を置く場所である。例はパッケージには入らない。
+The place for short examples written with DLMKit's public API only. The examples are not part of the package.
 
-まだ例は無い。部品とサンプラーが実装された段階で、独自の目的関数やサンプラーを公開 API だけで書く例を足す。
+There are no examples yet. When the components and samplers have been implemented, examples that write a custom objective or sampler with the public API only will be added.
