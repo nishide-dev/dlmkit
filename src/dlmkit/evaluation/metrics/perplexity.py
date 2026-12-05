@@ -8,8 +8,8 @@ import torch
 from torch import Tensor
 
 if TYPE_CHECKING:
-    from dlmkit.evaluation._loading import Scorer
-    from dlmkit.evaluation._scoring import ScoredTexts
+    from dlmkit.evaluation.metrics.scorer import Scorer
+    from dlmkit.evaluation.metrics.scoring import ScoredTexts
 
 _REDUCTIONS = ("tokens", "samples")
 
@@ -154,7 +154,7 @@ def generative_perplexity(
         ValueError: As :func:`perplexity_from_nll`, naming the rows without
             targets, or for a truncated text under ``truncation="error"``.
     """
-    from dlmkit.evaluation._scoring import score_texts
+    from dlmkit.evaluation.metrics.scoring import score_texts
 
     scored = score_texts(scorer, texts, max_length=max_length, eos_targets=eos_targets)
     check_truncation(scored, truncation, max_length)

@@ -218,12 +218,12 @@ _NAMES: dict[type[Task], str] = {}
 _LOCK = threading.RLock()
 
 BUILTIN_TASKS = {
-    "countdown_prompted": "dlmkit.evaluation._countdown",
-    "humaneval_infilling": "dlmkit.evaluation._infilling",
-    "masked_likelihood_bound": "dlmkit.evaluation._likelihood_task",
-    "sudoku_4x4_prompted": "dlmkit.evaluation._sudoku4x4",
-    "sudoku_infilling": "dlmkit.evaluation._sudoku",
-    "unconditional_generation": "dlmkit.evaluation._unconditional",
+    "countdown_prompted": "dlmkit.evaluation.tasks.countdown",
+    "humaneval_infilling": "dlmkit.evaluation.tasks.humaneval",
+    "masked_likelihood_bound": "dlmkit.evaluation.tasks.masked_likelihood",
+    "sudoku_4x4_prompted": "dlmkit.evaluation.tasks.sudoku_4x4",
+    "sudoku_infilling": "dlmkit.evaluation.tasks.sudoku",
+    "unconditional_generation": "dlmkit.evaluation.tasks.unconditional",
 }
 """The built-in task names and the modules that register them (imported on
 first lookup)."""

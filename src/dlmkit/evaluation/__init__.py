@@ -53,69 +53,8 @@ if TYPE_CHECKING:
     from dlmkit.evaluation._comparison import (
         seed_cluster_interval as seed_cluster_interval,
     )
-    from dlmkit.evaluation._countdown import (
-        CountdownPrompted as CountdownPrompted,
-    )
-    from dlmkit.evaluation._countdown import (
-        check_countdown_answer as check_countdown_answer,
-    )
-    from dlmkit.evaluation._countdown import (
-        extract_countdown_expression as extract_countdown_expression,
-    )
-    from dlmkit.evaluation._entropy import (
-        sequence_unigram_entropy as sequence_unigram_entropy,
-    )
-    from dlmkit.evaluation._entropy import unigram_entropy as unigram_entropy
-    from dlmkit.evaluation._infilling import (
-        HUMANEVAL_INFILLING as HUMANEVAL_INFILLING,
-    )
-    from dlmkit.evaluation._infilling import (
-        HumanEvalInfilling as HumanEvalInfilling,
-    )
-    from dlmkit.evaluation._infilling import normalise_lines as normalise_lines
-    from dlmkit.evaluation._likelihood import LikelihoodBound as LikelihoodBound
-    from dlmkit.evaluation._likelihood import (
-        check_masked_bound as check_masked_bound,
-    )
-    from dlmkit.evaluation._likelihood import (
-        masked_diffusion_nelbo as masked_diffusion_nelbo,
-    )
-    from dlmkit.evaluation._likelihood_task import (
-        MaskedLikelihoodBound as MaskedLikelihoodBound,
-    )
-    from dlmkit.evaluation._loading import Scorer as Scorer
-    from dlmkit.evaluation._loading import load_scorer as load_scorer
-    from dlmkit.evaluation._perplexity import (
-        GenerativePerplexity as GenerativePerplexity,
-    )
-    from dlmkit.evaluation._perplexity import (
-        generative_perplexity as generative_perplexity,
-    )
-    from dlmkit.evaluation._perplexity import (
-        perplexity_from_nll as perplexity_from_nll,
-    )
-    from dlmkit.evaluation._pins import GPT2_LARGE as GPT2_LARGE
-    from dlmkit.evaluation._pins import ScorerPin as ScorerPin
     from dlmkit.evaluation._runner import EvaluationResult as EvaluationResult
     from dlmkit.evaluation._runner import evaluate as evaluate
-    from dlmkit.evaluation._scoring import ScoredTexts as ScoredTexts
-    from dlmkit.evaluation._scoring import score_texts as score_texts
-    from dlmkit.evaluation._sudoku import SudokuInfilling as SudokuInfilling
-    from dlmkit.evaluation._sudoku import generate_sudoku as generate_sudoku
-    from dlmkit.evaluation._sudoku import is_solution as is_solution
-    from dlmkit.evaluation._sudoku4x4 import (
-        Sudoku4x4Prompted as Sudoku4x4Prompted,
-    )
-    from dlmkit.evaluation._sudoku4x4 import (
-        extract_sudoku_answer as extract_sudoku_answer,
-    )
-    from dlmkit.evaluation._sudoku4x4 import (
-        generate_sudoku_4x4 as generate_sudoku_4x4,
-    )
-    from dlmkit.evaluation._sudoku4x4 import is_solution_4x4 as is_solution_4x4
-    from dlmkit.evaluation._sudoku4x4 import (
-        score_sudoku_answer as score_sudoku_answer,
-    )
     from dlmkit.evaluation._sweep import SamplerSweep as SamplerSweep
     from dlmkit.evaluation._sweep import sweep_samplers as sweep_samplers
     from dlmkit.evaluation._tasks import GenerationRequest as GenerationRequest
@@ -127,72 +66,133 @@ if TYPE_CHECKING:
     from dlmkit.evaluation._tasks import register_task as register_task
     from dlmkit.evaluation._tasks import registered_tasks as registered_tasks
     from dlmkit.evaluation._tasks import task_class as task_class
-    from dlmkit.evaluation._unconditional import (
-        UnconditionalGeneration as UnconditionalGeneration,
+    from dlmkit.evaluation.metrics.entropy import (
+        sequence_unigram_entropy as sequence_unigram_entropy,
     )
-    from dlmkit.evaluation._words import (
+    from dlmkit.evaluation.metrics.entropy import unigram_entropy as unigram_entropy
+    from dlmkit.evaluation.metrics.likelihood import LikelihoodBound as LikelihoodBound
+    from dlmkit.evaluation.metrics.likelihood import (
+        check_masked_bound as check_masked_bound,
+    )
+    from dlmkit.evaluation.metrics.likelihood import (
+        masked_diffusion_nelbo as masked_diffusion_nelbo,
+    )
+    from dlmkit.evaluation.metrics.perplexity import (
+        GenerativePerplexity as GenerativePerplexity,
+    )
+    from dlmkit.evaluation.metrics.perplexity import (
+        generative_perplexity as generative_perplexity,
+    )
+    from dlmkit.evaluation.metrics.perplexity import (
+        perplexity_from_nll as perplexity_from_nll,
+    )
+    from dlmkit.evaluation.metrics.pins import GPT2_LARGE as GPT2_LARGE
+    from dlmkit.evaluation.metrics.pins import ScorerPin as ScorerPin
+    from dlmkit.evaluation.metrics.scorer import Scorer as Scorer
+    from dlmkit.evaluation.metrics.scorer import load_scorer as load_scorer
+    from dlmkit.evaluation.metrics.scoring import ScoredTexts as ScoredTexts
+    from dlmkit.evaluation.metrics.scoring import score_texts as score_texts
+    from dlmkit.evaluation.metrics.words import (
         frequent_word_share as frequent_word_share,
     )
-    from dlmkit.evaluation._words import (
+    from dlmkit.evaluation.metrics.words import (
         reference_word_counts as reference_word_counts,
     )
-    from dlmkit.evaluation._words import text_words as text_words
-    from dlmkit.evaluation._words import token_words as token_words
+    from dlmkit.evaluation.metrics.words import text_words as text_words
+    from dlmkit.evaluation.metrics.words import token_words as token_words
+    from dlmkit.evaluation.tasks.countdown import (
+        CountdownPrompted as CountdownPrompted,
+    )
+    from dlmkit.evaluation.tasks.countdown import (
+        check_countdown_answer as check_countdown_answer,
+    )
+    from dlmkit.evaluation.tasks.countdown import (
+        extract_countdown_expression as extract_countdown_expression,
+    )
+    from dlmkit.evaluation.tasks.humaneval import (
+        HUMANEVAL_INFILLING as HUMANEVAL_INFILLING,
+    )
+    from dlmkit.evaluation.tasks.humaneval import (
+        HumanEvalInfilling as HumanEvalInfilling,
+    )
+    from dlmkit.evaluation.tasks.humaneval import normalise_lines as normalise_lines
+    from dlmkit.evaluation.tasks.masked_likelihood import (
+        MaskedLikelihoodBound as MaskedLikelihoodBound,
+    )
+    from dlmkit.evaluation.tasks.sudoku import SudokuInfilling as SudokuInfilling
+    from dlmkit.evaluation.tasks.sudoku import generate_sudoku as generate_sudoku
+    from dlmkit.evaluation.tasks.sudoku import is_solution as is_solution
+    from dlmkit.evaluation.tasks.sudoku_4x4 import (
+        Sudoku4x4Prompted as Sudoku4x4Prompted,
+    )
+    from dlmkit.evaluation.tasks.sudoku_4x4 import (
+        extract_sudoku_answer as extract_sudoku_answer,
+    )
+    from dlmkit.evaluation.tasks.sudoku_4x4 import (
+        generate_sudoku_4x4 as generate_sudoku_4x4,
+    )
+    from dlmkit.evaluation.tasks.sudoku_4x4 import is_solution_4x4 as is_solution_4x4
+    from dlmkit.evaluation.tasks.sudoku_4x4 import (
+        score_sudoku_answer as score_sudoku_answer,
+    )
+    from dlmkit.evaluation.tasks.unconditional import (
+        UnconditionalGeneration as UnconditionalGeneration,
+    )
 
 _DEFINED_IN = {
-    "EquivalenceVerdict": "_comparison",
-    "SeedClusterInterval": "_comparison",
-    "equivalence_verdict": "_comparison",
-    "seed_cluster_interval": "_comparison",
-    "CountdownPrompted": "_countdown",
-    "check_countdown_answer": "_countdown",
-    "extract_countdown_expression": "_countdown",
-    "sequence_unigram_entropy": "_entropy",
-    "unigram_entropy": "_entropy",
-    "HUMANEVAL_INFILLING": "_infilling",
-    "HumanEvalInfilling": "_infilling",
-    "normalise_lines": "_infilling",
-    "LikelihoodBound": "_likelihood",
-    "check_masked_bound": "_likelihood",
-    "masked_diffusion_nelbo": "_likelihood",
-    "Scorer": "_loading",
-    "load_scorer": "_loading",
-    "generative_perplexity": "_perplexity",
-    "perplexity_from_nll": "_perplexity",
-    "GPT2_LARGE": "_pins",
-    "ScorerPin": "_pins",
-    "EvaluationResult": "_runner",
-    "evaluate": "_runner",
-    "ScoredTexts": "_scoring",
-    "score_texts": "_scoring",
-    "SudokuInfilling": "_sudoku",
-    "generate_sudoku": "_sudoku",
-    "is_solution": "_sudoku",
-    "Sudoku4x4Prompted": "_sudoku4x4",
-    "extract_sudoku_answer": "_sudoku4x4",
-    "generate_sudoku_4x4": "_sudoku4x4",
-    "is_solution_4x4": "_sudoku4x4",
-    "score_sudoku_answer": "_sudoku4x4",
-    "SamplerSweep": "_sweep",
-    "sweep_samplers": "_sweep",
-    "GenerationRequest": "_tasks",
-    "GenerationTask": "_tasks",
-    "ModelScoringTask": "_tasks",
-    "MaskedLikelihoodBound": "_likelihood_task",
-    "GenerativePerplexity": "_perplexity",
-    "Task": "_tasks",
-    "TaskScores": "_tasks",
-    "make_task": "_tasks",
-    "register_task": "_tasks",
-    "registered_tasks": "_tasks",
-    "task_class": "_tasks",
-    "UnconditionalGeneration": "_unconditional",
-    "frequent_word_share": "_words",
-    "reference_word_counts": "_words",
-    "text_words": "_words",
-    "token_words": "_words",
+    "EquivalenceVerdict": "dlmkit.evaluation._comparison",
+    "SeedClusterInterval": "dlmkit.evaluation._comparison",
+    "equivalence_verdict": "dlmkit.evaluation._comparison",
+    "seed_cluster_interval": "dlmkit.evaluation._comparison",
+    "CountdownPrompted": "dlmkit.evaluation.tasks.countdown",
+    "check_countdown_answer": "dlmkit.evaluation.tasks.countdown",
+    "extract_countdown_expression": "dlmkit.evaluation.tasks.countdown",
+    "sequence_unigram_entropy": "dlmkit.evaluation.metrics.entropy",
+    "unigram_entropy": "dlmkit.evaluation.metrics.entropy",
+    "HUMANEVAL_INFILLING": "dlmkit.evaluation.tasks.humaneval",
+    "HumanEvalInfilling": "dlmkit.evaluation.tasks.humaneval",
+    "normalise_lines": "dlmkit.evaluation.tasks.humaneval",
+    "LikelihoodBound": "dlmkit.evaluation.metrics.likelihood",
+    "check_masked_bound": "dlmkit.evaluation.metrics.likelihood",
+    "masked_diffusion_nelbo": "dlmkit.evaluation.metrics.likelihood",
+    "Scorer": "dlmkit.evaluation.metrics.scorer",
+    "load_scorer": "dlmkit.evaluation.metrics.scorer",
+    "generative_perplexity": "dlmkit.evaluation.metrics.perplexity",
+    "perplexity_from_nll": "dlmkit.evaluation.metrics.perplexity",
+    "GPT2_LARGE": "dlmkit.evaluation.metrics.pins",
+    "ScorerPin": "dlmkit.evaluation.metrics.pins",
+    "EvaluationResult": "dlmkit.evaluation._runner",
+    "evaluate": "dlmkit.evaluation._runner",
+    "ScoredTexts": "dlmkit.evaluation.metrics.scoring",
+    "score_texts": "dlmkit.evaluation.metrics.scoring",
+    "SudokuInfilling": "dlmkit.evaluation.tasks.sudoku",
+    "generate_sudoku": "dlmkit.evaluation.tasks.sudoku",
+    "is_solution": "dlmkit.evaluation.tasks.sudoku",
+    "Sudoku4x4Prompted": "dlmkit.evaluation.tasks.sudoku_4x4",
+    "extract_sudoku_answer": "dlmkit.evaluation.tasks.sudoku_4x4",
+    "generate_sudoku_4x4": "dlmkit.evaluation.tasks.sudoku_4x4",
+    "is_solution_4x4": "dlmkit.evaluation.tasks.sudoku_4x4",
+    "score_sudoku_answer": "dlmkit.evaluation.tasks.sudoku_4x4",
+    "SamplerSweep": "dlmkit.evaluation._sweep",
+    "sweep_samplers": "dlmkit.evaluation._sweep",
+    "GenerationRequest": "dlmkit.evaluation._tasks",
+    "GenerationTask": "dlmkit.evaluation._tasks",
+    "ModelScoringTask": "dlmkit.evaluation._tasks",
+    "MaskedLikelihoodBound": "dlmkit.evaluation.tasks.masked_likelihood",
+    "GenerativePerplexity": "dlmkit.evaluation.metrics.perplexity",
+    "Task": "dlmkit.evaluation._tasks",
+    "TaskScores": "dlmkit.evaluation._tasks",
+    "make_task": "dlmkit.evaluation._tasks",
+    "register_task": "dlmkit.evaluation._tasks",
+    "registered_tasks": "dlmkit.evaluation._tasks",
+    "task_class": "dlmkit.evaluation._tasks",
+    "UnconditionalGeneration": "dlmkit.evaluation.tasks.unconditional",
+    "frequent_word_share": "dlmkit.evaluation.metrics.words",
+    "reference_word_counts": "dlmkit.evaluation.metrics.words",
+    "text_words": "dlmkit.evaluation.metrics.words",
+    "token_words": "dlmkit.evaluation.metrics.words",
 }
-"""The private module that defines each public name, imported on first use."""
+"""The module that defines each public name, imported on first use."""
 
 __all__ = sorted(_DEFINED_IN)
 
@@ -201,7 +201,7 @@ def __getattr__(name: str) -> Any:
     module = _DEFINED_IN.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(importlib.import_module(f"{__name__}.{module}"), name)
+    value = getattr(importlib.import_module(module), name)
     globals()[name] = value
     return value
 

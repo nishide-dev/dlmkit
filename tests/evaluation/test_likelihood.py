@@ -19,7 +19,7 @@ from dlmkit.evaluation import (
     evaluate,
     masked_diffusion_nelbo,
 )
-from dlmkit.evaluation._likelihood import stratified_times
+from dlmkit.evaluation.metrics.likelihood import stratified_times
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel, mdlm_config, sedd_config
 from dlmkit.parameterizations.base import Parameterization

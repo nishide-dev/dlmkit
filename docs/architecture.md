@@ -664,6 +664,14 @@ collator(`DiffusionLanguageModelCollator`)は `dlmkit.data` にあり、`dlmkit.
 
 DLMKit の評価は、自前の「課題」の型を中心にする。自己回帰の言語モデルの評価の道具(`lm-evaluation-harness` など)の型に合わせない。拡散言語モデルには、それらが表せない評価があるからである: 位置を固定した穴埋め(数独など)、生成の設定(サンプラー、ステップ数)を評価の条件の一部にすること、モデルを呼ぶ回数(NFE)と質の兼ね合い、固定した採点器での生成パープレキシティやエントロピーや尤度の上界のような拡散言語モデルに固有の指標。`lm-evaluation-harness` は、任意のつなぐ先(出口)の1つとして扱う(8 節。課題の型はそれに合わせない)。
 
+公開する名前は、すべて `dlmkit.evaluation` から import する。使ってよい import は `dlmkit.evaluation` からのものだけである。`tasks/` と `metrics/` を含め、パッケージの中のモジュールは内部の整理で、公開の import の場所ではない(`tasks` と `metrics` は、中のモジュールが import された後に `dlmkit.evaluation` の属性として見えるが、公開の API ではなく、予告なく変わりうる)。置き場所は次のとおりである。
+
+- パッケージの直下: 実行の仕組み(課題の型と登録表 `_tasks.py`、実行の関数 `_runner.py`、記録を JSON の値にする `_records.py`、スイープ `_sweep.py`)と、比較の規則(`_comparison.py` と、それだけが使う t 分布の分位点 `_student_t.py`)。
+- `tasks/`: 組み込みの課題を1つずつ1つのファイルに置く(`sudoku.py`、`sudoku_4x4.py`、`countdown.py`、`humaneval.py`、`unconditional.py`、`masked_likelihood.py`)。プロンプトで解く2つの課題の共通の基底(`prompted.py`)もここに置く。課題の型に依存し、使うのは課題だけで、実行の仕組みはそれを知らないからである。
+- `metrics/`: 指標と採点器(`perplexity.py`、`entropy.py`、`words.py`、尤度の上界 `likelihood.py`、採点器の固定 `pins.py`、読み込み `scorer.py`、テキストの採点 `scoring.py`)。
+
+依存の向きは `tasks/` → `metrics/` と仕組み、仕組みの中では `_sweep.py` → `_runner.py` → `_tasks.py` → `_records.py` で、`metrics/` は課題も仕組みも import しない。`tasks/` と `metrics/` の `__init__.py` は何も import しない。組み込みの課題は、その登録名を初めて引いた時(`task_class`、`make_task`)か、そのクラスや関数を `dlmkit.evaluation` から初めて引いた時に、その課題のモジュールだけを import して登録する(ほかの課題のモジュールは import しない)。
+
 ### 課題
 
 課題(`Task`)は、例がどこから来るか(`examples()`: Hub のデータセットとリビジョン、または生成したもの。順序は固定)と、どう採点するかを決める。課題には2つの種類があり、実行の関数はクラスで見分ける。
@@ -673,7 +681,7 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 
 どちらも、例ごとの指標と、バッチをまたいで足す数(`TaskScores.totals`)を返し、`aggregate` が集計する(既定は例ごとの指標の平均)。`config()` は引数を、`provenance()` は例の出所を記録に書く(既定は例の数と、例の正準な JSON の SHA-256)。
 
-3つ目の種類を足すときは、`Task` を派生させた基底クラス(固有の `kind` と、その種類が実装する抽象メソッド)を `dlmkit.evaluation._tasks` に置き、`evaluate` にその種類の分岐を1つ足す。登録表(`register_task`)は、その基底クラスも受け付けるように広げる。今ある2つの種類の約束は変えない。
+3つ目の種類を足すときは、`Task` を派生させた基底クラス(固有の `kind` と、その種類が実装する抽象メソッド)を `src/dlmkit/evaluation/_tasks.py` に置き、`evaluate` にその種類の分岐を1つ足す。登録表(`register_task`)は、その基底クラスも受け付けるように広げる。今ある2つの種類の約束は変えない。
 
 課題は名前で登録する(`@register_task("name")`、`task_class`、`make_task(name, **arguments)`、`registered_tasks()`)。部品の登録表(2 節)は使わなかった。課題は、例の列や採点器(重みを持つモデル)のような、JSON の値でない引数を持つためである。登録の約束は部品の登録表と同じである(2 節の「登録の約束」)。利用者の課題は、登録するモジュールを import した後に引ける。
 
@@ -688,7 +696,7 @@ DLMKit の評価は、自前の「課題」の型を中心にする。自己回�
 | `UnconditionalGeneration` | 生成 | `unconditional_generation` | 生成する(`num_samples` 個の番号)。プロンプトなしの `seq_len` 位置 | `generative_perplexity`(採点器があれば)、`scored_tokens`、`samples_without_targets`、`truncated_texts`、`dropped_tokens`、`entropy` |
 | `MaskedLikelihoodBound` | モデルで採点 | `masked_likelihood_bound` | 与えた系列と、任意で採点する位置の印(残りは文脈) | `nelbo`、`nelbo_standard_error`、`bits_per_token`、`perplexity_bound`、`target_tokens` |
 
-プロンプトで解く2つの課題(`sudoku_4x4_prompted`、`countdown_prompted`)は、共通の基底 `PromptedTask`(`dlmkit.evaluation._prompted`)を持つ。プロンプトは、トークナイザーの `apply_chat_template` を、1つの利用者の発言 `指示文 + "\n\n" + 問い` に生成の合図を足して当て、その後に `"<reasoning>"` を置いた文字列を、特別なトークンを足さずに符号化したものである。自由な位置は `tokenizer.decode(..., skip_special_tokens=False)` で文字列にして採点する。プロンプトの長さは例ごとに違うので、`evaluate(..., pad_token_id=tokenizer.pad_token_id)` で左に詰めて1つのバッチにする(詰め物は注意しない)。記録には、`gen_length`、指示文と雛形の SHA-256、トークナイザーのクラスと `name_or_path` を書く。
+プロンプトで解く2つの課題(`sudoku_4x4_prompted`、`countdown_prompted`)は、共通の基底 `PromptedTask`(`src/dlmkit/evaluation/tasks/prompted.py`)を持つ。プロンプトは、トークナイザーの `apply_chat_template` を、1つの利用者の発言 `指示文 + "\n\n" + 問い` に生成の合図を足して当て、その後に `"<reasoning>"` を置いた文字列を、特別なトークンを足さずに符号化したものである。自由な位置は `tokenizer.decode(..., skip_special_tokens=False)` で文字列にして採点する。プロンプトの長さは例ごとに違うので、`evaluate(..., pad_token_id=tokenizer.pad_token_id)` で左に詰めて1つのバッチにする(詰め物は注意しない)。記録には、`gen_length`、指示文と雛形の SHA-256、トークナイザーのクラスと `name_or_path` を書く。
 
 ### 実行と記録
 
@@ -777,7 +785,7 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 
 `sudoku_4x4_prompted`(d1 の慣習)。d1 の評価のコード(`eval/sudoku.py`、`eval/parse_and_get_acc.py`、`eval/gsm8k.py` のプロンプトの作り方、`eval/eval.py`。固定したコミット `faf85d6dcea40477c722c467023c73b08a46cb82`)を読み、振る舞いを書き出して実装した。
 
-- プロンプト: 利用者の発言は、d1 の指示文(前後の改行を含む。`dlmkit.evaluation._sudoku4x4.SYSTEM_PROMPT`)、`"\n\n"`、問い `"Solve the following Sudoku puzzle: <16 桁>\n"`。チャットの雛形に生成の合図を足し、`"<reasoning>"` を後に置く。d1 はこの文字列を、トークナイザーの既定(特別なトークンを足す)で符号化する。LLaDA と Dream のトークナイザーは、この文字列に特別なトークンを足さないことを確かめたので、DLMKit は足さずに符号化する(同じトークンになる)。
+- プロンプト: 利用者の発言は、d1 の指示文(前後の改行を含む。`src/dlmkit/evaluation/tasks/sudoku_4x4.py` の `SYSTEM_PROMPT`)、`"\n\n"`、問い `"Solve the following Sudoku puzzle: <16 桁>\n"`。チャットの雛形に生成の合図を足し、`"<reasoning>"` を後に置く。d1 はこの文字列を、トークナイザーの既定(特別なトークンを足す)で符号化する。LLaDA と Dream のトークナイザーは、この文字列に特別なトークンを足さないことを確かめたので、DLMKit は足さずに符号化する(同じトークンになる)。
 - 答えの読み方: 生成した位置を特別なトークンを残して文字列にし、次の型を順に試して、最初に空白でない捕捉を得たものを答えにする(`.` は改行にも合う): `<answer>` の後の ```` ``` ```` で囲んだ数字と空白、`<answer>` から最初の `</answer>`、`<|eot_id|>`、`<|endoftext|>` まで、`</answer>` の後からそれらの印か末尾まで、`</answer>` の直前の 16 桁、単独の 16 桁。答えから空白を除く。数字であることは確かめない。
 - 採点: 答えが空なら、その問題の正答は 0。そうでなければ、16 文字に満たない答えは `0` で右を埋め、長い答えは 16 文字で切り、空のマスの位置で参照の解と同じ文字を数える。指標 `cell_accuracy` は、正答のマスの数の総和を空のマスの数の総和で割る(問題ごとの割合の平均ではない)。DLMKit は、すべての空のマスが正しい割合 `solved` と、空でない答えを読み出せた割合 `answer_found`(読み出した答えが 16 文字の数字かは確かめない) も返す(d1 は報告しない)。
 - 学習の組: `training_pair(example)` は、プロンプトの文字列と、目標の補完(既定は `"\n</reasoning>\n<answer>\n<解>\n</answer>"`。推論は空)を返す。`training_pairs(exclude=test_task.puzzles)` は、試験の問題と同じ文字列の問題を除く(4 × 4 の解の盤は 288 通りしかないので、解の盤の重なりは避けられない。除くのは問題の文字列である)。
@@ -788,7 +796,7 @@ NELBO(x_0) = ∫_0^1 −α'(t)/(1 − α(t)) E_{x_t ~ q(x_t | x_0)} [ Σ_{マス
 `countdown_prompted` は d1 の Countdown(3つの数)の慣習である。d1 の `eval/countdown.py` と `eval/parse_and_get_acc.py`(上と同じコミット)を読んで実装した。Countdown を拡散言語モデルの評価に使った先行の論文に Ye et al. (2024) と Dream 7B(4つの数、8 ショット、生のプロンプト、`a-b=c,...` の形の式の列。実装していない)がある。d1 の形を選んだのは、問題と答えの確かめ方が公開されていて、LLaDA-8B-Instruct の零ショットの値(表 1: 長さ 128 / 256 / 512 で 20.7 / 19.5 / 16.0)があるからである。
 
 - データ: d1 のリポジトリの `dataset/countdown_cd3_test.jsonl`(256 行、`{"input": "30,100,93", "output": "23"}`)。d1 の評価はその 256 行をすべて使う(並べ替えるだけ)。DLMKit はデータを固定しない(`from_rows`、`from_hub`)。
-- プロンプト: d1 の指示文(`dlmkit.evaluation._countdown.SYSTEM_PROMPT`。原文の "Respond" の前の空白の欠けも含む)、`"\n\n"`、問い `"Numbers: [a, b, c]\nTarget: t"`。後は数独と同じ。
+- プロンプト: d1 の指示文(`src/dlmkit/evaluation/tasks/countdown.py` の `SYSTEM_PROMPT`。原文の "Respond" の前の空白の欠けも含む)、`"\n\n"`、問い `"Numbers: [a, b, c]\nTarget: t"`。後は数独と同じ。
 - 式の読み方(`extract_countdown_expression`)。d1 の読み方を、その順に再現する。(1) `\boxed `(空白つき)が文字列のどこかにあれば、その最後の出現の後から次の `$` まで(この形は、前にも後にもある `\boxed{...}` より優先する。d1 と同じ)。そうでなければ、最後の `\boxed`(無ければ最後の `\fbox`)から、括弧の対応をとった閉じ括弧まで: `\boxed{...}` なら中身、`\fbox{...}` ならその形のまま。どちらも無ければ文字列全体。最後の組が閉じていなければ、最初の `<answer>...</answer>` の中身(空白を除く)、無ければ文字列全体。(2) `\div` を `/` に、`\times` と `\cdot` を `*` にする。(3) `式 = 数` の形(d1 の正規表現 `([0-9+\-*/() ]+)=[0-9. ]+` の最初の一致)があれば、その式の部分を取る。DLMKit は同じ一致を線形の時間で探す(正規表現の後戻りは、`=` の無い長い数字の列で 2 乗の時間がかかる)。
 - 正誤(`check_countdown_answer`)。d1 の判定を、安全な範囲でそのまま再現する。`uses_numbers`: 式の中の連続した数字の列を整数にしたものの多重集合が、与えられた数の多重集合と等しい(d1 と同じく、小数 `1.2` は整数 1 と 2 に数える)。`correct`: そのうえで、式が数字、`+ - * / ( ) .`、空白だけからなり、Python の算術の式(整数と小数の定数、`+ - * / // **`、符号、括弧)として評価でき、目標との差が `1e-5` 未満。d1 は制限した `eval` で評価し、許す文字に `**` と `//` が入るので、DLMKit もそれらを受け付ける(`2**3`、`8//3` は正しくなりうる)。DLMKit は `eval` を使わず、構文木をこれらの演算だけで評価する。0 での割り算、あふれ、評価できない式は、d1 と同じく正しくない。安全のための d1 との違い(どれも例外にせず正しくないとする): 1,000 文字を超える式(数を使ったとも数えない)、Python の整数の文字列の長さの上限を超える数字の列を持つ式(同じ)、構文木の節が 200 を超えるか深さが 50 を超える式、指数の絶対値が 1024 を超えるか、整数のべきが 10,000 ビットを超える式、値が複素数の式(d1 は差の絶対値で比べる)。d1 の公開した 768 個の Countdown の生成では、この違いで判定が変わる答えは無かった(安全の制限を足す前と後の DLMKit の採点を答えごとに比べた)。
 - 照合: 数独と同じく、d1 の公開した生成を採点し直すと、3 つの長さの集計の値が表 1 と丸めて一致した(集計の値の一致)。

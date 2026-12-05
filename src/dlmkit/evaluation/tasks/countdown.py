@@ -22,8 +22,8 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from dlmkit.evaluation._prompted import PREFILL, ChatTokenizer, PromptedTask
 from dlmkit.evaluation._tasks import register_task
+from dlmkit.evaluation.tasks.prompted import PREFILL, ChatTokenizer, PromptedTask
 
 # Third-party material: the instruction text
 # (SYSTEM_PROMPT) and the question format (in _problem) are copied verbatim,
@@ -309,7 +309,7 @@ class CountdownPrompted(PromptedTask):
     expression that uses each number exactly once and equals the target.
 
     The request and the decoding are those of the prompted form
-    (:class:`~dlmkit.evaluation._prompted.PromptedTask`): the chat template
+    (:class:`~dlmkit.evaluation.tasks.prompted.PromptedTask`): the chat template
     of one user message ``system_prompt + "\n\n" + question`` with the
     question ``"Numbers: [a, b, c]\nTarget: t"``, then ``prefill``, then
     ``gen_length`` free positions, decoded with special tokens kept. The
