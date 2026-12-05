@@ -530,7 +530,8 @@ def load_published(
     ``dtype`` (``"auto"`` keeps each checkpoint's stored precision, bfloat16
     for every port but DiffuCoder-7B-Base, which is stored in float16;
     ``torch.bfloat16`` converts to bfloat16, the precision the publishers'
-    networks run in; transformers' default is float32), ``device_map``,
+    networks run in; without ``dtype``, transformers' default ``"auto"``
+    applies), ``device_map``,
     ``quantization_config``, ``revision``, ``token``, ``cache_dir``,
     ``local_files_only``, ... The model is returned in eval mode.
 

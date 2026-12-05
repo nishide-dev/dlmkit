@@ -412,7 +412,7 @@ LLaDA's padding bias is key-only, `[B, 1, 1, L]`, broadcast over the query dimen
 
 Dream's output shift and padding. The publisher's generation routine shifts every row by one physical position. In a left-padded row, the output for the first valid position is then the output of the padded query before it (which attends to no key). The port puts, at the first valid position of each row, the network's output at that position (position 0 in a row without padding, the same as the publisher). The publisher's routine reads outputs only at positions after the question, so the two agree there. The comparison with the references is made on the outputs before the shift, so this difference does not affect it. With this, the outputs at the valid positions of a left-padded row are the same as the outputs for the same sequence given without padding (except for the last bit of the attention sums), and training that targets the first valid position of a left-padded row is also meaningful (`test_a_left_padded_row_gives_the_logits_of_the_sequence_alone`, `test_a_left_padded_prompt_completion_batch_trains`).
 
-LLaDA's module names are transformers' Llama names (`model.embed_tokens`, `model.layers.N.self_attn.q_proj`, `model.layers.N.mlp.gate_proj`, `model.norm`, `lm_head`), and the renaming from the publisher's names (`model.transformer.wte`, `model.transformer.blocks.N.attn_out` and so on) is in `dlmkit.models.conversion.LLADA_KEY_MAPPING` (12 regular expressions). PEFT's `target_modules` for both ports are `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj`.
+LLaDA's module names are transformers' Llama names (`model.embed_tokens`, `model.layers.N.self_attn.q_proj`, `model.layers.N.mlp.gate_proj`, `model.norm`, `lm_head`), and the renaming from the publisher's names (`model.transformer.wte`, `model.transformer.blocks.N.attn_out` and so on) is the `key_mapping` of the published LLaDA format (`LLADA_KEY_MAPPING` in `dlmkit/models/llada/published.py`, 12 regular expressions). PEFT's `target_modules` for both ports are `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj`.
 
 ### Published models that share a network
 
@@ -453,7 +453,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 The names of `load_published` fall into two groups with different contracts. The four of the methods validated in the earlier implementation (`"mdlm-owt"`, `"sedd-small"`, `"sedd-noeos-owt"`, `"elf-b"`; section 3) need a local checkpoint, take no loading options (`"elf-b"` takes the option for the T5 encoder), and return a float32 model on the CPU. The port names read from the Hub (or from a directory) and accept transformers' loading options.
 
-The port names of `load_published(name, weights=None, *, output_loading_info=False, **options)`, `"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`, `"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`, `"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"`, and the six of Nemotron-Labs-Diffusion (`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`, the section below), are read in the following order (`dlmkit.models.conversion.PORTS`; the LLaDA, Dream and DiffuCoder names are the repository names in lower case).
+The port names of `load_published(name, weights=None, *, output_loading_info=False, **options)`, `"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`, `"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`, `"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"`, and the six of Nemotron-Labs-Diffusion (`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`, the section below), are read in the following order (the known checkpoints of the published formats, below; `dlmkit.models.conversion.PORTS` lists them with their repository, revision and tokenizer class; the LLaDA, Dream and DiffuCoder names are the repository names in lower case). The steps are those of `from_pretrained` for a publisher's checkpoint (the next subsection), with the checkpoint's preset and, without `weights`, its checked revision.
 
 1. The `config.json` of the published repository (at the revision the port was checked against, if there is no `weights`; `weights` can be a local directory or a Hub repository) is read as JSON (`PreTrainedConfig.get_config_dict`; `auto_map` is not followed).
 2. It is mapped to the configuration of the port's network (`llada_config_from_published`, `dream_config_from_published`). Every field of the configuration is sorted into fields that are read, fields that are rejected unless they hold a value the port implements (ALiBi, biases, tied embeddings, sliding windows, LLaDA's dropout rates and so on), and fields that are ignored because they do not concern the network (versions, `auto_map`, training precision, the initialisation of new weights and so on); a field in none of these is also rejected with `ValueError`. The sorting is given in each function's docstring.
@@ -461,9 +461,67 @@ The port names of `load_published(name, weights=None, *, output_loading_info=Fal
 4. If there is even one missing, unexpected or mismatched-shape key, `ValueError` is raised (transformers initialises missing weights randomly, with only a warning).
 5. With `output_loading_info=True`, `(model, info)` is returned, as transformers' `from_pretrained` does (`info` holds `missing_keys`, `unexpected_keys`, `mismatched_keys`, `error_msgs`; the first three are empty, since step 4 rejects otherwise). The four names of the validated methods reject this with `TypeError`.
 
-Without `dtype`, the model is built in transformers' default float32 (about 32 GB for an 8B model). The distributed precision is bf16, except for DiffuCoder-7B-Base (saved in float16). `dtype="auto"` reads each checkpoint in its saved precision (float16 for DiffuCoder-7B-Base), and `dtype=torch.bfloat16` reads it converted to bf16 (the precision the publisher's network runs in; for DiffuCoder-7B-Base, a conversion from float16). `save_pretrained` of a loaded model writes DLMKit's names, and it can be read back with `DiffusionLanguageModel.from_pretrained` alone (the table of dependence on transformers internals in section 3).
+Without `dtype`, transformers' default `"auto"` applies (in 5.18.0 and 5.26.0 alike): each checkpoint is read in its saved precision. The distributed precision is bf16, except for DiffuCoder-7B-Base (saved in float16). `dtype="auto"` reads each checkpoint in its saved precision (float16 for DiffuCoder-7B-Base), and `dtype=torch.bfloat16` reads it converted to bf16 (the precision the publisher's network runs in; for DiffuCoder-7B-Base, a conversion from float16). `save_pretrained` of a loaded model writes DLMKit's names, and it can be read back with `DiffusionLanguageModel.from_pretrained` alone (the table of dependence on transformers internals in section 3).
 
 Tokenizers and chat templates are transformers' own, used as they are; DLMKit adds no text layer. Because of the publishers' `tokenizer_config.json` (LLaDA's `trust_remote_code: true`, Dream's own class `DreamTokenizer` and `auto_map`), `AutoTokenizer` asks whether to run the publisher's code, so the tokenizers are read with the class in `PORTS[name].tokenizer_class`: `PreTrainedTokenizerFast` for LLaDA, `Qwen2Tokenizer` for Dream. Both apply the publisher's template with `apply_chat_template` and give the same token sequence as the publisher's tokenizer (the tests marked `published_ports`). LLaDA's mask token (126336) is in the vocabulary as `<|mdm_mask|>`, but it is not the tokenizer's `mask_token`; it is referred to by `mask_token_id` in the configuration. The mask token of Dream and DiffuCoder is `<|mask|>` (151666), which is the tokenizer's `mask_token`. The `pad_token` of the DiffuCoder Instruct and cpGRPO tokenizers is `<|dlm_pad|>` (151667), and left-padded batches are padded with it (the attention mask is passed, so the value of the padding token does not affect the output). LLaDA-8B-Base's tokenizer has the Instruct template, but does not register `<|start_header_id|>`, `<|end_header_id|>` and `<|eot_id|>`, which the template uses, as special tokens (Base is not trained to follow instructions, so it is usually given text as it is).
+
+### Reading a publisher's checkpoint with `from_pretrained`
+
+Status: implemented (the formats, their recognition, the method's precedence and the recorded origin). `load_published` reads its port names through this path; its slimming to a table of verified names, and `convert_checkpoint` for the checkpoints that are not in transformers' layout, are still to come.
+
+```python downloads
+import torch
+from dlmkit.models import DiffusionLanguageModel
+
+# A Hub repository of a ported family, recognised from its config.json.
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
+)
+model.checkpoint_origin  # format, source, commit, verified, method, preset
+
+# A DiffuCoder checkpoint in a local directory: Dream's configuration, so the
+# method is stated (otherwise the format's default, Dream's, is used).
+coder = DiffusionLanguageModel.from_pretrained(
+    "path/to/diffucoder", preset="diffucoder"
+)
+```
+
+`DiffusionLanguageModel.from_pretrained` reads the checkpoint's `config.json` as JSON (`PreTrainedConfig.get_config_dict`; `auto_map` is never followed and no publisher code runs) and decides from its content how to read it:
+
+- `model_type` `"dlmkit_diffusion_language_model"` (saved with `save_pretrained`): transformers' usual loading.
+- The `model_type` and `architectures` of a published format: the publisher's configuration becomes the port's network configuration (the sorting of its fields is in each conversion function's docstring; options the port does not implement raise `ValueError`), a preset builds the composed model around it, and the safetensors are read with the format's `key_mapping` followed by the prefix of the composed model's network. A missing or unexpected tensor raises `ValueError` (transformers alone initialises missing weights at random with only a warning); a tensor of another shape is refused by transformers itself (`RuntimeError`).
+- Any other `model_type`: `ValueError`, naming the `model_type` and `architectures` found and every format that can be read. A `config.json` without `model_type` (or none at all) is left to transformers.
+
+A publisher's files describe the network only; the process, the parameterization, the objective and the default sampler are knowledge DLMKit holds. The method is chosen in this order: `config=` (a whole `DiffusionLanguageModelConfig`, used as given; the format's renaming still applies), `preset=` (the name of one of the format's presets, such as `"diffucoder"`, or a function called with `network=`), the preset of a known repository (the repository passed is one of the format's known checkpoints, at any revision), and last the format's default preset (its first). `config=` together with `preset=`, `preset=` for a DLMKit checkpoint (whose configuration holds its method: load it and use `model.swap(...)`), and `key_mapping=` for a publisher's checkpoint raise `TypeError`. Preset names are unique across the formats, so a preset name also settles a configuration that two formats claim (which otherwise raises `ValueError`). A fine-tune saved in a publisher's format is recognised by its format, gets the format's default, and the guess is recorded.
+
+`model.checkpoint_origin` (also `loading_info["checkpoint_origin"]`) is a `CheckpointOrigin`, or None for a DLMKit checkpoint and for a model that was built rather than read:
+
+| Field | Content |
+|---|---|
+| `format` | The published format's name (`"llada"`, `"dream"`, `"nemotron_diffusion"`) |
+| `source` | What was passed to `from_pretrained`, as a string |
+| `revision` | The revision passed; None when none was (the latest files are read, as transformers does) |
+| `commit` | The commit read, for a Hub repository whose revision could be resolved (`huggingface_hub.resolve_revision`, as transformers resolves it; the resolved revision is passed on, so the configuration and the weights come from that commit); None for a local directory |
+| `verified` | True only when the source is a Hub repository and the commit read is the checked revision of one of the format's known checkpoints of that repository. It is about the files, not the method. A local directory is never verified, even a copy of a checked snapshot; `local_files_only=True` with the repository's name reads the Hub cache and is verified |
+| `verified_name` | That known checkpoint's name (the name `load_published` takes); None when not verified |
+| `method` | `"config"`, `"preset"`, `"repository"` or `"format_default"` |
+| `preset` | The preset's name; None for `"config"` and for a preset function that is none of the format's presets |
+
+It is an attribute of the instance and is not written by `save_pretrained`: a saved model may have been fine-tuned, and transformers does not save where a model was read from either (`_name_or_path` is not in the saved `config.json`). One line is logged at INFO level (logger `"dlmkit.models"`) when the files are not verified or the method is the format's default; nothing is logged for a verified checkpoint read with its own preset. No warning is raised.
+
+The formats live in the model subpackages and are listed in `dlmkit/models/__init__.py` (`_PUBLISHED_FORMATS`, module names next to the list of model classes). They are imported the first time a checkpoint that is not DLMKit's is read, so `import dlmkit.models` does not import them (`test_importing_the_models_does_not_import_the_published_formats`). Each `published.py` defines a `FORMAT`, a `PublishedFormat`:
+
+| Field | Content |
+|---|---|
+| `name` | The format's name |
+| `model_types`, `architectures` | The `config.json` is of this format when its `model_type` is one of `model_types` and its `architectures` contain one of these |
+| `network_config` | The port's network configuration of a publisher's `config.json` (a dict) |
+| `key_mapping` | The publisher's tensor names (regular expressions) and the network's |
+| `presets` | The presets by name; the first is the default |
+| `tokenizer_class` | The transformers tokenizer class that reads the publisher's tokenizer without its code |
+| `checkpoints` | `KnownCheckpoint(name, repository, revision, preset)`: the repositories at the full commits whose files were checked against the publishers' outputs, and each one's preset |
+
+LLaDA's format has one preset (`llada`) and three checkpoints. Dream and DiffuCoder are one format, because their `config.json` differ only in fields that do not concern the network: its presets are `dream` (the default) and `diffucoder`, and its five checkpoints name theirs. Nemotron-Labs-Diffusion's format has one preset and six checkpoints; its causal mode stays `load_published_causal_lm`. The tables and conversion functions inside the `published.py` modules are not public names; `PublishedFormat`, `KnownCheckpoint` and `CheckpointOrigin` are (`dlmkit.models`).
 
 ### Presets and the training objective
 
@@ -620,7 +678,7 @@ print(tokenizer.decode(out[0, prompt.shape[1] :], skip_special_tokens=True))
 
 1. Read the publisher's network code and configuration (whether code may be adapted depends on the policy in `docs/licensing.md`), and write out the layer structure, the numerical precision (normalisation, RoPE, attention mask, compute kernels), the names and the convention for output positions. Record what was read (revision and licence) in the maintainers' records (the policy for this is in `docs/licensing.md`).
 2. If a core transformers class gives the same numbers, use it (Dream). If not, write a small subclass, using core components as far as they fit (LLaDA). Make the numerical conventions configuration fields. Give it the network call (section 3), and make `save_pretrained` write its own names (`OwnNamesOnSave`).
-3. Write the function that maps the published `config.json` to the configuration, and the renaming, in `dlmkit.models.conversion`, and add the name, repository, revision and tokenizer class to `PORTS`. Add the preset to `dlmkit.models.presets`.
+3. Add the preset to `dlmkit.models.presets`. Write `published.py` in the model's subpackage: the function that maps the published `config.json` to the network configuration (every field read, refused unless at the implemented value, or ignored), the renaming, and a `FORMAT = PublishedFormat(...)` with the recognition (`model_types`, `architectures`), the presets, the tokenizer class and the checked repositories (`KnownCheckpoint`, at full commits). List the module in `_PUBLISHED_FORMATS` in `dlmkit/models/__init__.py`. A family whose published `config.json` is another family's (DiffuCoder and Dream) is a preset and checkpoints of that format, not a new format. Add tests on a tiny checkpoint in the publisher's layout: recognition, the reading of the configuration and the tensors, and the refusal of unsupported options.
 4. Make the references of the publisher's logits with `generate_references.py` (in the publisher's pinned environment, offline, without credentials), and add tests marked `published_ports` and CI tests on small random configurations.
 5. Read the publisher's generation routine and check whether an existing sampler gives the same tokens. If not, make the step formula a pure function in `dlmkit.functional`, and write a sampler with a loop form and a step form. Record the tokens the routine produced with `generate_generation_references.py`, and make the agreement a test. Make the default sampler the routine's default.
 
