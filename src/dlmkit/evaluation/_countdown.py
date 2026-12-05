@@ -25,6 +25,17 @@ from typing import Any
 from dlmkit.evaluation._prompted import PREFILL, ChatTokenizer, PromptedTask
 from dlmkit.evaluation._tasks import register_task
 
+# Third-party material: the instruction text
+# (SYSTEM_PROMPT) and the question format (in _problem) are copied verbatim,
+# and the patterns _ALLOWED, _EQUATION_RUN and _ANSWER are taken (without
+# d1's anchors, and with the run before "=" split out) from d1
+# (https://github.com/dllm-reasoning/d1, commit
+# faf85d6dcea40477c722c467023c73b08a46cb82; eval/countdown.py and
+# eval/parse_and_get_acc.py), because the convention
+# is defined by these exact strings. d1 is licensed under the Apache License,
+# Version 2.0 (the licence of DLMKit, in LICENSE). Its repository carries no
+# copyright notice and no NOTICE file; its authors are those of Zhao et al.
+# (2025). THIRD_PARTY_NOTICES.md lists this material.
 SYSTEM_PROMPT = (
     "Using only the provided numbers, create an arithmetic expression that "
     "evaluates to exactly the provided target number. You may use the "
@@ -62,6 +73,7 @@ MAX_NODES = 200
 MAX_DEPTH = 50
 """The deepest syntax tree of an expression that the checker evaluates."""
 
+# Taken from d1's patterns (see the note at SYSTEM_PROMPT).
 _ALLOWED = re.compile(r"[\d+\-*/().\s]+")
 _EQUATION_RUN = re.compile(r"[0-9+\-*/() ]+")
 _EQUATION_VALUE = frozenset("0123456789. ")
@@ -285,6 +297,7 @@ def _problem(index: int, numbers: object, target: object) -> dict[str, Any]:
         "index": index,
         "numbers": values[:-1],
         "target": values[-1],
+        # d1's question format, verbatim (see the note at SYSTEM_PROMPT).
         "question": f"Numbers: {values[:-1]}\nTarget: {values[-1]}",
     }
 

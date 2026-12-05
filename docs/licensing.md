@@ -2,14 +2,14 @@
 
 ## DLMKit
 
-DLMKit is licensed under the Apache License 2.0. The full text is in `LICENSE` at the root of the repository; the distribution `dlmkit` declares `license = "Apache-2.0"` and ships `LICENSE` in its wheel.
+DLMKit is licensed under the Apache License 2.0. The full text is in `LICENSE` at the root of the repository; the distribution `dlmkit` declares `license = "Apache-2.0"` and ships `LICENSE` and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) in its wheel and sdist.
 
-DLMKit's licence covers DLMKit's own code only. It grants nothing for the weights and datasets below, which keep their own terms.
+The distribution also contains a small amount of third-party material, listed with its source, licence and notice in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) (see below). DLMKit's licence grants nothing for the weights and datasets below, which keep their own terms.
 
 ## Third-party material in the repository
 
-- **No third-party code.** DLMKit contains no code copied from reference implementations or from the publishers of the models it loads (see "Reference implementations" below). Where a published network matches a transformers architecture, the port uses transformers' own model classes (`Qwen2Model` for Dream and DiffuCoder, `Ministral3Model` and `Ministral3ForCausalLM` for Nemotron-Labs-Diffusion).
-- **Prompt strings of the d1 convention.** The prompted tasks `sudoku_4x4_prompted` and `countdown_prompted` contain the instruction strings of d1 (GitHub `dllm-reasoning/d1`, Apache-2.0) word for word, because the convention is defined by those exact strings; the answer-extraction patterns follow the same convention.
+- **No code from reference implementations or publishers.** DLMKit contains no code copied from reference implementations or from the publishers of the models it loads (see "Reference implementations" below). Where a published network matches a transformers architecture, the port uses transformers' own model classes (`Qwen2Model` for Dream and DiffuCoder, `Ministral3Model` and `Ministral3ForCausalLM` for Nemotron-Labs-Diffusion).
+- **Prompt strings of the d1 convention.** The prompted tasks `sudoku_4x4_prompted` and `countdown_prompted` contain the instruction strings, question formats and answer-extraction patterns of d1 (GitHub `dllm-reasoning/d1`, Apache-2.0), copied or taken from it because the convention is defined by those exact strings. They are part of the distribution; the source files mark them, and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) gives their source, licence and notice.
 - **Test reference files.** `tests/models/ports/references/` holds, for each published model, the input tokens and a summary of the publisher's network output on them (SHA-256 of the logits, argmax tokens, 32 fixed values, generated tokens); `tests/golden/published/manifest.json` holds the same kind of summary of the earlier implementation's outputs on published weights. Neither contains weights or output tensors. The scorer in `tests/golden/evaluation/scorer/` is a tiny model with random weights, not GPT-2 Large.
 
 ## Weights DLMKit can load
@@ -44,7 +44,7 @@ DLMKit does not contain or distribute datasets. Its functions and experiment scr
 
 ## Reference implementations
 
-- DLMKit is written from the papers' formulas and from descriptions of behaviour. The code of reference implementations and of model publishers may be read, but it is never copied, not even in paraphrase. Code whose licence is not compatible with Apache-2.0, or that states no licence, is read for understanding only.
+- DLMKit is written from the papers' formulas and from descriptions of behaviour. The code of reference implementations and of model publishers may be read, but it is never copied, not even in paraphrase. The one exception is strings that define an evaluation convention (the d1 prompts above), which are copied as they are and attributed in the source and in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Code whose licence is not compatible with Apache-2.0, or that states no licence, is read for understanding only.
 - Where bitwise agreement with a publisher requires it, DLMKit reproduces numerical details (the order and precision of operations, tie-breaking rules) that it describes in its own docstrings, not the publisher's code.
 - The library never runs publishers' code. Publishers' code was run only to record the reference outputs of the ports, in isolated, offline, disposable environments.
 - The papers behind each component are cited in the docstrings and, for discrete diffusion, in [discrete-diffusion.md](discrete-diffusion.md). The maintainers keep the records of which reference implementations and publisher files were read, at which revisions, and the licence checks made for them.

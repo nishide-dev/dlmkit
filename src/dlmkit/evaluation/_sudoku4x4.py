@@ -26,6 +26,16 @@ from dlmkit.evaluation._tasks import TaskScores, register_task
 CELLS = 16
 DIGITS = "1234"
 
+# Third-party material: the instruction text
+# (SYSTEM_PROMPT), the question format (in Sudoku4x4Prompted.examples) and
+# the answer patterns (_ANSWER_PATTERNS) are copied verbatim from d1
+# (https://github.com/dllm-reasoning/d1, commit
+# faf85d6dcea40477c722c467023c73b08a46cb82; eval/sudoku.py and
+# eval/parse_and_get_acc.py), because the convention
+# is defined by these exact strings. d1 is licensed under the Apache License,
+# Version 2.0 (the licence of DLMKit, in LICENSE). Its repository carries no
+# copyright notice and no NOTICE file; its authors are those of Zhao et al.
+# (2025). THIRD_PARTY_NOTICES.md lists this material.
 SYSTEM_PROMPT = (
     "\nPlease solve the following 4x4 Sudoku puzzle. The puzzle is provided as "
     "a 16-character string reading left-to-right, top-to-bottom, where '0' "
@@ -52,6 +62,7 @@ the answer format the instruction asks for."""
 # first "</answer>", "<|eot_id|>" or "<|endoftext|>"; the text after
 # "</answer>" up to one of those markers or the end; 16 digits right before
 # "</answer>"; 16 digits standing alone.
+# The patterns are d1's, verbatim (see the note at SYSTEM_PROMPT).
 _ANSWER_PATTERNS = tuple(
     re.compile(pattern, re.DOTALL)
     for pattern in (
@@ -299,6 +310,7 @@ class Sudoku4x4Prompted(PromptedTask):
                 "index": i,
                 "puzzle": p,
                 "solution": s,
+                # d1's question format, verbatim (see the note at SYSTEM_PROMPT).
                 "question": f"Solve the following Sudoku puzzle: {p}\n",
             }
             for i, (p, s) in enumerate(zip(self.puzzles, self.solutions, strict=True))
