@@ -64,6 +64,7 @@ from dlmkit.samplers import (
     Sampler,
 )
 from dlmkit.schedules import (
+    ClippedUniformTimeSampler,
     CosineGaussianSchedule,
     DiscreteTimeSampler,
     GaussianSchedule,
@@ -110,6 +111,9 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
             mean=0.5, std=0.7, low_discrepancy=False
         ),
         (TimeSampler, "discrete"): DiscreteTimeSampler(50, low_discrepancy=False),
+        (TimeSampler, "clipped_uniform"): ClippedUniformTimeSampler(
+            0.3, 0.8, independent_strata=False
+        ),
         (TimeGrid, "linear_time_grid"): LinearTimeGrid(8, t_start=0.9, t_end=0.0),
         (GenerativeProcess, "masked"): MaskedDiffusion(
             LogLinearInterpolatingSchedule(eps=0.0), MASK

@@ -131,6 +131,7 @@ _BUILTIN_NAMES = {
     (_TIME_SAMPLER, "uniform"): "dlmkit.schedules",
     (_TIME_SAMPLER, "logit_normal"): "dlmkit.schedules",
     (_TIME_SAMPLER, "discrete"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "clipped_uniform"): "dlmkit.schedules",
     (_TIME_GRID, "linear_time_grid"): "dlmkit.schedules",
     (_PROCESS, "masked"): "dlmkit.processes",
     (_PROCESS, "uniform"): "dlmkit.processes",
