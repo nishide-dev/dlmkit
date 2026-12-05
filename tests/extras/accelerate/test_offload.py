@@ -2,7 +2,6 @@
 to the disk gives the same outputs as the model loaded whole."""
 
 from pathlib import Path
-from typing import Any
 
 import torch
 from transformers.models.t5.configuration_t5 import T5Config
@@ -15,6 +14,7 @@ from dlmkit.models import (
 )
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
+from dlmkit.schedules import TimeSampler
 
 TINY_T5 = T5Config(
     vocab_size=64, d_model=16, d_kv=4, d_ff=32, num_layers=2, num_heads=4,
@@ -107,7 +107,9 @@ def test_device_map_auto_on_the_cpu_alone_keeps_the_outputs(tmp_path: Path) -> N
 class _ObjectiveWithBuffer(MDLMObjective):
     """A user's objective that holds a tensor (a buffer)."""
 
-    def __init__(self, time_sampler: Any = None) -> None:
+    # Annotated with the kind, so that the saved time sampler "uniform" (also
+    # the name of a process) is read as a time sampler.
+    def __init__(self, time_sampler: TimeSampler | None = None) -> None:
         super().__init__(time_sampler)
         self.register_buffer("scale", torch.ones(()))
 

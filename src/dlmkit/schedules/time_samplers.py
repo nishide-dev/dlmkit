@@ -30,7 +30,7 @@ class TimeSampler(Component, ABC):
         """
 
 
-@register("uniform_time")
+@register("uniform")
 class UniformTimeSampler(TimeSampler):
     """Draw ``t`` uniformly from ``[eps, 1]``.
 
@@ -181,7 +181,7 @@ def _independent_strata_times(draws: Tensor, eps: float) -> Tensor:
     return eps + (1 - eps) * (index + draws.double()) / batch_size
 
 
-@register("logit_normal_time")
+@register("logit_normal")
 class LogitNormalTimeSampler(TimeSampler):
     """Draw ``t = eps + (1 - eps) sigmoid(mean + std n)`` with ``n`` standard normal.
 
@@ -309,7 +309,7 @@ def _stratified_positions(offset: Tensor, batch_size: int) -> tuple[Tensor, Tens
 _MAX_STEPS = 2**23
 
 
-@register("discrete_time")
+@register("discrete")
 class DiscreteTimeSampler(TimeSampler):
     """Draw D3PM's discrete times ``t = i / T``, ``i`` uniform on ``{1, ..., T}``.
 

@@ -46,7 +46,7 @@ def test_mdlm_preset() -> None:
     assert config.objective == {
         "type": "mdlm",
         "time_sampler": {
-            "type": "uniform_time",
+            "type": "uniform",
             "eps": 0.001,
             "low_discrepancy": True,
             "independent_strata": True,
@@ -69,7 +69,7 @@ def test_sedd_preset(graph: str) -> None:
         "type": "score_entropy",
         "score_from": "log_score",
         "time_sampler": {
-            "type": "uniform_time",
+            "type": "uniform",
             "eps": 0.001,
             "low_discrepancy": False,
             "independent_strata": False,
