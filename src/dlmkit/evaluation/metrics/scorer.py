@@ -12,7 +12,7 @@ from safetensors.torch import load as load_safetensors
 from tokenizers import Tokenizer
 from transformers import GPT2Config, GPT2LMHeadModel
 
-from dlmkit.evaluation._pins import GPT2_LARGE, SCORER_FILES, ScorerPin
+from dlmkit.evaluation.metrics.pins import GPT2_LARGE, SCORER_FILES, ScorerPin
 
 
 @dataclass(frozen=True, eq=False)

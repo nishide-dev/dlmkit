@@ -8,8 +8,8 @@ from typing import Any
 
 import torch
 
-from dlmkit.evaluation._likelihood import masked_diffusion_nelbo
 from dlmkit.evaluation._tasks import ModelScoringTask, TaskScores, register_task
+from dlmkit.evaluation.metrics.likelihood import masked_diffusion_nelbo
 
 
 def _ids(name: str, values: Sequence[Any]) -> list[int]:

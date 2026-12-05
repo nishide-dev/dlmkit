@@ -6,13 +6,13 @@ from typing import Any, Literal
 import torch
 from torch import Tensor
 
-from dlmkit.evaluation._entropy import sequence_unigram_entropy
 from dlmkit.evaluation._tasks import (
     GenerationRequest,
     GenerationTask,
     TaskScores,
     register_task,
 )
+from dlmkit.evaluation.metrics.entropy import sequence_unigram_entropy
 
 
 @register_task("unconditional_generation")
@@ -130,8 +130,8 @@ class UnconditionalGeneration(GenerationTask):
         rows: list[dict[str, float]] = [{"entropy": value} for value in entropy]
         if self.scorer is None or self.decode is None:
             return TaskScores(per_example=rows)
-        from dlmkit.evaluation._perplexity import check_truncation
-        from dlmkit.evaluation._scoring import score_texts
+        from dlmkit.evaluation.metrics.perplexity import check_truncation
+        from dlmkit.evaluation.metrics.scoring import score_texts
 
         texts = [self.decode(row.tolist()) for row in tokens]
         scored = score_texts(
@@ -168,7 +168,7 @@ class UnconditionalGeneration(GenerationTask):
             nll = torch.tensor([row["nll_sum"] for row in counted], dtype=torch.float64)
             metrics["generative_perplexity"] = float(torch.exp(nll.sum() / tokens))
         else:
-            from dlmkit.evaluation._perplexity import perplexity_from_nll
+            from dlmkit.evaluation.metrics.perplexity import perplexity_from_nll
 
             nll = torch.tensor(
                 [[row["nll_sum"] / row["scored_tokens"]] for row in counted],

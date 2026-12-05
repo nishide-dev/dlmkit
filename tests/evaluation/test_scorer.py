@@ -472,7 +472,7 @@ class _WithScratchBuffer(GPT2LMHeadModel):
 def test_a_non_persistent_buffer_cannot_be_declared_ignored(
     write: Callable[..., Files], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import dlmkit.evaluation._loading as loading
+    import dlmkit.evaluation.metrics.scorer as loading
 
     monkeypatch.setattr(loading, "GPT2LMHeadModel", _WithScratchBuffer)
     model = build_model()

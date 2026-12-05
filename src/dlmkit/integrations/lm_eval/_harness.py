@@ -17,15 +17,15 @@ import torch  # noqa: E402
 from lm_eval.api.model import LM  # noqa: E402
 
 from dlmkit._validation import positive_int  # noqa: E402
-from dlmkit.evaluation._likelihood import (  # noqa: E402
-    check_masked_bound,
-    masked_diffusion_nelbo,
-)
 from dlmkit.evaluation._records import to_json_value  # noqa: E402
 from dlmkit.evaluation._runner import (  # noqa: E402
     _sampler_config,
     environment,
     model_identity,
+)
+from dlmkit.evaluation.metrics.likelihood import (  # noqa: E402
+    check_masked_bound,
+    masked_diffusion_nelbo,
 )
 from dlmkit.samplers.base import sampling_device  # noqa: E402
 

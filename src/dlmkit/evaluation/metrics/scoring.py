@@ -10,7 +10,7 @@ import torch.nn.functional as F
 from torch import Tensor
 from transformers import GPT2LMHeadModel
 
-from dlmkit.evaluation._loading import Scorer
+from dlmkit.evaluation.metrics.scorer import Scorer
 
 PADDING_ID = -1
 
