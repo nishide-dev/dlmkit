@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import POSITION_DTYPES, classify_time, layout_of
+
 __all__ = [
     "CorruptionOutput",
     "DiffusionState",
@@ -24,13 +26,15 @@ class DiffusionState:
 
     Attributes:
         x: The state at time ``t``; tokens ``[B, L]`` or continuous ``[B, L, D]``.
-        t: Time in ``[0, 1]``; ``t = 0`` is data and ``t = 1`` is noise. One
-            time per row, ``[B]``, or one time per position, ``[B, L]``. A
-            state with a time per position is read only by components that
-            declare it: a process and a network list ``"positionwise_time"``
-            in their ``capabilities`` (see
-            :func:`dlmkit.protocols.check_capabilities`); the model refuses to
-            pass such a time to a network that does not.
+        t: Time in ``[0, 1]``; ``t = 0`` is data and ``t = 1`` is noise. A
+            single time, one per row (``[B]``, or ``[B]`` followed by
+            singleton dimensions) or one per position (``[B, L]``), by the
+            rule of ``docs/architecture.md``, "The shape of a time"
+            (:func:`dlmkit._time_shapes.classify_time`). A time per position
+            is read only by components that declare it: a process and a
+            network list ``"positionwise_time"`` in their ``capabilities``
+            (see :func:`dlmkit.protocols.check_capabilities`); the model
+            refuses to pass such a time to a network that does not.
         attention_mask: ``[B, L]`` bool, True at valid (non-padding) positions.
         total_noise: The total noise level ``sigma_bar(t) = -log alpha_t`` of
             the discrete diffusion family, ``[B]`` float32
@@ -61,13 +65,13 @@ class DiffusionState:
             Nemotron-Labs-Diffusion port requires them to be at least 0).
 
     What is checked, when the state is built (also by
-    ``dataclasses.replace``) and again by the model's ``predict``: a ``t`` of
-    two or more dimensions must have the shape ``[B, L]`` of ``x``
-    (``ValueError``); a ``t`` of zero or one dimension is not checked, and
-    the dtype of ``t`` is never checked. The structure must be
-    ``torch.bool`` (``TypeError``) of one of the two shapes above
-    (``ValueError``); the position ids must be an integer tensor
-    (``TypeError``, ``bool`` included) of one of the two shapes above
+    ``dataclasses.replace``) and again by the model's ``predict``: ``t``
+    follows the rule above for the batch and length of ``x``, so any other
+    shape (such as ``[2, 1]`` for ``B = 3``) raises ``ValueError``; its dtype
+    is not checked. The structure must be ``torch.bool`` (``TypeError``) of
+    one of the two shapes above (``ValueError``); the position ids must have
+    one of the dtypes ``int8``, ``int16``, ``int32``, ``int64`` and ``uint8``
+    (``TypeError`` for any other) and one of the two shapes above
     (``ValueError``). Only shapes and dtypes are read, no values.
 
     The two new fields are keyword-only, so the four positional arguments
@@ -91,7 +95,7 @@ class DiffusionState:
 
 
 def _check_layout(state: DiffusionState) -> None:
-    """Check a time of two or more dimensions, the structure and the position
+    """Check the time (by the time-shape rule), the structure and the position
     ids against the batch and length of ``state.x`` (shapes and dtypes only;
     no value is read). The state calls it when it is built, and the model's
     ``predict`` calls it again (a subclass whose ``__post_init__`` does not
@@ -99,24 +103,14 @@ def _check_layout(state: DiffusionState) -> None:
 
     Raises:
         TypeError: For a structure that is not ``torch.bool`` or position ids
-            that are not integers.
-        ValueError: For a shape that does not fit ``x``.
+            of another dtype than the ordinary integer ones.
+        ValueError: For a time, structure or position ids whose shape does
+            not fit ``x``.
     """
     t, structure, positions = state.t, state.attention_structure, state.position_ids
-    per_position = (
-        isinstance(t, Tensor)
-        and t.dim() >= 2
-        # [B, 1, ...]: one time per row, which a state has always held.
-        and not all(size == 1 for size in t.shape[1:])
-    )
-    if not (per_position or structure is not None or positions is not None):
-        return
-    batch, length = int(state.x.shape[0]), int(state.x.shape[1])
-    if per_position and tuple(t.shape) != (batch, length):
-        raise ValueError(
-            f"t has shape {tuple(t.shape)}; a time per position has the batch and "
-            f"length of x, [{batch}, {length}] (a time per row is [B])"
-        )
+    batch, length = layout_of(state.x)
+    if isinstance(t, Tensor):
+        classify_time("t", t, batch, length)
     if structure is not None:
         if not isinstance(structure, Tensor) or structure.dtype != torch.bool:
             raise TypeError(
@@ -138,13 +132,11 @@ def _check_layout(state: DiffusionState) -> None:
                 f"[B, 1, L, L] or [1, 1, L, L] with B = {batch}, L = {length}"
             )
     if positions is not None:
-        if (
-            not isinstance(positions, Tensor)
-            or positions.dtype == torch.bool
-            or positions.is_floating_point()
-            or positions.is_complex()
-        ):
-            raise TypeError("position_ids must be an integer tensor")
+        if not isinstance(positions, Tensor) or positions.dtype not in POSITION_DTYPES:
+            raise TypeError(
+                "position_ids must be an integer tensor (int8, int16, int32, int64 "
+                "or uint8)"
+            )
         if (
             positions.dim() != 2
             or int(positions.shape[1]) != length

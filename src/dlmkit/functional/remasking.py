@@ -35,6 +35,14 @@ from typing import Literal
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import (
+    PER_ROW,
+    PER_ROW_KINDS,
+    SINGLE,
+    layout_of,
+    read_times,
+)
+
 __all__ = [
     "ENTROPY_EPSILON",
     "DreamConfidence",
@@ -328,20 +336,36 @@ def dream_origin_step(
 ) -> Tensor:
     """One step of Dream's ``"origin"`` algorithm (ancestral masked diffusion).
 
+    ``transfer_probability`` is a float, a single value or one value per row
+    (the time-shape rule of ``docs/architecture.md``; one per position is
+    refused).
+
     Specification: each writable position (free and masked) is unmasked
     independently with probability ``transfer_probability`` (one float32
     uniform per writable position, in row-major order, compared with ``<``),
     and the unmasked positions take tokens from :func:`dream_tokens` (rows in
     row-major order).
     """
-    if isinstance(transfer_probability, Tensor) and transfer_probability.numel() != 1:
-        raise ValueError(
-            "transfer_probability is one probability for every position, a float "
-            f"or a single-element tensor; got shape {tuple(transfer_probability.shape)}"
+    probability: Tensor | float = transfer_probability
+    per_row = False
+    if isinstance(transfer_probability, Tensor):
+        kind, read = read_times(
+            {"transfer_probability": transfer_probability},
+            *layout_of(x),
+            accept=PER_ROW_KINDS,
+            function="dream_origin_step",
         )
+        probability, per_row = read["transfer_probability"], kind == PER_ROW
+        if not per_row:
+            # A single value, compared as given (0-dimensional or [1]).
+            probability = transfer_probability
     writable = writable_positions(x, mask_token_id, free)
     uniforms = torch.rand(int(writable.sum()), device=x.device, generator=generator)
-    unmasked = writable.masked_scatter(writable, uniforms < transfer_probability)
+    if per_row:
+        # The probability of each writable position is its row's.
+        assert isinstance(probability, Tensor)
+        probability = probability[:, None].expand(x.shape)[writable]
+    unmasked = writable.masked_scatter(writable, uniforms < probability)
     _, tokens = dream_tokens(
         logits[unmasked],
         temperature=temperature,
@@ -372,10 +396,14 @@ def dream_transfer_count(
     # total by the batch size, multiplied by (1 - s / t) in float32, then
     # truncated.
     for name, value in (("t", t), ("s", s)):
-        if isinstance(value, Tensor) and value.numel() != 1:
-            raise ValueError(
-                f"{name} is the time of the step, a single-element tensor; got "
-                f"shape {tuple(value.shape)}"
+        if isinstance(value, Tensor):
+            # The count is the same for every row, so the step time is a
+            # single value (the time-shape rule of docs/architecture.md).
+            read_times(
+                {name: value},
+                *layout_of(x),
+                accept=frozenset({SINGLE}),
+                function="dream_transfer_count",
             )
     mean = writable_positions(x, mask_token_id, free).sum() / x.shape[0]
     return int(mean if last else mean * (1 - s / t))

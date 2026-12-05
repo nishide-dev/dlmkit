@@ -17,6 +17,8 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 from transformers import initialization as init
 
+from dlmkit._time_shapes import POSITION_DTYPES
+
 INIT_STD = 0.02
 """The standard deviation of the layers drawn from ``N(0, 0.02^2)``."""
 
@@ -146,12 +148,11 @@ def checked_position_ids(
     if position_ids is None:
         return None
     batch, length = int(shape[0]), int(shape[1])
-    if (
-        position_ids.dtype == torch.bool
-        or position_ids.is_floating_point()
-        or position_ids.is_complex()
-    ):
-        raise ValueError("position_ids must be an integer tensor")
+    if position_ids.dtype not in POSITION_DTYPES:
+        raise ValueError(
+            "position_ids must be an integer tensor (int8, int16, int32, int64 or "
+            f"uint8), got {position_ids.dtype}"
+        )
     if position_ids.dim() != 2 or tuple(position_ids.shape) not in (
         (batch, length),
         (1, length),

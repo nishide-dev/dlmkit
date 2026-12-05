@@ -12,6 +12,13 @@ from typing import Literal
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import (
+    PER_ROW_KINDS,
+    against,
+    infer_layout,
+    layout_of,
+    read_times,
+)
 from dlmkit.functional._categorical import (
     RACE_DTYPES,
     check_race_rows,
@@ -20,7 +27,6 @@ from dlmkit.functional._categorical import (
 from dlmkit.functional._categorical import (
     sample_categorical as _sample_categorical,
 )
-from dlmkit.functional._time import as_per_row, check_same_shape, per_position
 
 __all__ = [
     "CONFIDENCE_RULES",
@@ -50,10 +56,12 @@ def mask_tokens(
 
     Args:
         x0: Clean tokens, ``[B, L]``.
-        keep_prob: Probability of keeping a token, ``[B]`` (one per row) or
-            ``[B, L]`` (one per position). The uniform draws are the same
-            either way, so a ``[B, L]`` probability that is constant along
-            each row gives the same tokens as the ``[B]`` one.
+        keep_prob: Probability of keeping a token: a single value, one per
+            row or one per position, read by the time-shape rule
+            (``docs/architecture.md``, "The shape of a time"). The uniform
+            draws are the same whatever the kind, so a ``[B, L]`` probability that is
+            constant along each row gives the same tokens as the ``[B]``
+            one.
         mask_token_id: Id of the mask token.
         generator: Random number generator.
 
@@ -63,7 +71,8 @@ def mask_tokens(
     Raises:
         ValueError: If ``keep_prob`` has another shape.
     """
-    keep_prob = per_position(keep_prob, x0, "keep_prob")
+    _, read = read_times({"keep_prob": keep_prob}, *layout_of(x0))
+    keep_prob = against(read["keep_prob"], x0)
     u = torch.rand(x0.shape, generator=generator, device=x0.device)
     keep = u < keep_prob
     return torch.where(keep, x0, mask_token_id)
@@ -113,15 +122,18 @@ def subs_log_probs(logits: Tensor, xt: Tensor, mask_token_id: int) -> Tensor:
 def mdlm_weight(alpha: Tensor, alpha_prime: Tensor) -> Tensor:
     """MDLM loss weight ``-alpha' / (1 - alpha)``, entry by entry.
 
-    ``alpha`` and ``alpha_prime`` have one shape (one value per row, ``[B]``,
-    or per position, ``[B, L]``); a single value applies to every entry, and
-    a mix of shapes raises ``ValueError``.
+    ``alpha`` and ``alpha_prime`` are read by the time-shape rule
+    (``docs/architecture.md``, "The shape of a time"): each is a single
+    value, one per row or one per position, and those that are not single
+    are of the same kind (else ``ValueError``). The result
+    has the normalised shape (``[]``, ``[B]`` or ``[B, L]``).
 
     The caller must ensure ``alpha < 1`` (i.e. ``t > 0``); at ``alpha = 1`` the
     division by ``1 - alpha`` is undefined.
     """
-    check_same_shape(alpha=alpha, alpha_prime=alpha_prime)
-    return -alpha_prime / (1 - alpha)
+    values = {"alpha": alpha, "alpha_prime": alpha_prime}
+    _, read = read_times(values, *infer_layout(values), function="mdlm_weight")
+    return -read["alpha_prime"] / (1 - read["alpha"])
 
 
 def masked_nll(
@@ -155,15 +167,18 @@ def masked_nll(
 def unmask_probability(alpha_s: Tensor, alpha_t: Tensor) -> Tensor:
     """Probability that a token masked at time ``t`` is unmasked by time ``s < t``.
 
-    Entry by entry: ``alpha_s`` and ``alpha_t`` have one shape (or one is a
-    single value); a mix of shapes raises ``ValueError``.
+    Entry by entry; ``alpha_s`` and ``alpha_t`` are read by the time-shape
+    rule (``docs/architecture.md``, "The shape of a time"; the same kind
+    unless single, else ``ValueError``), and the result has the normalised
+    shape.
 
     Equals ``(alpha_s - alpha_t) / (1 - alpha_t)``. The caller must ensure
     ``alpha_t < 1`` (i.e. ``t > 0``); at ``alpha_t = 1`` the division by
     ``1 - alpha_t`` is undefined.
     """
-    check_same_shape(alpha_s=alpha_s, alpha_t=alpha_t)
-    return (alpha_s - alpha_t) / (1 - alpha_t)
+    values = {"alpha_s": alpha_s, "alpha_t": alpha_t}
+    _, read = read_times(values, *infer_layout(values), function="unmask_probability")
+    return (read["alpha_s"] - read["alpha_t"]) / (1 - read["alpha_t"])
 
 
 def ancestral_step(
@@ -213,7 +228,13 @@ def ancestral_step(
             ``dtype``, if the prediction of a masked position holds a NaN or
             ``+inf`` or has no finite entry.
     """
-    unmask_prob = as_per_row("unmask_prob", unmask_prob, xt.shape[0])
+    _, read = read_times(
+        {"unmask_prob": unmask_prob},
+        *layout_of(xt),
+        accept=PER_ROW_KINDS,
+        function="ancestral_step",
+    )
+    unmask_prob = read["unmask_prob"]  # 0-dimensional or [B]
     if dtype is None:
         tokens = _sample_categorical(log_probs, generator=generator)
         u = torch.rand(xt.shape, generator=generator, device=xt.device)

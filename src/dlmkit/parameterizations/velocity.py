@@ -6,6 +6,7 @@ import torch
 from torch import Tensor
 
 from dlmkit import _devices
+from dlmkit._time_shapes import against, layout_of, read_times
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import HasDifferentiableGaussianSchedule
@@ -48,7 +49,10 @@ class VelocityParameterization(Parameterization):
     ) -> Prediction:
         schedule = cast(HasDifferentiableGaussianSchedule, process).schedule
         # A device without float64 (MPS) computes the schedule on the CPU.
-        t = state.t.to(_devices.float64_device(state.t.device)).double()
+        # The time-shape rule (docs/architecture.md): a single time, one per
+        # row or one per position.
+        _, read = read_times({"t": state.t}, *layout_of(state.x))
+        t = read["t"].to(_devices.float64_device(state.t.device)).double()
         values = (
             schedule.alpha(t),
             schedule.sigma(t),
@@ -64,8 +68,7 @@ class VelocityParameterization(Parameterization):
                 f"alpha * sigma_prime - alpha_prime * sigma must be positive and "
                 f"finite, got {d[i].item()} at t = {t[i].item()}"
             )
-        # One time per row ([B]) or per position ([B, L]).
-        shape = tuple(t.shape) + (1,) * (raw.dim() - t.dim())
+        shape = tuple(against(t, raw).shape)
         sigma_prime_, sigma_, d_ = (
             v.float().to(raw.device).reshape(shape) for v in (sigma_prime, sigma, d)
         )

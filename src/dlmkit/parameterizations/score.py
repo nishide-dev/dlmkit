@@ -6,6 +6,7 @@ from typing import cast
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import against, layout_of, read_times
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
@@ -98,9 +99,11 @@ class LogScoreParameterization(Parameterization):
                 # `requires` guarantees the protocol; the cast is for the
                 # type checker.
                 marginal = cast(HasInterpolatingMarginal, process)
-                scale = self._scale(state.t, marginal, size)
-                # One time per row ([B]) or per position ([B, L]).
-                score = score + scale.reshape(*scale.shape, *[1] * (3 - scale.dim()))
+                # The time-shape rule (docs/architecture.md): a single time,
+                # one per row or one per position.
+                _, read = read_times({"t": state.t}, *layout_of(xt))
+                scale = self._scale(read["t"], marginal, size)
+                score = score + against(scale, score)
             states = torch.arange(size, device=xt.device)
             at_xt = xt[..., None] == states
             score = torch.where(at_xt, 0.0, score)

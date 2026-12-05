@@ -534,3 +534,23 @@ def test_complex_position_ids_are_refused(name: str) -> None:
     positions = torch.arange(L)[None].to(torch.complex64)
     with pytest.raises(ValueError, match="integer"):
         _raw(network, _tokens(), position_ids=positions)
+
+
+def test_a_time_per_row_with_singleton_dimensions_is_not_positionwise() -> None:
+    # A [B, 1] time is one time per row: it needs no capability, as it did
+    # not before the capabilities existed, and reaches the network as [B].
+    model = DiffusionLanguageModel(llada_config(network=_llada())).eval()
+    # A network that ignores the time and declares nothing.
+    model.network.capabilities = ()
+    tokens = _tokens()
+    per_row = _logits(model, DiffusionState(x=tokens, t=_times()))
+    column = _logits(model, DiffusionState(x=tokens, t=_times()[:, None]))
+    assert torch.equal(column, per_row)
+    with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
+        model.predict(DiffusionState(x=tokens, t=torch.rand(B, L)))
+    seen: list[Tensor] = []
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: seen.append(kwargs["timestep"]), with_kwargs=True
+    )
+    _logits(model, DiffusionState(x=tokens, t=_times()[:, None, None]))
+    assert seen[0].shape == (B,)

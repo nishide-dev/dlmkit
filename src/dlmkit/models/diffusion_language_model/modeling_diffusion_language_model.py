@@ -12,6 +12,7 @@ from transformers import AutoModel, PreTrainedModel
 from transformers.utils import ModelOutput
 
 from dlmkit._optional import import_optional
+from dlmkit._time_shapes import PER_POSITION, PER_ROW, classify_time, layout_of
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
@@ -127,7 +128,8 @@ def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> Non
         for field in _LAYOUT_FIELDS
         if getattr(state, field) is not None and field not in declared
     ]
-    if state.t.dim() == 2 and "positionwise_time" not in declared:
+    kind, _ = classify_time("t", state.t, *layout_of(state.x))
+    if kind == PER_POSITION and "positionwise_time" not in declared:
         needed.append("positionwise_time")
     if needed:
         raise IncompatibleComponentsError(
@@ -667,15 +669,18 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         _check_layout(state)
         _check_state_inputs(network)
         _check_layout_capabilities(network, state)
-        time = state.t
+        # One time per row given with singleton dimensions ([B, 1]) reaches
+        # the network as [B]; a single time and one per position as given.
+        kind, normal = classify_time("t", state.t, *layout_of(state.x))
+        time = normal if kind == PER_ROW else state.t
         if self.config.time_input == "total_noise":
-            value, rounded = _total_noise(self.process, state.t)
+            value, rounded = _total_noise(self.process, time)
             bad = ~(torch.isfinite(value) & torch.isfinite(rounded))
             if bool(bad.any()):
                 i = tuple(bad.nonzero()[0].tolist())
                 raise ValueError(
                     f"the total noise is not finite at t[{', '.join(map(str, i))}] "
-                    f"= {state.t[i].item()}"
+                    f"= {time[i].item()}"
                 )
             time = rounded
         inputs: dict[str, Any] = {

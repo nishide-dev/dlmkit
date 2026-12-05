@@ -7,6 +7,8 @@ from typing import SupportsFloat, SupportsIndex
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import layout_of, read_times
+
 
 def positive_int(name: str, value: object) -> int:
     """Return ``value`` as an ``int`` if it is an integer of at least one.
@@ -91,10 +93,8 @@ def check_attention_mask(attention_mask: Tensor | None) -> None:
 
 
 def check_time(t: Tensor, x0: Tensor) -> None:
-    """Raise ``ValueError`` unless ``t`` is a single time for every row, one
-    time per row (``[B]``, or ``[B]`` followed only by singleton dimensions),
-    or one per position, ``[B, L]``, for the clean states ``x0`` (``[B, L]``
-    or ``[B, L, D]``)."""
-    from dlmkit.functional._time import per_position
-
-    per_position(t, x0, "t")
+    """Raise ``ValueError`` unless ``t`` is a single time, one time per row or
+    one per position for the clean states ``x0`` (``[B, L]`` or
+    ``[B, L, D]``), by the time-shape rule of ``docs/architecture.md``
+    (:func:`dlmkit._time_shapes.classify_time`)."""
+    read_times({"t": t}, *layout_of(x0))

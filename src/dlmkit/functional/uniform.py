@@ -8,8 +8,8 @@ functions from the module that defines them.
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import against, layout_of, read_times
 from dlmkit._validation import check_vocab_size
-from dlmkit.functional._time import per_position
 
 __all__ = [
     "resample_tokens",
@@ -53,7 +53,8 @@ def resample_tokens(
             another shape.
     """
     size = check_vocab_size(vocab_size)
-    keep_prob = per_position(keep_prob, x0, "keep_prob")
+    _, read = read_times({"keep_prob": keep_prob}, *layout_of(x0))
+    keep_prob = against(read["keep_prob"], x0)
     u = torch.rand(x0.shape, generator=generator, device=x0.device)
     noise = torch.randint(0, size, x0.shape, generator=generator, device=x0.device)
     keep = u < keep_prob
