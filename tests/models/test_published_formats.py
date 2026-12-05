@@ -106,7 +106,7 @@ def test_a_known_checkpoint_must_name_a_preset_of_its_format() -> None:
     with pytest.raises(ValueError, match="does not have"):
         replace(
             dream_published.FORMAT,
-            checkpoints=(KnownCheckpoint("x", "org/x", "0" * 40, "other"),),
+            checkpoints=(KnownCheckpoint("x", "org/x", "0" * 40, "other", False),),
         )
 
 
@@ -227,7 +227,7 @@ def test_a_local_directory_gets_the_format_default(tmp_path: Path) -> None:
         revision=None,
         commit=None,
         verified=False,
-        verified_name=None,
+        checkpoint=None,
         method="format_default",
         preset="dream",
     )
@@ -342,7 +342,7 @@ def test_a_known_repository_at_its_checked_commit_is_verified(tmp_path: Path) ->
         revision=None,
         commit=DIFFUCODER_REVISION,
         verified=True,
-        verified_name="diffucoder-7b-cpgrpo",
+        checkpoint="diffucoder-7b-cpgrpo",
         method="repository",
         preset="diffucoder",
     )
@@ -355,7 +355,7 @@ def test_a_known_repository_at_another_commit_is_not_verified(tmp_path: Path) ->
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert (origin.commit, origin.verified, origin.verified_name) == (
+    assert (origin.commit, origin.verified, origin.checkpoint) == (
         OTHER_COMMIT,
         False,
         None,
@@ -531,7 +531,7 @@ def test_a_subfolder_of_a_checked_repository_is_not_verified(tmp_path: Path) -> 
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert (origin.commit, origin.subfolder, origin.verified, origin.verified_name) == (
+    assert (origin.commit, origin.subfolder, origin.verified, origin.checkpoint) == (
         DIFFUCODER_REVISION,
         "sub",
         False,
@@ -550,7 +550,7 @@ def test_a_variant_of_a_checked_repository_is_not_verified(tmp_path: Path) -> No
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert (origin.variant, origin.verified, origin.verified_name) == (
+    assert (origin.variant, origin.verified, origin.checkpoint) == (
         "fp16",
         False,
         None,

@@ -1,7 +1,7 @@
 """Reading weights saved under other names: the earlier implementation's state
 dicts (:func:`convert_legacy_state_dict`), the published checkpoints of the
 validated methods, which are not in transformers' layout
-(:func:`convert_checkpoint`), and the verified published checkpoints of the
+(:func:`convert_checkpoint`), and the known published checkpoints of the
 ported families by name (:func:`load_published`, :func:`load_published_causal_lm`;
 any publisher's checkpoint of these families is read with
 ``DiffusionLanguageModel.from_pretrained``).
@@ -242,18 +242,18 @@ _CHECKPOINTS: dict[str, _Published] = {
 # --- the published models that DLMKit ports -------------------------------------
 #
 # Each family's published format (recognition, configuration, renaming,
-# presets, checked repositories) lives in its model subpackage's
+# presets, known repositories) lives in its model subpackage's
 # ``published.py`` and is listed in ``dlmkit.models._PUBLISHED_FORMATS``.
 
 _REMOVED_ARGUMENTS = (
-    "load_published reads a verified checkpoint from the Hub at its checked "
+    "load_published reads a known checkpoint from the Hub at its pinned "
     "revision and takes no local files: read a local copy with "
     "DiffusionLanguageModel.from_pretrained(path, preset=...), and the "
     "earlier implementation's checkpoints with convert_checkpoint(name, path)"
 )
 
 
-def _verified_names() -> list[str]:
+def _known_names() -> list[str]:
     return [c.name for fmt in published_formats() for c in fmt.checkpoints]
 
 
@@ -289,7 +289,7 @@ def load_published_causal_lm(
     Nemotron-Labs-Diffusion checkpoints, transformers' ``Ministral3ForCausalLM``.
 
     ``name`` is one of the Nemotron-Labs-Diffusion names of
-    :func:`load_published`. The files are its repository's at the checked
+    :func:`load_published`. The files are its repository's at the pinned
     revision (unless ``revision`` is given), or those of ``weights`` (a local
     directory or another Hub repository with the published layout), read with
     the same renaming; the configuration is transformers' ``Ministral3Config``
@@ -369,15 +369,22 @@ def load_published(
     output_loading_info: bool = False,
     **options: Any,
 ) -> DiffusionLanguageModel | tuple[DiffusionLanguageModel, dict[str, Any]]:
-    """Read a verified published checkpoint by name: its Hub repository at the
-    revision that was checked against the publishers' outputs, with its
-    preset.
+    """Read a known published checkpoint by name: its Hub repository at its
+    pinned revision, with its preset.
 
     ``load_published(name, **options)`` is
-    ``DiffusionLanguageModel.from_pretrained(repository, revision=<checked
-    revision>, preset=<the checkpoint's preset>, **options)``; ``revision`` in
-    ``options`` replaces the checked one. The names and their repositories
-    (``docs/validation.md`` says what was checked for each):
+    ``DiffusionLanguageModel.from_pretrained(repository, revision=<pinned
+    revision>, preset=<the checkpoint's preset>, **options)``. ``revision`` in
+    ``options`` replaces the pinned one (``checkpoint_origin.verified`` is then
+    true only if the commit read is still the pinned one); ``preset`` may not
+    be given (use ``from_pretrained(repository, preset=...)`` for another
+    method). The outputs of LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5,
+    Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO and
+    Nemotron-Labs-Diffusion 8B Instruct at their pinned revisions were compared
+    with the publishers' (``KnownCheckpoint.validated``; ``docs/validation.md``);
+    the others are known, pinned and read with the same port, but their
+    outputs were not compared, so their ``checkpoint_origin.verified`` is
+    False. The names and their repositories:
 
     - ``"llada-8b-base"``, ``"llada-8b-instruct"``, ``"llada-1.5"``:
       ``GSAI-ML/LLaDA-8B-Base``, ``GSAI-ML/LLaDA-8B-Instruct`` and
@@ -416,14 +423,20 @@ def load_published(
     :func:`convert_checkpoint`.
 
     Raises:
-        KeyError: If ``name`` is not a verified checkpoint.
+        KeyError: If ``name`` is not a known checkpoint.
         ValueError: If ``name`` is one of the earlier implementation's
             checkpoints (read with :func:`convert_checkpoint`).
-        TypeError: For a positional argument after ``name``, or ``weights``
-            or ``encoder`` (removed: see above).
+        TypeError: For a positional argument after ``name``, ``weights`` or
+            ``encoder`` (removed: see above), or ``preset``.
     """
     if args or "weights" in options or "encoder" in options:
         raise TypeError(_REMOVED_ARGUMENTS)
+    if "preset" in options:
+        raise TypeError(
+            "load_published reads a known checkpoint with its own preset; for "
+            "another method, use DiffusionLanguageModel.from_pretrained("
+            "repository, preset=...)"
+        )
     if name in _CHECKPOINTS:
         raise ValueError(
             f"{name} is a checkpoint of the earlier implementation, not in "
@@ -433,7 +446,7 @@ def load_published(
         _, checkpoint = known_checkpoint(name)
     except KeyError:
         raise KeyError(
-            f"no verified checkpoint {name!r}; known: {', '.join(_verified_names())}"
+            f"no known checkpoint {name!r}; known: {', '.join(_known_names())}"
         ) from None
     options.setdefault("revision", checkpoint.revision)
     model, info = DiffusionLanguageModel.from_pretrained(
@@ -501,9 +514,9 @@ def convert_checkpoint(
     """
     if name not in _CHECKPOINTS:
         hint = (
-            " (a verified published checkpoint: read it with load_published or "
+            " (a known published checkpoint: read it with load_published or "
             "DiffusionLanguageModel.from_pretrained)"
-            if name in _verified_names()
+            if name in _known_names()
             else ""
         )
         raise KeyError(

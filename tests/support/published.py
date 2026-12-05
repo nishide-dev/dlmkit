@@ -17,6 +17,7 @@ def checkpoints() -> dict[str, SimpleNamespace]:
             repository=checkpoint.repository,
             revision=checkpoint.revision,
             preset=checkpoint.preset,
+            validated=checkpoint.validated,
             format=fmt.name,
             network_config=fmt.network_config,
             key_mapping=fmt.key_mapping,

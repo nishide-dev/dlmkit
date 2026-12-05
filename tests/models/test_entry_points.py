@@ -47,7 +47,7 @@ def test_load_published_reads_the_checked_revision_with_the_checkpoint_s_preset(
         revision=DIFFUCODER.revision,
         commit=DIFFUCODER.revision,
         verified=True,
-        verified_name="diffucoder-7b-cpgrpo",
+        checkpoint="diffucoder-7b-cpgrpo",
         method="preset",
         preset="diffucoder",
     )
@@ -148,3 +148,48 @@ def test_convert_checkpoint_refuses_what_does_not_fit(
     }[change]
     with pytest.raises(ValueError, match=match):
         convert_checkpoint("mdlm-owt", tmp_path)
+
+
+# --- known checkpoints and output validation ---------------------------------------
+
+REFERENCES = Path(__file__).parent / "ports" / "references"
+
+
+def test_the_validated_checkpoints_are_those_with_reference_files() -> None:
+    from dlmkit.models._published import published_formats
+
+    for fmt in published_formats():
+        for checkpoint in fmt.checkpoints:
+            has_references = any(REFERENCES.glob(f"{checkpoint.name}.*.json"))
+            assert checkpoint.validated == has_references, checkpoint.name
+
+
+def test_a_known_but_unvalidated_checkpoint_is_not_verified(tmp_path: Path) -> None:
+    base = checkpoints()["diffucoder-7b-base"]
+    assert not base.validated
+    _hub(tmp_path, base.repository, base.revision)
+    model = load_published(
+        "diffucoder-7b-base", cache_dir=tmp_path, local_files_only=True
+    )
+    origin = model.checkpoint_origin
+    assert origin is not None
+    # The table gives its name, revision and preset; its outputs were never
+    # compared with the publisher's, so the files are not verified.
+    assert (origin.checkpoint, origin.commit, origin.preset, origin.verified) == (
+        "diffucoder-7b-base",
+        base.revision,
+        "diffucoder",
+        False,
+    )
+
+
+def test_load_published_refuses_a_preset() -> None:
+    with pytest.raises(TypeError, match=r"from_pretrained\(repository, preset="):
+        load_published("llada-8b-instruct", preset="llada")
+
+
+def test_a_legacy_name_with_a_path_points_to_convert_checkpoint(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="convert_checkpoint"):
+        load_published("mdlm-owt", tmp_path)
+    with pytest.raises(ValueError, match="convert_checkpoint"):
+        load_published("mdlm-owt")

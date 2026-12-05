@@ -181,12 +181,14 @@ FORMAT = PublishedFormat(
             "GSAI-ML/LLaDA-8B-Base",
             "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
             "llada",
+            validated=True,
         ),
         KnownCheckpoint(
             "llada-8b-instruct",
             "GSAI-ML/LLaDA-8B-Instruct",
             "08b83a6feb34df1a6011b80c3c00c7563e963b07",
             "llada",
+            validated=True,
         ),
         # LLaDA-8B-Instruct's network code and configuration, other weights.
         KnownCheckpoint(
@@ -194,6 +196,7 @@ FORMAT = PublishedFormat(
             "GSAI-ML/LLaDA-1.5",
             "84346fd91ba60252d260022201ad6fc5a3468fb2",
             "llada",
+            validated=True,
         ),
     ),
 )

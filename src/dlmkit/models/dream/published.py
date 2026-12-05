@@ -129,12 +129,14 @@ FORMAT = PublishedFormat(
             "Dream-org/Dream-v0-Base-7B",
             "6572adb5535263e4d1a337b56942ba48b6dee2a9",
             "dream",
+            validated=True,
         ),
         KnownCheckpoint(
             "dream-v0-instruct-7b",
             "Dream-org/Dream-v0-Instruct-7B",
             "05334cb9faaf763692dcf9d8737c642be2b2a6ae",
             "dream",
+            validated=True,
         ),
         # Dream's network code and configuration, other weights, and a copy
         # of Dream's routine that ends its time grid at 1e-12 (the preset's
@@ -144,18 +146,21 @@ FORMAT = PublishedFormat(
             "apple/DiffuCoder-7B-Base",
             "a2c33054cbe99b9ab7af074f09b1d13943157ff1",
             "diffucoder",
+            validated=False,
         ),
         KnownCheckpoint(
             "diffucoder-7b-instruct",
             "apple/DiffuCoder-7B-Instruct",
             "4fdd4580064ca5d11808069ce78f88d068753c96",
             "diffucoder",
+            validated=False,
         ),
         KnownCheckpoint(
             "diffucoder-7b-cpgrpo",
             "apple/DiffuCoder-7B-cpGRPO",
             "98bc42bfd871eeec92fd0a8439ab34f75b405204",
             "diffucoder",
+            validated=True,
         ),
     ),
 )
