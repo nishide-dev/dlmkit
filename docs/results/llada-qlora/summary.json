@@ -1,0 +1,61 @@
+{
+ "before": "zero-shot, 4-bit NF4 base, this hardware",
+ "before_metrics": {
+  "cell_accuracy": 0.07421875,
+  "solved": 0.0,
+  "answer_found": 1.0
+ },
+ "before_standard_error": 0.008385112191524975,
+ "fine_tuned_metrics": {
+  "cell_accuracy": 0.9326171875,
+  "solved": 0.84765625,
+  "answer_found": 1.0
+ },
+ "fine_tuned_standard_error": 0.010556763644481692,
+ "paired": {
+  "difference": 0.8583984375,
+  "standard_error": 0.014242485634510901,
+  "puzzles": 256
+ },
+ "criterion": "difference > 3 x paired standard error",
+ "threshold": 0.042727456903532704,
+ "hit": true,
+ "chance_level_check": {
+  "rule": "fine-tuned cell_accuracy - 0.25 > 3 x its standard error",
+  "margin": 0.6826171875,
+  "threshold": 0.031670290933445075,
+  "hit": true
+ },
+ "reload_check": {
+  "tokens_equal": true,
+  "logits_bitwise_equal": true,
+  "rows_with_equal_logits": 8,
+  "rows": 8,
+  "response_logits_max_abs_difference": 0.0,
+  "passed": true
+ },
+ "chosen_step": 2984,
+ "all_training_losses_finite": true,
+ "training_steps_recorded": 2984,
+ "recorded_zero_shot_cell_accuracy": 0.1044921875,
+ "nf4_zero_shot_vs_recorded": {
+  "difference": -0.0302734375,
+  "standard_error": 0.010038132610286655,
+  "puzzles": 256
+ },
+ "bf16_zero_shot_metrics": {
+  "cell_accuracy": 0.0927734375,
+  "solved": 0.0,
+  "answer_found": 1.0
+ },
+ "bf16_zero_shot_vs_recorded": {
+  "difference": -0.01171875,
+  "standard_error": 0.007975475343492503,
+  "puzzles": 256
+ },
+ "nf4_zero_shot_vs_bf16_zero_shot": {
+  "difference": -0.0185546875,
+  "standard_error": 0.008783954806702143,
+  "puzzles": 256
+ }
+}

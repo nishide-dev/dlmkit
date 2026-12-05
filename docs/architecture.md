@@ -505,7 +505,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### PEFT、量子化、`device_map`
 
-移植は、ほかのネットワークと同じく、層をモジュールとして呼び(`test_every_layer_is_called_as_a_module`)、`get_input_embeddings` を持ち、`_no_split_modules`(`LLaDADecoderLayer`、`Qwen2DecoderLayer`)が組み立てたモデルに届く。LLaDA は勾配のチェックポイントにも対応する。全般の確認は段 4 で行う。ここでは、実際の重みで、4bit の量子化(bitsandbytes の NF4)の上の LoRA(`q_proj`、`v_proj`)で 1 ステップ学習できることを手で確かめた(記録は `docs/validation.md`)。transformers 5.26 は bitsandbytes の量子化で Hub のカーネル(`kernels`)を読みに行くので、オフラインでは `use_kernels=False` を渡す。
+移植は、ほかのネットワークと同じく、層をモジュールとして呼び(`test_every_layer_is_called_as_a_module`)、`get_input_embeddings` を持ち、`_no_split_modules`(`LLaDADecoderLayer`、`Qwen2DecoderLayer`)が組み立てたモデルに届く。LLaDA は勾配のチェックポイントにも対応する。全般の確認は段 4 で行う。ここでは、実際の重みで、4bit の量子化(bitsandbytes の NF4)の上の LoRA(`q_proj`、`v_proj`)で 1 ステップ学習できることを手で確かめた(記録は `docs/validation.md`)。transformers 5.26 は bitsandbytes の量子化で Hub のカーネル(`kernels`)を読みに行くので、オフラインでは `use_kernels=False` を渡す。LLaDA-8B-Instruct では、4 bit の上の LoRA を実際の大きさで学習し(4 × 4 の数独、GPU 1 枚で 50 分)、アダプターの保存と、新しく読んだ量子化の土台への読み戻しがロジットと生成をビット単位で再現することも確かめた([results/llada-qlora.md](results/llada-qlora.md))。勾配のチェックポイントは、組み立てたモデルではなくネットワーク(`model.network.activation_checkpointing_enable()`)で有効にする。
 
 ### 生成
 
