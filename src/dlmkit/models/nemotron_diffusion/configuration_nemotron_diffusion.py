@@ -29,8 +29,8 @@ class NemotronDiffusionConfig(Ministral3Config):
     trained further, and keep their architecture) with bidirectional
     attention and the mask token. The defaults are the size of the published
     8B Instruct model (``nvidia/Nemotron-Labs-Diffusion-8B``);
-    ``dlmkit.models.load_published`` builds this configuration from a
-    published ``config.json``.
+    ``DiffusionLanguageModel.from_pretrained`` builds this configuration
+    from a published ``config.json``.
 
     Fields beyond ``Ministral3Config``:
 
@@ -40,7 +40,7 @@ class NemotronDiffusionConfig(Ministral3Config):
       SDPA attention reads, are then bidirectional. The same weights run as
       the publishers' autoregressive mode with transformers'
       ``Ministral3ForCausalLM``
-      (:func:`dlmkit.models.conversion.load_published_causal_lm`).
+      (:func:`dlmkit.models.load_published_causal_lm`).
 
     ``pad_token_id`` defaults to None, as in the published configuration:
     ``Ministral3Config``'s default (11, the end-of-turn token) would make the

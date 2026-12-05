@@ -27,8 +27,8 @@ class LLaDAConfig(PreTrainedConfig):
     (``GSAI-ML/LLaDA-8B-Base`` and ``GSAI-ML/LLaDA-8B-Instruct``): a
     pre-norm transformer with RMSNorm, a SwiGLU feed-forward layer, rotary
     position embeddings, bidirectional attention, no biases and an untied
-    output layer. ``dlmkit.models.load_published`` builds this configuration
-    from a published ``config.json``.
+    output layer. ``DiffusionLanguageModel.from_pretrained`` builds this
+    configuration from a published ``config.json``.
 
     Args:
         vocab_size: Number of token ids (the embedding size of the published

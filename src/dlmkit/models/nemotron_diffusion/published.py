@@ -3,7 +3,7 @@
 models, read into :class:`~dlmkit.models.NemotronDiffusionModel` (the
 diffusion mode's bidirectional network). The autoregressive mode of the same
 weights is transformers' ``Ministral3ForCausalLM``
-(:func:`dlmkit.models.conversion.load_published_causal_lm`), whose
+(:func:`dlmkit.models.load_published_causal_lm`), whose
 configuration :func:`nemotron_diffusion_causal_lm_config` gives."""
 
 from collections.abc import Mapping

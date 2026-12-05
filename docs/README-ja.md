@@ -9,10 +9,10 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 アルファ。今のリリースは 0.1.3 で、保守のリリースである([リリースノート](releases/v0.1.3.md)、英語)。0.1.2 は 0.1.1 の公開の名前を変えた([リリースノート](releases/v0.1.2.md)。変更はすべてノートにある)。最初のリリースは 0.1.0 だった([リリースノート](releases/v0.1.0.md))。API は、この後の 0.x のリリースで変わりうる。含むもの:
 
 - 純関数の数式(`dlmkit.functional`)と、重みを持たない部品。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。
-- transformers のモデルとしてのネットワーク(DDiT、Transformer、ELF)と表現、組み立てたモデル `dlmkit.models.DiffusionLanguageModel`(設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel`)。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。
+- transformers のモデルとしてのネットワーク(DDiT、Transformer、ELF)と表現、組み立てたモデル `dlmkit.models.DiffusionLanguageModel`(設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel`)。プリセットが MDLM、SEDD、ELF を作り、`convert_checkpoint` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。
 - モデルの外に置くサンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)。呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成し、Diffusers のスケジューラーの形の1ステップの形を持つ(汎用のループがそれを回すと同じ結果になる)。部品、ネットワーク、サンプラーは、記録した組(小さなモデルと、上の4つの公開の重み)で、以前の実装の出力とサンプルに CPU でビット単位で一致する。
-- 公開の LLaDA と Dream のネットワークの移植(`load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`、`diffucoder_config`)。2つの移植に、8つの公開モデルを読める: LLaDA-8B-Base、LLaDA-8B-Instruct、LLaDA 1.5(LLaDA のネットワーク)と、Dream-v0-Base-7B、Dream-v0-Instruct-7B、DiffuCoder-7B の Base、Instruct、cpGRPO(Dream のネットワーク)。そのうち 6 つ(LLaDA-8B の2つ、LLaDA 1.5、Dream-v0 の2つ、DiffuCoder-7B-cpGRPO)では、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致し(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32)、既定のサンプラーが、記録した設定(GPU の bf16)で配布元の生成のルーチンとトークン単位で同じ結果を出す。版は [docs/validation.md](validation.md) にある。DiffuCoder-7B-Base と DiffuCoder-7B-Instruct はダウンロードしておらず、ファイルを確かめた cpGRPO のものと比べただけである(ネットワークのコードは同じで、設定はネットワークを変えない欄だけが違う)。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。DiffuCoder の重みのライセンスは、非商用の研究に限る([docs/licensing.md](licensing.md))。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-ports-of-published-models))。
-- 公開の Nemotron-Labs-Diffusion のネットワークの移植。**ネットワークだけ**である(`load_published("nemotron-labs-diffusion-8b-instruct")`。3B、8B、14B の Base と Instruct)。拡散のモードは transformers 本体の `Ministral3Model` を双方向の注意で使い、自己回帰のモードは同じ重みを transformers の `Ministral3ForCausalLM` で読む(`load_published_causal_lm`)。**8B Instruct** の重みでは、両方のモードのロジットが配布元のネットワークとビット単位で一致した(CPU の float32 で、短い入力。GPU の bf16 での比較はまだ動かしていない)。ほかの 5 つは未確認である。**配布元の生成のルーチン(因果の接頭のキャッシュを使うブロックの復号)はまだ使えない**。プリセット `nemotron_diffusion_config` は既定のサンプラーを持たない。DLMKit の吸収の拡散のサンプラーは、キャンバス全体を通してこのネットワークの上で動くが、配布元の手順ではなく、出力の質は確かめていない。
+- 公開の LLaDA と Dream のネットワークの移植(配布元のリポジトリを `DiffusionLanguageModel.from_pretrained` で読み、照合したリビジョンで名前から読むときは `load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`、`diffucoder_config`)。2つの移植に、8つの公開モデルを読める: LLaDA-8B-Base、LLaDA-8B-Instruct、LLaDA 1.5(LLaDA のネットワーク)と、Dream-v0-Base-7B、Dream-v0-Instruct-7B、DiffuCoder-7B の Base、Instruct、cpGRPO(Dream のネットワーク)。そのうち 6 つ(LLaDA-8B の2つ、LLaDA 1.5、Dream-v0 の2つ、DiffuCoder-7B-cpGRPO)では、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致し(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32)、既定のサンプラーが、記録した設定(GPU の bf16)で配布元の生成のルーチンとトークン単位で同じ結果を出す。版は [docs/validation.md](validation.md) にある。DiffuCoder-7B-Base と DiffuCoder-7B-Instruct はダウンロードしておらず、ファイルを確かめた cpGRPO のものと比べただけである(ネットワークのコードは同じで、設定はネットワークを変えない欄だけが違う)。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。DiffuCoder の重みのライセンスは、非商用の研究に限る([docs/licensing.md](licensing.md))。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-ports-of-published-models))。
+- 公開の Nemotron-Labs-Diffusion のネットワークの移植。**ネットワークだけ**である(`load_published("nemotron-labs-diffusion-8b-instruct")`、または配布元のリポジトリの `from_pretrained`。3B、8B、14B の Base と Instruct)。拡散のモードは transformers 本体の `Ministral3Model` を双方向の注意で使い、自己回帰のモードは同じ重みを transformers の `Ministral3ForCausalLM` で読む(`load_published_causal_lm`)。**8B Instruct** の重みでは、両方のモードのロジットが配布元のネットワークとビット単位で一致した(CPU の float32 で、短い入力。GPU の bf16 での比較はまだ動かしていない)。ほかの 5 つは未確認である。**配布元の生成のルーチン(因果の接頭のキャッシュを使うブロックの復号)はまだ使えない**。プリセット `nemotron_diffusion_config` は既定のサンプラーを持たない。DLMKit の吸収の拡散のサンプラーは、キャンバス全体を通してこのネットワークの上で動くが、配布元の手順ではなく、出力の質は確かめていない。
 - transformers の `Trainer`(派生させない。extra `accelerate`)と、Lightning のモジュール `dlmkit.training.DiffusionLanguageModule`(extra `lightning`)での学習。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。
 - 評価(`dlmkit.evaluation`): DLMKit 自身の課題(名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界、公開値と比べる規則、サンプラーの設定ごとの掃引(それぞれの生成の予算 NFE つき)、文献の名前のある慣習に結び付けた課題(位置を固定した穴埋めとしての 9 × 9 の数独、零ショットのプロンプトの補完としての 4 × 4 の数独と Countdown(d1 の慣習)、長さを固定したキャンバスでの HumanEval の1行の穴埋め)。
 - `dlmkit.data`: MDLM、SEDD、ELF の系列の詰め方の純関数。データセットは Hub の ID とリビジョンで指し、配布しない。
@@ -49,6 +49,21 @@ print(dlmkit.__version__)
 ## 使い方の例
 
 次のふつうのコードブロック(extra の無い `python` のブロック)は、1つのスクリプトである。後のブロックは前のブロックで定めた名前(`torch`、`model`、`batch`、import したものなど)を使うので、順に動かす。extra を要るブロック(Lightning、PEFT、transformers の `Trainer`、Diffusers を import するもの)と公開の重みを要るブロックは、それぞれ単独で完結した別のスクリプトである。ふつうのブロックの名前を使い直すので、ふつうのブロックの間で動かさず、それぞれを別の名前空間で動かす。文書のテストもそう動かす。
+
+```python downloads
+import torch
+
+from dlmkit.models import DiffusionLanguageModel
+
+# A publisher's repository of a ported family, recognised from its config.json
+# and read by DLMKit's port of the network (no remote code is run).
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
+)
+# The format, the commit read, whether those files were checked against the
+# publisher's outputs, and how the method (the preset) was chosen.
+print(model.checkpoint_origin)
+```
 
 ```python
 import torch
@@ -307,21 +322,25 @@ bound = evaluate(
 print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
-`load_published` の名前は、約束の違う2つの組に分かれる。以前の実装で検証した手法のチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)は、渡したローカルのファイルかディレクトリから、CPU の float32 のモデルに読み、読み込みの選択肢を取らない(`"elf-b"` だけは、T5 の符号化器の読み込みの選択肢を取る)。移植(`"llada-8b-base"`、`"llada-8b-instruct"`、`"llada-1.5"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`、`"diffucoder-7b-base"`、`"diffucoder-7b-instruct"`、`"diffucoder-7b-cpgrpo"`、`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`)は、確かめたリビジョンで Hub からダウンロードし(またはディレクトリから読み)、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision`、`token`、`output_loading_info` など)を受け取る。次の初めの2つのブロックは LLaDA-8B-Instruct の重み(bf16 で約 16 GB)を、3つ目は DiffuCoder-7B-cpGRPO の重み(約 15 GB)をダウンロードし、どれも GPU を要る。
+`DiffusionLanguageModel.from_pretrained` は、DLMKit が保存したモデルと、移植を持つ系統(LLaDA、Dream と DiffuCoder、Nemotron-Labs-Diffusion)の配布元のチェックポイントを、`config.json` で見分けて読み、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision` など)を受け取る。`revision` を指定しないときは、transformers と同じく最新のファイルを読む。配布元のファイルが表すのはネットワークだけなので、その周りの手法は `preset=` で決まり、なければ既知のリポジトリ、それもなければ系統の既定のプリセットで決まる。`model.checkpoint_origin` は、系統、読んだコミット、照合済みのチェックポイントかどうか、手法の決め方を記録する。`load_published(name)` は、照合済みのチェックポイント(`"llada-8b-base"`、`"llada-8b-instruct"`、`"llada-1.5"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`、`"diffucoder-7b-base"`、`"diffucoder-7b-instruct"`、`"diffucoder-7b-cpgrpo"`、`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`)を、配布元の出力と照合したリビジョンで読む。`convert_checkpoint(name, path)` は、transformers の形でない、以前の実装で検証したチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)を、ローカルのファイルかディレクトリから、CPU の float32 のモデルに読む。次のブロックは公開の重みをダウンロードし(LLaDA-8B は bf16 で約 16 GB、DiffuCoder-7B-cpGRPO は約 15 GB)、生成するものは GPU を要る。
 
 ```python downloads
 import torch
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit.models import load_published
-from dlmkit.models.conversion import PORTS
+from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import default_sampler
 
 # LLaDA-8B-Instruct, read by DLMKit's port of the network (no remote code).
-port = PORTS["llada-8b-instruct"]
-model = load_published("llada-8b-instruct", dtype=torch.bfloat16).to("cuda")
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
+).to("cuda")
+# The publisher's tokenizer, read without the publisher's code, at the commit
+# the weights came from.
 tokenizer = PreTrainedTokenizerFast.from_pretrained(
-    port.repository, revision=port.revision, padding_side="left"
+    "GSAI-ML/LLaDA-8B-Instruct",
+    revision=model.checkpoint_origin.commit,
+    padding_side="left",
 )
 
 # The published chat template, applied by the transformers tokenizer.
@@ -353,16 +372,43 @@ print(answers)
 
 ```python downloads
 import torch
+
+from dlmkit.models import DiffusionLanguageModel, convert_checkpoint, load_published
+
+# A verified checkpoint by name: its repository at the revision that was
+# checked against the publisher's outputs, with its preset.
+base = load_published("llada-8b-base", dtype=torch.bfloat16)
+assert base.checkpoint_origin.verified
+
+# A local copy of a publisher's files, or a fine-tune saved in a publisher's
+# format: the files describe only the network, so name the method's preset
+# (without it, the format's default preset is used and recorded as a guess).
+coder = DiffusionLanguageModel.from_pretrained(
+    "path/to/diffucoder", preset="diffucoder"
+)
+print(coder.checkpoint_origin.method)  # "preset"
+
+# The earlier implementation's research checkpoints (MDLM, SEDD, ELF), which
+# are not in transformers' layout: converted on the CPU in float32.
+mdlm = convert_checkpoint("mdlm-owt", "path/to/mdlm-owt/model.safetensors")
+
+# One's own model saved with save_pretrained reads back as it is.
+mdlm.save_pretrained("mdlm-owt-dlmkit")
+again = DiffusionLanguageModel.from_pretrained("mdlm-owt-dlmkit")
+```
+
+```python downloads
+import torch
 from peft import LoraConfig, get_peft_model
 from transformers import BitsAndBytesConfig
 
-from dlmkit.models import load_published
+from dlmkit.models import DiffusionLanguageModel
 
 # LoRA through PEFT on a port over 4-bit weights (bitsandbytes, on a GPU), as
 # checked by hand on both Instruct ports. Offline, pass use_kernels=False:
 # transformers otherwise fetches kernels from the Hub.
-model = load_published(
-    "llada-8b-instruct",
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct",
     dtype=torch.bfloat16,
     quantization_config=BitsAndBytesConfig(
         load_in_4bit=True,
@@ -382,15 +428,18 @@ lora(input_ids=batch).loss.backward()
 import torch
 from transformers import Qwen2Tokenizer
 
-from dlmkit.models import load_published
-from dlmkit.models.conversion import PORTS
+from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import DreamSampler
 
-# DiffuCoder runs on Dream's port. Its routine ends the time grid at 1e-12;
-# these are the model card's settings (one token per step).
-port = PORTS["diffucoder-7b-cpgrpo"]
-model = load_published("diffucoder-7b-cpgrpo", dtype=torch.bfloat16).to("cuda")
-tokenizer = Qwen2Tokenizer.from_pretrained(port.repository, revision=port.revision)
+# DiffuCoder runs on Dream's port; its known repository gives it DiffuCoder's
+# preset. Its routine ends the time grid at 1e-12; these are the model card's
+# settings (one token per step).
+model = DiffusionLanguageModel.from_pretrained(
+    "apple/DiffuCoder-7B-cpGRPO", dtype=torch.bfloat16
+).to("cuda")
+tokenizer = Qwen2Tokenizer.from_pretrained(
+    "apple/DiffuCoder-7B-cpGRPO", revision=model.checkpoint_origin.commit
+)
 text = tokenizer.apply_chat_template(
     [{"role": "user", "content": "Write a function that reverses a list."}],
     add_generation_prompt=True,
@@ -462,13 +511,12 @@ from transformers import PreTrainedTokenizerFast
 
 from dlmkit.integrations.lm_eval import HarnessLM
 from dlmkit.models import load_published
-from dlmkit.models.conversion import PORTS
 from dlmkit.samplers import LLaDASampler
 
-port = PORTS["llada-8b-base"]
+# LLaDA-8B-Base at the revision checked against the publisher's outputs.
 model = load_published("llada-8b-base", dtype=torch.bfloat16).to("cuda")
 tokenizer = PreTrainedTokenizerFast.from_pretrained(
-    port.repository, revision=port.revision
+    "GSAI-ML/LLaDA-8B-Base", revision=model.checkpoint_origin.commit
 )
 
 # An exit to lm-evaluation-harness's benchmarks: generation with an explicit

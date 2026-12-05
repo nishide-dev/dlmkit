@@ -19,7 +19,7 @@ bidirectionally, so the port runs transformers' own ``Ministral3Model`` with
   padding masks, so there is no reference for padded inputs.
 
 The autoregressive mode of the same weights is transformers'
-``Ministral3ForCausalLM`` (:func:`dlmkit.models.conversion.load_published_causal_lm`).
+``Ministral3ForCausalLM`` (:func:`dlmkit.models.load_published_causal_lm`).
 The published checkpoint names the backbone ``encoder`` and the output layer
 ``diffusion_head``; they are renamed on loading (``NEMOTRON_DIFFUSION_KEY_MAPPING``
 of the published format, ``dlmkit.models.nemotron_diffusion.published``). No

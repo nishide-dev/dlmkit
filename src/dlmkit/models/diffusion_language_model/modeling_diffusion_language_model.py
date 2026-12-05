@@ -191,7 +191,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
       to the configuration, so that ``save_pretrained`` saves it.
     - ``save_pretrained`` writes the model's own parameter names, also after
       loading a checkpoint under other names with ``key_mapping`` (as
-      ``dlmkit.models.load_published`` does for the ports).
+      reading a publisher's checkpoint does).
 
     The components are read-only attributes: assign them with :meth:`swap`.
     """
