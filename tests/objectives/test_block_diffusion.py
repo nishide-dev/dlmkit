@@ -37,7 +37,7 @@ from dlmkit.schedules import (
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
-from dlmkit.types import DiffusionState
+from dlmkit.types import DiffusionState, Prediction
 from tests.models.ports.test_ports import _llada
 
 V, MASK, B, L = 32, 31, 4, 16
@@ -342,26 +342,103 @@ def test_the_preset_is_the_released_layout() -> None:
 # --- the clipping variance ------------------------------------------------------------
 
 
-def test_the_clipping_variance_is_the_variance_of_the_block_losses() -> None:
-    model = _model()
-    batches = [_tokens(seed=s) for s in range(3)]
+class _PositionModel:
+    """A stand-in whose negative log-likelihood at noisy position ``i`` is
+    ``c_i * t_i``; with ``alpha(t) = 1 - t`` the weight ``1 / t`` cancels the
+    time, so a block's loss per position is ``sum_{masked i} c_i / block_size``."""
+
+    def __init__(self, c: Tensor) -> None:
+        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK)
+        self.representation = None
+        self.c = c
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        assert isinstance(state.t, Tensor)
+        batch, n = state.x.shape
+        t = state.t[:, : n // 2]
+        log_probs = torch.zeros(batch, n, V)
+        log_probs[:, : n // 2] = (-self.c * t)[..., None]
+        return Prediction(log_probs=log_probs)
+
+
+def test_the_clipping_variance_against_an_independent_computation() -> None:
+    block_size, length = 4, 16
+    c = torch.linspace(0.5, 2.0, length)
+    model = _PositionModel(c)
+    batches = [_tokens(3, length, seed=s) for s in range(2)]
     candidates = [(1e-3, 1.0), (0.3, 0.8)]
     variances = clipped_range_variance(
         model,
         batches,
         candidates,
+        block_size=block_size,
+        generator=torch.Generator().manual_seed(0),
+    )
+    # The documented draws, in order: per candidate, per batch, the sampler's
+    # B * num_blocks times, the permutation of the cells, the corruption.
+    g = torch.Generator().manual_seed(0)
+    process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK)
+    for low, high in candidates:
+        total = 0.0
+        for ids in batches:
+            cells = ids.shape[0] * (length // block_size)
+            drawn = ClippedUniformTimeSampler(low, high).sample(
+                cells, device=torch.device("cpu"), generator=g
+            )
+            order = torch.randperm(cells, generator=g)
+            t = drawn[order].view(ids.shape[0], -1).repeat_interleave(block_size, 1)
+            xt = process.corrupt(ids, t, generator=g).state.x
+            per_block = torch.where(xt == MASK, c.double(), 0.0)
+            losses = per_block.view(-1, block_size).sum(-1) / block_size
+            mean = losses.mean()
+            total += float(((losses - mean) ** 2).sum() / (losses.numel() - 1))
+        assert variances[(low, high)] == pytest.approx(total, rel=1e-6)
+
+
+def test_the_clipping_variance_restores_every_module_mode() -> None:
+    model = _model().train()
+    model.network.eval()  # a deliberately mixed model
+    before = [m.training for m in model.modules()]
+    clipped_range_variance(
+        model,
+        [_tokens()],
+        [(0.3, 0.8)],
         block_size=4,
         generator=torch.Generator().manual_seed(0),
     )
-    assert set(variances) == set(candidates)
-    g = torch.Generator().manual_seed(0)
-    expected = {}
-    for low, high in candidates:
-        objective = BlockDiffusionObjective(4, ClippedUniformTimeSampler(low, high))
-        total = 0.0
-        for ids in batches:
-            with torch.no_grad():
-                total += float(objective.block_losses(model, ids, generator=g).var())
-        expected[(low, high)] = total
-    assert variances == expected
+    assert [m.training for m in model.modules()] == before
+    # Also when a batch fails midway.
+    broken = _tokens()
+    broken[0, 0] = MASK
+    with pytest.raises(ValueError, match="mask token"):
+        clipped_range_variance(
+            model,
+            [_tokens(), broken],
+            [(0.3, 0.8)],
+            block_size=4,
+            generator=torch.Generator().manual_seed(0),
+        )
+    assert [m.training for m in model.modules()] == before
     assert model.objective.block_size == 4  # the model is not changed
+
+
+@pytest.mark.parametrize("shape", [(1, 4), (1, 2)])
+def test_the_clipping_variance_needs_two_blocks_per_batch(shape: tuple) -> None:
+    g = torch.Generator().manual_seed(0)
+    state = g.get_state()
+    with pytest.raises(ValueError, match="at least two blocks"):
+        clipped_range_variance(
+            _model(),
+            [_tokens(4, 16), _tokens(*shape)],
+            [(0.3, 0.8)],
+            block_size=shape[1],
+            generator=g,
+        )
+    assert torch.equal(g.get_state(), state)
+
+
+def test_the_clipping_variance_needs_a_batch() -> None:
+    with pytest.raises(ValueError, match="batch"):
+        clipped_range_variance(
+            _model(), [], [(0.3, 0.8)], block_size=4, generator=torch.Generator()
+        )

@@ -382,42 +382,57 @@ def clipped_range_variance(
 
     For each candidate ``(low, high)``, in order, and each batch, in order,
     the per-block losses of :meth:`BlockDiffusionObjective.block_losses`
-    (with ``ClippedUniformTimeSampler(low, high)``) are computed without
-    gradients, and the sample variance over the batch's blocks is added up
-    over the batches. The candidate with the smallest value is the tuned
-    range. Every random number is drawn from ``generator``; the model's
-    training mode is restored afterwards and the model is not changed.
+    (with ``ClippedUniformTimeSampler(low, high)``; its draws, in the
+    objective's order) are computed without gradients, and their sample
+    variance over the batch's ``B x num_blocks`` blocks (divided by the
+    number of blocks minus one) is added up over the batches. The candidate
+    with the smallest value is the tuned range. Every random number is drawn
+    from ``generator``. The model runs as the samplers run it
+    (:func:`dlmkit.samplers.sampling_mode`: eval mode without gradients, and
+    each module's own mode restored afterwards, also when an exception is
+    raised); it is not changed.
 
     Args:
         model: The model (its process and ``predict``).
         batches: Clean token batches ``[B, L]`` (reused for every candidate,
-            so pass a sequence).
+            so pass a sequence), each with at least two blocks in all.
         candidates: The ranges to compare.
         block_size: Positions per block.
         generator: Random number generator.
 
     Returns:
         The summed variance of each candidate.
+
+    Raises:
+        ValueError: If there is no batch, or a batch is not ``[B, L]`` with
+            ``L`` a whole number of blocks and at least two blocks in all
+            (one block has no sample variance); checked before anything is
+            drawn.
     """
+    from dlmkit.samplers.base import sampling_mode
+
     batches = list(batches)
-    training = getattr(model, "training", False)
-    eval_mode = getattr(model, "eval", None)
-    if callable(eval_mode):
-        eval_mode()
-    try:
-        result: dict[tuple[float, float], float] = {}
+    if not batches:
+        raise ValueError("clipped_range_variance needs at least one batch")
+    for index, ids in enumerate(batches):
+        if ids.dim() != 2:
+            raise ValueError(f"batch {index} must be [B, L], got {tuple(ids.shape)}")
+        rows, length = ids.shape
+        cells = rows * (block_ids(length, block_size).shape[0] // block_size)
+        if cells < 2:
+            raise ValueError(
+                f"batch {index} has {cells} block(s); a sample variance needs at "
+                "least two blocks in a batch"
+            )
+    result: dict[tuple[float, float], float] = {}
+    with sampling_mode(model):
         for low, high in candidates:
             objective = BlockDiffusionObjective(
                 block_size, ClippedUniformTimeSampler(low, high)
             )
             total = 0.0
             for ids in batches:
-                with torch.no_grad():
-                    losses = objective.block_losses(model, ids, generator=generator)
+                losses = objective.block_losses(model, ids, generator=generator)
                 total += float(losses.var())
             result[(low, high)] = total
-        return result
-    finally:
-        train_mode = getattr(model, "train", None)
-        if training and callable(train_mode):
-            train_mode()
+    return result
