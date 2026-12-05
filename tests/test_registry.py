@@ -414,6 +414,7 @@ def test_defaults_filled_in_by_the_constructor_are_written() -> None:
             "low_discrepancy": True,
             "independent_strata": False,
         },
+        "normalization": "token",
     }
 
 
