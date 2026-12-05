@@ -1,6 +1,6 @@
 # Validation
 
-This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of the changes for release 0.1.4: the opt-in real-weight tests were re-run through the new loading entry points (below); nothing else was validated anew since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
+This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.1.4: the opt-in real-weight tests were re-run through the new loading entry points (below); nothing else was validated anew since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
 
 There are three kinds of evidence:
 
@@ -156,7 +156,7 @@ These record values under fixed settings and are not compared with published val
 
 - One training seed per configuration in each validation by use (three for Sudoku-Extreme, evaluated on shared test puzzles); one GPU model per comparison.
 - The comparisons that need published weights or a GPU run locally, not in CI.
-- In about 50 parallel runs of the test suite, one test (`tests/test_low_precision.py::test_float64_rounding_logits_keep_float64`) failed once and has not been reproduced; its cause is not established.
+- Two tests in `tests/test_low_precision.py` fail intermittently: `test_float64_rounding_logits_keep_float64` and `test_the_rounding_cross_entropy_is_computed_in_float32`. In about 50 parallel runs of the test suite, the first failed once. Both have since been seen failing in CI, with two recorded `cross_entropy` calls where one is expected, and passing when re-run. Neither has been reproduced locally; the cause is not established.
 
 ## Not verified
 
