@@ -53,10 +53,21 @@ class BlockDiffusionObjective(Objective):
 
     One call:
 
-    1. Draws ``B x num_blocks`` times from ``time_sampler`` (row-major: the
-       blocks of the first sequence, then of the next), read as one time per
-       block by the time-shape rule (``docs/architecture.md``, "The shape of
-       a time"), and gives each position its block's time.
+    1. Draws ``B x num_blocks`` times from ``time_sampler``, then, when
+       there is more than one block per row, a permutation ``order`` of the
+       ``B x num_blocks`` cells with ``torch.randperm`` from the same
+       generator; cell ``j`` (row-major: the blocks of the first sequence,
+       then of the next) takes time number ``order[j]``. A stratified
+       sampler returns its times in stratum order, so without the
+       permutation a block's time would depend on its position (the first
+       block always in the lowest stratum); with it, each cell's time is
+       uniform over the sampler's range whatever its position, and the set
+       of times keeps its strata. With one block per row no permutation is
+       drawn, so the times, and every later draw, are those of
+       ``MDLMObjective`` with the same sampler and generator. The times are
+       read as one per block by the time-shape rule
+       (``docs/architecture.md``, "The shape of a time"), and each position
+       takes its block's time.
     2. Corrupts with the model's process at that time per position (the
        process must declare ``"positionwise_time"``), restores the context
        positions (``target_mask`` False) and leaves padding unchanged.
@@ -231,6 +242,16 @@ class BlockDiffusionObjective(Objective):
                 f"{type(self.time_sampler).__name__} drew t = {drawn.min().item()}; "
                 "BlockDiffusionObjective needs t > 0, where the weight is finite"
             )
+        if num_blocks > 1:
+            # Stratified samplers return their times in stratum order; a
+            # permutation of the cells, drawn from the same generator, makes
+            # each cell's time uniform over the range whatever its position,
+            # while the set of times keeps its strata. With one block per row
+            # nothing is drawn, so the times are those of MDLMObjective.
+            order = torch.randperm(
+                batch * num_blocks, generator=generator, device=x0.device
+            )
+            drawn = drawn[order]
         # One time per block, read by the time-shape rule against B and the
         # number of blocks, then given to each position of its block.
         _, read = read_times(
