@@ -14,7 +14,7 @@ from torch import Tensor
 from dlmkit import _devices
 from dlmkit._dtypes import to_module_input
 from dlmkit._validation import nonnegative_finite, positive_int
-from dlmkit.functional._time import check_per_row, per_position
+from dlmkit.functional._time import as_per_row, check_same_shape, per_position
 
 __all__ = [
     "elf_flow_step",
@@ -70,6 +70,7 @@ def gaussian_corrupt(
     # The shapes are checked before the noise is drawn, so a refused call
     # leaves the generator as it was.
     alpha_, sigma_ = per_position(alpha, x0, "alpha"), per_position(sigma, x0, "sigma")
+    check_same_shape(alpha=alpha_, sigma=sigma_)
     noise = torch.randn(x0.shape, generator=generator, device=x0.device, dtype=x0.dtype)
     xt = alpha_ * x0 + sigma_ * noise
     return to_module_input(xt, x0.dtype), noise
@@ -140,7 +141,7 @@ def gaussian_posterior(
         ("alpha_t", alpha_t),
         ("sigma_t", sigma_t),
     ):
-        check_per_row(name, value, xt.shape[0])
+        as_per_row(name, value, xt.shape[0])
     alpha_s, sigma_s = _per_sequence(alpha_s, xt), _per_sequence(sigma_s, xt)
     alpha_t, sigma_t = _per_sequence(alpha_t, xt), _per_sequence(sigma_t, xt)
     alpha_ts = alpha_t / alpha_s

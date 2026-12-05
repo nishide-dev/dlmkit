@@ -258,3 +258,101 @@ def test_the_per_row_functions_still_take_one_value_per_row() -> None:
         xt, MASK, torch.tensor(0.8), torch.tensor(0.4), False
     )
     assert isinstance(count, int)
+
+
+# --- several time arguments in one call: one shape -----------------------------
+
+
+def _paired(batch: int, length: int) -> dict[str, Callable[[Tensor, Tensor], Any]]:
+    latents = torch.randn(batch, length, 3, generator=torch.Generator().manual_seed(5))
+    return {
+        "mdlm_weight": lambda a, b: masked.mdlm_weight(a, -b),
+        "unmask_probability": lambda a, b: masked.unmask_probability(a, b * 0.5),
+        "elf_renoise_time": lambda a, b: gaussian.elf_renoise_time(a, b * 0.5, 0.5),
+        "gaussian_corrupt": lambda a, b: gaussian.gaussian_corrupt(
+            latents, a, b, generator=torch.Generator().manual_seed(0)
+        ),
+    }
+
+
+@pytest.mark.parametrize(("batch", "length"), SHAPES)
+def test_paired_times_of_different_shapes_are_refused(batch: int, length: int) -> None:
+    per_position = _times(batch, length)
+    per_row = per_position[:, 0]
+    for name, call in _paired(batch, length).items():
+        for first, second in ((per_position, per_row), (per_row, per_position)):
+            if batch == 1 and name != "elf_renoise_time":
+                # With one row, the value per row is a single value, which
+                # applies to every entry (the ELF times have always had to
+                # share one shape exactly).
+                call(first, second)
+                continue
+            with pytest.raises(ValueError, match="same shape"):
+                call(first, second)
+        assert name
+
+
+@pytest.mark.parametrize(("batch", "length"), SHAPES)
+def test_paired_times_of_one_shape_are_computed_entry_by_entry(
+    batch: int, length: int
+) -> None:
+    a, b = _times(batch, length, 0), _times(batch, length, 1)
+    weight = masked.mdlm_weight(a, -b)
+    assert weight.shape == (batch, length)
+    assert torch.equal(weight, b / (1 - a))
+    for row in range(batch):
+        assert torch.equal(masked.mdlm_weight(a[:, 0], -b[:, 0])[row], weight[row, 0])
+    # A single value applies to every entry.
+    single = masked.mdlm_weight(a, torch.tensor(-1.0))
+    assert torch.equal(single, 1 / (1 - a))
+    assert masked.unmask_probability(a, a * 0.5).shape == (batch, length)
+
+
+# --- shapes accepted before 0.2.0 --------------------------------------------
+
+
+@pytest.mark.parametrize(("batch", "length"), SHAPES)
+def test_a_value_per_row_with_trailing_singletons_is_read_per_row(
+    batch: int, length: int
+) -> None:
+    row = _times(batch, length)[:, 0]
+    latents = torch.randn(batch, length, 3, generator=torch.Generator().manual_seed(6))
+    sigma = (1 - row**2).sqrt()
+    expected, _ = gaussian.gaussian_corrupt(
+        latents, row, sigma, generator=torch.Generator().manual_seed(1)
+    )
+    for shape in ((batch, 1), (batch, 1, 1)):
+        out, _ = gaussian.gaussian_corrupt(
+            latents,
+            row.reshape(shape),
+            sigma.reshape(shape),
+            generator=torch.Generator().manual_seed(1),
+        )
+        assert torch.equal(out, expected)
+    mean, std = gaussian.gaussian_posterior(latents, latents, row, sigma, row, sigma)
+    for shape in ((batch, 1), (batch, 1, 1)):
+        m, s = gaussian.gaussian_posterior(
+            latents, latents, *(v.reshape(shape) for v in (row, sigma, row, sigma))
+        )
+        assert torch.equal(m, mean) and torch.equal(s, std)
+    tokens = _tokens(batch, length)
+    keep = masked.mask_tokens(
+        tokens, row, MASK, generator=torch.Generator().manual_seed(2)
+    )
+    keep_column = masked.mask_tokens(
+        tokens, row[:, None], MASK, generator=torch.Generator().manual_seed(2)
+    )
+    assert torch.equal(keep, keep_column)
+
+
+def test_a_one_row_keep_probability_over_the_positions_is_read_per_position() -> None:
+    # Before 0.2.0 a [1, L] keep probability for [1, L] tokens broadcast into a
+    # [1, 1, L] result; it is now one probability per position.
+    tokens = _tokens(1, 4)
+    keep = torch.tensor([[1.0, 0.0, 1.0, 0.0]])
+    for function, other in ((masked.mask_tokens, MASK), (uniform.resample_tokens, V)):
+        out = function(tokens, keep, other, generator=torch.Generator().manual_seed(0))
+        assert out.shape == (1, 4)
+        assert torch.equal(out[:, ::2], tokens[:, ::2])
+    out = masked.mask_tokens(tokens, keep, MASK, generator=torch.Generator())
+    assert bool((out[:, 1::2] == MASK).all())

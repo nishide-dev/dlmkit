@@ -20,7 +20,7 @@ from dlmkit.functional._categorical import (
 from dlmkit.functional._categorical import (
     sample_categorical as _sample_categorical,
 )
-from dlmkit.functional._time import check_per_row, per_position
+from dlmkit.functional._time import as_per_row, check_same_shape, per_position
 
 __all__ = [
     "CONFIDENCE_RULES",
@@ -111,11 +111,16 @@ def subs_log_probs(logits: Tensor, xt: Tensor, mask_token_id: int) -> Tensor:
 
 
 def mdlm_weight(alpha: Tensor, alpha_prime: Tensor) -> Tensor:
-    """MDLM loss weight ``-alpha' / (1 - alpha)``.
+    """MDLM loss weight ``-alpha' / (1 - alpha)``, entry by entry.
+
+    ``alpha`` and ``alpha_prime`` have one shape (one value per row, ``[B]``,
+    or per position, ``[B, L]``); a single value applies to every entry, and
+    a mix of shapes raises ``ValueError``.
 
     The caller must ensure ``alpha < 1`` (i.e. ``t > 0``); at ``alpha = 1`` the
     division by ``1 - alpha`` is undefined.
     """
+    check_same_shape(alpha=alpha, alpha_prime=alpha_prime)
     return -alpha_prime / (1 - alpha)
 
 
@@ -150,10 +155,14 @@ def masked_nll(
 def unmask_probability(alpha_s: Tensor, alpha_t: Tensor) -> Tensor:
     """Probability that a token masked at time ``t`` is unmasked by time ``s < t``.
 
+    Entry by entry: ``alpha_s`` and ``alpha_t`` have one shape (or one is a
+    single value); a mix of shapes raises ``ValueError``.
+
     Equals ``(alpha_s - alpha_t) / (1 - alpha_t)``. The caller must ensure
     ``alpha_t < 1`` (i.e. ``t > 0``); at ``alpha_t = 1`` the division by
     ``1 - alpha_t`` is undefined.
     """
+    check_same_shape(alpha_s=alpha_s, alpha_t=alpha_t)
     return (alpha_s - alpha_t) / (1 - alpha_t)
 
 
@@ -204,7 +213,7 @@ def ancestral_step(
             ``dtype``, if the prediction of a masked position holds a NaN or
             ``+inf`` or has no finite entry.
     """
-    check_per_row("unmask_prob", unmask_prob, xt.shape[0])
+    unmask_prob = as_per_row("unmask_prob", unmask_prob, xt.shape[0])
     if dtype is None:
         tokens = _sample_categorical(log_probs, generator=generator)
         u = torch.rand(xt.shape, generator=generator, device=xt.device)

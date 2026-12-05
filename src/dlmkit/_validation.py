@@ -91,14 +91,10 @@ def check_attention_mask(attention_mask: Tensor | None) -> None:
 
 
 def check_time(t: Tensor, x0: Tensor) -> None:
-    """Raise ``ValueError`` unless ``t`` is one time per row, ``[B]``, one per
-    position, ``[B, L]``, for the clean states ``x0`` (``[B, L]`` or
-    ``[B, L, D]``), or a single time (0-dimensional or ``[1]``) for every row,
-    which the processes have always accepted."""
-    if t.dim() <= 1 and t.numel() == 1:
-        return
-    if t.dim() not in (1, 2) or tuple(t.shape) != tuple(x0.shape[: t.dim()]):
-        raise ValueError(
-            f"t has shape {tuple(t.shape)}; it must be [B] (one time per row) or "
-            f"[B, L] (one per position) for clean states of shape {tuple(x0.shape)}"
-        )
+    """Raise ``ValueError`` unless ``t`` is a single time for every row, one
+    time per row (``[B]``, or ``[B]`` followed only by singleton dimensions),
+    or one per position, ``[B, L]``, for the clean states ``x0`` (``[B, L]``
+    or ``[B, L, D]``)."""
+    from dlmkit.functional._time import per_position
+
+    per_position(t, x0, "t")

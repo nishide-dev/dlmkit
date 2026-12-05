@@ -103,7 +103,12 @@ def _check_layout(state: DiffusionState) -> None:
         ValueError: For a shape that does not fit ``x``.
     """
     t, structure, positions = state.t, state.attention_structure, state.position_ids
-    per_position = isinstance(t, Tensor) and t.dim() >= 2
+    per_position = (
+        isinstance(t, Tensor)
+        and t.dim() >= 2
+        # [B, 1, ...]: one time per row, which a state has always held.
+        and not all(size == 1 for size in t.shape[1:])
+    )
     if not (per_position or structure is not None or positions is not None):
         return
     batch, length = int(state.x.shape[0]), int(state.x.shape[1])
