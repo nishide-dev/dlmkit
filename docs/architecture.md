@@ -47,9 +47,93 @@ Commitments:
 - The mathematics is written as pure functions in `dlmkit.functional`, with mathematical tests. The main formulas also have tests that match recorded values bit for bit (`tests/functional/test_recorded_values.py`).
 - Time is `t ∈ [0, 1]`; `t = 0` is data and `t = 1` is noise.
 - Functions that use randomness take `generator: torch.Generator | None`.
-- An incompatible combination of components raises `IncompatibleComponentsError` at assembly or when a sampler starts. Objectives and parameterizations declare what they require of the process and the representation (`requires`, `requires_representation`, `requires_prediction`, `provides`, `guarantees`). `dlmkit.protocols.check_components` checks these declarations, and the model calls it at assembly and when a component is swapped.
+- An incompatible combination of components raises `IncompatibleComponentsError` at assembly or when a sampler starts. Objectives and parameterizations declare what they require of the process and the representation (`requires`, `requires_representation`, `requires_prediction`, `provides`, `guarantees`). `dlmkit.protocols.check_components` checks these declarations, and the model calls it at assembly and when a component is swapped. Objectives and samplers also declare the capabilities they need of the network and the process (`requires_network`, `requires_process`), which the network and the process declare in `capabilities`; `dlmkit.protocols.check_capabilities` checks them at the same moments ("Attention structure, position ids and a time per position" below).
 - Base classes contain only what every implemented method uses.
 - These subpackages do not import transformers (they run with torch alone; `tests/test_import_boundary.py` checks this).
+
+### Attention structure, position ids and a time per position
+
+Status: implemented (0.2.0 development). The core of the block-diffusion methods; no method built on it is in the library yet
+
+Some methods change which positions a position may attend to, which positions a network encodes, or corrupt each position at its own time (block diffusion trains on the concatenation of a noisy and a clean copy of the sequence, with a block-causal mask and both copies at the positions `0 .. L - 1`; Arriola et al., 2025). These are expressed with the state and with declared capabilities, not with a new kind of component.
+
+`DiffusionState` has two optional fields after `total_noise`, and its time may be per position:
+
+| Field | Shape and dtype | Meaning |
+|---|---|---|
+| `t` | `[B]`, or `[B, L]` | The time of each row, or of each position |
+| `attention_structure` | `[B, 1, L, L]` or `[1, 1, L, L]` (the same for every row), `torch.bool` | True where query `i` may attend to key `j`. `None`: every valid key |
+| `position_ids` | `[B, L]` or `[1, L]`, integers | The positions the network encodes (they may repeat and need not increase). `None`: each network's own (`0 .. L - 1`, or counted from the first valid token under left padding where a port does so) |
+
+The state checks these when it is built (also through `dataclasses.replace`): `TypeError` for the wrong dtype, `ValueError` for a shape that does not fit `x`. A time of one dimension is not checked, as before.
+
+`model.predict(state)` passes them to the network only when the state has them, and only to a network that declares them:
+
+- The structure becomes the network's `attention_mask`, a `[B, 1, L, L]` boolean mask: `structure & valid_key` (the keys of `state.attention_mask`, when there is one), in which every query may also attend to its own key, so that no row is empty (the output at an invalid position stays unspecified, as before). Without padding, and when the structure already allows the diagonal, it is a view of the structure (no copy). This is the convention of transformers' 4-dimensional masks, which the Nemotron-Labs-Diffusion port already took. Padding is combined here, once, rather than in every network.
+- `position_ids` are passed as `position_ids`, `[B, L]`.
+- A time per position is passed as `timestep` (with `time_input = "total_noise"`, its total noise, of the same shape).
+- A state without any of them gives the network exactly the call it had before (the goldens are bit for bit unchanged). A state with one that the network does not declare is refused with `IncompatibleComponentsError` before the network is called.
+
+Capabilities are names, declared by the part that provides them and required by the component that needs them:
+
+| Part | Attribute | Names |
+|---|---|---|
+| Network | `capabilities` | `"attention_structure"` (takes a `[B, 1, L, L]` boolean `attention_mask`, applied as given), `"position_ids"` (takes `position_ids`), `"positionwise_time"` (takes a `[B, L]` `timestep`; a network that does not read the time declares it when it accepts and ignores one) (`dlmkit.protocols.NETWORK_CAPABILITIES`) |
+| Process | `capabilities` | `"positionwise_time"`: `corrupt` takes `t` of shape `[B, L]` and corrupts each position at its own time (`dlmkit.protocols.PROCESS_CAPABILITIES`) |
+| Objective, sampler, step-form scheduler | `requires_network`, `requires_process` | The names it needs of each |
+
+`dlmkit.protocols.check_capabilities(consumer, network=..., process=...)` checks them: `IncompatibleComponentsError` names the consumer, the part and what it lacks; a declaration that is not a tuple of strings raises `TypeError` and an unknown name `ValueError`. The composed model calls it for the objective at assembly and on every swap (after the other checks of `check_assembly`; a refused swap changes nothing), a sampler's `check` calls it when sampling starts, and the generic loop calls it for its scheduler. A model without a `network` attribute declares no network capability. The declarations are empty by default, so components written before 0.2.0 are unaffected.
+
+What the built-in parts declare:
+
+| Part | Declares | Notes |
+|---|---|---|
+| `DDiTModel` | `attention_structure`, `position_ids`, and `positionwise_time` without time conditioning | Without time conditioning the time is replaced by 0 per row, so a `[B, L]` time is accepted. With time conditioning a `[B, L]` timestep raises `ValueError` |
+| `TransformerModel` | `attention_structure`, `position_ids` | Time conditioned per row (adaLN); a `[B, L]` timestep raises `ValueError` |
+| `NemotronDiffusionModel` | all three | Does not read the time. Explicit `position_ids` are used as given, also with padding |
+| `LLaDAModel`, `DreamModel`, `ELFModel` | nothing | Not trained with these inputs; a component that needs one is refused at assembly |
+| `MaskedDiffusion`, `UniformDiffusion`, `GaussianDiffusion` | `positionwise_time` | A `[B, L]` time that is constant along each row gives the same corruption, noise and generator state as the `[B]` time, bit for bit (the uniform draws are the same); another shape raises `ValueError` |
+
+Parameterizations receive the state as it is and need no declaration: `SUBSParameterization`, `SoftmaxParameterization` and `X0Parameterization` do not read the time, and `LogScoreParameterization` (its noise scale) and `VelocityParameterization` compute their time-dependent factors per row or per position (a constant-per-row `[B, L]` time gives the `[B]` result bit for bit). The built-in objectives and samplers draw their own times, one per row; none of them builds states with a structure, position ids or a time per position, so none requires a capability.
+
+A new method declares what it needs, builds its states with these fields, and predicts through `model.predict` as every method does:
+
+```python
+import torch
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.protocols import check_capabilities
+from dlmkit.types import DiffusionState
+
+
+class TwoStreamObjective(MDLMObjective):
+    """A sketch: it builds states with a structure, position ids and a time
+    per position, so it declares them (register it to save it in a model)."""
+
+    requires_network = ("attention_structure", "position_ids", "positionwise_time")
+    requires_process = ("positionwise_time",)
+
+
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=32, hidden_size=32, num_layers=2, num_heads=2)
+)
+check_capabilities(TwoStreamObjective(), network=model.network, process=model.process)
+
+# A block-causal structure over 8 positions, blocks of 4.
+x0 = torch.randint(0, 31, (2, 8))
+block = torch.arange(8) // 4
+structure = (block[None, :] <= block[:, None])[None, None]
+t = torch.tensor([0.25, 0.75]).repeat_interleave(4)[None].expand(2, 8)  # per block
+xt = model.process.corrupt(x0, t, generator=torch.Generator().manual_seed(0)).state.x
+state = DiffusionState(
+    x=xt, t=t, attention_structure=structure, position_ids=torch.arange(8)[None]
+)
+log_probs = model.predict(state).log_probs  # the first block does not see the second
+```
+
+What holds exactly (tests in `tests/models/test_structured_attention.py`, `tests/test_capabilities.py`, `tests/processes/test_positionwise_time.py`, all on the CPU): explicit positions `0 .. L - 1` give the network's output without them, bit for bit (DDiT with and without time conditioning, Transformer, Nemotron-Labs-Diffusion); a structure that allows everything gives the output without one, bit for bit (DDiT, Transformer); under a block-causal structure, changing later blocks leaves the outputs of earlier blocks bit for bit unchanged (all four); padded keys stay hidden under a structure; a query whose structure allows only padded keys still has its own key (no NaN); and two copies of a sequence that attend only within their copy and share positions give the output of the sequence alone (within float32 rounding, since the matrices have other shapes).
+
+Attention backends: DDiT and Transformer apply the mask with `torch.nn.functional.scaled_dot_product_attention` as a boolean mask (on CUDA a mask excludes the flash kernel); the Nemotron-Labs-Diffusion port needs the SDPA or eager attention for a structured mask (section 5). The memory of a `[1, 1, L, L]` structure shared by the batch is `L²` bytes; with padding it becomes `[B, 1, L, L]`.
 
 ### What an objective requires of the model
 
@@ -161,7 +245,7 @@ The parts that hold weights (the network and the representation) hold nested con
 - `__init__` rebuilds everything from the configuration. The network and the representation are built with `AutoModel.from_config` and placed as the direct children `network` and `representation`. The components are built with `dlmkit.registry.from_config` and placed as the direct children `process`, `parameterization` and `objective`. A nested configuration is the same object in the composed model's configuration and in the network's (a change through either is saved).
 - `sampler` is the registered configuration of the default sampler (or `None`), which `default_sampler` in section 4 builds. The model's computation does not use it.
 - `time_input` is the time passed to the network: `"t"` (the time itself) or `"total_noise"` (the total noise `-log alpha_t` of the discrete family; SEDD's conditioning). The model computes the total noise from the process in float64 and passes it cast to float32.
-- At assembly and on a swap, the combination is checked (`check_assembly`). In order: `dlmkit.protocols.check_components` (the declarations of the objective and the parameterization); if `time_input = "total_noise"`, that the process satisfies `HasInterpolatingMarginal` and that the total noise at `t = 1` is finite in float64 and float32; that the network's `vocab_size` equals the process's `vocab_size` and contains `mask_token_id`; that the network's `embedding_dim` equals the representation's; and that the state type the network reads (`state_type`) is the state type the objective produces. A mismatch raises `IncompatibleComponentsError`.
+- At assembly and on a swap, the combination is checked (`check_assembly`). In order: `dlmkit.protocols.check_components` (the declarations of the objective and the parameterization); if `time_input = "total_noise"`, that the process satisfies `HasInterpolatingMarginal` and that the total noise at `t = 1` is finite in float64 and float32; that the network's `vocab_size` equals the process's `vocab_size` and contains `mask_token_id`; that the network's `embedding_dim` equals the representation's; that the state type the network reads (`state_type`) is the state type the objective produces; and the capabilities the objective requires of the network and the process (`check_capabilities`, section 2). A mismatch raises `IncompatibleComponentsError`.
 - Weightless components have no weights, so they do not appear in the state dict.
 
 ### Calling a network
@@ -173,21 +257,22 @@ network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...
 ```
 
 - Pass exactly one of `input_ids` (tokens `[B, L]`) and `latents` (continuous states `[B, L, D]`): the one the network reads. Passing the other raises `ValueError`.
-- `timestep`: `[B]`. The network's time input (`t`, or the total noise the composed model chose).
-- `attention_mask`: `[B, L]`. True (or 1) at valid positions. Integer masks in the transformers convention are also read.
+- `timestep`: `[B]`. The network's time input (`t`, or the total noise the composed model chose). A network that declares `positionwise_time` also takes `[B, L]`.
+- `attention_mask`: `[B, L]`. True (or 1) at valid positions. Integer masks in the transformers convention are also read. A network that declares `attention_structure` also takes a structured `[B, 1, L, L]` mask (True or 1 where the query may attend to the key), applied as given; other shapes and values raise `ValueError`.
+- `position_ids` (keyword, networks that declare `position_ids`): `[B, L]` or `[1, L]` integers, the positions to encode.
 - Inputs specific to a network are passed after these, by keyword (ELF: `self_condition`, `guidance_scale`, `decode`).
 - The return value is a `NetworkOutput`, whose `logits` is the raw output (logits over the vocabulary `[B, L, V]` for networks that read tokens, `[B, L, D]` for networks that read continuous states). The parameterization gives it its meaning.
 
 | Network | Configuration | Reads | Notes |
 |---|---|---|---|
-| `DDiTModel` | `DDiTConfig` (`model_type` `dlmkit_ddit`) | Tokens given `vocab_size`, continuous states given `embedding_dim` | The DiT shape and names of the MDLM and SEDD reference implementations. `time_conditioning` |
-| `TransformerModel` | `TransformerConfig` (`dlmkit_transformer`) | As above | DLMKit's own bidirectional Transformer conditioned on time |
+| `DDiTModel` | `DDiTConfig` (`model_type` `dlmkit_ddit`) | Tokens given `vocab_size`, continuous states given `embedding_dim` | The DiT shape and names of the MDLM and SEDD reference implementations. `time_conditioning`. Structured masks and position ids; a time per position without time conditioning |
+| `TransformerModel` | `TransformerConfig` (`dlmkit_transformer`) | As above | DLMKit's own bidirectional Transformer conditioned on time. Structured masks and position ids |
 | `ELFModel` | `ELFConfig` (`dlmkit_elf`) | Continuous states and the fields of `ELFState` | The maximum sentence length is `max_position_embeddings`, because transformers 5.26 refuses to save a model configuration that has an attribute named `max_length`, which it takes for a generation argument |
 | `LLaDAModel` | `LLaDAConfig` (`dlmkit_llada`) | Tokens | The port of LLaDA (section 5). Does not read the time |
 | `DreamModel` | `DreamConfig` (`dlmkit_dream`) | Tokens | The port of Dream (section 5). Uses transformers' `Qwen2Model` bidirectionally. Does not read the time |
-| `NemotronDiffusionModel` | `NemotronDiffusionConfig` (`dlmkit_nemotron_diffusion`) | Tokens | The port of Nemotron-Labs-Diffusion (section 5). Uses transformers' `Ministral3Model` bidirectionally. Does not read the time. `attention_mask` also accepts a structured `[B, 1, L, L]` mask (SDPA and eager attention only) |
+| `NemotronDiffusionModel` | `NemotronDiffusionConfig` (`dlmkit_nemotron_diffusion`) | Tokens | The port of Nemotron-Labs-Diffusion (section 5). Uses transformers' `Ministral3Model` bidirectionally. Does not read the time. `attention_mask` also accepts a structured `[B, 1, L, L]` mask (SDPA and eager attention only); position ids |
 
-A network exposes, as attributes, the settings the composed model checks against its call: `reads_tokens`, `reads_time` (whether the output depends on `timestep`: False for `LLaDAModel`, `DreamModel`, `NemotronDiffusionModel` and a `DDiTModel` without time conditioning, True for the others; a caller that passes no time (Diffusers' text pipelines, section 8) can drive only a network for which it is False), `vocab_size` (networks that read tokens), `embedding_dim` (networks that read continuous states), `state_type`, and `state_inputs` (which fields of the state are passed under which keywords). The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). The names of the modules inside the networks are those of the earlier implementation, so names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`).
+A network exposes, as attributes, the settings the composed model checks against its call: `reads_tokens`, `reads_time` (whether the output depends on `timestep`: False for `LLaDAModel`, `DreamModel`, `NemotronDiffusionModel` and a `DDiTModel` without time conditioning, True for the others; a caller that passes no time (Diffusers' text pipelines, section 8) can drive only a network for which it is False), `vocab_size` (networks that read tokens), `embedding_dim` (networks that read continuous states), `state_type`, `state_inputs` (which fields of the state are passed under which keywords), and `capabilities` (what the call takes beyond this, section 2). The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). The names of the modules inside the networks are those of the earlier implementation, so names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`).
 
 Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of DDiT and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights` only calls it, so a freshly built network and a network whose weights were missing in `from_pretrained` are initialised by the same rules.
 
@@ -195,7 +280,7 @@ Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`Embeddin
 
 ### Prediction and loss
 
-- `predict(state)` is the only path from a state to a prediction. It calls the network with the state (`input_ids` or `latents`), the time input, the mask and the fields of `state_inputs`, and applies the parameterization to the network's output. Objectives and samplers do not call the network directly.
+- `predict(state)` is the only path from a state to a prediction. It calls the network with the state (`input_ids` or `latents`), the time input, the mask and the fields of `state_inputs`, and applies the parameterization to the network's output. Objectives and samplers do not call the network directly. A state's attention structure, position ids and time per position reach only a network that declares them (section 2).
 - `forward` works in two ways. Without `timestep` it trains, and returns the objective's loss as `loss` and `metrics`. With `timestep` it predicts, and returns the prediction fields (`log_probs`, `x0`, `log_score`, `logits`) for the noisy state (`input_ids` or `latents`). `logits` holds the network's raw logits, in their own dtype, only when the parameterization produces them (`SoftmaxParameterization` of the LLaDA and Dream presets), and is `None` otherwise. As with transformers models, it can be read as `out.logits`. With `return_dict=False` (the configuration's `return_dict` when it is not passed), the fields that are not `None` are returned in order as a tuple, as transformers models do (`(loss, metrics)` in training). Passing `labels` or `generator` to a prediction, or both `input_ids` and `latents` in either mode, is rejected with `ValueError`.
 - Training positions are of three kinds. Padding (`attention_mask` False) is not attended to, not noised and not scored. Context (valid positions whose `labels` is `-100`, transformers' ignore marker) stays clean (not noised), is attended to and is not scored; its tokens are read from `input_ids`. Targets (the other valid positions) are noised and scored, and their clean tokens are read from `labels` (from `input_ids` if there are none). This is the form of prompt–completion training (put the prompt in `input_ids` and set its labels to `-100`). The context is passed to the objective call as `target_mask` (True at targets). The objective restores the context positions to the clean tokens after corrupting with the process (random numbers are drawn at every position, so the draws do not depend on `target_mask`) and restricts scoring to the target positions. The loss and the metrics are normalised per target token (the denominator is the number of valid targets). Keeping the context clean is well defined for absorbing diffusion, so `target_mask` is implemented by the absorbing-process objectives `MDLMObjective`, `D3PMObjective` and `ScoreEntropyObjective`. The uniform-diffusion, Gaussian-diffusion and ELF objectives reject a training batch with context with `ValueError` (rather than silently training something else). A batch without `-100` at valid positions does not pass `target_mask`, and gives a loss bit for bit as before. A user objective without the `target_mask` argument also works unchanged on batches without context.
 - Training randomness: the objective draws times and noise from `forward`'s `generator`. With `None`, they are drawn from torch's default generator of the device. `Trainer` calls `forward(**batch)` without a generator, so `Trainer`'s `seed` (or `transformers.set_seed`) seeds the default generator and the run reproduces. In a distributed run every process is seeded with the same seed, so they draw the same random numbers at the same step. To have different random numbers per process, or to use a generator made from `(seed, step, rank)`, pass `generator` explicitly. The Lightning module does so, and for `Trainer` there is a callback that seeds the default generator at each step (section 8). Holding a random state inside the model was rejected, because `forward`'s result would depend on how many times it had been called and would not reproduce across saving and resuming. Dropout always draws from the default generator.
@@ -292,7 +377,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 - `device`: the sampling device. If omitted, the model's `device` (if there is none, the device of the first parameter; if there is none either, the CPU). The generator must belong to this device. Devices are compared by type and index (CUDA without an index is treated as the current CUDA device, and other types without an index as index 0; a generator on `cuda:0` cannot sample on `cuda:1`). Every random number is drawn on this device, so a generator on another device raises `ValueError` before the model is called (torch would fail where the first random number is drawn, which can be after the model has been called).
 - Length: if the model's network has a maximum length in its configuration (`max_position_embeddings`, ELF), a longer canvas raises `ValueError` before any random number is drawn and before the model is called. For a model without a maximum, no maximum is imposed. Continuous states are held in the dtype the process's prior draws in (float32 by default), and the network reads them cast to its parameters' dtype ("Dtypes" in section 2).
 - The return value is a `SamplerOutput` (a transformers `ModelOutput`): `tokens` (`[B, L]`; the prompt's tokens at prompt positions), `nfe` (the number of model calls), and for continuous methods `final_state` (the state passed to the representation's `decode` or `unembed`, `[B, L, D]`; `None` for discrete methods).
-- A call checks, in order, the arguments, the generator, the combination of components (`check(model)`) and the canvas (`check_canvas(model, canvas)`), and then runs the loop inside `sampling_mode` (evaluation mode, no gradients; at the end each module's mode is restored). If the combination does not fit, `IncompatibleComponentsError` is raised before the model is called. A sampler declares what it requires in the same form as an objective (`requires`, `requires_representation`, `requires_prediction`). Checks that the declarations cannot express are added by overriding `check` for checks about the model, or `check_canvas` for checks about the canvas (both call the base's version first).
+- A call checks, in order, the arguments, the generator, the combination of components (`check(model)`) and the canvas (`check_canvas(model, canvas)`), and then runs the loop inside `sampling_mode` (evaluation mode, no gradients; at the end each module's mode is restored). If the combination does not fit, `IncompatibleComponentsError` is raised before the model is called. A sampler declares what it requires in the same form as an objective (`requires`, `requires_representation`, `requires_prediction`, and the capabilities `requires_network` and `requires_process` of section 2). Checks that the declarations cannot express are added by overriding `check` for checks about the model, or `check_canvas` for checks about the canvas (both call the base's version first).
 - `check_canvas(model, canvas)` is the public entry point of the pre-sampling check: it verifies, without drawing random numbers or calling the model, that the sampler can fill the canvas. The base checks the network's maximum length, and the prompt and padding (that the sampler declares `supports_prompt`, that fixed tokens are not the mask and are within the vocabulary, and that only `fixed_by_position` samplers accept padding that holds the mask token). Confidence unmasking adds that the number of free positions per row is equal, and `LLaDASampler` adds to that that the blocks and steps divide evenly. `sample()` calls it, and the evaluation runner calls it for every batch before the first sample (section 7). So a mismatch in a later batch also fails before anything is generated.
 - The modes that `sampling_mode` switches are attributes of the model's modules, shared between threads. During sampling, the model is in evaluation mode as seen from other threads too, and at the end it returns to the modes it had at the start. Therefore a model object that is being trained, or that another call is sampling, must not be sampled from another thread (training would proceed without dropout, and the restore could overwrite modes that another call changed in the meantime). DLMKit takes no lock.
 - The model's type does not matter: anything with `process`, `representation`, `parameterization` and `predict` (`SamplingModel`, a structural Protocol) will do. If present, `device`, `network.vocab_size` (the range of prompt tokens) and `network.state_type` (ELF) are also read.
@@ -377,6 +462,7 @@ The generic loop reads the following optional extensions if they are present. Th
 | `check(model)` | Rejects before the model is called. A scheduler bound to a model checks here that the model passed is that model and that the current components fit | All built-in ones (they reject a model other than the one they were made from with `ValueError`, and redo the sampler's checks) |
 | `check_canvas(model, canvas)` | Rejects a canvas that cannot be filled, before random numbers are drawn and before the model is called. If it takes the keyword `num_inference_steps`, the generic loop's number of steps is passed | All built-in ones (the sampler's `check_canvas`; `LLaDAScheduler` checks the blocks against the generic loop's number of steps) |
 | `supports_prompt = True` | Accepts prompts (rejected unless declared) | The four for absorbing diffusion |
+| `requires_network`, `requires_process` | Capabilities the scheduler needs of the network and the process (section 2); the generic loop checks them before the model is called | None of the built-in ones |
 
 `StepSampler(scheduler, num_inference_steps=None).sample(...)` is called the same way as a sampler. In order: `set_timesteps`; drawing the prior (`[B, L]`, or `[B, L, D]` if there is a representation) with the generator and placing the prompt; at each time of `timesteps`, building the model's state, predicting with `model.predict` and passing the `prediction` field to `step`; after each step, placing the prompt's tokens again (the scheduler cannot change them); and at the end, `decode` (if present; the prompt is placed again after it). Before the model is called, it calls the scheduler's `check(model)`, and rejects with `IncompatibleComponentsError` a model whose parameterization does not produce the `prediction` field, and a prompt to a scheduler that does not declare `supports_prompt`. So that it can be queried like the samplers that own their loop, `StepSampler` has `supports_prompt` (which returns the scheduler's declaration as it is), `check(model)` (the scheduler's `check` and the check of the prediction field) and `check_canvas(model, canvas)` (the maximum length, the prompt and padding, the number of free positions when `set_timesteps` takes `num_positions`, and the scheduler's `check_canvas`). With these, the evaluation runner does the pre-sampling checks without distinguishing the two (section 7).
 
@@ -1043,7 +1129,7 @@ Diffusers' text schedulers (`BlockRefinementScheduler`, `DiscreteDDIMScheduler`,
 
 ### Time, and Diffusers' integer timestep
 
-DLMKit's time is continuous, `t ∈ [0, 1]` (`t = 0` is data, `t = 1` is noise), and is a float per row (`[B]`). A network receives it (or the total noise) with the keyword `timestep` (section 3). The type and the meaning of Diffusers' timestep are decided per scheduler. In the schedulers of the table below, it is an integer index. The flow-matching scheduler (`FlowMatchEulerDiscreteScheduler`) uses continuous `sigmas`, and float `timesteps` that are the `sigmas` multiplied by `num_train_timesteps`.
+DLMKit's time is continuous, `t ∈ [0, 1]` (`t = 0` is data, `t = 1` is noise), and is a float per row (`[B]`), or per position (`[B, L]`) for the components that declare it (section 2). A network receives it (or the total noise) with the keyword `timestep` (section 3). The type and the meaning of Diffusers' timestep are decided per scheduler. In the schedulers of the table below, it is an integer index. The flow-matching scheduler (`FlowMatchEulerDiscreteScheduler`) uses continuous `sigmas`, and float `timesteps` that are the `sigmas` multiplied by `num_train_timesteps`.
 
 | Scheduler | timestep | Relation to DLMKit's time |
 |---|---|---|
