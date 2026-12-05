@@ -1,7 +1,7 @@
 """The MDLM training objective (Sahoo et al., 2024)."""
 
 import math
-from typing import cast
+from typing import Literal, cast
 
 import torch
 from torch import Tensor
@@ -55,19 +55,50 @@ class MDLMObjective(Objective):
     sampler for this objective must therefore keep ``t`` away from ``0``, as
     ``UniformTimeSampler`` does with its ``eps``.
 
+    Normalisation (``normalization``):
+
+    - ``"token"`` (the default): the weighted NLL summed over the batch,
+      divided by the number of scored tokens, as above.
+    - ``"sequence"``: the normalisation of LLaDA's supervised fine-tuning
+      (Nie et al., 2025, "Large Language Diffusion Models",
+      arXiv:2502.09992, Algorithm 2 of Appendix A.3: the estimator of Eq. 5
+      divided by the response length ``L'``). Each sequence's weighted NLL
+      is divided by its own number of scored tokens ``L'`` (with a target
+      mask, the response; LLaDA pads responses with EOS and scores the
+      padding, which is then passed as valid targets), and these values
+      are averaged over the sequences that have at least one scored token
+      (a sequence without one has no ``L'`` and is left out). When every
+      sequence has the same ``L'`` the two normalisations give the same
+      value; otherwise the sequence normalisation gives each sequence the
+      same weight whatever its length. ``diffusion_loss`` is then this
+      value.
+
     Args:
         time_sampler: Distribution of ``t``; defaults to
             ``UniformTimeSampler()``.
+        normalization: ``"token"`` or ``"sequence"`` (see above).
+
+    Raises:
+        ValueError: For another ``normalization``.
     """
 
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
 
-    def __init__(self, time_sampler: TimeSampler | None = None) -> None:
+    def __init__(
+        self,
+        time_sampler: TimeSampler | None = None,
+        normalization: Literal["token", "sequence"] = "token",
+    ) -> None:
         super().__init__()
+        if normalization not in ("token", "sequence"):
+            raise ValueError(
+                f"normalization must be 'token' or 'sequence', got {normalization!r}"
+            )
         self.time_sampler: TimeSampler = (
             UniformTimeSampler() if time_sampler is None else time_sampler
         )
+        self.normalization: Literal["token", "sequence"] = normalization
 
     def forward(
         self,
@@ -82,7 +113,9 @@ class MDLMObjective(Objective):
         ``diffusion_loss_bits``.
 
         ``diffusion_loss`` is the loss's value in nats per token (see the
-        class); ``diffusion_loss_bits`` is ``diffusion_loss / log 2``.
+        class; with ``normalization="sequence"``, the average over the
+        sequences of nats per scored token); ``diffusion_loss_bits`` is
+        ``diffusion_loss / log 2``.
 
         Args:
             model: The model whose process corrupts and whose ``predict`` predicts.
@@ -128,7 +161,16 @@ class MDLMObjective(Objective):
         assert log_probs is not None  # `requires_prediction`; predict checks it
         weight = mdlm_weight(masking.schedule.alpha(t), masking.schedule.alpha_prime(t))
         nll = masked_nll(log_probs, x0, state.x, masking.mask_token_id, scored)
-        loss = (weight * nll).sum() / num_tokens
+        if self.normalization == "token":
+            loss = (weight * nll).sum() / num_tokens
+        else:
+            lengths = (
+                torch.full_like(nll, x0.shape[1])
+                if scored is None
+                else scored.sum(dim=-1).to(nll.dtype)
+            )
+            has_response = lengths > 0
+            loss = (weight * nll)[has_response].div(lengths[has_response]).mean()
         diffusion_loss = loss.detach()
         return LossOutput(
             loss=loss,

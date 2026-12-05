@@ -473,11 +473,28 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 - プロンプトと応答の学習は、3 節の文脈の位置(`labels` が `-100`)で表す。文脈はきれいなまま注意され、採点されない。LLaDA の SFT は、応答の後を EOS で詰め、その EOS も応答として採点するので、それは有効な目標の位置として渡す。
 - 長さの上限: LLaDA は `max_position_embeddings = 4096`(配布元の RoPE の表の長さ。移植はそれより長い入力にも表を作るが、配布元との一致はこの長さまでしか確かめていない)。Dream は 131072(`Qwen2Config` の値)。
 
+**LLaDA の SFT の正規化(`MDLMObjective(normalization="sequence")`)。** LLaDA の SFT は、各系列の損失をその応答の長さで割ってからバッチで平均する(Nie et al. (2025)、arXiv:2502.09992 の式 5 の推定量を、付録 A.3 のアルゴリズム 2 が `1 / (t L')` で割る。`L'` は応答の長さで、付録 B.1 のとおり詰め物の EOS を含む。配布元の `GUIDELINES.md` の SFT の損失も同じ式)。`MDLMObjective` の選択肢 `normalization` がこれを選ぶ。
+
+- `"token"`(既定): バッチの重み付きの NLL の和を、採点するトークンの数で割る。以前のとおりで、既定の損失はビット単位で変わらない(`test_the_default_loss_is_bitwise_the_token_normalised_sum`。固定値のテストも変わらず通る)。この選択肢を持たない保存済みの設定は `"token"` で読まれる。
+- `"sequence"`: 系列 `b` ごとに、重み付きの NLL の和 `(1 / t_b) Σ_i 1[x_t^i = M] (−log p(x_0^i))`(採点する位置の和)を、その系列の採点する位置の数 `L'_b`(有効で、文脈でない位置の数)で割り、系列について平均する。採点する位置を1つも持たない系列は `L'_b` が無いので、項にも数にも入れない(LLaDA の手引きはこの場合を定めておらず、DLMKit の決め方である)。指標 `diffusion_loss` はこの値である。
+- 手計算との一致: 応答の長さが違い、詰め物と文脈(`-100`)のある3系列の小さな例で、損失が手計算の値になることを確かめる(`tests/objectives/test_mdlm_normalization.py`)。応答の長さがそろっていれば、2つの正規化は同じ値になる。
+- プリセットの目的関数は変えていない(既定の `"token"`)。LLaDA の SFT の形で学習するときは、`model.swap(objective=MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), normalization="sequence"))` とする。
+
+**Dream の CART(実装していない)。** Ye et al. (2025)(Dream 7B、arXiv:2508.15487)の 4.2 節の、文脈に応じたトークンごとの雑音の再割り当て(CART)は、マスクした位置 `n` の損失を `w(t, x_t, n) = ½ Σ_i 1[x_t^i ≠ MASK] Geo(p, |n − i| − 1)`(式 5)で重み付けし、`−E[Σ_n 1[x_t^n = MASK] w(t, x_t, n) log p(x_0^n | x_t)]`(式 4)を損失にする。論文の本文と付録(HTML 版の全文)を読んだが、次のものが書かれておらず、式だけからは実装を決められない。推測で埋めず、実装していない。
+
+- `Geo(p, k)` の定義。幾何分布の確率質量関数には、`k = 0` から始まる `(1 − p)^k p` と、`k = 1` から始まる `(1 − p)^(k−1) p` の2つの慣習がある。`|n − i| − 1` は隣の位置で 0 になるので前者らしいが、論文は定義を書いていない。
+- `p` の値。論文は `p ∈ (0, 1]` が分布の鋭さを決めると書くだけで、学習に使った値を書いていない。
+- `1 / t` の重みとの関係。式 4 と式 5 に `1 / t` は無く、`w` は「`w(t)` を一般化した項で、柔軟に設計できる」と書かれている。`1 / t` を置き換えるのか、掛け合わせるのかは明示されていない。
+- 損失の正規化(トークンの数、系列の数、応答の長さのどれで割るか)。式 4 は正規化しない和である。
+- 学習の時刻の分布の `eps`(上の段落と同じく未確認)。
+- 参照の値。CART の切り分けの実験(アブレーション)も、照合できる数値も無い。
+
+足すときは、これらを配布元の学習のコードか著者の記述で確かめ、確かめたものを出所とともにここに書いてから、手計算のテストを付けて目的関数の選択肢にする。
+
 既存の部品で表せず、作っていないもの:
 
-- LLaDA の SFT は、各系列の損失をその応答の長さで割ってからバッチで平均する。DLMKit は、バッチの和を採点するトークンの数で割る。応答の長さがそろっていれば同じ値になる。
 - LLaDA の事前学習は、データの 1 % を `[1, 4096]` の一様な長さに切る。データの側の扱いで、目的関数ではない。
-- Dream の論文の、文脈に応じたトークンごとの雑音の再割り当て(CART)。マスクしたトークンを `1 / t` ではなく文脈で重み付けする。目的関数として足す必要がある。
+- Dream の論文の CART(上)。
 - Dream の学習の `eps` の値は、論文に書かれておらず未確認である。Dream のプリセットは LLaDA と同じ値を使う。
 
 ### 配布元のネットワークとの一致
@@ -488,7 +505,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 
 ### PEFT、量子化、`device_map`
 
-移植は、ほかのネットワークと同じく、層をモジュールとして呼び(`test_every_layer_is_called_as_a_module`)、`get_input_embeddings` を持ち、`_no_split_modules`(`LLaDADecoderLayer`、`Qwen2DecoderLayer`)が組み立てたモデルに届く。LLaDA は勾配のチェックポイントにも対応する。全般の確認は段 4 で行う。ここでは、実際の重みで、4bit の量子化(bitsandbytes の NF4)の上の LoRA(`q_proj`、`v_proj`)で 1 ステップ学習できることを手で確かめた(記録は `docs/validation.md`)。transformers 5.26 は bitsandbytes の量子化で Hub のカーネル(`kernels`)を読みに行くので、オフラインでは `use_kernels=False` を渡す。
+移植は、ほかのネットワークと同じく、層をモジュールとして呼び(`test_every_layer_is_called_as_a_module`)、`get_input_embeddings` を持ち、`_no_split_modules`(`LLaDADecoderLayer`、`Qwen2DecoderLayer`)が組み立てたモデルに届く。LLaDA は勾配のチェックポイントにも対応する。全般の確認は段 4 で行う。ここでは、実際の重みで、4bit の量子化(bitsandbytes の NF4)の上の LoRA(`q_proj`、`v_proj`)で 1 ステップ学習できることを手で確かめた(記録は `docs/validation.md`)。transformers 5.26 は bitsandbytes の量子化で Hub のカーネル(`kernels`)を読みに行くので、オフラインでは `use_kernels=False` を渡す。LLaDA-8B-Instruct では、4 bit の上の LoRA を実際の大きさで学習し(4 × 4 の数独、GPU 1 枚で 50 分)、アダプターの保存と、新しく読んだ量子化の土台への読み戻しがロジットと生成をビット単位で再現することも確かめた([results/llada-qlora.md](results/llada-qlora.md))。勾配のチェックポイントは、組み立てたモデルではなくネットワーク(`model.network.activation_checkpointing_enable()`)で有効にする。
 
 ### 生成
 

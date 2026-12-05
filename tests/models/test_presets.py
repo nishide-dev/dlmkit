@@ -51,6 +51,7 @@ def test_mdlm_preset() -> None:
             "low_discrepancy": True,
             "independent_strata": True,
         },
+        "normalization": "token",
     }
     assert config.time_input == "t"
     # The 131 tensors of the published file, without the rotary frequencies.
