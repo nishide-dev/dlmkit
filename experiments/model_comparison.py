@@ -100,7 +100,8 @@ PUBLISHED = {
     ),
 }
 """The repository and revision each local copy of weights was taken from
-(checked by the hashes of the files, see ``docs/results/model-comparison.md``)."""
+(``--hash-files`` records the local files' SHA-256, to compare with the
+Hub's LFS records)."""
 
 
 @dataclass

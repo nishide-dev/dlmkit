@@ -1,11 +1,11 @@
 """Collect the records of the validation-training runs into one JSON file and
-apply the rules fixed before the runs (docs/results/validation-training.md).
+apply the rules fixed before the runs (summarised in docs/validation.md).
 
     uv run python experiments/validation_training/summarize.py
 
 Reads ``outputs/validation_training/<run>/record.json`` for the runs below
-and writes ``docs/results/validation-training.json``: each run's record and
-the verdicts.
+and writes ``outputs/validation_training/validation-training.json``: each
+run's record and the verdicts.
 """
 
 import json
@@ -15,7 +15,7 @@ from typing import Any
 from common import ROOT
 
 OUT = ROOT / "outputs" / "validation_training"
-RESULT = ROOT / "docs" / "results" / "validation-training.json"
+RESULT = OUT / "validation-training.json"
 
 # Fixed before the runs: the earlier implementation's C1 P' runs (seeds 0 and
 # 1), mean over validation seeds 0-4 of the EMA weights' diffusion_loss_bits.

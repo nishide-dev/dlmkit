@@ -1,7 +1,7 @@
 """QLoRA fine-tuning of LLaDA-8B-Instruct on the 4 x 4 Sudoku of the d1
 convention, evaluated as the recorded zero-shot baseline was. The protocol,
-the step rule and the success criterion are in docs/results/llada-qlora.md,
-written before any training run.
+the step rule and the success criterion were fixed before the main training
+and evaluation; the outcome is summarised in docs/validation.md.
 
 Run from the repository root, one GPU visible, with bitsandbytes added:
 
@@ -18,8 +18,10 @@ Run from the repository root, one GPU visible, with bitsandbytes added:
 
 The weights and the d1 files are local copies; nothing is downloaded. The
 adapters, the reference outputs of the reload check and the logs go to the
-git-ignored outputs/llada_qlora/; the records (strict JSON, local paths
-replaced by names) to docs/results/llada-qlora/.
+git-ignored outputs/llada_qlora/, the records (strict JSON, local paths
+replaced by names) to outputs/llada_qlora/records/. The zero-shot record
+that summarize compares with is read from model_comparison.py's default
+output directory (the baseline in config.json).
 """
 
 import argparse
@@ -36,7 +38,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
 OUT = ROOT / "outputs" / "llada_qlora"
-RECORDS = ROOT / "docs" / "results" / "llada-qlora"
+RECORDS = OUT / "records"
 
 
 # --- records -----------------------------------------------------------------------
