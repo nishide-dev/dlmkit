@@ -342,7 +342,7 @@ def plan(
 ) -> PublishedLoad | Unresolved | None:
     """How to read ``source``: None or :class:`Unresolved` when transformers
     reads it as it would without DLMKit (a DLMKit checkpoint, a PEFT adapter
-    directory, an explicit adapter selection with ``adapter_kwargs``, a
+    directory, an explicit adapter selection with a non-empty ``adapter_kwargs``, a
     configuration given for a checkpoint that is not of a published format,
     a ``config.json`` without ``model_type``; :class:`Unresolved` for a Hub
     revision that cannot be resolved), or the load of a publisher's

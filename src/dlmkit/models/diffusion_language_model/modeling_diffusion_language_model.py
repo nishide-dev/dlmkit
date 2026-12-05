@@ -302,13 +302,16 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         from it; when it cannot be resolved, nothing is read here and
         transformers reads the checkpoint as it would without DLMKit; if that
         fails, its error carries a note saying that DLMKit could not resolve
-        the revision, with the resolution error as its cause):
+        the revision and naming the resolution error (its type and message);
+        the resolution error is also set as the cause when transformers'
+        exception has none):
 
         - ``model_type`` ``"dlmkit_diffusion_language_model"`` (a model saved
           with ``save_pretrained``), a ``config.json`` without ``model_type``,
           a PEFT adapter directory, an explicit adapter selection
-          (``adapter_kwargs``, not inspected at all), or a ``config`` given for
-          a checkpoint of no published format: transformers' own loading,
+          (a non-empty ``adapter_kwargs``, not inspected at all), or a
+          ``config`` given for a checkpoint of no published format:
+          transformers' own loading,
           unchanged. A publisher's checkpoint as an adapter's base model is not
           supported.
         - A publisher's checkpoint, of the format a ``preset`` name belongs to
@@ -382,8 +385,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
 
         Raises:
             TypeError: If both ``config`` and ``preset`` are given, ``preset``
-                is given for a DLMKit checkpoint, a PEFT adapter or with
-                ``adapter_kwargs``,
+                is given for a DLMKit checkpoint, a PEFT adapter or with a
+                non-empty ``adapter_kwargs``,
                 ``key_mapping`` for a publisher's checkpoint (the format sets
                 it), or a preset function returns something else than a
                 ``DiffusionLanguageModelConfig``.

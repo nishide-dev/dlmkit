@@ -841,3 +841,38 @@ def test_an_explicit_adapter_selection_reaches_transformers_untouched(
         DiffusionLanguageModel.from_pretrained(
             tmp_path, adapter_kwargs=adapter_kwargs, preset="dream"
         )
+
+
+def test_an_empty_adapter_selection_is_the_same_as_none(tmp_path: Path) -> None:
+    # transformers' default for adapter_kwargs is empty: it selects nothing.
+    _, reference = _write(tmp_path, "dream")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path, adapter_kwargs={})
+    _same_network(model, reference)
+    assert model.checkpoint_origin == (
+        DiffusionLanguageModel.from_pretrained(tmp_path).checkpoint_origin
+    )
+
+
+def test_the_note_names_the_resolution_error_and_keeps_transformers_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import huggingface_hub
+    from transformers import PreTrainedModel
+
+    class Original(Exception):
+        pass
+
+    def failing(cls: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            raise Original("the reason transformers gives")
+        except Original as reason:
+            raise OSError("transformers could not load it") from reason
+
+    monkeypatch.setattr(huggingface_hub, "resolve_revision", _unreachable)
+    monkeypatch.setattr(PreTrainedModel, "from_pretrained", classmethod(failing))
+    with pytest.raises(OSError, match="transformers could not load it") as raised:
+        DiffusionLanguageModel.from_pretrained("someone/repository")
+    notes = " ".join(getattr(raised.value, "__notes__", []))
+    assert "could not resolve the revision of someone/repository" in notes
+    assert "OSError: the Hub cannot be reached and nothing is cached" in notes
+    assert isinstance(raised.value.__cause__, Original)
