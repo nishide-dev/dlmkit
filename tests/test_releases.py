@@ -82,7 +82,7 @@ def test_documented_start_of_unreleased_is_valid() -> None:
     index = (RELEASES / "README.md").read_text(encoding="utf-8")
     blocks = re.findall(r"^```markdown\n(.*?)^```", index, re.MULTILINE | re.DOTALL)
     assert len(blocks) == 1
-    start = blocks[0].replace("<版>", "0.1.0")
+    start = blocks[0].replace("<version>", "0.1.0")
     _check_sections(start, unreleased=True)
     with pytest.raises(AssertionError, match="at least one section"):
         _check_sections(start, unreleased=False)
