@@ -276,8 +276,7 @@ def test_detailed_records_are_not_cited_as_repository_files() -> None:
     # docs/) are kept by the maintainers; the repository keeps the summary in
     # docs/validation.md. Links pinned to a release tag open the records as
     # they were at that release and are allowed; released notes are not
-    # checked. CLAUDE.md, the repository owner's instructions, changes only as
-    # they decide.
+    # checked.
     if not TRACKED:
         pytest.skip("git is not available, so the tracked files are unknown")
     removed = "docs/" + "results"
@@ -285,8 +284,7 @@ def test_detailed_records_are_not_cited_as_repository_files() -> None:
     citing = [
         path
         for path in TRACKED
-        if path != "CLAUDE.md"
-        and not RELEASED_NOTE.fullmatch(path)
+        if not RELEASED_NOTE.fullmatch(path)
         and path.endswith((".md", ".py", ".json", ".toml", ".yml", ".sh"))
         and (ROOT / path).is_file()
         and removed in PINNED_URL.sub("", (ROOT / path).read_text(encoding="utf-8"))
