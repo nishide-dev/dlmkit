@@ -664,7 +664,7 @@ collator(`DiffusionLanguageModelCollator`)は `dlmkit.data` にあり、`dlmkit.
 
 DLMKit の評価は、自前の「課題」の型を中心にする。自己回帰の言語モデルの評価の道具(`lm-evaluation-harness` など)の型に合わせない。拡散言語モデルには、それらが表せない評価があるからである: 位置を固定した穴埋め(数独など)、生成の設定(サンプラー、ステップ数)を評価の条件の一部にすること、モデルを呼ぶ回数(NFE)と質の兼ね合い、固定した採点器での生成パープレキシティやエントロピーや尤度の上界のような拡散言語モデルに固有の指標。`lm-evaluation-harness` は、任意のつなぐ先(出口)の1つとして扱う(8 節。課題の型はそれに合わせない)。
 
-公開する名前は、すべて `dlmkit.evaluation` から import する。パッケージの中のモジュールは内部の整理で、公開の import の場所ではない。置き場所は次のとおりである。
+公開する名前は、すべて `dlmkit.evaluation` から import する。使ってよい import は `dlmkit.evaluation` からのものだけである。`tasks/` と `metrics/` を含め、パッケージの中のモジュールは内部の整理で、公開の import の場所ではない(`tasks` と `metrics` は、中のモジュールが import された後に `dlmkit.evaluation` の属性として見えるが、公開の API ではなく、予告なく変わりうる)。置き場所は次のとおりである。
 
 - パッケージの直下: 実行の仕組み(課題の型と登録表 `_tasks.py`、実行の関数 `_runner.py`、記録を JSON の値にする `_records.py`、スイープ `_sweep.py`)と、比較の規則(`_comparison.py` と、それだけが使う t 分布の分位点 `_student_t.py`)。
 - `tasks/`: 組み込みの課題を1つずつ1つのファイルに置く(`sudoku.py`、`sudoku_4x4.py`、`countdown.py`、`humaneval.py`、`unconditional.py`、`masked_likelihood.py`)。プロンプトで解く2つの課題の共通の基底(`prompted.py`)もここに置く。課題の型に依存し、使うのは課題だけで、実行の仕組みはそれを知らないからである。
