@@ -101,7 +101,7 @@ Alpha. The current release is 0.1.2
   estimates of the masked-diffusion bound, which are not comparable with an
   autoregressive model's exact log-likelihoods.
 
-The [roadmap](docs/roadmap.md) lists the stages and
+The [release notes](docs/releases/) list what each version contains and
 [docs/architecture.md](docs/architecture.md) describes the design.
 
 ## Installation
@@ -666,7 +666,6 @@ under `docs/` are in Japanese.
 - [docs/validation.md](docs/validation.md): what was compared with what
   (the earlier implementation, the publishers' networks and routines,
   published numbers), how closely it agreed, and what is not verified
-- [docs/roadmap.md](docs/roadmap.md): the stages and their completion conditions
 - [docs/licensing.md](docs/licensing.md): the licence, the licences of the
   weights and datasets DLMKit can load, and the handling of reference
   implementations

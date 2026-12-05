@@ -8,7 +8,7 @@ review, a reviewer) is not recorded in the code at all. The files checked are
 the same as in test_language.py: every tracked file except the documents
 (``*.md``), the licence texts, the lock file, binary files, and the files listed
 in ALLOWED. References to other documents (docs/architecture.md and its
-sections, docs/roadmap.md, docs/validation.md, ...) and paper citations are not
+sections, docs/validation.md, ...) and paper citations are not
 affected.
 
 The patterns prefer few false positives: a bare "#45" in a comment, with no

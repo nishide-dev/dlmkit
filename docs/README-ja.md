@@ -18,7 +18,7 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 - `dlmkit.data`: MDLM、SEDD、ELF の系列の詰め方の純関数。データセットは Hub の ID とリビジョンで指し、配布しない。
 - 任意の2つの橋渡し: `dlmkit.integrations.diffusers`(extra `diffusers`)は、DLMKit の1ステップの形を、変更なしの `LLaDA2Pipeline` が受け付ける Diffusers のスケジューラーとして包み(吸収の拡散で、時刻を読まないネットワーク。パイプラインが再現できないものは例外で拒む)、Diffusers のテキストのスケジューラー(吸収と一様)を DLMKit のモデルで回す。`dlmkit.integrations.lm_eval`(extra `lm-eval`)は、lm-evaluation-harness が DLMKit のモデルを評価できるようにする。対数尤度は吸収の拡散の上界の推定で、自己回帰のモデルの正確な対数尤度とは比べられない。
 
-段階は[ロードマップ](roadmap.md)に、設計は [architecture.md](architecture.md) にある。
+版ごとの内容は[リリースノート](releases/)に、設計は [architecture.md](architecture.md) にある。
 
 ## インストール
 
@@ -507,7 +507,6 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 
 - [architecture.md](architecture.md): 設計(部品、モデル、サンプラー、公開モデルの移植、データ、評価、依存の規則)
 - [validation.md](validation.md): 何を何と比べたか(以前の実装、配布元のネットワークとルーチン、公開値)、一致の程度、確かめていないこと(英語)
-- [roadmap.md](roadmap.md): 段階と、それぞれの終わりの条件
 - [licensing.md](licensing.md): ライセンス、DLMKit が読める重みとデータのライセンス、参考実装の扱い(英語)
 - [releases/](releases/README.md): リリースノートとリリースの手順
 
