@@ -146,6 +146,7 @@ PUBLIC = {
         "X0Parameterization",
     },
     "dlmkit.objectives": {
+        "BlockDiffusionObjective",
         "D3PMObjective",
         "DenoisingModel",
         "ELFObjective",
@@ -154,6 +155,7 @@ PUBLIC = {
         "MDLMObjective",
         "Objective",
         "ScoreEntropyObjective",
+        "clipped_range_variance",
     },
     "dlmkit.samplers": {
         "AnalyticScoreSampler",
@@ -218,6 +220,7 @@ PUBLIC = {
         "llada_config",
         "load_published",
         "load_published_causal_lm",
+        "bd3lm_config",
         "mdlm_config",
         "nemotron_diffusion_config",
         "sedd_config",

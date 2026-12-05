@@ -1,0 +1,395 @@
+"""The block-diffusion objective (Arriola et al., 2025): its exact relations to
+MDLM (block size L) and to the autoregressive loss (block size 1), the
+agreement of the two-stream forward with a call on the clean prefix and the
+block, the refusals at assembly, the handling of padding and context, the
+gradient, the publisher's rejection resampling, saving and reading back, and
+the clipping-variance function."""
+
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from torch import Tensor
+
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.functional.block import (
+    block_causal_structure,
+    block_diffusion_structure,
+    two_stream_position_ids,
+)
+from dlmkit.models import (
+    DDiTConfig,
+    DiffusionLanguageModel,
+    bd3lm_config,
+    llada_config,
+)
+from dlmkit.objectives import (
+    BlockDiffusionObjective,
+    MDLMObjective,
+    clipped_range_variance,
+)
+from dlmkit.processes import MaskedDiffusion
+from dlmkit.registry import register, to_config
+from dlmkit.schedules import (
+    ClippedUniformTimeSampler,
+    LogLinearInterpolatingSchedule,
+    UniformTimeSampler,
+)
+from dlmkit.types import DiffusionState
+from tests.models.ports.test_ports import _llada
+
+V, MASK, B, L = 32, 31, 4, 16
+
+
+def _model(
+    dtype: torch.dtype = torch.float32,
+    block_size: int = 4,
+    *,
+    time_conditioning: bool = False,
+    seed: int = 0,
+    **objective: Any,
+) -> DiffusionLanguageModel:
+    config = bd3lm_config(
+        block_size=block_size,
+        vocab_size=V,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        cond_dim=16,
+        dropout=0.0,
+        time_conditioning=time_conditioning,
+        **objective,
+    )
+    torch.set_default_dtype(dtype)
+    try:
+        model = DiffusionLanguageModel(config).eval()
+    finally:
+        torch.set_default_dtype(torch.float32)
+    g = torch.Generator().manual_seed(seed)
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.copy_(
+                torch.randn(parameter.shape, generator=g, dtype=parameter.dtype) * 0.3
+            )
+    return model
+
+
+def _tokens(batch: int = B, length: int = L, seed: int = 1) -> Tensor:
+    return torch.randint(
+        0, MASK, (batch, length), generator=torch.Generator().manual_seed(seed)
+    )
+
+
+def _loss(
+    model: DiffusionLanguageModel, ids: Tensor, seed: int, **inputs: Any
+) -> Tensor:
+    out = model(input_ids=ids, generator=torch.Generator().manual_seed(seed), **inputs)
+    assert out.loss is not None
+    return out.loss
+
+
+# --- E1: block size L is MDLM -------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("seed", range(6))
+def test_one_block_is_the_mdlm_loss_bit_for_bit(dtype: torch.dtype, seed: int) -> None:
+    sampler = UniformTimeSampler(eps=1e-3, independent_strata=True)
+    model = _model(dtype, block_size=L, time_sampler=sampler)
+    ids = _tokens()
+    with torch.no_grad():
+        block = _loss(model, ids, seed)
+        model.swap(objective=MDLMObjective(sampler))
+        mdlm = _loss(model, ids, seed)
+    assert torch.equal(block, mdlm)
+
+
+def test_one_block_is_the_mdlm_loss_with_padding_and_context() -> None:
+    sampler = UniformTimeSampler(eps=1e-3, independent_strata=True)
+    model = _model(block_size=L, time_sampler=sampler)
+    ids = _tokens()
+    mask = torch.ones(B, L, dtype=torch.long)
+    mask[0, -3:] = 0
+    labels = ids.clone()
+    labels[:, :3] = -100
+    labels[mask == 0] = -100
+    with torch.no_grad():
+        block = _loss(model, ids, 2, attention_mask=mask, labels=labels)
+        model.swap(objective=MDLMObjective(sampler))
+        mdlm = _loss(model, ids, 2, attention_mask=mask, labels=labels)
+    assert torch.equal(block, mdlm)
+
+
+# --- E2, E2b: block size 1 is the autoregressive loss --------------------------------
+
+
+def _autoregressive_nll(model: DiffusionLanguageModel, ids: Tensor) -> Tensor:
+    """``-log p(x^i | m, x^{<i})`` for each position i (eq. 21), by one call
+    per position on the clean prefix followed by a mask, attending
+    block-causally (blocks of one)."""
+    nll = torch.zeros(ids.shape, dtype=torch.float32)
+    for i in range(ids.shape[1]):
+        x = torch.cat([ids[:, :i], torch.full((ids.shape[0], 1), MASK)], dim=1)
+        state = DiffusionState(
+            x=x,
+            t=torch.ones(ids.shape[0]),
+            attention_structure=block_causal_structure(i + 1, 1),
+            position_ids=torch.arange(i + 1)[None],
+        )
+        log_probs = model.predict(state).log_probs
+        assert log_probs is not None
+        nll[:, i] = -log_probs[:, -1].gather(-1, ids[:, i : i + 1])[:, 0]
+    return nll
+
+
+def test_blocks_of_one_with_every_token_masked_are_the_autoregressive_loss() -> None:
+    model = _model(block_size=1, time_sampler=ClippedUniformTimeSampler(1.0, 1.0))
+    ids = _tokens()
+    with torch.no_grad():
+        loss = _loss(model, ids, 0)
+        reference = _autoregressive_nll(model, ids).sum() / ids.numel()
+    # The same quantity computed on matrices of other shapes: equal to rounding.
+    torch.testing.assert_close(loss, reference, rtol=1e-5, atol=0)
+
+
+def test_with_blocks_of_one_a_masked_position_sees_only_the_clean_prefix() -> None:
+    model = _model(block_size=1)
+    ids = _tokens()
+    g = torch.Generator().manual_seed(3)
+    xt = ids.masked_fill(torch.rand(ids.shape, generator=g) < 0.5, MASK)
+    state = DiffusionState(
+        x=torch.cat([xt, ids], dim=1),
+        t=torch.cat([torch.full((B, L), 0.5), torch.zeros(B, L)], dim=1),
+        attention_structure=block_diffusion_structure(L, 1),
+        position_ids=two_stream_position_ids(L),
+    )
+    with torch.no_grad():
+        log_probs = model.predict(state).log_probs
+        reference = _autoregressive_nll(model, ids)
+    assert log_probs is not None
+    nll = -log_probs[:, :L].gather(-1, ids[..., None])[..., 0]
+    masked = xt == MASK
+    torch.testing.assert_close(nll[masked], reference[masked], rtol=1e-5, atol=1e-6)
+
+
+# --- E4: the two-stream output is the call on prefix + block -------------------------
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("block_size", [2, 4, 8])
+def test_the_two_stream_output_is_the_call_on_the_prefix_and_the_block(
+    dtype: torch.dtype, block_size: int
+) -> None:
+    model = _model(dtype, block_size=block_size)
+    ids = _tokens()
+    g = torch.Generator().manual_seed(4)
+    xt = ids.masked_fill(torch.rand(ids.shape, generator=g) < 0.5, MASK)
+    two_stream = DiffusionState(
+        x=torch.cat([xt, ids], dim=1),
+        t=torch.cat([torch.full((B, L), 0.5), torch.zeros(B, L)], dim=1),
+        attention_structure=block_diffusion_structure(L, block_size),
+        position_ids=two_stream_position_ids(L),
+    )
+    with torch.no_grad():
+        trained = model.predict(two_stream).log_probs
+        assert trained is not None
+        for block in range(L // block_size):
+            lo, hi = block * block_size, (block + 1) * block_size
+            call = DiffusionState(
+                x=torch.cat([ids[:, :lo], xt[:, lo:hi]], dim=1),
+                t=torch.cat([torch.zeros(B, lo), torch.full((B, block_size), 0.5)], 1),
+                attention_structure=block_causal_structure(hi, block_size),
+            )
+            sampled = model.predict(call).log_probs
+            assert sampled is not None
+            # Other matrix shapes: to rounding in float32 (bit for bit with
+            # float64 parameters on the CPU, where SUBS rounds both to float32).
+            torch.testing.assert_close(
+                sampled[:, lo:hi], trained[:, lo:hi], rtol=1e-5, atol=1e-5
+            )
+            if dtype == torch.float64:
+                assert torch.equal(sampled[:, lo:hi], trained[:, lo:hi])
+
+
+# --- E7: refusals at assembly ---------------------------------------------------------
+
+
+def test_a_time_conditioned_ddit_is_refused() -> None:
+    with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
+        _model(time_conditioning=True)
+
+
+def test_a_network_without_structured_attention_is_refused() -> None:
+    model = DiffusionLanguageModel(llada_config(network=_llada()))
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        model.swap(objective=BlockDiffusionObjective(4))
+
+
+@register("test_block_old_process")
+class _OldProcess(MaskedDiffusion):
+    """A subclass from before 0.2.0 that overrides corrupt."""
+
+    def corrupt(self, x0: Tensor, t: Tensor, **options: Any) -> Any:
+        return super().corrupt(x0, t, **options)
+
+
+def test_a_process_without_a_time_per_position_is_refused() -> None:
+    model = _model()
+    with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
+        model.swap(process=_OldProcess(LogLinearInterpolatingSchedule(eps=0.0), MASK))
+
+
+def test_a_length_that_is_not_a_whole_number_of_blocks_is_refused() -> None:
+    model = _model(block_size=5)
+    with pytest.raises(ValueError, match="block"):
+        _loss(model, _tokens(), 0)
+
+
+# --- the doubled input, padding, context, gradient ------------------------------------
+
+
+def test_the_network_sees_the_doubled_input_with_padding_and_context() -> None:
+    model = _model()
+    seen: list[dict[str, Any]] = []
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: seen.append(dict(kwargs)), with_kwargs=True
+    )
+    ids = _tokens()
+    mask = torch.ones(B, L, dtype=torch.long)
+    mask[1, -5:] = 0
+    labels = ids.masked_fill(mask == 0, -100)
+    labels[:, :2] = -100
+    loss = _loss(model, ids, 0, attention_mask=mask, labels=labels)
+    assert math.isfinite(float(loss.detach()))
+    inputs = seen[0]
+    assert inputs["input_ids"].shape == (B, 2 * L)
+    assert torch.equal(inputs["input_ids"][:, L:], ids)
+    assert inputs["attention_mask"].shape == (B, 1, 2 * L, 2 * L)
+    assert inputs["position_ids"].tolist() == [list(range(L)) * 2] * B
+    assert inputs["timestep"].shape == (B, 2 * L)
+    assert bool((inputs["timestep"][:, L:] == 0).all())
+    allowed = inputs["attention_mask"][1, 0]
+    padded = torch.cat([mask[1] == 0, mask[1] == 0])
+    # No valid query attends to a padded key; a padded query keeps itself.
+    assert not bool(allowed[~padded][:, padded].any())
+    # Context positions (labels -100) are never masked.
+    assert bool((inputs["input_ids"][:, :2] == ids[:, :2]).all())
+
+
+def test_the_gradient_reaches_only_the_scored_masked_noisy_positions() -> None:
+    model = _model().train()
+    kept: list[Tensor] = []
+
+    def keep(module: Any, args: Any, kwargs: Any, output: Any) -> None:
+        output.logits.retain_grad()
+        kept.append(output.logits)
+
+    model.network.register_forward_hook(keep, with_kwargs=True)
+    seen: list[Tensor] = []
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: seen.append(kwargs["input_ids"]), with_kwargs=True
+    )
+    ids = _tokens()
+    mask = torch.ones(B, L, dtype=torch.long)
+    mask[0, -4:] = 0
+    labels = ids.masked_fill(mask == 0, -100)
+    labels[:, :3] = -100
+    _loss(model, ids, 0, attention_mask=mask, labels=labels).backward()
+    grad = kept[0].grad
+    assert grad is not None
+    touched = grad.abs().sum(-1) != 0  # [B, 2L]
+    xt = seen[0][:, :L]
+    scored_masked = (xt == MASK) & (labels != -100)
+    assert not bool(touched[:, L:].any())  # the clean stream is never scored
+    assert torch.equal(touched[:, :L], scored_masked)
+
+
+# --- the publisher's rejection resampling ---------------------------------------------
+
+
+def test_resampling_keeps_every_block_inside_the_clipped_range() -> None:
+    objective = BlockDiffusionObjective(
+        4, ClippedUniformTimeSampler(0.45, 0.95), resample=True
+    )
+    model = _model()
+    model.swap(objective=objective)
+    seen: list[Tensor] = []
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: seen.append(kwargs["input_ids"]), with_kwargs=True
+    )
+    for seed in range(5):
+        _loss(model, _tokens(), seed)
+    for ids in seen:
+        fraction = (ids[:, :L] == MASK).float().view(B, -1, 4).mean(-1)
+        assert bool(((fraction >= 0.45) & (fraction <= 0.95)).all())
+
+
+def test_resampling_is_off_by_default_and_needs_a_feasible_clipped_range() -> None:
+    assert BlockDiffusionObjective(4).resample is False
+    with pytest.raises(ValueError, match="ClippedUniformTimeSampler"):
+        BlockDiffusionObjective(4, UniformTimeSampler(), resample=True)
+    with pytest.raises(ValueError, match="no masked fraction"):
+        BlockDiffusionObjective(1, ClippedUniformTimeSampler(0.3, 0.8), resample=True)
+
+
+# --- saving, configuration ------------------------------------------------------
+
+
+def test_the_objective_is_saved_and_read_back(tmp_path: Path) -> None:
+    model = _model(time_sampler=ClippedUniformTimeSampler(0.3, 0.8))
+    assert model.config.objective == {
+        "type": "block_diffusion",
+        "block_size": 4,
+        "time_sampler": to_config(ClippedUniformTimeSampler(0.3, 0.8)),
+        "resample": False,
+    }
+    model.save_pretrained(tmp_path)
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
+    ids = _tokens()
+    with torch.no_grad():
+        assert torch.equal(_loss(reloaded, ids, 5), _loss(model, ids, 5))
+
+
+def test_the_preset_is_the_released_layout() -> None:
+    config = bd3lm_config()
+    network, objective = config.network, config.objective
+    assert isinstance(network, DDiTConfig) and objective is not None
+    assert network.time_conditioning is False
+    assert (network.hidden_size, network.num_layers) == (768, 12)
+    assert config.process == {
+        "type": "masked",
+        "mask_token_id": 50257,
+        "schedule": {"type": "log_linear", "eps": 0.0},
+    }
+    assert objective["block_size"] == 4
+    assert config.sampler is None
+
+
+# --- the clipping variance ------------------------------------------------------------
+
+
+def test_the_clipping_variance_is_the_variance_of_the_block_losses() -> None:
+    model = _model()
+    batches = [_tokens(seed=s) for s in range(3)]
+    candidates = [(1e-3, 1.0), (0.3, 0.8)]
+    variances = clipped_range_variance(
+        model,
+        batches,
+        candidates,
+        block_size=4,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert set(variances) == set(candidates)
+    g = torch.Generator().manual_seed(0)
+    expected = {}
+    for low, high in candidates:
+        objective = BlockDiffusionObjective(4, ClippedUniformTimeSampler(low, high))
+        total = 0.0
+        for ids in batches:
+            with torch.no_grad():
+                total += float(objective.block_losses(model, ids, generator=g).var())
+        expected[(low, high)] = total
+    assert variances == expected
+    assert model.objective.block_size == 4  # the model is not changed

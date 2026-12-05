@@ -1,0 +1,356 @@
+"""The block-diffusion objective (BD3-LM; Arriola et al., 2025)."""
+
+import math
+import operator
+from collections.abc import Iterable, Sequence
+from typing import cast
+
+import torch
+from torch import Tensor
+
+from dlmkit._time_shapes import read_times
+from dlmkit.functional.block import (
+    block_diffusion_structure,
+    block_ids,
+    block_masked_nll,
+    two_stream_position_ids,
+)
+from dlmkit.functional.masked import mdlm_weight
+from dlmkit.objectives.base import (
+    DenoisingModel,
+    Objective,
+    check_target_mask,
+    keep_context,
+    scored_positions,
+)
+from dlmkit.protocols import HasMaskingSchedule
+from dlmkit.registry import register
+from dlmkit.schedules.time_samplers import (
+    ClippedUniformTimeSampler,
+    TimeSampler,
+    UniformTimeSampler,
+)
+from dlmkit.types import DiffusionState, LossOutput
+
+_MAX_RESAMPLE_ROUNDS = 1000
+"""Rounds of rejection resampling before giving up (each round redraws the
+blocks whose masked fraction is outside the clipped range)."""
+
+
+@register("block_diffusion")
+class BlockDiffusionObjective(Objective):
+    """The loss of block diffusion: masked diffusion within blocks, the blocks
+    autoregressive.
+
+    Arriola et al. (2025), "Block Diffusion: Interpolating Between
+    Autoregressive and Diffusion Language Models" (arXiv:2503.09573). The
+    sequence of ``L`` tokens is split into blocks of ``block_size`` tokens;
+    ``-log p(x) = -sum_b log p(x^b | x^{<b})`` (eq. 4) is bounded by the sum
+    of the blocks' masked-diffusion bounds (eq. 6), which for masked diffusion
+    is eq. 8, ``sum_b E_t E_q [alpha'_t / (1 - alpha_t)] log p(x^b | x_t^b,
+    x^{<b})``, estimated with one time ``t(k, b)`` per sequence ``k`` and block
+    ``b`` (eq. 9).
+
+    One call:
+
+    1. Draws ``B x num_blocks`` times from ``time_sampler`` (row-major: the
+       blocks of the first sequence, then of the next), read as one time per
+       block by the time-shape rule (``docs/architecture.md``, "The shape of
+       a time"), and gives each position its block's time.
+    2. Corrupts with the model's process at that time per position (the
+       process must declare ``"positionwise_time"``), restores the context
+       positions (``target_mask`` False) and leaves padding unchanged.
+    3. Predicts every block in one forward pass over the two-stream input
+       ``x_t (+) x`` with the attention structure of Suppl. B.6
+       (:func:`dlmkit.functional.block.block_diffusion_structure`), both
+       halves at the positions ``0 .. L - 1``, the clean half at time 0; the
+       network must declare ``"attention_structure"``, ``"position_ids"``
+       and ``"positionwise_time"``. The predictions of the noisy half are
+       kept.
+    4. Weights each block once: ``-alpha'(t_b) / (1 - alpha(t_b))`` times the
+       block's summed NLL over its masked, scored positions (the per-block
+       form of eq. 9; with one block it is ``MDLMObjective``'s arithmetic,
+       so the two losses are equal bit for bit, which is tested), and
+       divides the batch's sum by the number of scored tokens.
+
+    The weight. The paper's Sec. 5.2 describes the clipped schedules as
+    linear inside ``[beta, omega]`` with ``alpha'_t ~ 1 / (beta - omega)``;
+    the publisher's code, with which the released weights were trained,
+    instead draws the mask rate ``t`` uniformly in ``[beta, omega]`` and
+    weights by ``1 / t``, the linear schedule's weight at that time. This
+    objective implements the code's weight: with
+    ``LogLinearInterpolatingSchedule(eps=0)`` the MDLM weight is ``1 / t``,
+    and ``ClippedUniformTimeSampler(beta, omega)`` draws ``t``.
+
+    Block size ``L`` is MDLM (one block, no clean context). Block size 1
+    with every token masked (``ClippedUniformTimeSampler(1, 1)``) is the
+    autoregressive negative log-likelihood ``-sum_i log p(x^i | m, x^{<i})``
+    of eq. 21 (Suppl. B.4); with times drawn below 1 it equals that in
+    expectation only.
+
+    The loss is normalised per scored token, as in ``MDLMObjective``. The
+    publisher keeps the first position of each training row clean and
+    divides by all positions; here a clean first position is a context
+    position (``labels`` of -100), so it is not counted.
+
+    ``resample`` is the publisher's rejection step for clipped ranges, off
+    by default: after corrupting, every block whose masked fraction (masked
+    positions over ``block_size``) is outside ``[low, high]`` of the
+    ``ClippedUniformTimeSampler`` is corrupted again from the generator, at
+    the same time, until none is. The publisher skips a bound that sits at
+    the end of the range (``1e-3`` or ``1``); here both bounds always apply.
+
+    Args:
+        block_size: Positions per block; the training length must be a whole
+            number of blocks.
+        time_sampler: Distribution of the times, one per block; defaults to
+            ``UniformTimeSampler(eps=1e-3, independent_strata=True)`` (the
+            unclipped range and the publisher's stratification).
+        resample: Redraw the blocks whose masked fraction is outside the
+            clipped range (see above). Needs a ``ClippedUniformTimeSampler``
+            whose range holds a fraction ``k / block_size``.
+
+    Raises:
+        ValueError: If ``block_size`` is below 1, or ``resample`` is set with
+            another time sampler or a range that holds no masked fraction.
+    """
+
+    requires = (HasMaskingSchedule,)
+    requires_prediction = ("log_probs",)
+    requires_network = ("attention_structure", "position_ids", "positionwise_time")
+    requires_process = ("positionwise_time",)
+
+    def __init__(
+        self,
+        block_size: int,
+        time_sampler: TimeSampler | None = None,
+        resample: bool = False,
+    ) -> None:
+        super().__init__()
+        self.block_size = operator.index(block_size)
+        if self.block_size < 1:
+            raise ValueError(f"block_size must be at least 1, got {block_size}")
+        self.time_sampler: TimeSampler = (
+            UniformTimeSampler(eps=1e-3, independent_strata=True)
+            if time_sampler is None
+            else time_sampler
+        )
+        self.resample = bool(resample)
+        if self.resample:
+            sampler = self.time_sampler
+            if not isinstance(sampler, ClippedUniformTimeSampler):
+                raise ValueError(
+                    "resample redraws blocks outside a clipped range, so it needs "
+                    f"a ClippedUniformTimeSampler, got {type(sampler).__name__}"
+                )
+            fractions = [k / self.block_size for k in range(self.block_size + 1)]
+            if not any(sampler.low <= f <= sampler.high for f in fractions):
+                raise ValueError(
+                    f"the range [{sampler.low}, {sampler.high}] holds no masked "
+                    f"fraction k / {self.block_size}, so resampling would not end"
+                )
+
+    def forward(
+        self,
+        model: DenoisingModel,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+        *,
+        generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
+    ) -> LossOutput:
+        """Return the loss with metrics ``diffusion_loss`` and
+        ``diffusion_loss_bits`` (nats per scored token, and that over
+        ``log 2``).
+
+        Raises:
+            ValueError: If the length is not a whole number of blocks, the
+                batch has no scored token, a valid position holds the mask
+                token, or the time sampler drew a ``t <= 0``.
+        """
+        weight, block_nll, num_tokens = self._blocks(
+            model, input_ids, attention_mask, generator, target_mask
+        )
+        loss = (weight * block_nll).sum() / num_tokens
+        diffusion_loss = loss.detach()
+        return LossOutput(
+            loss=loss,
+            metrics={
+                "diffusion_loss": diffusion_loss,
+                "diffusion_loss_bits": diffusion_loss / math.log(2),
+            },
+        )
+
+    def block_losses(
+        self,
+        model: DenoisingModel,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+        *,
+        generator: torch.Generator | None = None,
+        target_mask: Tensor | None = None,
+    ) -> Tensor:
+        """The weighted loss of each block, per position of the block,
+        ``[B, num_blocks]``: the quantity whose variance the clipped range is
+        tuned to lower (:func:`clipped_range_variance`)."""
+        weight, block_nll, _ = self._blocks(
+            model, input_ids, attention_mask, generator, target_mask
+        )
+        return weight * block_nll / self.block_size
+
+    def _blocks(
+        self,
+        model: DenoisingModel,
+        x0: Tensor,
+        attention_mask: Tensor | None,
+        generator: torch.Generator | None,
+        target_mask: Tensor | None,
+    ) -> tuple[Tensor, Tensor, int]:
+        """The weight and the masked NLL of each block, ``[B, num_blocks]``,
+        and the number of scored tokens."""
+        check_target_mask(target_mask, x0)
+        masking = cast(HasMaskingSchedule, model.process)
+        mask_id = masking.mask_token_id
+        batch, length = x0.shape
+        num_blocks = block_ids(length, self.block_size).shape[0] // self.block_size
+        is_mask = x0 == mask_id
+        if attention_mask is not None:
+            is_mask = is_mask & attention_mask
+        scored = scored_positions(attention_mask, target_mask)
+        num_tokens = x0.numel() if scored is None else int(scored.sum())
+        if num_tokens == 0:
+            what = "valid token" if target_mask is None else "valid target token"
+            raise ValueError(f"the batch has no {what}")
+        if is_mask.any():
+            raise ValueError("input_ids holds the mask token at a valid position")
+        drawn = self.time_sampler.sample(
+            batch * num_blocks, device=x0.device, generator=generator
+        )
+        if (drawn <= 0).any():
+            raise ValueError(
+                f"{type(self.time_sampler).__name__} drew t = {drawn.min().item()}; "
+                "BlockDiffusionObjective needs t > 0, where the weight is finite"
+            )
+        # One time per block, read by the time-shape rule against B and the
+        # number of blocks, then given to each position of its block.
+        _, read = read_times(
+            {"t": drawn.view(batch, num_blocks)},
+            batch,
+            num_blocks,
+            function="BlockDiffusionObjective",
+        )
+        t_blocks = read["t"].reshape(batch, num_blocks)
+        t = t_blocks.repeat_interleave(self.block_size, dim=1)
+        xt = model.process.corrupt(
+            x0, t, attention_mask=attention_mask, generator=generator
+        ).state.x
+        if self.resample:
+            xt = self._resample(model, x0, t, xt, attention_mask, generator)
+        xt = keep_context(DiffusionState(x=xt, t=t), x0, target_mask).x
+        two_stream = DiffusionState(
+            x=torch.cat([xt, x0], dim=1),
+            t=torch.cat([t, torch.zeros_like(t)], dim=1),
+            attention_mask=(
+                None
+                if attention_mask is None
+                else torch.cat([attention_mask, attention_mask], dim=1)
+            ),
+            attention_structure=block_diffusion_structure(
+                length, self.block_size, device=x0.device
+            ),
+            position_ids=two_stream_position_ids(length, device=x0.device),
+        )
+        log_probs = model.predict(two_stream).log_probs
+        assert log_probs is not None  # `requires_prediction`; predict checks it
+        block_nll = block_masked_nll(
+            log_probs[:, :length], x0, xt, mask_id, self.block_size, scored
+        )
+        schedule = masking.schedule
+        weight = mdlm_weight(schedule.alpha(t_blocks), schedule.alpha_prime(t_blocks))
+        return weight.reshape(batch, num_blocks), block_nll, num_tokens
+
+    def _resample(
+        self,
+        model: DenoisingModel,
+        x0: Tensor,
+        t: Tensor,
+        xt: Tensor,
+        attention_mask: Tensor | None,
+        generator: torch.Generator | None,
+    ) -> Tensor:
+        """Redraw the blocks whose masked fraction is outside the clipped range."""
+        sampler = cast(ClippedUniformTimeSampler, self.time_sampler)
+        mask_id = cast(HasMaskingSchedule, model.process).mask_token_id
+        batch = x0.shape[0]
+        for _ in range(_MAX_RESAMPLE_ROUNDS):
+            fraction = (xt == mask_id).view(batch, -1, self.block_size).sum(
+                -1
+            ) / self.block_size
+            outside = (fraction < sampler.low) | (fraction > sampler.high)
+            if not bool(outside.any()):
+                return xt
+            fresh = model.process.corrupt(
+                x0, t, attention_mask=attention_mask, generator=generator
+            ).state.x
+            redraw = outside.repeat_interleave(self.block_size, dim=1)
+            xt = torch.where(redraw, fresh, xt)
+        raise RuntimeError(
+            f"{_MAX_RESAMPLE_ROUNDS} rounds of resampling left blocks outside "
+            f"[{sampler.low}, {sampler.high}]"
+        )
+
+
+def clipped_range_variance(
+    model: DenoisingModel,
+    batches: Iterable[Tensor],
+    candidates: Sequence[tuple[float, float]],
+    *,
+    block_size: int,
+    generator: torch.Generator,
+) -> dict[tuple[float, float], float]:
+    """The variance of the block losses under each candidate clipped range:
+    the criterion by which block diffusion tunes ``[beta, omega]``
+    (Arriola et al., 2025, Sec. 5.3: minimise ``Var_{X,t}[L(X; theta, beta,
+    omega)]`` over a grid).
+
+    For each candidate ``(low, high)``, in order, and each batch, in order,
+    the per-block losses of :meth:`BlockDiffusionObjective.block_losses`
+    (with ``ClippedUniformTimeSampler(low, high)``) are computed without
+    gradients, and the sample variance over the batch's blocks is added up
+    over the batches. The candidate with the smallest value is the tuned
+    range. Every random number is drawn from ``generator``; the model's
+    training mode is restored afterwards and the model is not changed.
+
+    Args:
+        model: The model (its process and ``predict``).
+        batches: Clean token batches ``[B, L]`` (reused for every candidate,
+            so pass a sequence).
+        candidates: The ranges to compare.
+        block_size: Positions per block.
+        generator: Random number generator.
+
+    Returns:
+        The summed variance of each candidate.
+    """
+    batches = list(batches)
+    training = getattr(model, "training", False)
+    eval_mode = getattr(model, "eval", None)
+    if callable(eval_mode):
+        eval_mode()
+    try:
+        result: dict[tuple[float, float], float] = {}
+        for low, high in candidates:
+            objective = BlockDiffusionObjective(
+                block_size, ClippedUniformTimeSampler(low, high)
+            )
+            total = 0.0
+            for ids in batches:
+                with torch.no_grad():
+                    losses = objective.block_losses(model, ids, generator=generator)
+                total += float(losses.var())
+            result[(low, high)] = total
+        return result
+    finally:
+        train_mode = getattr(model, "train", None)
+        if training and callable(train_mode):
+            train_mode()

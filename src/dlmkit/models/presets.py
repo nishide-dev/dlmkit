@@ -37,7 +37,12 @@ from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronDiffusionConfig,
 )
-from dlmkit.objectives import ELFObjective, MDLMObjective, ScoreEntropyObjective
+from dlmkit.objectives import (
+    BlockDiffusionObjective,
+    ELFObjective,
+    MDLMObjective,
+    ScoreEntropyObjective,
+)
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import (
     LogScoreParameterization,
@@ -59,6 +64,7 @@ from dlmkit.schedules import (
     LinearGaussianSchedule,
     LinearTimeGrid,
     LogLinearInterpolatingSchedule,
+    TimeSampler,
     UniformTimeSampler,
 )
 
@@ -168,6 +174,74 @@ def mdlm_config(
             if sampler is None
             else sampler
         ),
+    )
+
+
+def bd3lm_config(
+    *,
+    block_size: int = 4,
+    vocab_size: int | None = None,
+    mask_token_id: int | None = None,
+    network: PreTrainedConfig | None = None,
+    time_sampler: TimeSampler | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """BD3-LM (Arriola et al., 2025): block diffusion over masked diffusion.
+
+    With no arguments: the DDiT layout of the released BD3-LM checkpoints
+    (``DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12,
+    num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)``),
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    mask_token_id=50257)`` (the mask rate is ``t``, the publisher's linear
+    schedule), ``SUBSParameterization()`` and
+    ``BlockDiffusionObjective(4, UniformTimeSampler(eps=1e-3,
+    independent_strata=True))``. There is no default sampler yet
+    (``config.sampler`` is None). Pass ``time_sampler`` (for example
+    ``ClippedUniformTimeSampler(0.45, 0.95)``, the range stored in the
+    released block-size-4 checkpoint) to train with a clipped range.
+
+    Args:
+        block_size: Positions per block.
+        vocab_size: Number of token ids, the mask included; by default the
+            network's (when given) or 50258.
+        mask_token_id: The mask token; the last id by default.
+        network: Another network configuration in place of the DDiT (it must
+            take structured masks, position ids and a time per position).
+        time_sampler: The distribution of the block times.
+        objective: Another objective (``block_size`` and ``time_sampler`` are
+            then not used).
+        sampler: A default sampler.
+        **network_options: Arguments of ``DDiTConfig`` that replace the
+            preset's.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    size = _vocab_size(vocab_size, network)
+    net = _network(
+        network,
+        network_options,
+        lambda **options: DDiTConfig(
+            vocab_size=size,
+            **{**_OWT_DDIT, "time_conditioning": False, **options},
+        ),
+    )
+    return DiffusionLanguageModelConfig(
+        network=net,
+        process=MaskedDiffusion(
+            LogLinearInterpolatingSchedule(eps=0.0),
+            size - 1 if mask_token_id is None else mask_token_id,
+        ),
+        parameterization=SUBSParameterization(),
+        objective=(
+            BlockDiffusionObjective(block_size, time_sampler)
+            if objective is None
+            else objective
+        ),
+        sampler=sampler,
     )
 
 

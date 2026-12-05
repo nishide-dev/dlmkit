@@ -43,6 +43,7 @@ from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronDiffusionModel,
 )
 from dlmkit.models.presets import (
+    bd3lm_config,
     diffucoder_config,
     dream_config,
     elf_config,
@@ -80,6 +81,7 @@ __all__ = [
     "PublishedFormat",
     "TransformerConfig",
     "TransformerModel",
+    "bd3lm_config",
     "convert_checkpoint",
     "convert_legacy_state_dict",
     "diffucoder_config",
