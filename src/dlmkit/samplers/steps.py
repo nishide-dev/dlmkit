@@ -20,7 +20,7 @@ from torch import Tensor
 from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.protocols import check_capabilities
+from dlmkit.protocols import check_capabilities, check_trained_structure
 from dlmkit.samplers.base import (
     Canvas,
     SamplerOutput,
@@ -221,7 +221,10 @@ class StepSampler:
         the scheduler steps on, which the model's parameterization must
         provide, then the capabilities the scheduler requires of the model's
         network and process (``requires_network`` and ``requires_process``
-        when it has them; :func:`dlmkit.protocols.check_capabilities`).
+        when it has them; :func:`dlmkit.protocols.check_capabilities`), and
+        last that the model's objective does not train the network under an
+        attention structure the scheduler does not build
+        (:func:`dlmkit.protocols.check_trained_structure`).
 
         Raises:
             IncompatibleComponentsError: If the scheduler's check fails or the
@@ -242,6 +245,7 @@ class StepSampler:
         check_capabilities(
             scheduler, network=getattr(model, "network", None), process=model.process
         )
+        check_trained_structure(scheduler, model)
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """Check that the loop can fill ``canvas`` for ``model``, without

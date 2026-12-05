@@ -20,6 +20,7 @@ from dlmkit.protocols import (
     HasTokenDecoding,
     check_capabilities,
     check_requirements,
+    check_trained_structure,
     satisfies,
 )
 from dlmkit.registry import Component
@@ -522,7 +523,10 @@ class Sampler(Component, ABC):
         (:func:`dlmkit.protocols.check_requirements`), then the capabilities
         it requires of the model's network and process
         (:func:`dlmkit.protocols.check_capabilities`; a model without a
-        ``network`` attribute declares no network capability).
+        ``network`` attribute declares no network capability), and last
+        that the model's objective does not train the network under an
+        attention structure this sampler does not build
+        (:func:`dlmkit.protocols.check_trained_structure`).
 
         Raises:
             IncompatibleComponentsError: If the model's components do not
@@ -537,6 +541,7 @@ class Sampler(Component, ABC):
         check_capabilities(
             self, network=getattr(model, "network", None), process=model.process
         )
+        check_trained_structure(self, model)
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """Check that this sampler can fill ``canvas`` for ``model``, without

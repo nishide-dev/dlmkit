@@ -22,7 +22,12 @@ from transformers import PreTrainedTokenizerFast
 from dlmkit.evaluation import masked_diffusion_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.integrations.lm_eval import HarnessLM
-from dlmkit.models import DiffusionLanguageModel, llada_config, mdlm_config
+from dlmkit.models import (
+    DiffusionLanguageModel,
+    bd3lm_config,
+    llada_config,
+    mdlm_config,
+)
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -324,3 +329,26 @@ def test_the_harness_response_cache_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="cache"):
         CachingLM(_harness(), str(tmp_path / "cache.db"))
+
+
+def _block_model() -> DiffusionLanguageModel:
+    config = bd3lm_config(
+        block_size=2,
+        vocab_size=VOCAB,
+        mask_token_id=MASK,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+        dropout=0.0,
+    )
+    return DiffusionLanguageModel(config).eval()
+
+
+def test_a_model_trained_under_an_attention_structure_is_refused() -> None:
+    # Its predictions hold only under the structure its objective builds,
+    # which neither the bound nor the masked sampler builds.
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        HarnessLM(_block_model(), _tokenizer(), likelihood_time_samples=4, seed=3)
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        HarnessLM(_block_model(), _tokenizer(), sampler=_sampler(), seed=3)

@@ -12,7 +12,12 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import masked_nll
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
-from dlmkit.protocols import HasMaskingSchedule, satisfies, unsatisfied
+from dlmkit.protocols import (
+    HasMaskingSchedule,
+    check_trained_structure,
+    satisfies,
+    unsatisfied,
+)
 from dlmkit.types import DiffusionState, Prediction
 
 ALPHA_TOLERANCE = 1e-12
@@ -143,6 +148,11 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
     6. ``alpha(1) = 0`` exactly (float64): every token is masked at ``t = 1``,
        so the prior term of the all-mask prior is zero. Any positive value
        (``eps = 1e-13`` included) makes it infinite and is refused.
+    7. An objective that does not train the network under an attention
+       structure (:func:`dlmkit.protocols.check_trained_structure`): the
+       estimator predicts on states without one, so for a model trained
+       under one (block diffusion) it would bound a model other than the
+       trained one. A block-diffusion bound is not implemented yet.
 
     Not checked, and assumed: ``alpha`` is differentiable and decreasing on
     ``[0, 1]`` with ``alpha_prime`` its derivative (it cannot be verified
@@ -208,6 +218,7 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
             "time can be evaluated under LogLinearInterpolatingSchedule(eps=0.0), "
             "by swapping the process"
         )
+    check_trained_structure("the masked-diffusion likelihood bound", model)
     return process
 
 
