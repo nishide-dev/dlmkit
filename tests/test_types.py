@@ -48,6 +48,8 @@ def test_the_optional_fields_come_last_so_positional_construction_is_unchanged()
     state = DiffusionState(x, t, mask)
     assert state.total_noise is None
     assert state.attention_structure is None and state.position_ids is None
+    keyword_only = {f.name for f in dataclasses.fields(DiffusionState) if f.kw_only}
+    assert keyword_only == {"attention_structure", "position_ids"}
 
 
 def test_elf_state_adds_keyword_only_fields_without_defaults() -> None:
@@ -174,3 +176,20 @@ def test_the_elf_state_keeps_the_new_fields() -> None:
     )
 
     assert state.attention_structure is None and state.position_ids is None
+
+
+@dataclasses.dataclass
+class _StateWithPositionalField(DiffusionState):
+    """A subclass written before 0.2.0, with a positional field of its own."""
+
+    custom: torch.Tensor | None = None
+
+
+def test_the_new_fields_are_keyword_only_so_subclass_positions_are_kept() -> None:
+    x, t, custom = _tokens(), torch.zeros(2), torch.ones(2)
+    state = _StateWithPositionalField(x, t, None, None, custom)
+
+    assert state.custom is custom
+    assert state.attention_structure is None and state.position_ids is None
+    with pytest.raises(TypeError):
+        DiffusionState(x, t, None, None, torch.ones(2, 1, 5, 5, dtype=torch.bool))  # ty: ignore[too-many-positional-arguments] - the call the test refuses

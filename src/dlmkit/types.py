@@ -66,16 +66,27 @@ class DiffusionState:
     t: Tensor
     attention_mask: Tensor | None = None
     total_noise: Tensor | None = None
-    attention_structure: Tensor | None = None
-    position_ids: Tensor | None = None
+    # Keyword-only, so that the four positional arguments of the base and the
+    # positional fields of a subclass keep their places.
+    attention_structure: Tensor | None = field(default=None, kw_only=True)
+    position_ids: Tensor | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         _check_layout(self)
 
 
 def _check_layout(state: DiffusionState) -> None:
-    """Check a per-position time, the structure and the position ids against
-    the batch and length of ``state.x``."""
+    """Check a time of two or more dimensions, the structure and the position
+    ids against the batch and length of ``state.x`` (shapes and dtypes only;
+    no value is read). The state calls it when it is built, and the model's
+    ``predict`` calls it again (a subclass whose ``__post_init__`` does not
+    call the base's skips the first check).
+
+    Raises:
+        TypeError: For a structure that is not ``torch.bool`` or position ids
+            that are not integers.
+        ValueError: For a shape that does not fit ``x``.
+    """
     t, structure, positions = state.t, state.attention_structure, state.position_ids
     per_position = isinstance(t, Tensor) and t.dim() >= 2
     if not (per_position or structure is not None or positions is not None):
