@@ -20,8 +20,8 @@ from typing import Any
 
 import torch
 
-from dlmkit.evaluation._prompted import PREFILL, ChatTokenizer, PromptedTask
 from dlmkit.evaluation._tasks import TaskScores, register_task
+from dlmkit.evaluation.tasks.prompted import PREFILL, ChatTokenizer, PromptedTask
 
 CELLS = 16
 DIGITS = "1234"
@@ -174,7 +174,7 @@ class Sudoku4x4Prompted(PromptedTask):
     et al. (2025, d1).
 
     The request and the decoding are those of the prompted form
-    (:class:`~dlmkit.evaluation._prompted.PromptedTask`): the chat template
+    (:class:`~dlmkit.evaluation.tasks.prompted.PromptedTask`): the chat template
     of one user message ``system_prompt + "\\n\\n" + question``, with the
     question ``"Solve the following Sudoku puzzle: <16 digits>\\n"``, then
     ``prefill``, then ``gen_length`` free positions, decoded with special
