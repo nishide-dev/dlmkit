@@ -193,16 +193,18 @@ class ClippedUniformTimeSampler(TimeSampler):
     ``alpha_t = 1 - t`` (``LogLinearInterpolatingSchedule(eps=0)``) the mask
     rate is ``t``, so this sampler with ``low = beta``, ``high = omega`` is
     that distribution. The objective keeps its own weight (MDLM's
-    ``-alpha' / (1 - alpha)``, which is ``1 / t``); see
-    ``BlockDiffusionObjective`` for the weighting and how it relates to the
-    paper's text.
+    ``-alpha' / (1 - alpha)``, which is ``1 / t``). A clipped range gives a
+    training objective, not in general a likelihood bound; see
+    ``BlockDiffusionObjective`` for what the loss then estimates and how it
+    relates to the paper's description.
 
     The positions ``u`` in ``[0, 1)`` are drawn as ``UniformTimeSampler``
     draws them (``low_discrepancy`` and ``independent_strata`` mean the same,
     and the stratification is over all the times drawn in one call; block
-    diffusion draws ``B x num_blocks`` times, one per sequence and block, in
-    row-major order), and mapped to ``t = low + (high - low) u``, computed in
-    float64 and rounded once to float32. With ``high = 1`` this is
+    diffusion draws ``B x num_blocks`` times, one per sequence and block,
+    and assigns them to the blocks in a random order), and mapped to
+    ``t = low + (high - low) u``, computed in float64 and rounded once to
+    float32. With ``high = 1`` this is
     ``UniformTimeSampler(eps=low)``'s formula, so the two give the same times
     and leave the generator in the same state, bit for bit (tested).
     ``low = high`` gives that time (``(1, 1)``: every token masked, the

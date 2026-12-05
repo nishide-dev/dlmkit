@@ -47,9 +47,9 @@ class BlockDiffusionObjective(Objective):
     sequence of ``L`` tokens is split into blocks of ``block_size`` tokens;
     ``-log p(x) = -sum_b log p(x^b | x^{<b})`` (eq. 4) is bounded by the sum
     of the blocks' masked-diffusion bounds (eq. 6), which for masked diffusion
-    is eq. 8, ``sum_b E_t E_q [alpha'_t / (1 - alpha_t)] log p(x^b | x_t^b,
-    x^{<b})``, estimated with one time ``t(k, b)`` per sequence ``k`` and block
-    ``b`` (eq. 9).
+    is the NELBO of eq. 8, ``sum_b E_{t ~ U[0, 1]} E_q [alpha'_t / (1 -
+    alpha_t)] log p(x^b | x_t^b, x^{<b})``, estimated with one time
+    ``t(k, b)`` per sequence ``k`` and block ``b`` (eq. 9).
 
     One call:
 
@@ -67,10 +67,13 @@ class BlockDiffusionObjective(Objective):
        ``MDLMObjective`` with the same sampler and generator. The times are
        read as one per block by the time-shape rule
        (``docs/architecture.md``, "The shape of a time"), and each position
-       takes its block's time.
+       takes its block's time. (The paper's low-discrepancy sampler, Suppl.
+       C.4, and the publisher's code assign the strata to the cells in
+       row-major order, without a permutation.)
     2. Corrupts with the model's process at that time per position (the
        process must declare ``"positionwise_time"``), restores the context
-       positions (``target_mask`` False) and leaves padding unchanged.
+       positions (``target_mask`` False) and leaves padding unchanged; with
+       ``resample``, redraws blocks as described below.
     3. Predicts every block in one forward pass over the two-stream input
        ``x_t (+) x`` with the attention structure of Suppl. B.6
        (:func:`dlmkit.functional.block.block_diffusion_structure`), both
@@ -80,24 +83,57 @@ class BlockDiffusionObjective(Objective):
        kept.
     4. Weights each block once: ``-alpha'(t_b) / (1 - alpha(t_b))`` times the
        block's summed NLL over its masked, scored positions (the per-block
-       form of eq. 9; with one block it is ``MDLMObjective``'s arithmetic,
-       so the two losses are equal bit for bit, which is tested), and
-       divides the batch's sum by the number of scored tokens.
+       form of eq. 9; with one block it is ``MDLMObjective``'s arithmetic),
+       and divides the batch's sum by the number of scored tokens.
 
-    The weight. The paper's Sec. 5.2 describes the clipped schedules as
-    linear inside ``[beta, omega]`` with ``alpha'_t ~ 1 / (beta - omega)``;
-    the publisher's code, with which the released weights were trained,
-    instead draws the mask rate ``t`` uniformly in ``[beta, omega]`` and
-    weights by ``1 / t``, the linear schedule's weight at that time. This
-    objective implements the code's weight: with
-    ``LogLinearInterpolatingSchedule(eps=0)`` the MDLM weight is ``1 / t``,
-    and ``ClippedUniformTimeSampler(beta, omega)`` draws ``t``.
+    What the loss estimates. Three cases differ:
 
-    Block size ``L`` is MDLM (one block, no clean context). Block size 1
-    with every token masked (``ClippedUniformTimeSampler(1, 1)``) is the
-    autoregressive negative log-likelihood ``-sum_i log p(x^i | m, x^{<i})``
-    of eq. 21 (Suppl. B.4); with times drawn below 1 it equals that in
-    expectation only.
+    - The full range (``UniformTimeSampler(eps)``, the default with
+      ``eps = 1e-3``): an estimate of the NELBO of eq. 8, per scored token,
+      except that the times lie in ``[eps, 1]``: the estimate is ``1 / (1 -
+      eps)`` times the integral over ``[eps, 1]``, and leaves out the part
+      of the integral over ``[0, eps)`` (about ``eps`` times the integrand
+      near 0, each token's negative log-likelihood given the others in its
+      block and the earlier blocks).
+    - A clipped range (``ClippedUniformTimeSampler(beta, omega)``): the
+      mask rate is drawn only in ``[beta, omega]`` and the weight is that of
+      the schedule at that mask rate. With
+      ``LogLinearInterpolatingSchedule(eps=0)`` (``alpha_t = 1 - t``, the
+      mask rate is ``t``) the weight is ``1 / t``, and the loss estimates
+      ``1 / (omega - beta)`` times the part of the eq. 8 integral over
+      mask rates in ``[beta, omega]``: the interior, renormalised by the
+      length of the range. It is a training objective that lowers the
+      variance (Sec. 5.2-5.3), not in general a bound on the negative
+      log-likelihood.
+    - Training with ``resample``: the corruption is further conditioned on
+      each block's masked fraction lying in the range; not a bound either.
+
+    The paper (Sec. 5.2) states the clipped schedule through its time
+    derivative, ``alpha'_t ~ 1 / (beta - omega)`` inside the range, the mask
+    probability being about 0 before it and about 1 after it; Suppl. C.4
+    describes drawing ``t`` uniformly and setting ``1 - alpha_t = beta +
+    (omega - beta) t``. This objective, as the publisher's code with which
+    the released weights were trained, draws the mask rate uniformly in
+    ``[beta, omega]`` and weights by ``1 / t``. Written in the mask rate
+    ``m = 1 - alpha_t`` (``dm = -alpha'_t dt``), eq. 8 is the integral over
+    ``m`` in ``[0, 1]`` of the expected NLL over ``m``, whatever the
+    schedule, so the descriptions agree on the interior up to the
+    normalisation, and differ in the contributions of the mask rates
+    outside ``[beta, omega]`` (the steep transitions of Sec. 5.2's
+    schedule), which the clipped objective leaves out. The publisher's code
+    also replaces the weight by 1 when the lower bound of the range is above
+    0.5 (as for block size 1 with every token masked, where ``1 / t`` is 1
+    as well); here the weight is always the schedule's.
+
+    Block size ``L`` is MDLM (one block, no clean context): the losses are
+    equal bit for bit on the CPU when the forward pass is deterministic
+    (eval mode, or a dropout of 0); in training mode with dropout the two
+    objectives call the network on inputs of different lengths (``2L`` and
+    ``L``), draw different dropout masks and give different losses. Block
+    size 1 with every token masked (``ClippedUniformTimeSampler(1, 1)``) is
+    the autoregressive negative log-likelihood ``-sum_i log p(x^i | m,
+    x^{<i})`` of eq. 21 (Suppl. B.4); with times drawn below 1 it equals
+    that in expectation only.
 
     The loss is normalised per scored token, as in ``MDLMObjective``. The
     publisher keeps the first position of each training row clean and
