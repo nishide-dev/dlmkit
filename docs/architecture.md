@@ -61,11 +61,11 @@ Some methods change which positions a position may attend to, which positions a 
 
 | Field | Shape and dtype | Meaning |
 |---|---|---|
-| `t` | `[B]`, or `[B, L]` | The time of each row, or of each position |
+| `t` | A single time, one per row or one per position ("The shape of a time" below) | The time of the state |
 | `attention_structure` | `[B, 1, L, L]` or `[1, 1, L, L]` (the same for every row), `torch.bool` | True where query `i` may attend to key `j`. `None`: every valid key |
 | `position_ids` | `[B, L]` or `[1, L]`, integers | The positions the network encodes (they may repeat, need not increase, and may differ per row). `None`: each network's own (`0 .. L - 1`, or counted from the first valid token under left padding where a port does so). Every DLMKit network encodes positions with RoPE, which takes any integer; there is no learned position table that would bound them. In DDiT and Transformer the attention depends only on differences of positions. The Nemotron-Labs-Diffusion port also scales its queries by a function of the absolute position (Ministral 3's query scaling, the identity below position 16384), and refuses negative ids (`ValueError`), whose log it cannot take |
 
-What is checked, when the state is built (also through `dataclasses.replace`) and again by `predict`: a `t` of two or more dimensions must be `[B, L]` for `x` (`ValueError`); a `t` of zero or one dimension is not checked, as before, and the dtype of `t` is never checked. The structure must be `torch.bool` (`TypeError`) of one of its two shapes (`ValueError`), and the position ids an integer tensor (`TypeError`, `bool` included) of one of their two shapes (`ValueError`). Only shapes and dtypes are read, never values. The two new fields are keyword-only, so the four positional arguments of the state and the positional fields of a subclass keep their places. A subclass that defines its own `__post_init__` calls `super().__post_init__()`; if it does not, the check is skipped when the state is built, and `predict` still makes it.
+What is checked, when the state is built (also through `dataclasses.replace`) and again by `predict`: `t` must follow the rule of "The shape of a time" below for the batch and length of `x` (`ValueError` otherwise; its dtype is not checked). The structure must be `torch.bool` (`TypeError`) of one of its two shapes (`ValueError`), and the position ids must have one of the ordinary integer dtypes `int8`, `int16`, `int32`, `int64` or `uint8` (`TypeError` for any other, quantised, wider unsigned, `bool`, floating and complex included) and one of their two shapes (`ValueError`). Only shapes and dtypes are read, never values. The two new fields are keyword-only, so the four positional arguments of the state and the positional fields of a subclass keep their places. A subclass that defines its own `__post_init__` calls `super().__post_init__()`; if it does not, the check is skipped when the state is built, and `predict` still makes it.
 
 `model.predict(state)` passes them to the network only when the state has them, and only to a network that declares them:
 
@@ -97,22 +97,33 @@ What the built-in parts declare:
 | `ELFModel` | nothing | Reads the time per row; not trained with structured masks or external positions |
 | `MaskedDiffusion`, `UniformDiffusion`, `GaussianDiffusion` | `positionwise_time` | A `[B, L]` time that is constant along each row gives the same corruption, noise and generator state as the `[B]` time, bit for bit (the uniform draws are the same); another shape raises `ValueError` |
 
-The pure functions of `dlmkit.functional` and the schedules follow one rule: a function either takes a time per position correctly or refuses it with `ValueError` before it computes (and before it draws a random number), never broadcasting a `[B, L]` value into a result of the wrong shape (`tests/functional/test_time_shapes.py`, for B = 1, B = L and B ≠ L). The shapes are: a single value (one element), which applies to every row; one value per row, `[B]` or `[B]` followed only by singleton dimensions (`[B, 1]`, `[B, 1, 1]`, which these functions have always read per row); one value per position, `[B, L]`. A function that takes several times (or coefficients) in one call requires those that are not single values to have the same shape, so that a `[B]` value is never broadcast against a `[B, L]` one by column, which would compute per column rather than per row.
+#### The shape of a time
 
-| Function | Time per position | Several times in one call |
+One rule decides how every time-like argument is read: a time, a keep or unmask probability, or a schedule coefficient that accompanies data with batch size `B` and sequence length `L`. It is implemented once (`dlmkit._time_shapes.classify_time`), and everything that interprets such a value goes through it: the functions of `dlmkit.functional`, the processes, the parameterizations, the state's check, `predict` and the capability check.
+
+| Kind | Shapes | Read as |
 |---|---|---|
-| `mask_tokens`, `resample_tokens` | Taken (single, per row, per position) | One coefficient |
-| `gaussian_corrupt` | Taken (single, per row, per position) | `alpha` and `sigma` of one shape after reading them per row or per position; a mix is refused |
-| `mdlm_weight`, `unmask_probability` | Taken, entry by entry | One shape (a single value applies to every entry); a `[B]` and a `[B, L]` argument are refused |
-| `elf_renoise_time` | Taken, entry by entry | `t` and `t_next` of exactly one shape (as before) |
-| Schedules (`alpha`, `alpha_prime`, `one_minus_alpha`, `time_at_masked_fraction`, `sigma`, `sigma_prime`), `total_noise`, `elf_guidance_scale` | Taken, entry by entry, any shape | One argument |
-| `ancestral_step` | Refused (single or per row) | One coefficient |
-| `gaussian_posterior` | Refused (single or per row for each) | Each per row or single, so any mix means per row |
-| `velocity_from_x0`, `x0_from_velocity`, `velocity_loss_weight`, the ELF steps (`elf_velocity`, `elf_guided_velocity`, `elf_renoise`, `elf_flow_step`) | Refused (exactly `[B]`, as before) | All `[B]` |
-| The functions of `interpolating` that take schedule values (`marginal_log_probs`, `posterior_log_probs`, `reverse_log_probs`, `posterior_kl`, `prior_kl`, `log_score_from_x0`, `score_entropy`, `score_entropy_from_log_score`, `analytic_score_log_probs`) | Refused (exactly `[B]`, as before) | All `[B]` |
-| `dream_origin_step`, `dream_transfer_count` | Refused (a single step probability or time) | Single values |
+| Single | Exactly one element, of any rank (`[]`, `[1]`, `[1, 1]`, ...) | The same value for every entry. Normalised to rank at most one (a 0-dimensional value stays 0-dimensional, any other becomes `[1]`), so it never adds a dimension to a result while torch's type promotion, which treats 0-dimensional tensors apart, gives the dtype it gave before |
+| Per row | `[B]`, or `[B]` followed only by singleton dimensions (`[B, 1]`, `[B, 1, 1]`, ...) | One value for each row; normalised to `[B]` |
+| Per position | Exactly `[B, L]` with `L > 1` | One value for each position; kept |
+| Refused | Anything else: a first dimension that is neither `B` nor a single element (such as `[2, 1]` for `B = 3`), `[L]` for `L ≠ B`, `[B, L, 1]` for `L > 1`, ... | `ValueError` naming the argument, its shape, `B` and `L`, before anything is computed or drawn |
 
-The functions without a time argument (`subs_log_probs`, `masked_nll`, `argmax_unmask`, `confidence_unmask_step`, the categorical draws, the rest of `remasking`) are unaffected; the processes' other methods (`sample_prior`, `prior_log_probs`) take no time; the likelihood bound draws its own times, one per row. The block-diffusion components of 0.2.0 need only the first column (corruption per block, elementwise weights); their sampler steps one block at a time with one time per row.
+The kind is decided by rank and exact shape, never by whether a value would broadcast. With `L = 1`, `[B, 1]` is both one value per row and one per position; it is read per row, which gives the same result. With `B = 1`, a one-element value is single and `[1, L]` (`L > 1`) is per position. With `B = L > 1`, `[B]` is per row and `[B, L]` per position, and the two are never confused. A function whose time-like arguments come without data (`mdlm_weight`, `unmask_probability`, `velocity_loss_weight`) takes `B` from the first argument that is not single and `L` from a second dimension above 1, and classifies every argument against them.
+
+Each function states which kinds it accepts; a function with several time-like arguments requires those that are not single to be of the same kind (both per row or both per position), in either order. After normalisation no result has a dimension more than the data (`ancestral_step` with an `unmask_prob` of `[1, 1]` gives `[B, L]`; `mdlm_weight` with `[1, 1]` next to `[3]` gives `[3]`).
+
+| Function | Accepts | Several arguments |
+|---|---|---|
+| `mask_tokens`, `resample_tokens`; the `corrupt` of `MaskedDiffusion`, `UniformDiffusion`, `GaussianDiffusion` | Single, per row, per position | One argument |
+| `gaussian_corrupt` | Single, per row, per position | `alpha` and `sigma` of one kind |
+| `mdlm_weight`, `unmask_probability` | Single, per row, per position | Of one kind; the result has the normalised shape |
+| `LogScoreParameterization` (with `scale_by_noise`), `VelocityParameterization` (they read `state.t`) | Single, per row, per position | One argument |
+| `DiffusionState`, `predict` | Single, per row, per position (a per-row time reaches the network as `[B]`; only a per-position time needs the network's `"positionwise_time"`) | One argument |
+| `ancestral_step`, `gaussian_posterior`, `velocity_from_x0`, `x0_from_velocity`, `velocity_loss_weight`, `elf_velocity`, `elf_guided_velocity`, `elf_renoise`, `elf_flow_step`, the functions of `interpolating` that take schedule values (`marginal_log_probs`, `posterior_log_probs`, `reverse_log_probs`, `posterior_kl`, `prior_kl`, `log_score_from_x0`, `score_entropy`, `score_entropy_from_log_score`, `analytic_score_log_probs`) | Single, per row | Each single or per row, so any mix means per row |
+| `dream_origin_step` (`transfer_probability`) | A float, single, per row | One argument |
+| `dream_transfer_count` (`t`, `s`) | Single (the count is the same for every row) | Both single |
+
+Elementwise maps of time that do not interpret a shape keep the shape they are given: the schedules' `alpha`, `alpha_prime`, `one_minus_alpha`, `time_at_masked_fraction`, `sigma`, `sigma_prime`, and `total_noise`, `elf_guidance_scale`; `elf_renoise_time` keeps its own stricter rule (`t` and `t_next` of exactly one shape). The functions without a time argument (`subs_log_probs`, `masked_nll`, `argmax_unmask`, `confidence_unmask_step`, the categorical draws, the rest of `remasking`) are unaffected; the processes' other methods (`sample_prior`, `prior_log_probs`) take no time; the likelihood bound draws its own times, one per row. The tests run every function over one matrix of shapes and sizes against an explicit reference (`tests/functional/test_time_shapes.py`).
 
 Parameterizations receive the state as it is and need no declaration: `SUBSParameterization`, `SoftmaxParameterization` and `X0Parameterization` do not read the time, and `LogScoreParameterization` (its noise scale) and `VelocityParameterization` compute their time-dependent factors per row or per position (a constant-per-row `[B, L]` time gives the `[B]` result bit for bit). The built-in objectives and samplers draw their own times, one per row; none of them builds states with a structure, position ids or a time per position, so none requires a capability.
 
