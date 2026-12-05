@@ -104,13 +104,13 @@ out.loss.backward()
 - 登録するクラスの約束: 構築のどの引数も、同じ名前の属性に、構築がそれから同じ振る舞いを作り直せる値で持つ(渡されたそのままの値か、構築が同じ意味で受け付ける正規化した値。整数のような値なら `int`、`None` なら補った既定の部品)。構築の引数はどれもキーワードで渡せなければならない。位置だけの引数、`*args`、`**kwargs`、`type` という名前の引数を持つクラスは、登録の時に `TypeError` になる。
 - `to_config(component)` は `{"type": "name", **引数}` を返す。引数は、構築の引数と同じ名前の属性から読む。そのため、構築の時に補った既定値(`MDLMObjective()` の時刻の分布など)も、その値で書かれる。ライブラリの既定が後で変わっても、保存した部品の意味は変わらない。
 - 書式は再帰的で、曖昧さが無い。`"type"` の鍵を持つ写像は、どの深さでも必ず部品の設定である。そのため、素の写像の引数が `"type"` の鍵を持つと、設定を書く時に `ComponentConfigError` になる(既定値がそれを含むクラスは、登録の時に `TypeError`)。部品は、引数そのものとしても、引数のリスト、タプル、素の写像の中のどの深さにも置け、入れ子の設定として書かれ、作り直される。ほかの値は JSON の値(`None`、`bool`、`int`、有限の `float`、`str`、リスト、文字列の鍵の写像)だけで、それ以外(テンソル、無限大や NaN、バイト列)は、書く時も読む時も `ComponentConfigError` になる。リストとタプルはリストとして書かれ、リストとして作り直される。
-- `from_config(config, kind=None)` は部品を作る。設定の JSON の形(`{"type": name, ...}`)は種類を書かない。種類は設定の位置で決まるからである。`kind`(種類の基底クラスか、その派生)を渡すと、その種類の中で名前を引く。組み立てたモデルは `process`、`parameterization`、`objective` をそれぞれの種類で、`default_sampler` はサンプラーの種類で引く。`kind` が無いときは、すべての種類で引く。1つの種類だけが持つ名前はそれを作り、複数の種類が持つ名前は `ComponentConfigError` になる(`Sampler.from_config(...)` のように種類から作るか、`kind=` を渡すよう示す)。入れ子の設定は、構築のその引数の型の注釈が部品の種類(部品のクラス、またはその和。`None` は除く)を示せば、その種類の中で引く(`MDLMObjective` の `time_sampler` は `TimeSampler`)。ほかの種類の名前は、1つの種類だけが持つ名前でも、期待する種類を示す `ComponentConfigError` で拒み、示した種類のうち複数が持つ名前は曖昧として拒む。注釈は、その引数のものだけを評価する(ほかの引数の注釈が解決できなくても使える)。注釈が無い、解決できない、部品の種類を示さない(`Any`、`object`、部品でない型)ときは種類が分からないので、すべての種類で引き、1つの種類だけが持つ名前は作って構築に任せ、複数の種類が持つ名前は拒む。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの名前は、そのサブパッケージを import していなくても引ける(初めて引いた時に import する)。利用者の部品は、登録するモジュールを import した後に引ける。
-- 名前を変えた組み込みの部品の古い名前(サンプラーの `elf_sampler`、`llada_sampler`、`dream_sampler`)は受け付けず、新しい名前を示す `ComponentConfigError` になる。古い名前はその種類の中で予約され、利用者のクラスも登録できない(`ValueError`)。古い名前を持つ保存済みの設定(`config.json` の `sampler` など)は、別のクラスを黙って作らず、この例外で止まる。
+- `from_config(config, kind=None)` は部品を作る。設定の JSON の形(`{"type": name, ...}`)は種類を書かない。種類は設定の位置で決まるからである。`kind`(種類の基底クラスか、その派生)を渡すと、その種類の中で名前を引く。組み立てたモデルは `process`、`parameterization`、`objective` をそれぞれの種類で、`default_sampler` はサンプラーの種類で引く。`kind` が無いときは、すべての種類で引く。1つの種類だけが持つ名前はそれを作り、複数の種類が持つ名前は `ComponentConfigError` になる(`Sampler.from_config(...)` のように種類から作るか、`kind=` を渡すよう示す)。入れ子の設定は、構築のその引数の型の注釈が部品の種類(部品のクラス、またはその和。`None` は除く)を示せば、その種類の中で引く(`MDLMObjective` の `time_sampler` は `TimeSampler`)。ほかの種類の名前は、1つの種類だけが持つ名前でも、期待する種類を示す `ComponentConfigError` で拒み、示した種類のうち複数が持つ名前は曖昧として拒む。注釈は、その引数のものだけを評価する(ほかの引数の注釈が解決できなくても使える)。注釈が無い、解決できない、部品の種類を示さない(`Any`、`object`、部品でない型)ときは種類が分からないので、すべての種類で引き、1つの種類だけが持つ名前は作って構築に任せ、複数の種類が持つ名前は拒む。複数の種類が持つ組み込みの名前は、目的関数とサンプラーの `elf`、過程と時刻の分布の `uniform` である。そのため、時刻の分布を受け取る利用者の部品の引数は `TimeSampler`(または `TimeSampler | None`)で注釈する。注釈が無いと、保存した `{"type": "uniform"}` を読む時にこの例外になる。知らない名前、知らない引数、足りない引数、構築が拒んだ値は、どの部品のどの引数かを示す `ComponentConfigError` になる(構築の例外を原因に持つ)。組み込みの名前は、そのサブパッケージを import していなくても引ける(初めて引いた時に import する)。利用者の部品は、登録するモジュールを import した後に引ける。
+- 名前を変えた組み込みの部品の古い名前(サンプラーの `elf_sampler`、`llada_sampler`、`dream_sampler`、時刻の分布の `uniform_time`、`logit_normal_time`、`discrete_time`)は受け付けず、新しい名前を示す `ComponentConfigError` になる。古い名前はその種類の中で予約され、利用者のクラスも登録できない(`ValueError`)。古い名前を持つ保存済みの設定(`config.json` の `sampler` など)は、別のクラスを黙って作らず、この例外で止まる。
 - `registered()` は、種類の基底クラスから、その種類の名前とクラスの辞書への辞書を返す(`registered()[Sampler]["elf"]`)。
 - 登録と名前の解決は、再入できるロックで守る。組み込みのサブパッケージの import はロックの外で行い(その import の中の登録がロックを取るため)、その後でロックを取って引く。
 - 部品の基底クラス(`GenerativeProcess`、スケジュール、`TimeSampler`、`TimeGrid`、`Parameterization`、`Objective`、`Sampler`)は `to_config()` と `from_config()` をメソッドとしても持つ。`GenerativeProcess.from_config(...)` は、過程の種類の中で名前を引き、`MaskedDiffusion.from_config(...)` のような具体的なクラスでは、作ったものがそのクラスでなければ拒む。
 
-組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻 `uniform_time`、`logit_normal_time`、`discrete_time`、`linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf`、`llada`、`dream`(4 節)。
+組み込みの名前: 過程 `masked`、`uniform`、`gaussian`。スケジュール `log_linear`、`cosine_gaussian`、`linear_gaussian`。時刻の分布 `uniform`、`logit_normal`、`discrete`。時刻の格子 `linear_time_grid`。パラメータ化 `subs`、`softmax`、`log_score`、`x0`、`velocity`。目的関数 `mdlm`、`d3pm`、`score_entropy`、`gaussian_x0`、`elf`。サンプラー `masked_ancestral`、`confidence_unmasking`、`interpolating_ancestral`、`analytic_score`、`gaussian_ancestral`、`gaussian_ode`、`elf`、`llada`、`dream`(4 節)。
 
 ### 登録の約束(部品と課題)
 
@@ -150,7 +150,7 @@ out.loss.backward()
   "representation": null,
   "process": {"type": "masked", "mask_token_id": 50257, "schedule": {"type": "log_linear", "eps": 0.001}},
   "parameterization": {"type": "subs"},
-  "objective": {"type": "mdlm", "time_sampler": {"type": "uniform_time", "eps": 0.001, "low_discrepancy": true, "independent_strata": true}},
+  "objective": {"type": "mdlm", "time_sampler": {"type": "uniform", "eps": 0.001, "low_discrepancy": true, "independent_strata": true}},
   "sampler": {"type": "masked_ancestral", "time_grid": {"type": "linear_time_grid", "num_steps": 1000, "t_start": 1.0, "t_end": 1e-05}, "sampling_dtype": null, "final_step": "argmax"},
   "time_input": "t"
 }
@@ -1022,7 +1022,7 @@ DLMKit が `type` に登録名を使うのは、保存した `config.json` か�
 ### 「time sampler」と「sampler」
 
 - サンプラー(sampler、`dlmkit.samplers` の `Sampler`): 学習したモデルから生成するループ。モデルの外にある(4 節)。
-- 時刻の分布(time sampler、`dlmkit.schedules` の `TimeSampler`): 学習で、目的関数が損失のための時刻を引く分布(`uniform_time`、`logit_normal_time`、`discrete_time`)。目的関数の引数 `time_sampler` で、生成とは関係しない。推論の時刻の格子は `TimeGrid` で、サンプラーの引数 `time_grid` である。
+- 時刻の分布(time sampler、`dlmkit.schedules` の `TimeSampler`): 学習で、目的関数が損失のための時刻を引く分布(`uniform`、`logit_normal`、`discrete`)。目的関数の引数 `time_sampler` で、生成とは関係しない。推論の時刻の格子は `TimeGrid` で、サンプラーの引数 `time_grid` である。
 - Diffusers の「scheduler」に当たるのは、DLMKit の1ステップの形(`StepScheduler`)である。DLMKit は「scheduler」を、ノイズのスケジュール(`dlmkit.schedules` の `*Schedule`)の意味では使わない。
 
 ### LLaDA と Dream のサンプラーの引数

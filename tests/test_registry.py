@@ -105,13 +105,11 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         (InterpolatingSchedule, "log_linear"): LogLinearInterpolatingSchedule(eps=0.01),
         (GaussianSchedule, "cosine_gaussian"): CosineGaussianSchedule(),
         (GaussianSchedule, "linear_gaussian"): LinearGaussianSchedule(noise_scale=2.0),
-        (TimeSampler, "uniform_time"): UniformTimeSampler(
-            eps=0.02, independent_strata=True
-        ),
-        (TimeSampler, "logit_normal_time"): LogitNormalTimeSampler(
+        (TimeSampler, "uniform"): UniformTimeSampler(eps=0.02, independent_strata=True),
+        (TimeSampler, "logit_normal"): LogitNormalTimeSampler(
             mean=0.5, std=0.7, low_discrepancy=False
         ),
-        (TimeSampler, "discrete_time"): DiscreteTimeSampler(50, low_discrepancy=False),
+        (TimeSampler, "discrete"): DiscreteTimeSampler(50, low_discrepancy=False),
         (TimeGrid, "linear_time_grid"): LinearTimeGrid(8, t_start=0.9, t_end=0.0),
         (GenerativeProcess, "masked"): MaskedDiffusion(
             LogLinearInterpolatingSchedule(eps=0.0), MASK
@@ -409,7 +407,7 @@ def test_defaults_filled_in_by_the_constructor_are_written() -> None:
     assert to_config(MDLMObjective()) == {
         "type": "mdlm",
         "time_sampler": {
-            "type": "uniform_time",
+            "type": "uniform",
             "eps": 0.001,
             "low_discrepancy": True,
             "independent_strata": False,
@@ -953,7 +951,7 @@ def test_a_class_that_is_no_component_cannot_be_registered() -> None:
 def test_a_nested_name_is_resolved_by_the_kind_its_parameter_names() -> None:
     # An objective under the name of a built-in time sampler: the objective's
     # time_sampler parameter, annotated TimeSampler, still reads a time sampler.
-    @register("uniform_time")
+    @register("uniform")
     class Clash(MDLMObjective):
         pass
 
@@ -961,7 +959,7 @@ def test_a_nested_name_is_resolved_by_the_kind_its_parameter_names() -> None:
     rebuilt = Objective.from_config(config)
     assert isinstance(rebuilt, MDLMObjective)
     assert isinstance(rebuilt.time_sampler, UniformTimeSampler)
-    assert isinstance(Objective.from_config({"type": "uniform_time"}), Clash)
+    assert isinstance(Objective.from_config({"type": "uniform"}), Clash)
 
 
 def test_a_nested_name_of_two_kinds_without_an_annotation_is_refused(
@@ -1048,7 +1046,8 @@ def test_a_unique_name_of_another_kind_is_refused_where_the_kind_is_known(
         from_config({"type": "test.annotated", "item": process})
     assert "TimeSampler" in str(caught.value)
     # A name of the annotated kind (either member of a union) is built.
-    built = from_config({"type": "test.annotated", "item": {"type": "uniform_time"}})
+    # "uniform" is also a process; the annotation picks the time sampler.
+    built = from_config({"type": "test.annotated", "item": {"type": "uniform"}})
     assert isinstance(vars(built)["item"], UniformTimeSampler)
 
 
@@ -1065,3 +1064,57 @@ def test_without_a_component_annotation_a_unique_name_is_built(
     process = {"type": "masked", "schedule": {"type": "log_linear"}, "mask_token_id": 3}
     built = from_config({"type": "test.annotated", "item": process})
     assert isinstance(vars(built)["item"], MaskedDiffusion)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("uniform_time", "uniform"),
+        ("logit_normal_time", "logit_normal"),
+        ("discrete_time", "discrete"),
+    ],
+)
+def test_an_old_time_sampler_name_is_refused_with_the_new_one(
+    old: str, new: str
+) -> None:
+    for build in (TimeSampler.from_config, from_config):
+        with pytest.raises(ComponentConfigError, match=f"renamed {new!r}"):
+            build({"type": old})
+    # Nested in a saved objective, where the argument's annotation gives the kind.
+    with pytest.raises(ComponentConfigError, match=f"renamed {new!r}"):
+        Objective.from_config({"type": "mdlm", "time_sampler": {"type": old}})
+
+
+@pytest.mark.usefixtures("isolated_registry")
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("uniform_time", "uniform"),
+        ("logit_normal_time", "logit_normal"),
+        ("discrete_time", "discrete"),
+    ],
+)
+def test_a_retired_time_sampler_name_cannot_be_registered_again(
+    old: str, new: str
+) -> None:
+    with pytest.raises(ValueError, match=f"renamed {new!r}"):
+
+        @register(old)
+        class Mine(UniformTimeSampler):
+            pass
+
+
+def test_uniform_is_a_process_and_a_time_sampler() -> None:
+    process = {"type": "uniform", "schedule": {"type": "log_linear"}, "vocab_size": 4}
+    assert isinstance(GenerativeProcess.from_config(process), UniformDiffusion)
+    assert isinstance(TimeSampler.from_config({"type": "uniform"}), UniformTimeSampler)
+    # Without a kind the name is ambiguous, and the error says how to choose.
+    with pytest.raises(
+        ComponentConfigError,
+        match=r"'uniform' names a component of several kinds "
+        r"\(GenerativeProcess, TimeSampler\)",
+    ):
+        from_config({"type": "uniform"})
+    # A saved objective reads its time sampler by the argument's annotation.
+    objective = Objective.from_config(to_config(MDLMObjective()))
+    assert isinstance(objective.time_sampler, UniformTimeSampler)

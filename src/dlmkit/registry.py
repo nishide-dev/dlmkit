@@ -128,9 +128,9 @@ _BUILTIN_NAMES = {
     (_INTERPOLATING_SCHEDULE, "log_linear"): "dlmkit.schedules",
     (_GAUSSIAN_SCHEDULE, "cosine_gaussian"): "dlmkit.schedules",
     (_GAUSSIAN_SCHEDULE, "linear_gaussian"): "dlmkit.schedules",
-    (_TIME_SAMPLER, "uniform_time"): "dlmkit.schedules",
-    (_TIME_SAMPLER, "logit_normal_time"): "dlmkit.schedules",
-    (_TIME_SAMPLER, "discrete_time"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "uniform"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "logit_normal"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "discrete"): "dlmkit.schedules",
     (_TIME_GRID, "linear_time_grid"): "dlmkit.schedules",
     (_PROCESS, "masked"): "dlmkit.processes",
     (_PROCESS, "uniform"): "dlmkit.processes",
@@ -162,12 +162,16 @@ _RENAMED = {
     (_SAMPLER, "elf_sampler"): "elf",
     (_SAMPLER, "llada_sampler"): "llada",
     (_SAMPLER, "dream_sampler"): "dream",
+    (_TIME_SAMPLER, "uniform_time"): "uniform",
+    (_TIME_SAMPLER, "logit_normal_time"): "logit_normal",
+    (_TIME_SAMPLER, "discrete_time"): "discrete",
 }
 """Built-in names that were renamed, by kind, with the current name. They are
 not accepted and cannot be registered again within their kind; the error
-names the current one. The samplers had a suffix
-while all kinds shared one set of names, to keep apart the sampler and the
-objective of the same method."""
+names the current one. They carried a suffix of their kind while all kinds
+shared one set of names: the samplers to keep apart the sampler and the
+objective of the same method, the time samplers to keep apart the time
+sampler ``uniform`` and the process ``uniform``."""
 
 
 def register(name: str) -> Callable[[_T], _T]:
