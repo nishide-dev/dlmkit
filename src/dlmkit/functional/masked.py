@@ -15,8 +15,8 @@ from torch import Tensor
 from dlmkit._time_shapes import (
     PER_ROW_KINDS,
     against,
-    infer_layout,
     layout_of,
+    read_elementwise,
     read_times,
 )
 from dlmkit.functional._categorical import (
@@ -131,9 +131,10 @@ def mdlm_weight(alpha: Tensor, alpha_prime: Tensor) -> Tensor:
     The caller must ensure ``alpha < 1`` (i.e. ``t > 0``); at ``alpha = 1`` the
     division by ``1 - alpha`` is undefined.
     """
-    values = {"alpha": alpha, "alpha_prime": alpha_prime}
-    _, read = read_times(values, *infer_layout(values), function="mdlm_weight")
-    return -read["alpha_prime"] / (1 - read["alpha"])
+    read = read_elementwise(
+        {"alpha": alpha, "alpha_prime": alpha_prime}, function="mdlm_weight"
+    )
+    return -read["alpha_prime"] / (1 - read["alpha"])  # ty: ignore[invalid-explicit-return] - a Python number in, a Python number out, as before
 
 
 def masked_nll(
@@ -176,9 +177,10 @@ def unmask_probability(alpha_s: Tensor, alpha_t: Tensor) -> Tensor:
     ``alpha_t < 1`` (i.e. ``t > 0``); at ``alpha_t = 1`` the division by
     ``1 - alpha_t`` is undefined.
     """
-    values = {"alpha_s": alpha_s, "alpha_t": alpha_t}
-    _, read = read_times(values, *infer_layout(values), function="unmask_probability")
-    return (read["alpha_s"] - read["alpha_t"]) / (1 - read["alpha_t"])
+    read = read_elementwise(
+        {"alpha_s": alpha_s, "alpha_t": alpha_t}, function="unmask_probability"
+    )
+    return (read["alpha_s"] - read["alpha_t"]) / (1 - read["alpha_t"])  # ty: ignore[invalid-explicit-return] - a Python number in, a Python number out, as before
 
 
 def ancestral_step(

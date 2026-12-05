@@ -444,40 +444,42 @@ def test_the_interpolating_functions(case: str, batch: int, length: int) -> None
         assert torch.equal(out, expected), name
 
 
-@pytest.mark.parametrize(("case", "batch", "length"), MATRIX, ids=IDS)
-def test_the_dream_helpers(case: str, batch: int, length: int) -> None:
-    value = _value(case, batch, length)
-    kind = _expected_kind(tuple(value.shape), batch, length)
-    x = _masked(batch, length, 0.6)
-    logits = torch.randn(batch, length, V, generator=torch.Generator().manual_seed(3))
+def test_the_dream_helpers_are_outside_the_rule_and_unchanged() -> None:
+    # They take the transfer probability as the publisher's routine does (a
+    # single value in practice); a [B] probability is broadcast against the
+    # flattened writable positions, as before 0.2.0.
+    x = torch.tensor([[4, 4], [0, 0]])
+    result = remasking.dream_origin_step(
+        torch.zeros(2, 2, 5),
+        x,
+        torch.tensor([0.0, 1.0]),
+        4,
+        temperature=0,
+        top_p=None,
+        top_k=None,
+        generator=torch.Generator().manual_seed(1),
+    )
+    assert torch.equal(result, torch.tensor([[4, 0], [0, 0]]))
 
-    def origin(g: torch.Generator) -> Tensor:
-        return remasking.dream_origin_step(
-            logits, x, value, MASK, temperature=0.0, top_p=None, top_k=None, generator=g
-        )
 
-    if kind in (REFUSED, PER_POSITION):
-        _refused_before_drawing(origin)
-    else:
-        out = origin(torch.Generator().manual_seed(4))
-        # By hand: one uniform per writable position, row-major, compared
-        # with the probability of its row.
-        g = torch.Generator().manual_seed(4)
-        writable = x == MASK
-        uniforms = torch.rand(int(writable.sum()), generator=g)
-        dense = _dense(value, batch, length)
-        unmasked = writable.masked_scatter(writable, uniforms < dense[writable])
-        _, tokens = remasking.dream_tokens(
-            logits[unmasked], temperature=0.0, top_p=None, top_k=None, generator=g
-        )
-        assert out.shape == (batch, length)
-        assert torch.equal(out, x.masked_scatter(unmasked, tokens))
-    if kind == SINGLE:
-        count = remasking.dream_transfer_count(x, MASK, value, value * 0.5, False)
-        assert isinstance(count, int)
-    else:
-        with pytest.raises(ValueError, match="must be"):
-            remasking.dream_transfer_count(x, MASK, value, value * 0.5, False)
+# --- Python numbers -------------------------------------------------------------
+
+
+def test_python_numbers_are_single_values_kept_as_they_are() -> None:
+    # The annotations say Tensor; Python numbers have always worked too.
+    weight = masked.mdlm_weight(0.5, -0.2)  # ty: ignore[invalid-argument-type] - numbers, as before 0.2.0
+    assert type(weight) is float and weight == 0.2 / (1 - 0.5)
+    probability = masked.unmask_probability(0.8, 0.4)
+    assert type(probability) is float and probability == (0.8 - 0.4) / (1 - 0.4)
+    # Mixed with tensors: the arithmetic (and its dtype promotion) is plain
+    # torch arithmetic, as before.
+    row = torch.tensor([0.2, 0.4], dtype=torch.float64)
+    mixed = masked.mdlm_weight(row, -1.0)
+    assert mixed.dtype == torch.float64 and torch.equal(mixed, 1.0 / (1 - row))
+    other = masked.unmask_probability(0.9, row.float())
+    assert other.dtype == torch.float32
+    assert torch.equal(other, (0.9 - row.float()) / (1 - row.float()))
+    assert masked.mdlm_weight(torch.tensor(0.5), -0.2).shape == ()
 
 
 # --- parameterizations, the state, predict -----------------------------------------

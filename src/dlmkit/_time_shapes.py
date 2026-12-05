@@ -162,3 +162,24 @@ POSITION_DTYPES = frozenset(
 """The dtypes of position ids: the ordinary integer dtypes (the signed ones and
 ``uint8``); quantised, unsigned 16- to 64-bit, bool, floating and complex
 tensors are refused."""
+
+
+def read_elementwise(
+    values: Mapping[str, Tensor | float], *, function: str
+) -> dict[str, Tensor | float]:
+    """The arguments of a function that computes entry by entry from
+    time-like arguments that come without data (``mdlm_weight``,
+    ``unmask_probability``), read by the rule.
+
+    A Python number is a single value and is returned as it is, so that the
+    arithmetic gives the type and dtype it always gave (an all-number call
+    returns a number). The tensors are classified against the layout their
+    shapes give (:func:`infer_layout`) and normalised; those that are not
+    single must be of one kind.
+
+    Raises:
+        ValueError: As :func:`read_times`.
+    """
+    tensors = {name: v for name, v in values.items() if isinstance(v, Tensor)}
+    _, read = read_times(tensors, *infer_layout(tensors), function=function)
+    return {name: read.get(name, value) for name, value in values.items()}
