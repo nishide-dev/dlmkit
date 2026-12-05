@@ -11,7 +11,7 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 - 純関数の数式(`dlmkit.functional`)と、重みを持たない部品。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。
 - transformers のモデルとしてのネットワーク(DDiT、Transformer、ELF)と表現、組み立てたモデル `dlmkit.models.DiffusionLanguageModel`(設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel`)。プリセットが MDLM、SEDD、ELF を作り、`load_published` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。
 - モデルの外に置くサンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)。呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成し、Diffusers のスケジューラーの形の1ステップの形を持つ(汎用のループがそれを回すと同じ結果になる)。部品、ネットワーク、サンプラーは、記録した組(小さなモデルと、上の4つの公開の重み)で、以前の実装の出力とサンプルに CPU でビット単位で一致する。
-- 公開の LLaDA と Dream のネットワークの移植(`load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`、`diffucoder_config`)。2つの移植に、8つの公開モデルを読める: LLaDA-8B-Base、LLaDA-8B-Instruct、LLaDA 1.5(LLaDA のネットワーク)と、Dream-v0-Base-7B、Dream-v0-Instruct-7B、DiffuCoder-7B の Base、Instruct、cpGRPO(Dream のネットワーク)。そのうち 6 つ(LLaDA-8B の2つ、LLaDA 1.5、Dream-v0 の2つ、DiffuCoder-7B-cpGRPO)では、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致し(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32)、既定のサンプラーが、記録した設定(GPU の bf16)で配布元の生成のルーチンとトークン単位で同じ結果を出す。版は [docs/validation.md](validation.md) に記録した。DiffuCoder-7B-Base と DiffuCoder-7B-Instruct はダウンロードしておらず、ファイルを確かめた cpGRPO のものと比べただけである(ネットワークのコードは同じで、設定はネットワークを変えない欄だけが違う)。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。DiffuCoder の重みのライセンスは、非商用の研究に限る([docs/licensing.md](licensing.md))。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-公開モデルの移植))。
+- 公開の LLaDA と Dream のネットワークの移植(`load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`、`diffucoder_config`)。2つの移植に、8つの公開モデルを読める: LLaDA-8B-Base、LLaDA-8B-Instruct、LLaDA 1.5(LLaDA のネットワーク)と、Dream-v0-Base-7B、Dream-v0-Instruct-7B、DiffuCoder-7B の Base、Instruct、cpGRPO(Dream のネットワーク)。そのうち 6 つ(LLaDA-8B の2つ、LLaDA 1.5、Dream-v0 の2つ、DiffuCoder-7B-cpGRPO)では、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致し(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32)、既定のサンプラーが、記録した設定(GPU の bf16)で配布元の生成のルーチンとトークン単位で同じ結果を出す。版は [docs/validation.md](validation.md) にある。DiffuCoder-7B-Base と DiffuCoder-7B-Instruct はダウンロードしておらず、ファイルを確かめた cpGRPO のものと比べただけである(ネットワークのコードは同じで、設定はネットワークを変えない欄だけが違う)。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。DiffuCoder の重みのライセンスは、非商用の研究に限る([docs/licensing.md](licensing.md))。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-公開モデルの移植))。
 - 公開の Nemotron-Labs-Diffusion のネットワークの移植。**ネットワークだけ**である(`load_published("nemotron-labs-diffusion-8b-instruct")`。3B、8B、14B の Base と Instruct)。拡散のモードは transformers 本体の `Ministral3Model` を双方向の注意で使い、自己回帰のモードは同じ重みを transformers の `Ministral3ForCausalLM` で読む(`load_published_causal_lm`)。**8B Instruct** の重みでは、両方のモードのロジットが配布元のネットワークとビット単位で一致した(CPU の float32 で、短い入力。GPU の bf16 での比較はまだ動かしていない)。ほかの 5 つは未確認である。**配布元の生成のルーチン(因果の接頭のキャッシュを使うブロックの復号)はまだ使えない**。プリセット `nemotron_diffusion_config` は既定のサンプラーを持たない。DLMKit の吸収の拡散のサンプラーは、キャンバス全体を通してこのネットワークの上で動くが、配布元の手順ではなく、出力の質は確かめていない。
 - transformers の `Trainer`(派生させない。extra `accelerate`)と、Lightning のモジュール `dlmkit.training.DiffusionLanguageModule`(extra `lightning`)での学習。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。
 - 評価(`dlmkit.evaluation`): DLMKit 自身の課題(名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界、公開値と比べる規則、サンプラーの設定ごとの掃引(それぞれの生成の予算 NFE つき)、文献の名前のある慣習に結び付けた課題(位置を固定した穴埋めとしての 9 × 9 の数独、零ショットのプロンプトの補完としての 4 × 4 の数独と Countdown(d1 の慣習)、長さを固定したキャンバスでの HumanEval の1行の穴埋め)。
@@ -495,20 +495,20 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - **CI**(CPU だけ、ダウンロードなし): すべての extra を入れた全体のテスト(小さなモデルでの以前の実装の出力との比較と、文書のコード例を含む)と、上の wheel の確認。
 - **手元で任意に動かす検証**(公開の重みを使う。CI では動かない): mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みでの以前の実装との比較、移植と配布元のネットワークと生成のルーチンとの比較(LLaDA-8B の Base と Instruct、LLaDA 1.5、Dream-v0 の Base と Instruct、DiffuCoder-7B-cpGRPO、GPU)、Nemotron-Labs-Diffusion の移植の2つの注意のモード(8B Instruct、GPU と CPU)、固定した GPT-2 Large の採点器、GPU での bitsandbytes の読み込みと、2つの Instruct の移植での 4bit の上の LoRA の1ステップの手での確認、LLaDA-8B-Instruct の QLoRA の学習とアダプターの読み戻し。
 
-[docs/validation.md](validation.md) が、それぞれの比較の入力、装置、ソフトウェアの版、結果、確かめていないことを記録する。
+[docs/validation.md](validation.md) が、それぞれの比較(何を何と比べたか、装置、精度、一致の程度)と、学習と微調整の実行の結果、確かめていないことをまとめる(英語)。
 
 ## 制限
 
 - サンプリングは、その間モデルを評価モードにし、終わると各モジュールのモードを戻す。学習中のモデル、または別の呼び出しがサンプリングしているモデルのオブジェクトを、別のスレッドからサンプリングしない。
-- 公開モデルの移植での 4bit の重みの上の LoRA: LLaDA-8B-Instruct は、実際の大きさで微調整し(QLoRA、4 × 4 の数独で 2,984 ステップ)、保存したアダプターを新しく読んだ量子化の土台に読み戻すと、ロジットと生成がビット単位で一致した([results/llada-qlora.md](results/llada-qlora.md))。この課題の解の盤は学習に繰り返し現れるので、点が示すのは道筋が動くことで、推論の力ではない。Dream-v0-Instruct-7B は、順伝播、逆伝播、最適化の1ステップを確かめただけである。ほかの移植では、アダプターの保存と読み戻しは DLMKit 自身のネットワークでだけテストしている。
+- 公開モデルの移植での 4bit の重みの上の LoRA: LLaDA-8B-Instruct は、実際の大きさで微調整し(QLoRA、4 × 4 の数独で 2,984 ステップ)、保存したアダプターを新しく読んだ量子化の土台に読み戻すと、ロジットと生成がビット単位で一致した([validation.md](validation.md#qlora-fine-tuning-of-llada-8b-instruct))。この課題の解の盤は学習に繰り返し現れるので、点が示すのは道筋が動くことで、推論の力ではない。Dream-v0-Instruct-7B は、順伝播、逆伝播、最適化の1ステップを確かめただけである。ほかの移植では、アダプターの保存と読み戻しは DLMKit 自身のネットワークでだけテストしている。
 - 配布元のルーチンの、特定のトークンのロジットを変える選択肢(LLaDA の `logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押し)と、LLaDA の `var_generate` は再現していない。Nemotron-Labs-Diffusion の生成のルーチン(因果の接頭のキャッシュを使うブロックの復号、自己投機とその LoRA)と、AR とブロック拡散を合わせた学習の損失は実装していない。Dream の文脈に応じた雑音の再割り当て(CART)は実装していない。論文がそれを定めていない(幾何分布とその母数、損失の正規化)ためである。プリセットの目的関数は、バッチの採点するトークンの数で割る。LLaDA の SFT の正規化(系列ごとに応答の長さで割る)は `MDLMObjective(normalization="sequence")` で選べる。
 
 ## 文書
 
 - [architecture.md](architecture.md): 設計(部品、モデル、サンプラー、公開モデルの移植、データ、評価、依存の規則)
-- [validation.md](validation.md): 以前の実装と配布元のネットワークとの一致の確かめ方と、その記録
+- [validation.md](validation.md): 何を何と比べたか(以前の実装、配布元のネットワークとルーチン、公開値)、一致の程度、確かめていないこと(英語)
 - [roadmap.md](roadmap.md): 段階と、それぞれの終わりの条件
-- [licensing.md](licensing.md): ライセンスと、参考実装の扱い
+- [licensing.md](licensing.md): ライセンス、DLMKit が読める重みとデータのライセンス、参考実装の扱い(英語)
 - [releases/](releases/README.md): リリースノートとリリースの手順
 
 ## 開発

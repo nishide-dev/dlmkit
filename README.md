@@ -50,7 +50,7 @@ Alpha. The current release is 0.1.2
   publishers' networks bit for bit on seven fixed inputs (bfloat16 on one GPU
   model, and three of the inputs in float32 on the CPU), and the default
   samplers reproduce the publishers' generation routines token for token in
-  the recorded configurations (bfloat16 on a GPU), with the versions recorded
+  the recorded configurations (bfloat16 on a GPU), with the versions given
   in [docs/validation.md](docs/validation.md). DiffuCoder-7B-Base and
   DiffuCoder-7B-Instruct were not downloaded: only their files were compared
   with the checked cpGRPO ones (the same network code; their configurations
@@ -624,8 +624,9 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
   Instruct ports, and QLoRA training and adapter reloading of
   LLaDA-8B-Instruct.
 
-[docs/validation.md](docs/validation.md) records each comparison: inputs,
-hardware, software versions, results and what is not verified.
+[docs/validation.md](docs/validation.md) summarises each comparison (what
+was compared with what, hardware, precision and agreement), the results of
+the training and fine-tuning runs, and what is not verified.
 
 ## Limitations
 
@@ -636,7 +637,7 @@ hardware, software versions, results and what is not verified.
   fine-tuned at full size (QLoRA, 2,984 steps on 4 x 4 Sudoku) and its
   saved adapter, loaded back into a freshly loaded quantised base,
   reproduced the logits and generations bit for bit
-  ([docs/results/llada-qlora.md](docs/results/llada-qlora.md)); the task's
+  ([docs/validation.md](docs/validation.md#qlora-fine-tuning-of-llada-8b-instruct)); the task's
   solution boards recur in training, so the score shows that the path
   works, not reasoning ability. Dream-v0-Instruct-7B is checked only by one
   forward, backward and optimizer step. On the other ports, saving and
@@ -655,14 +656,18 @@ hardware, software versions, results and what is not verified.
 
 ## Documentation
 
-The documents under `docs/` are in Japanese.
+[docs/validation.md](docs/validation.md) and
+[docs/licensing.md](docs/licensing.md) are in English; the other documents
+under `docs/` are in Japanese.
 
 - [docs/architecture.md](docs/architecture.md): the design (components, the model,
   samplers, ports of published models, data, evaluation, dependency rules)
-- [docs/validation.md](docs/validation.md): how agreement with the earlier
-  implementation and the publishers' networks is checked, and the records
+- [docs/validation.md](docs/validation.md): what was compared with what
+  (the earlier implementation, the publishers' networks and routines,
+  published numbers), how closely it agreed, and what is not verified
 - [docs/roadmap.md](docs/roadmap.md): the stages and their completion conditions
-- [docs/licensing.md](docs/licensing.md): the licence and the handling of reference
+- [docs/licensing.md](docs/licensing.md): the licence, the licences of the
+  weights and datasets DLMKit can load, and the handling of reference
   implementations
 - [docs/releases/](docs/releases/README.md): release notes and the release procedure
 

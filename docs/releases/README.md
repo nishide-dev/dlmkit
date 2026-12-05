@@ -30,7 +30,7 @@ Changes on `main` since DLMKit <版> that no release contains yet. At the next r
 | `## Changed` | 振る舞いの変わったもの |
 | `## Fixed` | 直した不具合。何が起きていたかを書く |
 | `## Supported versions` | 対応する Python と依存の版、CI で確かめる版 |
-| `## Validation` | 何をどう確かめたか(比べたもの、環境、CI か手元か、日付)と、確かめていないこと。`docs/validation.md` の記録から取り、強めも弱めもしない |
+| `## Validation` | 何をどう確かめたか(比べたもの、環境、CI か手元か、日付)と、確かめていないこと。`docs/validation.md`(利用者向けの要約)と、メンテナーが保管する詳細な記録(事前の登録、実行の記録、環境)から取り、強めも弱めもしない。リンクは `docs/validation.md` を指す。詳細な記録はリポジトリに無い |
 | `## Known limitations` | その版で分かっている制約と不具合 |
 | `## Compatibility` | 以前の版から移るときに影響するもの(保存したモデル、公開する名前、設定) |
 

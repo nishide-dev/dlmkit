@@ -15,7 +15,7 @@ float32 with one intra-op thread.
 The comparison is bitwise (the SHA-256 of the whole logits tensor). It holds
 in the environment the references were recorded in (the torch release of
 the lock file, the GPU named in the reference file, transformers' and torch's
-default numerical settings); ``docs/validation.md`` records the runs.
+default numerical settings); ``docs/validation.md`` summarises the runs.
 """
 
 import hashlib

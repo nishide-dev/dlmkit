@@ -175,3 +175,49 @@ def test_readme_relative_links_resolve(path: Path) -> None:
     assert relative
     missing = [t for t in relative if not (path.parent / t.split("#")[0]).exists()]
     assert not missing, f"{path.name} links to missing files: {missing}"
+
+
+def _documents() -> list[Path]:
+    """Every Markdown document of the repository except the released notes,
+    whose links are absolute URLs pinned to their tags (docs/releases/README.md)
+    and stay as they were released."""
+    released = re.compile(r"v\d+\.\d+\.\d+\.md")
+    return [
+        path
+        for path in sorted(ROOT.rglob("*.md"))
+        if not any(part.startswith(".") for part in path.relative_to(ROOT).parts)
+        and not (path.parent.name == "releases" and released.fullmatch(path.name))
+    ]
+
+
+@pytest.mark.parametrize(
+    "path", _documents(), ids=lambda path: str(path.relative_to(ROOT))
+)
+def test_document_relative_links_resolve(path: Path) -> None:
+    targets = LINK_TARGET.findall(_prose(path.read_text(encoding="utf-8")))
+    relative = [t for t in targets if not re.match(r"[a-z]+:|#", t)]
+    missing = [t for t in relative if not (path.parent / t.split("#")[0]).exists()]
+    assert not missing, f"{path.relative_to(ROOT)} links to missing files: {missing}"
+
+
+def test_detailed_records_are_not_cited_as_repository_files() -> None:
+    # The detailed validation records (the former results directory under
+    # docs/) are kept by the maintainers; the repository keeps the summary in
+    # docs/validation.md. Released notes keep their tag-pinned links, and
+    # CLAUDE.md, the repository owner's instructions, changes only as they decide.
+    removed = "docs/" + "results"
+    assert not (ROOT / removed).exists()
+    citing = [
+        str(path.relative_to(ROOT))
+        for path in [
+            *_documents(),
+            *sorted(ROOT.glob("experiments/**/*")),
+            *sorted(ROOT.glob("src/**/*.py")),
+            *sorted(ROOT.glob("tests/**/*.py")),
+        ]
+        if path.is_file()
+        and path != ROOT / "CLAUDE.md"
+        and path.suffix in {".md", ".py", ".json"}
+        and removed in path.read_text(encoding="utf-8")
+    ]
+    assert not citing, f"files citing {removed}: {citing}"
