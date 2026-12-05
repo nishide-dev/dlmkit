@@ -267,7 +267,8 @@ def test_slug_follows_github() -> None:
     assert _slug("QLoRA fine-tuning of LLaDA-8B-Instruct") == (
         "qlora-fine-tuning-of-llada-8b-instruct"
     )
-    assert _slug("5. 公開モデルの移植") == "5-公開モデルの移植"
+    assert _slug("5. Ports of published models") == "5-ports-of-published-models"
+    assert _slug("対応する版と検証") == "対応する版と検証"
     assert _slug("The `swap` method, and [links](x.md)") == "the-swap-method-and-links"
 
 

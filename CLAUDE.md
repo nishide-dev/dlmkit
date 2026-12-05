@@ -7,8 +7,8 @@
 | 文書 | 内容 |
 |---|---|
 | `docs/architecture.md` | 目指す設計と、その理由。節ごとに実装の状態を書く |
-| `docs/licensing.md` | ライセンス(このライブラリ、読める重みとデータ)と、参考実装の扱い。利用者向けで英語 |
-| `docs/validation.md` | 何を何と比べて確かめたか、一致の程度、検証の実行の結果、確かめていないことの要約。利用者向けで英語。詳細な記録はリポジトリの外にある |
+| `docs/licensing.md` | ライセンス(このライブラリ、読める重みとデータ)と、参考実装の扱い。利用者向け |
+| `docs/validation.md` | 何を何と比べて確かめたか、一致の程度、検証の実行の結果、確かめていないことの要約。利用者向け。詳細な記録はリポジトリの外にある |
 | `docs/releases/` | リリースノートとリリースの手順 |
 
 設計判断の記録は、このリポジトリの外に置く。設計を変えるときは、実装の前に所有者に提案する。
@@ -57,7 +57,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 **言語**
 
 - コードと設定のファイルは、識別子、コメント、docstring、ログと出力の文字列まで英語で書く。コミットメッセージとリリースノートも英語。
-- `docs/validation.md` と `docs/licensing.md` は、利用者向けの英語の文書である。`docs/` のほかの文書(リリースノートを除く)、`examples/README.md`、`experiments/README.md` は日本語。
+- 文書は英語で書く(`docs/` の文書、`examples/README.md`、`experiments/README.md`、`tests/golden/README.md`)。日本語で書くのは、README の日本語版 `docs/README-ja.md` と、この `CLAUDE.md` だけである。
 - `README.md` は英語で、これを正とする。日本語版は `docs/README-ja.md` に置き、見出しの構成とコードブロックを英語版と同じに保つ(`tests/test_docs.py` が検査する)。README を変えるときは、同じ変更で両方を直す。
 - git が管理するファイルに日本語が入ると `tests/test_language.py` が失敗する。検査しないのは、`*.md`、ライセンス文、`uv.lock`、バイナリのファイル、このテストの `ALLOWED` に理由を付けて挙げたファイルだけ。
 - GitHub の Issue と PR は、タイトルを英語、本文を日本語で書く。

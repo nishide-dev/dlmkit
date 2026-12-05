@@ -2,9 +2,9 @@
 
 Comments, docstrings, log messages and printed output in every tracked file,
 examples/ included, contain no Japanese. Only the exclusions below are not
-checked: the documents (``*.md``; most of docs/, examples/README.md and
-experiments/README.md are Japanese), the licence texts, the lock file, binary
-files, and the tests listed in ALLOWED.
+checked: the documents (``*.md``; docs/README-ja.md and CLAUDE.md are
+Japanese), the licence texts, the lock file, binary files, and the tests
+listed in ALLOWED.
 """
 
 import re
@@ -54,9 +54,6 @@ ALLOWED = {
     "tests/test_docs.py": (
         "maps each heading of README.md to its heading in docs/README-ja.md"
     ),
-    "tests/test_releases.py": (
-        "fills the version placeholder of the procedure in docs/releases/README.md"
-    ),
 }
 
 
@@ -67,10 +64,7 @@ def _excluded(path: str) -> str | None:
     """
     name = PurePosixPath(path).name
     if name.endswith(".md"):
-        return (
-            "a document; most documents under docs/, examples/README.md and"
-            " experiments/README.md are Japanese"
-        )
+        return "a document; docs/README-ja.md and CLAUDE.md are Japanese"
     if name == "LICENSE":
         return "a licence text, kept verbatim"
     if path == "uv.lock":
