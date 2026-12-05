@@ -3,7 +3,7 @@
 import torch
 from torch import Tensor
 
-from dlmkit._validation import check_attention_mask
+from dlmkit._validation import check_attention_mask, check_time
 from dlmkit.functional.gaussian import gaussian_corrupt
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.registry import register
@@ -15,9 +15,14 @@ from dlmkit.types import CorruptionOutput, DiffusionState
 class GaussianDiffusion(GenerativeProcess):
     """Corrupt ``x_0`` to ``x_t = alpha(t) x_0 + sigma(t) noise``.
 
+    Declares the capability ``"positionwise_time"``: ``corrupt`` also takes a
+    time per position, ``[B, L]``, and corrupts each position at its own time.
+
     Args:
         schedule: Gives ``alpha(t)`` and ``sigma(t)``.
     """
+
+    capabilities = ("positionwise_time",)
 
     def __init__(self, schedule: GaussianSchedule) -> None:
         super().__init__()
@@ -35,7 +40,8 @@ class GaussianDiffusion(GenerativeProcess):
 
         Args:
             x0: Clean states, ``[B, L, D]``.
-            t: Time, ``[B]``.
+            t: Time, ``[B]``, or ``[B, L]``: one time per position, each
+                position corrupted at its own time.
             attention_mask: ``[B, L]`` bool, True at valid positions. Invalid
                 positions are left unchanged.
             generator: Random number generator.
@@ -50,8 +56,10 @@ class GaussianDiffusion(GenerativeProcess):
 
         Raises:
             TypeError: If ``attention_mask`` is not ``torch.bool``.
+            ValueError: If ``t`` is neither ``[B]`` nor ``[B, L]``.
         """
         check_attention_mask(attention_mask)
+        check_time(t, x0)
         xt, noise = gaussian_corrupt(
             x0, self.schedule.alpha(t), self.schedule.sigma(t), generator=generator
         )

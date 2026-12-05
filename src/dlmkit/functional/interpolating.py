@@ -49,6 +49,7 @@ import math
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import PER_ROW_KINDS, read_times
 from dlmkit._validation import check_attention_mask
 
 __all__ = [
@@ -129,12 +130,20 @@ def _log_pi(value: object, device: torch.device) -> tuple[Tensor, int | None]:
     )
 
 
-def _time(name: str, value: object, batch: int, device: torch.device) -> Tensor:
+def _per_row(name: str, quantity: Tensor, batch: int, length: int) -> Tensor:
+    """``quantity`` as ``[B]``: a single value or one per row, read by the
+    time-shape rule (``docs/architecture.md``); one per position is refused."""
+    _, read = read_times({name: quantity}, batch, length, accept=PER_ROW_KINDS)
+    return read[name].expand(batch)
+
+
+def _time(
+    name: str, value: object, batch: int, device: torch.device, length: int = 1
+) -> Tensor:
     quantity = _tensor(name, value)
     if not quantity.is_floating_point():
         raise TypeError(f"{name} must be floating point, got {quantity.dtype}")
-    if quantity.shape != (batch,):
-        raise ValueError(f"{name} must be [B] = [{batch}], got {tuple(quantity.shape)}")
+    quantity = _per_row(name, quantity, batch, length)
     _same_device(name, quantity, device)
     outside = ~((quantity >= 0) & (quantity <= 1))  # also NaN
     if bool(outside.any()):
@@ -147,12 +156,12 @@ def _time(name: str, value: object, batch: int, device: torch.device) -> Tensor:
 
 
 def _schedule(
-    sched: tuple[object, ...], batch: int, device: torch.device
+    sched: tuple[object, ...], batch: int, device: torch.device, length: int = 1
 ) -> tuple[Tensor, ...]:
     """The five quantities of two times, checked, in their order."""
     names = ("alpha_s", "one_minus_alpha_s", "alpha_t", "one_minus_alpha_t")
     alpha_s, one_minus_alpha_s, alpha_t, one_minus_alpha_t, alpha_drop = (
-        _time(name, value, batch, device)
+        _time(name, value, batch, device, length)
         for name, value in zip((*names, "alpha_drop"), sched, strict=True)
     )
     below = alpha_s.double() < alpha_t.double()
@@ -342,8 +351,10 @@ def marginal_log_probs(
     x0 = _tokens("x0", x0)
     log_pi, _ = _log_pi(log_pi, x0.device)
     size = log_pi.shape[0]
-    alpha = _time("alpha", alpha, x0.shape[0], x0.device)
-    one_minus_alpha = _time("one_minus_alpha", one_minus_alpha, x0.shape[0], x0.device)
+    alpha = _time("alpha", alpha, x0.shape[0], x0.device, x0.shape[1])
+    one_minus_alpha = _time(
+        "one_minus_alpha", one_minus_alpha, x0.shape[0], x0.device, x0.shape[1]
+    )
     _in_range("x0", x0, size, None)
     dtype = log_pi.dtype
     with _no_autocast(x0.device):
@@ -410,6 +421,7 @@ def posterior_log_probs(
         (alpha_s, one_minus_alpha_s, alpha_t, one_minus_alpha_t, alpha_drop),
         xt.shape[0],
         xt.device,
+        xt.shape[1] if xt.dim() >= 2 else 1,
     )
     valid = _valid(attention_mask, xt)
     _in_range("xt", xt, size, None)
@@ -508,6 +520,7 @@ def reverse_log_probs(
         (alpha_s, one_minus_alpha_s, alpha_t, one_minus_alpha_t, alpha_drop),
         xt.shape[0],
         xt.device,
+        xt.shape[1] if xt.dim() >= 2 else 1,
     )
     at_data = sched[3] == 0
     if bool(at_data.any()):
@@ -637,6 +650,7 @@ def posterior_kl(
         (alpha_s, one_minus_alpha_s, alpha_t, one_minus_alpha_t, alpha_drop),
         xt.shape[0],
         xt.device,
+        xt.shape[1] if xt.dim() >= 2 else 1,
     )
     at_data = sched[3] == 0
     if bool(at_data.any()):
@@ -733,8 +747,10 @@ def prior_kl(
     x0 = _tokens("x0", x0)
     log_pi, _ = _log_pi(log_pi, x0.device)
     size = log_pi.shape[0]
-    alpha = _time("alpha", alpha, x0.shape[0], x0.device)
-    one_minus_alpha = _time("one_minus_alpha", one_minus_alpha, x0.shape[0], x0.device)
+    alpha = _time("alpha", alpha, x0.shape[0], x0.device, x0.shape[1])
+    one_minus_alpha = _time(
+        "one_minus_alpha", one_minus_alpha, x0.shape[0], x0.device, x0.shape[1]
+    )
     valid = _valid(attention_mask, x0)
     _in_range("x0", x0, size, valid)
     dtype = log_pi.dtype
@@ -758,14 +774,13 @@ def prior_kl(
 # --- The score entropy (the note, 6) -------------------------------------------------
 
 
-def _alpha_prime(value: object, batch: int, device: torch.device) -> Tensor:
+def _alpha_prime(
+    value: object, batch: int, device: torch.device, length: int = 1
+) -> Tensor:
     quantity = _tensor("alpha_prime", value)
     if not quantity.is_floating_point():
         raise TypeError(f"alpha_prime must be floating point, got {quantity.dtype}")
-    if quantity.shape != (batch,):
-        raise ValueError(
-            f"alpha_prime must be [B] = [{batch}], got {tuple(quantity.shape)}"
-        )
+    quantity = _per_row("alpha_prime", quantity, batch, length)
     _same_device("alpha_prime", quantity, device)
     outside = ~((quantity <= 0) & (quantity > -torch.inf))  # also NaN
     if bool(outside.any()):
@@ -841,8 +856,10 @@ def log_score_from_x0(
     size = log_pi.shape[0]
     log_probs = _prediction("log_probs", log_probs, xt, log_pi)
     batch = xt.shape[0]
-    alpha = _time("alpha", alpha, batch, xt.device)
-    one_minus_alpha = _time("one_minus_alpha", one_minus_alpha, batch, xt.device)
+    alpha = _time("alpha", alpha, batch, xt.device, xt.shape[1])
+    one_minus_alpha = _time(
+        "one_minus_alpha", one_minus_alpha, batch, xt.device, xt.shape[1]
+    )
     _positive("one_minus_alpha", one_minus_alpha)
     valid = _valid(attention_mask, xt)
     _in_range("xt", xt, size, None)
@@ -1052,9 +1069,11 @@ def score_entropy(
     size = log_pi.shape[0]
     log_probs = _prediction("log_probs", log_probs, xt, log_pi)
     batch = xt.shape[0]
-    alpha = _time("alpha", alpha, batch, xt.device)
-    one_minus_alpha = _time("one_minus_alpha", one_minus_alpha, batch, xt.device)
-    alpha_prime = _alpha_prime(alpha_prime, batch, xt.device)
+    alpha = _time("alpha", alpha, batch, xt.device, xt.shape[1])
+    one_minus_alpha = _time(
+        "one_minus_alpha", one_minus_alpha, batch, xt.device, xt.shape[1]
+    )
+    alpha_prime = _alpha_prime(alpha_prime, batch, xt.device, xt.shape[1])
     _positive("one_minus_alpha", one_minus_alpha)
     valid = _valid(attention_mask, xt)
     _in_range("xt", xt, size, None)
@@ -1357,9 +1376,11 @@ def score_entropy_from_log_score(
     size = log_pi.shape[0]
     log_score = _log_score_input(log_score, xt, log_pi)
     batch = xt.shape[0]
-    alpha = _time("alpha", alpha, batch, xt.device)
-    one_minus_alpha = _time("one_minus_alpha", one_minus_alpha, batch, xt.device)
-    alpha_prime = _alpha_prime(alpha_prime, batch, xt.device)
+    alpha = _time("alpha", alpha, batch, xt.device, xt.shape[1])
+    one_minus_alpha = _time(
+        "one_minus_alpha", one_minus_alpha, batch, xt.device, xt.shape[1]
+    )
+    alpha_prime = _alpha_prime(alpha_prime, batch, xt.device, xt.shape[1])
     _inside("alpha", alpha)
     _inside("one_minus_alpha", one_minus_alpha)
     valid = _valid(attention_mask, xt)
@@ -1524,6 +1545,7 @@ def analytic_score_log_probs(
         (alpha_s, one_minus_alpha_s, alpha_t, one_minus_alpha_t, alpha_drop),
         xt.shape[0],
         xt.device,
+        xt.shape[1] if xt.dim() >= 2 else 1,
     )
     _inside("alpha_t", sched[2])
     _inside("one_minus_alpha_t", sched[3])

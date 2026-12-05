@@ -20,6 +20,7 @@ from torch import Tensor
 from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.protocols import check_capabilities
 from dlmkit.samplers.base import (
     Canvas,
     SamplerOutput,
@@ -218,7 +219,9 @@ class StepSampler:
         """Reject ``model`` before any call, as :meth:`sample` does: the
         scheduler's ``check(model)`` when it has one, then the prediction field
         the scheduler steps on, which the model's parameterization must
-        provide.
+        provide, then the capabilities the scheduler requires of the model's
+        network and process (``requires_network`` and ``requires_process``
+        when it has them; :func:`dlmkit.protocols.check_capabilities`).
 
         Raises:
             IncompatibleComponentsError: If the scheduler's check fails or the
@@ -236,6 +239,9 @@ class StepSampler:
                 f"{type(model.parameterization).__name__} provides "
                 f"{', '.join(provides) if provides else 'no field'}"
             )
+        check_capabilities(
+            scheduler, network=getattr(model, "network", None), process=model.process
+        )
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """Check that the loop can fill ``canvas`` for ``model``, without

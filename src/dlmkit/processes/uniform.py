@@ -5,7 +5,7 @@ import math
 import torch
 from torch import Tensor
 
-from dlmkit._validation import check_attention_mask, check_vocab_size
+from dlmkit._validation import check_attention_mask, check_time, check_vocab_size
 from dlmkit.functional.uniform import resample_tokens
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.registry import register
@@ -36,6 +36,9 @@ class UniformDiffusion(GenerativeProcess):
     ``alpha(1) = 0`` (``LogLinearInterpolatingSchedule(eps=0)``); with ``eps > 0``
     the two differ by at most ``eps`` in total variation per position.
 
+    Declares the capability ``"positionwise_time"``: ``corrupt`` also takes a
+    time per position, ``[B, L]``, and corrupts each position at its own time.
+
     Args:
         schedule: Gives ``alpha(t)``, the probability of keeping ``x_0``.
         vocab_size: Number of tokens ``V``, at least 2. The process holds it
@@ -49,6 +52,8 @@ class UniformDiffusion(GenerativeProcess):
             ``vocab_size`` is a ``bool`` or not an integer.
         ValueError: If ``vocab_size`` is below 2.
     """
+
+    capabilities = ("positionwise_time",)
 
     def __init__(self, schedule: InterpolatingSchedule, vocab_size: int) -> None:
         super().__init__()
@@ -74,7 +79,8 @@ class UniformDiffusion(GenerativeProcess):
 
         Args:
             x0: Clean tokens, ``[B, L]``, in ``[0, vocab_size)``.
-            t: Time, ``[B]``.
+            t: Time, ``[B]``, or ``[B, L]``: one time per position, each
+                position corrupted at its own time.
             attention_mask: ``[B, L]`` bool, True at valid positions. Invalid
                 positions are left unchanged; they consume the same random
                 numbers as valid ones, so valid positions get the same draws as
@@ -86,8 +92,10 @@ class UniformDiffusion(GenerativeProcess):
 
         Raises:
             TypeError: If ``attention_mask`` is not ``torch.bool``.
+            ValueError: If ``t`` is neither ``[B]`` nor ``[B, L]``.
         """
         check_attention_mask(attention_mask)
+        check_time(t, x0)
         xt = resample_tokens(
             x0, self.schedule.alpha(t), self.vocab_size, generator=generator
         )

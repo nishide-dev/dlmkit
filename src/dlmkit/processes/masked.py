@@ -5,7 +5,7 @@ import operator
 import torch
 from torch import Tensor
 
-from dlmkit._validation import check_attention_mask, check_vocab_size
+from dlmkit._validation import check_attention_mask, check_time, check_vocab_size
 from dlmkit.functional.masked import mask_tokens
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.registry import register
@@ -21,12 +21,17 @@ class MaskedDiffusion(GenerativeProcess):
     also ``HasInterpolatingMarginal``: its prior ``pi`` is the point mass on the
     mask token (:meth:`prior_log_probs`).
 
+    Declares the capability ``"positionwise_time"``: ``corrupt`` also takes a
+    time per position, ``[B, L]``, and corrupts each position at its own time.
+
     Args:
         schedule: Gives ``alpha(t)``, the probability that a token is unmasked.
         mask_token_id: Id of the mask token; the prior puts all mass on it.
             Any integer-like value (such as a NumPy integer) is stored as an
             ``int``.
     """
+
+    capabilities = ("positionwise_time",)
 
     def __init__(self, schedule: InterpolatingSchedule, mask_token_id: int) -> None:
         super().__init__()
@@ -45,7 +50,8 @@ class MaskedDiffusion(GenerativeProcess):
 
         Args:
             x0: Clean tokens, ``[B, L]``; must not contain the mask token.
-            t: Time, ``[B]``.
+            t: Time, ``[B]``, or ``[B, L]``: one time per position, each
+                position corrupted at its own time.
             attention_mask: ``[B, L]`` bool, True at valid positions. Invalid
                 positions are left unchanged.
             generator: Random number generator.
@@ -55,8 +61,10 @@ class MaskedDiffusion(GenerativeProcess):
 
         Raises:
             TypeError: If ``attention_mask`` is not ``torch.bool``.
+            ValueError: If ``t`` is neither ``[B]`` nor ``[B, L]``.
         """
         check_attention_mask(attention_mask)
+        check_time(t, x0)
         xt = mask_tokens(
             x0, self.schedule.alpha(t), self.mask_token_id, generator=generator
         )

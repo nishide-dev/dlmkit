@@ -17,6 +17,8 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 from transformers import initialization as init
 
+from dlmkit._time_shapes import POSITION_DTYPES
+
 INIT_STD = 0.02
 """The standard deviation of the layers drawn from ``N(0, 0.02^2)``."""
 
@@ -104,3 +106,75 @@ def bool_mask(attention_mask: Tensor | None) -> Tensor | None:
     if attention_mask is None or attention_mask.dtype == torch.bool:
         return attention_mask
     return attention_mask != 0
+
+
+def checked_attention_mask(
+    mask: Tensor | None, shape: tuple[int, ...]
+) -> Tensor | None:
+    """The attention mask as booleans, after checking its shape and values: a
+    padding mask ``[B, L]`` or a structured mask ``[B, 1, L, L]`` for tokens
+    of shape ``[B, L]``, holding booleans or the values 0 and 1 only.
+
+    Raises:
+        ValueError: For another shape or other values (an additive mask).
+    """
+    if mask is None:
+        return None
+    batch, length = int(shape[0]), int(shape[1])
+    if tuple(mask.shape) not in ((batch, length), (batch, 1, length, length)):
+        raise ValueError(
+            f"attention_mask has the shape [B, L] (padding) or [B, 1, L, L] "
+            f"(structured) with B = {batch}, L = {length}; got {tuple(mask.shape)}"
+        )
+    if mask.dtype != torch.bool:
+        if mask.is_complex() or not bool(((mask == 0) | (mask == 1)).all()):
+            raise ValueError(
+                "attention_mask holds booleans, or the values 0 and 1 only "
+                "(1 where attention is allowed); additive masks are not accepted"
+            )
+        mask = mask != 0
+    return mask
+
+
+def checked_position_ids(
+    position_ids: Tensor | None, shape: tuple[int, ...]
+) -> Tensor | None:
+    """The position ids as ``[B, L]``, after checking that they are integers of
+    shape ``[B, L]`` or ``[1, L]`` for tokens of shape ``[B, L]``.
+
+    Raises:
+        ValueError: For another shape or a dtype that is not an integer one.
+    """
+    if position_ids is None:
+        return None
+    batch, length = int(shape[0]), int(shape[1])
+    if position_ids.dtype not in POSITION_DTYPES:
+        raise ValueError(
+            "position_ids must be an integer tensor (int8, int16, int32, int64 or "
+            f"uint8), got {position_ids.dtype}"
+        )
+    if position_ids.dim() != 2 or tuple(position_ids.shape) not in (
+        (batch, length),
+        (1, length),
+    ):
+        raise ValueError(
+            f"position_ids has the shape [B, L] or [1, L] with B = {batch}, "
+            f"L = {length}; got {tuple(position_ids.shape)}"
+        )
+    return position_ids.expand(batch, length)
+
+
+def rotary_angles(position_ids: Tensor, inv_freq: Tensor) -> Tensor:
+    """``position * inv_freq`` in float32 for the positions ``[B, L]``, as
+    ``[B, 1, L, d/2]`` (broadcasting over the heads)."""
+    return (position_ids.to(torch.float32)[..., None] * inv_freq)[:, None]
+
+
+def network_mask(mask: Tensor | None, shape: tuple[int, ...]) -> Tensor | None:
+    """The attention mask of a network that takes structured masks, as
+    booleans: a ``[B, L]`` validity mask is converted as before
+    (:func:`bool_mask`, unchecked), any other mask is checked as a structured
+    one (:func:`checked_attention_mask`)."""
+    if mask is None or mask.dim() == 2:
+        return bool_mask(mask)
+    return checked_attention_mask(mask, shape)

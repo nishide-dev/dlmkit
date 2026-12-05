@@ -12,6 +12,13 @@ from transformers import AutoModel, PreTrainedModel
 from transformers.utils import ModelOutput
 
 from dlmkit._optional import import_optional
+from dlmkit._time_shapes import (
+    PER_POSITION,
+    PER_ROW,
+    SINGLE,
+    classify_time,
+    layout_of,
+)
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
@@ -21,9 +28,15 @@ from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
-from dlmkit.protocols import HasInterpolatingMarginal, check_components, unsatisfied
+from dlmkit.protocols import (
+    HasInterpolatingMarginal,
+    _effective_capabilities,
+    check_capabilities,
+    check_components,
+    unsatisfied,
+)
 from dlmkit.registry import from_config, to_config
-from dlmkit.types import DiffusionState, Prediction
+from dlmkit.types import DiffusionState, Prediction, _check_layout
 
 from .configuration_diffusion_language_model import (
     COMPONENTS,
@@ -82,6 +95,80 @@ def _total_noise(process: object, t: Tensor) -> tuple[Tensor, Tensor]:
     return value, value.float()
 
 
+# The state fields that reach only a network declaring the capability of the
+# same name.
+_LAYOUT_FIELDS = ("attention_structure", "position_ids")
+
+# The network arguments that predict fills itself; a network's `state_inputs`
+# may not map a state field to one of them, which would replace the checked
+# state, time, mask or positions.
+_RESERVED_NETWORK_ARGUMENTS = (
+    "input_ids",
+    "latents",
+    "timestep",
+    "attention_mask",
+    "position_ids",
+)
+
+
+def _check_state_inputs(network: nn.Module) -> None:
+    """Refuse a network whose ``state_inputs`` maps a field to an argument
+    that ``predict`` fills itself."""
+    taken = sorted(
+        set(getattr(network, "state_inputs", {})) & set(_RESERVED_NETWORK_ARGUMENTS)
+    )
+    if taken:
+        raise IncompatibleComponentsError(
+            f"{type(network).__name__}.state_inputs maps state fields to "
+            f"{', '.join(taken)}, which the model fills itself from the state "
+            f"({', '.join(_RESERVED_NETWORK_ARGUMENTS)}); name the network's "
+            "argument differently"
+        )
+
+
+def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
+    """Refuse a state whose structure, position ids or time per position the
+    network does not declare on its class (read only when the state has one
+    of them)."""
+    wanted = [field for field in _LAYOUT_FIELDS if getattr(state, field) is not None]
+    if (
+        isinstance(state.t, Tensor)
+        and classify_time("t", state.t, *layout_of(state.x))[0] == PER_POSITION
+    ):
+        wanted.append("positionwise_time")
+    if not wanted:
+        return
+    declaration, why = _effective_capabilities(network, "forward")
+    if not isinstance(declaration, tuple) or not all(
+        isinstance(name, str) for name in declaration
+    ):
+        raise TypeError(
+            f"{type(network).__name__}.capabilities must be a tuple of capability "
+            f"names, got {declaration!r}"
+        )
+    needed = [name for name in wanted if name not in declaration]
+    if needed:
+        raise IncompatibleComponentsError(
+            f"the state needs a network with {', '.join(needed)}, but "
+            f"{type(network).__name__} declares "
+            f"{', '.join(declaration) if declaration else 'none'} in its "
+            f"capabilities. {why}".rstrip()
+        )
+
+
+def _structured_mask(structure: Tensor, valid: Tensor | None, batch: int) -> Tensor:
+    """The network's ``[B, 1, L, L]`` boolean mask: the structure, with the
+    padded keys hidden, and every query allowed its own key."""
+    length = structure.shape[-1]
+    diagonal = torch.eye(length, dtype=torch.bool, device=structure.device)
+    if valid is None and bool(structure.diagonal(dim1=-2, dim2=-1).all()):
+        return structure.expand(batch, 1, length, length)
+    allowed = structure.expand(batch, 1, length, length)
+    if valid is not None:
+        allowed = allowed & valid[:, None, None, :]
+    return allowed | diagonal
+
+
 def check_assembly(
     *,
     network: nn.Module,
@@ -101,7 +188,11 @@ def check_assembly(
     ``vocab_size`` equals the process's and contains its ``mask_token_id``,
     and the network's ``embedding_dim`` equals the representation's; last,
     the network and the objective read and build the same ``state_type``
-    (when either has one).
+    (when either has one); that the network's ``state_inputs`` maps no field
+    to an argument the model fills itself (``input_ids``, ``latents``,
+    ``timestep``, ``attention_mask``, ``position_ids``); last, the
+    capabilities the objective requires of the network and the process
+    (:func:`dlmkit.protocols.check_capabilities`).
 
     Raises:
         IncompatibleComponentsError: If the parts do not fit.
@@ -166,6 +257,8 @@ def check_assembly(
             f"{type(objective).__name__} builds {objective_state.__name__}; they "
             "must be the same class"
         )
+    _check_state_inputs(network)
+    check_capabilities(objective, network=network, process=process)
 
 
 class DiffusionLanguageModel(OwnNamesOnSave):
@@ -552,12 +645,34 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         state itself. Every field that the parameterization lists in
         ``provides`` is filled.
 
+        The optional layout of the state reaches the network only when the
+        state has it, and only a network that declares it in
+        ``capabilities``:
+
+        - ``state.attention_structure``: the network's ``attention_mask`` is
+          then the ``[B, 1, L, L]`` boolean mask ``structure & valid_key``
+          (``valid_key`` from ``state.attention_mask``, when there is one),
+          in which every query may also attend to its own key, so that no
+          row is empty (the output at an invalid position stays
+          unspecified). Without padding and with a structure that already
+          allows the diagonal, it is a view of the structure.
+        - ``state.position_ids``: passed as ``position_ids``, ``[B, L]``.
+        - A time per position (``state.t`` ``[B, L]``): passed as
+          ``timestep`` (or its total noise, of the same shape).
+
+        A state without them gives the network exactly the call it had
+        before these fields existed.
+
         Raises:
             TypeError: If the state is not of the class the network reads.
             ValueError: If the total noise is not finite at a time of
                 ``state.t``.
             IncompatibleComponentsError: If the parameterization returned a
-                prediction without a field it declares.
+                prediction without a field it declares, or the state has a
+                structure, position ids or a time per position that the
+                network does not declare (an objective or sampler that builds
+                such states declares ``requires_network``, and is refused
+                when the model is assembled or sampling starts).
         """
         network = self.network
         state_type = getattr(network, "state_type", DiffusionState)
@@ -566,20 +681,47 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 f"{type(network).__name__} reads {state_type.__name__}, got "
                 f"{type(state).__name__}"
             )
-        time = state.t
+        # Also here, not only when the state is built: a subclass whose
+        # __post_init__ does not call the base's skips the check there.
+        _check_layout(state)
+        _check_state_inputs(network)
+        _check_layout_capabilities(network, state)
+        # A 0-dimensional or [1] time and one per position reach the network
+        # as given (the call they always had); a single time of higher rank
+        # as [1]; one per row with singleton dimensions ([B, 1]) as [B].
+        if isinstance(state.t, Tensor):
+            kind, normal = classify_time("t", state.t, *layout_of(state.x))
+        else:
+            # A Python number is a single time, passed as it is.
+            kind, normal = SINGLE, state.t
+        time = (
+            normal
+            if kind == PER_ROW
+            or (isinstance(state.t, Tensor) and state.t.dim() > 1 and kind == SINGLE)
+            else state.t
+        )
         if self.config.time_input == "total_noise":
-            value, rounded = _total_noise(self.process, state.t)
+            value, rounded = _total_noise(self.process, time)
             bad = ~(torch.isfinite(value) & torch.isfinite(rounded))
             if bool(bad.any()):
-                i = int(bad.nonzero()[0, 0])
+                i = tuple(bad.nonzero()[0].tolist())
                 raise ValueError(
-                    f"the total noise is not finite at t[{i}] = {state.t[i].item()}"
+                    f"the total noise is not finite at t[{', '.join(map(str, i))}] "
+                    f"= {time[i].item()}"
                 )
             time = rounded
         inputs: dict[str, Any] = {
             "timestep": time,
             "attention_mask": state.attention_mask,
         }
+        if state.attention_structure is not None:
+            inputs["attention_mask"] = _structured_mask(
+                state.attention_structure, state.attention_mask, state.x.shape[0]
+            )
+        if state.position_ids is not None:
+            inputs["position_ids"] = state.position_ids.expand(
+                state.x.shape[0], state.x.shape[1]
+            )
         if getattr(network, "reads_tokens", True):
             inputs["input_ids"] = state.x
         else:

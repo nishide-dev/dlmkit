@@ -6,6 +6,7 @@ from typing import cast
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import against, layout_of, read_times
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
@@ -98,7 +99,11 @@ class LogScoreParameterization(Parameterization):
                 # `requires` guarantees the protocol; the cast is for the
                 # type checker.
                 marginal = cast(HasInterpolatingMarginal, process)
-                score = score + self._scale(state.t, marginal, size)[:, None, None]
+                # The time-shape rule (docs/architecture.md): a single time,
+                # one per row or one per position.
+                _, read = read_times({"t": state.t}, *layout_of(xt))
+                scale = self._scale(read["t"], marginal, size)
+                score = score + against(scale, score)
             states = torch.arange(size, device=xt.device)
             at_xt = xt[..., None] == states
             score = torch.where(at_xt, 0.0, score)
@@ -107,15 +112,17 @@ class LogScoreParameterization(Parameterization):
 
     @staticmethod
     def _scale(t: Tensor, process: HasInterpolatingMarginal, size: int) -> Tensor:
-        """``c_t = log alpha_t - log(1 - alpha_t) - log(V - 1)``, as float32 ``[B]``."""
+        """``c_t = log alpha_t - log(1 - alpha_t) - log(V - 1)``, as float32,
+        of the shape of ``t`` (``[B]`` or ``[B, L]``)."""
         t64 = t.double()
         alpha = process.schedule.alpha(t64)
         one_minus_alpha = process.schedule.one_minus_alpha(t64)
         zero = (alpha == 0) | (one_minus_alpha == 0)
         if bool(zero.any()):
-            i = int(zero.nonzero()[0, 0])
+            i = tuple(zero.nonzero()[0].tolist())
+            where = ", ".join(map(str, i))
             raise ValueError(
-                f"scale_by_noise needs 0 < alpha_t < 1, but at t[{i}] = "
+                f"scale_by_noise needs 0 < alpha_t < 1, but at t[{where}] = "
                 f"{t64[i].item()} alpha_t = {alpha[i].item()} and 1 - alpha_t = "
                 f"{one_minus_alpha[i].item()}"
             )

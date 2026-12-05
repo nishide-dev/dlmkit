@@ -8,6 +8,7 @@ functions from the module that defines them.
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import against, layout_of, read_times
 from dlmkit._validation import check_vocab_size
 
 __all__ = [
@@ -37,7 +38,8 @@ def resample_tokens(
 
     Args:
         x0: Clean tokens, ``[B, L]`` long, in ``[0, V)`` (not checked).
-        keep_prob: Probability of keeping a token, ``[B]``.
+        keep_prob: Probability of keeping a token, ``[B]`` (one per row) or
+            ``[B, L]`` (one per position); the draws are the same either way.
         vocab_size: Number of tokens ``V``, at least 2. Read with
             ``operator.index``.
         generator: Random number generator.
@@ -47,10 +49,13 @@ def resample_tokens(
 
     Raises:
         TypeError: If ``vocab_size`` is a ``bool`` or not an integer.
-        ValueError: If ``vocab_size`` is below 2.
+        ValueError: If ``vocab_size`` is below 2, or ``keep_prob`` has
+            another shape.
     """
     size = check_vocab_size(vocab_size)
+    _, read = read_times({"keep_prob": keep_prob}, *layout_of(x0))
+    keep_prob = against(read["keep_prob"], x0)
     u = torch.rand(x0.shape, generator=generator, device=x0.device)
     noise = torch.randint(0, size, x0.shape, generator=generator, device=x0.device)
-    keep = u < keep_prob.unsqueeze(-1)
+    keep = u < keep_prob
     return torch.where(keep, x0, noise)

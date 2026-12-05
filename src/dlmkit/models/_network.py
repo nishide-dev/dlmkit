@@ -72,6 +72,17 @@ class DiffusionNetwork(PreTrainedModel):
       the objective must build the same class.
     - ``state_inputs``: the keyword arguments that come from fields of such a
       state, as ``{argument: field}``.
+    - ``capabilities``: what the call takes beyond the above, as names of
+      :data:`dlmkit.protocols.NETWORK_CAPABILITIES`. ``"attention_structure"``:
+      ``attention_mask`` may also be ``[B, 1, L, L]`` boolean (True where the
+      query may attend to the key), applied as given;
+      ``"position_ids"``: a keyword ``position_ids`` (``[B, L]`` integers),
+      the positions to encode; ``"positionwise_time"``: ``timestep`` may be
+      ``[B, L]``, one time per position. An objective or sampler that needs
+      one lists it in ``requires_network``, and the model refuses a network
+      that does not declare it when it is assembled (or sampling starts).
+      The model passes a structure and position ids only to a network that
+      declares them, and only when the state has them.
 
     Initialisation: ``_init_weights`` calls each module's
     ``reset_parameters``, which holds the rule of that layer (see
@@ -84,6 +95,9 @@ class DiffusionNetwork(PreTrainedModel):
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
+    # Annotation only: no attribute on the base, so a subclass from before
+    # 0.2.0 may still use the name; no declaration means no capabilities.
+    capabilities: tuple[str, ...]
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
@@ -150,9 +164,24 @@ class BackboneNetwork(DiffusionNetwork):
         """The token embedding, or the projection of a continuous state."""
         return self.embedding if self.reads_tokens else self.in_proj
 
-    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:
-        """Embed or project ``state``, run the backbone and project out."""
+    def run_ends(
+        self,
+        state: Tensor,
+        time: Tensor,
+        mask: Tensor | None,
+        position_ids: Tensor | None = None,
+    ) -> Tensor:
+        """Embed or project ``state``, run the backbone and project out.
+
+        ``mask`` is a ``[B, L]`` validity mask or a ``[B, 1, L, L]`` structured
+        mask (booleans), and ``position_ids`` ``[B, L]`` or ``None``. The
+        backbone is called as ``backbone(h, time, mask)`` without position
+        ids, as before they existed (so a backbone written for that call keeps
+        working), and as ``backbone(h, time, mask, position_ids)`` with them.
+        """
+        extra = () if position_ids is None else (position_ids,)
         if self.reads_tokens:
-            return self.head(self.backbone(self.embedding(state), time, mask))
+            h = self.embedding(state)
+            return self.head(self.backbone(h, time, mask, *extra))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
-        return self.out_proj(self.backbone(h, time, mask))
+        return self.out_proj(self.backbone(h, time, mask, *extra))

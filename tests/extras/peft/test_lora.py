@@ -121,3 +121,29 @@ def test_explicit_target_modules_name_the_networks_layers(target: list[str]) -> 
         if hasattr(module, "lora_A")
     }
     assert wrapped == set(target)
+
+
+def test_capabilities_are_read_from_the_network_peft_leaves_in_place(
+    tmp_path: Path,
+) -> None:
+    # PEFT wraps the whole composed model and replaces layers inside the
+    # network, not the network itself, so its class-level declaration holds.
+    from dlmkit.protocols import check_capabilities
+    from dlmkit.types import DiffusionState
+
+    class NeedsStructure:
+        requires_network = ("attention_structure", "position_ids")
+
+    model = get_peft_model(base(tmp_path), lora())
+    inner = model.get_base_model()
+    assert isinstance(inner, DiffusionLanguageModel)
+    check_capabilities(NeedsStructure(), network=inner.network, process=inner.process)
+    block = torch.arange(10) // 5
+    state = DiffusionState(
+        x=batch(),
+        t=torch.full((4,), 0.5),
+        attention_structure=(block[None, :] <= block[:, None])[None, None],
+        position_ids=torch.arange(10)[None],
+    )
+    with torch.no_grad():
+        assert inner.predict(state).log_probs is not None

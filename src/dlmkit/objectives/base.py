@@ -69,11 +69,29 @@ class Objective(Component, nn.Module, ABC):
             satisfy; a model without a representation fails them.
         requires_prediction: Fields of ``Prediction`` the parameterization must
             fill, as declared in its ``provides``.
+        requires_network: Capabilities the network must declare in its
+            ``capabilities`` (names of
+            :data:`dlmkit.protocols.NETWORK_CAPABILITIES`): an objective
+            that builds states with an ``attention_structure``,
+            ``position_ids`` or a time per position lists
+            ``"attention_structure"``, ``"position_ids"`` or
+            ``"positionwise_time"``.
+        requires_process: Capabilities the process must declare (names of
+            :data:`dlmkit.protocols.PROCESS_CAPABILITIES`): an objective that
+            corrupts with a time per position lists ``"positionwise_time"``.
+
+    The model checks the last two with
+    :func:`dlmkit.protocols.check_capabilities` when it is assembled and
+    whenever a component is replaced, after :meth:`check`.
     """
 
     requires: tuple[type, ...] = ()
     requires_representation: tuple[type, ...] = ()
     requires_prediction: tuple[str, ...] = ()
+    # Annotations only: no attributes on the base (absent means nothing is
+    # required), so a subclass from before 0.2.0 may still use the names.
+    requires_network: tuple[str, ...]
+    requires_process: tuple[str, ...]
 
     def check(
         self, *, process: object, representation: object, parameterization: object

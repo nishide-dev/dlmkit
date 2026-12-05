@@ -10,9 +10,11 @@ bidirectionally, so the port runs transformers' own ``Ministral3Model`` with
   publishers' diffusion-mode call on a sequence without a cache;
 - a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
   key) is given to the attention as an additive bias, with the positions
-  ``0 .. L - 1``; it needs the SDPA or eager attention. A causal prefix
+  ``0 .. L - 1`` unless ``position_ids`` are given; it needs the SDPA or
+  eager attention. A causal prefix
   followed by a block that attends to every position is what the
   publishers' block decoding computes with a cache of the prefix;
+- ``position_ids`` from the caller are used as given;
 - a padding mask ``[B, L]`` hides the padded keys, and the positions are
   counted from each row's first valid token, so that a left-padded row gives
   the outputs of the sequence alone. The publishers' diffusion mode ignores
@@ -35,34 +37,13 @@ from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3PreTrainedModel,
 )
 
+from dlmkit.models._layers import checked_attention_mask, checked_position_ids
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronDiffusionConfig,
 )
 from dlmkit.types import DiffusionState
-
-
-def _checked_mask(mask: Tensor | None, shape: tuple[int, ...]) -> Tensor | None:
-    """The mask as booleans, after checking its shape and values: a padding
-    mask ``[B, L]`` or a structured mask ``[B, 1, L, L]`` for tokens of shape
-    ``[B, L]``, with the values 0 and 1 only (or booleans)."""
-    if mask is None:
-        return None
-    batch, length = shape
-    if tuple(mask.shape) not in ((batch, length), (batch, 1, length, length)):
-        raise ValueError(
-            f"attention_mask has the shape [B, L] (padding) or [B, 1, L, L] "
-            f"(structured) with B = {batch}, L = {length}; got {tuple(mask.shape)}"
-        )
-    if mask.dtype != torch.bool:
-        if mask.is_complex() or not bool(((mask == 0) | (mask == 1)).all()):
-            raise ValueError(
-                "attention_mask holds booleans, or the values 0 and 1 only "
-                "(1 where attention is allowed); additive masks are not accepted"
-            )
-        mask = mask != 0
-    return mask
 
 
 class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
@@ -88,6 +69,12 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     reads_time = False
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
+    # The time is not read, so a time per position is accepted (and ignored).
+    capabilities: tuple[str, ...] = (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+    )
 
     def __init__(self, config: NemotronDiffusionConfig) -> None:
         super().__init__(config)
@@ -127,6 +114,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
+        position_ids: Tensor | None = None,
     ) -> NetworkOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``; the
         output at position ``i`` is the prediction for position ``i``.
@@ -145,21 +133,31 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
                 a row that allows none is undefined, as with transformers'
                 own additive masks.
             latents: Not accepted (the network reads tokens).
+            position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
+                integers of at least 0 (the query scaling of Ministral 3 takes
+                their log), used as given (also with padding, where they replace
+                the count from each row's first valid token). ``None`` keeps
+                the network's own positions.
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, the
-                mask has another shape or other values, or a structured mask
-                is given to another attention implementation.
+                mask has another shape or other values, a structured mask
+                is given to another attention implementation, or the position
+                ids have another shape or dtype.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
-        mask = _checked_mask(attention_mask, tokens.shape)
-        positions = None
+        mask = checked_attention_mask(attention_mask, tokens.shape)
+        positions = checked_position_ids(position_ids, tokens.shape)
+        if positions is not None and bool((positions < 0).any()):
+            # Ministral 3's query scaling takes the log of the position, which
+            # is not defined below 0.
+            raise ValueError("position_ids must be at least 0 for this network")
         if mask is not None and mask.dim() == 4:
             mask = self._structured_bias(mask)
         elif mask is not None and bool(mask.all()):
             mask = None
-        elif mask is not None:
+        elif mask is not None and positions is None:
             # Valid tokens count 0, 1, ... from the row's first valid token,
             # as if the padding were absent; padding counts 0.
             positions = (mask.long().cumsum(-1) - 1).clamp(min=0)

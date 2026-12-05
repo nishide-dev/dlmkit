@@ -13,6 +13,13 @@ from torch import Tensor
 
 from dlmkit import _devices
 from dlmkit._dtypes import to_module_input
+from dlmkit._time_shapes import (
+    PER_ROW_KINDS,
+    against,
+    infer_layout,
+    layout_of,
+    read_times,
+)
 from dlmkit._validation import nonnegative_finite, positive_int
 
 __all__ = [
@@ -51,8 +58,9 @@ def gaussian_corrupt(
 
     Args:
         x0: Clean states, ``[B, ...]``.
-        alpha: Scale of the data, ``[B]``.
-        sigma: Standard deviation of the noise, ``[B]``.
+        alpha: Scale of the data, ``[B]`` (one per row) or ``[B, L]`` (one
+            per position).
+        sigma: Standard deviation of the noise, of the shape of ``alpha``.
         generator: Random number generator.
 
     Returns:
@@ -65,8 +73,12 @@ def gaussian_corrupt(
         float64 ``x0`` keeps the promoted dtype (float64 coefficients give a
         float64 ``x_t``).
     """
+    # The shapes are checked before the noise is drawn, so a refused call
+    # leaves the generator as it was.
+    _, read = read_times({"alpha": alpha, "sigma": sigma}, *layout_of(x0))
+    alpha_, sigma_ = against(read["alpha"], x0), against(read["sigma"], x0)
     noise = torch.randn(x0.shape, generator=generator, device=x0.device, dtype=x0.dtype)
-    xt = _per_sequence(alpha, x0) * x0 + _per_sequence(sigma, x0) * noise
+    xt = alpha_ * x0 + sigma_ * noise
     return to_module_input(xt, x0.dtype), noise
 
 
@@ -124,7 +136,25 @@ def gaussian_posterior(
 
     Returns:
         ``(mean, std)``: ``mean`` shaped like ``xt``, ``std`` ``[B, 1, ..., 1]``.
+
+    Raises:
+        ValueError: If a schedule value is not one per row (``[B]`` or a
+            single value); a time per position is not taken.
     """
+    _, read = read_times(
+        {
+            "alpha_s": alpha_s,
+            "sigma_s": sigma_s,
+            "alpha_t": alpha_t,
+            "sigma_t": sigma_t,
+        },
+        *layout_of(xt),
+        accept=PER_ROW_KINDS,
+        function="gaussian_posterior",
+    )
+    alpha_s, sigma_s, alpha_t, sigma_t = (
+        read[name] for name in ("alpha_s", "sigma_s", "alpha_t", "sigma_t")
+    )
     alpha_s, sigma_s = _per_sequence(alpha_s, xt), _per_sequence(sigma_s, xt)
     alpha_t, sigma_t = _per_sequence(alpha_t, xt), _per_sequence(sigma_t, xt)
     alpha_ts = alpha_t / alpha_s
@@ -159,15 +189,19 @@ def _states(x0: object, xt: object, first: str = "x0") -> tuple[Tensor, Tensor]:
     return x0, xt
 
 
+def _row_values(name: str, value: Tensor, states: Tensor) -> Tensor:
+    """``value`` as ``[B]``: a single value or one per row, read by the time-shape
+    rule (``docs/architecture.md``); one per position is refused."""
+    _, read = read_times({name: value}, *layout_of(states), accept=PER_ROW_KINDS)
+    return read[name].expand(states.shape[0])
+
+
 def _quantity(name: str, value: object, xt: Tensor) -> Tensor:
     if not isinstance(value, Tensor):
         raise TypeError(f"{name} must be a tensor, got {type(value).__name__}")
     if not value.is_floating_point():
         raise TypeError(f"{name} must be floating point, got {value.dtype}")
-    if value.shape != (xt.shape[0],):
-        raise ValueError(
-            f"{name} must be [B] = [{xt.shape[0]}], got {tuple(value.shape)}"
-        )
+    value = _row_values(name, value, xt)
     if value.device != xt.device:
         raise ValueError(f"{name} is on {value.device}, but xt is on {xt.device}")
     quantity = value.to(xt.dtype)
@@ -331,15 +365,18 @@ def velocity_loss_weight(
             raise TypeError(f"{name} must be a tensor, got {type(value).__name__}")
         if not value.is_floating_point():
             raise TypeError(f"{name} must be floating point, got {value.dtype}")
-        if value.dim() != 1 or value.shape != alpha.shape:
-            raise ValueError(
-                f"{name} must be [B] like alpha {tuple(alpha.shape)}, got "
-                f"{tuple(value.shape)}"
-            )
         if value.device != alpha.device:
             raise ValueError(
                 f"{name} is on {value.device}, but alpha is on {alpha.device}"
             )
+    # Each a single value or one per row, by the time-shape rule
+    # (docs/architecture.md); all as [B].
+    batch, length = infer_layout(values)
+    _, read = read_times(
+        values, batch, length, accept=PER_ROW_KINDS, function="velocity_loss_weight"
+    )
+    values = {name: value.expand(batch) for name, value in read.items()}
+    alpha, sigma, alpha_prime, sigma_prime = values.values()
     dtype = torch.promote_types(
         torch.promote_types(alpha.dtype, sigma.dtype),
         torch.promote_types(alpha_prime.dtype, sigma_prime.dtype),
@@ -390,10 +427,7 @@ def _per_row(name: str, value: object, states: Tensor) -> Tensor:
         raise TypeError(f"{name} must be a tensor, got {type(value).__name__}")
     if not value.is_floating_point():
         raise TypeError(f"{name} must be floating point, got {value.dtype}")
-    if value.shape != (states.shape[0],):
-        raise ValueError(
-            f"{name} must be [B] = [{states.shape[0]}], got {tuple(value.shape)}"
-        )
+    value = _row_values(name, value, states)
     if value.device != states.device:
         raise ValueError(
             f"{name} is on {value.device}, but the states are on {states.device}"
