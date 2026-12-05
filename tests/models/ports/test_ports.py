@@ -793,6 +793,7 @@ def test_without_weights_the_checked_revision_is_downloaded(
     monkeypatch.setattr(
         _published, "_resolve_revision", lambda source, options: options.get("revision")
     )
+    monkeypatch.setattr(_published, "_is_adapter", lambda source, options: False)
     for name, spec in PORTS.items():
         with pytest.raises(Stop):
             load_published(name, token="x")
