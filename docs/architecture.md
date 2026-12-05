@@ -616,7 +616,7 @@ print(tokenizer.decode(out[0, prompt.shape[1] :], skip_special_tokens=True))
 
 ### 移植の足し方
 
-1. 配布元のネットワークのコードと設定を読み(写さない)、層の構成、数値の精度(正規化、RoPE、注意のマスク、計算の核)、名前、出力の位置の約束を書き出す。読んだもの(リビジョンとライセンス)を、メンテナーの記録に残す(扱いの方針は `docs/licensing.md`)。
+1. 配布元のネットワークのコードと設定を読み(取り込めるかどうかは `docs/licensing.md` の方針による)、層の構成、数値の精度(正規化、RoPE、注意のマスク、計算の核)、名前、出力の位置の約束を書き出す。読んだもの(リビジョンとライセンス)を、メンテナーの記録に残す(扱いの方針は `docs/licensing.md`)。
 2. transformers 本体のクラスで同じ数値になるなら、それを使う(Dream)。ならなければ、本体の部品で組める範囲を使って小さな子クラスを書く(LLaDA)。数値の約束は設定の欄にする。ネットワークの呼び方(3 節)を持たせ、`save_pretrained` が自分の名前で書くようにする(`OwnNamesOnSave`)。
 3. 公開の `config.json` を設定に写す関数と、名前の付け替えを `dlmkit.models.conversion` に書き、`PORTS` に名前、リポジトリ、リビジョン、トークナイザーのクラスを足す。プリセットを `dlmkit.models.presets` に足す。
 4. 配布元のロジットの参照を `generate_references.py` で作り(配布元の固定した環境、オフライン、認証情報なし)、印 `published_ports` のテストと、小さな乱数の設定の CI のテストを足す。
