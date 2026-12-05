@@ -12,7 +12,13 @@ from transformers import AutoModel, PreTrainedModel
 from transformers.utils import ModelOutput
 
 from dlmkit._optional import import_optional
-from dlmkit._time_shapes import PER_POSITION, PER_ROW, classify_time, layout_of
+from dlmkit._time_shapes import (
+    PER_POSITION,
+    PER_ROW,
+    SINGLE,
+    classify_time,
+    layout_of,
+)
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
@@ -24,9 +30,9 @@ from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
     HasInterpolatingMarginal,
+    _effective_capabilities,
     check_capabilities,
     check_components,
-    effective_capabilities,
     unsatisfied,
 )
 from dlmkit.registry import from_config, to_config
@@ -123,20 +129,25 @@ def _check_state_inputs(network: nn.Module) -> None:
 def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
     """Refuse a state whose structure, position ids or time per position the
     network does not declare in ``capabilities``."""
-    declared = effective_capabilities(network, "forward")
+    declaration, why = _effective_capabilities(network, "forward")
+    declared = tuple(declaration)  # ty: ignore[invalid-argument-type] - a tuple of names, checked at assembly
     needed = [
         field
         for field in _LAYOUT_FIELDS
         if getattr(state, field) is not None and field not in declared
     ]
-    kind, _ = classify_time("t", state.t, *layout_of(state.x))
-    if kind == PER_POSITION and "positionwise_time" not in declared:
+    per_position = (
+        isinstance(state.t, Tensor)
+        and classify_time("t", state.t, *layout_of(state.x))[0] == PER_POSITION
+    )
+    if per_position and "positionwise_time" not in declared:
         needed.append("positionwise_time")
     if needed:
         raise IncompatibleComponentsError(
             f"the state needs a network with {', '.join(needed)}, but "
             f"{type(network).__name__} declares "
-            f"{', '.join(declared) if declared else 'none'} in its capabilities"
+            f"{', '.join(declared) if declared else 'none'} in its capabilities. "
+            f"{why}".rstrip()
         )
 
 
@@ -673,10 +684,15 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         # A 0-dimensional or [1] time and one per position reach the network
         # as given (the call they always had); a single time of higher rank
         # as [1]; one per row with singleton dimensions ([B, 1]) as [B].
-        kind, normal = classify_time("t", state.t, *layout_of(state.x))
+        if isinstance(state.t, Tensor):
+            kind, normal = classify_time("t", state.t, *layout_of(state.x))
+        else:
+            # A Python number is a single time, passed as it is.
+            kind, normal = SINGLE, state.t
         time = (
             normal
-            if kind == PER_ROW or (state.t.dim() > 1 and kind != PER_POSITION)
+            if kind == PER_ROW
+            or (isinstance(state.t, Tensor) and state.t.dim() > 1 and kind == SINGLE)
             else state.t
         )
         if self.config.time_input == "total_noise":

@@ -29,8 +29,8 @@ from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model im
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.protocols import (
     NETWORK_CAPABILITIES,
+    _effective_capabilities,
     check_capabilities,
-    effective_capabilities,
 )
 from dlmkit.schedules import CosineGaussianSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
@@ -547,8 +547,10 @@ def test_a_time_per_row_with_singleton_dimensions_is_not_positionwise() -> None:
     # A [B, 1] time is one time per row: it needs no capability, as it did
     # not before the capabilities existed, and reaches the network as [B].
     model = DiffusionLanguageModel(llada_config(network=_llada())).eval()
-    # A network that ignores the time and declares nothing.
-    model.network.capabilities = ()
+    # A network that ignores the time and declares nothing (on its class).
+    model.network.__class__ = type(
+        "LLaDAWithoutCapabilities", (type(model.network),), {"capabilities": ()}
+    )
     tokens = _tokens()
     per_row = _logits(model, DiffusionState(x=tokens, t=_times()))
     column = _logits(model, DiffusionState(x=tokens, t=_times()[:, None]))
@@ -597,6 +599,10 @@ def test_single_times_reach_the_network_as_before(name: str) -> None:
 
 
 # --- capabilities of subclasses that override the implementing method ------------
+
+
+def _capabilities_of(component: object, method: str) -> object:
+    return _effective_capabilities(component, method)[0]
 
 
 class _OldMaskedDiffusion(MaskedDiffusion):
@@ -688,19 +694,19 @@ def test_a_subclass_that_overrides_the_method_inherits_no_capability() -> None:
         ),
     ]
     for built_in, old in pairs:
-        assert effective_capabilities(built_in, "corrupt") == ("positionwise_time",)
-        assert effective_capabilities(old, "corrupt") == ()
+        assert _capabilities_of(built_in, "corrupt") == ("positionwise_time",)
+        assert _capabilities_of(old, "corrupt") == ()
     redeclared = _RedeclaredMaskedDiffusion(schedule, MASK)
-    assert effective_capabilities(redeclared, "corrupt") == ("positionwise_time",)
+    assert _capabilities_of(redeclared, "corrupt") == ("positionwise_time",)
     ddit, transformer = _ddit(), _transformer()
-    assert effective_capabilities(ddit, "forward") == NETWORK_CAPABILITIES
-    assert effective_capabilities(_OldDDiT(ddit.config), "forward") == ()
-    assert effective_capabilities(_OldTransformer(transformer.config), "forward") == ()
-    assert effective_capabilities(_RedeclaredDDiT(ddit.config), "forward") == (
+    assert _capabilities_of(ddit, "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(_OldDDiT(ddit.config), "forward") == ()
+    assert _capabilities_of(_OldTransformer(transformer.config), "forward") == ()
+    assert _capabilities_of(_RedeclaredDDiT(ddit.config), "forward") == (
         "attention_structure",
         "position_ids",
     )
-    assert effective_capabilities(_ddit(time_conditioning=True), "forward") == (
+    assert _capabilities_of(_ddit(time_conditioning=True), "forward") == (
         "attention_structure",
         "position_ids",
     )
@@ -730,3 +736,180 @@ def test_assembly_refuses_an_old_subclass_only_for_a_capability() -> None:
         network=_RedeclaredDDiT(_ddit().config),
         process=_RedeclaredMaskedDiffusion(LogLinearInterpolatingSchedule(), MASK),
     )
+
+
+# --- the class-level capability rule (fail closed) --------------------------------
+
+
+class _ForwardMixin:
+    """An unrelated mixin that overrides forward (and ignores the new inputs)."""
+
+    def forward(self, *args: Any, **kwargs: Any) -> Any:
+        kwargs.pop("position_ids", None)
+        return super().forward(*args, **kwargs)  # ty: ignore[missing-attribute] - a mixin
+
+
+class _CorruptMixin:
+    def corrupt(self, *args: Any, **kwargs: Any) -> Any:
+        return super().corrupt(*args, **kwargs)  # ty: ignore[missing-attribute] - a mixin
+
+
+class _MixedTransformer(_ForwardMixin, TransformerModel):
+    pass
+
+
+class _MixedMasked(_CorruptMixin, MaskedDiffusion):
+    pass
+
+
+class _Left(DDiTModel):
+    def forward(self, *args: Any, **kwargs: Any) -> Any:
+        return super().forward(*args, **kwargs)
+
+
+class _Right(DDiTModel):
+    capabilities = ("position_ids",)
+
+
+class _Diamond(_Left, _Right):
+    """MRO: _Diamond, _Left, _Right, DDiTModel: _Left's forward comes before
+    _Right's declaration."""
+
+
+class _InitDeclared(_OldDDiT):
+    def __init__(self, config: Any) -> None:
+        super().__init__(config)
+        self.__dict__["capabilities"] = ("attention_structure", "position_ids")
+
+
+class _PlainNetwork(torch.nn.Module):
+    """A user network that sets capabilities on the instance."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.capabilities = ("attention_structure",)
+
+    def forward(self, input_ids: Tensor, **_: Any) -> Any:
+        return input_ids
+
+
+class _Forwarding(torch.nn.Module):
+    """A proxy that forwards attribute access to the network it wraps."""
+
+    def __init__(self, inner: torch.nn.Module) -> None:
+        super().__init__()
+        self.inner = inner
+
+    def forward(self, *args: Any, **kwargs: Any) -> Any:
+        return self.inner(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return super().__getattr__(name)
+        except AttributeError:
+            return getattr(self.inner, name)
+
+
+class _DDiTOptingIn(_OldDDiT):
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        return ("attention_structure",)
+
+
+class _NeedsStructure:
+    requires_network = ("attention_structure",)
+
+
+class _NeedsNothing:
+    pass
+
+
+def _refused(network: object, *words: str) -> None:
+    process = MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK)
+    with pytest.raises(IncompatibleComponentsError) as caught:
+        check_capabilities(_NeedsStructure(), network=network, process=process)
+    for word in words:
+        assert word in str(caught.value), str(caught.value)
+    check_capabilities(_NeedsNothing(), network=network, process=process)
+
+
+def test_an_unrelated_mixin_that_overrides_the_method_voids_the_declaration() -> None:
+    mixed = _MixedTransformer(_transformer().config)
+    assert _capabilities_of(mixed, "forward") == ()
+    _refused(mixed, "_ForwardMixin overrides forward")
+    masked = _MixedMasked(LogLinearInterpolatingSchedule(), MASK)
+    assert _capabilities_of(masked, "corrupt") == ()
+
+
+def test_a_diamond_compares_positions_in_the_mro() -> None:
+    diamond = _Diamond(_ddit().config)
+    assert _capabilities_of(diamond, "forward") == ()
+    _refused(diamond, "_Left overrides forward")
+
+
+def test_an_overriding_class_opts_in_by_declaring_on_its_class() -> None:
+    redeclared = _RedeclaredDDiT(_ddit().config)
+    check_capabilities(
+        _NeedsStructure(),
+        network=redeclared,
+        process=MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK),
+    )
+    opting_in = _DDiTOptingIn(_ddit().config)
+    assert _capabilities_of(opting_in, "forward") == ("attention_structure",)
+    _refused(_OldDDiT(_ddit().config), "_OldDDiT overrides forward")
+
+
+def test_capabilities_on_the_instance_declare_nothing() -> None:
+    _refused(_InitDeclared(_ddit().config), "on the instance", "on the class")
+    _refused(_PlainNetwork(), "declares no capabilities on its class", "instance")
+
+
+def test_wrappers_declare_nothing() -> None:
+    network = _ddit()
+    _refused(_Forwarding(network), "_Forwarding declares no capabilities")
+    compiled = torch.compile(network, backend="eager")
+    _refused(compiled, type(compiled).__name__)
+
+
+def test_every_built_in_declares_its_intended_set() -> None:
+    from dlmkit.models import DreamModel, ELFModel, LLaDAModel
+
+    schedule = LogLinearInterpolatingSchedule()
+    assert _capabilities_of(MaskedDiffusion(schedule, MASK), "corrupt") == (
+        "positionwise_time",
+    )
+    assert _capabilities_of(UniformDiffusion(schedule, V), "corrupt") == (
+        "positionwise_time",
+    )
+    assert _capabilities_of(GaussianDiffusion(CosineGaussianSchedule()), "corrupt") == (
+        "positionwise_time",
+    )
+    assert _capabilities_of(_ddit(), "forward") == NETWORK_CAPABILITIES
+    structure_and_positions = ("attention_structure", "position_ids")
+    assert _capabilities_of(_ddit(True), "forward") == structure_and_positions
+    assert _capabilities_of(_transformer(), "forward") == structure_and_positions
+    assert _capabilities_of(_nemotron(), "forward") == NETWORK_CAPABILITIES
+    for network_class in (LLaDAModel, DreamModel):
+        assert "forward" in vars(network_class)
+        assert vars(network_class)["capabilities"] == ("positionwise_time",)
+    assert "forward" in vars(ELFModel) and "capabilities" not in vars(ELFModel)
+
+
+# --- Python numbers as times on the prediction path ------------------------------
+
+
+@pytest.mark.parametrize(
+    "config",
+    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
+    ids=["llada", "dream"],
+)
+def test_a_python_number_time_reaches_the_network_as_it_is(config: Any) -> None:
+    model = DiffusionLanguageModel(config()).eval()
+    seen: list[Any] = []
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: seen.append(kwargs["timestep"]), with_kwargs=True
+    )
+    tokens = _tokens()
+    out = _logits(model, DiffusionState(x=tokens, t=0.4))  # ty: ignore[invalid-argument-type] - a number, as before 0.2.0
+    assert seen[-1] == 0.4 and type(seen[-1]) is float
+    assert torch.equal(out, _logits(model, DiffusionState(x=tokens, t=_times())))

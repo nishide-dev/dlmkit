@@ -42,14 +42,14 @@ class _Consumer:
         self.requires_process = process
 
 
-class _Network:
-    def __init__(self, capabilities: object = ()) -> None:
-        self.capabilities = capabilities
+def _Network(capabilities: object = ()) -> object:
+    """A stand-in network whose class declares ``capabilities``."""
+    return type("_Network", (), {"capabilities": capabilities})()
 
 
-class _Process:
-    def __init__(self, capabilities: object = ()) -> None:
-        self.capabilities = capabilities
+def _Process(capabilities: object = ()) -> object:
+    """A stand-in process whose class declares ``capabilities``."""
+    return type("_Process", (), {"capabilities": capabilities})()
 
 
 def test_the_capability_names() -> None:

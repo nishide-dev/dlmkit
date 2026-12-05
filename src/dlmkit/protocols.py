@@ -81,7 +81,6 @@ __all__ = [
     "check_capabilities",
     "check_components",
     "check_requirements",
-    "effective_capabilities",
     "satisfies",
     "unsatisfied",
 ]
@@ -632,51 +631,60 @@ def _capabilities(
     return value
 
 
-def _owner(component: object, name: str) -> type | None:
-    """The class in the MRO of ``component`` whose namespace defines ``name``."""
-    for klass in type(component).__mro__:
-        if name in vars(klass):
-            return klass
-    return None
+def _effective_capabilities(component: object, method: str) -> tuple[object, str]:
+    """The capabilities that the class of ``component`` declares for its
+    implementation of ``method`` (``"corrupt"`` for a process, ``"forward"``
+    for a network), and, when there are none, why.
 
+    The rule fails closed. A declaration is a class-level statement: a class
+    attribute or a property named ``capabilities``, the first one found
+    through ``type(component).__mro__``; instance attributes are ignored. It
+    is valid only if no class earlier in the MRO defines ``method``
+    (positions are compared, so an overriding mixin or a diamond also
+    invalidates it); otherwise the class has none. A wrapper (a compiled
+    module, a proxy) declares nothing on its own class and so has none.
 
-def effective_capabilities(component: object, method: str) -> tuple[str, ...]:
-    """The capabilities ``component`` declares that its implementation of
-    ``method`` (``"corrupt"`` for a process, ``"forward"`` for a network) is
-    known to honour.
-
-    A declaration holds for the class that defines it and for subclasses
-    that do not override ``method``. A subclass that overrides ``method``
-    without declaring ``capabilities`` itself (a class written before the
-    capabilities existed, for instance) has none: it must redeclare them to
-    opt in. A declaration set on the instance counts as its own class's.
-    Nothing is checked here (the shape of the declaration is checked by
-    :func:`check_capabilities`).
+    Returns:
+        ``(capabilities, why)``: the declaration (unchecked; possibly
+        ``()``), and an empty string, or a sentence for an error message
+        when the class has no valid declaration.
     """
-    declared = getattr(component, "capabilities", ())
-    if "capabilities" in getattr(component, "__dict__", {}):
-        return declared
-    declaring, implementing = (
-        _owner(component, "capabilities"),
-        _owner(component, method),
+    klass = type(component)
+    mro = klass.__mro__
+    declaring = next((i for i, c in enumerate(mro) if "capabilities" in vars(c)), None)
+    implementing = next((i for i, c in enumerate(mro) if method in vars(c)), None)
+    on_instance = "capabilities" in getattr(component, "__dict__", {})
+    note = (
+        f" {klass.__name__} has a capabilities attribute on the instance, which "
+        "declares nothing: capabilities are declared on the class (a class "
+        "attribute or a property)."
+        if on_instance
+        else ""
     )
-    if (
-        declaring is not None
-        and implementing is not None
-        and implementing is not declaring
-        and issubclass(implementing, declaring)
-    ):
-        return ()
-    return declared
+    if declaring is None:
+        return (), f"{klass.__name__} declares no capabilities on its class.{note}"
+    if implementing is not None and implementing < declaring:
+        return (), (
+            f"{mro[implementing].__name__} overrides {method} after "
+            f"{mro[declaring].__name__} declared capabilities, so they do not hold "
+            f"for {klass.__name__}; declare capabilities on the overriding class to "
+            f"opt in.{note}"
+        )
+    declaration = vars(mro[declaring])["capabilities"]
+    if isinstance(declaration, property):
+        declaration = declaration.__get__(component, klass)
+    return declaration, note.strip()
 
 
 def _declared(
     component: object, method: str, known: tuple[str, ...], kind: str
-) -> tuple[str, ...]:
-    """The effective capabilities of ``component``, after checking the shape
-    of its declaration."""
-    _capabilities(component, "capabilities", known, kind)
-    return effective_capabilities(component, method)
+) -> tuple[tuple[str, ...], str]:
+    """The effective capabilities of ``component`` after checking the shape of
+    its class-level declaration, and the explanation when it has none."""
+    declaration, why = _effective_capabilities(component, method)
+    holder = type("declaration", (), {"capabilities": declaration})()
+    _capabilities(holder, "capabilities", known, kind)
+    return tuple(declaration), why  # ty: ignore[invalid-argument-type] - checked just above
 
 
 def check_capabilities(
@@ -687,12 +695,14 @@ def check_capabilities(
 
     ``consumer`` is an objective, a sampler or a step-form scheduler, with
     ``requires_network`` and ``requires_process`` (each empty when absent).
-    The network's and the process's ``capabilities`` are read the same way
-    (empty when absent), through :func:`effective_capabilities`: a subclass
-    that overrides ``forward`` (network) or ``corrupt`` (process) without
-    redeclaring ``capabilities`` has none. A network that is ``None`` (a
-    model without one) declares nothing. The declarations' shapes are
-    checked first, then the requirements.
+    The network's and the process's capabilities are class-level
+    declarations (a class attribute or a property named ``capabilities``);
+    instance attributes declare nothing, and a declaration does not hold for
+    a class that overrides the implementing method (``forward`` for a
+    network, ``corrupt`` for a process) after it, unless that class
+    redeclares it (``docs/architecture.md``). A wrapper declares nothing,
+    and a network that is ``None`` (a model without one) declares nothing.
+    The declarations' shapes are checked first, then the requirements.
 
     Args:
         consumer: The component whose requirements are checked.
@@ -713,12 +723,14 @@ def check_capabilities(
     needs_process = _capabilities(
         consumer, "requires_process", PROCESS_CAPABILITIES, "process"
     )
-    has_network = (
-        ()
+    has_network, network_why = (
+        ((), "")
         if network is None
         else _declared(network, "forward", NETWORK_CAPABILITIES, "network")
     )
-    has_process = _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
+    has_process, process_why = _declared(
+        process, "corrupt", PROCESS_CAPABILITIES, "process"
+    )
     missing = [c for c in needs_network if c not in has_network]
     if missing:
         if network is None:
@@ -730,7 +742,7 @@ def check_capabilities(
         raise IncompatibleComponentsError(
             f"{name} requires a network with {', '.join(missing)} "
             f"(requires_network), but {type(network).__name__} declares "
-            f"{declared} in its capabilities"
+            f"{declared} in its capabilities. {network_why}".rstrip()
         )
     missing = [c for c in needs_process if c not in has_process]
     if missing:
@@ -738,5 +750,5 @@ def check_capabilities(
         raise IncompatibleComponentsError(
             f"{name} requires a process with {', '.join(missing)} "
             f"(requires_process), but {type(process).__name__} declares "
-            f"{declared} in its capabilities"
+            f"{declared} in its capabilities. {process_why}".rstrip()
         )
