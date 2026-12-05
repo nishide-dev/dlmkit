@@ -62,7 +62,7 @@ Alpha. The current release is 0.1.3
   torch's process-wide attention backends during each attention call to
   match the publisher bit for bit: do not run it alongside other attention
   computations in the same process, or set `exact_attention_kernel=False`
-  ([architecture, section 5](docs/architecture.md#5-公開モデルの移植)).
+  ([architecture, section 5](docs/architecture.md#5-ports-of-published-models)).
 - A port of the published Nemotron-Labs-Diffusion networks, **network
   only** (`load_published("nemotron-labs-diffusion-8b-instruct")`; 3B, 8B and
   14B, Base and Instruct): transformers' own `Ministral3Model` with
