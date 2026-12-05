@@ -14,6 +14,7 @@ from torch import Tensor
 from dlmkit import _devices
 from dlmkit._dtypes import to_module_input
 from dlmkit._validation import nonnegative_finite, positive_int
+from dlmkit.functional._time import per_position
 
 __all__ = [
     "elf_flow_step",
@@ -51,8 +52,9 @@ def gaussian_corrupt(
 
     Args:
         x0: Clean states, ``[B, ...]``.
-        alpha: Scale of the data, ``[B]``.
-        sigma: Standard deviation of the noise, ``[B]``.
+        alpha: Scale of the data, ``[B]`` (one per row) or ``[B, L]`` (one
+            per position).
+        sigma: Standard deviation of the noise, of the shape of ``alpha``.
         generator: Random number generator.
 
     Returns:
@@ -66,7 +68,9 @@ def gaussian_corrupt(
         float64 ``x_t``).
     """
     noise = torch.randn(x0.shape, generator=generator, device=x0.device, dtype=x0.dtype)
-    xt = _per_sequence(alpha, x0) * x0 + _per_sequence(sigma, x0) * noise
+    xt = (
+        per_position(alpha, x0, "alpha") * x0 + per_position(sigma, x0, "sigma") * noise
+    )
     return to_module_input(xt, x0.dtype), noise
 
 

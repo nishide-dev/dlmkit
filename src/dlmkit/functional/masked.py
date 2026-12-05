@@ -2,7 +2,8 @@
 
 Conventions: tokens ``[B, L]`` long, logits and log-probabilities ``[B, L, V]``.
 Per-sequence quantities (``keep_prob``, ``alpha``, ``alpha_prime``) are ``[B]``
-and broadcast over the sequence dimension.
+and broadcast over the sequence dimension; :func:`mask_tokens` also takes a
+``keep_prob`` per position, ``[B, L]``.
 """
 
 import itertools
@@ -11,6 +12,7 @@ from typing import Literal
 import torch
 from torch import Tensor
 
+from dlmkit.functional._time import per_position
 from dlmkit.functional._categorical import (
     RACE_DTYPES,
     check_race_rows,
@@ -48,15 +50,22 @@ def mask_tokens(
 
     Args:
         x0: Clean tokens, ``[B, L]``.
-        keep_prob: Probability of keeping a token, ``[B]``.
+        keep_prob: Probability of keeping a token, ``[B]`` (one per row) or
+            ``[B, L]`` (one per position). The uniform draws are the same
+            either way, so a ``[B, L]`` probability that is constant along
+            each row gives the same tokens as the ``[B]`` one.
         mask_token_id: Id of the mask token.
         generator: Random number generator.
 
     Returns:
         Corrupted tokens ``x_t``, ``[B, L]``.
+
+    Raises:
+        ValueError: If ``keep_prob`` has another shape.
     """
+    keep_prob = per_position(keep_prob, x0, "keep_prob")
     u = torch.rand(x0.shape, generator=generator, device=x0.device)
-    keep = u < keep_prob.unsqueeze(-1)
+    keep = u < keep_prob
     return torch.where(keep, x0, mask_token_id)
 
 

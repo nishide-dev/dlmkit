@@ -88,3 +88,14 @@ def check_attention_mask(attention_mask: Tensor | None) -> None:
         raise TypeError(
             f"attention_mask must be torch.bool, got {attention_mask.dtype}"
         )
+
+
+def check_time(t: Tensor, x0: Tensor) -> None:
+    """Raise ``ValueError`` unless ``t`` is one time per row, ``[B]``, or one
+    per position, ``[B, L]``, for the clean states ``x0`` (``[B, L]`` or
+    ``[B, L, D]``)."""
+    if t.dim() not in (1, 2) or tuple(t.shape) != tuple(x0.shape[: t.dim()]):
+        raise ValueError(
+            f"t has shape {tuple(t.shape)}; it must be [B] (one time per row) or "
+            f"[B, L] (one per position) for clean states of shape {tuple(x0.shape)}"
+        )

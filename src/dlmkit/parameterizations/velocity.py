@@ -59,12 +59,13 @@ class VelocityParameterization(Parameterization):
         d = alpha * sigma_prime - alpha_prime * sigma
         bad = ~(torch.isfinite(d) & (d > 0))
         if bool(bad.any()):
-            i = int(bad.nonzero()[0, 0])
+            i = tuple(bad.nonzero()[0].tolist())
             raise ValueError(
                 f"alpha * sigma_prime - alpha_prime * sigma must be positive and "
                 f"finite, got {d[i].item()} at t = {t[i].item()}"
             )
-        shape = (-1,) + (1,) * (raw.dim() - 1)
+        # One time per row ([B]) or per position ([B, L]).
+        shape = tuple(t.shape) + (1,) * (raw.dim() - t.dim())
         sigma_prime_, sigma_, d_ = (
             v.float().to(raw.device).reshape(shape) for v in (sigma_prime, sigma, d)
         )

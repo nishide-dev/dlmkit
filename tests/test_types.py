@@ -32,7 +32,9 @@ def test_outputs_have_only_fields_a_method_uses() -> None:
     assert [f.name for f in dataclasses.fields(CorruptionOutput)] == ["state", "noise"]
 
 
-def test_the_optional_fields_come_last_so_positional_construction_is_unchanged() -> None:
+def test_the_optional_fields_come_last_so_positional_construction_is_unchanged() -> (
+    None
+):
     # Added last with defaults, so positional construction is unchanged.
     x, t, mask = torch.zeros(1, 2, dtype=torch.long), torch.zeros(1), None
     assert [f.name for f in dataclasses.fields(DiffusionState)] == [

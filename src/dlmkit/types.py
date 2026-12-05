@@ -92,11 +92,16 @@ def _check_layout(state: DiffusionState) -> None:
                 "attention_structure must be a torch.bool tensor (True where the "
                 "query may attend to the key)"
             )
-        if structure.dim() != 4 or tuple(structure.shape[1:]) != (
-            1,
-            length,
-            length,
-        ) or int(structure.shape[0]) not in (1, batch):
+        if (
+            structure.dim() != 4
+            or tuple(structure.shape[1:])
+            != (
+                1,
+                length,
+                length,
+            )
+            or int(structure.shape[0]) not in (1, batch)
+        ):
             raise ValueError(
                 f"attention_structure has shape {tuple(structure.shape)}; it must be "
                 f"[B, 1, L, L] or [1, 1, L, L] with B = {batch}, L = {length}"
