@@ -2,8 +2,8 @@
 from scratch on Sudoku-Extreme, its solve rate compared with the values that
 Helbling et al. (2026), "Flow Reasoning Models", report for MDLM and the
 adaptive MDLM of Kim et al. (2025). The protocol, its differences from the
-source and the acceptance bands are in docs/results/sudoku-validation.md,
-written before any training.
+source and the acceptance bands were fixed before any training; the outcome
+is summarised in docs/validation.md.
 
 Run from the repository root, one GPU visible:
 
@@ -17,8 +17,8 @@ Run from the repository root, one GPU visible:
         experiments/sudoku_validation/run.py summarize
 
 The dataset is read at the pinned revision into the git-ignored data/;
-checkpoints and logs go to the git-ignored outputs/sudoku_validation/; the
-records (small JSON) to docs/results/sudoku-validation/.
+checkpoints and logs go to the git-ignored outputs/sudoku_validation/, the
+records (small JSON) to outputs/sudoku_validation/records/.
 """
 
 import argparse
@@ -34,7 +34,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
 OUT = ROOT / "outputs" / "sudoku_validation"
-RECORDS = ROOT / "docs" / "results" / "sudoku-validation"
+RECORDS = OUT / "records"
 # Keep the downloads in the repository's git-ignored data directory.
 os.environ.setdefault("HF_HUB_CACHE", str(ROOT / "data" / "hf"))
 os.environ.setdefault("HF_DATASETS_CACHE", str(ROOT / "data" / "datasets"))

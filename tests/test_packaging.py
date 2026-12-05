@@ -3,6 +3,7 @@ the optional libraries against the extras, and the contents of the wheel."""
 
 import re
 import subprocess
+import tarfile
 import tomllib
 import zipfile
 from email.parser import Parser
@@ -14,6 +15,7 @@ import dlmkit
 from dlmkit import _optional
 
 ROOT = Path(__file__).resolve().parents[1]
+NOTICES = "THIRD_PARTY_NOTICES.md"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 
 
@@ -130,6 +132,9 @@ def test_wheel_contents(wheel: Path) -> None:
     }
     assert expected <= modules
     assert f"dlmkit-{version}.dist-info/licenses/LICENSE" in names
+    # Third-party material in the package is attributed in a file that ships
+    # with it, like the licence.
+    assert f"dlmkit-{version}.dist-info/licenses/{NOTICES}" in names
 
     assert metadata["Version"] == version
     assert metadata["License-Expression"] == "Apache-2.0"
@@ -142,3 +147,36 @@ def test_wheel_contents(wheel: Path) -> None:
     assert set(metadata.get_all("Provides-Extra") or []) == set(
         _project()["optional-dependencies"]
     )
+
+
+@pytest.fixture(scope="module")
+def sdist(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("sdist")
+    subprocess.run(
+        ["uv", "build", "--quiet", "--sdist", "--out-dir", str(out), str(ROOT)],
+        check=True,
+    )
+    (path,) = out.glob("dlmkit-*.tar.gz")
+    return path
+
+
+def test_sdist_holds_the_licence_and_the_notices(sdist: Path) -> None:
+    version = _project()["version"]
+    with tarfile.open(sdist) as archive:
+        names = set(archive.getnames())
+    top = f"dlmkit-{version}"
+    assert {f"{top}/LICENSE", f"{top}/{NOTICES}", f"{top}/pyproject.toml"} <= names
+
+
+def test_notices_name_each_file_with_third_party_material() -> None:
+    # Each source file that holds third-party material says so next to it, and
+    # the notices file lists it.
+    notices = (ROOT / NOTICES).read_text(encoding="utf-8")
+    marked = sorted(
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "src").rglob("*.py")
+        if "Third-party material:" in path.read_text(encoding="utf-8")
+    )
+    assert marked
+    missing = [path for path in marked if f"`{path}`" not in notices]
+    assert not missing, f"not listed in {NOTICES}: {missing}"

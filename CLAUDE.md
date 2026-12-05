@@ -8,8 +8,8 @@
 |---|---|
 | `docs/architecture.md` | 目指す設計と、その理由。節ごとに実装の状態を書く |
 | `docs/roadmap.md` | 段階と、それぞれの終わりの条件 |
-| `docs/licensing.md` | ライセンスと、参考実装の扱い。読んだものの記録 |
-| `docs/validation.md` | 以前の実装(v0.5.0)との一致の確かめ方と、その記録 |
+| `docs/licensing.md` | ライセンス(このライブラリ、読める重みとデータ)と、参考実装の扱い。利用者向けで英語 |
+| `docs/validation.md` | 何を何と比べて確かめたか、一致の程度、検証の実行の結果、確かめていないことの要約。利用者向けで英語。詳細な記録はリポジトリの外にある |
 | `docs/releases/` | リリースノートとリリースの手順 |
 
 設計判断の記録は、このリポジトリの外に置く。設計を変えるときは、実装の前に所有者に提案する。
@@ -23,7 +23,7 @@
 | `tests/` | テスト。リポジトリの検査(言語、引用、文書のコード例、リリースノート、パッケージ、import の境界)を含む |
 | `tests/golden/` | 以前の実装(v0.5.0)の固定値(ゴールデン)と、それを読む `golden_case`。作り方と一致の基準は `tests/golden/README.md` |
 | `examples/` | 公開 API だけで書く短い例(パッケージに入らない) |
-| `experiments/` | 検証学習と比較(パッケージに入らない)。結果は `docs/results/` |
+| `experiments/` | 検証学習と比較(パッケージに入らない)。記録は既定で git 管理外の `outputs/` に書く。利用者向けの要約は `docs/validation.md` |
 | `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
 
 ## 設計上の約束
@@ -58,7 +58,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 **言語**
 
 - コードと設定のファイルは、識別子、コメント、docstring、ログと出力の文字列まで英語で書く。コミットメッセージとリリースノートも英語。
-- `docs/` の文書、`examples/README.md`、`experiments/README.md` は日本語。
+- `docs/validation.md` と `docs/licensing.md` は、利用者向けの英語の文書である。`docs/` のほかの文書(リリースノートを除く)、`examples/README.md`、`experiments/README.md` は日本語。
 - `README.md` は英語で、これを正とする。日本語版は `docs/README-ja.md` に置き、見出しの構成とコードブロックを英語版と同じに保つ(`tests/test_docs.py` が検査する)。README を変えるときは、同じ変更で両方を直す。
 - git が管理するファイルに日本語が入ると `tests/test_language.py` が失敗する。検査しないのは、`*.md`、ライセンス文、`uv.lock`、バイナリのファイル、このテストの `ALLOWED` に理由を付けて挙げたファイルだけ。
 - GitHub の Issue と PR は、タイトルを英語、本文を日本語で書く。
@@ -68,7 +68,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 
 - Conventional Commits にスコープを付ける: `feat(models): ...`、`fix(samplers): ...`、`docs(architecture): ...`。種類は `feat`、`fix`、`refactor`、`docs`、`test`、`chore`、`perf`、`ci`、`build`。
 - 関連する Issue があれば、件名の末尾に `(#N)` を付ける。帰属の行(`Co-Authored-By` など)は付けない。
-- `main` には直接コミットしない。作業ブランチから PR を出す。結果の文書はコミットのハッシュを引用するので、マージはマージコミットで行い、スカッシュとリベースは使わない。
+- `main` には直接コミットしない。作業ブランチから PR を出す。検証の記録(リポジトリの外のメンテナーの記録と、`docs/validation.md`)はコミットのハッシュを引用するので、マージはマージコミットで行い、スカッシュとリベースは使わない。
 
 **計画と文書**
 
@@ -76,11 +76,11 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 - 実装を変えたら、`docs/architecture.md`(実装の状態の印を含む)と2つの README を、同じ変更の中で合わせる。これらの `python` のコードブロックは `tests/test_docs.py` が実行する。まだ実装していない API の例は ```` ```python planned ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。実装したら `python` に変える。実装済みでも、テストの環境に無いファイル(Hub の公開の重み)が要る例は ```` ```python downloads ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。
 - コードと設定のファイル(テストを含む)は、設計判断の記録、GitHub の Issue、PR、レビューの経緯(何回目のレビューか、レビューした人)を引用しない。番号や経緯で指す代わりに、理由そのものを短く書く(`tests/test_process_references.py` が検査する)。
 - 利用者に見える変更は `docs/releases/unreleased.md` に書き足す。
-- 結果の文書に書く数値は、すべて実行結果のファイルから取る。確かめていないことは「未確認」と書く。
+- `docs/validation.md` とリリースノートに書く数値は、すべて実行結果の記録から取る。確かめていないことは、確かめていないと書く。詳細な記録(手順、事前に決めた基準、実行ごとの記録)は、リポジトリの外のメンテナーの記録に置く。
 
 **参考実装**
 
-- 参考実装と配布元のコードは読んでよいが、写さない。論文の数式と振る舞いの記述から書く。読んだものは `docs/licensing.md` に記録する。
+- 参考実装と配布元のコードは読んでよいが、写さない。論文の数式と振る舞いの記述から書く。読んだもの(リビジョンとライセンス)は、リポジトリの外のメンテナーの記録に残す。慣習を再現するためにそのまま写す必要があるもの(評価の指示文など)は、ソースのコメントと `THIRD_PARTY_NOTICES.md` に出典とライセンスを書く。
 
 **テスト**
 

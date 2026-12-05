@@ -55,7 +55,7 @@
     "reload_logit_rows": 2
   },
   "baseline": {
-    "record": "docs/results/model-comparison-d1-llada-128.json",
+    "record": "outputs/comparison/d1-llada-128.json",
     "cell_accuracy": 0.1044921875
   }
 }
