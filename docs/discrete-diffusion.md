@@ -1,282 +1,282 @@
-# 離散拡散の数式
+# The mathematics of discrete diffusion
 
-DLMKit の離散拡散の部品(吸収と一様の過程、MDLM の損失、D3PM の離散時間の上界、スコアエントロピー損失、x0 の予測とスコアによる逆過程)が従う数式を、論文と照合して書いた文書である。数式は `dlmkit.functional.masked`、`dlmkit.functional.interpolating`、`dlmkit.functional.uniform` の純関数にあり、その docstring はこの文書の節を引用する。
+This document writes down the formulas that DLMKit's discrete-diffusion components follow (the absorbing and uniform processes, the MDLM loss, D3PM's discrete-time bound, the score entropy loss, and reverse processes from x0 predictions and from scores), checked against the papers. The formulas are in pure functions of `dlmkit.functional.masked`, `dlmkit.functional.interpolating` and `dlmkit.functional.uniform`, whose docstrings cite the sections of this document.
 
-**この文書の範囲**: 式と保証は、DLMKit が吸収と一様の両方で使う log-linear のスケジュール `α_t = 1 − (1 − ε)t`(`0 ≤ ε < 1`、`LogLinearInterpolatingSchedule(eps=ε)`)についてだけ述べる。このスケジュールは `α_0 = 1`、`[0, 1]` で連続かつ狭義に減少(`α'_t = −(1 − ε) < 0`)、`t < 1` で `α_t > 0`、`α_1 = ε`(`ε = 0` のとき `α_t = 0` になるのは `t = 1` だけ)、重み `−α'_t/(1 − α_t) = 1/t` は `t → 1` で 1 に近づく、という性質を持つ。これらはこのスケジュールの性質の記述であり、同じ性質を持つ別のスケジュールに保証が及ぶという意味ではない。log-linear 以外のスケジュール(狭義に減少し微分可能な別のスケジュールを含む)は 11 節「範囲外」に挙げ、この文書のどの式とテストもそれらについては主張しない。
+**Scope of this document**: the formulas and guarantees are stated only for the log-linear schedule `α_t = 1 − (1 − ε)t` (`0 ≤ ε < 1`, `LogLinearInterpolatingSchedule(eps=ε)`), which DLMKit uses for both absorbing and uniform diffusion. This schedule has these properties: `α_0 = 1`; it is continuous and strictly decreasing on `[0, 1]` (`α'_t = −(1 − ε) < 0`); `α_t > 0` for `t < 1`; `α_1 = ε` (with `ε = 0`, `α_t = 0` only at `t = 1`); and the weight `−α'_t/(1 − α_t) = 1/t` approaches 1 as `t → 1`. These describe properties of this schedule; they do not mean that the guarantees extend to other schedules with the same properties. Schedules other than log-linear (including other strictly decreasing, differentiable schedules) are listed in section 11, "Out of scope", and no formula or test of this document makes any claim about them.
 
-- 各式には、出典(論文、読んだ版、式・節・付録・表の番号)か、この文書の中の導出を付ける。導出したものは「導出」と書き、付録 A のスクリプトで数値的に確かめたものはその旨を書く。
-- 論文で確かめられなかったことは「未確認」と書き、理由を添える。
-- 論文の記号はこの文書の記号に読み替えて書く。読み替えの規則は 2 節にある。
+- Each formula carries its source (the paper, the version read, and the number of the equation, section, appendix or table) or a derivation in this document. Derived results are marked "derived", and those checked numerically with the script of Appendix A say so.
+- What could not be confirmed in the papers is marked "not verified", with the reason.
+- The papers' notation is rewritten in the notation of this document. The rules for this are in section 2.
 
-## 1. 出典
+## 1. Sources
 
-arXiv の各論文について、要旨のページで最新の版を確かめ、その版の HTML(`https://arxiv.org/html/<id>v<n>`)と PDF を取得して読んだ。式の番号は HTML の番号で、PDF と照合した。式はどれも論文から読んだ。参考実装のコードは、後に照合のために読んだものがある(写していない。扱いの方針は [licensing.md](licensing.md)、何を読んだかの記録はメンテナーが保管する)。参照の実装の振る舞いについての記述は、それによる。
+For each arXiv paper, the latest version was confirmed on its abstract page, and the HTML (`https://arxiv.org/html/<id>v<n>`) and PDF of that version were fetched and read. Equation numbers are those of the HTML, checked against the PDF. Every formula was read from the papers. Some reference-implementation code was read later, for cross-checking (it was not copied; the policy is in [licensing.md](licensing.md), and the record of what was read is kept by the maintainers). Statements about the behaviour of the reference implementations are based on that reading.
 
-| 略称 | 論文 | 読んだ版 | 主に使ったところ |
+| Abbreviation | Paper | Version read | Main parts used |
 |---|---|---|---|
-| D3PM | Austin et al. (2021), "Structured Denoising Diffusion Models in Discrete State-Spaces", arXiv:2107.03006 | v3(2023-02-22) | 式 (1)–(5)、3.1–3.4 節、付録 A.2–A.7、B.2、Table 1、Table 5、Table 6 |
-| SEDD | Lou, Meng, Ermon, "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution", arXiv:2310.16834 | v3(2024-06-06) | 式 (1)–(20)、定理 3.4、3.6、4.1、4.2、付録 A、B(Algorithm 1、2)、C.1–C.6、Table 2 |
-| MDLM | Sahoo et al. (2024), "Simple and Effective Masked Diffusion Language Models", arXiv:2406.07524 | v2(2024-11-10)。text8 の有無だけ v1 も確認 | 式 (6)–(12)、付録 E.1(式 (92)) |
-| Campbell | Campbell et al. (2022), "A Continuous Time Framework for Discrete Denoising Models", arXiv:2205.14987 | v2(2022-10-14) | 式 (7)–(16)、命題 1–3、付録 B.2、Table 1 |
-| Ou | Ou et al., "Your Absorbing Discrete Diffusion Secretly Models the Conditional Distributions of Clean Data", arXiv:2406.03736 | v4(2026-03-23)。番号の照合に v3 も参照 | 式 (2.1)–(3.8)、定理 1、2、付録 C.1–C.2、D.2–D.4 |
-| MD4 | Shi et al. (2024), "Simplified and Generalized Masked Diffusion for Discrete Data", arXiv:2406.04329 | v4(2025-01-16) | 2–3 節(式 (1)–(4))、付録 D、E、J.1、Table 2 |
+| D3PM | Austin et al. (2021), "Structured Denoising Diffusion Models in Discrete State-Spaces", arXiv:2107.03006 | v3 (2023-02-22) | Equations (1)–(5), sections 3.1–3.4, Appendices A.2–A.7, B.2, Table 1, Table 5, Table 6 |
+| SEDD | Lou, Meng, Ermon, "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution", arXiv:2310.16834 | v3 (2024-06-06) | Equations (1)–(20), Theorems 3.4, 3.6, 4.1, 4.2, Appendices A, B (Algorithms 1, 2), C.1–C.6, Table 2 |
+| MDLM | Sahoo et al. (2024), "Simple and Effective Masked Diffusion Language Models", arXiv:2406.07524 | v2 (2024-11-10). v1 also checked, only for whether text8 appears | Equations (6)–(12), Appendix E.1 (equation (92)) |
+| Campbell | Campbell et al. (2022), "A Continuous Time Framework for Discrete Denoising Models", arXiv:2205.14987 | v2 (2022-10-14) | Equations (7)–(16), Propositions 1–3, Appendix B.2, Table 1 |
+| Ou | Ou et al., "Your Absorbing Discrete Diffusion Secretly Models the Conditional Distributions of Clean Data", arXiv:2406.03736 | v4 (2026-03-23). v3 also consulted to check the numbering | Equations (2.1)–(3.8), Theorems 1, 2, Appendices C.1–C.2, D.2–D.4 |
+| MD4 | Shi et al. (2024), "Simplified and Generalized Masked Diffusion for Discrete Data", arXiv:2406.04329 | v4 (2025-01-16) | Sections 2–3 (equations (1)–(4)), Appendices D, E, J.1, Table 2 |
 
-UDLM(Schiff et al., 2025)は開いていない。一様の連続時間の損失は、6 節の「x0 の予測から導くスコアでのスコアエントロピー損失」で得られるので、DLMKit は UDLM の式を使わない。
+UDLM (Schiff et al., 2025) was not opened. The uniform continuous-time loss is obtained as "the score entropy loss with the score derived from x0 predictions" of section 6, so DLMKit does not use UDLM's formulas.
 
-## 2. 記法と規約
+## 2. Notation and conventions
 
-位置ごとの量で書く。系列では、順過程は位置ごとに独立に働く(SEDD 式 (13)、Campbell 命題 3、MDLM 3.5 節、MD4 3 節)。
+Quantities are written per position. For sequences, the forward process acts independently per position (SEDD equation (13), Campbell Proposition 3, MDLM section 3.5, MD4 section 3).
 
-| 記号 | 意味 | コードとの対応 |
+| Symbol | Meaning | Correspondence in the code |
 |---|---|---|
-| `t ∈ [0, 1]` | 時刻。`t = 0` がデータの側、`t = 1` がノイズの側。`s < t` は `s` のほうがデータに近い | DLMKit の規約 |
-| `x_0` | **きれいなデータ**(D3PM と SEDD の `x_0`、MDLM の `x`)。時刻 `t` の潜在変数は `x_t`。時刻 0 の潜在変数がきれいなデータに等しいのは `α_0 = 1` のときだけである。この文書の範囲のスケジュールは `α_0 = 1` を満たす(2.3 節、11 節) | `input_ids` |
-| `V` | 過程の語彙の大きさ | 吸収ではマスクを含む(text8 は `V = 28`)。一様はマスクを持たない(text8 は `V = 27`。マスクを含めて 28 状態にすると、`π` に一度も現れないデータのトークンが加わり、事前分布も尤度も別の過程になる) |
-| `m` | マスクのトークン(吸収だけ)。最後の id `V − 1`。きれいなデータはマスクを含まない | `mask_token_id`(text8 は 27)。D3PM 付録 A.2.2 も `m` を最後の index `K − 1` に置く |
-| `α_t` | 3.1 節の周辺分布 (M) の係数。「確率 `α_t` で `x_0` を残し、残りは `π` から引き直す」という潜在的な作り方での、残す確率である。一様では引き直しで同じトークンに戻ることがあるので、「置き換えられていない」は観測できる事象ではない | `schedule.alpha(t)` |
+| `t ∈ [0, 1]` | Time. `t = 0` is the data side, `t = 1` the noise side. `s < t` means that `s` is closer to the data | DLMKit's convention |
+| `x_0` | **Clean data** (`x_0` of D3PM and SEDD, `x` of MDLM). The latent at time `t` is `x_t`. The latent at time 0 equals the clean data only when `α_0 = 1`. The schedule within the scope of this document satisfies `α_0 = 1` (section 2.3, section 11) | `input_ids` |
+| `V` | The vocabulary size of the process | For absorbing diffusion it includes the mask (`V = 28` for text8). Uniform diffusion has no mask (`V = 27` for text8; making it 28 states including the mask would add a data token that never appears in `π`, and both the prior and the likelihood would belong to a different process) |
+| `m` | The mask token (absorbing only). The last id, `V − 1`. Clean data contains no mask | `mask_token_id` (27 for text8). D3PM Appendix A.2.2 also puts `m` at the last index `K − 1` |
+| `α_t` | The coefficient of the marginal (M) of section 3.1. It is the probability of keeping `x_0` in the latent construction "keep `x_0` with probability `α_t`, and otherwise redraw from `π`". For uniform diffusion a redraw can return the same token, so "not replaced" is not an observable event | `schedule.alpha(t)` |
 | `α'_t` | `dα_t / dt` | `schedule.alpha_prime(t)` |
-| `π` | ノイズの分布。吸収は `π = e_m`、一様は `π_j = 1/V` | 過程の `prior_log_probs` の `exp` |
-| `σ̄(t)` | 総ノイズ `−log α_t` | `LogLinearInterpolatingSchedule` の docstring の `sigma(t)` |
-| `σ(t)` | ノイズの速度 `dσ̄/dt = −α'_t / α_t` | 導出した量。コードには無い |
-| `a_t` | `α_t / (1 − α_t)` | 導出した量 |
-| `p(v)` | ネットワークの予測から得る、位置ごとの `x_0 = v` の確率(きれいなデータの予測。D3PM の `p̃_θ(x̃_0 \| x_t)`、MDLM の `x_θ`) | `exp(prediction.log_probs)[..., v]` |
-| `p^B(v)` | 予測を尤度で重み付けし直したもの `p(v) q(x_t \| x_0 = v) / Σ_u p(u) q(x_t \| x_0 = u)`(3.4 節の (B) でだけ使う) | 導出した量 |
-| `δ(i, j)` | `i = j` なら 1、それ以外は 0 | |
+| `π` | The noise distribution. `π = e_m` for absorbing, `π_j = 1/V` for uniform | `exp` of the process's `prior_log_probs` |
+| `σ̄(t)` | The total noise `−log α_t` | `sigma(t)` in the docstring of `LogLinearInterpolatingSchedule` |
+| `σ(t)` | The noise rate `dσ̄/dt = −α'_t / α_t` | A derived quantity. Not in the code |
+| `a_t` | `α_t / (1 − α_t)` | A derived quantity |
+| `p(v)` | The per-position probability of `x_0 = v` obtained from the network's prediction (the prediction of the clean data; D3PM's `p̃_θ(x̃_0 \| x_t)`, MDLM's `x_θ`) | `exp(prediction.log_probs)[..., v]` |
+| `p^B(v)` | The prediction reweighted by the likelihood, `p(v) q(x_t \| x_0 = v) / Σ_u p(u) q(x_t \| x_0 = u)` (used only in (B) of section 3.4) | A derived quantity |
+| `δ(i, j)` | 1 if `i = j`, 0 otherwise | |
 
-`1 − α_t` は `α_t` から引き算で作らず、スケジュールから直接求める(8 節)。
+`1 − α_t` is not made from `α_t` by subtraction; it is obtained directly from the schedule (section 8).
 
-### 2.1 論文ごとの読み替え
+### 2.1 Mapping each paper's notation
 
-| 論文 | 論文の規約 | この文書への読み替え |
+| Paper | The paper's convention | Mapping to this document |
 |---|---|---|
-| D3PM | 離散の時刻 `t = 1, …, T`。`[Q_t]_ij = q(x_t = j \| x_{t−1} = i)`(行が遷移元、式 (2))。吸収と一様は `Q_t = (1 − β_t) I + β_t 1 e_mᵀ`、`(1 − β_t) I + β_t 11ᵀ/K`(付録 A.2.1、A.2.2) | 離散の時刻 `i` を `t_i = i / T` とし、`α_{t_i} = ∏_{j ≤ i} (1 − β_j)`(付録 A.4.1 の `α̃_t`。付録は積の添字を 0 から書いている)。1ステップの `1 − β_i` は 3 節の `α_{t|s}` に当たる |
-| SEDD | `dp_t/dt = Q_t p_t`、`Q_t` は列の和が 0。`Q_t(y, x)` は `x → y` の速度(式 (1)、(2))。`Q_t = σ(t) Q`、`p_{t\|0} = exp(σ̄(t) Q)` の列(式 (14)) | `Q^absorb`(式 (16))はこの文書の `π1ᵀ − I`(`π = e_m`)そのもので、`α_t = e^{−σ̄(t)}`(Algorithm 1)。`Q^uniform`(式 (15))は `V(π1ᵀ − I)` なので、そのままでは `α_t = e^{−V σ̄(t)}` になる。付録 C.1 は「一様の行列を `1/N` 倍に縮めるのが通常」と書き、Algorithm 1 の一様の周辺 `(e^{σ̄} − 1)/(n e^{σ̄}) 1 + e^{−σ̄} e_{x_0}` は縮めた行列の `α_t = e^{−σ̄}` に当たる。text8 の SEDD Uniform がどちらの尺度で学習されたかは未確認(論文に書かれていない) |
-| Campbell | `R_t(x̃, x)` は `x̃ → x` の速度(行が遷移元、式 (10))。`R_t = β(t) R_b`(4.1 節) | 一様の `R_b = 11ᵀ − S·Id`(4.1 節)は、行と列を入れ替えた `S(π1ᵀ − I)` なので、`α_t = exp(−S ∫_0^t β)`。Campbell の `β(t) = a b^t log b` では `∫_0^t β = a (b^t − 1)`(導出) |
-| Ou | `Q_t(x, x̂)` は `x → x̂` の速度(行が遷移元、式 (2.1)、(2.2))。`Q^absorb` は SEDD の転置(2.1 節) | SEDD と同じく `α_t = e^{−σ̄(t)}`。Ou の `λ(t) = 1 − e^{−σ̄(t)}` は `1 − α_t` |
-| MDLM | `q(z_t \| x) = Cat(z_t; α_t x + (1 − α_t) π)`、`t = 0` がデータ(式 (6)) | 記号もこの文書と同じ |
-| MD4 | MDLM と同じ向き(2 節、式 (1)) | 同じ |
+| D3PM | Discrete times `t = 1, …, T`. `[Q_t]_ij = q(x_t = j \| x_{t−1} = i)` (rows are the source state, equation (2)). Absorbing and uniform are `Q_t = (1 − β_t) I + β_t 1 e_mᵀ` and `(1 − β_t) I + β_t 11ᵀ/K` (Appendices A.2.1, A.2.2) | The discrete time `i` becomes `t_i = i / T`, and `α_{t_i} = ∏_{j ≤ i} (1 − β_j)` (`α̃_t` of Appendix A.4.1; the appendix writes the product's index from 0). The one-step `1 − β_i` corresponds to `α_{t|s}` of section 3 |
+| SEDD | `dp_t/dt = Q_t p_t`, where the columns of `Q_t` sum to 0. `Q_t(y, x)` is the rate of `x → y` (equations (1), (2)). `Q_t = σ(t) Q`, and `p_{t\|0}` is a column of `exp(σ̄(t) Q)` (equation (14)) | `Q^absorb` (equation (16)) is exactly this document's `π1ᵀ − I` (`π = e_m`), with `α_t = e^{−σ̄(t)}` (Algorithm 1). `Q^uniform` (equation (15)) is `V(π1ᵀ − I)`, so as it stands it gives `α_t = e^{−V σ̄(t)}`. Appendix C.1 says "it is usual to scale the uniform matrix down by `1/N`", and Algorithm 1's uniform marginal `(e^{σ̄} − 1)/(n e^{σ̄}) 1 + e^{−σ̄} e_{x_0}` corresponds to `α_t = e^{−σ̄}` of the scaled matrix. On which scale text8's SEDD Uniform was trained is not verified (the paper does not say) |
+| Campbell | `R_t(x̃, x)` is the rate of `x̃ → x` (rows are the source state, equation (10)). `R_t = β(t) R_b` (section 4.1) | The uniform `R_b = 11ᵀ − S·Id` (section 4.1) is `S(π1ᵀ − I)` with rows and columns swapped, so `α_t = exp(−S ∫_0^t β)`. With Campbell's `β(t) = a b^t log b`, `∫_0^t β = a (b^t − 1)` (derived) |
+| Ou | `Q_t(x, x̂)` is the rate of `x → x̂` (rows are the source state, equations (2.1), (2.2)). `Q^absorb` is the transpose of SEDD's (section 2.1) | As with SEDD, `α_t = e^{−σ̄(t)}`. Ou's `λ(t) = 1 − e^{−σ̄(t)}` is `1 − α_t` |
+| MDLM | `q(z_t \| x) = Cat(z_t; α_t x + (1 − α_t) π)`, `t = 0` is data (equation (6)) | The notation is also the same as this document's |
+| MD4 | The same direction as MDLM (section 2, equation (1)) | The same |
 
-### 2.2 速度行列
+### 2.2 The rate matrix
 
-この文書の族の速度行列を、SEDD と同じ列の規約(`Q(x, y)` は `y → x` の速度)で
+The rate matrix of this document's family is written, with the same column convention as SEDD (`Q(x, y)` is the rate of `y → x`), as
 
 ```text
-Q_t = σ(t) (π 1ᵀ − I)        つまり  y ≠ x のとき  y → x の速度 = σ(t) π_x
+Q_t = σ(t) (π 1ᵀ − I)        i.e.  for y ≠ x,  the rate of y → x = σ(t) π_x
 ```
 
-と書く。`(π1ᵀ)² = π(1ᵀπ)1ᵀ = π1ᵀ` なので `exp(c (π1ᵀ − I)) = e^{−c} I + (1 − e^{−c}) π1ᵀ` であり、`c = σ̄(t)` で 3.1 節の周辺分布になる(導出。吸収と一様のそれぞれについて D3PM 付録 A.6 に同じ式がある)。これを時刻 0 にきれいなデータから始まる CTMC と読むには `σ̄(0) = 0`、つまり `α_0 = 1` が要る(log-linear のスケジュールは満たす。`α_0 < 1` は 11 節)。`y → x` の速度は `y` によらず `σ(t) π_x` である。吸収では、マスクへ入る速度だけが `σ(t)` で、マスクから出る速度と、マスクでないトークンの間の速度は 0 である。
+Since `(π1ᵀ)² = π(1ᵀπ)1ᵀ = π1ᵀ`, `exp(c (π1ᵀ − I)) = e^{−c} I + (1 − e^{−c}) π1ᵀ`, and with `c = σ̄(t)` this gives the marginal of section 3.1 (derived; D3PM Appendix A.6 has the same formula for each of absorbing and uniform). Reading this as a CTMC that starts from clean data at time 0 requires `σ̄(0) = 0`, that is, `α_0 = 1` (the log-linear schedule satisfies it; `α_0 < 1` is in section 11). The rate of `y → x` is `σ(t) π_x`, independent of `y`. For absorbing diffusion, only the rate into the mask is `σ(t)`; the rate out of the mask and the rates between non-mask tokens are 0.
 
-### 2.3 スケジュールに置く前提
+### 2.3 Assumptions on the schedule
 
-冒頭の範囲のとおり、この文書が保証を述べるのは `α_t = 1 − (1 − ε)t`(`0 ≤ ε < 1`)だけである。このスケジュールについて次が成り立つ(導出)。
+As stated in the scope at the beginning, this document states guarantees only for `α_t = 1 − (1 − ε)t` (`0 ≤ ε < 1`). For this schedule the following hold (derived).
 
-- `α_0 = 1` なので、時刻 0 の潜在変数はきれいなデータに等しく、最後の逆ステップ(`s = 0` へ)は予測そのものになる。復元の項は D3PM の `ℓ_1`(5.1 節)だけである。
-- `α_t = 1` となるのは `t = 0` だけである。時刻を引く関数は `t > 0` を返し(`UniformTimeSampler` は `t ≥ eps`)、逆ステップは `t = 0` から出発しない。
-- `t < 1` で `α_t > 0` なので、2つの時刻の間の遷移 (T) は `s < t` で常に定義される。`α_t = 0` は `ε = 0` の `t = 1` だけで、そこへの遷移(`α_{t|s} = 0`)も定義される。
-- `α'_t = −(1 − ε)` は `[0, 1]` で一定で 0 でない。したがって `σ(t) = (1 − ε)/α_t` は `[0, 1)` で有限かつ正で、2.2 節の速度行列の表現は `[0, 1)` で成り立ち、順方向の速度が 0 になる時刻はない。
-- 連続時間の損失の重みは `w_t = −α'_t/(1 − α_t) = (1 − ε)/((1 − ε)t) = 1/t` で、`ε` によらず、`t → 1` で 1 に近づく(`ε = 0` の `t = 1` でも、`σ` は発散するが積 `σ a_t = w_t` の極限は 1)。`t → 0` では `1/t` で発散する。
-- D3PM の離散時間の上界(5 節)は (M) と (T) だけを使い、微分可能性を使わない。
+- `α_0 = 1`, so the latent at time 0 equals the clean data, and the last reverse step (to `s = 0`) is the prediction itself. The only reconstruction term is D3PM's `ℓ_1` (section 5.1).
+- `α_t = 1` only at `t = 0`. The functions that draw times return `t > 0` (`UniformTimeSampler` gives `t ≥ eps`), and reverse steps do not start from `t = 0`.
+- `α_t > 0` for `t < 1`, so the transition between two times (T) is always defined for `s < t`. `α_t = 0` only at `t = 1` with `ε = 0`, and the transition to it (`α_{t|s} = 0`) is also defined.
+- `α'_t = −(1 − ε)` is constant and nonzero on `[0, 1]`. So `σ(t) = (1 − ε)/α_t` is finite and positive on `[0, 1)`, the rate-matrix representation of section 2.2 holds on `[0, 1)`, and there is no time at which the forward rate is 0.
+- The weight of the continuous-time loss is `w_t = −α'_t/(1 − α_t) = (1 − ε)/((1 − ε)t) = 1/t`, independent of `ε`, and approaches 1 as `t → 1` (even at `t = 1` with `ε = 0`, where `σ` diverges, the limit of the product `σ a_t = w_t` is 1). As `t → 0` it diverges like `1/t`.
+- D3PM's discrete-time bound (section 5) uses only (M) and (T), not differentiability.
 
-## 3. 順過程と事後分布
+## 3. The forward process and posteriors
 
-### 3.1 周辺分布
+### 3.1 Marginal
 
 ```text
 q(x_t = j | x_0 = v) = α_t δ(j, v) + (1 − α_t) π_j                                 (M)
 ```
 
-出典: MDLM 式 (6)。吸収は D3PM 付録 A.4.1 の `Q̄ = α̃_t I + (1 − α̃_t) 1 e_mᵀ`、SEDD Algorithm 1 の周辺と同じ。
+Source: MDLM equation (6). For absorbing diffusion, it is the same as `Q̄ = α̃_t I + (1 − α̃_t) 1 e_mᵀ` of D3PM Appendix A.4.1 and the marginal of SEDD Algorithm 1.
 
-コードとの対応: `mask_tokens`(`core/functional/masked.py`)は、確率 `keep_prob = alpha(t)` で `x_0` を残し、それ以外をマスクにする。これは `π = e_m` の (M) から1つ引くことに当たる。
+Correspondence in the code: `mask_tokens` (`core/functional/masked.py`) keeps `x_0` with probability `keep_prob = alpha(t)` and makes the rest masks. This corresponds to one draw from (M) with `π = e_m`.
 
-### 3.2 2つの時刻の間の遷移
+### 3.2 Transition between two times
 
 ```text
 q(x_t = j | x_s = k) = α_{t|s} δ(j, k) + (1 − α_{t|s}) π_j,    α_{t|s} = α_t / α_s,  s < t,  α_s > 0      (T)
 ```
 
-出典: MDLM 3.1 節、MD4 2 節の `Q̄(s, t)`。導出: (T) を (M) の `s` の分布に掛けて `k` で和を取ると、`α_{t|s} α_s δ(j, v) + π_j (α_{t|s}(1 − α_s) + 1 − α_{t|s}) = α_t δ(j, v) + (1 − α_t) π_j` で、(M) の `t` に戻る(付録 A の検査 2 で数値的にも確かめた)。2.2 節の速度行列の解 `exp((σ̄(t) − σ̄(s))(π1ᵀ − I))` も (T) と同じである。
+Source: MDLM section 3.1, `Q̄(s, t)` of MD4 section 2. Derivation: multiplying (T) by the distribution at `s` given by (M) and summing over `k` gives `α_{t|s} α_s δ(j, v) + π_j (α_{t|s}(1 − α_s) + 1 − α_{t|s}) = α_t δ(j, v) + (1 − α_t) π_j`, which is (M) at `t` again (also checked numerically in check 2 of Appendix A). The solution of the rate matrix of section 2.2, `exp((σ̄(t) − σ̄(s))(π1ᵀ − I))`, is also the same as (T).
 
-### 3.3 事後分布
+### 3.3 Posterior
 
 ```text
 q(x_s = k | x_t = j, x_0 = v) = q(x_t = j | x_s = k) q(x_s = k | x_0 = v) / q(x_t = j | x_0 = v)      (P)
 ```
 
-`q(x_t = j | x_0 = v) > 0` のところでだけ定義する。ベクトルで書くと、MDLM 式 (7)
+It is defined only where `q(x_t = j | x_0 = v) > 0`. In vector form, it is MDLM equation (7):
 
 ```text
 q(x_s | x_t = j, x_0 = v) = [α_{t|s} e_j + (1 − α_{t|s}) π_j 1] ⊙ [α_s e_v + (1 − α_s) π] / (α_t δ(j, v) + (1 − α_t) π_j)
 ```
 
-である。D3PM 式 (3) も同じ式を行列で書いている。分子の和が分母に等しいことは (T) と (M) から出るので、`k` について正規化されている(導出、付録 A の検査 2)。
+D3PM equation (3) writes the same formula with matrices. That the numerator sums to the denominator follows from (T) and (M), so it is normalised over `k` (derived; check 2 of Appendix A).
 
-吸収(`π = e_m`)では次のように簡単になる(MDLM 式 (8)、MD4 2 節の `R̄^{x_0}(t, s)`)。
-
-```text
-x_t = m:   x_s = v(= x_0) の確率 (α_s − α_t)/(1 − α_t),   x_s = m の確率 (1 − α_s)/(1 − α_t)
-x_t ≠ m:   x_s = x_t(確率 1)
-```
-
-### 3.4 x0 の予測による逆過程
-
-予測 `p(v)` から1ステップの逆過程を作る方法が、論文に2つある。
+For absorbing diffusion (`π = e_m`), it simplifies as follows (MDLM equation (8), `R̄^{x_0}(t, s)` of MD4 section 2).
 
 ```text
-(A) 事後分布の混合:   p(x_s = k | x_t = j) = Σ_v p(v) q(x_s = k | x_t = j, x_0 = v)
-(B) 代入の形:         p(x_s = k | x_t = j) ∝ Σ_v p(v) q(x_s = k, x_t = j | x_0 = v)
+x_t = m:   x_s = v(= x_0) with probability (α_s − α_t)/(1 − α_t),   x_s = m with probability (1 − α_s)/(1 − α_t)
+x_t ≠ m:   x_s = x_t (with probability 1)
 ```
 
-(P) は `q(x_t = j | x_0 = v) > 0` の `v` でだけ定義されるので、(A) の和もその `v`(`x_t = j` と両立するきれいなトークン)についてとる。そのため (A) が確率分布になる(和が 1 になる)のは、予測が両立するトークンに全確率を置くときだけである。たとえば吸収でマスクでない `j` では、両立するのは `v = j` だけで、予測が `p(j) = 0.4` なら (A) の和は 0.4 になる。実装の規則は 3.6 節に書く。(B) は D3PM 式 (4) の形で、MDLM 式 (7) の `x` に確率ベクトル `x_θ` を代入した形(MDLM 3.3 節が「D3PM が使う形に近い」と書くもの)とも一致する。式 (7) の分子と分母がどちらも `x` について線形だからである(導出)。
+### 3.4 Reverse process from x0 predictions
 
-関係(導出): `q(x_s, x_t | x_0) = q(x_s | x_t, x_0) q(x_t | x_0)` なので、(B) は、予測を `p^B(v) ∝ p(v) q(x_t = j | x_0 = v)`(2 節)に置き換えた (A) である。
+The papers have two ways to build a one-step reverse process from the prediction `p(v)`.
 
-- 吸収で、マスクの確率が 0 の予測(SUBS の zero masking)では、`x_t = m` のとき `q(m | v) = 1 − α_t` がどの `v ≠ m` でも同じなので `p^B = p` となり、(A) と (B) は一致する。`x_t ≠ m` のときは、両立する予測ならどちらも `x_s = x_t` である。
-- 一様では `q(x_t = j | x_0 = v)` が `v = j` かどうかで違うので、(A) と (B) は一般に違う分布になる(予測が `v = j` か `v ≠ j` の一方にしか確率を置かないときなど、一致する場合もある)。
+```text
+(A) posterior mixture:   p(x_s = k | x_t = j) = Σ_v p(v) q(x_s = k | x_t = j, x_0 = v)
+(B) plug-in form:        p(x_s = k | x_t = j) ∝ Σ_v p(v) q(x_s = k, x_t = j | x_0 = v)
+```
 
-厳密さ(導出): 位置 `i` の真の逆過程の**1ステップの周辺**は、`x_s^i` が `(x_t, x_0)` に `(x_t^i, x_0^i)` を通してだけ依存するので、`q(x_s^i | x_t) = Σ_v q(x_0^i = v | x_t) q(x_s^i | x_t^i, x_0^i = v)` である。したがって (A) は、**ネットワークの出力が真の位置ごとの事後分布 `q(x_0^i | x_t)` に等しいとき**、各位置の1ステップの周辺が厳密になる。(B) は、同じ出力では一般にそうならない(吸収と、上に挙げたそのほかの特別な場合には (A) と一致する)。(B) がいつも厳密になるのは、出力が真の事後分布ではなく、尤度の重みを打ち消した別の目標 `∝ q(x_0^i = v | x_t)/q(x_t^i | v)` に等しいときである。付録 A の検査 4 では、真の事後分布を出力として使ったとき、(A) と真の逆過程の差は `1.1e-16`、(B) と真の逆過程の差は最大 `0.166` だった。この `0.166` は次の1つの例での最大の絶対差で、一般の大きさではない: 一様、`V = 4`、1位置、データの分布 `(0.5, 0.3, 0.15, 0.05)`、`α_s = 0.7`、`α_t = 0.3`、`x_t` と `x_s` のすべての値の組の最大(付録 A の検査 4 のコード)。
+(P) is defined only for `v` with `q(x_t = j | x_0 = v) > 0`, so the sum in (A) is also taken over those `v` (the clean tokens compatible with `x_t = j`). So (A) is a probability distribution (sums to 1) only when the prediction puts all its probability on compatible tokens. For example, at a non-mask `j` under absorbing diffusion, only `v = j` is compatible, and if the prediction has `p(j) = 0.4`, the sum of (A) is 0.4. The implementation rule is in section 3.6. (B) is the form of D3PM equation (4), and it also agrees with the form obtained by substituting the probability vector `x_θ` for `x` in MDLM equation (7) (which MDLM section 3.3 calls "close to the form D3PM uses"), because the numerator and the denominator of equation (7) are both linear in `x` (derived).
 
-**位置ごとの周辺が厳密でも、系列の生成は厳密にならない。** 位置ごとに独立に引くサンプラーは、1ステップで同時に変わる位置の間の依存を落とす。反例: データが `½·00 + ½·11` の2位置で、全マスクから1ステップで生成すると、各位置の周辺はどちらも Bernoulli(½) で厳密だが、独立に引くと `00`、`01`、`10`、`11` が ¼ ずつになる。したがって「真の事後分布を返すネットワークでサンプラーがデータ分布を再現する」というテストは、次のどれかの条件のもとでだけ正しい。どの場合も、きれいなデータを厳密に復元するには、最後のステップが時刻 0 のきれいなデータを与える必要がある。log-linear のスケジュールでは `α_0 = 1` なので、時刻 0 への逆ステップ (A) がそれを与える。`MaskedAncestralSampler` は、最後のステップでまだマスクされた位置をすべて明かす(時刻列の最後の時刻を計算に使わない)。範囲内ではこれは時刻 0 への (A) と同じ分布である(3.5 節)。`α_0 < 1` のスケジュール(範囲外)では、時刻 0 への本来の逆ステップはマスクを確率 `(1 − α_0)/(1 − α_t)` で残すので、別に復元の分布か強制的な明かしを定める必要がある(11 節)。
+Relation (derived): since `q(x_s, x_t | x_0) = q(x_s | x_t, x_0) q(x_t | x_0)`, (B) is (A) with the prediction replaced by `p^B(v) ∝ p(v) q(x_t = j | x_0 = v)` (section 2).
 
-1. **データの分布が位置ごとに分解する**。このときは位置ごとに独立な真の逆過程が厳密になるので、ステップ数によらず厳密(加えて、開始の分布が時刻 `t_start` の真の周辺に等しいこと。吸収では全マスクからの開始で足りる(3.5 節、`MaskedAncestralSampler` の docstring)。一様では `α_{t_start} = 0` のとき `π` からの開始が厳密で、`α_{t_start} = ε > 0` では `π` から始める誤差が全変動距離で `L ε` 以下残る(各位置の差が `ε` 以下、導出))。
-2. **1ステップで変わる位置が高々1つ**(吸収で1ステップに1位置だけ明かす場合)。このとき各位置は真の条件付き分布から引かれ、任意のデータの分布で厳密。
-3. **ステップを細かくした極限**で、誤差を明示する。吸収では「どこかのステップで2位置以上が同時に明かされる確率」が全変動距離の上界になり、厳密に計算できる。一様ではすべての位置が毎ステップ変わりうるので、このような計算できる上界はこの文書では導いていない。
+- Under absorbing diffusion with a prediction whose mask probability is 0 (SUBS's zero masking), when `x_t = m`, `q(m | v) = 1 − α_t` is the same for every `v ≠ m`, so `p^B = p`, and (A) and (B) agree. When `x_t ≠ m`, both give `x_s = x_t` for a compatible prediction.
+- Under uniform diffusion, `q(x_t = j | x_0 = v)` differs depending on whether `v = j`, so (A) and (B) are in general different distributions (they can agree, for example when the prediction puts probability only on `v = j` or only on `v ≠ j`).
 
-サンプラーのテスト(真の事後分布を返すネットワークで分布を再現するもの)は、この形に限る: `MaskedAncestralSampler` は分解するデータ(4 ステップ、誤差 0)と、相関のあるデータで 300 ステップ(誤差の上界は同時に明かされる確率、約 0.01)、`ConfidenceUnmaskingSampler` は1ステップに1位置(誤差 0)である。相関のあるデータで少ないステップを使う負の対照が、条件を外すと失敗することも確かめる。
+Exactness (derived): the **one-step marginal** of the true reverse process at position `i` is `q(x_s^i | x_t) = Σ_v q(x_0^i = v | x_t) q(x_s^i | x_t^i, x_0^i = v)`, because `x_s^i` depends on `(x_t, x_0)` only through `(x_t^i, x_0^i)`. So (A) gives the exact one-step marginal at each position **when the network's output equals the true per-position posterior `q(x_0^i | x_t)`**. (B) does not, in general, with the same output (it agrees with (A) for absorbing diffusion and for the other special cases above). (B) is always exact when the output is not the true posterior but another target that cancels the likelihood weight, `∝ q(x_0^i = v | x_t)/q(x_t^i | v)`. In check 4 of Appendix A, with the true posterior used as the output, the difference between (A) and the true reverse process was `1.1e-16`, and the difference between (B) and the true reverse process was at most `0.166`. This `0.166` is the largest absolute difference in the following single example, not a general magnitude: uniform, `V = 4`, one position, the data distribution `(0.5, 0.3, 0.15, 0.05)`, `α_s = 0.7`, `α_t = 0.3`, the maximum over all pairs of values of `x_t` and `x_s` (the code of check 4 of Appendix A).
 
-DLMKit は (A) を使う。理由は3つある。
+**Exact per-position marginals do not make the generation of sequences exact.** A sampler that draws each position independently drops the dependence between positions that change at the same step. A counterexample: with two positions and the data `½·00 + ½·11`, generating from all masks in one step, the marginal of each position is Bernoulli(½), exactly, but independent draws give `00`, `01`, `10` and `11` with ¼ each. So a test that "the sampler reproduces the data distribution with a network that returns the true posterior" is correct only under one of the following conditions. In every case, exact recovery of the clean data requires the last step to give the clean data at time 0. With the log-linear schedule `α_0 = 1`, so the reverse step (A) to time 0 gives it. `MaskedAncestralSampler` reveals at the last step every position that is still masked (it does not use the last time of the time sequence in its computation). Within the scope, this is the same distribution as (A) to time 0 (section 3.5). For a schedule with `α_0 < 1` (out of scope), the proper reverse step to time 0 keeps the mask with probability `(1 − α_0)/(1 − α_t)`, so a reconstruction distribution or a forced reveal must be defined separately (section 11).
 
-1. 上の条件のもとでの「真の事後分布を返すネットワーク」のテストは、(A) では成り立ち、同じ出力の (B) では一般に成り立たない(一様では一般に違い、吸収と特別な場合には一致する)。
-2. 7 節で示すとおり、x0 から導いたスコアでの SEDD の Tweedie τ-leaping は (A) と一致する。
-3. D3PM 3.4 節は「補助の損失は `t = 1` で `L_0` に一致する」と書く。`α_0 = 1` のとき (A) では `p(x_0 | x_{t_1})` は予測 `p(x_0)` そのもので、この記述と合う。(B) では `p^B(x_0) ∝ q(x_{t_1} | x_0) p(x_0)` になり、合わない。
+1. **The data distribution factorises over positions.** Then the true reverse process, independent per position, is exact, so the result is exact whatever the number of steps (in addition, the starting distribution must equal the true marginal at time `t_start`. For absorbing diffusion, starting from all masks suffices (section 3.5, the docstring of `MaskedAncestralSampler`). For uniform diffusion, starting from `π` is exact when `α_{t_start} = 0`, and with `α_{t_start} = ε > 0` starting from `π` leaves an error of at most `L ε` in total variation distance (each position's difference is at most `ε`; derived)).
+2. **At most one position changes per step** (revealing one position per step under absorbing diffusion). Then each position is drawn from the true conditional distribution, and the result is exact for any data distribution.
+3. **In the limit of fine steps**, with the error stated explicitly. For absorbing diffusion, "the probability that two or more positions are revealed at the same time at some step" is an upper bound on the total variation distance, and it can be computed exactly. For uniform diffusion every position can change at every step, so this document derives no such computable bound.
 
-ただし、D3PM 式 (4) を文字どおり再現したい場合、一様で (A) を使ったモデルは D3PM uniform と同じパラメータ化ではない。
+The sampler tests (those that reproduce the distribution with a network that returns the true posterior) are restricted to these forms: `MaskedAncestralSampler` with factorising data (4 steps, error 0) and with correlated data at 300 steps (the bound on the error is the probability of simultaneous reveals, about 0.01), and `ConfidenceUnmaskingSampler` with one position per step (error 0). A negative control that uses few steps on correlated data checks that leaving the conditions makes the test fail.
 
-### 3.5 吸収でのコードとの照合
+DLMKit uses (A), for three reasons.
 
-`π = e_m` の (A) を、マスクの確率が 0 の予測で書くと、`x_t = m` の位置は確率 `(α_s − α_t)/(1 − α_t)` でマスクを外し、外すときは `x_s` を `p` から引き、それ以外はマスクのまま残す。マスクでない位置は変えない。
+1. The test with "a network that returns the true posterior" under the conditions above holds with (A), and in general does not hold with (B) for the same output (in general it differs for uniform diffusion; it agrees for absorbing diffusion and for the special cases).
+2. As shown in section 7, SEDD's Tweedie τ-leaping with the score derived from x0 agrees with (A).
+3. D3PM section 3.4 says "the auxiliary loss coincides with `L_0` at `t = 1`". With `α_0 = 1`, in (A) `p(x_0 | x_{t_1})` is the prediction `p(x_0)` itself, which fits this statement. In (B) it becomes `p^B(x_0) ∝ q(x_{t_1} | x_0) p(x_0)`, which does not.
 
-これは DLMKit のコードの計算と一致する。
+However, if one wants to reproduce D3PM equation (4) literally, a model that uses (A) for uniform diffusion is not the same parameterization as D3PM uniform.
 
-- `unmask_probability(alpha_s, alpha_t)` は `(alpha_s - alpha_t) / (1 - alpha_t)` を返す。
-- `ancestral_step` は、`sample_categorical(log_probs)` で全位置のトークンを引き、`(xt == mask_token_id) & (u < unmask_prob)` の位置だけを置き換える。
-- `MaskedAncestralSampler` は、ステップ `i` で `unmask_probability(alphas[i + 1], alphas[i])` を使い、最後のステップで確率 1 にする。`LogLinearInterpolatingSchedule` は `α(0) = 1` なので、`s = 0` への (A) の確率 `(1 − α_t)/(1 − α_t) = 1` と同じである。
+### 3.5 Checking against the code for absorbing diffusion
 
-予測がマスクに確率 `p(m) > 0` を置く場合(SUBS でない Parameterization)、`ancestral_step` の分布は、(A) の和を `x_0 = m` まで広げたもの(きれいなデータはマスクを含まないので、(A) そのものではなく、その拡張)と同じになる。マスクを引いた位置はマスクのまま残り、拡張した和で `x_0 = m` の項が `x_s = m` を与えるのと同じだからである(導出)。ただし最後のステップで確率 1 でマスクを外すとき、マスクのトークンが出力に残りうる。`MaskedAncestralSampler` は `requires_prediction = ("log_probs",)` だけを宣言しており、SUBS を要求しない。族の汎用の関数とサンプラーは、3.6 節の規則でこうした予測を拒否する。`MaskedAncestralSampler` にも同じ前提を docstring に書くか検査を足す。
+Writing (A) with `π = e_m` for a prediction whose mask probability is 0: a position with `x_t = m` is unmasked with probability `(α_s − α_t)/(1 − α_t)`, and when it is unmasked `x_s` is drawn from `p`; otherwise it stays masked. Non-mask positions are not changed.
 
-### 3.6 予測の台についての実装の規則
+This agrees with the computation in DLMKit's code.
 
-(A)、(S)(6.4 節)、D3PM の KL は、`x_t = j` と両立しないきれいなトークン(`q(x_t = j | x_0 = v) = 0` の `v`)を和から落とす。予測がそうしたトークンに確率を置くと、(A) は和が 1 にならず、スコアの対角 `s_{x_t} = Σ_v p(v)` も 1 にならない(7 節の Tweedie の導出は対角が 1 であることを使う)。この族で両立しないトークンが現れるのは、**吸収でマスクでない位置**(両立するのは `v = x_t` だけ)と、**吸収でのマスクのトークンそのもの**(きれいなデータはマスクを含まない)だけである。一様で `α_t < 1` なら、すべてのトークンが両立する。DLMKit の実装は次の規則に従う。
+- `unmask_probability(alpha_s, alpha_t)` returns `(alpha_s - alpha_t) / (1 - alpha_t)`.
+- `ancestral_step` draws tokens at every position with `sample_categorical(log_probs)`, and replaces only the positions where `(xt == mask_token_id) & (u < unmask_prob)`.
+- `MaskedAncestralSampler` uses `unmask_probability(alphas[i + 1], alphas[i])` at step `i`, and probability 1 at the last step. `LogLinearInterpolatingSchedule` has `α(0) = 1`, so this is the same as the probability of (A) for `s = 0`, `(1 − α_t)/(1 − α_t) = 1`.
 
-1. **吸収でマスクでない位置は、予測を使わない決定的な分岐にする。** 逆ステップは `x_s = x_t`、スコアと DWDSE の重みはその位置で計算しない(重みが 0、6.2 節)、D3PM の KL は 0。`α_t > 0` ではこれは真の事後分布、SUBS の carry-over、`ancestral_step`(マスクでない位置を変えない)、`masked_nll`(マスクでない位置を数えない)と同じで、Parameterization に制約を課さずに済む。吸収で `α_t = 0`(範囲内では `ε = 0` の `t = 1` だけ)のとき、マスクでない観測は順過程の周辺で確率 0 であり、事後分布は定義されない。その入力に対する carry-over は、事後分布ではなく、この実装が選んだ拡張である。なお `ancestral_step` は全位置でトークンを引いてからマスクでない位置の結果を捨てるので、乱数の使い方は、マスクでない位置で何も引かない分岐とは同じでない。
-2. **吸収では、マスクの位置の予測がマスクに確率 0 を置くことを要求する**(SUBS の zero masking が満たす)。黙って正規化し直すことはしない。正規化し直すと、損失の値が別の予測に対するものに変わり、6.5 節の等式の前提(`Σ_{v≠m} p(v) = 1`)も入力ではなく関数の中で作られることになるためである。満たさない予測は、宣言(Parameterization が提供する性質)か、関数の入り口での検査で拒否する。検査は2つからなる: (a) マスクの位置で `log_probs[..., m]` がちょうど `−inf` であること、(b) 各位置の分布が `NaN` を含まず、正規化されており(`logsumexp` が丸めの範囲で 0)、少なくとも1つのマスクでないトークンが有限であること。(a) だけでは、マスクでないトークンがすべて `−inf` の入力を見逃すので (b) が要る。正規化された分布なら (b) の最後の条件は自動的に満たされるが、`NaN` と正規化は別に確かめる。`subs_log_probs` は、マスクのロジットを `−inf` で埋めてから `log_softmax` するので、マスクの位置のマスクの対数確率はちょうど `−inf` を返し(`core/functional/masked.py:54-75`)、ライブラリ自身の出力はこの検査を通る。下位桁あふれで `exp` が 0 になるだけの有限の対数確率は、確率 0 として扱わない(8 節)。
-3. **一様では、予測は `V` 個のトークン上の分布であればよい**(`SoftmaxParameterization` の素の `log_softmax`)。log-linear のスケジュールでは `t > 0` で `α_t < 1` なので、すべてのトークンが両立する(`α_t = 0` を含む)。
-4. 汎用の `log_probs` の Parameterization が満たすべきこと: 各位置で `V` 個の状態上の正規化された分布であること(浮動小数点の丸めの範囲で)。吸収で使うなら、加えて上の 2。この規則のもとでは、(A) の和が 1 になること、スコアの対角が `Σ_v p(v)` になることが、丸めの範囲で保証される。丸めの扱いは 8 節に書く。
+When the prediction puts a probability `p(m) > 0` on the mask (a Parameterization other than SUBS), the distribution of `ancestral_step` is the same as (A) with its sum extended to `x_0 = m` (clean data contains no mask, so this is not (A) itself but its extension), because a position that draws the mask stays masked, which is the same as the term `x_0 = m` of the extended sum giving `x_s = m` (derived). However, when the last step unmasks with probability 1, the mask token can remain in the output. `MaskedAncestralSampler` declares only `requires_prediction = ("log_probs",)` and does not require SUBS. The family's generic functions and samplers reject such predictions by the rules of section 3.6. For `MaskedAncestralSampler` too, write the same assumption in its docstring or add a check.
 
-## 4. スケジュールの対応
+### 3.6 Implementation rules for the support of the prediction
 
-| スケジュール | 論文の式 | この文書の `α_t` | `α_0` | `α_1` | コード |
+(A), (S) (section 6.4) and D3PM's KL drop from their sums the clean tokens that are incompatible with `x_t = j` (the `v` with `q(x_t = j | x_0 = v) = 0`). If the prediction puts probability on such tokens, (A) does not sum to 1, and the score's diagonal `s_{x_t} = Σ_v p(v)` is not 1 either (the Tweedie derivation of section 7 uses a diagonal of 1). In this family, incompatible tokens arise only **at non-mask positions under absorbing diffusion** (only `v = x_t` is compatible) and **for the mask token itself under absorbing diffusion** (clean data contains no mask). Under uniform diffusion with `α_t < 1`, every token is compatible. DLMKit's implementation follows these rules.
+
+1. **Non-mask positions under absorbing diffusion are a deterministic branch that does not use the prediction.** The reverse step is `x_s = x_t`, the score and the DWDSE weight are not computed at that position (the weight is 0; section 6.2), and D3PM's KL is 0. For `α_t > 0` this is the same as the true posterior, as SUBS's carry-over, as `ancestral_step` (which does not change non-mask positions) and as `masked_nll` (which does not count non-mask positions), and it puts no constraint on the Parameterization. Under absorbing diffusion with `α_t = 0` (within the scope, only `t = 1` with `ε = 0`), a non-mask observation has probability 0 under the forward marginal, and the posterior is not defined. The carry-over for such an input is not a posterior but an extension this implementation chose. Note that `ancestral_step` draws tokens at every position and then discards the results at non-mask positions, so its use of random numbers is not the same as that of a branch that draws nothing at non-mask positions.
+2. **Under absorbing diffusion, the prediction at mask positions is required to put probability 0 on the mask** (SUBS's zero masking satisfies this). It is not silently renormalised. Renormalising would turn the loss's value into a value for a different prediction, and the assumption of the identity of section 6.5 (`Σ_{v≠m} p(v) = 1`) would also be created inside the function rather than by the input. A prediction that does not satisfy it is rejected either by a declaration (a property the Parameterization provides) or by a check at the function's entry. The check has two parts: (a) at mask positions, `log_probs[..., m]` is exactly `−inf`; (b) each position's distribution contains no `NaN`, is normalised (`logsumexp` is 0 within rounding), and has at least one finite non-mask token. (a) alone misses inputs in which every non-mask token is `−inf`, so (b) is needed. For a normalised distribution the last condition of (b) holds automatically, but `NaN` and normalisation are checked separately. `subs_log_probs` fills the mask logit with `−inf` before `log_softmax`, so it returns exactly `−inf` as the log-probability of the mask at mask positions (`core/functional/masked.py:54-75`), and the library's own output passes this check. A finite log-probability whose `exp` merely underflows to 0 is not treated as probability 0 (section 8).
+3. **Under uniform diffusion, the prediction only needs to be a distribution over the `V` tokens** (the plain `log_softmax` of `SoftmaxParameterization`). With the log-linear schedule `α_t < 1` for `t > 0`, so every token is compatible (including when `α_t = 0`).
+4. What a generic `log_probs` Parameterization must satisfy: at each position, a normalised distribution over the `V` states (within floating-point rounding). If it is used for absorbing diffusion, rule 2 above in addition. Under these rules, that (A) sums to 1 and that the score's diagonal is `Σ_v p(v)` are guaranteed within rounding. The treatment of rounding is in section 8.
+
+## 4. Schedule correspondence
+
+| Schedule | The paper's formula | `α_t` in this document | `α_0` | `α_1` | Code |
 |---|---|---|---|---|---|
-| log-linear | SEDD 付録 C.1、MDLM 付録 E.1 式 (92) `σ(t) = −log(1 − t)`、Ou 付録 D.4 | `α_t = 1 − (1 − ε) t`、`0 ≤ ε < 1` | 1 | `ε` | `LogLinearInterpolatingSchedule(eps=ε)` |
-| D3PM 吸収 | `β_t = 1/(T − t + 1)`(D3PM 付録 A.3、A.6、A.7) | `α_{t_i} = 1 − i/T` | 1 | 0 | `LogLinearInterpolatingSchedule(eps=0)` を `t_i = i/T` で使ったもの |
-| geometric | SEDD 5.1 節、付録 C.1 `σ̄(t) = σ_min^{1−t} σ_max^t`、`σ_min = 10⁻⁵`、`σ_max = 20` | `α_t = exp(−σ_min^{1−t} σ_max^t)` | `e^{−10⁻⁵} < 1` | `e^{−20}` | なし |
-| D3PM 一様の cosine | D3PM 付録 B.2 式 (18) | 未確認(下の注) | 未確認 | 未確認 | なし |
-| MD4 の text8 | MD4 付録 J.1 `α_t = (1 − 2ε)(1 − t) + ε`、`ε = 10⁻⁴` | 同じ | `1 − ε` | `ε` | なし |
+| log-linear | SEDD Appendix C.1, MDLM Appendix E.1 equation (92) `σ(t) = −log(1 − t)`, Ou Appendix D.4 | `α_t = 1 − (1 − ε) t`, `0 ≤ ε < 1` | 1 | `ε` | `LogLinearInterpolatingSchedule(eps=ε)` |
+| D3PM absorbing | `β_t = 1/(T − t + 1)` (D3PM Appendices A.3, A.6, A.7) | `α_{t_i} = 1 − i/T` | 1 | 0 | `LogLinearInterpolatingSchedule(eps=0)` used at `t_i = i/T` |
+| geometric | SEDD section 5.1, Appendix C.1 `σ̄(t) = σ_min^{1−t} σ_max^t`, `σ_min = 10⁻⁵`, `σ_max = 20` | `α_t = exp(−σ_min^{1−t} σ_max^t)` | `e^{−10⁻⁵} < 1` | `e^{−20}` | None |
+| D3PM uniform cosine | D3PM Appendix B.2 equation (18) | Not verified (note below) | Not verified | Not verified | None |
+| MD4's text8 | MD4 Appendix J.1 `α_t = (1 − 2ε)(1 − t) + ε`, `ε = 10⁻⁴` | The same | `1 − ε` | `ε` | None |
 
-範囲内は log-linear と、その `ε = 0` を格子に制限した D3PM 吸収の行だけである。`α_0 < 1` の行(geometric の印刷どおりの式、MD4)は範囲外で(11 節)、出典の記録として残す。geometric を `σ̄(0) = 0` から始まるように書き換える(たとえば `σ̄(t) − σ_min`)なら、それは引用した式とは別のスケジュールである。
+Within the scope are only log-linear and the D3PM absorbing row, which restricts its `ε = 0` case to a grid. The rows with `α_0 < 1` (geometric as printed, MD4) are out of scope (section 11), and are kept as a record of the sources. Rewriting geometric so that it starts from `σ̄(0) = 0` (for example as `σ̄(t) − σ_min`) gives a schedule different from the formula cited.
 
-注:
+Notes:
 
-- **log-linear**: SEDD 付録 C.1 の式は `σ̄(t) = −log(1 − (1 − ϵt))` と印刷されている(HTML と PDF で同じ)。文字どおりには `−log(ϵt)` で、`t` について減少するので誤植である。5.1 節の「総ノイズ `σ̄(t)` で変わるトークンの数がおよそ `td`」と、MDLM 式 (92)(`ε = 0` の形)から、`σ̄(t) = −log(1 − (1 − ε)t)`、つまり `α_t = 1 − (1 − ε)t` と読む。Ou 付録 D.4 の `σ̄(t) = 1 − log(1 − (1 − ϵ)t)` も先頭の `1 −` が誤植と考えられる(`α_0 = e^{−1}` になってしまう)。SEDD は `ε` を「通常 `10⁻³` か `10⁻⁴`」と書く。
-- **D3PM 吸収**: D3PM 付録 A.7 は、吸収では相互情報量のスケジュールが `(T − t + 1)⁻¹` に一致し、マスクされる確率が `m_t = t/T` になることを示す。`α_{t_i} = ∏_{j ≤ i} (1 − 1/(T − j + 1)) = ∏_{j ≤ i} (T − j)/(T − j + 1) = (T − i)/T` である(導出。付録 A の検査 6 で `T = 1000` の差は `6.1e-16`)。D3PM の text8 の吸収のモデルは相互情報量のスケジュールで学習した(5.1 節)ので、このスケジュールである。`α_T = 0` なので事前分布の項(D3PM の `L_T`、この文書の `L_prior`)は 0 になる(D3PM 付録 A.3)。付録 A.3 には `1 − ∏_{i=0}^{t}(1 − β_i) = (t − 1)/T` という式もあるが、同じ段落の `q(x_{t−1} = x_0 | x_t = m, x_0) = 1/t` は `m_t = t/T` のときに成り立つ値で、`(t − 1)/T` は `m_{t−1}` の書き誤りと考える。
-- **geometric**: SEDD は2つのスケジュールを試し、log-linear が SEDD Absorb の perplexity に効いたと書く(5.1 節)。報告した各モデル(text8 の SEDD Uniform を含む)がどちらを使ったかは書かれていない。「一様には geometric を使った」は未確認である。
-- **D3PM 一様の cosine**: 式 (18) は `f(t) = cos((t/T + s)/(1 + s) + π/2)`、`β(t) = 1 − f(t+1)/f(t)` と印刷されている。`cos(x + π/2) = −sin x` で、この形は Hoogeboom et al. の cosine の形(未確認。その論文は開いていない)と合わず、`s` の値も書かれていない。正確な形は未確認とする。DLMKit は D3PM uniform の再現を目的にしない。
+- **log-linear**: SEDD Appendix C.1 prints the formula as `σ̄(t) = −log(1 − (1 − ϵt))` (the same in the HTML and the PDF). Literally this is `−log(ϵt)`, which decreases in `t`, so it is a typo. From section 5.1's "the number of tokens changed at total noise `σ̄(t)` is about `td`" and MDLM equation (92) (the form with `ε = 0`), it is read as `σ̄(t) = −log(1 − (1 − ε)t)`, that is, `α_t = 1 − (1 − ε)t`. In Ou Appendix D.4's `σ̄(t) = 1 − log(1 − (1 − ϵ)t)`, the leading `1 −` is also considered a typo (it would make `α_0 = e^{−1}`). SEDD says `ε` is "usually `10⁻³` or `10⁻⁴`".
+- **D3PM absorbing**: D3PM Appendix A.7 shows that for absorbing diffusion the mutual-information schedule coincides with `(T − t + 1)⁻¹`, and that the masking probability becomes `m_t = t/T`. `α_{t_i} = ∏_{j ≤ i} (1 − 1/(T − j + 1)) = ∏_{j ≤ i} (T − j)/(T − j + 1) = (T − i)/T` (derived; in check 6 of Appendix A, the difference for `T = 1000` is `6.1e-16`). D3PM's absorbing model on text8 was trained with the mutual-information schedule (section 5.1), so it is this schedule. `α_T = 0`, so the prior term (D3PM's `L_T`, this document's `L_prior`) is 0 (D3PM Appendix A.3). Appendix A.3 also has the formula `1 − ∏_{i=0}^{t}(1 − β_i) = (t − 1)/T`, but `q(x_{t−1} = x_0 | x_t = m, x_0) = 1/t` in the same paragraph is the value that holds when `m_t = t/T`, and `(t − 1)/T` is taken to be a miswriting of `m_{t−1}`.
+- **geometric**: SEDD tried two schedules, and says log-linear helped the perplexity of SEDD Absorb (section 5.1). Which one each reported model (including SEDD Uniform on text8) used is not stated. "Geometric was used for uniform" is not verified.
+- **D3PM uniform cosine**: equation (18) is printed as `f(t) = cos((t/T + s)/(1 + s) + π/2)`, `β(t) = 1 − f(t+1)/f(t)`. `cos(x + π/2) = −sin x`, and this form does not match the cosine form of Hoogeboom et al. (not verified; that paper was not opened), and the value of `s` is not given. The exact form is left as not verified. DLMKit does not aim to reproduce D3PM uniform.
 
-### 4.1 総ノイズでの条件付け
+### 4.1 Conditioning on the total noise
 
-ネットワークは、時刻 `t` ではなく総ノイズ `σ̄(t) = −log α_t` で条件付けることもできる(`DiffusionState.total_noise`)。SEDD は参照の実装でネットワークに `σ̄` を渡す(参照の `noise_lib.py` の `LogLinearNoise.total_noise` は `−log1p(−(1 − ε)t)`、`losses.py` はその値をモデルに渡す。読んだだけ)。
+The network can also be conditioned on the total noise `σ̄(t) = −log α_t` instead of the time `t` (`DiffusionState.total_noise`). SEDD passes `σ̄` to the network in its reference implementation (in the reference, `LogLinearNoise.total_noise` of `noise_lib.py` is `−log1p(−(1 − ε)t)`, and `losses.py` passes that value to the model; only read).
 
-- **計算**(導出): `σ̄ = −log α_t = −log(1 − (1 − α_t)) = −log1p(−(1 − α_t))`。純関数 `total_noise(one_minus_alpha)` はこの形で計算し、`α_t` を引き算で作らない。`log1p` は小さい `x` で `x` の相対精度を保つので、`t → 0` で `σ̄ ≈ 1 − α_t` の相対精度が残る(`α_t` を作ってから `−log` を取ると、`1 − α_t` が `2⁻⁵⁴` より小さいと 0 になり、それより大きくても相対精度を失う)。log-linear では `1 − α_t = (1 − ε)t` なので、参照の `−log1p(−(1 − ε)t)` と同じ値である。
-- **性質**(導出): `σ̄` は `1 − α_t` について狭義に増加し、`t = 0` で 0、`α_t = 0`(`ε = 0` の `t = 1`)で `+∞` である。log-linear では `[0, −log ε]` に入り、`ε = 10⁻³` では `t = 1` で約 6.908 である。`t` の範囲 `[0, 1]` とは尺度が違う。
-- **丸め**(導出): 入力の `1 − α_t` の相対誤差 `u` は、`σ̄` を最大で `u (1 − α_t)/α_t` だけ動かす(`d σ̄ / d(1 − α) = 1/α`)。`t` が 1 に近く `α_t` が小さいところで誤差が大きくなる。`tests/functional/test_total_noise.py` は、この見込みに丸めの項を足した範囲で、`decimal`(50 桁)で計算した `−log α_t` と比べる。
-- **受け渡し**: 総ノイズで条件付けるネットワークには、状態の時刻を float64 にし、`one_minus_alpha` から autocast を無効にして float64 で計算し、float32 に丸めた値を `DiffusionState.total_noise`(`[B]`)に入れて渡す。パラメータ化には元の状態を渡す。
-- **スケジュールの端**: 総ノイズで条件付けるモデルは、`t = 1` で計算した値が float64 で有限で、float32 に丸めた値も有限であることを構築時に求める。`ε = 0` と、丸めで `1 − α_1` が 1 になる小さな `ε`(`10⁻²⁰` など)を拒否する。`[0, 1)` の float64 の入力では `σ̄` は 37 程度より小さく、どの有限の入力でも `|σ̄|` は 745 程度より小さいので、float64 で有限なら float32 でも有限である。float32 の条件は、実際に渡す値をそのまま確かめるために置いている。
-- **未確認**: `t` と `σ̄` のどちらで条件付けるほうがよいかは、この文書では主張しない。
+- **Computation** (derived): `σ̄ = −log α_t = −log(1 − (1 − α_t)) = −log1p(−(1 − α_t))`. The pure function `total_noise(one_minus_alpha)` computes it in this form, and does not make `α_t` by subtraction. `log1p` keeps the relative precision of `x` for small `x`, so as `t → 0` the relative precision of `σ̄ ≈ 1 − α_t` remains (making `α_t` first and then taking `−log` gives 0 when `1 − α_t` is smaller than `2⁻⁵⁴`, and loses relative precision even when it is larger). For log-linear `1 − α_t = (1 − ε)t`, so this is the same value as the reference's `−log1p(−(1 − ε)t)`.
+- **Properties** (derived): `σ̄` is strictly increasing in `1 − α_t`, 0 at `t = 0` and `+∞` at `α_t = 0` (`t = 1` with `ε = 0`). For log-linear it lies in `[0, −log ε]`; with `ε = 10⁻³` it is about 6.908 at `t = 1`. Its scale differs from the range `[0, 1]` of `t`.
+- **Rounding** (derived): a relative error `u` in the input `1 − α_t` moves `σ̄` by at most `u (1 − α_t)/α_t` (`d σ̄ / d(1 − α) = 1/α`). The error grows where `t` is close to 1 and `α_t` is small. `tests/functional/test_total_noise.py` compares with `−log α_t` computed with `decimal` (50 digits), within this estimate plus a rounding term.
+- **Passing it on**: to a network conditioned on the total noise, the state's time is made float64, the value is computed from `one_minus_alpha` in float64 with autocast disabled, and the value rounded to float32 is put in `DiffusionState.total_noise` (`[B]`) and passed. The parameterization receives the original state.
+- **The ends of the schedule**: a model conditioned on the total noise requires at construction that the value computed at `t = 1` be finite in float64, and that its rounding to float32 be finite too. This rejects `ε = 0`, and small `ε` (such as `10⁻²⁰`) for which `1 − α_1` rounds to 1. For float64 inputs in `[0, 1)`, `σ̄` is smaller than about 37, and for any finite input `|σ̄|` is smaller than about 745, so a value finite in float64 is also finite in float32. The float32 condition is there to check the value actually passed, as it is.
+- **Not verified**: this document makes no claim about whether conditioning on `t` or on `σ̄` is better.
 
-## 5. D3PM の離散時間の上界
+## 5. D3PM's discrete-time bound
 
-### 5.1 項
+### 5.1 Terms
 
-D3PM 式 (1) を、`t_i = i/T` の記法で書く。log-linear のスケジュールでは `α_{t_0} = α_0 = 1` で、D3PM の連鎖の `Q̄_0 = I`(時刻 0 の状態がきれいなデータ)と合う。`α_0 < 1` は範囲外である(11 節)。
+D3PM equation (1) is written in the notation `t_i = i/T`. With the log-linear schedule `α_{t_0} = α_0 = 1`, which matches `Q̄_0 = I` of D3PM's chain (the state at time 0 is the clean data). `α_0 < 1` is out of scope (section 11).
 
 ```text
-L_vb = E_{q(x_0)} [ KL(q(x_{t_T} | x_0) ‖ p(x_{t_T}))                                   ← L_prior(事前分布)
+L_vb = E_{q(x_0)} [ KL(q(x_{t_T} | x_0) ‖ p(x_{t_T}))                                   ← L_prior (prior)
                   + Σ_{i=2}^{T} E_{q(x_{t_i} | x_0)} KL(q(x_{t_{i−1}} | x_{t_i}, x_0) ‖ p(x_{t_{i−1}} | x_{t_i}))   ← ℓ_i
-                  − E_{q(x_{t_1} | x_0)} log p(x_0 | x_{t_1}) ]                             ← ℓ_1(復元)
+                  − E_{q(x_{t_1} | x_0)} log p(x_0 | x_{t_1}) ]                             ← ℓ_1 (reconstruction)
 L_diff = Σ_{i=1}^{T} ℓ_i,      L_vb = L_prior + L_diff
 ```
 
-D3PM の論文は事前分布の項を `L_T`、各ステップの項を `L_{t−1}` と書く。この文書では `T` との混同を避けて `L_prior` と `ℓ_i` と書く。`x_{t_T} = x_1` である。系列では、`q` と `p` が位置ごとに分解するので、KL と `log p` は位置の和になる(D3PM 3 節)。
+The D3PM paper writes the prior term as `L_T` and each step's term as `L_{t−1}`. This document writes `L_prior` and `ℓ_i`, to avoid confusion with `T`. `x_{t_T} = x_1`. For sequences, `q` and `p` factorise over positions, so the KL and `log p` are sums over positions (D3PM section 3).
 
-- **KL の項**: `q(x_s | x_t, x_0)` は (P)、`p(x_s | x_t)` は 3.4 節の (A)(3.6 節の規則に従う)。`[B, L, V]` で `Σ_k q_k (log q_k − log p_k)` を計算する。`q_k = 0` の項は 0 とする。D3PM の最後のステップ(`α_{t_T} = 0`、`α_{t_{T−1}} > 0`)も (T) と (P) でそのまま計算できる(`α_{t|s} = 0`)。
-  - 吸収で、マスクの確率が 0 の予測では、`x_t = m` の位置の KL が `(α_s − α_t)/(1 − α_t) · (−log p(x_0))` に、`x_t ≠ m` の位置の KL が 0 になる。出典: D3PM 付録 A.3(一般の `β_t`、定数を除く)、MDLM 式 (10)、MD4 付録 D 式 (19) 以下(定数なしで等しい)。MD4 と MDLM は `p` に SUBS(MD4 式 (3) の平均のパラメータ化)を使っている。
-- **復元の項 `ℓ_1`**: (A) で `α_0 = 1` なら `q(x_0 | x_{t_1}, x_0 = v) = δ_v` なので、`p(x_0 | x_{t_1})` は予測 `p(x_0)` そのもので、`ℓ_1` は予測の交差エントロピーになる(導出)。
-- **事前分布の項 `L_prior`**: 位置ごとに `KL(α_1 e_{x_0} + (1 − α_1) π ‖ π)`。
-  - 吸収で `α_1 = 0`(D3PM のスケジュール、`LogLinearInterpolatingSchedule(eps=0)`)なら 0。`α_1 = ε > 0` で事前分布を `e_m` にすると、`x_0` が残る経路の確率が事前分布で 0 なので無限大になる(MD4 付録 E)。MD4 付録 E と SEDD 付録 C.1 は、事前分布をマスクでないトークンへ少し漏らして有限にする。MD4 付録 E の `p(x_1) = (α_1/m) Σ_{j≠m} δ_j + (1 − α_1) δ_m`(`m` は MD4 ではマスクでないトークンの数)では `KL = α_1 log K`(`K` はマスクでないトークンの数)になる(導出)。
-  - 一様では有限で、`(α_1 + (1 − α_1)/V) log(V α_1 + 1 − α_1) + (V − 1)(1 − α_1)/V · log(1 − α_1)`(導出。`α_1 = 0` で 0)。
+- **The KL terms**: `q(x_s | x_t, x_0)` is (P), and `p(x_s | x_t)` is (A) of section 3.4 (following the rules of section 3.6). `Σ_k q_k (log q_k − log p_k)` is computed on `[B, L, V]`. Terms with `q_k = 0` are 0. D3PM's last step (`α_{t_T} = 0`, `α_{t_{T−1}} > 0`) can also be computed as it is with (T) and (P) (`α_{t|s} = 0`).
+  - Under absorbing diffusion with a prediction whose mask probability is 0, the KL at a position with `x_t = m` becomes `(α_s − α_t)/(1 − α_t) · (−log p(x_0))`, and the KL at a position with `x_t ≠ m` becomes 0. Sources: D3PM Appendix A.3 (general `β_t`, up to constants), MDLM equation (10), MD4 Appendix D, equation (19) and after (equal without constants). MD4 and MDLM use SUBS for `p` (the mean parameterization of MD4 equation (3)).
+- **The reconstruction term `ℓ_1`**: with (A) and `α_0 = 1`, `q(x_0 | x_{t_1}, x_0 = v) = δ_v`, so `p(x_0 | x_{t_1})` is the prediction `p(x_0)` itself, and `ℓ_1` is the prediction's cross-entropy (derived).
+- **The prior term `L_prior`**: per position, `KL(α_1 e_{x_0} + (1 − α_1) π ‖ π)`.
+  - Under absorbing diffusion with `α_1 = 0` (D3PM's schedule, `LogLinearInterpolatingSchedule(eps=0)`), it is 0. With `α_1 = ε > 0` and the prior `e_m`, the paths on which `x_0` remains have probability 0 under the prior, so it is infinite (MD4 Appendix E). MD4 Appendix E and SEDD Appendix C.1 make it finite by leaking the prior slightly to non-mask tokens. With MD4 Appendix E's `p(x_1) = (α_1/m) Σ_{j≠m} δ_j + (1 − α_1) δ_m` (in MD4, `m` is the number of non-mask tokens), `KL = α_1 log K` (`K` is the number of non-mask tokens) (derived).
+  - Under uniform diffusion it is finite: `(α_1 + (1 − α_1)/V) log(V α_1 + 1 − α_1) + (V − 1)(1 − α_1)/V · log(1 − α_1)` (derived; 0 at `α_1 = 0`).
 
-### 5.2 モンテカルロの推定と補助の項
+### 5.2 Monte Carlo estimation and the auxiliary term
 
-`t` を1つ引く推定(導出): `i` を `{1, …, T}` から一様に引き、
-
-```text
-L̂ = L_prior + T · ℓ_i(x_{t_i}),    x_{t_i} は (M) から1つ引く
-```
-
-は `L_vb` の不偏推定である。`L_prior` は解析的に計算できるので引かない。不偏推定なので、期待値は上界だが、**1回ごとの値 `L̂` が負の対数尤度以上になるとは限らない**(バッチの平均についても同じ)。D3PM 2 節は「時刻を無作為に引いて各 `L_{t−1}` を個別に最適化する」とだけ書き、`T` 倍は書いていない。
-
-補助の項(D3PM 式 (5)):
+The estimator that draws one `t` (derived): draw `i` uniformly from `{1, …, T}`; then
 
 ```text
-L_λ = L_vb + λ E_{q(x_0)} E_{q(x_t | x_0)} [ −log p(x_0 | x_t) ]      (p は予測、D3PM の p̃_θ)
+L̂ = L_prior + T · ℓ_i(x_{t_i}),    x_{t_i} drawn once from (M)
 ```
 
-- `−log p(x_0 | x_t)` は位置の和である。SUBS ではマスクでない位置の項は 0、一様ではすべての位置が数える。
-- 式 (5) の `t` の分布は書かれていない(未確認)。`L_vb` が全ステップの和なのに対して補助の項は期待値として書かれているので、上の `L̂` に `T` 倍しない `λ · (−log p(x_0 | x_{t_i}))` を、同じ `i` で足すのが式 (5) の文字どおりの読み方である。`t` の分布と `λ` の規約は、`D3PMObjective` の docstring に書く。
-- `λ`: text8 の D3PM absorbing は `λ = 0.01`、D3PM uniform は `L_vb`(`λ = 0`)が良かった(D3PM 5.1 節、Table 1、Table 5。Table 5 で uniform の `L_{λ=0.01}` は `≤ 1.91`、`L_vb` は `≤ 1.61`)。
+is an unbiased estimator of `L_vb`. `L_prior` can be computed analytically, so it is not drawn. The estimator is unbiased, so its expectation is an upper bound, but **an individual value `L̂` is not necessarily at least the negative log-likelihood** (the same holds for batch means). D3PM section 2 only says "draw times at random and optimise each `L_{t−1}` separately", and does not mention the factor `T`.
 
-指標の `nll_bound` は `L_vb` の推定(補助の項を含まない)である。
+The auxiliary term (D3PM equation (5)):
 
-### 5.3 離散の時刻と連続のスケジュール
+```text
+L_λ = L_vb + λ E_{q(x_0)} E_{q(x_t | x_0)} [ −log p(x_0 | x_t) ]      (p is the prediction, D3PM's p̃_θ)
+```
 
-- 学習: `t_i = i/T`、`α_{t_i} = schedule.alpha(i/T)`。D3PM と同じ過程にするには `LogLinearInterpolatingSchedule(eps=0)`(`α_0 = 1`、`α_1 = 0`)。`eps = 1e-3` の既定のスケジュールでは `α_1 = 10⁻³` で、5.1 節の事前分布の項の扱いが要る。
-- 推論: 時刻列 `1, (T−1)/T, …, 1/T, 0`(`LinearTimeGrid(T, t_end=0)`)。
-- `T → ∞` の極限: 吸収で SUBS の予測では、`L_diff` は MDLM の連続時間の上界 `∫_0^1 −α'_t/(1 − α_t) · E[Σ_{マスク} −log p(x_0)] dt` に収束する(MDLM 式 (12) と付録 B.2、MD4 式 (4))。一般の族で (A) の逆過程なら、1ステップの (A) は `y ≠ x` で `Δt · σ(t) π_x · s_y + o(Δt)` になり(導出。`s_y` は 6.4 節の導いたスコア)、これは Campbell 式 (13) の逆過程の速度そのものである。Campbell 命題 2 の証明 2 は `L_DT` の `Δt → 0` の極限が `L_CT` になることを示す。
-- この極限はこの文書では一般の定理として示さない(遷移確率の1次の一致だけでは、KL の和と極限の交換は正当化されない)。
-  - **吸収**: 端の項をそろえ(どちらも `α_0 = 1`、同じ事前分布の項 `L_prior` を含めるか両方から除く)、予測が時刻について固定された関数 `p(· | x_t, t)` で、予測のマスクの確率が 0 なら、`L_diff` は 5.4 節の `g` の右端のリーマン=スティルチェス和である。log-linear では `d(−α_t) = (1 − ε) dt` で格子が等間隔なので、これは `(1 − ε) ∫_0^1 g(t) dt` の普通の右端のリーマン和 `((1 − ε)/T) Σ_i g(i/T)` になる。収束は `g` についての条件付きの主張である。十分条件は、`g` が `[0, 1]` でリーマン積分可能であること(有界で、ほとんどすべての点で連続)で、たとえば予測が時刻について連続で、真のトークンに置く確率が正の定数で下から抑えられる場合である。被積分関数が積分可能というだけでは足りない(`t = 1/n` に高さ `n²` の狭いとがりを持つ積分可能な `g` では、`T = n` の右端の和に `n` の大きさの項が入る)。
-  - **一様**: KL の和が 6 節の DWDSE の積分に収束することは、上の条件からは出ない。端(`α → 1` で比が発散、`α → 0` で `σ` が発散)での評価と、和と極限を交換するための優関数による評価が別に要り、この文書はそれを示していない。一様の収束は、そうした追加の評価が成り立つという条件付きの主張である。
-  - 収束を確かめるテストを書くなら、具体的で滑らかな例(たとえば小さな語彙と長さで、真の事後分布や時刻について滑らかな固定の予測)を使い、比べる連続時間の目的関数(端の項を同じにしたもの)を別に計算して、`T` を増やしたときの差を見る。吸収と一様のどちらについても、上の条件を一般の定理として前提にしない。
-- **有限の格子の D3PM の値と、`MDLMObjective` の `diffusion_loss` を比べるテストは書かない。** `diffusion_loss` は `t ∈ [10⁻³, 1]` で引いた被積分関数の平均で、事前分布の項を含まない(8 節、10 節)。D3PM の `L_vb` は端の項を含み、時刻を切り詰めない。`T → ∞` でも2つは同じ量に収束しない。極限を確かめるなら、上の前提をそろえた連続時間の値(`[0, 1]` 全体の積分を数値積分などで求め、同じ端の項を足したもの)と比べる。
+- `−log p(x_0 | x_t)` is a sum over positions. With SUBS the terms at non-mask positions are 0; under uniform diffusion every position counts.
+- The distribution of `t` in equation (5) is not given (not verified). `L_vb` is a sum over all the steps, while the auxiliary term is written as an expectation, so the literal reading of equation (5) is to add `λ · (−log p(x_0 | x_{t_i}))`, without the factor `T`, to `L̂` above, with the same `i`. The distribution of `t` and the convention for `λ` are written in the docstring of `D3PMObjective`.
+- `λ`: on text8, D3PM absorbing was best with `λ = 0.01`, and D3PM uniform with `L_vb` (`λ = 0`) (D3PM section 5.1, Table 1, Table 5; in Table 5, uniform's `L_{λ=0.01}` is `≤ 1.91` and its `L_vb` is `≤ 1.61`).
 
-### 5.4 離散時間の上界は連続時間の上界より大きいか
+The metric `nll_bound` is the estimate of `L_vb` (without the auxiliary term).
 
-任意の予測について、一般には言えない。
+### 5.3 Discrete times and continuous schedules
 
-- Campbell はこの主張をしていない。Campbell Table 1(CIFAR-10)では、離散時間の D3PM Gauss の ELBO(`−3.44` bits/dim)が連続時間の τLDR(`−3.59`)より高い(良い)が、別々に学習したモデルの比較である。
-- MD4 3 節は吸収について「`L_T`(MD4 の記号で拡散の項の和。この文書の `L_diff`)はリーマン和で、連続の積分で下から抑えられる」「`T → ∞` で任意の有限の `T` より締まった ELBO が得られる」と書く。付録 D は極限を計算するだけで、不等式の証明は無い。
-- 導出: 吸収で、端の項をそろえ、同じ予測の関数を使い(5.3 節)、予測のマスクの確率が 0 なら、`g(t) = E[Σ_{マスク} −log p(x_0)] / (1 − α_t)` を使って(`1 − α_t` で割るのは、各位置がマスクされる確率で割って、位置ごとの「マスクされたときの条件付きの期待 NLL」の位置についての和にするためである)、`L_diff` は `Σ_i (α_{t_{i−1}} − α_{t_i}) g(t_i)`、連続の上界は `∫ g(t) d(−α_t)` と書ける。右端の値を使うリーマン=スティルチェス和なので、`g` が `t` について非減少なら離散のほうが大きく、`g` が減少するところがあれば小さくなりうる。例: 文脈を見ず、`t` が大きいほどデータの頻度に近い予測をするモデル(`g` が減少する)では、離散の和が積分を下回る。
-- `g` が非減少だと言えるのは、**予測が真の事後分布に等しいとき**である。このとき `g(t)` は、位置ごとの「その位置がマスクされたときの、きれいなトークンの `x_t` を与えた条件付きエントロピー」の、位置についての和である(`1 − α_t` での割り算は上の定義の中で済んでおり、ここで重ねて割ることはない)。位置ごとに独立なマスクでは `t` の大きい状態は小さい状態をさらにマスクしたもの(マルコフ連鎖)なので、データ処理不等式により `t` について非減少である(導出)。真の事後分布に近いというだけでは、学習したモデルの `g` が単調である保証にはならない。
-- また、2つの上界は**同じ量の上界ではない**。離散時間の上界は `T` ステップの祖先サンプリングで定まる生成モデルの `−log p` の上界で、連続時間の上界は速度 `σ(t) π_x s_y` の逆向きの CTMC で定まる生成モデルの `−log p` の上界である(Campbell 式 (7) と命題 2、SEDD 定理 3.6)。同じネットワークから作っても、生成モデルは別である。
+- Training: `t_i = i/T`, `α_{t_i} = schedule.alpha(i/T)`. To get the same process as D3PM, use `LogLinearInterpolatingSchedule(eps=0)` (`α_0 = 1`, `α_1 = 0`). With the default schedule, `eps = 1e-3`, `α_1 = 10⁻³`, and the treatment of the prior term in section 5.1 is needed.
+- Inference: the time sequence `1, (T−1)/T, …, 1/T, 0` (`LinearTimeGrid(T, t_end=0)`).
+- The limit `T → ∞`: under absorbing diffusion with SUBS predictions, `L_diff` converges to MDLM's continuous-time bound `∫_0^1 −α'_t/(1 − α_t) · E[Σ_{masked} −log p(x_0)] dt` (MDLM equation (12) and Appendix B.2, MD4 equation (4)). For a general family with the reverse process (A), one step of (A) becomes `Δt · σ(t) π_x · s_y + o(Δt)` for `y ≠ x` (derived; `s_y` is the derived score of section 6.4), which is exactly the reverse-process rate of Campbell equation (13). Proof 2 of Campbell Proposition 2 shows that the limit of `L_DT` as `Δt → 0` is `L_CT`.
+- This limit is not shown in this document as a general theorem (first-order agreement of the transition probabilities alone does not justify exchanging the sum of the KLs with the limit).
+  - **Absorbing**: if the end terms are aligned (both with `α_0 = 1`, and the same prior term `L_prior` either included in both or excluded from both), the prediction is a function `p(· | x_t, t)` fixed in time, and the prediction's mask probability is 0, then `L_diff` is a right-endpoint Riemann–Stieltjes sum of `g` of section 5.4. For log-linear, `d(−α_t) = (1 − ε) dt` and the grid is evenly spaced, so this is the ordinary right-endpoint Riemann sum `((1 − ε)/T) Σ_i g(i/T)` of `(1 − ε) ∫_0^1 g(t) dt`. Convergence is a claim conditional on `g`. A sufficient condition is that `g` is Riemann integrable on `[0, 1]` (bounded, and continuous almost everywhere), as when, for example, the prediction is continuous in time and the probability it puts on the true token is bounded below by a positive constant. That the integrand is integrable is not enough (for an integrable `g` with a narrow spike of height `n²` at `t = 1/n`, the right-endpoint sum with `T = n` contains a term of size `n`).
+  - **Uniform**: that the sum of the KLs converges to the DWDSE integral of section 6 does not follow from the conditions above. Separate estimates at the ends (the ratio diverges as `α → 1`, and `σ` as `α → 0`) and a bound by a dominating function to exchange the sum and the limit are needed, and this document does not show them. Convergence for uniform diffusion is a claim conditional on such additional estimates holding.
+  - If a test of the convergence is written, use a concrete, smooth example (for example a small vocabulary and length, with the true posterior or a fixed prediction that is smooth in time), compute separately the continuous-time objective to compare with (with the same end terms), and look at the difference as `T` grows. For neither absorbing nor uniform diffusion are the conditions above assumed as a general theorem.
+- **No test compares D3PM's value on a finite grid with `diffusion_loss` of `MDLMObjective`.** `diffusion_loss` is the mean of the integrand drawn over `t ∈ [10⁻³, 1]`, and does not include the prior term (sections 8, 10). D3PM's `L_vb` includes the end terms and does not truncate time. Even as `T → ∞`, the two do not converge to the same quantity. To check the limit, compare with a continuous-time value with the assumptions above aligned (the integral over the whole of `[0, 1]`, obtained by numerical integration or similar, plus the same end terms).
 
-## 6. スコアエントロピー損失
+### 5.4 Is the discrete-time bound larger than the continuous-time bound?
 
-### 6.1 定義
+For an arbitrary prediction, this cannot be said in general.
 
-- **concrete score**: `p_t(y)/p_t(x)` を `y ≠ x` について並べたもの(SEDD 2.1 節の式 (3) の下の段落、Meng et al. 2022)。系列では、1位置だけ違う `y`(Hamming 距離 1)の比だけを使う(SEDD 式 (11)、(12))。
-- **`K`**: `K(a) = a(log a − 1) = a log a − a`。`K(0) = 0`(SEDD 定義 3.1、Ou 式 (2.10) の下)。
-- **スコアエントロピー**(SEDD 定義 3.1 式 (5)): `E_{x∼p} Σ_{y≠x} w_{xy} (s(x)_y − (p(y)/p(x)) log s(x)_y + K(p(y)/p(x)))`。比を `r = p(y)/p(x)` と書くと、`r > 0` の各項は `s − r log s + K(r) = r (s/r − 1 − log(s/r)) = r · D_{−log}(s, r)` で、`−log` の Bregman 距離の `r` 倍である(SEDD 3 節の注は Bregman 距離に基づくと書く)。したがって 0 以上で、`s = r` で 0 になる(SEDD 命題 3.2)。
-- **denoising score entropy**(SEDD 定理 3.4 式 (7)): 比 `p(y)/p(x)` を `p(y | x_0)/p(x | x_0)` に置き換えたもの。`θ` によらない定数を除いて (5) と等しい。
-- **diffusion weighted denoising score entropy, DWDSE**(SEDD 定理 3.6 式 (9)、(10)):
+- Campbell does not make this claim. In Campbell Table 1 (CIFAR-10), the discrete-time ELBO of D3PM Gauss (`−3.44` bits/dim) is higher (better) than that of continuous-time τLDR (`−3.59`), but this compares separately trained models.
+- MD4 section 3 says, for absorbing diffusion, that "`L_T` (in MD4's notation, the sum of the diffusion terms; this document's `L_diff`) is a Riemann sum and is lower-bounded by the continuous integral" and that "as `T → ∞` one obtains an ELBO tighter than for any finite `T`". Appendix D only computes the limit; there is no proof of the inequality.
+- Derivation: under absorbing diffusion, with the end terms aligned, the same prediction function (section 5.3) and the prediction's mask probability 0, using `g(t) = E[Σ_{masked} −log p(x_0)] / (1 − α_t)` (dividing by `1 − α_t`, the probability that each position is masked, makes it the sum over positions of each position's "conditional expected NLL given that it is masked"), `L_diff` can be written `Σ_i (α_{t_{i−1}} − α_{t_i}) g(t_i)` and the continuous bound `∫ g(t) d(−α_t)`. This is a Riemann–Stieltjes sum with right-endpoint values, so if `g` is non-decreasing in `t` the discrete one is larger, and if `g` decreases somewhere it can be smaller. Example: for a model that does not look at the context and predicts closer to the data frequencies the larger `t` is (`g` decreases), the discrete sum falls below the integral.
+- `g` can be said to be non-decreasing **when the prediction equals the true posterior**. Then `g(t)` is the sum over positions of each position's "conditional entropy of the clean token given `x_t`, when that position is masked" (the division by `1 − α_t` is already done in the definition above; it is not divided again here). With independent masking per position, a state at larger `t` is a further masking of a state at smaller `t` (a Markov chain), so by the data processing inequality it is non-decreasing in `t` (derived). Being close to the true posterior does not guarantee that a trained model's `g` is monotone.
+- Also, the two bounds are **not bounds on the same quantity**. The discrete-time bound is an upper bound on `−log p` of the generative model defined by `T`-step ancestral sampling, and the continuous-time bound is an upper bound on `−log p` of the generative model defined by the reverse CTMC with rates `σ(t) π_x s_y` (Campbell equation (7) and Proposition 2, SEDD Theorem 3.6). Even when they are built from the same network, the generative models are different.
+
+## 6. The score entropy loss
+
+### 6.1 Definitions
+
+- **concrete score**: `p_t(y)/p_t(x)` arranged over `y ≠ x` (SEDD section 2.1, the paragraph below equation (3); Meng et al. 2022). For sequences, only the ratios for `y` that differ in one position (Hamming distance 1) are used (SEDD equations (11), (12)).
+- **`K`**: `K(a) = a(log a − 1) = a log a − a`. `K(0) = 0` (SEDD Definition 3.1, below Ou equation (2.10)).
+- **score entropy** (SEDD Definition 3.1, equation (5)): `E_{x∼p} Σ_{y≠x} w_{xy} (s(x)_y − (p(y)/p(x)) log s(x)_y + K(p(y)/p(x)))`. Writing the ratio as `r = p(y)/p(x)`, each term with `r > 0` is `s − r log s + K(r) = r (s/r − 1 − log(s/r)) = r · D_{−log}(s, r)`, `r` times the Bregman divergence of `−log` (a note in SEDD section 3 says it is based on a Bregman divergence). So it is non-negative, and 0 at `s = r` (SEDD Proposition 3.2).
+- **denoising score entropy** (SEDD Theorem 3.4, equation (7)): the ratio `p(y)/p(x)` replaced by `p(y | x_0)/p(x | x_0)`. Equal to (5) up to a constant independent of `θ`.
+- **diffusion weighted denoising score entropy, DWDSE** (SEDD Theorem 3.6, equations (9), (10)):
 
 ```text
 −log p_0^θ(x_0) ≤ L_DWDSE(x_0) + KL(p_{T|0}(· | x_0) ‖ p_base)
@@ -284,80 +284,80 @@ L_DWDSE(x_0) = ∫_0^T E_{x_t ∼ p_{t|0}(· | x_0)} Σ_{y ≠ x_t} Q_t(x_t, y) 
 r_y = p_{t|0}(y | x_0) / p_{t|0}(x_t | x_0)
 ```
 
-この文書では `T = 1`。右辺の第2項は事前分布の項で、5.1 節の `L_prior` と同じものである。
+In this document `T = 1`. The second term on the right-hand side is the prior term, the same as `L_prior` of section 5.1.
 
-### 6.2 重みの向き
+### 6.2 The direction of the weight
 
-SEDD の `Q_t(y, x)` は `x → y` の速度である(式 (2): `p(x_{t+Δt} = y | x_t = x) = δ_{xy} + Q_t(y, x) Δt`)。したがって式 (10) の重み `Q_t(x_t, y)` は、**`y` から `x_t` への順方向の速度**である。Ou 式 (2.10) は行の規約で同じ量を `Q_t(x̂_t, x_t)`(`x̂_t → x_t` の速度)と書いている。逆過程の速度は `Q̄_t(y, x) = (p_t(y)/p_t(x)) Q_t(x, y)`、つまり「`x → y` の逆速度 = `y → x` の順速度 × スコア」である(SEDD 式 (3)、定義 3.5、Ou 式 (2.9))。
+SEDD's `Q_t(y, x)` is the rate of `x → y` (equation (2): `p(x_{t+Δt} = y | x_t = x) = δ_{xy} + Q_t(y, x) Δt`). So the weight `Q_t(x_t, y)` of equation (10) is **the forward rate from `y` to `x_t`**. Ou equation (2.10) writes the same quantity in the row convention as `Q_t(x̂_t, x_t)` (the rate of `x̂_t → x_t`). The reverse-process rate is `Q̄_t(y, x) = (p_t(y)/p_t(x)) Q_t(x, y)`, that is, "the reverse rate of `x → y` = the forward rate of `y → x` × the score" (SEDD equation (3), Definition 3.5, Ou equation (2.9)).
 
-2.2 節の族では、この重みは `σ(t) π_{x_t}` で、`y` によらない。
+In the family of section 2.2, this weight is `σ(t) π_{x_t}`, independent of `y`.
 
-- 吸収: `x_t = m` の位置で `σ(t)`、`x_t ≠ m` の位置で 0。
-- 一様: `σ(t)/V`。SEDD の縮めない `Q^uniform` では重みが `σ_S(t)`、`α_t = e^{−V σ̄_S}` なので `σ = V σ_S` で、同じ値になる(導出)。どちらの尺度でも損失は同じである。
+- Absorbing: `σ(t)` at positions with `x_t = m`, 0 at positions with `x_t ≠ m`.
+- Uniform: `σ(t)/V`. With SEDD's unscaled `Q^uniform`, the weight is `σ_S(t)` and `α_t = e^{−V σ̄_S}`, so `σ = V σ_S`, and the value is the same (derived). The loss is the same on either scale.
 
-注: SEDD 付録 B の Algorithm 1 は、損失を `σ(t) Σ_i Σ_y (1 − δ_{x_t^i}(y))(s_{i,y} − r log s_{i,y})` と書き、`Q^tok(x_t^i, y)` の係数と `K` を省いている。`K` は定数なので最適化には影響しないが、吸収で `Q^tok` を省くと、重みが 0 であるべきマスクでない位置まで数えることになる。この文書は定理 3.6 の式 (10) に従う。
+Note: Algorithm 1 in SEDD Appendix B writes the loss as `σ(t) Σ_i Σ_y (1 − δ_{x_t^i}(y))(s_{i,y} − r log s_{i,y})`, omitting the coefficient `Q^tok(x_t^i, y)` and `K`. `K` is a constant and does not affect optimisation, but omitting `Q^tok` under absorbing diffusion would also count non-mask positions, whose weight should be 0. This document follows equation (10) of Theorem 3.6.
 
-### 6.3 族での1位置あたりの損失
+### 6.3 The per-position loss in the family
 
 ```text
 ℓ_SE(t, x_t, x_0, s) = σ(t) π_{x_t} Σ_{y ≠ x_t} [ s_y − r_y log s_y + K(r_y) ],    r_y = q(y | x_0) / q(x_t | x_0)
 ```
 
-`q` は時刻 `t` の (M) である。括弧の中は `r_y > 0` のとき `r_y φ(s_y / r_y)`、`φ(u) = u − 1 − log u ≥ 0`、`r_y = 0` のとき `s_y` に等しい(導出)。系列の損失は位置の和で、`t ∼ U(0, 1)` の1点推定で積分を推定する(SEDD Algorithm 1)。この積分だけでは負の対数尤度の上界ではない。上界になるのは、6.1 節の事前分布の項 `KL(p_{1|0} ‖ p_base)` を足し、log-linear のスケジュール(`α_0 = 1`)で端を扱ったときで、そのとき推定の期待値が上界である。1回ごとの推定値が負の対数尤度以上になるとは限らない。真の事後分布を予測とするときに完全な上界が満たす等式と、そのテストは 6.7 節にある。
+`q` is (M) at time `t`. The bracket equals `r_y φ(s_y / r_y)` with `φ(u) = u − 1 − log u ≥ 0` when `r_y > 0`, and `s_y` when `r_y = 0` (derived). The loss of a sequence is the sum over positions, and the integral is estimated by a one-point estimate at `t ∼ U(0, 1)` (SEDD Algorithm 1). This integral alone is not an upper bound on the negative log-likelihood. It becomes one when the prior term `KL(p_{1|0} ‖ p_base)` of section 6.1 is added and the ends are handled with the log-linear schedule (`α_0 = 1`); then the expectation of the estimator is an upper bound. An individual estimate is not necessarily at least the negative log-likelihood. The identity that the full bound satisfies when the prediction is the true posterior, and its test, are in section 6.7.
 
-### 6.4 x0 の予測から導くスコア
+### 6.4 The score derived from x0 predictions
 
-恒等式(導出。Campbell 式 (12)、(13) と命題 3 は、逆過程の速度について同じ形を示す):
+An identity (derived; Campbell equations (12), (13) and Proposition 3 show the same form for the reverse-process rate):
 
 ```text
 p_t(y) / p_t(x) = Σ_v q(x_0^i = v | x) · q(y^i | v) / q(x^i | v)          (S)
 ```
 
-ここで `x`、`y` は位置 `i` だけが違う系列で、`q(x_0^i = v | x)` は系列 `x` を見たときの位置 `i` の真の事後分布である。
+Here `x` and `y` are sequences that differ only at position `i`, and `q(x_0^i = v | x)` is the true posterior of position `i` given the sequence `x`.
 
-導出: `p_t(y) = Σ_{x_0} p_0(x_0) q(y^i | x_0^i) Π_{j≠i} q(x^j | x_0^j)` を `p_t(x) = Σ_{x_0} p_0(x_0) Π_j q(x^j | x_0^j)` で割る。`q(x^i | x_0^i) > 0` の項は、`p_0(x_0) Π_j q(x^j | x_0^j) / p_t(x) = q(x_0 | x)` と `q(y^i | x_0^i)/q(x^i | x_0^i)` の積になる。`q(x^i | x_0^i) = 0` の項は、分母では 0 だが分子では 0 とは限らない。
+Derivation: divide `p_t(y) = Σ_{x_0} p_0(x_0) q(y^i | x_0^i) Π_{j≠i} q(x^j | x_0^j)` by `p_t(x) = Σ_{x_0} p_0(x_0) Π_j q(x^j | x_0^j)`. A term with `q(x^i | x_0^i) > 0` becomes the product of `p_0(x_0) Π_j q(x^j | x_0^j) / p_t(x) = q(x_0 | x)` and `q(y^i | x_0^i)/q(x^i | x_0^i)`. A term with `q(x^i | x_0^i) = 0` is 0 in the denominator, but not necessarily 0 in the numerator.
 
-成り立つための仮定:
+Assumptions for it to hold:
 
-1. 順過程が、`x_0` を与えたとき位置ごとに独立である(SEDD 式 (13)、Campbell 命題 3)。
-2. **台の条件**: `q(y^i | v) > 0` となる `v` では `q(x^i | v) > 0` である。これが破れると、(S) は分子の項を落として誤る。
-   - 一様で `α_t < 1` なら、`q` はどこでも正なので常に成り立つ。
-   - 吸収では、`x^i = m` なら(`q(m | v) = 1 − α_t > 0`)すべての `y` で成り立つ。`x^i ≠ m` では成り立たない。たとえば `y^i = m` で真の比は `(1 − α_t)/(α_t q(x_0^i = x^i | 他の位置))` だが、(S) は `(1 − α_t)/α_t` を与える。この比は DWDSE の重みが 0(6.2 節)なので損失に入らない。Ou 3.1 節(式 (3.1))も、マスクでない位置のスコアはモデル化する必要がないと書く。付録 A の検査 3 は、台の条件を満たす組だけを列挙で照合した(長さ 3、`K = 4`、`α_t = 0.3`。誤差は一様 `4.4e-16`、吸収 `5.6e-17`)。
-3. 予測 `p` を `q(x_0^i | x)` の代わりに使う。(S) が真のスコアになるのは `p` が真の事後分布に等しいときだけである。`q(x^i | v) = 0` の `v` に予測が確率を置くと、その項を落としたスコアは対角 `s_{x^i} = Σ_v p(v)` が 1 にならない。DLMKit は 3.6 節の規則(吸収のマスクでない位置ではスコアを計算しない、吸収の予測はマスクに確率 0)で、スコアを計算する位置ではすべての `v` が両立するようにする。導いたスコアは 0 以上だが、正とは限らない(下の吸収の式)。
-4. `0 < α_t < 1`(`t > 0`)。`α_t = 1` では `q(x^i | v) = δ(x^i, v)` なので、`y^i ≠ x^i` のすべての比で台の条件が破れ、(S) は使えない。真の比 `p_t(y)/p_t(x)` そのものは `p_t(x) > 0` なら定まる(データの分布の比)が、(S) からは得られない。`t = 0` の損失は計算しない(時刻は `t > 0` から引く)。
+1. The forward process is independent per position given `x_0` (SEDD equation (13), Campbell Proposition 3).
+2. **The support condition**: for every `v` with `q(y^i | v) > 0`, `q(x^i | v) > 0`. If this fails, (S) drops terms of the numerator and is wrong.
+   - Under uniform diffusion with `α_t < 1`, `q` is positive everywhere, so it always holds.
+   - Under absorbing diffusion it holds for every `y` if `x^i = m` (`q(m | v) = 1 − α_t > 0`). It does not hold for `x^i ≠ m`. For example, with `y^i = m` the true ratio is `(1 − α_t)/(α_t q(x_0^i = x^i | other positions))`, but (S) gives `(1 − α_t)/α_t`. This ratio does not enter the loss, because its DWDSE weight is 0 (section 6.2). Ou section 3.1 (equation (3.1)) also says that the score at non-mask positions need not be modelled. Check 3 of Appendix A checked by enumeration only the pairs that satisfy the support condition (length 3, `K = 4`, `α_t = 0.3`; errors: uniform `4.4e-16`, absorbing `5.6e-17`).
+3. The prediction `p` is used in place of `q(x_0^i | x)`. (S) is the true score only when `p` equals the true posterior. If the prediction puts probability on a `v` with `q(x^i | v) = 0`, the score with that term dropped has a diagonal `s_{x^i} = Σ_v p(v)` that is not 1. With the rules of section 3.6 (no score at non-mask positions under absorbing diffusion; absorbing predictions put probability 0 on the mask), DLMKit makes every `v` compatible at the positions where it computes the score. The derived score is non-negative, but not necessarily positive (the absorbing formula below).
+4. `0 < α_t < 1` (`t > 0`). At `α_t = 1`, `q(x^i | v) = δ(x^i, v)`, so the support condition fails for every ratio with `y^i ≠ x^i`, and (S) cannot be used. The true ratio `p_t(y)/p_t(x)` itself is defined if `p_t(x) > 0` (it is a ratio of the data distribution), but it cannot be obtained from (S). The loss at `t = 0` is not computed (times are drawn from `t > 0`).
 
-**吸収**(`x_t = m`、`y = v ≠ m`): `q(v | u) = α_t δ(v, u)`、`q(m | u) = 1 − α_t`(`u ≠ m`)、`q(v | m) = 0` なので
+**Absorbing** (`x_t = m`, `y = v ≠ m`): `q(v | u) = α_t δ(v, u)`, `q(m | u) = 1 − α_t` (`u ≠ m`), and `q(v | m) = 0`, so
 
 ```text
 s_v = a_t p(v),    a_t = α_t/(1 − α_t) = 1/(e^{σ̄(t)} − 1)
 ```
 
-である。これは Ou 定理 1(真のスコアは `e^{−σ̄}/(1 − e^{−σ̄}) · p_0(x̂^i | x^UM)`)と同じ形である。`p(m) > 0` でも `x_0 = m` の項は `q(v | m) = 0` で消えるので、この式は変わらない(ただし 3.6 節の規則で `p(m) > 0` は拒否する)。`s_v` は予測の確率が本当に 0(`log_probs[..., v] == −inf`)のとき 0 になる。`v = x_0` でそうなり、その位置の順方向の速度(重み)が正なら、`r_v > 0` なので損失は `+∞` で、MDLM の `−log p(x_0) = +∞` と同じである。これと、有限の `log_probs[..., v]` の `exp` が浮動小数点で 0 に下位桁あふれする場合とを区別する。後者では数学的なスコアは正で、`−log p(x_0)` は有限である。実装は `log s_v = log a_t + log_probs[..., v]` を `log` の領域で作り、`+∞` は本当の 0 の場合にだけ返す。**順方向の速度が 0 の位置は、マスクされているかどうかによらず、損失への寄与を 0 と定める**(`0 · ∞` を計算しない)。`+∞` が生じるのは、速度が正の位置で、本当に確率 0 の場合だけである。一般のスケジュールでは、`α'_t = 0` となる時刻でマスクされた位置の速度も 0 になりうる(11 節)。log-linear では `α'_t = −(1 − ε) ≠ 0` なので、`t < 1` のマスクされた位置の速度はいつも正で、速度が 0 になるのは吸収のマスクでない位置だけである(3.6 節の分岐)。
+This is the same form as Ou Theorem 1 (the true score is `e^{−σ̄}/(1 − e^{−σ̄}) · p_0(x̂^i | x^UM)`). Even with `p(m) > 0`, the term `x_0 = m` vanishes because `q(v | m) = 0`, so this formula does not change (but the rules of section 3.6 reject `p(m) > 0`). `s_v` is 0 when the prediction's probability is truly 0 (`log_probs[..., v] == −inf`). If that happens at `v = x_0` and the forward rate (the weight) at that position is positive, then `r_v > 0` and the loss is `+∞`, the same as MDLM's `−log p(x_0) = +∞`. This is distinguished from the case where the `exp` of a finite `log_probs[..., v]` underflows to 0 in floating point. In the latter, the mathematical score is positive, and `−log p(x_0)` is finite. The implementation builds `log s_v = log a_t + log_probs[..., v]` in the `log` domain, and returns `+∞` only in the case of a true 0. **A position whose forward rate is 0 is defined to contribute 0 to the loss, whether it is masked or not** (`0 · ∞` is not computed). `+∞` arises only at positions with a positive rate, in the case of a truly zero probability. For a general schedule, the rate at a masked position can also be 0, at a time where `α'_t = 0` (section 11). For log-linear `α'_t = −(1 − ε) ≠ 0`, so the rate at a masked position with `t < 1` is always positive, and the rate is 0 only at non-mask positions under absorbing diffusion (the branch of section 3.6).
 
-SEDD 付録 C.2 の「吸収では `e^{σ̄} − 1` で scaling すると良い」は、向き(割るか掛けるか)を書いていない。Ou 3.1 節(式 (3.2))は「scaling trick はネットワークの出力を割る」と書き、`s_θ = s̃_θ/(e^{σ̄} − 1)` とする。上の式は割る向きと合う。ネットワークにスコアを出させるパラメータ化での、この補正の扱いは 6.8 節にある。
+SEDD Appendix C.2's "for absorbing, it helps to scale by `e^{σ̄} − 1`" does not state the direction (whether to divide or multiply). Ou section 3.1 (equation (3.2)) says "the scaling trick divides the network's output", and sets `s_θ = s̃_θ/(e^{σ̄} − 1)`. The formula above agrees with the dividing direction. The treatment of this correction in a parameterization that has the network output the score is in section 6.8.
 
-**一様**(`y ≠ x_t`、導出。付録 A の検査 3 の後半で数値的に確かめた):
+**Uniform** (`y ≠ x_t`; derived, and checked numerically in the second half of check 3 of Appendix A):
 
 ```text
 s_y = 1 + (V α_t/(1 − α_t)) p(y) − (V α_t/(V α_t + 1 − α_t)) p(x_t)
-r_y = (1 − α_t)/(V α_t + 1 − α_t)               (x_t = x_0 のとき、すべての y ≠ x_t)
-r_{x_0} = (V α_t + 1 − α_t)/(1 − α_t),  他の y で r_y = 1     (x_t ≠ x_0 のとき)
+r_y = (1 − α_t)/(V α_t + 1 − α_t)               (when x_t = x_0, for every y ≠ x_t)
+r_{x_0} = (V α_t + 1 − α_t)/(1 − α_t),  r_y = 1 for the other y     (when x_t ≠ x_0)
 ```
 
-予測が `V` 個のトークン上の正規化された分布なら、`s_y ≥ (1 − α_t)/(V α_t + 1 − α_t) > 0`(`p(x_t) ≤ 1`、`p(y) ≥ 0` から)なので、`0 ≤ α_t < 1` で `log s_y` は有限である。
+If the prediction is a normalised distribution over the `V` tokens, `s_y ≥ (1 − α_t)/(V α_t + 1 − α_t) > 0` (from `p(x_t) ≤ 1` and `p(y) ≥ 0`), so `log s_y` is finite for `0 ≤ α_t < 1`.
 
-### 6.5 吸収での MDLM の損失との等式
+### 6.5 The identity with the MDLM loss under absorbing diffusion
 
-**命題**(導出): 吸収(`π = e_m`)で、`0 < α_t < 1`、予測 `p` がマスクに確率 0 を置く(`Σ_{v≠m} p(v) = 1`)とき、どの位置でも
+**Proposition** (derived): under absorbing diffusion (`π = e_m`), with `0 < α_t < 1` and a prediction `p` that puts probability 0 on the mask (`Σ_{v≠m} p(v) = 1`), at every position
 
 ```text
 ℓ_SE(t, x_t, x_0, s(p)) = −α'_t/(1 − α_t) · (−log p(x_0))   (x_t = m)
 ℓ_SE(t, x_t, x_0, s(p)) = 0                                  (x_t ≠ m)
 ```
 
-が成り立つ。`s(p)` は 6.4 節の導いたスコアで、重みは 6.2 節の向き(`y → x_t` の順方向の速度)である。
+holds. `s(p)` is the derived score of section 6.4, and the weight has the direction of section 6.2 (the forward rate `y → x_t`).
 
-証明: `x_t ≠ m` では重み `σ(t) π_{x_t}` が 0。`x_t = m` では、`y` はマスクでないトークン `v` を動き、`r_v = a_t δ(v, x_0)`、`s_v = a_t p(v)` である。したがって
+Proof: for `x_t ≠ m`, the weight `σ(t) π_{x_t}` is 0. For `x_t = m`, `y` ranges over the non-mask tokens `v`, with `r_v = a_t δ(v, x_0)` and `s_v = a_t p(v)`. So
 
 ```text
 σ Σ_v [ s_v − r_v log s_v + K(r_v) ]
@@ -365,89 +365,89 @@ r_{x_0} = (V α_t + 1 − α_t)/(1 − α_t),  他の y で r_y = 1     (x_t ≠
  = σ a_t (−log p(x_0)) + σ a_t (Σ_v p(v) − 1)
 ```
 
-で、`Σ_v p(v) = 1` なら第2項は消える。`σ a_t = (−α'_t/α_t) · α_t/(1 − α_t) = −α'_t/(1 − α_t)` は `mdlm_weight` である。∎
+and if `Σ_v p(v) = 1` the second term vanishes. `σ a_t = (−α'_t/α_t) · α_t/(1 − α_t) = −α'_t/(1 − α_t)` is `mdlm_weight`. ∎
 
-この命題が言っていること:
+What this proposition says:
 
-- **点ごとの等式である。** `t`、マスクの位置(`x_t`)、予測 `p` を固定したとき、被積分関数が浮動小数点の誤差を除いて等しい(マスクされた位置で `p(x_0) = 0` なら、log-linear では速度が正なので両辺とも `+∞`)。期待値だけの等式でも、最適解でだけの等式でも、定数を除いた等式でもない。`K` の項が `a_t log a_t` を打ち消すので、定数も残らない。
-- 系列の和をとると、`MDLMObjective` が1つの系列について計算する `mdlm_weight(alpha, alpha_prime) * masked_nll(log_probs, x0, xt, mask_token_id)` に一致する。同じ乱数(同じ `t` と同じ `CorruptionOutput`)なら、2つの目的関数のモンテカルロ推定も勾配も一致する。
-- 証明の代数は `α_t = e^{−σ̄(t)}`、`σ = −α'/α` の対応と `0 < α_t < 1` だけを使う。ただしこの文書の保証は log-linear についてであり(冒頭の範囲)、ほかのスケジュールについては、速度が 0 になる時刻の規約(6.4 節)などを確かめていないので主張しない。
-- 必要なのは SUBS の zero masking(マスクの確率 0)だけで、carry-over unmasking は要らない(マスクでない位置は重みが 0)。
-- SEDD 式 (9) の事前分布の項 `KL(p_{1|0} ‖ p_base)` は含まない。`MDLMObjective` もこの項を含まないので、比べる対象として正しい。
-- マスクに確率を置く予測(素の softmax)では、`ℓ_SE = −α'/(1 − α) · (−log p(x_0) − p(m))` で、`MDLMObjective` に同じ予測を入れた値より `Σ_{マスク} mdlm_weight · p(m)` だけ小さい(付録 A の検査 1 で確かめた)。
+- **It is a pointwise identity.** With `t`, the mask positions (`x_t`) and the prediction `p` fixed, the integrands are equal up to floating-point error (if `p(x_0) = 0` at a masked position, both sides are `+∞`, since the rate is positive for log-linear). It is not an identity only in expectation, nor only at the optimum, nor up to a constant. The `K` term cancels `a_t log a_t`, so no constant remains either.
+- Summed over a sequence, it equals `mdlm_weight(alpha, alpha_prime) * masked_nll(log_probs, x0, xt, mask_token_id)`, which `MDLMObjective` computes for one sequence. With the same random numbers (the same `t` and the same `CorruptionOutput`), the Monte Carlo estimates and the gradients of the two objectives also agree.
+- The algebra of the proof uses only the correspondence `α_t = e^{−σ̄(t)}`, `σ = −α'/α` and `0 < α_t < 1`. But this document's guarantee is for log-linear (the scope at the beginning), and no claim is made for other schedules, since conventions such as the one for times at which the rate is 0 (section 6.4) have not been checked for them.
+- Only SUBS's zero masking (mask probability 0) is needed; carry-over unmasking is not (non-mask positions have weight 0).
+- It does not include the prior term `KL(p_{1|0} ‖ p_base)` of SEDD equation (9). `MDLMObjective` does not include this term either, so the comparison is correct.
+- With a prediction that puts probability on the mask (plain softmax), `ℓ_SE = −α'/(1 − α) · (−log p(x_0) − p(m))`, which is smaller than the value of `MDLMObjective` on the same prediction by `Σ_{masked} mdlm_weight · p(m)` (checked in check 1 of Appendix A).
 
-**Ou et al. との関係**: Ou 定理 1 は、上のスコアの形を真のスコアについて示す。Ou 付録 C.1 は、`s_θ = a_t c_θ`(`Σ_{j≠M} c_θ = 1`)で DSE の損失が
+**Relation to Ou et al.**: Ou Theorem 1 shows the score form above for the true score. Ou Appendix C.1 shows that with `s_θ = a_t c_θ` (`Σ_{j≠M} c_θ = 1`) the DSE loss equals
 
 ```text
-t-DCE:  ∫ E[ Σ_{マスク} −σ a_t log(a_t c_θ(x_0)) ] dt
+t-DCE:  ∫ E[ Σ_{masked} −σ a_t log(a_t c_θ(x_0)) ] dt
 ```
 
-に等しいことを、`θ` によらない項 `∫ E[Σ_{マスク} σ a_t log a_t] dt` が `σ̄(T) → ∞` のもとで 0 に積分されること(式 (C.3)–(C.6))から示す。付録 C.2 は、t-DCE が `λ`-DCE(式 (3.6)。`λ = 1 − α_t` に変数を変えた、MDLM と同じ形の損失)に等しいことを、もう1つの `θ` によらない項 `−∫ (1/λ) E[Σ_{マスク} log((1 − λ)/λ)] dλ` が 0 に積分されることから示す。
+from the fact that the term `∫ E[Σ_{masked} σ a_t log a_t] dt`, which is independent of `θ`, integrates to 0 under `σ̄(T) → ∞` (equations (C.3)–(C.6)). Appendix C.2 shows that t-DCE equals `λ`-DCE (equation (3.6); the loss of the same form as MDLM, with the variable changed to `λ = 1 − α_t`), from the fact that another term independent of `θ`, `−∫ (1/λ) E[Σ_{masked} log((1 − λ)/λ)] dλ`, integrates to 0.
 
-この2つの項は、`t` の関数として足すと点ごとに打ち消し合う(`(1 − λ)/λ = a_t`、`dλ/λ = σ a_t dt` なので、第2の項は `−σ a_t log a_t dt`)。したがって、DSE = MDLM の形の損失は、Ou の付録 C.1 と C.2 を合わせた内容と実質的に同じである。違いは次の3点である。
+These two terms, added as functions of `t`, cancel pointwise (`(1 − λ)/λ = a_t` and `dλ/λ = σ a_t dt`, so the second term is `−σ a_t log a_t dt`). So the loss of the form DSE = MDLM is substantively the same as the content of Ou's Appendices C.1 and C.2 taken together. The differences are the following three.
 
-1. Ou は各段の等式を時間で積分した後の等式として述べる。
-2. Ou は定理 2 で `σ̄(T) → ∞`(全トークンが最後にマスクされる)を仮定する。
-3. Ou はネットワークを時刻によらない `c_θ`(RADD)とする。
+1. Ou states the identity of each stage as an identity after integration over time.
+2. Ou's Theorem 2 assumes `σ̄(T) → ∞` (every token is masked at the end).
+3. Ou takes the network to be the time-independent `c_θ` (RADD).
 
-上の命題は、点ごとに、有限の `σ̄(1)`(`α_1 = ε > 0`、`LogLinearInterpolatingSchedule` の既定)で、時刻に依存する予測でも成り立つ。点ごとの形は Ou に明示されておらず、この文書の導出である。数値的な確認は付録 A の検査 1 にある。
+The proposition above holds pointwise, with a finite `σ̄(1)` (`α_1 = ε > 0`, the default of `LogLinearInterpolatingSchedule`), and with time-dependent predictions too. The pointwise form is not explicit in Ou; it is this document's derivation. The numerical check is check 1 of Appendix A.
 
-### 6.6 数値での確認
+### 6.6 Numerical check
 
-付録 A の検査 1。設定は、float64、語彙 `V = 6`(マスクは id 5)、長さ `L = 8`、512 系列、`LogLinearInterpolatingSchedule(eps=1e-3)`、`t` は `1e-3`、`1.001e-3`、`0.5`、`1 − 1e-6`、`1` と `[1e-3, 1]` の一様な乱数、ロジットは標準偏差 3 の乱数である。`MaskedDiffusion.corrupt`、`subs_log_probs`、`mdlm_weight`、`masked_nll` を使った。
+Check 1 of Appendix A. The setting: float64, vocabulary `V = 6` (the mask is id 5), length `L = 8`, 512 sequences, `LogLinearInterpolatingSchedule(eps=1e-3)`, `t` at `1e-3`, `1.001e-3`, `0.5`, `1 − 1e-6` and `1` and uniform random values in `[1e-3, 1]`, and random logits with standard deviation 3. `MaskedDiffusion.corrupt`, `subs_log_probs`, `mdlm_weight` and `masked_nll` were used.
 
-| 比べたもの | 系列ごとの相対誤差の最大値 |
+| What was compared | Maximum of the per-sequence relative error |
 |---|---|
-| SUBS の `log_probs`(`subs_log_probs` は float32 で正規化する)をそのまま使う | `5.64e-05` |
-| 同じ `log_probs` を float64 で正規化し直して使う | `9.52e-14` |
-| 素の softmax で、`MDLM − DWDSE − Σ_{マスク} mdlm_weight · p(m)` | `5.92e-15` |
+| SUBS's `log_probs` used as they are (`subs_log_probs` normalises in float32) | `5.64e-05` |
+| The same `log_probs` renormalised in float64 | `9.52e-14` |
+| Plain softmax, `MDLM − DWDSE − Σ_{masked} mdlm_weight · p(m)` | `5.92e-15` |
 
-1行目の差は等式の誤りではない。`subs_log_probs` の出力の `Σ_v p(v)` が float32 の丸めで 1 からずれ、そのずれ `Σ p − 1`(`10⁻⁷` の桁)に、6.5 節の証明の第2項の係数 `σ a_t` が掛かるためである(8 節)。`5.64e-05` はこの1つの設定で観測した値で、誤差の上界でも下界でもない。
+The difference in the first row is not an error in the identity. `Σ_v p(v)` of the output of `subs_log_probs` deviates from 1 by float32 rounding, and that deviation `Σ p − 1` (of the order of `10⁻⁷`) is multiplied by the coefficient `σ a_t` of the second term of the proof in section 6.5 (section 8). `5.64e-05` is the value observed in this one setting; it is neither an upper nor a lower bound on the error.
 
-### 6.7 厳密な事後分布での完全な上界
+### 6.7 The full bound with the exact posterior
 
-6.1 節の上界の、拡散の項と事前分布の項を合わせた完全な形 `B(x_0) = L_DWDSE(x_0) + KL(q(x_1 | x_0) ‖ π^L)`(`π^L` は位置ごとの `π` の積)を、予測が真の位置ごとの事後分布 `q(x_0^i | x_t)` に等しいときについて述べる(導出)。データの分布を `p_0`、時刻 1 の周辺分布を `p_1`、`H` をエントロピーとする。
+The complete form of the bound of section 6.1, with the diffusion term and the prior term together, `B(x_0) = L_DWDSE(x_0) + KL(q(x_1 | x_0) ‖ π^L)` (`π^L` is the product of `π` over positions), is described for the case where the prediction equals the true per-position posterior `q(x_0^i | x_t)` (derived). Let `p_0` be the data distribution, `p_1` the marginal at time 1, and `H` the entropy.
 
 ```text
 E_{p_0}[ B(x_0) ] = H(p_0) + KL(p_1 ‖ π^L)                                       (F)
 E_{p_0}[ L_DWDSE(x_0) ] = H(x_0 | x_1),    E_{p_0}[ KL(q(x_1 | x_0) ‖ π^L) ] = I(x_0; x_1) + KL(p_1 ‖ π^L)
 ```
 
-導出:
+Derivation:
 
-1. `B(x_0)` は経路の測度の KL である。逆向きの時間で見ると、`x_0` を与えた順過程の `x → y` の速度は `(y → x の順方向の速度) · r_y`、モデルの速度は `(y → x の順方向の速度) · s_y` である(6.2 節)。跳躍の構造が同じ2つの CTMC の経路の KL は、各時刻の `Σ_y [R^Q − R^P + R^P log(R^P/R^Q)]` の積分と始点の KL の和で、`Σ_y w (s_y − r_y + r_y log(r_y/s_y)) = Σ_y w (s_y − r_y log s_y + K(r_y))` は 6.3 節の `ℓ_SE` の位置の和そのものである。始点(時刻 1)の KL は `KL(q(x_1 | x_0) ‖ π^L)` である。したがって `B(x_0) = KL(P(· | x_0) ‖ Q)`。`P` は順過程の経路の測度(`x_0 ∼ p_0`)、`Q` は `π^L` から始めるモデルの経路の測度で、`α_0 = 1` なので経路の時刻 0 の値が `x_0` である(SEDD 定理 3.6、付録 A と同じ量)。
-2. `P(経路 | x_0) = P(経路)/p_0(x_0)` なので、`E_{p_0}[B] = KL(P ‖ Q) + E_{p_0}[−log p_0(x_0)] = KL(P ‖ Q) + H(p_0)`。
-3. 予測が真の事後分布なら、(S) により導いたスコアは真の比 `p_t(y)/p_t(x)`(6.4 節の台の条件のもとで。一様では `α_t < 1` で常に、吸収ではマスクの位置で成り立ち、マスクでない位置は重みが 0)で、モデルの逆過程の速度は順過程の厳密な時間反転の速度に等しい。`P` と `Q` は時刻 1 の値を与えたときの経路の条件付き分布が同じで、違うのは始点の分布(`p_1` と `π^L`)だけなので、`KL(P ‖ Q) = KL(p_1 ‖ π^L)`。これで (F) が出る。
-4. 事前分布の項の平均は `E_{p_0}[Σ q log(q/p_1)] + KL(p_1 ‖ π^L) = I(x_0; x_1) + KL(p_1 ‖ π^L)` なので、拡散の項の平均は `H(p_0) − I(x_0; x_1) = H(x_0 | x_1)` である。同じ議論を `[t, 1]` に当てはめると(順過程はマルコフなので `P(x_0 | 経路) = q(x_0 | x_t)`)、`∫_t^1 f = H(x_0 | x_1) − H(x_0 | x_t)`。`f(t)` は時刻 `t` の被積分関数の `p_0` と `q(x_t | x_0)` についての期待値で、`f(t) = d/dt H(x_0 | x_t) ≥ 0` である。
+1. `B(x_0)` is a KL between path measures. In reverse time, the rate of `x → y` of the forward process given `x_0` is `(the forward rate of y → x) · r_y`, and the model's rate is `(the forward rate of y → x) · s_y` (section 6.2). The KL between the paths of two CTMCs with the same jump structure is the integral over time of `Σ_y [R^Q − R^P + R^P log(R^P/R^Q)]` plus the KL of the starting points, and `Σ_y w (s_y − r_y + r_y log(r_y/s_y)) = Σ_y w (s_y − r_y log s_y + K(r_y))` is exactly the sum over positions of `ℓ_SE` of section 6.3. The KL of the starting points (at time 1) is `KL(q(x_1 | x_0) ‖ π^L)`. So `B(x_0) = KL(P(· | x_0) ‖ Q)`, where `P` is the path measure of the forward process (`x_0 ∼ p_0`) and `Q` the path measure of the model started from `π^L`; since `α_0 = 1`, the value of a path at time 0 is `x_0` (the same quantity as in SEDD Theorem 3.6 and Appendix A).
+2. `P(path | x_0) = P(path)/p_0(x_0)`, so `E_{p_0}[B] = KL(P ‖ Q) + E_{p_0}[−log p_0(x_0)] = KL(P ‖ Q) + H(p_0)`.
+3. If the prediction is the true posterior, by (S) the derived score is the true ratio `p_t(y)/p_t(x)` (under the support condition of section 6.4: for uniform diffusion always when `α_t < 1`; for absorbing diffusion at mask positions, with non-mask positions having weight 0), and the model's reverse-process rates equal the rates of the exact time reversal of the forward process. `P` and `Q` have the same conditional distribution of paths given the value at time 1, and differ only in the distribution of the starting point (`p_1` and `π^L`), so `KL(P ‖ Q) = KL(p_1 ‖ π^L)`. This gives (F).
+4. The mean of the prior term is `E_{p_0}[Σ q log(q/p_1)] + KL(p_1 ‖ π^L) = I(x_0; x_1) + KL(p_1 ‖ π^L)`, so the mean of the diffusion term is `H(p_0) − I(x_0; x_1) = H(x_0 | x_1)`. Applying the same argument to `[t, 1]` (the forward process is Markov, so `P(x_0 | path) = q(x_0 | x_t)`) gives `∫_t^1 f = H(x_0 | x_1) − H(x_0 | x_t)`. `f(t)` is the expectation of the integrand at time `t` over `p_0` and `q(x_t | x_0)`, and `f(t) = d/dt H(x_0 | x_t) ≥ 0`.
 
-この関係が言っていること:
+What this relation says:
 
-- 6.1 節と 6.3 節の不等式(上界)と矛盾しない。モデルの負の対数尤度の平均は `H(p_0)` 以上で、上界はさらにその上にある。(F) は、真の事後分布のもとでは上界の平均が `H(p_0)` を `KL(p_1 ‖ π^L)` だけ上回ることを、等式で言う。
-- `α_1 = 0`(`ε = 0`)なら `p_1 = π^L` で、上界の平均は `H(p_0)` に等しい。一様で `ε > 0` なら差 `KL(p_1 ‖ π^L)` は `p_0` が一様でない限り正である。吸収で `ε > 0` なら全マスクの事前分布での事前分布の項は無限大(5.1 節)で、(F) は両辺とも `+∞` になるだけである。
-- 拡散の項だけの平均は `H(x_0 | x_1)` で、一般には `H(p_0)` より `I(x_0; x_1)` だけ小さい。等しいのは `I(x_0; x_1) = 0` のときで、`ε = 0` の場合のほか、`p_0` が1つの系列に集中する場合(両方とも 0)のような退化した場合がある。時刻を `[10⁻³, 1]` に切り詰め、事前分布の項を含まない平均(8 節の `diffusion_loss`)は、一般にはこのどちらとも違う(どちらも 0 になる、そうした退化した場合を除く)。
+- It does not contradict the inequality (upper bound) of sections 6.1 and 6.3. The model's mean negative log-likelihood is at least `H(p_0)`, and the bound lies further above it. (F) says, as an identity, that under the true posterior the mean of the bound exceeds `H(p_0)` by `KL(p_1 ‖ π^L)`.
+- With `α_1 = 0` (`ε = 0`), `p_1 = π^L`, and the mean of the bound equals `H(p_0)`. Under uniform diffusion with `ε > 0`, the gap `KL(p_1 ‖ π^L)` is positive unless `p_0` is uniform. Under absorbing diffusion with `ε > 0`, the prior term with an all-mask prior is infinite (section 5.1), and (F) merely has `+∞` on both sides.
+- The mean of the diffusion term alone is `H(x_0 | x_1)`, which in general is smaller than `H(p_0)` by `I(x_0; x_1)`. They are equal when `I(x_0; x_1) = 0`: besides the case `ε = 0`, there are degenerate cases, such as `p_0` concentrated on one sequence (both are then 0). The mean with time truncated to `[10⁻³, 1]` and without the prior term (`diffusion_loss` of section 8) in general differs from both (except in such degenerate cases, where all are 0).
 
-**端の振る舞い**(導出): `0 < t < 1` で、`x_0` と `x_t` の組の確率は `p_0(x_0) γ^{L−d} β^d`(`d` はハミング距離、一様では `β = (1 − α_t)/V`、`γ = α_t + β`)の形で、`t` の多項式である。
+**Behaviour at the ends** (derived): for `0 < t < 1`, the probability of a pair of `x_0` and `x_t` has the form `p_0(x_0) γ^{L−d} β^d` (`d` is the Hamming distance; for uniform diffusion `β = (1 − α_t)/V` and `γ = α_t + β`), which is a polynomial in `t`.
 
-- 吸収: `f(t)` は、マスクの位置の集合 `M` について `(1 − α_t)^{|M|} α_t^{L−|M|}` に、マスクされた位置のきれいなトークンの条件付きエントロピーを掛けて足し、重み `1/t` を掛けたものになる(6.5 節)。`|M| ≥ 1` なので `1 − α_t = (1 − ε)t` の因子が `1/t` を打ち消し、`f` は次数 `L − 1` の多項式である。
-- 一様: 事後分布の対数は `log t` を含み、`H(x_0 | x_t) = h_0(t) + h_1(t) log t`(`h_0`、`h_1` は `[0, 1]` の近傍で解析的、`h_1(0) = 0`)の形になる。したがって `f(t) = a(t) + b(t) log t` で、ハミング距離 1 の2つの系列がどちらも `p_0` の台にあれば `b(0) ≠ 0`、つまり `f` は `t → 0` で `log(1/t)` のように発散する(積分は有限)。`t = 1` では特異でない。
+- Absorbing: `f(t)` is the sum, over the sets `M` of mask positions, of `(1 − α_t)^{|M|} α_t^{L−|M|}` times the conditional entropy of the clean tokens at the masked positions, multiplied by the weight `1/t` (section 6.5). Since `|M| ≥ 1`, the factor `1 − α_t = (1 − ε)t` cancels `1/t`, and `f` is a polynomial of degree `L − 1`.
+- Uniform: the log of the posterior contains `log t`, and `H(x_0 | x_t)` has the form `h_0(t) + h_1(t) log t` (`h_0` and `h_1` are analytic in a neighbourhood of `[0, 1]`, and `h_1(0) = 0`). So `f(t) = a(t) + b(t) log t`, and if two sequences at Hamming distance 1 are both in the support of `p_0`, `b(0) ≠ 0`, that is, `f` diverges like `log(1/t)` as `t → 0` (the integral is finite). It is not singular at `t = 1`.
 
-**テスト**: (F) は `tests/functional/test_interpolating_full_bound.py` が、長さ `L = 3`、きれいなトークン 3 種、位置の間に依存のあるデータの分布で、すべての `x_0` と `x_t` を列挙して確かめる。予測は列挙で求めた真の事後分布、被積分関数はライブラリの `score_entropy`(スケジュールの `alpha`、`one_minus_alpha`、`alpha_prime` を渡す)、事前分布の項は `prior_kl`、`π` は過程の `prior_log_probs` である。`H(p_0)`、`KL(p_1 ‖ π^L)`、`H(x_0 | x_t)` はテストの中で列挙から独立に求める。場合は、吸収で `ε = 0`、一様で `ε = 0` と `ε = 0.25`(事前分布の項と差が正)である。時刻の積分は乱数を使わず、`t = u⁴` と置き換えて `u` について 64 点の Gauss–Legendre で求める。吸収ではこの規則は厳密である(`u` の被積分関数は次数 `4L − 1` の多項式)。一様では `log` の特異点が `u³ log u` の形になり、誤差は点の数 `n` について `n⁻⁸` の速さで減る(`ε = 0.25` で `n = 8, 16, 32, 64` の誤差は `1.8e-6`、`3.5e-9`、`1.5e-11`、`6.2e-14`)。置き換えなしでは 64 点でも誤差が `2.7e-4` 残る。許容誤差は、同じ規則の真の被積分関数 `d/dt H(x_0 | x_t)`(列挙したエントロピーを自動微分したもの)での求積の誤差と、丸めの見込み(和の項の数と、予測の丸めの1次の影響)の和で、およそ `2e-11`–`6e-11` である。観測した差は `8.4e-14` 以下だった。
+**Test**: `tests/functional/test_interpolating_full_bound.py` checks (F) by enumerating every `x_0` and `x_t`, with length `L = 3`, 3 kinds of clean token, and a data distribution with dependence between positions. The prediction is the true posterior obtained by enumeration, the integrand is the library's `score_entropy` (passing the schedule's `alpha`, `one_minus_alpha` and `alpha_prime`), the prior term is `prior_kl`, and `π` is the process's `prior_log_probs`. `H(p_0)`, `KL(p_1 ‖ π^L)` and `H(x_0 | x_t)` are obtained independently by enumeration inside the test. The cases are absorbing with `ε = 0`, and uniform with `ε = 0` and with `ε = 0.25` (where the prior term and the gap are positive). The time integral uses no random numbers: it is computed with 64-point Gauss–Legendre in `u` after the substitution `t = u⁴`. For absorbing diffusion this rule is exact (the integrand in `u` is a polynomial of degree `4L − 1`). For uniform diffusion the singularity of the `log` takes the form `u³ log u`, and the error decreases like `n⁻⁸` in the number of points `n` (with `ε = 0.25`, the errors at `n = 8, 16, 32, 64` are `1.8e-6`, `3.5e-9`, `1.5e-11` and `6.2e-14`). Without the substitution, an error of `2.7e-4` remains even with 64 points. The tolerance is the sum of the quadrature error of the same rule on the true integrand `d/dt H(x_0 | x_t)` (the automatic derivative of the enumerated entropy) and a rounding estimate (the number of terms in the sums, and the first-order effect of the rounding of the prediction), about `2e-11`–`6e-11`. The observed differences were at most `8.4e-14`.
 
-### 6.8 ネットワークが出すスコアのスコアエントロピー
+### 6.8 The score entropy of a score output by the network
 
-`LogScoreParameterization` は、ネットワークの出力をスコアそのもの(の対数)として読む。時刻は 2 節のとおり `t = 0` がデータ、`t = 1` がノイズである。スコア `s` は予測から導かず、`Prediction.log_score` の `log s_y` を使う。読むのは、予測を使う位置(有効で `π_{x_t} > 0`。一様ではすべての有効な位置、吸収ではマスクされた位置)の `y ≠ x_t` の要素だけで、`y = x_t` の要素とほかの位置は読まない(そこへの順方向の速度が 0。6.2 節、6.4 節)。
+`LogScoreParameterization` reads the network's output as the score itself (its log). Time is as in section 2: `t = 0` is data, `t = 1` is noise. The score `s` is not derived from a prediction; `log s_y` of `Prediction.log_score` is used. Only the elements `y ≠ x_t` at the positions where the prediction is used (valid and with `π_{x_t} > 0`: every valid position for uniform diffusion, the masked positions for absorbing diffusion) are read; the element `y = x_t` and the other positions are not read (the forward rate into them is 0; sections 6.2, 6.4).
 
-**被積分関数。** 6.3 節の式をそのまま使う。
+**The integrand.** The formula of section 6.3 is used as it is.
 
 ```text
 ℓ_SE = σ(t) π_{x_t} Σ_{y ≠ x_t} b_y,   b_y = r_y φ(s_y / r_y)  (r_y > 0),   b_y = s_y  (r_y = 0)
 ```
 
-スコアは正規化されていない(吸収で `Σ_{v≠m} s_v = a_t` とは限らない)ので、6.5 節の簡単にした形は使えない。証明の第2項 `σ a_t (Σ_v p(v) − 1)` に当たる量が残るためである。一様の閉じた形(6.4 節)も、`s` が導いたスコアの形であることを使うので使えない。`score_entropy_from_log_score` は `δ = log u = log s_y − log r_y` を `log` の領域で作り、`u − 1 = expm1(δ)`、`φ(u) = (u − 1) · g(u − 1)` とする。`g = φ/(u − 1)` は `score_entropy` と同じ非公開の補助関数で、`|u − 1| < 0.05` では `u − 1` の級数で計算する(8 節の打ち消し)。有限でとても負の `log s_y` では `δ` が有限なので、`r_y > 0` の項は `r_y(−1 − δ)` に近い有限の値で、真の 0(`log s_y = −inf`、`r_y > 0` で `+∞`)と区別する。
+The score is not normalised (under absorbing diffusion, `Σ_{v≠m} s_v = a_t` does not necessarily hold), so the simplified form of section 6.5 cannot be used, because the quantity corresponding to the second term of the proof, `σ a_t (Σ_v p(v) − 1)`, remains. The uniform closed form (section 6.4) cannot be used either, since it uses the fact that `s` has the form of the derived score. `score_entropy_from_log_score` builds `δ = log u = log s_y − log r_y` in the `log` domain, with `u − 1 = expm1(δ)` and `φ(u) = (u − 1) · g(u − 1)`. `g = φ/(u − 1)` is the same private helper as in `score_entropy`, and for `|u − 1| < 0.05` it is computed with a series in `u − 1` (the cancellation of section 8). For a finite but very negative `log s_y`, `δ` is finite, so a term with `r_y > 0` is a finite value close to `r_y(−1 − δ)`, distinguished from a true 0 (`log s_y = −inf`, which gives `+∞` with `r_y > 0`).
 
-**導いたスコアとの一致**(導出): 正規化された予測から `log_score_from_x0` で作ったスコアでは、この被積分関数は 6.5 節の第2項を含めて同じ式なので、`score_entropy` に丸めの範囲で等しい(数学的テスト 1)。
+**Agreement with the derived score** (derived): for a score made from a normalised prediction with `log_score_from_x0`, this integrand is the same formula, including the second term of section 6.5, so it equals `score_entropy` within rounding (mathematical test 1).
 
-**ノイズの大きさで縮めた吸収の出力**(導出): `LogScoreParameterization(scale_by_noise=True)` は、マスクされた位置で `log s_v = raw_v + c_t`、`c_t = log a_t − log(V − 1)` とする。`a_t = α_t/(1 − α_t) = e^{−σ̄}/(1 − e^{−σ̄}) = 1/(e^{σ̄} − 1)` なので、`c_t = −log(e^{σ̄} − 1) − log(V − 1)` で、SEDD の参照の吸収のモデルの後処理と同じ量である(`V` はマスクを含む語彙の大きさで、`V − 1` はきれいなトークンの数)。`c_t` は `alpha` と `one_minus_alpha` から float64 で作るので、小さい `t` でも `1 − α_t` の桁落ちがない。`ẽ_v = e^{raw_v}/(V − 1)` と書くと `s_v = a_t ẽ_v` で、6.5 節の証明に入れると、マスクされた位置の被積分関数は
+**Absorbing output scaled by the noise level** (derived): `LogScoreParameterization(scale_by_noise=True)` sets `log s_v = raw_v + c_t` at masked positions, with `c_t = log a_t − log(V − 1)`. Since `a_t = α_t/(1 − α_t) = e^{−σ̄}/(1 − e^{−σ̄}) = 1/(e^{σ̄} − 1)`, `c_t = −log(e^{σ̄} − 1) − log(V − 1)`, the same quantity as in the post-processing of SEDD's reference absorbing model (`V` is the vocabulary size including the mask, and `V − 1` the number of clean tokens). `c_t` is built from `alpha` and `one_minus_alpha` in float64, so there is no cancellation in `1 − α_t` even at small `t`. Writing `ẽ_v = e^{raw_v}/(V − 1)`, `s_v = a_t ẽ_v`, and putting this into the proof of section 6.5, the integrand at a masked position is
 
 ```text
 σ Σ_{v≠m} [ a_t ẽ_v − r_v log(a_t ẽ_v) + K(r_v) ]   (r_v = a_t δ(v, x_0))
@@ -455,20 +455,20 @@ E_{p_0}[ L_DWDSE(x_0) ] = H(x_0 | x_1),    E_{p_0}[ KL(q(x_1 | x_0) ‖ π^L) ] 
  = w_t [ Σ_{v≠m} ẽ_v − log ẽ_{x_0} − 1 ],   w_t = −α'_t/(1 − α_t)
 ```
 
-である(数学的テスト 2)。`ẽ` がきれいなトークンの上で正規化されていれば、括弧は `−log ẽ_{x_0}` になり、`mdlm_weight · masked_nll` に点ごとに等しい。
+(mathematical test 2). If `ẽ` is normalised over the clean tokens, the bracket becomes `−log ẽ_{x_0}`, which is pointwise equal to `mdlm_weight · masked_nll`.
 
-**真の比での上界と勾配**(導出): `log s_y` に真の比 `log p_t(y)/p_t(x_t)` を入れると、6.7 節の議論がそのまま成り立つ。一様 `ε > 0` では完全な上界の平均が `H(p_0) + KL(p_1 ‖ π^L)`、吸収 `ε > 0` では拡散の項の平均が `H(x_0 | x_1)` である(事前分布の項は無限大)。`x_0` と `x_t` についての期待値を状態 `x_t` の `log s_y` で微分すると、`Σ_{x_0} p_0(x_0) q(x_t | x_0) σ π_{x_t} (s_y − r_y) = σ π_{x_t} p_t(x_t)(s_y − E[r_y | x_t])` で、(S) により `E[r_y | x_t] = Σ_{x_0} q(x_0 | x_t) q(y | x_0)/q(x_t | x_0) = p_t(y)/p_t(x_t)` なので、真の比で 0 になる。どちらも `tests/functional/test_interpolating_log_score.py` が、6.7 節と同じ列挙(`L = 3`)と求積(`t = u⁴`、Gauss–Legendre 64 点)で確かめる(数学的テスト 3)。これは関数の範囲(`0 < α_t < 1`)のテストで、組み立てた目的関数の `[10⁻³, 1]` での平均ではない。
+**The bound and the gradient at the true ratio** (derived): putting the true ratio `log p_t(y)/p_t(x_t)` into `log s_y`, the argument of section 6.7 holds as it is. For uniform `ε > 0`, the mean of the full bound is `H(p_0) + KL(p_1 ‖ π^L)`; for absorbing `ε > 0`, the mean of the diffusion term is `H(x_0 | x_1)` (the prior term is infinite). Differentiating the expectation over `x_0` and `x_t` with respect to `log s_y` of the state `x_t` gives `Σ_{x_0} p_0(x_0) q(x_t | x_0) σ π_{x_t} (s_y − r_y) = σ π_{x_t} p_t(x_t)(s_y − E[r_y | x_t])`, and by (S) `E[r_y | x_t] = Σ_{x_0} q(x_0 | x_t) q(y | x_0)/q(x_t | x_0) = p_t(y)/p_t(x_t)`, so it is 0 at the true ratio. Both are checked by `tests/functional/test_interpolating_log_score.py` with the same enumeration (`L = 3`) and quadrature (`t = u⁴`, 64-point Gauss–Legendre) as section 6.7 (mathematical test 3). This is a test within the range of the function (`0 < α_t < 1`), not of the composed objective's mean over `[10⁻³, 1]`.
 
-**スケジュールの端**: 直接のスコアの目的関数は、float64 で計算した `α_1` が正で `log α_1` が有限、`1 − α_1` の計算値が 1 より小さい、のどれかが成り立たないスケジュールを構築時に拒否する(`ε = 0` と、丸めで `α_1 = 0` になる小さな `ε`)。保守的な規則で、`ε = 0` が数学的に不可能という主張ではない(縮めた吸収では `t = 1` の極限が有限である。上の式で `w_1 = 1`)。純関数は計算した `0 < α_t < 1` を求める。
+**The ends of the schedule**: the objective with a direct score rejects at construction a schedule for which any of the following fails: `α_1` computed in float64 is positive, `log α_1` is finite, and the computed `1 − α_1` is smaller than 1 (this rejects `ε = 0`, and small `ε` for which `α_1` rounds to 0). It is a conservative rule, not a claim that `ε = 0` is mathematically impossible (for scaled absorbing diffusion, the limit at `t = 1` is finite; in the formula above `w_1 = 1`). The pure functions require the computed `0 < α_t < 1`.
 
-## 7. サンプラーとの関係
+## 7. Relation to the samplers
 
-- **吸収**: SEDD の Tweedie τ-leaping(SEDD 式 (19)、Algorithm 2)に Ou 定理 1 のスコアを入れると、マスクの位置は確率 `(α_s − α_t)/(1 − α_t)` でマスクを外し、外すときは `p_0(· | x^UM)` から引く。マスクでない位置は変えない(Ou 付録 D.2 式 (D.8))。これは `MaskedAncestralSampler` の1ステップ(3.5 節)と同じである。Euler 法(Ou 式 (D.13))は一般には違うが、log-linear では同じになる(Ou 付録 D.4。4 節の読み方の log-linear では、どちらの確率も `(1 − ε)(t − s)/((1 − ε)t) = (t − s)/t` になる。導出)。
-- **族の全体(一様を含む)**(導出): 位置 `i` の現在のトークンを `j` とし、6.4 節の導いたスコア `s_z = Σ_v p(v) q_t(z | v)/q_t(j | v)` を SEDD 式 (19) に入れる。`exp(−Δσ̄ Q) q_t(· | v) = q_s(· | v)` なので `(exp(−Δσ̄ Q) s)_y = Σ_v p(v) q_s(y | v)/q_t(j | v)`。これに `exp(Δσ̄ Q)(j, y) = q(x_t = j | x_s = y)` を掛けると、`Σ_v p(v) q(x_s = y | x_t = j, x_0 = v)` になる。つまり、x0 の予測から導いたスコアでの Tweedie τ-leaping は、3.4 節の (A) の祖先サンプリングと同じである。この導出は、予測が両立するトークンに全確率を置き、スコアの対角が 1 であること(3.6 節の規則)を使う。SEDD Algorithm 2 の「負の値を 0 にして正規化し直す」操作は、この場合は何もしない(値は 0 以上で和が 1)。付録 A の検査 5 で、一様と吸収のそれぞれで、任意の予測について一致を確かめた(許容誤差 `1e-14`)。(B) の祖先サンプリングとは一致しない。
+- **Absorbing**: putting the score of Ou Theorem 1 into SEDD's Tweedie τ-leaping (SEDD equation (19), Algorithm 2), a mask position is unmasked with probability `(α_s − α_t)/(1 − α_t)`, and when it is unmasked it is drawn from `p_0(· | x^UM)`. Non-mask positions are not changed (Ou Appendix D.2, equation (D.8)). This is the same as one step of `MaskedAncestralSampler` (section 3.5). The Euler method (Ou equation (D.13)) differs in general, but is the same for log-linear (Ou Appendix D.4; for log-linear as read in section 4, both probabilities become `(1 − ε)(t − s)/((1 − ε)t) = (t − s)/t`; derived).
+- **The whole family (including uniform)** (derived): let the current token at position `i` be `j`, and put the derived score of section 6.4, `s_z = Σ_v p(v) q_t(z | v)/q_t(j | v)`, into SEDD equation (19). Since `exp(−Δσ̄ Q) q_t(· | v) = q_s(· | v)`, `(exp(−Δσ̄ Q) s)_y = Σ_v p(v) q_s(y | v)/q_t(j | v)`. Multiplying this by `exp(Δσ̄ Q)(j, y) = q(x_t = j | x_s = y)` gives `Σ_v p(v) q(x_s = y | x_t = j, x_0 = v)`. That is, Tweedie τ-leaping with the score derived from the x0 prediction is the same as ancestral sampling with (A) of section 3.4. This derivation uses that the prediction puts all its probability on compatible tokens and that the score's diagonal is 1 (the rules of section 3.6). The operation of SEDD Algorithm 2 that "sets negative values to 0 and renormalises" does nothing in this case (the values are non-negative and sum to 1). Check 5 of Appendix A checked the agreement for arbitrary predictions, for uniform and for absorbing diffusion (tolerance `1e-14`). It does not agree with ancestral sampling with (B).
 
-### 7.1 スコアによる解析的なステップ
+### 7.1 The analytic step with a score
 
-`AnalyticScoreSampler` の1ステップ `t → s`(`s < t`)は、SEDD 式 (19)(Algorithm 2)を族の閉じた形で書いたものである(導出。上の「族の全体」と同じ計算)。2.2 節の `Q = π1ᵀ − I` で、`c = σ̄(t) − σ̄(s) = log(α_s/α_t)`、`ρ = α_t/α_s = e^{−c}` とすると、`exp(−cQ) = e^{c} I + (1 − e^{c}) π1ᵀ` なので、位置の現在のトークンを `j`、対角を `s_j = 1` として
+One step `t → s` (`s < t`) of `AnalyticScoreSampler` is SEDD equation (19) (Algorithm 2) written in the closed form of the family (derived; the same computation as "The whole family" above). With `Q = π1ᵀ − I` of section 2.2, `c = σ̄(t) − σ̄(s) = log(α_s/α_t)` and `ρ = α_t/α_s = e^{−c}`, `exp(−cQ) = e^{c} I + (1 − e^{c}) π1ᵀ`, so, with the position's current token `j` and the diagonal `s_j = 1`,
 
 ```text
 S = Σ_z s_z = 1 + Σ_{z≠j} s_z
@@ -476,146 +476,146 @@ S = Σ_z s_z = 1 + Σ_{z≠j} s_z
 p(x_s = y | x_t = j) ∝ max(0, ŝ_y) · (ρ δ(j, y) + (1 − ρ) π_j)
 ```
 
-である。第2の因子は `exp(cQ)(j, y) = q(x_t = j | x_s = y)` である。
+The second factor is `exp(cQ)(j, y) = q(x_t = j | x_s = y)`.
 
-- **和**(導出): 切り詰める前、`Σ_y ŝ_y = S/ρ − ((α_s − α_t)/α_t) S Σ_y π_y = S(α_s/α_t − (α_s − α_t)/α_t) = S ≥ 1`。任意の非負のスコアで成り立つ。これは遷移の重みの和ではないので、正の重みが残ることは位置の種類ごとに示す。一様では `ρ < 1` で遷移の因子 `ρ δ + (1 − ρ)/V` がすべて正なので、正の `ŝ_y` があれば正の重みが残る。吸収のマスクされた位置では `y ≠ m` で `π_y = 0` なので `ŝ_y = s_y/ρ ≥ 0`、因子は `1 − ρ > 0` である。それらがすべて 0 なら `ŝ_m = S ≥ 1` で、因子は 1 である。`ρ = 1`(計算した `α_s − α_t` が 0)では対角だけが残り、位置は持ち越される。
-- **導いたスコア**: 6.4 節の導いたスコアでは、上の「族の全体」のとおり事後分布の混合 (A) に一致し、切り詰めは何もしない。`analytic_score_log_probs` は `reverse_log_probs` に `1e-14` で一致する(数学的テスト 5)。任意の直接のスコアでは近似で、切り詰めは参照と同じ規則であり、一貫した逆過程の核であるとは主張しない。
-- **吸収の最後のステップ**(`s = 0`): 真のスコアでは `ŝ_m = 1/α_t − ((1 − α_t)/α_t) S`、`S = 1 + a_t = 1/(1 − α_t)` で `ŝ_m = 0` である。任意のスコアでは正になりうるので、マスクの状態を除いて正規化し直す(きれいなデータはマスクを含まない。任意のスコアに対して足す規則)。除いた後の和が 0 なら `ValueError` にする。整合したスケジュールの量(`α_s − α_t = 1 − α_t > 0`)では、数学的にはすべての `s_v` が 0 の場合だけである。計算では、float64 で `exp` が下位桁あふれする有限の `log s_v`(たとえば `−800`)も 0 として扱い(切り詰めの前の `S` を作るのと同じ約束)、`exp` が表せても重み `s_v (α_s/α_t)(α_s − α_t)` が下位桁あふれすることもある(たとえば `−744` と `α_s − α_t = 0.01`)。関数はスケジュールの量を別々に受け取るので、渡された `alpha_drop` が 0 なら遷移の因子が 0 になる。メッセージは、float64 で計算したきれいな状態の重みがすべて 0 であることを述べ、これらを考えられる原因として挙げる(すべてを尽くすとは主張しない)。SEDD の参照の最後のデノイズのステップも、マスクの列を除いてから引く。
-- **`t_end` から 0 への最後の段**(`final_step="denoise"`。SEDD の参照実装のデノイズのステップ): 時刻列を `t_end > 0` まで進めた後、`t_end` の予測で上の式を `s = 0`(`α_s = 1`、`α_s − α_t = 1 − α_t`)にして引く。吸収のマスクされた位置 `j = m` では、`y ≠ m` で `π_y = 0` なので `ŝ_y = s_y/α_t`、遷移の因子は `(1 − ρ) π_m = 1 − α_t` で、マスクを除いて正規化すると `p(x_0 = y | x_t = m) = s_y / Σ_{v≠m} s_v` である(スコアを正規化した分布)。マスクでない位置は持ち越す。一様では上の式のままで、たとえば `V = 2`、`x_t = 0`、`α_t = 1/2`、`s_1 = 3/2` では `S = 5/2`、`ŝ = (3/4, 7/4)`、因子 `(3/4, 1/4)` で、`p = (9/16, 7/16)` である。どちらもサンプラーのテストが手の計算と比べる。MDLM の参照実装の最後の段(`final_step="argmax"`)は、同じ時刻の予測のマスクされた位置で argmax を取るもので、分布から引かない。
-- **数値**: float64 で、autocast を無効にして計算する。`ρ`、`1 − ρ`、`1/ρ`、`(α_s − α_t)/α_t` は `α_s − α_t = one_minus_alpha(t) − one_minus_alpha(s)` から作り、`α` の引き算では作らない。`S` は `logsumexp` で作り、`exp` が下位桁あふれする有限の値は 0 とする。途中の値が有限でない位置と、正規化の和が正でない位置は `ValueError` にする。切り詰めの近くの `ŝ_y` の絶対誤差は、引き算の2項の大きさの和に float64 の機械イプシロンを掛けた程度で、それより小さい `ŝ_y` の符号と値は約束しない(テスト 5 (a) は `fractions.Fraction` の厳密な値と比べる)。
-- **始点**: 時刻列は `InterpolatingAncestralSampler` と同じ規則(`t = 1` から、最後は `s = 0`)である。吸収で `ε > 0` では全マスクの状態は `x_1` の分布ではない(その確率は `(1 − ε)^L`)が、全マスクという観測はきれいなトークンについて何も教えないので、全マスクを条件とした `x_0` の分布は `p_0` である。全マスクを条件とした過程は、位置が `t` でまだマスクされている確率が `(1 − α_t)/(1 − α_1)` の吸収の過程(`α̃_t = (α_t − α_1)/(1 − α_1)`)で、その真のスコアは位置ごとに分解するデータで `ã_t p_0^i(v)`、`ã_t = (α_t − α_1)/(1 − α_t)` である(導出)。これをサンプラーに与えると出力は `p_0` に従う(数学的テスト 6 (b)。位置ごとに分解するデータでは、最後のステップがマスクの残る位置を `p_0^i` から引くため)。一様で `ε > 0` では、開始の分布は `x_1` の分布と全変動距離 `L ε` 以下ずれる。
-- **テスト**: `tests/functional/test_interpolating_analytic.py`(テスト 5 と 6 (a)。6 (a) は列挙した真の `p_1` から引いた開始の状態に、真のスコアで純関数のステップを繰り返す。頻度をデータの分布とセルごとの二項の標準誤差と Bonferroni の補正で比べ、`ρ` と `1/ρ` を取り違えた負の対照が同じ許容誤差で失敗する)とサンプラーのテスト(テスト 6 (b))。
+- **The sum** (derived): before clamping, `Σ_y ŝ_y = S/ρ − ((α_s − α_t)/α_t) S Σ_y π_y = S(α_s/α_t − (α_s − α_t)/α_t) = S ≥ 1`. This holds for any non-negative score. It is not the sum of the transition weights, so that a positive weight remains is shown for each kind of position. Under uniform diffusion with `ρ < 1`, every transition factor `ρ δ + (1 − ρ)/V` is positive, so if some `ŝ_y` is positive, a positive weight remains. At a masked position under absorbing diffusion, `π_y = 0` for `y ≠ m`, so `ŝ_y = s_y/ρ ≥ 0`, with the factor `1 − ρ > 0`. If they are all 0, `ŝ_m = S ≥ 1`, with the factor 1. At `ρ = 1` (the computed `α_s − α_t` is 0), only the diagonal remains, and the position is carried over.
+- **The derived score**: with the derived score of section 6.4, as in "The whole family" above, the step agrees with the posterior mixture (A), and clamping does nothing. `analytic_score_log_probs` agrees with `reverse_log_probs` to `1e-14` (mathematical test 5). For an arbitrary direct score it is an approximation; the clamping is the same rule as the reference's, and no claim is made that it is a consistent reverse kernel.
+- **The last step under absorbing diffusion** (`s = 0`): with the true score, `ŝ_m = 1/α_t − ((1 − α_t)/α_t) S` with `S = 1 + a_t = 1/(1 − α_t)`, so `ŝ_m = 0`. With an arbitrary score it can be positive, so the mask state is excluded and the rest is renormalised (clean data contains no mask; a rule added for arbitrary scores). If the sum after the exclusion is 0, `ValueError` is raised. With consistent schedule quantities (`α_s − α_t = 1 − α_t > 0`), mathematically this happens only when every `s_v` is 0. In computation, a finite `log s_v` whose `exp` underflows in float64 (for example `−800`) is also treated as 0 (the same convention as when building `S` before clamping), and even when the `exp` is representable, the weight `s_v (α_s/α_t)(α_s − α_t)` can underflow (for example with `−744` and `α_s − α_t = 0.01`). The function receives the schedule quantities separately, so if the `alpha_drop` passed is 0, the transition factor is 0. The message states that the weights of the clean states computed in float64 are all 0, and lists these as possible causes (without claiming that the list is complete). The final denoising step of SEDD's reference also excludes the mask column before drawing.
+- **The final stage from `t_end` to 0** (`final_step="denoise"`; the denoising step of SEDD's reference implementation): after the time sequence has been run down to `t_end > 0`, the formula above is applied with the prediction at `t_end` and `s = 0` (`α_s = 1`, `α_s − α_t = 1 − α_t`), and drawn from. At a masked position `j = m` under absorbing diffusion, `π_y = 0` for `y ≠ m`, so `ŝ_y = s_y/α_t`, the transition factor is `(1 − ρ) π_m = 1 − α_t`, and after excluding the mask and renormalising, `p(x_0 = y | x_t = m) = s_y / Σ_{v≠m} s_v` (the score normalised into a distribution). Non-mask positions are carried over. For uniform diffusion the formula above is used as it is; for example, with `V = 2`, `x_t = 0`, `α_t = 1/2` and `s_1 = 3/2`, `S = 5/2`, `ŝ = (3/4, 7/4)`, the factors are `(3/4, 1/4)`, and `p = (9/16, 7/16)`. The sampler tests compare both with hand computations. The final stage of MDLM's reference implementation (`final_step="argmax"`) takes the argmax at the masked positions of the prediction at the same time, and does not draw from a distribution.
+- **Numerics**: computed in float64 with autocast disabled. `ρ`, `1 − ρ`, `1/ρ` and `(α_s − α_t)/α_t` are built from `α_s − α_t = one_minus_alpha(t) − one_minus_alpha(s)`, not by subtracting `α`s. `S` is built with `logsumexp`, and finite values whose `exp` underflows are taken as 0. Positions whose intermediate values are not finite, and positions whose normalising sum is not positive, raise `ValueError`. The absolute error of `ŝ_y` near the clamp is about the sum of the magnitudes of the two terms of the subtraction times the machine epsilon of float64, and the sign and value of an `ŝ_y` smaller than that are not promised (test 5 (a) compares with exact values in `fractions.Fraction`).
+- **The start**: the time sequence follows the same rule as `InterpolatingAncestralSampler` (from `t = 1`, with the last step to `s = 0`). Under absorbing diffusion with `ε > 0`, the all-mask state is not the distribution of `x_1` (its probability is `(1 − ε)^L`), but the observation "all masked" tells nothing about the clean tokens, so the distribution of `x_0` conditioned on all masks is `p_0`. The process conditioned on all masks is an absorbing process in which a position is still masked at `t` with probability `(1 − α_t)/(1 − α_1)` (`α̃_t = (α_t − α_1)/(1 − α_1)`), and its true score, for data that factorise per position, is `ã_t p_0^i(v)`, with `ã_t = (α_t − α_1)/(1 − α_t)` (derived). Given this score, the sampler's output follows `p_0` (mathematical test 6 (b); for data that factorise per position, because the last step draws the positions that remain masked from `p_0^i`). Under uniform diffusion with `ε > 0`, the starting distribution deviates from the distribution of `x_1` by at most `L ε` in total variation distance.
+- **Tests**: `tests/functional/test_interpolating_analytic.py` (tests 5 and 6 (a); 6 (a) repeats the step of the pure function with the true score from starting states drawn from the enumerated true `p_1`, and compares the frequencies with the data distribution using per-cell binomial standard errors and a Bonferroni correction; a negative control that swaps `ρ` and `1/ρ` fails with the same tolerance) and the sampler tests (test 6 (b)).
 
-### 7.2 スコアの Euler のステップと tau-leaping(サンプラーは無い)
+### 7.2 Score Euler steps and tau-leaping (no sampler)
 
-DLMKit に、スコアの Euler のステップや tau-leaping のサンプラーは無い。スコアを直接出すモデルのためのサンプラーは、7.1 節の解析的なステップ(`AnalyticScoreSampler`)だけである。この節は、それらとこの族の関係(数学)だけを書く。
+DLMKit has no sampler with score Euler steps or tau-leaping. The only sampler for models that output a score directly is the analytic step of section 7.1 (`AnalyticScoreSampler`). This section only writes down the relation (the mathematics) between those methods and this family.
 
-記号は 2 節と 7.1 節に従う(`t = 0` がデータ、`t = 1` がノイズ、ステップ `t → s`、`s < t`、`h = t − s`)。位置の現在のトークンを `j`、スコアを `s_y`(対角 `s_j = 1`)、`S = Σ_z s_z`、`ρ = α_t/α_s` とする。7.1 節の `c = σ̄(t) − σ̄(s)` をここでは `Δσ̄` と書く。Euler の刻みの量には、7.1 節の `c` と区別するため新しい記号 `κ` を使い、
+The notation follows sections 2 and 7.1 (`t = 0` is data, `t = 1` is noise, the step is `t → s` with `s < t`, and `h = t − s`). Let the position's current token be `j`, the score `s_y` (with diagonal `s_j = 1`), `S = Σ_z s_z`, and `ρ = α_t/α_s`. The `c = σ̄(t) − σ̄(s)` of section 7.1 is written `Δσ̄` here. For the size of the Euler step, a new symbol `κ` is used, to distinguish it from `c` of section 7.1:
 
 ```text
 κ = (α_s − α_t)/α_t = e^{Δσ̄} − 1,    1/ρ = 1 + κ,    1 − ρ = κ ρ
 ```
 
-とする(導出)。`α_s − α_t` は `α` の引き算でなく `one_minus_alpha(t) − one_minus_alpha(s)` から作れる。
+(derived). `α_s − α_t` can be built from `one_minus_alpha(t) − one_minus_alpha(s)` rather than by subtracting `α`s.
 
-**逆速度**(SEDD 式 (3)、2.2 節から導出): SEDD 式 (3) は逆速度を `Q̄_t(y, x) = (p_t(y)/p_t(x)) Q_t(x, y)` と書く。2.2 節の族では `y → j` の順速度が `σ(t) π_j` なので、`j → y`(`y ≠ j`)の逆速度は `σ(t) π_j s_y` である。吸収ではマスクされた位置(`π_m = 1`)でだけ正で、一様では `σ(t) s_y / V` である。
+**The reverse rate** (derived from SEDD equation (3) and section 2.2): SEDD equation (3) writes the reverse rate as `Q̄_t(y, x) = (p_t(y)/p_t(x)) Q_t(x, y)`. In the family of section 2.2, the forward rate of `y → j` is `σ(t) π_j`, so the reverse rate of `j → y` (`y ≠ j`) is `σ(t) π_j s_y`. Under absorbing diffusion it is positive only at masked positions (`π_m = 1`), and under uniform diffusion it is `σ(t) s_y / V`.
 
-**Euler の遷移**(導出): この逆速度で位置ごとに1次の(Euler の)ステップを取り、刻みの量を `κ` とすると
+**The Euler transition** (derived): taking a first-order (Euler) step per position with this reverse rate, with step size `κ`,
 
 ```text
 M = κ π_j Σ_{y≠j} s_y = κ π_j (S − 1)
 E(y | j) = κ π_j s_y  (y ≠ j),    E(j | j) = 1 − M
 ```
 
-である。和はいつも 1 で、非対角は 0 以上である。
+It always sums to 1, and its off-diagonal entries are non-negative.
 
-**刻みの量**(導出): 時刻を `t` に凍らせた本来の Euler は `h σ(t) = h(−α'_t)/α_t` を使う(SEDD 式 (17) は `δ + Δt Q_t^tok(·)` の形)。ステップの区間で `α` が affine なら `α_s − α_t = h(−α'_t)` なので `κ = h σ(t)` がちょうど成り立つ。log-linear のスケジュール(`α'_t = −(1 − ε)` が一定)はこれに当たる。一般のスケジュールでは、`κ − h σ(t) = (α_s − α_t − h(−α'_t))/α_t` で、`α` が `t` で微分可能なら `o(h)`(`h → 0`)、`α'` がステップの区間で Lipschitz 連続(定数 `K`)なら絶対値が `K h²/(2α_t)` 以下、つまり `O(h²)` である。どちらの場合も `κ` は凍らせた Euler そのものではなく、それと1次で一致する別の量である。もう1つの候補 `Δσ̄ = log(1 + κ)` も1次で一致するが、下の吸収での一致は `κ` でだけ成り立つ(`Δσ̄` では真のスコアで外す確率が `Δσ̄ a_t` で、`h/t` と違う)。この文書の範囲(log-linear)では `κ` は本来の Euler の刻みに等しい。
+**The step size** (derived): the proper Euler step with time frozen at `t` uses `h σ(t) = h(−α'_t)/α_t` (SEDD equation (17) has the form `δ + Δt Q_t^tok(·)`). If `α` is affine on the interval of the step, `α_s − α_t = h(−α'_t)`, so `κ = h σ(t)` holds exactly. The log-linear schedule (with `α'_t = −(1 − ε)` constant) is such a case. For a general schedule, `κ − h σ(t) = (α_s − α_t − h(−α'_t))/α_t`, which is `o(h)` (as `h → 0`) if `α` is differentiable at `t`, and at most `K h²/(2α_t)` in absolute value, that is, `O(h²)`, if `α'` is Lipschitz continuous (with constant `K`) on the interval of the step. In either case `κ` is not the frozen Euler step itself, but another quantity that agrees with it to first order. The other candidate, `Δσ̄ = log(1 + κ)`, also agrees to first order, but the agreement under absorbing diffusion below holds only with `κ` (with `Δσ̄`, the unmasking probability under the true score is `Δσ̄ a_t`, which differs from `h/t`). Within the scope of this document (log-linear), `κ` equals the proper Euler step size.
 
-**解析的なステップとの関係**(導出、数値で確認): 7.1 節の切り詰める前の重み `A(y | j) = ŝ_y (ρ δ(j, y) + (1 − ρ) π_j)` に `1/ρ = 1 + κ` と `1 − ρ = κρ` を入れると
+**Relation to the analytic step** (derived, checked numerically): putting `1/ρ = 1 + κ` and `1 − ρ = κρ` into the unclamped weight of section 7.1, `A(y | j) = ŝ_y (ρ δ(j, y) + (1 − ρ) π_j)`, gives
 
 ```text
 A(y | j) − E(y | j) = κ² ρ π_j S (δ(j, y) − π_y)
 ```
 
-である(右辺の `y` についての和は 0)。`y ≠ j` では `A = (s_y(1 + κ) − κ π_y S) κ ρ π_j = κ π_j s_y − κ² ρ π_j π_y S`、`y = j` では `A = (1 + κ π_j)(1 − κ ρ π_j S)` を展開して `E(j | j) = 1 + κ π_j − κ π_j S` を引く。
+(the sum of the right-hand side over `y` is 0). For `y ≠ j`, `A = (s_y(1 + κ) − κ π_y S) κ ρ π_j = κ π_j s_y − κ² ρ π_j π_y S`; for `y = j`, expand `A = (1 + κ π_j)(1 − κ ρ π_j S)` and subtract `E(j | j) = 1 + κ π_j − κ π_j S`.
 
-- **吸収**: `π = e_m` なので、`π_j (δ(j, y) − π_y)` はどの `j`、`y` でも 0 である(`j ≠ m` なら `π_j = 0`、`j = m` なら `δ(m, y) = π_y`)。したがって**任意の非負のスコアで `A = E`** である。負になりうるのは対角 `ŝ_m = (1 + κ) − κ S = 1 − M = E(m | m)` だけで(対角の因子は `ρ + (1 − ρ) = 1`、非対角の因子は `1 − ρ > 0`)、切り詰め `max(0, ·)` も同じに働く。最後のステップ(`s = 0`)でマスクを除いて正規化し直す規則も、どちらも `s_v` に比例する分布になる。正規化の和が正である入力(`ValueError` にならない入力)では、吸収の Euler のステップは `AnalyticScoreSampler` の1ステップと同じ分布である(浮動小数点の値まで同じとは限らない)。
-- **一様**: `π_y = 1/V` で、差は `κ² ρ S (δ(j, y) − 1/V)/V`、`κ` について2次である。`A` は真のスコアで厳密な逆の核(7 節)なので、切り詰めがなければ `E` はその1次の近似である。
-- **切り詰めると一様では単純な関係が崩れる**: 恒等式は切り詰める前の重みについてのものである。例: 一様 `V = 3`、`j = 0`、`κ = 0.5`(`ρ = 2/3`)、スコア `(1, 0.01, 0.01)` では `S = 1.02`、`E = (0.99667, 0.00167, 0.00167)` は切り詰めないが、`A = (1.03444, −0.01722, −0.01722)` は切り詰められ、解析的なステップは確率 1 で `j` に留まる。
+- **Absorbing**: `π = e_m`, so `π_j (δ(j, y) − π_y)` is 0 for every `j` and `y` (`π_j = 0` if `j ≠ m`, and `δ(m, y) = π_y` if `j = m`). So **`A = E` for any non-negative score**. Only the diagonal `ŝ_m = (1 + κ) − κ S = 1 − M = E(m | m)` can be negative (the diagonal's factor is `ρ + (1 − ρ) = 1`, and the off-diagonal factor is `1 − ρ > 0`), and the clamp `max(0, ·)` acts in the same way. The rule at the last step (`s = 0`) that excludes the mask and renormalises also gives, for both, a distribution proportional to `s_v`. For inputs whose normalising sum is positive (inputs that do not raise `ValueError`), the absorbing Euler step is the same distribution as one step of `AnalyticScoreSampler` (the floating-point values are not necessarily the same).
+- **Uniform**: `π_y = 1/V`, and the difference is `κ² ρ S (δ(j, y) − 1/V)/V`, second order in `κ`. `A` is the exact reverse kernel under the true score (section 7), so without clamping, `E` is its first-order approximation.
+- **Clamping breaks the simple relation under uniform diffusion**: the identity is about the weights before clamping. Example: uniform, `V = 3`, `j = 0`, `κ = 0.5` (`ρ = 2/3`) and the score `(1, 0.01, 0.01)`: `S = 1.02`, and `E = (0.99667, 0.00167, 0.00167)` is not clamped, but `A = (1.03444, −0.01722, −0.01722)` is, and the analytic step stays at `j` with probability 1.
 
-**対角が負になる条件**(導出): `E` の非対角は 0 以上なので、負になりうるのは対角だけである。`κ π_j = 0`(吸収のマスクでない位置、または `α_s = α_t`)なら位置は持ち越される。`κ π_j > 0` では
+**When the diagonal is negative** (derived): the off-diagonal entries of `E` are non-negative, so only the diagonal can be negative. If `κ π_j = 0` (a non-mask position under absorbing diffusion, or `α_s = α_t`), the position is carried over. For `κ π_j > 0`,
 
 ```text
 E(j | j) < 0   ⇔   M = κ π_j Σ_{y≠j} s_y > 1
 ```
 
-である。
+holds.
 
-- 吸収、真のスコア: `Σ_{v≠m} s_v = a_t`(6.4 節)なので `M = κ a_t = (α_s − α_t)/(1 − α_t)` で、log-linear では `h/t ≤ 1`(最後のステップでちょうど 1)。学習したスコアでは `Σ_v s_v / a_t > t/h` のとき負になる(最後のステップはマスクを除くので関係しない)。
-- 一様、既定の時刻列の例: `ε = 10⁻³`、`V = 27`、レシピの `AnalyticScoreSampler` と同じ等間隔の 256 ステップ(`LinearTimeGrid(256, t_end=0)`)で、データが一様分布なら真のスコアはどこでも `s_y = 1` で、`M = κ (V − 1)/V` である。最初のステップ(`t = 1`、`α_1 = ε`)で `κ = (1 − ε)/(256 ε) = 3.90234375`、`M = 3.7578125`、対角は `−2.7578125` になる。同じ設定で、負になるのは 64 と 256 ステップでは最初のステップだけで(64 ステップでは対角 `−14.03125`)、1,024 ステップではどこも負にならない。参照の Algorithm 2 のように切り詰めて正規化し直すと、その位置は確率 1 で動き、厳密な核が残す対角の確率を捨てる。丸めの補正ではなく、分布の大きな変更である。学習したスコアでどれだけ起きるかは未確認。
+- Absorbing, true score: `Σ_{v≠m} s_v = a_t` (section 6.4), so `M = κ a_t = (α_s − α_t)/(1 − α_t)`, which for log-linear is `h/t ≤ 1` (exactly 1 at the last step). With a learned score, the diagonal is negative when `Σ_v s_v / a_t > t/h` (the last step excludes the mask, so this does not matter there).
+- Uniform, an example with the default time sequence: with `ε = 10⁻³`, `V = 27` and 256 evenly spaced steps, as in the recipe's `AnalyticScoreSampler` (`LinearTimeGrid(256, t_end=0)`), if the data are uniformly distributed, the true score is `s_y = 1` everywhere, and `M = κ (V − 1)/V`. At the first step (`t = 1`, `α_1 = ε`), `κ = (1 − ε)/(256 ε) = 3.90234375`, `M = 3.7578125`, and the diagonal is `−2.7578125`. With the same settings, with 64 and with 256 steps only the first step is negative (with 64 steps the diagonal is `−14.03125`), and with 1,024 steps it is negative nowhere. Clamping and renormalising, as the reference's Algorithm 2 does, moves that position with probability 1, discarding the diagonal probability that the exact kernel keeps. This is not a rounding correction but a large change of the distribution. How often this happens with learned scores is not verified.
 
-**Campbell の tau-leaping との関係**(導出、論文は 1 節の版の HTML で確認): Campbell 4.3 節の tau-leaping は、`[t − τ, t]` で逆速度と状態 `x_t` を一定とみなし、各遷移の回数を、平均が `τ` と逆速度の積の Poisson 分布で引き、`t − τ` で起きたすべての遷移を同時に適用する。順序のないデータでは、1つの次元(位置)の回数の和が 1 を超えれば、その次元の変化を捨てる(原文 "we reject changes to x_t^d for any d for which …")。この族では、位置ごとの Poisson の平均は `h σ(t) λ_y`(`λ_y = π_j s_y`、`y ≠ j`)で、log-linear では `κ λ_y` に等しい。回数は独立な Poisson で、和の平均は `M` なので、位置ごとの遷移は
+**Relation to Campbell's tau-leaping** (derived; the paper was checked in the HTML of the version of section 1): the tau-leaping of Campbell section 4.3 treats the reverse rates and the state `x_t` as constant on `[t − τ, t]`, draws the count of each transition from a Poisson distribution whose mean is `τ` times the reverse rate, and applies all the transitions that occurred at once, at `t − τ`. For unordered data, if the counts in one dimension (position) sum to more than 1, the changes in that dimension are discarded (the original: "we reject changes to x_t^d for any d for which …"). In this family, the per-position Poisson mean is `h σ(t) λ_y` (`λ_y = π_j s_y`, `y ≠ j`), which equals `κ λ_y` for log-linear. The counts are independent Poissons whose sum has mean `M`, so the per-position transition is
 
 ```text
 T(y | j) = κ λ_y e^{−M}  (y ≠ j),    T(j | j) = 1 − M e^{−M}
 ```
 
-である(ちょうど1回 `y` へ跳ぶ確率。2回以上は捨てて留まる)。`M ≥ 0` でいつも確率分布である。切り詰めない Euler との差は `E(y | j) − T(y | j) = κ λ_y (1 − e^{−M}) ≤ κ λ_y M`、つまり `O(κ²)` である。`E` は `e^{−M}` を0次の項 `1` で置き換えたもので、**位置ごとの Euler は Campbell の tau-leaping と同じではなく、1ステップで2次だけ違う1次の近似どうし**である(`M > 1` で Euler を切り詰めると、さらに別の方法になる)。全位置を `x_t` での速度で独立に同時に動かす、という位置の間の構造は同じである。吸収では、`E`(= 解析的なステップ)は真のスコアで確率 `h/t` でマスクを外し、位置ごとに厳密であるが、`T` は `(h/t) e^{−h/t}` で外す。最後のステップでは真のスコアでも確率 `e^{−1}` でしか外さないので、tau-leaping には別の最後の規則が要る。
+(the probability of exactly one jump, to `y`; two or more jumps are discarded and the position stays). It is always a probability distribution for `M ≥ 0`. The difference from the unclamped Euler step is `E(y | j) − T(y | j) = κ λ_y (1 − e^{−M}) ≤ κ λ_y M`, that is, `O(κ²)`. `E` replaces `e^{−M}` with its zeroth-order term `1`, so **the per-position Euler step is not the same as Campbell's tau-leaping; they are first-order approximations that differ at second order in one step** (clamping Euler for `M > 1` gives yet another method). The structure across positions, moving all positions independently and simultaneously at the rates at `x_t`, is the same. Under absorbing diffusion, `E` (= the analytic step) unmasks with probability `h/t` under the true score and is exact per position, but `T` unmasks with probability `(h/t) e^{−h/t}`. At the last step, even under the true score, it unmasks only with probability `e^{−1}`, so tau-leaping needs a separate rule for the last step.
 
-**SEDD の「τ-leaping」**: SEDD 4.1 節は τ-leaping を Gillespie(2001)に帰し、位置ごとの Euler(式 (17))を「各位置で同時に Euler のステップを行う」ものとして τ-leaping と呼ぶ。式 (19) の Tweedie のステップも「τ-leaping の Tweedie の denoiser による類似」と呼び、定理 4.2 の名前は「Tweedie τ-leaping」である。SEDD の「τ-leaping」は、全位置を独立かつ同時に動かす方法を指し、Campbell の Poisson の回数と棄却による構成ではない。SEDD は Campbell et al. を、Euler の方法が1ステップで1つの位置しか変えられず非効率だという指摘について引いている。
+**SEDD's "τ-leaping"**: SEDD section 4.1 attributes τ-leaping to Gillespie (2001), and calls the per-position Euler step (equation (17)) τ-leaping, as "performing an Euler step at each position simultaneously". It also calls the Tweedie step of equation (19) "a Tweedie denoiser analogue of τ-leaping", and Theorem 4.2 is named "Tweedie τ-leaping". SEDD's "τ-leaping" refers to moving all positions independently and simultaneously, not to Campbell's construction with Poisson counts and rejection. SEDD cites Campbell et al. for the point that the Euler method can change only one position per step and is inefficient.
 
-**確認**: 上の恒等式は、有理数での厳密な計算と、2,000 個の乱数の位置(一様と吸収、`V = 2`–`6`)の float64 で確かめた(残差の最大 `1.4e-14`)。吸収で、切り詰めとマスクを除く最後のステップを含む `E` を正規化したものは、`analytic_score_log_probs` の確率と 500 個の乱数の入力で最大差 `3.3e-16` で一致した。`V = 3` の例と負の対角の例は有理数で計算し、tau-leaping の `T` の式はモンテカルロ(200 万回)で確かめた。これらは付録 A に含めないスクラッチの確認で、ライブラリのテストではない。Campbell 定理 3 の上界の定数と、tau-leaping の誤差の次数をこの族で比べることは未確認。PDF との照合はしていない(SEDD と Campbell の arXiv の HTML だけを読んだ)。
+**Checks**: the identities above were checked with exact rational arithmetic and in float64 on 2,000 random positions (uniform and absorbing, `V = 2`–`6`) (largest residual `1.4e-14`). Under absorbing diffusion, `E` with clamping and with the last step that excludes the mask, normalised, agreed with the probabilities of `analytic_score_log_probs` on 500 random inputs, with a largest difference of `3.3e-16`. The `V = 3` example and the negative-diagonal example were computed in rational arithmetic, and the formula for tau-leaping's `T` was checked by Monte Carlo (2 million draws). These are scratch checks not included in Appendix A, not library tests. A comparison of the constants of the bound of Campbell Theorem 3 and of the order of tau-leaping's error in this family is not verified. No check against the PDFs was made (only the arXiv HTML of SEDD and Campbell was read).
 
-## 8. 数値の注意点
+## 8. Numerical caveats
 
-実装で扱う点を挙げる。
+The points the implementation handles are listed here.
 
-- **`1 − α_t` の桁落ち(`α_t → 1`、`t → 0`)**: `1 − α_t` を `α_t` から引き算で作ると、小さい `t` で相対精度を失う。`mdlm_weight`、`unmask_probability`、`a_t`、一様の `V α_t/(1 − α_t)` がすべて `1/(1 − α_t)` を含む。`LogLinearInterpolatingSchedule` なら `1 − α_t = (1 − ε) t` を直接計算できる。族の関数は `1 − α_t`(または `log α_t` と `log(1 − α_t)`)をスケジュールから受け取る形にするのがよい。
-- **端の点**: 連続時間の損失(6 節、MDLM)は `0 < α_t < 1` の点で定義する。log-linear では、端は `t = 0` と、`ε = 0` の `t = 1` だけである。
-  - `t = 0`(`α_t = 1`): 比 `r` と重み `1/(1 − α_t)` が定まらない。時刻はこの点を引かない(`UniformTimeSampler` は `t ≥ eps`)。
-  - `ε = 0` の `t = 1`(`α_t = 0`): `σ = −α'/α` と一様の比の一部が発散し、`a_t = 0`、吸収のスコアは 0 になる。log-linear では積 `σ a_t = −α'/(1 − α) = 1/t` の `t → 1` の極限は 1 である(2.3 節)。この点を損失で使うなら、因子ごとに計算せず、積の極限(吸収では重み 1 で `1 · (−log p(x_0))`、一様では次の項目のとおり 0)を式として定義して使う。そうしないなら、時刻の範囲からこの点を除く。
-  - 離散時間(5 節)の D3PM の最後のステップ(`t = 1` で `α_t = 0`、`α_s > 0`)は、(T) と (P) と (A) で特異点なしに計算できる。吸収でこのときマスクでない観測が入力されたら、3.6 節の拡張(carry-over)で扱う。
-- **`α_t → 1` での大きな比**: 一様で `x_t ≠ x_0` のとき `r_{x_0} = (V α_t + 1 − α_t)/(1 − α_t) → ∞`、`s_y` は `V a_t p(y)` の項で大きくなる。`r log s` と `K(r)` は大きな数の差になる。6.3 節の形 `r φ(s/r)` で計算するか、`log` の領域で計算する。
-- **`α_t → 0` の一様の括弧**: 括弧の中 `r φ(s/r)` は、予測が `V` 個のトークン上の正規化された分布で、スコアが 6.4 節の正規化された形のとき `s − r = O(α_t)` なので `O(α_t²)` になり、`σ = O(1/α_t)`(log-linear で `ε = 0` のとき)との積は 0 に近づく。これは数学的な極限であり、浮動小数点での保証ではない。`φ(u) = u − 1 − log u` は `u ≈ 1` で打ち消しが起きるので、`u − 1` を直接(閉じた形の差として)求め、`|u − 1|` が小さいときは `φ ≈ (u − 1)²/2 − (u − 1)³/3` の展開を使う(float32 では `|u − 1| < 10⁻³` 程度から必要になる。見積もり)。
-- **大きな数の打ち消し(吸収)**: 6.5 節の証明で、`−a_t log a_t` と `+a_t log a_t` が打ち消し合う。`t = 10⁻³` では `a_t ≈ 1000`、`a_t log a_t ≈ 6900` である。項ごとに float64 で計算した付録 A の検査 1 でも、相対誤差は `9.5e-14` だった。
-- **何を計算し、何と比べるか(吸収の等式のテスト)**: 吸収の目的関数を 6.5 節で簡単にした形 `−α'/(1 − α) · (−log p(x_0))` で計算すると、それは**厳密に正規化された分布に対する**スコアエントロピーであり、浮動小数点で正規化された `exp(log_probs)` に字義どおりの式(第2項 `σ a_t (Σ p − 1)` を含む)を当てた値ではない。DLMKit の実装はこの簡単にした形を使い(3.6 節の規則で `Σ_{v≠m} p(v) = 1` を前提にできる)、等式のテストは「簡単にした形のスコアエントロピーの目的関数」と `MDLMObjective` を比べる。字義どおりの式の汎用の実装(一様と共通のコード)を吸収にも使って比べるなら、その差は第2項の分だけある。
-- **許容誤差の決め方**: 固定の相対 `1e-5` は根拠がない。付録 A で観測した `5.64e-05` は1つの設定での値で、上界でも下界でもない。閉じた形の定数は与えず、次の手順にする。
-  1. **float64 の等式のテスト**: 簡単にした形の実装と `MDLMObjective` を、float64 の入力(float64 で正規化し直した `log_probs`)で比べる。数学的には等しいので、許容誤差は丸めだけを見込んだ小さな値にする。根拠は観測値で、付録 A の検査 1 の系列ごとの相対誤差の最大 `9.52e-14`(512 系列、`V = 6`)と、独立の照合での絶対誤差の最大 `5.68e-14`(520 個のマスクの位置)である。これらから、たとえば `atol = 1e-12`、`rtol = 1e-12` を `|a − b| ≤ atol + rtol·|b|` の形で使う。これは観測に基づく選択で、導いた上界ではない。`V` や `L` を大きくするなら、同じ比較で観測し直して決める。
-  2. **float32 のテスト**: float32 で計算した目的関数を、**同じ float32 の入力**から float64 で計算した参照の値と比べる。許容誤差は、(i) その入力の float32 の確率について測った正規化の残差 `|Σ_v p(v) − 1|` に重み `w_t = −α'/(1 − α)` を掛けて位置について足したもの(字義どおりの式を比べる場合。簡単にした形ならこの項は 0)と、(ii) 丸めの見込み `k · V · u_32 · Σ_{マスク} w_t (|log p(x_0)| + 1)`(`u_32 = 2⁻²⁴`、`V` 個の和の累積誤差を `V` に比例させ、`k` は実装の計算順に合わせて実測で決めて docstring に書く小さな整数)の和とする。この手順は実装者が従う決め方で、証明された上界ではない。
-  3. 両方のテストに、損失が小さいケース(マスクが少ない、`p(x_0) ≈ 1`)、`t` が `eps` の端と 1 の端のケースを含める。損失が小さいときは相対誤差が意味を持たないので、絶対の部分 `atol` が効く。
-- **`exp(log_probs)` の下位桁あふれ**: 有限のロジットの softmax は数学的には正だが、`exp(log_probs)` は浮動小数点で 0 になりうる。`−log p(x_0)` は `log_probs` から直接取り、`log s_y` は `log a_t + log_probs` のように `log` の領域で作る。確率に直すのは和が要るところだけにする。`+∞` は `log_probs` が本当に `−inf` で順方向の速度が正の場合にだけ返し、速度が 0 の位置の寄与は 0 とする(6.4 節)。
-- **`torch.where` は無効な枝の計算を止めない**: `torch.where(cond, f(x), 0)` は `cond` が偽の要素でも `f(x)` を計算し、そこで `0/0` や `0·∞` が出ると、値は落とせても逆伝播の勾配に `nan` が入る。割り算、`log`、積の**前に**、無効な要素の入力を安全な値に置き換える(`x_safe = torch.where(cond, x, 1)` としてから計算し、最後に結果を `where` で落とす)。`torch.xlogy(r, s)` は `r = 0` の値を 0 にするが、`s = 0` の勾配も確かめる。値だけでなく勾配が有限であることもテストする(「勾配が有限」のテストに、端の時刻と台の外の要素を含める)。
-- **`0/0` の比**: (S) で `q(x_t^i | v) = 0` の `v`(吸収のマスクでない位置)の項は、上の方法で割る前に落とす。(P) も `q(x_t | x_0) = 0` の組では計算しない。3.6 節の規則のもとでは、スコアを計算する位置にこの組は現れない。
-- **全マスクからの開始**: `α_1 = ε > 0` では、全マスクの状態は `t = 1` の周辺の全体ではない(`MaskedAncestralSampler` の docstring)。汎用のサンプラーで吸収を扱うときも同じ規約にする。一様では `t = 1` の周辺は `ε e_{x_0} + (1 − ε) π` で、`π` から始めると全変動距離で `L ε` 以下の差が残る(3.4 節)。
-- **`MDLMObjective` の指標 `diffusion_loss` が表す量**: `UniformTimeSampler(eps=1e-3)` で `t ∈ [10⁻³, 1]` から引くので、`diffusion_loss` は**その範囲での被積分関数の平均** `(1/(1 − 10⁻³)) ∫_{10⁻³}^1 (…) dt` の推定で、事前分布の項を含まない。`e = 10⁻³`、被積分関数を `f`、`A = (1 − e)⁻¹ ∫_e^1 f dt` とすると、`A(1 − e) = ∫_e^1 f` なので `A − ∫_0^1 f dt = e·A − ∫_0^e f dt` である(導出。付録 A の検査 7 で、`t = 0` の近くに集中した `f(t) = 1/(t + 10⁻⁴)` について確かめた。この例では差は `∫_0^1 f` の約 −26% になる)。差はモデルの損失が `t = 0` の近くにどれだけ集まっているかで決まり、大きさはモデルに依存し、確かめていない。事前分布の項は、`LogLinearInterpolatingSchedule(eps=1e-3)` で事前分布を全マスクにすると無限大(5.1 節)、MD4 付録 E の漏らした事前分布なら `ε log K`(text8 の `K = 27` で `10⁻³ × log 27 ≈ 0.0033` nats/文字。導出、実行結果ではない)である。したがってこの値は、全マスクの事前分布を持つ生成モデルの負の対数尤度の上界の推定ではない(そのため指標の名前は `diffusion_loss`、ビットでは `diffusion_loss_bits` である)。MD4 付録 J.1 と SEDD 付録 C.1 も端の項を小さいとして報告に含めていない。D3PM の上界(事前分布の項を含む)と並べるときは、どちらの値がどの項を含むかを結果の文書に書く。
+- **Cancellation in `1 − α_t` (`α_t → 1`, `t → 0`)**: making `1 − α_t` from `α_t` by subtraction loses relative precision at small `t`. `mdlm_weight`, `unmask_probability`, `a_t` and uniform's `V α_t/(1 − α_t)` all contain `1/(1 − α_t)`. With `LogLinearInterpolatingSchedule`, `1 − α_t = (1 − ε) t` can be computed directly. The family's functions should take `1 − α_t` (or `log α_t` and `log(1 − α_t)`) from the schedule.
+- **End points**: the continuous-time loss (section 6, MDLM) is defined at points with `0 < α_t < 1`. For log-linear, the ends are only `t = 0`, and `t = 1` with `ε = 0`.
+  - `t = 0` (`α_t = 1`): the ratio `r` and the weight `1/(1 − α_t)` are undefined. Times never draw this point (`UniformTimeSampler` gives `t ≥ eps`).
+  - `t = 1` with `ε = 0` (`α_t = 0`): `σ = −α'/α` and some of the uniform ratios diverge, `a_t = 0`, and the absorbing score is 0. For log-linear, the limit of the product `σ a_t = −α'/(1 − α) = 1/t` as `t → 1` is 1 (section 2.3). To use this point in a loss, do not compute it factor by factor; define and use the limit of the product as a formula (for absorbing diffusion, `1 · (−log p(x_0))` with weight 1; for uniform diffusion, 0, as in the next item). Otherwise, exclude this point from the range of times.
+  - D3PM's last step in discrete time (section 5) (`α_t = 0` at `t = 1`, `α_s > 0`) can be computed without singularities with (T), (P) and (A). If a non-mask observation is input there under absorbing diffusion, it is handled by the extension of section 3.6 (carry-over).
+- **Large ratios as `α_t → 1`**: under uniform diffusion with `x_t ≠ x_0`, `r_{x_0} = (V α_t + 1 − α_t)/(1 − α_t) → ∞`, and `s_y` grows through the term `V a_t p(y)`. `r log s` and `K(r)` become differences of large numbers. Compute in the form `r φ(s/r)` of section 6.3, or in the `log` domain.
+- **The uniform bracket as `α_t → 0`**: when the prediction is a normalised distribution over the `V` tokens and the score has the normalised form of section 6.4, `s − r = O(α_t)`, so the bracket `r φ(s/r)` is `O(α_t²)`, and its product with `σ = O(1/α_t)` (for log-linear with `ε = 0`) approaches 0. This is a mathematical limit, not a floating-point guarantee. `φ(u) = u − 1 − log u` suffers cancellation near `u ≈ 1`, so obtain `u − 1` directly (as a closed-form difference), and when `|u − 1|` is small, use the expansion `φ ≈ (u − 1)²/2 − (u − 1)³/3` (in float32 this becomes necessary from about `|u − 1| < 10⁻³`; an estimate).
+- **Cancellation of large numbers (absorbing)**: in the proof of section 6.5, `−a_t log a_t` and `+a_t log a_t` cancel. At `t = 10⁻³`, `a_t ≈ 1000` and `a_t log a_t ≈ 6900`. In check 1 of Appendix A, computed term by term in float64, the relative error was `9.5e-14`.
+- **What to compute and what to compare (tests of the absorbing identity)**: computing the absorbing objective in the simplified form of section 6.5, `−α'/(1 − α) · (−log p(x_0))`, gives the score entropy **for an exactly normalised distribution**, not the value of the literal formula (with the second term `σ a_t (Σ p − 1)`) applied to the floating-point-normalised `exp(log_probs)`. DLMKit's implementation uses this simplified form (by the rules of section 3.6, `Σ_{v≠m} p(v) = 1` can be assumed), and the identity test compares "the score entropy objective in the simplified form" with `MDLMObjective`. If a generic implementation of the literal formula (code shared with uniform diffusion) is also used for absorbing diffusion in the comparison, the two differ by the second term.
+- **How the tolerances are decided**: a fixed relative `1e-5` has no basis. The `5.64e-05` observed in Appendix A is a value in one setting, neither an upper nor a lower bound. No closed-form constant is given; the following procedure is used instead.
+  1. **The float64 identity test**: compare the implementation of the simplified form with `MDLMObjective` on float64 inputs (`log_probs` renormalised in float64). They are mathematically equal, so the tolerance is a small value that allows only for rounding. The basis is observation: the largest per-sequence relative error, `9.52e-14`, in check 1 of Appendix A (512 sequences, `V = 6`), and the largest absolute error, `5.68e-14`, in an independent check (520 masked positions). From these, use for example `atol = 1e-12` and `rtol = 1e-12` in the form `|a − b| ≤ atol + rtol·|b|`. This is a choice based on observation, not a derived bound. If `V` or `L` is made larger, observe again with the same comparison and decide.
+  2. **The float32 test**: compare the objective computed in float32 with a reference value computed in float64 **from the same float32 inputs**. The tolerance is the sum of (i) the normalisation residual `|Σ_v p(v) − 1|`, measured on that input's float32 probabilities, multiplied by the weight `w_t = −α'/(1 − α)` and summed over positions (when the literal formula is compared; this term is 0 for the simplified form), and (ii) a rounding estimate `k · V · u_32 · Σ_{masked} w_t (|log p(x_0)| + 1)` (`u_32 = 2⁻²⁴`; the accumulated error of a sum of `V` terms is taken to be proportional to `V`, and `k` is a small integer decided by measurement to fit the order of computation of the implementation, and written in the docstring). This procedure is a rule for implementers to follow, not a proven bound.
+  3. Both tests include cases with a small loss (few masks, `p(x_0) ≈ 1`), and cases with `t` at the `eps` end and at the 1 end. When the loss is small, the relative error is not meaningful, so the absolute part `atol` takes effect.
+- **Underflow of `exp(log_probs)`**: the softmax of finite logits is mathematically positive, but `exp(log_probs)` can be 0 in floating point. `−log p(x_0)` is taken directly from `log_probs`, and `log s_y` is built in the `log` domain, as `log a_t + log_probs`. Convert to probabilities only where a sum is needed. Return `+∞` only when `log_probs` is truly `−inf` and the forward rate is positive; the contribution of positions with rate 0 is 0 (section 6.4).
+- **`torch.where` does not stop the computation of the inactive branch**: `torch.where(cond, f(x), 0)` computes `f(x)` also for the elements where `cond` is false, and if `0/0` or `0·∞` arises there, the value can be dropped, but `nan` enters the gradient in the backward pass. **Before** a division, a `log` or a product, replace the inputs of invalid elements with safe values (compute after `x_safe = torch.where(cond, x, 1)`, and drop the result with `where` at the end). `torch.xlogy(r, s)` gives 0 for `r = 0`, but check the gradient at `s = 0` too. Test that not only the values but also the gradients are finite (include end times and elements outside the support in the tests of "finite gradients").
+- **`0/0` ratios**: in (S), the terms of the `v` with `q(x_t^i | v) = 0` (non-mask positions under absorbing diffusion) are dropped before the division, by the method above. (P) is also not computed for pairs with `q(x_t | x_0) = 0`. Under the rules of section 3.6, such pairs do not occur at positions where the score is computed.
+- **Starting from all masks**: with `α_1 = ε > 0`, the all-mask state is not the whole marginal at `t = 1` (the docstring of `MaskedAncestralSampler`). Generic samplers that handle absorbing diffusion use the same convention. Under uniform diffusion the marginal at `t = 1` is `ε e_{x_0} + (1 − ε) π`, and starting from `π` leaves a difference of at most `L ε` in total variation distance (section 3.4).
+- **The quantity that the metric `diffusion_loss` of `MDLMObjective` represents**: it is drawn from `t ∈ [10⁻³, 1]` with `UniformTimeSampler(eps=1e-3)`, so `diffusion_loss` is an estimate of **the mean of the integrand over that range**, `(1/(1 − 10⁻³)) ∫_{10⁻³}^1 (…) dt`, and does not include the prior term. With `e = 10⁻³`, the integrand `f` and `A = (1 − e)⁻¹ ∫_e^1 f dt`, `A(1 − e) = ∫_e^1 f`, so `A − ∫_0^1 f dt = e·A − ∫_0^e f dt` (derived; checked in check 7 of Appendix A for `f(t) = 1/(t + 10⁻⁴)`, which is concentrated near `t = 0`; in this example the difference is about −26% of `∫_0^1 f`). The difference is decided by how much of the model's loss is concentrated near `t = 0`; its size depends on the model and has not been checked. The prior term is infinite with `LogLinearInterpolatingSchedule(eps=1e-3)` and an all-mask prior (section 5.1), and `ε log K` with the leaked prior of MD4 Appendix E (`10⁻³ × log 27 ≈ 0.0033` nats/character with text8's `K = 27`; derived, not a run result). So this value is not an estimate of an upper bound on the negative log-likelihood of a generative model with an all-mask prior (which is why the metric is named `diffusion_loss`, and `diffusion_loss_bits` in bits). MD4 Appendix J.1 and SEDD Appendix C.1 also leave the end terms out of their reported values, as small. When it is set beside D3PM's bound (which includes the prior term), write in the results document which value includes which terms.
 
-## 9. text8 の公開値
+## 9. Published text8 numbers
 
-数値はすべて、1 節の版の表から写した。単位は bits/文字(BPC)で、`≤` は上界であることを表す。
+All numbers were copied from the tables of the versions of section 1. The unit is bits per character (BPC), and `≤` indicates an upper bound.
 
-| 手法 | 値 | 出典 | 分割 | モデル | 学習 | 系列長 | 備考 |
+| Method | Value | Source | Split | Model | Training | Sequence length | Notes |
 |---|---|---|---|---|---|---|---|
-| D3PM uniform(`L_vb`、cosine、`T = 1000`) | `≤ 1.61 ± 0.02` | D3PM Table 1 | テスト(全体) | 12 層の Transformer、7,000 万パラメータ(付録 B.2) | 100 万ステップ、バッチ 512(付録 B.2) | 256 | 2つの seed。Table 5 にも `≤ 1.61`。`L_{λ=0.01}` は `≤ 1.91`(Table 5) |
-| D3PM absorbing(`L_{λ=0.01}`、相互情報量 = `1/(T − t + 1)`、`T = 1000`) | `≤ 1.45 ± 0.02` | D3PM Table 1(表記は「D3PM mask」) | テスト(全体) | 同上 | 同上 | 256 | 2つの seed。Table 5 は `≤ 1.44`(`L_{λ=0.01}`)、`≤ 1.47`(`L_vb`)。256 ステップで評価すると `≤ 1.47 ± 0.03`(Table 1) |
-| SEDD Uniform | `≤ 1.47` | SEDD Table 2 | テスト(付録 C.6) | Austin et al. のハイパーパラメータに合わせた。時刻の条件付けの分だけパラメータが 5–10% 多い(5.1 節)。パラメータ数は未確認 | ステップ数は未確認。バッチ 512(付録 C.3「すべてのモデル」) | 未確認(Austin et al. に合わせて連続した部分列を引くとだけ書く。5.1 節) | 尤度は 1000 個の時刻でモンテカルロ推定(付録 C.6)。スケジュールと一様の尺度は未確認 |
-| SEDD Absorb | `≤ 1.39` | SEDD Table 2 | テスト(付録 C.6) | 同上 | 同上 | 未確認 | 同上 |
-| MDLM | なし | MDLM v2、v1 | — | — | — | — | v1 と v2 の PDF の本文と付録に「text8」の語が無い |
-| MD4 | `≤ 1.37` | MD4 Table 2(本文は「Tab. 3」と参照している) | テスト | 12 層、12 ヘッド、隠れ次元 784(付録 J.1 の表記どおり)。パラメータ数は未確認 | 100 万ステップ、バッチ 512(付録 J.1) | 256 | 連続時間の ELBO。復元と事前分布の項は小さいとして含めない(付録 J.1)。`α_t = (1 − 2ε)(1 − t) + ε`、`ε = 10⁻⁴` |
-| GenMD4 | `≤ 1.34` | MD4 Table 2 | テスト | 同上 | 同上 | 256 | 状態に依存するスケジュール(この文書の範囲外) |
+| D3PM uniform (`L_vb`, cosine, `T = 1000`) | `≤ 1.61 ± 0.02` | D3PM Table 1 | Test (whole) | 12-layer Transformer, 70 million parameters (Appendix B.2) | 1 million steps, batch 512 (Appendix B.2) | 256 | Two seeds. Also `≤ 1.61` in Table 5. `L_{λ=0.01}` is `≤ 1.91` (Table 5) |
+| D3PM absorbing (`L_{λ=0.01}`, mutual information = `1/(T − t + 1)`, `T = 1000`) | `≤ 1.45 ± 0.02` | D3PM Table 1 (labelled "D3PM mask") | Test (whole) | As above | As above | 256 | Two seeds. Table 5 has `≤ 1.44` (`L_{λ=0.01}`) and `≤ 1.47` (`L_vb`). Evaluated with 256 steps, `≤ 1.47 ± 0.03` (Table 1) |
+| SEDD Uniform | `≤ 1.47` | SEDD Table 2 | Test (Appendix C.6) | Matched to Austin et al.'s hyperparameters. 5–10% more parameters, for the time conditioning (section 5.1). The number of parameters is not verified | The number of steps is not verified. Batch 512 (Appendix C.3, "all models") | Not verified (it only says that contiguous subsequences are sampled, following Austin et al.; section 5.1) | The likelihood is a Monte Carlo estimate with 1000 times (Appendix C.6). The schedule and the uniform scale are not verified |
+| SEDD Absorb | `≤ 1.39` | SEDD Table 2 | Test (Appendix C.6) | As above | As above | Not verified | As above |
+| MDLM | None | MDLM v2, v1 | — | — | — | — | The word "text8" does not appear in the text or the appendices of the v1 and v2 PDFs |
+| MD4 | `≤ 1.37` | MD4 Table 2 (the text refers to it as "Tab. 3") | Test | 12 layers, 12 heads, hidden dimension 784 (as written in Appendix J.1). The number of parameters is not verified | 1 million steps, batch 512 (Appendix J.1) | 256 | Continuous-time ELBO. The reconstruction and prior terms are left out as small (Appendix J.1). `α_t = (1 − 2ε)(1 − t) + ε`, `ε = 10⁻⁴` |
+| GenMD4 | `≤ 1.34` | MD4 Table 2 | Test | As above | As above | 256 | A state-dependent schedule (outside the scope of this document) |
 
-- SEDD Table 2 と MD4 Table 2 の D3PM の行(`≤ 1.61`、`≤ 1.45`)は、D3PM Table 1 の値の引用である。
-- Ou と Campbell は text8 の値を報告していない(本文と付録を検索して確かめた)。
-- D3PM 付録 B.2 は text8 の分割を「90000000/5000000/500000 train-test-validation」と書いている(表記どおり)。
-- どれもテストセットの値である。D3PM は離散時間の上界、SEDD と MD4 は連続時間の上界で、5.4 節のとおり同じ量の上界ではない。
+- The D3PM rows of SEDD Table 2 and MD4 Table 2 (`≤ 1.61`, `≤ 1.45`) cite the values of D3PM Table 1.
+- Ou and Campbell report no text8 values (checked by searching the text and the appendices).
+- D3PM Appendix B.2 writes the text8 split as "90000000/5000000/500000 train-test-validation" (as written).
+- All are test-set values. D3PM's are discrete-time bounds and SEDD's and MD4's continuous-time bounds, and as section 5.4 says, they are not bounds on the same quantity.
 
-## 10. コードとの照合の結果
+## 10. Results of checking against the code
 
-| コード | 論文 | 結果 |
+| Code | Paper | Result |
 |---|---|---|
-| `mask_tokens`、`MaskedDiffusion.corrupt` | MDLM 式 (6)(`π = e_m`) | 一致 |
-| `mdlm_weight` = `−α'/(1 − α)` | MDLM 式 (12)、MD4 式 (4)、Ou 式 (3.5) の重み `σ e^{−σ̄}/(1 − e^{−σ̄})` | 一致 |
-| `masked_nll` と `MDLMObjective` | MDLM 式 (12) の1点推定を、トークン数で割ったもの | 計算は MDLM 式 (12) の被積分関数と一致。指標 `diffusion_loss` は `t ∈ [10⁻³, 1]` での被積分関数の平均の推定で、事前分布の項(全マスクの事前分布で `α_1 > 0` なら無限大)を含まないので、負の対数尤度の上界ではない(8 節) |
-| `unmask_probability`、`ancestral_step`、`MaskedAncestralSampler` | MDLM 式 (8)、(9)、Ou 式 (D.8) | 一致(3.5 節)。マスクに確率を置く予測では、最後のステップでマスクのトークンが残りうる |
-| `subs_log_probs` | MDLM 3.2.3 節(zero masking、carry-over unmasking) | 一致。float32 で正規化するので、6.5 節の等式を数値で確かめるときは 8 節の誤差に注意する |
-| `LogLinearInterpolatingSchedule` | SEDD 付録 C.1(誤植を読み替えたもの)、MDLM 式 (92) | 一致 |
+| `mask_tokens`, `MaskedDiffusion.corrupt` | MDLM equation (6) (`π = e_m`) | Agrees |
+| `mdlm_weight` = `−α'/(1 − α)` | MDLM equation (12), MD4 equation (4), the weight `σ e^{−σ̄}/(1 − e^{−σ̄})` of Ou equation (3.5) | Agrees |
+| `masked_nll` and `MDLMObjective` | The one-point estimate of MDLM equation (12), divided by the number of tokens | The computation agrees with the integrand of MDLM equation (12). The metric `diffusion_loss` is an estimate of the mean of the integrand over `t ∈ [10⁻³, 1]`, and does not include the prior term (infinite with an all-mask prior and `α_1 > 0`), so it is not an upper bound on the negative log-likelihood (section 8) |
+| `unmask_probability`, `ancestral_step`, `MaskedAncestralSampler` | MDLM equations (8), (9), Ou equation (D.8) | Agrees (section 3.5). With predictions that put probability on the mask, the mask token can remain at the last step |
+| `subs_log_probs` | MDLM section 3.2.3 (zero masking, carry-over unmasking) | Agrees. It normalises in float32, so when the identity of section 6.5 is checked numerically, mind the error described in section 8 |
+| `LogLinearInterpolatingSchedule` | SEDD Appendix C.1 (with the typo read as corrected), MDLM equation (92) | Agrees |
 
-数式の計算で論文と食い違うコードは見つからなかった。
+No code was found whose mathematical computation disagrees with the papers.
 
-## 11. 範囲外
+## 11. Out of scope
 
-この文書の保証は log-linear `α_t = 1 − (1 − ε)t`(`0 ≤ ε < 1`)についてだけである。それ以外のスケジュールについて、この文書のどの式とテストも主張しない。使うなら、少なくとも次を足す必要がある。
+The guarantees of this document are only for log-linear `α_t = 1 − (1 − ε)t` (`0 ≤ ε < 1`). For other schedules, no formula or test of this document makes any claim. To use them, at least the following must be added.
 
-| スケジュール | 例 | 足す必要があるもの |
+| Schedule | Example | What must be added |
 |---|---|---|
-| `α = 1` の平らな区間が正の時刻にある | `t ≤ t₀` で `α_t = 1` | 平らな区間では順過程も逆過程も何もしない(`α_t = α_s = 1` の遷移は恒等)。(A) と (S) は `q(x_t | v) = δ` で台の条件が破れるので、その区間の逆ステップを carry-over として別に定め、連続時間の損失の重み `1/(1 − α_t)` が定まらない区間を時刻の範囲から除く |
-| `t < 1` で `α = 0` に達する | `α_t = max(0, 1 − 2t)` | `α_s = 0` 以後の遷移は周辺分布から決まらない(`0/0`)ので、その区間の順過程と逆過程の規約(たとえば以後は `π` のまま)と、`σ` の発散(累積の速度が有限の時刻で無限大になる)を扱う端の規約 |
-| `α_0 < 1` | SEDD の geometric の印刷どおりの式(`α_0 = e^{−10⁻⁵}`)、MD4 の text8(`α_0 = 1 − ε`) | 時刻 0 の潜在変数ときれいなデータを分け、きれいなデータを復元する分布と上界の復元の項を置く。時刻 0 への本来の逆ステップは吸収でマスクを確率 `(1 − α_0)/(1 − α_t)` で残すので、強制的な明かしか復元の分布を定める。MD4 付録 J.1 はこの項を小さいとして報告から除いている |
-| 狭義に減少し、`(0, 1)` で微分可能な、log-linear 以外のスケジュール | `α_t = √(1 − t)`、`α(t) = 1 − (4/3)((t − 1/2)³ + 1/8)` | (1) 端の規約: `t → 1` での重み `−α'_t/(1 − α_t)` の極限が有限とは限らない(`α_t = √(1 − t)` では発散する)ので、端の振る舞いを仮定として述べるか、端を時刻の範囲から除く。(2) 収束の条件: 5.3 節の離散の和の収束を、そのスケジュールの `d(−α_t)` について、優関数か正則性の条件とともに示す。(3) 速度が 0 の時刻の規約: `α'_t = 0` の時刻(第2の例の `t = 1/2`)ではマスクされた位置の順方向の速度も 0 になるので、6.4 節の「速度が 0 の位置の寄与は 0」をマスクされた位置にも適用し、`+∞` を速度が正の位置に限る |
-| `α` が微分できない点を持つ | 折れ線のスケジュール | 速度 `σ` を、ほとんどすべての点での微分(絶対連続性)と局所可積分性で定め、連続時間の損失をその意味で解釈する。D3PM の離散時間の上界は微分を使わないのでそのまま使える |
+| A flat segment with `α = 1` at positive times | `α_t = 1` for `t ≤ t₀` | On the flat segment neither the forward nor the reverse process does anything (the transition with `α_t = α_s = 1` is the identity). (A) and (S) violate the support condition, since `q(x_t | v) = δ`, so define the reverse step on that segment separately as carry-over, and exclude from the range of times the segment on which the weight `1/(1 − α_t)` of the continuous-time loss is undefined |
+| Reaches `α = 0` at `t < 1` | `α_t = max(0, 1 − 2t)` | The transitions after `α_s = 0` are not determined by the marginals (`0/0`), so a convention for the forward and reverse processes on that segment (for example, staying at `π` afterwards), and an end convention that handles the divergence of `σ` (the cumulative rate becomes infinite at a finite time) |
+| `α_0 < 1` | SEDD's geometric as printed (`α_0 = e^{−10⁻⁵}`), MD4's text8 (`α_0 = 1 − ε`) | Separate the latent at time 0 from the clean data, and provide a distribution that recovers the clean data and a reconstruction term of the bound. The proper reverse step to time 0 under absorbing diffusion keeps the mask with probability `(1 − α_0)/(1 − α_t)`, so define a forced reveal or a reconstruction distribution. MD4 Appendix J.1 leaves this term out of its reported values, as small |
+| A strictly decreasing schedule, differentiable on `(0, 1)`, other than log-linear | `α_t = √(1 − t)`, `α(t) = 1 − (4/3)((t − 1/2)³ + 1/8)` | (1) An end convention: the limit of the weight `−α'_t/(1 − α_t)` as `t → 1` is not necessarily finite (it diverges for `α_t = √(1 − t)`), so state the behaviour at the end as an assumption, or exclude the end from the range of times. (2) Conditions for convergence: show the convergence of the discrete sums of section 5.3 for that schedule's `d(−α_t)`, with a dominating function or regularity conditions. (3) A convention for times with rate 0: at a time with `α'_t = 0` (`t = 1/2` in the second example), the forward rate at masked positions is also 0, so apply "the contribution of positions with rate 0 is 0" of section 6.4 to masked positions too, and restrict `+∞` to positions with a positive rate |
+| `α` has points where it is not differentiable | Piecewise-linear schedules | Define the rate `σ` by the derivative almost everywhere (absolute continuity) and local integrability, and interpret the continuous-time loss in that sense. D3PM's discrete-time bound does not use derivatives, so it can be used as it is |
 
-## 付録 A: 数値の検査
+## Appendix A: Numerical checks
 
-次のスクリプトは `tests/test_docs.py` が実行する(この文書の Python のブロックを1つの名前空間で順に実行する)。上の各節で引用した数値は、このスクリプトの出力である。
+The following script is run by `tests/test_docs.py` (which runs the Python blocks of this document in order, in one namespace). The numbers cited in the sections above are the output of this script.
 
 ```python
 import itertools
@@ -866,7 +866,7 @@ print(
 )
 ```
 
-出力(CPU、torch 2.15.0、このブランチのコード):
+Output (CPU, torch 2.15.0, the code of this branch):
 
 ```text
 SUBS (float32 normalisation): max |DWDSE - MDLM| / MDLM = 5.64e-05 over 512 sequences
