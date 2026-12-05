@@ -144,20 +144,51 @@ def _autoregressive_nll(model: DiffusionLanguageModel, ids: Tensor) -> Tensor:
     return nll
 
 
-def test_blocks_of_one_with_every_token_masked_are_the_autoregressive_loss() -> None:
-    model = _model(block_size=1, time_sampler=ClippedUniformTimeSampler(1.0, 1.0))
-    ids = _tokens()
+@pytest.mark.parametrize("seed", range(6))
+def test_blocks_of_one_with_every_token_masked_are_the_autoregressive_loss(
+    seed: int,
+) -> None:
+    model = _model(
+        block_size=1, time_sampler=ClippedUniformTimeSampler(1.0, 1.0), seed=seed
+    )
+    ids = _tokens(seed=seed + 10)
     with torch.no_grad():
         loss = _loss(model, ids, 0)
         reference = _autoregressive_nll(model, ids).sum() / ids.numel()
-    # The same quantity computed on matrices of other shapes: equal to rounding.
-    torch.testing.assert_close(loss, reference, rtol=1e-5, atol=0)
+    # The same quantity computed on matrices of other shapes: equal to float32
+    # rounding (measured: at most 1.3e-7 relative over eight seeds).
+    torch.testing.assert_close(loss, reference, rtol=1e-6, atol=0)
 
 
-def test_with_blocks_of_one_a_masked_position_sees_only_the_clean_prefix() -> None:
-    model = _model(block_size=1)
-    ids = _tokens()
-    g = torch.Generator().manual_seed(3)
+@pytest.mark.parametrize("seed", range(3))
+def test_blocks_of_one_are_the_autoregressive_loss_with_padding_and_context(
+    seed: int,
+) -> None:
+    model = _model(
+        block_size=1, time_sampler=ClippedUniformTimeSampler(1.0, 1.0), seed=seed
+    )
+    ids = _tokens(seed=seed + 10)
+    mask = torch.ones(B, L, dtype=torch.long)
+    mask[0, -3:] = 0
+    mask[2, -6:] = 0
+    labels = ids.masked_fill(mask == 0, -100)
+    labels[:, :3] = -100
+    target = labels != -100
+    assert bool(target.any())
+    with torch.no_grad():
+        loss = _loss(model, ids, 0, attention_mask=mask, labels=labels)
+        # Padding follows every target, so each prefix call sees valid tokens.
+        reference = _autoregressive_nll(model, ids)[target].sum() / target.sum()
+    torch.testing.assert_close(loss, reference, rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_with_blocks_of_one_a_masked_position_sees_only_the_clean_prefix(
+    seed: int,
+) -> None:
+    model = _model(block_size=1, seed=seed)
+    ids = _tokens(seed=seed + 10)
+    g = torch.Generator().manual_seed(seed)
     xt = ids.masked_fill(torch.rand(ids.shape, generator=g) < 0.5, MASK)
     state = DiffusionState(
         x=torch.cat([xt, ids], dim=1),
@@ -171,21 +202,25 @@ def test_with_blocks_of_one_a_masked_position_sees_only_the_clean_prefix() -> No
     assert log_probs is not None
     nll = -log_probs[:, :L].gather(-1, ids[..., None])[..., 0]
     masked = xt == MASK
-    torch.testing.assert_close(nll[masked], reference[masked], rtol=1e-5, atol=1e-6)
+    assert bool(masked.any()) and not bool(masked.all())
+    # Measured: at most 9.2e-7 relative over eight seeds.
+    torch.testing.assert_close(nll[masked], reference[masked], rtol=1e-6, atol=0)
 
 
 # --- E4: the two-stream output is the call on prefix + block -------------------------
 
 
+@pytest.mark.parametrize("seed", range(3))
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 @pytest.mark.parametrize("block_size", [2, 4, 8])
 def test_the_two_stream_output_is_the_call_on_the_prefix_and_the_block(
-    dtype: torch.dtype, block_size: int
+    dtype: torch.dtype, block_size: int, seed: int
 ) -> None:
-    model = _model(dtype, block_size=block_size)
-    ids = _tokens()
-    g = torch.Generator().manual_seed(4)
+    model = _model(dtype, block_size=block_size, seed=seed)
+    ids = _tokens(seed=seed + 10)
+    g = torch.Generator().manual_seed(seed)
     xt = ids.masked_fill(torch.rand(ids.shape, generator=g) < 0.5, MASK)
+    assert bool((xt == MASK).any()) and not bool((xt == MASK).all())
     two_stream = DiffusionState(
         x=torch.cat([xt, ids], dim=1),
         t=torch.cat([torch.full((B, L), 0.5), torch.zeros(B, L)], dim=1),
@@ -204,10 +239,13 @@ def test_the_two_stream_output_is_the_call_on_the_prefix_and_the_block(
             )
             sampled = model.predict(call).log_probs
             assert sampled is not None
-            # Other matrix shapes: to rounding in float32 (bit for bit with
-            # float64 parameters on the CPU, where SUBS rounds both to float32).
+            # Other matrix shapes: to rounding in float32. Measured over eight
+            # seeds and these block sizes: at most 2.0e-6 relative (5.7e-6
+            # absolute), so 1e-6 does not hold; 5e-6 relative leaves a margin.
+            # Bit for bit with float64 parameters on the CPU, where SUBS rounds
+            # both to float32.
             torch.testing.assert_close(
-                sampled[:, lo:hi], trained[:, lo:hi], rtol=1e-5, atol=1e-5
+                sampled[:, lo:hi], trained[:, lo:hi], rtol=5e-6, atol=0
             )
             if dtype == torch.float64:
                 assert torch.equal(sampled[:, lo:hi], trained[:, lo:hi])
