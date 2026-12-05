@@ -1,0 +1,61 @@
+{
+  "model": {
+    "name": "llada-8b-instruct",
+    "repository": "GSAI-ML/LLaDA-8B-Instruct",
+    "revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07"
+  },
+  "data": {
+    "source": "https://github.com/dllm-reasoning/d1",
+    "commit": "faf85d6dcea40477c722c467023c73b08a46cb82",
+    "pool": "dataset/4x4_sudoku_unique_puzzles.csv",
+    "test": "dataset/4x4_test_sudoku.csv",
+    "pool_sha256": "45b893ba16b10b310fb1c0835653a53b518d1831d0a0d1bccc92860cceed45f0",
+    "test_sha256": "ef86c7c28ebef88484d85fda59b3909a7b621241aa1abf36343437dbc4a3ffb6",
+    "split_seed": 30,
+    "validation_puzzles": 64,
+    "probe_puzzles": 256
+  },
+  "quantization": {
+    "load_in_4bit": true,
+    "bnb_4bit_quant_type": "nf4",
+    "bnb_4bit_use_double_quant": true,
+    "bnb_4bit_compute_dtype": "bfloat16"
+  },
+  "lora": {
+    "r": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.0,
+    "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+  },
+  "training": {
+    "seed": 0,
+    "batch_size": 8,
+    "learning_rate": 0.0001,
+    "betas": [0.9, 0.999],
+    "weight_decay": 0.0,
+    "warmup_steps": 20,
+    "max_grad_norm": 1.0,
+    "gradient_checkpointing": true,
+    "time_eps": 0.001,
+    "normalization": "sequence",
+    "response_length": 128,
+    "checkpoints": 4,
+    "validation_loss_draws": 4,
+    "budget_fraction": 0.75,
+    "run_seconds": 3600
+  },
+  "evaluation": {
+    "gen_length": 128,
+    "num_steps": 64,
+    "block_length": 32,
+    "temperature": 0.0,
+    "batch_size": 32,
+    "seed": 0,
+    "reload_puzzles": 8,
+    "reload_logit_rows": 2
+  },
+  "baseline": {
+    "record": "docs/results/model-comparison-d1-llada-128.json",
+    "cell_accuracy": 0.1044921875
+  }
+}

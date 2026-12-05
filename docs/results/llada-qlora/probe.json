@@ -1,0 +1,144 @@
+{
+ "command": "probe",
+ "environment": {
+  "python": "3.11.17",
+  "dlmkit": "0.1.1",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "bitsandbytes": "0.50.2",
+  "peft": "0.22.0",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+  "gpu_count": 1,
+  "cuda": "13.2"
+ },
+ "data": {
+  "count": 96,
+  "puzzles_sha256": "78370c02f800fe69d25705eb394a64fd41eb82e14e420db087085f1fce2e59e4",
+  "prompt_lengths": [
+   220
+  ],
+  "completion_tokens_before_padding": [
+   30
+  ],
+  "blanks": {
+   "7": 33,
+   "8": 28,
+   "9": 25,
+   "11": 7,
+   "12": 3
+  }
+ },
+ "steps": 12,
+ "per_step": [
+  {
+   "step": 1,
+   "loss": 0.11862580478191376,
+   "loss_finite": true,
+   "grad_norm": 0.22206419706344604,
+   "learning_rate": 5e-06,
+   "seconds": 3.3558859825134277
+  },
+  {
+   "step": 2,
+   "loss": 0.169741690158844,
+   "loss_finite": true,
+   "grad_norm": 0.27869153022766113,
+   "learning_rate": 1e-05,
+   "seconds": 0.8689711093902588
+  },
+  {
+   "step": 3,
+   "loss": 0.19082719087600708,
+   "loss_finite": true,
+   "grad_norm": 0.318628191947937,
+   "learning_rate": 1.5e-05,
+   "seconds": 0.8827645778656006
+  },
+  {
+   "step": 4,
+   "loss": 0.10432159900665283,
+   "loss_finite": true,
+   "grad_norm": 0.15127967298030853,
+   "learning_rate": 2e-05,
+   "seconds": 0.8787229061126709
+  },
+  {
+   "step": 5,
+   "loss": 0.10747946798801422,
+   "loss_finite": true,
+   "grad_norm": 0.33557647466659546,
+   "learning_rate": 2.5e-05,
+   "seconds": 0.8827064037322998
+  },
+  {
+   "step": 6,
+   "loss": 0.09579943120479584,
+   "loss_finite": true,
+   "grad_norm": 0.17844189703464508,
+   "learning_rate": 3e-05,
+   "seconds": 0.8839702606201172
+  },
+  {
+   "step": 7,
+   "loss": 0.7059101462364197,
+   "loss_finite": true,
+   "grad_norm": 1.4626907110214233,
+   "learning_rate": 3.5e-05,
+   "seconds": 0.8844923973083496
+  },
+  {
+   "step": 8,
+   "loss": 0.34515926241874695,
+   "loss_finite": true,
+   "grad_norm": 0.7845337390899658,
+   "learning_rate": 4e-05,
+   "seconds": 0.8813033103942871
+  },
+  {
+   "step": 9,
+   "loss": 0.16166715323925018,
+   "loss_finite": true,
+   "grad_norm": 0.2733023464679718,
+   "learning_rate": 4.5e-05,
+   "seconds": 0.8826191425323486
+  },
+  {
+   "step": 10,
+   "loss": 0.6606412529945374,
+   "loss_finite": true,
+   "grad_norm": 2.0356032848358154,
+   "learning_rate": 5e-05,
+   "seconds": 0.8858647346496582
+  },
+  {
+   "step": 11,
+   "loss": 0.10856872797012329,
+   "loss_finite": true,
+   "grad_norm": 0.2520442008972168,
+   "learning_rate": 5.500000000000001e-05,
+   "seconds": 1.0952346324920654
+  },
+  {
+   "step": 12,
+   "loss": 0.12871810793876648,
+   "loss_finite": true,
+   "grad_norm": 0.783980131149292,
+   "learning_rate": 6e-05,
+   "seconds": 0.8887667655944824
+  }
+ ],
+ "load_seconds": 12.561630487442017,
+ "seconds_per_step_after_two": 0.904644513130188,
+ "peak_memory_gib": 10.417136669158936,
+ "steps_from_rule": 2984,
+ "generation_seconds_for_32_puzzles": 82.60753607749939,
+ "reload_check": {
+  "tokens_equal": true,
+  "logits_bitwise_equal": true,
+  "rows_with_equal_logits": 8,
+  "rows": 8,
+  "response_logits_max_abs_difference": 0.0,
+  "passed": true
+ },
+ "seconds": 191.84925365447998
+}
