@@ -44,9 +44,11 @@ class DiffusionState:
             ``torch.bool`` tensor: entry ``[b, 0, i, j]`` is True when query
             ``i`` may attend to key ``j``. ``None`` lets every position attend
             to every valid one. The model's ``predict`` combines it with
-            ``attention_mask`` (a padded key is never attended to) and lets
-            every query attend to its own key, and gives the network the
-            result as a ``[B, 1, L, L]`` boolean ``attention_mask``. Only a
+            ``attention_mask`` and gives the network the result as a
+            ``[B, 1, L, L]`` boolean ``attention_mask``: a valid query never
+            attends to a padded key, and every query keeps its own key (so a
+            padded query attends at least to itself, and no row is empty;
+            the output at a padded position stays unspecified). Only a
             network that declares ``"attention_structure"`` receives it.
         position_ids: The positions the network encodes, a ``[B, L]`` or
             ``[1, L]`` integer tensor. ``None`` keeps each network's own
@@ -54,12 +56,25 @@ class DiffusionState:
             under left padding for the networks that do so). Positions may
             repeat (the two halves of a two-stream input share them) and need
             not be increasing. Only a network that declares
-            ``"position_ids"`` receives them.
+            ``"position_ids"`` receives them. The DLMKit networks encode
+            positions with RoPE and take any integer (the
+            Nemotron-Labs-Diffusion port requires them to be at least 0).
 
-    The time, the structure and the position ids are checked when the state
-    is built (also by ``dataclasses.replace``): ``TypeError`` for the wrong
-    dtype, ``ValueError`` for a shape that does not fit ``x``. A time of one
-    dimension is not checked.
+    What is checked, when the state is built (also by
+    ``dataclasses.replace``) and again by the model's ``predict``: a ``t`` of
+    two or more dimensions must have the shape ``[B, L]`` of ``x``
+    (``ValueError``); a ``t`` of zero or one dimension is not checked, and
+    the dtype of ``t`` is never checked. The structure must be
+    ``torch.bool`` (``TypeError``) of one of the two shapes above
+    (``ValueError``); the position ids must be an integer tensor
+    (``TypeError``, ``bool`` included) of one of the two shapes above
+    (``ValueError``). Only shapes and dtypes are read, no values.
+
+    The two new fields are keyword-only, so the four positional arguments
+    (``x``, ``t``, ``attention_mask``, ``total_noise``) and the positional
+    fields of a subclass keep their places. A subclass that defines its own
+    ``__post_init__`` calls ``super().__post_init__()``; one that does not
+    skips the check when it is built, and ``predict`` still makes it.
     """
 
     x: Tensor
