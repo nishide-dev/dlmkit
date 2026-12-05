@@ -14,9 +14,10 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.1.2
-([release notes](docs/releases/v0.1.2.md)), which renames public names of
-0.1.1 (its notes list each change); the first was 0.1.0
+Alpha. The current release is 0.1.3
+([release notes](docs/releases/v0.1.3.md)), a maintenance release; 0.1.2
+([release notes](docs/releases/v0.1.2.md)) renamed public names of 0.1.1
+(its notes list each change); the first was 0.1.0
 ([release notes](docs/releases/v0.1.0.md)). The API may still change in later
 0.x releases. What it contains:
 
@@ -107,12 +108,12 @@ The [release notes](docs/releases/) list what each version contains and
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.1.2` (or another tag or
+from the Git repository, at a release tag such as `v0.1.3` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.2"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.2"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.3"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.3"
 ```
 
 The required dependencies are torch, transformers, safetensors and
