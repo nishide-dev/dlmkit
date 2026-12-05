@@ -31,7 +31,7 @@ A method is expressed as a combination of the following components. The emphasis
 | Schedule | Noise schedules, training time distributions (`TimeSampler`), inference time grids (`TimeGrid`) | `dlmkit.schedules` | Implemented |
 | Network | Produces an output from the state (and the time). A `PreTrainedModel` (`DDiTModel`, `TransformerModel`, `ELFModel`, and the ports of published models `LLaDAModel` and `DreamModel`) | `dlmkit.models` | Implemented |
 | Parameterization | Maps the network's output to the quantities objectives and samplers use (the distribution of `x_0`, the score, `x_0`, the velocity) | `dlmkit.parameterizations` | Implemented |
-| Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF) | `dlmkit.objectives` | Implemented |
+| Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion) | `dlmkit.objectives` | Implemented |
 | Representation (optional) | A map between discrete tokens and a continuous space. A `PreTrainedModel` (the learnable embedding `EmbeddingRepresentation`; `ELFRepresentation`, with a frozen T5 encoder and a learnable unembedding) | `dlmkit.models` | Implemented |
 
 The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](discrete-diffusion.md), and the code's docstrings cite its sections. The names the components share are in four top-level modules: `dlmkit.types` (containers for states, predictions and losses), `dlmkit.protocols` (capability protocols and the compatibility check), `dlmkit.exceptions` (`IncompatibleComponentsError`, and the registry's `ComponentConfigError`; the same class of the latter is also available from `dlmkit.registry`) and `dlmkit.registry` (the registry). Like the subpackages, these are imported on first attribute access.
@@ -53,7 +53,7 @@ Commitments:
 
 ### Attention structure, position ids and a time per position
 
-Status: implemented (0.2.0 development). The core of the block-diffusion methods; no method built on it is in the library yet
+Status: implemented (0.2.0 development). The core of the block-diffusion methods; the training of BD3-LMs is built on it ("Block diffusion (BD3-LMs)" below)
 
 Some methods change which positions a position may attend to, which positions a network encodes, or corrupt each position at its own time (block diffusion trains on the concatenation of a noisy and a clean copy of the sequence, with a block-causal mask and both copies at the positions `0 .. L - 1`; Arriola et al., 2025). These are expressed with the state and with declared capabilities, not with a new kind of component.
 
@@ -131,7 +131,7 @@ The rule governs the pure functions, the processes, the parameterizations, the s
 
 Elementwise maps of time that do not interpret a shape keep the shape they are given: the schedules' `alpha`, `alpha_prime`, `one_minus_alpha`, `time_at_masked_fraction`, `sigma`, `sigma_prime`, and `total_noise`, `elf_guidance_scale`; `elf_renoise_time` keeps its own stricter rule (`t` and `t_next` of exactly one shape). The functions without a time argument (`subs_log_probs`, `masked_nll`, `argmax_unmask`, `confidence_unmask_step`, the categorical draws, the rest of `remasking`) are unaffected; the processes' other methods (`sample_prior`, `prior_log_probs`) take no time; the likelihood bound draws its own times, one per row. The tests run every function over one matrix of shapes and sizes against an explicit reference (`tests/functional/test_time_shapes.py`).
 
-Parameterizations receive the state as it is and need no declaration: `SUBSParameterization`, `SoftmaxParameterization` and `X0Parameterization` do not read the time, and `LogScoreParameterization` (its noise scale) and `VelocityParameterization` compute their time-dependent factors per row or per position (a constant-per-row `[B, L]` time gives the `[B]` result bit for bit). The built-in objectives and samplers draw their own times, one per row; none of them builds states with a structure, position ids or a time per position, so none requires a capability.
+Parameterizations receive the state as it is and need no declaration: `SUBSParameterization`, `SoftmaxParameterization` and `X0Parameterization` do not read the time, and `LogScoreParameterization` (its noise scale) and `VelocityParameterization` compute their time-dependent factors per row or per position (a constant-per-row `[B, L]` time gives the `[B]` result bit for bit). The built-in samplers and the objectives other than `BlockDiffusionObjective` draw their own times, one per row; none of them builds states with a structure, position ids or a time per position, so none requires a capability. `BlockDiffusionObjective` builds all three and requires them (below).
 
 A new method declares what it needs, builds its states with these fields, and predicts through `model.predict` as every method does:
 
@@ -171,6 +171,66 @@ log_probs = model.predict(state).log_probs  # the first block does not see the s
 What holds exactly (tests in `tests/models/test_structured_attention.py`, `tests/test_capabilities.py`, `tests/processes/test_positionwise_time.py`, all on the CPU): explicit positions `0 .. L - 1` give the network's output without them, bit for bit (DDiT with and without time conditioning, Transformer, Nemotron-Labs-Diffusion); a structure that allows everything gives the output without one, bit for bit (DDiT, Transformer); under a block-causal structure, changing later blocks leaves the outputs of earlier blocks bit for bit unchanged (all four); padded keys stay hidden under a structure; a query whose structure allows only padded keys still has its own key (no NaN); and two copies of a sequence that attend only within their copy and share positions give the output of the sequence alone (within float32 rounding, since the matrices have other shapes).
 
 Attention backends: DDiT and Transformer apply the mask with `torch.nn.functional.scaled_dot_product_attention` as a boolean mask (on CUDA a mask excludes the flash kernel); the Nemotron-Labs-Diffusion port needs the SDPA or eager attention for a structured mask (section 5). The memory of a `[1, 1, L, L]` structure shared by the batch is `L²` bytes; with padding it becomes `[B, 1, L, L]`.
+
+### Block diffusion (BD3-LMs)
+
+Status: implemented (0.2.0 development): training. The sampler, the published checkpoints and validation runs are not in the library yet
+
+Block diffusion (Arriola et al., 2025, "Block Diffusion: Interpolating Between Autoregressive and Diffusion Language Models", arXiv:2503.09573) splits a sequence of `L` tokens into `L / L'` blocks of `L'` tokens (`block_size`), models the blocks autoregressively, `log p(x) = Σ_b log p(x^b | x^{<b})` (eq. 4), and each block by masked diffusion given the clean earlier blocks. The negative log-likelihood is bounded by the sum of the blocks' bounds (eq. 6); for masked diffusion this is eq. 8, estimated with one time `t(k, b)` for each sequence `k` and block `b` (eq. 9). It is built from the core of the previous section and adds no kind of component:
+
+| Part | Name | What it does |
+|---|---|---|
+| Pure functions | `dlmkit.functional.block` | `block_ids(length, block_size)`, `block_causal_structure(length, block_size)` (`[1, 1, L, L]`), `block_diffusion_structure(length, block_size)` (`[1, 1, 2L, 2L]`, the masks `M_BD`, `M_OBC`, `M_BC` of Suppl. B.6), `two_stream_position_ids(length)` (`[1, 2L]`, both halves at `0 .. L - 1`), `block_masked_nll(log_probs, x0, xt, mask_token_id, block_size, scored=None)` (`[B, L / L']`). `ValueError` when `L` is not a whole number of blocks |
+| Time distribution | `ClippedUniformTimeSampler(low, high, low_discrepancy=True, independent_strata=True)`, registered as `clipped_uniform` | Times uniform on `[low, high]` (`0 < low <= high <= 1`), stratified like `UniformTimeSampler`. `ClippedUniformTimeSampler(eps, 1.0, ...)` draws the same times as `UniformTimeSampler(eps, ...)`, and leaves the generator in the same state, bit for bit |
+| Objective | `BlockDiffusionObjective(block_size, time_sampler=None, resample=False)`, registered as `block_diffusion` | The loss below. Requires `"attention_structure"`, `"position_ids"` and `"positionwise_time"` of the network and `"positionwise_time"` of the process, so a time-conditioned DDiT, `TransformerModel`, LLaDA, Dream, ELF, and a user process that does not declare a time per position are refused at assembly (`IncompatibleComponentsError`). `block_losses(...)` returns the weighted loss of each block per position, `[B, L / L']` |
+| Range tuning | `dlmkit.objectives.clipped_range_variance(model, batches, candidates, *, block_size, generator)` | The variance of the block losses under each candidate range `(low, high)`, summed over the batches, without gradients (Sec. 5.3: the range with the smallest variance is chosen) |
+| Preset | `dlmkit.models.bd3lm_config(*, block_size=4, vocab_size=None, mask_token_id=None, network=None, time_sampler=None, objective=None, sampler=None, **network_options)` | The DDiT layout of the released BD3-LM checkpoints (that of `mdlm_config`, without time conditioning), `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 50257)`, SUBS, `BlockDiffusionObjective(block_size, time_sampler)`. No default sampler |
+
+One call of the objective draws `B × L / L'` times (row-major: the blocks of the first sequence, then the next), reads them as one time per block under the rule of "The shape of a time", gives each position its block's time and corrupts with the process at that time per position; context positions (`target_mask` False, `labels` of -100) are restored to their clean tokens and padding is left as it is. It then predicts every block in one forward pass over the two-stream input `x_t ⊕ x` (`2L` positions, the clean half at time 0, the padding mask repeated for both halves) with `block_diffusion_structure` and `two_stream_position_ids`, and keeps the predictions of the noisy half. Each block's NLL over its masked, scored positions is summed and multiplied once by the block's weight `-α'(t_b) / (1 - α(t_b))`; the batch's sum is divided by the number of scored tokens (nats per token, as in `MDLMObjective`). Only the noisy half's masked, scored positions carry gradient to the loss; the clean half reaches it only through attention.
+
+The weight. Sec. 5.2 of the paper describes the clipped schedules as linear inside `[β, ω]` with `α'_t ≈ 1 / (β − ω)`. The publisher's code, with which the released weights were trained, instead draws the mask rate `t` uniformly in `[β, ω]` and weights by `1 / t`, the weight of the linear schedule at that time. DLMKit implements the code's weight: with `LogLinearInterpolatingSchedule(eps=0.0)` the MDLM weight is `1 / t`, and `ClippedUniformTimeSampler(β, ω)` draws `t`. The released checkpoints store the ranges `[0.45, 0.95]` (`L' = 4`), `[0.35, 0.85]` (`L' = 8`) and `[0.30, 0.80]` (`L' = 16`).
+
+Two further differences from the publisher's code, both deliberate. The loss is divided by the number of scored tokens; the publisher keeps the first position of each training row clean and divides by all positions, whereas here a clean position is a context position and is not counted. `resample=True` is the publisher's rejection step for clipped ranges (off by default, as in the published configurations): every block whose masked fraction is outside `[low, high]` is corrupted again, at the same time, until none is; the publisher skips a bound that sits at the end of the range, here both bounds always apply. No code of the publisher was copied; the objective is written from the equations.
+
+How the block size relates to the other methods (tests in `tests/objectives/test_block_diffusion.py`, on the CPU):
+
+- `L' = L` (one block): there is no clean context, and the loss equals `MDLMObjective`'s with the same time distribution and generator, bit for bit in float32 and float64, with and without padding and context positions. The times drawn, the corruption and the network's output on the noisy half are the same, and the weight is applied in the same arithmetic.
+- `L' = 1` with every token masked (`ClippedUniformTimeSampler(1.0, 1.0)`): the loss is the autoregressive negative log-likelihood `-Σ_i log p(x^i | m, x^{<i})` of eq. 21 (Suppl. B.4), equal to a position-by-position reference within float32 rounding (relative 1e-5), since the reference's matrices have other shapes. With times below 1 it equals that only in expectation.
+- Any `L'`: the prediction of a block equals that of a model call on the clean earlier blocks followed by the noisy block, within float32 rounding for the same reason (maximum absolute difference about 1.4e-6 in the test); with float64 parameters the log-probabilities are equal bit for bit, since the network's differences fall below float32 precision before SUBS computes in float32.
+
+```python
+import torch
+from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.objectives import BlockDiffusionObjective, clipped_range_variance
+from dlmkit.schedules import ClippedUniformTimeSampler
+
+# BD3-LM at a small size: blocks of 4 tokens, times clipped to [0.45, 0.95].
+config = bd3lm_config(
+    block_size=4,
+    vocab_size=32,
+    hidden_size=32,
+    num_layers=2,
+    num_heads=2,
+    time_sampler=ClippedUniformTimeSampler(0.45, 0.95),
+)
+model = DiffusionLanguageModel(config)
+batch = torch.randint(0, 31, (2, 16))
+loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
+loss.backward()
+
+# One block is MDLM; the network must declare the structure, positions and time.
+model.swap(objective=BlockDiffusionObjective(16))
+
+# Choose a clipped range by the variance of the block losses.
+variances = clipped_range_variance(
+    model,
+    [batch],
+    [(0.45, 0.95), (0.3, 0.8)],
+    block_size=4,
+    generator=torch.Generator().manual_seed(1),
+)
+best = min(variances, key=variances.__getitem__)
+```
 
 ### What an objective requires of the model
 
@@ -233,7 +293,7 @@ Components can be rebuilt from a registered name and JSON-valued arguments (`dlm
 - Registration and name resolution are guarded by a reentrant lock. The import of a built-in subpackage happens outside the lock (registrations inside that import take the lock), and the lookup takes the lock afterwards.
 - The components' base classes (`GenerativeProcess`, the schedules, `TimeSampler`, `TimeGrid`, `Parameterization`, `Objective`, `Sampler`) also have `to_config()` and `from_config()` as methods. `GenerativeProcess.from_config(...)` looks the name up within the process kind, and a concrete class, as in `MaskedDiffusion.from_config(...)`, rejects a result that is not of that class.
 
-Built-in names: processes `masked`, `uniform`, `gaussian`. Schedules `log_linear`, `cosine_gaussian`, `linear_gaussian`. Time distributions `uniform`, `logit_normal`, `discrete`. Time grids `linear_time_grid`. Parameterizations `subs`, `softmax`, `log_score`, `x0`, `velocity`. Objectives `mdlm`, `d3pm`, `score_entropy`, `gaussian_x0`, `elf`. Samplers `masked_ancestral`, `confidence_unmasking`, `interpolating_ancestral`, `analytic_score`, `gaussian_ancestral`, `gaussian_ode`, `elf`, `llada`, `dream` (section 4).
+Built-in names: processes `masked`, `uniform`, `gaussian`. Schedules `log_linear`, `cosine_gaussian`, `linear_gaussian`. Time distributions `uniform`, `clipped_uniform`, `logit_normal`, `discrete`. Time grids `linear_time_grid`. Parameterizations `subs`, `softmax`, `log_score`, `x0`, `velocity`. Objectives `mdlm`, `d3pm`, `score_entropy`, `gaussian_x0`, `elf`, `block_diffusion`. Samplers `masked_ancestral`, `confidence_unmasking`, `interpolating_ancestral`, `analytic_score`, `gaussian_ancestral`, `gaussian_ode`, `elf`, `llada`, `dream` (section 4).
 
 ### Registration contract (components and tasks)
 
@@ -354,10 +414,11 @@ assert reloaded.config.objective == model.config.objective
 
 ### Presets
 
-Three functions of `dlmkit.models` return the same model configurations as the earlier implementation's `create_mdlm`, `create_sedd` and `create_elf`. The model is built with `DiffusionLanguageModel(config)` (random weights, no download). The presets of the ports of published models, `llada_config()`, `dream_config()` and `nemotron_diffusion_config()`, are in section 5.
+Three functions of `dlmkit.models` return the same model configurations as the earlier implementation's `create_mdlm`, `create_sedd` and `create_elf`; a fourth, `bd3lm_config()`, has no earlier counterpart. The model is built with `DiffusionLanguageModel(config)` (random weights, no download). The presets of the ports of published models, `llada_config()`, `dream_config()` and `nemotron_diffusion_config()`, are in section 5.
 
 - `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`, `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`, SUBS, `MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`.
 - `sedd_config(graph="absorbing")`: a DDiT of the same size with time conditioning, called with the total noise (`time_input="total_noise"`), `LogScoreParameterization(scale_by_noise=True)`, `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`. `graph="uniform"` gives uniform diffusion (`eps=1e-3`) and a log-score that is not scaled by the noise.
+- `bd3lm_config()` (no earlier counterpart): the DDiT of `mdlm_config`, `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 50257)`, SUBS and `BlockDiffusionObjective(4, UniformTimeSampler(eps=1e-3, independent_strata=True))`, with no default sampler (section 2, "Block diffusion (BD3-LMs)").
 - `elf_config()`: an `ELFRepresentationConfig` that references the T5-small encoder at `google-t5/t5-small` (revision `df1b051`), `ELFConfig()` (the size of ELF-B), `GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`, `X0Parameterization`, and an `ELFObjective` with the published training values (`mask_padding_in_denoiser=False`).
 
 Each lets you change the network's size by keyword, or replace one of the network, the schedule, the objective and the default sampler as a whole. The default sampler is described in "Registration and the default sampler" in section 4.

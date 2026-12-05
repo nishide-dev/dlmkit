@@ -10,6 +10,13 @@ Changes on `main` since DLMKit 0.1.4 that no release contains yet. At the next r
   - `MaskedDiffusion`, `UniformDiffusion` and `GaussianDiffusion` corrupt with a time per position and declare it; `mask_tokens`, `resample_tokens` and `gaussian_corrupt` take a per-position keep probability or coefficients. `LogScoreParameterization` and `VelocityParameterization` take a time per position.
   - One rule for the shape of every time-like argument (a time, a keep or unmask probability, a schedule coefficient): a single value, one value per row or one per position, decided by rank and exact shape; anything else is refused before anything is computed or drawn (`docs/architecture.md`, "The shape of a time"). Every function that reads such a value states which kinds it accepts.
 
+- Training of block diffusion (BD3-LMs; Arriola et al., 2025), built on that core (`docs/architecture.md`, "Block diffusion (BD3-LMs)"). Generation, the published checkpoints and validation runs are not included yet.
+  - `dlmkit.functional.block`: `block_ids`, `block_causal_structure`, `block_diffusion_structure` (the two-stream structure of the paper's Suppl. B.6), `two_stream_position_ids` and `block_masked_nll`.
+  - `dlmkit.schedules.ClippedUniformTimeSampler(low, high, low_discrepancy=True, independent_strata=True)` (registered as `clipped_uniform`): times uniform on `[low, high]`; over `[eps, 1]` it draws exactly what `UniformTimeSampler(eps)` draws.
+  - `dlmkit.objectives.BlockDiffusionObjective(block_size, time_sampler=None, resample=False)` (registered as `block_diffusion`): one forward pass over the noised and the clean sequence, one time per block, one weight per block, with padding and context positions. It requires a network that takes a structured mask, position ids and a time per position (DDiT without time conditioning, Nemotron-Labs-Diffusion) and a process that corrupts per position; other combinations are refused at assembly. With one block it equals `MDLMObjective` bit for bit. It uses the weight of the publisher's code (`1 / t` at the clipped time), not the one described in the paper's Sec. 5.2.
+  - `dlmkit.objectives.clipped_range_variance`: the variance of the block losses under candidate clipped ranges, the criterion for choosing the range.
+  - `dlmkit.models.bd3lm_config`: the preset with the DDiT layout of the released checkpoints, no time conditioning and no default sampler.
+
 ## Changed
 
 - `docs/validation.md` now states that the real-weight tests reported for 0.1.4 were run on commit `5480f09`, nine commits before the tag, and that the later commits changed provenance reporting, docstrings and documents only, not weight loading, the networks or the samplers.
