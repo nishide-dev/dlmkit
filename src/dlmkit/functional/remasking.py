@@ -334,6 +334,11 @@ def dream_origin_step(
     and the unmasked positions take tokens from :func:`dream_tokens` (rows in
     row-major order).
     """
+    if isinstance(transfer_probability, Tensor) and transfer_probability.numel() != 1:
+        raise ValueError(
+            "transfer_probability is one probability for every position, a float "
+            f"or a single-element tensor; got shape {tuple(transfer_probability.shape)}"
+        )
     writable = writable_positions(x, mask_token_id, free)
     uniforms = torch.rand(int(writable.sum()), device=x.device, generator=generator)
     unmasked = writable.masked_scatter(writable, uniforms < transfer_probability)
@@ -366,6 +371,12 @@ def dream_transfer_count(
     # Fixed by bitwise agreement: the mean is a float32 division of the
     # total by the batch size, multiplied by (1 - s / t) in float32, then
     # truncated.
+    for name, value in (("t", t), ("s", s)):
+        if isinstance(value, Tensor) and value.numel() != 1:
+            raise ValueError(
+                f"{name} is the time of the step, a single-element tensor; got "
+                f"shape {tuple(value.shape)}"
+            )
     mean = writable_positions(x, mask_token_id, free).sum() / x.shape[0]
     return int(mean if last else mean * (1 - s / t))
 

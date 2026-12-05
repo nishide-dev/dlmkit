@@ -20,7 +20,7 @@ from dlmkit.functional._categorical import (
 from dlmkit.functional._categorical import (
     sample_categorical as _sample_categorical,
 )
-from dlmkit.functional._time import per_position
+from dlmkit.functional._time import check_per_row, per_position
 
 __all__ = [
     "CONFIDENCE_RULES",
@@ -187,7 +187,8 @@ def ancestral_step(
     Args:
         log_probs: Predicted log-probabilities over clean tokens, ``[B, L, V]``.
         xt: Tokens at time ``t``, ``[B, L]``.
-        unmask_prob: Probability of unmasking a masked position, ``[B]``.
+        unmask_prob: Probability of unmasking a masked position, ``[B]`` (one
+            per row; refused per position).
         mask_token_id: Id of the mask token.
         generator: Random number generator.
         dtype: ``None``, ``torch.float32`` or ``torch.float64``: the dtype of
@@ -197,10 +198,13 @@ def ancestral_step(
         Tokens at time ``s``, ``[B, L]``.
 
     Raises:
-        ValueError: If ``dtype`` is not one of the values above, or, with a
+        ValueError: If ``dtype`` is not one of the values above, if
+            ``unmask_prob`` is not one value per row (``[B]``, or a single
+            value; a time per position is not taken), or, with a
             ``dtype``, if the prediction of a masked position holds a NaN or
             ``+inf`` or has no finite entry.
     """
+    check_per_row("unmask_prob", unmask_prob, xt.shape[0])
     if dtype is None:
         tokens = _sample_categorical(log_probs, generator=generator)
         u = torch.rand(xt.shape, generator=generator, device=xt.device)
