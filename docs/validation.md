@@ -1,6 +1,6 @@
 # Validation
 
-This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.1.3, which validated nothing new since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
+This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of the changes for release 0.1.4: the opt-in real-weight tests were re-run through the new loading entry points (below); nothing else was validated anew since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
 
 There are three kinds of evidence:
 
@@ -52,6 +52,21 @@ The generation configurations cover the routines' defaults, temperature 0 and po
 **Nemotron-Labs-Diffusion, 8B Instruct (network only).** On four short recorded inputs, in float32 on the CPU with one thread: the diffusion-mode network call and `Ministral3ForCausalLM` from `load_published_causal_lm` give the publisher's logits bit for bit, and so does the publisher's block call computed with transformers' cache on the port's backbone. The one-pass structured mask gives the same argmax at every position, with differences of at most 5.36e-6 on 32 fixed coordinates. The bfloat16 comparison on a GPU has not been run (there is no reference file), and the other five Nemotron-Labs-Diffusion models are unverified.
 
 These tests (marker `published_ports`, weights from `DLMKIT_PORT_WEIGHTS`) are in `tests/models/ports/`, with the scripts that generate the references. They are opt-in and run locally, not in CI.
+
+### Re-run through the 0.1.4 entry points
+
+On 6 December 2026, with the code of the changes for 0.1.4 (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; the GPU tests in bfloat16 on one NVIDIA RTX 6000 Ada Generation GPU, the CPU tests in float32 with one thread), the opt-in tests were run again. They had not been run since the renames of 0.1.2. The weights were read from local copies of the published files with `DiffusionLanguageModel.from_pretrained(directory, preset=...)`, and the earlier implementation's checkpoints with `convert_checkpoint`. Every comparison passed; no reference was changed.
+
+| Tests | Models | Result |
+|---|---|---|
+| Logits, GPU bfloat16 (7 inputs) | LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO | Bit for bit |
+| Logits, CPU float32 (3 inputs) | The same six | Bit for bit |
+| Tokenizers and chat templates | The same six, and Nemotron-Labs-Diffusion 8B Instruct | The publishers' token ids |
+| Generation with the default samplers, both forms | The same six | Identical tokens |
+| Nemotron-Labs-Diffusion 8B Instruct, CPU float32 | Diffusion mode, autoregressive mode (`load_published_causal_lm`), block call with the cache, one-pass structured mask | Bit for bit, and the structured mask within its recorded bound |
+| The earlier implementation's published weights (`golden_published`) | mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B, read with `convert_checkpoint` | Bit for bit, predictions and samples in both forms |
+
+In addition, `load_published` itself (the Hub repository at the checked revision, read from the local Hub cache) was compared with the GPU references for LLaDA-8B-Instruct and Dream-v0-Instruct-7B: bit for bit, with `checkpoint_origin.verified` true. Not run: Nemotron-Labs-Diffusion in bfloat16 on a GPU (there is no reference), the other five Nemotron-Labs-Diffusion models and DiffuCoder-7B-Base and -Instruct (weights not downloaded), and `load_published` from the Hub for the other names.
 
 ## Training, fine-tuning and integrations
 
