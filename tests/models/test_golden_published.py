@@ -1,4 +1,4 @@
-"""The published weights, read by ``load_published``, reproduce the earlier
+"""The published weights, read by ``convert_checkpoint``, reproduce the earlier
 implementation's outputs (tests/golden/published).
 
 Marked ``golden_published``: these tests need the recorded outputs

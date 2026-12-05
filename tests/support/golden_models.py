@@ -18,9 +18,9 @@ from dlmkit.models import (
     DiffusionLanguageModelConfig,
     EmbeddingRepresentationConfig,
     TransformerConfig,
+    convert_checkpoint,
     convert_legacy_state_dict,
     elf_config,
-    load_published,
     mdlm_config,
     sedd_config,
 )
@@ -176,6 +176,6 @@ def published_model(name: str) -> DiffusionLanguageModel:
     (the test is skipped without it)."""
     path = _weights(name)
     if name != "elf-b":
-        return load_published(name, path)
+        return convert_checkpoint(name, path)
     encoder = path.parents[2] / ELF_ENCODER
-    return load_published(name, path, encoder=encoder, local_files_only=True)
+    return convert_checkpoint(name, path, encoder=encoder, local_files_only=True)

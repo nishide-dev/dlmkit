@@ -19,10 +19,9 @@ from dlmkit.models import (
     DiffusionLanguageModel,
     NemotronDiffusionConfig,
     NemotronDiffusionModel,
-    load_published,
     nemotron_diffusion_config,
 )
-from dlmkit.models.conversion import PORTS, load_published_causal_lm
+from dlmkit.models.conversion import load_published_causal_lm
 from dlmkit.models.nemotron_diffusion.published import (
     NEMOTRON_DIFFUSION_KEY_MAPPING,
     nemotron_diffusion_causal_lm_config,
@@ -37,6 +36,9 @@ from dlmkit.schedules import (
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
+from tests.support.published import checkpoints, from_directory
+
+PORTS = checkpoints()
 
 VOCAB = 64
 MASK = 60
@@ -480,7 +482,7 @@ def test_the_causal_configuration_is_transformers_ministral3() -> None:
 
 def test_load_published_reads_the_published_layout(tmp_path: Path) -> None:
     _, reference = _write_published(tmp_path / "published")
-    model = load_published(NAME, tmp_path / "published")
+    model = from_directory(NAME, tmp_path / "published")
     assert not model.training
     assert type(model.network) is NemotronDiffusionModel
     for key, value in reference.state_dict().items():
@@ -494,7 +496,7 @@ def test_load_published_reads_the_published_layout(tmp_path: Path) -> None:
 
 def test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise(tmp_path: Path) -> None:
     _write_published(tmp_path / "published")
-    model = load_published(NAME, tmp_path / "published")
+    model = from_directory(NAME, tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
     saved = load_file(tmp_path / "saved" / "model.safetensors")
     assert sorted(saved) == sorted(model.state_dict())
@@ -519,12 +521,12 @@ def test_a_checkpoint_missing_or_adding_a_tensor_is_refused(tmp_path: Path) -> N
     del state["diffusion_head.weight"]
     save_file(state, tmp_path / "model.safetensors")
     with pytest.raises(ValueError, match="missing_keys"):
-        load_published(NAME, tmp_path)
+        from_directory(NAME, tmp_path)
     save_file(
         {**full, "encoder.extra.weight": torch.zeros(2)}, tmp_path / "model.safetensors"
     )
     with pytest.raises(ValueError, match="unexpected_keys"):
-        load_published(NAME, tmp_path)
+        from_directory(NAME, tmp_path)
 
 
 def test_the_causal_model_reads_the_published_files(tmp_path: Path) -> None:

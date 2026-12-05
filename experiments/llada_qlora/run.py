@@ -223,12 +223,10 @@ def training_examples(
 
 
 def _tokenizer(weights: Path) -> Any:
-    import transformers
+    from transformers import PreTrainedTokenizerFast
 
-    from dlmkit.models.conversion import PORTS
-
-    cls = getattr(transformers, PORTS[CONFIG["model"]["name"]].tokenizer_class)
-    return cls.from_pretrained(str(weights))
+    # The class that reads LLaDA's tokenizer without the publishers' code.
+    return PreTrainedTokenizerFast.from_pretrained(str(weights))
 
 
 def load_base(weights: Path, *, quantized: bool = True) -> Any:
@@ -237,7 +235,7 @@ def load_base(weights: Path, *, quantized: bool = True) -> Any:
     GPU, with the training objective of the protocol."""
     from transformers import BitsAndBytesConfig
 
-    from dlmkit.models import load_published
+    from dlmkit.models import DiffusionLanguageModel
     from dlmkit.objectives import MDLMObjective
     from dlmkit.schedules import UniformTimeSampler
 
@@ -251,9 +249,10 @@ def load_base(weights: Path, *, quantized: bool = True) -> Any:
     options: dict[str, Any] = (
         {"quantization_config": quantization, "use_kernels": False} if quantized else {}
     )
-    model = load_published(
-        CONFIG["model"]["name"],
+    # A local copy of the published files, read with the LLaDA preset.
+    model = DiffusionLanguageModel.from_pretrained(
         str(weights),
+        preset="llada",
         dtype=torch.bfloat16,
         device_map={"": 0},
         **options,

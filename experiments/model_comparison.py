@@ -41,7 +41,8 @@ Local files (``--file NAME=PATH``, repeatable; only those a plan uses are
 needed):
 
 - ``mdlm-owt``, ``sedd-small``, ``sedd-noeos-owt``, ``elf-b``: the
-  checkpoints ``load_published`` reads; ``t5-small``: the T5 encoder
+  checkpoints ``convert_checkpoint`` reads (the ports: ``from_pretrained``);
+  ``t5-small``: the T5 encoder
   directory of ELF-B; ``t5-tokenizer``: a directory with T5-small's
   ``tokenizer.json``; ``gpt2-tokenizer``: a directory with GPT-2's
   ``tokenizer.json``; ``gpt2-large``: the pinned scorer's directory.
@@ -242,14 +243,17 @@ def data_identity(files: dict[str, Path], task: str) -> dict[str, Any]:
 
 
 def load_model(name: str, files: dict[str, Path], device: torch.device) -> Any:
-    from dlmkit.models import load_published
+    from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
 
     if name in ("llada-8b-instruct", "dream-v0-instruct-7b"):
-        model = load_published(name, files[name], dtype=torch.bfloat16)
+        # A local copy of the published files, read with the model's preset.
+        model = DiffusionLanguageModel.from_pretrained(
+            files[name], preset=name.split("-")[0], dtype=torch.bfloat16
+        )
     elif name == "elf-b":
-        model = load_published(name, files[name], encoder=files["t5-small"])
+        model = convert_checkpoint(name, files[name], encoder=files["t5-small"])
     else:
-        model = load_published(name, files[name])
+        model = convert_checkpoint(name, files[name])
     return model.to(device).eval()
 
 
@@ -257,9 +261,11 @@ def load_tokenizer(name: str, files: dict[str, Path]) -> Any:
     import transformers
 
     if name in ("llada-8b-instruct", "dream-v0-instruct-7b"):
-        from dlmkit.models.conversion import PORTS
-
-        cls = getattr(transformers, PORTS[name].tokenizer_class)
+        # The classes that read the publishers' tokenizers without their code.
+        cls = getattr(
+            transformers,
+            "PreTrainedTokenizerFast" if name.startswith("llada") else "Qwen2Tokenizer",
+        )
         return cls.from_pretrained(str(files[name]))
     directory = files["t5-tokenizer" if name == "elf-b" else "gpt2-tokenizer"]
     return transformers.PreTrainedTokenizerFast(

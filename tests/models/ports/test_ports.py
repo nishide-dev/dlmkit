@@ -26,13 +26,11 @@ from dlmkit.models import (
     LLaDAConfig,
     LLaDAModel,
     _published,
-    conversion,
     diffucoder_config,
     dream_config,
     llada_config,
     load_published,
 )
-from dlmkit.models.conversion import PORTS
 from dlmkit.models.dream.published import dream_config_from_published
 from dlmkit.models.llada.published import (
     LLADA_KEY_MAPPING,
@@ -44,6 +42,9 @@ from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import DreamSampler, LLaDASampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
+from tests.support.published import checkpoints, from_directory
+
+PORTS = checkpoints()
 
 VOCAB = 64
 MASK = 63
@@ -611,7 +612,7 @@ PORT_NAMES = {"llada": "llada-8b-instruct", "dream": "dream-v0-instruct-7b"}
 @pytest.mark.parametrize("name", list(PORT_NAMES))
 def test_load_published_reads_the_published_layout(tmp_path: Path, name: str) -> None:
     _, reference = _write_published(tmp_path / "published", name)
-    model = load_published(PORT_NAMES[name], tmp_path / "published")
+    model = from_directory(PORT_NAMES[name], tmp_path / "published")
     assert not model.training
     assert type(model.network) is type(reference)
     for key, value in reference.state_dict().items():
@@ -627,20 +628,15 @@ def test_load_published_reads_the_published_layout(tmp_path: Path, name: str) ->
 def test_a_port_returns_the_loading_info_when_asked(tmp_path: Path, name: str) -> None:
     # transformers' contract for output_loading_info=True: (model, info).
     _write_published(tmp_path / "published", name)
-    model, info = load_published(
-        PORT_NAMES[name], tmp_path / "published", output_loading_info=True
+    model, info = DiffusionLanguageModel.from_pretrained(
+        tmp_path / "published", preset=name, output_loading_info=True
     )
     assert isinstance(model, DiffusionLanguageModel)
     assert not info["missing_keys"] and not info["unexpected_keys"]
-    alone = load_published(
-        PORT_NAMES[name], tmp_path / "published", output_loading_info=False
+    alone = DiffusionLanguageModel.from_pretrained(
+        tmp_path / "published", preset=name, output_loading_info=False
     )
     assert isinstance(alone, DiffusionLanguageModel)
-
-
-def test_a_validated_method_takes_no_loading_info(tmp_path: Path) -> None:
-    with pytest.raises(TypeError, match="output_loading_info"):
-        load_published("mdlm-owt", tmp_path, output_loading_info=True)
 
 
 @pytest.mark.parametrize("name", list(PORT_NAMES))
@@ -648,7 +644,7 @@ def test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise(
     tmp_path: Path, name: str
 ) -> None:
     _write_published(tmp_path / "published", name)
-    model = load_published(PORT_NAMES[name], tmp_path / "published")
+    model = from_directory(PORT_NAMES[name], tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
     saved = load_file(tmp_path / "saved" / "model.safetensors")
     assert sorted(saved) == sorted(model.state_dict())
@@ -696,7 +692,7 @@ def test_a_checkpoint_missing_a_tensor_is_refused(tmp_path: Path, name: str) -> 
     del state[dropped]
     save_file(state, tmp_path / "model.safetensors")
     with pytest.raises(ValueError, match="missing_keys"):
-        load_published(PORT_NAMES[name], tmp_path)
+        from_directory(PORT_NAMES[name], tmp_path)
 
 
 @pytest.mark.parametrize("name", list(PORT_NAMES))
@@ -707,7 +703,7 @@ def test_a_checkpoint_with_an_unknown_tensor_is_refused(
     state["model.extra.weight"] = torch.zeros(2)
     save_file(state, tmp_path / "model.safetensors")
     with pytest.raises(ValueError, match="unexpected_keys"):
-        load_published(PORT_NAMES[name], tmp_path)
+        from_directory(PORT_NAMES[name], tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -803,15 +799,19 @@ def test_without_weights_the_checked_revision_is_downloaded(
     assert calls[-1][1] == {"revision": "main"}
 
 
-def test_load_published_refuses_what_it_does_not_read(tmp_path: Path) -> None:
-    with pytest.raises(TypeError, match="needs weights"):
-        load_published("mdlm-owt")
-    with pytest.raises(TypeError, match="takes no options"):
-        load_published("mdlm-owt", tmp_path, dtype=torch.bfloat16)
-    with pytest.raises(TypeError, match="no encoder"):
-        load_published("llada-8b-instruct", tmp_path, encoder=tmp_path)
+def test_load_published_takes_names_only(tmp_path: Path) -> None:
+    for call in (
+        lambda: load_published("llada-8b-instruct", tmp_path),
+        lambda: load_published("llada-8b-instruct", weights=tmp_path),
+        lambda: load_published("llada-8b-instruct", encoder=tmp_path),
+    ):
+        with pytest.raises(TypeError, match=r"from_pretrained\(path, preset="):
+            call()
     with pytest.raises(KeyError, match="llada-8b-base"):
-        load_published("nothing", tmp_path)
+        load_published("nothing")
+    for name in ("mdlm-owt", "sedd-small", "sedd-noeos-owt", "elf-b"):
+        with pytest.raises(ValueError, match="convert_checkpoint"):
+            load_published(name)
 
 
 # --- published models that share a port's network ---------------------------
@@ -875,7 +875,7 @@ def test_every_port_name_reads_the_published_layout_into_its_preset(
 ) -> None:
     family = "llada" if name.startswith("llada") else "dream"
     _, reference = _write_published(tmp_path / "published", family)
-    model = load_published(name, tmp_path / "published")
+    model = from_directory(name, tmp_path / "published")
     assert type(model.network) is type(reference)
     for key, value in reference.state_dict().items():
         assert torch.equal(model.network.state_dict()[key], value), key
@@ -1083,12 +1083,11 @@ def test_the_ports_are_registered_with_the_auto_classes(tmp_path: Path) -> None:
         assert loaded.config.to_diff_dict() == network.config.to_diff_dict()
 
 
-def test_ports_module_names_the_published_tokenizer_classes() -> None:
+def test_the_formats_name_the_published_tokenizer_classes() -> None:
     assert {spec.tokenizer_class for spec in PORTS.values()} == {
         "PreTrainedTokenizerFast",
         "Qwen2Tokenizer",
     }
-    assert conversion.PORTS is PORTS
 
 
 def test_llada_padding_bias_is_float32_whatever_the_default_dtype(

@@ -7,8 +7,8 @@ DLMKit ports is read: how its ``config.json`` is recognised (by content: the
 publisher code runs), how that configuration becomes the port's network
 configuration, how the safetensors' names map to the network's
 (``key_mapping``), which presets give the method around the network, and
-which repositories at which revisions were checked against the publishers'
-outputs.
+which repositories are known, at pinned revisions, with whether their outputs
+were compared with the publishers' (``KnownCheckpoint.validated``).
 
 The formats are listed in ``dlmkit.models._PUBLISHED_FORMATS`` (module
 names, next to the list of model classes) and imported the first time a
@@ -40,21 +40,28 @@ Method = Literal["config", "preset", "repository", "format_default"]
 
 @dataclass(frozen=True)
 class KnownCheckpoint:
-    """A published repository at the revision whose files were checked
-    against the publishers' outputs.
+    """A known published repository, pinned to a full commit, with the preset
+    of its method.
 
     Attributes:
         name: Its name for :func:`dlmkit.models.load_published`.
         repository: The Hub repository.
-        revision: The full commit hash that was checked.
+        revision: The pinned full commit hash (the files that were read when
+            the port was written or checked).
         preset: The name of the preset (in the format's ``presets``) that
             gives this checkpoint's method.
+        validated: Whether the outputs of this checkpoint's files, at
+            ``revision``, were compared with the publisher's
+            (``docs/validation.md``). A checkpoint whose files were only
+            compared with a validated sibling's (the same network code and
+            configuration) is not validated.
     """
 
     name: str
     repository: str
     revision: str
     preset: str
+    validated: bool
 
 
 @dataclass(frozen=True)
@@ -79,7 +86,7 @@ class PublishedFormat:
             names are unique across formats.
         tokenizer_class: The transformers tokenizer class that reads the
             publisher's tokenizer without the publisher's code.
-        checkpoints: The checked repositories and revisions.
+        checkpoints: The known repositories at pinned revisions.
     """
 
     name: str
@@ -136,13 +143,16 @@ class CheckpointOrigin:
         commit: The commit whose files were read, when the source is a Hub
             repository and the revision could be resolved; None otherwise
             (a local directory, for instance).
-        verified: True when the source is a Hub repository, the commit read is
-            the revision of one of the format's known checkpoints of that
-            repository, and the files read are the ones that were checked: the
-            safetensors at the repository's root, without a variant (no
-            ``subfolder``, ``variant`` or ``use_safetensors=False``). It says
-            nothing about the method.
-        verified_name: That known checkpoint's name; None when not verified.
+        verified: True when the files read are those of a known checkpoint
+            (see ``checkpoint``) whose outputs were compared with the
+            publisher's (``KnownCheckpoint.validated``). It says nothing about
+            the method.
+        checkpoint: The name of the known checkpoint whose files were read:
+            the source is its Hub repository, the commit read is its pinned
+            revision, and the files are the repository's root safetensors
+            without a variant (no ``subfolder``, ``variant`` or
+            ``use_safetensors=False``); None otherwise (a local directory,
+            another commit, an unknown repository).
         method: How the method was chosen: ``"config"`` (a configuration was
             passed), ``"preset"`` (a preset was passed), ``"repository"``
             (the preset of a known repository) or ``"format_default"`` (the
@@ -160,7 +170,7 @@ class CheckpointOrigin:
     revision: str | None
     commit: str | None
     verified: bool
-    verified_name: str | None
+    checkpoint: str | None
     method: Method
     preset: str | None
     subfolder: str = ""
@@ -491,19 +501,20 @@ def plan(
         and kwargs.get("use_safetensors") is not False
         and kwargs.get("gguf_file") is None
     )
-    verified = (
+    known = (
         checkpoint is not None
         and commit is not None
         and commit == checkpoint.revision
         and checked_files
     )
+    verified = known and checkpoint is not None and checkpoint.validated
     origin = CheckpointOrigin(
         format=fmt.name,
         source=path,
         revision=requested,
         commit=commit,
         verified=verified,
-        verified_name=checkpoint.name if verified and checkpoint else None,
+        checkpoint=checkpoint.name if known and checkpoint is not None else None,
         method=method,
         preset=name,
         subfolder=subfolder,
@@ -590,11 +601,15 @@ def log_origin(origin: CheckpointOrigin) -> None:
     guessed."""
     if origin.verified and origin.method != "format_default":
         return
-    files = (
-        f"verified as {origin.verified_name}"
-        if origin.verified
-        else "not a verified checkpoint"
-    )
+    if origin.verified:
+        files = f"verified as {origin.checkpoint}"
+    elif origin.checkpoint is not None:
+        files = (
+            f"the known checkpoint {origin.checkpoint} at its pinned revision, "
+            "whose outputs were not compared with the publisher's"
+        )
+    else:
+        files = "not a known checkpoint at its pinned revision"
     method = (
         f"method from the format's default preset {origin.preset!r} (pass preset= "
         "to choose another)"

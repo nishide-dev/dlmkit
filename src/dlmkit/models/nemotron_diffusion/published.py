@@ -3,7 +3,7 @@
 models, read into :class:`~dlmkit.models.NemotronDiffusionModel` (the
 diffusion mode's bidirectional network). The autoregressive mode of the same
 weights is transformers' ``Ministral3ForCausalLM``
-(:func:`dlmkit.models.conversion.load_published_causal_lm`), whose
+(:func:`dlmkit.models.load_published_causal_lm`), whose
 configuration :func:`nemotron_diffusion_causal_lm_config` gives."""
 
 from collections.abc import Mapping
@@ -185,7 +185,9 @@ def nemotron_diffusion_causal_lm_config(
     )
 
 
-def _checkpoint(size: str, kind: str, revision: str) -> KnownCheckpoint:
+def _checkpoint(
+    size: str, kind: str, revision: str, *, validated: bool = False
+) -> KnownCheckpoint:
     # The Instruct repositories carry no suffix on the Hub.
     suffix = "-Base" if kind == "base" else ""
     return KnownCheckpoint(
@@ -193,6 +195,7 @@ def _checkpoint(size: str, kind: str, revision: str) -> KnownCheckpoint:
         f"nvidia/Nemotron-Labs-Diffusion-{size}{suffix}",
         revision,
         "nemotron_diffusion",
+        validated,
     )
 
 
@@ -208,7 +211,9 @@ FORMAT = PublishedFormat(
         _checkpoint("3B", "base", "4bd78816ba988ca8b71b8f432b00b682572b236c"),
         _checkpoint("3B", "instruct", "0d51902da1f8869f83413ce642fab402fa5641e0"),
         _checkpoint("8B", "base", "59ff0ffee284112fc6ccf37493ced41a11031434"),
-        _checkpoint("8B", "instruct", "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc"),
+        _checkpoint(
+            "8B", "instruct", "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc", validated=True
+        ),
         _checkpoint("14B", "base", "ca30a6db6274c0b01d4eb21e6f1cb28222ea0c63"),
         _checkpoint("14B", "instruct", "f8c3e2c078e193599b8882d965b1001c456ba738"),
     ),

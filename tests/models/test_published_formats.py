@@ -32,7 +32,6 @@ from dlmkit.models import (
     diffucoder_config,
     dream_config,
     llada_config,
-    load_published,
 )
 from dlmkit.models import _published as published
 from dlmkit.models.dream import published as dream_published
@@ -43,6 +42,7 @@ from dlmkit.samplers import DreamSampler
 from dlmkit.schedules import UniformTimeSampler
 from tests.models.ports import test_nemotron_diffusion as nemotron_case
 from tests.models.ports import test_ports as port_case
+from tests.support.published import from_directory
 
 DIFFUCODER = "apple/DiffuCoder-7B-cpGRPO"
 DIFFUCODER_REVISION = "98bc42bfd871eeec92fd0a8439ab34f75b405204"
@@ -106,7 +106,7 @@ def test_a_known_checkpoint_must_name_a_preset_of_its_format() -> None:
     with pytest.raises(ValueError, match="does not have"):
         replace(
             dream_published.FORMAT,
-            checkpoints=(KnownCheckpoint("x", "org/x", "0" * 40, "other"),),
+            checkpoints=(KnownCheckpoint("x", "org/x", "0" * 40, "other", False),),
         )
 
 
@@ -227,7 +227,7 @@ def test_a_local_directory_gets_the_format_default(tmp_path: Path) -> None:
         revision=None,
         commit=None,
         verified=False,
-        verified_name=None,
+        checkpoint=None,
         method="format_default",
         preset="dream",
     )
@@ -342,7 +342,7 @@ def test_a_known_repository_at_its_checked_commit_is_verified(tmp_path: Path) ->
         revision=None,
         commit=DIFFUCODER_REVISION,
         verified=True,
-        verified_name="diffucoder-7b-cpgrpo",
+        checkpoint="diffucoder-7b-cpgrpo",
         method="repository",
         preset="diffucoder",
     )
@@ -355,7 +355,7 @@ def test_a_known_repository_at_another_commit_is_not_verified(tmp_path: Path) ->
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert (origin.commit, origin.verified, origin.verified_name) == (
+    assert (origin.commit, origin.verified, origin.checkpoint) == (
         OTHER_COMMIT,
         False,
         None,
@@ -432,7 +432,7 @@ def test_a_guessed_method_or_unverified_files_are_logged_once(
     assert len(records) == 1
     assert records[0].levelno == logging.INFO
     message = records[0].getMessage()
-    assert "not a verified checkpoint" in message
+    assert "not a known checkpoint at its pinned revision" in message
     assert "default preset 'dream'" in message
     assert "preset=" in message
 
@@ -531,7 +531,7 @@ def test_a_subfolder_of_a_checked_repository_is_not_verified(tmp_path: Path) -> 
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert (origin.commit, origin.subfolder, origin.verified, origin.verified_name) == (
+    assert (origin.commit, origin.subfolder, origin.verified, origin.checkpoint) == (
         DIFFUCODER_REVISION,
         "sub",
         False,
@@ -550,7 +550,7 @@ def test_a_variant_of_a_checked_repository_is_not_verified(tmp_path: Path) -> No
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert (origin.variant, origin.verified, origin.verified_name) == (
+    assert (origin.variant, origin.verified, origin.checkpoint) == (
         "fp16",
         False,
         None,
@@ -758,7 +758,7 @@ def test_a_named_format_reads_a_checkpoint_with_other_architectures(
         DiffusionLanguageModel.from_pretrained(tmp_path)
     by_preset = DiffusionLanguageModel.from_pretrained(tmp_path, preset="llada")
     _same_network(by_preset, reference)
-    by_name = load_published("llada-8b-instruct", tmp_path)
+    by_name = from_directory("llada-8b-instruct", tmp_path)
     _same_network(by_name, reference)
 
 

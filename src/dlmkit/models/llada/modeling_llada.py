@@ -164,9 +164,10 @@ class LLaDAModel(OwnNamesOnSave):
 
     The modules have transformers' Llama names (``model.embed_tokens``,
     ``model.layers.N.self_attn.q_proj``, ``model.layers.N.mlp.gate_proj``,
-    ``model.norm``, ``lm_head``); ``dlmkit.models.load_published`` maps the
-    published checkpoint's names onto them, and ``save_pretrained`` writes
-    these names, so a saved port is read back without a mapping. The module
+    ``model.norm``, ``lm_head``); reading a published checkpoint
+    (``DiffusionLanguageModel.from_pretrained``) maps its names onto them, and
+    ``save_pretrained`` writes these names, so a saved port is read back
+    without a mapping. The module
     docstring lists the numerical details reproduced from the published
     network.
 

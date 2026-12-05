@@ -29,8 +29,8 @@ Alpha. The current release is 0.1.3
 - The networks (DDiT, Transformer, ELF) and representations as transformers
   models, and the composed model `dlmkit.models.DiffusionLanguageModel`: one
   `PreTrainedModel` with one configuration and the loss inside `forward`.
-  Presets build MDLM, SEDD and ELF, and `load_published` reads the published
-  mdlm-owt, sedd-small, sedd-noeos-owt and ELF-B weights.
+  Presets build MDLM, SEDD and ELF, and `convert_checkpoint` reads the
+  published mdlm-owt, sedd-small, sedd-noeos-owt and ELF-B weights.
 - Samplers outside the model (`dlmkit.samplers`: masked ancestral, confidence
   unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian
   ancestral, the probability-flow ODE and ELF's), with one call, an explicit
@@ -40,8 +40,10 @@ Alpha. The current release is 0.1.3
   implementation's outputs and samples bit for bit on the CPU for the
   recorded configurations (tiny models, and the four published weights
   above).
-- Ports of the published LLaDA and Dream networks
-  (`load_published("llada-8b-instruct")`; the publishers' code is never run),
+- Ports of the published LLaDA and Dream networks, read from the publishers'
+  repositories with `DiffusionLanguageModel.from_pretrained` (or by name at
+  its pinned revision with `load_published("llada-8b-instruct")`; the
+  publishers' code is never run),
   with presets for fine-tuning them (`llada_config`, `dream_config`,
   `diffucoder_config`). Eight published models load into the two ports:
   LLaDA-8B-Base, LLaDA-8B-Instruct and LLaDA 1.5 (LLaDA's network), and
@@ -64,7 +66,8 @@ Alpha. The current release is 0.1.3
   computations in the same process, or set `exact_attention_kernel=False`
   ([architecture, section 5](docs/architecture.md#5-ports-of-published-models)).
 - A port of the published Nemotron-Labs-Diffusion networks, **network
-  only** (`load_published("nemotron-labs-diffusion-8b-instruct")`; 3B, 8B and
+  only** (`load_published("nemotron-labs-diffusion-8b-instruct")` or
+  `from_pretrained` of the publisher's repository; 3B, 8B and
   14B, Base and Instruct): transformers' own `Ministral3Model` with
   bidirectional attention (the diffusion mode), and the same weights in
   transformers' `Ministral3ForCausalLM` (the autoregressive mode,
@@ -146,6 +149,22 @@ Lightning, PEFT, transformers' `Trainer` or Diffusers) or the published
 weights are separate scripts, each complete in itself: run each in its own
 namespace, not between the plain blocks, whose names they reuse. The
 documentation tests run them that way.
+
+```python downloads
+import torch
+
+from dlmkit.models import DiffusionLanguageModel
+
+# A publisher's repository of a ported family, recognised from its config.json
+# and read by DLMKit's port of the network (no remote code is run).
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
+)
+# The format, the commit read, the known checkpoint those files belong to (if
+# any), whether its outputs were compared with the publisher's, and how the
+# method (the preset) was chosen.
+print(model.checkpoint_origin)
+```
 
 ```python
 import torch
@@ -404,35 +423,49 @@ bound = evaluate(
 print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
-`load_published` takes two groups of names with different contracts. The
-earlier implementation's validated checkpoints (`"mdlm-owt"`, `"sedd-small"`,
-`"sedd-noeos-owt"`, `"elf-b"`) are read from a local file or directory that
-you give into a float32 model on the CPU, without loading options (except
-`"elf-b"`, whose options go to the loading of its T5 encoder). The
-ports (`"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`,
-`"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`,
-`"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"`, and
-`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`) are downloaded from
-the Hub at the revision they
-were checked against (or read from a directory) and take transformers'
-loading options (`dtype`, `device_map`, `quantization_config`, `revision`,
-`token`, `output_loading_info`, ...). The first two blocks below download the
-LLaDA-8B-Instruct weights (about 16 GB in bfloat16), the third the
-DiffuCoder-7B-cpGRPO weights (about 15 GB); all three need a GPU.
+`DiffusionLanguageModel.from_pretrained` reads DLMKit's own saved models and
+the publishers' checkpoints of the ported families (LLaDA, Dream and
+DiffuCoder, Nemotron-Labs-Diffusion), recognised from their `config.json`, with
+transformers' loading options (`dtype`, `device_map`, `quantization_config`,
+`revision`, ...). Without `revision`, the latest files are read, as
+transformers does. A publisher's files describe the network only, so the
+method around it comes from `preset=`, else from the known repository, else
+from the format's default preset; `model.checkpoint_origin` records the format,
+the commit read, the known checkpoint the files belong to, whether its
+outputs were compared with the publisher's (`verified`), and how the method was
+chosen. `load_published(name)` reads a known checkpoint at its pinned revision
+(`"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`, `"dream-v0-base-7b"`,
+`"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`, `"diffucoder-7b-instruct"`,
+`"diffucoder-7b-cpgrpo"`, `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`).
+The outputs of LLaDA-8B-Base and -Instruct, LLaDA 1.5, Dream-v0-Base and
+-Instruct-7B, DiffuCoder-7B-cpGRPO and Nemotron-Labs-Diffusion 8B Instruct at
+those revisions were compared with the publishers' (see
+[docs/validation.md](docs/validation.md)); the others are known and pinned but
+not output-validated.
+`convert_checkpoint(name, path)` reads the earlier implementation's validated
+checkpoints (`"mdlm-owt"`, `"sedd-small"`, `"sedd-noeos-owt"`, `"elf-b"`), which
+are not in transformers' layout, from a local file or directory into a float32
+model on the CPU. The blocks below download published weights (about 16 GB in
+bfloat16 for LLaDA-8B, about 15 GB for DiffuCoder-7B-cpGRPO); those that
+generate need a GPU.
 
 ```python downloads
 import torch
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit.models import load_published
-from dlmkit.models.conversion import PORTS
+from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import default_sampler
 
 # LLaDA-8B-Instruct, read by DLMKit's port of the network (no remote code).
-port = PORTS["llada-8b-instruct"]
-model = load_published("llada-8b-instruct", dtype=torch.bfloat16).to("cuda")
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
+).to("cuda")
+# The publisher's tokenizer, read without the publisher's code, at the commit
+# the weights came from.
 tokenizer = PreTrainedTokenizerFast.from_pretrained(
-    port.repository, revision=port.revision, padding_side="left"
+    "GSAI-ML/LLaDA-8B-Instruct",
+    revision=model.checkpoint_origin.commit,
+    padding_side="left",
 )
 
 # The published chat template, applied by the transformers tokenizer.
@@ -464,16 +497,44 @@ print(answers)
 
 ```python downloads
 import torch
+
+from dlmkit.models import DiffusionLanguageModel, convert_checkpoint, load_published
+
+# A known checkpoint by name: its repository at its pinned revision, with its
+# preset. LLaDA-8B-Base's outputs at that revision were compared with the
+# publisher's, so the files read are verified.
+base = load_published("llada-8b-base", dtype=torch.bfloat16)
+assert base.checkpoint_origin.verified
+
+# A local copy of a publisher's files, or a fine-tune saved in a publisher's
+# format: the files describe only the network, so name the method's preset
+# (without it, the format's default preset is used and recorded as a guess).
+coder = DiffusionLanguageModel.from_pretrained(
+    "path/to/diffucoder", preset="diffucoder"
+)
+print(coder.checkpoint_origin.method)  # "preset"
+
+# The earlier implementation's research checkpoints (MDLM, SEDD, ELF), which
+# are not in transformers' layout: converted on the CPU in float32.
+mdlm = convert_checkpoint("mdlm-owt", "path/to/mdlm-owt/model.safetensors")
+
+# One's own model saved with save_pretrained reads back as it is.
+mdlm.save_pretrained("mdlm-owt-dlmkit")
+again = DiffusionLanguageModel.from_pretrained("mdlm-owt-dlmkit")
+```
+
+```python downloads
+import torch
 from peft import LoraConfig, get_peft_model
 from transformers import BitsAndBytesConfig
 
-from dlmkit.models import load_published
+from dlmkit.models import DiffusionLanguageModel
 
 # LoRA through PEFT on a port over 4-bit weights (bitsandbytes, on a GPU), as
 # checked by hand on both Instruct ports. Offline, pass use_kernels=False:
 # transformers otherwise fetches kernels from the Hub.
-model = load_published(
-    "llada-8b-instruct",
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct",
     dtype=torch.bfloat16,
     quantization_config=BitsAndBytesConfig(
         load_in_4bit=True,
@@ -493,15 +554,18 @@ lora(input_ids=batch).loss.backward()
 import torch
 from transformers import Qwen2Tokenizer
 
-from dlmkit.models import load_published
-from dlmkit.models.conversion import PORTS
+from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import DreamSampler
 
-# DiffuCoder runs on Dream's port. Its routine ends the time grid at 1e-12;
-# these are the model card's settings (one token per step).
-port = PORTS["diffucoder-7b-cpgrpo"]
-model = load_published("diffucoder-7b-cpgrpo", dtype=torch.bfloat16).to("cuda")
-tokenizer = Qwen2Tokenizer.from_pretrained(port.repository, revision=port.revision)
+# DiffuCoder runs on Dream's port; its known repository gives it DiffuCoder's
+# preset. Its routine ends the time grid at 1e-12; these are the model card's
+# settings (one token per step).
+model = DiffusionLanguageModel.from_pretrained(
+    "apple/DiffuCoder-7B-cpGRPO", dtype=torch.bfloat16
+).to("cuda")
+tokenizer = Qwen2Tokenizer.from_pretrained(
+    "apple/DiffuCoder-7B-cpGRPO", revision=model.checkpoint_origin.commit
+)
 text = tokenizer.apply_chat_template(
     [{"role": "user", "content": "Write a function that reverses a list."}],
     add_generation_prompt=True,
@@ -573,13 +637,12 @@ from transformers import PreTrainedTokenizerFast
 
 from dlmkit.integrations.lm_eval import HarnessLM
 from dlmkit.models import load_published
-from dlmkit.models.conversion import PORTS
 from dlmkit.samplers import LLaDASampler
 
-port = PORTS["llada-8b-base"]
+# LLaDA-8B-Base at its pinned revision, whose outputs were validated.
 model = load_published("llada-8b-base", dtype=torch.bfloat16).to("cuda")
 tokenizer = PreTrainedTokenizerFast.from_pretrained(
-    port.repository, revision=port.revision
+    "GSAI-ML/LLaDA-8B-Base", revision=model.checkpoint_origin.commit
 )
 
 # An exit to lm-evaluation-harness's benchmarks: generation with an explicit

@@ -17,9 +17,9 @@ from typing import Any
 import pytest
 import torch
 
-from dlmkit.models import load_published
 from dlmkit.samplers import DreamSampler, LLaDASampler, Sampler, StepSampler
 from tests.models.ports.test_published_ports import _weights
+from tests.support.published import from_directory
 
 pytestmark = pytest.mark.published_ports
 
@@ -118,7 +118,7 @@ def published(request: pytest.FixtureRequest) -> Any:
     weights = _weights(name)
     if not torch.cuda.is_available():
         pytest.skip("no CUDA device")
-    model = load_published(name, weights, dtype=torch.bfloat16).to("cuda")
+    model = from_directory(name, weights, dtype=torch.bfloat16).to("cuda")
     yield name, model
     del model
     torch.cuda.empty_cache()

@@ -12,8 +12,8 @@ class DreamConfig(Qwen2Config):
     architecture) with bidirectional attention and two fields of its own. The
     defaults are the size of the published Dream-7B models
     (``Dream-org/Dream-v0-Base-7B`` and ``Dream-org/Dream-v0-Instruct-7B``);
-    ``dlmkit.models.load_published`` builds this configuration from a
-    published ``config.json``.
+    ``DiffusionLanguageModel.from_pretrained`` builds this configuration
+    from a published ``config.json``.
 
     Fields beyond ``Qwen2Config``:
 
