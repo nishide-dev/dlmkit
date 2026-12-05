@@ -135,10 +135,12 @@ class CheckpointOrigin:
         commit: The commit whose files were read, when the source is a Hub
             repository and the revision could be resolved; None otherwise
             (a local directory, for instance).
-        verified: True when the source is a Hub repository and the commit read
-            is the revision of one of the format's known checkpoints of that
-            repository: the files are the ones checked against the
-            publishers' outputs. It says nothing about the method.
+        verified: True when the source is a Hub repository, the commit read is
+            the revision of one of the format's known checkpoints of that
+            repository, and the files read are the ones that were checked: the
+            safetensors at the repository's root, without a variant (no
+            ``subfolder``, ``variant`` or ``use_safetensors=False``). It says
+            nothing about the method.
         verified_name: That known checkpoint's name; None when not verified.
         method: How the method was chosen: ``"config"`` (a configuration was
             passed), ``"preset"`` (a preset was passed), ``"repository"``
@@ -146,6 +148,10 @@ class CheckpointOrigin:
             format's default preset, a guess).
         preset: The name of the preset used; None for ``"config"`` and for a
             preset passed as a function without a registered name.
+        subfolder: The ``subfolder`` passed to ``from_pretrained`` (``""``
+            when none was).
+        variant: The ``variant`` passed to ``from_pretrained``; None when none
+            was.
     """
 
     format: str
@@ -156,6 +162,8 @@ class CheckpointOrigin:
     verified_name: str | None
     method: Method
     preset: str | None
+    subfolder: str = ""
+    variant: str | None = None
 
 
 def published_formats() -> tuple[PublishedFormat, ...]:
@@ -259,34 +267,128 @@ FILE_OPTIONS = (
 )
 
 
+# The keyword arguments that ``PreTrainedModel.from_pretrained`` consumes
+# itself (its named parameters and the options it takes out of ``**kwargs``
+# before reading the configuration, transformers 5.26
+# ``modeling_utils.py:3952-3967`` and ``:4198-4231``). When no configuration
+# object is given, transformers passes the others to
+# ``config_class.from_pretrained(..., return_unused_kwargs=True)``, which
+# applies those naming configuration attributes to the configuration and
+# returns the rest for the model's constructor (``modeling_utils.py:4331-4347``,
+# ``configuration_utils.py:1077-1118``). ``attn_implementation`` and
+# ``experts_implementation`` are also left to transformers, which reads them
+# from the keyword arguments after the configuration (``:4357-4361``).
+FROM_PRETRAINED_OPTIONS = frozenset(
+    {
+        "config",
+        "cache_dir",
+        "ignore_mismatched_sizes",
+        "force_download",
+        "local_files_only",
+        "token",
+        "revision",
+        "use_safetensors",
+        "weights_only",
+        "fusion_config",
+        "disable_mmap",
+        "state_dict",
+        "proxies",
+        "tqdm_class",
+        "output_loading_info",
+        "_from_pipeline",
+        "_from_auto",
+        "dtype",
+        "torch_dtype",
+        "device_map",
+        "max_memory",
+        "offload_folder",
+        "offload_buffers",
+        "quantization_config",
+        "subfolder",
+        "_commit_hash",
+        "variant",
+        "adapter_kwargs",
+        "adapter_name",
+        "generation_config",
+        "gguf_file",
+        "distributed_config",
+        "device_mesh",
+        "tp_plan",
+        "tp_size",
+        "trust_remote_code",
+        "allow_all_kernels",
+        "use_kernels",
+        "kernel_config",
+        "kernels_mode",
+        "key_mapping",
+        "mirror",
+        "_fast_init",
+        "low_cpu_mem_usage",
+        "from_tf",
+        "from_flax",
+        "offload_state_dict",
+        "attn_implementation",
+        "experts_implementation",
+    }
+)
+
+
 @dataclass(frozen=True)
 class PublishedLoad:
     """What ``from_pretrained`` passes to transformers for a publisher's
-    checkpoint, and the origin it records."""
+    checkpoint, and the origin it records.
+
+    Attributes:
+        format: The published format.
+        options: The keyword arguments for transformers' ``from_pretrained``:
+            the caller's, with the configuration (an object, or the caller's
+            path), the format's ``key_mapping``, the resolved revision and,
+            when no configuration was given, the configuration overrides
+            taken out (they are applied to the configuration, as transformers
+            applies them).
+        origin: The recorded origin.
+    """
 
     format: PublishedFormat
-    config: "DiffusionLanguageModelConfig"
-    key_mapping: dict[str, str]
-    revision: str | None
+    options: dict[str, Any]
     origin: CheckpointOrigin
 
 
-def _resolve_revision(source: str, options: Mapping[str, Any]) -> str | None:
-    """The revision of a Hub repository resolved to its commit, as transformers'
-    ``from_pretrained`` resolves it (falling back on the requested revision
-    when it cannot be resolved; the loading itself then reports why)."""
+def _resolve_revision(source: str, options: Mapping[str, Any]) -> str:
+    """The revision of a Hub repository resolved to its commit
+    (``huggingface_hub.resolve_revision``: the Hub, or the local cache when the
+    Hub cannot be reached or ``local_files_only`` is set). Its errors are
+    raised."""
     from huggingface_hub import resolve_revision
 
-    try:
-        return resolve_revision(
+    return resolve_revision(
+        source,
+        revision=options.get("revision"),
+        local_files_only=bool(options.get("local_files_only", False)),
+        cache_dir=options.get("cache_dir"),
+        token=options.get("token"),
+    )
+
+
+def _is_adapter(source: str, options: Mapping[str, Any]) -> bool:
+    """Whether transformers would read ``source`` as a PEFT adapter (it does so
+    only when peft is installed, ``integrations/peft.py:661-680``)."""
+    from transformers.utils import is_peft_available
+
+    if not is_peft_available():
+        return False
+    from transformers.utils.peft_utils import find_adapter_config_file
+
+    keys = ("cache_dir", "proxies", "subfolder", "revision", "token")
+    return (
+        find_adapter_config_file(
             source,
-            revision=options.get("revision"),
+            force_download=bool(options.get("force_download", False)),
             local_files_only=bool(options.get("local_files_only", False)),
-            cache_dir=options.get("cache_dir"),
-            token=options.get("token"),
+            **{key: options[key] for key in keys if key in options},
         )
-    except Exception:
-        return options.get("revision")
+        is not None
+    )
 
 
 def plan(
@@ -295,63 +397,112 @@ def plan(
     preset: "str | Preset | None",
     own_model_type: str,
 ) -> PublishedLoad | None:
-    """How to read ``source``: None for a DLMKit checkpoint (or anything
-    whose ``config.json`` has no ``model_type``, which transformers handles as
-    usual), or the load of a publisher's checkpoint.
+    """How to read ``source``: None when transformers reads it as it would
+    without DLMKit (a DLMKit checkpoint, a PEFT adapter, a configuration
+    given for a checkpoint that is not of a published format, a
+    ``config.json`` without ``model_type``, a Hub revision that cannot be
+    resolved), or the load of a publisher's checkpoint.
+
+    A preset's name chooses its format: the checkpoint is then converted with
+    that format whatever its ``model_type`` and ``architectures`` say (the
+    configuration conversion still refuses what the port does not implement).
+    Without one, the format is recognised from ``config.json``.
 
     Raises:
-        TypeError: For ``preset`` with a DLMKit checkpoint, or ``key_mapping``
-            with a publisher's checkpoint.
+        TypeError: For ``preset`` with a DLMKit checkpoint or a PEFT adapter,
+            ``key_mapping`` with a publisher's checkpoint, or a ``config`` that
+            is neither a configuration, a path nor None.
         ValueError: For a ``model_type`` that is neither DLMKit's nor a
-            published format's, a configuration two formats claim, or a
-            preset the format does not have.
+            published format's (when no configuration is given), a
+            configuration two formats claim, a preset no format has, or a
+            preset function that does not return the converted network.
     """
+    from dlmkit.models.diffusion_language_model import DiffusionLanguageModelConfig
+
     path = os.fspath(source)
     local = os.path.exists(path)
+    config = kwargs.get("config")
+    if config is not None and not isinstance(
+        config, (PreTrainedConfig, str, os.PathLike)
+    ):
+        raise TypeError(
+            "config must be a configuration, a path or an identifier, got "
+            f"{type(config).__name__}"
+        )
     file_options = {key: kwargs[key] for key in FILE_OPTIONS if key in kwargs}
     requested = file_options.get("revision")
-    revision = requested if local else _resolve_revision(path, file_options)
-    if revision is not None:
+    revision: str | None = requested
+    if not local:
+        try:
+            revision = _resolve_revision(path, file_options)
+        except Exception:
+            if preset is not None:
+                raise
+            # Nothing is read at an unresolved revision: transformers reads
+            # the checkpoint as it would without DLMKit (and reports why).
+            return None
         file_options["revision"] = revision
+    if _is_adapter(path, file_options):
+        if preset is not None:
+            raise TypeError(
+                f"{path} is a PEFT adapter; preset applies to a publisher's "
+                "checkpoint itself, and reading a publisher's checkpoint as the "
+                "base model of an adapter is not supported: load the base with "
+                "from_pretrained(..., preset=...) and the adapter with peft"
+            )
+        return None
     try:
         raw, _ = PreTrainedConfig.get_config_dict(path, **file_options)
     except OSError:
-        # No readable config.json: transformers' own loading decides (a
-        # configuration may be passed, and it reports a missing file itself).
         if preset is not None:
             raise
         return None
     model_type = raw.get("model_type")
-    if model_type is None or model_type == own_model_type:
+    if model_type == own_model_type:
         if preset is not None:
             raise TypeError(
-                f"preset applies to publishers' checkpoints, and {path} is not one "
-                f"(model_type {model_type!r}); a DLMKit checkpoint holds its "
-                "method: load it and use model.swap(...) or set "
-                "model.config.sampler"
+                f"preset applies to publishers' checkpoints, and {path} is a DLMKit "
+                "checkpoint, which holds its method: load it and use "
+                "model.swap(...) or set model.config.sampler"
             )
         return None
-    fmt = _recognise(raw, path, preset)
+    if isinstance(preset, str):
+        fmt = _format_of_preset(preset, raw)
+    elif model_type is None or (
+        config is not None and not any(f.matches(raw) for f in published_formats())
+    ):
+        # Left to transformers as without DLMKit: no model_type, or a
+        # configuration given for a checkpoint of no published format.
+        if preset is not None:
+            raise ValueError(
+                f"{path}: config.json is of no published format "
+                f"(model_type {model_type!r}); a preset function needs one: "
+                "pass a preset's name to choose the format"
+            )
+        return None
+    else:
+        fmt = _recognise(raw, path)
     if "key_mapping" in kwargs:
         raise TypeError(
-            f"{path} is a published {fmt.name} checkpoint, whose key_mapping is "
-            "the format's; do not pass key_mapping"
+            f"{path} is read as a published {fmt.name} checkpoint, whose "
+            "key_mapping is the format's; do not pass key_mapping"
         )
-    network = fmt.network_config(raw)
-    config = kwargs.get("config")
+    try:
+        network = fmt.network_config(raw)
+    except ValueError as error:
+        if isinstance(preset, str) and not fmt.matches(raw):
+            raise ValueError(
+                f"{path} was read as the published {fmt.name} format, chosen by "
+                f"preset {preset!r} (its config.json has model_type "
+                f"{model_type!r} and architectures {raw.get('architectures')!r}): "
+                f"{error}"
+            ) from error
+        raise
     checkpoint = None if local else _checkpoint_of(fmt, path)
+    options = dict(kwargs)
     method: Method
     name: str | None
     if config is not None:
-        from dlmkit.models.diffusion_language_model import (
-            DiffusionLanguageModelConfig,
-        )
-
-        if not isinstance(config, DiffusionLanguageModelConfig):
-            raise TypeError(
-                f"config must be a DiffusionLanguageModelConfig, got "
-                f"{type(config).__name__}"
-            )
         method, name = "config", None
     else:
         if preset is not None:
@@ -363,10 +514,38 @@ def plan(
         else:
             method, name = "format_default", fmt.default_preset
             build = fmt.presets[name]
-        config = build(network=network)
-    commit = getattr(revision, "resolved", None) if not local else None
+        built = build(network=network)
+        _check_preset_result(built, network, name or getattr(preset, "__name__", ""))
+        overrides = {
+            key: value
+            for key, value in kwargs.items()
+            if key not in FROM_PRETRAINED_OPTIONS
+        }
+        built, unused = DiffusionLanguageModelConfig.from_dict(
+            built.to_dict(), return_unused_kwargs=True, **overrides
+        )
+        for key in overrides:
+            if key not in unused:
+                del options[key]
+        options["config"] = built
+    options["key_mapping"] = {**fmt.key_mapping, **NETWORK_PREFIX}
+    if revision is not None:
+        options["revision"] = revision
+    options.setdefault("use_safetensors", True)
+    commit = None if local else getattr(revision, "resolved", None)
+    subfolder = kwargs.get("subfolder") or ""
+    variant = kwargs.get("variant")
+    checked_files = (
+        not subfolder
+        and variant is None
+        and kwargs.get("use_safetensors") is not False
+        and kwargs.get("gguf_file") is None
+    )
     verified = (
-        checkpoint is not None and commit is not None and commit == checkpoint.revision
+        checkpoint is not None
+        and commit is not None
+        and commit == checkpoint.revision
+        and checked_files
     )
     origin = CheckpointOrigin(
         format=fmt.name,
@@ -377,19 +556,50 @@ def plan(
         verified_name=checkpoint.name if verified and checkpoint else None,
         method=method,
         preset=name,
+        subfolder=subfolder,
+        variant=variant,
     )
-    return PublishedLoad(
-        fmt, config, {**fmt.key_mapping, **NETWORK_PREFIX}, revision, origin
-    )
+    return PublishedLoad(fmt, options, origin)
 
 
-def _recognise(
-    raw: Mapping[str, Any], source: str, preset: "str | Preset | None"
-) -> PublishedFormat:
+def _check_preset_result(built: object, network: PreTrainedConfig, name: str) -> None:
+    """A preset decides the method, never the network: refuse a result that is
+    not a composed model's configuration around the converted network."""
+    from dlmkit.models.diffusion_language_model import DiffusionLanguageModelConfig
+
+    if not isinstance(built, DiffusionLanguageModelConfig):
+        raise TypeError(
+            f"the preset {name!r} returned {type(built).__name__}, not a "
+            "DiffusionLanguageModelConfig"
+        )
+    got = built.network.to_dict() if built.network is not None else {}
+    expected = network.to_dict()
+    differing = sorted(
+        key for key in set(got) | set(expected) if got.get(key) != expected.get(key)
+    )
+    if differing:
+        raise ValueError(
+            f"the preset {name!r} changed the network configuration converted "
+            f"from the publisher's config.json (fields {differing}); a preset "
+            "chooses the method and must use the network it is given"
+        )
+
+
+def _format_of_preset(preset: str, raw: Mapping[str, Any]) -> PublishedFormat:
+    formats = published_formats()
+    owners = [fmt for fmt in formats if preset in fmt.presets]
+    if not owners:
+        raise ValueError(
+            f"no published format has the preset {preset!r}; the presets: "
+            + ", ".join(p for fmt in formats for p in fmt.presets)
+        )
+    del raw
+    return owners[0]
+
+
+def _recognise(raw: Mapping[str, Any], source: str) -> PublishedFormat:
     formats = published_formats()
     found = [fmt for fmt in formats if fmt.matches(raw)]
-    if len(found) > 1 and isinstance(preset, str):
-        found = [fmt for fmt in found if preset in fmt.presets] or found
     if len(found) == 1:
         return found[0]
     if found:
@@ -404,7 +614,9 @@ def _recognise(
         f"architectures {raw.get('architectures')!r}, which DLMKit does not read. "
         "DiffusionLanguageModel.from_pretrained reads DLMKit checkpoints "
         "(model_type 'dlmkit_diffusion_language_model') and the published "
-        f"formats: {'; '.join(fmt.describe() for fmt in formats)}"
+        f"formats: {'; '.join(fmt.describe() for fmt in formats)}; a checkpoint "
+        "of one of them whose model_type or architectures were changed is read "
+        "with preset= naming one of its presets"
     )
 
 
@@ -417,11 +629,6 @@ def _checkpoint_of(fmt: PublishedFormat, repository: str) -> KnownCheckpoint | N
 
 def _preset(fmt: PublishedFormat, preset: "str | Preset") -> tuple[str | None, Preset]:
     if isinstance(preset, str):
-        if preset not in fmt.presets:
-            raise ValueError(
-                f"the published format {fmt.name} has no preset {preset!r}; its "
-                f"presets: {', '.join(fmt.presets)}"
-            )
         return preset, fmt.presets[preset]
     for name, known in fmt.presets.items():
         if known is preset:

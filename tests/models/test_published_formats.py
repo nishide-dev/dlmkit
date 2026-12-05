@@ -4,8 +4,12 @@ precedence, the recorded origin and the strict tensor checks, on tiny
 checkpoints in each publisher's layout (no network: Hub repositories are
 read from a local Hub cache with ``local_files_only``)."""
 
+import copy
+import inspect
 import json
 import logging
+import pickle
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +22,7 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
 
+import dlmkit.models
 from dlmkit.models import (
     CheckpointOrigin,
     DiffusionLanguageModel,
@@ -29,6 +34,7 @@ from dlmkit.models import (
     diffucoder_config,
     dream_config,
     llada_config,
+    load_published,
 )
 from dlmkit.models import _published as published
 from dlmkit.models.dream import published as dream_published
@@ -265,7 +271,9 @@ def test_a_preset_function_of_its_own_is_recorded_without_a_name(
 
 def test_a_preset_the_format_does_not_have_is_refused(tmp_path: Path) -> None:
     _write(tmp_path, "llada")
-    with pytest.raises(ValueError, match="no preset 'diffucoder'"):
+    # The preset's name chooses its format (Dream's), whose conversion refuses
+    # a LLaDA configuration.
+    with pytest.raises(ValueError, match="dream format, chosen by preset 'diffucoder'"):
         DiffusionLanguageModel.from_pretrained(tmp_path, preset="diffucoder")
 
 
@@ -507,3 +515,285 @@ def test_a_saved_publisher_checkpoint_reads_back_without_its_origin(
 def test_a_new_model_has_no_origin() -> None:
     model = DiffusionLanguageModel(diffucoder_config(network=port_case._dream()))
     assert model.checkpoint_origin is None
+
+
+# --- what selects other files than the checked ones ------------------------------
+
+
+def test_a_subfolder_of_a_checked_repository_is_not_verified(tmp_path: Path) -> None:
+    folder = tmp_path / f"models--{DIFFUCODER.replace('/', '--')}"
+    _write(folder / "snapshots" / DIFFUCODER_REVISION / "sub", "dream")
+    (folder / "refs").mkdir(parents=True)
+    (folder / "refs" / "main").write_text(DIFFUCODER_REVISION)
+    model = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER, subfolder="sub", cache_dir=tmp_path, local_files_only=True
+    )
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert (origin.commit, origin.subfolder, origin.verified, origin.verified_name) == (
+        DIFFUCODER_REVISION,
+        "sub",
+        False,
+        None,
+    )
+
+
+def test_a_variant_of_a_checked_repository_is_not_verified(tmp_path: Path) -> None:
+    state, _ = _hub(tmp_path, DIFFUCODER, "dream", DIFFUCODER_REVISION)
+    snapshot = (
+        tmp_path / f"models--{DIFFUCODER.replace('/', '--')}" / "snapshots"
+    ) / DIFFUCODER_REVISION
+    save_file(state, snapshot / "model.fp16.safetensors")
+    model = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER, variant="fp16", cache_dir=tmp_path, local_files_only=True
+    )
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert (origin.variant, origin.verified, origin.verified_name) == (
+        "fp16",
+        False,
+        None,
+    )
+
+
+def test_a_checked_repository_read_without_safetensors_is_not_verified(
+    tmp_path: Path,
+) -> None:
+    state, _ = _hub(tmp_path, DIFFUCODER, "dream", DIFFUCODER_REVISION)
+    snapshot = (
+        tmp_path / f"models--{DIFFUCODER.replace('/', '--')}" / "snapshots"
+    ) / DIFFUCODER_REVISION
+    torch.save(state, snapshot / "pytorch_model.bin")
+    model = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER, use_safetensors=False, cache_dir=tmp_path, local_files_only=True
+    )
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert (origin.commit, origin.verified) == (DIFFUCODER_REVISION, False)
+
+
+# --- revision resolution -----------------------------------------------------------
+
+
+def _unreachable(*args: Any, **kwargs: Any) -> Any:
+    raise OSError("the Hub cannot be reached and nothing is cached")
+
+
+def test_an_unresolved_revision_leaves_the_checkpoint_to_transformers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import huggingface_hub
+
+    _hub(tmp_path, "GSAI-ML/LLaDA-8B-Instruct", "llada", OTHER_COMMIT)
+    monkeypatch.setattr(huggingface_hub, "resolve_revision", _unreachable)
+    # Nothing is read at an unresolved revision: transformers reads the
+    # publisher's config.json as its own, as it does without DLMKit.
+    with pytest.raises(ValueError, match="has no network"):
+        DiffusionLanguageModel.from_pretrained(
+            "GSAI-ML/LLaDA-8B-Instruct", cache_dir=tmp_path, local_files_only=True
+        )
+
+
+def test_an_unresolved_revision_is_raised_when_a_preset_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import huggingface_hub
+
+    _hub(tmp_path, DIFFUCODER, "dream", DIFFUCODER_REVISION)
+    monkeypatch.setattr(huggingface_hub, "resolve_revision", _unreachable)
+    with pytest.raises(OSError, match="cannot be reached"):
+        DiffusionLanguageModel.from_pretrained(
+            DIFFUCODER, preset="diffucoder", cache_dir=tmp_path, local_files_only=True
+        )
+
+
+def test_a_dlmkit_checkpoint_on_the_hub_loads_when_the_revision_is_unresolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import huggingface_hub
+
+    _write(tmp_path / "published", "dream")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path / "published")
+    folder = tmp_path / "cache" / "models--someone--saved"
+    model.save_pretrained(folder / "snapshots" / OTHER_COMMIT)
+    (folder / "refs").mkdir(parents=True)
+    (folder / "refs" / "main").write_text(OTHER_COMMIT)
+    monkeypatch.setattr(huggingface_hub, "resolve_revision", _unreachable)
+    reloaded = DiffusionLanguageModel.from_pretrained(
+        "someone/saved", cache_dir=tmp_path / "cache", local_files_only=True
+    )
+    assert reloaded.checkpoint_origin is None
+    for key, value in model.state_dict().items():
+        assert torch.equal(reloaded.state_dict()[key], value), key
+
+
+# --- config and keyword arguments, as transformers takes them ----------------------
+
+
+def test_a_config_path_is_read_as_the_composed_model_s_configuration(
+    tmp_path: Path,
+) -> None:
+    _, reference = _write(tmp_path / "published", "dream")
+    network = dream_published.dream_config_from_published(
+        json.loads((tmp_path / "published" / "config.json").read_text())
+    )
+    diffucoder_config(network=network).save_pretrained(tmp_path / "config")
+    model = DiffusionLanguageModel.from_pretrained(
+        tmp_path / "published", config=str(tmp_path / "config")
+    )
+    _same_network(model, reference)
+    assert model.config.sampler == to_config(DreamSampler(eps=1e-12))
+    assert model.checkpoint_origin is not None
+    assert model.checkpoint_origin.method == "config"
+
+
+def test_a_configuration_attribute_overrides_the_configuration(tmp_path: Path) -> None:
+    # Without a configuration object, transformers applies keyword arguments
+    # that name configuration attributes to the configuration.
+    _write(tmp_path, "dream")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path, output_attentions=True)
+    assert model.config.output_attentions is True
+    assert (
+        DiffusionLanguageModel.from_pretrained(tmp_path).config.output_attentions
+        is False
+    )
+    saved = tmp_path / "saved"
+    model.save_pretrained(saved)
+    plain = DiffusionLanguageModel.from_pretrained(saved, output_attentions=False)
+    assert plain.config.output_attentions is False
+
+
+def test_other_keyword_arguments_go_to_the_constructor_as_in_transformers(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "published", "dream")
+    with pytest.raises(TypeError, match="unexpected_argument"):
+        DiffusionLanguageModel.from_pretrained(
+            tmp_path / "published", unexpected_argument=1
+        )
+    model = DiffusionLanguageModel.from_pretrained(tmp_path / "published")
+    model.save_pretrained(tmp_path / "saved")
+    with pytest.raises(TypeError, match="unexpected_argument"):
+        DiffusionLanguageModel.from_pretrained(
+            tmp_path / "saved", unexpected_argument=1
+        )
+
+
+def test_a_configuration_object_takes_no_overrides_as_in_transformers(
+    tmp_path: Path,
+) -> None:
+    # With a configuration object, transformers passes the keyword arguments to
+    # the constructor.
+    _write(tmp_path, "dream")
+    network = dream_published.dream_config_from_published(
+        json.loads((tmp_path / "config.json").read_text())
+    )
+    with pytest.raises(TypeError, match="output_attentions"):
+        DiffusionLanguageModel.from_pretrained(
+            tmp_path, config=dream_config(network=network), output_attentions=True
+        )
+
+
+def test_a_dlmkit_configuration_for_another_config_json_loads_as_before(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "published", "dream")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path / "published")
+    model.save_pretrained(tmp_path / "saved")
+    (tmp_path / "saved" / "config.json").write_text(
+        json.dumps({"model_type": "something_else"})
+    )
+    reloaded = DiffusionLanguageModel.from_pretrained(
+        tmp_path / "saved", config=model.config
+    )
+    assert reloaded.checkpoint_origin is None
+    for key, value in model.state_dict().items():
+        assert torch.equal(reloaded.state_dict()[key], value), key
+
+
+# --- a preset decides the method, not the network -----------------------------------
+
+
+def test_a_preset_function_must_return_a_composed_configuration(tmp_path: Path) -> None:
+    _write(tmp_path, "dream")
+
+    def wrong(*, network: Any) -> Any:
+        return network
+
+    with pytest.raises(TypeError, match="DiffusionLanguageModelConfig"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, preset=wrong)
+
+
+def test_a_preset_function_may_not_change_the_network(tmp_path: Path) -> None:
+    _write(tmp_path, "dream")
+
+    def other_rope(*, network: Any) -> Any:
+        changed = copy.deepcopy(network)
+        changed.rms_norm_eps = network.rms_norm_eps * 10
+        return dream_config(network=changed)
+
+    with pytest.raises(ValueError, match="rms_norm_eps"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, preset=other_rope)
+
+
+# --- an explicit format wins over recognition ---------------------------------------
+
+
+@pytest.mark.parametrize("change", ["missing", "changed"])
+def test_a_named_format_reads_a_checkpoint_with_other_architectures(
+    tmp_path: Path, change: str
+) -> None:
+    _, reference = _write(tmp_path, "llada")
+    raw = json.loads((tmp_path / "config.json").read_text())
+    if change == "missing":
+        del raw["architectures"]
+    else:
+        raw["architectures"] = ["MyLLaDA"]
+    (tmp_path / "config.json").write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="preset="):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+    by_preset = DiffusionLanguageModel.from_pretrained(tmp_path, preset="llada")
+    _same_network(by_preset, reference)
+    by_name = load_published("llada-8b-instruct", tmp_path)
+    _same_network(by_name, reference)
+
+
+# --- the listed formats are those in the tree ----------------------------------------
+
+
+def test_every_published_module_is_listed() -> None:
+    root = Path(dlmkit.models.__file__).parent
+    present = sorted(
+        "dlmkit.models." + path.parent.name + ".published"
+        for path in root.glob("*/published.py")
+    )
+    assert sorted(dlmkit.models._PUBLISHED_FORMATS) == present
+
+
+# --- the origin through copies and swaps ---------------------------------------------
+
+
+def test_the_origin_survives_copies_pickling_and_swaps(tmp_path: Path) -> None:
+    _write(tmp_path, "dream")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path)
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert copy.deepcopy(model).checkpoint_origin == origin
+    assert pickle.loads(pickle.dumps(model)).checkpoint_origin == origin
+    model.swap(objective=MDLMObjective(UniformTimeSampler(eps=1e-2)))
+    assert model.checkpoint_origin is origin
+
+
+def test_the_options_transformers_consumes_are_left_to_it() -> None:
+    # The keyword arguments transformers' from_pretrained takes for itself are
+    # not applied to the configuration (an upgrade that adds one fails here).
+    from transformers import PreTrainedModel
+
+    source = inspect.getsource(PreTrainedModel.from_pretrained)
+    popped = set(re.findall(r'kwargs\.pop\("(\w+)"', source))
+    named = set(inspect.signature(PreTrainedModel.from_pretrained).parameters) - {
+        "pretrained_model_name_or_path",
+        "model_args",
+        "kwargs",
+    }
+    assert popped | named <= published.FROM_PRETRAINED_OPTIONS
