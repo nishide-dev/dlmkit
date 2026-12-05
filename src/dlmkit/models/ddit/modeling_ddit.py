@@ -219,8 +219,9 @@ class DDiTBackbone(nn.Module):
         position_ids: Tensor | None = None,
     ) -> Tensor:
         if not self.time_conditioning:
-            # The time is replaced by 0 per row (a time per position too).
-            t = t.new_zeros(h.shape[0])
+            # The time is replaced by 0 per row; a time per position by 0 per
+            # row too, since the network does not read it.
+            t = torch.zeros_like(t) if t.dim() == 1 else t.new_zeros(h.shape[0])
         # SiLU before every adaLN regression, as in DiT; computed once and shared.
         cond = F.silu(self.sigma_map(t))
         if position_ids is None:

@@ -172,11 +172,14 @@ class BackboneNetwork(DiffusionNetwork):
         """Embed or project ``state``, run the backbone and project out.
 
         ``mask`` is a ``[B, L]`` validity mask or a ``[B, 1, L, L]`` structured
-        mask (booleans), and ``position_ids`` ``[B, L]`` or ``None``; both are
-        passed to the backbone as they are.
+        mask (booleans), and ``position_ids`` ``[B, L]`` or ``None``. The
+        backbone is called as ``backbone(h, time, mask)`` without position
+        ids, as before they existed (so a backbone written for that call keeps
+        working), and as ``backbone(h, time, mask, position_ids)`` with them.
         """
+        extra = () if position_ids is None else (position_ids,)
         if self.reads_tokens:
             h = self.embedding(state)
-            return self.head(self.backbone(h, time, mask, position_ids))
+            return self.head(self.backbone(h, time, mask, *extra))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
-        return self.out_proj(self.backbone(h, time, mask, position_ids))
+        return self.out_proj(self.backbone(h, time, mask, *extra))

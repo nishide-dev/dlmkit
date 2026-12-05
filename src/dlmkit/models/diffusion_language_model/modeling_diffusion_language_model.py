@@ -28,7 +28,7 @@ from dlmkit.protocols import (
     unsatisfied,
 )
 from dlmkit.registry import from_config, to_config
-from dlmkit.types import DiffusionState, Prediction
+from dlmkit.types import DiffusionState, Prediction, _check_layout
 
 from .configuration_diffusion_language_model import (
     COMPONENTS,
@@ -91,6 +91,32 @@ def _total_noise(process: object, t: Tensor) -> tuple[Tensor, Tensor]:
 # same name.
 _LAYOUT_FIELDS = ("attention_structure", "position_ids")
 
+# The network arguments that predict fills itself; a network's `state_inputs`
+# may not map a state field to one of them, which would replace the checked
+# state, time, mask or positions.
+_RESERVED_NETWORK_ARGUMENTS = (
+    "input_ids",
+    "latents",
+    "timestep",
+    "attention_mask",
+    "position_ids",
+)
+
+
+def _check_state_inputs(network: nn.Module) -> None:
+    """Refuse a network whose ``state_inputs`` maps a field to an argument
+    that ``predict`` fills itself."""
+    taken = sorted(
+        set(getattr(network, "state_inputs", {})) & set(_RESERVED_NETWORK_ARGUMENTS)
+    )
+    if taken:
+        raise IncompatibleComponentsError(
+            f"{type(network).__name__}.state_inputs maps state fields to "
+            f"{', '.join(taken)}, which the model fills itself from the state "
+            f"({', '.join(_RESERVED_NETWORK_ARGUMENTS)}); name the network's "
+            "argument differently"
+        )
+
 
 def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
     """Refuse a state whose structure, position ids or time per position the
@@ -143,8 +169,11 @@ def check_assembly(
     ``vocab_size`` equals the process's and contains its ``mask_token_id``,
     and the network's ``embedding_dim`` equals the representation's; last,
     the network and the objective read and build the same ``state_type``
-    (when either has one); last, the capabilities the objective requires of
-    the network and the process (:func:`dlmkit.protocols.check_capabilities`).
+    (when either has one); that the network's ``state_inputs`` maps no field
+    to an argument the model fills itself (``input_ids``, ``latents``,
+    ``timestep``, ``attention_mask``, ``position_ids``); last, the
+    capabilities the objective requires of the network and the process
+    (:func:`dlmkit.protocols.check_capabilities`).
 
     Raises:
         IncompatibleComponentsError: If the parts do not fit.
@@ -209,6 +238,7 @@ def check_assembly(
             f"{type(objective).__name__} builds {objective_state.__name__}; they "
             "must be the same class"
         )
+    _check_state_inputs(network)
     check_capabilities(objective, network=network, process=process)
 
 
@@ -632,6 +662,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 f"{type(network).__name__} reads {state_type.__name__}, got "
                 f"{type(state).__name__}"
             )
+        # Also here, not only when the state is built: a subclass whose
+        # __post_init__ does not call the base's skips the check there.
+        _check_layout(state)
+        _check_state_inputs(network)
         _check_layout_capabilities(network, state)
         time = state.t
         if self.config.time_input == "total_noise":

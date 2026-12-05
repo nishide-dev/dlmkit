@@ -134,7 +134,8 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
                 own additive masks.
             latents: Not accepted (the network reads tokens).
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
-                integers, used as given (also with padding, where they replace
+                integers of at least 0 (the query scaling of Ministral 3 takes
+                their log), used as given (also with padding, where they replace
                 the count from each row's first valid token). ``None`` keeps
                 the network's own positions.
 
@@ -148,6 +149,10 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
         tokens = check_inputs(self, input_ids, latents)
         mask = checked_attention_mask(attention_mask, tokens.shape)
         positions = checked_position_ids(position_ids, tokens.shape)
+        if positions is not None and bool((positions < 0).any()):
+            # Ministral 3's query scaling takes the log of the position, which
+            # is not defined below 0.
+            raise ValueError("position_ids must be at least 0 for this network")
         if mask is not None and mask.dim() == 4:
             mask = self._structured_bias(mask)
         elif mask is not None and bool(mask.all()):

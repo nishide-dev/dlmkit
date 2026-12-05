@@ -14,12 +14,16 @@ from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
     DiffusionLanguageModel,
+    ELFModel,
     NemotronDiffusionModel,
     TransformerConfig,
     TransformerModel,
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
+)
+from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
+    check_assembly,
 )
 from dlmkit.types import DiffusionState
 from tests.models.ports.test_nemotron_diffusion import _config as _nemotron_config
@@ -309,3 +313,172 @@ def test_a_structured_mask_of_zeros_and_ones_is_read_as_booleans() -> None:
         _raw(network, tokens, attention_mask=allowed.long()),
         _raw(network, tokens, attention_mask=allowed),
     )
+
+
+# --- reserved network arguments, old backbones, subclass validation ------------
+
+
+@pytest.mark.parametrize(
+    "argument",
+    ["attention_mask", "position_ids", "timestep", "input_ids", "latents"],
+)
+def test_state_inputs_may_not_fill_an_argument_predict_fills(argument: str) -> None:
+    model = _model("ddit")
+    model.network.state_inputs = {argument: "total_noise"}  # ty: ignore[invalid-assignment] - the mapping the test refuses
+    state = DiffusionState(x=_tokens(), t=_times(), total_noise=torch.zeros(B))
+
+    with pytest.raises(IncompatibleComponentsError, match=argument):
+        model.predict(state)
+    with pytest.raises(IncompatibleComponentsError, match=argument):
+        check_assembly(
+            network=model.network,
+            representation=None,
+            process=model.process,
+            parameterization=model.parameterization,
+            objective=model.objective,
+            time_input="t",
+        )
+
+
+def test_no_built_in_network_maps_a_field_to_a_reserved_argument() -> None:
+    reserved = {"attention_mask", "position_ids", "timestep", "input_ids", "latents"}
+    for network in (DDiTModel, TransformerModel, NemotronDiffusionModel, ELFModel):
+        assert not reserved & set(network.state_inputs), network.__name__
+
+
+class _OldBackbone(torch.nn.Module):
+    """A backbone written for the three-argument call of 0.1."""
+
+    def __init__(self, inner: torch.nn.Module) -> None:
+        super().__init__()
+        self.inner = inner
+
+    def forward(self, h: Tensor, t: Tensor, attention_mask: Tensor | None) -> Tensor:
+        return self.inner(h, t, attention_mask)
+
+
+@pytest.mark.parametrize("continuous", [False, True])
+def test_a_backbone_with_the_old_signature_still_runs(continuous: bool) -> None:
+    config = DDiTConfig(
+        vocab_size=None if continuous else V,
+        embedding_dim=3 if continuous else None,
+        hidden_size=32,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+        dropout=0.0,
+    )
+    network = DDiTModel(config).eval()
+    _randomize(network)
+    inputs: dict[str, Tensor] = (
+        {"latents": torch.randn(B, L, 3)} if continuous else {"input_ids": _tokens()}
+    )
+    with torch.no_grad():
+        expected = network(timestep=_times(), **inputs).logits
+        network.backbone = _OldBackbone(network.backbone)
+        assert torch.equal(network(timestep=_times(), **inputs).logits, expected)
+
+
+class _StateWithOwnPostInit(DiffusionState):
+    def __post_init__(self) -> None:
+        pass  # does not call the base's check
+
+
+def test_predict_checks_the_layout_of_a_state_whose_subclass_skipped_it() -> None:
+    model = _model("ddit")
+    state = _StateWithOwnPostInit(
+        x=_tokens(), t=_times(), position_ids=torch.zeros(B, L - 1, dtype=torch.long)
+    )
+    with pytest.raises(ValueError, match="position_ids"):
+        model.predict(state)
+
+
+# --- positions: per row, repeated, out of range --------------------------------
+
+
+@pytest.mark.parametrize("name", list(NETWORKS))
+def test_each_row_may_have_its_own_positions(name: str) -> None:
+    network = NETWORKS[name]()
+    tokens = _tokens()
+    positions = torch.stack([torch.arange(L), torch.arange(L).flip(0) + 3])
+    together = _raw(network, tokens, position_ids=positions)
+    for row in range(B):
+        with torch.no_grad():
+            alone = network(
+                input_ids=tokens[row : row + 1],
+                timestep=_times()[row : row + 1],
+                position_ids=positions[row : row + 1],
+            ).logits
+        torch.testing.assert_close(together[row : row + 1], alone)
+
+
+@pytest.mark.parametrize("name", list(NETWORKS))
+@pytest.mark.parametrize("shift", [-5, 1000])
+def test_rotary_positions_take_any_integer_and_only_differences_matter(
+    name: str, shift: int
+) -> None:
+    # Every DLMKit network encodes positions with RoPE, which takes any
+    # integer (negative or beyond the training length) and whose attention
+    # depends only on position differences; there is no learned position
+    # table, which would bound the ids. The Nemotron-Labs-Diffusion port
+    # also scales its queries by the log of the position, so it refuses
+    # negative ids.
+    network = NETWORKS[name]()
+    tokens = _tokens()
+    if name == "nemotron" and shift < 0:
+        with pytest.raises(ValueError, match="at least 0"):
+            _raw(network, tokens, position_ids=torch.arange(L)[None] + shift)
+        return
+    plain = _raw(network, tokens)
+    shifted = _raw(network, tokens, position_ids=torch.arange(L)[None] + shift)
+    torch.testing.assert_close(shifted, plain, rtol=1e-4, atol=1e-4)
+
+
+# --- Nemotron's backends and its 4-D entry point -------------------------------
+
+
+def test_nemotron_under_eager_attention_agrees_with_sdpa_through_predict() -> None:
+    model = _model("nemotron")
+    state = DiffusionState(
+        x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
+    )
+    sdpa = _logits(model, state)
+    model.network.set_attn_implementation("eager")
+    torch.testing.assert_close(_logits(model, state), sdpa)
+
+
+def test_nemotron_refuses_a_structure_under_other_backends_through_predict() -> None:
+    model = _model("nemotron")
+    model.network.set_attn_implementation("flex_attention")
+    state = DiffusionState(
+        x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
+    )
+    with pytest.raises(ValueError, match="sdpa"):
+        model.predict(state)
+
+
+def test_nemotron_applies_a_caller_mask_as_an_independently_built_bias() -> None:
+    network = _nemotron()
+    tokens = _tokens()
+    allowed = _block_causal(L, BLOCK).expand(B, 1, L, L)
+    dtype = network.model.embed_tokens.weight.dtype
+    bias = torch.zeros(B, 1, L, L, dtype=dtype).masked_fill(
+        ~allowed, torch.finfo(dtype).min
+    )
+    with torch.no_grad():
+        through_port = network(input_ids=tokens, attention_mask=allowed).logits
+        by_hand = network.lm_head(
+            network.model(input_ids=tokens, attention_mask=bias).last_hidden_state
+        )
+    assert torch.equal(through_port, by_hand)
+
+
+def test_a_bf16_ddit_takes_a_structure_and_positions() -> None:
+    network = _ddit().to(torch.bfloat16)
+    out = _raw(
+        network,
+        _tokens(),
+        attention_mask=_block_causal(L, BLOCK).expand(B, 1, L, L),
+        position_ids=torch.arange(L)[None],
+    )
+    assert out.dtype == torch.bfloat16 and bool(out.isfinite().all())
