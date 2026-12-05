@@ -300,17 +300,23 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         commit the revision resolves to (``huggingface_hub.resolve_revision``;
         that commit is passed on, so the configuration and the weights come
         from it; when it cannot be resolved, nothing is read here and
-        transformers reads the checkpoint as it would without DLMKit):
+        transformers reads the checkpoint as it would without DLMKit; if that
+        fails, its error carries a note saying that DLMKit could not resolve
+        the revision, with the resolution error as its cause):
 
         - ``model_type`` ``"dlmkit_diffusion_language_model"`` (a model saved
           with ``save_pretrained``), a ``config.json`` without ``model_type``,
-          a PEFT adapter (transformers' adapter loading; a publisher's
-          checkpoint as an adapter's base model is not supported), or a
-          ``config`` given for a checkpoint of no published format:
-          transformers' own loading, unchanged.
+          a PEFT adapter directory, an explicit adapter selection
+          (``adapter_kwargs``, not inspected at all), or a ``config`` given for
+          a checkpoint of no published format: transformers' own loading,
+          unchanged. A publisher's checkpoint as an adapter's base model is not
+          supported.
         - A publisher's checkpoint, of the format a ``preset`` name belongs to
           (whatever its ``model_type`` and ``architectures``: a fine-tune
-          whose metadata changed is read this way), or else of the format whose
+          whose metadata changed is read this way; the one exception is a
+          checkpoint whose ``model_type`` is DLMKit's own, which holds its
+          method and for which ``preset`` raises ``TypeError``), or else of the
+          format whose
           ``model_type`` and ``architectures`` it has
           (``dlmkit.models._PUBLISHED_FORMATS``: LLaDA, Dream and DiffuCoder,
           Nemotron-Labs-Diffusion): the publisher's configuration becomes the
@@ -326,14 +332,20 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         The method of a publisher's checkpoint is, in this order of
         precedence: ``config`` (a ``DiffusionLanguageModelConfig``, or a path or
         identifier read as one, as transformers takes it), ``preset`` (a
-        preset's name, such as ``"diffucoder"``, or a function called with
-        ``network=`` that returns a ``DiffusionLanguageModelConfig`` around
-        that network unchanged: a preset decides the method, not the network),
+        preset's name, such as ``"diffucoder"``, or a function called with a
+        copy of the network configuration as ``network=`` that returns a
+        ``DiffusionLanguageModelConfig`` around that network unchanged: a
+        preset decides the method, not the network),
         the preset of a known repository (the repository passed is one of the
         format's known checkpoints, at any revision), or the format's default
-        preset. Without a configuration object, keyword arguments that name
-        configuration attributes are applied to the configuration and the
-        others go to the constructor, as transformers does. A publisher's
+        preset. For a publisher's checkpoint without ``config`` (or with a
+        configuration object), DLMKit passes a configuration object (built
+        from the preset, or the caller's), so the remaining keyword arguments
+        are treated as transformers treats them alongside a configuration
+        object: they go to the model's constructor, which refuses unknown
+        ones. A ``config`` path is passed to transformers as it is. To change
+        configuration attributes, pass ``config`` or set them after
+        loading. A publisher's
         files describe only the network, so the default is a guess, which is
         recorded. ``model.checkpoint_origin`` (also
         ``loading_info["checkpoint_origin"]``) is a
@@ -370,7 +382,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
 
         Raises:
             TypeError: If both ``config`` and ``preset`` are given, ``preset``
-                is given for a DLMKit checkpoint or a PEFT adapter,
+                is given for a DLMKit checkpoint, a PEFT adapter or with
+                ``adapter_kwargs``,
                 ``key_mapping`` for a publisher's checkpoint (the format sets
                 it), or a preset function returns something else than a
                 ``DiffusionLanguageModelConfig``.
@@ -380,7 +393,12 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 the network, an option of the publisher's configuration is not
                 implemented, or the tensors do not fit.
         """
-        from dlmkit.models._published import check_loading_info, log_origin, plan
+        from dlmkit.models._published import (
+            Unresolved,
+            check_loading_info,
+            log_origin,
+            plan,
+        )
 
         if preset is not None and kwargs.get("config") is not None:
             raise TypeError("give config or preset, not both")
@@ -394,10 +412,26 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             )
         elif preset is not None:
             raise TypeError("preset needs a checkpoint to read")
+        if isinstance(load, Unresolved):
+            unresolved, load = load, None
+        else:
+            unresolved = None
         options = dict(kwargs) if load is None else load.options
-        model, info = load_with_info(
-            super().from_pretrained, (pretrained_model_name_or_path, *args), options
-        )
+        try:
+            model, info = load_with_info(
+                super().from_pretrained, (pretrained_model_name_or_path, *args), options
+            )
+        except Exception as error:
+            if unresolved is not None:
+                error.add_note(
+                    f"DLMKit could not resolve the revision of {unresolved.source} "
+                    f"({type(unresolved.error).__name__}: {unresolved.error}), so it "
+                    "could not inspect whether it is a publisher's checkpoint; "
+                    "transformers read it as it would without DLMKit"
+                )
+                if error.__cause__ is None:
+                    error.__cause__ = unresolved.error
+            raise
         if load is not None:
             check_loading_info(load.origin.source, load.format.name, info)
         model._load_references(info["missing_keys"], hub_options(kwargs))

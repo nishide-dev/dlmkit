@@ -5,11 +5,9 @@ checkpoints in each publisher's layout (no network: Hub repositories are
 read from a local Hub cache with ``local_files_only``)."""
 
 import copy
-import inspect
 import json
 import logging
 import pickle
-import re
 import shutil
 import subprocess
 import sys
@@ -314,8 +312,11 @@ def test_a_preset_for_a_dlmkit_checkpoint_is_refused(tmp_path: Path) -> None:
     DiffusionLanguageModel.from_pretrained(tmp_path / "published").save_pretrained(
         tmp_path / "saved"
     )
-    with pytest.raises(TypeError, match="swap"):
-        DiffusionLanguageModel.from_pretrained(tmp_path / "saved", preset="dream")
+    # The one exception to a preset choosing its format: a DLMKit checkpoint
+    # holds its method.
+    for preset in ("dream", "llada", "diffucoder"):
+        with pytest.raises(TypeError, match=r"DLMKit checkpoint.*exception"):
+            DiffusionLanguageModel.from_pretrained(tmp_path / "saved", preset=preset)
 
 
 def test_a_key_mapping_for_a_published_checkpoint_is_refused(tmp_path: Path) -> None:
@@ -587,11 +588,16 @@ def test_an_unresolved_revision_leaves_the_checkpoint_to_transformers(
     _hub(tmp_path, "GSAI-ML/LLaDA-8B-Instruct", "llada", OTHER_COMMIT)
     monkeypatch.setattr(huggingface_hub, "resolve_revision", _unreachable)
     # Nothing is read at an unresolved revision: transformers reads the
-    # publisher's config.json as its own, as it does without DLMKit.
-    with pytest.raises(ValueError, match="has no network"):
+    # publisher's config.json as its own, as it does without DLMKit, and its
+    # error says why DLMKit did not inspect the checkpoint.
+    with pytest.raises(ValueError, match="has no network") as raised:
         DiffusionLanguageModel.from_pretrained(
             "GSAI-ML/LLaDA-8B-Instruct", cache_dir=tmp_path, local_files_only=True
         )
+    notes = " ".join(getattr(raised.value, "__notes__", []))
+    assert "could not resolve the revision of GSAI-ML/LLaDA-8B-Instruct" in notes
+    assert "cannot be reached" in notes
+    assert isinstance(raised.value.__cause__, OSError)
 
 
 def test_an_unresolved_revision_is_raised_when_a_preset_is_given(
@@ -647,20 +653,18 @@ def test_a_config_path_is_read_as_the_composed_model_s_configuration(
     assert model.checkpoint_origin.method == "config"
 
 
-def test_a_configuration_attribute_overrides_the_configuration(tmp_path: Path) -> None:
-    # Without a configuration object, transformers applies keyword arguments
-    # that name configuration attributes to the configuration.
+def test_keyword_arguments_go_to_the_constructor_for_a_publisher_checkpoint(
+    tmp_path: Path,
+) -> None:
+    # DLMKit passes a configuration object for a publisher's checkpoint, so
+    # transformers hands the remaining keyword arguments to the constructor;
+    # configuration attributes are changed with config= or after loading.
     _write(tmp_path, "dream")
-    model = DiffusionLanguageModel.from_pretrained(tmp_path, output_attentions=True)
+    with pytest.raises(TypeError, match="output_attentions"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, output_attentions=True)
+    model = DiffusionLanguageModel.from_pretrained(tmp_path)
+    model.config.output_attentions = True
     assert model.config.output_attentions is True
-    assert (
-        DiffusionLanguageModel.from_pretrained(tmp_path).config.output_attentions
-        is False
-    )
-    saved = tmp_path / "saved"
-    model.save_pretrained(saved)
-    plain = DiffusionLanguageModel.from_pretrained(saved, output_attentions=False)
-    assert plain.config.output_attentions is False
 
 
 def test_other_keyword_arguments_go_to_the_constructor_as_in_transformers(
@@ -784,16 +788,56 @@ def test_the_origin_survives_copies_pickling_and_swaps(tmp_path: Path) -> None:
     assert model.checkpoint_origin is origin
 
 
-def test_the_options_transformers_consumes_are_left_to_it() -> None:
-    # The keyword arguments transformers' from_pretrained takes for itself are
-    # not applied to the configuration (an upgrade that adds one fails here).
+def test_a_preset_function_that_mutates_its_network_in_place_is_refused(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "dream")
+
+    def in_place(*, network: Any) -> Any:
+        network.rms_norm_eps = network.rms_norm_eps * 10
+        return dream_config(network=network)
+
+    with pytest.raises(ValueError, match="rms_norm_eps"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, preset=in_place)
+
+
+@pytest.mark.parametrize(
+    "adapter_kwargs",
+    [{"revision": "main"}, {"_adapter_model_path": "somewhere/adapter_config.json"}],
+)
+def test_an_explicit_adapter_selection_reaches_transformers_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adapter_kwargs: dict[str, Any]
+) -> None:
     from transformers import PreTrainedModel
 
-    source = inspect.getsource(PreTrainedModel.from_pretrained)
-    popped = set(re.findall(r'kwargs\.pop\("(\w+)"', source))
-    named = set(inspect.signature(PreTrainedModel.from_pretrained).parameters) - {
-        "pretrained_model_name_or_path",
-        "model_args",
-        "kwargs",
-    }
-    assert popped | named <= published.FROM_PRETRAINED_OPTIONS
+    _write(tmp_path, "dream")
+    received: list[dict[str, Any]] = []
+
+    class Stop(Exception):
+        pass
+
+    def recording(cls: Any, *args: Any, **kwargs: Any) -> Any:
+        received.append(kwargs)
+        raise Stop
+
+    def no_inspection(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("config.json was inspected")
+
+    monkeypatch.setattr(PreTrainedModel, "from_pretrained", classmethod(recording))
+    monkeypatch.setattr(published.PreTrainedConfig, "get_config_dict", no_inspection)
+    monkeypatch.setattr(published, "_is_adapter", no_inspection)
+    with pytest.raises(Stop):
+        DiffusionLanguageModel.from_pretrained(
+            tmp_path, adapter_kwargs=adapter_kwargs, dtype=torch.float32
+        )
+    assert received == [
+        {
+            "adapter_kwargs": adapter_kwargs,
+            "dtype": torch.float32,
+            "output_loading_info": True,
+        }
+    ]
+    with pytest.raises(TypeError, match="adapter_kwargs"):
+        DiffusionLanguageModel.from_pretrained(
+            tmp_path, adapter_kwargs=adapter_kwargs, preset="dream"
+        )

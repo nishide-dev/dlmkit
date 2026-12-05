@@ -16,6 +16,7 @@ checkpoint that is not DLMKit's is read, so that ``import dlmkit.models`` does
 not import them.
 """
 
+import copy
 import importlib
 import logging
 import os
@@ -267,72 +268,6 @@ FILE_OPTIONS = (
 )
 
 
-# The keyword arguments that ``PreTrainedModel.from_pretrained`` consumes
-# itself (its named parameters and the options it takes out of ``**kwargs``
-# before reading the configuration, transformers 5.26
-# ``modeling_utils.py:3952-3967`` and ``:4198-4231``). When no configuration
-# object is given, transformers passes the others to
-# ``config_class.from_pretrained(..., return_unused_kwargs=True)``, which
-# applies those naming configuration attributes to the configuration and
-# returns the rest for the model's constructor (``modeling_utils.py:4331-4347``,
-# ``configuration_utils.py:1077-1118``). ``attn_implementation`` and
-# ``experts_implementation`` are also left to transformers, which reads them
-# from the keyword arguments after the configuration (``:4357-4361``).
-FROM_PRETRAINED_OPTIONS = frozenset(
-    {
-        "config",
-        "cache_dir",
-        "ignore_mismatched_sizes",
-        "force_download",
-        "local_files_only",
-        "token",
-        "revision",
-        "use_safetensors",
-        "weights_only",
-        "fusion_config",
-        "disable_mmap",
-        "state_dict",
-        "proxies",
-        "tqdm_class",
-        "output_loading_info",
-        "_from_pipeline",
-        "_from_auto",
-        "dtype",
-        "torch_dtype",
-        "device_map",
-        "max_memory",
-        "offload_folder",
-        "offload_buffers",
-        "quantization_config",
-        "subfolder",
-        "_commit_hash",
-        "variant",
-        "adapter_kwargs",
-        "adapter_name",
-        "generation_config",
-        "gguf_file",
-        "distributed_config",
-        "device_mesh",
-        "tp_plan",
-        "tp_size",
-        "trust_remote_code",
-        "allow_all_kernels",
-        "use_kernels",
-        "kernel_config",
-        "kernels_mode",
-        "key_mapping",
-        "mirror",
-        "_fast_init",
-        "low_cpu_mem_usage",
-        "from_tf",
-        "from_flax",
-        "offload_state_dict",
-        "attn_implementation",
-        "experts_implementation",
-    }
-)
-
-
 @dataclass(frozen=True)
 class PublishedLoad:
     """What ``from_pretrained`` passes to transformers for a publisher's
@@ -341,17 +276,25 @@ class PublishedLoad:
     Attributes:
         format: The published format.
         options: The keyword arguments for transformers' ``from_pretrained``:
-            the caller's, with the configuration (an object, or the caller's
-            path), the format's ``key_mapping``, the resolved revision and,
-            when no configuration was given, the configuration overrides
-            taken out (they are applied to the configuration, as transformers
-            applies them).
+            the caller's, with the configuration (the caller's object or path,
+            or the one built from the preset), the format's ``key_mapping`` and
+            the resolved revision.
         origin: The recorded origin.
     """
 
     format: PublishedFormat
     options: dict[str, Any]
     origin: CheckpointOrigin
+
+
+@dataclass(frozen=True)
+class Unresolved:
+    """The revision of a Hub source could not be resolved, so nothing was
+    inspected; transformers reads the checkpoint as it would without DLMKit,
+    and the error, if its loading fails, is explained with this cause."""
+
+    source: str
+    error: Exception
 
 
 def _resolve_revision(source: str, options: Mapping[str, Any]) -> str:
@@ -396,17 +339,21 @@ def plan(
     kwargs: dict[str, Any],
     preset: "str | Preset | None",
     own_model_type: str,
-) -> PublishedLoad | None:
-    """How to read ``source``: None when transformers reads it as it would
-    without DLMKit (a DLMKit checkpoint, a PEFT adapter, a configuration
-    given for a checkpoint that is not of a published format, a
-    ``config.json`` without ``model_type``, a Hub revision that cannot be
-    resolved), or the load of a publisher's checkpoint.
+) -> PublishedLoad | Unresolved | None:
+    """How to read ``source``: None or :class:`Unresolved` when transformers
+    reads it as it would without DLMKit (a DLMKit checkpoint, a PEFT adapter
+    directory, an explicit adapter selection with ``adapter_kwargs``, a
+    configuration given for a checkpoint that is not of a published format,
+    a ``config.json`` without ``model_type``; :class:`Unresolved` for a Hub
+    revision that cannot be resolved), or the load of a publisher's
+    checkpoint.
 
     A preset's name chooses its format: the checkpoint is then converted with
     that format whatever its ``model_type`` and ``architectures`` say (the
-    configuration conversion still refuses what the port does not implement).
-    Without one, the format is recognised from ``config.json``.
+    configuration conversion still refuses what the port does not implement),
+    with one exception: a checkpoint whose ``model_type`` is DLMKit's own
+    already holds its method, and ``preset`` is refused for it. Without a
+    preset, the format is recognised from ``config.json``.
 
     Raises:
         TypeError: For ``preset`` with a DLMKit checkpoint or a PEFT adapter,
@@ -417,7 +364,6 @@ def plan(
             configuration two formats claim, a preset no format has, or a
             preset function that does not return the converted network.
     """
-    from dlmkit.models.diffusion_language_model import DiffusionLanguageModelConfig
 
     path = os.fspath(source)
     local = os.path.exists(path)
@@ -429,18 +375,29 @@ def plan(
             "config must be a configuration, a path or an identifier, got "
             f"{type(config).__name__}"
         )
+    if kwargs.get("adapter_kwargs"):
+        # An explicit adapter selection: transformers selects the adapter and
+        # its base model; nothing is inspected here.
+        if preset is not None:
+            raise TypeError(
+                "preset applies to a publisher's checkpoint itself; with "
+                "adapter_kwargs, transformers selects an adapter and its base "
+                "model, and reading a publisher's checkpoint as the base model "
+                "of an adapter is not supported"
+            )
+        return None
     file_options = {key: kwargs[key] for key in FILE_OPTIONS if key in kwargs}
     requested = file_options.get("revision")
     revision: str | None = requested
     if not local:
         try:
             revision = _resolve_revision(path, file_options)
-        except Exception:
+        except Exception as error:
             if preset is not None:
                 raise
             # Nothing is read at an unresolved revision: transformers reads
-            # the checkpoint as it would without DLMKit (and reports why).
-            return None
+            # the checkpoint as it would without DLMKit.
+            return Unresolved(path, error)
         file_options["revision"] = revision
     if _is_adapter(path, file_options):
         if preset is not None:
@@ -461,8 +418,9 @@ def plan(
     if model_type == own_model_type:
         if preset is not None:
             raise TypeError(
-                f"preset applies to publishers' checkpoints, and {path} is a DLMKit "
-                "checkpoint, which holds its method: load it and use "
+                f"{path} is a DLMKit checkpoint (model_type {own_model_type!r}), "
+                "which holds its method, so preset is refused for it (the one "
+                "exception to a preset choosing the format): load it and use "
                 "model.swap(...) or set model.config.sampler"
             )
         return None
@@ -514,19 +472,11 @@ def plan(
         else:
             method, name = "format_default", fmt.default_preset
             build = fmt.presets[name]
-        built = build(network=network)
-        _check_preset_result(built, network, name or getattr(preset, "__name__", ""))
-        overrides = {
-            key: value
-            for key, value in kwargs.items()
-            if key not in FROM_PRETRAINED_OPTIONS
-        }
-        built, unused = DiffusionLanguageModelConfig.from_dict(
-            built.to_dict(), return_unused_kwargs=True, **overrides
-        )
-        for key in overrides:
-            if key not in unused:
-                del options[key]
+        # The preset receives a copy, and its result is compared with the
+        # network as converted, before the call.
+        converted = network.to_dict()
+        built = build(network=copy.deepcopy(network))
+        _check_preset_result(built, converted, name or getattr(preset, "__name__", ""))
         options["config"] = built
     options["key_mapping"] = {**fmt.key_mapping, **NETWORK_PREFIX}
     if revision is not None:
@@ -562,7 +512,7 @@ def plan(
     return PublishedLoad(fmt, options, origin)
 
 
-def _check_preset_result(built: object, network: PreTrainedConfig, name: str) -> None:
+def _check_preset_result(built: object, expected: dict[str, Any], name: str) -> None:
     """A preset decides the method, never the network: refuse a result that is
     not a composed model's configuration around the converted network."""
     from dlmkit.models.diffusion_language_model import DiffusionLanguageModelConfig
@@ -573,7 +523,6 @@ def _check_preset_result(built: object, network: PreTrainedConfig, name: str) ->
             "DiffusionLanguageModelConfig"
         )
     got = built.network.to_dict() if built.network is not None else {}
-    expected = network.to_dict()
     differing = sorted(
         key for key in set(got) | set(expected) if got.get(key) != expected.get(key)
     )
