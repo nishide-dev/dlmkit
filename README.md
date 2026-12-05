@@ -639,9 +639,11 @@ hardware, software versions, results and what is not verified.
   Nemotron-Labs-Diffusion's generation routines (block decoding with a
   causal prefix cache, self-speculation and its LoRA adapter) and its joint
   autoregressive and block-diffusion training loss are not implemented.
-  Dream's context-adaptive noise rescheduling (CART) is not implemented, and
-  the presets' objective normalises per target token of the batch, not per
-  sequence by answer length as LLaDA's supervised fine-tuning does.
+  Dream's context-adaptive noise rescheduling (CART) is not implemented: the
+  paper does not determine it (the geometric distribution and its parameter,
+  the loss normalisation). The presets' objective normalises per target
+  token of the batch; LLaDA's supervised fine-tuning normalisation (per
+  sequence by response length) is `MDLMObjective(normalization="sequence")`.
 
 ## Documentation
 
