@@ -22,10 +22,9 @@ from dlmkit.models import (
     load_published,
     nemotron_diffusion_config,
 )
-from dlmkit.models.conversion import (
+from dlmkit.models.conversion import PORTS, load_published_causal_lm
+from dlmkit.models.nemotron_diffusion.published import (
     NEMOTRON_DIFFUSION_KEY_MAPPING,
-    PORTS,
-    load_published_causal_lm,
     nemotron_diffusion_causal_lm_config,
     nemotron_diffusion_config_from_published,
 )

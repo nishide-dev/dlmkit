@@ -22,18 +22,20 @@ from typing import Any, Literal, cast, overload
 import torch
 from safetensors.torch import load_file
 from torch import Tensor
-from transformers import Ministral3Config, Ministral3ForCausalLM, PreTrainedConfig
+from transformers import Ministral3ForCausalLM, PreTrainedConfig
 
+from dlmkit.models._published import (
+    FILE_OPTIONS,
+    NETWORK_PREFIX,
+    check_loading_info,
+    known_checkpoint,
+    published_formats,
+)
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
 )
-from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.elf.modeling_elf import ELFRepresentation
-from dlmkit.models.llada.configuration_llada import LLaDAConfig
-from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
-    NemotronDiffusionConfig,
-)
 
 _LEGACY_PREFIXES = {"denoiser.": "network.", "representation.": "representation."}
 
@@ -236,473 +238,22 @@ PUBLISHED: dict[str, _Published] = {
 
 
 # --- the published models that DLMKit ports -------------------------------------
-
-_LLADA_BLOCK = r"^model\.transformer\.blocks\.(\d+)\."
-# The parts of a published LLaDA block and their names in the port's block.
-_LLADA_BLOCK_PARTS = {
-    "q_proj": "self_attn.q_proj",
-    "k_proj": "self_attn.k_proj",
-    "v_proj": "self_attn.v_proj",
-    "attn_out": "self_attn.o_proj",
-    "attn_norm": "input_layernorm",
-    "ff_norm": "post_attention_layernorm",
-    "ff_proj": "mlp.gate_proj",
-    "up_proj": "mlp.up_proj",
-    "ff_out": "mlp.down_proj",
-}
-LLADA_KEY_MAPPING: dict[str, str] = {
-    r"^model\.transformer\.wte\.": "model.embed_tokens.",
-    r"^model\.transformer\.ln_f\.": "model.norm.",
-    r"^model\.transformer\.ff_out\.": "lm_head.",
-    **{
-        _LLADA_BLOCK + part + r"\.": r"model.layers.\1." + target + "."
-        for part, target in _LLADA_BLOCK_PARTS.items()
-    },
-}
-"""The names of the published LLaDA checkpoint (as regular expressions) and
-their names in :class:`~dlmkit.models.LLaDAModel`, for
-``from_pretrained(..., key_mapping=...)``. The published Dream checkpoint has
-the names of :class:`~dlmkit.models.DreamModel` and needs none."""
-
-DREAM_KEY_MAPPING: dict[str, str] = {}
-"""The renaming of the published Dream checkpoint: none."""
-
-NEMOTRON_DIFFUSION_KEY_MAPPING: dict[str, str] = {
-    r"^encoder\.": "model.",
-    r"^diffusion_head\.": "lm_head.",
-}
-"""The names of the published Nemotron-Labs-Diffusion checkpoints (as
-regular expressions) and their names in
-:class:`~dlmkit.models.NemotronDiffusionModel`, which are also those of
-transformers' ``Ministral3ForCausalLM``: the backbone ``encoder`` becomes
-``model`` and the output layer ``diffusion_head`` becomes ``lm_head``; the
-names inside the backbone are transformers' Ministral3 names already."""
-
-
-def _check_published(
-    config: Mapping[str, Any],
-    read: frozenset[str],
-    refused: Mapping[str, object],
-    ignored: frozenset[str],
-) -> None:
-    """Refuse a published configuration with a field that is neither read,
-    nor at the value the port implements, nor known to be irrelevant."""
-    for key, expected in refused.items():
-        value = config.get(key, expected)
-        if value != expected:
-            raise ValueError(
-                f"the published configuration has {key} = {value!r}; the port "
-                f"implements only {expected!r}"
-            )
-    unknown = sorted(set(config) - read - set(refused) - ignored)
-    if unknown:
-        raise ValueError(
-            f"the published configuration has fields the port does not know: "
-            f"{unknown}; they may change the network"
-        )
-
-
-_LLADA_READ = frozenset(
-    {
-        "d_model",
-        "embedding_size",
-        "vocab_size",
-        "mlp_hidden_size",
-        "mlp_ratio",
-        "n_layers",
-        "n_heads",
-        "n_kv_heads",
-        "rms_norm_eps",
-        "rope_theta",
-        "max_sequence_length",
-        "mask_token_id",
-        "rope_full_precision",
-        "init_std",
-        "pad_token_id",
-        "eos_token_id",
-    }
-)
-_LLADA_REFUSED: dict[str, object] = {
-    "activation_type": "silu",
-    "alibi": False,
-    "attention_layer_norm": False,
-    "block_type": "llama",
-    "block_group_size": 1,
-    "include_bias": False,
-    "include_qkv_bias": False,
-    "input_emb_norm": False,
-    "layer_norm_type": "rms",
-    "layer_norm_with_affine": True,
-    "bias_for_layer_norm": False,
-    "multi_query_attention": None,
-    "rope": True,
-    "scale_logits": False,
-    "weight_tying": False,
-    "attention_dropout": 0.0,
-    "residual_dropout": 0.0,
-    "embedding_dropout": 0.0,
-    "clip_qkv": None,
-    # Also where the publishers' network builds its rotary table: on the
-    # CPU for "meta", which the port reproduces.
-    "init_device": "meta",
-}
-_LLADA_IGNORED = frozenset(
-    {
-        # Not part of the network.
-        "_name_or_path",
-        "architectures",
-        "auto_map",
-        "model_type",
-        "transformers_version",
-        # Without effect when ALiBi or the attention normalisation is off,
-        # which the refused fields require.
-        "alibi_bias_max",
-        "attention_layer_norm_with_affine",
-        # Initialisation of fresh weights, irrelevant to loaded ones
-        # (init_std is read as initializer_range).
-        "init_cutoff_factor",
-        "init_fn",
-        # The publishers' training precision; the dtype is chosen at loading.
-        "precision",
-        # A kernel library of the publishers' network, not its function.
-        "flash_attention",
-        # The publishers' network has no cache either.
-        "use_cache",
-    }
-)
-
-
-def llada_config_from_published(config: Mapping[str, Any]) -> LLaDAConfig:
-    """The :class:`~dlmkit.models.LLaDAConfig` of a published LLaDA
-    ``config.json`` (read as a dict).
-
-    Every field is accounted for:
-
-    - read: ``d_model``, ``embedding_size`` (else ``vocab_size``),
-      ``mlp_hidden_size`` (else ``mlp_ratio`` times ``d_model``),
-      ``n_layers``, ``n_heads``, ``n_kv_heads``, ``rms_norm_eps``,
-      ``rope_theta``, ``max_sequence_length``, ``mask_token_id``,
-      ``rope_full_precision``, ``init_std``, ``pad_token_id``,
-      ``eos_token_id``;
-    - checked, and refused unless at the value of the published LLaDA-8B
-      models, which the port implements: ``activation_type`` ("silu"),
-      ``alibi``, ``attention_layer_norm``, ``include_bias``,
-      ``include_qkv_bias``, ``input_emb_norm``, ``bias_for_layer_norm``,
-      ``scale_logits``, ``weight_tying`` (False), ``block_type`` ("llama"),
-      ``block_group_size`` (1), ``layer_norm_type`` ("rms"),
-      ``layer_norm_with_affine``, ``rope`` (True), ``multi_query_attention``,
-      ``clip_qkv`` (None), ``init_device`` ("meta", which also makes the
-      publishers' network build its rotary table on the CPU, as the port
-      does), and the dropout rates ``attention_dropout``,
-      ``residual_dropout``, ``embedding_dropout`` (0.0; the port has no
-      dropout);
-    - ignored, as irrelevant to the network: ``_name_or_path``,
-      ``architectures``, ``auto_map``, ``model_type``,
-      ``transformers_version`` (not part of the network), ``alibi_bias_max``
-      and ``attention_layer_norm_with_affine`` (without effect when ALiBi and
-      the attention normalisation are off), ``init_cutoff_factor``,
-      ``init_fn`` (initialisation of fresh weights),
-      ``precision`` (the training precision; the dtype is chosen at
-      loading), ``flash_attention`` (a kernel library of the publishers'
-      network), ``use_cache`` (neither network has a cache).
-
-    Any other field is refused, since it may change the network.
-
-    Raises:
-        ValueError: If a checked field has another value, or a field is
-            unknown.
-    """
-    _check_published(config, _LLADA_READ, _LLADA_REFUSED, _LLADA_IGNORED)
-    d_model = config["d_model"]
-    intermediate = config.get("mlp_hidden_size") or config["mlp_ratio"] * d_model
-    return LLaDAConfig(
-        vocab_size=config.get("embedding_size") or config["vocab_size"],
-        hidden_size=d_model,
-        intermediate_size=intermediate,
-        num_hidden_layers=config["n_layers"],
-        num_attention_heads=config["n_heads"],
-        num_key_value_heads=config.get("n_kv_heads"),
-        rms_norm_eps=config["rms_norm_eps"],
-        rope_theta=config["rope_theta"],
-        max_position_embeddings=config["max_sequence_length"],
-        mask_token_id=config["mask_token_id"],
-        rope_full_precision=config.get("rope_full_precision", True),
-        initializer_range=config.get("init_std", 0.02),
-        pad_token_id=config.get("pad_token_id"),
-        eos_token_id=config.get("eos_token_id"),
-    )
-
-
-_DREAM_READ = frozenset(
-    {
-        "vocab_size",
-        "hidden_size",
-        "intermediate_size",
-        "num_hidden_layers",
-        "num_attention_heads",
-        "num_key_value_heads",
-        "hidden_act",
-        "max_position_embeddings",
-        "max_window_layers",
-        "rms_norm_eps",
-        "rope_theta",
-        "attention_dropout",
-        "initializer_range",
-        "mask_token_id",
-        "pad_token_id",
-        "bos_token_id",
-        "eos_token_id",
-    }
-)
-_DREAM_REFUSED: dict[str, object] = {
-    "use_sliding_window": False,
-    "rope_scaling": None,
-    "use_mrope": False,
-    "tie_word_embeddings": False,
-}
-_DREAM_IGNORED = frozenset(
-    {
-        # Not part of the network.
-        "_name_or_path",
-        "architectures",
-        "auto_map",
-        "model_type",
-        "transformers_version",
-        # The distributed precision; the dtype is chosen at loading.
-        "torch_dtype",
-        # The port runs without a cache (a training and denoising network).
-        "use_cache",
-        # Without effect when use_sliding_window is off, which is required.
-        "sliding_window",
-    }
-)
-
-
-def dream_config_from_published(config: Mapping[str, Any]) -> DreamConfig:
-    """The :class:`~dlmkit.models.DreamConfig` of a published Dream
-    ``config.json`` (read as a dict).
-
-    Every field is accounted for:
-
-    - read: ``vocab_size``, ``hidden_size``, ``intermediate_size``,
-      ``num_hidden_layers``, ``num_attention_heads``,
-      ``num_key_value_heads``, ``hidden_act``, ``max_position_embeddings``,
-      ``max_window_layers``, ``rms_norm_eps``, ``rope_theta``,
-      ``attention_dropout`` (implemented by transformers' Qwen2),
-      ``initializer_range``, ``mask_token_id``, ``pad_token_id``,
-      ``bos_token_id``, ``eos_token_id``;
-    - checked, and refused unless at the published Dream-7B value:
-      ``use_sliding_window``, ``use_mrope``, ``tie_word_embeddings`` (False),
-      ``rope_scaling`` (None);
-    - ignored, as irrelevant to the network: ``_name_or_path``,
-      ``architectures``, ``auto_map``, ``model_type``,
-      ``transformers_version`` (not part of the network), ``torch_dtype``
-      (the dtype is chosen at loading), ``use_cache`` (the port runs without
-      a cache), ``sliding_window`` (without effect when
-      ``use_sliding_window`` is off).
-
-    Any other field is refused, since it may change the network.
-
-    Raises:
-        ValueError: If a checked field has another value, or a field is
-            unknown.
-    """
-    _check_published(config, _DREAM_READ, _DREAM_REFUSED, _DREAM_IGNORED)
-    return DreamConfig(
-        vocab_size=config["vocab_size"],
-        hidden_size=config["hidden_size"],
-        intermediate_size=config["intermediate_size"],
-        num_hidden_layers=config["num_hidden_layers"],
-        num_attention_heads=config["num_attention_heads"],
-        num_key_value_heads=config["num_key_value_heads"],
-        hidden_act=config["hidden_act"],
-        max_position_embeddings=config["max_position_embeddings"],
-        max_window_layers=config.get("max_window_layers", 28),
-        rms_norm_eps=config["rms_norm_eps"],
-        rope_parameters={"rope_type": "default", "rope_theta": config["rope_theta"]},
-        attention_dropout=config.get("attention_dropout", 0.0),
-        initializer_range=config.get("initializer_range", 0.02),
-        mask_token_id=config["mask_token_id"],
-        pad_token_id=config.get("pad_token_id"),
-        bos_token_id=config.get("bos_token_id"),
-        eos_token_id=config.get("eos_token_id"),
-    )
-
-
-_NEMOTRON_DIFFUSION_READ = frozenset(
-    {
-        "vocab_size",
-        "hidden_size",
-        "intermediate_size",
-        "num_hidden_layers",
-        "num_attention_heads",
-        "num_key_value_heads",
-        "head_dim",
-        "hidden_act",
-        "max_position_embeddings",
-        "rms_norm_eps",
-        "rope_parameters",
-        "attention_dropout",
-        "initializer_range",
-        "mask_token_id",
-        "pad_token_id",
-        "bos_token_id",
-        "eos_token_id",
-    }
-)
-_NEMOTRON_DIFFUSION_REFUSED: dict[str, object] = {
-    # The other paradigms change the network call: "block_diff" attends with
-    # the two-stream block mask of training, "autoregressive" causally.
-    "dlm_paradigm": "bidirectional",
-    "attention_bias": False,
-    "mlp_bias": False,
-    "sliding_window": None,
-    "tie_word_embeddings": False,
-}
-_NEMOTRON_DIFFUSION_IGNORED = frozenset(
-    {
-        # Not part of the network.
-        "_name_or_path",
-        "architectures",
-        "auto_map",
-        "model_type",
-        "transformers_version",
-        # The distributed precision; the dtype is chosen at loading.
-        "torch_dtype",
-        # The attention implementation is chosen at loading.
-        "attn_implementation",
-        # The port runs without a cache (a training and denoising network).
-        "use_cache",
-        # The publishers' training (loss weights, the block length of the
-        # block-diffusion training, per-rank mask ratios); the block length
-        # of their decoding is an argument of their routine.
-        "ar_loss_weight",
-        "dlm_loss_weight",
-        "block_size",
-        "dp_varying_mask_ratio",
-    }
-)
-
-
-def nemotron_diffusion_config_from_published(
-    config: Mapping[str, Any],
-) -> NemotronDiffusionConfig:
-    """The :class:`~dlmkit.models.NemotronDiffusionConfig` of a published
-    Nemotron-Labs-Diffusion ``config.json`` (read as a dict).
-
-    Every field is accounted for:
-
-    - read: ``vocab_size``, ``hidden_size``, ``intermediate_size``,
-      ``num_hidden_layers``, ``num_attention_heads``,
-      ``num_key_value_heads``, ``head_dim``, ``hidden_act``,
-      ``max_position_embeddings``, ``rms_norm_eps``, ``rope_parameters``
-      (YaRN and the Llama 4 query scaling, implemented by transformers'
-      Ministral3), ``attention_dropout``, ``initializer_range``,
-      ``mask_token_id``, ``pad_token_id`` (None when absent, as in the
-      published files), ``bos_token_id``, ``eos_token_id``;
-    - checked, and refused unless at the published value:
-      ``dlm_paradigm`` ("bidirectional"; "block_diff" attends with the
-      two-stream mask of training and "autoregressive" causally),
-      ``attention_bias``, ``mlp_bias``, ``tie_word_embeddings`` (False),
-      ``sliding_window`` (None);
-    - ignored, as irrelevant to the network: ``_name_or_path``,
-      ``architectures``, ``auto_map``, ``model_type``,
-      ``transformers_version`` (not part of the network), ``torch_dtype``
-      (the dtype is chosen at loading), ``attn_implementation`` (chosen at
-      loading), ``use_cache`` (the port runs without a cache),
-      ``ar_loss_weight``, ``dlm_loss_weight``, ``block_size``,
-      ``dp_varying_mask_ratio`` (the publishers' training, and the block
-      length their decoding routine takes as an argument).
-
-    Any other field is refused, since it may change the network.
-
-    Raises:
-        ValueError: If a checked field has another value, or a field is
-            unknown.
-    """
-    _check_published(
-        config,
-        _NEMOTRON_DIFFUSION_READ,
-        _NEMOTRON_DIFFUSION_REFUSED,
-        _NEMOTRON_DIFFUSION_IGNORED,
-    )
-    return NemotronDiffusionConfig(
-        vocab_size=config["vocab_size"],
-        hidden_size=config["hidden_size"],
-        intermediate_size=config["intermediate_size"],
-        num_hidden_layers=config["num_hidden_layers"],
-        num_attention_heads=config["num_attention_heads"],
-        num_key_value_heads=config["num_key_value_heads"],
-        head_dim=config["head_dim"],
-        hidden_act=config["hidden_act"],
-        max_position_embeddings=config["max_position_embeddings"],
-        rms_norm_eps=config["rms_norm_eps"],
-        rope_parameters=dict(config["rope_parameters"]),
-        attention_dropout=config.get("attention_dropout", 0.0),
-        initializer_range=config.get("initializer_range", 0.02),
-        mask_token_id=config["mask_token_id"],
-        pad_token_id=config.get("pad_token_id"),
-        bos_token_id=config.get("bos_token_id"),
-        eos_token_id=config.get("eos_token_id"),
-    )
-
-
-# The fields of the port's configuration that transformers' Ministral3Config
-# has; everything else (is_causal, mask_token_id) stays with the port.
-_MINISTRAL3_FIELDS = (
-    "vocab_size",
-    "hidden_size",
-    "intermediate_size",
-    "num_hidden_layers",
-    "num_attention_heads",
-    "num_key_value_heads",
-    "head_dim",
-    "hidden_act",
-    "max_position_embeddings",
-    "initializer_range",
-    "rms_norm_eps",
-    "pad_token_id",
-    "bos_token_id",
-    "eos_token_id",
-    "tie_word_embeddings",
-    "sliding_window",
-    "attention_dropout",
-)
-
-
-def nemotron_diffusion_causal_lm_config(
-    network: NemotronDiffusionConfig,
-) -> Ministral3Config:
-    """transformers' ``Ministral3Config`` of the same network with causal
-    attention: the publishers' autoregressive mode, run by
-    ``Ministral3ForCausalLM`` on the same weights.
-
-    The fields are the port's, but for ``is_causal`` (transformers' default,
-    causal) and ``mask_token_id`` (not a field of Ministral3).
-    """
-    return Ministral3Config(
-        **{key: getattr(network, key) for key in _MINISTRAL3_FIELDS},
-        rope_parameters=dict(network.rope_parameters or {}),
-    )
-
-
-def _nemotron_diffusion_causal_lm_config(
-    published: Mapping[str, Any],
-) -> PreTrainedConfig:
-    return nemotron_diffusion_causal_lm_config(
-        nemotron_diffusion_config_from_published(published)
-    )
+#
+# Each family's published format (recognition, configuration, renaming,
+# presets, checked repositories) lives in its model subpackage's
+# ``published.py`` and is listed in ``dlmkit.models._PUBLISHED_FORMATS``.
 
 
 @dataclass(frozen=True)
 class PublishedPort:
-    """A published model that :func:`load_published` reads into a port.
+    """A published model that :func:`load_published` reads into a port: one
+    known checkpoint of a published format, flattened.
 
     Attributes:
         repository: Its Hub repository.
-        revision: The revision whose files were read when the port was
-            written; :func:`load_published` downloads it when no local
-            directory is given.
+        revision: The revision whose files were checked against the
+            publishers' outputs; :func:`load_published` downloads it when no
+            local directory is given.
         network_config: The network configuration of a published
             ``config.json``.
         preset: The composed model's configuration of a network
@@ -715,6 +266,7 @@ class PublishedPort:
             autoregressive mode), transformers' configuration of that model
             from a published ``config.json``
             (:func:`load_published_causal_lm`); None otherwise.
+        preset_name: The name of the preset in its published format.
     """
 
     repository: str
@@ -724,186 +276,87 @@ class PublishedPort:
     key_mapping: Mapping[str, str]
     tokenizer_class: str
     causal_lm_config: Callable[[Mapping[str, Any]], PreTrainedConfig] | None = None
+    preset_name: str = ""
 
 
-def _llada_preset(network: PreTrainedConfig) -> DiffusionLanguageModelConfig:
-    from dlmkit.models.presets import llada_config
+def _ports() -> dict[str, PublishedPort]:
+    from dlmkit.models.nemotron_diffusion import published as nemotron
 
-    assert isinstance(network, LLaDAConfig)
-    return llada_config(network=network)
+    def causal(published: Mapping[str, Any]) -> PreTrainedConfig:
+        return nemotron.nemotron_diffusion_causal_lm_config(
+            nemotron.nemotron_diffusion_config_from_published(published)
+        )
 
-
-def _dream_preset(network: PreTrainedConfig) -> DiffusionLanguageModelConfig:
-    from dlmkit.models.presets import dream_config
-
-    assert isinstance(network, DreamConfig)
-    return dream_config(network=network)
-
-
-def _diffucoder_preset(network: PreTrainedConfig) -> DiffusionLanguageModelConfig:
-    from dlmkit.models.presets import diffucoder_config
-
-    assert isinstance(network, DreamConfig)
-    return diffucoder_config(network=network)
-
-
-def _nemotron_diffusion_preset(
-    network: PreTrainedConfig,
-) -> DiffusionLanguageModelConfig:
-    from dlmkit.models.presets import nemotron_diffusion_config
-
-    assert isinstance(network, NemotronDiffusionConfig)
-    return nemotron_diffusion_config(network=network)
+    ports: dict[str, PublishedPort] = {}
+    for fmt in published_formats():
+        for checkpoint in fmt.checkpoints:
+            build = fmt.presets[checkpoint.preset]
+            ports[checkpoint.name] = PublishedPort(
+                checkpoint.repository,
+                checkpoint.revision,
+                fmt.network_config,
+                lambda network, build=build: build(network=network),
+                fmt.key_mapping,
+                fmt.tokenizer_class,
+                causal if fmt is nemotron.FORMAT else None,
+                checkpoint.preset,
+            )
+    return ports
 
 
-def _llada(repository: str, revision: str) -> PublishedPort:
-    return PublishedPort(
-        repository,
-        revision,
-        llada_config_from_published,
-        _llada_preset,
-        LLADA_KEY_MAPPING,
-        "PreTrainedTokenizerFast",
-    )
+def _port_table() -> dict[str, PublishedPort]:
+    # Built from the published formats on first use, so that importing
+    # dlmkit.models does not import them.
+    ports = globals().get("PORTS")
+    if ports is None:
+        ports = _ports()
+        globals()["PORTS"] = ports
+    return ports
 
 
-def _dream(
-    repository: str,
-    revision: str,
-    preset: Callable[..., DiffusionLanguageModelConfig] = _dream_preset,
-) -> PublishedPort:
-    return PublishedPort(
-        repository,
-        revision,
-        dream_config_from_published,
-        preset,
-        DREAM_KEY_MAPPING,
-        "Qwen2Tokenizer",
-    )
-
-
-def _nemotron_diffusion(size: str, revision: str) -> PublishedPort:
-    return PublishedPort(
-        f"nvidia/Nemotron-Labs-Diffusion-{size}",
-        revision,
-        nemotron_diffusion_config_from_published,
-        _nemotron_diffusion_preset,
-        NEMOTRON_DIFFUSION_KEY_MAPPING,
-        "PreTrainedTokenizerFast",
-        _nemotron_diffusion_causal_lm_config,
-    )
-
-
-PORTS: dict[str, PublishedPort] = {
-    "llada-8b-base": _llada(
-        "GSAI-ML/LLaDA-8B-Base", "0f2787f2d87eac5eed8a087d5ecd24277e6255b2"
-    ),
-    "llada-8b-instruct": _llada(
-        "GSAI-ML/LLaDA-8B-Instruct", "08b83a6feb34df1a6011b80c3c00c7563e963b07"
-    ),
-    # LLaDA-8B-Instruct's network code and configuration, other weights.
-    "llada-1.5": _llada(
-        "GSAI-ML/LLaDA-1.5", "84346fd91ba60252d260022201ad6fc5a3468fb2"
-    ),
-    "dream-v0-base-7b": _dream(
-        "Dream-org/Dream-v0-Base-7B", "6572adb5535263e4d1a337b56942ba48b6dee2a9"
-    ),
-    "dream-v0-instruct-7b": _dream(
-        "Dream-org/Dream-v0-Instruct-7B", "05334cb9faaf763692dcf9d8737c642be2b2a6ae"
-    ),
-    # Dream's network code and configuration, other weights, and a copy of
-    # Dream's routine that ends its time grid at 1e-12 (the preset's sampler).
-    "diffucoder-7b-base": _dream(
-        "apple/DiffuCoder-7B-Base",
-        "a2c33054cbe99b9ab7af074f09b1d13943157ff1",
-        _diffucoder_preset,
-    ),
-    "diffucoder-7b-instruct": _dream(
-        "apple/DiffuCoder-7B-Instruct",
-        "4fdd4580064ca5d11808069ce78f88d068753c96",
-        _diffucoder_preset,
-    ),
-    "diffucoder-7b-cpgrpo": _dream(
-        "apple/DiffuCoder-7B-cpGRPO",
-        "98bc42bfd871eeec92fd0a8439ab34f75b405204",
-        _diffucoder_preset,
-    ),
-    # The Instruct repositories carry no suffix on the Hub.
-    "nemotron-labs-diffusion-3b-base": _nemotron_diffusion(
-        "3B-Base", "4bd78816ba988ca8b71b8f432b00b682572b236c"
-    ),
-    "nemotron-labs-diffusion-3b-instruct": _nemotron_diffusion(
-        "3B", "0d51902da1f8869f83413ce642fab402fa5641e0"
-    ),
-    "nemotron-labs-diffusion-8b-base": _nemotron_diffusion(
-        "8B-Base", "59ff0ffee284112fc6ccf37493ced41a11031434"
-    ),
-    "nemotron-labs-diffusion-8b-instruct": _nemotron_diffusion(
-        "8B", "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc"
-    ),
-    "nemotron-labs-diffusion-14b-base": _nemotron_diffusion(
-        "14B-Base", "ca30a6db6274c0b01d4eb21e6f1cb28222ea0c63"
-    ),
-    "nemotron-labs-diffusion-14b-instruct": _nemotron_diffusion(
-        "14B", "f8c3e2c078e193599b8882d965b1001c456ba738"
-    ),
-}
-"""The published models :func:`load_published` reads into DLMKit's ports, by
-name."""
-
-# The network's top-level modules in both ports, under the composed model.
-_NETWORK_PREFIX = {r"^model\.": "network.model.", r"^lm_head\.": "network.lm_head."}
-
-# Options of from_pretrained that concern where the files come from; they
-# are used for the published config.json too.
-_FILE_OPTIONS = (
-    "revision",
-    "cache_dir",
-    "token",
-    "local_files_only",
-    "proxies",
-    "force_download",
-    "subfolder",
-)
+def __getattr__(name: str) -> Any:
+    if name == "PORTS":
+        return _port_table()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _published_config(
     name: str, weights: str | os.PathLike[str] | None, options: dict[str, Any]
 ) -> tuple[str, dict[str, Any]]:
     """Where the files of a port come from, and its published config.json."""
-    spec = PORTS[name]
+    spec = _port(name)
     if weights is None:
         source = spec.repository
         options.setdefault("revision", spec.revision)
     else:
         source = os.fspath(weights)
-    file_options = {key: options[key] for key in _FILE_OPTIONS if key in options}
+    file_options = {key: options[key] for key in FILE_OPTIONS if key in options}
     published, _ = PreTrainedConfig.get_config_dict(source, **file_options)
     options.setdefault("use_safetensors", True)
     return source, published
 
 
-def _check_loading_info(source: str, name: str, info: Mapping[str, Any]) -> None:
-    problems = {
-        kind: sorted(info.get(kind) or ())
-        for kind in ("missing_keys", "unexpected_keys", "mismatched_keys")
-    }
-    if any(problems.values()):
-        raise ValueError(
-            f"{source} does not fit {name}: "
-            + ", ".join(f"{kind} {keys}" for kind, keys in problems.items())
-        )
+def _port(name: str) -> PublishedPort:
+    return _port_table()[name]
+
+
+def _is_port(name: str) -> bool:
+    try:
+        known_checkpoint(name)
+    except KeyError:
+        return False
+    return True
 
 
 def _load_port(
     name: str, weights: str | os.PathLike[str] | None, options: dict[str, Any]
 ) -> tuple[DiffusionLanguageModel, dict[str, Any]]:
-    spec = PORTS[name]
+    spec = _port(name)
     source, published = _published_config(name, weights, options)
     config = spec.preset(spec.network_config(published))
     # transformers applies the renamings in turn: the network's names first,
     # then the composed model's prefix.
-    key_mapping = {**spec.key_mapping, **_NETWORK_PREFIX}
+    key_mapping = {**spec.key_mapping, **NETWORK_PREFIX}
     model, info = DiffusionLanguageModel.from_pretrained(
         source,
         config=config,
@@ -911,7 +364,7 @@ def _load_port(
         output_loading_info=True,
         **options,
     )
-    _check_loading_info(source, name, info)
+    check_loading_info(source, name, info)
     return model, info
 
 
@@ -965,9 +418,10 @@ def load_published_causal_lm(
         ValueError: If the checkpoint does not fit (missing, unexpected or
             misshapen tensors) or its configuration is refused.
     """
-    spec = PORTS.get(name)
+    ports = _port_table()
+    spec = ports.get(name)
     if spec is None or spec.causal_lm_config is None:
-        causal = [n for n, s in PORTS.items() if s.causal_lm_config is not None]
+        causal = [n for n, s in ports.items() if s.causal_lm_config is not None]
         raise KeyError(
             f"{name!r} is not a port with a causal mode; known: {', '.join(causal)}"
         )
@@ -984,7 +438,7 @@ def load_published_causal_lm(
             **options,
         ),
     )
-    _check_loading_info(source, name, info)
+    check_loading_info(source, name, info)
     model.eval()
     return (model, info) if output_loading_info else model
 
@@ -1150,7 +604,7 @@ def load_published(
             not fit the model (missing or unexpected tensors included), or a
             published configuration sets an option a port does not support.
     """
-    if name in PORTS:
+    if _is_port(name):
         if encoder is not None:
             raise TypeError(f"{name} has no encoder")
         model, info = _load_port(name, weights, options)
@@ -1163,7 +617,7 @@ def load_published(
     if name not in PUBLISHED:
         raise KeyError(
             f"no published checkpoint {name!r}; known: "
-            f"{', '.join([*PUBLISHED, *PORTS])}"
+            f"{', '.join([*PUBLISHED, *_port_table()])}"
         )
     if weights is None:
         raise TypeError(f"{name} needs weights: the checkpoint file or its directory")

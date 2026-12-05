@@ -31,10 +31,10 @@ from dlmkit.models import (
     llada_config,
     load_published,
 )
-from dlmkit.models.conversion import (
+from dlmkit.models.conversion import PORTS
+from dlmkit.models.dream.published import dream_config_from_published
+from dlmkit.models.llada.published import (
     LLADA_KEY_MAPPING,
-    PORTS,
-    dream_config_from_published,
     llada_config_from_published,
 )
 from dlmkit.objectives import MDLMObjective
