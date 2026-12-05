@@ -4,12 +4,15 @@ transformers models.
 Importing this subpackage registers every configuration and model class with
 ``AutoConfig`` and ``AutoModel`` (no ``auto_map``, no remote code), so that
 ``AutoModel.from_pretrained`` rebuilds a saved DLMKit model once
-``dlmkit.models`` has been imported.
+``dlmkit.models`` has been imported. ``DiffusionLanguageModel.from_pretrained``
+also reads the publishers' checkpoints of the formats in
+``_PUBLISHED_FORMATS``.
 """
 
 from transformers import AutoConfig, AutoModel
 
 from dlmkit.models._network import BackboneNetwork, DiffusionNetwork, NetworkOutput
+from dlmkit.models._published import CheckpointOrigin, KnownCheckpoint, PublishedFormat
 from dlmkit.models.conversion import convert_legacy_state_dict, load_published
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.ddit.modeling_ddit import DDiTModel
@@ -48,6 +51,7 @@ from dlmkit.models.transformer.modeling_transformer import TransformerModel
 
 __all__ = [
     "BackboneNetwork",
+    "CheckpointOrigin",
     "DDiTConfig",
     "DDiTModel",
     "DiffusionLanguageModel",
@@ -62,11 +66,13 @@ __all__ = [
     "ELFRepresentationConfig",
     "EmbeddingRepresentation",
     "EmbeddingRepresentationConfig",
+    "KnownCheckpoint",
     "LLaDAConfig",
     "LLaDAModel",
     "NemotronDiffusionConfig",
     "NemotronDiffusionModel",
     "NetworkOutput",
+    "PublishedFormat",
     "TransformerConfig",
     "TransformerModel",
     "convert_legacy_state_dict",
@@ -90,6 +96,15 @@ _MODELS = (
     (DreamConfig, DreamModel),
     (NemotronDiffusionConfig, NemotronDiffusionModel),
     (DiffusionLanguageModelConfig, DiffusionLanguageModel),
+)
+
+# The publishers' checkpoint formats that DiffusionLanguageModel.from_pretrained
+# recognises, as the modules that define them (each a ``FORMAT``). They are
+# imported the first time a checkpoint that is not DLMKit's is read, not here.
+_PUBLISHED_FORMATS = (
+    "dlmkit.models.llada.published",
+    "dlmkit.models.dream.published",
+    "dlmkit.models.nemotron_diffusion.published",
 )
 
 

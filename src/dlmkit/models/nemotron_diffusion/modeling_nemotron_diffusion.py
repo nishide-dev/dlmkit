@@ -21,9 +21,9 @@ bidirectionally, so the port runs transformers' own ``Ministral3Model`` with
 The autoregressive mode of the same weights is transformers'
 ``Ministral3ForCausalLM`` (:func:`dlmkit.models.conversion.load_published_causal_lm`).
 The published checkpoint names the backbone ``encoder`` and the output layer
-``diffusion_head``; they are renamed on loading
-(``dlmkit.models.conversion.NEMOTRON_DIFFUSION_KEY_MAPPING``). No code of the
-publishers is copied (``docs/licensing.md``).
+``diffusion_head``; they are renamed on loading (``NEMOTRON_DIFFUSION_KEY_MAPPING``
+of the published format, ``dlmkit.models.nemotron_diffusion.published``). No
+code of the publishers is copied (``docs/licensing.md``).
 """
 
 from typing import ClassVar
