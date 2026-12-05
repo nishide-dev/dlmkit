@@ -87,6 +87,43 @@ def _total_noise(process: object, t: Tensor) -> tuple[Tensor, Tensor]:
     return value, value.float()
 
 
+# The state fields that reach only a network declaring the capability of the
+# same name.
+_LAYOUT_FIELDS = ("attention_structure", "position_ids")
+
+
+def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
+    """Refuse a state whose structure, position ids or time per position the
+    network does not declare in ``capabilities``."""
+    declared = getattr(network, "capabilities", ())
+    needed = [
+        field
+        for field in _LAYOUT_FIELDS
+        if getattr(state, field) is not None and field not in declared
+    ]
+    if state.t.dim() == 2 and "positionwise_time" not in declared:
+        needed.append("positionwise_time")
+    if needed:
+        raise IncompatibleComponentsError(
+            f"the state needs a network with {', '.join(needed)}, but "
+            f"{type(network).__name__} declares "
+            f"{', '.join(declared) if declared else 'none'} in its capabilities"
+        )
+
+
+def _structured_mask(structure: Tensor, valid: Tensor | None, batch: int) -> Tensor:
+    """The network's ``[B, 1, L, L]`` boolean mask: the structure, with the
+    padded keys hidden, and every query allowed its own key."""
+    length = structure.shape[-1]
+    diagonal = torch.eye(length, dtype=torch.bool, device=structure.device)
+    if valid is None and bool(structure.diagonal(dim1=-2, dim2=-1).all()):
+        return structure.expand(batch, 1, length, length)
+    allowed = structure.expand(batch, 1, length, length)
+    if valid is not None:
+        allowed = allowed & valid[:, None, None, :]
+    return allowed | diagonal
+
+
 def check_assembly(
     *,
     network: nn.Module,
@@ -559,12 +596,34 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         state itself. Every field that the parameterization lists in
         ``provides`` is filled.
 
+        The optional layout of the state reaches the network only when the
+        state has it, and only a network that declares it in
+        ``capabilities``:
+
+        - ``state.attention_structure``: the network's ``attention_mask`` is
+          then the ``[B, 1, L, L]`` boolean mask ``structure & valid_key``
+          (``valid_key`` from ``state.attention_mask``, when there is one),
+          in which every query may also attend to its own key, so that no
+          row is empty (the output at an invalid position stays
+          unspecified). Without padding and with a structure that already
+          allows the diagonal, it is a view of the structure.
+        - ``state.position_ids``: passed as ``position_ids``, ``[B, L]``.
+        - A time per position (``state.t`` ``[B, L]``): passed as
+          ``timestep`` (or its total noise, of the same shape).
+
+        A state without them gives the network exactly the call it had
+        before these fields existed.
+
         Raises:
             TypeError: If the state is not of the class the network reads.
             ValueError: If the total noise is not finite at a time of
                 ``state.t``.
             IncompatibleComponentsError: If the parameterization returned a
-                prediction without a field it declares.
+                prediction without a field it declares, or the state has a
+                structure, position ids or a time per position that the
+                network does not declare (an objective or sampler that builds
+                such states declares ``requires_network``, and is refused
+                when the model is assembled or sampling starts).
         """
         network = self.network
         state_type = getattr(network, "state_type", DiffusionState)
@@ -573,20 +632,30 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 f"{type(network).__name__} reads {state_type.__name__}, got "
                 f"{type(state).__name__}"
             )
+        _check_layout_capabilities(network, state)
         time = state.t
         if self.config.time_input == "total_noise":
             value, rounded = _total_noise(self.process, state.t)
             bad = ~(torch.isfinite(value) & torch.isfinite(rounded))
             if bool(bad.any()):
-                i = int(bad.nonzero()[0, 0])
+                i = tuple(bad.nonzero()[0].tolist())
                 raise ValueError(
-                    f"the total noise is not finite at t[{i}] = {state.t[i].item()}"
+                    f"the total noise is not finite at t[{', '.join(map(str, i))}] "
+                    f"= {state.t[i].item()}"
                 )
             time = rounded
         inputs: dict[str, Any] = {
             "timestep": time,
             "attention_mask": state.attention_mask,
         }
+        if state.attention_structure is not None:
+            inputs["attention_mask"] = _structured_mask(
+                state.attention_structure, state.attention_mask, state.x.shape[0]
+            )
+        if state.position_ids is not None:
+            inputs["position_ids"] = state.position_ids.expand(
+                state.x.shape[0], state.x.shape[1]
+            )
         if getattr(network, "reads_tokens", True):
             inputs["input_ids"] = state.x
         else:

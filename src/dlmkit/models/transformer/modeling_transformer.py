@@ -3,7 +3,11 @@
 Design, implemented from the papers:
 
 - Positions: rotary position embedding (RoPE; Su et al., 2021), computed for
-  the actual sequence length on every call, the rotation in float32.
+  the actual sequence length on every call (positions ``0 .. L - 1``, or the
+  caller's ``position_ids``), the rotation in float32.
+- Attention: keys are hidden by the validity mask ``[B, L]``, or by a
+  structured mask ``[B, 1, L, L]`` (True where the query may attend to the
+  key) applied as given.
 - Time conditioning: sinusoidal features of ``1000 t`` (Vaswani et al., 2017;
   as used for diffusion timesteps by Ho et al., 2020) through an MLP, then
   adaLN-Zero (Peebles & Xie, 2023): every block regresses the shift and scale
@@ -24,7 +28,13 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from dlmkit.models._layers import ZeroLinear, bool_mask, input_dtype
+from dlmkit.models._layers import (
+    ZeroLinear,
+    checked_position_ids,
+    input_dtype,
+    network_mask,
+    rotary_angles,
+)
 from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 
@@ -46,11 +56,16 @@ def _time_features(t: Tensor, dim: int) -> Tensor:
     return torch.cat([angles.cos(), angles.sin()], dim=-1)
 
 
-def _rotary_angles(length: int, head_dim: int, device: torch.device) -> Tensor:
-    """Rotation angles ``position * theta_i``, ``[L, head_dim / 2]`` float32."""
+def _inv_freq(head_dim: int, device: torch.device) -> Tensor:
+    """``theta_i = ROPE_BASE^(-2i / head_dim)``, ``[head_dim / 2]`` float32."""
     half = head_dim // 2
     exponents = torch.arange(half, device=device, dtype=torch.float32) / half
-    inv_freq = ROPE_BASE**-exponents
+    return ROPE_BASE**-exponents
+
+
+def _rotary_angles(length: int, head_dim: int, device: torch.device) -> Tensor:
+    """Rotation angles ``position * theta_i``, ``[L, head_dim / 2]`` float32."""
+    inv_freq = _inv_freq(head_dim, device)
     positions = torch.arange(length, device=device, dtype=torch.float32)
     return positions.unsqueeze(-1) * inv_freq
 
@@ -123,7 +138,10 @@ class TransformerBackbone(nn.Module):
     ``[B]`` (and a ``[B, L]`` bool validity mask) to ``[B, L, H]``.
 
     Invalid positions are never attended to; their own outputs are
-    unspecified. Each sequence must have at least one valid position.
+    unspecified. Each sequence must have at least one valid position. In
+    place of the validity mask, a ``[B, 1, L, L]`` bool structured mask is
+    applied as given (every query must allow at least one key), and
+    ``position_ids`` ``[B, L]`` replace the positions ``0 .. L - 1``.
     """
 
     def __init__(
@@ -146,14 +164,23 @@ class TransformerBackbone(nn.Module):
         self.out_modulation = ZeroLinear(hidden_size, 2 * hidden_size)
 
     def forward(
-        self, h: Tensor, t: Tensor, attention_mask: Tensor | None = None
+        self,
+        h: Tensor,
+        t: Tensor,
+        attention_mask: Tensor | None = None,
+        position_ids: Tensor | None = None,
     ) -> Tensor:
         features = _time_features(t, self.hidden_size).to(input_dtype(self.time_mlp[0]))
         # SiLU before every adaLN regression, as in DiT; computed once and shared.
         cond = F.silu(self.time_mlp(features))
-        angles = _rotary_angles(h.shape[1], self.head_dim, h.device)
+        if position_ids is None:
+            angles = _rotary_angles(h.shape[1], self.head_dim, h.device)
+        else:
+            angles = rotary_angles(position_ids, _inv_freq(self.head_dim, h.device))
         key_mask = None
-        if attention_mask is not None:
+        if attention_mask is not None and attention_mask.dim() == 4:
+            key_mask = attention_mask  # [B, 1, L, L], as given
+        elif attention_mask is not None:
             key_mask = attention_mask[:, None, None, :]  # [B, 1, 1, L]
         for block in self.blocks:
             h = block(h, cond, angles, key_mask)
@@ -180,6 +207,8 @@ class TransformerModel(BackboneNetwork):
             config.hidden_size, config.num_layers, config.num_heads, config.dropout
         )
         self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
+        # Time conditioned per row, so no time per position.
+        self.capabilities = ("attention_structure", "position_ids")
         self.post_init()
 
     def forward(
@@ -189,22 +218,37 @@ class TransformerModel(BackboneNetwork):
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
+        position_ids: Tensor | None = None,
     ) -> NetworkOutput:
         """Run the network.
 
         Args:
             input_ids: Tokens ``[B, L]``, for a network that reads tokens.
             timestep: The time input ``[B]``.
-            attention_mask: ``[B, L]``, true or 1 at valid positions.
+            attention_mask: ``[B, L]``, true or 1 at valid positions; or a
+                structured mask ``[B, 1, L, L]``, true (or 1) where the query
+                may attend to the key, applied as given (every query must
+                allow at least one key).
             latents: A continuous state ``[B, L, D]``, for a network that
                 reads continuous states.
+            position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
+                integers; ``None`` is ``0 .. L - 1``.
 
         Raises:
             ValueError: If the state the network does not read is given, the
-                one it reads is missing, or ``timestep`` is missing.
+                one it reads is missing, ``timestep`` is missing or is not
+                ``[B]``, or the mask or the position ids have another shape
+                (or the mask other values).
         """
         state = check_inputs(self, input_ids, latents)
         if timestep is None:
             raise ValueError("TransformerModel needs timestep")
-        logits = self.run_ends(state, timestep, bool_mask(attention_mask))
+        if timestep.dim() != 1:
+            raise ValueError(
+                "TransformerModel reads one time per row, timestep [B]; got "
+                f"{tuple(timestep.shape)}"
+            )
+        mask = network_mask(attention_mask, state.shape)
+        positions = checked_position_ids(position_ids, state.shape)
+        logits = self.run_ends(state, timestep, mask, positions)
         return NetworkOutput(logits=logits)

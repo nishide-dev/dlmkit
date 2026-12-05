@@ -25,7 +25,10 @@ Specification (H = hidden size, C = condition width, d = H / heads):
 - Attention: one bias-free projection to 3H rows laid out ``[3, heads, d]``;
   rotary position embedding (Su et al., 2021) on q and k, pairing element i
   with element i + d/2, base 10000, frequencies computed on every call, the
-  rotation in float32; a bias-free output projection.
+  rotation in float32; a bias-free output projection. The positions are
+  ``0 .. L - 1``, or the caller's ``position_ids``. Keys are hidden by the
+  validity mask ``[B, L]``, or by a structured mask ``[B, 1, L, L]`` (True
+  where the query may attend to the key) applied as given.
 - Output: ``norm_final(h) * (1 + scale) + shift`` with (shift, scale) from a
   zero-initialised linear map of the condition.
 - Around the backbone: a token embedding drawn from ``U(-1/sqrt(H),
@@ -46,7 +49,13 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers import initialization as init
 
-from dlmkit.models._layers import ZeroLinear, bool_mask, input_dtype
+from dlmkit.models._layers import (
+    ZeroLinear,
+    checked_position_ids,
+    input_dtype,
+    network_mask,
+    rotary_angles,
+)
 from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 
@@ -174,7 +183,11 @@ class DDiTBackbone(nn.Module):
     input ``[B]`` (and a ``[B, L]`` bool validity mask) to ``[B, L, H]``.
 
     Invalid positions are never attended to; their own outputs are
-    unspecified. Each sequence must have at least one valid position.
+    unspecified. Each sequence must have at least one valid position. In
+    place of the validity mask, a ``[B, 1, L, L]`` bool structured mask is
+    applied as given (every query must allow at least one key), and
+    ``position_ids`` ``[B, L]`` replace the positions ``0 .. L - 1``. Without
+    time conditioning the time input is not read, and may be ``[B, L]``.
     """
 
     def __init__(
@@ -199,23 +212,41 @@ class DDiTBackbone(nn.Module):
         self.output_layer = _OutputLayer(hidden_size, cond_dim)
 
     def forward(
-        self, h: Tensor, t: Tensor, attention_mask: Tensor | None = None
+        self,
+        h: Tensor,
+        t: Tensor,
+        attention_mask: Tensor | None = None,
+        position_ids: Tensor | None = None,
     ) -> Tensor:
         if not self.time_conditioning:
-            t = torch.zeros_like(t)
+            # The time is replaced by 0 per row (a time per position too).
+            t = t.new_zeros(h.shape[0])
         # SiLU before every adaLN regression, as in DiT; computed once and shared.
         cond = F.silu(self.sigma_map(t))
-        rotary = self._rotary(h.shape[1], h.device)
-        key_mask = None if attention_mask is None else attention_mask[:, None, None, :]
+        if position_ids is None:
+            rotary = self._rotary(h.shape[1], h.device)
+        else:
+            angles = rotary_angles(position_ids, self._inv_freq(h.device))
+            rotary = (torch.cos(angles), torch.sin(angles))
+        if attention_mask is None:
+            key_mask = None
+        elif attention_mask.dim() == 4:
+            key_mask = attention_mask
+        else:
+            key_mask = attention_mask[:, None, None, :]
         for block in self.blocks:
             h = block(h, cond, rotary, key_mask)
         return self.output_layer(h, cond)
 
-    def _rotary(self, length: int, device: torch.device) -> tuple[Tensor, Tensor]:
-        """Cosines and sines of ``position * ROPE_BASE^(-2i / d)``, ``[L, d/2]``."""
+    def _inv_freq(self, device: torch.device) -> Tensor:
+        """``ROPE_BASE^(-2i / d)``, ``[d/2]`` float32."""
         half = self.head_dim // 2
         exponents = torch.arange(half, device=device, dtype=torch.float32) / half
-        inv_freq = ROPE_BASE ** (-exponents)
+        return ROPE_BASE ** (-exponents)
+
+    def _rotary(self, length: int, device: torch.device) -> tuple[Tensor, Tensor]:
+        """Cosines and sines of ``position * ROPE_BASE^(-2i / d)``, ``[L, d/2]``."""
+        inv_freq = self._inv_freq(device)
         positions = torch.arange(length, device=device, dtype=torch.float32)
         angles = positions[:, None] * inv_freq[None, :]
         return torch.cos(angles), torch.sin(angles)
@@ -249,6 +280,10 @@ class DDiTModel(BackboneNetwork):
         self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
         # Without time conditioning the backbone replaces the time with zeros.
         self.reads_time = config.time_conditioning
+        # A network that does not read the time accepts one per position.
+        self.capabilities = ("attention_structure", "position_ids") + (
+            () if config.time_conditioning else ("positionwise_time",)
+        )
         self.post_init()
 
     def forward(
@@ -258,16 +293,24 @@ class DDiTModel(BackboneNetwork):
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
+        position_ids: Tensor | None = None,
     ) -> NetworkOutput:
         """Run the network.
 
         Args:
             input_ids: Tokens ``[B, L]``, for a network that reads tokens.
             timestep: The time input ``[B]``; may be omitted when time
-                conditioning is off (it is replaced by 0 anyway).
-            attention_mask: ``[B, L]``, true or 1 at valid positions.
+                conditioning is off (it is replaced by 0 anyway), and may then
+                also be ``[B, L]``, one time per position.
+            attention_mask: ``[B, L]``, true or 1 at valid positions; or a
+                structured mask ``[B, 1, L, L]``, true (or 1) where the query
+                may attend to the key, applied as given (every query must
+                allow at least one key; the model's ``predict`` builds it from
+                the state's structure and validity mask).
             latents: A continuous state ``[B, L, D]``, for a network that
                 reads continuous states.
+            position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
+                integers; ``None`` is ``0 .. L - 1``.
 
         Returns:
             ``NetworkOutput`` whose ``logits`` are ``[B, L, V]`` (tokens) or
@@ -275,13 +318,21 @@ class DDiTModel(BackboneNetwork):
 
         Raises:
             ValueError: If the state the network does not read is given, the
-                one it reads is missing, or ``timestep`` is missing while
-                time conditioning is on.
+                one it reads is missing, ``timestep`` is missing or is not
+                ``[B]`` while time conditioning is on, or the mask or the
+                position ids have another shape (or the mask other values).
         """
         state = check_inputs(self, input_ids, latents)
         if timestep is None:
             if self.config.time_conditioning:
                 raise ValueError("DDiTModel with time conditioning needs timestep")
             timestep = torch.zeros(state.shape[0], device=state.device)
-        logits = self.run_ends(state, timestep, bool_mask(attention_mask))
+        elif self.config.time_conditioning and timestep.dim() != 1:
+            raise ValueError(
+                f"DDiTModel with time conditioning reads one time per row, "
+                f"timestep [B]; got {tuple(timestep.shape)}"
+            )
+        mask = network_mask(attention_mask, state.shape)
+        positions = checked_position_ids(position_ids, state.shape)
+        logits = self.run_ends(state, timestep, mask, positions)
         return NetworkOutput(logits=logits)

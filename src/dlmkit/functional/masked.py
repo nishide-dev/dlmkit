@@ -12,7 +12,6 @@ from typing import Literal
 import torch
 from torch import Tensor
 
-from dlmkit.functional._time import per_position
 from dlmkit.functional._categorical import (
     RACE_DTYPES,
     check_race_rows,
@@ -21,6 +20,7 @@ from dlmkit.functional._categorical import (
 from dlmkit.functional._categorical import (
     sample_categorical as _sample_categorical,
 )
+from dlmkit.functional._time import per_position
 
 __all__ = [
     "CONFIDENCE_RULES",

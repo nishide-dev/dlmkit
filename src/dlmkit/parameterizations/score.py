@@ -117,8 +117,9 @@ class LogScoreParameterization(Parameterization):
         zero = (alpha == 0) | (one_minus_alpha == 0)
         if bool(zero.any()):
             i = tuple(zero.nonzero()[0].tolist())
+            where = ", ".join(map(str, i))
             raise ValueError(
-                f"scale_by_noise needs 0 < alpha_t < 1, but at t[{', '.join(map(str, i))}] = "
+                f"scale_by_noise needs 0 < alpha_t < 1, but at t[{where}] = "
                 f"{t64[i].item()} alpha_t = {alpha[i].item()} and 1 - alpha_t = "
                 f"{one_minus_alpha[i].item()}"
             )

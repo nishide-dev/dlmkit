@@ -23,6 +23,8 @@ PUBLIC = {
         "Prediction",
     },
     "dlmkit.protocols": {
+        "NETWORK_CAPABILITIES",
+        "PROCESS_CAPABILITIES",
         "HasDifferentiableGaussianSchedule",
         "HasEncodingWithMask",
         "HasGaussianSchedule",
@@ -31,6 +33,7 @@ PUBLIC = {
         "HasTokenDecoding",
         "HasTokenEncoding",
         "HasUnembedding",
+        "check_capabilities",
         "check_components",
         "check_requirements",
         "satisfies",

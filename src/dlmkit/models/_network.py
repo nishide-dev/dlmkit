@@ -162,9 +162,21 @@ class BackboneNetwork(DiffusionNetwork):
         """The token embedding, or the projection of a continuous state."""
         return self.embedding if self.reads_tokens else self.in_proj
 
-    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:
-        """Embed or project ``state``, run the backbone and project out."""
+    def run_ends(
+        self,
+        state: Tensor,
+        time: Tensor,
+        mask: Tensor | None,
+        position_ids: Tensor | None = None,
+    ) -> Tensor:
+        """Embed or project ``state``, run the backbone and project out.
+
+        ``mask`` is a ``[B, L]`` validity mask or a ``[B, 1, L, L]`` structured
+        mask (booleans), and ``position_ids`` ``[B, L]`` or ``None``; both are
+        passed to the backbone as they are.
+        """
         if self.reads_tokens:
-            return self.head(self.backbone(self.embedding(state), time, mask))
+            h = self.embedding(state)
+            return self.head(self.backbone(h, time, mask, position_ids))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
-        return self.out_proj(self.backbone(h, time, mask))
+        return self.out_proj(self.backbone(h, time, mask, position_ids))

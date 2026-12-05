@@ -2,7 +2,8 @@
 samplers require of them, and the refusals at assembly and when sampling
 starts."""
 
-from typing import Any, ClassVar
+import copy
+from typing import Any
 
 import pytest
 import torch
@@ -16,7 +17,6 @@ from dlmkit.models import (
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
-    sedd_config,
 )
 from dlmkit.objectives import MDLMObjective
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
@@ -174,13 +174,11 @@ class NeedsPositionwiseTime(MDLMObjective):
     requires_process = ("positionwise_time",)
 
 
+@register("test_capabilities_process_without_positionwise_time")
 class _ProcessWithoutPositionwiseTime(MaskedDiffusion):
-    capabilities: ClassVar[tuple[str, ...]] = ()
+    """A process written before a time per position existed."""
 
-
-register("test_capabilities_process_without_positionwise_time")(
-    _ProcessWithoutPositionwiseTime
-)
+    capabilities: tuple[str, ...] = ()
 
 
 def _tiny(**options: Any) -> Any:
@@ -195,8 +193,7 @@ def _tiny(**options: Any) -> Any:
 
 
 def test_a_time_conditioned_ddit_is_refused_for_a_time_per_position() -> None:
-    config = sedd_config(vocab_size=16, hidden_size=16, num_layers=1, num_heads=2)
-    config.objective = to_config(NeedsPositionwiseTime())
+    config = _tiny(time_conditioning=True, objective=NeedsPositionwiseTime())
 
     with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
         DiffusionLanguageModel(config)
@@ -214,7 +211,7 @@ def test_a_process_that_does_not_declare_a_time_per_position_is_refused() -> Non
 
 def test_a_refused_swap_leaves_the_model_unchanged() -> None:
     model = DiffusionLanguageModel(_tiny())
-    before = dict(model.config.objective)
+    before = copy.deepcopy(model.config.objective)
     process = _ProcessWithoutPositionwiseTime(LogLinearInterpolatingSchedule(), 15)
     model.swap(process=process)  # fine: MDLM requires nothing of it
 
@@ -270,7 +267,7 @@ def test_the_ddit_without_time_conditioning_declares_all_three() -> None:
 
 
 def test_the_time_conditioned_networks_declare_structure_and_positions() -> None:
-    sedd = sedd_config(vocab_size=16, hidden_size=16, num_layers=1, num_heads=2)
+    sedd = _tiny(time_conditioning=True)
     transformer = mdlm_config(
         network=TransformerConfig(
             vocab_size=16, hidden_size=16, num_layers=1, num_heads=2
