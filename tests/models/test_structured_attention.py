@@ -489,12 +489,12 @@ def test_a_bf16_ddit_takes_a_structure_and_positions() -> None:
 class _DDiTWithOldRunEnds(DDiTModel):
     """A subclass written for 0.1, overriding the three-argument ``run_ends``."""
 
-    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[invalid-method-override] - the 0.1 signature the test keeps working
+    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[incompatible-method-override] - the 0.1 signature the test keeps working
         return super().run_ends(state, time, mask)
 
 
 class _TransformerWithOldRunEnds(TransformerModel):
-    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[invalid-method-override] - the 0.1 signature the test keeps working
+    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[incompatible-method-override] - the 0.1 signature the test keeps working
         return super().run_ends(state, time, mask)
 
 
