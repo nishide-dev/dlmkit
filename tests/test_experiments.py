@@ -94,18 +94,8 @@ def test_record_locations_are_under_ignored_outputs() -> None:
     assert not wrong, f"locations outside the git-ignored outputs/: {wrong}"
 
 
-def test_qlora_baseline_record_is_read_from_outputs() -> None:
-    # The zero-shot record the QLoRA summary compares with is written by
-    # model_comparison.py, whose default output directory is outputs/comparison.
-    config = json.loads(
-        (EXPERIMENTS / "llada_qlora" / "config.json").read_text(encoding="utf-8")
-    )
-    record = PurePosixPath(config["baseline"]["record"])
-    assert record.parts[:2] == ("outputs", "comparison"), record
-    assert _ignored(record)
-
-
-def test_model_comparison_writes_to_outputs_by_default() -> None:
+def _comparison_output_default() -> PurePosixPath:
+    """The default of model_comparison.py's ``--output``."""
     tree = ast.parse((EXPERIMENTS / "model_comparison.py").read_text(encoding="utf-8"))
     defaults = [
         keyword.value
@@ -124,4 +114,24 @@ def test_model_comparison_writes_to_outputs_by_default() -> None:
     assert isinstance(default, ast.Call) and isinstance(default.args[0], ast.Constant)
     value = default.args[0].value
     assert isinstance(value, str)
-    assert PurePosixPath(value).parts[0] == "outputs"
+    return PurePosixPath(value)
+
+
+def test_model_comparison_writes_to_ignored_outputs_by_default() -> None:
+    output = _comparison_output_default()
+    assert output == PurePosixPath("outputs/comparison")
+    assert _ignored(output)
+
+
+def test_qlora_baseline_is_what_model_comparison_writes() -> None:
+    # The QLoRA summary compares with the zero-shot record that the plan
+    # d1-llada-128 of model_comparison.py writes, as <output>/<plan>.json.
+    source = (EXPERIMENTS / "model_comparison.py").read_text(encoding="utf-8")
+    assert 'output / f"{name}.json"' in source
+    assert 'r"d1-llada-(128|256|512)"' in source
+    config = json.loads(
+        (EXPERIMENTS / "llada_qlora" / "config.json").read_text(encoding="utf-8")
+    )
+    record = PurePosixPath(config["baseline"]["record"])
+    assert record == _comparison_output_default() / "d1-llada-128.json"
+    assert _ignored(record)

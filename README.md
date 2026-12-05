@@ -618,7 +618,8 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
   ELF-B weights; the ports against the publishers' networks and generation
   routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and
   Instruct, DiffuCoder-7B-cpGRPO, on a GPU), and the Nemotron-Labs-Diffusion
-  port's two attention modes (8B Instruct, on a GPU and on the CPU); the
+  port's two attention modes (8B Instruct; compared in float32 on the CPU
+  only, the bfloat16 comparison on a GPU has not been run); the
   pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
   Instruct ports, and QLoRA training and adapter reloading of

@@ -16,6 +16,8 @@ them.
 """
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -177,17 +179,66 @@ def test_readme_relative_links_resolve(path: Path) -> None:
     assert not missing, f"{path.name} links to missing files: {missing}"
 
 
+def _tracked() -> list[str]:
+    """The tracked files (empty when git or the work tree is unavailable), so
+    that git-ignored files such as run outputs never become test inputs."""
+    if shutil.which("git") is None:
+        return []
+    listing = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True
+    )
+    if listing.returncode != 0:
+        return []
+    return [path for path in listing.stdout.split("\0") if path]
+
+
+TRACKED = _tracked()
+RELEASED_NOTE = re.compile(r"docs/releases/v\d+\.\d+\.\d+\.md")
+# Tag-pinned references to this repository (URLs and git's <tag>:<path>):
+# they open a file as it was at a release.
+PINNED_URL = re.compile(
+    r"https://github\.com/nishide-dev/dlmkit/blob/v\d+\.\d+\.\d+/[^)\s>`]*"
+    r"|\bv\d+\.\d+\.\d+:[^)\s>`]*"
+)
+
+
 def _documents() -> list[Path]:
-    """Every Markdown document of the repository except the released notes,
-    whose links are absolute URLs pinned to their tags (docs/releases/README.md)
-    and stay as they were released."""
-    released = re.compile(r"v\d+\.\d+\.\d+\.md")
+    """Every tracked Markdown document except the released notes, whose links
+    are absolute URLs pinned to their tags (docs/releases/README.md) and stay as
+    they were released."""
     return [
-        path
-        for path in sorted(ROOT.rglob("*.md"))
-        if not any(part.startswith(".") for part in path.relative_to(ROOT).parts)
-        and not (path.parent.name == "releases" and released.fullmatch(path.name))
+        ROOT / path
+        for path in TRACKED
+        if path.endswith(".md") and not RELEASED_NOTE.fullmatch(path)
     ]
+
+
+def test_tracked_documents_are_found() -> None:
+    if not TRACKED:
+        pytest.skip("git is not available, so the tracked documents are unknown")
+    names = {str(path.relative_to(ROOT)) for path in _documents()}
+    assert {"README.md", "CLAUDE.md", "docs/validation.md"} <= names
+
+
+def _slug(heading: str) -> str:
+    """The anchor GitHub gives a heading: the text without markup, lower case,
+    without characters other than letters, digits, spaces, hyphens and
+    underscores, spaces made hyphens."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+    text = text.replace("`", "").strip().lower()
+    return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+
+
+def _anchors(path: Path) -> set[str]:
+    """The anchors of a document's headings (repeated ones numbered)."""
+    seen: dict[str, int] = {}
+    anchors = set()
+    for _, heading in HEADING.findall(_prose(path.read_text(encoding="utf-8"))):
+        slug = _slug(heading)
+        count = seen.get(slug, 0)
+        anchors.add(slug if count == 0 else f"{slug}-{count}")
+        seen[slug] = count + 1
+    return anchors
 
 
 @pytest.mark.parametrize(
@@ -195,29 +246,49 @@ def _documents() -> list[Path]:
 )
 def test_document_relative_links_resolve(path: Path) -> None:
     targets = LINK_TARGET.findall(_prose(path.read_text(encoding="utf-8")))
-    relative = [t for t in targets if not re.match(r"[a-z]+:|#", t)]
-    missing = [t for t in relative if not (path.parent / t.split("#")[0]).exists()]
-    assert not missing, f"{path.relative_to(ROOT)} links to missing files: {missing}"
+    broken = []
+    for target in targets:
+        if re.match(r"[a-z]+:", target):
+            continue
+        file, _, fragment = target.partition("#")
+        linked = path if not file else (path.parent / file)
+        missing_anchor = (
+            linked.exists()
+            and bool(fragment)
+            and linked.suffix == ".md"
+            and fragment not in _anchors(linked)
+        )
+        if not linked.exists() or missing_anchor:
+            broken.append(target)
+    assert not broken, f"{path.relative_to(ROOT)} has broken links: {broken}"
+
+
+def test_slug_follows_github() -> None:
+    assert _slug("QLoRA fine-tuning of LLaDA-8B-Instruct") == (
+        "qlora-fine-tuning-of-llada-8b-instruct"
+    )
+    assert _slug("5. 公開モデルの移植") == "5-公開モデルの移植"
+    assert _slug("The `swap` method, and [links](x.md)") == "the-swap-method-and-links"
 
 
 def test_detailed_records_are_not_cited_as_repository_files() -> None:
     # The detailed validation records (the former results directory under
     # docs/) are kept by the maintainers; the repository keeps the summary in
-    # docs/validation.md. Released notes keep their tag-pinned links, and
-    # CLAUDE.md, the repository owner's instructions, changes only as they decide.
+    # docs/validation.md. Links pinned to a release tag open the records as
+    # they were at that release and are allowed; released notes are not
+    # checked. CLAUDE.md, the repository owner's instructions, changes only as
+    # they decide.
+    if not TRACKED:
+        pytest.skip("git is not available, so the tracked files are unknown")
     removed = "docs/" + "results"
     assert not (ROOT / removed).exists()
     citing = [
-        str(path.relative_to(ROOT))
-        for path in [
-            *_documents(),
-            *sorted(ROOT.glob("experiments/**/*")),
-            *sorted(ROOT.glob("src/**/*.py")),
-            *sorted(ROOT.glob("tests/**/*.py")),
-        ]
-        if path.is_file()
-        and path != ROOT / "CLAUDE.md"
-        and path.suffix in {".md", ".py", ".json"}
-        and removed in path.read_text(encoding="utf-8")
+        path
+        for path in TRACKED
+        if path != "CLAUDE.md"
+        and not RELEASED_NOTE.fullmatch(path)
+        and path.endswith((".md", ".py", ".json", ".toml", ".yml", ".sh"))
+        and (ROOT / path).is_file()
+        and removed in PINNED_URL.sub("", (ROOT / path).read_text(encoding="utf-8"))
     ]
     assert not citing, f"files citing {removed}: {citing}"

@@ -1,6 +1,6 @@
 # Validation
 
-This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.1.2. The numbers come from the run records, which the maintainers keep together with the detailed protocols and environments; the scripts and tests that reproduce each check are named below.
+This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
 
 There are three kinds of evidence:
 
@@ -61,13 +61,13 @@ At the lower bounds (torch 2.7.0+cpu, transformers 5.18.0), the training, PEFT, 
 
 By hand on one GPU, not in CI:
 
-- bitsandbytes on a small random-weight MDLM: float32 loss 6.0953, 8-bit 6.0977, 4-bit (nf4, bfloat16 compute) 6.0924, and finite gradients through a LoRA over the 4-bit layers (`experiments/bitsandbytes_check.py`).
+- bitsandbytes on a small random-weight MDLM: float32 loss 6.0953, 8-bit 6.0977, 4-bit (nf4, bfloat16 compute) 6.0924, and finite gradients through a LoRA over the 4-bit layers (`experiments/bitsandbytes_check.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/bitsandbytes-check.json)).
 - One 4-bit LoRA training step (forward, backward, AdamW) on each Instruct port: LLaDA-8B-Instruct (loss 14.2448, peak GPU memory 6.45 GiB) and Dream-v0-Instruct-7B (loss 12.7133, 6.31 GiB), all gradients finite.
-- The effect of computing ELF's projection and head in bfloat16 on the tokens chosen by the unembedding (`experiments/elf_bf16_unembedding.py`; summary in `docs/architecture.md`, section 2).
+- The effect of computing ELF's projection and head in bfloat16 on the tokens chosen by the unembedding (`experiments/elf_bf16_unembedding.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json); summary in `docs/architecture.md`, section 2).
 
 ## Validation by use
 
-Each comparison below had its target, its tolerance or band and its criterion written down and committed before its main runs; for the QLoRA comparison, this was after an exploratory timing and reload probe, which informed the step count and the zero tolerance of the reload check. The bands and verdicts were not changed after the results. Notes added after registration are marked as such. Every run used one GPU locally, not CI, and one training seed per configuration unless stated. The text8 and Sudoku-Extreme runs used code from before the renames of 0.1.2; the QLoRA runs had the renames of `forward`'s time argument, the parameterization classes and the sampler names, but not those of the time samplers.
+Each comparison below had its target, its tolerance or band and its criterion written down and committed before its main runs; for the QLoRA comparison, this was after an exploratory timing and reload probe, which informed the step count and the zero tolerance of the reload check. The bands and verdicts were not changed after the results. Notes added after registration are marked as such. Every run used one GPU locally, not CI, and one training seed per configuration unless stated. The runs used code from before the renames of 0.1.2 (all or part of them) and have not been repeated since.
 
 ### MDLM on text8, both training paths
 
@@ -82,7 +82,7 @@ The text8 MDLM validation configuration of the earlier implementation (a 38.9M-p
 - A run resumed from a mid-epoch checkpoint reached the uninterrupted run's training and EMA weights bit for bit (deterministic algorithms). After 1,000 steps, the `bf16-true` validation value was within 0.018 of `32-true` (one seed each; the registered limit was 0.15).
 - Deviation from the registered rule: the rule asks for every training loss to be finite, but per-step losses were not recorded; finiteness was checked only at the recorded values (the training loss every 50 steps and every validation).
 
-Scripts: `experiments/validation_training/` (commands in `experiments/README.md`).
+Scripts: `experiments/validation_training/` (commands in `experiments/README.md`). Protocol and results: [validation-training.md](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/validation-training.md) at `v0.1.2`.
 
 ### Sudoku-Extreme against published numbers
 
@@ -97,7 +97,7 @@ A 28.6M masked diffusion model (MDLM's DDiT) was trained from scratch on 1,000 d
 - The puzzles solved are almost all in the easiest rating bucket. Two candidate causes have a measurable size, and neither can be decided from what the source publishes: how the test subset is composed (reweighting the per-bucket rates to the composition of the whole test split, a calculation made after the results and not used for the verdict, gives 16.85 %) and the training length (validation solves were still rising at the last checkpoints).
 - Noted after registration: the band's justification assumed that the three seeds' evaluations are independent, which they are not (they share the same 1,000 puzzles), so its "below 1 % chance of falling outside" is not shown for this evaluation. The seed 1 training took 69.7 minutes, over the one-hour limit per run (seeds 0 and 2 were within it).
 
-Scripts: `experiments/sudoku_validation/`.
+Scripts: `experiments/sudoku_validation/`. Protocol and results: [sudoku-validation.md](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/sudoku-validation.md) at `v0.1.2`.
 
 ### QLoRA fine-tuning of LLaDA-8B-Instruct
 
@@ -113,7 +113,7 @@ A 4-bit NF4 base with LoRA of rank 16 on the seven linear layers was trained for
 - **What it shows.** A 4 x 4 Sudoku has only 288 solution boards; the training examples hold all of them, and every test puzzle's board occurs as a training solution. Success on this task may reflect memorising recurring solution boards rather than solving Sudoku in general: the result shows that the fine-tuning path works at real size (4-bit base, LoRA training, adapter save and reload, evaluation), not reasoning ability.
 - Noted after registration: the LoRA initialisation was not seeded in the recorded runs, so the adapter's initial values cannot be reproduced from the recorded seed (the script now seeds it); the runs after the timing probe used Python 3.12.7 instead of the registered 3.11.17, with the same torch, transformers, bitsandbytes, peft and CUDA versions.
 
-Scripts: `experiments/llada_qlora/`.
+Scripts: `experiments/llada_qlora/`. Protocol and results: [llada-qlora.md](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/llada-qlora.md) at `v0.1.2`.
 
 ### The prompted tasks against d1
 
@@ -127,7 +127,7 @@ Scripts: `experiments/llada_qlora/`.
 
 Falling within the margin does not show that there is no difference: the settings differ from d1's (attention to padding, the precision of the confidence softmax, the batch size), each value is from one run on 256 problems, and the tokens were not compared with d1's.
 
-Script: `experiments/model_comparison.py`.
+Script: `experiments/model_comparison.py`. Criteria and results, including the runs below: [model-comparison.md](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/model-comparison.md) at `v0.1.2`.
 
 ### Other recorded runs
 
@@ -147,7 +147,7 @@ These record values under fixed settings and are not compared with published val
 
 **Ports of published models**
 
-- The opt-in tests that need published weights or recorded files (the ports against the publishers, the published-weight goldens, the pinned GPT-2 Large scorer) were not re-run after the renames of 0.1.2. The QLoRA runs exercised loading LLaDA-8B-Instruct with `load_published`, 4-bit LoRA training, adapter reload and `LLaDASampler` generation with part of those renames (see above).
+- The opt-in checks with real weights or recorded files (the ports against the publishers, the published-weight goldens, the pinned GPT-2 Large scorer) have not been re-run since the renames of 0.1.2; the CI tests run on the current code.
 - Other GPU types, other torch releases, inputs longer than 4096 tokens, agreement under the torch release the publishers specify, generation on the CPU, and generation option combinations other than those recorded (for example LLaDA's random remasking with blocks, or guidance with a positive temperature); the behaviour of the exact attention kernel option under concurrent use.
 - DiffuCoder-7B-Base and DiffuCoder-7B-Instruct (weights not downloaded).
 - The 4-bit LoRA training step on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO (nor on DiffuCoder-7B-Base and -Instruct); real-size LoRA training on Dream (only one step was checked) and on the ports other than LLaDA-8B-Instruct.
