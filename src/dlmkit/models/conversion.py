@@ -26,7 +26,6 @@ from transformers import Ministral3ForCausalLM, PreTrainedConfig
 
 from dlmkit.models._published import (
     FILE_OPTIONS,
-    NETWORK_PREFIX,
     check_loading_info,
     known_checkpoint,
     published_formats,
@@ -351,20 +350,15 @@ def _is_port(name: str) -> bool:
 def _load_port(
     name: str, weights: str | os.PathLike[str] | None, options: dict[str, Any]
 ) -> tuple[DiffusionLanguageModel, dict[str, Any]]:
-    spec = _port(name)
-    source, published = _published_config(name, weights, options)
-    config = spec.preset(spec.network_config(published))
-    # transformers applies the renamings in turn: the network's names first,
-    # then the composed model's prefix.
-    key_mapping = {**spec.key_mapping, **NETWORK_PREFIX}
+    _, checkpoint = known_checkpoint(name)
+    if weights is None:
+        source: str = checkpoint.repository
+        options.setdefault("revision", checkpoint.revision)
+    else:
+        source = os.fspath(weights)
     model, info = DiffusionLanguageModel.from_pretrained(
-        source,
-        config=config,
-        key_mapping=key_mapping,
-        output_loading_info=True,
-        **options,
+        source, preset=checkpoint.preset, output_loading_info=True, **options
     )
-    check_loading_info(source, name, info)
     return model, info
 
 

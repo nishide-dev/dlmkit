@@ -175,6 +175,7 @@ PUBLIC = {
     },
     "dlmkit.models": {
         "BackboneNetwork",
+        "CheckpointOrigin",
         "DDiTConfig",
         "DDiTModel",
         "DiffusionLanguageModelConfig",

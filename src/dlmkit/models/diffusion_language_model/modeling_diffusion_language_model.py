@@ -2,7 +2,7 @@
 
 import inspect
 import math
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
@@ -16,6 +16,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
+from dlmkit.models._published import CheckpointOrigin
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
@@ -207,6 +208,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
 
     network: PreTrainedModel
     representation: PreTrainedModel | None
+    checkpoint_origin: CheckpointOrigin | None = None
+    """Where a publisher's checkpoint read by :meth:`from_pretrained` came
+    from (:class:`~dlmkit.models.CheckpointOrigin`); None for a model built or
+    read from a DLMKit checkpoint. Not saved."""
     process: GenerativeProcess
     parameterization: Parameterization
     objective: Objective
@@ -277,9 +282,53 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         reset_module(module)
 
     @classmethod
-    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Any:
-        """``PreTrainedModel.from_pretrained``, then each part that references
-        pretrained weights reads them, and frozen parts are frozen again.
+    def from_pretrained(
+        cls,
+        pretrained_model_name_or_path: Any = None,
+        *args: Any,
+        preset: "str | Callable[..., DiffusionLanguageModelConfig] | None" = None,
+        **kwargs: Any,
+    ) -> Any:
+        """``PreTrainedModel.from_pretrained`` for DLMKit checkpoints and for the
+        publishers' checkpoints of the ported families; then each part that
+        references pretrained weights reads them, and frozen parts are frozen
+        again.
+
+        The ``config.json`` decides how the checkpoint is read (it is read as
+        JSON: ``auto_map`` is never followed and no publisher code runs):
+
+        - ``model_type`` ``"dlmkit_diffusion_language_model"`` (a model saved
+          with ``save_pretrained``): read as transformers reads it.
+        - The ``model_type`` and ``architectures`` of a published format
+          (``dlmkit.models._PUBLISHED_FORMATS``: LLaDA, Dream and DiffuCoder,
+          Nemotron-Labs-Diffusion): the publisher's configuration becomes the
+          port's network configuration (options the port does not implement
+          are refused), a preset gives the method around it, and the
+          safetensors are read with the format's ``key_mapping``. A missing,
+          unexpected or misshapen tensor raises ``ValueError`` (transformers
+          alone initialises missing weights at random with a warning).
+        - Any other ``model_type``: ``ValueError`` naming what was found and the
+          formats that can be read. A ``config.json`` without ``model_type`` is
+          left to transformers.
+
+        The method of a publisher's checkpoint is, in this order of
+        precedence: ``config`` (a whole ``DiffusionLanguageModelConfig``, used
+        as given), ``preset`` (a preset's name in the format, such as
+        ``"diffucoder"``, or a function called with ``network=``), the preset
+        of a known repository (the repository passed is one of the format's
+        known checkpoints, at any revision), or the format's default preset. A
+        publisher's files describe only the network, so the default is a
+        guess, which is recorded. ``model.checkpoint_origin`` (also
+        ``loading_info["checkpoint_origin"]``) is a
+        :class:`~dlmkit.models.CheckpointOrigin`: the format, the source, the
+        commit read, whether the files are those of a verified checkpoint
+        (a Hub repository read at the commit that was checked against the
+        publishers' outputs; a local directory is never verified) and how the
+        method was chosen. It is None for a DLMKit checkpoint, and it is not
+        saved by ``save_pretrained``. One INFO line is logged (logger
+        ``"dlmkit.models"``) when the files are not verified or the method is
+        the format's default. Without ``revision`` the latest files are read,
+        as transformers does.
 
         transformers builds the nested models with their ``__init__``, not
         their ``from_pretrained``, and loading resets ``requires_grad``; both
@@ -300,10 +349,49 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         A user's component that holds tensors keeps its hooks, so that its
         tensors are placed; such an objective, which receives the model, does
         not run while parts of the model are offloaded.
+
+        Raises:
+            TypeError: If both ``config`` and ``preset`` are given, ``preset``
+                is given for a DLMKit checkpoint, or ``key_mapping`` for a
+                publisher's checkpoint (the format sets it).
+            ValueError: If the ``config.json`` is of no format DLMKit reads, is
+                claimed by two formats (``preset`` chooses), the format has no
+                such preset, an option of the publisher's configuration is not
+                implemented, or the tensors do not fit.
         """
-        model, info = load_with_info(super().from_pretrained, args, kwargs)
+        from dlmkit.models._published import check_loading_info, log_origin, plan
+
+        if preset is not None and kwargs.get("config") is not None:
+            raise TypeError("give config or preset, not both")
+        load = None
+        if pretrained_model_name_or_path is not None:
+            load = plan(
+                pretrained_model_name_or_path,
+                kwargs,
+                preset,
+                DiffusionLanguageModelConfig.model_type,
+            )
+        elif preset is not None:
+            raise TypeError("preset needs a checkpoint to read")
+        options = dict(kwargs)
+        if load is not None:
+            options["config"] = load.config
+            options["key_mapping"] = load.key_mapping
+            if load.revision is not None:
+                options["revision"] = load.revision
+            options.setdefault("use_safetensors", True)
+        model, info = load_with_info(
+            super().from_pretrained, (pretrained_model_name_or_path, *args), options
+        )
+        if load is not None:
+            check_loading_info(load.origin.source, load.format.name, info)
         model._load_references(info["missing_keys"], hub_options(kwargs))
         model._remove_component_hooks()
+        origin = None if load is None else load.origin
+        model.checkpoint_origin = origin
+        info["checkpoint_origin"] = origin
+        if origin is not None:
+            log_origin(origin)
         return (model, info) if kwargs.get("output_loading_info") else model
 
     def _remove_component_hooks(self) -> None:

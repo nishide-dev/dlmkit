@@ -1,7 +1,12 @@
-"""The published formats: their registration and recognition from
-``config.json``."""
+"""Reading publishers' checkpoints with ``DiffusionLanguageModel.from_pretrained``:
+recognition of the published formats from ``config.json``, the method's
+precedence, the recorded origin and the strict tensor checks, on tiny
+checkpoints in each publisher's layout (no network: Hub repositories are
+read from a local Hub cache with ``local_files_only``)."""
 
 import json
+import logging
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -9,19 +14,61 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
+from safetensors.torch import load_file, save_file
 from torch import Tensor
 
-from dlmkit.models import KnownCheckpoint, PublishedFormat
+from dlmkit.models import (
+    CheckpointOrigin,
+    DiffusionLanguageModel,
+    DreamModel,
+    KnownCheckpoint,
+    LLaDAModel,
+    NemotronDiffusionModel,
+    PublishedFormat,
+    diffucoder_config,
+    dream_config,
+    llada_config,
+)
 from dlmkit.models import _published as published
 from dlmkit.models.dream import published as dream_published
+from dlmkit.models.llada.published import llada_config_from_published
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import to_config
+from dlmkit.samplers import DreamSampler
+from dlmkit.schedules import UniformTimeSampler
 from tests.models.ports import test_nemotron_diffusion as nemotron_case
 from tests.models.ports import test_ports as port_case
+
+DIFFUCODER = "apple/DiffuCoder-7B-cpGRPO"
+DIFFUCODER_REVISION = "98bc42bfd871eeec92fd0a8439ab34f75b405204"
+OTHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _write(directory: Path, family: str) -> tuple[dict[str, Tensor], Any]:
     if family == "nemotron_diffusion":
         return nemotron_case._write_published(directory)
     return port_case._write_published(directory, family)
+
+
+def _hub(
+    cache: Path, repository: str, family: str, commit: str
+) -> tuple[dict[str, Tensor], Any]:
+    """A Hub cache holding ``repository`` at ``commit`` (its main branch)."""
+    folder = cache / f"models--{repository.replace('/', '--')}"
+    state, reference = _write(folder / "snapshots" / commit, family)
+    (folder / "refs").mkdir(parents=True)
+    (folder / "refs" / "main").write_text(commit)
+    return state, reference
+
+
+def _same_network(model: DiffusionLanguageModel, reference: Any) -> None:
+    assert type(model.network) is type(reference)
+    for key, value in reference.state_dict().items():
+        assert torch.equal(model.network.state_dict()[key], value), key
+
+
+# --- the formats and their registration ---------------------------------------
 
 
 def test_importing_the_models_does_not_import_the_published_formats() -> None:
@@ -69,11 +116,394 @@ def test_two_formats_may_not_share_a_name_or_a_preset() -> None:
 
 @pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion"])
 def test_each_family_is_recognised_from_its_config(tmp_path: Path, family: str) -> None:
-    _write(tmp_path, family)
+    _, reference = _write(tmp_path, family)
     raw = json.loads((tmp_path / "config.json").read_text())
     matched = [fmt.name for fmt in published.published_formats() if fmt.matches(raw)]
     assert matched == [family]
-    assert not any(
-        fmt.matches({**raw, "architectures": ["Other"]})
-        for fmt in published.published_formats()
+    model = DiffusionLanguageModel.from_pretrained(tmp_path)
+    _same_network(model, reference)
+    expected = {
+        "llada": LLaDAModel,
+        "dream": DreamModel,
+        "nemotron_diffusion": NemotronDiffusionModel,
+    }[family]
+    assert type(model.network) is expected
+    assert not model.training
+
+
+# --- DLMKit's format and unknown formats ----------------------------------------
+
+
+def test_a_dlmkit_checkpoint_takes_the_usual_path(tmp_path: Path) -> None:
+    _write(tmp_path / "published", "dream")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path / "published")
+    model.save_pretrained(tmp_path / "saved")
+    saved = json.loads((tmp_path / "saved" / "config.json").read_text())
+    assert saved["model_type"] == "dlmkit_diffusion_language_model"
+    assert "checkpoint_origin" not in saved
+    reloaded, info = DiffusionLanguageModel.from_pretrained(
+        tmp_path / "saved", output_loading_info=True
     )
+    assert reloaded.checkpoint_origin is None
+    assert info["checkpoint_origin"] is None
+    assert not info["missing_keys"] and not info["unexpected_keys"]
+    for key, value in model.state_dict().items():
+        assert torch.equal(reloaded.state_dict()[key], value), key
+    assert sorted(load_file(tmp_path / "saved" / "model.safetensors")) == sorted(
+        model.state_dict()
+    )
+
+
+def test_an_unknown_format_names_what_was_found_and_what_is_read(
+    tmp_path: Path,
+) -> None:
+    config = {"model_type": "gpt2", "architectures": ["GPT2LMHeadModel"]}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="'gpt2'") as raised:
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+    for name in ("llada", "dream", "nemotron_diffusion", "dlmkit_diffusion_language"):
+        assert name in str(raised.value)
+
+
+def test_a_known_model_type_with_other_architectures_is_unknown(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "llada")
+    raw = json.loads((tmp_path / "config.json").read_text())
+    (tmp_path / "config.json").write_text(
+        json.dumps({**raw, "architectures": ["SomethingElse"]})
+    )
+    with pytest.raises(ValueError, match="SomethingElse"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+def test_an_option_the_port_does_not_implement_is_refused(tmp_path: Path) -> None:
+    _write(tmp_path, "llada")
+    raw = json.loads((tmp_path / "config.json").read_text())
+    (tmp_path / "config.json").write_text(json.dumps({**raw, "alibi": True}))
+    with pytest.raises(ValueError, match="alibi"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+def test_a_config_two_formats_claim_needs_a_preset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, reference = _write(tmp_path, "dream")
+    dream_format = dream_published.FORMAT
+    twin = replace(
+        dream_format,
+        name="twin",
+        presets={"twin": dream_config},
+        checkpoints=(),
+    )
+    monkeypatch.setattr(published, "_FORMATS", (dream_format, twin))
+    with pytest.raises(ValueError, match="dream, twin") as raised:
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+    assert "preset=" in str(raised.value)
+    model = DiffusionLanguageModel.from_pretrained(tmp_path, preset="twin")
+    assert model.checkpoint_origin is not None
+    assert model.checkpoint_origin.format == "twin"
+    _same_network(model, reference)
+
+
+# --- the method ----------------------------------------------------------------
+
+
+def test_a_local_directory_gets_the_format_default(tmp_path: Path) -> None:
+    _, reference = _write(tmp_path, "dream")
+    model, info = DiffusionLanguageModel.from_pretrained(
+        tmp_path, output_loading_info=True
+    )
+    _same_network(model, reference)
+    assert model.config.sampler == to_config(DreamSampler())
+    origin = model.checkpoint_origin
+    assert origin == CheckpointOrigin(
+        format="dream",
+        source=str(tmp_path),
+        revision=None,
+        commit=None,
+        verified=False,
+        verified_name=None,
+        method="format_default",
+        preset="dream",
+    )
+    assert info["checkpoint_origin"] is origin
+
+
+@pytest.mark.parametrize(
+    ("preset", "name"),
+    [("diffucoder", "diffucoder"), (diffucoder_config, "diffucoder")],
+)
+def test_a_preset_chooses_the_method(tmp_path: Path, preset: Any, name: str) -> None:
+    _, reference = _write(tmp_path, "dream")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path, preset=preset)
+    _same_network(model, reference)
+    assert model.config.sampler == to_config(DreamSampler(eps=1e-12))
+    assert model.checkpoint_origin is not None
+    assert (model.checkpoint_origin.method, model.checkpoint_origin.preset) == (
+        "preset",
+        name,
+    )
+
+
+def test_a_preset_function_of_its_own_is_recorded_without_a_name(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "dream")
+
+    def mine(*, network: Any) -> Any:
+        return dream_config(network=network, sampler=DreamSampler(16))
+
+    model = DiffusionLanguageModel.from_pretrained(tmp_path, preset=mine)
+    assert model.config.sampler == to_config(DreamSampler(16))
+    assert model.checkpoint_origin is not None
+    assert (model.checkpoint_origin.method, model.checkpoint_origin.preset) == (
+        "preset",
+        None,
+    )
+
+
+def test_a_preset_the_format_does_not_have_is_refused(tmp_path: Path) -> None:
+    _write(tmp_path, "llada")
+    with pytest.raises(ValueError, match="no preset 'diffucoder'"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, preset="diffucoder")
+
+
+def test_a_config_is_used_as_given_and_read_with_the_format_s_renaming(
+    tmp_path: Path,
+) -> None:
+    # The renaming comes from the format, also when the configuration is
+    # given: without it, every tensor would be reported missing.
+    _, reference = _write(tmp_path, "llada")
+    objective = MDLMObjective(UniformTimeSampler(eps=1e-2, low_discrepancy=True))
+    network = llada_config_from_published(
+        json.loads((tmp_path / "config.json").read_text())
+    )
+    config = llada_config(network=network, objective=objective)
+    model, info = DiffusionLanguageModel.from_pretrained(
+        tmp_path, config=config, output_loading_info=True
+    )
+    assert not info["missing_keys"] and not info["unexpected_keys"]
+    _same_network(model, reference)
+    assert model.config.objective == to_config(objective)
+    assert model.checkpoint_origin is not None
+    assert (model.checkpoint_origin.method, model.checkpoint_origin.preset) == (
+        "config",
+        None,
+    )
+
+
+def test_config_and_preset_together_are_refused(tmp_path: Path) -> None:
+    _write(tmp_path, "dream")
+    with pytest.raises(TypeError, match="config or preset"):
+        DiffusionLanguageModel.from_pretrained(
+            tmp_path, config=diffucoder_config(), preset="dream"
+        )
+
+
+def test_a_preset_for_a_dlmkit_checkpoint_is_refused(tmp_path: Path) -> None:
+    _write(tmp_path / "published", "dream")
+    DiffusionLanguageModel.from_pretrained(tmp_path / "published").save_pretrained(
+        tmp_path / "saved"
+    )
+    with pytest.raises(TypeError, match="swap"):
+        DiffusionLanguageModel.from_pretrained(tmp_path / "saved", preset="dream")
+
+
+def test_a_key_mapping_for_a_published_checkpoint_is_refused(tmp_path: Path) -> None:
+    _write(tmp_path, "llada")
+    with pytest.raises(TypeError, match="key_mapping"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, key_mapping={"a": "b"})
+
+
+# --- Hub repositories, known repositories and verification -----------------------
+
+
+def test_a_known_repository_at_its_checked_commit_is_verified(tmp_path: Path) -> None:
+    _, reference = _hub(tmp_path, DIFFUCODER, "dream", DIFFUCODER_REVISION)
+    model = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER, cache_dir=tmp_path, local_files_only=True
+    )
+    _same_network(model, reference)
+    # The repository's preset: DiffuCoder's sampler, not Dream's default.
+    assert model.config.sampler == to_config(DreamSampler(eps=1e-12))
+    assert model.checkpoint_origin == CheckpointOrigin(
+        format="dream",
+        source=DIFFUCODER,
+        revision=None,
+        commit=DIFFUCODER_REVISION,
+        verified=True,
+        verified_name="diffucoder-7b-cpgrpo",
+        method="repository",
+        preset="diffucoder",
+    )
+
+
+def test_a_known_repository_at_another_commit_is_not_verified(tmp_path: Path) -> None:
+    _hub(tmp_path, DIFFUCODER, "dream", OTHER_COMMIT)
+    model = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER, cache_dir=tmp_path, local_files_only=True
+    )
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert (origin.commit, origin.verified, origin.verified_name) == (
+        OTHER_COMMIT,
+        False,
+        None,
+    )
+    # The repository still decides the method.
+    assert (origin.method, origin.preset) == ("repository", "diffucoder")
+
+
+def test_the_revision_passed_is_recorded(tmp_path: Path) -> None:
+    _hub(tmp_path, DIFFUCODER, "dream", DIFFUCODER_REVISION)
+    model = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER,
+        revision=DIFFUCODER_REVISION,
+        cache_dir=tmp_path,
+        local_files_only=True,
+    )
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert (origin.revision, origin.commit, origin.verified) == (
+        DIFFUCODER_REVISION,
+        DIFFUCODER_REVISION,
+        True,
+    )
+
+
+def test_an_unknown_repository_of_a_known_format_gets_the_format_default(
+    tmp_path: Path,
+) -> None:
+    _, reference = _hub(tmp_path, "someone/llada-finetune", "llada", OTHER_COMMIT)
+    model = DiffusionLanguageModel.from_pretrained(
+        "someone/llada-finetune", cache_dir=tmp_path, local_files_only=True
+    )
+    _same_network(model, reference)
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert (origin.commit, origin.verified, origin.method, origin.preset) == (
+        OTHER_COMMIT,
+        False,
+        "format_default",
+        "llada",
+    )
+
+
+def test_a_local_copy_of_a_checked_repository_is_not_verified(tmp_path: Path) -> None:
+    _hub(tmp_path / "cache", DIFFUCODER, "dream", DIFFUCODER_REVISION)
+    snapshot = (
+        tmp_path
+        / "cache"
+        / f"models--{DIFFUCODER.replace('/', '--')}"
+        / "snapshots"
+        / DIFFUCODER_REVISION
+    )
+    shutil.copytree(snapshot, tmp_path / "copy")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path / "copy")
+    origin = model.checkpoint_origin
+    assert origin is not None
+    assert (origin.commit, origin.verified, origin.method) == (
+        None,
+        False,
+        "format_default",
+    )
+
+
+# --- the INFO line ---------------------------------------------------------------
+
+
+def test_a_guessed_method_or_unverified_files_are_logged_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write(tmp_path / "local", "dream")
+    with caplog.at_level(logging.INFO, logger="dlmkit.models"):
+        DiffusionLanguageModel.from_pretrained(tmp_path / "local")
+    records = [r for r in caplog.records if r.name == "dlmkit.models"]
+    assert len(records) == 1
+    assert records[0].levelno == logging.INFO
+    message = records[0].getMessage()
+    assert "not a verified checkpoint" in message
+    assert "default preset 'dream'" in message
+    assert "preset=" in message
+
+
+def test_a_verified_checkpoint_read_with_its_preset_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _hub(tmp_path, DIFFUCODER, "dream", DIFFUCODER_REVISION)
+    with caplog.at_level(logging.INFO, logger="dlmkit.models"):
+        DiffusionLanguageModel.from_pretrained(
+            DIFFUCODER, cache_dir=tmp_path, local_files_only=True
+        )
+    assert not [r for r in caplog.records if r.name == "dlmkit.models"]
+
+
+# --- tensors and loading options -------------------------------------------------
+
+
+@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion"])
+def test_a_missing_tensor_is_refused(tmp_path: Path, family: str) -> None:
+    state, _ = _write(tmp_path, family)
+    del state[sorted(state)[0]]
+    save_file(state, tmp_path / "model.safetensors")
+    with pytest.raises(ValueError, match="missing_keys"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion"])
+def test_an_unexpected_tensor_is_refused(tmp_path: Path, family: str) -> None:
+    state, _ = _write(tmp_path, family)
+    state["model.extra.weight"] = torch.zeros(2)
+    save_file(state, tmp_path / "model.safetensors")
+    with pytest.raises(ValueError, match="unexpected_keys"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+def test_a_misshapen_tensor_is_refused(tmp_path: Path) -> None:
+    state, _ = _write(tmp_path, "dream")
+    key = "model.norm.weight"
+    state[key] = torch.zeros(state[key].numel() + 1)
+    save_file(state, tmp_path / "model.safetensors")
+    # transformers raises for a shape mismatch itself.
+    with pytest.raises(RuntimeError, match="mismatched"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+def test_the_loading_info_is_returned_only_when_asked(tmp_path: Path) -> None:
+    _write(tmp_path, "llada")
+    alone = DiffusionLanguageModel.from_pretrained(tmp_path)
+    assert isinstance(alone, DiffusionLanguageModel)
+    model, info = DiffusionLanguageModel.from_pretrained(
+        tmp_path, output_loading_info=True
+    )
+    assert isinstance(model, DiffusionLanguageModel)
+    assert info["checkpoint_origin"] is model.checkpoint_origin
+    assert not info["missing_keys"]
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_the_dtype_is_passed_to_transformers(tmp_path: Path, dtype: Any) -> None:
+    _write(tmp_path, "llada")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path, dtype=dtype)
+    assert {p.dtype for p in model.parameters()} == {dtype}
+
+
+def test_a_saved_publisher_checkpoint_reads_back_without_its_origin(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "published", "llada")
+    model = DiffusionLanguageModel.from_pretrained(tmp_path / "published")
+    assert model.checkpoint_origin is not None
+    model.save_pretrained(tmp_path / "saved")
+    saved = load_file(tmp_path / "saved" / "model.safetensors")
+    assert sorted(saved) == sorted(model.state_dict())
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "saved")
+    assert reloaded.checkpoint_origin is None
+    for key, value in model.state_dict().items():
+        assert torch.equal(reloaded.state_dict()[key], value), key
+
+
+def test_a_new_model_has_no_origin() -> None:
+    model = DiffusionLanguageModel(diffucoder_config(network=port_case._dream()))
+    assert model.checkpoint_origin is None

@@ -25,6 +25,7 @@ from dlmkit.models import (
     DreamModel,
     LLaDAConfig,
     LLaDAModel,
+    _published,
     conversion,
     diffucoder_config,
     dream_config,
@@ -788,6 +789,10 @@ def test_without_weights_the_checked_revision_is_downloaded(
         raise Stop
 
     monkeypatch.setattr(PreTrainedConfig, "get_config_dict", get_config_dict)
+    # No network: the revision is passed on as requested.
+    monkeypatch.setattr(
+        _published, "_resolve_revision", lambda source, options: options.get("revision")
+    )
     for name, spec in PORTS.items():
         with pytest.raises(Stop):
             load_published(name, token="x")
