@@ -156,7 +156,6 @@ These record values under fixed settings and are not compared with published val
 
 - One training seed per configuration in each validation by use (three for Sudoku-Extreme, evaluated on shared test puzzles); one GPU model per comparison.
 - The comparisons that need published weights or a GPU run locally, not in CI.
-- Two tests in `tests/test_low_precision.py` fail intermittently: `test_float64_rounding_logits_keep_float64` and `test_the_rounding_cross_entropy_is_computed_in_float32`. In about 50 parallel runs of the test suite, the first failed once. Both have since been seen failing in CI, with two recorded `cross_entropy` calls where one is expected, and passing when re-run. Neither has been reproduced locally; the cause is not established.
 
 ## Not verified
 

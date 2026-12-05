@@ -17,6 +17,12 @@ the earlier implementation's scores; they are skipped unless
 Tests marked ``published_ports`` compare the ports of published networks
 with the publishers' logits on the published weights; they are skipped unless
 ``DLMKIT_PORT_WEIGHTS`` names the directory that holds the weights.
+
+A test that leaves a torch function mode active (for instance a default
+device set with ``torch.set_default_device``) errors at its teardown. Such a
+mode changes how torch functions dispatch for every later test of the same
+process: a test that replaces ``torch.nn.functional.cross_entropy`` to record
+its calls sees each call twice while one is active.
 """
 
 import os
@@ -26,6 +32,7 @@ from contextlib import contextmanager
 import pytest
 import torch
 from torch import nn
+from torch.overrides import _get_current_function_mode_stack
 
 from tests.golden.golden import (
     PUBLISHED_ENVIRONMENT_VARIABLE,
@@ -66,6 +73,22 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         for marker, skip in skips.items():
             if item.get_closest_marker(marker) is not None:
                 item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_torch_function_mode() -> Iterator[None]:
+    """Fail a test that leaves a torch function mode active for the next
+    tests of its process."""
+    before = _get_current_function_mode_stack()
+    yield
+    after = _get_current_function_mode_stack()
+    if after != before:
+        pytest.fail(
+            f"the test left a torch function mode active (before: {before}, "
+            f"after: {after}); set a default device with the torch.device "
+            "context manager, or reset it with torch.set_default_device(None)",
+            pytrace=False,
+        )
 
 
 @contextmanager

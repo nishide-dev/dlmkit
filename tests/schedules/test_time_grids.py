@@ -185,12 +185,13 @@ def test_linear_grid_names_the_rule_it_breaks() -> None:
 def test_linear_grid_ending_at_zero_ignores_the_default_device() -> None:
     # Regression: the t_end = 0 grid is computed on the CPU whatever
     # torch's default device is (a "meta" default cannot compute values).
-    previous = torch.get_default_device()
-    torch.set_default_device("meta")
-    try:
+    # The context manager sets the default device and restores the earlier
+    # state on exit. Restoring with set_default_device(get_default_device())
+    # would instead leave a "cpu" default, and the torch function mode behind
+    # it, active for the tests after this one.
+    with torch.device("meta"):
+        assert torch.get_default_device() == torch.device("meta")
         times = LinearTimeGrid(4, t_end=0).times(device=CPU)
-    finally:
-        torch.set_default_device(previous)
 
     assert times.device == CPU
     assert torch.equal(times, torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0]))
