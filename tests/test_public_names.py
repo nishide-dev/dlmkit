@@ -53,6 +53,13 @@ PUBLIC = {
         "sample_categorical",
         "sample_exponential_race",
     },
+    "dlmkit.functional.block": {
+        "block_causal_structure",
+        "block_diffusion_structure",
+        "block_ids",
+        "block_masked_nll",
+        "two_stream_position_ids",
+    },
     "dlmkit.functional.masked": {
         "CONFIDENCE_RULES",
         "ancestral_step",
@@ -116,6 +123,7 @@ PUBLIC = {
         "UniformDiffusion",
     },
     "dlmkit.schedules": {
+        "ClippedUniformTimeSampler",
         "CosineGaussianSchedule",
         "DifferentiableGaussianSchedule",
         "DiscreteTimeSampler",
