@@ -493,14 +493,14 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - **必須の依存**: torch 2.7 以上、transformers 5.18.0 以上、safetensors 0.8.0 以上、huggingface_hub 1.31.0 以上。テストは `uv.lock` の版(torch 2.15.0、transformers 5.26.0)で動く。下限(torch 2.7.0、transformers 5.18.0)では、CI は wheel の import だけを確かめる。モデル、サンプラー、学習、PEFT、退避、橋渡しのテストは、下限の環境で手で動かした。
 - **extra**: accelerate 1.3.0、lightning 2.5、peft 0.22.0、datasets 5.1.0、diffusers 0.43.0、lm-eval 0.4.13 以上。Diffusers と lm-eval は、この版でだけ確かめた。
 - **CI**(CPU だけ、ダウンロードなし): すべての extra を入れた全体のテスト(小さなモデルでの以前の実装の出力との比較と、文書のコード例を含む)と、上の wheel の確認。
-- **手元で任意に動かす検証**(公開の重みを使う。CI では動かない): mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みでの以前の実装との比較、移植と配布元のネットワークと生成のルーチンとの比較(LLaDA-8B の Base と Instruct、LLaDA 1.5、Dream-v0 の Base と Instruct、DiffuCoder-7B-cpGRPO、GPU)、Nemotron-Labs-Diffusion の移植の2つの注意のモード(8B Instruct、GPU と CPU)、固定した GPT-2 Large の採点器、GPU での bitsandbytes の読み込みと、2つの Instruct の移植での 4bit の上の LoRA の1ステップの手での確認。
+- **手元で任意に動かす検証**(公開の重みを使う。CI では動かない): mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みでの以前の実装との比較、移植と配布元のネットワークと生成のルーチンとの比較(LLaDA-8B の Base と Instruct、LLaDA 1.5、Dream-v0 の Base と Instruct、DiffuCoder-7B-cpGRPO、GPU)、Nemotron-Labs-Diffusion の移植の2つの注意のモード(8B Instruct、GPU と CPU)、固定した GPT-2 Large の採点器、GPU での bitsandbytes の読み込みと、2つの Instruct の移植での 4bit の上の LoRA の1ステップの手での確認、LLaDA-8B-Instruct の QLoRA の学習とアダプターの読み戻し。
 
 [docs/validation.md](validation.md) が、それぞれの比較の入力、装置、ソフトウェアの版、結果、確かめていないことを記録する。
 
 ## 制限
 
 - サンプリングは、その間モデルを評価モードにし、終わると各モジュールのモードを戻す。学習中のモデル、または別の呼び出しがサンプリングしているモデルのオブジェクトを、別のスレッドからサンプリングしない。
-- 公開モデルの移植での LoRA は、各 Instruct の移植で、4bit の重みの上の順伝播、逆伝播、最適化の1ステップを確かめただけである。アダプターの保存と読み戻しは、DLMKit 自身のネットワークでだけテストしている。
+- 公開モデルの移植での 4bit の重みの上の LoRA: LLaDA-8B-Instruct は、実際の大きさで微調整し(QLoRA、4 × 4 の数独で 2,984 ステップ)、保存したアダプターを新しく読んだ量子化の土台に読み戻すと、ロジットと生成がビット単位で一致した([results/llada-qlora.md](results/llada-qlora.md))。この課題の解の盤は学習に繰り返し現れるので、点が示すのは道筋が動くことで、推論の力ではない。Dream-v0-Instruct-7B は、順伝播、逆伝播、最適化の1ステップを確かめただけである。ほかの移植では、アダプターの保存と読み戻しは DLMKit 自身のネットワークでだけテストしている。
 - 配布元のルーチンの、特定のトークンのロジットを変える選択肢(LLaDA の `logits_eos_inf`、`confidence_eos_eot_inf`、思考の終わりの後押し)と、LLaDA の `var_generate` は再現していない。Nemotron-Labs-Diffusion の生成のルーチン(因果の接頭のキャッシュを使うブロックの復号、自己投機とその LoRA)と、AR とブロック拡散を合わせた学習の損失は実装していない。Dream の文脈に応じた雑音の再割り当て(CART)は実装していない。論文がそれを定めていない(幾何分布とその母数、損失の正規化)ためである。プリセットの目的関数は、バッチの採点するトークンの数で割る。LLaDA の SFT の正規化(系列ごとに応答の長さで割る)は `MDLMObjective(normalization="sequence")` で選べる。
 
 ## 文書

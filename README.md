@@ -620,7 +620,8 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
   port's two attention modes (8B Instruct, on a GPU and on the CPU); the
   pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
-  Instruct ports.
+  Instruct ports, and QLoRA training and adapter reloading of
+  LLaDA-8B-Instruct.
 
 [docs/validation.md](docs/validation.md) records each comparison: inputs,
 hardware, software versions, results and what is not verified.
@@ -630,9 +631,15 @@ hardware, software versions, results and what is not verified.
 - Sampling switches the model to eval mode for its duration and restores each
   module's mode afterwards. Do not sample a model object while it is being
   trained, or sampled by another call, in another thread.
-- LoRA on the published ports is checked only by one forward, backward and
-  optimizer step over 4-bit weights on each Instruct port; saving and
-  reloading their adapters is tested on DLMKit's own networks only.
+- LoRA on the published ports over 4-bit weights: LLaDA-8B-Instruct was
+  fine-tuned at full size (QLoRA, 2,984 steps on 4 x 4 Sudoku) and its
+  saved adapter, loaded back into a freshly loaded quantised base,
+  reproduced the logits and generations bit for bit
+  ([docs/results/llada-qlora.md](docs/results/llada-qlora.md)); the task's
+  solution boards recur in training, so the score shows that the path
+  works, not reasoning ability. Dream-v0-Instruct-7B is checked only by one
+  forward, backward and optimizer step. On the other ports, saving and
+  reloading adapters is tested on DLMKit's own networks only.
 - The published-model routines' options that change particular tokens'
   logits (LLaDA's `logits_eos_inf`, `confidence_eos_eot_inf` and the
   end-of-thinking boost) and LLaDA's `var_generate` are not reproduced.

@@ -13,6 +13,7 @@ Run from the repository root, one GPU visible, with bitsandbytes added:
     CUDA_VISIBLE_DEVICES=<gpu> $RUN test $FILES --zero-shot nf4
     CUDA_VISIBLE_DEVICES=<gpu> $RUN test $FILES --zero-shot bf16
     CUDA_VISIBLE_DEVICES=<gpu> $RUN test $FILES
+    CUDA_VISIBLE_DEVICES="" $RUN overlap --d1 <d1 repository directory>
     CUDA_VISIBLE_DEVICES="" $RUN summarize
 
 The weights and the d1 files are local copies; nothing is downloaded. The
@@ -155,6 +156,16 @@ def splits(d1: Path) -> dict[str, Any]:
     }
 
 
+def training_rows(
+    rows: list[dict[str, str]], count: int, held_out: set[str]
+) -> list[dict[str, str]]:
+    """The first ``count`` rows of ``rows`` whose puzzle is not in
+    ``held_out``, looked for among the first ``count + len(held_out)``
+    rows (the rows :func:`training_examples` turns into examples)."""
+    window = rows[: count + len(held_out)]
+    return [r for r in window if r["Puzzle"] not in held_out][:count]
+
+
 def training_examples(
     rows: list[dict[str, str]],
     count: int,
@@ -186,8 +197,7 @@ def training_examples(
             raise SystemExit("a completion is longer than the response length")
         completion += [eos] * (length - len(completion))
         examples.append({"prompt_ids": prompt, "completion_ids": completion})
-    puzzles = [row["Puzzle"] for row in rows[: count + len(held_out)]]
-    used = [p for p in puzzles if p not in held_out][:count]
+    used = [row["Puzzle"] for row in training_rows(rows, count, held_out)]
     assert not set(used) & held_out
     identity = {
         "count": count,
@@ -262,6 +272,8 @@ def add_lora(model: Any) -> Any:
     if CONFIG["training"]["gradient_checkpointing"]:
         # The network holds the layers; the composed model does not checkpoint.
         model.network.activation_checkpointing_enable()
+    # The adapter's initial weights come from torch's default generator.
+    torch.manual_seed(CONFIG["training"]["seed"])
     return get_peft_model(model, LoraConfig(**CONFIG["lora"]))
 
 
@@ -710,15 +722,31 @@ def test(args: argparse.Namespace) -> None:
     )
 
 
+def examples_sha256(result: dict[str, Any]) -> str:
+    """The SHA-256 of an evaluation's ordered examples (puzzle, solution,
+    question and index of each), as the evaluation record holds it."""
+    return result["conditions"]["task"]["data"]["examples_sha256"]
+
+
 def paired_difference(
-    after: list[dict[str, float]], before: list[dict[str, float]]
-) -> dict[str, float]:
+    after_result: dict[str, Any], before_result: dict[str, Any]
+) -> dict[str, Any]:
     """The difference of the pooled ``cell_accuracy`` (correct empty cells
-    over empty cells) on the same puzzles, and its standard error with the
-    puzzle as the unit: with ``d_i`` the difference of puzzle ``i``'s correct
-    cells, ``e_i`` its empty cells and ``D = sum d_i / sum e_i``,
+    over empty cells) of two evaluation results on the same puzzles in the
+    same order, and its standard error with the puzzle as the unit: with
+    ``d_i`` the difference of puzzle ``i``'s correct cells, ``e_i`` its
+    empty cells and ``D = sum d_i / sum e_i``,
     ``SE = sqrt(n / (n - 1) * sum (d_i - D e_i)^2) / sum e_i`` (the
-    linearised standard error of a ratio of sums)."""
+    linearised standard error of a ratio of sums).
+
+    Raises:
+        ValueError: If the two results' ordered examples differ (their
+            ``examples_sha256``), or their per-example rows do not match.
+    """
+    identity = examples_sha256(after_result)
+    if identity != examples_sha256(before_result):
+        raise ValueError("the records' ordered examples differ")
+    after, before = after_result["per_example"], before_result["per_example"]
     if len(after) != len(before):
         raise ValueError("the records have different numbers of puzzles")
     empty = [a["empty_cells"] for a in after]
@@ -734,7 +762,12 @@ def paired_difference(
     se = math.sqrt(
         n / (n - 1) * sum((di - diff * e) ** 2 for di, e in zip(d, empty, strict=True))
     )
-    return {"difference": diff, "standard_error": se / total, "puzzles": n}
+    return {
+        "difference": diff,
+        "standard_error": se / total,
+        "puzzles": n,
+        "examples_sha256": identity,
+    }
 
 
 def ratio_standard_error(rows: list[dict[str, float]]) -> float:
@@ -749,6 +782,69 @@ def ratio_standard_error(rows: list[dict[str, float]]) -> float:
     ) / sum(e)
 
 
+def overlap(args: argparse.Namespace) -> None:
+    """Solution boards shared between the training stream and the held-out
+    puzzles (CPU only). A 4 x 4 Sudoku has 288 solution boards, and the
+    split excludes puzzle strings, not boards: this counts the distinct
+    boards of the training examples actually used, the test and validation
+    puzzles whose board occurs as a training solution, and the scores
+    before and after fine-tuning split by that."""
+    _check_data(args.d1)
+    trained = json.loads((RECORDS / "train.json").read_text())
+    data = splits(args.d1)
+    held_out = data["test_puzzles"] | {r["Puzzle"] for r in data["validation"]}
+    rows = training_rows(data["stream"], trained["data"]["count"], held_out)
+    found = _sha256_json([r["Puzzle"] for r in rows])
+    if found != trained["data"]["puzzles_sha256"]:
+        raise SystemExit("the reconstructed training puzzles differ from the record")
+    boards: dict[str, int] = {}
+    for row in rows:
+        boards[row["Solution"]] = boards.get(row["Solution"], 0) + 1
+    tests = test_rows(args.d1)
+    record: dict[str, Any] = {
+        "command": "overlap",
+        "training_examples": len(rows),
+        "training_puzzles_sha256": found,
+        "distinct_training_boards": len(boards),
+        "possible_boards": 288,
+        "least_frequent_training_board_count": min(boards.values()),
+        "most_frequent_training_board_count": max(boards.values()),
+        "test_puzzles": len(tests),
+        "test_puzzles_with_board_in_training": sum(
+            r["Solution"] in boards for r in tests
+        ),
+        "distinct_test_boards": len({r["Solution"] for r in tests}),
+        "validation_puzzles": len(data["validation"]),
+        "validation_puzzles_with_board_in_training": sum(
+            r["Solution"] in boards for r in data["validation"]
+        ),
+    }
+    for name in ("test", "test-zero-shot-nf4"):
+        result = json.loads((RECORDS / f"{name}.json").read_text())["result"]
+        if len(result["per_example"]) != len(tests):
+            raise SystemExit(f"{name}.json has another number of puzzles")
+        groups: dict[str, list[dict[str, float]]] = {"seen": [], "unseen": []}
+        for row, example in zip(tests, result["per_example"], strict=True):
+            groups["seen" if row["Solution"] in boards else "unseen"].append(example)
+        record[f"{name}_by_board"] = {
+            group: {
+                "puzzles": len(items),
+                "cell_accuracy": (
+                    sum(i["correct_cells"] for i in items)
+                    / sum(i["empty_cells"] for i in items)
+                    if items
+                    else None
+                ),
+                "solved": sum(i["solved"] for i in items) / len(items)
+                if items
+                else None,
+            }
+            for group, items in groups.items()
+        }
+    _write(RECORDS / "overlap.json", record, _names(args))
+    print(json.dumps(record, indent=1))
+
+
 def summarize(args: argparse.Namespace) -> None:
     """The pre-registered criterion: the fine-tuned model against the
     quantised base's zero-shot value on the same hardware, puzzle by
@@ -758,13 +854,12 @@ def summarize(args: argparse.Namespace) -> None:
     (recorded_run,) = [
         r for r in recorded["runs"] if r["task"] == "sudoku_4x4_prompted"
     ]
-    recorded_rows = recorded_run["result"]["per_example"]
     trained = json.loads((RECORDS / "train.json").read_text())
     tested = json.loads((RECORDS / "test.json").read_text())
     before = json.loads((RECORDS / "test-zero-shot-nf4.json").read_text())
     after_rows = tested["result"]["per_example"]
     before_rows = before["result"]["per_example"]
-    paired = paired_difference(after_rows, before_rows)
+    paired = paired_difference(tested["result"], before["result"])
     threshold = 3 * paired["standard_error"]
     after_accuracy = tested["result"]["metrics"]["cell_accuracy"]
     summary: dict[str, Any] = {
@@ -790,18 +885,19 @@ def summarize(args: argparse.Namespace) -> None:
         "recorded_zero_shot_cell_accuracy": recorded_run["result"]["metrics"][
             "cell_accuracy"
         ],
-        "nf4_zero_shot_vs_recorded": paired_difference(before_rows, recorded_rows),
+        "nf4_zero_shot_vs_recorded": paired_difference(
+            before["result"], recorded_run["result"]
+        ),
     }
     bf16_path = RECORDS / "test-zero-shot-bf16.json"
     if bf16_path.exists():
         bf16 = json.loads(bf16_path.read_text())
-        bf16_rows = bf16["result"]["per_example"]
         summary["bf16_zero_shot_metrics"] = bf16["result"]["metrics"]
         summary["bf16_zero_shot_vs_recorded"] = paired_difference(
-            bf16_rows, recorded_rows
+            bf16["result"], recorded_run["result"]
         )
         summary["nf4_zero_shot_vs_bf16_zero_shot"] = paired_difference(
-            before_rows, bf16_rows
+            before["result"], bf16["result"]
         )
     _write(RECORDS / "summary.json", summary, {})
     print(json.dumps(summary, indent=1))
@@ -810,9 +906,9 @@ def summarize(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("probe", "train", "select", "test"):
+    for name in ("probe", "train", "select", "test", "overlap"):
         sub = commands.add_parser(name)
-        sub.add_argument("--weights", type=Path, required=True)
+        sub.add_argument("--weights", type=Path, required=name != "overlap")
         sub.add_argument("--d1", type=Path, required=True)
         if name == "probe":
             sub.add_argument("--steps", type=int, default=12)
@@ -833,6 +929,7 @@ def main() -> None:
         "train": train,
         "select": select,
         "test": test,
+        "overlap": overlap,
         "summarize": summarize,
     }[args.command](args)
 

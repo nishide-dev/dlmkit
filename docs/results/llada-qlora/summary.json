@@ -15,7 +15,8 @@
  "paired": {
   "difference": 0.8583984375,
   "standard_error": 0.014242485634510901,
-  "puzzles": 256
+  "puzzles": 256,
+  "examples_sha256": "a217d69ae34a0fac36174bb6af49fb12e640a9dc4e360ba3869f119267d26f7b"
  },
  "criterion": "difference > 3 x paired standard error",
  "threshold": 0.042727456903532704,
@@ -41,7 +42,8 @@
  "nf4_zero_shot_vs_recorded": {
   "difference": -0.0302734375,
   "standard_error": 0.010038132610286655,
-  "puzzles": 256
+  "puzzles": 256,
+  "examples_sha256": "a217d69ae34a0fac36174bb6af49fb12e640a9dc4e360ba3869f119267d26f7b"
  },
  "bf16_zero_shot_metrics": {
   "cell_accuracy": 0.0927734375,
@@ -51,11 +53,13 @@
  "bf16_zero_shot_vs_recorded": {
   "difference": -0.01171875,
   "standard_error": 0.007975475343492503,
-  "puzzles": 256
+  "puzzles": 256,
+  "examples_sha256": "a217d69ae34a0fac36174bb6af49fb12e640a9dc4e360ba3869f119267d26f7b"
  },
  "nf4_zero_shot_vs_bf16_zero_shot": {
   "difference": -0.0185546875,
   "standard_error": 0.008783954806702143,
-  "puzzles": 256
+  "puzzles": 256,
+  "examples_sha256": "a217d69ae34a0fac36174bb6af49fb12e640a9dc4e360ba3869f119267d26f7b"
  }
 }
