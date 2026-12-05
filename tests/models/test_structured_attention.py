@@ -418,11 +418,13 @@ def test_rotary_positions_take_any_integer_and_only_differences_matter(
     name: str, shift: int
 ) -> None:
     # Every DLMKit network encodes positions with RoPE, which takes any
-    # integer (negative or beyond the training length) and whose attention
-    # depends only on position differences; there is no learned position
-    # table, which would bound the ids. The Nemotron-Labs-Diffusion port
-    # also scales its queries by the log of the position, so it refuses
-    # negative ids.
+    # integer (negative or beyond the training length); there is no learned
+    # position table, which would bound the ids. In DDiT and Transformer the
+    # attention depends only on position differences. The
+    # Nemotron-Labs-Diffusion port also scales its queries by a function of
+    # the absolute position, the identity below position 16384, so a shift
+    # within that range changes nothing either; it refuses negative ids,
+    # whose log the scaling cannot take.
     network = NETWORKS[name]()
     tokens = _tokens()
     if name == "nemotron" and shift < 0:
@@ -482,3 +484,33 @@ def test_a_bf16_ddit_takes_a_structure_and_positions() -> None:
         position_ids=torch.arange(L)[None],
     )
     assert out.dtype == torch.bfloat16 and bool(out.isfinite().all())
+
+
+class _DDiTWithOldRunEnds(DDiTModel):
+    """A subclass written for 0.1, overriding the three-argument ``run_ends``."""
+
+    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[invalid-method-override] - the 0.1 signature the test keeps working
+        return super().run_ends(state, time, mask)
+
+
+class _TransformerWithOldRunEnds(TransformerModel):
+    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[invalid-method-override] - the 0.1 signature the test keeps working
+        return super().run_ends(state, time, mask)
+
+
+@pytest.mark.parametrize("name", ["ddit", "transformer"])
+def test_a_subclass_overriding_the_old_run_ends_still_runs(name: str) -> None:
+    network = NETWORKS[name]()
+    old_class = _DDiTWithOldRunEnds if name == "ddit" else _TransformerWithOldRunEnds
+    old = old_class(network.config).eval()
+    old.load_state_dict(network.state_dict())
+
+    assert torch.equal(_raw(old, _tokens()), _raw(network, _tokens()))
+
+
+@pytest.mark.parametrize("name", ["ddit", "transformer"])
+def test_complex_position_ids_are_refused(name: str) -> None:
+    network = NETWORKS[name]()
+    positions = torch.arange(L)[None].to(torch.complex64)
+    with pytest.raises(ValueError, match="integer"):
+        _raw(network, _tokens(), position_ids=positions)

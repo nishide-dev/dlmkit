@@ -146,7 +146,11 @@ def checked_position_ids(
     if position_ids is None:
         return None
     batch, length = int(shape[0]), int(shape[1])
-    if position_ids.dtype == torch.bool or position_ids.is_floating_point():
+    if (
+        position_ids.dtype == torch.bool
+        or position_ids.is_floating_point()
+        or position_ids.is_complex()
+    ):
         raise ValueError("position_ids must be an integer tensor")
     if position_ids.dim() != 2 or tuple(position_ids.shape) not in (
         (batch, length),

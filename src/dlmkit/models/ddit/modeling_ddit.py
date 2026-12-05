@@ -335,5 +335,10 @@ class DDiTModel(BackboneNetwork):
             )
         mask = network_mask(attention_mask, state.shape)
         positions = checked_position_ids(position_ids, state.shape)
-        logits = self.run_ends(state, timestep, mask, positions)
+        # The three-argument call of 0.1 without position ids, so that a
+        # subclass overriding run_ends(state, time, mask) keeps working.
+        if positions is None:
+            logits = self.run_ends(state, timestep, mask)
+        else:
+            logits = self.run_ends(state, timestep, mask, positions)
         return NetworkOutput(logits=logits)
