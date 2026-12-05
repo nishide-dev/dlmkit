@@ -290,11 +290,17 @@ def test_the_nemotron_port_declares_all_three() -> None:
     [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
     ids=["llada", "dream"],
 )
-@pytest.mark.parametrize("objective", [NeedsStructure, NeedsPositionwiseTime])
-def test_llada_and_dream_declare_nothing_and_are_refused(
-    config: Any, objective: type
-) -> None:
+def test_llada_and_dream_declare_only_a_time_per_position(config: Any) -> None:
+    # They do not read the time, so they accept one per position (and ignore
+    # it); they were not trained with structured masks or external positions.
     model = DiffusionLanguageModel(config())
-    assert model.network.capabilities == ()
-    with pytest.raises(IncompatibleComponentsError, match="declares none"):
-        model.swap(objective=objective())
+    assert model.network.capabilities == ("positionwise_time",)
+    model.swap(objective=NeedsPositionwiseTime())
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        model.swap(objective=NeedsStructure())
+
+
+def test_elf_reads_the_time_per_row_and_declares_nothing() -> None:
+    from dlmkit.models import ELFModel
+
+    assert ELFModel.capabilities == ()

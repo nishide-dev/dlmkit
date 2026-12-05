@@ -18,6 +18,7 @@ from dlmkit.models import (
     NemotronDiffusionModel,
     TransformerConfig,
     TransformerModel,
+    dream_config,
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
@@ -27,7 +28,7 @@ from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model im
 )
 from dlmkit.types import DiffusionState
 from tests.models.ports.test_nemotron_diffusion import _config as _nemotron_config
-from tests.models.ports.test_ports import _llada
+from tests.models.ports.test_ports import _dream, _llada
 
 V, MASK, B, L, BLOCK = 64, 63, 2, 12, 4
 
@@ -262,8 +263,13 @@ def test_two_copies_with_shared_positions_give_the_same_output(name: str) -> Non
 # --- refusals of predict and of the networks -----------------------------------
 
 
-def test_predict_refuses_what_the_network_does_not_declare() -> None:
-    model = DiffusionLanguageModel(llada_config(network=_llada())).eval()
+@pytest.mark.parametrize(
+    "config",
+    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
+    ids=["llada", "dream"],
+)
+def test_predict_refuses_what_llada_and_dream_do_not_declare(config: Any) -> None:
+    model = DiffusionLanguageModel(config()).eval()
     tokens = _tokens()
     states = {
         "attention_structure": DiffusionState(
@@ -272,11 +278,25 @@ def test_predict_refuses_what_the_network_does_not_declare() -> None:
         "position_ids": DiffusionState(
             x=tokens, t=_times(), position_ids=torch.arange(L)[None]
         ),
-        "positionwise_time": DiffusionState(x=tokens, t=torch.zeros(B, L)),
     }
     for capability, state in states.items():
         with pytest.raises(IncompatibleComponentsError, match=capability):
             model.predict(state)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
+    ids=["llada", "dream"],
+)
+def test_llada_and_dream_take_a_time_per_position_and_ignore_it(config: Any) -> None:
+    model = DiffusionLanguageModel(config()).eval()
+    tokens = _tokens()
+    per_row = _logits(model, DiffusionState(x=tokens, t=_times()))
+    per_position = _logits(
+        model, DiffusionState(x=tokens, t=_times()[:, None].expand(B, L))
+    )
+    assert torch.equal(per_row, per_position)
 
 
 def test_predict_refuses_a_time_per_position_for_a_time_conditioned_network() -> None:
