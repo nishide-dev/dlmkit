@@ -11,7 +11,7 @@ import importlib
 from types import ModuleType
 from typing import TYPE_CHECKING
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 SUBPACKAGES = (
     "data",

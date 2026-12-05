@@ -1,6 +1,6 @@
 [project]
 name = "dlmkit"
-version = "0.1.2"
+version = "0.1.3"
 description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
 readme = "README.md"
 license = "Apache-2.0"
