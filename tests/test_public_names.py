@@ -36,6 +36,7 @@ PUBLIC = {
         "check_capabilities",
         "check_components",
         "check_requirements",
+        "effective_capabilities",
         "satisfies",
         "unsatisfied",
     },

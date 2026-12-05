@@ -200,6 +200,8 @@ class TransformerModel(BackboneNetwork):
     config_class = TransformerConfig
     config: TransformerConfig
     _no_split_modules = ["TransformerBlock"]  # noqa: RUF012 - transformers reads and replaces it
+    # Time conditioned per row, so no time per position.
+    capabilities: tuple[str, ...] = ("attention_structure", "position_ids")
 
     def __init__(self, config: TransformerConfig) -> None:
         super().__init__(config)
@@ -207,8 +209,6 @@ class TransformerModel(BackboneNetwork):
             config.hidden_size, config.num_layers, config.num_heads, config.dropout
         )
         self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
-        # Time conditioned per row, so no time per position.
-        self.capabilities = ("attention_structure", "position_ids")
         self.post_init()
 
     def forward(

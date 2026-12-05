@@ -26,6 +26,7 @@ from dlmkit.protocols import (
     HasInterpolatingMarginal,
     check_capabilities,
     check_components,
+    effective_capabilities,
     unsatisfied,
 )
 from dlmkit.registry import from_config, to_config
@@ -122,7 +123,7 @@ def _check_state_inputs(network: nn.Module) -> None:
 def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
     """Refuse a state whose structure, position ids or time per position the
     network does not declare in ``capabilities``."""
-    declared = getattr(network, "capabilities", ())
+    declared = effective_capabilities(network, "forward")
     needed = [
         field
         for field in _LAYOUT_FIELDS
@@ -669,10 +670,15 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         _check_layout(state)
         _check_state_inputs(network)
         _check_layout_capabilities(network, state)
-        # One time per row given with singleton dimensions ([B, 1]) reaches
-        # the network as [B]; a single time and one per position as given.
+        # A 0-dimensional or [1] time and one per position reach the network
+        # as given (the call they always had); a single time of higher rank
+        # as [1]; one per row with singleton dimensions ([B, 1]) as [B].
         kind, normal = classify_time("t", state.t, *layout_of(state.x))
-        time = normal if kind == PER_ROW else state.t
+        time = (
+            normal
+            if kind == PER_ROW or (state.t.dim() > 1 and kind != PER_POSITION)
+            else state.t
+        )
         if self.config.time_input == "total_noise":
             value, rounded = _total_noise(self.process, time)
             bad = ~(torch.isfinite(value) & torch.isfinite(rounded))

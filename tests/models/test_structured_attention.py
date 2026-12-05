@@ -26,6 +26,13 @@ from dlmkit.models import (
 from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
     check_assembly,
 )
+from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
+from dlmkit.protocols import (
+    NETWORK_CAPABILITIES,
+    check_capabilities,
+    effective_capabilities,
+)
+from dlmkit.schedules import CosineGaussianSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
 from tests.models.ports.test_nemotron_diffusion import _config as _nemotron_config
 from tests.models.ports.test_ports import _dream, _llada
@@ -554,3 +561,172 @@ def test_a_time_per_row_with_singleton_dimensions_is_not_positionwise() -> None:
     )
     _logits(model, DiffusionState(x=tokens, t=_times()[:, None, None]))
     assert seen[0].shape == (B,)
+
+
+# --- single times on the prediction path -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name", ["ddit", "ddit_time", "transformer", "nemotron", "llada", "dream"]
+)
+def test_single_times_reach_the_network_as_before(name: str) -> None:
+    if name == "llada":
+        model = DiffusionLanguageModel(llada_config(network=_llada())).eval()
+    elif name == "dream":
+        model = DiffusionLanguageModel(dream_config(network=_dream())).eval()
+    else:
+        model = _model(name)
+    seen: list[Tensor] = []
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: seen.append(kwargs["timestep"]), with_kwargs=True
+    )
+    tokens = _tokens()
+    zero_dim, one = torch.tensor(0.4), torch.tensor([0.4])
+    try:
+        first = _logits(model, DiffusionState(x=tokens, t=zero_dim))
+    except (ValueError, IndexError, RuntimeError):
+        first = None  # a network that reads one time per row refuses it
+    assert seen[-1] is zero_dim  # passed exactly as given
+    from_one = _logits(model, DiffusionState(x=tokens, t=one))
+    assert seen[-1] is one
+    from_rank_two = _logits(model, DiffusionState(x=tokens, t=one.reshape(1, 1)))
+    assert seen[-1].shape == (1,)  # a single time of higher rank arrives as [1]
+    assert torch.equal(from_rank_two, from_one)
+    if first is not None:
+        assert first.shape == from_one.shape
+
+
+# --- capabilities of subclasses that override the implementing method ------------
+
+
+class _OldMaskedDiffusion(MaskedDiffusion):
+    """A 0.1 subclass that overrides corrupt (written for [B] times)."""
+
+    def corrupt(
+        self,
+        x0: Tensor,
+        t: Tensor,
+        *,
+        attention_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+    ) -> Any:
+        return super().corrupt(
+            x0, t, attention_mask=attention_mask, generator=generator
+        )
+
+
+class _OldUniformDiffusion(UniformDiffusion):
+    def corrupt(
+        self,
+        x0: Tensor,
+        t: Tensor,
+        *,
+        attention_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+    ) -> Any:
+        return super().corrupt(
+            x0, t, attention_mask=attention_mask, generator=generator
+        )
+
+
+class _OldGaussianDiffusion(GaussianDiffusion):
+    def corrupt(
+        self,
+        x0: Tensor,
+        t: Tensor,
+        *,
+        attention_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+    ) -> Any:
+        return super().corrupt(
+            x0, t, attention_mask=attention_mask, generator=generator
+        )
+
+
+class _RedeclaredMaskedDiffusion(_OldMaskedDiffusion):
+    capabilities = ("positionwise_time",)
+
+
+class _OldDDiT(DDiTModel):
+    """A 0.1 subclass that overrides forward (without position_ids)."""
+
+    def forward(  # ty: ignore[incompatible-method-override] - the 0.1 signature, without position_ids
+        self,
+        input_ids: Tensor | None = None,
+        timestep: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        *,
+        latents: Tensor | None = None,
+    ) -> Any:
+        return super().forward(input_ids, timestep, attention_mask, latents=latents)
+
+
+class _OldTransformer(TransformerModel):
+    def forward(  # ty: ignore[incompatible-method-override] - the 0.1 signature, without position_ids
+        self,
+        input_ids: Tensor | None = None,
+        timestep: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        *,
+        latents: Tensor | None = None,
+    ) -> Any:
+        return super().forward(input_ids, timestep, attention_mask, latents=latents)
+
+
+class _RedeclaredDDiT(_OldDDiT):
+    capabilities = ("attention_structure", "position_ids")
+
+
+def test_a_subclass_that_overrides_the_method_inherits_no_capability() -> None:
+    schedule = LogLinearInterpolatingSchedule()
+    pairs = [
+        (MaskedDiffusion(schedule, MASK), _OldMaskedDiffusion(schedule, MASK)),
+        (UniformDiffusion(schedule, V), _OldUniformDiffusion(schedule, V)),
+        (
+            GaussianDiffusion(CosineGaussianSchedule()),
+            _OldGaussianDiffusion(CosineGaussianSchedule()),
+        ),
+    ]
+    for built_in, old in pairs:
+        assert effective_capabilities(built_in, "corrupt") == ("positionwise_time",)
+        assert effective_capabilities(old, "corrupt") == ()
+    redeclared = _RedeclaredMaskedDiffusion(schedule, MASK)
+    assert effective_capabilities(redeclared, "corrupt") == ("positionwise_time",)
+    ddit, transformer = _ddit(), _transformer()
+    assert effective_capabilities(ddit, "forward") == NETWORK_CAPABILITIES
+    assert effective_capabilities(_OldDDiT(ddit.config), "forward") == ()
+    assert effective_capabilities(_OldTransformer(transformer.config), "forward") == ()
+    assert effective_capabilities(_RedeclaredDDiT(ddit.config), "forward") == (
+        "attention_structure",
+        "position_ids",
+    )
+    assert effective_capabilities(_ddit(time_conditioning=True), "forward") == (
+        "attention_structure",
+        "position_ids",
+    )
+
+
+def test_assembly_refuses_an_old_subclass_only_for_a_capability() -> None:
+    class Needs:
+        requires_network = ("attention_structure",)
+        requires_process = ("positionwise_time",)
+
+    class Nothing:
+        pass
+
+    process = _OldMaskedDiffusion(LogLinearInterpolatingSchedule(), MASK)
+    network = _OldDDiT(_ddit().config)
+    check_capabilities(Nothing(), network=network, process=process)
+    with pytest.raises(IncompatibleComponentsError, match="declares none"):
+        check_capabilities(
+            Needs(),
+            network=network,
+            process=MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK),
+        )
+    with pytest.raises(IncompatibleComponentsError, match="requires_process"):
+        check_capabilities(Needs(), network=_ddit(), process=process)
+    check_capabilities(
+        Needs(),
+        network=_RedeclaredDDiT(_ddit().config),
+        process=_RedeclaredMaskedDiffusion(LogLinearInterpolatingSchedule(), MASK),
+    )

@@ -281,11 +281,17 @@ class DDiTModel(BackboneNetwork):
         self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
         # Without time conditioning the backbone replaces the time with zeros.
         self.reads_time = config.time_conditioning
-        # A network that does not read the time accepts one per position.
-        self.capabilities = ("attention_structure", "position_ids") + (
-            () if config.time_conditioning else ("positionwise_time",)
-        )
         self.post_init()
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:  # ty: ignore[incompatible-property-override] - a property in place of the base's class attribute, since it depends on the configuration
+        """Structured masks and position ids; also a time per position when
+        the network does not read the time (no time conditioning). Defined on
+        this class with ``forward``, so a subclass that overrides ``forward``
+        has none unless it redeclares them."""
+        if self.config.time_conditioning:
+            return ("attention_structure", "position_ids")
+        return ("attention_structure", "position_ids", "positionwise_time")
 
     def forward(
         self,

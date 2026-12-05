@@ -81,6 +81,7 @@ __all__ = [
     "check_capabilities",
     "check_components",
     "check_requirements",
+    "effective_capabilities",
     "satisfies",
     "unsatisfied",
 ]
@@ -631,6 +632,53 @@ def _capabilities(
     return value
 
 
+def _owner(component: object, name: str) -> type | None:
+    """The class in the MRO of ``component`` whose namespace defines ``name``."""
+    for klass in type(component).__mro__:
+        if name in vars(klass):
+            return klass
+    return None
+
+
+def effective_capabilities(component: object, method: str) -> tuple[str, ...]:
+    """The capabilities ``component`` declares that its implementation of
+    ``method`` (``"corrupt"`` for a process, ``"forward"`` for a network) is
+    known to honour.
+
+    A declaration holds for the class that defines it and for subclasses
+    that do not override ``method``. A subclass that overrides ``method``
+    without declaring ``capabilities`` itself (a class written before the
+    capabilities existed, for instance) has none: it must redeclare them to
+    opt in. A declaration set on the instance counts as its own class's.
+    Nothing is checked here (the shape of the declaration is checked by
+    :func:`check_capabilities`).
+    """
+    declared = getattr(component, "capabilities", ())
+    if "capabilities" in getattr(component, "__dict__", {}):
+        return declared
+    declaring, implementing = (
+        _owner(component, "capabilities"),
+        _owner(component, method),
+    )
+    if (
+        declaring is not None
+        and implementing is not None
+        and implementing is not declaring
+        and issubclass(implementing, declaring)
+    ):
+        return ()
+    return declared
+
+
+def _declared(
+    component: object, method: str, known: tuple[str, ...], kind: str
+) -> tuple[str, ...]:
+    """The effective capabilities of ``component``, after checking the shape
+    of its declaration."""
+    _capabilities(component, "capabilities", known, kind)
+    return effective_capabilities(component, method)
+
+
 def check_capabilities(
     consumer: object, *, network: object | None, process: object
 ) -> None:
@@ -640,9 +688,11 @@ def check_capabilities(
     ``consumer`` is an objective, a sampler or a step-form scheduler, with
     ``requires_network`` and ``requires_process`` (each empty when absent).
     The network's and the process's ``capabilities`` are read the same way
-    (empty when absent). A network that is ``None`` (a model without one)
-    declares nothing. The declarations' shapes are checked first, then the
-    requirements.
+    (empty when absent), through :func:`effective_capabilities`: a subclass
+    that overrides ``forward`` (network) or ``corrupt`` (process) without
+    redeclaring ``capabilities`` has none. A network that is ``None`` (a
+    model without one) declares nothing. The declarations' shapes are
+    checked first, then the requirements.
 
     Args:
         consumer: The component whose requirements are checked.
@@ -666,11 +716,9 @@ def check_capabilities(
     has_network = (
         ()
         if network is None
-        else _capabilities(network, "capabilities", NETWORK_CAPABILITIES, "network")
+        else _declared(network, "forward", NETWORK_CAPABILITIES, "network")
     )
-    has_process = _capabilities(
-        process, "capabilities", PROCESS_CAPABILITIES, "process"
-    )
+    has_process = _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
     missing = [c for c in needs_network if c not in has_network]
     if missing:
         if network is None:
