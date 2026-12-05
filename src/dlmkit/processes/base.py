@@ -30,7 +30,18 @@ class GenerativeProcess(Component, nn.Module, ABC):
     process that uses one of these names for something else must rename it.
     The parameterization reads the process on every call, so it needs no copy
     of these settings.
+
+    ``capabilities`` lists what the process can do beyond the base contract,
+    as names of :data:`dlmkit.protocols.PROCESS_CAPABILITIES`. The only one is
+    ``"positionwise_time"``: ``corrupt`` takes a time per position, ``t`` of
+    shape ``[B, L]``, and corrupts each position at its own time. An
+    objective or a sampler that needs it lists it in ``requires_process``, and
+    a process that does not declare it is refused when the model is
+    assembled (or sampling starts). A process that does not declare it is
+    only ever given a time per row, ``[B]``.
     """
+
+    capabilities: tuple[str, ...] = ()
 
     @abstractmethod
     def corrupt(
@@ -45,7 +56,8 @@ class GenerativeProcess(Component, nn.Module, ABC):
 
         Args:
             x0: Clean states.
-            t: Time, ``[B]``.
+            t: Time, ``[B]``; or ``[B, L]``, one time per position, for a
+                process that declares ``"positionwise_time"``.
             attention_mask: ``[B, L]`` bool, True at valid positions. Invalid
                 positions are left unchanged.
             generator: Random number generator.

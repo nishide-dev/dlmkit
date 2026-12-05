@@ -1,0 +1,303 @@
+"""The capabilities that networks and processes declare, what objectives and
+samplers require of them, and the refusals at assembly and when sampling
+starts."""
+
+from typing import Any, ClassVar
+
+import pytest
+import torch
+from torch import Tensor
+
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.models import (
+    DiffusionLanguageModel,
+    TransformerConfig,
+    dream_config,
+    llada_config,
+    mdlm_config,
+    nemotron_diffusion_config,
+    sedd_config,
+)
+from dlmkit.objectives import MDLMObjective
+from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
+from dlmkit.protocols import (
+    NETWORK_CAPABILITIES,
+    PROCESS_CAPABILITIES,
+    check_capabilities,
+)
+from dlmkit.registry import register, to_config
+from dlmkit.samplers import MaskedAncestralSampler, StepSampler
+from dlmkit.schedules import (
+    LinearGaussianSchedule,
+    LinearTimeGrid,
+    LogLinearInterpolatingSchedule,
+)
+from tests.models.ports.test_nemotron_diffusion import _config as _nemotron
+from tests.models.ports.test_ports import _dream, _llada
+
+
+class _Consumer:
+    def __init__(self, network: object = (), process: object = ()) -> None:
+        self.requires_network = network
+        self.requires_process = process
+
+
+class _Network:
+    def __init__(self, capabilities: object = ()) -> None:
+        self.capabilities = capabilities
+
+
+class _Process:
+    def __init__(self, capabilities: object = ()) -> None:
+        self.capabilities = capabilities
+
+
+def test_the_capability_names() -> None:
+    assert NETWORK_CAPABILITIES == (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+    )
+    assert PROCESS_CAPABILITIES == ("positionwise_time",)
+
+
+def test_what_is_declared_satisfies_what_is_required() -> None:
+    check_capabilities(
+        _Consumer(("attention_structure", "position_ids"), ("positionwise_time",)),
+        network=_Network(("position_ids", "attention_structure")),
+        process=_Process(("positionwise_time",)),
+    )
+    # A consumer that requires nothing fits anything, even no network.
+    check_capabilities(object(), network=None, process=object())
+
+
+def test_a_missing_network_capability_is_named() -> None:
+    with pytest.raises(IncompatibleComponentsError) as caught:
+        check_capabilities(
+            _Consumer(("attention_structure", "position_ids")),
+            network=_Network(("position_ids",)),
+            process=_Process(),
+        )
+    message = str(caught.value)
+    assert "_Consumer" in message and "_Network" in message
+    assert "attention_structure" in message and "requires_network" in message
+
+
+def test_a_model_without_a_network_lacks_every_network_capability() -> None:
+    with pytest.raises(IncompatibleComponentsError, match="no network"):
+        check_capabilities(
+            _Consumer(("position_ids",)), network=None, process=_Process()
+        )
+
+
+def test_a_missing_process_capability_is_named() -> None:
+    with pytest.raises(IncompatibleComponentsError) as caught:
+        check_capabilities(
+            _Consumer(process=("positionwise_time",)),
+            network=_Network(),
+            process=_Process(),
+        )
+    message = str(caught.value)
+    assert "positionwise_time" in message and "requires_process" in message
+    assert "_Process" in message
+
+
+@pytest.mark.parametrize(
+    ("consumer", "network", "process"),
+    [
+        (_Consumer("position_ids"), _Network(), _Process()),
+        (_Consumer(process=["positionwise_time"]), _Network(), _Process()),
+        (_Consumer(), _Network("position_ids"), _Process()),
+        (_Consumer(), _Network(), _Process(("positionwise_time", 1))),
+    ],
+)
+def test_a_declaration_that_is_not_a_tuple_of_names_is_a_type_error(
+    consumer: object, network: object, process: object
+) -> None:
+    with pytest.raises(TypeError, match="tuple"):
+        check_capabilities(consumer, network=network, process=process)
+
+
+@pytest.mark.parametrize(
+    ("consumer", "network", "process"),
+    [
+        (_Consumer(("attention_mask",)), _Network(), _Process()),
+        (_Consumer(process=("position_ids",)), _Network(), _Process()),
+        (_Consumer(), _Network(("flash",)), _Process()),
+        (_Consumer(), _Network(), _Process(("attention_structure",))),
+    ],
+)
+def test_an_unknown_capability_name_is_a_value_error(
+    consumer: object, network: object, process: object
+) -> None:
+    with pytest.raises(ValueError, match="not a known"):
+        check_capabilities(consumer, network=network, process=process)
+
+
+# --- what the built-in components declare --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "process",
+    [
+        MaskedDiffusion(LogLinearInterpolatingSchedule(), 7),
+        UniformDiffusion(LogLinearInterpolatingSchedule(), 8),
+        GaussianDiffusion(LinearGaussianSchedule()),
+    ],
+)
+def test_the_built_in_processes_declare_a_time_per_position(process: Any) -> None:
+    assert process.capabilities == ("positionwise_time",)
+
+
+def test_the_built_in_objectives_and_samplers_require_nothing_new() -> None:
+    assert MDLMObjective().requires_network == ()
+    assert MDLMObjective().requires_process == ()
+    sampler = MaskedAncestralSampler(LinearTimeGrid(4))
+    assert sampler.requires_network == () and sampler.requires_process == ()
+
+
+# --- refusal at assembly, on swap and when sampling starts ---------------------
+
+
+@register("test_capabilities_needs_structure")
+class NeedsStructure(MDLMObjective):
+    """An objective that would build states with an attention structure."""
+
+    requires_network = ("attention_structure", "position_ids")
+
+
+@register("test_capabilities_needs_positionwise_time")
+class NeedsPositionwiseTime(MDLMObjective):
+    """An objective that would build states with a time per position."""
+
+    requires_network = ("positionwise_time",)
+    requires_process = ("positionwise_time",)
+
+
+class _ProcessWithoutPositionwiseTime(MaskedDiffusion):
+    capabilities: ClassVar[tuple[str, ...]] = ()
+
+
+register("test_capabilities_process_without_positionwise_time")(
+    _ProcessWithoutPositionwiseTime
+)
+
+
+def _tiny(**options: Any) -> Any:
+    return mdlm_config(
+        vocab_size=16,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+        **options,
+    )
+
+
+def test_a_time_conditioned_ddit_is_refused_for_a_time_per_position() -> None:
+    config = sedd_config(vocab_size=16, hidden_size=16, num_layers=1, num_heads=2)
+    config.objective = to_config(NeedsPositionwiseTime())
+
+    with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
+        DiffusionLanguageModel(config)
+
+
+def test_a_process_that_does_not_declare_a_time_per_position_is_refused() -> None:
+    process = _ProcessWithoutPositionwiseTime(LogLinearInterpolatingSchedule(), 15)
+    config = _tiny(objective=NeedsPositionwiseTime())
+    config.process = to_config(process)
+
+    with pytest.raises(IncompatibleComponentsError) as caught:
+        DiffusionLanguageModel(config)
+    assert "requires_process" in str(caught.value)
+
+
+def test_a_refused_swap_leaves_the_model_unchanged() -> None:
+    model = DiffusionLanguageModel(_tiny())
+    before = dict(model.config.objective)
+    process = _ProcessWithoutPositionwiseTime(LogLinearInterpolatingSchedule(), 15)
+    model.swap(process=process)  # fine: MDLM requires nothing of it
+
+    with pytest.raises(IncompatibleComponentsError, match="requires_process"):
+        model.swap(objective=NeedsPositionwiseTime())
+    assert model.config.objective == before
+    assert type(model.objective) is MDLMObjective
+
+
+class _NeedsStructureSampler(MaskedAncestralSampler):
+    requires_network = ("attention_structure",)
+
+
+class _Scheduler:
+    """A step-form scheduler that declares a network requirement."""
+
+    requires_network = ("attention_structure",)
+    timesteps = torch.ones(1)
+
+    def set_timesteps(
+        self, num_inference_steps: Any = None, device: Any = None
+    ) -> None:
+        pass
+
+    def step(
+        self, model_output: Tensor, timestep: Tensor, sample: Tensor, **_: Any
+    ) -> Any:
+        raise AssertionError("never reached")
+
+
+def test_a_sampler_requirement_is_checked_when_sampling_starts() -> None:
+    model = DiffusionLanguageModel(llada_config(network=_llada()))
+    sampler = _NeedsStructureSampler(LinearTimeGrid(2))
+
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        sampler.sample(model, batch_size=1, seq_len=4)
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        StepSampler(_Scheduler()).sample(model, batch_size=1, seq_len=4)
+
+
+# --- which networks declare what ------------------------------------------------
+
+
+def _with(config: Any, objective: Any) -> Any:
+    config.objective = to_config(objective)
+    return config
+
+
+def test_the_ddit_without_time_conditioning_declares_all_three() -> None:
+    model = DiffusionLanguageModel(_with(_tiny(), NeedsPositionwiseTime()))
+    assert model.network.capabilities == NETWORK_CAPABILITIES
+    DiffusionLanguageModel(_with(_tiny(), NeedsStructure()))
+
+
+def test_the_time_conditioned_networks_declare_structure_and_positions() -> None:
+    sedd = sedd_config(vocab_size=16, hidden_size=16, num_layers=1, num_heads=2)
+    transformer = mdlm_config(
+        network=TransformerConfig(
+            vocab_size=16, hidden_size=16, num_layers=1, num_heads=2
+        )
+    )
+    for config in (sedd, transformer):
+        model = DiffusionLanguageModel(_with(config, NeedsStructure()))
+        assert model.network.capabilities == ("attention_structure", "position_ids")
+
+
+def test_the_nemotron_port_declares_all_three() -> None:
+    config = _with(nemotron_diffusion_config(network=_nemotron()), NeedsStructure())
+    model = DiffusionLanguageModel(config)
+    assert model.network.capabilities == NETWORK_CAPABILITIES
+    model.swap(objective=NeedsPositionwiseTime())
+
+
+@pytest.mark.parametrize(
+    "config",
+    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
+    ids=["llada", "dream"],
+)
+@pytest.mark.parametrize("objective", [NeedsStructure, NeedsPositionwiseTime])
+def test_llada_and_dream_declare_nothing_and_are_refused(
+    config: Any, objective: type
+) -> None:
+    model = DiffusionLanguageModel(config())
+    assert model.network.capabilities == ()
+    with pytest.raises(IncompatibleComponentsError, match="declares none"):
+        model.swap(objective=objective())

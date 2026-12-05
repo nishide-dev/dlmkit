@@ -18,6 +18,7 @@ from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
     HasMaskingSchedule,
     HasTokenDecoding,
+    check_capabilities,
     check_requirements,
     satisfies,
 )
@@ -486,6 +487,10 @@ class Sampler(Component, ABC):
         requires: Capability protocols the model's process must satisfy.
         requires_representation: Capability protocols the model's
             representation must satisfy; a model without one fails them.
+        requires_network: Capabilities the model's network must declare
+            (names of :data:`dlmkit.protocols.NETWORK_CAPABILITIES`).
+        requires_process: Capabilities the model's process must declare
+            (names of :data:`dlmkit.protocols.PROCESS_CAPABILITIES`).
         requires_prediction: Fields of ``Prediction`` the model's
             parameterization must fill, as declared in its ``provides``.
         supports_prompt: Whether :meth:`sample` takes a prompt (the samplers
@@ -504,11 +509,18 @@ class Sampler(Component, ABC):
     requires: tuple[type, ...] = ()
     requires_representation: tuple[type, ...] = ()
     requires_prediction: tuple[str, ...] = ()
+    requires_network: tuple[str, ...] = ()
+    requires_process: tuple[str, ...] = ()
     supports_prompt: bool = False
     supports_padding: bool = False
 
     def check(self, model: SamplingModel) -> None:
-        """Check that ``model`` can be sampled by this sampler.
+        """Check that ``model`` can be sampled by this sampler: the protocols
+        and prediction fields it requires
+        (:func:`dlmkit.protocols.check_requirements`), then the capabilities
+        it requires of the model's network and process
+        (:func:`dlmkit.protocols.check_capabilities`; a model without a
+        ``network`` attribute declares no network capability).
 
         Raises:
             IncompatibleComponentsError: If the model's components do not
@@ -519,6 +531,9 @@ class Sampler(Component, ABC):
             process=model.process,
             representation=model.representation,
             parameterization=model.parameterization,
+        )
+        check_capabilities(
+            self, network=getattr(model, "network", None), process=model.process
         )
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:

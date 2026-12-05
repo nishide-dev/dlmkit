@@ -11,6 +11,18 @@ attributes (a sampler will declare the same):
 Each is a tuple, usually set on the class; a component whose needs depend on
 its configuration sets them on the instance in ``__init__``.
 
+Two more declarations name *capabilities* rather than protocols, because
+they describe how a part can be called rather than what it holds:
+
+- ``requires_network``: names from :data:`NETWORK_CAPABILITIES` that the
+  model's network must list in its ``capabilities``;
+- ``requires_process``: names from :data:`PROCESS_CAPABILITIES` that the
+  process must list in its ``capabilities``.
+
+:func:`check_capabilities` checks them; the model calls it when it is
+assembled and when a component is replaced (for the objective), and a sampler
+calls it when sampling starts.
+
 A parameterization declares the protocols the process must satisfy in
 ``requires``, the fields it fills in ``provides`` and the properties its
 prediction has in ``guarantees``; the other two are reserved.
@@ -56,6 +68,8 @@ from dlmkit.schedules.interpolating import (
 from dlmkit.types import Prediction
 
 __all__ = [
+    "NETWORK_CAPABILITIES",
+    "PROCESS_CAPABILITIES",
     "HasDifferentiableGaussianSchedule",
     "HasEncodingWithMask",
     "HasGaussianSchedule",
@@ -64,6 +78,7 @@ __all__ = [
     "HasTokenDecoding",
     "HasTokenEncoding",
     "HasUnembedding",
+    "check_capabilities",
     "check_components",
     "check_requirements",
     "satisfies",
@@ -576,3 +591,104 @@ def check_components(
         representation=representation,
         parameterization=parameterization,
     )
+
+
+NETWORK_CAPABILITIES = ("attention_structure", "position_ids", "positionwise_time")
+"""The capabilities a network may declare in ``capabilities``:
+
+- ``"attention_structure"``: its call takes a ``[B, 1, L, L]`` boolean
+  ``attention_mask`` (True where the query may attend to the key) besides
+  the ``[B, L]`` padding mask, and applies it as given;
+- ``"position_ids"``: its call takes ``position_ids`` (``[B, L]`` integers)
+  and encodes those positions instead of its own;
+- ``"positionwise_time"``: its call takes a ``timestep`` of one time per
+  position, ``[B, L]`` (a network that does not read the time declares it
+  when it accepts and ignores such a time).
+"""
+
+PROCESS_CAPABILITIES = ("positionwise_time",)
+"""The capabilities a process may declare in ``capabilities``:
+
+- ``"positionwise_time"``: its ``corrupt`` takes a time per position,
+  ``t`` of shape ``[B, L]``, and corrupts each position at its own time.
+"""
+
+
+def _capabilities(
+    owner: object, name: str, known: tuple[str, ...], kind: str
+) -> tuple[str, ...]:
+    """The names declared in ``owner.<name>`` (empty when absent), after
+    checking their shape and that each is a known ``kind`` capability."""
+    value = getattr(owner, name, ())
+    if not isinstance(value, tuple) or not all(isinstance(v, str) for v in value):
+        raise _not_a_tuple(owner, name, "capability names", value, str)
+    for entry in value:
+        if entry not in known:
+            raise ValueError(
+                f"{type(owner).__name__}.{name} names {entry!r}, which is not a "
+                f"known {kind} capability ({', '.join(known)})"
+            )
+    return value
+
+
+def check_capabilities(
+    consumer: object, *, network: object | None, process: object
+) -> None:
+    """Check that the network and the process declare the capabilities that
+    ``consumer`` requires.
+
+    ``consumer`` is an objective, a sampler or a step-form scheduler, with
+    ``requires_network`` and ``requires_process`` (each empty when absent).
+    The network's and the process's ``capabilities`` are read the same way
+    (empty when absent). A network that is ``None`` (a model without one)
+    declares nothing. The declarations' shapes are checked first, then the
+    requirements.
+
+    Args:
+        consumer: The component whose requirements are checked.
+        network: The model's network, or ``None``.
+        process: The model's process.
+
+    Raises:
+        IncompatibleComponentsError: Naming the consumer, the part and the
+            capabilities it lacks.
+        TypeError: If a declaration is not a tuple of strings (such as
+            ``"position_ids"`` for ``("position_ids",)``).
+        ValueError: If a declaration names an unknown capability.
+    """
+    name = type(consumer).__name__
+    needs_network = _capabilities(
+        consumer, "requires_network", NETWORK_CAPABILITIES, "network"
+    )
+    needs_process = _capabilities(
+        consumer, "requires_process", PROCESS_CAPABILITIES, "process"
+    )
+    has_network = (
+        ()
+        if network is None
+        else _capabilities(network, "capabilities", NETWORK_CAPABILITIES, "network")
+    )
+    has_process = _capabilities(
+        process, "capabilities", PROCESS_CAPABILITIES, "process"
+    )
+    missing = [c for c in needs_network if c not in has_network]
+    if missing:
+        if network is None:
+            raise IncompatibleComponentsError(
+                f"{name} requires a network with {', '.join(missing)} "
+                "(requires_network), but the model has no network"
+            )
+        declared = ", ".join(has_network) if has_network else "none"
+        raise IncompatibleComponentsError(
+            f"{name} requires a network with {', '.join(missing)} "
+            f"(requires_network), but {type(network).__name__} declares "
+            f"{declared} in its capabilities"
+        )
+    missing = [c for c in needs_process if c not in has_process]
+    if missing:
+        declared = ", ".join(has_process) if has_process else "none"
+        raise IncompatibleComponentsError(
+            f"{name} requires a process with {', '.join(missing)} "
+            f"(requires_process), but {type(process).__name__} declares "
+            f"{declared} in its capabilities"
+        )

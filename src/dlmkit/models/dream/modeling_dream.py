@@ -59,6 +59,10 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     reads_time = False
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
+    # No structured mask, position ids or time per position: Dream was not
+    # trained with them, and objectives or samplers that need them are refused
+    # when the model is assembled.
+    capabilities: tuple[str, ...] = ()
 
     def __init__(self, config: DreamConfig) -> None:
         super().__init__(config)

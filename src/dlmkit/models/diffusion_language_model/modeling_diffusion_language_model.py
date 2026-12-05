@@ -21,7 +21,12 @@ from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
-from dlmkit.protocols import HasInterpolatingMarginal, check_components, unsatisfied
+from dlmkit.protocols import (
+    HasInterpolatingMarginal,
+    check_capabilities,
+    check_components,
+    unsatisfied,
+)
 from dlmkit.registry import from_config, to_config
 from dlmkit.types import DiffusionState, Prediction
 
@@ -101,7 +106,8 @@ def check_assembly(
     ``vocab_size`` equals the process's and contains its ``mask_token_id``,
     and the network's ``embedding_dim`` equals the representation's; last,
     the network and the objective read and build the same ``state_type``
-    (when either has one).
+    (when either has one); last, the capabilities the objective requires of
+    the network and the process (:func:`dlmkit.protocols.check_capabilities`).
 
     Raises:
         IncompatibleComponentsError: If the parts do not fit.
@@ -166,6 +172,7 @@ def check_assembly(
             f"{type(objective).__name__} builds {objective_state.__name__}; they "
             "must be the same class"
         )
+    check_capabilities(objective, network=network, process=process)
 
 
 class DiffusionLanguageModel(OwnNamesOnSave):

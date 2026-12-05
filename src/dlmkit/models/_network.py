@@ -72,6 +72,17 @@ class DiffusionNetwork(PreTrainedModel):
       the objective must build the same class.
     - ``state_inputs``: the keyword arguments that come from fields of such a
       state, as ``{argument: field}``.
+    - ``capabilities``: what the call takes beyond the above, as names of
+      :data:`dlmkit.protocols.NETWORK_CAPABILITIES`. ``"attention_structure"``:
+      ``attention_mask`` may also be ``[B, 1, L, L]`` boolean (True where the
+      query may attend to the key), applied as given;
+      ``"position_ids"``: a keyword ``position_ids`` (``[B, L]`` integers),
+      the positions to encode; ``"positionwise_time"``: ``timestep`` may be
+      ``[B, L]``, one time per position. An objective or sampler that needs
+      one lists it in ``requires_network``, and the model refuses a network
+      that does not declare it when it is assembled (or sampling starts).
+      The model passes a structure and position ids only to a network that
+      declares them, and only when the state has them.
 
     Initialisation: ``_init_weights`` calls each module's
     ``reset_parameters``, which holds the rule of that layer (see
@@ -84,6 +95,7 @@ class DiffusionNetwork(PreTrainedModel):
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
+    capabilities: tuple[str, ...] = ()
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
