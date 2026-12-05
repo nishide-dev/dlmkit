@@ -165,3 +165,17 @@ def test_the_velocity_takes_a_time_per_position() -> None:
         ).x0
         assert column is not None
         assert torch.equal(out[:, j], column[:, j])
+
+
+@pytest.mark.parametrize("index", range(3), ids=["masked", "uniform", "gaussian"])
+@pytest.mark.parametrize("single", [torch.tensor(0.4), torch.tensor([0.4])])
+def test_a_single_time_still_applies_to_every_row(
+    index: int, single: torch.Tensor
+) -> None:
+    process, x0 = _processes()[index]
+    g1, g2 = torch.Generator().manual_seed(3), torch.Generator().manual_seed(3)
+
+    one = process.corrupt(x0, single, generator=g1).state.x
+    every = process.corrupt(x0, single.reshape(1).expand(B), generator=g2).state.x
+
+    assert torch.equal(one, every)
