@@ -20,7 +20,11 @@ from torch import Tensor
 from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.protocols import check_capabilities, check_trained_structure
+from dlmkit.protocols import (
+    check_capabilities,
+    check_required_structure,
+    requires_structure,
+)
 from dlmkit.samplers.base import (
     Canvas,
     SamplerOutput,
@@ -222,9 +226,13 @@ class StepSampler:
         provide, then the capabilities the scheduler requires of the model's
         network and process (``requires_network`` and ``requires_process``
         when it has them; :func:`dlmkit.protocols.check_capabilities`), and
-        last that the model's objective does not train the network under an
-        attention structure the scheduler does not build
-        (:func:`dlmkit.protocols.check_trained_structure`).
+        last that the model's objective does not require an attention
+        structure the scheduler does not build
+        (:func:`dlmkit.protocols.check_required_structure`), and that a
+        scheduler that builds one has a ``model_state`` (the loop's default
+        state has no structure). While sampling, the loop also refuses a
+        state from ``model_state`` without a structure when the objective
+        requires one, before predicting on it.
 
         Raises:
             IncompatibleComponentsError: If the scheduler's check fails or the
@@ -245,7 +253,17 @@ class StepSampler:
         check_capabilities(
             scheduler, network=getattr(model, "network", None), process=model.process
         )
-        check_trained_structure(scheduler, model)
+        check_required_structure(scheduler, model)
+        if (
+            requires_structure(model)
+            and getattr(scheduler, "model_state", None) is None
+        ):
+            raise IncompatibleComponentsError(
+                f"{type(scheduler).__name__} declares 'attention_structure' but has "
+                "no model_state, so the loop would predict on states without a "
+                "structure; the model's objective requires one. Give the "
+                "scheduler a model_state that builds structured states"
+            )
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """Check that the loop can fill ``canvas`` for ``model``, without
@@ -339,6 +357,7 @@ class StepSampler:
                 "attention_mask" in inspect.signature(model_state).parameters
             ):
                 mask_options["attention_mask"] = canvas.attention_mask
+            structured = requires_structure(model)
             nfe = 0
             for timestep in scheduler.timesteps:
                 if model_state is None:
@@ -353,6 +372,12 @@ class StepSampler:
                     )
                     if not mask_options and canvas.attention_mask is not None:
                         state = _with_mask(scheduler, state, canvas.attention_mask)
+                if structured and state.attention_structure is None:
+                    raise IncompatibleComponentsError(
+                        f"{type(scheduler).__name__}.model_state returned a state "
+                        "without an attention_structure, but the model's objective "
+                        "requires one; the loop does not predict on it"
+                    )
                 output = predicted(model.predict(state), field)
                 nfe += 1
                 result = scheduler.step(output, timestep, x, generator=generator)

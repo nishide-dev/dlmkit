@@ -12,7 +12,7 @@ from torch import Tensor, nn
 from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.protocols import HasMaskingSchedule, check_trained_structure, satisfies
+from dlmkit.protocols import HasMaskingSchedule, check_required_structure, satisfies
 from dlmkit.samplers.base import SamplingModel, predicted, sampling_mode
 from dlmkit.types import DiffusionState
 
@@ -67,9 +67,9 @@ class PipelineModel(nn.Module):
         IncompatibleComponentsError: If the model's output depends on the
             time, its process is not absorbing diffusion, it has a
             representation, its parameterization does not provide the
-            field, or its objective trains the network under an attention
-            structure, which the pipeline does not build
-            (:func:`dlmkit.protocols.check_trained_structure`).
+            field, or its objective requires an attention structure, which
+            the pipeline does not build
+            (:func:`dlmkit.protocols.check_required_structure`).
     """
 
     def __init__(self, model: nn.Module, prediction: str = "log_probs") -> None:
@@ -175,4 +175,4 @@ def check_pipeline_model(model: object, prediction: str) -> None:
             f"{type(sampling.parameterization).__name__} provides "
             f"{', '.join(provides) if provides else 'no field'}, not {prediction}"
         )
-    check_trained_structure("PipelineModel (the Diffusers pipeline's network)", model)
+    check_required_structure("PipelineModel (the Diffusers pipeline's network)", model)

@@ -80,8 +80,9 @@ __all__ = [
     "HasUnembedding",
     "check_capabilities",
     "check_components",
+    "check_required_structure",
     "check_requirements",
-    "check_trained_structure",
+    "requires_structure",
     "satisfies",
     "unsatisfied",
 ]
@@ -763,21 +764,48 @@ def check_capabilities(
         )
 
 
-def check_trained_structure(consumer: object, model: object) -> None:
-    """Refuse to predict without an attention structure for a model whose
-    objective trains its network under one.
+def requires_structure(model: object) -> bool:
+    """Whether the model's current objective requires an attention structure
+    of the network (declares ``"attention_structure"`` in
+    ``requires_network``): the objective reads the network's predictions
+    under the structure it builds. False for a model without an
+    ``objective`` attribute.
+
+    Raises:
+        TypeError: If the objective's ``requires_network`` is not a tuple of
+            strings.
+        ValueError: If it names an unknown capability.
+    """
+    objective = getattr(model, "objective", None)
+    if objective is None:
+        return False
+    required = _capabilities(
+        objective, "requires_network", NETWORK_CAPABILITIES, "network"
+    )
+    return "attention_structure" in required
+
+
+def check_required_structure(consumer: object, model: object) -> None:
+    """Refuse a consumer that predicts without an attention structure for a
+    model whose current objective requires one.
 
     An objective that declares ``"attention_structure"`` in
     ``requires_network`` (``BlockDiffusionObjective``, and any user objective
-    that does) trains the network on states that carry a structure, so the
-    network's predictions are those of the trained model only under the
-    structure the objective builds. A consumer that predicts on states
-    without one (the masked-diffusion likelihood bound, the built-in
-    samplers, the Diffusers bridge) would compute from predictions the model
-    was not trained to make, so it is refused. A consumer that declares
-    ``"attention_structure"`` in its own ``requires_network`` builds the
-    structure itself and is accepted. A model without an ``objective``
-    attribute, or whose objective requires no structure, is accepted.
+    that does) builds states that carry a structure and reads the network's
+    predictions under it, so those are the model's predictions only under
+    such a structure. A consumer that predicts on states without one (the
+    masked-diffusion likelihood bound, the built-in samplers, the Diffusers
+    bridge) would compute from other predictions, so it is refused. A
+    consumer that declares ``"attention_structure"`` in its own
+    ``requires_network`` builds the structure itself and is accepted. A
+    model without an ``objective`` attribute, or whose objective requires no
+    structure, is accepted.
+
+    What is inspected is the model's current objective (:func:`requires_structure`),
+    the declaration of how its predictions are to be read, not how its
+    weights were trained: after ``model.swap(objective=...)`` or a
+    ``from_pretrained`` whose configuration names another objective, the
+    check follows that objective, whether or not it matches the training.
 
     Args:
         consumer: The component that would predict (its ``requires_network``
@@ -791,14 +819,9 @@ def check_trained_structure(consumer: object, model: object) -> None:
         TypeError: If a ``requires_network`` is not a tuple of strings.
         ValueError: If it names an unknown capability.
     """
+    if not requires_structure(model):
+        return
     objective = getattr(model, "objective", None)
-    if objective is None:
-        return
-    trained = _capabilities(
-        objective, "requires_network", NETWORK_CAPABILITIES, "network"
-    )
-    if "attention_structure" not in trained:
-        return
     if isinstance(consumer, str):
         name, kind = consumer, "consumer"
     else:
@@ -808,14 +831,13 @@ def check_trained_structure(consumer: object, model: object) -> None:
         if "attention_structure" in builds:
             return
         name, kind = type(consumer).__name__, "component"
-    trainer = type(objective).__name__
+    reader = type(objective).__name__
     raise IncompatibleComponentsError(
-        f"{trainer} trains the network under an attention structure (its "
-        "requires_network names 'attention_structure'), so the network's "
-        f"predictions are the model's only under the structure {trainer} builds. "
-        f"{name} predicts on states without one, and would compute from "
-        "predictions the model was not trained to make. Use a "
+        f"the model's objective {reader} requires an attention structure (its "
+        "requires_network names 'attention_structure'): it reads the network's "
+        f"predictions under the structure it builds. {name} predicts on states "
+        "without one, and would compute from other predictions. Use a "
         f"{kind} that builds the structure (one that declares "
         "'attention_structure' in requires_network), or swap the objective if "
-        "the network was trained without a structure"
+        "the network's predictions are meant to be read without a structure"
     )
