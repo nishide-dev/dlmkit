@@ -1,11 +1,13 @@
 """Data containers passed between dlmkit components.
 
-Shapes follow the library conventions: tokens ``[B, L]`` long, time ``[B]``.
+Shapes follow the library conventions: tokens ``[B, L]`` long, time ``[B]``
+(or ``[B, L]``, one time per position).
 """
 
 import dataclasses
 from dataclasses import dataclass, field
 
+import torch
 from torch import Tensor
 
 __all__ = [
@@ -22,7 +24,13 @@ class DiffusionState:
 
     Attributes:
         x: The state at time ``t``; tokens ``[B, L]`` or continuous ``[B, L, D]``.
-        t: Time in ``[0, 1]``, ``[B]``; ``t = 0`` is data and ``t = 1`` is noise.
+        t: Time in ``[0, 1]``; ``t = 0`` is data and ``t = 1`` is noise. One
+            time per row, ``[B]``, or one time per position, ``[B, L]``. A
+            state with a time per position is read only by components that
+            declare it: a process and a network list ``"positionwise_time"``
+            in their ``capabilities`` (see
+            :func:`dlmkit.protocols.check_capabilities`); the model refuses to
+            pass such a time to a network that does not.
         attention_mask: ``[B, L]`` bool, True at valid (non-padding) positions.
         total_noise: The total noise level ``sigma_bar(t) = -log alpha_t`` of
             the discrete diffusion family, ``[B]`` float32
@@ -31,12 +39,85 @@ class DiffusionState:
             fills it, from ``t`` and its process, in the copy of the state it
             hands such a network; no component of this package fills or reads
             it.
+        attention_structure: Which positions each position may attend to, a
+            ``[B, 1, L, L]`` or ``[1, 1, L, L]`` (the same for every row)
+            ``torch.bool`` tensor: entry ``[b, 0, i, j]`` is True when query
+            ``i`` may attend to key ``j``. ``None`` lets every position attend
+            to every valid one. The model's ``predict`` combines it with
+            ``attention_mask`` (a padded key is never attended to) and lets
+            every query attend to its own key, and gives the network the
+            result as a ``[B, 1, L, L]`` boolean ``attention_mask``. Only a
+            network that declares ``"attention_structure"`` receives it.
+        position_ids: The positions the network encodes, a ``[B, L]`` or
+            ``[1, L]`` integer tensor. ``None`` keeps each network's own
+            positions (``0 .. L - 1``, or counted from the first valid token
+            under left padding for the networks that do so). Positions may
+            repeat (the two halves of a two-stream input share them) and need
+            not be increasing. Only a network that declares
+            ``"position_ids"`` receives them.
+
+    The time, the structure and the position ids are checked when the state
+    is built (also by ``dataclasses.replace``): ``TypeError`` for the wrong
+    dtype, ``ValueError`` for a shape that does not fit ``x``. A time of one
+    dimension is not checked.
     """
 
     x: Tensor
     t: Tensor
     attention_mask: Tensor | None = None
     total_noise: Tensor | None = None
+    attention_structure: Tensor | None = None
+    position_ids: Tensor | None = None
+
+    def __post_init__(self) -> None:
+        _check_layout(self)
+
+
+def _check_layout(state: DiffusionState) -> None:
+    """Check a per-position time, the structure and the position ids against
+    the batch and length of ``state.x``."""
+    t, structure, positions = state.t, state.attention_structure, state.position_ids
+    per_position = isinstance(t, Tensor) and t.dim() >= 2
+    if not (per_position or structure is not None or positions is not None):
+        return
+    batch, length = int(state.x.shape[0]), int(state.x.shape[1])
+    if per_position and tuple(t.shape) != (batch, length):
+        raise ValueError(
+            f"t has shape {tuple(t.shape)}; a time per position has the batch and "
+            f"length of x, [{batch}, {length}] (a time per row is [B])"
+        )
+    if structure is not None:
+        if not isinstance(structure, Tensor) or structure.dtype != torch.bool:
+            raise TypeError(
+                "attention_structure must be a torch.bool tensor (True where the "
+                "query may attend to the key)"
+            )
+        if structure.dim() != 4 or tuple(structure.shape[1:]) != (
+            1,
+            length,
+            length,
+        ) or int(structure.shape[0]) not in (1, batch):
+            raise ValueError(
+                f"attention_structure has shape {tuple(structure.shape)}; it must be "
+                f"[B, 1, L, L] or [1, 1, L, L] with B = {batch}, L = {length}"
+            )
+    if positions is not None:
+        if (
+            not isinstance(positions, Tensor)
+            or positions.dtype == torch.bool
+            or positions.is_floating_point()
+            or positions.is_complex()
+        ):
+            raise TypeError("position_ids must be an integer tensor")
+        if (
+            positions.dim() != 2
+            or int(positions.shape[1]) != length
+            or int(positions.shape[0]) not in (1, batch)
+        ):
+            raise ValueError(
+                f"position_ids has shape {tuple(positions.shape)}; it must be "
+                f"[B, L] or [1, L] with B = {batch}, L = {length}"
+            )
 
 
 @dataclass
