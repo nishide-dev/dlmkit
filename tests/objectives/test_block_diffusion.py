@@ -2,8 +2,8 @@
 MDLM (block size L) and to the autoregressive loss (block size 1), the
 agreement of the two-stream forward with a call on the clean prefix and the
 block, the refusals at assembly, the handling of padding and context, the
-gradient, the publisher's rejection resampling, saving and reading back, and
-the clipping-variance function."""
+gradient, saving and reading back, and the clipping-variance function (the
+times and the rejection resampling are tested in their own files)."""
 
 import math
 from pathlib import Path
@@ -304,34 +304,6 @@ def test_the_gradient_reaches_only_the_scored_masked_noisy_positions() -> None:
     scored_masked = (xt == MASK) & (labels != -100)
     assert not bool(touched[:, L:].any())  # the clean stream is never scored
     assert torch.equal(touched[:, :L], scored_masked)
-
-
-# --- the publisher's rejection resampling ---------------------------------------------
-
-
-def test_resampling_keeps_every_block_inside_the_clipped_range() -> None:
-    objective = BlockDiffusionObjective(
-        4, ClippedUniformTimeSampler(0.45, 0.95), resample=True
-    )
-    model = _model()
-    model.swap(objective=objective)
-    seen: list[Tensor] = []
-    model.network.register_forward_pre_hook(
-        lambda module, args, kwargs: seen.append(kwargs["input_ids"]), with_kwargs=True
-    )
-    for seed in range(5):
-        _loss(model, _tokens(), seed)
-    for ids in seen:
-        fraction = (ids[:, :L] == MASK).float().view(B, -1, 4).mean(-1)
-        assert bool(((fraction >= 0.45) & (fraction <= 0.95)).all())
-
-
-def test_resampling_is_off_by_default_and_needs_a_feasible_clipped_range() -> None:
-    assert BlockDiffusionObjective(4).resample is False
-    with pytest.raises(ValueError, match="ClippedUniformTimeSampler"):
-        BlockDiffusionObjective(4, UniformTimeSampler(), resample=True)
-    with pytest.raises(ValueError, match="no masked fraction"):
-        BlockDiffusionObjective(1, ClippedUniformTimeSampler(0.3, 0.8), resample=True)
 
 
 # --- saving, configuration ------------------------------------------------------

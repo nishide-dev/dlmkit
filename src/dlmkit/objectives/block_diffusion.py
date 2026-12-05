@@ -105,11 +105,19 @@ class BlockDiffusionObjective(Objective):
     position (``labels`` of -100), so it is not counted.
 
     ``resample`` is the publisher's rejection step for clipped ranges, off
-    by default: after corrupting, every block whose masked fraction (masked
-    positions over ``block_size``) is outside ``[low, high]`` of the
-    ``ClippedUniformTimeSampler`` is corrupted again from the generator, at
-    the same time, until none is. The publisher skips a bound that sits at
-    the end of the range (``1e-3`` or ``1``); here both bounds always apply.
+    by default. A block's masked fraction is its number of masked eligible
+    positions (valid and not context) over its number of eligible
+    positions; blocks without an eligible position are skipped. After
+    corrupting and restoring the context, every block whose fraction is
+    outside ``[low, high]`` of the ``ClippedUniformTimeSampler`` is
+    corrupted again from the generator, at the same time and with its
+    context restored, until none is, so the input the network sees
+    satisfies the condition. A batch with a block whose number of eligible
+    positions ``n`` admits no fraction ``k / n`` in the range is refused
+    with ``ValueError`` before anything is drawn. The publisher skips a
+    bound that sits at the end of the range (``1e-3`` or ``1``) and counts
+    over the whole block (its training rows have no padding); here both
+    bounds always apply.
 
     Args:
         block_size: Positions per block; the training length must be a whole
@@ -123,7 +131,8 @@ class BlockDiffusionObjective(Objective):
 
     Raises:
         ValueError: If ``block_size`` is below 1, or ``resample`` is set with
-            another time sampler or a range that holds no masked fraction.
+            another time sampler or a range that holds no masked fraction
+            ``k / block_size``.
     """
 
     requires = (HasMaskingSchedule,)
@@ -177,7 +186,9 @@ class BlockDiffusionObjective(Objective):
         Raises:
             ValueError: If the length is not a whole number of blocks, the
                 batch has no scored token, a valid position holds the mask
-                token, or the time sampler drew a ``t <= 0``.
+                token, the time sampler drew a ``t <= 0``, or, with
+                ``resample``, a block can never be accepted.
+            RuntimeError: If resampling does not finish within its rounds.
         """
         weight, block_nll, num_tokens = self._blocks(
             model, input_ids, attention_mask, generator, target_mask
@@ -234,6 +245,9 @@ class BlockDiffusionObjective(Objective):
             raise ValueError(f"the batch has no {what}")
         if is_mask.any():
             raise ValueError("input_ids holds the mask token at a valid position")
+        eligible = torch.ones_like(x0, dtype=torch.bool) if scored is None else scored
+        if self.resample:
+            self._check_resample(eligible)
         drawn = self.time_sampler.sample(
             batch * num_blocks, device=x0.device, generator=generator
         )
@@ -265,9 +279,11 @@ class BlockDiffusionObjective(Objective):
         xt = model.process.corrupt(
             x0, t, attention_mask=attention_mask, generator=generator
         ).state.x
-        if self.resample:
-            xt = self._resample(model, x0, t, xt, attention_mask, generator)
         xt = keep_context(DiffusionState(x=xt, t=t), x0, target_mask).x
+        if self.resample:
+            xt = self._resample(
+                model, x0, t, xt, attention_mask, target_mask, eligible, generator
+            )
         two_stream = DiffusionState(
             x=torch.cat([xt, x0], dim=1),
             t=torch.cat([t, torch.zeros_like(t)], dim=1),
@@ -290,6 +306,26 @@ class BlockDiffusionObjective(Objective):
         weight = mdlm_weight(schedule.alpha(t_blocks), schedule.alpha_prime(t_blocks))
         return weight.reshape(batch, num_blocks), block_nll, num_tokens
 
+    def _check_resample(self, eligible: Tensor) -> None:
+        """Refuse a batch with a block whose number of eligible positions
+        admits no masked fraction in the clipped range (it could never be
+        accepted), before anything is drawn."""
+        sampler = cast(ClippedUniformTimeSampler, self.time_sampler)
+        batch = eligible.shape[0]
+        counts = eligible.view(batch, -1, self.block_size).sum(-1).tolist()
+        for row, blocks in enumerate(counts):
+            for block, n in enumerate(blocks):
+                if n and not any(
+                    sampler.low <= k / n <= sampler.high for k in range(n + 1)
+                ):
+                    raise ValueError(
+                        f"resample: block {block} of row {row} has {n} eligible "
+                        f"position(s) (valid, not context), and no masked "
+                        f"fraction k / {n} lies in [{sampler.low}, {sampler.high}], "
+                        "so the block could never be accepted; widen the range, "
+                        "change the padding or context, or turn resample off"
+                    )
+
     def _resample(
         self,
         model: DenoisingModel,
@@ -297,22 +333,32 @@ class BlockDiffusionObjective(Objective):
         t: Tensor,
         xt: Tensor,
         attention_mask: Tensor | None,
+        target_mask: Tensor | None,
+        eligible: Tensor,
         generator: torch.Generator | None,
     ) -> Tensor:
-        """Redraw the blocks whose masked fraction is outside the clipped range."""
+        """Redraw the blocks whose masked fraction over their eligible
+        positions is outside the clipped range; blocks without an eligible
+        position are skipped. Every draw has its context restored before it
+        is checked, so the returned input satisfies the condition."""
         sampler = cast(ClippedUniformTimeSampler, self.time_sampler)
         mask_id = cast(HasMaskingSchedule, model.process).mask_token_id
         batch = x0.shape[0]
+        counts = eligible.view(batch, -1, self.block_size).sum(-1).double()
+        active = counts > 0
         for _ in range(_MAX_RESAMPLE_ROUNDS):
-            fraction = (xt == mask_id).view(batch, -1, self.block_size).sum(
+            masked = (xt == mask_id) & eligible
+            # float64, as the feasibility check's Python arithmetic.
+            fraction = masked.view(batch, -1, self.block_size).sum(
                 -1
-            ) / self.block_size
-            outside = (fraction < sampler.low) | (fraction > sampler.high)
+            ).double() / counts.clamp(min=1)
+            outside = active & ((fraction < sampler.low) | (fraction > sampler.high))
             if not bool(outside.any()):
                 return xt
             fresh = model.process.corrupt(
                 x0, t, attention_mask=attention_mask, generator=generator
             ).state.x
+            fresh = keep_context(DiffusionState(x=fresh, t=t), x0, target_mask).x
             redraw = outside.repeat_interleave(self.block_size, dim=1)
             xt = torch.where(redraw, fresh, xt)
         raise RuntimeError(
