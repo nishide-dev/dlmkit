@@ -41,7 +41,9 @@ class GenerativeProcess(Component, nn.Module, ABC):
     only ever given a time per row, ``[B]``.
     """
 
-    capabilities: tuple[str, ...] = ()
+    # Annotation only: no attribute on the base, so a subclass from before
+    # 0.2.0 may still use the name; no declaration means no capabilities.
+    capabilities: tuple[str, ...]
 
     @abstractmethod
     def corrupt(

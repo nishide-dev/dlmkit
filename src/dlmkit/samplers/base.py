@@ -509,8 +509,10 @@ class Sampler(Component, ABC):
     requires: tuple[type, ...] = ()
     requires_representation: tuple[type, ...] = ()
     requires_prediction: tuple[str, ...] = ()
-    requires_network: tuple[str, ...] = ()
-    requires_process: tuple[str, ...] = ()
+    # Annotations only: no attributes on the base (absent means nothing is
+    # required), so a subclass from before 0.2.0 may still use the names.
+    requires_network: tuple[str, ...]
+    requires_process: tuple[str, ...]
     supports_prompt: bool = False
     supports_padding: bool = False
 

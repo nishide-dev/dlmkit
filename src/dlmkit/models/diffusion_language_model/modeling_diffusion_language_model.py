@@ -128,26 +128,31 @@ def _check_state_inputs(network: nn.Module) -> None:
 
 def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
     """Refuse a state whose structure, position ids or time per position the
-    network does not declare in ``capabilities``."""
-    declaration, why = _effective_capabilities(network, "forward")
-    declared = tuple(declaration)  # ty: ignore[invalid-argument-type] - a tuple of names, checked at assembly
-    needed = [
-        field
-        for field in _LAYOUT_FIELDS
-        if getattr(state, field) is not None and field not in declared
-    ]
-    per_position = (
+    network does not declare on its class (read only when the state has one
+    of them)."""
+    wanted = [field for field in _LAYOUT_FIELDS if getattr(state, field) is not None]
+    if (
         isinstance(state.t, Tensor)
         and classify_time("t", state.t, *layout_of(state.x))[0] == PER_POSITION
-    )
-    if per_position and "positionwise_time" not in declared:
-        needed.append("positionwise_time")
+    ):
+        wanted.append("positionwise_time")
+    if not wanted:
+        return
+    declaration, why = _effective_capabilities(network, "forward")
+    if not isinstance(declaration, tuple) or not all(
+        isinstance(name, str) for name in declaration
+    ):
+        raise TypeError(
+            f"{type(network).__name__}.capabilities must be a tuple of capability "
+            f"names, got {declaration!r}"
+        )
+    needed = [name for name in wanted if name not in declaration]
     if needed:
         raise IncompatibleComponentsError(
             f"the state needs a network with {', '.join(needed)}, but "
             f"{type(network).__name__} declares "
-            f"{', '.join(declared) if declared else 'none'} in its capabilities. "
-            f"{why}".rstrip()
+            f"{', '.join(declaration) if declaration else 'none'} in its "
+            f"capabilities. {why}".rstrip()
         )
 
 

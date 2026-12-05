@@ -20,6 +20,7 @@ from dlmkit.models import (
 )
 from dlmkit.objectives import MDLMObjective
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
+from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
     NETWORK_CAPABILITIES,
     PROCESS_CAPABILITIES,
@@ -107,8 +108,12 @@ def test_a_missing_process_capability_is_named() -> None:
     [
         (_Consumer("position_ids"), _Network(), _Process()),
         (_Consumer(process=["positionwise_time"]), _Network(), _Process()),
-        (_Consumer(), _Network("position_ids"), _Process()),
-        (_Consumer(), _Network(), _Process(("positionwise_time", 1))),
+        (_Consumer(("position_ids",)), _Network("position_ids"), _Process()),
+        (
+            _Consumer(process=("positionwise_time",)),
+            _Network(),
+            _Process(("positionwise_time", 1)),
+        ),
     ],
 )
 def test_a_declaration_that_is_not_a_tuple_of_names_is_a_type_error(
@@ -123,8 +128,12 @@ def test_a_declaration_that_is_not_a_tuple_of_names_is_a_type_error(
     [
         (_Consumer(("attention_mask",)), _Network(), _Process()),
         (_Consumer(process=("position_ids",)), _Network(), _Process()),
-        (_Consumer(), _Network(("flash",)), _Process()),
-        (_Consumer(), _Network(), _Process(("attention_structure",))),
+        (_Consumer(("position_ids",)), _Network(("flash",)), _Process()),
+        (
+            _Consumer(process=("positionwise_time",)),
+            _Network(),
+            _Process(("attention_structure",)),
+        ),
     ],
 )
 def test_an_unknown_capability_name_is_a_value_error(
@@ -150,10 +159,9 @@ def test_the_built_in_processes_declare_a_time_per_position(process: Any) -> Non
 
 
 def test_the_built_in_objectives_and_samplers_require_nothing_new() -> None:
-    assert MDLMObjective().requires_network == ()
-    assert MDLMObjective().requires_process == ()
-    sampler = MaskedAncestralSampler(LinearTimeGrid(4))
-    assert sampler.requires_network == () and sampler.requires_process == ()
+    for component in (MDLMObjective(), MaskedAncestralSampler(LinearTimeGrid(4))):
+        assert not hasattr(component, "requires_network")
+        assert not hasattr(component, "requires_process")
 
 
 # --- refusal at assembly, on swap and when sampling starts ---------------------
@@ -303,4 +311,94 @@ def test_llada_and_dream_declare_only_a_time_per_position(config: Any) -> None:
 def test_elf_reads_the_time_per_row_and_declares_nothing() -> None:
     from dlmkit.models import ELFModel
 
-    assert ELFModel.capabilities == ()
+    assert not hasattr(ELFModel, "capabilities")
+
+
+# --- the reserved names, on components written before they existed --------------
+
+
+class _ProcessWithBuffer(GenerativeProcess):
+    """A 0.1.4-style process that registers a buffer named capabilities."""
+
+    def __init__(self, buffer: bool = True) -> None:
+        super().__init__()
+        if buffer:
+            self.register_buffer("capabilities", torch.zeros(1))
+        self.inner = MaskedDiffusion(LogLinearInterpolatingSchedule(), 15)
+        self.schedule = self.inner.schedule
+        self.mask_token_id = 15
+
+    def corrupt(self, x0: Any, t: Any, **options: Any) -> Any:
+        return self.inner.corrupt(x0, t, **options)
+
+    def sample_prior(self, shape: Any, **options: Any) -> Any:
+        return self.inner.sample_prior(shape, **options)
+
+
+class _ProcessWithOtherMeaning(_ProcessWithBuffer):
+    capabilities = 3  # ty: ignore[invalid-assignment] - another meaning, from before 0.2.0
+
+    def __init__(self) -> None:
+        super().__init__(buffer=False)
+
+
+def test_the_bases_add_no_attribute_names() -> None:
+    from dlmkit.models._network import DiffusionNetwork
+    from dlmkit.objectives.base import Objective
+    from dlmkit.processes.base import GenerativeProcess
+    from dlmkit.samplers.base import Sampler
+
+    for base, names in (
+        (GenerativeProcess, ("capabilities",)),
+        (DiffusionNetwork, ("capabilities",)),
+        (Objective, ("requires_network", "requires_process")),
+        (Sampler, ("requires_network", "requires_process")),
+    ):
+        for name in names:
+            assert not hasattr(base, name), (base.__name__, name)
+
+
+def test_a_process_with_a_buffer_named_capabilities_works_as_before() -> None:
+    process = _ProcessWithBuffer()
+    assert isinstance(process.capabilities, torch.Tensor)
+    check_capabilities(MDLMObjective(), network=None, process=process)
+    with pytest.raises(IncompatibleComponentsError, match="declares no capabilities"):
+        check_capabilities(
+            _Consumer(process=("positionwise_time",)), network=None, process=process
+        )
+
+
+def test_another_meaning_of_capabilities_matters_only_when_something_is_required() -> (
+    None
+):
+    process = _ProcessWithOtherMeaning()
+    check_capabilities(MDLMObjective(), network=None, process=process)
+    with pytest.raises(TypeError, match="tuple"):
+        check_capabilities(
+            _Consumer(process=("positionwise_time",)), network=None, process=process
+        )
+
+
+def test_a_network_with_a_buffer_named_capabilities_works_as_before() -> None:
+    from dlmkit.models._network import DiffusionNetwork
+    from dlmkit.models.ddit.configuration_ddit import DDiTConfig
+
+    class OldNetwork(DiffusionNetwork):
+        config_class = DDiTConfig
+
+        def __init__(self, config: DDiTConfig) -> None:
+            super().__init__(config)
+            self.register_buffer("capabilities", torch.zeros(1))
+
+        def forward(self, input_ids: Any = None, **_: Any) -> Any:
+            return input_ids
+
+    network = OldNetwork(
+        DDiTConfig(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1)
+    )
+    process = MaskedDiffusion(LogLinearInterpolatingSchedule(), 7)
+    check_capabilities(MDLMObjective(), network=network, process=process)
+    with pytest.raises(IncompatibleComponentsError, match="declares no capabilities"):
+        check_capabilities(
+            _Consumer(("attention_structure",)), network=network, process=process
+        )

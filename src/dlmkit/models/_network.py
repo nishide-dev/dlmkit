@@ -95,7 +95,9 @@ class DiffusionNetwork(PreTrainedModel):
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
-    capabilities: tuple[str, ...] = ()
+    # Annotation only: no attribute on the base, so a subclass from before
+    # 0.2.0 may still use the name; no declaration means no capabilities.
+    capabilities: tuple[str, ...]
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)

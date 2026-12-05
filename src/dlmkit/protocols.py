@@ -702,7 +702,10 @@ def check_capabilities(
     network, ``corrupt`` for a process) after it, unless that class
     redeclares it (``docs/architecture.md``). A wrapper declares nothing,
     and a network that is ``None`` (a model without one) declares nothing.
-    The declarations' shapes are checked first, then the requirements.
+    A part is read only when the consumer requires something of it (so a
+    component whose attribute named ``capabilities`` means something else
+    keeps working with consumers that require nothing of it). The
+    declarations' shapes are checked first, then the requirements.
 
     Args:
         consumer: The component whose requirements are checked.
@@ -723,13 +726,18 @@ def check_capabilities(
     needs_process = _capabilities(
         consumer, "requires_process", PROCESS_CAPABILITIES, "process"
     )
+    # A part is read only when something is required of it, so a component
+    # whose own attribute named capabilities means something else keeps
+    # working with every consumer that requires nothing of it.
     has_network, network_why = (
         ((), "")
-        if network is None
+        if network is None or not needs_network
         else _declared(network, "forward", NETWORK_CAPABILITIES, "network")
     )
-    has_process, process_why = _declared(
-        process, "corrupt", PROCESS_CAPABILITIES, "process"
+    has_process, process_why = (
+        _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
+        if needs_process
+        else ((), "")
     )
     missing = [c for c in needs_network if c not in has_network]
     if missing:
