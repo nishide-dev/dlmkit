@@ -20,6 +20,7 @@ EXPERIMENTS = ROOT / "experiments"
 LOCATION_NAMES = {"OUT", "RECORDS", "RESULT"}
 # The scripts that write records (and so must define where).
 WRITERS = [
+    "experiments/bd3lm_finetune/run.py",
     "experiments/bd3lm_table4/run.py",
     "experiments/llada_qlora/run.py",
     "experiments/sudoku_validation/run.py",
