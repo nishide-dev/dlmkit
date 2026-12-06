@@ -64,7 +64,10 @@ class BlockDiffusionObjective(Objective):
        uniform over the sampler's range whatever its position, and the set
        of times keeps its strata. With one block per row no permutation is
        drawn, so the times, and every later draw, are those of
-       ``MDLMObjective`` with the same sampler and generator. The times are
+       ``MDLMObjective`` with the same sampler and generator; then, as for
+       ``MDLMObjective``, a stratified sampler gives row ``i`` the ``i``-th
+       stratum, so the estimate is unbiased over batches whose row order is
+       random (shuffled data), not for one fixed, ordered batch. The times are
        read as one per block by the time-shape rule
        (``docs/architecture.md``, "The shape of a time"), and each position
        takes its block's time. (The paper's low-discrepancy sampler, Suppl.
@@ -96,15 +99,18 @@ class BlockDiffusionObjective(Objective):
       near 0, each token's negative log-likelihood given the others in its
       block and the earlier blocks).
     - A clipped range (``ClippedUniformTimeSampler(beta, omega)``): the
-      mask rate is drawn only in ``[beta, omega]`` and the weight is that of
-      the schedule at that mask rate. With
-      ``LogLinearInterpolatingSchedule(eps=0)`` (``alpha_t = 1 - t``, the
-      mask rate is ``t``) the weight is ``1 / t``, and the loss estimates
-      ``1 / (omega - beta)`` times the part of the eq. 8 integral over
-      mask rates in ``[beta, omega]``: the interior, renormalised by the
-      length of the range. It is a training objective that lowers the
-      variance (Sec. 5.2-5.3), not in general a bound on the negative
-      log-likelihood.
+      times are drawn only in ``[beta, omega]``, with the weight of the
+      schedule at the drawn time. Times are mask rates only for the linear
+      schedule ``alpha_t = 1 - t`` (``LogLinearInterpolatingSchedule(eps=0)``,
+      the schedule of ``bd3lm_config``), for which the weight is ``1 / t``;
+      what follows is for that schedule. For ``beta < omega`` the loss
+      estimates ``1 / (omega - beta)`` times the part of the eq. 8 integral
+      over mask rates in ``[beta, omega]``: the interior, renormalised by
+      the length of the range. For ``beta = omega`` it is the integrand at
+      the single mask rate ``beta`` (with ``beta = omega = 1`` every
+      eligible token is masked). Either way it is a training objective that
+      lowers the variance (Sec. 5.2-5.3), not in general a bound on the
+      negative log-likelihood.
     - Training with ``resample``: the corruption is further conditioned on
       each block's masked fraction lying in the range; not a bound either.
 
@@ -113,8 +119,9 @@ class BlockDiffusionObjective(Objective):
     probability being about 0 before it and about 1 after it; Suppl. C.4
     describes drawing ``t`` uniformly and setting ``1 - alpha_t = beta +
     (omega - beta) t``. This objective, as the publisher's code with which
-    the released weights were trained, draws the mask rate uniformly in
-    ``[beta, omega]`` and weights by ``1 / t``. Written in the mask rate
+    the released weights were trained, draws ``t`` uniformly in ``[beta,
+    omega]`` under the linear schedule, so the mask rate is ``t``, and
+    weights by ``1 / t``. Written in the mask rate
     ``m = 1 - alpha_t`` (``dm = -alpha'_t dt``), eq. 8 is the integral over
     ``m`` in ``[0, 1]`` of the expected NLL over ``m``, whatever the
     schedule, so the descriptions agree on the interior up to the
@@ -132,8 +139,13 @@ class BlockDiffusionObjective(Objective):
     ``L``), draw different dropout masks and give different losses. Block
     size 1 with every token masked (``ClippedUniformTimeSampler(1, 1)``) is
     the autoregressive negative log-likelihood ``-sum_i log p(x^i | m,
-    x^{<i})`` of eq. 21 (Suppl. B.4); with times drawn below 1 it equals
-    that in expectation only.
+    x^{<i})`` of eq. 21 (Suppl. B.4). With times drawn below 1 it equals
+    that only in expectation over the masks, and only under assumptions:
+    the linear schedule ``alpha_t = 1 - t`` (a position is masked with
+    probability ``t`` and weighted by ``1 / t``), the SUBS parameterization
+    (an unmasked position contributes nothing), and a prediction at a masked
+    position that does not depend on the time (true for a network without
+    time conditioning, such as the preset's DDiT).
 
     The loss is normalised per scored token, as in ``MDLMObjective``. The
     publisher keeps the first position of each training row clean and
