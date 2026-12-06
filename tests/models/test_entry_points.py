@@ -157,11 +157,15 @@ REFERENCES = Path(__file__).parent / "ports" / "references"
 
 def test_the_validated_checkpoints_are_those_with_reference_files() -> None:
     from dlmkit.models._published import published_formats
+    from tests.models.ports.test_published_bd3lm import COMPARED_NOT_VALIDATED
 
     for fmt in published_formats():
         for checkpoint in fmt.checkpoints:
             has_references = any(REFERENCES.glob(f"{checkpoint.name}.*.json"))
-            assert checkpoint.validated == has_references, checkpoint.name
+            # References recorded for a comparison that did not meet its
+            # criterion do not make the checkpoint validated.
+            compared = has_references and checkpoint.name not in COMPARED_NOT_VALIDATED
+            assert checkpoint.validated == compared, checkpoint.name
 
 
 def test_a_known_but_unvalidated_checkpoint_is_not_verified(tmp_path: Path) -> None:

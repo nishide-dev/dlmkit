@@ -65,6 +65,11 @@ FAILED = {
     "bd3lm-owt-block-size8": "train: 1.7e-4 at the recorded coordinates",
     "bd3lm-owt-block-size16": "sample_long: 1.2e-4 at the recorded coordinates",
 }
+# Compared, but not validated: the criterion was not met over the full
+# logits tensors (the comparison of every element, made when the references
+# were recorded; docs/validation.md), although for the pretrained model it is
+# met at the recorded coordinates that this test reads.
+COMPARED_NOT_VALIDATED = frozenset(MODELS)
 PARAMS = [
     pytest.param(
         name,
