@@ -14,7 +14,13 @@ import torch
 from safetensors.torch import save_file
 from torch import Tensor
 
-from dlmkit.models import DDiTConfig, DDiTModel, DiffusionLanguageModel, bd3lm_config
+from dlmkit.models import (
+    DDiTConfig,
+    DDiTModel,
+    DiffusionLanguageModel,
+    KnownCheckpoint,
+    bd3lm_config,
+)
 from dlmkit.models import _published as published
 from dlmkit.models.ddit import published as bd3lm_published
 from dlmkit.objectives import BlockDiffusionObjective
@@ -83,6 +89,7 @@ def write_published(
             cond_dim=8,
             dropout=0.1,
             time_conditioning=False,
+            rotary_frequencies="reciprocal",
         )
     ).eval()
     with torch.no_grad():
@@ -125,6 +132,7 @@ def test_a_published_checkpoint_is_read_with_its_stored_method(tmp_path: Path) -
     assert not info["missing_keys"] and not info["unexpected_keys"]
     network = model.network.config
     assert network.time_conditioning is False
+    assert network.rotary_frequencies == "reciprocal"
     assert network.max_position_embeddings == LENGTH
     objective = model.objective
     assert isinstance(objective, BlockDiffusionObjective) and objective.block_size == 4
@@ -331,8 +339,20 @@ def test_a_read_checkpoint_saves_and_reads_back(tmp_path: Path) -> None:
     assert again.checkpoint_origin is None
     assert again.config.objective == model.config.objective
     assert again.config.sampler == model.config.sampler
+    assert again.network.config.rotary_frequencies == "reciprocal"
     for key, value in model.state_dict().items():
         assert torch.equal(again.state_dict()[key], value), key
+
+
+def test_the_format_selects_the_publisher_s_rotary_frequencies() -> None:
+    network = bd3lm_published.bd3lm_network_from_published(published_config())
+    assert network.rotary_frequencies == "reciprocal"
+
+
+def test_the_from_scratch_preset_keeps_the_library_s_rotary_frequencies() -> None:
+    network = bd3lm_config().network
+    assert isinstance(network, DDiTConfig)
+    assert network.rotary_frequencies == "negative_power"
 
 
 # --- the checks of the checkpoint run on every load ----------------------------
@@ -479,19 +499,18 @@ def test_a_subfolder_is_checked_where_it_is_loaded(tmp_path: Path) -> None:
         DiffusionLanguageModel.from_pretrained(tmp_path, subfolder="inner")
 
 
-def test_a_known_checkpoint_that_is_not_validated_is_logged_as_such(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("checkpoint", bd3lm_published.FORMAT.checkpoints)
+def test_the_known_checkpoints_are_validated_and_log_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, checkpoint: KnownCheckpoint
 ) -> None:
     import logging
 
-    checkpoint = bd3lm_published.FORMAT.checkpoints[0]
-    assert not checkpoint.validated
+    assert checkpoint.validated
     _hub(tmp_path, checkpoint.repository, checkpoint.revision)
     with caplog.at_level(logging.INFO, logger="dlmkit.models"):
-        DiffusionLanguageModel.from_pretrained(
+        model = DiffusionLanguageModel.from_pretrained(
             checkpoint.repository, cache_dir=tmp_path, local_files_only=True
         )
-    (record,) = [r for r in caplog.records if r.name == "dlmkit.models"]
-    message = record.getMessage()
-    assert f"the known checkpoint {checkpoint.name}" in message
-    assert "not output-validated" in message and "not compared" not in message
+    origin = model.checkpoint_origin
+    assert origin is not None and origin.verified
+    assert not [r for r in caplog.records if r.name == "dlmkit.models"]

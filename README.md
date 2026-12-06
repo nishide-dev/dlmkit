@@ -37,10 +37,13 @@ models are loaded and removes names of 0.1.3 (its notes list each change);
   without a key-value cache). The four published OWT checkpoints
   (`kuleshov-group/bd3lm-owt-block_size4`, `8`, `16` and `1024-pretrain`)
   are read with `from_pretrained` or `load_published("bd3lm-owt-block-size4")`
-  at pinned revisions, with the block size and time range they store; their
-  logits were compared with the publishers' network in float32 on the CPU
-  (same argmax everywhere, largest differences up to 7e-4, above the
-  pre-registered criterion of 1e-4), so they are not marked output-validated
+  at pinned revisions, with the block size and time range they store. Their
+  logits first missed the pre-registered criterion against the publishers'
+  network (float32 on the CPU, differences up to 7e-4 against 1e-4), traced
+  to the float32 expression of the rotary frequencies; read with the
+  publishers' expression (`DDiTConfig(rotary_frequencies="reciprocal")`),
+  they were equal to the publishers' bit for bit on the twelve recorded
+  inputs, and are marked output-validated
   ([docs/validation.md](docs/validation.md)).
 - Samplers outside the model (`dlmkit.samplers`: masked ancestral, confidence
   unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian
@@ -456,7 +459,7 @@ print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 
 `DiffusionLanguageModel.from_pretrained` reads DLMKit's own saved models and
 the publishers' checkpoints of the ported families (LLaDA, Dream and
-DiffuCoder, Nemotron-Labs-Diffusion), recognised from their `config.json`, with
+DiffuCoder, Nemotron-Labs-Diffusion, BD3-LMs), recognised from their `config.json`, with
 transformers' loading options (`dtype`, `device_map`, `quantization_config`,
 `revision`, ...). Without `revision`, the latest files are read, as
 transformers does. A publisher's files describe the network only, so the
@@ -467,10 +470,11 @@ outputs were compared with the publisher's (`verified`), and how the method was
 chosen. `load_published(name)` reads a known checkpoint at its pinned revision
 (`"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`, `"dream-v0-base-7b"`,
 `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`, `"diffucoder-7b-instruct"`,
-`"diffucoder-7b-cpgrpo"`, `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`).
+`"diffucoder-7b-cpgrpo"`, `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`,
+`"bd3lm-owt-block-size{4,8,16,1024-pretrain}"`).
 The outputs of LLaDA-8B-Base and -Instruct, LLaDA 1.5, Dream-v0-Base and
--Instruct-7B, DiffuCoder-7B-cpGRPO and Nemotron-Labs-Diffusion 8B Instruct at
-those revisions were compared with the publishers' (see
+-Instruct-7B, DiffuCoder-7B-cpGRPO, Nemotron-Labs-Diffusion 8B Instruct and the
+four BD3-LM checkpoints at those revisions were compared with the publishers' (see
 [docs/validation.md](docs/validation.md)); the others are known and pinned but
 not output-validated.
 `convert_checkpoint(name, path)` reads the earlier implementation's validated

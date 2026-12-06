@@ -36,12 +36,13 @@ BD3LM_IGNORED_KEYS = (
 
 - ``backbone.rotary_emb.inv_freq``: the rotary frequencies, a buffer the
   publisher's network computes as ``1 / 10000^(2j / d)`` in float32 and
-  saves; the DDiT computes its own from the same formula written
-  ``10000^(-2j / d)`` in float32. On every load (``check_checkpoint``) the
-  stored values are compared with the formula in float64: a buffer that
-  deviates by more than a relative ``2^-20`` is refused; one within that
-  tolerance is accepted and not used. The publisher's stored values are
-  within it and differ from the values the DDiT uses by up to 1.5e-8.
+  saves; the DDiT read by this format computes its own with the same float32
+  expression (``rotary_frequencies="reciprocal"``). On every load
+  (``check_checkpoint``) the stored values are compared with the formula in
+  float64: a buffer that deviates by more than a relative ``2^-20`` is
+  refused; one within that tolerance is accepted and not used. The four
+  published checkpoints' stored values are within it, and equal to the
+  values the DDiT computes on the CPU.
 - ``sampling_eps_min``, ``sampling_eps_max``: the clipping range the
   publisher's training tuned and stored as scalars (Sec. 5.3 of the paper);
   they are read as the method's time range (``method_options``), not weights;
@@ -117,7 +118,9 @@ def bd3lm_network_from_published(config: Mapping[str, Any]) -> DDiTConfig:
       ``sampling_eps_max`` (the configuration's defaults of the clipping
       range; the checkpoint's stored range is read instead).
 
-    Any other field is refused, since it may change the network.
+    Any other field is refused, since it may change the network. The DDiT
+    computes its rotary frequencies with the publisher's float32 expression,
+    ``1 / 10000^(2j / d)`` (``rotary_frequencies="reciprocal"``).
 
     Raises:
         ValueError: If a checked field has another value, a field is
@@ -146,6 +149,7 @@ def bd3lm_network_from_published(config: Mapping[str, Any]) -> DDiTConfig:
         cond_dim=config["cond_dim"],
         dropout=config["dropout"],
         time_conditioning=False,
+        rotary_frequencies="reciprocal",
         max_position_embeddings=length,
     )
 
@@ -171,8 +175,8 @@ def bd3lm_check_checkpoint(
     ``1 / 10000^(2j / d)`` (computed in float64) by more than a relative
     ``2^-20``, or a clipping range stored with only one bound. Frequencies
     within the tolerance are accepted; they are then ignored, and the DDiT
-    uses its own (``10000^(-2j / d)`` in float32, up to 1.5e-8 from the
-    publisher's stored values). Runs on every load of the format.
+    computes its own (``1 / 10000^(2j / d)`` in float32,
+    ``rotary_frequencies="reciprocal"``). Runs on every load of the format.
 
     Raises:
         ValueError: If the rotary frequencies deviate beyond the tolerance or
@@ -242,28 +246,28 @@ FORMAT = PublishedFormat(
             "kuleshov-group/bd3lm-owt-block_size4",
             "6c644588fb54b81052e5bb9f059408a16d6d63ec",
             "bd3lm",
-            validated=False,
+            validated=True,
         ),
         KnownCheckpoint(
             "bd3lm-owt-block-size8",
             "kuleshov-group/bd3lm-owt-block_size8",
             "a3a72f0c67993b60a53fd09e85374b777b409f98",
             "bd3lm",
-            validated=False,
+            validated=True,
         ),
         KnownCheckpoint(
             "bd3lm-owt-block-size16",
             "kuleshov-group/bd3lm-owt-block_size16",
             "70129eacd09fe73158c81e46e9f4041d1c521ef6",
             "bd3lm",
-            validated=False,
+            validated=True,
         ),
         KnownCheckpoint(
             "bd3lm-owt-block-size1024-pretrain",
             "kuleshov-group/bd3lm-owt-block_size1024-pretrain",
             "745abdce30b29e338dc50467422cf70a4e69cfd0",
             "bd3lm",
-            validated=False,
+            validated=True,
         ),
     ),
     ignored_keys=BD3LM_IGNORED_KEYS,
