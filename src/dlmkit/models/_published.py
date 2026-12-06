@@ -98,11 +98,17 @@ class PublishedFormat:
             tensors), for ``check_checkpoint`` and ``method_options``: tensors
             that are not weights (a stored setting of the method, a buffer to
             check before it is ignored). A name the checkpoint does not hold
-            is left out. A format that declares them reads that one file,
-            which transformers then loads: a load with a ``variant``, with
-            ``use_safetensors=False`` or ``gguf_file``, or of a checkpoint
-            without ``model.safetensors`` (sharded) is refused before
-            anything is loaded. Empty by default.
+            is left out. A format that declares them reads that one file at
+            the revision and ``subfolder`` of the load, the file transformers
+            then loads; every load that would make transformers load another
+            file is refused before anything is loaded: a ``variant``,
+            ``use_safetensors=False``, a ``gguf_file``, a
+            ``transformers_weights`` in the caller's configuration (object,
+            path or keyword argument; in the publisher's ``config.json`` the
+            format's conversion refuses it as an unknown field), a checkpoint
+            without ``model.safetensors`` (sharded behind an index), and a
+            local directory holding a distributed checkpoint. Empty by
+            default.
         check_checkpoint: Given the publisher's ``config.json`` (as a dict)
             and the tensors of ``checkpoint_tensors`` the checkpoint holds,
             raise ``ValueError`` for a checkpoint the format refuses (an
@@ -600,6 +606,8 @@ def _checkpoint_tensors(
         reason = "use_safetensors=False"
     elif kwargs.get("gguf_file") is not None:
         reason = "gguf_file"
+    elif _names_weights_file(kwargs, file_options):
+        reason = "a configuration's transformers_weights"
     if reason is not None:
         raise ValueError(
             f"the published {fmt.name} format reads tensors of model.safetensors "
@@ -607,6 +615,13 @@ def _checkpoint_tensors(
             "read the checkpoint's model.safetensors"
         )
     subfolder = file_options.get("subfolder") or ""
+    if local and _is_distributed_checkpoint(os.path.join(path, subfolder)):
+        raise ValueError(
+            f"{path} holds a distributed checkpoint "
+            "(shard-*-model-*-of-*.safetensors), which transformers loads instead "
+            "of model.safetensors; the published "
+            f"{fmt.name} format reads its tensors from model.safetensors"
+        )
     file: str | None = None
     if local:
         file = os.path.join(path, subfolder, "model.safetensors")
@@ -640,6 +655,38 @@ def _checkpoint_tensors(
             for key in fmt.checkpoint_tensors
             if key in names
         }
+
+
+def _names_weights_file(
+    kwargs: Mapping[str, Any], file_options: Mapping[str, Any]
+) -> bool:
+    """Whether the load names another weights file through a configuration's
+    ``transformers_weights`` (which transformers' ``from_pretrained`` reads,
+    ``modeling_utils.py``): the caller's configuration object or path, or a
+    keyword argument that would set it."""
+    if kwargs.get("transformers_weights") is not None:
+        return True
+    config = kwargs.get("config")
+    if isinstance(config, PreTrainedConfig):
+        return getattr(config, "transformers_weights", None) is not None
+    if isinstance(config, (str, os.PathLike)):
+        options = {k: v for k, v in file_options.items() if k != "subfolder"}
+        raw, _ = PreTrainedConfig.get_config_dict(config, **options)
+        return raw.get("transformers_weights") is not None
+    return False
+
+
+def _is_distributed_checkpoint(directory: str) -> bool:
+    """Whether transformers would read ``directory`` as a distributed
+    checkpoint (``transformers.distributed.checkpoint.is_sharded_checkpoint``:
+    files ``shard-NNNNN-model-NNNNN-of-NNNNN.safetensors``), which it loads in
+    place of ``model.safetensors``."""
+    import re
+
+    pattern = re.compile(r"^shard-[0-9]{5}-model-[0-9]{5}-of-[0-9]{5}\.safetensors$")
+    return os.path.isdir(directory) and any(
+        pattern.match(name) for name in os.listdir(directory)
+    )
 
 
 def _check_preset_result(built: object, expected: dict[str, Any], name: str) -> None:

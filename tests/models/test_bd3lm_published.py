@@ -391,3 +391,89 @@ def test_a_sharded_checkpoint_is_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match=r"no model\.safetensors"):
         DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+# --- every route to another weights file ----------------------------------------
+
+
+def _alternate(directory: Path) -> None:
+    """A second weights file with a corrupted rotary buffer next to the
+    clean ``model.safetensors``."""
+    state, _ = write_published(directory)
+    state["backbone.rotary_emb.inv_freq"] = state["backbone.rotary_emb.inv_freq"] * 2
+    save_file(state, directory / "other.safetensors")
+
+
+def test_a_configuration_naming_another_weights_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    _alternate(tmp_path)
+    config = _bd3lm()
+    config.transformers_weights = "other.safetensors"
+    with pytest.raises(ValueError, match="transformers_weights"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, config=config)
+    saved = tmp_path / "config_dir"
+    config.save_pretrained(saved)
+    raw = json.loads((saved / "config.json").read_text())
+    raw["transformers_weights"] = "other.safetensors"
+    (saved / "config.json").write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="transformers_weights"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, config=str(saved))
+    with pytest.raises(ValueError, match="transformers_weights"):
+        DiffusionLanguageModel.from_pretrained(
+            tmp_path, transformers_weights="other.safetensors"
+        )
+
+
+def test_a_publisher_configuration_naming_another_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    _alternate(tmp_path)
+    raw = json.loads((tmp_path / "config.json").read_text())
+    raw["transformers_weights"] = "other.safetensors"
+    (tmp_path / "config.json").write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="transformers_weights"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+def test_a_distributed_checkpoint_next_to_the_weights_is_refused(
+    tmp_path: Path,
+) -> None:
+    state, _ = write_published(tmp_path)
+    save_file(state, tmp_path / "shard-00001-model-00001-of-00001.safetensors")
+    with pytest.raises(ValueError, match="distributed"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+def test_a_gguf_file_is_refused(tmp_path: Path) -> None:
+    write_published(tmp_path)
+    with pytest.raises(ValueError, match="gguf_file"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, gguf_file="model.gguf")
+
+
+def test_a_state_dict_with_a_checkpoint_is_refused_by_transformers(
+    tmp_path: Path,
+) -> None:
+    state, _ = write_published(tmp_path)
+    with pytest.raises(ValueError, match="state_dict"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, state_dict=state)
+
+
+def test_an_index_next_to_the_single_file_leaves_the_single_file_loaded(
+    tmp_path: Path,
+) -> None:
+    # transformers prefers model.safetensors to the index, so the checked
+    # file is the loaded one.
+    _, reference = write_published(tmp_path)
+    (tmp_path / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {}, "weight_map": {}})
+    )
+    model = DiffusionLanguageModel.from_pretrained(tmp_path)
+    _same_network(model, reference)
+
+
+def test_a_subfolder_is_checked_where_it_is_loaded(tmp_path: Path) -> None:
+    _corrupt_rotary(tmp_path / "inner")
+    write_published(tmp_path)
+    with pytest.raises(ValueError, match="inv_freq"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, subfolder="inner")
