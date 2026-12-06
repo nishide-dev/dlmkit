@@ -251,7 +251,8 @@ class _Scheduler:
 
 
 def test_a_sampler_requirement_is_checked_when_sampling_starts() -> None:
-    model = DiffusionLanguageModel(llada_config(network=_llada()))
+    # Dream with its published shift of the output declares no structure.
+    model = DiffusionLanguageModel(dream_config(network=_dream()))
     sampler = _NeedsStructureSampler(LinearTimeGrid(2))
 
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
@@ -295,17 +296,31 @@ def test_the_nemotron_port_declares_all_three() -> None:
 
 @pytest.mark.parametrize(
     "config",
-    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
-    ids=["llada", "dream"],
+    [
+        lambda: llada_config(network=_llada()),
+        lambda: dream_config(network=_dream(shift_logits=False)),
+    ],
+    ids=["llada", "dream_unshifted"],
 )
-def test_llada_and_dream_declare_only_a_time_per_position(config: Any) -> None:
-    # They do not read the time, so they accept one per position (and ignore
-    # it); they were not trained with structured masks or external positions.
-    model = DiffusionLanguageModel(config())
+def test_llada_and_unshifted_dream_declare_all_three(config: Any) -> None:
+    model = DiffusionLanguageModel(_with(config(), NeedsStructure()))
+    assert model.network.capabilities == NETWORK_CAPABILITIES
+    model.swap(objective=NeedsPositionwiseTime())
+
+
+def test_dream_with_the_published_shift_declares_only_a_time_per_position() -> None:
+    # It does not read the time, so it accepts one per position (and ignores
+    # it); the output at a position is the network's output at the position
+    # before it, which a structure or positions given for each position
+    # would not describe.
+    model = DiffusionLanguageModel(dream_config(network=_dream()))
+    assert model.network.config.shift_logits
     assert model.network.capabilities == ("positionwise_time",)
     model.swap(objective=NeedsPositionwiseTime())
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
         model.swap(objective=NeedsStructure())
+    model.network.config.shift_logits = False
+    model.swap(objective=NeedsStructure())
 
 
 def test_elf_reads_the_time_per_row_and_declares_nothing() -> None:

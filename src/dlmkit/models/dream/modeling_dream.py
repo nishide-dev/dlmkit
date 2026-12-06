@@ -20,6 +20,29 @@ and adds the output layer and the conventions of the published network:
   which is what the publishers' generation routine passes to their network.
   Without padding, no mask and the default positions ``0 .. L - 1``.
 
+Beyond the published network's call, the port takes a structured attention
+mask and position ids (the capabilities ``"attention_structure"`` and
+``"position_ids"``) when ``config.shift_logits`` is off, and declares them
+only then. With the shift, the output at position ``i`` is the network's
+output at the position before it in the sequence, which attends as row
+``i - 1`` of a structure allows and encodes the position of ``i - 1``: a
+structure or positions given for each position would not describe the
+inputs the output at that position depends on (under the two-stream layout
+of block diffusion, the first position of each block would be predicted by
+the last query of the block before, without the clean tokens of that
+block), so the shifting call refuses them. The published network was not
+trained with either, so the outputs under them are meaningful after training
+with them (and without the shift), not for the published weights as they
+are:
+
+- a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
+  key) is given to transformers' attention as an additive bias (0 where
+  allowed, the most negative value of the parameters' dtype elsewhere), as by
+  the Nemotron-Labs-Diffusion port; it needs the SDPA or eager attention.
+  The positions are ``0 .. L - 1`` unless ``position_ids`` are given;
+- ``position_ids`` are used as given, also with a padding mask, where they
+  replace the count from each row's first valid token.
+
 The published checkpoint has transformers' Qwen2 names (``model.layers.N...``,
 ``lm_head``), which are the port's: nothing is renamed. No code of the
 publishers is copied (``docs/licensing.md``).
@@ -31,7 +54,11 @@ import torch
 from torch import Tensor, nn
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
-from dlmkit.models._layers import bool_mask
+from dlmkit.models._layers import (
+    checked_position_ids,
+    network_mask,
+    structured_attention_bias,
+)
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream.configuration_dream import DreamConfig
@@ -59,11 +86,6 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     reads_time = False
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
-    # The time is not read, so a time per position is accepted (and ignored).
-    # No structured mask or external position ids: Dream was not trained with
-    # them, and objectives or samplers that need them are refused when the
-    # model is assembled.
-    capabilities: tuple[str, ...] = ("positionwise_time",)
 
     def __init__(self, config: DreamConfig) -> None:
         super().__init__(config)
@@ -71,6 +93,17 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         self.model = Qwen2Model(config)
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
         self.post_init()
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """A time per position (accepted and ignored: the time is not read);
+        structured masks and position ids too when ``config.shift_logits`` is
+        off (the module docstring). Defined on this class with ``forward``,
+        so a subclass that overrides ``forward`` has none unless it
+        redeclares them."""
+        if cast(DreamConfig, self.config).shift_logits:
+            return ("positionwise_time",)
+        return ("attention_structure", "position_ids", "positionwise_time")
 
     def get_input_embeddings(self) -> nn.Module:
         return self.model.embed_tokens
@@ -85,6 +118,7 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
+        position_ids: Tensor | None = None,
     ) -> NetworkOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``,
         shifted to their positions when ``config.shift_logits``.
@@ -92,33 +126,67 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         Args:
             input_ids: The tokens.
             timestep: Not read (the network has no time input).
-            attention_mask: ``[B, L]``, true (or 1) at valid positions.
+            attention_mask: Either a padding mask ``[B, L]``, true (or 1) at
+                valid positions; or, without ``config.shift_logits``, a
+                structured mask ``[B, 1, L, L]``, true (or 1) where the query
+                may attend to the key, applied as given (every query must
+                allow at least one key; the model's ``predict`` builds it
+                from the state's structure and validity mask). A structured
+                mask needs the SDPA or eager attention.
             latents: Not accepted (the network reads tokens).
+            position_ids: Without ``config.shift_logits``, the positions to
+                encode, ``[B, L]`` or ``[1, L]`` integers, used as given (also
+                with padding). ``None`` keeps the network's own positions.
 
         Raises:
-            ValueError: If ``latents`` is given or ``input_ids`` is missing.
+            ValueError: If ``latents`` is given, ``input_ids`` is missing, the
+                mask or the position ids have another shape (or the mask other
+                values), a structured mask or position ids are given with
+                ``config.shift_logits``, or a structured mask is given to
+                another attention implementation than SDPA or eager.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
-        valid = bool_mask(attention_mask)
-        mask = positions = None
+        mask = network_mask(attention_mask, tokens.shape)
+        positions = checked_position_ids(position_ids, tokens.shape)
+        structured = mask is not None and mask.dim() == 4
+        shift = cast(DreamConfig, self.config).shift_logits
+        if shift and (structured or positions is not None):
+            raise ValueError(
+                "DreamModel with config.shift_logits takes neither a structured "
+                "attention_mask nor position_ids: the output at a position is "
+                "the network's output at the position before it, which a "
+                "structure or positions given for each position do not "
+                "describe; set config.shift_logits = False to use them"
+            )
+        if structured:
+            hidden = self.model(
+                input_ids=tokens,
+                attention_mask=structured_attention_bias(self, mask),
+                position_ids=positions,
+            ).last_hidden_state
+            return NetworkOutput(logits=self.lm_head(hidden))
+        valid = mask
+        mask = None
         # The positions that keep their own output when shifting: each row's
         # first valid position and the padding before it.
         own = torch.zeros_like(tokens, dtype=torch.bool)
         own[:, 0] = True
         if valid is not None and not bool(valid.all()):
             own = valid.long().cumsum(-1) <= 1
-            # Valid tokens count 0, 1, ... from the row's first valid token;
-            # padding gets position 1 (values fixed by agreement with the
-            # published routine, whose padded rows the references cover).
-            positions = torch.where(valid, valid.long().cumsum(-1) - 1, 1)
+            if positions is None:
+                # Valid tokens count 0, 1, ... from the row's first valid
+                # token; padding gets position 1 (values fixed by agreement
+                # with the published routine, whose padded rows the
+                # references cover).
+                positions = torch.where(valid, valid.long().cumsum(-1) - 1, 1)
             # A query attends to a key when both are valid.
             mask = (valid.unsqueeze(-1) & valid.unsqueeze(-2)).unsqueeze(1)
         hidden = self.model(
             input_ids=tokens, attention_mask=mask, position_ids=positions
         ).last_hidden_state
         logits = self.lm_head(hidden)
-        if cast(DreamConfig, self.config).shift_logits:
+        if shift:
             # Position i takes the output at i - 1, but for ``own``.
             logits = torch.where(own.unsqueeze(-1), logits, logits.roll(1, dims=1))
         return NetworkOutput(logits=logits)

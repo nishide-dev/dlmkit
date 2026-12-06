@@ -1,6 +1,6 @@
 """A structured attention mask, external position ids and a time per position
 through the model's ``predict`` and the networks that declare them (DDiT,
-Transformer, the Nemotron-Labs-Diffusion port)."""
+Transformer, the LLaDA, Dream and Nemotron-Labs-Diffusion ports)."""
 
 from collections.abc import Callable
 from typing import Any
@@ -14,7 +14,9 @@ from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
     DiffusionLanguageModel,
+    DreamModel,
     ELFModel,
+    LLaDAModel,
     NemotronDiffusionModel,
     TransformerConfig,
     TransformerModel,
@@ -81,22 +83,38 @@ def _nemotron() -> NemotronDiffusionModel:
     return NemotronDiffusionModel(_nemotron_config()).eval()
 
 
+def _llada_network() -> LLaDAModel:
+    torch.manual_seed(0)
+    return LLaDAModel(_llada()).eval()
+
+
+def _dream_network(shift_logits: bool = False) -> DreamModel:
+    # A structure or position ids need the unshifted output (see the
+    # refusals below for the shifted one).
+    torch.manual_seed(0)
+    return DreamModel(_dream(shift_logits=shift_logits)).eval()
+
+
 NETWORKS: dict[str, Callable[[], Any]] = {
     "ddit": _ddit,
     "ddit_time": lambda: _ddit(time_conditioning=True),
     "transformer": _transformer,
     "nemotron": _nemotron,
+    "llada": _llada_network,
+    "dream": _dream_network,
+}
+
+PRESETS: dict[str, Callable[..., Any]] = {
+    "nemotron": nemotron_diffusion_config,
+    "llada": llada_config,
+    "dream": dream_config,
 }
 
 
 def _model(name: str) -> DiffusionLanguageModel:
     network = NETWORKS[name]()
-    if name == "nemotron":
-        model = DiffusionLanguageModel(
-            nemotron_diffusion_config(network=network.config)
-        )
-    else:
-        model = DiffusionLanguageModel(mdlm_config(network=network.config))
+    preset = PRESETS.get(name, mdlm_config)
+    model = DiffusionLanguageModel(preset(network=network.config))
     model.network.load_state_dict(network.state_dict())
     return model.eval()
 
@@ -142,10 +160,13 @@ def test_explicit_positions_zero_to_l_give_the_output_without_them(name: str) ->
     )
 
 
-@pytest.mark.parametrize("name", ["ddit", "ddit_time", "transformer"])
+@pytest.mark.parametrize("name", list(NETWORKS))
 def test_a_structure_that_allows_everything_gives_the_output_without_it(
     name: str,
 ) -> None:
+    # Bit for bit on the CPU, also for the networks that pass the structure
+    # to the attention as an additive bias of zeros (LLaDA, Dream,
+    # Nemotron-Labs-Diffusion).
     network = NETWORKS[name]()
     tokens = _tokens()
     allowed = torch.ones(B, 1, L, L, dtype=torch.bool)
@@ -155,7 +176,7 @@ def test_a_structure_that_allows_everything_gives_the_output_without_it(
     )
 
 
-@pytest.mark.parametrize("name", ["ddit", "ddit_time", "transformer", "nemotron"])
+@pytest.mark.parametrize("name", list(NETWORKS))
 def test_predict_without_the_new_fields_calls_the_network_as_before(name: str) -> None:
     model = _model(name)
     tokens = _tokens()
@@ -270,13 +291,13 @@ def test_two_copies_with_shared_positions_give_the_same_output(name: str) -> Non
 # --- refusals of predict and of the networks -----------------------------------
 
 
-@pytest.mark.parametrize(
-    "config",
-    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
-    ids=["llada", "dream"],
-)
-def test_predict_refuses_what_llada_and_dream_do_not_declare(config: Any) -> None:
-    model = DiffusionLanguageModel(config()).eval()
+def test_predict_refuses_what_a_shifting_dream_does_not_declare() -> None:
+    # With shift_logits, the output at position i is the network's output at
+    # position i - 1 in the sequence, which attends as row i - 1 of a
+    # structure allows and encodes the position of i - 1: neither is what a
+    # caller's structure or positions say of position i.
+    model = DiffusionLanguageModel(dream_config(network=_dream())).eval()
+    assert model.network.config.shift_logits
     tokens = _tokens()
     states = {
         "attention_structure": DiffusionState(
@@ -289,6 +310,127 @@ def test_predict_refuses_what_llada_and_dream_do_not_declare(config: Any) -> Non
     for capability, state in states.items():
         with pytest.raises(IncompatibleComponentsError, match=capability):
             model.predict(state)
+
+
+def test_a_shifting_dream_refuses_a_structure_or_positions_in_its_call() -> None:
+    network = _dream_network(shift_logits=True)
+    tokens = _tokens()
+    structured = _block_causal(L, BLOCK).expand(B, 1, L, L)
+    with pytest.raises(ValueError, match="shift_logits"):
+        _raw(network, tokens, attention_mask=structured)
+    with pytest.raises(ValueError, match="shift_logits"):
+        _raw(network, tokens, position_ids=torch.arange(L)[None])
+    # A padding mask still takes the published network's path.
+    valid = torch.ones(B, L, dtype=torch.bool)
+    valid[0, :3] = False
+    assert _raw(network, tokens, attention_mask=valid).shape == (B, L, V)
+
+
+def test_dream_without_the_shift_gives_the_network_output_unshifted() -> None:
+    shifting, plain = _dream_network(shift_logits=True), _dream_network()
+    tokens = _tokens()
+    shifted, unshifted = _raw(shifting, tokens), _raw(plain, tokens)
+
+    assert torch.equal(shifted[:, 1:], unshifted[:, :-1])
+    assert torch.equal(shifted[:, 0], unshifted[:, 0])
+
+
+@pytest.mark.parametrize("name", list(NETWORKS))
+def test_permuted_positions_and_inputs_give_the_permuted_output(name: str) -> None:
+    # Bidirectional attention without a mask commutes with a permutation of
+    # the sequence once the positions travel with the tokens; without the
+    # positions the output differs, so the positions are really encoded.
+    network = NETWORKS[name]()
+    tokens = _tokens()
+    order = torch.randperm(L, generator=torch.Generator().manual_seed(3))
+    plain = _raw(network, tokens)
+    permuted = _raw(network, tokens[:, order], position_ids=order[None])
+
+    torch.testing.assert_close(permuted, plain[:, order])
+    assert not torch.allclose(_raw(network, tokens[:, order]), plain[:, order])
+
+
+@pytest.mark.parametrize("name", list(NETWORKS))
+def test_a_key_no_other_query_may_see_changes_only_its_own_output(name: str) -> None:
+    network = NETWORKS[name]()
+    tokens = _tokens()
+    hidden = 5
+    allowed = torch.ones(B, 1, L, L, dtype=torch.bool)
+    allowed[..., hidden] = False
+    allowed[..., hidden, hidden] = True
+    changed = tokens.clone()
+    changed[:, hidden] = (changed[:, hidden] + 7) % MASK
+
+    first = _raw(network, tokens, attention_mask=allowed)
+    second = _raw(network, changed, attention_mask=allowed)
+    others = torch.arange(L) != hidden
+
+    assert torch.equal(first[:, others], second[:, others])
+    assert not torch.equal(first[:, hidden], second[:, hidden])
+
+
+def test_dream_takes_caller_positions_in_place_of_its_count_under_padding() -> None:
+    network = _dream_network()
+    tokens = _tokens()
+    valid = torch.ones(B, L, dtype=torch.bool)
+    valid[0, :3] = False
+    # The count from each row's first valid token (padding at 1), given
+    # explicitly, and other positions.
+    count = torch.where(valid, valid.long().cumsum(-1) - 1, 1)
+
+    plain = _raw(network, tokens, attention_mask=valid)
+    assert torch.equal(
+        _raw(network, tokens, attention_mask=valid, position_ids=count), plain
+    )
+    other = _raw(
+        network, tokens, attention_mask=valid, position_ids=torch.arange(L)[None]
+    )
+    assert not torch.allclose(other[0, 3:], plain[0, 3:])
+
+
+@pytest.mark.parametrize("name", ["llada", "dream"])
+def test_a_bf16_port_takes_a_structure_and_positions(name: str) -> None:
+    network = NETWORKS[name]().to(torch.bfloat16)
+    out = _raw(
+        network,
+        _tokens(),
+        attention_mask=_block_causal(L, BLOCK).expand(B, 1, L, L),
+        position_ids=torch.arange(L)[None] + 40,
+    )
+    assert out.dtype == torch.bfloat16 and bool(out.isfinite().all())
+
+
+def test_llada_positions_beyond_its_table_leave_the_default_call_unchanged() -> None:
+    network = _llada_network()
+    tokens = _tokens()
+    far = torch.arange(L)[None] + network.config.max_position_embeddings
+    first = _raw(network, tokens, position_ids=far)
+
+    assert torch.equal(_raw(network, tokens), _raw(_llada_network(), tokens))
+    assert torch.equal(_raw(network, tokens, position_ids=far), first)
+
+
+def test_dream_under_eager_attention_agrees_with_sdpa_through_predict() -> None:
+    model = _model("dream")
+    state = DiffusionState(
+        x=_tokens(),
+        t=_times(),
+        attention_structure=_block_causal(L, BLOCK),
+        position_ids=torch.arange(L)[None],
+    )
+    sdpa = _logits(model, state)
+    model.network.set_attn_implementation("eager")
+    torch.testing.assert_close(_logits(model, state), sdpa)
+
+
+def test_dream_refuses_a_structure_under_other_backends_through_predict() -> None:
+    model = _model("dream")
+    model.network.set_attn_implementation("flex_attention")
+    state = DiffusionState(
+        x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
+    )
+    with pytest.raises(ValueError, match="sdpa"):
+        model.predict(state)
 
 
 @pytest.mark.parametrize(
@@ -312,7 +454,7 @@ def test_predict_refuses_a_time_per_position_for_a_time_conditioned_network() ->
         model.predict(DiffusionState(x=_tokens(), t=torch.zeros(B, L)))
 
 
-@pytest.mark.parametrize("name", ["ddit", "transformer", "nemotron"])
+@pytest.mark.parametrize("name", ["ddit", "transformer", "nemotron", "llada", "dream"])
 def test_the_networks_refuse_masks_and_positions_of_other_shapes(name: str) -> None:
     network = NETWORKS[name]()
     tokens = _tokens()
@@ -369,7 +511,14 @@ def test_state_inputs_may_not_fill_an_argument_predict_fills(argument: str) -> N
 
 def test_no_built_in_network_maps_a_field_to_a_reserved_argument() -> None:
     reserved = {"attention_mask", "position_ids", "timestep", "input_ids", "latents"}
-    for network in (DDiTModel, TransformerModel, NemotronDiffusionModel, ELFModel):
+    for network in (
+        DDiTModel,
+        TransformerModel,
+        NemotronDiffusionModel,
+        ELFModel,
+        LLaDAModel,
+        DreamModel,
+    ):
         assert not reserved & set(network.state_inputs), network.__name__
 
 
@@ -872,8 +1021,6 @@ def test_wrappers_declare_nothing() -> None:
 
 
 def test_every_built_in_declares_its_intended_set() -> None:
-    from dlmkit.models import DreamModel, ELFModel, LLaDAModel
-
     schedule = LogLinearInterpolatingSchedule()
     assert _capabilities_of(MaskedDiffusion(schedule, MASK), "corrupt") == (
         "positionwise_time",
@@ -889,9 +1036,14 @@ def test_every_built_in_declares_its_intended_set() -> None:
     assert _capabilities_of(_ddit(True), "forward") == structure_and_positions
     assert _capabilities_of(_transformer(), "forward") == structure_and_positions
     assert _capabilities_of(_nemotron(), "forward") == NETWORK_CAPABILITIES
-    for network_class in (LLaDAModel, DreamModel):
-        assert "forward" in vars(network_class)
-        assert vars(network_class)["capabilities"] == ("positionwise_time",)
+    assert "forward" in vars(LLaDAModel)
+    assert vars(LLaDAModel)["capabilities"] == NETWORK_CAPABILITIES
+    assert "forward" in vars(DreamModel)
+    assert isinstance(vars(DreamModel)["capabilities"], property)
+    assert _capabilities_of(_dream_network(), "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(_dream_network(shift_logits=True), "forward") == (
+        "positionwise_time",
+    )
     assert "forward" in vars(ELFModel) and "capabilities" not in vars(ELFModel)
 
 
