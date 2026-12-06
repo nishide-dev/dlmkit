@@ -686,3 +686,82 @@ def test_the_step_form_refuses_a_second_model_state_for_one_call() -> None:
     scheduler.model_state(x, scheduler.timesteps[0], generator=torch.Generator())
     with pytest.raises(RuntimeError, match="once"):
         scheduler.model_state(x, scheduler.timesteps[0], generator=torch.Generator())
+
+
+class _NearlyUnmaskedAtNoise(TimeReader):
+    """The time-reading stand-in under ``alpha(t) = 1 - 1e-9 t``."""
+
+    def __init__(self, schedule: LogLinearInterpolatingSchedule) -> None:
+        super().__init__()
+        self.process = MaskedDiffusion(schedule, MASK)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_a_tiny_mask_probability_at_the_noise_end_gives_uniform_times(
+    dtype: str,
+) -> None:
+    # 1 - alpha(1) = 1e-9 is computed without cancellation (one_minus_alpha),
+    # so float32 draws give the correct times too: uniform on [0, 1] for one
+    # free position.
+    n = 4000
+    model = _NearlyUnmaskedAtNoise(LogLinearInterpolatingSchedule(eps=1 - 1e-9))
+    BlockDiffusionSampler(BLOCK, sampling_dtype=dtype).sample(
+        model,
+        prompt_ids=torch.zeros(n, 1, dtype=torch.long),
+        seq_len=BLOCK,
+        generator=torch.Generator().manual_seed(5),
+    )
+    (state,) = model.states
+    assert isinstance(state.t, Tensor)
+    t = state.t[:, 1].double()
+    assert float((t == 0).double().mean()) < 0.01
+    assert abs(float(t.mean()) - 0.5) < 5 / (12 * n) ** 0.5
+
+
+class _SubtractedNearOne(LogLinearInterpolatingSchedule):
+    """``alpha(t) = 1 - 1e-9 t`` whose ``1 - alpha`` is the subtraction (an
+    overridden ``alpha``), which rounds to 0 at ``t = 1`` in float32."""
+
+    def alpha(self, t: Tensor) -> Tensor:
+        return 1 - 1e-9 * t
+
+
+def test_a_mask_probability_that_rounds_to_zero_in_the_dtype_is_refused() -> None:
+    model = BlockOracle()
+    model.process = MaskedDiffusion(_SubtractedNearOne(eps=0.0), MASK)
+    with pytest.raises(IncompatibleComponentsError, match="float64"):
+        BlockDiffusionSampler(BLOCK, sampling_dtype="float32").check(model)
+    BlockDiffusionSampler(BLOCK, sampling_dtype="float64").check(model)
+
+
+def test_nothing_masked_at_the_noise_end_is_refused_with_guidance() -> None:
+    model = BlockOracle()
+
+    class _Unmasked(LogLinearInterpolatingSchedule):
+        def alpha(self, t: Tensor) -> Tensor:
+            return torch.ones_like(t)
+
+    model.process = MaskedDiffusion(_Unmasked(eps=0.0), MASK)
+    with pytest.raises(IncompatibleComponentsError, match="positive mask probability"):
+        BlockDiffusionSampler(BLOCK).check(model)
+
+
+@pytest.mark.parametrize(
+    ("eps", "expected"), [(0.5, [0.8, 0.6, 0.4, 0.2]), (0.0, [0.8, 0.6, 0.4, 0.2])]
+)
+def test_the_nominal_times_are_those_of_the_expected_mask_probabilities(
+    eps: float, expected: list[float]
+) -> None:
+    # The k-th reveal of n free positions is expected at mask probability
+    # m_0 (n - k) / (n + 1); the entry is the time of that mask probability.
+    model = BlockOracle(block_size=4)
+    model.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=eps), MASK)
+    scheduler = BlockDiffusionSampler(4).scheduler(model)
+    scheduler.set_timesteps(fixed_positions=torch.zeros(1, 4, dtype=torch.bool))
+    torch.testing.assert_close(
+        scheduler.timesteps, torch.tensor(expected), rtol=0, atol=1e-6
+    )
+    if eps == 0.0:  # the preset's schedule: the entries are as before
+        assert torch.equal(
+            scheduler.timesteps, torch.tensor([4 / 5, 3 / 5, 2 / 5, 1 / 5])
+        )

@@ -82,8 +82,12 @@ class BlockDiffusionSampler(Sampler):
       state before the reveal; the revealed token is drawn from the
       prediction at the chosen position. First hitting needs ``alpha(0) =
       1`` (no position masked at ``t = 0``; within ``1e-12`` in float64) and
-      ``alpha(1) < 1``; another schedule is refused when sampling starts
-      (``IncompatibleComponentsError``), and the ancestral mode takes it.
+      a positive mask probability at ``t = 1`` as the run computes it
+      (``schedule.one_minus_alpha(1)`` in ``sampling_dtype``, which may
+      avoid the cancellation of ``1 - alpha(1)``); another schedule is
+      refused when sampling starts (``IncompatibleComponentsError``, which
+      says what to do), and the ancestral mode takes it. ``m_0`` is
+      computed the same way.
       A block takes as many calls as its row with the most free positions
       has; a row with no masked position
       left in the block keeps its state and mask probability. Without
@@ -253,7 +257,10 @@ class BlockDiffusionSampler(Sampler):
                 "in `guarantees`"
             )
         if self.reveal == "first_hitting":
-            _check_hitting_schedule(cast(HasMaskingSchedule, model.process).schedule)
+            _check_hitting_schedule(
+                cast(HasMaskingSchedule, model.process).schedule,
+                cast(torch.dtype, sampling_dtype(self.sampling_dtype)),
+            )
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """The base checks, then that the canvas is a whole number of blocks,
@@ -351,12 +358,21 @@ _DATA_END_TOLERANCE = 1e-12
 """How far ``alpha(0)`` may be below 1 (float64) for first hitting."""
 
 
-def _check_hitting_schedule(schedule: InterpolatingSchedule) -> None:
+def _noise_end(schedule: InterpolatingSchedule, dtype: torch.dtype) -> Tensor:
+    """The mask probability at ``t = 1``, ``1 - alpha(1)``, in ``dtype``,
+    by ``one_minus_alpha`` (which a schedule may compute without the
+    cancellation of the subtraction)."""
+    return schedule.one_minus_alpha(torch.ones((), dtype=dtype))
+
+
+def _check_hitting_schedule(
+    schedule: InterpolatingSchedule, dtype: torch.dtype
+) -> None:
     """Refuse a schedule under which first hitting's times are not defined:
     positions masked at ``t = 0`` (``alpha(0) < 1``), whose reveal would fall
-    outside ``[0, 1]``, or nothing masked at ``t = 1`` (``alpha(1) >= 1``)."""
-    ends = schedule.alpha(torch.tensor([0.0, 1.0], dtype=torch.float64))
-    start, end = (float(v) for v in ends.tolist())
+    outside ``[0, 1]``, or no positive mask probability at ``t = 1`` as the
+    run computes it (in ``dtype``)."""
+    start = float(schedule.alpha(torch.zeros((), dtype=torch.float64)))
     name = type(schedule).__name__
     if abs(start - 1.0) > _DATA_END_TOLERANCE:
         raise IncompatibleComponentsError(
@@ -365,10 +381,15 @@ def _check_hitting_schedule(schedule: InterpolatingSchedule) -> None:
             "that mask probability would fall outside [0, 1]; first hitting needs "
             "alpha(0) = 1 (use reveal='ancestral' for this schedule)"
         )
-    if not end < 1.0:
+    noise_end = float(_noise_end(schedule, dtype))
+    if not noise_end > 0:
         raise IncompatibleComponentsError(
-            f"{name} has alpha(1) = {end!r}: nothing is masked at t = 1, so the "
-            "all-mask start is not a state of the forward process"
+            f"{name} has a mask probability of {noise_end!r} at t = 1 in {dtype} "
+            "(1 - alpha(1), by its one_minus_alpha): first hitting starts each "
+            "block there, and needs a positive mask probability at the noise "
+            "end. Use a schedule with a positive mask probability at t = 1, "
+            "sampling_dtype='float64' if the value only rounds to 0 in float32, "
+            "or reveal='ancestral'"
         )
 
 
@@ -468,9 +489,7 @@ class _Run:
         batch, device = x.shape[0], x.device
         if call.k == 0 or self.mask_prob is None:
             # The mask probability at t = 1, the most the schedule reaches.
-            noise_end = 1 - self.schedule.alpha(
-                torch.ones((), dtype=dtype, device=device)
-            )
+            noise_end = _noise_end(self.schedule, dtype).to(device)
             self.mask_prob = noise_end.expand(batch).clone()
         masked = (x[:, call.lo : call.hi] == self.mask_token_id).sum(-1)
         u = torch.rand(batch, generator=generator, dtype=dtype, device=device)
@@ -572,10 +591,12 @@ class BlockDiffusionScheduler(BoundScheduler):
 
     ``set_timesteps`` needs ``fixed_positions`` (the generic loop passes
     them), from which it plans the calls. ``timesteps`` holds one nominal
-    entry per call, not the model's time: for first hitting the time of the
-    expected mask probability of the call's hit (``(n - k) / (n + 1)`` for
-    the ``k``-th call of a block whose most-free row has ``n`` free
-    positions), for the ancestral mode the grid's time. The entries do not
+    entry per call, not the model's time: for first hitting the time
+    corresponding to the expected mask probability of the call's reveal,
+    ``m_0 (n - k) / (n + 1)`` for the ``k``-th call of a block whose
+    most-free row has ``n`` free positions (``m_0 = 1 - alpha(1)``; not the
+    expected time, since the inverse is not linear in general), for the
+    ancestral mode the grid's time. The entries do not
     increase within a block and start again at each block, so over a run
     they are non-increasing only block by block (the generic loop only
     iterates over them). ``num_inference_steps`` replaces the number of
@@ -641,11 +662,13 @@ class BlockDiffusionScheduler(BoundScheduler):
             nominal = [float(run.times[call.k]) for call in run.plan]
         else:
             nominal = []
+            noise_end = float(_noise_end(run.schedule, torch.float64))
             for call in run.plan:
                 most = int(run.free[:, call.lo : call.hi].sum(-1).max())
                 # The expected mask probability of the (k + 1)-th hit of
-                # ``most`` uniform hitting times (their order statistic).
-                fraction = torch.tensor([(most - call.k) / (most + 1)])
+                # ``most`` hitting thresholds uniform on [0, noise_end] (their
+                # order statistic); the entry is its time.
+                fraction = torch.tensor([noise_end * (most - call.k) / (most + 1)])
                 nominal.append(float(run.schedule.time_at_masked_fraction(fraction)))
         self.timesteps = torch.tensor(nominal, device=fixed.device)
         self._index = 0
