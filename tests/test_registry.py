@@ -54,6 +54,7 @@ from dlmkit.registry import (
 )
 from dlmkit.samplers import (
     AnalyticScoreSampler,
+    BlockDiffusionSampler,
     ConfidenceUnmaskingSampler,
     DreamSampler,
     ELFSampler,
@@ -165,6 +166,13 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         (Sampler, "elf"): ELFSampler(4, gamma=1.0, guidance_scale=2.0),
         (Sampler, "llada"): LLaDASampler(
             8, block_length=4, temperature=0.5, remasking="random", cfg_scale=1.0
+        ),
+        (Sampler, "block_diffusion"): BlockDiffusionSampler(
+            8,
+            reveal="ancestral",
+            time_grid=LinearTimeGrid(4),
+            top_p=0.9,
+            sampling_dtype="float32",
         ),
         (Sampler, "dream"): DreamSampler(
             8,

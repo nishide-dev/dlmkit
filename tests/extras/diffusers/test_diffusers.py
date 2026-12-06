@@ -39,8 +39,10 @@ from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
 from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.samplers import (
+    BlockDiffusionSampler,
     Canvas,
     ConfidenceUnmaskingSampler,
+    ConfidenceUnmaskingScheduler,
     LLaDASampler,
     MaskedAncestralSampler,
     Sampler,
@@ -391,6 +393,43 @@ def test_a_model_trained_under_an_attention_structure_is_refused() -> None:
         PipelineModel(_block_model())
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
         DiffusersSchedulerSampler(BlockRefinementScheduler(), 4).check(_block_model())
+
+
+def test_a_step_form_that_builds_structured_states_is_refused() -> None:
+    # The pipeline calls its network on the block alone, without a structure
+    # or positions; the block-diffusion step form declares that its states
+    # carry both (model_state_fields), so it is refused when built.
+    config = bd3lm_config(
+        block_size=4, vocab_size=VOCAB, mask_token_id=MASK, hidden_size=16,
+        num_layers=1, num_heads=2, cond_dim=8, dropout=0.0,
+    )  # fmt: skip
+    model = DiffusionLanguageModel(config).eval()
+    with pytest.raises(ValueError, match="attention structure"):
+        DLMKitScheduler(BlockDiffusionSampler(4).scheduler(model))
+
+
+class _DeclaringScheduler(ConfidenceUnmaskingScheduler):
+    """A researcher's scheduler that declares a network capability (the
+    network takes position ids) but returns plain states."""
+
+    requires_network = ("position_ids",)
+
+
+def test_a_step_form_declaring_a_capability_with_plain_states_is_accepted() -> None:
+    model = _mdlm()
+    sampler = ConfidenceUnmaskingSampler(4)
+    bridge = DLMKitScheduler(_DeclaringScheduler(sampler, model), 4, 4)
+    sample = torch.full((1, 4), MASK)
+    output = torch.randn(1, 4, VOCAB, generator=torch.Generator().manual_seed(0))
+    result = bridge.step(
+        output.log_softmax(-1),
+        0,
+        sample,
+        mask_token_id=MASK,
+        generator=torch.Generator().manual_seed(1),
+    )
+    assert not isinstance(result, tuple)
+    assert int(result.transfer_index.sum()) == 1
 
 
 def test_the_pipeline_model_refuses_a_missing_prediction_field() -> None:

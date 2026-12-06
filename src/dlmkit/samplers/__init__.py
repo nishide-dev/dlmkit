@@ -18,6 +18,10 @@ from dlmkit.samplers.base import (
     default_sampler,
     sampling_mode,
 )
+from dlmkit.samplers.block_diffusion import (
+    BlockDiffusionSampler,
+    BlockDiffusionScheduler,
+)
 from dlmkit.samplers.dream import DreamSampler, DreamScheduler
 from dlmkit.samplers.elf import ELFSampler, ELFScheduler
 from dlmkit.samplers.gaussian import (
@@ -44,6 +48,8 @@ from dlmkit.samplers.steps import StepOutput, StepSampler, StepScheduler
 __all__ = [
     "AnalyticScoreSampler",
     "AnalyticScoreScheduler",
+    "BlockDiffusionSampler",
+    "BlockDiffusionScheduler",
     "Canvas",
     "ConfidenceUnmaskingSampler",
     "ConfidenceUnmaskingScheduler",

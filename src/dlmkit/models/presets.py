@@ -53,6 +53,7 @@ from dlmkit.parameterizations import (
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.samplers import (
     AnalyticScoreSampler,
+    BlockDiffusionSampler,
     DreamSampler,
     ELFSampler,
     LLaDASampler,
@@ -197,8 +198,10 @@ def bd3lm_config(
     mask_token_id=50257)`` (the mask rate is ``t``, the publisher's linear
     schedule), ``SUBSParameterization()`` and
     ``BlockDiffusionObjective(4, UniformTimeSampler(eps=1e-3,
-    independent_strata=True))``. There is no default sampler yet
-    (``config.sampler`` is None). Pass ``time_sampler`` (for example
+    independent_strata=True))``. The default sampler is
+    ``BlockDiffusionSampler(block_size)`` (first hitting, no nucleus, float64
+    draws; with ``objective`` a ``BlockDiffusionObjective``, its block size).
+    Pass ``time_sampler`` (for example
     ``ClippedUniformTimeSampler(0.45, 0.95)``, the range stored in the
     released block-size-4 checkpoint) to train with a clipped range.
 
@@ -212,7 +215,7 @@ def bd3lm_config(
         time_sampler: The distribution of the block times.
         objective: Another objective (``block_size`` and ``time_sampler`` are
             then not used).
-        sampler: A default sampler.
+        sampler: Another default sampler.
         **network_options: Arguments of ``DDiTConfig`` that replace the
             preset's.
 
@@ -229,6 +232,11 @@ def bd3lm_config(
             **{**_OWT_DDIT, "time_conditioning": False, **options},
         ),
     )
+    chosen = (
+        BlockDiffusionObjective(block_size, time_sampler)
+        if objective is None
+        else objective
+    )
     return DiffusionLanguageModelConfig(
         network=net,
         process=MaskedDiffusion(
@@ -236,12 +244,16 @@ def bd3lm_config(
             size - 1 if mask_token_id is None else mask_token_id,
         ),
         parameterization=SUBSParameterization(),
-        objective=(
-            BlockDiffusionObjective(block_size, time_sampler)
-            if objective is None
-            else objective
+        objective=chosen,
+        sampler=(
+            BlockDiffusionSampler(
+                chosen.block_size
+                if isinstance(chosen, BlockDiffusionObjective)
+                else block_size
+            )
+            if sampler is None
+            else sampler
         ),
-        sampler=sampler,
     )
 
 

@@ -66,7 +66,10 @@ class StepScheduler(Protocol):
       own number of steps.
     - ``timesteps``: the times the loop steps through, one per model call,
       non-increasing (``t = 1`` is noise, ``t = 0`` data; a second-order
-      scheduler such as Heun's repeats a time).
+      scheduler such as Heun's repeats a time). A scheduler that generates
+      block by block (``BlockDiffusionScheduler``) has nominal entries that
+      start again at each block, non-increasing only within a block; the
+      loop iterates over the entries and does not rely on their order.
     - ``step(model_output, timestep, sample, *, generator=None,
       return_dict=True)``: the next state from the model's output at
       ``timestep``; with ``return_dict`` an object with ``prev_sample``,
@@ -104,7 +107,11 @@ class StepScheduler(Protocol):
       without padding) and puts it on the state itself (LLaDA's guidance
       calls the model on a doubled batch); otherwise the loop sets it, and
       refuses (``ValueError``) a state whose batch and length are not the
-      mask's.
+      mask's. The loop calls it once per step, with its generator, before
+      ``step``.
+    - ``model_state_fields``: the fields of ``DiffusionState`` that
+      ``model_state`` sets beyond the tokens and the time (a tuple of
+      names); the Diffusers bridge reads it.
     - ``decode(sample)``: the tokens of the final state of a continuous
       method; without it the final state is the tokens.
     - ``check(model)``: reject a model before any call. A scheduler that
