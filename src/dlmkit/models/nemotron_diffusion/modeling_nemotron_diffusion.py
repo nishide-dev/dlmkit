@@ -30,14 +30,17 @@ code of the publishers is copied (``docs/licensing.md``).
 
 from typing import ClassVar
 
-import torch
 from torch import Tensor, nn
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3Model,
     Ministral3PreTrainedModel,
 )
 
-from dlmkit.models._layers import checked_attention_mask, checked_position_ids
+from dlmkit.models._layers import (
+    checked_attention_mask,
+    checked_position_ids,
+    structured_attention_bias,
+)
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
@@ -89,24 +92,6 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     def get_output_embeddings(self) -> nn.Module:
         return self.lm_head
 
-    def _structured_bias(self, allowed: Tensor) -> Tensor:
-        """The structured mask as the additive bias that transformers' SDPA
-        and eager attention both apply as given: 0 where the query may
-        attend, the most negative value of the activations' dtype elsewhere
-        (eager attention adds a boolean mask to the scores rather than
-        excluding its false entries). The dtype is the parameters' (the
-        input embeddings'), as for transformers' own masks, also under
-        autocast."""
-        implementation = self.config._attn_implementation
-        if implementation not in ("sdpa", "eager"):
-            raise ValueError(
-                f"a structured attention_mask needs the sdpa or eager attention; "
-                f"the network uses {implementation!r}"
-            )
-        dtype = self.model.embed_tokens.weight.dtype
-        bias = torch.zeros(allowed.shape, dtype=dtype, device=allowed.device)
-        return bias.masked_fill(~allowed, torch.finfo(dtype).min)
-
     def forward(
         self,
         input_ids: Tensor | None = None,
@@ -154,7 +139,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
             # is not defined below 0.
             raise ValueError("position_ids must be at least 0 for this network")
         if mask is not None and mask.dim() == 4:
-            mask = self._structured_bias(mask)
+            mask = structured_attention_bias(self, mask)
         elif mask is not None and bool(mask.all()):
             mask = None
         elif mask is not None and positions is None:
