@@ -25,6 +25,21 @@ on it bit for bit in bfloat16:
   process see the restricted setting during the call, so with the option on
   the model must not run concurrently with other attention calls in the same
   process. With the option off, the flags are never touched.
+
+Beyond the published network's call, the port takes a structured attention
+mask and position ids (the capabilities ``"attention_structure"`` and
+``"position_ids"``). The published network was not trained with them, so the
+outputs under them are meaningful after training with them, not for the
+published weights as they are:
+
+- a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
+  key) enters the attention as a float32 bias of the same form as the
+  padding bias (zero where allowed, float32's lowest value elsewhere), cast
+  and clamped by each layer in the same way;
+- position ids select the rows of the rotary table at those positions, so
+  the ids ``0 .. L - 1`` give the default call bit for bit; for ids beyond
+  the table or below 0, a table is computed in the same way for that call
+  only, and not kept.
 """
 
 from typing import Any, ClassVar
@@ -36,7 +51,7 @@ from torch.nn.attention import SDPBackend, sdpa_kernel
 from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.models.llama.modeling_llama import LlamaMLP, LlamaRMSNorm
 
-from dlmkit.models._layers import bool_mask
+from dlmkit.models._layers import checked_position_ids, network_mask
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
@@ -189,10 +204,13 @@ class LLaDAModel(OwnNamesOnSave):
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[dict[str, str]] = {}
     # The time is not read, so a time per position is accepted (and ignored).
-    # No structured mask or external position ids: LLaDA was not trained with
-    # them, and objectives or samplers that need them are refused when the
-    # model is assembled.
-    capabilities: tuple[str, ...] = ("positionwise_time",)
+    # Structured masks and position ids are taken, though the published
+    # network was not trained with them (the module docstring).
+    capabilities: tuple[str, ...] = (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+    )
 
     def __init__(self, config: LLaDAConfig) -> None:
         super().__init__(config)
@@ -213,6 +231,18 @@ class LLaDAModel(OwnNamesOnSave):
     def get_output_embeddings(self) -> nn.Module:
         return self.lm_head
 
+    def _cpu_rotary(self, start: int, stop: int) -> tuple[Tensor, Tensor]:
+        """The rotary sine and cosine ``[1, 1, stop - start, head_dim]`` of the
+        positions ``start .. stop - 1``, computed in float32 on the CPU."""
+        dim = self.config.hidden_size // self.config.num_attention_heads
+        with torch.autocast("cpu", enabled=False):
+            exponents = torch.arange(0, dim, 2, dtype=torch.float) / dim
+            inv_freq = 1.0 / (self.config.rope_theta**exponents)
+            positions = torch.arange(start, stop, dtype=torch.float)
+            angles = torch.outer(positions, inv_freq)
+            angles = torch.cat((angles, angles), dim=-1)
+            return angles.sin()[None, None], angles.cos()[None, None]
+
     def rotary_table(self, length: int, device: torch.device) -> tuple[Tensor, Tensor]:
         """The rotary sine and cosine ``[1, 1, length, head_dim]`` in float32,
         on ``device``, computed on the CPU for at least
@@ -220,20 +250,37 @@ class LLaDAModel(OwnNamesOnSave):
         size = max(length, self.config.max_position_embeddings)
         table = self._rotary.get(("cpu", size))
         if table is None:
-            dim = self.config.hidden_size // self.config.num_attention_heads
-            with torch.autocast("cpu", enabled=False):
-                exponents = torch.arange(0, dim, 2, dtype=torch.float) / dim
-                inv_freq = 1.0 / (self.config.rope_theta**exponents)
-                positions = torch.arange(size, dtype=torch.float)
-                angles = torch.outer(positions, inv_freq)
-                angles = torch.cat((angles, angles), dim=-1)
-                table = (angles.sin()[None, None], angles.cos()[None, None])
+            table = self._cpu_rotary(0, size)
             self._rotary[("cpu", size)] = table
         key = (device, size)
         if key not in self._rotary:
             self._rotary[key] = (table[0].to(device), table[1].to(device))
         sin, cos = self._rotary[key]
         return sin[:, :, :length], cos[:, :, :length]
+
+    def rotary_at(
+        self, position_ids: Tensor, device: torch.device
+    ) -> tuple[Tensor, Tensor]:
+        """The rotary sine and cosine ``[B, 1, L, head_dim]`` in float32, on
+        ``device``, at the positions ``position_ids`` ``[B, L]``.
+
+        Positions within ``0 .. max_position_embeddings - 1`` take the rows of
+        the cached default table (:meth:`rotary_table`), so the positions
+        ``0 .. L - 1`` give its values bit for bit. Otherwise a table is
+        computed for this call only, and not kept: from position 0 up to the
+        largest position (the table the default call of that length builds,
+        row for row), or, with a negative position, from the lowest one.
+        """
+        index = position_ids.to(device=device, dtype=torch.long)
+        low, high = int(index.min()), int(index.max()) + 1
+        if low >= 0 and high <= self.config.max_position_embeddings:
+            sin, cos = self.rotary_table(high, device)
+        else:
+            start = min(low, 0)
+            sin, cos = self._cpu_rotary(start, high)
+            sin, cos = sin.to(device), cos.to(device)
+            index = index - start
+        return sin[0, 0][index].unsqueeze(1), cos[0, 0][index].unsqueeze(1)
 
     def forward(
         self,
@@ -242,34 +289,60 @@ class LLaDAModel(OwnNamesOnSave):
         attention_mask: Tensor | None = None,
         *,
         latents: Tensor | None = None,
+        position_ids: Tensor | None = None,
     ) -> NetworkOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``.
 
         Args:
             input_ids: The tokens.
             timestep: Not read (the network has no time input).
-            attention_mask: ``[B, L]``, true (or 1) at valid positions; padded
-                keys are not attended to.
+            attention_mask: Either a padding mask ``[B, L]``, true (or 1) at
+                valid positions, whose padded keys are not attended to; or a
+                structured mask ``[B, 1, L, L]``, true (or 1) where the query
+                may attend to the key, applied as given. Every query must
+                allow at least one key: the model's ``predict`` builds the
+                mask from the state's structure and validity mask and adds
+                each query's own key; in a direct call, the output of a row
+                that allows none is unspecified (it is not refused). A
+                ``[B, L]`` mask is converted to booleans without a check of
+                its shape or values; a mask of another number of dimensions
+                is checked as a structured one.
             latents: Not accepted (the network reads tokens).
+            position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
+                integers; ``None`` is ``0 .. L - 1`` (also with padding).
+                With a position beyond ``max_position_embeddings - 1`` or
+                below 0, the call computes a rotary table spanning 0 (or the
+                lowest position) to the largest position, so its time and
+                temporary memory grow with the largest position, not with
+                the sequence length.
 
         Raises:
-            ValueError: If ``latents`` is given or ``input_ids`` is missing.
+            ValueError: If ``latents`` is given, ``input_ids`` is missing, or
+                a mask that is not 2-dimensional is not ``[B, 1, L, L]`` or
+                holds other values than 0 and 1, or the position ids have
+                another shape or dtype.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
+        mask = network_mask(attention_mask, tokens.shape)
+        positions = checked_position_ids(position_ids, tokens.shape)
         hidden = self.model.embed_tokens(tokens)
         batch, length = tokens.shape
-        sin, cos = self.rotary_table(length, hidden.device)
-        valid = bool_mask(attention_mask)
+        if positions is None:
+            sin, cos = self.rotary_table(length, hidden.device)
+        else:
+            sin, cos = self.rotary_at(positions, hidden.device)
         bias = None
-        if valid is not None and not bool(valid.all()):
-            # A key bias [B, 1, 1, L], broadcast over the queries: 0 for a
-            # valid key, float32's lowest value for a padded one.
+        if mask is not None and (mask.dim() == 4 or not bool(mask.all())):
+            # 0 where attention is allowed, float32's lowest value elsewhere:
+            # the structure [B, 1, L, L], or a key bias [B, 1, 1, L] for
+            # padding, broadcast over the queries.
+            allowed = mask if mask.dim() == 4 else mask.view(batch, 1, 1, length)
             lowest = torch.finfo(torch.float32).min
             bias = torch.where(
-                valid.view(batch, 1, 1, length),
-                torch.zeros((), dtype=torch.float32, device=valid.device),
-                torch.full((), lowest, dtype=torch.float32, device=valid.device),
+                allowed,
+                torch.zeros((), dtype=torch.float32, device=mask.device),
+                torch.full((), lowest, dtype=torch.float32, device=mask.device),
             )
         for layer in self.model.layers:
             hidden = layer(hidden, sin, cos, bias)

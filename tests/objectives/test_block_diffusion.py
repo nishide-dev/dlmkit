@@ -23,6 +23,7 @@ from dlmkit.models import (
     DDiTConfig,
     DiffusionLanguageModel,
     bd3lm_config,
+    dream_config,
     llada_config,
 )
 from dlmkit.objectives import (
@@ -38,7 +39,7 @@ from dlmkit.schedules import (
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState, Prediction
-from tests.models.ports.test_ports import _llada
+from tests.models.ports.test_ports import _dream, _llada
 
 V, MASK, B, L = 32, 31, 4, 16
 
@@ -260,9 +261,37 @@ def test_a_time_conditioned_ddit_is_refused() -> None:
 
 
 def test_a_network_without_structured_attention_is_refused() -> None:
-    model = DiffusionLanguageModel(llada_config(network=_llada()))
+    # Dream with its published shift of the output declares no structure.
+    model = DiffusionLanguageModel(dream_config(network=_dream()))
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
         model.swap(objective=BlockDiffusionObjective(4))
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        lambda: llada_config(network=_llada()),
+        lambda: dream_config(network=_dream(shift_logits=False)),
+    ],
+    ids=["llada", "dream_unshifted"],
+)
+def test_the_llada_and_unshifted_dream_ports_train_with_block_diffusion(
+    config: Any,
+) -> None:
+    torch.manual_seed(0)
+    model = DiffusionLanguageModel(config())
+    model.swap(objective=BlockDiffusionObjective(4))
+    model.train()
+    ids = torch.randint(0, 63, (2, 8), generator=torch.Generator().manual_seed(0))
+    mask = torch.ones(2, 8, dtype=torch.long)
+    mask[0, -4:] = 0
+    loss = _loss(model, ids, 0, attention_mask=mask)
+    loss.backward()
+
+    assert bool(loss.isfinite())
+    grads = [p.grad for p in model.network.parameters()]
+    assert all(g is not None and bool(g.isfinite().all()) for g in grads)
+    assert any(bool((g != 0).any()) for g in grads if g is not None)
 
 
 @register("test_block_old_process")

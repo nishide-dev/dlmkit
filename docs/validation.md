@@ -37,6 +37,8 @@ The references were recorded by running the publishers' own code in an isolated,
 - **Generation.** The ports' default samplers against the publishers' generation routines, as complete token sequences, in bfloat16 on the same GPU model, both in the sampler's own loop and as its step form under the generic loop.
 - **Tokenizers and loading.** The transformers tokenizers give the publishers' chat-template tokens on the recorded questions, and loading reports no missing, unexpected or mismatched tensors.
 
+All the LLaDA, Dream and DiffuCoder comparisons are of calls without a structured attention mask and without explicit position ids, the only calls the publishers' networks were trained with and the only ones they have references for. The ports also take a structure and positions (LLaDA always, Dream without `shift_logits`, `docs/architecture.md` section 2); a call that passes neither runs the code path the comparisons cover.
+
 | Model | Logits, GPU bfloat16 (7 inputs) | Logits, CPU float32 (3 inputs) | Generation |
 |---|---|---|---|
 | LLaDA-8B-Instruct | Bit for bit | Bit for bit | 8 configurations, identical tokens |
@@ -277,6 +279,7 @@ These record values under fixed settings and are not compared with published val
 - The 4-bit LoRA training step on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO (nor on DiffuCoder-7B-Base and -Instruct); real-size LoRA training on Dream (only one step was checked) and on the ports other than LLaDA-8B-Instruct.
 - Nemotron-Labs-Diffusion: the comparison in bfloat16 on a GPU (there is no reference); the 3B and 14B models and the three Base models (known checkpoints, not output-validated); inputs longer than 16384 positions, padded inputs, other GPU types and other torch releases; the publisher's generation routine, which is not reproduced.
 - The time cut-off of Dream's training loss, which its paper does not state (`dream_config` uses LLaDA's `1e-3`).
+- LLaDA, Dream and DiffuCoder under a structured attention mask or explicit position ids (block diffusion, set diffusion): the published weights were not trained with them, so outputs under them are meaningful only after training with them, and no such training has been run or validated. What is tested is the mechanism, on small randomly initialised networks on the CPU (`docs/architecture.md` section 2), not the quality of the published weights under a structure. Whether a structure that allows every key gives bit for bit the output without one on CUDA is not tested either.
 - BD3-LMs: the items listed at the end of their sections above, including the fine-tuning at the paper's length (only a one-hour trend run was made).
 - SEDD medium has no recorded goldens (its weights were not available when the goldens were made).
 

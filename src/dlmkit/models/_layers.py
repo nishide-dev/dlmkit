@@ -178,3 +178,30 @@ def network_mask(mask: Tensor | None, shape: tuple[int, ...]) -> Tensor | None:
     if mask is None or mask.dim() == 2:
         return bool_mask(mask)
     return checked_attention_mask(mask, shape)
+
+
+def structured_attention_bias(network: PreTrainedModel, allowed: Tensor) -> Tensor:
+    """A structured mask ``[B, 1, L, L]`` (True where the query may attend to
+    the key) as the additive bias that transformers' SDPA and eager attention
+    both apply as given: 0 where the query may attend, the most negative value
+    of the activations' dtype elsewhere (eager attention adds a boolean mask
+    to the scores rather than excluding its false entries).
+
+    For a network that runs one of transformers' models with the attention
+    implementation chosen at loading. The dtype is the network's parameters'
+    (its input embeddings'), as for transformers' own masks, also under
+    autocast.
+
+    Raises:
+        ValueError: If the network's attention implementation is neither
+            SDPA nor eager.
+    """
+    implementation = network.config._attn_implementation
+    if implementation not in ("sdpa", "eager"):
+        raise ValueError(
+            f"a structured attention_mask needs the sdpa or eager attention; "
+            f"the network uses {implementation!r}"
+        )
+    dtype = input_dtype(network.get_input_embeddings())
+    bias = torch.zeros(allowed.shape, dtype=dtype, device=allowed.device)
+    return bias.masked_fill(~allowed, torch.finfo(dtype).min)
