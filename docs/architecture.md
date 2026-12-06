@@ -409,7 +409,7 @@ The parts that hold weights (the network and the representation) hold nested con
 ```
 
 - `__init__` rebuilds everything from the configuration. The network and the representation are built with `AutoModel.from_config` and placed as the direct children `network` and `representation`. The components are built with `dlmkit.registry.from_config` and placed as the direct children `process`, `parameterization` and `objective`. A nested configuration is the same object in the composed model's configuration and in the network's (a change through either is saved).
-- `sampler` is the registered configuration of the default sampler (or `None`), which `default_sampler` in section 4 builds. The model's computation does not use it.
+- `sampler` is the registered configuration of the default sampler (or `None`), which `default_sampler` in section 4 builds and `model.generate` uses (section 4, "`model.generate`"). The model's computation does not use it.
 - `time_input` is the time passed to the network: `"t"` (the time itself) or `"total_noise"` (the total noise `-log alpha_t` of the discrete family; SEDD's conditioning). The model computes the total noise from the process in float64 and passes it cast to float32.
 - At assembly and on a swap, the combination is checked (`check_assembly`). In order: `dlmkit.protocols.check_components` (the declarations of the objective and the parameterization); if `time_input = "total_noise"`, that the process satisfies `HasInterpolatingMarginal` and that the total noise at `t = 1` is finite in float64 and float32; that the network's `vocab_size` equals the process's `vocab_size` and contains `mask_token_id`; that the network's `embedding_dim` equals the representation's; that the state type the network reads (`state_type`) is the state type the objective produces; and the capabilities the objective requires of the network and the process (`check_capabilities`, section 2). A mismatch raises `IncompatibleComponentsError`.
 - Weightless components have no weights, so they do not appear in the state dict.
@@ -606,7 +606,38 @@ A batch of prompts of different lengths (chat questions, for example) is left-pa
 
 Samplers are registered components, like the other components ("Registry" in section 2). `to_config(sampler)` returns `{"type": "masked_ancestral", "time_grid": {...}, ...}`, and `from_config` rebuilds the sampler.
 
-The composed model's configuration holds the default sampler in `sampler` (a registered configuration, or `None`). The model itself does not use it; `dlmkit.samplers.default_sampler(model)` builds it. The presets put in the sampler of the method they reproduce: `mdlm_config` has `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`, `sedd_config` has `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`, and `elf_config` has `ELFSampler(32, gamma=1.5, guidance_scale=3.0)` (the defaults of the earlier implementation's `mdlm_sampler`, `sedd_sampler` and `elf_sampler`). `bd3lm_config` has `BlockDiffusionSampler(block_size)` (first hitting, no nucleus, float64 draws; section 2, "Block diffusion (BD3-LMs)"). `llada_config` has `LLaDASampler()` and `dream_config` has `DreamSampler()` (the defaults of the publishers' generation routines; section 5). Every preset can change it with `sampler=`. On a built model it is changed with `model.config.sampler = to_config(sampler)`, and `save_pretrained` saves it. It was put in the configuration so that a saved model can carry "how to generate" with it; the sampler is not made a child of the model (samplers hold no weights, and one model can be generated from in many ways). The configuration's `sampler` is neither built nor checked at assembly (it is built when it is used, and the combination is checked then).
+The composed model's configuration holds the default sampler in `sampler` (a registered configuration, or `None`). The model's computation (`forward`, `predict`) does not use it; `dlmkit.samplers.default_sampler(model)` builds it, and `model.generate` uses it when no sampler is given ("`model.generate`" below). The presets put in the sampler of the method they reproduce: `mdlm_config` has `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`, `sedd_config` has `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`, and `elf_config` has `ELFSampler(32, gamma=1.5, guidance_scale=3.0)` (the defaults of the earlier implementation's `mdlm_sampler`, `sedd_sampler` and `elf_sampler`). `bd3lm_config` has `BlockDiffusionSampler(block_size)` (first hitting, no nucleus, float64 draws; section 2, "Block diffusion (BD3-LMs)"). `llada_config` has `LLaDASampler()` and `dream_config` has `DreamSampler()` (the defaults of the publishers' generation routines; section 5). Every preset can change it with `sampler=`. On a built model it is changed with `model.config.sampler = to_config(sampler)`, and `save_pretrained` saves it. It was put in the configuration so that a saved model can carry "how to generate" with it; the sampler is not made a child of the model (samplers hold no weights, and one model can be generated from in many ways). The configuration's `sampler` is neither built nor checked at assembly (it is built when it is used, and the combination is checked then).
+
+### `model.generate`
+
+Status: implemented (after 0.2.0; not yet released)
+
+`DiffusionLanguageModel.generate(*, sampler=None, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None, attention_mask=None, generator=None, device=None) -> SamplerOutput` is a shortcut for users used to transformers' `model.generate(...)`. It only hands the call over: with `sampler=None` it builds `default_sampler(self)` (anew on every call), and it returns `sampler.sample(self, ...)` with the other arguments as given. The checks, the random draws and the restoring of the training modes are those of `Sampler.sample`, so `model.generate(...)` is bit for bit `default_sampler(model).sample(model, ...)` with the same generator (`tests/models/test_generate.py` checks masked, block and continuous methods). The rule "samplers live outside the model" is unchanged: the model holds no sampling code and no sampler.
+
+```python
+import torch
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import ConfidenceUnmaskingSampler
+
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=32, hidden_size=32, num_layers=2, num_heads=2)
+)
+# A sampler passed as sampler= is used instead of the default one.
+out = model.generate(
+    sampler=ConfidenceUnmaskingSampler(4),
+    batch_size=2,
+    seq_len=8,
+    generator=torch.Generator().manual_seed(0),
+)
+assert out.tokens.shape == (2, 8) and out.nfe == 4
+```
+
+- `sampler` takes a `Sampler`, or anything with a callable `sample` of the same call (`StepSampler`). A configuration or a registered name is not taken: `Sampler.from_config(config)` builds one, and keeping `generate` a pass-through keeps one way of naming a sampler. Anything without a callable `sample` raises `TypeError` before anything else happens, with a message that points to `Sampler.from_config`.
+- The arguments are those of `Sampler.sample`, keywords only. They are not those of transformers' `GenerationMixin.generate`: `max_new_tokens`, `do_sample`, streaming and the like are not taken, and an unknown keyword is Python's `TypeError`. The length is `seq_len`, the full length prompt included.
+- A model whose configuration names no sampler raises `default_sampler`'s `ValueError`, unless `sampler=` is given.
+- `dlmkit.samplers` is imported inside `generate`, so that the model module has no import-time dependency on the samplers (the samplers depend on the model's parts, the processes and parameterizations). This is about the module structure only: `dlmkit.models` loads the samplers anyway, since the presets build their default samplers.
+
+How transformers treats the method (checked on the locked transformers 5.26.0 and in the source of the lower bound 5.18.0): `PreTrainedModel` defines no `generate` and no longer inherits `GenerationMixin`, and `PreTrainedModel.can_generate()` looks only at `GenerationMixin` among the bases and at `prepare_inputs_for_generation`, not at `generate`. So the model stays non-generative for transformers: `can_generate()` is False, no warning is logged, the model has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`. The one place found (in both versions) that looks for the name is `Trainer` with FSDP, which registers `model.generate` as an FSDP forward method (so that the sharded parameters are gathered when it is called); it has no other effect.
 
 ### The step-form protocol
 
