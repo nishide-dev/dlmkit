@@ -6,7 +6,7 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 
 ## 現在の状態
 
-アルファ。今のリリースは 0.1.4 である([リリースノート](releases/v0.1.4.md)、英語)。0.1.4 は公開モデルの読み込み方を変え、0.1.3 の名前を取り除いた(変更はすべてノートにある)。0.1.2 は 0.1.1 の公開の名前を変えた([リリースノート](releases/v0.1.2.md))。最初のリリースは 0.1.0 だった([リリースノート](releases/v0.1.0.md))。API は、この後の 0.x のリリースで変わりうる。含むもの:
+アルファ。今のリリースは 0.2.0 である([リリースノート](releases/v0.2.0.md)、英語)。0.2.0 は、構造を持つ手法に要る状態の欄と能力の宣言、ブロック拡散(BD3-LMs)を足した。0.1.4 は公開モデルの読み込み方を変え([リリースノート](releases/v0.1.4.md))、0.1.3 の名前を取り除いた(変更はすべてノートにある)。0.1.2 は 0.1.1 の公開の名前を変えた([リリースノート](releases/v0.1.2.md))。最初のリリースは 0.1.0 だった([リリースノート](releases/v0.1.0.md))。API は、この後の 0.x のリリースで変わりうる。含むもの:
 
 - 純関数の数式(`dlmkit.functional`)と、重みを持たない部品。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。
 - transformers のモデルとしてのネットワーク(DDiT、Transformer、ELF)と表現、組み立てたモデル `dlmkit.models.DiffusionLanguageModel`(設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel`)。プリセットが MDLM、SEDD、ELF を作り、`convert_checkpoint` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。ブロック拡散(BD3-LMs)を学習し、ブロックごとに生成できる(`bd3lm_config`、`BlockDiffusionObjective`、`BlockDiffusionSampler`。キーと値のキャッシュは持たない)。公開の4つの OWT のチェックポイント(`kuleshov-group/bd3lm-owt-block_size4`、`8`、`16`、`1024-pretrain`)は、`from_pretrained` か、固定したリビジョンで `load_published("bd3lm-owt-block-size4")` で読み、保存されたブロックの大きさと時刻の範囲を使う。ロジットを配布元のネットワークと CPU の float32 で比べると、はじめは事前に決めた基準を満たさなかった(差は最大 7e-4、基準は 1e-4)。原因は回転位置埋め込みの周波数の float32 の式だった。配布元の式(`DDiTConfig(rotary_frequencies="reciprocal")`)で読むと、記録した12の入力で配布元とビット単位で同じになったので、出力を照合済みとしている([docs/validation.md](validation.md))。
@@ -22,11 +22,11 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 
 ## インストール
 
-Python 3.11 以上が要る。パッケージの索引には無いので、Git のリポジトリから、`v0.1.4` のようなリリースのタグで入れる(`@` の後に、ほかのタグかコミットも書ける)。
+Python 3.11 以上が要る。パッケージの索引には無いので、Git のリポジトリから、`v0.2.0` のようなリリースのタグで入れる(`@` の後に、ほかのタグかコミットも書ける)。
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.4"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.4"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.0"
 ```
 
 必須の依存は torch、transformers、safetensors、huggingface_hub である。任意の機能は extra で入れ、使う時にだけ import する。足りないときは、入れる extra を示すエラーになる。

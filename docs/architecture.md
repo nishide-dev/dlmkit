@@ -55,7 +55,7 @@ Commitments:
 
 ### Attention structure, position ids and a time per position
 
-Status: implemented (0.2.0 development). The core of the block-diffusion methods; the training of BD3-LMs is built on it ("Block diffusion (BD3-LMs)" below)
+Status: implemented (0.2.0). The core of the block-diffusion methods; the training of BD3-LMs is built on it ("Block diffusion (BD3-LMs)" below)
 
 Some methods change which positions a position may attend to, which positions a network encodes, or corrupt each position at its own time (block diffusion trains on the concatenation of a noisy and a clean copy of the sequence, with a block-causal mask and both copies at the positions `0 .. L - 1`; Arriola et al., 2025). These are expressed with the state and with declared capabilities, not with a new kind of component.
 
@@ -180,7 +180,7 @@ A method that was not designed into the core: `examples/set_diffusion.py` writes
 
 ### Block diffusion (BD3-LMs)
 
-Status: implemented (0.2.0 development): training, an uncached sampler ("Sampling" below), the reading of the published checkpoints (section 5, "BD3-LMs") and the block likelihood bound (`masked_diffusion_nelbo(..., block_size=...)`, section 7, "Likelihood bound"). The published checkpoints were compared with the paper's Table 4 on a subset of the validation split (`docs/validation.md`); a one-hour fine-tune of the pretrained checkpoint to block size 16 through the Lightning path lowered the block-size-16 NELBO estimate truncated at `t_min = 1e-3` (not an upper bound) on held-out rows by the pre-registered trend criterion (`docs/validation.md`); fine-tuning at the paper's length is not verified
+Status: implemented (0.2.0): training, an uncached sampler ("Sampling" below), the reading of the published checkpoints (section 5, "BD3-LMs") and the block likelihood bound (`masked_diffusion_nelbo(..., block_size=...)`, section 7, "Likelihood bound"). The published checkpoints were compared with the paper's Table 4 on a subset of the validation split (`docs/validation.md`); a one-hour fine-tune of the pretrained checkpoint to block size 16 through the Lightning path lowered the block-size-16 NELBO estimate truncated at `t_min = 1e-3` (not an upper bound) on held-out rows by the pre-registered trend criterion (`docs/validation.md`); fine-tuning at the paper's length is not verified
 
 Block diffusion (Arriola et al., 2025, "Block Diffusion: Interpolating Between Autoregressive and Diffusion Language Models", arXiv:2503.09573) splits a sequence of `L` tokens into `L / L'` blocks of `L'` tokens (`block_size`), models the blocks autoregressively, `log p(x) = Σ_b log p(x^b | x^{<b})` (eq. 4), and each block by masked diffusion given the clean earlier blocks. The negative log-likelihood is bounded by the sum of the blocks' bounds (eq. 6); for masked diffusion this is the NELBO of eq. 8, `Σ_b E_{t ~ U[0, 1]} E_q [α'_t / (1 − α_t)] log p(x^b | x_t^b, x^{<b})`, estimated with one time `t(k, b)` for each sequence `k` and block `b` (eq. 9). It is built from the core of the previous section and adds no kind of component:
 
@@ -935,7 +935,7 @@ print(tokenizer.decode(out[0, prompt.shape[1] :], skip_special_tokens=True))
 
 ### BD3-LMs
 
-Status: implemented (0.2.0 development): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case, and the four are marked output-validated (`docs/validation.md`).
+Status: implemented (0.2.0): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case, and the four are marked output-validated (`docs/validation.md`).
 
 The publishers' repositories `kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16` and `_size1024-pretrain` hold a `config.json` with `model_type` `"bd3lm"` and `architectures` `["BD3LM"]`, the network code (not run by DLMKit) and one `model.safetensors` in float32 (about 170 million parameters). Their network is the DiT of MDLM without time conditioning, so the format lives with DDiT (`dlmkit/models/ddit/published.py`) and reads it into `DDiTModel`; the method is `bd3lm_config` (section 2, "Block diffusion (BD3-LMs)").
 
