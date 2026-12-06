@@ -344,6 +344,8 @@ out = objective(model, torch.tensor([[0, 1, 2, 3]]), generator=torch.Generator()
 out.loss.backward()
 ```
 
+The objective call also takes a keyword-only `target_mask=`, False at the context positions (section 3, "Prediction and loss"). Two helpers for writing an objective are exported from `dlmkit.objectives` (and stay importable from `dlmkit.objectives.base`, where they are defined): `check_target_mask(target_mask, input_ids)` raises `TypeError` for a target mask that is not a `torch.bool` tensor and `ValueError` for one whose shape is not that of `input_ids` (`None` is accepted), and `scored_positions(attention_mask, target_mask)` returns the positions the loss scores, `attention_mask & target_mask`, or the one that is not `None`, or `None` when both are (every position scored). `MDLMObjective`, `D3PMObjective`, `ScoreEntropyObjective`, `BlockDiffusionObjective` and the objective of `examples/set_diffusion.py` call both.
+
 ### Registry
 
 Components can be rebuilt from a registered name and JSON-valued arguments (`dlmkit.registry`). The composed model holds its weightless components in this form in its configuration (`config.json`). The registry does not use transformers and deals in plain dicts, so it can be nested inside a `PreTrainedConfig`.

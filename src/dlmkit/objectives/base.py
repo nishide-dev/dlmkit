@@ -162,8 +162,18 @@ class Objective(Component, nn.Module, ABC):
 
 
 def check_target_mask(target_mask: Tensor | None, input_ids: Tensor) -> None:
-    """Raise ``TypeError`` or ``ValueError`` for a target mask that is not a
-    ``torch.bool`` tensor of the shape of ``input_ids``."""
+    """Check the target mask an objective is given.
+
+    Args:
+        target_mask: True at the target positions (noised and scored), False at
+            the context positions (kept clean, not scored); or ``None``, which
+            is accepted (every valid position is a target).
+        input_ids: The tokens the mask belongs to (only their shape is read).
+
+    Raises:
+        TypeError: ``target_mask`` is not a ``torch.bool`` tensor.
+        ValueError: ``target_mask`` does not have the shape of ``input_ids``.
+    """
     if target_mask is None:
         return
     if not isinstance(target_mask, Tensor) or target_mask.dtype != torch.bool:
@@ -178,7 +188,20 @@ def check_target_mask(target_mask: Tensor | None, input_ids: Tensor) -> None:
 def scored_positions(
     attention_mask: Tensor | None, target_mask: Tensor | None
 ) -> Tensor | None:
-    """The positions a loss scores: valid and targets (``None``: every one)."""
+    """The positions a loss scores: those that are both valid and targets.
+
+    Args:
+        attention_mask: True at the valid positions (False at padding), or
+            ``None`` (every position is valid).
+        target_mask: True at the targets (False at context), or ``None``
+            (every position is a target).
+
+    Returns:
+        The mask of the scored positions (True where scored): ``attention_mask &
+        target_mask``, or whichever of the two is not ``None`` (that tensor
+        itself, not a copy); ``None`` when both are ``None`` (every position is
+        scored).
+    """
     if target_mask is None:
         return attention_mask
     if attention_mask is None:

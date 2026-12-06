@@ -88,8 +88,13 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical
 from dlmkit.functional.block import two_stream_position_ids
 from dlmkit.models import DiffusionLanguageModel, bd3lm_config
-from dlmkit.objectives import BlockDiffusionObjective, DenoisingModel, Objective
-from dlmkit.objectives.base import check_target_mask, scored_positions
+from dlmkit.objectives import (
+    BlockDiffusionObjective,
+    DenoisingModel,
+    Objective,
+    check_target_mask,
+    scored_positions,
+)
 from dlmkit.protocols import HasMaskingSchedule, requires_structure
 from dlmkit.registry import register, to_config
 from dlmkit.samplers import (

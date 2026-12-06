@@ -1,6 +1,11 @@
 """Objectives: the training algorithm of each method."""
 
-from dlmkit.objectives.base import DenoisingModel, Objective
+from dlmkit.objectives.base import (
+    DenoisingModel,
+    Objective,
+    check_target_mask,
+    scored_positions,
+)
 from dlmkit.objectives.block_diffusion import (
     BlockDiffusionObjective,
     clipped_range_variance,
@@ -21,5 +26,7 @@ __all__ = [
     "MDLMObjective",
     "Objective",
     "ScoreEntropyObjective",
+    "check_target_mask",
     "clipped_range_variance",
+    "scored_positions",
 ]
