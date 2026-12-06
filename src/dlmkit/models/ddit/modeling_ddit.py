@@ -24,7 +24,9 @@ Specification (H = hidden size, C = condition width, d = H / heads):
   Attention weights get no dropout.
 - Attention: one bias-free projection to 3H rows laid out ``[3, heads, d]``;
   rotary position embedding (Su et al., 2021) on q and k, pairing element i
-  with element i + d/2, base 10000, frequencies computed on every call, the
+  with element i + d/2, base 10000, frequencies computed in float32 on every
+  call as ``10000^(-2j / d)`` or, with ``rotary_frequencies="reciprocal"``,
+  as ``1 / 10000^(2j / d)`` (the same numbers, rounded differently), the
   rotation in float32; a bias-free output projection. The positions are
   ``0 .. L - 1``, or the caller's ``position_ids``. Keys are hidden by the
   validity mask ``[B, L]``, or by a structured mask ``[B, 1, L, L]`` (True
@@ -199,11 +201,13 @@ class DDiTBackbone(nn.Module):
         dropout: float,
         *,
         time_conditioning: bool,
+        rotary_frequencies: str = "negative_power",
     ) -> None:
         super().__init__()
         self.hidden_size = hidden_size
         self.head_dim = hidden_size // num_heads
         self.time_conditioning = time_conditioning
+        self.rotary_frequencies = rotary_frequencies
         self.sigma_map = _TimeEmbedding(cond_dim)
         self.blocks = nn.ModuleList(
             DDiTBlock(hidden_size, num_heads, cond_dim, dropout)
@@ -240,13 +244,16 @@ class DDiTBackbone(nn.Module):
         return self.output_layer(h, cond)
 
     def _inv_freq(self, device: torch.device) -> Tensor:
-        """``ROPE_BASE^(-2i / d)``, ``[d/2]`` float32."""
+        """``ROPE_BASE^(-2i / d)``, or ``1 / ROPE_BASE^(2i / d)`` with the
+        reciprocal expression, ``[d/2]`` float32."""
         half = self.head_dim // 2
         exponents = torch.arange(half, device=device, dtype=torch.float32) / half
+        if self.rotary_frequencies == "reciprocal":
+            return 1.0 / ROPE_BASE**exponents
         return ROPE_BASE ** (-exponents)
 
     def _rotary(self, length: int, device: torch.device) -> tuple[Tensor, Tensor]:
-        """Cosines and sines of ``position * ROPE_BASE^(-2i / d)``, ``[L, d/2]``."""
+        """Cosines and sines of ``position * f_i`` (``_inv_freq``), ``[L, d/2]``."""
         inv_freq = self._inv_freq(device)
         positions = torch.arange(length, device=device, dtype=torch.float32)
         angles = positions[:, None] * inv_freq[None, :]
@@ -277,6 +284,7 @@ class DDiTModel(BackboneNetwork):
             config.cond_dim,
             config.dropout,
             time_conditioning=config.time_conditioning,
+            rotary_frequencies=config.rotary_frequencies,
         )
         self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
         # Without time conditioning the backbone replaces the time with zeros.

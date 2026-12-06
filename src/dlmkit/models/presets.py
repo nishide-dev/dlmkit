@@ -84,6 +84,19 @@ _OWT_DDIT: dict[str, Any] = {
 }
 
 
+def _owt_ddit(
+    vocab_size: int, time_conditioning: bool, options: Mapping[str, Any]
+) -> DDiTConfig:
+    """The DDiT of the OpenWebText presets, with ``options`` replacing its
+    arguments."""
+    arguments: dict[str, Any] = {
+        **_OWT_DDIT,
+        "time_conditioning": time_conditioning,
+        **options,
+    }
+    return DDiTConfig(vocab_size=vocab_size, **arguments)
+
+
 def _network(
     network: PreTrainedConfig | None,
     options: Mapping[str, Any],
@@ -151,10 +164,7 @@ def mdlm_config(
     net = _network(
         network,
         network_options,
-        lambda **options: DDiTConfig(
-            vocab_size=size,
-            **{**_OWT_DDIT, "time_conditioning": False, **options},
-        ),
+        lambda **options: _owt_ddit(size, False, options),
     )
     return DiffusionLanguageModelConfig(
         network=net,
@@ -227,10 +237,7 @@ def bd3lm_config(
     net = _network(
         network,
         network_options,
-        lambda **options: DDiTConfig(
-            vocab_size=size,
-            **{**_OWT_DDIT, "time_conditioning": False, **options},
-        ),
+        lambda **options: _owt_ddit(size, False, options),
     )
     chosen = (
         BlockDiffusionObjective(block_size, time_sampler)
@@ -310,10 +317,7 @@ def sedd_config(
     net = _network(
         network,
         network_options,
-        lambda **options: DDiTConfig(
-            vocab_size=size,
-            **{**_OWT_DDIT, "time_conditioning": True, **options},
-        ),
+        lambda **options: _owt_ddit(size, True, options),
     )
     schedule = (
         LogLinearInterpolatingSchedule(eps=1e-3) if schedule is None else schedule

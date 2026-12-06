@@ -7,6 +7,13 @@ from transformers import PreTrainedConfig
 from dlmkit._validation import positive_int
 from dlmkit.models._config import check_widths
 
+ROTARY_FREQUENCIES = ("negative_power", "reciprocal")
+"""The expressions of the rotary frequencies ``f_j``, ``j = 0 .. d/2 - 1``
+(``d`` the per-head dimension), both computed in float32: ``"negative_power"``
+is ``10000^(-2j / d)``, ``"reciprocal"`` is ``1 / 10000^(2j / d)``, the
+expression of the published BD3-LM network. They are the same real numbers;
+their float32 roundings differ at some ``j``."""
+
 
 class DDiTConfig(PreTrainedConfig):
     """The configuration of :class:`~dlmkit.models.DDiTModel`.
@@ -33,13 +40,20 @@ class DDiTConfig(PreTrainedConfig):
             ``[0, 1]``.
         time_conditioning: If False (the MDLM setting), the time input is
             replaced by 0, so the modulation is a learned constant.
+        rotary_frequencies: The float32 expression of the rotary frequencies
+            (``ROTARY_FREQUENCIES``): ``"negative_power"``, ``10000^(-2j /
+            d)``, the expression of the earlier implementation, whose outputs
+            the MDLM and SEDD weights reproduce; or ``"reciprocal"``, ``1 /
+            10000^(2j / d)``, the expression of the published BD3-LM network,
+            which the published BD3-LM checkpoints are read with.
         **kwargs: The arguments of ``PreTrainedConfig``.
 
     Raises:
         TypeError: If a width is not an integer.
         ValueError: If a width is below 1, ``hidden_size`` is not divisible by
-            ``num_heads``, the per-head dimension is odd, or ``dropout`` is
-            outside ``[0, 1]``.
+            ``num_heads``, the per-head dimension is odd, ``dropout`` is
+            outside ``[0, 1]``, or ``rotary_frequencies`` is not one of
+            ``ROTARY_FREQUENCIES``.
     """
 
     model_type = "dlmkit_ddit"
@@ -58,6 +72,7 @@ class DDiTConfig(PreTrainedConfig):
         cond_dim: int = 128,
         dropout: float = 0.1,
         time_conditioning: bool = False,
+        rotary_frequencies: str = "negative_power",
         **kwargs: Any,
     ) -> None:
         widths = check_widths(
@@ -80,5 +95,11 @@ class DDiTConfig(PreTrainedConfig):
                 f"time_conditioning must be a bool, got {time_conditioning!r}"
             )
         self.time_conditioning = time_conditioning
+        if rotary_frequencies not in ROTARY_FREQUENCIES:
+            raise ValueError(
+                f"rotary_frequencies must be one of {ROTARY_FREQUENCIES}, "
+                f"got {rotary_frequencies!r}"
+            )
+        self.rotary_frequencies = rotary_frequencies
         kwargs.setdefault("tie_word_embeddings", False)
         super().__init__(**kwargs)

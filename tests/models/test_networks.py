@@ -2,6 +2,7 @@
 registration with the Auto classes, saving and loading, the initialisation
 rule (also for weights a checkpoint lacks), and bf16 parameters."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from dlmkit.models import (
     convert_legacy_state_dict,
 )
 from dlmkit.models._network import NetworkOutput
+from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
 from tests.golden import golden
 
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
@@ -297,3 +299,98 @@ def test_the_ddit_says_whether_it_reads_the_time(time_conditioning: bool) -> Non
 def test_the_networks_say_whether_they_read_the_time() -> None:
     assert TransformerModel.reads_time and ELFModel.reads_time
     assert not LLaDAModel.reads_time and not DreamModel.reads_time
+
+
+# --- the DDiT's rotary frequency expression ------------------------------------
+
+# A per-head dimension of 64, as in the 768-wide, 12-head DDiT, where the two
+# float32 expressions give different values.
+WIDE: dict[str, Any] = {"hidden_size": 128, "num_layers": 1, "num_heads": 2}
+
+
+def _negative_power(head_dim: int) -> Tensor:
+    """``10000^(-2j / d)`` in float32, the DDiT's expression so far."""
+    half = head_dim // 2
+    return 10_000.0 ** (-(torch.arange(half, dtype=torch.float32) / half))
+
+
+def _reciprocal(head_dim: int) -> Tensor:
+    """``1 / 10000^(2j / d)`` in float32, the expression of the published
+    BD3-LM network."""
+    return 1.0 / (10_000 ** (torch.arange(0, head_dim, 2).float() / head_dim))
+
+
+def _frequencies(network: DDiTModel | DDiTConfig) -> Tensor:
+    if isinstance(network, DDiTConfig):
+        network = DDiTModel(network)
+    backbone = network.backbone
+    assert isinstance(backbone, DDiTBackbone)
+    return backbone._inv_freq(torch.device("cpu"))
+
+
+def test_the_two_expressions_differ_at_the_published_head_dimension() -> None:
+    assert not torch.equal(_negative_power(64), _reciprocal(64))
+
+
+def test_the_default_rotary_frequencies_are_the_negative_power() -> None:
+    config = DDiTConfig(vocab_size=64, cond_dim=16, **WIDE)
+    assert config.rotary_frequencies == "negative_power"
+    assert torch.equal(_frequencies(config), _negative_power(64))
+
+
+def test_the_reciprocal_rotary_frequencies_are_the_published_expression() -> None:
+    config = DDiTConfig(
+        vocab_size=64, cond_dim=16, rotary_frequencies="reciprocal", **WIDE
+    )
+    assert torch.equal(_frequencies(config), _reciprocal(64))
+
+
+@pytest.mark.parametrize("value", ["inverse", "", None, 1])
+def test_an_unknown_rotary_frequency_expression_is_refused(value: Any) -> None:
+    with pytest.raises(ValueError, match="rotary_frequencies"):
+        DDiTConfig(vocab_size=64, cond_dim=16, rotary_frequencies=value, **WIDE)
+
+
+@pytest.mark.parametrize("positions", [False, True])
+def test_the_rotary_frequency_expression_changes_the_output(positions: bool) -> None:
+    def run(expression: str) -> Tensor:
+        config = DDiTConfig(
+            vocab_size=64, cond_dim=16, rotary_frequencies=expression, **WIDE
+        )
+        network = _randomized(DDiTModel(config))
+        ids = torch.randint(0, 64, (1, 512), generator=torch.Generator())
+        position_ids = torch.arange(512)[None] if positions else None
+        with torch.no_grad():
+            return network(input_ids=ids, position_ids=position_ids).logits
+
+    assert not torch.equal(run("negative_power"), run("reciprocal"))
+
+
+def test_the_rotary_frequency_expression_is_saved_and_read_back(
+    tmp_path: Path,
+) -> None:
+    config = DDiTConfig(
+        vocab_size=64, cond_dim=16, rotary_frequencies="reciprocal", **WIDE
+    )
+    network = _randomized(DDiTModel(config))
+    network.save_pretrained(tmp_path)
+    reloaded = AutoModel.from_pretrained(tmp_path)
+    assert reloaded.config.rotary_frequencies == "reciprocal"
+    ids = torch.randint(0, 64, (1, 64), generator=torch.Generator())
+    with torch.no_grad():
+        assert torch.equal(
+            reloaded(input_ids=ids).logits, network(input_ids=ids).logits
+        )
+
+
+def test_a_configuration_saved_without_the_field_reads_the_default(
+    tmp_path: Path,
+) -> None:
+    DDiTModel(DDiTConfig(vocab_size=64, cond_dim=16, **WIDE)).save_pretrained(tmp_path)
+    path = tmp_path / "config.json"
+    saved = json.loads(path.read_text())
+    saved.pop("rotary_frequencies", None)
+    path.write_text(json.dumps(saved))
+    reloaded = AutoModel.from_pretrained(tmp_path)
+    assert reloaded.config.rotary_frequencies == "negative_power"
+    assert torch.equal(_frequencies(reloaded), _negative_power(64))
