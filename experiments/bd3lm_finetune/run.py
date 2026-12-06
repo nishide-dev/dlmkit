@@ -13,7 +13,7 @@ Run from the repository root, one GPU visible:
     CUDA_VISIBLE_DEVICES=<gpu> $RUN train --weights <directory>
     CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --weights <directory>
     CUDA_VISIBLE_DEVICES="" $RUN summarize
-    CUDA_VISIBLE_DEVICES="" $RUN manifest    # only for records without bindings
+    CUDA_VISIBLE_DEVICES="" $RUN manifest    # only for records without a run id
 
 ``data`` builds the training rows: the first ``training_documents``
 documents of the training split of ``Skylion007/openwebtext`` (at the
@@ -53,7 +53,8 @@ model, so every model sees the same times and masks: the start checkpoint
 (with the fine-tuning objective swapped in), each saved snapshot, and the
 published block-size-16 checkpoint as a reference without a verdict. Each
 record names the checkpoint's or snapshot's SHA-256, the snapshot's run
-identifier and the validation rows' SHA-256.
+identifier, and the SHA-256 of the validation rows and of the subset. The
+training record also names why training stopped (``termination``).
 
 ``summarize`` writes the curve and the verdict of the criterion in
 config.json: every recorded micro-batch loss finite; the mean per-step loss
@@ -64,13 +65,21 @@ more than ``validation_standard_errors`` standard errors of the difference,
 each side's standard error being that of its replicates (sd / sqrt(R)),
 combined as for independent estimates. It gives no verdict (and exits with
 status 2) unless the records belong to one complete training run: not
-shortened, with the settings of config.json, a snapshot of the final step,
-every evaluation record present with the validation settings of config.json,
-and each snapshot evaluation bound to the training record by snapshot hash
-and run identifier, or, for a training record without them, by
-``manifest.json``. ``manifest`` writes that file once: the SHA-256 of each
-listed snapshot and of every record file as they are then; the summary
-lists which bindings were verified and which could not be.
+shortened; stopped by the time limit (the last completed step plus the
+longest step interval reaches the budget, and the recorded termination
+reason, when there is one, is the time limit); the training settings, start
+checkpoint and data settings of config.json; steps numbered 1 to the final
+one, each with its micro-batch losses and their mean, and the incomplete
+last accumulation apart; a snapshot of the final step; every evaluation
+record present with the validation settings of config.json; and, for a
+training record with a run identifier, every evaluation record naming the
+validation rows of config.json and the same subset, and each snapshot
+evaluation the training record's snapshot hash and run identifier. A
+training record without a run identifier needs ``manifest.json``, which
+``manifest`` writes once: the SHA-256 of each listed snapshot and of every
+record file present. It ties those files to one another; that the training
+run saved those snapshots is not shown by it, and the summary lists it,
+with the other bindings that could not be verified.
 
 ``--max-minutes`` and ``--max-steps`` shorten ``train`` for a check of the
 pipeline and the memory; ``summarize`` gives such a run no verdict. Every
@@ -219,6 +228,7 @@ def data_command(args: argparse.Namespace) -> None:
 def _training_rows(out: Path) -> torch.Tensor:
     record = json.loads((out / "data" / "train-rows.json").read_text())
     rows = torch.load(out / "data" / "train-rows.pt")
+    assert record["data"] == CONFIG["data"], "rows built with other data settings"
     assert _sha256_rows(rows) == record["rows_sha256"], "the training rows changed"
     return rows
 
@@ -283,6 +293,21 @@ class _Rows:
             labels = ids.clone()
             labels[:, context] = -100
             yield {"input_ids": ids, "labels": labels}
+
+
+def _termination(trainer: Any, max_steps: int | None) -> str:
+    """Why training stopped: ``"time_limit"`` (Lightning's timer ran out),
+    ``"max_steps"``, or ``"other"`` (for example the rows ran out)."""
+    from lightning.pytorch.callbacks import Timer
+
+    for callback in trainer.callbacks:
+        if isinstance(callback, Timer):
+            remaining = callback.time_remaining("train")
+            if remaining is not None and remaining <= 0:
+                return "time_limit"
+    if max_steps is not None and trainer.global_step >= max_steps:
+        return "max_steps"
+    return "other"
 
 
 def train_command(args: argparse.Namespace) -> None:
@@ -396,6 +421,7 @@ def train_command(args: argparse.Namespace) -> None:
     began = time.time()
     trainer.fit(module, train_dataloaders=_Rows(rows, micro))
     fit_seconds = time.time() - began
+    termination = _termination(trainer, args.max_steps)
     raw = torch.stack(module.micro_losses).cpu().tolist()
     losses, non_finite = json_safe_losses(raw)
     steps = recorder.steps
@@ -426,6 +452,7 @@ def train_command(args: argparse.Namespace) -> None:
         "code": _commit(),
         "environment": _environment(),
         "fit_seconds": fit_seconds,
+        "termination": termination,
         "training_seconds": steps[-1]["seconds"] if steps else None,
         "optimizer_steps": final,
         "rows_in_completed_steps": position * micro,
@@ -582,9 +609,10 @@ def _snapshot_name(step: int) -> str:
 
 
 def write_manifest(out: Path) -> dict[str, Any]:
-    """Bind records written without a run identifier or snapshot hashes:
-    the SHA-256 of every snapshot the training record lists and of every
-    record file, as they are now. Refuses to replace an existing manifest."""
+    """For a training record without a run identifier: the SHA-256 of every
+    snapshot it lists and of every record file present, which ties those
+    files to one another (not to the training run). Refuses to replace an
+    existing manifest."""
     records = out / RECORDS.name
     path = out / "manifest.json"
     if path.exists():
@@ -610,16 +638,21 @@ def write_manifest(out: Path) -> dict[str, Any]:
     return manifest
 
 
-def _bindings(
-    out: Path, train: dict[str, Any], evaluations: dict[str, dict[str, Any]]
-) -> tuple[list[str], list[str], list[str]]:
-    """What binds the records to one complete training run: the bindings
-    verified, those that cannot be verified from the records, and the reasons
-    to give no verdict."""
+MEAN_TOLERANCE = 1e-12
+"""Relative tolerance between a recorded per-step loss and the mean of its
+micro-batch losses. Both come from the same float64 values summed in the same
+order, and JSON keeps float64 exactly, so only a different record gives a
+larger difference."""
+
+
+def _run_checks(train: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
+    """The training record alone: complete, not shortened, with the settings
+    and provenance of config.json."""
     verified: list[str] = []
     unverifiable: list[str] = []
     refusals: list[str] = []
     settings = CONFIG["training"]
+    budget = settings["budget_minutes"] * 60
     if train.get("max_steps") is not None:
         refusals.append(f"a shortened run: max_steps {train['max_steps']}")
     if train.get("budget_minutes") != settings["budget_minutes"]:
@@ -632,6 +665,105 @@ def _bindings(
         or train.get("objective") != CONFIG["objective"]
     ):
         refusals.append("the training record's settings are not those of config.json")
+    start = train.get("start") or {}
+    if start.get("model_sha256") != CONFIG["start"]["model_sha256"]:
+        refusals.append(
+            "the training record's start checkpoint is not that of config.json"
+        )
+    else:
+        verified.append("training started from the checkpoint hash of config.json")
+    data = (train.get("data") or {}).get("data")
+    if data != CONFIG["data"]:
+        refusals.append(
+            "the training record's data settings are not those of config.json"
+        )
+    else:
+        verified.append(
+            "the training rows were built with the data settings of config.json"
+        )
+
+    # The loss record: contiguous steps, each with its micro-batches, the
+    # incomplete last accumulation apart.
+    accumulation = settings["global_batch_size"] // settings["micro_batch_size"]
+    steps = train.get("steps") or []
+    losses = train.get("micro_losses") or []
+    tail = train.get("micro_losses_after_last_step")
+    final = train.get("optimizer_steps")
+    complete = True
+    if not steps or [row.get("step") for row in steps] != list(
+        range(1, len(steps) + 1)
+    ):
+        refusals.append("the optimizer steps are not numbered 1, 2, ... without a gap")
+        complete = False
+    elif final != len(steps):
+        refusals.append(f"{len(steps)} steps recorded, optimizer_steps {final}")
+        complete = False
+    if any(row.get("micro_batches") != accumulation for row in steps):
+        refusals.append(f"a step without its {accumulation} micro-batch losses")
+        complete = False
+    if not isinstance(tail, list) or len(tail) >= accumulation:
+        refusals.append("the incomplete last accumulation is not recorded apart")
+        complete = False
+    elif len(losses) != len(steps) * accumulation + len(tail) or (
+        tail and losses[-len(tail) :] != tail
+    ):
+        refusals.append("the micro-batch losses do not cover the steps and the tail")
+        complete = False
+    if complete:
+        for index, row in enumerate(steps):
+            values = losses[index * accumulation : (index + 1) * accumulation]
+            if None in values or row.get("loss") is None:
+                if not (None in values and row.get("loss") is None):
+                    refusals.append(f"step {row['step']}: mean and losses disagree")
+                continue
+            mean = sum(values) / accumulation
+            if abs(mean - row["loss"]) > MEAN_TOLERANCE * abs(mean):
+                refusals.append(f"step {row['step']}: mean and losses disagree")
+        verified.append(
+            "the loss record: steps 1 to the final one, each with its micro-batch "
+            "losses and their mean, and the incomplete tail apart"
+        )
+
+    # The duration: Lightning's timer stops at the first micro-batch that ends
+    # after the limit, so the last completed step ends at most one step
+    # interval (the longest recorded, snapshot saves included) before it.
+    seconds = [row.get("seconds") for row in steps]
+    if complete and all(isinstance(v, (int, float)) for v in seconds):
+        intervals = [b - a for a, b in zip([0.0, *seconds], seconds, strict=False)]
+        reached = seconds[-1] + max(intervals) >= budget
+        if not reached:
+            refusals.append(
+                f"training stopped before the time limit: last step at "
+                f"{seconds[-1]:.0f} s, longest step {max(intervals):.0f} s, limit "
+                f"{budget} s"
+            )
+        else:
+            verified.append(
+                "the time limit was reached: last completed step plus the longest "
+                "step interval is at least the budget"
+            )
+    elif complete:
+        refusals.append("the steps' times are not recorded")
+    termination = train.get("termination")
+    if termination is None:
+        unverifiable.append(
+            "the termination reason (not in the training record; the duration "
+            "check stands in for it)"
+        )
+    elif termination != "time_limit":
+        refusals.append(f"termination reason {termination!r}, not the time limit")
+    else:
+        verified.append("the recorded termination reason is the time limit")
+    return verified, unverifiable, refusals
+
+
+def _bindings(
+    out: Path, train: dict[str, Any], evaluations: dict[str, dict[str, Any]]
+) -> tuple[list[str], list[str], list[str]]:
+    """What binds the records to one complete training run: the bindings
+    verified, those that cannot be verified from the records, and the reasons
+    to give no verdict."""
+    verified, unverifiable, refusals = _run_checks(train)
     saved = train.get("snapshots") or []
     final = train.get("optimizer_steps")
     if not saved or saved[-1]["step"] != final:
@@ -643,27 +775,12 @@ def _bindings(
     if missing:
         refusals.append(f"evaluation records missing: {', '.join(missing)}")
         return verified, unverifiable, refusals
-    rows_unrecorded = []
     for name in names:
-        record = evaluations[name]
-        if record.get("validation") != CONFIG["validation"]:
+        if evaluations[name].get("validation") != CONFIG["validation"]:
             refusals.append(f"eval-{name}: other validation settings")
-        rows = record.get("validation_rows_sha256")
-        if rows is None:
-            rows_unrecorded.append(name)
-        elif rows != CONFIG["validation"]["rows_sha256"]:
-            refusals.append(f"eval-{name}: other validation rows")
     verified.append(
         "every evaluation record has the validation settings of config.json"
     )
-    if rows_unrecorded:
-        unverifiable.append(
-            "the validation rows' hash is not in the evaluation records of "
-            f"{', '.join(rows_unrecorded)} (the evaluating code checks it before "
-            "estimating; that check is not recorded)"
-        )
-    else:
-        verified.append("every evaluation record names the validation rows' hash")
     for name, key in (("start", "start"), ("reference", "reference")):
         if (
             evaluations[name]["origin"].get("model_sha256")
@@ -672,11 +789,31 @@ def _bindings(
             refusals.append(f"eval-{name}: another checkpoint")
     verified.append("start and reference: the checkpoints' hashes of config.json")
     snapshot_names = names[1:-1]
-    if all("model_sha256" in s for s in saved) and train.get("run_id"):
+    expected_rows = CONFIG["validation"]["rows_sha256"]
+    rows = {name: evaluations[name].get("validation_rows_sha256") for name in names}
+    subsets = {
+        name: evaluations[name].get("validation_subset_sha256") for name in names
+    }
+
+    if train.get("run_id"):
+        # Records that carry a run identifier: every binding is required.
+        for name in names:
+            if rows[name] is None or subsets[name] is None:
+                refusals.append(f"eval-{name}: a validation rows hash is missing")
+            elif rows[name] != expected_rows:
+                refusals.append(f"eval-{name}: other validation rows")
+        if len({v for v in subsets.values() if v is not None}) > 1:
+            refusals.append("the evaluation records name different validation subsets")
+        verified.append(
+            "every evaluation record names the validation rows of config.json and "
+            "the same subset"
+        )
         for entry in saved:
             name = _snapshot_name(entry["step"])
             origin = evaluations[name]["origin"]
-            if origin.get("model_sha256") != entry["model_sha256"]:
+            if "model_sha256" not in entry:
+                refusals.append(f"the training record holds no hash of {name}")
+            elif origin.get("model_sha256") != entry["model_sha256"]:
                 refusals.append(f"eval-{name}: not the snapshot of this run (hash)")
             if origin.get("run_id") != train["run_id"]:
                 refusals.append(f"eval-{name}: not the snapshot of this run (run id)")
@@ -684,11 +821,31 @@ def _bindings(
             "each snapshot evaluation: the training record's snapshot hash and run id"
         )
         return verified, unverifiable, refusals
+
+    # Records without a run identifier: bound by manifest.json only.
+    mixed = [n for n in snapshot_names if "run_id" in evaluations[n]["origin"]]
+    if mixed:
+        refusals.append(
+            "a training record without a run id with evaluation records that "
+            f"carry one ({', '.join(mixed)})"
+        )
+    for name in names:
+        if rows[name] is not None and rows[name] != expected_rows:
+            refusals.append(f"eval-{name}: other validation rows")
+    if len({v for v in subsets.values() if v is not None}) > 1:
+        refusals.append("the evaluation records name different validation subsets")
+    unrecorded = [name for name in names if rows[name] is None]
+    if unrecorded:
+        unverifiable.append(
+            "the validation rows' hash is not in the evaluation records of "
+            f"{', '.join(unrecorded)} (the evaluating code checks it before "
+            "estimating; that check is not recorded)"
+        )
     manifest_path = out / "manifest.json"
     if not manifest_path.exists():
         refusals.append(
             "the evaluation records are not bound to the training run: the training "
-            "record holds no snapshot hashes or run id, and there is no manifest.json"
+            "record holds no run id, and there is no manifest.json"
         )
         return verified, unverifiable, refusals
     manifest = json.loads(manifest_path.read_text())
@@ -710,13 +867,13 @@ def _bindings(
             ):
                 refusals.append(f"eval-{name}: not the snapshot file of the manifest")
     verified.append(
-        "the records are unchanged since the manifest, and each snapshot evaluation "
-        "names the hash the manifest holds for that snapshot's file"
+        "the record files are those the manifest hashed, and each snapshot "
+        "evaluation names the hash the manifest holds for that snapshot's file"
     )
     unverifiable.append(
         "that the snapshot files are those this training run saved: the training "
-        "record holds no snapshot hashes or run id, and the manifest was written "
-        "after the run from the files then present"
+        "record holds no snapshot hashes or run id, and the manifest ties the files "
+        "present when it was written to one another, not to the run"
     )
     return verified, unverifiable, refusals
 
@@ -915,8 +1072,8 @@ def main() -> None:
     commands.add_parser("summarize")
     commands.add_parser(
         "manifest",
-        help="hash the snapshots and records of a training record that holds no "
-        "snapshot hashes or run id, so that summarize can bind them",
+        help="hash the snapshots and records present, for a training record "
+        "without a run id; ties those files to one another, not to the run",
     )
     args = parser.parse_args()
     {

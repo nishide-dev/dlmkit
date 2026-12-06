@@ -41,7 +41,10 @@ def _train(run: ModuleType, *, bound: bool = True) -> dict[str, Any]:
         // config["training"]["micro_batch_size"]
     )
     per_step = [3.4 - 0.01 * k for k in range(STEPS)]
+    budget = config["training"]["budget_minutes"] * 60
     record: dict[str, Any] = {
+        "start": {"model_sha256": config["start"]["model_sha256"]},
+        "data": {"data": copy.deepcopy(config["data"])},
         "objective": copy.deepcopy(config["objective"]),
         "training": copy.deepcopy(config["training"]),
         "budget_minutes": config["training"]["budget_minutes"],
@@ -50,7 +53,12 @@ def _train(run: ModuleType, *, bound: bool = True) -> dict[str, Any]:
         "training_seconds": 1.0,
         "peak_memory_allocated_bytes": 1,
         "steps": [
-            {"step": k + 1, "micro_batches": accumulation, "loss": loss}
+            {
+                "step": k + 1,
+                "micro_batches": accumulation,
+                "loss": loss,
+                "seconds": budget * (k + 1) / (STEPS + 0.5),
+            }
             for k, loss in enumerate(per_step)
         ],
         "micro_losses": [loss for loss in per_step for _ in range(accumulation)]
@@ -60,6 +68,7 @@ def _train(run: ModuleType, *, bound: bool = True) -> dict[str, Any]:
     }
     if bound:
         record["run_id"] = "run-a"
+        record["termination"] = "time_limit"
         record["all_micro_losses_finite"] = True
         record["non_finite_micro_losses"] = []
         for saved in record["snapshots"]:
@@ -74,6 +83,7 @@ def _evaluation(
         "origin": origin,
         "validation": copy.deepcopy(run.CONFIG["validation"]),
         "validation_rows_sha256": run.CONFIG["validation"]["rows_sha256"],
+        "validation_subset_sha256": "subset-a",
         "truncated_nelbo": value,
         "standard_error": 0.003,
         "replicates": [value - 0.004, value - 0.001, value + 0.001, value + 0.004],
@@ -98,6 +108,7 @@ def _evaluations(run: ModuleType, *, bound: bool = True) -> dict[str, dict[str, 
     if not bound:
         for record in result.values():
             del record["validation_rows_sha256"]
+            del record["validation_subset_sha256"]
     return result
 
 
@@ -156,6 +167,25 @@ def test_bound_records_get_a_verdict(run: ModuleType, tmp_path: Path) -> None:
         (lambda t, e: e["step-00010"]["validation"].update(seed=7), "validation"),
         (lambda t, e: e["step-00010"].update(validation_rows_sha256="x"), "rows"),
         (lambda t, e: e.pop("step-00010"), "missing"),
+        # A run that stopped early for another reason than its limits.
+        (lambda t, e: t.update(termination="other"), "termination"),
+        (lambda t, e: _stop_early(t), "before the time limit"),
+        # The loss record.
+        (lambda t, e: t["micro_losses"].pop(7), "cover"),
+        (lambda t, e: _drop_step(t), "without a gap"),
+        (lambda t, e: t["steps"][3].update(loss=1.0), "disagree"),
+        (lambda t, e: t["steps"][3].update(micro_batches=63), "micro-batch"),
+        (lambda t, e: t.update(micro_losses_after_last_step=[]), "cover"),
+        # Provenance.
+        (lambda t, e: t["start"].update(model_sha256="x"), "start checkpoint"),
+        (lambda t, e: t.pop("start"), "start checkpoint"),
+        (lambda t, e: t["data"]["data"].update(order_seed=5), "data settings"),
+        (lambda t, e: t.pop("data"), "data settings"),
+        # Validation-row hashes of records with a run id.
+        (lambda t, e: e["step-00010"].pop("validation_subset_sha256"), "missing"),
+        (lambda t, e: e["reference"].pop("validation_rows_sha256"), "missing"),
+        (lambda t, e: e["step-00020"].update(validation_subset_sha256="b"), "subset"),
+        (lambda t, e: t["snapshots"][0].pop("model_sha256"), "no hash"),
     ],
 )
 def test_mismatched_records_get_no_verdict(
@@ -167,6 +197,49 @@ def test_mismatched_records_get_no_verdict(
     summary = run.summarize(tmp_path)
     assert summary["criterion_met"] is None
     assert any(reason in item for item in summary["no_verdict"]), summary
+
+
+def _stop_early(train: dict[str, Any]) -> None:
+    # The rows ran out after a third of the hour; no termination recorded.
+    train.pop("termination")
+    for row in train["steps"]:
+        row["seconds"] /= 3
+
+
+def _drop_step(train: dict[str, Any]) -> None:
+    accumulation = train["steps"][0]["micro_batches"]
+    del train["steps"][4]  # steps 1-4, 6, ...
+    del train["micro_losses"][4 * accumulation : 5 * accumulation]
+    train["optimizer_steps"] -= 1
+
+
+def test_mixed_new_and_legacy_records_get_no_verdict(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    evaluations = _evaluations(run, bound=False)
+    evaluations["step-00010"]["origin"]["run_id"] = "run-a"
+    _write(tmp_path, _train(run, bound=False), evaluations)
+    _manifest(tmp_path)
+    summary = run.summarize(tmp_path)
+    assert summary["criterion_met"] is None
+    assert any("carry one" in item for item in summary["no_verdict"])
+
+
+def test_a_legacy_run_stopped_early_gets_no_verdict(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    train = _train(run, bound=False)
+    _stop_early_legacy(train)
+    _write(tmp_path, train, _evaluations(run, bound=False))
+    _manifest(tmp_path)
+    summary = run.summarize(tmp_path)
+    assert summary["criterion_met"] is None
+    assert any("before the time limit" in i for i in summary["no_verdict"])
+
+
+def _stop_early_legacy(train: dict[str, Any]) -> None:
+    for row in train["steps"]:
+        row["seconds"] /= 3
 
 
 def test_unbound_records_without_manifest_get_no_verdict(
@@ -187,6 +260,7 @@ def test_unbound_records_with_manifest_get_a_verdict_and_say_what_is_unverified(
     assert summary["criterion_met"] is True
     unverified = " ".join(summary["bindings"]["not_verifiable"])
     assert "rows' hash" in unverified and "snapshot files" in unverified
+    assert "termination reason" in unverified
 
 
 def test_a_record_changed_after_the_manifest_gets_no_verdict(
