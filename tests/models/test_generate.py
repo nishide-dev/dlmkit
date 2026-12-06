@@ -143,6 +143,60 @@ def test_a_given_sampler_is_used_instead_of_the_default(loop: bool) -> None:
     assert out.nfe == 4
 
 
+class RecordingSampler:
+    """A sampler written as any object with ``sample``: records the call and
+    returns a sentinel."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, dict[str, Any]]] = []
+        self.result = object()
+
+    def sample(self, model: Any, **arguments: Any) -> Any:
+        self.calls.append((model, arguments))
+        return self.result
+
+
+def test_every_argument_reaches_the_sampler_and_its_output_comes_back() -> None:
+    model = _model("masked")
+    sampler = RecordingSampler()
+    arguments: dict[str, Any] = {
+        "batch_size": 3,
+        "seq_len": 7,
+        "prompt_ids": torch.ones(3, 2, dtype=torch.long),
+        "prompt_mask": torch.ones(3, 2, dtype=torch.bool),
+        "attention_mask": torch.ones(3, 2, dtype=torch.long),
+        "generator": torch.Generator().manual_seed(5),
+        "device": torch.device("cpu"),
+    }
+    out = model.generate(sampler=sampler, **arguments)  # ty: ignore[invalid-argument-type] - any object with the sample call is taken
+    assert out is sampler.result
+    assert len(sampler.calls) == 1
+    called_model, called = sampler.calls[0]
+    assert called_model is model
+    assert called.keys() == arguments.keys()
+    for name, value in arguments.items():
+        assert called[name] is value, name
+
+
+@pytest.mark.parametrize(
+    "sampler",
+    [
+        {"type": "masked_ancestral"},
+        "masked_ancestral",
+        type("NotCallable", (), {"sample": 1})(),
+    ],
+    ids=["configuration", "name", "sample-not-callable"],
+)
+def test_something_without_a_sample_call_is_refused_first(sampler: Any) -> None:
+    config = _mdlm()
+    # Without a default sampler too: the type is refused before anything else.
+    config.sampler = None
+    model = DiffusionLanguageModel(config).train()
+    with pytest.raises(TypeError, match=r"sampler object.*Sampler\.from_config"):
+        model.generate(sampler=sampler, batch_size=1, seq_len=4)
+    assert all(module.training for module in model.modules())
+
+
 def test_a_given_sampler_needs_no_default_sampler() -> None:
     config = _mdlm()
     config.sampler = None

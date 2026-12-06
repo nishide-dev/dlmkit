@@ -776,7 +776,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         Args:
             sampler: The sampler to use: a ``Sampler``, or anything with its
                 ``sample`` call (``StepSampler``); ``None`` builds the default
-                sampler anew on each call.
+                sampler anew on each call. A configuration or a registered
+                name is not taken: build the sampler with
+                ``Sampler.from_config``.
             batch_size, seq_len, prompt_ids, prompt_mask, attention_mask,
                 generator, device: Passed to ``sampler.sample``.
 
@@ -784,6 +786,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             The sampler's output (:class:`dlmkit.samplers.SamplerOutput`).
 
         Raises:
+            TypeError: If ``sampler`` has no callable ``sample`` (a
+                configuration or a name, for example), before anything else.
             ValueError: If ``sampler`` is None and the configuration names no
                 sampler; and whatever the sampler raises for its arguments.
             dlmkit.registry.ComponentConfigError: If the configuration's
@@ -791,7 +795,14 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             IncompatibleComponentsError: If the sampler cannot sample this
                 model.
         """
-        # Imported here: the samplers are not needed to build or train a model.
+        if sampler is not None and not callable(getattr(sampler, "sample", None)):
+            raise TypeError(
+                "sampler must be a sampler object (with a sample method), got "
+                f"{type(sampler).__name__}; build one from a configuration with "
+                "dlmkit.samplers.Sampler.from_config(config)"
+            )
+        # Imported here, so that the model module does not depend on the
+        # samplers at import time (the samplers depend on the model's parts).
         from dlmkit.samplers.base import default_sampler
 
         if sampler is None:
