@@ -351,6 +351,17 @@ def test_an_unknown_rotary_frequency_expression_is_refused(value: Any) -> None:
         DDiTConfig(vocab_size=64, cond_dim=16, rotary_frequencies=value, **WIDE)
 
 
+def test_the_backbone_refuses_an_unknown_rotary_frequency_expression() -> None:
+    with pytest.raises(ValueError, match="rotary_frequencies must be one of"):
+        DDiTBackbone(
+            32, 1, 2, 16, 0.0, time_conditioning=False, rotary_frequencies="inverse"
+        )
+    config = DDiTConfig(vocab_size=64, cond_dim=16, **WIDE)
+    config.rotary_frequencies = "inverse"
+    with pytest.raises(ValueError, match="rotary_frequencies must be one of"):
+        DDiTModel(config)
+
+
 @pytest.mark.parametrize("positions", [False, True])
 def test_the_rotary_frequency_expression_changes_the_output(positions: bool) -> None:
     def run(expression: str) -> Tensor:

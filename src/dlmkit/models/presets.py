@@ -215,6 +215,12 @@ def bd3lm_config(
     ``ClippedUniformTimeSampler(0.45, 0.95)``, the range stored in the
     released block-size-4 checkpoint) to train with a clipped range.
 
+    The DDiT keeps the library's expression of the rotary frequencies
+    (``rotary_frequencies="negative_power"``), while a published BD3-LM
+    checkpoint is read with the publisher's (``"reciprocal"``). The
+    publisher's expression is selected through the network options:
+    ``bd3lm_config(rotary_frequencies="reciprocal")``.
+
     Args:
         block_size: Positions per block.
         vocab_size: Number of token ids, the mask included; by default the

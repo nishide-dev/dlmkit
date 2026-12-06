@@ -23,6 +23,7 @@ from dlmkit.models import (
 )
 from dlmkit.models import _published as published
 from dlmkit.models.ddit import published as bd3lm_published
+from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import BlockDiffusionSampler
@@ -353,6 +354,22 @@ def test_the_from_scratch_preset_keeps_the_library_s_rotary_frequencies() -> Non
     network = bd3lm_config().network
     assert isinstance(network, DDiTConfig)
     assert network.rotary_frequencies == "negative_power"
+
+
+def test_the_preset_takes_the_publisher_s_rotary_frequencies_as_an_option() -> None:
+    model = DiffusionLanguageModel(
+        bd3lm_config(
+            vocab_size=VOCAB,
+            hidden_size=HIDDEN,
+            num_layers=1,
+            num_heads=HEADS,
+            rotary_frequencies="reciprocal",
+        )
+    )
+    assert model.network.config.rotary_frequencies == "reciprocal"
+    backbone = model.network.backbone
+    assert isinstance(backbone, DDiTBackbone)
+    assert backbone.rotary_frequencies == "reciprocal"
 
 
 # --- the checks of the checkpoint run on every load ----------------------------

@@ -59,7 +59,7 @@ from dlmkit.models._layers import (
     rotary_angles,
 )
 from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
-from dlmkit.models.ddit.configuration_ddit import DDiTConfig
+from dlmkit.models.ddit.configuration_ddit import ROTARY_FREQUENCIES, DDiTConfig
 
 TIME_FEATURES = 256
 TIME_MAX_PERIOD = 10_000.0
@@ -204,6 +204,11 @@ class DDiTBackbone(nn.Module):
         rotary_frequencies: str = "negative_power",
     ) -> None:
         super().__init__()
+        if rotary_frequencies not in ROTARY_FREQUENCIES:
+            raise ValueError(
+                f"rotary_frequencies must be one of {ROTARY_FREQUENCIES}, "
+                f"got {rotary_frequencies!r}"
+            )
         self.hidden_size = hidden_size
         self.head_dim = hidden_size // num_heads
         self.time_conditioning = time_conditioning

@@ -35,7 +35,8 @@ What is asserted:
    ``<checkpoint>.cpu.pt`` as ``generate_bd3lm_references.py --full``
    writes it. The tensors are not distributed; without the variable the test
    is skipped. The largest difference must also stay within twice the
-   measured one (``RECORDED_FULL``).
+   measured one (``RECORDED_FULL``), and the logits must have the
+   publishers' bit patterns (``-0.0`` and ``0.0`` differ), as measured.
 
 The measured differences are 0 in every case (the logits are equal bit for
 bit), so both regression bounds are 0. They are 0 because the DDiT read by
@@ -161,6 +162,9 @@ def test_the_preregistered_criterion_over_the_full_tensors(
     for case, (logits, _) in _compare(name).items():
         theirs = full[case]
         assert torch.equal(logits.argmax(-1), theirs.argmax(-1)), case
+        # Bit for bit, as docs/validation.md states: the bit patterns, so that
+        # -0.0 and 0.0 differ.
+        assert torch.equal(logits.view(torch.int32), theirs.view(torch.int32)), case
         largest[case] = float((logits - theirs).abs().max())
         bound = 2 * RECORDED_FULL[name][case]
         assert largest[case] <= bound, (case, largest[case], bound)
