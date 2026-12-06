@@ -140,6 +140,16 @@ assert torch.equal(again.tokens, out.tokens)
 
 # The preset names its default sampler in the configuration.
 print(default_sampler(model).to_config()["type"])  # masked_ancestral
+
+# model.generate hands the call to that sampler, or to the one given, and
+# returns its output unchanged; the sampling stays outside the model.
+same = model.generate(
+    sampler=sampler,
+    prompt_ids=prompt,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(same.tokens, out.tokens)
 ```
 
 ```python
@@ -152,8 +162,7 @@ block_model = DiffusionLanguageModel(
     bd3lm_config(block_size=4, vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 )
 block_model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss.backward()
-out = default_sampler(block_model).sample(
-    block_model,
+out = block_model.generate(
     prompt_ids=prompt,
     seq_len=16,
     generator=torch.Generator().manual_seed(0),
@@ -350,7 +359,6 @@ import torch
 from transformers import PreTrainedTokenizerFast
 
 from dlmkit.models import DiffusionLanguageModel
-from dlmkit.samplers import default_sampler
 
 # LLaDA-8B-Instruct, read by DLMKit's port of the network (no remote code).
 model = DiffusionLanguageModel.from_pretrained(
@@ -378,8 +386,7 @@ prompt = tokenizer(texts, add_special_tokens=False, padding=True, return_tensors
 
 # The default sampler reproduces LLaDA's own routine (128 steps, 128 tokens);
 # the padding of the shorter prompt is neither attended to nor generated.
-out = default_sampler(model).sample(
-    model,
+out = model.generate(
     prompt_ids=prompt["input_ids"],
     attention_mask=prompt["attention_mask"],
     seq_len=prompt["input_ids"].shape[1] + 128,
