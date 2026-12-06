@@ -40,7 +40,7 @@ models are loaded and removes names of 0.1.3 (its notes list each change);
   at pinned revisions, with the block size and time range they store; their
   logits were compared with the publishers' network in float32 on the CPU
   (same argmax everywhere, largest differences up to 7e-4, above the
-  criterion of 1e-4), so they are not marked output-validated
+  pre-registered criterion of 1e-4), so they are not marked output-validated
   ([docs/validation.md](docs/validation.md)).
 - Samplers outside the model (`dlmkit.samplers`: masked ancestral, confidence
   unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian

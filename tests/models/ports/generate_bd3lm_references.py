@@ -1,6 +1,6 @@
 """Record the logits of the publishers' own BD3-LM network on fixed inputs, in
-its training call and its sampling call, for the agreement tests of DLMKit's
-reading of the published BD3-LM checkpoints.
+its training call and its sampling call, for the comparison tests of
+DLMKit's reading of the published BD3-LM checkpoints.
 
 Like ``generate_references.py`` (whose summaries this script reuses), it is
 not run by the test suite and does not run in this repository's environment:
