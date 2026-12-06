@@ -101,7 +101,8 @@ models are loaded and removes names of 0.1.3 (its notes list each change);
 - Evaluation (`dlmkit.evaluation`): DLMKit's own tasks (registered by name),
   a runner that records the metrics with their conditions (sampler, number
   of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
-  generative perplexity, entropy, a likelihood bound for masked diffusion,
+  generative perplexity, entropy, a likelihood bound for masked diffusion
+  (and, with a block size, for block diffusion),
   the rules for comparing with a published value, sweeps over sampler
   settings with the generation budget (NFE) of each, and tasks tied to
   named conventions: 9 x 9 Sudoku as fixed-position infilling, 4 x 4 Sudoku
