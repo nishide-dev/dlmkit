@@ -382,9 +382,11 @@ def load_published(
     Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO and
     Nemotron-Labs-Diffusion 8B Instruct at their pinned revisions were compared
     with the publishers' (``KnownCheckpoint.validated``; ``docs/validation.md``);
-    the others are known, pinned and read with the same port, but their
-    outputs were not compared, so their ``checkpoint_origin.verified`` is
-    False. The names and their repositories:
+    the others are known, pinned and read with the same ports, but they are
+    not output-validated (their outputs were not compared, or, for the four
+    BD3-LM checkpoints, were compared without meeting the comparison's
+    criterion), so their ``checkpoint_origin.verified`` is False. The names
+    and their repositories:
 
     - ``"llada-8b-base"``, ``"llada-8b-instruct"``, ``"llada-1.5"``:
       ``GSAI-ML/LLaDA-8B-Base``, ``GSAI-ML/LLaDA-8B-Instruct`` and
@@ -405,6 +407,12 @@ def load_published(
       (:class:`~dlmkit.models.NemotronDiffusionModel`, the diffusion mode's
       bidirectional network, :func:`~dlmkit.models.nemotron_diffusion_config`;
       :func:`load_published_causal_lm` reads the autoregressive mode).
+    - ``"bd3lm-owt-block-size4"``, ``"bd3lm-owt-block-size8"``,
+      ``"bd3lm-owt-block-size16"``, ``"bd3lm-owt-block-size1024-pretrain"``:
+      ``kuleshov-group/bd3lm-owt-block_size4``, ``_size8``, ``_size16`` and
+      ``_size1024-pretrain`` (:class:`~dlmkit.models.DDiTModel`,
+      :func:`~dlmkit.models.bd3lm_config` at the block size and time range
+      each stores).
 
     ``options`` go to ``from_pretrained`` (``dtype``, ``device_map``,
     ``quantization_config``, ``revision``, ``token``, ``cache_dir``,
@@ -415,7 +423,8 @@ def load_published(
     transformers class that reads the publisher's files without their code
     (``PreTrainedTokenizerFast`` for LLaDA and Nemotron-Labs-Diffusion,
     ``Qwen2Tokenizer`` for Dream and DiffuCoder; ``AutoTokenizer`` would ask
-    to run the publishers' code).
+    to run the publishers' code). The BD3-LM checkpoints ship no tokenizer:
+    read GPT-2's (``GPT2TokenizerFast``, ``openai-community/gpt2``).
 
     A local copy of the files is read with
     ``DiffusionLanguageModel.from_pretrained(path, preset=...)``; the

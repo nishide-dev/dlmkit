@@ -7,8 +7,9 @@ DLMKit ports is read: how its ``config.json`` is recognised (by content: the
 publisher code runs), how that configuration becomes the port's network
 configuration, how the safetensors' names map to the network's
 (``key_mapping``), which presets give the method around the network, and
-which repositories are known, at pinned revisions, with whether their outputs
-were compared with the publishers' (``KnownCheckpoint.validated``).
+which repositories are known, at pinned revisions, with whether they are
+output-validated: compared with the publishers' and meeting the comparison's
+criterion (``KnownCheckpoint.validated``).
 
 The formats are listed in ``dlmkit.models._PUBLISHED_FORMATS`` (module
 names, next to the list of model classes) and imported the first time a
@@ -24,6 +25,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from torch import Tensor
 from transformers import PreTrainedConfig
 
 if TYPE_CHECKING:
@@ -50,11 +52,13 @@ class KnownCheckpoint:
             the port was written or checked).
         preset: The name of the preset (in the format's ``presets``) that
             gives this checkpoint's method.
-        validated: Whether the outputs of this checkpoint's files, at
-            ``revision``, were compared with the publisher's
-            (``docs/validation.md``). A checkpoint whose files were only
-            compared with a validated sibling's (the same network code and
-            configuration) is not validated.
+        validated: Whether this checkpoint's files, at ``revision``, are
+            output-validated: their outputs were compared with the
+            publisher's and met the comparison's criterion
+            (``docs/validation.md``). A checkpoint whose outputs were not
+            compared, whose comparison did not meet its criterion, or whose
+            files were only compared with a validated sibling's (the same
+            network code and configuration) is not validated.
     """
 
     name: str
@@ -87,6 +91,38 @@ class PublishedFormat:
         tokenizer_class: The transformers tokenizer class that reads the
             publisher's tokenizer without the publisher's code.
         checkpoints: The known repositories at pinned revisions.
+        ignored_keys: Names of the publisher's tensors that are not part of
+            the network and are left out at loading (each name exactly as it
+            is in the checkpoint, untouched by ``key_mapping``); any other
+            tensor that the network does not hold is refused. Empty by
+            default.
+        checkpoint_tensors: Names of the publisher's tensors read from the
+            checkpoint's ``model.safetensors`` before loading (only those
+            tensors), for ``check_checkpoint`` and ``method_options``: tensors
+            that are not weights (a stored setting of the method, a buffer to
+            check before it is ignored). A name the checkpoint does not hold
+            is left out. A format that declares them reads that one file at
+            the revision and ``subfolder`` of the load, the file transformers
+            then loads; every load that would make transformers load another
+            file is refused before anything is loaded: a ``variant``,
+            ``use_safetensors=False``, a ``gguf_file``, a
+            ``transformers_weights`` in the caller's configuration (object,
+            path or keyword argument; in the publisher's ``config.json`` the
+            format's conversion refuses it as an unknown field), a checkpoint
+            without ``model.safetensors`` (sharded behind an index), and a
+            local directory holding a distributed checkpoint. Empty by
+            default.
+        check_checkpoint: Given the publisher's ``config.json`` (as a dict)
+            and the tensors of ``checkpoint_tensors`` the checkpoint holds,
+            raise ``ValueError`` for a checkpoint the format refuses (an
+            ignored tensor whose value the network does not reproduce). It
+            runs on every load of the format, whatever chooses the method
+            (``config=``, a preset's name or function, the repository, the
+            format's default). None (the default): no check.
+        method_options: Given the same, the keyword arguments passed, besides
+            ``network=``, to the format's presets (by name, by repository or
+            as the default; not to a preset function of the caller's, nor when
+            a configuration is given). None (the default): no options.
     """
 
     name: str
@@ -97,6 +133,14 @@ class PublishedFormat:
     presets: Mapping[str, Preset]
     tokenizer_class: str
     checkpoints: tuple[KnownCheckpoint, ...] = ()
+    ignored_keys: tuple[str, ...] = ()
+    checkpoint_tensors: tuple[str, ...] = ()
+    check_checkpoint: (
+        Callable[[Mapping[str, Any], Mapping[str, Tensor]], None] | None
+    ) = None
+    method_options: (
+        Callable[[Mapping[str, Any], Mapping[str, Tensor]], dict[str, Any]] | None
+    ) = None
 
     def __post_init__(self) -> None:
         if not self.presets:
@@ -144,9 +188,9 @@ class CheckpointOrigin:
             repository and the revision could be resolved; None otherwise
             (a local directory, for instance).
         verified: True when the files read are those of a known checkpoint
-            (see ``checkpoint``) whose outputs were compared with the
-            publisher's (``KnownCheckpoint.validated``). It says nothing about
-            the method.
+            (see ``checkpoint``) that is output-validated
+            (``KnownCheckpoint.validated``). It says nothing about the
+            method.
         checkpoint: The name of the known checkpoint whose files were read:
             the source is its Hub repository, the commit read is its pinned
             revision, and the files are the repository's root safetensors
@@ -245,10 +289,21 @@ def check_published(
         )
 
 
-def check_loading_info(source: str, name: str, info: Mapping[str, Any]) -> None:
+def check_loading_info(
+    source: str,
+    name: str,
+    info: dict[str, Any],
+    ignored: tuple[str, ...] = (),
+) -> None:
     """Refuse a checkpoint that left parameters missing (transformers
     initialises them at random with only a warning), held unexpected tensors or
-    tensors of another shape."""
+    tensors of another shape. The unexpected tensors named exactly in
+    ``ignored`` (a format's ``ignored_keys``) are first removed from the
+    information."""
+    if ignored and info.get("unexpected_keys"):
+        unexpected = info["unexpected_keys"]
+        kept = [key for key in unexpected if key not in ignored]
+        info["unexpected_keys"] = type(unexpected)(kept)
     problems = {
         kind: sorted(info.get(kind) or ())
         for kind in ("missing_keys", "unexpected_keys", "mismatched_keys")
@@ -466,6 +521,11 @@ def plan(
                 f"{error}"
             ) from error
         raise
+    tensors: dict[str, Tensor] = {}
+    if fmt.checkpoint_tensors:
+        tensors = _checkpoint_tensors(fmt, path, local, file_options, kwargs)
+    if fmt.check_checkpoint is not None:
+        fmt.check_checkpoint(raw, tensors)
     checkpoint = None if local else _checkpoint_of(fmt, path)
     options = dict(kwargs)
     method: Method
@@ -482,10 +542,17 @@ def plan(
         else:
             method, name = "format_default", fmt.default_preset
             build = fmt.presets[name]
+        # The format's own presets get the options it reads from the
+        # checkpoint; a preset function of the caller's gets the network only.
+        extra = (
+            fmt.method_options(raw, tensors)
+            if name is not None and fmt.method_options is not None
+            else {}
+        )
         # The preset receives a copy, and its result is compared with the
         # network as converted, before the call.
         converted = network.to_dict()
-        built = build(network=copy.deepcopy(network))
+        built = build(network=copy.deepcopy(network), **extra)
         _check_preset_result(built, converted, name or getattr(preset, "__name__", ""))
         options["config"] = built
     options["key_mapping"] = {**fmt.key_mapping, **NETWORK_PREFIX}
@@ -521,6 +588,108 @@ def plan(
         variant=variant,
     )
     return PublishedLoad(fmt, options, origin)
+
+
+def _checkpoint_tensors(
+    fmt: PublishedFormat,
+    path: str,
+    local: bool,
+    file_options: Mapping[str, Any],
+    kwargs: Mapping[str, Any],
+) -> dict[str, Tensor]:
+    """The format's ``checkpoint_tensors`` that ``model.safetensors`` holds,
+    read from the file transformers then loads (the same revision and
+    subfolder); loads that would read other files are refused."""
+    from safetensors import safe_open
+
+    reason = None
+    if kwargs.get("variant") is not None:
+        reason = f"variant {kwargs['variant']!r}"
+    elif kwargs.get("use_safetensors") is False:
+        reason = "use_safetensors=False"
+    elif kwargs.get("gguf_file") is not None:
+        reason = "gguf_file"
+    elif _names_weights_file(kwargs, file_options):
+        reason = "a configuration's transformers_weights"
+    if reason is not None:
+        raise ValueError(
+            f"the published {fmt.name} format reads tensors of model.safetensors "
+            f"before loading, and a load with {reason} would load other files; "
+            "read the checkpoint's model.safetensors"
+        )
+    subfolder = file_options.get("subfolder") or ""
+    if local and _is_distributed_checkpoint(os.path.join(path, subfolder)):
+        raise ValueError(
+            f"{path} holds a distributed checkpoint "
+            "(shard-*-model-*-of-*.safetensors), which transformers loads instead "
+            "of model.safetensors; the published "
+            f"{fmt.name} format reads its tensors from model.safetensors"
+        )
+    file: str | None = None
+    if local:
+        file = os.path.join(path, subfolder, "model.safetensors")
+        if not os.path.isfile(file):
+            file = None
+    else:
+        from huggingface_hub import hf_hub_download
+        from huggingface_hub.errors import EntryNotFoundError
+
+        keys = ("revision", "cache_dir", "token", "local_files_only", "proxies")
+        try:
+            file = hf_hub_download(
+                path,
+                "model.safetensors",
+                subfolder=subfolder or None,
+                force_download=bool(file_options.get("force_download", False)),
+                **{key: file_options[key] for key in keys if key in file_options},
+            )
+        except EntryNotFoundError:
+            file = None
+    if file is None:
+        raise ValueError(
+            f"{path} has no model.safetensors (a sharded checkpoint, for "
+            f"instance); the published {fmt.name} format reads its tensors from "
+            "that one file, which transformers then loads"
+        )
+    with safe_open(file, "pt") as stored:
+        names = set(stored.keys())
+        return {
+            key: stored.get_tensor(key)
+            for key in fmt.checkpoint_tensors
+            if key in names
+        }
+
+
+def _names_weights_file(
+    kwargs: Mapping[str, Any], file_options: Mapping[str, Any]
+) -> bool:
+    """Whether the load names another weights file through a configuration's
+    ``transformers_weights`` (which transformers' ``from_pretrained`` reads,
+    ``modeling_utils.py``): the caller's configuration object or path, or a
+    keyword argument that would set it."""
+    if kwargs.get("transformers_weights") is not None:
+        return True
+    config = kwargs.get("config")
+    if isinstance(config, PreTrainedConfig):
+        return getattr(config, "transformers_weights", None) is not None
+    if isinstance(config, (str, os.PathLike)):
+        options = {k: v for k, v in file_options.items() if k != "subfolder"}
+        raw, _ = PreTrainedConfig.get_config_dict(config, **options)
+        return raw.get("transformers_weights") is not None
+    return False
+
+
+def _is_distributed_checkpoint(directory: str) -> bool:
+    """Whether transformers would read ``directory`` as a distributed
+    checkpoint (``transformers.distributed.checkpoint.is_sharded_checkpoint``:
+    files ``shard-NNNNN-model-NNNNN-of-NNNNN.safetensors``), which it loads in
+    place of ``model.safetensors``."""
+    import re
+
+    pattern = re.compile(r"^shard-[0-9]{5}-model-[0-9]{5}-of-[0-9]{5}\.safetensors$")
+    return os.path.isdir(directory) and any(
+        pattern.match(name) for name in os.listdir(directory)
+    )
 
 
 def _check_preset_result(built: object, expected: dict[str, Any], name: str) -> None:
@@ -606,7 +775,7 @@ def log_origin(origin: CheckpointOrigin) -> None:
     elif origin.checkpoint is not None:
         files = (
             f"the known checkpoint {origin.checkpoint} at its pinned revision, "
-            "whose outputs were not compared with the publisher's"
+            "not output-validated (docs/validation.md)"
         )
     else:
         files = "not a known checkpoint at its pinned revision"

@@ -34,8 +34,14 @@ models are loaded and removes names of 0.1.3 (its notes list each change);
   published mdlm-owt, sedd-small, sedd-noeos-owt and ELF-B weights. Block
   diffusion (BD3-LMs) can be trained and sampled block by block
   (`bd3lm_config`, `BlockDiffusionObjective`, `BlockDiffusionSampler`,
-  without a key-value cache); its published weights are not in the library
-  yet.
+  without a key-value cache). The four published OWT checkpoints
+  (`kuleshov-group/bd3lm-owt-block_size4`, `8`, `16` and `1024-pretrain`)
+  are read with `from_pretrained` or `load_published("bd3lm-owt-block-size4")`
+  at pinned revisions, with the block size and time range they store; their
+  logits were compared with the publishers' network in float32 on the CPU
+  (same argmax everywhere, largest differences up to 7e-4, above the
+  pre-registered criterion of 1e-4), so they are not marked output-validated
+  ([docs/validation.md](docs/validation.md)).
 - Samplers outside the model (`dlmkit.samplers`: masked ancestral, confidence
   unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian
   ancestral, the probability-flow ODE and ELF's), with one call, an explicit
@@ -166,8 +172,9 @@ model = DiffusionLanguageModel.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
 )
 # The format, the commit read, the known checkpoint those files belong to (if
-# any), whether its outputs were compared with the publisher's, and how the
-# method (the preset) was chosen.
+# any), whether it is output-validated (compared with the publisher's and
+# meeting the comparison's criterion), and how the method (the preset) was
+# chosen.
 print(model.checkpoint_origin)
 ```
 

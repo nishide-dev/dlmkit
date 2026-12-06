@@ -1085,6 +1085,7 @@ def test_the_ports_are_registered_with_the_auto_classes(tmp_path: Path) -> None:
 
 def test_the_formats_name_the_published_tokenizer_classes() -> None:
     assert {spec.tokenizer_class for spec in PORTS.values()} == {
+        "GPT2TokenizerFast",
         "PreTrainedTokenizerFast",
         "Qwen2Tokenizer",
     }
