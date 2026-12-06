@@ -139,8 +139,28 @@ def test_resampling_is_off_by_default() -> None:
     assert bool(((fractions < LOW) | (fractions > HIGH)).any())
 
 
-def test_resampling_needs_a_clipped_range_that_holds_a_fraction() -> None:
+def test_resampling_needs_a_clipped_range() -> None:
     with pytest.raises(ValueError, match="ClippedUniformTimeSampler"):
         BlockDiffusionObjective(4, UniformTimeSampler(), resample=True)
-    with pytest.raises(ValueError, match="no masked fraction"):
-        BlockDiffusionObjective(1, ClippedUniformTimeSampler(0.3, 0.8), resample=True)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_feasibility_is_decided_by_the_eligible_positions_of_the_batch(
+    seed: int,
+) -> None:
+    # No fraction k / 4 lies in [0.3, 0.35], but 1 / 3 does: blocks with three
+    # eligible positions (one context position each) are accepted.
+    objective = _objective(4, 0.3, 0.35)
+    model, ids = _RecordingModel(), _ids(2, 8)
+    target = torch.ones(2, 8, dtype=torch.bool)
+    target[:, ::4] = False
+    objective(
+        model, ids, target_mask=target, generator=torch.Generator().manual_seed(seed)
+    )
+    assert _check_accepted(model.inputs[0], ids, target, 4, 0.3, 0.35) == 4
+    # Full blocks of four could never be accepted: refused before any draw.
+    g = torch.Generator().manual_seed(seed)
+    state = g.get_state()
+    with pytest.raises(ValueError, match="4 eligible"):
+        objective(_RecordingModel(), ids, generator=g)
+    assert torch.equal(g.get_state(), state)

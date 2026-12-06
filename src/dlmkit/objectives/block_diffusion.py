@@ -162,13 +162,13 @@ class BlockDiffusionObjective(Objective):
             ``UniformTimeSampler(eps=1e-3, independent_strata=True)`` (the
             unclipped range and the publisher's stratification).
         resample: Redraw the blocks whose masked fraction is outside the
-            clipped range (see above). Needs a ``ClippedUniformTimeSampler``
-            whose range holds a fraction ``k / block_size``.
+            clipped range (see above). Needs a ``ClippedUniformTimeSampler``;
+            whether a batch can be accepted is decided per batch, from its
+            eligible positions.
 
     Raises:
         ValueError: If ``block_size`` is below 1, or ``resample`` is set with
-            another time sampler or a range that holds no masked fraction
-            ``k / block_size``.
+            another time sampler.
     """
 
     requires = (HasMaskingSchedule,)
@@ -192,19 +192,13 @@ class BlockDiffusionObjective(Objective):
             else time_sampler
         )
         self.resample = bool(resample)
-        if self.resample:
-            sampler = self.time_sampler
-            if not isinstance(sampler, ClippedUniformTimeSampler):
-                raise ValueError(
-                    "resample redraws blocks outside a clipped range, so it needs "
-                    f"a ClippedUniformTimeSampler, got {type(sampler).__name__}"
-                )
-            fractions = [k / self.block_size for k in range(self.block_size + 1)]
-            if not any(sampler.low <= f <= sampler.high for f in fractions):
-                raise ValueError(
-                    f"the range [{sampler.low}, {sampler.high}] holds no masked "
-                    f"fraction k / {self.block_size}, so resampling would not end"
-                )
+        if self.resample and not isinstance(
+            self.time_sampler, ClippedUniformTimeSampler
+        ):
+            raise ValueError(
+                "resample redraws blocks outside a clipped range, so it needs "
+                f"a ClippedUniformTimeSampler, got {type(self.time_sampler).__name__}"
+            )
 
     def forward(
         self,
