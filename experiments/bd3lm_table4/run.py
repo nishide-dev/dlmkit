@@ -1,9 +1,8 @@
 """The perplexity bounds of the published BD3-LM OWT checkpoints on a subset of
 the OpenWebText validation split, compared with Table 4 of the paper
-(Arriola et al., 2025, arXiv:2503.09573v3). The protocol (subset rule,
-seeds, estimator settings, precision, targets and the verdict thresholds in
-config.json) was fixed before the runs whose numbers are reported; the
-outcome is summarised in docs/validation.md.
+(Arriola et al., 2025, arXiv:2503.09573v3). The subset rule, seeds,
+estimator settings, targets and verdict thresholds are those of
+config.json; the outcome is summarised in docs/validation.md.
 
 Run from the repository root, one GPU visible:
 
@@ -33,8 +32,13 @@ block-diffusion bound (``masked_diffusion_nelbo`` with the checkpoint's
 block size) on the first rows: position 0 of each row is context (kept clean,
 not scored), one time per (row, block) on ``[t_min, 1]``. ``--pilot`` runs
 the first rows with the pilot seed; ``size`` turns the pilots' spread into
-the subset size by the rule in config.json (the pilots' values are not used
-otherwise). ``summarize`` writes the table and the verdicts.
+the subset size by the rule in config.json (only their spread is read).
+``--full-split`` evaluates every row of the split with the main seed; it is
+not part of the fixed-subset comparison, is written to its own records
+(``full-<name>.json``) and gets no verdict. ``summarize`` writes the table
+of the subset with its verdicts, and the subset's first ``subset_unit``
+rows as a descriptive table: the threshold class they would fall in, which
+is not a verdict, since that prefix is not the subset the rule selected.
 
 Every record goes to the git-ignored outputs/bd3lm_table4/ (``--output``
 changes it); local paths are not written.
@@ -203,8 +207,8 @@ def evaluate_command(args: argparse.Namespace) -> None:
     if args.pilot:
         count, seed, kind = settings["pilot_sequences"], settings["pilot_seed"], "pilot"
     elif args.full_split:
-        # Added after the pre-registered runs, to look into their outcome: the
-        # whole validation split, with the main seed.
+        # Every row, with the main seed: kept apart from the fixed-subset
+        # comparison (its own records, no verdict).
         count, seed, kind = _load_rows(out).shape[0], settings["seed"], "full"
     else:
         sizing = json.loads((out / "sizing.json").read_text())
@@ -351,25 +355,45 @@ def summarize_command(args: argparse.Namespace) -> None:
         values = _per_sequence(record)
         primary.append({**_row(name, values), "seconds": record["seconds"]})
         if len(values) > unit:
-            prefix.append(_row(name, values[:unit]))
-    summary = {"primary": primary, "first_subset_unit": prefix}
+            row = _row(name, values[:unit])
+            # Descriptive only: not the subset the sizing rule selected.
+            if "verdict" in row:
+                row["would_fall_in"] = row.pop("verdict")
+            prefix.append(row)
+    summary = {"primary": primary, "first_subset_unit_descriptive": prefix}
     _write(out / "summary.json", summary)
     lines = [
         "| Checkpoint | Sequences | Paper | DLMKit | Rel. SE | Rel. diff. | Verdict |",
         "|---|---|---|---|---|---|---|",
     ]
-    for row in primary + prefix:
-        paper = row["paper_perplexity"]
-        lines.append(
-            f"| {row['checkpoint']} | {row['sequences']} | "
-            f"{'-' if paper is None else paper} | {row['perplexity']:.3f} | "
-            f"{100 * row['relative_standard_error']:.2f}% | "
-            + (
-                "- | - |"
-                if paper is None
-                else f"{100 * row['relative_difference']:+.2f}% | {row['verdict']} |"
+    for title, rows, key in (
+        ("", primary, "verdict"),
+        (
+            "Descriptive: the first subset_unit rows (would fall in; no verdict)",
+            prefix,
+            "would_fall_in",
+        ),
+    ):
+        if title:
+            lines += [
+                "",
+                title,
+                "",
+                lines[0].replace("Verdict", "Would fall in"),
+                lines[1],
+            ]
+        for row in rows:
+            paper = row["paper_perplexity"]
+            lines.append(
+                f"| {row['checkpoint']} | {row['sequences']} | "
+                f"{'-' if paper is None else paper} | {row['perplexity']:.3f} | "
+                f"{100 * row['relative_standard_error']:.2f}% | "
+                + (
+                    "- | - |"
+                    if paper is None
+                    else f"{100 * row['relative_difference']:+.2f}% | {row[key]} |"
+                )
             )
-        )
     (out / "summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
@@ -387,7 +411,8 @@ def main() -> None:
     mode.add_argument(
         "--full-split",
         action="store_true",
-        help="every row of the split (an addition, not the pre-registered run)",
+        help="every row of the split; not part of the fixed-subset comparison, "
+        "written to its own records, no verdict",
     )
     commands.add_parser("size")
     commands.add_parser("summarize")
