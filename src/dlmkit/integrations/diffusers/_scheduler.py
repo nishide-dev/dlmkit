@@ -99,7 +99,10 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
       plain ``DiffusionState`` without an attention mask or other model
       inputs. Any other state is refused (``ValueError``): a doubled batch
       (LLaDA's classifier-free guidance), changed token values, or added
-      inputs (ELF's).
+      inputs (ELF's, an attention structure, position ids). A step form
+      that declares ``"attention_structure"`` or ``"position_ids"`` in its
+      ``requires_network`` (the block-diffusion step form) is refused when
+      this scheduler is built.
 
     The step form's own settings decide sampling. The pipeline's sampling
     and editing options (``temperature``, ``top_p``, ``top_k``,
@@ -139,6 +142,17 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
         # The configuration is registered by hand: Diffusers' decorator maps
         # positional arguments onto the wrong names when one is left out of
         # the configuration, and the step form is not JSON.
+        needs = getattr(scheduler, "requires_network", ())
+        if isinstance(needs, tuple) and (
+            "attention_structure" in needs or "position_ids" in needs
+        ):
+            raise ValueError(
+                f"{type(scheduler).__name__} builds states with an attention "
+                "structure or position ids (its requires_network names them), "
+                "which LLaDA2Pipeline cannot pass: it calls its network on the "
+                "block with the tokens, the attention mask and its own positions. "
+                "Use the step form with DLMKit's generic loop (StepSampler)"
+            )
         self.register_to_config(
             block_length=block_length, num_inference_steps=num_inference_steps
         )
@@ -226,7 +240,13 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
                 "tokens; this step form cannot run in the pipeline"
             )
         extra = type(state) is not DiffusionState or any(
-            value is not None for value in (state.attention_mask, state.total_noise)
+            value is not None
+            for value in (
+                state.attention_mask,
+                state.total_noise,
+                state.attention_structure,
+                state.position_ids,
+            )
         )
         if extra:
             raise ValueError(

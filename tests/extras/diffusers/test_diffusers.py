@@ -39,6 +39,7 @@ from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
 from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.samplers import (
+    BlockDiffusionSampler,
     Canvas,
     ConfidenceUnmaskingSampler,
     LLaDASampler,
@@ -391,6 +392,19 @@ def test_a_model_trained_under_an_attention_structure_is_refused() -> None:
         PipelineModel(_block_model())
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
         DiffusersSchedulerSampler(BlockRefinementScheduler(), 4).check(_block_model())
+
+
+def test_a_step_form_that_builds_structured_states_is_refused() -> None:
+    # The pipeline calls its network on the block alone, without a structure
+    # or positions; the block-diffusion step form needs both.
+    config = bd3lm_config(
+        block_size=4, vocab_size=VOCAB, mask_token_id=MASK, hidden_size=16,
+        num_layers=1, num_heads=2, cond_dim=8, dropout=0.0,
+    )  # fmt: skip
+    model = DiffusionLanguageModel(config).eval()
+    step_form = BlockDiffusionSampler(4).scheduler(model)
+    with pytest.raises(ValueError, match="attention structure"):
+        DLMKitScheduler(step_form)
 
 
 def test_the_pipeline_model_refuses_a_missing_prediction_field() -> None:
