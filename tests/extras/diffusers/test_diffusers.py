@@ -30,6 +30,7 @@ from dlmkit.models import (
     DDiTConfig,
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
+    bd3lm_config,
     llada_config,
     mdlm_config,
 )
@@ -367,6 +368,29 @@ def test_the_pipeline_model_refuses_a_time_conditioned_network() -> None:
 def test_the_pipeline_model_refuses_uniform_diffusion() -> None:
     with pytest.raises(IncompatibleComponentsError, match="absorbing diffusion"):
         PipelineModel(_uniform())
+
+
+def _block_model() -> DiffusionLanguageModel:
+    config = bd3lm_config(
+        block_size=2,
+        vocab_size=VOCAB,
+        mask_token_id=MASK,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+        dropout=0.0,
+    )
+    return DiffusionLanguageModel(config).eval()
+
+
+def test_a_model_trained_under_an_attention_structure_is_refused() -> None:
+    # Neither the pipeline nor the scheduler sampler builds the structure
+    # under which the block objective trained the network.
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        PipelineModel(_block_model())
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        DiffusersSchedulerSampler(BlockRefinementScheduler(), 4).check(_block_model())
 
 
 def test_the_pipeline_model_refuses_a_missing_prediction_field() -> None:

@@ -20,6 +20,7 @@ from dlmkit.schedules.interpolating import (
 )
 from dlmkit.schedules.time_grids import LinearTimeGrid, TimeGrid
 from dlmkit.schedules.time_samplers import (
+    ClippedUniformTimeSampler,
     DiscreteTimeSampler,
     LogitNormalTimeSampler,
     TimeSampler,
@@ -27,6 +28,7 @@ from dlmkit.schedules.time_samplers import (
 )
 
 __all__ = [
+    "ClippedUniformTimeSampler",
     "CosineGaussianSchedule",
     "DifferentiableGaussianSchedule",
     "DiscreteTimeSampler",

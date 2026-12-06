@@ -181,6 +181,119 @@ def _independent_strata_times(draws: Tensor, eps: float) -> Tensor:
     return eps + (1 - eps) * (index + draws.double()) / batch_size
 
 
+@register("clipped_uniform")
+class ClippedUniformTimeSampler(TimeSampler):
+    """Draw ``t`` uniformly from ``[low, high]``: the clipped schedules of block
+    diffusion.
+
+    Arriola et al. (2025), "Block Diffusion: Interpolating Between
+    Autoregressive and Diffusion Language Models" (arXiv:2503.09573), Sec.
+    5.2, draw the mask rate ``1 - alpha_t`` uniformly from ``[beta, omega]``,
+    intending to reduce the variance of the training loss (whether it does
+    depends on the range and the model); with the linear schedule
+    ``alpha_t = 1 - t`` (``LogLinearInterpolatingSchedule(eps=0)``) the mask
+    rate is ``t``, so this sampler with ``low = beta``, ``high = omega`` is
+    that distribution. The objective keeps its own weight (MDLM's
+    ``-alpha' / (1 - alpha)``, which is ``1 / t``). A clipped range gives a
+    training objective, not in general a likelihood bound; see
+    ``BlockDiffusionObjective`` for what the loss then estimates and how it
+    relates to the paper's description.
+
+    The positions ``u`` in ``[0, 1)`` are drawn as ``UniformTimeSampler``
+    draws them (``low_discrepancy`` and ``independent_strata`` mean the same,
+    and the stratification is over all the times drawn in one call; block
+    diffusion draws ``B x num_blocks`` times, one per sequence and block,
+    and assigns them to the blocks in a random order), and mapped to
+    ``t = low + (high - low) u``, computed in float64 and rounded once to
+    float32. With ``high = 1`` this is
+    ``UniformTimeSampler(eps=low)``'s formula, so the two give the same times
+    and leave the generator in the same state, bit for bit (tested).
+    ``low = high`` gives that time; the random numbers are still drawn.
+    ``(1, 1)`` gives ``t = 1``: under the linear schedule ``alpha_t = 1 - t``
+    (``LogLinearInterpolatingSchedule(eps=0)``, the schedule of
+    ``bd3lm_config``) every token is masked and the weight is 1, the full
+    masking under which the block-size-1 loss is the autoregressive one per
+    scored token (Sec. 4.2); another schedule need not mask every token at
+    ``t = 1``.
+
+    Args:
+        low: Smallest time, in ``(0, 1]``; its float32 rounding must also be
+            positive (the MDLM weight is undefined at ``t = 0``).
+        high: Largest time, in ``[low, 1]``.
+        low_discrepancy: Stratify the times of one call (see
+            ``UniformTimeSampler``).
+        independent_strata: Draw within each stratum independently, with the
+            strata in order (the default here: the publisher's way of drawing
+            the block times; needs ``low_discrepancy``).
+
+    Raises:
+        ValueError: If the range is not ``0 < low <= high <= 1`` (or ``low``
+            rounds to 0 in float32), or ``independent_strata`` is set without
+            ``low_discrepancy``.
+    """
+
+    def __init__(
+        self,
+        low: float,
+        high: float,
+        low_discrepancy: bool = True,
+        independent_strata: bool = True,
+    ) -> None:
+        low32 = float(torch.tensor(low, dtype=torch.float32, device="cpu"))
+        if not (0 < low <= high <= 1 and low32 > 0):
+            raise ValueError(
+                f"the range must satisfy 0 < low <= high <= 1 with low positive in "
+                f"float32, got low {low} and high {high}"
+            )
+        if independent_strata and not low_discrepancy:
+            raise ValueError(
+                "independent_strata needs low_discrepancy (it is a way of "
+                "stratifying the times)"
+            )
+        self.low = low
+        self.high = high
+        self.low_discrepancy = low_discrepancy
+        self.independent_strata = independent_strata
+
+    def sample(
+        self,
+        batch_size: int,
+        *,
+        device: torch.device,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Return times ``[batch_size]`` float32 in ``[low, high]``.
+
+        Raises:
+            ValueError: With ``low_discrepancy``, if ``batch_size`` is at least
+                ``2^29``.
+        """
+        width = self.high - self.low
+        if not self.low_discrepancy:
+            u = torch.rand(batch_size, generator=generator, device=device)
+            return self.low + width * u
+        if batch_size >= _MAX_STRATIFIED_BATCH:
+            raise ValueError(
+                f"batch_size must be below 2^29 for the stratified times (B u_0 "
+                f"exact in float64), got {batch_size}"
+            )
+        if self.independent_strata:
+            draws = torch.rand(
+                batch_size, generator=generator, device=device, dtype=torch.float32
+            )
+            # MPS has no float64: compute there on the CPU and move the result.
+            work = torch.device("cpu") if draws.device.type == "mps" else draws.device
+            index = torch.arange(batch_size, device=work, dtype=torch.float64)
+            t = self.low + width * (index + draws.to(work).double()) / batch_size
+            return t.to(dtype=torch.float32, device=draws.device)
+        offset = torch.rand(1, generator=generator, device=device, dtype=torch.float32)
+        work = torch.device("cpu") if offset.device.type == "mps" else offset.device
+        strata, fraction = _stratified_positions(offset.to(work), batch_size)
+        u = (strata + fraction) / batch_size
+        t = self.low + width * u
+        return t.to(dtype=torch.float32, device=offset.device)
+
+
 @register("logit_normal")
 class LogitNormalTimeSampler(TimeSampler):
     """Draw ``t = eps + (1 - eps) sigmoid(mean + std n)`` with ``n`` standard normal.

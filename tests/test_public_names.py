@@ -35,7 +35,9 @@ PUBLIC = {
         "HasUnembedding",
         "check_capabilities",
         "check_components",
+        "check_required_structure",
         "check_requirements",
+        "requires_structure",
         "satisfies",
         "unsatisfied",
     },
@@ -52,6 +54,13 @@ PUBLIC = {
         "newton_schulz",
         "sample_categorical",
         "sample_exponential_race",
+    },
+    "dlmkit.functional.block": {
+        "block_causal_structure",
+        "block_diffusion_structure",
+        "block_ids",
+        "block_masked_nll",
+        "two_stream_position_ids",
     },
     "dlmkit.functional.masked": {
         "CONFIDENCE_RULES",
@@ -116,6 +125,7 @@ PUBLIC = {
         "UniformDiffusion",
     },
     "dlmkit.schedules": {
+        "ClippedUniformTimeSampler",
         "CosineGaussianSchedule",
         "DifferentiableGaussianSchedule",
         "DiscreteTimeSampler",
@@ -138,6 +148,7 @@ PUBLIC = {
         "X0Parameterization",
     },
     "dlmkit.objectives": {
+        "BlockDiffusionObjective",
         "D3PMObjective",
         "DenoisingModel",
         "ELFObjective",
@@ -146,6 +157,7 @@ PUBLIC = {
         "MDLMObjective",
         "Objective",
         "ScoreEntropyObjective",
+        "clipped_range_variance",
     },
     "dlmkit.samplers": {
         "AnalyticScoreSampler",
@@ -210,6 +222,7 @@ PUBLIC = {
         "llada_config",
         "load_published",
         "load_published_causal_lm",
+        "bd3lm_config",
         "mdlm_config",
         "nemotron_diffusion_config",
         "sedd_config",

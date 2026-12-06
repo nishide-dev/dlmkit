@@ -80,7 +80,9 @@ __all__ = [
     "HasUnembedding",
     "check_capabilities",
     "check_components",
+    "check_required_structure",
     "check_requirements",
+    "requires_structure",
     "satisfies",
     "unsatisfied",
 ]
@@ -760,3 +762,82 @@ def check_capabilities(
             f"(requires_process), but {type(process).__name__} declares "
             f"{declared} in its capabilities. {process_why}".rstrip()
         )
+
+
+def requires_structure(model: object) -> bool:
+    """Whether the model's current objective requires an attention structure
+    of the network (declares ``"attention_structure"`` in
+    ``requires_network``): the objective reads the network's predictions
+    under the structure it builds. False for a model without an
+    ``objective`` attribute.
+
+    Raises:
+        TypeError: If the objective's ``requires_network`` is not a tuple of
+            strings.
+        ValueError: If it names an unknown capability.
+    """
+    objective = getattr(model, "objective", None)
+    if objective is None:
+        return False
+    required = _capabilities(
+        objective, "requires_network", NETWORK_CAPABILITIES, "network"
+    )
+    return "attention_structure" in required
+
+
+def check_required_structure(consumer: object, model: object) -> None:
+    """Refuse a consumer that predicts without an attention structure for a
+    model whose current objective requires one.
+
+    An objective that declares ``"attention_structure"`` in
+    ``requires_network`` (``BlockDiffusionObjective``, and any user objective
+    that does) builds states that carry a structure and reads the network's
+    predictions under it, so those are the model's predictions only under
+    such a structure. A consumer that predicts on states without one (the
+    masked-diffusion likelihood bound, the built-in samplers, the Diffusers
+    bridge) would compute from other predictions, so it is refused. A
+    consumer that declares ``"attention_structure"`` in its own
+    ``requires_network`` builds the structure itself and is accepted. A
+    model without an ``objective`` attribute, or whose objective requires no
+    structure, is accepted.
+
+    What is inspected is the model's current objective (:func:`requires_structure`),
+    the declaration of how its predictions are to be read, not how its
+    weights were trained: after ``model.swap(objective=...)`` or a
+    ``from_pretrained`` whose configuration names another objective, the
+    check follows that objective, whether or not it matches the training.
+
+    Args:
+        consumer: The component that would predict (its ``requires_network``
+            is read), or a description of a consumer that declares nothing,
+            such as ``"the masked-diffusion likelihood bound"``.
+        model: The model, whose ``objective`` is read.
+
+    Raises:
+        IncompatibleComponentsError: If the objective requires a structure
+            and the consumer does not.
+        TypeError: If a ``requires_network`` is not a tuple of strings.
+        ValueError: If it names an unknown capability.
+    """
+    if not requires_structure(model):
+        return
+    objective = getattr(model, "objective", None)
+    if isinstance(consumer, str):
+        name, kind = consumer, "consumer"
+    else:
+        builds = _capabilities(
+            consumer, "requires_network", NETWORK_CAPABILITIES, "network"
+        )
+        if "attention_structure" in builds:
+            return
+        name, kind = type(consumer).__name__, "component"
+    reader = type(objective).__name__
+    raise IncompatibleComponentsError(
+        f"the model's objective {reader} requires an attention structure (its "
+        "requires_network names 'attention_structure'): it reads the network's "
+        f"predictions under the structure it builds. {name} predicts on states "
+        "without one, and would compute from other predictions. Use a "
+        f"{kind} that builds the structure (one that declares "
+        "'attention_structure' in requires_network), or swap the objective if "
+        "the network's predictions are meant to be read without a structure"
+    )

@@ -22,6 +22,7 @@ from torch import Tensor, nn
 
 from dlmkit import registry
 from dlmkit.objectives import (
+    BlockDiffusionObjective,
     D3PMObjective,
     ELFObjective,
     ELFState,
@@ -64,6 +65,7 @@ from dlmkit.samplers import (
     Sampler,
 )
 from dlmkit.schedules import (
+    ClippedUniformTimeSampler,
     CosineGaussianSchedule,
     DiscreteTimeSampler,
     GaussianSchedule,
@@ -110,6 +112,9 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
             mean=0.5, std=0.7, low_discrepancy=False
         ),
         (TimeSampler, "discrete"): DiscreteTimeSampler(50, low_discrepancy=False),
+        (TimeSampler, "clipped_uniform"): ClippedUniformTimeSampler(
+            0.3, 0.8, independent_strata=False
+        ),
         (TimeGrid, "linear_time_grid"): LinearTimeGrid(8, t_start=0.9, t_end=0.0),
         (GenerativeProcess, "masked"): MaskedDiffusion(
             LogLinearInterpolatingSchedule(eps=0.0), MASK
@@ -133,6 +138,9 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
             LogitNormalTimeSampler(), score_from="log_score"
         ),
         (Objective, "gaussian_x0"): GaussianX0Objective(0.5, weighting="velocity"),
+        (Objective, "block_diffusion"): BlockDiffusionObjective(
+            8, ClippedUniformTimeSampler(0.45, 0.95), resample=True
+        ),
         (Objective, "elf"): ELFObjective(
             decode_probability=0.5, mask_padding_in_denoiser=False
         ),
@@ -305,7 +313,26 @@ class _ELFRepresentation(nn.Module):
         return self.unembed_logits(y).argmax(-1)
 
 
+def _block_objective_values(objective: Objective) -> list[Tensor]:
+    """The block objective needs a network that takes structured attention:
+    a tiny composed BD3-LM."""
+    from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+
+    torch.manual_seed(0)
+    config = bd3lm_config(
+        vocab_size=VOCAB, hidden_size=8, num_layers=1, num_heads=2, cond_dim=4,
+        dropout=0.0, objective=objective,
+    )  # fmt: skip
+    model = DiffusionLanguageModel(config)
+    ids = torch.randint(0, MASK, (3, 8), generator=torch.Generator().manual_seed(2))
+    out = model(input_ids=ids, generator=torch.Generator().manual_seed(3))
+    assert out.loss is not None and out.metrics is not None
+    return [out.loss.detach(), *(out.metrics[key] for key in sorted(out.metrics))]
+
+
 def _objective_values(objective: Objective) -> list[Tensor]:
+    if isinstance(objective, BlockDiffusionObjective):
+        return _block_objective_values(objective)
     torch.manual_seed(0)
     backbone = Backbone(hidden_size=8, num_layers=1, num_heads=2)
     representation: nn.Module | None = None
