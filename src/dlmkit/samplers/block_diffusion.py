@@ -70,20 +70,30 @@ class BlockDiffusionSampler(Sampler):
       until independent times whose mask probabilities are uniform on ``[0,
       m]``; the next reveal is the largest of them, at mask probability ``m
       * u^(1/n)`` for a uniform ``u``, and the position is uniform among the
-      masked ones whatever the schedule. Each block starts at mask
-      probability 1 for every row (``n`` counts the row's masked free
-      positions, so a block that starts partly fixed starts with fewer).
-      The next mask probability is drawn per row, mapped to a time with
-      ``schedule.time_at_masked_fraction`` (the identity under the linear
-      schedule ``alpha_t = 1 - t``), and the network is called at that time
-      on the state before the reveal; the revealed token is drawn from the
-      prediction at the chosen position. A block takes as many calls as its
-      row with the most free positions has; a row with no masked position
-      left in the block keeps its state and mask probability. With exact
-      predictions the output follows the model's distribution exactly (an
-      any-order autoregressive sampler within each block, the blocks in
-      order); for a network that does not read the time, the drawn times do
-      not change the distribution of the tokens.
+      masked ones whatever the schedule. Each block starts, for every row,
+      at the mask probability of ``t = 1``, ``m_0 = 1 - alpha(1)`` (1 for
+      the preset's linear schedule ``alpha_t = 1 - t``; a position masked at
+      ``t = 1`` has its threshold uniform on ``[0, m_0]``), and ``n`` counts
+      the row's masked free positions (a block that starts partly fixed
+      starts with fewer). The next mask probability is drawn per row, mapped
+      to a time with ``schedule.time_at_masked_fraction`` in
+      ``sampling_dtype`` (the identity under the linear schedule) and
+      rounded to float32, and the network is called at that time on the
+      state before the reveal; the revealed token is drawn from the
+      prediction at the chosen position. First hitting needs ``alpha(0) =
+      1`` (no position masked at ``t = 0``; within ``1e-12`` in float64) and
+      ``alpha(1) < 1``; another schedule is refused when sampling starts
+      (``IncompatibleComponentsError``), and the ancestral mode takes it.
+      A block takes as many calls as its row with the most free positions
+      has; a row with no masked position
+      left in the block keeps its state and mask probability. Without
+      nucleus filtering (``top_p`` unset or 1), with independent masking and
+      predictions that are the exact conditionals of a model, the output
+      follows that model's distribution exactly (an any-order
+      autoregressive sampler within each block, the blocks in order); with
+      ``top_p < 1`` the distribution is altered on purpose. For a network
+      that does not read the time, the drawn times do not change the
+      distribution of the tokens.
     - ``"ancestral"``: the steps of ``MaskedAncestralSampler`` with
       ``final_step="reveal"`` over ``time_grid``, restricted to the block:
       at grid time ``t_i`` each masked position of the block is unmasked
@@ -242,6 +252,8 @@ class BlockDiffusionSampler(Sampler):
                 f"but {type(model.parameterization).__name__} does not declare it "
                 "in `guarantees`"
             )
+        if self.reveal == "first_hitting":
+            _check_hitting_schedule(cast(HasMaskingSchedule, model.process).schedule)
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """The base checks, then that the canvas is a whole number of blocks,
@@ -335,6 +347,31 @@ def _check_objective(
     )
 
 
+_DATA_END_TOLERANCE = 1e-12
+"""How far ``alpha(0)`` may be below 1 (float64) for first hitting."""
+
+
+def _check_hitting_schedule(schedule: InterpolatingSchedule) -> None:
+    """Refuse a schedule under which first hitting's times are not defined:
+    positions masked at ``t = 0`` (``alpha(0) < 1``), whose reveal would fall
+    outside ``[0, 1]``, or nothing masked at ``t = 1`` (``alpha(1) >= 1``)."""
+    ends = schedule.alpha(torch.tensor([0.0, 1.0], dtype=torch.float64))
+    start, end = (float(v) for v in ends.tolist())
+    name = type(schedule).__name__
+    if abs(start - 1.0) > _DATA_END_TOLERANCE:
+        raise IncompatibleComponentsError(
+            f"{name} has alpha(0) = {start!r}, not 1: positions are masked at t = 0 "
+            "with probability 1 - alpha(0), so a first-hitting reveal time below "
+            "that mask probability would fall outside [0, 1]; first hitting needs "
+            "alpha(0) = 1 (use reveal='ancestral' for this schedule)"
+        )
+    if not end < 1.0:
+        raise IncompatibleComponentsError(
+            f"{name} has alpha(1) = {end!r}: nothing is masked at t = 1, so the "
+            "all-mask start is not a state of the forward process"
+        )
+
+
 def _check_fixed_positions(prompt_mask: Tensor, block_size: int) -> None:
     """Refuse a fixed position in a later block than a free position of its
     row: generation goes left to right over blocks, so an earlier block's
@@ -417,24 +454,31 @@ class _Run:
         """The block's time of each row for the call, ``[B]``.
 
         Ancestral: the grid's time. First hitting: the next hitting time,
-        drawn. At the block's first call every row's mask probability is 1;
-        with ``n`` masked positions left in the row's block and mask
-        probability ``m``, the next reveal is at mask probability ``m *
-        u^(1/n)`` for one uniform ``u`` per row (rows with no masked position
-        keep theirs), mapped to a time by the schedule's
-        ``time_at_masked_fraction``.
+        drawn. At the block's first call every row's mask probability is the
+        schedule's at ``t = 1``, ``1 - alpha(1)``; with ``n`` masked positions
+        left in the row's block and mask probability ``m``, the next reveal is
+        at mask probability ``m * u^(1/n)`` for one uniform ``u`` per row
+        (rows with no masked position keep theirs), mapped to a time by the
+        schedule's ``time_at_masked_fraction`` in ``sampling_dtype`` and
+        rounded to float32.
         """
         if self.times is not None:
             return self.times[call.k].expand(x.shape[0])
         dtype = cast(torch.dtype, sampling_dtype(self.sampler.sampling_dtype))
         batch, device = x.shape[0], x.device
         if call.k == 0 or self.mask_prob is None:
-            self.mask_prob = torch.ones(batch, dtype=dtype, device=device)
+            # The mask probability at t = 1, the most the schedule reaches.
+            noise_end = 1 - self.schedule.alpha(
+                torch.ones((), dtype=dtype, device=device)
+            )
+            self.mask_prob = noise_end.expand(batch).clone()
         masked = (x[:, call.lo : call.hi] == self.mask_token_id).sum(-1)
         u = torch.rand(batch, generator=generator, dtype=dtype, device=device)
         hit = self.mask_prob * u.pow(1 / masked.clamp(min=1).to(dtype))
         self.mask_prob = torch.where(masked > 0, hit, self.mask_prob)
-        return self.schedule.time_at_masked_fraction(self.mask_prob.float())
+        # The inverse in sampling_dtype, the time rounded to float32 for the
+        # state.
+        return self.schedule.time_at_masked_fraction(self.mask_prob).float()
 
     def state(
         self, x: Tensor, call: _Call, generator: torch.Generator | None
@@ -542,14 +586,21 @@ class BlockDiffusionScheduler(BoundScheduler):
     hitting it draws the call's hitting time from ``generator``. ``step``
     reveals in the block from the prediction of that state, and needs
     ``model_state`` to have been called for the same call (the generic loop
-    calls it; ``RuntimeError`` otherwise). ``step`` counts its calls: the
-    ``k``-th call after ``set_timesteps`` is call ``k`` of the plan.
+    calls it; ``RuntimeError`` otherwise). A custom loop calls
+    ``model_state`` exactly once per step, with the same generator, before
+    ``step`` (first hitting draws the call's hitting time there): a second
+    ``model_state`` for the same step raises ``RuntimeError`` rather than
+    drawing another time. ``step`` counts its calls: the ``k``-th call after
+    ``set_timesteps`` is call ``k`` of the plan. ``model_state_fields``
+    names the fields its states set beyond the tokens and the time
+    (``attention_structure``, ``position_ids``).
     """
 
     prediction = "log_probs"
     supports_prompt = True
     supports_padding = False
     requires_network = _REQUIRED_NETWORK
+    model_state_fields = ("attention_structure", "position_ids")
 
     def __init__(self, sampler: BlockDiffusionSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
@@ -613,6 +664,13 @@ class BlockDiffusionScheduler(BoundScheduler):
         generator: torch.Generator | None = None,
     ) -> DiffusionState:
         run, call = self._current()
+        if self._prepared == self._index:
+            raise RuntimeError(
+                "BlockDiffusionScheduler.model_state was already called for this "
+                "call; call it once per step, before step (with first hitting it "
+                "draws the call's hitting time, and a second call would draw "
+                "another)"
+            )
         self._prepared = self._index
         return run.state(sample, call, generator)
 

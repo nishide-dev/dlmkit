@@ -101,8 +101,10 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
       (LLaDA's classifier-free guidance), changed token values, or added
       inputs (ELF's, an attention structure, position ids). A step form
       that declares ``"attention_structure"`` or ``"position_ids"`` in its
-      ``requires_network`` (the block-diffusion step form) is refused when
-      this scheduler is built.
+      ``model_state_fields`` (the fields its ``model_state`` sets; the
+      block-diffusion step form) is refused when this scheduler is built;
+      what a step form requires of the network (``requires_network``) is
+      not read.
 
     The step form's own settings decide sampling. The pipeline's sampling
     and editing options (``temperature``, ``top_p``, ``top_k``,
@@ -142,16 +144,17 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
         # The configuration is registered by hand: Diffusers' decorator maps
         # positional arguments onto the wrong names when one is left out of
         # the configuration, and the step form is not JSON.
-        needs = getattr(scheduler, "requires_network", ())
-        if isinstance(needs, tuple) and (
-            "attention_structure" in needs or "position_ids" in needs
+        emitted = getattr(scheduler, "model_state_fields", ())
+        if isinstance(emitted, tuple) and (
+            "attention_structure" in emitted or "position_ids" in emitted
         ):
             raise ValueError(
-                f"{type(scheduler).__name__} builds states with an attention "
-                "structure or position ids (its requires_network names them), "
-                "which LLaDA2Pipeline cannot pass: it calls its network on the "
-                "block with the tokens, the attention mask and its own positions. "
-                "Use the step form with DLMKit's generic loop (StepSampler)"
+                f"{type(scheduler).__name__} gives the model states with an "
+                "attention structure or position ids (its model_state_fields name "
+                "them), which LLaDA2Pipeline cannot pass: it calls its network on "
+                "the block with the tokens, the attention mask and its own "
+                "positions. Use the step form with DLMKit's generic loop "
+                "(StepSampler)"
             )
         self.register_to_config(
             block_length=block_length, num_inference_steps=num_inference_steps
@@ -251,8 +254,9 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
         if extra:
             raise ValueError(
                 f"{name}.model_state gives the model inputs ({type(state).__name__}"
-                ") that LLaDA2Pipeline cannot pass: it calls its network with the "
-                "tokens, the attention mask and the positions only"
+                "; an attention mask, total noise, an attention structure or "
+                "position ids) that LLaDA2Pipeline cannot pass: it calls its "
+                "network with the tokens, the attention mask and the positions only"
             )
 
     def step(

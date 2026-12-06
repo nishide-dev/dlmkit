@@ -630,3 +630,59 @@ def test_a_prediction_that_may_hold_the_mask_is_refused(reveal: str, form: str) 
     with pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"):
         _sample(sampler, model, form, batch_size=2, seq_len=LENGTH, generator=g)
     assert torch.equal(g.get_state(), state) and not model.states
+
+
+class _HalfMaskedAtNoise(TimeReader):
+    """The time-reading stand-in under ``alpha(t) = 1 - t / 2``: at most half
+    of the positions are masked at ``t = 1``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.5), MASK)
+
+
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_hitting_times_start_at_the_attainable_mask_probability(form: str) -> None:
+    # Conditional on the free position being masked at t = 1, its hitting
+    # time is uniform on [0, 1]: no atom at t = 1 and mean 1/2. Starting at
+    # mask probability 1 would put about half of the calls at t = 1.
+    n = 4000
+    model = _HalfMaskedAtNoise()
+    _sample(
+        BlockDiffusionSampler(BLOCK),
+        model,
+        form,
+        prompt_ids=torch.zeros(n, 1, dtype=torch.long),
+        seq_len=BLOCK,
+        generator=torch.Generator().manual_seed(4),
+    )
+    (state,) = model.states
+    assert isinstance(state.t, Tensor)
+    t = state.t[:, 1].double()
+    assert float((t >= 1 - 1e-6).double().mean()) < 0.01
+    # A uniform time has standard deviation 1 / sqrt(12); five standard errors.
+    assert abs(float(t.mean()) - 0.5) < 5 / (12 * n) ** 0.5
+
+
+class _NotDataAtZero(LogLinearInterpolatingSchedule):
+    """``alpha(0) = 0.9``: a tenth of the positions masked at ``t = 0``."""
+
+    def alpha(self, t: Tensor) -> Tensor:
+        return 0.9 * (1 - t)
+
+
+def test_first_hitting_refuses_a_schedule_that_masks_at_the_data_end() -> None:
+    model = BlockOracle()
+    model.process = MaskedDiffusion(_NotDataAtZero(eps=0.0), MASK)
+    with pytest.raises(IncompatibleComponentsError, match=r"alpha\(0\)"):
+        BlockDiffusionSampler(BLOCK).check(model)
+
+
+def test_the_step_form_refuses_a_second_model_state_for_one_call() -> None:
+    model = BlockOracle()
+    scheduler = BlockDiffusionSampler(BLOCK).scheduler(model)
+    scheduler.set_timesteps(fixed_positions=torch.zeros(1, LENGTH, dtype=torch.bool))
+    x = torch.full((1, LENGTH), MASK)
+    scheduler.model_state(x, scheduler.timesteps[0], generator=torch.Generator())
+    with pytest.raises(RuntimeError, match="once"):
+        scheduler.model_state(x, scheduler.timesteps[0], generator=torch.Generator())
