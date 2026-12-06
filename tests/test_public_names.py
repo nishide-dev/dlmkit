@@ -157,7 +157,9 @@ PUBLIC = {
         "MDLMObjective",
         "Objective",
         "ScoreEntropyObjective",
+        "check_target_mask",
         "clipped_range_variance",
+        "scored_positions",
     },
     "dlmkit.samplers": {
         "AnalyticScoreSampler",
@@ -340,6 +342,16 @@ def test_the_exceptions_module_holds_every_exception_of_the_library() -> None:
     # catches what the registry raises.
     assert exceptions.ComponentConfigError is registry.ComponentConfigError
     assert issubclass(exceptions.ComponentConfigError, ValueError)
+
+
+def test_the_target_mask_helpers_are_exported_from_objectives() -> None:
+    from dlmkit import objectives
+    from dlmkit.objectives import base
+
+    # A user objective needs both helpers; the package exports the very objects
+    # the shared module defines, which also stay importable from there.
+    assert objectives.check_target_mask is base.check_target_mask
+    assert objectives.scored_positions is base.scored_positions
 
 
 def test_top_level_modules_load_on_attribute_access() -> None:
