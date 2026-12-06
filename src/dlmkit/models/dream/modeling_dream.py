@@ -129,9 +129,14 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
             attention_mask: Either a padding mask ``[B, L]``, true (or 1) at
                 valid positions; or, without ``config.shift_logits``, a
                 structured mask ``[B, 1, L, L]``, true (or 1) where the query
-                may attend to the key, applied as given (every query must
-                allow at least one key; the model's ``predict`` builds it
-                from the state's structure and validity mask). A structured
+                may attend to the key, applied as given. Every query must
+                allow at least one key: the model's ``predict`` builds the
+                mask from the state's structure and validity mask and adds
+                each query's own key; in a direct call, the output of a row
+                that allows none is unspecified (it is not refused). A
+                ``[B, L]`` mask is converted to booleans without a check of
+                its shape or values; a mask of another number of dimensions
+                is checked as a structured one. A structured
                 mask needs the SDPA or eager attention.
             latents: Not accepted (the network reads tokens).
             position_ids: Without ``config.shift_logits``, the positions to
@@ -139,9 +144,10 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
                 with padding). ``None`` keeps the network's own positions.
 
         Raises:
-            ValueError: If ``latents`` is given, ``input_ids`` is missing, the
-                mask or the position ids have another shape (or the mask other
-                values), a structured mask or position ids are given with
+            ValueError: If ``latents`` is given, ``input_ids`` is missing, a
+                mask that is not 2-dimensional is not ``[B, 1, L, L]`` or
+                holds other values than 0 and 1, the position ids have
+                another shape or dtype, a structured mask or position ids are given with
                 ``config.shift_logits``, or a structured mask is given to
                 another attention implementation than SDPA or eager.
         """

@@ -148,9 +148,15 @@ def _raw(network: Any, tokens: Tensor, **inputs: Any) -> Tensor:
 # --- E5: what changes nothing changes nothing, bit for bit ----------------------
 
 
+DTYPES = [torch.float32, torch.bfloat16]
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
 @pytest.mark.parametrize("name", list(NETWORKS))
-def test_explicit_positions_zero_to_l_give_the_output_without_them(name: str) -> None:
-    network = NETWORKS[name]()
+def test_explicit_positions_zero_to_l_give_the_output_without_them(
+    name: str, dtype: torch.dtype
+) -> None:
+    network = NETWORKS[name]().to(dtype)
     tokens = _tokens()
     plain = _raw(network, tokens)
 
@@ -160,14 +166,15 @@ def test_explicit_positions_zero_to_l_give_the_output_without_them(name: str) ->
     )
 
 
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
 @pytest.mark.parametrize("name", list(NETWORKS))
 def test_a_structure_that_allows_everything_gives_the_output_without_it(
-    name: str,
+    name: str, dtype: torch.dtype
 ) -> None:
     # Bit for bit on the CPU, also for the networks that pass the structure
     # to the attention as an additive bias of zeros (LLaDA, Dream,
     # Nemotron-Labs-Diffusion).
-    network = NETWORKS[name]()
+    network = NETWORKS[name]().to(dtype)
     tokens = _tokens()
     allowed = torch.ones(B, 1, L, L, dtype=torch.bool)
 
@@ -408,6 +415,34 @@ def test_llada_positions_beyond_its_table_leave_the_default_call_unchanged() -> 
 
     assert torch.equal(_raw(network, tokens), _raw(_llada_network(), tokens))
     assert torch.equal(_raw(network, tokens, position_ids=far), first)
+
+
+def test_llada_positions_beyond_its_table_are_not_kept_after_the_call() -> None:
+    network = _llada_network()
+    tokens = _tokens()
+    _raw(network, tokens)
+    _raw(network, tokens, position_ids=torch.arange(L)[None])
+    kept = set(network._rotary)
+    table = network.config.max_position_embeddings
+    for top in range(table, table + 20):
+        _raw(network, tokens, position_ids=torch.arange(top - L + 1, top + 1)[None])
+    assert set(network._rotary) == kept
+
+
+@pytest.mark.parametrize("offset", [0, 1, 37])
+def test_llada_rows_beyond_its_table_are_those_of_the_default_computation(
+    offset: int,
+) -> None:
+    network = _llada_network()
+    top = network.config.max_position_embeddings + offset
+    positions = torch.tensor([[0, 3, top - 2, top - 1], [top - 1, 1, 2, top - 5]])
+    sin, cos = network.rotary_at(positions, torch.device("cpu"))
+    # The default call of a sequence of length top builds the table of the
+    # positions 0 .. top - 1 (on a fresh network, so nothing is reused).
+    default_sin, default_cos = _llada_network().rotary_table(top, torch.device("cpu"))
+
+    assert torch.equal(sin, default_sin[0, 0][positions].unsqueeze(1))
+    assert torch.equal(cos, default_cos[0, 0][positions].unsqueeze(1))
 
 
 def test_dream_under_eager_attention_agrees_with_sdpa_through_predict() -> None:

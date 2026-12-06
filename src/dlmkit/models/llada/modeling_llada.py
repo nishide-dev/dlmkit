@@ -37,9 +37,9 @@ published weights as they are:
   padding bias (zero where allowed, float32's lowest value elsewhere), cast
   and clamped by each layer in the same way;
 - position ids select the rows of the rotary table at those positions, so
-  the ids ``0 .. L - 1`` give the default call bit for bit; ids beyond the
-  table extend it, and with a negative id the table is computed in the same
-  way from the lowest id, for that call only.
+  the ids ``0 .. L - 1`` give the default call bit for bit; for ids beyond
+  the table or below 0, a table is computed in the same way for that call
+  only, and not kept.
 """
 
 from typing import Any, ClassVar
@@ -264,19 +264,22 @@ class LLaDAModel(OwnNamesOnSave):
         """The rotary sine and cosine ``[B, 1, L, head_dim]`` in float32, on
         ``device``, at the positions ``position_ids`` ``[B, L]``.
 
-        Non-negative positions take the rows of :meth:`rotary_table`, extended
-        up to the largest position, so the positions ``0 .. L - 1`` give its
-        values bit for bit. With a negative position the table is computed in
-        the same way from the lowest position, for this call only.
+        Positions within ``0 .. max_position_embeddings - 1`` take the rows of
+        the cached default table (:meth:`rotary_table`), so the positions
+        ``0 .. L - 1`` give its values bit for bit. Otherwise a table is
+        computed for this call only, and not kept: from position 0 up to the
+        largest position (the table the default call of that length builds,
+        row for row), or, with a negative position, from the lowest one.
         """
         index = position_ids.to(device=device, dtype=torch.long)
         low, high = int(index.min()), int(index.max()) + 1
-        if low >= 0:
+        if low >= 0 and high <= self.config.max_position_embeddings:
             sin, cos = self.rotary_table(high, device)
         else:
-            sin, cos = self._cpu_rotary(low, high)
+            start = min(low, 0)
+            sin, cos = self._cpu_rotary(start, high)
             sin, cos = sin.to(device), cos.to(device)
-            index = index - low
+            index = index - start
         return sin[0, 0][index].unsqueeze(1), cos[0, 0][index].unsqueeze(1)
 
     def forward(
@@ -296,17 +299,23 @@ class LLaDAModel(OwnNamesOnSave):
             attention_mask: Either a padding mask ``[B, L]``, true (or 1) at
                 valid positions, whose padded keys are not attended to; or a
                 structured mask ``[B, 1, L, L]``, true (or 1) where the query
-                may attend to the key, applied as given (every query must
-                allow at least one key; the model's ``predict`` builds it
-                from the state's structure and validity mask).
+                may attend to the key, applied as given. Every query must
+                allow at least one key: the model's ``predict`` builds the
+                mask from the state's structure and validity mask and adds
+                each query's own key; in a direct call, the output of a row
+                that allows none is unspecified (it is not refused). A
+                ``[B, L]`` mask is converted to booleans without a check of
+                its shape or values; a mask of another number of dimensions
+                is checked as a structured one.
             latents: Not accepted (the network reads tokens).
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
                 integers; ``None`` is ``0 .. L - 1`` (also with padding).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, or
-                the mask or the position ids have another shape (or the mask
-                other values).
+                a mask that is not 2-dimensional is not ``[B, 1, L, L]`` or
+                holds other values than 0 and 1, or the position ids have
+                another shape or dtype.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
