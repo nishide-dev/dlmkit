@@ -1,0 +1,61 @@
+{
+  "paper": "Arriola et al., Block Diffusion (ICLR 2025), arXiv:2503.09573v3, Table 4: test perplexities on OWT for models trained for 524B tokens",
+  "checkpoints": {
+    "bd3lm-owt-block-size4": {
+      "repository": "kuleshov-group/bd3lm-owt-block_size4",
+      "revision": "6c644588fb54b81052e5bb9f059408a16d6d63ec",
+      "model_sha256": "4b530d7c1b88973ab78b25fd47226141b5090ec3c245fff7f480c41e9bc549fd",
+      "block_size": 4,
+      "paper_perplexity": 20.73
+    },
+    "bd3lm-owt-block-size8": {
+      "repository": "kuleshov-group/bd3lm-owt-block_size8",
+      "revision": "a3a72f0c67993b60a53fd09e85374b777b409f98",
+      "model_sha256": "3e5ad9cca0e9f1562edcb4db1426d806d83a1faa25945f6e291395e673eca229",
+      "block_size": 8,
+      "paper_perplexity": 21.68
+    },
+    "bd3lm-owt-block-size16": {
+      "repository": "kuleshov-group/bd3lm-owt-block_size16",
+      "revision": "70129eacd09fe73158c81e46e9f4041d1c521ef6",
+      "model_sha256": "40e9a2a47cadaf500353e3c50c881b026507213e30bb28fa761e44f69b12c722",
+      "block_size": 16,
+      "paper_perplexity": 22.27
+    },
+    "bd3lm-owt-block-size1024-pretrain": {
+      "repository": "kuleshov-group/bd3lm-owt-block_size1024-pretrain",
+      "revision": "745abdce30b29e338dc50467422cf70a4e69cfd0",
+      "model_sha256": "fa47e59da8cc65a1ffc63abd8e403a629726f722b26da79439c35dae535cfcfc",
+      "block_size": 1024,
+      "paper_perplexity": null
+    }
+  },
+  "data": {
+    "repository": "Skylion007/openwebtext",
+    "revision": "79d93d786212f7344586290adb811d4ae6a1762c",
+    "config": "plain_text",
+    "shards": 80,
+    "validation_documents": 100000,
+    "tokenizer": "openai-community/gpt2",
+    "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "eos_token_id": 50256,
+    "sequence_length": 1024,
+    "documents_per_group": 1000
+  },
+  "estimator": {
+    "num_time_samples": 1,
+    "num_replicates": 1,
+    "t_min": 0.001,
+    "context_positions": [0],
+    "batch_size": 16,
+    "seed": 0,
+    "pilot_seed": 1,
+    "pilot_sequences": 256,
+    "subset_unit": 8192,
+    "max_relative_standard_error": 0.0033
+  },
+  "verdict": {
+    "consistent": 0.01,
+    "inconclusive": 0.03
+  }
+}

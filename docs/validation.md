@@ -1,6 +1,6 @@
 # Validation
 
-This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.1.4, where the opt-in real-weight tests were re-run through the new loading entry points (below) and nothing else was validated anew since 0.1.2, plus one later result obtained on 0.2.0 development code: the comparison of the published BD3-LM checkpoints with the publishers' network (below). The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
+This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.1.4, where the opt-in real-weight tests were re-run through the new loading entry points (below) and nothing else was validated anew since 0.1.2, plus two later results obtained on 0.2.0 development code: the comparison of the published BD3-LM checkpoints with the publishers' network, and their perplexity bounds against the paper's Table 4 on a subset of the validation split (both below). The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
 
 There are three kinds of evidence:
 
@@ -104,7 +104,44 @@ In every case DLMKit's logits were equal to the publishers' bit for bit: their f
 
 The repository holds summaries, not tensors: the argmax at every position, the largest logit of every position and 32 sampled coordinates. `tests/models/ports/test_published_bd3lm.py` asserts the argmax unconditionally and, at the summaries' coordinates (a subset of the logits, not the pre-registered criterion), that the largest difference stays within twice the one measured there in the re-run, case by case; it was 0 everywhere, so the bound is 0. The pre-registered criterion itself needs the publishers' full logits, which are not distributed: with them in `DLMKIT_BD3LM_PUBLISHER_LOGITS` (as `generate_bd3lm_references.py --full` writes them), the test re-runs it, asserting the argmax, a largest difference of at most `1e-4`, that each full-tensor difference stays within twice the one measured in the re-run (0), and that the logits have the publishers' bit patterns.
 
-Not verified for BD3-LMs: the GPU and bfloat16; other thread counts, CPU types and torch releases (the comparison ran with one thread on one CPU with AVX-512); inputs other than the twelve recorded; generation against the publishers' sampler (their draws come from global random states); the likelihoods of the paper's Table 4 (the block likelihood estimator is not implemented yet); the tokenizer (the checkpoints ship none; they use GPT-2's, section 5 of `docs/architecture.md`); the publishers' newer `owt-bd3lm-s*` repositories, which use another format and are not read.
+Not verified for BD3-LMs: the GPU and bfloat16; other thread counts, CPU types and torch releases (the comparison ran with one thread on one CPU with AVX-512); inputs other than the twelve recorded; generation against the publishers' sampler (their draws come from global random states); the pre-registered Table 4 comparison on the full validation split (a subset was compared, and the full split was evaluated only afterwards, without a pre-registered verdict, below), the agreement of the publishers' own evaluation code with these numbers (not run), and the generative perplexities of Table 7; the tokenizer (the checkpoints ship none; they use GPT-2's, section 5 of `docs/architecture.md`); the publishers' newer `owt-bd3lm-s*` repositories, which use another format and are not read.
+
+## BD3-LMs against the paper's Table 4 (a subset of the validation split)
+
+The perplexity bounds of the three fine-tuned OWT checkpoints were estimated with `masked_diffusion_nelbo(..., block_size=...)` (0.2.0 development; `docs/architecture.md`, section 7, "Likelihood bound") and compared with Table 4 of the paper (arXiv:2503.09573v3, "Test perplexities on OWT for models trained for 524B tokens": `L' = 16` ≤ 22.27, `L' = 8` ≤ 21.68, `L' = 4` ≤ 20.73). The protocol, the subset rule and the verdict thresholds were written down before any run whose numbers are reported here and were not changed afterwards; the script is `experiments/bd3lm_table4/run.py` with its `config.json`.
+
+**Protocol.** Data: the last 100,000 documents of the train split of `Skylion007/openwebtext` (revision `79d93d786212f7344586290adb811d4ae6a1762c`), as the paper's Suppl. C.1 and code define the validation split; each document encoded with GPT-2's tokenizer (`openai-community/gpt2` at `607a30d783dfa663caf39e06633721c8d4cfcd7e`) without special tokens and followed by `<|endoftext|>`; groups of 1,000 consecutive documents concatenated and cut into rows of 1,024 tokens, each group's remainder dropped, without BOS or EOS framing (the code's OWT evaluation configuration). This gives 110,259 rows. Subset: the first `N` rows; `N` was the smallest multiple of 8,192 for which a 256-row pilot's per-sequence spread predicted a relative standard error of at most 0.33% (the rule of the design; only the pilot's spread was read), which gave `N = 16,384`. The first 8,192 rows were also to be reported alongside; their standard error does not meet the 0.33% prerequisite and they are not the subset the rule selected, so they are shown below as a description, without a verdict. Estimator: position 0 of each row is context (clean, not scored; the code's `ignore_bos`), so 1,023 tokens are scored per row; one time per (row, block), `num_time_samples=1`, `num_replicates=1`, `t_min = 1e-3`, the checkpoint's block size; batches of 16 rows in order; one CUDA generator per checkpoint seeded with 0. The paper's estimator draws `t` uniformly on `[1e-3, 1]`, so its expectation is the library's truncated estimate divided by `1 − 1e-3`; the perplexity compared is `exp(truncated_nelbo / (1 − 1e-3))`. Precision: float32 weights and computation, TF32 off, one GPU (NVIDIA RTX 6000 Ada Generation; Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0). The standard error is the per-sequence spread over `sqrt(N)`, read as the relative standard error of the perplexity; the rows are contiguous, so it is not that of a random sample of the split. Verdict on the relative difference `d = PPL / target − 1`: `|d| ≤ 1%` consistent, `1% < |d| ≤ 3%` inconclusive, `|d| > 3%` not reproduced.
+
+**Results (pre-registered).**
+
+| Checkpoint | Rows | Table 4 | DLMKit | Rel. standard error | Rel. difference | Verdict |
+|---|---|---|---|---|---|---|
+| block size 4 | 16,384 | 20.73 | 20.998 | 0.37% | +1.29% | inconclusive |
+| block size 8 | 16,384 | 21.68 | 22.013 | 0.37% | +1.53% | inconclusive |
+| block size 16 | 16,384 | 22.27 | 22.616 | 0.39% | +1.55% | inconclusive |
+| block size 1024 (pretrain, no Table 4 row) | 16,384 | — | 24.277 | 1.43% | — | — |
+
+Descriptive, no verdict: the first 8,192 rows of the same runs (a prefix of the subset; its standard error is above 0.33%).
+
+| Checkpoint | Rows | Table 4 | DLMKit | Rel. standard error | Rel. difference | Would fall in |
+|---|---|---|---|---|---|---|
+| block size 4 | 8,192 | 20.73 | 20.859 | 0.51% | +0.62% | consistent |
+| block size 8 | 8,192 | 21.68 | 21.863 | 0.52% | +0.84% | consistent |
+| block size 16 | 8,192 | 22.27 | 22.547 | 0.55% | +1.24% | inconclusive |
+
+By the pre-registered rule, all three checkpoints are **inconclusive** on the primary subset (relative differences of +1.3% to +1.6%). The standard errors measured on the subset (0.37% to 0.39%) are above the 0.33% that the pilot's spread predicted (the pilot's per-sequence standard deviations were 0.417 to 0.421 nats, the subset's 0.477 to 0.498). Each checkpoint took about 12.6 minutes for 16,384 rows.
+
+**Added afterwards: the whole validation split.** After the pre-registered runs, to see whether the subset or the estimator explains the difference, the same script evaluated every row of the split (`--full-split`; same estimator, seed and precision; the code at a later commit that adds only this option). This run was not pre-registered and gives no verdict under the protocol.
+
+| Checkpoint | Rows | Table 4 | DLMKit | Rel. standard error | Rel. difference |
+|---|---|---|---|---|---|
+| block size 4 | 110,259 | 20.73 | 20.721 | 0.14% | −0.05% |
+| block size 8 | 110,259 | 21.68 | 21.663 | 0.14% | −0.08% |
+| block size 16 | 110,259 | 22.27 | 22.266 | 0.15% | −0.02% |
+
+On the full split DLMKit's values are within 0.08% of Table 4, inside one standard error. Each run took 83 to 86 minutes. The block-size-8 run's record marks the working tree as modified: only documents were uncommitted at the time, the code was that of the commit recorded. Within the primary subset, the second 8,192 rows give higher perplexities than the first (20.859 and 21.137 for block size 4, 21.863 and 22.163 for block size 8, 22.547 and 22.685 for block size 16). The subset's standard error treats its rows as independent draws from the split, which contiguous rows at the start of the split are not; on these numbers, the difference from Table 4 on the subset is better explained by which rows the subset holds than by the estimator. This reading is about these runs; it does not change the pre-registered verdicts.
+
+Not verified for this comparison: the publishers' own evaluation code on these rows (not run); the document order of the publishers' dataset loading script (the parquet files at the revision above were read); the publishers' grouping when their preprocessing ran with several processes (the grouping here is that of one process); their shuffled loader, their distributed evaluation and their low-discrepancy assignment of times across the cells of a batch (DLMKit draws an independent time per cell); bfloat16 and other GPUs; replicates with other seeds.
 
 ## Training, fine-tuning and integrations
 

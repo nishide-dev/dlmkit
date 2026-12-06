@@ -9,12 +9,15 @@ import torch
 from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.functional.block import block_ids, block_masked_nll
 from dlmkit.functional.masked import masked_nll
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
     HasMaskingSchedule,
+    check_capabilities,
     check_required_structure,
+    requires_structure,
     satisfies,
     unsatisfied,
 )
@@ -62,8 +65,11 @@ class LikelihoodBound:
             target token of the sequence, averaged over the replicates.
         tokens_per_sequence: ``[B]`` int64, the target tokens of each row.
         num_tokens: The target tokens of the batch.
-        num_time_samples: The strata (time draws) per replicate.
+        num_time_samples: The strata (time draws) per replicate (per
+            sequence, or per sequence and block with ``block_size``).
         t_min: The lower cut-off of the times (0 for the bound).
+        block_size: The block size of the block-diffusion bound, or ``None``
+            for the masked-diffusion bound over whole sequences.
     """
 
     value: float
@@ -75,6 +81,7 @@ class LikelihoodBound:
     num_tokens: int
     num_time_samples: int
     t_min: float
+    block_size: int | None = None
 
     @property
     def is_bound(self) -> bool:
@@ -108,13 +115,16 @@ class LikelihoodBound:
 
     def to_dict(self) -> dict[str, float | int]:
         """The scalars, for an evaluation record. With ``t_min > 0`` the
-        names say ``truncated`` and there is no perplexity bound."""
+        names say ``truncated`` and there is no perplexity bound. With a
+        block size, it is recorded as ``block_size``."""
         common = {
             "num_replicates": int(self.replicates.numel()),
             "num_time_samples": self.num_time_samples,
             "num_tokens": self.num_tokens,
             "t_min": self.t_min,
         }
+        if self.block_size is not None:
+            common["block_size"] = self.block_size
         if not self.is_bound:
             return {
                 "truncated_nelbo": self.value,
@@ -131,7 +141,30 @@ class LikelihoodBound:
         }
 
 
-def check_masked_bound(model: object) -> HasMaskingSchedule:
+_BLOCK_BOUND = type(
+    "the block-diffusion likelihood bound",
+    (),
+    {
+        "requires_network": (
+            "attention_structure",
+            "position_ids",
+            "positionwise_time",
+        ),
+        "requires_process": ("positionwise_time",),
+    },
+)()
+"""What the block-diffusion bound requires of the network and the process,
+declared as an objective declares it, for ``check_capabilities`` (it predicts
+on the two-stream input of ``BlockDiffusionObjective``)."""
+
+
+def _block_size(value: object) -> int | None:
+    return None if value is None else _positive_int("block_size", value)
+
+
+def check_masked_bound(
+    model: object, *, block_size: int | None = None
+) -> HasMaskingSchedule:
     """Check that :func:`masked_diffusion_nelbo` applies to ``model``.
 
     The bound's formula (``docs/discrete-diffusion.md``, 6.5 and 6.7) needs,
@@ -148,11 +181,19 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
     6. ``alpha(1) = 0`` exactly (float64): every token is masked at ``t = 1``,
        so the prior term of the all-mask prior is zero. Any positive value
        (``eps = 1e-13`` included) makes it infinite and is refused.
-    7. A current objective that requires no attention structure
-       (:func:`dlmkit.protocols.check_required_structure`): the estimator
-       predicts on states without one, so for a model whose objective reads
-       the predictions under one (block diffusion) it would bound another
-       model. A block-diffusion bound is not implemented yet.
+    7. Without ``block_size``: a current objective that requires no
+       attention structure (:func:`dlmkit.protocols.check_required_structure`):
+       the estimator then predicts on states without one, so for a model
+       whose objective reads the predictions under one (block diffusion) it
+       would bound another model; pass ``block_size`` for such a model. With
+       ``block_size``: a network that declares ``"attention_structure"``,
+       ``"position_ids"`` and ``"positionwise_time"`` and a process that
+       declares ``"positionwise_time"``
+       (:func:`dlmkit.protocols.check_capabilities`), as
+       ``BlockDiffusionObjective`` requires: the estimator predicts on its
+       two-stream input, one time per block. (Whether blocks smaller than
+       the sequence suit the model's objective depends on the length, and is
+       checked by :func:`masked_diffusion_nelbo`.)
 
     Not checked, and assumed: ``alpha`` is differentiable and decreasing on
     ``[0, 1]`` with ``alpha_prime`` its derivative (it cannot be verified
@@ -163,12 +204,19 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
     presets. Refused: uniform and Gaussian diffusion, ELF, log-score
     parameterizations (SEDD), and the MDLM preset's ``eps = 1e-3``.
 
+    Args:
+        model: The model.
+        block_size: The block size of the block-diffusion bound, or ``None``.
+
     Returns:
         The process.
 
     Raises:
         IncompatibleComponentsError: Naming the first violated assumption.
+        TypeError: If ``block_size`` is not an integer.
+        ValueError: If ``block_size`` is below 1.
     """
+    block_size = _block_size(block_size)
     process = getattr(model, "process", None)
     if not satisfies(process, HasMaskingSchedule):
         missing = "; ".join(unsatisfied(process, HasMaskingSchedule))
@@ -218,7 +266,17 @@ def check_masked_bound(model: object) -> HasMaskingSchedule:
             "time can be evaluated under LogLinearInterpolatingSchedule(eps=0.0), "
             "by swapping the process"
         )
-    check_required_structure("the masked-diffusion likelihood bound", model)
+    if block_size is None:
+        check_required_structure(
+            "the masked-diffusion likelihood bound without a block_size (with "
+            "block_size it is the block-diffusion bound, which builds the "
+            "structure)",
+            model,
+        )
+    else:
+        check_capabilities(
+            _BLOCK_BOUND, network=getattr(model, "network", None), process=process
+        )
     return process
 
 
@@ -264,8 +322,10 @@ def masked_diffusion_nelbo(
     num_replicates: int = 4,
     generator: torch.Generator,
     t_min: float = 0.0,
+    block_size: int | None = None,
 ) -> LikelihoodBound:
-    """Estimate the negative evidence lower bound of masked diffusion.
+    """Estimate the negative evidence lower bound of masked diffusion, over
+    whole sequences or, with ``block_size``, of block diffusion.
 
     For absorbing diffusion with ``alpha(0) = 1`` and ``alpha(1) = 0``
     (:func:`check_masked_bound`), the continuous-time bound on ``-log p(x_0)``
@@ -278,6 +338,38 @@ def masked_diffusion_nelbo(
     with no prior term. With a ``target_mask``, the context positions (valid,
     not targets) are kept clean and are not scored: the result bounds
     ``-log p(targets | context)``, the form of prompt-completion training.
+
+    Block diffusion. With ``block_size = L'`` (Arriola et al., 2025,
+    arXiv:2503.09573, eqs. 4, 6 and 8), the sequence is split into blocks of
+    ``L'`` positions aligned to position 0, and ``-log p(x_0) = -sum_b log
+    p(x^b | x^{<b})`` is bounded by the sum of the blocks' bounds,
+
+        NELBO_BD(x_0) = sum_b int_0^1 -alpha'(t) / (1 - alpha(t))
+            E_{x_t^b ~ q} [ sum_{masked i in b} -log p(x_0^i | x_t^b, x^{<b}) ] dt,
+
+    over the full time range, each block with its own time. The prediction
+    is that of ``BlockDiffusionObjective``: one forward pass over its
+    two-stream input ``x_t (+) x_0`` (the structure of Suppl. B.6, both
+    halves at the positions ``0 .. L - 1``, the clean half at time 0), the
+    noisy half's predictions read. Padding and context are as above (blocks do not
+    move: padding is not attended to, a context position is clean in the noisy
+    half), except that all of a row's context must lie in or before the row's first
+    scored block: a context position in a later block is refused, since an earlier
+    block's predictions do not see it and the estimate would not bound ``-log
+    p(targets | context)``. The bound is that of the block structure given by
+    ``block_size``: it is not compared with the block size of the model's objective,
+    and a value computed with another block size (or structure) than the model was
+    trained with is not validated as that model's likelihood. The model must satisfy
+    :func:`check_masked_bound` with the block size, and ``L`` must be a whole number
+    of blocks; blocks smaller than ``L`` also need a model whose current objective
+    requires the attention structure (``BlockDiffusionObjective``), as
+    ``BlockDiffusionSampler`` does: a network that is not declared to have been
+    trained under block-causal attention would be bounded on predictions it was not
+    trained to make. With one block (``block_size = L``) the estimate is the
+    masked-diffusion estimate of a model whose objective requires no structure, bit
+    for bit on the CPU when the network's output on the noisy half does not depend
+    on the clean half, the explicit positions or a time constant over the row (DDiT
+    without time conditioning, in eval mode: tested).
 
     Estimator. ``R = num_replicates`` independent replicates, each a
     stratified estimate over ``K = num_time_samples`` strata of the time: for
@@ -292,7 +384,15 @@ def masked_diffusion_nelbo(
     mean of the replicates and ``standard_error`` their standard deviation
     over ``sqrt(R)``. Random numbers come from ``generator``, for each
     replicate in this order: the ``[K, B]`` offsets ``v``, then the masking
-    of each stratum in turn.
+    of each stratum in turn. With ``block_size``, each (sequence, block)
+    cell is stratified alike and independently: the offsets are ``[K, B, L /
+    L']``, stratum ``k`` gives every cell its own time in the same stratum,
+    each position takes its block's time, the masking of the stratum is one
+    call of the process at that time per position, and each block's masked
+    negative log-likelihood is weighted by its own time's weight. (The
+    paper's evaluation, Suppl. C.4, draws one time per cell with the strata
+    spread over the cells of a batch instead; both are unbiased for the same
+    integral.)
 
     Heavy tail. With ``alpha(t) = 1 - t`` a target is masked with probability
     ``t`` and then weighted by ``1 / t`` (any schedule with a finite
@@ -334,24 +434,54 @@ def masked_diffusion_nelbo(
             ``input_ids`` (index included).
         t_min: The lower cut-off of the times, in ``[0, 1)``; not the bound
             unless 0.
+        block_size: Positions per block for the block-diffusion bound (at
+            least 1, dividing ``L``); ``None`` (the default) for the
+            masked-diffusion bound over whole sequences.
 
     Raises:
-        IncompatibleComponentsError: If the bound does not apply to the model.
-        ValueError: For counts below 1, a ``t_min`` outside ``[0, 1)``, masks
+        IncompatibleComponentsError: If the bound does not apply to the model
+            (with or without the block size), including blocks smaller than
+            ``L`` for a model whose objective requires no attention
+            structure.
+        ValueError: For counts or a block size below 1, a ``t_min`` outside
+            ``[0, 1)``, a length that is not a whole number of blocks, a
+            context position in a later block than a scored one, masks
             of another shape, a row without a target token (all padding or
             all context; leave such rows out), a valid position holding the
             mask token, or a generator on another device.
-        TypeError: For counts that are not integers.
+        TypeError: For counts or a block size that are not integers.
+
+    Every check is made before any random number is drawn or the model is
+    called, in each call (the task ``MaskedLikelihoodBound`` calls it once
+    per batch, so it refuses at the batch that holds the offending example).
     """
     from dlmkit.samplers.base import same_device
 
-    process = check_masked_bound(model)
+    block_size = _block_size(block_size)
+    process = check_masked_bound(model, block_size=block_size)
     num_time_samples = _positive_int("num_time_samples", num_time_samples)
     num_replicates = _positive_int("num_replicates", num_replicates)
     if not 0.0 <= float(t_min) < 1.0:
         raise ValueError(f"t_min must be in [0, 1), got {t_min!r}")
     if input_ids.dim() != 2:
         raise ValueError(f"input_ids must be [B, L], got {tuple(input_ids.shape)}")
+    batch, length = input_ids.shape
+    # The time cells: one per sequence, or one per sequence and block.
+    cells: tuple[int, ...] = (batch,)
+    if block_size is not None:
+        cells = (batch, block_ids(length, block_size).shape[0] // block_size)
+        if block_size < length and not requires_structure(model):
+            name = type(getattr(model, "objective", None)).__name__
+            raise IncompatibleComponentsError(
+                f"the model's objective {name} requires no attention structure, so "
+                "its network is not declared to have been trained under "
+                f"block-causal attention, and blocks of block_size {block_size} in "
+                f"sequences of {length} positions would bound predictions it was "
+                f"not trained to make. Use one block (block_size {length}) or "
+                "block_size None; or, if the network was trained under blocks, "
+                "swap in an objective that requires the structure "
+                "(model.swap(objective=BlockDiffusionObjective(block_size)))"
+            )
     if not same_device(generator.device, input_ids.device):
         raise ValueError(
             f"the generator is on {generator.device}, the tokens on {input_ids.device}"
@@ -375,12 +505,13 @@ def masked_diffusion_nelbo(
             "leave them out"
         )
     num_tokens = int(tokens_per_sequence.sum())
+    if block_size is not None:
+        _check_later_context(context, target, block_size)
     if bool((valid & (input_ids == process.mask_token_id)).any()):
         raise ValueError("input_ids holds the mask token at a valid position")
     bound_model = cast(_BoundModel, model)
     schedule = process.schedule
     corrupt = cast(GenerativeProcess, process).corrupt
-    batch = input_ids.shape[0]
     low = float(t_min)
     values = torch.zeros(num_replicates, batch, dtype=torch.float64)
     modules = [] if not isinstance(model, torch.nn.Module) else list(model.modules())
@@ -392,13 +523,26 @@ def masked_diffusion_nelbo(
             for r in range(num_replicates):
                 offsets = torch.rand(
                     num_time_samples,
-                    batch,
+                    *cells,
                     dtype=torch.float64,
                     device=input_ids.device,
                     generator=generator,
                 )
                 for k in range(num_time_samples):
                     t = stratified_times(offsets[k], k, num_time_samples, low)
+                    if block_size is not None:
+                        contribution = _block_contribution(
+                            bound_model,
+                            input_ids,
+                            valid,
+                            context,
+                            target,
+                            t,
+                            block_size,
+                            generator,
+                        )
+                        values[r] += contribution * ((1 - low) / num_time_samples)
+                        continue
                     state = corrupt(
                         input_ids, t, attention_mask=valid, generator=generator
                     ).state
@@ -437,4 +581,68 @@ def masked_diffusion_nelbo(
         num_tokens=num_tokens,
         num_time_samples=num_time_samples,
         t_min=low,
+        block_size=block_size,
     )
+
+
+def _check_later_context(context: Tensor, target: Tensor, block_size: int) -> None:
+    """Refuse a context position in a later block than a scored position of
+    its row: a block's predictions see only that block and the ones before
+    it, so the estimate would not condition on the later context, and would
+    not bound the conditional likelihood that the target mask asks for."""
+    length = target.shape[1]
+    block = torch.arange(length, device=target.device) // block_size
+    first_scored = torch.where(target, block, length).amin(dim=-1)  # [B]
+    later = context & (block[None] > first_scored[:, None])
+    if bool(later.any()):
+        row, position = (int(v) for v in later.nonzero()[0])
+        raise ValueError(
+            f"row {row} has context position {position} in a later block than its "
+            f"scored position(s) in block {int(first_scored[row])}: the predictions "
+            "of a block see only that block and the ones before it, so the "
+            "estimate cannot condition on context placed later, and would not "
+            "bound -log p(targets | context). Put context only in a row's first "
+            "scored block or before it"
+        )
+
+
+def _block_contribution(
+    model: _BoundModel,
+    input_ids: Tensor,
+    valid: Tensor,
+    context: Tensor,
+    target: Tensor,
+    t_blocks: Tensor,
+    block_size: int,
+    generator: torch.Generator,
+) -> Tensor:
+    """One stratum of the block-diffusion bound: each block masked at its own
+    time ``t_blocks`` (``[B, L / L']``), the context restored, every block
+    predicted in one pass over the two-stream input, and each block's masked,
+    scored negative log-likelihood weighted by its time's weight; summed per
+    row, ``[B]`` float64 on the CPU."""
+    from dlmkit.objectives.block_diffusion import _two_stream_state
+
+    process = cast(HasMaskingSchedule, model.process)
+    schedule = process.schedule
+    t = t_blocks.repeat_interleave(block_size, dim=1)
+    corrupted = model.process.corrupt(
+        input_ids, t, attention_mask=valid, generator=generator
+    ).state
+    xt = corrupted.x
+    if bool(context.any()):
+        xt = torch.where(context, input_ids, xt)
+    state = _two_stream_state(xt, input_ids, t, corrupted.attention_mask, block_size)
+    log_probs = model.predict(state).log_probs
+    if log_probs is None:
+        raise IncompatibleComponentsError("the prediction has no log_probs")
+    nll = block_masked_nll(
+        log_probs[:, : input_ids.shape[1]],
+        input_ids,
+        xt,
+        process.mask_token_id,
+        block_size,
+        target,
+    )
+    weight = -schedule.alpha_prime(t_blocks) / schedule.one_minus_alpha(t_blocks)
+    return (weight * nll).sum(dim=1).to(device="cpu", dtype=torch.float64)

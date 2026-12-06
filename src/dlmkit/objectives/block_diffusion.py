@@ -103,7 +103,11 @@ class BlockDiffusionObjective(Objective):
       eps)`` times the integral over ``[eps, 1]``, and leaves out the part
       of the integral over ``[0, eps)`` (about ``eps`` times the integrand
       near 0, each token's negative log-likelihood given the others in its
-      block and the earlier blocks).
+      block and the earlier blocks). With context positions in a later block
+      than the row's first scored block, the earlier blocks do not see that
+      context (each attends to its own and the earlier blocks only): the loss then
+      leaves it out of the conditioning, and does not estimate a bound of
+      ``-log p(targets | context)`` with all the context.
     - A clipped range (``ClippedUniformTimeSampler(beta, omega)``): the
       times are drawn only in ``[beta, omega]``, with the weight of the
       schedule at the drawn time. Times are mask rates only for the linear
@@ -321,19 +325,7 @@ class BlockDiffusionObjective(Objective):
             xt = self._resample(
                 model, x0, t, xt, attention_mask, target_mask, eligible, generator
             )
-        two_stream = DiffusionState(
-            x=torch.cat([xt, x0], dim=1),
-            t=torch.cat([t, torch.zeros_like(t)], dim=1),
-            attention_mask=(
-                None
-                if attention_mask is None
-                else torch.cat([attention_mask, attention_mask], dim=1)
-            ),
-            attention_structure=block_diffusion_structure(
-                length, self.block_size, device=x0.device
-            ),
-            position_ids=two_stream_position_ids(length, device=x0.device),
-        )
+        two_stream = _two_stream_state(xt, x0, t, attention_mask, self.block_size)
         log_probs = model.predict(two_stream).log_probs
         assert log_probs is not None  # `requires_prediction`; predict checks it
         block_nll = block_masked_nll(
@@ -402,6 +394,36 @@ class BlockDiffusionObjective(Objective):
             f"{_MAX_RESAMPLE_ROUNDS} rounds of resampling left blocks outside "
             f"[{sampler.low}, {sampler.high}]"
         )
+
+
+def _two_stream_state(
+    xt: Tensor,
+    x0: Tensor,
+    t: Tensor,
+    attention_mask: Tensor | None,
+    block_size: int,
+) -> DiffusionState:
+    """The two-stream state ``x_t (+) x`` that predicts every block given the
+    clean earlier blocks in one forward pass (the objective's and the block
+    likelihood bound's): ``[B, 2L]`` tokens, the time ``t`` (``[B, L]``, one
+    per position) on the noisy half and 0 on the clean half, the padding
+    mask repeated for both halves, ``block_diffusion_structure`` and both
+    halves at the positions ``0 .. L - 1``. The predictions of the noisy half
+    are the first ``L`` positions of the output."""
+    length = x0.shape[1]
+    return DiffusionState(
+        x=torch.cat([xt, x0], dim=1),
+        t=torch.cat([t, torch.zeros_like(t)], dim=1),
+        attention_mask=(
+            None
+            if attention_mask is None
+            else torch.cat([attention_mask, attention_mask], dim=1)
+        ),
+        attention_structure=block_diffusion_structure(
+            length, block_size, device=x0.device
+        ),
+        position_ids=two_stream_position_ids(length, device=x0.device),
+    )
 
 
 def clipped_range_variance(
