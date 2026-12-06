@@ -374,7 +374,14 @@ def test_the_preset_is_the_released_layout() -> None:
         "schedule": {"type": "log_linear", "eps": 0.0},
     }
     assert objective["block_size"] == 4
-    assert config.sampler is None
+    assert config.sampler == {
+        "type": "block_diffusion",
+        "block_size": 4,
+        "reveal": "first_hitting",
+        "time_grid": None,
+        "top_p": None,
+        "sampling_dtype": "float64",
+    }
 
 
 # --- the clipping variance ------------------------------------------------------------

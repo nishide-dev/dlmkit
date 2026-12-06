@@ -156,6 +156,7 @@ _BUILTIN_NAMES = {
     (_SAMPLER, "elf"): "dlmkit.samplers",
     (_SAMPLER, "llada"): "dlmkit.samplers",
     (_SAMPLER, "dream"): "dlmkit.samplers",
+    (_SAMPLER, "block_diffusion"): "dlmkit.samplers",
 }
 """The built-in names, by kind, each with the subpackage whose import
 registers it."""

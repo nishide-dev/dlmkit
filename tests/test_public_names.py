@@ -162,6 +162,8 @@ PUBLIC = {
     "dlmkit.samplers": {
         "AnalyticScoreSampler",
         "AnalyticScoreScheduler",
+        "BlockDiffusionSampler",
+        "BlockDiffusionScheduler",
         "Canvas",
         "ConfidenceUnmaskingSampler",
         "ConfidenceUnmaskingScheduler",
