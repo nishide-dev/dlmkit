@@ -25,6 +25,8 @@ DLMKit does not distribute weights. `DiffusionLanguageModel.from_pretrained`, `l
 | `kuleshov-group/mdlm-owt`, `kuleshov-group/sedd-noeos-owt` | Apache-2.0 (model cards) | The Apache-2.0 conditions when redistributing |
 | `louaaron/sedd-small` | None stated in the weights repository; the publisher's code repository (`louaaron/Score-Entropy-Discrete-Diffusion`) is MIT | Check the terms with the publisher |
 | `embedded-language-flows/ELF-B-owt-torch` | None stated in the weights repository; the publisher's code repository (`lillian039/ELF`) is MIT | Check the terms with the publisher |
+| `kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16`, `_size1024-pretrain` | Apache-2.0 (the `license` field of each model card at the pinned revision) | The Apache-2.0 conditions when redistributing |
+| `openai-community/gpt2` (the tokenizer of the BD3-LM checkpoints, which ship none) | MIT (the `license` field of the model card) | Keep the licence notice when redistributing |
 | `google-t5/t5-small` (ELF-B's encoder) | Apache-2.0 (model card) | The Apache-2.0 conditions when redistributing |
 | `openai-community/gpt2-large` (the pinned scorer) | Modified MIT License (OpenAI) | Keep the licence notice when redistributing |
 

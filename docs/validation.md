@@ -5,7 +5,7 @@ This page summarises how DLMKit is checked: what was compared with what, on whic
 There are three kinds of evidence:
 
 1. **Agreement with an earlier implementation.** The methods were first implemented in an earlier code base (its version 0.5.0), where they were validated by loading published weights, comparing with the publishers' outputs and training runs. Its outputs on fixed inputs are recorded in `tests/golden/`, and DLMKit is compared with them, so those conclusions carry over.
-2. **Agreement with the publishers' networks and generation routines**, for the ports of published models (LLaDA, Dream, DiffuCoder, Nemotron-Labs-Diffusion).
+2. **Agreement with the publishers' networks and generation routines**, for the ports of published models (LLaDA, Dream, DiffuCoder, Nemotron-Labs-Diffusion) and the published BD3-LM checkpoints.
 3. **Validation by use**: training and fine-tuning runs at real size, compared with earlier runs or published numbers.
 
 ## How agreement is judged
@@ -52,6 +52,25 @@ The generation configurations cover the routines' defaults, temperature 0 and po
 **Nemotron-Labs-Diffusion, 8B Instruct (network only).** On four short recorded inputs, in float32 on the CPU with one thread: the diffusion-mode network call and `Ministral3ForCausalLM` from `load_published_causal_lm` give the publisher's logits bit for bit, and so does the publisher's block call computed with transformers' cache on the port's backbone. The one-pass structured mask gives the same argmax at every position, with differences of at most 5.36e-6 on 32 fixed coordinates. The bfloat16 comparison on a GPU has not been run (there is no reference file), and the other five Nemotron-Labs-Diffusion models are unverified.
 
 These tests (marker `published_ports`, weights from `DLMKIT_PORT_WEIGHTS`) are in `tests/models/ports/`, with the scripts that generate the references. They are opt-in and run locally, not in CI.
+
+### BD3-LMs (0.2.0 development): agreement not met at the fixed criterion
+
+The four published OWT checkpoints of BD3-LMs (`kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16` and `_size1024-pretrain`) were read with `DiffusionLanguageModel.from_pretrained` and compared with the publishers' own network. The weights were taken at full commit revisions, and each `model.safetensors` (678,522,896 bytes) matched the Hub's LFS SHA-256. The references were recorded with `tests/models/ports/generate_bd3lm_references.py` in an isolated, offline environment with transformers 4.49.0 (the version in the published `config.json`) and torch 2.15.0, in float32 on the CPU with one thread (AVX-512). The publishers' network was read with `attn_backend="sdpa"`, which their sampling call requires; their training call then builds the same two-stream mask as a dense tensor. DLMKit side: Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0, float32 on the CPU with one thread.
+
+Inputs, at time 0 (the networks do not read the time): their training call on one sequence of the context length (1024 tokens, half of them masked) followed by the clean sequence, against DLMKit's two-stream input of `BlockDiffusionObjective` (the pretrained model of one block: their call on the noised sequence alone, against the noised half of DLMKit's two-stream input); and their sampling call without a cache on a clean prefix followed by a half-masked block, at two lengths, against the call of `BlockDiffusionSampler` (the block-causal structure).
+
+The criterion was fixed before the comparison: the same argmax at every position, and a largest absolute difference of the logits of at most `1e-4`. A bitwise agreement was not expected: the publishers' network projects the two halves in separate calls and attends through a dense mask built otherwise, and their sampling call slices a larger mask, so the matrix products are arranged differently. Results (the largest difference over every element of the logits, from a comparison made when the references were recorded; the opt-in test reads the largest logit of every position and 32 sampled coordinates):
+
+| Checkpoint | Training call (1 × 1024 × 50258) | Sampling call, short | Sampling call, 256 positions | Criterion |
+|---|---|---|---|---|
+| block size 4 | argmax identical; 6.95e-4 | argmax identical; 1.05e-5 (8 positions) | argmax identical; 9.73e-5 | Not met (training call) |
+| block size 8 | argmax identical; 3.07e-4 | argmax identical; 2.29e-5 (16 positions) | argmax identical; 5.51e-5 | Not met (training call) |
+| block size 16 | argmax identical; 4.20e-5 | argmax identical; 2.55e-5 (32 positions) | argmax identical; 4.14e-4 | Not met (sampling call) |
+| block size 1024 (pretrain) | argmax identical; 5.10e-5 | argmax identical; 2.85e-5 (1024 positions) | argmax identical; 1.14e-4 (1024 positions) | Not met (sampling call) |
+
+The argmax agreed at every position of every case; the largest differences exceeded `1e-4` in one case of each checkpoint, so no BD3-LM checkpoint is marked output-validated (`KnownCheckpoint.validated` is False, and `checkpoint_origin.verified` stays False). The logits reach magnitudes of 16 to 57. For scale, DLMKit's network was also run in float64 on the same inputs: the largest difference of DLMKit's float32 logits from its float64 ones was 1.2e-5 to 6.1e-4 across the cases, and of the publishers' float32 logits from DLMKit's float64 ones 1.3e-5 to 6.4e-4 (with four threads; the publishers' code does not run in float64, so the float64 comparison of the two networks was not made). The differences are of the size of float32 rounding across the 12 blocks; whether they come from rounding alone is not established by these runs. The opt-in test `tests/models/ports/test_published_bd3lm.py` asserts the criterion at the recorded coordinates and marks the three checkpoints that do not meet it there as expected failures (strict); the pretrained model meets it at those coordinates but not over the full tensors.
+
+Not verified for BD3-LMs: the GPU and bfloat16; generation against the publishers' sampler (their draws come from global random states); the likelihoods of the paper's Table 4 (the block likelihood estimator is not implemented yet); the tokenizer (the checkpoints ship none; they use GPT-2's, section 5 of `docs/architecture.md`); the publishers' newer `owt-bd3lm-s*` repositories, which use another format and are not read.
 
 ### Re-run through the 0.1.4 entry points
 
