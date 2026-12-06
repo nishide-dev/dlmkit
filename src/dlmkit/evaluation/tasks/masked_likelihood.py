@@ -31,7 +31,10 @@ class MaskedLikelihoodBound(ModelScoringTask):
     the same length (True at the positions to score; the others are context,
     kept clean and not scored, which bounds ``-log p(targets | context)``).
     The runner passes batches; each batch is padded on the right with
-    ``pad_token_id`` (not attended to, not scored).
+    ``pad_token_id`` (not attended to, not scored). With ``block_size``, the
+    estimate is the block-diffusion bound (``masked_diffusion_nelbo(...,
+    block_size=...)``), and each batch is padded to a whole number of blocks
+    (the blocks start at position 0, so right padding does not move them).
 
     Metrics: ``nelbo`` (nats per target token over all examples),
     ``nelbo_standard_error`` (from the ``num_replicates`` independent
@@ -57,11 +60,14 @@ class MaskedLikelihoodBound(ModelScoringTask):
         pad_token_id: The id written at padded positions (any token of the
             vocabulary other than the mask).
         t_min: The time cut-off of the estimator (0, the bound, by default).
+        block_size: Positions per block for the block-diffusion bound, or
+            ``None`` (the default) for the bound over whole sequences.
 
     Raises:
         ValueError: For an empty sequence, a mask of another length, a mask
-            with no target, or invalid counts.
-        TypeError: For ids that are not integers.
+            with no target, invalid counts or a block size below 1.
+        TypeError: For ids that are not integers, or a block size that is not
+            an integer.
     """
 
     def __init__(
@@ -73,6 +79,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
         num_replicates: int = 4,
         pad_token_id: int = 0,
         t_min: float = 0.0,
+        block_size: int | None = None,
     ) -> None:
         rows = [_ids(f"sequence {i}", s) for i, s in enumerate(sequences)]
         if any(not row for row in rows):
@@ -101,6 +108,12 @@ class MaskedLikelihoodBound(ModelScoringTask):
         self.num_replicates = num_replicates
         self.pad_token_id = operator.index(pad_token_id)
         self.t_min = float(t_min)
+        if block_size is not None:
+            if isinstance(block_size, bool) or not isinstance(block_size, int):
+                raise TypeError(f"block_size must be an integer, got {block_size!r}")
+            if block_size < 1:
+                raise ValueError(f"block_size must be at least 1, got {block_size}")
+        self.block_size = block_size
 
     def examples(self) -> list[dict[str, Any]]:
         masks = self.target_masks or [None] * len(self.sequences)
@@ -117,6 +130,8 @@ class MaskedLikelihoodBound(ModelScoringTask):
         generator: torch.Generator,
     ) -> TaskScores:
         length = max(len(e["input_ids"]) for e in examples)
+        if self.block_size is not None:
+            length = -(-length // self.block_size) * self.block_size
         device = generator.device
         ids = torch.full((len(examples), length), self.pad_token_id, device=device)
         valid = torch.zeros(len(examples), length, dtype=torch.bool, device=device)
@@ -138,6 +153,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
             num_replicates=self.num_replicates,
             generator=generator,
             t_min=self.t_min,
+            block_size=self.block_size,
         )
         name = "nelbo" if self.t_min == 0.0 else "truncated_nelbo"
         rows = [
@@ -188,5 +204,6 @@ class MaskedLikelihoodBound(ModelScoringTask):
             "num_replicates": self.num_replicates,
             "pad_token_id": self.pad_token_id,
             "t_min": self.t_min,
+            "block_size": self.block_size,
             "with_target_masks": self.target_masks is not None,
         }
