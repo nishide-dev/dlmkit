@@ -202,6 +202,10 @@ def evaluate_command(args: argparse.Namespace) -> None:
     out = Path(args.output)
     if args.pilot:
         count, seed, kind = settings["pilot_sequences"], settings["pilot_seed"], "pilot"
+    elif args.full_split:
+        # Added after the pre-registered runs, to look into their outcome: the
+        # whole validation split, with the main seed.
+        count, seed, kind = _load_rows(out).shape[0], settings["seed"], "full"
     else:
         sizing = json.loads((out / "sizing.json").read_text())
         count, seed, kind = sizing["sequences"], settings["seed"], "main"
@@ -378,7 +382,13 @@ def main() -> None:
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("--checkpoint", required=True, choices=CONFIG["checkpoints"])
     evaluate.add_argument("--weights", help="a directory with one copy per name")
-    evaluate.add_argument("--pilot", action="store_true")
+    mode = evaluate.add_mutually_exclusive_group()
+    mode.add_argument("--pilot", action="store_true")
+    mode.add_argument(
+        "--full-split",
+        action="store_true",
+        help="every row of the split (an addition, not the pre-registered run)",
+    )
     commands.add_parser("size")
     commands.add_parser("summarize")
     args = parser.parse_args()
