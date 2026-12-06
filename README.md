@@ -172,8 +172,9 @@ model = DiffusionLanguageModel.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
 )
 # The format, the commit read, the known checkpoint those files belong to (if
-# any), whether its outputs were compared with the publisher's, and how the
-# method (the preset) was chosen.
+# any), whether it is output-validated (compared with the publisher's and
+# meeting the comparison's criterion), and how the method (the preset) was
+# chosen.
 print(model.checkpoint_origin)
 ```
 
