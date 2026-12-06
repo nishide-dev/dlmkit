@@ -95,6 +95,22 @@ def test_a_reloaded_adapter_gives_the_same_losses_and_samples(tmp_path: Path) ->
     )
 
 
+def test_the_peft_wrapper_generates_through_the_composed_model(
+    tmp_path: Path,
+) -> None:
+    # PEFT's wrapper hands `generate` to the wrapped model with the adapters
+    # in place, so it samples as the sampler does on the wrapper.
+    model = trained_adapter(tmp_path)
+    sampler = MaskedAncestralSampler(LinearTimeGrid(num_steps=4))
+    out = model.generate(
+        sampler=sampler,
+        batch_size=3,
+        seq_len=10,
+        generator=torch.Generator().manual_seed(4),
+    )
+    assert torch.equal(out.tokens, sample(model))
+
+
 def test_merge_and_unload_gives_a_composed_model_that_saves(tmp_path: Path) -> None:
     model = trained_adapter(tmp_path)
     expected = loss(model)

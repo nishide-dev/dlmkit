@@ -4,7 +4,7 @@ import inspect
 import math
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 import torch
 from torch import Tensor, nn
@@ -42,6 +42,10 @@ from .configuration_diffusion_language_model import (
     COMPONENTS,
     DiffusionLanguageModelConfig,
 )
+
+if TYPE_CHECKING:
+    from dlmkit.samplers.base import Sampler, SamplerOutput
+    from dlmkit.samplers.steps import StepSampler
 
 _KINDS: dict[str, type] = {
     "process": GenerativeProcess,
@@ -740,6 +744,68 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                     "`provides` but returned a prediction without it"
                 )
         return prediction
+
+    def generate(
+        self,
+        *,
+        sampler: "Sampler | StepSampler | None" = None,
+        batch_size: int | None = None,
+        seq_len: int | None = None,
+        prompt_ids: Tensor | None = None,
+        prompt_mask: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+        device: torch.device | str | None = None,
+    ) -> "SamplerOutput":
+        """Generate with ``sampler``, or with the model's default sampler.
+
+        Only a shortcut: it calls ``sampler.sample(self, ...)`` with the
+        other arguments as given, and returns its output unchanged. Without
+        ``sampler`` the sampler is ``dlmkit.samplers.default_sampler(self)``,
+        built from ``config.sampler``. The sampler checks the arguments and
+        the model, draws every random number from ``generator`` and restores
+        the training modes, exactly as when it is called directly; the
+        sampling itself stays outside the model.
+
+        The arguments are those of :meth:`dlmkit.samplers.Sampler.sample`
+        (keywords only), not those of transformers' ``GenerationMixin.generate``:
+        ``max_new_tokens``, ``do_sample`` and the like are not taken (Python
+        raises ``TypeError``). The length is ``seq_len``, the full length of
+        each sequence prompt included.
+
+        Args:
+            sampler: The sampler to use: a ``Sampler``, or anything with its
+                ``sample`` call (``StepSampler``); ``None`` builds the default
+                sampler anew on each call.
+            batch_size, seq_len, prompt_ids, prompt_mask, attention_mask,
+                generator, device: Passed to ``sampler.sample``.
+
+        Returns:
+            The sampler's output (:class:`dlmkit.samplers.SamplerOutput`).
+
+        Raises:
+            ValueError: If ``sampler`` is None and the configuration names no
+                sampler; and whatever the sampler raises for its arguments.
+            dlmkit.registry.ComponentConfigError: If the configuration's
+                sampler cannot be built.
+            IncompatibleComponentsError: If the sampler cannot sample this
+                model.
+        """
+        # Imported here: the samplers are not needed to build or train a model.
+        from dlmkit.samplers.base import default_sampler
+
+        if sampler is None:
+            sampler = default_sampler(self)
+        return sampler.sample(
+            self,
+            batch_size=batch_size,
+            seq_len=seq_len,
+            prompt_ids=prompt_ids,
+            prompt_mask=prompt_mask,
+            attention_mask=attention_mask,
+            generator=generator,
+            device=device,
+        )
 
     def forward(
         self,
