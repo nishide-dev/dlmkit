@@ -66,7 +66,10 @@ class StepScheduler(Protocol):
       own number of steps.
     - ``timesteps``: the times the loop steps through, one per model call,
       non-increasing (``t = 1`` is noise, ``t = 0`` data; a second-order
-      scheduler such as Heun's repeats a time).
+      scheduler such as Heun's repeats a time). A scheduler that generates
+      block by block (``BlockDiffusionScheduler``) has nominal entries that
+      start again at each block, non-increasing only within a block; the
+      loop iterates over the entries and does not rely on their order.
     - ``step(model_output, timestep, sample, *, generator=None,
       return_dict=True)``: the next state from the model's output at
       ``timestep``; with ``return_dict`` an object with ``prev_sample``,
