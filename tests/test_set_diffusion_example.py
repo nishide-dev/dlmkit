@@ -31,7 +31,7 @@ from torch import Tensor, nn
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_diffusion_structure, two_stream_position_ids
 from dlmkit.models import DiffusionLanguageModel, bd3lm_config, llada_config
-from dlmkit.objectives import BlockDiffusionObjective
+from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import to_config
@@ -102,6 +102,9 @@ class Oracle:
         self.representation = None
         self.parameterization = SUBSParameterization()
         self.network = _OracleNetwork()
+        # The objective that trains predictions under a set-causal structure,
+        # which the sampler requires of the model.
+        self.objective = SetDiffusionObjective(1.0)
         self.states: list[DiffusionState] = []
 
     def predict(self, state: DiffusionState) -> Prediction:
@@ -779,3 +782,24 @@ def test_what_the_sampler_cannot_sample_is_refused() -> None:
             attention_mask=torch.tensor([[False, True]]),
             seq_len=LENGTH,
         )
+
+
+def test_a_model_whose_objective_needs_no_structure_is_refused() -> None:
+    # An MDLM model on a capable DDiT with SUBS: its predictions were not
+    # trained under set-causal, partly committed states, so the sampler
+    # refuses it before anything is drawn.
+    model = tiny_model(MDLMObjective())
+    generator = torch.Generator().manual_seed(0)
+    before = generator.get_state()
+    with pytest.raises(IncompatibleComponentsError, match="attention structure"):
+        SetDiffusionSampler(0.5).sample(
+            model, batch_size=2, seq_len=SEQ, generator=generator
+        )
+    assert torch.equal(generator.get_state(), before)
+    # A model whose objective requires the structure passes (block diffusion
+    # here: an experiment with set orders, not its trained factorization).
+    model.swap(objective=BlockDiffusionObjective(4))
+    out = SetDiffusionSampler(0.5).sample(
+        model, batch_size=2, seq_len=SEQ, generator=generator
+    )
+    assert out.nfe == SEQ

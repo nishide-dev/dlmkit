@@ -1,7 +1,8 @@
 """Set diffusion written outside the library, with its public API only.
 
-Set diffusion (Arriola and Kuleshov, 2026, "Set Diffusion Language Models",
-arXiv:2607.01775) generates a sequence as an autoregressive sequence of
+Set diffusion (Arriola and Kuleshov, 2026, "Set Diffusion: Interpolating
+Token Orderings Between Autoregression and Diffusion for Fast and Flexible
+Decoding", arXiv:2607.01775) generates a sequence as an autoregressive sequence of
 *token sets*: a generation order ``sigma = (sigma_1, ..., sigma_N)`` splits
 the positions into disjoint sets, and each set is predicted given the clean
 tokens of the earlier sets (Sec. 3.1, eq. 2). With an order distribution
@@ -57,7 +58,22 @@ What the script does: it trains a tiny SW-SetDLM on the CPU on cyclic letter
 strings, samples from it, shows that contiguous, fixed-size, left-to-right
 sets give the loss of ``BlockDiffusionObjective`` at ``t = 1``, and shows that
 a built-in sampler that does not build the set-causal structure refuses the
-model.
+model. The reduction to block diffusion holds under conditions: a network
+that does not read the time (the state's time is 1 here, block diffusion's
+is 1 on the noisy copy and 0 on the clean one), the linear schedule
+``alpha_t = 1 - t`` of ``bd3lm_config`` (every scored position masked at
+``t = 1``, weight 1), and no context positions (set diffusion gives them to
+every set, block diffusion keeps them in their block); the predictions are
+then equal bit for bit and the losses within float32 rounding (the tests of
+``tests/test_set_diffusion_example.py``).
+
+Assumptions behind the agreement of a sampler call with training: the state
+carries time 1 everywhere, so with a time-conditioned network this is a
+model at a fixed time, not the paper's network without time conditioning;
+and a network's capabilities say that it accepts a structure and positions,
+not that its outputs do not depend on the layout (the order of the entries,
+entries no query may attend to, the sequence length). The agreement is
+tested for DDiT without time conditioning.
 
 Run: uv run python examples/set_diffusion.py
 """
@@ -74,7 +90,7 @@ from dlmkit.functional.block import two_stream_position_ids
 from dlmkit.models import DiffusionLanguageModel, bd3lm_config
 from dlmkit.objectives import BlockDiffusionObjective, DenoisingModel, Objective
 from dlmkit.objectives.base import check_target_mask, scored_positions
-from dlmkit.protocols import HasMaskingSchedule
+from dlmkit.protocols import HasMaskingSchedule, requires_structure
 from dlmkit.registry import register, to_config
 from dlmkit.samplers import (
     Canvas,
@@ -441,6 +457,28 @@ class SetDiffusionSampler(Sampler):
     per position of each set. Fixed positions may be anywhere; padding is not
     taken.
 
+    Which models it samples. Besides the network's capabilities and a
+    parameterization that guarantees ``zero_mask_probability``, it requires
+    a model whose current objective requires an attention structure
+    (:func:`dlmkit.protocols.requires_structure`): the calls are set-causal,
+    partly committed states, which an objective without a structure (such as
+    ``MDLMObjective``) never trains on. The refusal comes when sampling
+    starts, before anything is drawn. The rule reads the objective's
+    declaration, which is neither a proof of the training history nor of this
+    set factorization: a block-diffusion model passes it, and sampling it
+    with set orders is an experiment, not the factorization it was trained
+    on. ``model.swap(objective=...)`` with a structured objective opts a
+    model in.
+
+    The predictions of a call equal those of training (``training_state``)
+    only under assumptions: the state's time is 1 everywhere, so with a
+    time-conditioned network this is a model at a fixed time, not the paper's
+    network without time conditioning; and the network's capabilities say
+    that it accepts a structure and positions, not that its outputs do not
+    depend on the layout (the order of the entries, entries no query may
+    attend to, the sequence length). The agreement is tested for DDiT
+    without time conditioning.
+
     Raises:
         ValueError: For options that define no order
             (:func:`check_order_options`).
@@ -458,9 +496,19 @@ class SetDiffusionSampler(Sampler):
         self.grid = None if grid is None else int(grid)
 
     def check(self, model: SamplingModel) -> None:
-        """The base checks, and a parameterization that never predicts the
-        mask token at a masked position (``zero_mask_probability``)."""
+        """The base checks, a model whose objective requires an attention
+        structure, and a parameterization that never predicts the mask token
+        at a masked position (``zero_mask_probability``)."""
         super().check(model)
+        if not requires_structure(model):
+            objective = type(getattr(model, "objective", None)).__name__
+            raise IncompatibleComponentsError(
+                "SetDiffusionSampler calls the model on set-causal states, but "
+                f"the model's objective {objective} requires no attention "
+                "structure, so its predictions were not trained under one; swap "
+                "in an objective that requires the structure (model.swap("
+                "objective=...)) if the network was trained that way"
+            )
         guarantees = getattr(model.parameterization, "guarantees", ())
         if "zero_mask_probability" not in guarantees:
             raise IncompatibleComponentsError(
@@ -570,7 +618,8 @@ def main() -> None:
 
     # Contiguous sets of 4, left to right, are the blocks of block diffusion at
     # t = 1 under the preset's linear schedule (every position of a block
-    # masked, weight 1).
+    # masked, weight 1), for this network, which does not read the time, and
+    # without context positions.
     batch = cyclic_letters(8, data)
     blocks = torch.arange(LENGTH) // 4 + 1
     with torch.no_grad():
