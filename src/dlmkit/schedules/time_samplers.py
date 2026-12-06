@@ -188,8 +188,9 @@ class ClippedUniformTimeSampler(TimeSampler):
 
     Arriola et al. (2025), "Block Diffusion: Interpolating Between
     Autoregressive and Diffusion Language Models" (arXiv:2503.09573), Sec.
-    5.2, draw the mask rate ``1 - alpha_t`` uniformly from ``[beta, omega]``
-    to lower the variance of the training loss; with the linear schedule
+    5.2, draw the mask rate ``1 - alpha_t`` uniformly from ``[beta, omega]``,
+    intending to reduce the variance of the training loss (whether it does
+    depends on the range and the model); with the linear schedule
     ``alpha_t = 1 - t`` (``LogLinearInterpolatingSchedule(eps=0)``) the mask
     rate is ``t``, so this sampler with ``low = beta``, ``high = omega`` is
     that distribution. The objective keeps its own weight (MDLM's
@@ -207,9 +208,13 @@ class ClippedUniformTimeSampler(TimeSampler):
     float32. With ``high = 1`` this is
     ``UniformTimeSampler(eps=low)``'s formula, so the two give the same times
     and leave the generator in the same state, bit for bit (tested).
-    ``low = high`` gives that time (``(1, 1)``: every token masked, the
-    full masking under which the block-size-1 loss is the autoregressive
-    one, Sec. 4.2); the random numbers are still drawn.
+    ``low = high`` gives that time; the random numbers are still drawn.
+    ``(1, 1)`` gives ``t = 1``: under the linear schedule ``alpha_t = 1 - t``
+    (``LogLinearInterpolatingSchedule(eps=0)``, the schedule of
+    ``bd3lm_config``) every token is masked and the weight is 1, the full
+    masking under which the block-size-1 loss is the autoregressive one per
+    scored token (Sec. 4.2); another schedule need not mask every token at
+    ``t = 1``.
 
     Args:
         low: Smallest time, in ``(0, 1]``; its float32 rounding must also be

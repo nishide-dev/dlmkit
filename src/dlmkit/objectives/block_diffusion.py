@@ -59,15 +59,20 @@ class BlockDiffusionObjective(Objective):
        generator; cell ``j`` (row-major: the blocks of the first sequence,
        then of the next) takes time number ``order[j]``. A stratified
        sampler returns its times in stratum order, so without the
-       permutation a block's time would depend on its position (the first
-       block always in the lowest stratum); with it, each cell's time is
-       uniform over the sampler's range whatever its position, and the set
-       of times keeps its strata. With one block per row no permutation is
-       drawn, so the times, and every later draw, are those of
-       ``MDLMObjective`` with the same sampler and generator; then, as for
-       ``MDLMObjective``, a stratified sampler gives row ``i`` the ``i``-th
-       stratum, so the estimate is unbiased over batches whose row order is
-       random (shuffled data), not for one fixed, ordered batch. The times are
+       permutation a block's time would depend on its position (with
+       ``independent_strata``, the first block of the first row would
+       always be in the lowest stratum); with it, each cell's time follows
+       the pooled distribution of the sampler's draws whatever its position
+       (uniform over the range for ``UniformTimeSampler`` and
+       ``ClippedUniformTimeSampler``; another sampler's own distribution
+       otherwise), and the set of times keeps its strata. With one block per
+       row no permutation is drawn, so the times, and every later draw, are
+       those of ``MDLMObjective`` with the same sampler and generator; then,
+       as for ``MDLMObjective``, a sampler with ``independent_strata`` gives
+       row ``i`` the ``i``-th stratum: the estimate is unbiased over batches
+       whose row order is random (shuffled data), and for one fixed, ordered
+       batch it can be biased (when the rows' losses depend differently on
+       the time). The times are
        read as one per block by the time-shape rule
        (``docs/architecture.md``, "The shape of a time"), and each position
        takes its block's time. (The paper's low-discrepancy sampler, Suppl.
@@ -92,8 +97,9 @@ class BlockDiffusionObjective(Objective):
     What the loss estimates. Three cases differ:
 
     - The full range (``UniformTimeSampler(eps)``, the default with
-      ``eps = 1e-3``): an estimate of the NELBO of eq. 8, per scored token,
-      except that the times lie in ``[eps, 1]``: the estimate is ``1 / (1 -
+      ``eps = 1e-3``): an estimate of the NELBO of eq. 8, per scored token
+      (unbiased under the conditions of step 1), except that the times lie
+      in ``[eps, 1]``: the estimate is ``1 / (1 -
       eps)`` times the integral over ``[eps, 1]``, and leaves out the part
       of the integral over ``[0, eps)`` (about ``eps`` times the integrand
       near 0, each token's negative log-likelihood given the others in its
@@ -108,9 +114,10 @@ class BlockDiffusionObjective(Objective):
       over mask rates in ``[beta, omega]``: the interior, renormalised by
       the length of the range. For ``beta = omega`` it is the integrand at
       the single mask rate ``beta`` (with ``beta = omega = 1`` every
-      eligible token is masked). Either way it is a training objective that
-      lowers the variance (Sec. 5.2-5.3), not in general a bound on the
-      negative log-likelihood.
+      eligible token is masked). Either way it is a training objective
+      intended to reduce the variance of the loss (Sec. 5.2-5.3; whether it
+      does depends on the range and the model), not in general a bound on
+      the negative log-likelihood.
     - Training with ``resample``: the corruption is further conditioned on
       each block's masked fraction lying in the range; not a bound either.
 
@@ -129,23 +136,28 @@ class BlockDiffusionObjective(Objective):
     outside ``[beta, omega]`` (the steep transitions of Sec. 5.2's
     schedule), which the clipped objective leaves out. The publisher's code
     also replaces the weight by 1 when the lower bound of the range is above
-    0.5 (as for block size 1 with every token masked, where ``1 / t`` is 1
-    as well); here the weight is always the schedule's.
+    0.5 (for block size 1 under the linear schedule with ``t = 1``, ``1 / t``
+    is 1 as well); here the weight is the schedule's in every case.
 
     Block size ``L`` is MDLM (one block, no clean context): the losses are
     equal bit for bit on the CPU when the forward pass is deterministic
     (eval mode, or a dropout of 0); in training mode with dropout the two
     objectives call the network on inputs of different lengths (``2L`` and
     ``L``), draw different dropout masks and give different losses. Block
-    size 1 with every token masked (``ClippedUniformTimeSampler(1, 1)``) is
-    the autoregressive negative log-likelihood ``-sum_i log p(x^i | m,
-    x^{<i})`` of eq. 21 (Suppl. B.4). With times drawn below 1 it equals
+    size 1 at ``t = 1`` (``ClippedUniformTimeSampler(1, 1)``) under the
+    preset's linear schedule ``alpha_t = 1 - t``
+    (``LogLinearInterpolatingSchedule(eps=0)``, for which ``alpha_1 = 0``,
+    so every eligible token is masked, and the weight at ``t = 1`` is 1)
+    gives the autoregressive negative log-likelihood of eq. 21 (Suppl.
+    B.4) per scored token: the mean over the scored positions of ``-log
+    p(x^i | m, x^{<i})``. Another schedule need not mask every token at
+    ``t = 1`` or weight it by 1. With times drawn below 1 the loss equals
     that only in expectation over the masks, and only under assumptions:
-    the linear schedule ``alpha_t = 1 - t`` (a position is masked with
-    probability ``t`` and weighted by ``1 / t``), the SUBS parameterization
-    (an unmasked position contributes nothing), and a prediction at a masked
-    position that does not depend on the time (true for a network without
-    time conditioning, such as the preset's DDiT).
+    the linear schedule (a position is masked with probability ``t`` and
+    weighted by ``1 / t``), the SUBS parameterization (an unmasked position
+    contributes nothing), and a prediction at a masked position that does
+    not depend on the time (true for a network without time conditioning,
+    such as the preset's DDiT).
 
     The loss is normalised per scored token, as in ``MDLMObjective``. The
     publisher keeps the first position of each training row clean and
@@ -406,19 +418,26 @@ def clipped_range_variance(
     Arriola et al. (2025), Sec. 5.3, choose the range by a grid search that
     minimises ``Var_{X, t}[L(X; theta, beta, omega)]``, the variance over
     random batches ``X`` and their times ``t`` of the batch estimator of
-    eq. 9 (used as a proxy for the variance of its gradient, eq. 10, which
-    they estimate as the sample variance over ``M`` batches). This computes
-    that sample variance: for each candidate ``(low, high)``, in order, the
-    loss of ``BlockDiffusionObjective(block_size,
+    eq. 9, as a proxy for the variance of its gradient; for the gradient
+    variance they give an explicit sample-variance formula over ``M``
+    batches (eq. 10). This function computes the analogous sample variance
+    of the loss over the given batches: for each candidate ``(low, high)``,
+    in order, the loss of ``BlockDiffusionObjective(block_size,
     ClippedUniformTimeSampler(low, high))`` is computed on each batch, in
     order, with its own draws from ``generator`` (in the objective's order),
     and the result is ``sum_m (l_m - mean)^2 / (M - 1)`` over the ``M``
     batches. The random variable is the training loss of one batch; its
-    randomness is the batch and the times and masks drawn for it. The loss
-    is the objective's, per scored token: for batches whose rows all have
-    ``L`` scored tokens it is eq. 9's per-sequence estimate divided by
-    ``L``, so the variance is divided by ``L^2`` and the minimising range is
-    the same. The candidate with the smallest value is the chosen range.
+    randomness is the batch and the times and masks drawn for it. The
+    result is a sample variance over the given batches, so the candidate
+    with the smallest value estimates the range that minimises the
+    population variance; with few batches the ranking can differ from it.
+    The loss is the objective's, per scored token. When every row of every
+    batch has the same number ``L`` of scored tokens, it is eq. 9's
+    per-sequence estimate divided by ``L`` for every batch, so the variance
+    is divided by ``L^2`` and the minimising candidate is the same; with
+    different numbers of scored tokens across batches the scale differs
+    from batch to batch, and the ranking can differ from that of eq. 9's
+    per-sequence estimate.
 
     The publisher's code computes another statistic: the sample variance
     over the blocks of one batch of each block's loss, summed over the
