@@ -18,7 +18,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.models import DiffusionLanguageModel, bd3lm_config, mdlm_config
 from dlmkit.objectives import BlockDiffusionObjective
-from dlmkit.parameterizations import SUBSParameterization
+from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import (
@@ -193,7 +193,7 @@ def test_the_calls_per_block_are_the_most_free_positions_of_a_row() -> None:
     model = BlockOracle()
     prompt_ids = torch.ones(2, LENGTH, dtype=torch.long)
     prompt_mask = torch.tensor(
-        [[True, False, False, False], [False, False, True, False]]
+        [[True, False, False, False], [False, False, False, False]]
     )
     out = BlockDiffusionSampler(BLOCK).sample(
         model,
@@ -201,7 +201,7 @@ def test_the_calls_per_block_are_the_most_free_positions_of_a_row() -> None:
         prompt_mask=prompt_mask,
         generator=torch.Generator().manual_seed(4),
     )
-    # Block 0: rows have 1 and 2 free positions -> 2 calls; block 1: 2 and 1
+    # Block 0: rows have 1 and 2 free positions -> 2 calls; block 1: 2 and 2
     # -> 2 calls.
     assert out.nfe == 4
 
@@ -412,12 +412,34 @@ def test_a_model_not_trained_under_blocks_needs_one_block() -> None:
     assert out.nfe == 8
 
 
-def test_another_block_size_than_the_objectives_is_refused() -> None:
+def test_another_block_size_than_the_objectives_is_accepted() -> None:
+    # Sampling at another block size than the objective's is an experiment
+    # the sampler allows (not validated as equivalent).
     model = _tiny_block_model(block_size=4)
-    with pytest.raises(IncompatibleComponentsError, match="block_size 4"):
-        BlockDiffusionSampler(2).sample(
+    for size in (2, 8):
+        out = BlockDiffusionSampler(size).sample(
             model, batch_size=1, seq_len=8, generator=torch.Generator()
         )
+        assert out.nfe == 8
+
+
+def test_a_model_without_a_structured_objective_can_be_opted_in() -> None:
+    config = mdlm_config(
+        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
+        dropout=0.0,
+    )  # fmt: skip
+    model = DiffusionLanguageModel(config).eval()
+    with pytest.raises(IncompatibleComponentsError, match="swap"):
+        BlockDiffusionSampler(4).sample(
+            model, batch_size=1, seq_len=8, generator=torch.Generator()
+        )
+    # A user who knows the network was trained under blocks declares it by
+    # swapping in an objective that requires the structure.
+    model.swap(objective=BlockDiffusionObjective(4))
+    out = BlockDiffusionSampler(4).sample(
+        model, batch_size=1, seq_len=8, generator=torch.Generator()
+    )
+    assert out.nfe == 8
 
 
 def test_invalid_options_are_refused() -> None:
@@ -477,3 +499,134 @@ def test_the_evaluation_runner_samples_with_it() -> None:
             sampler=BlockDiffusionSampler(4),
             generator=torch.Generator(),
         )
+
+
+# --- The first-hitting times ------------------------------------------------------
+
+
+class TimeReader(BlockOracle):
+    """A stand-in whose prediction reads the time: at every position the
+    probability of token 1 is the position's time ``t`` (token 0 has
+    ``1 - t``). Under the linear schedule ``t`` is the mask probability, so
+    a position revealed at hitting time ``tau`` is 1 with probability
+    ``tau``."""
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        self.states.append(state)
+        assert isinstance(state.t, Tensor)
+        t = state.t.double().clamp(0, 1)
+        probs = torch.stack([1 - t, t, torch.zeros_like(t)], dim=-1)
+        return Prediction(log_probs=probs.log().float())
+
+
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_one_free_position_is_revealed_at_a_uniform_time(form: str) -> None:
+    # One free position in the block: its hitting time is uniform on [0, 1]
+    # (in mask probability, which is t here), so token 1 has probability 1/2.
+    # A time fixed at the block's masked fraction would give t = 1, so 1.
+    n = 4000
+    out = _sample(
+        BlockDiffusionSampler(BLOCK),
+        TimeReader(),
+        form,
+        prompt_ids=torch.zeros(n, 1, dtype=torch.long),
+        seq_len=BLOCK,
+        generator=torch.Generator().manual_seed(0),
+    )
+    frequency = float((out.tokens[:, 1] == 1).double().mean())
+    assert abs(frequency - 0.5) < 5 * (0.25 / n) ** 0.5
+
+
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_two_free_positions_follow_the_hitting_times(form: str) -> None:
+    # Two free positions: their hitting times are two independent uniform
+    # times, so each position is 1 with probability 1/2, and both with
+    # E[U1 U2] = 1/4. Times fixed at the masked fractions (1, then 1/2)
+    # would give 1/2 for both.
+    n = 4000
+    model = TimeReader()
+    out = _sample(
+        BlockDiffusionSampler(BLOCK),
+        model,
+        form,
+        batch_size=n,
+        seq_len=BLOCK,
+        generator=torch.Generator().manual_seed(1),
+    )
+    tokens = out.tokens
+    for p, frequency in (
+        (0.5, float((tokens[:, 0] == 1).double().mean())),
+        (0.5, float((tokens[:, 1] == 1).double().mean())),
+        (0.25, float((tokens == 1).all(-1).double().mean())),
+    ):
+        assert abs(frequency - p) < 5 * (p * (1 - p) / n) ** 0.5, (p, frequency)
+    # Within the block, each row's time does not increase from call to call.
+    first, second = (state.t[:, 0] for state in model.states)
+    assert bool((second <= first).all())
+
+
+def test_the_times_restart_at_each_block_and_do_not_increase_within_one() -> None:
+    model = TimeReader()
+    BlockDiffusionSampler(BLOCK).sample(
+        model, batch_size=50, seq_len=LENGTH, generator=torch.Generator().manual_seed(2)
+    )
+    times = [state.t[:, -BLOCK] for state in model.states]
+    assert bool((times[1] <= times[0]).all()) and bool((times[3] <= times[2]).all())
+    assert bool((times[2] > times[1]).any())  # a new block starts from 1
+
+
+# --- Fixed positions, the mask token ----------------------------------------------
+
+
+def test_a_fixed_position_after_a_free_block_is_refused() -> None:
+    # A fixed token in a later block cannot reach an earlier block's calls,
+    # so the sampler could not condition on it.
+    g = torch.Generator().manual_seed(0)
+    state = g.get_state()
+    with pytest.raises(ValueError, match="later block"):
+        BlockDiffusionSampler(BLOCK).sample(
+            BlockOracle(),
+            prompt_ids=torch.ones(1, LENGTH, dtype=torch.long),
+            prompt_mask=torch.tensor([[False, False, False, True]]),
+            generator=g,
+        )
+    assert torch.equal(g.get_state(), state)
+
+
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_a_fixed_position_in_the_current_block_conditions_the_earlier_ones(
+    form: str,
+) -> None:
+    # Position 1 is fixed after the free position 0 in the same block: the
+    # calls see it, so the output follows the joint conditioned on it.
+    n = 4000
+    out = _sample(
+        BlockDiffusionSampler(BLOCK),
+        BlockOracle(),
+        form,
+        prompt_ids=torch.ones(n, LENGTH, dtype=torch.long),
+        prompt_mask=torch.tensor([[False, True, False, False]]).expand(n, LENGTH),
+        generator=torch.Generator().manual_seed(3),
+    )
+    tokens = out.tokens
+    assert bool((tokens[:, 1] == 1).all())
+    kept = [(o, float(w)) for o, w in zip(OUTCOMES, WEIGHTS, strict=True) if o[1] == 1]
+    total = sum(w for _, w in kept)
+    for outcome, weight in kept:
+        p = weight / total
+        frequency = float((tokens == torch.tensor(outcome)).all(-1).double().mean())
+        assert abs(frequency - p) < 5 * (p * (1 - p) / n) ** 0.5, (outcome, frequency)
+
+
+@pytest.mark.parametrize("reveal", ["first_hitting", "ancestral"])
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_a_prediction_that_may_hold_the_mask_is_refused(reveal: str, form: str) -> None:
+    model = BlockOracle()
+    model.parameterization = SoftmaxParameterization()  # ty: ignore[invalid-assignment] - another parameterization on purpose
+    grid = LinearTimeGrid(4) if reveal == "ancestral" else None
+    sampler = BlockDiffusionSampler(BLOCK, reveal=reveal, time_grid=grid)  # ty: ignore[invalid-argument-type] - one of the two modes
+    g = torch.Generator().manual_seed(0)
+    state = g.get_state()
+    with pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"):
+        _sample(sampler, model, form, batch_size=2, seq_len=LENGTH, generator=g)
+    assert torch.equal(g.get_state(), state) and not model.states

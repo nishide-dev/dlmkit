@@ -12,7 +12,7 @@ from dlmkit.functional._categorical import check_race_rows, sample_exponential_r
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.functional.masked import ancestral_step
 from dlmkit.functional.remasking import top_p_filter
-from dlmkit.protocols import HasMaskingSchedule, requires_structure
+from dlmkit.protocols import HasMaskingSchedule, _guarantees, requires_structure
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
     check_time_grid,
@@ -60,74 +60,100 @@ class BlockDiffusionSampler(Sampler):
     call. Within a block, ``reveal`` chooses how masked positions are
     revealed:
 
-    - ``"first_hitting"`` (the default): each call reveals one masked
-      position per row, chosen uniformly among the row's masked positions of
-      the block, and draws its token from the prediction at that position.
-      This is the first-hitting form of the reverse process (the paper's
-      Suppl. C.5, after Zheng et al., 2024): with a reverse step of masked
-      diffusion that unmasks positions independently, the next position to
-      be revealed is uniform among the masked ones whatever the schedule, and
-      the times at which they are revealed matter only to a network that
-      reads the time. The block's time given to the network is
-      ``schedule.time_at_masked_fraction(m)`` for the row's fraction ``m`` of
-      masked positions among the block's free positions; it is computed, not
-      drawn. A block takes as many calls as its row with the most free
-      positions has; a row with no masked position left in the block is
-      left unchanged by the remaining calls. With exact predictions the
-      output follows the model's distribution exactly (an any-order
-      autoregressive sampler within each block, the blocks in order).
+    - ``"first_hitting"`` (the default): the first-hitting form of the
+      reverse process (Zheng et al., 2024, "Masked Diffusion Models are
+      Secretly Time-Agnostic Masked Models and Exploit Inaccurate
+      Categorical Sampling"; the paper's Suppl. C.5, ``t_{n-1} = t_n
+      u^{1/n}`` under the linear schedule). Each call reveals one masked
+      position per row. Under independent masking, the ``n`` masked
+      positions of a row's block at mask probability ``m`` were masked
+      until independent times whose mask probabilities are uniform on ``[0,
+      m]``; the next reveal is the largest of them, at mask probability ``m
+      * u^(1/n)`` for a uniform ``u``, and the position is uniform among the
+      masked ones whatever the schedule. Each block starts at mask
+      probability 1 for every row (``n`` counts the row's masked free
+      positions, so a block that starts partly fixed starts with fewer).
+      The next mask probability is drawn per row, mapped to a time with
+      ``schedule.time_at_masked_fraction`` (the identity under the linear
+      schedule ``alpha_t = 1 - t``), and the network is called at that time
+      on the state before the reveal; the revealed token is drawn from the
+      prediction at the chosen position. A block takes as many calls as its
+      row with the most free positions has; a row with no masked position
+      left in the block keeps its state and mask probability. With exact
+      predictions the output follows the model's distribution exactly (an
+      any-order autoregressive sampler within each block, the blocks in
+      order); for a network that does not read the time, the drawn times do
+      not change the distribution of the tokens.
     - ``"ancestral"``: the steps of ``MaskedAncestralSampler`` with
       ``final_step="reveal"`` over ``time_grid``, restricted to the block:
       at grid time ``t_i`` each masked position of the block is unmasked
       with probability ``(alpha(t_{i+1}) - alpha(t_i)) / (1 - alpha(t_i))``
       and the last step reveals every position still masked. Each block with
       a free position takes the grid's number of steps, one call each (the
-      prediction is not reused when the block did not change). With one
-      block covering the canvas, no nucleus and the same ``sampling_dtype``,
-      the draws are those of ``MaskedAncestralSampler(time_grid,
+      prediction is not reused when the block did not change). Positions
+      revealed in the same step are drawn independently. With one block
+      covering the canvas, no nucleus and the same ``sampling_dtype``, the
+      draws are those of ``MaskedAncestralSampler(time_grid,
       sampling_dtype=...)``.
 
     ``top_p`` (``None`` or 1: none) filters each prediction with
-    :func:`dlmkit.functional.remasking.top_p_filter` before the draw: a
-    token is kept when the probability of the more probable tokens is at
-    most ``top_p``, so the kept set is the smallest whose probability
-    reaches ``top_p``.
+    :func:`dlmkit.functional.remasking.top_p_filter` before the draw: tokens
+    are ordered by decreasing probability, and a token is kept when the
+    probability of the tokens before it is at most ``top_p`` (the first is
+    always kept). When the tokens before one reach exactly ``top_p``, that
+    one is kept too, one more than the smallest set whose probability
+    reaches ``top_p``. The paper's released code keeps instead the tokens
+    whose cumulative probability including their own is at most ``top_p``
+    (at least one), a set that can be smaller.
 
-    Every draw comes from ``generator``, in ``sampling_dtype``: per
-    first-hitting call, one uniform per position of the block (the masked
-    position with the largest uniform is the one revealed), then the token
-    of each row that has a masked position, by
-    :func:`dlmkit.functional.sample_exponential_race`; per ancestral step,
+    Every draw comes from ``generator``, in ``sampling_dtype``, in this
+    order. Per first-hitting call: one uniform per row for the hitting time
+    (before the model call); one uniform per position of the block (the
+    masked position with the largest uniform is revealed); the token of each
+    row that has a masked position, by
+    :func:`dlmkit.functional.sample_exponential_race`. Per ancestral step:
     the draws of :func:`dlmkit.functional.masked.ancestral_step`.
 
-    The defaults (first hitting, no nucleus, float64 draws) follow the
-    sampling configuration of the paper's released code; the draws differ
-    (they come from ``generator``, not from global random states), and the
-    released code's options for variable lengths, stopping on an EOS token
-    or a low entropy and a sliding window longer than the network's context
-    are not implemented. The paper's Table 7 used nucleus sampling with
-    ``p = 0.9``, ``T = 5000`` steps per block with first hitting and 64-bit
-    Gumbel draws, variable-length generation with those stopping rules, and
-    300 samples of lengths 1024 and 2048; that configuration is not a
-    default here.
+    The defaults (first hitting with drawn hitting times, no nucleus, float64
+    draws) follow the sampling configuration of the paper's released code;
+    the draws differ (they come from ``generator``, one hitting time per
+    row, not from global random states), and the released code's options for
+    variable lengths, stopping on an EOS token or a low entropy and a
+    sliding window longer than the network's context are not implemented.
+    The paper's Table 7 used nucleus sampling with ``p = 0.9``, ``T = 5000``
+    steps per block with first hitting and 64-bit Gumbel draws,
+    variable-length generation with those stopping rules, and 300 samples of
+    lengths 1024 and 2048; that configuration is not a default here.
 
     Prompts and fixed positions are kept: their positions are clean from the
-    start, are never masked, and the model sees them as clean context; a
-    prompt that ends inside a block leaves its positions clean inside the
-    noisy block, as context positions are in training. The released models
-    were sampled with ``<|endoftext|>`` (50256) fixed at position 0; pass it
-    as a one-token prompt to do the same. Padding is not taken (the models
-    were trained on packed rows, and padding before a row's text would move
-    its block boundaries).
+    start and are never masked. The sampler conditions on the fixed
+    positions of the current and earlier blocks, which every call of the
+    block sees as clean context (a prompt that ends inside a block leaves
+    its positions clean inside the noisy block, as context positions are in
+    training). Generation goes left to right over blocks, so a fixed
+    position in a later block than a free position of its row could not
+    condition that free position: such a prompt mask is refused
+    (``ValueError``) before anything is drawn. The released models were
+    sampled with ``<|endoftext|>`` (50256) fixed at position 0; pass it as a
+    one-token prompt to do the same. Padding is not taken (the models were
+    trained on packed rows, and padding before a row's text would move its
+    block boundaries).
 
     The sampler requires ``"attention_structure"``, ``"position_ids"`` and
-    ``"positionwise_time"`` of the network. When sampling starts it also
-    refuses (``IncompatibleComponentsError``) a model whose objective
+    ``"positionwise_time"`` of the network, and a parameterization that
+    guarantees ``zero_mask_probability`` (a drawn token is never the mask
+    token, so each first-hitting call reveals a position and the ancestral
+    mode's last step leaves no mask). When sampling starts it also refuses
+    (``IncompatibleComponentsError``) a model whose current objective
     requires no attention structure (such as ``MDLMObjective``) unless one
-    block covers the canvas (``block_size == L``, where the structure
-    allows every position and the calls are those of a whole-canvas
-    sampler): such a network was not trained under block-causal attention.
-    It refuses a ``BlockDiffusionObjective`` of another ``block_size``.
+    block covers the canvas (``block_size == L``, where the structure allows
+    every position and the calls are those of a whole-canvas sampler): its
+    network is not declared to have been trained under block-causal
+    attention. A user who knows it was swaps in an objective that requires
+    the structure (``model.swap(objective=BlockDiffusionObjective(...))``).
+    The sampler's block size is not compared with a block objective's:
+    sampling with another block size than the one trained with changes the
+    attention pattern the network sees and is not validated as equivalent.
 
     Args:
         block_size: Positions per block.
@@ -197,18 +223,39 @@ class BlockDiffusionSampler(Sampler):
             )
         self.sampling_dtype = cast(str, sampling_dtype_option(sampling_dtype))
 
-    def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
-        """The base checks, then that the canvas is a whole number of blocks
-        and that the model's objective may be sampled block by block with
-        this block size (see the class).
+    def check(self, model: SamplingModel) -> None:
+        """The declarations (:meth:`Sampler.check`), then that the
+        parameterization guarantees ``zero_mask_probability``: a drawn token
+        must never be the mask token, so that each first-hitting call reveals
+        one position and the ancestral mode's last step leaves no mask.
 
         Raises:
-            ValueError: If the canvas is not a whole number of blocks, or as
+            IncompatibleComponentsError: If the model's components do not
+                provide what this sampler requires, or the parameterization
+                does not declare ``zero_mask_probability`` in ``guarantees``.
+        """
+        super().check(model)
+        if "zero_mask_probability" not in _guarantees(model.parameterization):
+            raise IncompatibleComponentsError(
+                f"{type(self).__name__} counts every drawn token as revealed, so it "
+                "requires a parameterization that guarantees zero_mask_probability, "
+                f"but {type(model.parameterization).__name__} does not declare it "
+                "in `guarantees`"
+            )
+
+    def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
+        """The base checks, then that the canvas is a whole number of blocks,
+        that no fixed position lies in a later block than a free position of
+        its row, and that the model may be sampled block by block (see the
+        class).
+
+        Raises:
+            ValueError: If the canvas is not a whole number of blocks, a fixed
+                position lies in a later block than a free one, or as
                 :meth:`Sampler.check_canvas`.
             IncompatibleComponentsError: If the model's objective requires no
                 attention structure and the blocks are smaller than the
-                canvas, or it is a ``BlockDiffusionObjective`` of another
-                block size; or as :meth:`Sampler.check_canvas`.
+                canvas; or as :meth:`Sampler.check_canvas`.
         """
         super().check_canvas(model, canvas)
         if canvas.seq_len % self.block_size != 0:
@@ -216,6 +263,8 @@ class BlockDiffusionSampler(Sampler):
                 f"the canvas of {canvas.seq_len} positions is not a whole number "
                 f"of blocks of block_size {self.block_size}"
             )
+        if canvas.prompt_mask is not None:
+            _check_fixed_positions(canvas.prompt_mask, self.block_size)
         _check_objective(self, model, canvas.seq_len)
 
     def generate(
@@ -243,7 +292,8 @@ class BlockDiffusionSampler(Sampler):
         )
         x = canvas.place(x)
         for call in run.plan:
-            log_probs = predicted(model.predict(run.state(x, call)), "log_probs")
+            state = run.state(x, call, generator)
+            log_probs = predicted(model.predict(state), "log_probs")
             x = run.step(log_probs, x, call, generator)
         return SamplerOutput(tokens=x, nfe=len(run.plan))
 
@@ -267,32 +317,42 @@ _LINEAR = cast(InterpolatingSchedule, _LinearSchedule())
 def _check_objective(
     sampler: BlockDiffusionSampler, model: object, seq_len: int
 ) -> None:
-    """Refuse an objective whose network was not trained under blocks of this
-    size (see :class:`BlockDiffusionSampler`)."""
-    from dlmkit.objectives.block_diffusion import BlockDiffusionObjective
-
-    objective = getattr(model, "objective", None)
-    name = type(objective).__name__
-    if not requires_structure(model):
-        if sampler.block_size < seq_len:
-            raise IncompatibleComponentsError(
-                f"the model's objective {name} requires no attention structure, so "
-                "its network was not trained under block-causal attention, and "
-                f"blocks of block_size {sampler.block_size} on a canvas of "
-                f"{seq_len} positions would sample from predictions it was not "
-                "trained to make. Use one block covering the canvas "
-                f"(block_size {seq_len}) or a model trained by block diffusion"
-            )
+    """Refuse blocks smaller than the canvas for a model whose current
+    objective requires no attention structure (see
+    :class:`BlockDiffusionSampler`)."""
+    if requires_structure(model) or sampler.block_size >= seq_len:
         return
-    if (
-        isinstance(objective, BlockDiffusionObjective)
-        and objective.block_size != sampler.block_size
-    ):
-        raise IncompatibleComponentsError(
-            f"the model's BlockDiffusionObjective trains with block_size "
-            f"{objective.block_size}, but the sampler has block_size "
-            f"{sampler.block_size}; its network was not trained under blocks of "
-            "that size"
+    name = type(getattr(model, "objective", None)).__name__
+    raise IncompatibleComponentsError(
+        f"the model's objective {name} requires no attention structure, so its "
+        "network is not declared to have been trained under block-causal "
+        f"attention, and blocks of block_size {sampler.block_size} on a canvas of "
+        f"{seq_len} positions could sample from predictions it was not trained "
+        f"to make. Use one block covering the canvas (block_size {seq_len}); or, "
+        "if the network was trained under blocks, swap in an objective that "
+        "requires the structure (model.swap(objective=BlockDiffusionObjective"
+        "(block_size)))"
+    )
+
+
+def _check_fixed_positions(prompt_mask: Tensor, block_size: int) -> None:
+    """Refuse a fixed position in a later block than a free position of its
+    row: generation goes left to right over blocks, so an earlier block's
+    calls cannot see it."""
+    length = prompt_mask.shape[1]
+    block = torch.arange(length, device=prompt_mask.device) // block_size
+    free = ~prompt_mask
+    first_free = torch.where(free, block, length).amin(dim=-1)  # [B]
+    later = prompt_mask & (block[None] > first_free[:, None])
+    if bool(later.any()):
+        row, position = (int(v) for v in later.nonzero()[0])
+        raise ValueError(
+            f"row {row} fixes position {position} in a later block than its free "
+            f"position(s) in block {int(first_free[row])}: the sampler generates "
+            "the blocks left to right, and the calls of an earlier block see only "
+            "that block and the ones before it, so it cannot condition on a token "
+            "fixed later. Fix only positions in a row's first free block or "
+            "before it"
         )
 
 
@@ -317,6 +377,7 @@ class _Run:
     plan: list[_Call]
     times: Tensor | None  # the ancestral grid's times
     alphas: Tensor | None
+    mask_prob: Tensor | None = None  # first hitting: each row's current one
 
     @classmethod
     def start(
@@ -350,19 +411,38 @@ class _Run:
             plan.extend(_Call(lo, hi, k) for k in range(steps))
         return cls(sampler, schedule, process.mask_token_id, free, plan, times, alphas)
 
-    def block_time(self, x: Tensor, call: _Call) -> Tensor:
-        """The block's time of each row, ``[B]``."""
+    def block_time(
+        self, x: Tensor, call: _Call, generator: torch.Generator | None
+    ) -> Tensor:
+        """The block's time of each row for the call, ``[B]``.
+
+        Ancestral: the grid's time. First hitting: the next hitting time,
+        drawn. At the block's first call every row's mask probability is 1;
+        with ``n`` masked positions left in the row's block and mask
+        probability ``m``, the next reveal is at mask probability ``m *
+        u^(1/n)`` for one uniform ``u`` per row (rows with no masked position
+        keep theirs), mapped to a time by the schedule's
+        ``time_at_masked_fraction``.
+        """
         if self.times is not None:
             return self.times[call.k].expand(x.shape[0])
-        free = self.free[:, call.lo : call.hi].sum(-1)
-        masked = (x[:, call.lo : call.hi] == self.mask_token_id).sum(-1)
-        fraction = masked / free.clamp(min=1)
-        return self.schedule.time_at_masked_fraction(fraction.float())
-
-    def state(self, x: Tensor, call: _Call) -> DiffusionState:
-        """The state of the call: the clean prefix and the block."""
+        dtype = cast(torch.dtype, sampling_dtype(self.sampler.sampling_dtype))
         batch, device = x.shape[0], x.device
-        t_block = self.block_time(x, call)
+        if call.k == 0 or self.mask_prob is None:
+            self.mask_prob = torch.ones(batch, dtype=dtype, device=device)
+        masked = (x[:, call.lo : call.hi] == self.mask_token_id).sum(-1)
+        u = torch.rand(batch, generator=generator, dtype=dtype, device=device)
+        hit = self.mask_prob * u.pow(1 / masked.clamp(min=1).to(dtype))
+        self.mask_prob = torch.where(masked > 0, hit, self.mask_prob)
+        return self.schedule.time_at_masked_fraction(self.mask_prob.float())
+
+    def state(
+        self, x: Tensor, call: _Call, generator: torch.Generator | None
+    ) -> DiffusionState:
+        """The state of the call: the clean prefix and the block (first
+        hitting draws the block's time here)."""
+        batch, device = x.shape[0], x.device
+        t_block = self.block_time(x, call, generator)
         t = torch.zeros(batch, call.hi, dtype=t_block.dtype, device=device)
         t[:, call.lo : call.hi] = t_block[:, None]
         return DiffusionState(
@@ -447,16 +527,23 @@ class BlockDiffusionScheduler(BoundScheduler):
     """The step form of :class:`BlockDiffusionSampler`.
 
     ``set_timesteps`` needs ``fixed_positions`` (the generic loop passes
-    them), from which it plans the calls: ``timesteps`` holds one entry per
-    call, the block's time of the most masked row for first hitting and the
-    grid's time for the ancestral mode (the model's state, and its times,
-    come from ``model_state``). ``num_inference_steps`` replaces the number
-    of steps of an ancestral ``LinearTimeGrid``; first hitting takes none.
+    them), from which it plans the calls. ``timesteps`` holds one nominal
+    entry per call, not the model's time: for first hitting the time of the
+    expected mask probability of the call's hit (``(n - k) / (n + 1)`` for
+    the ``k``-th call of a block whose most-free row has ``n`` free
+    positions), for the ancestral mode the grid's time. The entries do not
+    increase within a block and start again at each block, so over a run
+    they are non-increasing only block by block (the generic loop only
+    iterates over them). ``num_inference_steps`` replaces the number of
+    steps of an ancestral ``LinearTimeGrid``; first hitting takes none.
+
     ``model_state`` returns the call's state, the clean prefix and the block
-    with the block-causal structure (shorter than the canvas), and ``step``
-    reveals in the block from the prediction of that state. ``step`` counts
-    its calls: the ``k``-th call after ``set_timesteps`` is call ``k`` of
-    the plan.
+    with the block-causal structure (shorter than the canvas); with first
+    hitting it draws the call's hitting time from ``generator``. ``step``
+    reveals in the block from the prediction of that state, and needs
+    ``model_state`` to have been called for the same call (the generic loop
+    calls it; ``RuntimeError`` otherwise). ``step`` counts its calls: the
+    ``k``-th call after ``set_timesteps`` is call ``k`` of the plan.
     """
 
     prediction = "log_probs"
@@ -468,6 +555,7 @@ class BlockDiffusionScheduler(BoundScheduler):
         super().__init__(sampler, model)
         self.block_sampler = sampler
         self._run: _Run | None = None
+        self._prepared = -1
 
     def set_timesteps(
         self,
@@ -504,10 +592,13 @@ class BlockDiffusionScheduler(BoundScheduler):
             nominal = []
             for call in run.plan:
                 most = int(run.free[:, call.lo : call.hi].sum(-1).max())
-                fraction = torch.tensor([(most - call.k) / most])
+                # The expected mask probability of the (k + 1)-th hit of
+                # ``most`` uniform hitting times (their order statistic).
+                fraction = torch.tensor([(most - call.k) / (most + 1)])
                 nominal.append(float(run.schedule.time_at_masked_fraction(fraction)))
         self.timesteps = torch.tensor(nominal, device=fixed.device)
         self._index = 0
+        self._prepared = -1
 
     def _current(self) -> tuple[_Run, _Call]:
         if self._run is None:
@@ -522,7 +613,8 @@ class BlockDiffusionScheduler(BoundScheduler):
         generator: torch.Generator | None = None,
     ) -> DiffusionState:
         run, call = self._current()
-        return run.state(sample, call)
+        self._prepared = self._index
+        return run.state(sample, call, generator)
 
     def step(
         self,
@@ -534,5 +626,11 @@ class BlockDiffusionScheduler(BoundScheduler):
         return_dict: bool = True,
     ) -> StepOutput | tuple[Tensor]:
         run, call = self._current()
+        if self._prepared != self._index:
+            raise RuntimeError(
+                "BlockDiffusionScheduler.step needs model_state for the same call "
+                "first (it builds the call's state and, with first hitting, draws "
+                "its time); the generic loop calls it"
+            )
         self._index += 1
         return step_output(run.step(model_output, sample, call, generator), return_dict)
