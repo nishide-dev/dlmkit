@@ -2,8 +2,8 @@
 ``DiffusionLanguageModel.from_pretrained``, with the publishers' own network
 (the references in ``tests/models/ports/references``, recorded with
 ``generate_bd3lm_references.py`` from the publishers' code). The
-pre-registered criterion of that comparison was not met; no checkpoint is
-output-validated (``docs/validation.md``).
+pre-registered criterion of that comparison is met on every case of the four
+checkpoints, which are output-validated (``docs/validation.md``).
 
 Marked ``published_ports`` and configured as ``test_published_ports.py``:
 ``DLMKIT_PORT_WEIGHTS`` names a directory with one subdirectory per known
@@ -27,23 +27,22 @@ What is asserted:
 2. At the coordinates the committed summaries hold (the largest logit of
    every position and 32 sampled coordinates; a subset of the logits, not
    the pre-registered criterion), regression bounds: twice the largest
-   difference measured when the references were recorded
-   (``RECORDED_SUBSET``).
+   difference measured there (``RECORDED_SUBSET``).
 3. The pre-registered criterion over the full logits tensors (the argmax at
    every position and a largest absolute difference of at most ``1e-4``),
    only when the publishers' full logits are available locally:
    ``DLMKIT_BD3LM_PUBLISHER_LOGITS`` names a directory with
    ``<checkpoint>.cpu.pt`` as ``generate_bd3lm_references.py --full``
    writes it. The tensors are not distributed; without the variable the test
-   is skipped. The largest difference must stay within twice the measured
-   one (``RECORDED_FULL``); the known miss of the ``1e-4`` bound is then
-   reported as an expected failure of that one assertion, and a run that
-   meets it fails so that the record is updated.
+   is skipped. The largest difference must also stay within twice the
+   measured one (``RECORDED_FULL``), and the logits must have the
+   publishers' bit patterns (``-0.0`` and ``0.0`` differ), as measured.
 
-Why the computations differ (``docs/validation.md``): the publishers'
-network computes its rotary frequencies as ``1 / 10000^(2j / d)`` in float32,
-DLMKit's DDiT as ``10000^(-2j / d)``; with the publishers' expression the
-float32 logits are equal bit for bit in every case.
+The measured differences are 0 in every case (the logits are equal bit for
+bit), so both regression bounds are 0. They are 0 because the DDiT read by
+the format computes its rotary frequencies with the publishers' float32
+expression, ``1 / 10000^(2j / d)``; with the library's ``10000^(-2j / d)``
+the largest difference over the full tensors was 6.95e-4.
 """
 
 import json
@@ -79,56 +78,12 @@ MODELS = (
 CASES = ("train", "sample_short", "sample_long")
 CRITERION = 1e-4
 FULL_LOGITS_VARIABLE = "DLMKIT_BD3LM_PUBLISHER_LOGITS"
-# The largest absolute difference measured when the references were recorded,
-# at the committed summaries' coordinates (a subset) and over the full
-# tensors, by checkpoint and case. The regression bounds are twice these.
-RECORDED_SUBSET = {
-    "bd3lm-owt-block-size4": {
-        "train": 1.593e-4,
-        "sample_short": 5.722e-6,
-        "sample_long": 5.341e-5,
-    },
-    "bd3lm-owt-block-size8": {
-        "train": 1.678e-4,
-        "sample_short": 1.907e-5,
-        "sample_long": 2.670e-5,
-    },
-    "bd3lm-owt-block-size16": {
-        "train": 3.433e-5,
-        "sample_short": 1.526e-5,
-        "sample_long": 1.221e-4,
-    },
-    "bd3lm-owt-block-size1024-pretrain": {
-        "train": 1.907e-5,
-        "sample_short": 1.144e-5,
-        "sample_long": 9.155e-5,
-    },
-}
-RECORDED_FULL = {
-    "bd3lm-owt-block-size4": {
-        "train": 6.950e-4,
-        "sample_short": 1.049e-5,
-        "sample_long": 9.727e-5,
-    },
-    "bd3lm-owt-block-size8": {
-        "train": 3.071e-4,
-        "sample_short": 2.289e-5,
-        "sample_long": 5.507e-5,
-    },
-    "bd3lm-owt-block-size16": {
-        "train": 4.196e-5,
-        "sample_short": 2.551e-5,
-        "sample_long": 4.144e-4,
-    },
-    "bd3lm-owt-block-size1024-pretrain": {
-        "train": 5.102e-5,
-        "sample_short": 2.849e-5,
-        "sample_long": 1.144e-4,
-    },
-}
-# Compared, but not validated: the pre-registered criterion was not met over
-# the full tensors for any of them.
-COMPARED_NOT_VALIDATED = frozenset(MODELS)
+# The largest absolute difference measured with the publishers' rotary
+# frequencies, at the committed summaries' coordinates (a subset) and over the
+# full tensors, by checkpoint and case: 0 everywhere. The regression bounds
+# are twice these.
+RECORDED_SUBSET = {name: dict.fromkeys(CASES, 0.0) for name in MODELS}
+RECORDED_FULL = {name: dict.fromkeys(CASES, 0.0) for name in MODELS}
 
 
 def _logits(model: DiffusionLanguageModel, case: dict[str, Any]) -> torch.Tensor:
@@ -207,11 +162,11 @@ def test_the_preregistered_criterion_over_the_full_tensors(
     for case, (logits, _) in _compare(name).items():
         theirs = full[case]
         assert torch.equal(logits.argmax(-1), theirs.argmax(-1)), case
+        # Bit for bit, as docs/validation.md states: the bit patterns, so that
+        # -0.0 and 0.0 differ.
+        assert torch.equal(logits.view(torch.int32), theirs.view(torch.int32)), case
         largest[case] = float((logits - theirs).abs().max())
         bound = 2 * RECORDED_FULL[name][case]
         assert largest[case] <= bound, (case, largest[case], bound)
     missed = {case: value for case, value in largest.items() if value > CRITERION}
-    if name in COMPARED_NOT_VALIDATED:
-        assert missed, f"{name} now meets the criterion; update the record"
-        pytest.xfail(f"pre-registered criterion not met (recorded miss): {missed}")
     assert not missed, missed

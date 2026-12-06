@@ -379,13 +379,13 @@ def load_published(
     true only if the commit read is still the pinned one); ``preset`` may not
     be given (use ``from_pretrained(repository, preset=...)`` for another
     method). The outputs of LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5,
-    Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO and
-    Nemotron-Labs-Diffusion 8B Instruct at their pinned revisions were compared
-    with the publishers' (``KnownCheckpoint.validated``; ``docs/validation.md``);
-    the others are known, pinned and read with the same ports, but they are
-    not output-validated (their outputs were not compared, or, for the four
-    BD3-LM checkpoints, were compared without meeting the comparison's
-    criterion), so their ``checkpoint_origin.verified`` is False. The names
+    Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO,
+    Nemotron-Labs-Diffusion 8B Instruct and the four BD3-LM checkpoints at
+    their pinned revisions were compared with the publishers'
+    (``KnownCheckpoint.validated``; ``docs/validation.md``); the others are
+    known, pinned and read with the same ports, but they are not
+    output-validated (their outputs were not compared), so their
+    ``checkpoint_origin.verified`` is False. The names
     and their repositories:
 
     - ``"llada-8b-base"``, ``"llada-8b-instruct"``, ``"llada-1.5"``:
