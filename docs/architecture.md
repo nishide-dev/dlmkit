@@ -610,7 +610,7 @@ The composed model's configuration holds the default sampler in `sampler` (a reg
 
 ### `model.generate`
 
-Status: implemented (after 0.2.0; not yet released)
+Status: implemented (0.2.1)
 
 `DiffusionLanguageModel.generate(*, sampler=None, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None, attention_mask=None, generator=None, device=None) -> SamplerOutput` is a shortcut for users used to transformers' `model.generate(...)`. It only hands the call over: with `sampler=None` it builds `default_sampler(self)` (anew on every call), and it returns `sampler.sample(self, ...)` with the other arguments as given. The checks, the random draws and the restoring of the training modes are those of `Sampler.sample`, so `model.generate(...)` is bit for bit `default_sampler(model).sample(model, ...)` with the same generator (`tests/models/test_generate.py` checks masked, block and continuous methods). The rule "samplers live outside the model" is unchanged: the model holds no sampling code and no sampler.
 
