@@ -403,7 +403,7 @@ def test_the_clipping_variance_against_an_independent_computation() -> None:
     block_size, length = 4, 16
     c = torch.linspace(0.5, 2.0, length)
     model = _PositionModel(c)
-    batches = [_tokens(3, length, seed=s) for s in range(2)]
+    batches = [_tokens(3, length, seed=s) for s in range(4)]
     candidates = [(1e-3, 1.0), (0.3, 0.8)]
     variances = clipped_range_variance(
         model,
@@ -412,12 +412,15 @@ def test_the_clipping_variance_against_an_independent_computation() -> None:
         block_size=block_size,
         generator=torch.Generator().manual_seed(0),
     )
-    # The documented draws, in order: per candidate, per batch, the sampler's
-    # B * num_blocks times, the permutation of the cells, the corruption.
+    # The sample variance over the batches of the batch loss, each batch with
+    # its own draws, in the documented order: per candidate, per batch, the
+    # sampler's B * num_blocks times, the permutation of the cells, the
+    # corruption. The stand-in's loss is the sum of c_i over the masked
+    # positions divided by the number of tokens.
     g = torch.Generator().manual_seed(0)
     process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK)
     for low, high in candidates:
-        total = 0.0
+        losses = []
         for ids in batches:
             cells = ids.shape[0] * (length // block_size)
             drawn = ClippedUniformTimeSampler(low, high).sample(
@@ -426,11 +429,11 @@ def test_the_clipping_variance_against_an_independent_computation() -> None:
             order = torch.randperm(cells, generator=g)
             t = drawn[order].view(ids.shape[0], -1).repeat_interleave(block_size, 1)
             xt = process.corrupt(ids, t, generator=g).state.x
-            per_block = torch.where(xt == MASK, c.double(), 0.0)
-            losses = per_block.view(-1, block_size).sum(-1) / block_size
-            mean = losses.mean()
-            total += float(((losses - mean) ** 2).sum() / (losses.numel() - 1))
-        assert variances[(low, high)] == pytest.approx(total, rel=1e-6)
+            losses.append(float(torch.where(xt == MASK, c.double(), 0.0).sum()))
+            losses[-1] /= ids.numel()
+        mean = sum(losses) / len(losses)
+        expected = sum((v - mean) ** 2 for v in losses) / (len(losses) - 1)
+        assert variances[(low, high)] == pytest.approx(expected, rel=1e-6)
 
 
 def test_the_clipping_variance_restores_every_module_mode() -> None:
@@ -439,7 +442,7 @@ def test_the_clipping_variance_restores_every_module_mode() -> None:
     before = [m.training for m in model.modules()]
     clipped_range_variance(
         model,
-        [_tokens()],
+        [_tokens(), _tokens(seed=2)],
         [(0.3, 0.8)],
         block_size=4,
         generator=torch.Generator().manual_seed(0),
@@ -460,23 +463,25 @@ def test_the_clipping_variance_restores_every_module_mode() -> None:
     assert model.objective.block_size == 4  # the model is not changed
 
 
-@pytest.mark.parametrize("shape", [(1, 4), (1, 2)])
-def test_the_clipping_variance_needs_two_blocks_per_batch(shape: tuple) -> None:
+def test_the_clipping_variance_needs_two_batches() -> None:
     g = torch.Generator().manual_seed(0)
     state = g.get_state()
-    with pytest.raises(ValueError, match="at least two blocks"):
+    with pytest.raises(ValueError, match="at least two batches"):
         clipped_range_variance(
-            _model(),
-            [_tokens(4, 16), _tokens(*shape)],
-            [(0.3, 0.8)],
-            block_size=shape[1],
-            generator=g,
+            _model(), [_tokens()], [(0.3, 0.8)], block_size=4, generator=g
         )
     assert torch.equal(g.get_state(), state)
 
 
-def test_the_clipping_variance_needs_a_batch() -> None:
-    with pytest.raises(ValueError, match="batch"):
+def test_the_clipping_variance_checks_every_batch_first() -> None:
+    g = torch.Generator().manual_seed(0)
+    state = g.get_state()
+    with pytest.raises(ValueError, match="whole number of blocks"):
         clipped_range_variance(
-            _model(), [], [(0.3, 0.8)], block_size=4, generator=torch.Generator()
+            _model(),
+            [_tokens(), _tokens(4, 6)],
+            [(0.3, 0.8)],
+            block_size=4,
+            generator=g,
         )
+    assert torch.equal(g.get_state(), state)

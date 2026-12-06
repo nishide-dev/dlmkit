@@ -233,23 +233,6 @@ class BlockDiffusionObjective(Objective):
             },
         )
 
-    def block_losses(
-        self,
-        model: DenoisingModel,
-        input_ids: Tensor,
-        attention_mask: Tensor | None = None,
-        *,
-        generator: torch.Generator | None = None,
-        target_mask: Tensor | None = None,
-    ) -> Tensor:
-        """The weighted loss of each block, per position of the block,
-        ``[B, num_blocks]``: the quantity whose variance the clipped range is
-        tuned to lower (:func:`clipped_range_variance`)."""
-        weight, block_nll, _ = self._blocks(
-            model, input_ids, attention_mask, generator, target_mask
-        )
-        return weight * block_nll / self.block_size
-
     def _blocks(
         self,
         model: DenoisingModel,
@@ -405,64 +388,74 @@ def clipped_range_variance(
     block_size: int,
     generator: torch.Generator,
 ) -> dict[tuple[float, float], float]:
-    """The variance of the block losses under each candidate clipped range:
-    the criterion by which block diffusion tunes ``[beta, omega]``
-    (Arriola et al., 2025, Sec. 5.3: minimise ``Var_{X,t}[L(X; theta, beta,
-    omega)]`` over a grid).
+    """The variance of the batch loss under each candidate clipped range: the
+    criterion by which block diffusion chooses ``[beta, omega]``.
 
-    For each candidate ``(low, high)``, in order, and each batch, in order,
-    the per-block losses of :meth:`BlockDiffusionObjective.block_losses`
-    (with ``ClippedUniformTimeSampler(low, high)``; its draws, in the
-    objective's order) are computed without gradients, and their sample
-    variance over the batch's ``B x num_blocks`` blocks (divided by the
-    number of blocks minus one) is added up over the batches. The candidate
-    with the smallest value is the tuned range. Every random number is drawn
-    from ``generator``. The model runs as the samplers run it
+    Arriola et al. (2025), Sec. 5.3, choose the range by a grid search that
+    minimises ``Var_{X, t}[L(X; theta, beta, omega)]``, the variance over
+    random batches ``X`` and their times ``t`` of the batch estimator of
+    eq. 9 (used as a proxy for the variance of its gradient, eq. 10, which
+    they estimate as the sample variance over ``M`` batches). This computes
+    that sample variance: for each candidate ``(low, high)``, in order, the
+    loss of ``BlockDiffusionObjective(block_size,
+    ClippedUniformTimeSampler(low, high))`` is computed on each batch, in
+    order, with its own draws from ``generator`` (in the objective's order),
+    and the result is ``sum_m (l_m - mean)^2 / (M - 1)`` over the ``M``
+    batches. The random variable is the training loss of one batch; its
+    randomness is the batch and the times and masks drawn for it. The loss
+    is the objective's, per scored token: for batches whose rows all have
+    ``L`` scored tokens it is eq. 9's per-sequence estimate divided by
+    ``L``, so the variance is divided by ``L^2`` and the minimising range is
+    the same. The candidate with the smallest value is the chosen range.
+
+    The publisher's code computes another statistic: the sample variance
+    over the blocks of one batch of each block's loss, summed over the
+    batches.
+
+    The model runs as the samplers run it
     (:func:`dlmkit.samplers.sampling_mode`: eval mode without gradients, and
     each module's own mode restored afterwards, also when an exception is
     raised); it is not changed.
 
     Args:
         model: The model (its process and ``predict``).
-        batches: Clean token batches ``[B, L]`` (reused for every candidate,
-            so pass a sequence), each with at least two blocks in all.
+        batches: Clean token batches ``[B, L]``, at least two (reused for
+            every candidate, so pass a sequence).
         candidates: The ranges to compare.
         block_size: Positions per block.
         generator: Random number generator.
 
     Returns:
-        The summed variance of each candidate.
+        The variance of the batch loss for each candidate.
 
     Raises:
-        ValueError: If there is no batch, or a batch is not ``[B, L]`` with
-            ``L`` a whole number of blocks and at least two blocks in all
-            (one block has no sample variance); checked before anything is
-            drawn.
+        ValueError: If there are fewer than two batches, or a batch is not
+            ``[B, L]`` with ``L`` a whole number of blocks; checked before
+            anything is drawn.
     """
     from dlmkit.samplers.base import sampling_mode
 
     batches = list(batches)
-    if not batches:
-        raise ValueError("clipped_range_variance needs at least one batch")
+    if len(batches) < 2:
+        raise ValueError(
+            "clipped_range_variance needs at least two batches for a sample "
+            f"variance over batches, got {len(batches)}"
+        )
     for index, ids in enumerate(batches):
         if ids.dim() != 2:
             raise ValueError(f"batch {index} must be [B, L], got {tuple(ids.shape)}")
-        rows, length = ids.shape
-        cells = rows * (block_ids(length, block_size).shape[0] // block_size)
-        if cells < 2:
-            raise ValueError(
-                f"batch {index} has {cells} block(s); a sample variance needs at "
-                "least two blocks in a batch"
-            )
+        block_ids(ids.shape[1], block_size)
     result: dict[tuple[float, float], float] = {}
     with sampling_mode(model):
         for low, high in candidates:
             objective = BlockDiffusionObjective(
                 block_size, ClippedUniformTimeSampler(low, high)
             )
-            total = 0.0
-            for ids in batches:
-                losses = objective.block_losses(model, ids, generator=generator)
-                total += float(losses.var())
-            result[(low, high)] = total
+            losses = torch.stack(
+                [
+                    objective(model, ids, generator=generator).loss.double()
+                    for ids in batches
+                ]
+            )
+            result[(low, high)] = float(losses.var())
     return result
