@@ -17,7 +17,7 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit.objectives import BlockDiffusionObjective
+from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.schedules import (
     ClippedUniformTimeSampler,
@@ -102,11 +102,15 @@ def test_each_block_position_takes_a_uniform_time(sampler: TimeSampler) -> None:
     block_size, length, batch, seeds, bins = 4, 16, 2, 2000, 4
     _, times = _losses(torch.ones(length), block_size, batch, range(seeds), sampler)
     assert times.shape == (seeds * batch, length // block_size)
-    n = times.shape[0]
-    # Each bin's count is binomial(n, 1 / bins); five standard deviations.
+    # One cell per seed (the first row): the cells of one call share a draw
+    # and are dependent, the seeds are independent. So each bin's count over
+    # the seeds is exactly binomial(seeds, 1 / bins) when the cell's time is
+    # uniform; five standard deviations.
+    first_rows = times.view(seeds, batch, -1)[:, 0]
+    n = seeds
     tolerance = 5 * math.sqrt(n * (1 / bins) * (1 - 1 / bins))
-    for position in range(times.shape[1]):
-        t = times[:, position].double()
+    for position in range(first_rows.shape[1]):
+        t = first_rows[:, position].double()
         assert float(t.min()) >= LOW - 1e-6 and float(t.max()) <= HIGH + 1e-6
         index = ((t - LOW) / (HIGH - LOW) * bins).floor().clamp(0, bins - 1).long()
         counts = torch.bincount(index, minlength=bins)
@@ -150,3 +154,42 @@ def test_one_block_draws_no_permutation() -> None:
     g = torch.Generator().manual_seed(5)
     drawn = sampler.sample(batch, device=torch.device("cpu"), generator=g)
     assert torch.equal(times, drawn.view(batch, 1))
+
+
+class _RowTimeModel:
+    """Records the time of each row of a single-stream (MDLM) or two-stream
+    (block diffusion) state."""
+
+    def __init__(self) -> None:
+        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK)
+        self.representation = None
+        self.times: list[Tensor] = []
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        assert isinstance(state.t, Tensor)
+        t = state.t if state.t.dim() == 1 else state.t[:, 0]
+        self.times.append(t.clone())
+        return Prediction(log_probs=torch.zeros(*state.x.shape, V))
+
+
+def test_one_block_per_row_takes_the_rows_strata_as_mdlm_does() -> None:
+    # A characterisation of the documented behaviour, not a bias test: with
+    # one block per row no permutation is drawn, so the draws are exactly
+    # MDLMObjective's, and with independent strata row i always takes the
+    # i-th stratum of the batch. The estimate is unbiased over batches whose
+    # row order is random (shuffled data), not for one fixed ordered batch.
+    length, batch, eps = 8, 2, 1e-3
+    sampler = UniformTimeSampler(eps=eps, independent_strata=True)
+    middle = eps + (1 - eps) / 2
+    block, mdlm = _RowTimeModel(), _RowTimeModel()
+    ids = torch.zeros(batch, length, dtype=torch.long)
+    for seed in range(200):
+        BlockDiffusionObjective(length, sampler)(
+            block, ids, generator=torch.Generator().manual_seed(seed)
+        )
+        MDLMObjective(sampler)(mdlm, ids, generator=torch.Generator().manual_seed(seed))
+    block_times, mdlm_times = torch.stack(block.times), torch.stack(mdlm.times)
+    assert torch.equal(block_times, mdlm_times)
+    # Each row's marginal is its stratum: row 0 below the middle, row 1 above.
+    assert bool((block_times[:, 0] <= middle + 1e-6).all())
+    assert bool((block_times[:, 1] >= middle - 1e-6).all())
