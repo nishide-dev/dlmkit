@@ -32,9 +32,10 @@ models are loaded and removes names of 0.1.3 (its notes list each change);
   `PreTrainedModel` with one configuration and the loss inside `forward`.
   Presets build MDLM, SEDD and ELF, and `convert_checkpoint` reads the
   published mdlm-owt, sedd-small, sedd-noeos-owt and ELF-B weights. Block
-  diffusion (BD3-LMs) can be trained (`bd3lm_config`,
-  `BlockDiffusionObjective`); its sampler and published weights are not in
-  the library yet.
+  diffusion (BD3-LMs) can be trained and sampled block by block
+  (`bd3lm_config`, `BlockDiffusionObjective`, `BlockDiffusionSampler`,
+  without a key-value cache); its published weights are not in the library
+  yet.
 - Samplers outside the model (`dlmkit.samplers`: masked ancestral, confidence
   unmasking, interpolating ancestral, SEDD's analytic sampler, Gaussian
   ancestral, the probability-flow ODE and ELF's), with one call, an explicit
@@ -243,6 +244,25 @@ assert torch.equal(again.tokens, out.tokens)
 
 # The preset names its default sampler in the configuration.
 print(default_sampler(model).to_config()["type"])  # masked_ancestral
+```
+
+```python
+from dlmkit.models import bd3lm_config
+
+# Block diffusion (BD3-LMs) at a small size: train on blocks of 4 tokens,
+# then sample block by block with the preset's default sampler, each call on
+# the clean prefix and the current block (no key-value cache).
+block_model = DiffusionLanguageModel(
+    bd3lm_config(block_size=4, vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+block_model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+out = default_sampler(block_model).sample(
+    block_model,
+    prompt_ids=prompt,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 12
 ```
 
 ```python extra=accelerate
