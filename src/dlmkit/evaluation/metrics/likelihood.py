@@ -351,28 +351,25 @@ def masked_diffusion_nelbo(
     is that of ``BlockDiffusionObjective``: one forward pass over its
     two-stream input ``x_t (+) x_0`` (the structure of Suppl. B.6, both
     halves at the positions ``0 .. L - 1``, the clean half at time 0), the
-    noisy half's predictions read. Padding and context are as above (blocks
-    do not move: padding is not attended to, a context position is clean in
-    the noisy half), except that a context position in a later block than a
-    scored position of its row is refused: an earlier block's predictions do
-    not see it, so the estimate would not bound ``-log p(targets |
-    context)``. Context in the same block as scored positions, or before
-    them, is accepted. The bound is that of the block structure given by
-    ``block_size``: it is not compared with the block size of the model's
-    objective, and a value computed with another block size (or structure)
-    than the model was trained with is not validated as that model's
-    likelihood. The model must satisfy :func:`check_masked_bound` with
-    the block size, and ``L`` must be a whole number of blocks; blocks
-    smaller than ``L`` also need a model whose current objective requires the
-    attention structure (``BlockDiffusionObjective``), as
-    ``BlockDiffusionSampler`` does: a network that is not declared to have
-    been trained under block-causal attention would be bounded on
-    predictions it was not trained to make. With one block (``block_size =
-    L``) the estimate is the masked-diffusion estimate of a model whose
-    objective requires no structure, bit for bit on the CPU when the
-    network's output on the noisy half does not depend on the clean half, the
-    explicit positions or a time constant over the row (DDiT without time
-    conditioning, in eval mode: tested).
+    noisy half's predictions read. Padding and context are as above (blocks do not
+    move: padding is not attended to, a context position is clean in the noisy
+    half), except that all of a row's context must lie in or before the row's first
+    scored block: a context position in a later block is refused, since an earlier
+    block's predictions do not see it and the estimate would not bound ``-log
+    p(targets | context)``. The bound is that of the block structure given by
+    ``block_size``: it is not compared with the block size of the model's objective,
+    and a value computed with another block size (or structure) than the model was
+    trained with is not validated as that model's likelihood. The model must satisfy
+    :func:`check_masked_bound` with the block size, and ``L`` must be a whole number
+    of blocks; blocks smaller than ``L`` also need a model whose current objective
+    requires the attention structure (``BlockDiffusionObjective``), as
+    ``BlockDiffusionSampler`` does: a network that is not declared to have been
+    trained under block-causal attention would be bounded on predictions it was not
+    trained to make. With one block (``block_size = L``) the estimate is the
+    masked-diffusion estimate of a model whose objective requires no structure, bit
+    for bit on the CPU when the network's output on the noisy half does not depend
+    on the clean half, the explicit positions or a time constant over the row (DDiT
+    without time conditioning, in eval mode: tested).
 
     Estimator. ``R = num_replicates`` independent replicates, each a
     stratified estimate over ``K = num_time_samples`` strata of the time: for
@@ -454,7 +451,9 @@ def masked_diffusion_nelbo(
             mask token, or a generator on another device.
         TypeError: For counts or a block size that are not integers.
 
-    Every check is made before any random number is drawn.
+    Every check is made before any random number is drawn or the model is
+    called, in each call (the task ``MaskedLikelihoodBound`` calls it once
+    per batch, so it refuses at the batch that holds the offending example).
     """
     from dlmkit.samplers.base import same_device
 

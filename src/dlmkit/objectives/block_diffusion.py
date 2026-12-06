@@ -104,8 +104,8 @@ class BlockDiffusionObjective(Objective):
       of the integral over ``[0, eps)`` (about ``eps`` times the integrand
       near 0, each token's negative log-likelihood given the others in its
       block and the earlier blocks). With context positions in a later block
-      than a scored position, an earlier block does not see that context
-      (it attends to its own and the earlier blocks only): the loss then
+      than the row's first scored block, the earlier blocks do not see that
+      context (each attends to its own and the earlier blocks only): the loss then
       leaves it out of the conditioning, and does not estimate a bound of
       ``-log p(targets | context)`` with all the context.
     - A clipped range (``ClippedUniformTimeSampler(beta, omega)``): the
