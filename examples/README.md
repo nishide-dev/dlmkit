@@ -38,4 +38,4 @@ What is checked (`tests/test_set_diffusion_example.py`, on the CPU):
 
 This is an example validated against exact computations on tiny cases. It is not a port validated against the publisher's network or weights: it does not read the published weights, whose model cards state no licence, and its network is DLMKit's DDiT, not the publisher's configuration. It was written from the paper's equations; no code of the publisher was copied.
 
-What writing it needed beyond the documented API: the helpers `check_target_mask` and `scored_positions` come from `dlmkit.objectives.base`, a module whose path is public but whose names `dlmkit.objectives` does not export; and the sampler reads the parameterization's `guarantees` attribute itself, since the function the built-in samplers use for it is private.
+What writing it needed beyond the documented API: the sampler reads the parameterization's `guarantees` attribute itself, since the function the built-in samplers use for it is private.
