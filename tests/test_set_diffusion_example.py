@@ -30,7 +30,12 @@ from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_diffusion_structure, two_stream_position_ids
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config, llada_config
+from dlmkit.models import (
+    DiffusionLanguageModel,
+    bd3lm_config,
+    dream_config,
+    llada_config,
+)
 from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
@@ -51,7 +56,7 @@ from examples.set_diffusion import (
     set_ranks,
     training_state,
 )
-from tests.models.ports.test_ports import _llada
+from tests.models.ports.test_ports import _dream, _llada
 
 # --- A small exact distribution, and a model that predicts its conditionals -----------
 
@@ -586,9 +591,16 @@ def test_the_loss_estimates_its_exact_expectation_over_orders(
 
 
 def test_a_network_without_a_structure_is_refused_at_assembly() -> None:
-    model = DiffusionLanguageModel(llada_config(network=_llada()))
+    # Dream with its published shift of the output declares no structure;
+    # LLaDA and Dream without the shift do.
+    model = DiffusionLanguageModel(dream_config(network=_dream()))
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
         model.swap(objective=SetDiffusionObjective(0.5))
+    model.network.config.shift_logits = False
+    model.swap(objective=SetDiffusionObjective(0.5))
+    DiffusionLanguageModel(llada_config(network=_llada())).swap(
+        objective=SetDiffusionObjective(0.5)
+    )
 
 
 def test_the_objective_is_saved_and_read_with_the_model(tmp_path: Path) -> None:
