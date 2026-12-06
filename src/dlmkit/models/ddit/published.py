@@ -36,12 +36,14 @@ BD3LM_IGNORED_KEYS = (
 
 - ``backbone.rotary_emb.inv_freq``: the rotary frequencies, a buffer the
   publisher's network computes from ``1 / 10000^(2j / d)`` and saves; the
-  DDiT computes them from the same formula. Before it is ignored, its values
-  are checked against the formula (relative ``2^-20``) and a checkpoint whose
-  frequencies differ is refused.
+  DDiT computes them from the same formula (in another float32 order:
+  ``10000^(-2j / d)``). Before it is ignored, its values are checked against
+  the formula (relative ``2^-20``) on every load (``check_checkpoint``), and a
+  checkpoint whose frequencies differ is refused.
 - ``sampling_eps_min``, ``sampling_eps_max``: the clipping range the
   publisher's training tuned and stored as scalars (Sec. 5.3 of the paper);
-  they are read as the method's time range (``method_options``), not weights.
+  they are read as the method's time range (``method_options``), not weights;
+  both bounds or neither must be stored.
 """
 
 _READ = frozenset(
@@ -159,25 +161,18 @@ def _decimal(value: float) -> float:
     return value
 
 
-def bd3lm_method_options(
+def bd3lm_check_checkpoint(
     config: Mapping[str, Any], tensors: Mapping[str, Tensor]
-) -> dict[str, Any]:
-    """The options of :func:`~dlmkit.models.bd3lm_config` stored in a
-    published BD3-LM checkpoint: ``block_size`` from ``config.json``, and,
-    when the checkpoint stores its clipping range, ``time_sampler`` =
-    ``ClippedUniformTimeSampler(low, high)`` with each stored float32 scalar
-    read as the shortest decimal that rounds to it. Without a stored range
-    the preset's time distribution is kept. The stored rotary frequencies
-    are checked against ``1 / 10000^(2j / d)``.
+) -> None:
+    """Refuse a published BD3-LM checkpoint whose ignored tensors do not hold
+    what the network assumes: the stored rotary frequencies must be
+    ``1 / 10000^(2j / d)`` (relative ``2^-20``), and the clipping range must
+    be stored as both bounds or neither. Runs on every load of the format.
 
     Raises:
-        ValueError: If the rotary frequencies differ from the formula, only
-            one bound of the range is stored, or the range is refused by
-            ``ClippedUniformTimeSampler``.
+        ValueError: If the rotary frequencies differ from the formula or have
+            another shape, or only one bound of the range is stored.
     """
-    from dlmkit.schedules import ClippedUniformTimeSampler
-
-    options: dict[str, Any] = {"block_size": int(config["block_size"])}
     rotary = tensors.get("backbone.rotary_emb.inv_freq")
     if rotary is not None:
         head_dim = int(config["hidden_dim"]) // int(config["n_heads"])
@@ -201,6 +196,26 @@ def bd3lm_method_options(
         raise ValueError(
             "the checkpoint stores only one of sampling_eps_min and sampling_eps_max"
         )
+
+
+def bd3lm_method_options(
+    config: Mapping[str, Any], tensors: Mapping[str, Tensor]
+) -> dict[str, Any]:
+    """The options of :func:`~dlmkit.models.bd3lm_config` stored in a
+    published BD3-LM checkpoint (after :func:`bd3lm_check_checkpoint`):
+    ``block_size`` from ``config.json``, and, when the checkpoint stores its
+    clipping range, ``time_sampler`` = ``ClippedUniformTimeSampler(low,
+    high)`` with each stored float32 scalar read as the shortest decimal
+    that rounds to it. Without a stored range the preset's time distribution
+    is kept.
+
+    Raises:
+        ValueError: If the range is refused by ``ClippedUniformTimeSampler``.
+    """
+    from dlmkit.schedules import ClippedUniformTimeSampler
+
+    options: dict[str, Any] = {"block_size": int(config["block_size"])}
+    low, high = tensors.get("sampling_eps_min"), tensors.get("sampling_eps_max")
     if low is not None and high is not None:
         options["time_sampler"] = ClippedUniformTimeSampler(
             _decimal(float(low)), _decimal(float(high))
@@ -247,6 +262,7 @@ FORMAT = PublishedFormat(
         ),
     ),
     ignored_keys=BD3LM_IGNORED_KEYS,
-    method_tensors=BD3LM_IGNORED_KEYS,
+    checkpoint_tensors=BD3LM_IGNORED_KEYS,
+    check_checkpoint=bd3lm_check_checkpoint,
     method_options=bd3lm_method_options,
 )

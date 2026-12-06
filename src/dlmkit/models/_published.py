@@ -24,11 +24,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from torch import Tensor
 from transformers import PreTrainedConfig
 
 if TYPE_CHECKING:
-    from torch import Tensor
-
     from dlmkit.models.diffusion_language_model import DiffusionLanguageModelConfig
 
 logger = logging.getLogger("dlmkit.models")
@@ -94,18 +93,27 @@ class PublishedFormat:
             is in the checkpoint, untouched by ``key_mapping``); any other
             tensor that the network does not hold is refused. Empty by
             default.
-        method_tensors: Names of the publisher's tensors that hold settings
-            of the method rather than weights (such as a stored time range),
-            read from the checkpoint's ``model.safetensors`` before the
-            preset is built and passed to ``method_options``; a name the
-            checkpoint does not hold is left out. Empty by default.
-        method_options: Given the publisher's ``config.json`` (as a dict)
-            and the tensors of ``method_tensors`` that the checkpoint holds,
-            the keyword arguments passed, besides ``network=``, to the
-            format's presets (by name, by repository or as the default; not
-            to a preset function of the caller's, nor when a configuration
-            is given). It may raise ``ValueError`` for a checkpoint it
-            refuses. None (the default): no options are read.
+        checkpoint_tensors: Names of the publisher's tensors read from the
+            checkpoint's ``model.safetensors`` before loading (only those
+            tensors), for ``check_checkpoint`` and ``method_options``: tensors
+            that are not weights (a stored setting of the method, a buffer to
+            check before it is ignored). A name the checkpoint does not hold
+            is left out. A format that declares them reads that one file,
+            which transformers then loads: a load with a ``variant``, with
+            ``use_safetensors=False`` or ``gguf_file``, or of a checkpoint
+            without ``model.safetensors`` (sharded) is refused before
+            anything is loaded. Empty by default.
+        check_checkpoint: Given the publisher's ``config.json`` (as a dict)
+            and the tensors of ``checkpoint_tensors`` the checkpoint holds,
+            raise ``ValueError`` for a checkpoint the format refuses (an
+            ignored tensor whose value the network does not reproduce). It
+            runs on every load of the format, whatever chooses the method
+            (``config=``, a preset's name or function, the repository, the
+            format's default). None (the default): no check.
+        method_options: Given the same, the keyword arguments passed, besides
+            ``network=``, to the format's presets (by name, by repository or
+            as the default; not to a preset function of the caller's, nor when
+            a configuration is given). None (the default): no options.
     """
 
     name: str
@@ -117,9 +125,12 @@ class PublishedFormat:
     tokenizer_class: str
     checkpoints: tuple[KnownCheckpoint, ...] = ()
     ignored_keys: tuple[str, ...] = ()
-    method_tensors: tuple[str, ...] = ()
+    checkpoint_tensors: tuple[str, ...] = ()
+    check_checkpoint: (
+        Callable[[Mapping[str, Any], Mapping[str, Tensor]], None] | None
+    ) = None
     method_options: (
-        Callable[[Mapping[str, Any], Mapping[str, "Tensor"]], dict[str, Any]] | None
+        Callable[[Mapping[str, Any], Mapping[str, Tensor]], dict[str, Any]] | None
     ) = None
 
     def __post_init__(self) -> None:
@@ -501,6 +512,11 @@ def plan(
                 f"{error}"
             ) from error
         raise
+    tensors: dict[str, Tensor] = {}
+    if fmt.checkpoint_tensors:
+        tensors = _checkpoint_tensors(fmt, path, local, file_options, kwargs)
+    if fmt.check_checkpoint is not None:
+        fmt.check_checkpoint(raw, tensors)
     checkpoint = None if local else _checkpoint_of(fmt, path)
     options = dict(kwargs)
     method: Method
@@ -520,7 +536,7 @@ def plan(
         # The format's own presets get the options it reads from the
         # checkpoint; a preset function of the caller's gets the network only.
         extra = (
-            _method_options(fmt, raw, path, local, file_options)
+            fmt.method_options(raw, tensors)
             if name is not None and fmt.method_options is not None
             else {}
         )
@@ -565,28 +581,43 @@ def plan(
     return PublishedLoad(fmt, options, origin)
 
 
-def _method_options(
+def _checkpoint_tensors(
     fmt: PublishedFormat,
-    raw: Mapping[str, Any],
     path: str,
     local: bool,
     file_options: Mapping[str, Any],
-) -> dict[str, Any]:
-    """The format's method options of a checkpoint: its ``method_tensors``
-    read from ``model.safetensors`` (only those tensors), then
-    ``method_options``."""
-    assert fmt.method_options is not None
-    tensors: dict[str, Tensor] = {}
-    if fmt.method_tensors:
-        from safetensors import safe_open
+    kwargs: Mapping[str, Any],
+) -> dict[str, Tensor]:
+    """The format's ``checkpoint_tensors`` that ``model.safetensors`` holds,
+    read from the file transformers then loads (the same revision and
+    subfolder); loads that would read other files are refused."""
+    from safetensors import safe_open
 
-        subfolder = file_options.get("subfolder") or ""
-        if local:
-            file = os.path.join(path, subfolder, "model.safetensors")
-        else:
-            from huggingface_hub import hf_hub_download
+    reason = None
+    if kwargs.get("variant") is not None:
+        reason = f"variant {kwargs['variant']!r}"
+    elif kwargs.get("use_safetensors") is False:
+        reason = "use_safetensors=False"
+    elif kwargs.get("gguf_file") is not None:
+        reason = "gguf_file"
+    if reason is not None:
+        raise ValueError(
+            f"the published {fmt.name} format reads tensors of model.safetensors "
+            f"before loading, and a load with {reason} would load other files; "
+            "read the checkpoint's model.safetensors"
+        )
+    subfolder = file_options.get("subfolder") or ""
+    file: str | None = None
+    if local:
+        file = os.path.join(path, subfolder, "model.safetensors")
+        if not os.path.isfile(file):
+            file = None
+    else:
+        from huggingface_hub import hf_hub_download
+        from huggingface_hub.errors import EntryNotFoundError
 
-            keys = ("revision", "cache_dir", "token", "local_files_only", "proxies")
+        keys = ("revision", "cache_dir", "token", "local_files_only", "proxies")
+        try:
             file = hf_hub_download(
                 path,
                 "model.safetensors",
@@ -594,14 +625,21 @@ def _method_options(
                 force_download=bool(file_options.get("force_download", False)),
                 **{key: file_options[key] for key in keys if key in file_options},
             )
-        with safe_open(file, "pt") as stored:
-            names = set(stored.keys())
-            tensors = {
-                key: stored.get_tensor(key)
-                for key in fmt.method_tensors
-                if key in names
-            }
-    return fmt.method_options(raw, tensors)
+        except EntryNotFoundError:
+            file = None
+    if file is None:
+        raise ValueError(
+            f"{path} has no model.safetensors (a sharded checkpoint, for "
+            f"instance); the published {fmt.name} format reads its tensors from "
+            "that one file, which transformers then loads"
+        )
+    with safe_open(file, "pt") as stored:
+        names = set(stored.keys())
+        return {
+            key: stored.get_tensor(key)
+            for key in fmt.checkpoint_tensors
+            if key in names
+        }
 
 
 def _check_preset_result(built: object, expected: dict[str, Any], name: str) -> None:

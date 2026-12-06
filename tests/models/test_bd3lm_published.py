@@ -296,8 +296,8 @@ def test_the_other_formats_keep_the_defaults() -> None:
     for fmt in published.published_formats():
         if fmt.name == "bd3lm":
             continue
-        assert fmt.ignored_keys == () and fmt.method_tensors == ()
-        assert fmt.method_options is None
+        assert fmt.ignored_keys == () and fmt.checkpoint_tensors == ()
+        assert fmt.check_checkpoint is None and fmt.method_options is None
 
 
 def _hub(cache: Path, repository: str, commit: str) -> DDiTModel:
@@ -333,3 +333,61 @@ def test_a_read_checkpoint_saves_and_reads_back(tmp_path: Path) -> None:
     assert again.config.sampler == model.config.sampler
     for key, value in model.state_dict().items():
         assert torch.equal(again.state_dict()[key], value), key
+
+
+# --- the checks of the checkpoint run on every load ----------------------------
+
+
+def _corrupt_rotary(directory: Path) -> None:
+    state, _ = write_published(directory)
+    state["backbone.rotary_emb.inv_freq"] = state["backbone.rotary_emb.inv_freq"] * 2
+    save_file(state, directory / "model.safetensors")
+
+
+def _bd3lm(**options: Any):
+    network = bd3lm_published.bd3lm_network_from_published(published_config())
+    return bd3lm_config(network=network, **options)
+
+
+@pytest.mark.parametrize("how", ["nothing", "preset name", "preset function", "config"])
+def test_a_corrupted_rotary_buffer_is_refused_whatever_chooses_the_method(
+    tmp_path: Path, how: str
+) -> None:
+    _corrupt_rotary(tmp_path)
+    options: dict[str, Any] = {
+        "nothing": {},
+        "preset name": {"preset": "bd3lm"},
+        "preset function": {"preset": lambda network: _bd3lm()},
+        "config": {"config": _bd3lm()},
+    }[how]
+    with pytest.raises(ValueError, match="inv_freq"):
+        DiffusionLanguageModel.from_pretrained(tmp_path, **options)
+
+
+@pytest.mark.parametrize(
+    ("options", "match"),
+    [({"variant": "fp16"}, "variant"), ({"use_safetensors": False}, "use_safetensors")],
+)
+def test_loads_that_would_read_other_files_are_refused(
+    tmp_path: Path, options: dict[str, Any], match: str
+) -> None:
+    write_published(tmp_path)
+    with pytest.raises(ValueError, match=match):
+        DiffusionLanguageModel.from_pretrained(tmp_path, **options)
+
+
+def test_a_sharded_checkpoint_is_refused(tmp_path: Path) -> None:
+    state, _ = write_published(tmp_path)
+    (tmp_path / "model.safetensors").unlink()
+    names = sorted(state)
+    halves = {"model-00001-of-00002.safetensors": names[::2]}
+    halves["model-00002-of-00002.safetensors"] = names[1::2]
+    weight_map = {}
+    for file, keys in halves.items():
+        save_file({key: state[key] for key in keys}, tmp_path / file)
+        weight_map.update(dict.fromkeys(keys, file))
+    (tmp_path / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {}, "weight_map": weight_map})
+    )
+    with pytest.raises(ValueError, match=r"no model\.safetensors"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
