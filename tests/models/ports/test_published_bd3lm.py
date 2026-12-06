@@ -1,13 +1,15 @@
-"""The published BD3-LM checkpoints, read with
-``DiffusionLanguageModel.from_pretrained``, agree with the publishers' own
-network (the references in ``tests/models/ports/references``, recorded with
-``generate_bd3lm_references.py`` from the publishers' code).
+"""A comparison of the published BD3-LM checkpoints, read with
+``DiffusionLanguageModel.from_pretrained``, with the publishers' own network
+(the references in ``tests/models/ports/references``, recorded with
+``generate_bd3lm_references.py`` from the publishers' code). The
+pre-registered criterion of that comparison was not met; no checkpoint is
+output-validated (``docs/validation.md``).
 
 Marked ``published_ports`` and configured as ``test_published_ports.py``:
 ``DLMKIT_PORT_WEIGHTS`` names a directory with one subdirectory per known
 BD3-LM checkpoint (``bd3lm-owt-block-size4``, ...) holding the published
-repository's files at the revision of the references. The tests run in
-float32 on the CPU with one intra-op thread.
+repository's files at the revision of the references. Float32 on the CPU
+with one intra-op thread.
 
 - ``train``: the two-stream input of ``BlockDiffusionObjective`` (the noised
   sequence followed by the clean one, the block-diffusion structure, the
@@ -18,17 +20,35 @@ float32 on the CPU with one intra-op thread.
   block (the block-causal structure, positions ``0 .. hi - 1``), every
   position's logits.
 
-The criterion, fixed before the comparison: the argmax is the same at every
-position, and the largest absolute difference of the logits at the recorded
-coordinates (the largest logit of every position and the sampled
-coordinates of ``generate_references.py``) is at most ``1e-4``. The
-computations are not expected to agree bit for bit: the publishers'
-network computes the two halves' projections in separate calls and attends
-through a dense mask built otherwise, and the sampling call takes a slice of
-a larger mask, so the matrix products are arranged differently.
+What is asserted:
+
+1. Unconditionally: loading, the shapes, and the argmax at every position
+   (the first half of the pre-registered criterion).
+2. At the coordinates the committed summaries hold (the largest logit of
+   every position and 32 sampled coordinates; a subset of the logits, not
+   the pre-registered criterion), regression bounds: twice the largest
+   difference measured when the references were recorded
+   (``RECORDED_SUBSET``).
+3. The pre-registered criterion over the full logits tensors (the argmax at
+   every position and a largest absolute difference of at most ``1e-4``),
+   only when the publishers' full logits are available locally:
+   ``DLMKIT_BD3LM_PUBLISHER_LOGITS`` names a directory with
+   ``<checkpoint>.cpu.pt`` as ``generate_bd3lm_references.py --full``
+   writes it. The tensors are not distributed; without the variable the test
+   is skipped. The largest difference must stay within twice the measured
+   one (``RECORDED_FULL``); the known miss of the ``1e-4`` bound is then
+   reported as an expected failure of that one assertion, and a run that
+   meets it fails so that the record is updated.
+
+Why the computations differ (``docs/validation.md``): the publishers'
+network computes its rotary frequencies as ``1 / 10000^(2j / d)`` in float32,
+DLMKit's DDiT as ``10000^(-2j / d)``; with the publishers' expression the
+float32 logits are equal bit for bit in every case.
 """
 
 import json
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -56,33 +76,59 @@ MODELS = (
     "bd3lm-owt-block-size16",
     "bd3lm-owt-block-size1024-pretrain",
 )
-# The recorded comparison did not meet the criterion for these: the argmax
-# agreed at every position, but the largest difference at the recorded
-# coordinates exceeded 1e-4 (docs/validation.md gives the values). Strict, so
-# that a run that meets the criterion must remove the mark.
-FAILED = {
-    "bd3lm-owt-block-size4": "train: 1.6e-4 at the recorded coordinates",
-    "bd3lm-owt-block-size8": "train: 1.7e-4 at the recorded coordinates",
-    "bd3lm-owt-block-size16": "sample_long: 1.2e-4 at the recorded coordinates",
-}
-# Compared, but not validated: the criterion was not met over the full
-# logits tensors (the comparison of every element, made when the references
-# were recorded; docs/validation.md), although for the pretrained model it is
-# met at the recorded coordinates that this test reads.
-COMPARED_NOT_VALIDATED = frozenset(MODELS)
-PARAMS = [
-    pytest.param(
-        name,
-        marks=pytest.mark.xfail(
-            strict=True, reason=f"criterion not met when recorded: {FAILED[name]}"
-        ),
-    )
-    if name in FAILED
-    else name
-    for name in MODELS
-]
 CASES = ("train", "sample_short", "sample_long")
-TOLERANCE = 1e-4
+CRITERION = 1e-4
+FULL_LOGITS_VARIABLE = "DLMKIT_BD3LM_PUBLISHER_LOGITS"
+# The largest absolute difference measured when the references were recorded,
+# at the committed summaries' coordinates (a subset) and over the full
+# tensors, by checkpoint and case. The regression bounds are twice these.
+RECORDED_SUBSET = {
+    "bd3lm-owt-block-size4": {
+        "train": 1.593e-4,
+        "sample_short": 5.722e-6,
+        "sample_long": 5.341e-5,
+    },
+    "bd3lm-owt-block-size8": {
+        "train": 1.678e-4,
+        "sample_short": 1.907e-5,
+        "sample_long": 2.670e-5,
+    },
+    "bd3lm-owt-block-size16": {
+        "train": 3.433e-5,
+        "sample_short": 1.526e-5,
+        "sample_long": 1.221e-4,
+    },
+    "bd3lm-owt-block-size1024-pretrain": {
+        "train": 1.907e-5,
+        "sample_short": 1.144e-5,
+        "sample_long": 9.155e-5,
+    },
+}
+RECORDED_FULL = {
+    "bd3lm-owt-block-size4": {
+        "train": 6.950e-4,
+        "sample_short": 1.049e-5,
+        "sample_long": 9.727e-5,
+    },
+    "bd3lm-owt-block-size8": {
+        "train": 3.071e-4,
+        "sample_short": 2.289e-5,
+        "sample_long": 5.507e-5,
+    },
+    "bd3lm-owt-block-size16": {
+        "train": 4.196e-5,
+        "sample_short": 2.551e-5,
+        "sample_long": 4.144e-4,
+    },
+    "bd3lm-owt-block-size1024-pretrain": {
+        "train": 5.102e-5,
+        "sample_short": 2.849e-5,
+        "sample_long": 1.144e-4,
+    },
+}
+# Compared, but not validated: the pre-registered criterion was not met over
+# the full tensors for any of them.
+COMPARED_NOT_VALIDATED = frozenset(MODELS)
 
 
 def _logits(model: DiffusionLanguageModel, case: dict[str, Any]) -> torch.Tensor:
@@ -113,33 +159,59 @@ def _logits(model: DiffusionLanguageModel, case: dict[str, Any]) -> torch.Tensor
     return out.logits
 
 
-@pytest.mark.parametrize("name", PARAMS)
-def test_float32_logits_on_the_cpu_agree_with_the_publishers(
-    name: str,
-    one_thread: None,  # noqa: F811
-) -> None:
+def _compare(name: str) -> dict[str, tuple[torch.Tensor, dict[str, Any]]]:
+    """Each case's logits and summary, after the unconditional checks."""
     weights = _weights(name)
     reference = json.loads((REFERENCES / f"{name}.cpu.json").read_text())
     assert list(reference["inputs"]) == list(CASES)
     model = from_directory(name, weights, dtype=torch.float32)
-    failures = []
+    out = {}
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():
             expected = reference["logits"][case]
             logits = _logits(model, inputs)
-            assert list(logits.shape) == expected["shape"]
-            argmax = logits.argmax(-1).tolist() == expected["argmax"]
-            largest = logits.max(-1).values[0]
-            differences = [
-                abs(float(largest[position]) - value)
-                for position, value in enumerate(expected["max_logit"][0])
-            ] + [
-                abs(float(logits[b, position, token]) - value)
-                for b, position, token, value in expected["samples"]
-            ]
-            if not argmax or max(differences) > TOLERANCE:
-                failures.append(
-                    f"{case}: argmax equal {argmax}, largest difference at the "
-                    f"recorded coordinates {max(differences)}"
-                )
-    assert not failures, "\n".join(failures)
+            assert list(logits.shape) == expected["shape"], case
+            assert logits.argmax(-1).tolist() == expected["argmax"], case
+            out[case] = (logits, expected)
+    return out
+
+
+@pytest.mark.parametrize("name", MODELS)
+def test_the_argmax_and_the_recorded_subset_stay_as_recorded(
+    name: str,
+    one_thread: None,  # noqa: F811
+) -> None:
+    for case, (logits, expected) in _compare(name).items():
+        largest = logits.max(-1).values[0]
+        differences = [
+            abs(float(largest[position]) - value)
+            for position, value in enumerate(expected["max_logit"][0])
+        ] + [
+            abs(float(logits[b, position, token]) - value)
+            for b, position, token, value in expected["samples"]
+        ]
+        bound = 2 * RECORDED_SUBSET[name][case]
+        assert max(differences) <= bound, (case, max(differences), bound)
+
+
+@pytest.mark.parametrize("name", MODELS)
+def test_the_preregistered_criterion_over_the_full_tensors(
+    name: str,
+    one_thread: None,  # noqa: F811
+) -> None:
+    directory = os.environ.get(FULL_LOGITS_VARIABLE, "")
+    if not directory:
+        pytest.skip(f"{FULL_LOGITS_VARIABLE} is not set (the publishers' logits)")
+    full = torch.load(Path(directory).expanduser() / f"{name}.cpu.pt")
+    largest = {}
+    for case, (logits, _) in _compare(name).items():
+        theirs = full[case]
+        assert torch.equal(logits.argmax(-1), theirs.argmax(-1)), case
+        largest[case] = float((logits - theirs).abs().max())
+        bound = 2 * RECORDED_FULL[name][case]
+        assert largest[case] <= bound, (case, largest[case], bound)
+    missed = {case: value for case, value in largest.items() if value > CRITERION}
+    if name in COMPARED_NOT_VALIDATED:
+        assert missed, f"{name} now meets the criterion; update the record"
+        pytest.xfail(f"pre-registered criterion not met (recorded miss): {missed}")
+    assert not missed, missed
