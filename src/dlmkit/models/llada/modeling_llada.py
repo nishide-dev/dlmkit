@@ -310,6 +310,11 @@ class LLaDAModel(OwnNamesOnSave):
             latents: Not accepted (the network reads tokens).
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
                 integers; ``None`` is ``0 .. L - 1`` (also with padding).
+                With a position beyond ``max_position_embeddings - 1`` or
+                below 0, the call computes a rotary table spanning 0 (or the
+                lowest position) to the largest position, so its time and
+                temporary memory grow with the largest position, not with
+                the sequence length.
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, or

@@ -145,6 +145,19 @@ def _raw(network: Any, tokens: Tensor, **inputs: Any) -> Tensor:
         return network(input_ids=tokens, timestep=_times(), **inputs).logits
 
 
+def _same_bits(first: Tensor, second: Tensor) -> bool:
+    """Whether the two tensors have the same dtype, shape and bit patterns
+    (``torch.equal`` takes +0.0 and -0.0 for equal)."""
+    if first.dtype != second.dtype or first.shape != second.shape:
+        return False
+    if not first.dtype.is_floating_point:
+        return torch.equal(first, second)
+    integer = {8: torch.int64, 4: torch.int32, 2: torch.int16}[first.element_size()]
+    return torch.equal(
+        first.contiguous().view(integer), second.contiguous().view(integer)
+    )
+
+
 # --- E5: what changes nothing changes nothing, bit for bit ----------------------
 
 
@@ -159,9 +172,10 @@ def test_explicit_positions_zero_to_l_give_the_output_without_them(
     network = NETWORKS[name]().to(dtype)
     tokens = _tokens()
     plain = _raw(network, tokens)
+    assert plain.dtype == dtype
 
-    assert torch.equal(_raw(network, tokens, position_ids=torch.arange(L)[None]), plain)
-    assert torch.equal(
+    assert _same_bits(_raw(network, tokens, position_ids=torch.arange(L)[None]), plain)
+    assert _same_bits(
         _raw(network, tokens, position_ids=torch.arange(L).expand(B, L)), plain
     )
 
@@ -177,8 +191,9 @@ def test_a_structure_that_allows_everything_gives_the_output_without_it(
     network = NETWORKS[name]().to(dtype)
     tokens = _tokens()
     allowed = torch.ones(B, 1, L, L, dtype=torch.bool)
+    assert _raw(network, tokens).dtype == dtype
 
-    assert torch.equal(
+    assert _same_bits(
         _raw(network, tokens, attention_mask=allowed), _raw(network, tokens)
     )
 
@@ -229,7 +244,7 @@ def test_earlier_blocks_do_not_see_later_blocks(name: str) -> None:
         model, DiffusionState(x=changed, t=_times(), attention_structure=structure)
     )
 
-    assert torch.equal(first[:, : 2 * BLOCK], second[:, : 2 * BLOCK])
+    assert _same_bits(first[:, : 2 * BLOCK], second[:, : 2 * BLOCK])
     assert not torch.equal(first[:, 2 * BLOCK :], second[:, 2 * BLOCK :])
 
 
@@ -338,8 +353,8 @@ def test_dream_without_the_shift_gives_the_network_output_unshifted() -> None:
     tokens = _tokens()
     shifted, unshifted = _raw(shifting, tokens), _raw(plain, tokens)
 
-    assert torch.equal(shifted[:, 1:], unshifted[:, :-1])
-    assert torch.equal(shifted[:, 0], unshifted[:, 0])
+    assert _same_bits(shifted[:, 1:], unshifted[:, :-1])
+    assert _same_bits(shifted[:, 0], unshifted[:, 0])
 
 
 @pytest.mark.parametrize("name", list(NETWORKS))
@@ -372,7 +387,7 @@ def test_a_key_no_other_query_may_see_changes_only_its_own_output(name: str) -> 
     second = _raw(network, changed, attention_mask=allowed)
     others = torch.arange(L) != hidden
 
-    assert torch.equal(first[:, others], second[:, others])
+    assert _same_bits(first[:, others], second[:, others])
     assert not torch.equal(first[:, hidden], second[:, hidden])
 
 
@@ -386,7 +401,7 @@ def test_dream_takes_caller_positions_in_place_of_its_count_under_padding() -> N
     count = torch.where(valid, valid.long().cumsum(-1) - 1, 1)
 
     plain = _raw(network, tokens, attention_mask=valid)
-    assert torch.equal(
+    assert _same_bits(
         _raw(network, tokens, attention_mask=valid, position_ids=count), plain
     )
     other = _raw(
@@ -413,8 +428,8 @@ def test_llada_positions_beyond_its_table_leave_the_default_call_unchanged() -> 
     far = torch.arange(L)[None] + network.config.max_position_embeddings
     first = _raw(network, tokens, position_ids=far)
 
-    assert torch.equal(_raw(network, tokens), _raw(_llada_network(), tokens))
-    assert torch.equal(_raw(network, tokens, position_ids=far), first)
+    assert _same_bits(_raw(network, tokens), _raw(_llada_network(), tokens))
+    assert _same_bits(_raw(network, tokens, position_ids=far), first)
 
 
 def test_llada_positions_beyond_its_table_are_not_kept_after_the_call() -> None:
@@ -441,8 +456,8 @@ def test_llada_rows_beyond_its_table_are_those_of_the_default_computation(
     # positions 0 .. top - 1 (on a fresh network, so nothing is reused).
     default_sin, default_cos = _llada_network().rotary_table(top, torch.device("cpu"))
 
-    assert torch.equal(sin, default_sin[0, 0][positions].unsqueeze(1))
-    assert torch.equal(cos, default_cos[0, 0][positions].unsqueeze(1))
+    assert _same_bits(sin, default_sin[0, 0][positions].unsqueeze(1))
+    assert _same_bits(cos, default_cos[0, 0][positions].unsqueeze(1))
 
 
 def test_dream_under_eager_attention_agrees_with_sdpa_through_predict() -> None:
