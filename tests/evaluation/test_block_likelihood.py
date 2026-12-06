@@ -252,10 +252,10 @@ def test_the_estimators_draws_are_the_enumerated_block_integrand(
 ) -> None:
     model = ExactBlockPosterior(P0, block_size, 4)
     x0 = torch.tensor([[0, 0, 1, 2], [1, 1, 2, 0], [2, 0, 0, 1]])
-    # Row 1 has context positions in both blocks; they are never masked and
-    # never scored.
+    # Row 1 has context positions before its scored ones; they are never
+    # masked and never scored.
     target = torch.tensor(
-        [[True, True, True, True], [False, True, True, False], [True, True, True, True]]
+        [[True, True, True, True], [False, False, True, True], [True, True, True, True]]
     )
     bound = masked_diffusion_nelbo(
         model,
@@ -750,3 +750,136 @@ def test_the_task_rounds_the_padded_length_up_to_a_whole_block() -> None:
 def test_the_task_refuses_an_invalid_block_size() -> None:
     with pytest.raises(ValueError, match="block_size"):
         MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=1, block_size=0)
+
+
+# --- context in a later block than a scored position --------------------------------
+
+PAIR: dict[tuple[int, ...], float] = {(0, 0): 0.5, (1, 1): 0.5}
+
+
+def test_context_after_a_scored_block_is_refused() -> None:
+    # Two blocks of one, the first scored and the second context. The first
+    # block attends only to itself and earlier blocks, so the estimate would
+    # target -log p(x1) = log 2 per row, not -log p(x1 | x2) = 0: no bound of
+    # the conditional likelihood that the target mask asks for. Refused
+    # before any random number is drawn.
+    model = ExactBlockPosterior(PAIR, 1, 2)
+    assert exact_block_bound(model, [0, 0], [0]) == pytest.approx(math.log(2))
+    ids = torch.tensor([[0, 0], [1, 1]])
+    target = torch.tensor([[True, True], [True, False]])
+    _refused(
+        model,
+        ids,
+        ValueError,
+        r"row 1 has context position 1 in a later block than its scored "
+        r"position\(s\) in block 0",
+        target_mask=target,
+        block_size=1,
+    )
+
+
+def test_context_in_the_same_or_an_earlier_block_is_accepted() -> None:
+    model = ExactBlockPosterior(P0, 2, 4)
+    ids = torch.tensor([[0, 0, 1, 2], [1, 1, 2, 0], [2, 0, 0, 1]])
+    target = torch.tensor(
+        [
+            [False, True, True, True],  # context inside the first scored block
+            [False, False, True, False],  # an earlier block, and inside the block
+            [True, True, True, True],
+        ]
+    )
+    bound = masked_diffusion_nelbo(
+        model,
+        ids,
+        target_mask=target,
+        num_time_samples=1,
+        num_replicates=1,
+        generator=torch.Generator().manual_seed(0),
+        block_size=2,
+    )
+    assert bound.tokens_per_sequence.tolist() == [3, 1, 4]
+    # Padding after the scored positions is not context.
+    valid = torch.tensor([[True] * 4, [True, True, False, False], [True] * 4])
+    masked_diffusion_nelbo(
+        model,
+        ids,
+        valid,
+        num_time_samples=1,
+        num_replicates=1,
+        generator=torch.Generator().manual_seed(0),
+        block_size=2,
+    )
+
+
+def test_without_a_block_size_any_context_is_accepted() -> None:
+    # Whole-sequence predictions see every position, so the rule is for blocks.
+    from tests.evaluation.test_likelihood import ExactPosterior
+
+    model = ExactPosterior({(0, 0, 1): 0.5, (1, 1, 2): 0.5})
+    masked_diffusion_nelbo(
+        model,
+        torch.tensor([[0, 0, 1]]),
+        target_mask=torch.tensor([[True, False, False]]),
+        num_time_samples=1,
+        generator=torch.Generator(),
+    )
+
+
+# --- records of calls without a block size are unchanged -----------------------------
+
+
+def test_the_default_task_records_what_it_recorded_before_block_sizes() -> None:
+    # A task without block_size records exactly what the release before block
+    # sizes recorded: these values were produced by that code on this call.
+    from tests.evaluation.test_likelihood import P0 as PLAIN
+    from tests.evaluation.test_likelihood import ExactPosterior
+
+    task = MaskedLikelihoodBound([[0, 0, 1], [1, 1, 2]], num_time_samples=2)
+    result = evaluate(
+        ExactPosterior(PLAIN), task, generator=torch.Generator().manual_seed(0)
+    )
+    record = result.to_dict()
+    assert record["conditions"]["task"] == {
+        "arguments": {
+            "num_replicates": 4,
+            "num_time_samples": 2,
+            "pad_token_id": 0,
+            "t_min": 0.0,
+            "with_target_masks": False,
+        },
+        "data": {
+            "examples_sha256": (
+                "2a610bf5dc2b13b57a84bb63bd1995d42d085dc9303bd7036a51608466b34d03"
+            ),
+            "num_examples": 2,
+        },
+        "kind": "model_scoring",
+        "name": "masked_likelihood_bound",
+    }
+    assert sorted(record["conditions"]) == [
+        "batch_size",
+        "device",
+        "environment",
+        "generator",
+        "model",
+        "num_examples",
+        "task",
+    ]
+    assert record["metrics"] == {
+        "bits_per_token": 0.699800481761533,
+        "nelbo": 0.485064730887498,
+        "nelbo_standard_error": 0.185580996326503,
+        "perplexity_bound": 1.6242801465367953,
+        "target_tokens": 6.0,
+    }
+    assert record["per_example"] == [
+        {"nelbo": 0.4065504598225451, "target_tokens": 3.0},
+        {"nelbo": 0.563579001952451, "target_tokens": 3.0},
+    ]
+    bound = masked_diffusion_nelbo(
+        ExactPosterior(PLAIN),
+        torch.tensor([[0, 0, 1]]),
+        num_time_samples=1,
+        generator=torch.Generator(),
+    )
+    assert "block_size" not in bound.to_dict()

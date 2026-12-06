@@ -353,7 +353,15 @@ def masked_diffusion_nelbo(
     halves at the positions ``0 .. L - 1``, the clean half at time 0), the
     noisy half's predictions read. Padding and context are as above (blocks
     do not move: padding is not attended to, a context position is clean in
-    the noisy half). The model must satisfy :func:`check_masked_bound` with
+    the noisy half), except that a context position in a later block than a
+    scored position of its row is refused: an earlier block's predictions do
+    not see it, so the estimate would not bound ``-log p(targets |
+    context)``. Context in the same block as scored positions, or before
+    them, is accepted. The bound is that of the block structure given by
+    ``block_size``: it is not compared with the block size of the model's
+    objective, and a value computed with another block size (or structure)
+    than the model was trained with is not validated as that model's
+    likelihood. The model must satisfy :func:`check_masked_bound` with
     the block size, and ``L`` must be a whole number of blocks; blocks
     smaller than ``L`` also need a model whose current objective requires the
     attention structure (``BlockDiffusionObjective``), as
@@ -439,7 +447,8 @@ def masked_diffusion_nelbo(
             ``L`` for a model whose objective requires no attention
             structure.
         ValueError: For counts or a block size below 1, a ``t_min`` outside
-            ``[0, 1)``, a length that is not a whole number of blocks, masks
+            ``[0, 1)``, a length that is not a whole number of blocks, a
+            context position in a later block than a scored one, masks
             of another shape, a row without a target token (all padding or
             all context; leave such rows out), a valid position holding the
             mask token, or a generator on another device.
@@ -497,6 +506,8 @@ def masked_diffusion_nelbo(
             "leave them out"
         )
     num_tokens = int(tokens_per_sequence.sum())
+    if block_size is not None:
+        _check_later_context(context, target, block_size)
     if bool((valid & (input_ids == process.mask_token_id)).any()):
         raise ValueError("input_ids holds the mask token at a valid position")
     bound_model = cast(_BoundModel, model)
@@ -573,6 +584,27 @@ def masked_diffusion_nelbo(
         t_min=low,
         block_size=block_size,
     )
+
+
+def _check_later_context(context: Tensor, target: Tensor, block_size: int) -> None:
+    """Refuse a context position in a later block than a scored position of
+    its row: a block's predictions see only that block and the ones before
+    it, so the estimate would not condition on the later context, and would
+    not bound the conditional likelihood that the target mask asks for."""
+    length = target.shape[1]
+    block = torch.arange(length, device=target.device) // block_size
+    first_scored = torch.where(target, block, length).amin(dim=-1)  # [B]
+    later = context & (block[None] > first_scored[:, None])
+    if bool(later.any()):
+        row, position = (int(v) for v in later.nonzero()[0])
+        raise ValueError(
+            f"row {row} has context position {position} in a later block than its "
+            f"scored position(s) in block {int(first_scored[row])}: the predictions "
+            "of a block see only that block and the ones before it, so the "
+            "estimate cannot condition on context placed later, and would not "
+            "bound -log p(targets | context). Put context only in a row's first "
+            "scored block or before it"
+        )
 
 
 def _block_contribution(

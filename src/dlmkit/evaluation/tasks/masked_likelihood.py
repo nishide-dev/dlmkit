@@ -199,11 +199,15 @@ class MaskedLikelihoodBound(ModelScoringTask):
         }
 
     def config(self) -> dict[str, Any]:
-        return {
+        """The arguments for the record; ``block_size`` only when it is set,
+        so the record of a task without one is unchanged."""
+        config: dict[str, Any] = {
             "num_time_samples": self.num_time_samples,
             "num_replicates": self.num_replicates,
             "pad_token_id": self.pad_token_id,
             "t_min": self.t_min,
-            "block_size": self.block_size,
             "with_target_masks": self.target_masks is not None,
         }
+        if self.block_size is not None:
+            config["block_size"] = self.block_size
+        return config

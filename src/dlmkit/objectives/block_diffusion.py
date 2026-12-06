@@ -103,7 +103,11 @@ class BlockDiffusionObjective(Objective):
       eps)`` times the integral over ``[eps, 1]``, and leaves out the part
       of the integral over ``[0, eps)`` (about ``eps`` times the integrand
       near 0, each token's negative log-likelihood given the others in its
-      block and the earlier blocks).
+      block and the earlier blocks). With context positions in a later block
+      than a scored position, an earlier block does not see that context
+      (it attends to its own and the earlier blocks only): the loss then
+      leaves it out of the conditioning, and does not estimate a bound of
+      ``-log p(targets | context)`` with all the context.
     - A clipped range (``ClippedUniformTimeSampler(beta, omega)``): the
       times are drawn only in ``[beta, omega]``, with the weight of the
       schedule at the drawn time. Times are mask rates only for the linear
