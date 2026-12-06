@@ -107,7 +107,11 @@ class StepScheduler(Protocol):
       without padding) and puts it on the state itself (LLaDA's guidance
       calls the model on a doubled batch); otherwise the loop sets it, and
       refuses (``ValueError``) a state whose batch and length are not the
-      mask's.
+      mask's. The loop calls it once per step, with its generator, before
+      ``step``.
+    - ``model_state_fields``: the fields of ``DiffusionState`` that
+      ``model_state`` sets beyond the tokens and the time (a tuple of
+      names); the Diffusers bridge reads it.
     - ``decode(sample)``: the tokens of the final state of a continuous
       method; without it the final state is the tokens.
     - ``check(model)``: reject a model before any call. A scheduler that
