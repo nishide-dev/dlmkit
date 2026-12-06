@@ -1,0 +1,68 @@
+{
+  "paper": "Arriola et al., Block Diffusion (ICLR 2025), arXiv:2503.09573v3: fine-tuning the block-size-1024 pretrained OWT checkpoint to block size 16",
+  "start": {
+    "name": "bd3lm-owt-block-size1024-pretrain",
+    "repository": "kuleshov-group/bd3lm-owt-block_size1024-pretrain",
+    "revision": "745abdce30b29e338dc50467422cf70a4e69cfd0",
+    "model_sha256": "fa47e59da8cc65a1ffc63abd8e403a629726f722b26da79439c35dae535cfcfc",
+    "block_size": 1024
+  },
+  "reference": {
+    "name": "bd3lm-owt-block-size16",
+    "repository": "kuleshov-group/bd3lm-owt-block_size16",
+    "revision": "70129eacd09fe73158c81e46e9f4041d1c521ef6",
+    "model_sha256": "40e9a2a47cadaf500353e3c50c881b026507213e30bb28fa761e44f69b12c722",
+    "block_size": 16
+  },
+  "objective": {
+    "block_size": 16,
+    "clip_low": 0.3,
+    "clip_high": 0.8,
+    "resample": true,
+    "context_positions": [0]
+  },
+  "training": {
+    "seed": 1,
+    "learning_rate": 0.0003,
+    "betas": [0.9, 0.999],
+    "eps": 1e-08,
+    "weight_decay": 0.0,
+    "warmup_steps": 3,
+    "gradient_clip_val": 1.0,
+    "global_batch_size": 512,
+    "micro_batch_size": 8,
+    "precision": "bf16-mixed",
+    "budget_minutes": 60,
+    "snapshot_every": 20
+  },
+  "data": {
+    "repository": "Skylion007/openwebtext",
+    "revision": "79d93d786212f7344586290adb811d4ae6a1762c",
+    "config": "plain_text",
+    "shards": 80,
+    "validation_documents": 100000,
+    "training_documents": 300000,
+    "tokenizer": "openai-community/gpt2",
+    "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "eos_token_id": 50256,
+    "sequence_length": 1024,
+    "documents_per_group": 1000,
+    "order_seed": 0
+  },
+  "validation": {
+    "rows_sha256": "f442c88beb5642215f637dd5ee7b98f36ebb751962493af1c6445f437533f004",
+    "sequences": 1024,
+    "block_size": 16,
+    "num_time_samples": 1,
+    "num_replicates": 4,
+    "t_min": 0.001,
+    "context_positions": [0],
+    "batch_size": 16,
+    "seed": 0
+  },
+  "criterion": {
+    "validation_standard_errors": 3,
+    "training_fraction": 0.1,
+    "training_standard_errors": 3
+  }
+}

@@ -1,6 +1,7 @@
-"""The perplexity bounds of the published BD3-LM OWT checkpoints on a subset of
-the OpenWebText validation split, compared with Table 4 of the paper
-(Arriola et al., 2025, arXiv:2503.09573v3). The subset rule, seeds,
+"""The perplexities of the published BD3-LM OWT checkpoints, from the
+block-diffusion NELBO truncated at t_min (not an upper bound for t_min > 0),
+on a subset of the OpenWebText validation split, compared with Table 4 of
+the paper (Arriola et al., 2025, arXiv:2503.09573v3). The subset rule, seeds,
 estimator settings, targets and verdict thresholds are those of
 config.json; the outcome is summarised in docs/validation.md.
 
@@ -28,11 +29,12 @@ encoded with GPT-2's tokenizer without special tokens and followed by
 the split, concatenated, cut into rows of 1,024 tokens, and the remainder of
 each group dropped. ``evaluate`` reads a checkpoint from the Hub at its
 pinned revision, or from ``--weights <directory>/<name>``, and estimates the
-block-diffusion bound (``masked_diffusion_nelbo`` with the checkpoint's
-block size) on the first rows: position 0 of each row is context (kept clean,
-not scored), one time per (row, block) on ``[t_min, 1]``. ``--pilot`` runs
-the first rows with the pilot seed; ``size`` turns the pilots' spread into
-the subset size by the rule in config.json (only their spread is read).
+block-diffusion NELBO truncated at ``t_min`` (``masked_diffusion_nelbo``
+with the checkpoint's block size) on the first rows: position 0 of each
+row is context (kept clean, not scored), one time per (row, block) on
+``[t_min, 1]``. ``--pilot`` runs the first rows with the pilot seed;
+``size`` turns the pilots' spread into the subset size by the rule in
+config.json (only their spread is read).
 ``--full-split`` evaluates every row of the split with the main seed; it is
 not part of the fixed-subset comparison, is written to its own records
 (``full-<name>.json``) and gets no verdict. ``summarize`` writes the table
