@@ -7,8 +7,9 @@ DLMKit ports is read: how its ``config.json`` is recognised (by content: the
 publisher code runs), how that configuration becomes the port's network
 configuration, how the safetensors' names map to the network's
 (``key_mapping``), which presets give the method around the network, and
-which repositories are known, at pinned revisions, with whether their outputs
-were compared with the publishers' (``KnownCheckpoint.validated``).
+which repositories are known, at pinned revisions, with whether they are
+output-validated: compared with the publishers' and meeting the comparison's
+criterion (``KnownCheckpoint.validated``).
 
 The formats are listed in ``dlmkit.models._PUBLISHED_FORMATS`` (module
 names, next to the list of model classes) and imported the first time a
@@ -51,11 +52,13 @@ class KnownCheckpoint:
             the port was written or checked).
         preset: The name of the preset (in the format's ``presets``) that
             gives this checkpoint's method.
-        validated: Whether the outputs of this checkpoint's files, at
-            ``revision``, were compared with the publisher's
-            (``docs/validation.md``). A checkpoint whose files were only
-            compared with a validated sibling's (the same network code and
-            configuration) is not validated.
+        validated: Whether this checkpoint's files, at ``revision``, are
+            output-validated: their outputs were compared with the
+            publisher's and met the comparison's criterion
+            (``docs/validation.md``). A checkpoint whose outputs were not
+            compared, whose comparison did not meet its criterion, or whose
+            files were only compared with a validated sibling's (the same
+            network code and configuration) is not validated.
     """
 
     name: str
@@ -185,9 +188,9 @@ class CheckpointOrigin:
             repository and the revision could be resolved; None otherwise
             (a local directory, for instance).
         verified: True when the files read are those of a known checkpoint
-            (see ``checkpoint``) whose outputs were compared with the
-            publisher's (``KnownCheckpoint.validated``). It says nothing about
-            the method.
+            (see ``checkpoint``) that is output-validated
+            (``KnownCheckpoint.validated``). It says nothing about the
+            method.
         checkpoint: The name of the known checkpoint whose files were read:
             the source is its Hub repository, the commit read is its pinned
             revision, and the files are the repository's root safetensors
@@ -772,7 +775,7 @@ def log_origin(origin: CheckpointOrigin) -> None:
     elif origin.checkpoint is not None:
         files = (
             f"the known checkpoint {origin.checkpoint} at its pinned revision, "
-            "whose outputs were not compared with the publisher's"
+            "not output-validated (docs/validation.md)"
         )
     else:
         files = "not a known checkpoint at its pinned revision"

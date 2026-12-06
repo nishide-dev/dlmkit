@@ -35,11 +35,13 @@ BD3LM_IGNORED_KEYS = (
 """The publisher's tensors that are not weights of the network:
 
 - ``backbone.rotary_emb.inv_freq``: the rotary frequencies, a buffer the
-  publisher's network computes from ``1 / 10000^(2j / d)`` and saves; the
-  DDiT computes them from the same formula (in another float32 order:
-  ``10000^(-2j / d)``). Before it is ignored, its values are checked against
-  the formula (relative ``2^-20``) on every load (``check_checkpoint``), and a
-  checkpoint whose frequencies differ is refused.
+  publisher's network computes as ``1 / 10000^(2j / d)`` in float32 and
+  saves; the DDiT computes its own from the same formula written
+  ``10000^(-2j / d)`` in float32. On every load (``check_checkpoint``) the
+  stored values are compared with the formula in float64: a buffer that
+  deviates by more than a relative ``2^-20`` is refused; one within that
+  tolerance is accepted and not used. The publisher's stored values are
+  within it and differ from the values the DDiT uses by up to 1.5e-8.
 - ``sampling_eps_min``, ``sampling_eps_max``: the clipping range the
   publisher's training tuned and stored as scalars (Sec. 5.3 of the paper);
   they are read as the method's time range (``method_options``), not weights;
@@ -165,13 +167,16 @@ def bd3lm_check_checkpoint(
     config: Mapping[str, Any], tensors: Mapping[str, Tensor]
 ) -> None:
     """Refuse a published BD3-LM checkpoint whose ignored tensors do not hold
-    what the network assumes: the stored rotary frequencies must be
-    ``1 / 10000^(2j / d)`` (relative ``2^-20``), and the clipping range must
-    be stored as both bounds or neither. Runs on every load of the format.
+    what the network assumes: stored rotary frequencies that deviate from
+    ``1 / 10000^(2j / d)`` (computed in float64) by more than a relative
+    ``2^-20``, or a clipping range stored with only one bound. Frequencies
+    within the tolerance are accepted; they are then ignored, and the DDiT
+    uses its own (``10000^(-2j / d)`` in float32, up to 1.5e-8 from the
+    publisher's stored values). Runs on every load of the format.
 
     Raises:
-        ValueError: If the rotary frequencies differ from the formula or have
-            another shape, or only one bound of the range is stored.
+        ValueError: If the rotary frequencies deviate beyond the tolerance or
+            have another shape, or only one bound of the range is stored.
     """
     rotary = tensors.get("backbone.rotary_emb.inv_freq")
     if rotary is not None:

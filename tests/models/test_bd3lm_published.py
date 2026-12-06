@@ -477,3 +477,21 @@ def test_a_subfolder_is_checked_where_it_is_loaded(tmp_path: Path) -> None:
     write_published(tmp_path)
     with pytest.raises(ValueError, match="inv_freq"):
         DiffusionLanguageModel.from_pretrained(tmp_path, subfolder="inner")
+
+
+def test_a_known_checkpoint_that_is_not_validated_is_logged_as_such(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    checkpoint = bd3lm_published.FORMAT.checkpoints[0]
+    assert not checkpoint.validated
+    _hub(tmp_path, checkpoint.repository, checkpoint.revision)
+    with caplog.at_level(logging.INFO, logger="dlmkit.models"):
+        DiffusionLanguageModel.from_pretrained(
+            checkpoint.repository, cache_dir=tmp_path, local_files_only=True
+        )
+    (record,) = [r for r in caplog.records if r.name == "dlmkit.models"]
+    message = record.getMessage()
+    assert f"the known checkpoint {checkpoint.name}" in message
+    assert "not output-validated" in message and "not compared" not in message

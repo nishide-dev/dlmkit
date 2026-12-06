@@ -449,8 +449,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         commit read, the ``subfolder`` and ``variant``, the known checkpoint
         whose files were read (its Hub repository at its pinned revision, from
         the repository's root safetensors without a variant; never a local
-        directory), whether those files are verified (the known checkpoint's
-        outputs were compared with the publisher's) and how the method was
+        directory), whether those files are verified (the known checkpoint is
+        output-validated: compared with the publisher's and meeting the
+        comparison's criterion) and how the method was
         chosen. It is None for
         anything else, and it is not saved by ``save_pretrained``. One INFO
         line is logged (logger ``"dlmkit.models"``) when the files are not
