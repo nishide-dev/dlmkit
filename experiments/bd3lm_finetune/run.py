@@ -1,10 +1,10 @@
 """Fine-tuning the published block-size-1024 BD3-LM OWT checkpoint to block
 size 16 with ``BlockDiffusionObjective`` through ``DiffusionLanguageModule``
-and Lightning, for one hour on one GPU, and the block-diffusion bound on a
-fixed validation subset before, during and after it (Arriola et al., 2025,
-arXiv:2503.09573v3). A trend check: no value of the paper is targeted. The
-settings, seeds and the criterion are those of config.json; the outcome is
-summarised in docs/validation.md.
+and Lightning, for one hour on one GPU, and the truncated block-diffusion
+NELBO estimate on a fixed validation subset before, during and after it
+(Arriola et al., 2025, arXiv:2503.09573v3). A trend check: no value of the
+paper is targeted. The settings, seeds and the criterion are those of
+config.json; the outcome is summarised in docs/validation.md.
 
 Run from the repository root, one GPU visible:
 
@@ -13,6 +13,7 @@ Run from the repository root, one GPU visible:
     CUDA_VISIBLE_DEVICES=<gpu> $RUN train --weights <directory>
     CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --weights <directory>
     CUDA_VISIBLE_DEVICES="" $RUN summarize
+    CUDA_VISIBLE_DEVICES="" $RUN manifest    # only for records without bindings
 
 ``data`` builds the training rows: the first ``training_documents``
 documents of the training split of ``Skylion007/openwebtext`` (at the
@@ -37,28 +38,44 @@ position 0 of each row as context (``labels`` of -100), until
 ``budget_minutes`` of training have passed (Lightning's ``max_time``). Every
 micro-batch loss is recorded, and the weights are saved every
 ``snapshot_every`` optimizer steps and at the end (``save_pretrained``).
+A non-finite loss is recorded as ``null`` and listed in
+``non_finite_micro_losses``. After training (outside the timed budget) the
+record gets each snapshot's SHA-256 and a run identifier, which is also
+written into each snapshot directory (``run.json``).
 
-``evaluate`` estimates the block-diffusion bound (``masked_diffusion_nelbo``
-with ``block_size``, ``t_min``, ``num_replicates`` independent replicates)
+``evaluate`` estimates the block-diffusion NELBO truncated at ``t_min``
+(``masked_diffusion_nelbo`` with ``block_size``, ``t_min`` and
+``num_replicates`` independent replicates; with ``t_min > 0`` it is not an
+upper bound on the negative log-likelihood)
 on the first ``sequences`` validation rows, position 0 as context, in
 float32 with TF32 off, with one generator seeded with ``seed`` for every
 model, so every model sees the same times and masks: the start checkpoint
 (with the fine-tuning objective swapped in), each saved snapshot, and the
-published block-size-16 checkpoint as a reference without a verdict.
+published block-size-16 checkpoint as a reference without a verdict. Each
+record names the checkpoint's or snapshot's SHA-256, the snapshot's run
+identifier and the validation rows' SHA-256.
 
 ``summarize`` writes the curve and the verdict of the criterion in
 config.json: every recorded micro-batch loss finite; the mean per-step loss
 over the last ``training_fraction`` of the optimizer steps below that over
 the first by more than ``training_standard_errors`` standard errors of the
-difference; and the bound after training below the bound before by more
-than ``validation_standard_errors`` standard errors of the difference, each
-side's standard error being that of its replicates (sd / sqrt(R)), combined
-as for independent estimates.
+difference; and the estimate after training below the estimate before by
+more than ``validation_standard_errors`` standard errors of the difference,
+each side's standard error being that of its replicates (sd / sqrt(R)),
+combined as for independent estimates. It gives no verdict (and exits with
+status 2) unless the records belong to one complete training run: not
+shortened, with the settings of config.json, a snapshot of the final step,
+every evaluation record present with the validation settings of config.json,
+and each snapshot evaluation bound to the training record by snapshot hash
+and run identifier, or, for a training record without them, by
+``manifest.json``. ``manifest`` writes that file once: the SHA-256 of each
+listed snapshot and of every record file as they are then; the summary
+lists which bindings were verified and which could not be.
 
 ``--max-minutes`` and ``--max-steps`` shorten ``train`` for a check of the
-pipeline and the memory; such a run goes to another ``--output`` and is not
-summarised. Every record goes to the git-ignored outputs/bd3lm_finetune/
-(``--output`` changes it); local paths are not written.
+pipeline and the memory; ``summarize`` gives such a run no verdict. Every
+record goes to the git-ignored outputs/bd3lm_finetune/ (``--output``
+changes it); local paths are not written.
 """
 
 import argparse
@@ -66,7 +83,9 @@ import hashlib
 import json
 import math
 import subprocess
+import sys
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -280,6 +299,7 @@ def train_command(args: argparse.Namespace) -> None:
     model, origin = _published(CONFIG["start"], args.weights)
     model.swap(objective=_objective())
     snapshots = out / "snapshots"
+    run_id = uuid.uuid4().hex
 
     class Module(DiffusionLanguageModule):
         """Keeps the loss of every micro-batch (detached, on the device)."""
@@ -376,18 +396,26 @@ def train_command(args: argparse.Namespace) -> None:
     began = time.time()
     trainer.fit(module, train_dataloaders=_Rows(rows, micro))
     fit_seconds = time.time() - began
-    losses = torch.stack(module.micro_losses).cpu().tolist()
+    raw = torch.stack(module.micro_losses).cpu().tolist()
+    losses, non_finite = json_safe_losses(raw)
     steps = recorder.steps
     position = 0
     for row in steps:
         count = row["micro_batches"]
-        values = losses[position : position + count]
-        row["loss"] = sum(values) / count
+        values = raw[position : position + count]
+        mean = sum(values) / count
+        row["loss"] = mean if math.isfinite(mean) else None
         position += count
     final = trainer.global_step
     if final > 0 and (not recorder.saved or recorder.saved[-1]["step"] != final):
         recorder.save(module, final)
+    # Outside the timed training: bind each snapshot to this run.
+    for saved in recorder.saved:
+        directory = snapshots / f"step-{saved['step']:05d}"
+        saved["model_sha256"] = _sha256_file(directory / "model.safetensors")
+        _write(directory / "run.json", {"run_id": run_id, "step": saved["step"]})
     record = {
+        "run_id": run_id,
         "start": origin,
         "objective": CONFIG["objective"],
         "training": settings,
@@ -400,8 +428,11 @@ def train_command(args: argparse.Namespace) -> None:
         "fit_seconds": fit_seconds,
         "training_seconds": steps[-1]["seconds"] if steps else None,
         "optimizer_steps": final,
-        "rows_used": len(losses) * micro,
+        "rows_in_completed_steps": position * micro,
+        "rows_drawn": len(raw) * micro,
         "micro_losses": losses,
+        "all_micro_losses_finite": not non_finite,
+        "non_finite_micro_losses": non_finite,
         "micro_losses_after_last_step": losses[position:],
         "steps": steps,
         "snapshots": recorder.saved,
@@ -477,6 +508,8 @@ def evaluate_command(args: argparse.Namespace) -> None:
     settings = CONFIG["validation"]
     rows = _validation_rows(Path(args.validation_data))[: settings["sequences"]]
     assert rows.shape[0] == settings["sequences"], rows.shape
+    rows_sha256 = settings["rows_sha256"]  # checked by _validation_rows
+    subset_sha256 = _sha256_rows(rows.contiguous())
     names = args.names or ["start", *_snapshot_names(out), "reference"]
     for name in names:
         if name == "start":
@@ -493,6 +526,9 @@ def evaluate_command(args: argparse.Namespace) -> None:
                 "snapshot": name,
                 "model_sha256": _sha256_file(directory / "model.safetensors"),
             }
+            run = directory / "run.json"
+            if run.exists():
+                origin["run_id"] = json.loads(run.read_text())["run_id"]
         torch.cuda.reset_peak_memory_stats()
         began = time.time()
         result = _bound(model, rows)
@@ -500,6 +536,8 @@ def evaluate_command(args: argparse.Namespace) -> None:
             "name": name,
             "origin": origin,
             "validation": settings,
+            "validation_rows_sha256": rows_sha256,
+            "validation_subset_sha256": subset_sha256,
             "code": _commit(),
             "environment": _environment(),
             "seconds": time.time() - began,
@@ -525,6 +563,164 @@ def evaluate_command(args: argparse.Namespace) -> None:
 # --- summary ------------------------------------------------------------------------
 
 
+def json_safe_losses(values: list[float]) -> tuple[list[float | None], list[int]]:
+    """The losses with ``None`` in place of each non-finite value (JSON has no
+    NaN or infinity), and the indices of those values."""
+    safe: list[float | None] = []
+    non_finite: list[int] = []
+    for index, value in enumerate(values):
+        if math.isfinite(value):
+            safe.append(value)
+        else:
+            safe.append(None)
+            non_finite.append(index)
+    return safe, non_finite
+
+
+def _snapshot_name(step: int) -> str:
+    return f"step-{step:05d}"
+
+
+def write_manifest(out: Path) -> dict[str, Any]:
+    """Bind records written without a run identifier or snapshot hashes:
+    the SHA-256 of every snapshot the training record lists and of every
+    record file, as they are now. Refuses to replace an existing manifest."""
+    records = out / RECORDS.name
+    path = out / "manifest.json"
+    if path.exists():
+        raise SystemExit(f"{path.name} exists; it is not replaced")
+    train = json.loads((records / "train.json").read_text())
+    manifest = {
+        "note": "written after the run, from the files present at that time",
+        "snapshots": {
+            _snapshot_name(saved["step"]): {
+                "step": saved["step"],
+                "model_sha256": _sha256_file(
+                    out
+                    / "snapshots"
+                    / _snapshot_name(saved["step"])
+                    / "model.safetensors"
+                ),
+            }
+            for saved in train["snapshots"]
+        },
+        "records": {p.name: _sha256_file(p) for p in sorted(records.glob("*.json"))},
+    }
+    _write(path, manifest)
+    return manifest
+
+
+def _bindings(
+    out: Path, train: dict[str, Any], evaluations: dict[str, dict[str, Any]]
+) -> tuple[list[str], list[str], list[str]]:
+    """What binds the records to one complete training run: the bindings
+    verified, those that cannot be verified from the records, and the reasons
+    to give no verdict."""
+    verified: list[str] = []
+    unverifiable: list[str] = []
+    refusals: list[str] = []
+    settings = CONFIG["training"]
+    if train.get("max_steps") is not None:
+        refusals.append(f"a shortened run: max_steps {train['max_steps']}")
+    if train.get("budget_minutes") != settings["budget_minutes"]:
+        refusals.append(
+            f"a shortened run: {train.get('budget_minutes')} minutes, not "
+            f"{settings['budget_minutes']}"
+        )
+    if (
+        train.get("training") != settings
+        or train.get("objective") != CONFIG["objective"]
+    ):
+        refusals.append("the training record's settings are not those of config.json")
+    saved = train.get("snapshots") or []
+    final = train.get("optimizer_steps")
+    if not saved or saved[-1]["step"] != final:
+        refusals.append(f"no snapshot of the final step {final}")
+    else:
+        verified.append(f"the last snapshot is the final step {final}")
+    names = ["start", *(_snapshot_name(s["step"]) for s in saved), "reference"]
+    missing = [name for name in names if name not in evaluations]
+    if missing:
+        refusals.append(f"evaluation records missing: {', '.join(missing)}")
+        return verified, unverifiable, refusals
+    rows_unrecorded = []
+    for name in names:
+        record = evaluations[name]
+        if record.get("validation") != CONFIG["validation"]:
+            refusals.append(f"eval-{name}: other validation settings")
+        rows = record.get("validation_rows_sha256")
+        if rows is None:
+            rows_unrecorded.append(name)
+        elif rows != CONFIG["validation"]["rows_sha256"]:
+            refusals.append(f"eval-{name}: other validation rows")
+    verified.append(
+        "every evaluation record has the validation settings of config.json"
+    )
+    if rows_unrecorded:
+        unverifiable.append(
+            "the validation rows' hash is not in the evaluation records of "
+            f"{', '.join(rows_unrecorded)} (the evaluating code checks it before "
+            "estimating; that check is not recorded)"
+        )
+    else:
+        verified.append("every evaluation record names the validation rows' hash")
+    for name, key in (("start", "start"), ("reference", "reference")):
+        if (
+            evaluations[name]["origin"].get("model_sha256")
+            != CONFIG[key]["model_sha256"]
+        ):
+            refusals.append(f"eval-{name}: another checkpoint")
+    verified.append("start and reference: the checkpoints' hashes of config.json")
+    snapshot_names = names[1:-1]
+    if all("model_sha256" in s for s in saved) and train.get("run_id"):
+        for entry in saved:
+            name = _snapshot_name(entry["step"])
+            origin = evaluations[name]["origin"]
+            if origin.get("model_sha256") != entry["model_sha256"]:
+                refusals.append(f"eval-{name}: not the snapshot of this run (hash)")
+            if origin.get("run_id") != train["run_id"]:
+                refusals.append(f"eval-{name}: not the snapshot of this run (run id)")
+        verified.append(
+            "each snapshot evaluation: the training record's snapshot hash and run id"
+        )
+        return verified, unverifiable, refusals
+    manifest_path = out / "manifest.json"
+    if not manifest_path.exists():
+        refusals.append(
+            "the evaluation records are not bound to the training run: the training "
+            "record holds no snapshot hashes or run id, and there is no manifest.json"
+        )
+        return verified, unverifiable, refusals
+    manifest = json.loads(manifest_path.read_text())
+    records = out / RECORDS.name
+    for file_name, digest in manifest["records"].items():
+        path = records / file_name
+        if not path.exists() or _sha256_file(path) != digest:
+            refusals.append(f"{file_name} changed since the manifest was written")
+    listed = [n for n in names if f"eval-{n}.json" not in manifest["records"]]
+    if "train.json" not in manifest["records"] or listed:
+        refusals.append("the manifest does not cover every record used")
+    if sorted(manifest["snapshots"]) != sorted(snapshot_names):
+        refusals.append("the manifest's snapshots are not those of the training record")
+    else:
+        for name in snapshot_names:
+            if (
+                evaluations[name]["origin"].get("model_sha256")
+                != manifest["snapshots"][name]["model_sha256"]
+            ):
+                refusals.append(f"eval-{name}: not the snapshot file of the manifest")
+    verified.append(
+        "the records are unchanged since the manifest, and each snapshot evaluation "
+        "names the hash the manifest holds for that snapshot's file"
+    )
+    unverifiable.append(
+        "that the snapshot files are those this training run saved: the training "
+        "record holds no snapshot hashes or run id, and the manifest was written "
+        "after the run from the files then present"
+    )
+    return verified, unverifiable, refusals
+
+
 def _mean_and_error(values: list[float]) -> tuple[float, float]:
     mean = sum(values) / len(values)
     variance = sum((v - mean) ** 2 for v in values) / (len(values) - 1)
@@ -535,22 +731,30 @@ def _paper_scale_perplexity(value: float) -> float:
     return math.exp(value / (1 - CONFIG["validation"]["t_min"]))
 
 
-def summarize_command(args: argparse.Namespace) -> None:
-    out = Path(args.output)
+def summarize(out: Path) -> dict[str, Any]:
+    """The summary of the records under ``out``: the curve and the verdict, or,
+    when the records are not bound to one complete training run, no verdict
+    (``criterion_met`` None) and the reasons."""
     records = out / RECORDS.name
     train = json.loads((records / "train.json").read_text())
+    evaluations = {
+        p.name[len("eval-") : -len(".json")]: json.loads(p.read_text())
+        for p in records.glob("eval-*.json")
+    }
+    verified, unverifiable, refusals = _bindings(out, train, evaluations)
+    bindings = {"verified": verified, "not_verifiable": unverifiable}
+    if refusals:
+        return {"criterion_met": None, "no_verdict": refusals, "bindings": bindings}
     criterion = CONFIG["criterion"]
-
-    def evaluation(name: str) -> dict[str, Any]:
-        return json.loads((records / f"eval-{name}.json").read_text())
-
     steps = train["steps"]
+    micro = train["training"]["micro_batch_size"]
     rows_per_step = train["training"]["global_batch_size"]
+    completed = sum(s["micro_batches"] for s in steps)
     curve: list[dict[str, Any]] = []
     for name, step in [("start", 0)] + [
-        (f"step-{s['step']:05d}", s["step"]) for s in train["snapshots"]
+        (_snapshot_name(s["step"]), s["step"]) for s in train["snapshots"]
     ]:
-        record = evaluation(name)
+        record = evaluations[name]
         curve.append(
             {
                 "name": name,
@@ -563,7 +767,7 @@ def summarize_command(args: argparse.Namespace) -> None:
                 ),
             }
         )
-    before, after = evaluation("start"), evaluation(curve[-1]["name"])
+    before, after = evaluations["start"], evaluations[curve[-1]["name"]]
     decrease = before["truncated_nelbo"] - after["truncated_nelbo"]
     error = math.hypot(before["standard_error"], after["standard_error"])
     paired = [
@@ -573,10 +777,14 @@ def summarize_command(args: argparse.Namespace) -> None:
     validation_met = decrease > criterion["validation_standard_errors"] * error
 
     losses = train["micro_losses"]
-    finite = all(math.isfinite(v) for v in losses)
+    finite = bool(train.get("all_micro_losses_finite", True)) and all(
+        v is not None and math.isfinite(v) for v in losses
+    )
     per_step = [s["loss"] for s in steps]
     count = max(2, math.floor(criterion["training_fraction"] * len(per_step)))
-    if len(per_step) >= 2 * count:
+    first = last = training_decrease = training_error = None
+    decreasing = False
+    if finite and None not in per_step and len(per_step) >= 2 * count:
         first, first_error = _mean_and_error(per_step[:count])
         last, last_error = _mean_and_error(per_step[-count:])
         training_decrease = first - last
@@ -584,15 +792,14 @@ def summarize_command(args: argparse.Namespace) -> None:
         decreasing = (
             training_decrease > criterion["training_standard_errors"] * training_error
         )
-    else:
-        first = last = training_decrease = training_error = None
-        decreasing = False
-    reference = evaluation("reference")
-    summary = {
+    reference = evaluations["reference"]
+    return {
         "optimizer_steps": train["optimizer_steps"],
         "training_seconds": train["training_seconds"],
-        "rows_used": train["rows_used"],
+        "rows_in_completed_steps": completed * micro,
+        "rows_drawn_including_incomplete_step": len(losses) * micro,
         "peak_memory_allocated_bytes": train["peak_memory_allocated_bytes"],
+        "quantity": "truncated NELBO estimate, t in [t_min, 1] (not a bound)",
         "curve": curve,
         "validation": {
             "before": before["truncated_nelbo"],
@@ -615,6 +822,7 @@ def summarize_command(args: argparse.Namespace) -> None:
             "met": finite and decreasing,
         },
         "criterion_met": validation_met and finite and decreasing,
+        "bindings": bindings,
         "reference": {
             "name": CONFIG["reference"]["name"],
             "truncated_nelbo": reference["truncated_nelbo"],
@@ -624,12 +832,17 @@ def summarize_command(args: argparse.Namespace) -> None:
             ),
         },
     }
-    _write(out / "summary.json", summary)
+
+
+def _summary_lines(summary: dict[str, Any]) -> list[str]:
+    if summary["criterion_met"] is None:
+        return ["No verdict:", *(f"- {reason}" for reason in summary["no_verdict"])]
     lines = [
-        "| Weights | Step | Rows seen | Bound (nats/token) | SE | Perplexity |",
+        "| Weights | Step | Rows seen | Truncated NELBO estimate (nats/token) | "
+        "Replicate SE | exp(estimate / (1 - t_min)) |",
         "|---|---|---|---|---|---|",
     ]
-    for row in curve:
+    for row in summary["curve"]:
         lines.append(
             f"| {row['name']} | {row['step']} | {row['rows_seen']} | "
             f"{row['truncated_nelbo']:.4f} | {row['standard_error']:.4f} | "
@@ -643,6 +856,9 @@ def summarize_command(args: argparse.Namespace) -> None:
     v, t = summary["validation"], summary["training"]
     lines += [
         "",
+        f"Rows in completed optimizer steps: {summary['rows_in_completed_steps']}; "
+        "drawn, including the incomplete last step: "
+        f"{summary['rows_drawn_including_incomplete_step']}",
         f"Validation: decrease {v['decrease']:.4f} nats, "
         f"SE {v['standard_error_of_decrease']:.4f}"
         f" (paired {v['paired_standard_error_of_decrease']:.4f}); met: {v['met']}",
@@ -650,9 +866,29 @@ def summarize_command(args: argparse.Namespace) -> None:
         f"steps {t['first_mean']}, {t['last_mean']}; decrease {t['decrease']}, "
         f"SE {t['standard_error_of_decrease']}; met: {t['met']}",
         f"Criterion met: {summary['criterion_met']}",
+        "",
+        "Bindings verified:",
+        *(f"- {item}" for item in summary["bindings"]["verified"]),
+        "Bindings not verifiable from the records:",
+        *(f"- {item}" for item in summary["bindings"]["not_verifiable"] or ["none"]),
     ]
+    return lines
+
+
+def summarize_command(args: argparse.Namespace) -> None:
+    out = Path(args.output)
+    summary = summarize(out)
+    lines = _summary_lines(summary)
+    _write(out / "summary.json", summary)
     (out / "summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
+    if summary["criterion_met"] is None:
+        sys.exit(2)
+
+
+def manifest_command(args: argparse.Namespace) -> None:
+    manifest = write_manifest(Path(args.output))
+    print(json.dumps(manifest, indent=1))
 
 
 def main() -> None:
@@ -677,12 +913,18 @@ def main() -> None:
         help="start, reference or a snapshot (step-NNNNN); all by default",
     )
     commands.add_parser("summarize")
+    commands.add_parser(
+        "manifest",
+        help="hash the snapshots and records of a training record that holds no "
+        "snapshot hashes or run id, so that summarize can bind them",
+    )
     args = parser.parse_args()
     {
         "data": data_command,
         "train": train_command,
         "evaluate": evaluate_command,
         "summarize": summarize_command,
+        "manifest": manifest_command,
     }[args.command](args)
 
 
