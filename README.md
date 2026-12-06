@@ -14,9 +14,11 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.1.4
-([release notes](docs/releases/v0.1.4.md)), which changes how published
-models are loaded and removes names of 0.1.3 (its notes list each change);
+Alpha. The current release is 0.2.0
+([release notes](docs/releases/v0.2.0.md)), which adds the state fields and
+capabilities that structured methods need, and block diffusion (BD3-LMs);
+0.1.4 ([release notes](docs/releases/v0.1.4.md)) changed how published
+models are loaded and removed names of 0.1.3 (its notes list each change);
 0.1.2 ([release notes](docs/releases/v0.1.2.md)) renamed public names of
 0.1.1; the first was 0.1.0
 ([release notes](docs/releases/v0.1.0.md)). The API may still change in later
@@ -126,12 +128,12 @@ The [release notes](docs/releases/) list what each version contains and
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.1.4` (or another tag or
+from the Git repository, at a release tag such as `v0.2.0` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.4"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.1.4"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.0"
 ```
 
 The required dependencies are torch, transformers, safetensors and

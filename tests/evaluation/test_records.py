@@ -1,6 +1,7 @@
 """What an evaluation record identifies: the model, the data, the random
 state, and how it is written as JSON; the checks made before sampling."""
 
+import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -128,6 +129,21 @@ def test_the_weights_hash_tells_checkpoints_apart() -> None:
     hashed = model_identity(first, hash_weights=True)
     assert hashed["weights_sha256"] == weights_sha256(first)
     assert "name_or_path" in plain and plain["commit_hash"] is None
+
+
+def test_a_ddit_model_s_hashed_configuration_holds_the_rotary_frequencies() -> None:
+    """The record's ``config_sha256`` hashes the whole configuration JSON,
+    defaults included, and a DDiT network's configuration holds
+    ``rotary_frequencies`` (default ``"negative_power"``). DLMKit 0.1.4's DDiT
+    configuration had no such field, so for the same DDiT-based model (MDLM,
+    SEDD, BD3-LM presets) and the same weights, a record written now has
+    another ``config_sha256`` than one written by 0.1.4; ``weights_sha256``
+    and the other identity fields do not depend on the field."""
+    model = _tiny()
+    text = model.config.to_json_string(use_diff=False)
+    assert json.loads(text)["network"]["rotary_frequencies"] == "negative_power"
+    identity = model_identity(model)
+    assert identity["config_sha256"] == hashlib.sha256(text.encode()).hexdigest()
 
 
 def test_the_commit_of_a_loaded_model_is_recorded() -> None:
