@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any, Literal
 from transformers import PreTrainedConfig
 
 if TYPE_CHECKING:
+    from torch import Tensor
+
     from dlmkit.models.diffusion_language_model import DiffusionLanguageModelConfig
 
 logger = logging.getLogger("dlmkit.models")
@@ -87,6 +89,23 @@ class PublishedFormat:
         tokenizer_class: The transformers tokenizer class that reads the
             publisher's tokenizer without the publisher's code.
         checkpoints: The known repositories at pinned revisions.
+        ignored_keys: Names of the publisher's tensors that are not part of
+            the network and are left out at loading (each name exactly as it
+            is in the checkpoint, untouched by ``key_mapping``); any other
+            tensor that the network does not hold is refused. Empty by
+            default.
+        method_tensors: Names of the publisher's tensors that hold settings
+            of the method rather than weights (such as a stored time range),
+            read from the checkpoint's ``model.safetensors`` before the
+            preset is built and passed to ``method_options``; a name the
+            checkpoint does not hold is left out. Empty by default.
+        method_options: Given the publisher's ``config.json`` (as a dict)
+            and the tensors of ``method_tensors`` that the checkpoint holds,
+            the keyword arguments passed, besides ``network=``, to the
+            format's presets (by name, by repository or as the default; not
+            to a preset function of the caller's, nor when a configuration
+            is given). It may raise ``ValueError`` for a checkpoint it
+            refuses. None (the default): no options are read.
     """
 
     name: str
@@ -97,6 +116,11 @@ class PublishedFormat:
     presets: Mapping[str, Preset]
     tokenizer_class: str
     checkpoints: tuple[KnownCheckpoint, ...] = ()
+    ignored_keys: tuple[str, ...] = ()
+    method_tensors: tuple[str, ...] = ()
+    method_options: (
+        Callable[[Mapping[str, Any], Mapping[str, "Tensor"]], dict[str, Any]] | None
+    ) = None
 
     def __post_init__(self) -> None:
         if not self.presets:
@@ -245,10 +269,21 @@ def check_published(
         )
 
 
-def check_loading_info(source: str, name: str, info: Mapping[str, Any]) -> None:
+def check_loading_info(
+    source: str,
+    name: str,
+    info: dict[str, Any],
+    ignored: tuple[str, ...] = (),
+) -> None:
     """Refuse a checkpoint that left parameters missing (transformers
     initialises them at random with only a warning), held unexpected tensors or
-    tensors of another shape."""
+    tensors of another shape. The unexpected tensors named exactly in
+    ``ignored`` (a format's ``ignored_keys``) are first removed from the
+    information."""
+    if ignored and info.get("unexpected_keys"):
+        unexpected = info["unexpected_keys"]
+        kept = [key for key in unexpected if key not in ignored]
+        info["unexpected_keys"] = type(unexpected)(kept)
     problems = {
         kind: sorted(info.get(kind) or ())
         for kind in ("missing_keys", "unexpected_keys", "mismatched_keys")
@@ -482,10 +517,17 @@ def plan(
         else:
             method, name = "format_default", fmt.default_preset
             build = fmt.presets[name]
+        # The format's own presets get the options it reads from the
+        # checkpoint; a preset function of the caller's gets the network only.
+        extra = (
+            _method_options(fmt, raw, path, local, file_options)
+            if name is not None and fmt.method_options is not None
+            else {}
+        )
         # The preset receives a copy, and its result is compared with the
         # network as converted, before the call.
         converted = network.to_dict()
-        built = build(network=copy.deepcopy(network))
+        built = build(network=copy.deepcopy(network), **extra)
         _check_preset_result(built, converted, name or getattr(preset, "__name__", ""))
         options["config"] = built
     options["key_mapping"] = {**fmt.key_mapping, **NETWORK_PREFIX}
@@ -521,6 +563,45 @@ def plan(
         variant=variant,
     )
     return PublishedLoad(fmt, options, origin)
+
+
+def _method_options(
+    fmt: PublishedFormat,
+    raw: Mapping[str, Any],
+    path: str,
+    local: bool,
+    file_options: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The format's method options of a checkpoint: its ``method_tensors``
+    read from ``model.safetensors`` (only those tensors), then
+    ``method_options``."""
+    assert fmt.method_options is not None
+    tensors: dict[str, Tensor] = {}
+    if fmt.method_tensors:
+        from safetensors import safe_open
+
+        subfolder = file_options.get("subfolder") or ""
+        if local:
+            file = os.path.join(path, subfolder, "model.safetensors")
+        else:
+            from huggingface_hub import hf_hub_download
+
+            keys = ("revision", "cache_dir", "token", "local_files_only", "proxies")
+            file = hf_hub_download(
+                path,
+                "model.safetensors",
+                subfolder=subfolder or None,
+                force_download=bool(file_options.get("force_download", False)),
+                **{key: file_options[key] for key in keys if key in file_options},
+            )
+        with safe_open(file, "pt") as stored:
+            names = set(stored.keys())
+            tensors = {
+                key: stored.get_tensor(key)
+                for key in fmt.method_tensors
+                if key in names
+            }
+    return fmt.method_options(raw, tensors)
 
 
 def _check_preset_result(built: object, expected: dict[str, Any], name: str) -> None:

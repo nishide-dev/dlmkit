@@ -114,6 +114,7 @@ _PUBLISHED_FORMATS = (
     "dlmkit.models.llada.published",
     "dlmkit.models.dream.published",
     "dlmkit.models.nemotron_diffusion.published",
+    "dlmkit.models.ddit.published",
 )
 
 

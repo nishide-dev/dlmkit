@@ -23,6 +23,7 @@ from torch import Tensor
 import dlmkit.models
 from dlmkit.models import (
     CheckpointOrigin,
+    DDiTModel,
     DiffusionLanguageModel,
     DreamModel,
     KnownCheckpoint,
@@ -40,6 +41,7 @@ from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import DreamSampler
 from dlmkit.schedules import UniformTimeSampler
+from tests.models import test_bd3lm_published as bd3lm_case
 from tests.models.ports import test_nemotron_diffusion as nemotron_case
 from tests.models.ports import test_ports as port_case
 from tests.support.published import from_directory
@@ -52,6 +54,8 @@ OTHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 def _write(directory: Path, family: str) -> tuple[dict[str, Tensor], Any]:
     if family == "nemotron_diffusion":
         return nemotron_case._write_published(directory)
+    if family == "bd3lm":
+        return bd3lm_case.write_published(directory)
     return port_case._write_published(directory, family)
 
 
@@ -88,10 +92,15 @@ def test_importing_the_models_does_not_import_the_published_formats() -> None:
 
 def test_the_listed_formats_are_the_ported_families() -> None:
     formats = published.published_formats()
-    assert [fmt.name for fmt in formats] == ["llada", "dream", "nemotron_diffusion"]
+    assert [fmt.name for fmt in formats] == [
+        "llada",
+        "dream",
+        "nemotron_diffusion",
+        "bd3lm",
+    ]
     assert all(isinstance(fmt, PublishedFormat) for fmt in formats)
     names = [c.name for fmt in formats for c in fmt.checkpoints]
-    assert len(names) == len(set(names)) == 14
+    assert len(names) == len(set(names)) == 18
     assert dream_published.FORMAT.default_preset == "dream"
     assert {c.name: c.preset for c in dream_published.FORMAT.checkpoints} == {
         "dream-v0-base-7b": "dream",
@@ -111,14 +120,14 @@ def test_a_known_checkpoint_must_name_a_preset_of_its_format() -> None:
 
 
 def test_two_formats_may_not_share_a_name_or_a_preset() -> None:
-    llada, dream_format, _ = published.published_formats()
+    llada, dream_format, *_ = published.published_formats()
     with pytest.raises(ValueError, match="preset 'dream'"):
         published._check_unique((dream_format, replace(dream_format, name="copy")))
     with pytest.raises(ValueError, match="format 'llada'"):
         published._check_unique((llada, replace(dream_format, name="llada")))
 
 
-@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion"])
+@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion", "bd3lm"])
 def test_each_family_is_recognised_from_its_config(tmp_path: Path, family: str) -> None:
     _, reference = _write(tmp_path, family)
     raw = json.loads((tmp_path / "config.json").read_text())
@@ -130,6 +139,7 @@ def test_each_family_is_recognised_from_its_config(tmp_path: Path, family: str) 
         "llada": LLaDAModel,
         "dream": DreamModel,
         "nemotron_diffusion": NemotronDiffusionModel,
+        "bd3lm": DDiTModel,
     }[family]
     assert type(model.network) is expected
     assert not model.training
@@ -451,7 +461,7 @@ def test_a_verified_checkpoint_read_with_its_preset_logs_nothing(
 # --- tensors and loading options -------------------------------------------------
 
 
-@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion"])
+@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion", "bd3lm"])
 def test_a_missing_tensor_is_refused(tmp_path: Path, family: str) -> None:
     state, _ = _write(tmp_path, family)
     del state[sorted(state)[0]]
@@ -460,7 +470,7 @@ def test_a_missing_tensor_is_refused(tmp_path: Path, family: str) -> None:
         DiffusionLanguageModel.from_pretrained(tmp_path)
 
 
-@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion"])
+@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion", "bd3lm"])
 def test_an_unexpected_tensor_is_refused(tmp_path: Path, family: str) -> None:
     state, _ = _write(tmp_path, family)
     state["model.extra.weight"] = torch.zeros(2)

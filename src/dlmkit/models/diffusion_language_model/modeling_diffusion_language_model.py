@@ -530,7 +530,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                     error.__cause__ = unresolved.error
             raise
         if load is not None:
-            check_loading_info(load.origin.source, load.format.name, info)
+            check_loading_info(
+                load.origin.source, load.format.name, info, load.format.ignored_keys
+            )
         model._load_references(info["missing_keys"], hub_options(kwargs))
         model._remove_component_hooks()
         origin = None if load is None else load.origin
