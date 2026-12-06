@@ -28,9 +28,10 @@ on it bit for bit in bfloat16:
 
 Beyond the published network's call, the port takes a structured attention
 mask and position ids (the capabilities ``"attention_structure"`` and
-``"position_ids"``). The published network was not trained with them, so the
-outputs under them are meaningful after training with them, not for the
-published weights as they are:
+``"position_ids"``). The published weights were not trained with structured
+masks or explicit position ids. Their behaviour and output quality under these
+inputs have not been validated; training may be needed for a particular use.
+The port handles them as follows:
 
 - a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
   key) enters the attention as a float32 bias of the same form as the
@@ -311,10 +312,10 @@ class LLaDAModel(OwnNamesOnSave):
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
                 integers; ``None`` is ``0 .. L - 1`` (also with padding).
                 With a position beyond ``max_position_embeddings - 1`` or
-                below 0, the call computes a rotary table spanning 0 (or the
-                lowest position) to the largest position, so its time and
-                temporary memory grow with the largest position, not with
-                the sequence length.
+                below 0, the call computes a rotary table spanning from the
+                smaller of zero and the lowest position through the largest
+                position, so its time and temporary memory grow with that
+                span, not with the sequence length.
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, or

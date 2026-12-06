@@ -30,10 +30,11 @@ structure or positions given for each position would not describe the
 inputs the output at that position depends on (under the two-stream layout
 of block diffusion, the first position of each block would be predicted by
 the last query of the block before, without the clean tokens of that
-block), so the shifting call refuses them. The published network was not
-trained with either, so the outputs under them are meaningful after training
-with them (and without the shift), not for the published weights as they
-are:
+block), so the shifting call refuses them. The published weights were not
+trained with structured masks or explicit position ids. Their behaviour and
+output quality under these inputs have not been validated; training may be
+needed for a particular use (and these inputs need the shift off). Without the
+shift:
 
 - a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
   key) is given to transformers' attention as an additive bias (0 where
