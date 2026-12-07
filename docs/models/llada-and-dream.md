@@ -2,6 +2,8 @@
 
 This page covers the LLaDA and Dream ports: their presets and training objective, the agreement with the publishers' networks, PEFT and quantization, and how their samplers reproduce the publishers' generation routines. It is for anyone who fine-tunes or generates with these models.
 
+Status: implemented (first released in 0.1.0; later additions are noted where they are described)
+
 ## Presets and the training objective
 
 `llada_config()` and `dream_config()` return a `DiffusionLanguageModelConfig` in the shape of the published model. The process, the parameterization and the objective are the same for both.
@@ -12,7 +14,7 @@ This page covers the LLaDA and Dream ports: their presets and training objective
 - Prompt–completion training is expressed with the context positions of [Prediction and loss](../concepts/model.md#prediction-and-loss) (`labels` `-100`). The context is attended to while clean, and is not scored. LLaDA's SFT pads after the completion with EOS and scores that EOS as part of the completion, so it is passed as valid target positions.
 - Maximum length: LLaDA has `max_position_embeddings = 4096` (the length of the publisher's RoPE table; the port builds the table for longer inputs too, but agreement with the publisher is checked only up to this length). Dream has 131072 (the value of `Qwen2Config`).
 
-**LLaDA's SFT normalisation (`MDLMObjective(normalization="sequence")`).** LLaDA's SFT divides each sequence's loss by the length of its completion and then averages over the batch (in Nie et al. (2025), arXiv:2502.09992, Algorithm 2 of Appendix A.3 divides the estimator of equation 5, whose terms carry the weight `1 / t`, by `L'`, so that each masked token of a sequence is weighted by `1 / (t L')`; `L'` is the completion length, which includes the padding EOS, as in Appendix B.1; the SFT loss in the publisher's `GUIDELINES.md` is the same formula). The option `normalization` of `MDLMObjective` selects it.
+**LLaDA's SFT normalisation (`MDLMObjective(normalization="sequence")`, since 0.1.2).** LLaDA's SFT divides each sequence's loss by the length of its completion and then averages over the batch (in Nie et al. (2025), arXiv:2502.09992, Algorithm 2 of Appendix A.3 divides the estimator of equation 5, whose terms carry the weight `1 / t`, by `L'`, so that each masked token of a sequence is weighted by `1 / (t L')`; `L'` is the completion length, which includes the padding EOS, as in Appendix B.1; the SFT loss in the publisher's `GUIDELINES.md` is the same formula). The option `normalization` of `MDLMObjective` selects it.
 
 - `"token"` (default): the batch's sum of weighted NLL, divided by the number of scored tokens. The default loss is bit for bit this token-normalised sum (`test_the_default_loss_is_bitwise_the_token_normalised_sum`; the recorded reference outputs still agree). A saved configuration without this option is read as `"token"`.
 - `"sequence"`: for each sequence `b`, the sum of weighted NLL `(1 / t_b) Σ_i 1[x_t^i = M] (−log p(x_0^i))` (the sum over the scored positions) is divided by the sequence's number of scored positions `L'_b` (the number of valid positions that are not context), and the result is averaged over the sequences. A sequence with no scored position has no `L'_b`, so it enters neither the terms nor the count (LLaDA's guide does not define this case; this is DLMKit's choice). The metric `diffusion_loss` is this value.

@@ -21,7 +21,7 @@ Published diffusion language models (LLaDA, Dream and others) are all distribute
 
 ## Components
 
-Status: implemented (since 0.1.0: the mathematics, processes, schedules, parameterizations, objectives and the registry, networks and representations, and the networks of the LLaDA and Dream ports; since 0.1.1: the Nemotron-Labs-Diffusion network; since 0.2.0: the block-diffusion objective)
+Status: implemented (first released in 0.1.0; later additions are noted where they are described)
 
 A method is expressed as a combination of the following components. The emphasis is on changing part of a method by swapping just one component.
 
@@ -31,7 +31,7 @@ A method is expressed as a combination of the following components. The emphasis
 | Schedule | Noise schedules, training time distributions (`TimeSampler`), inference time grids (`TimeGrid`) | `dlmkit.schedules` | Implemented |
 | Network | Produces an output from the state (and the time). A `PreTrainedModel` (`DDiTModel`, `TransformerModel`, `ELFModel`, and the ports of published models `LLaDAModel` and `DreamModel`) | `dlmkit.models` | Implemented |
 | Parameterization | Maps the network's output to the quantities objectives and samplers use (the distribution of `x_0`, the score, `x_0`, the velocity) | `dlmkit.parameterizations` | Implemented |
-| Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion) | `dlmkit.objectives` | Implemented |
+| Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion (since 0.2.0)) | `dlmkit.objectives` | Implemented |
 | Representation (optional) | A map between discrete tokens and a continuous space. A `PreTrainedModel` (the learnable embedding `EmbeddingRepresentation`; `ELFRepresentation`, with a frozen T5 encoder and a learnable unembedding) | `dlmkit.models` | Implemented |
 
 The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), and the code's docstrings cite its sections. The names the components share are in four top-level modules: `dlmkit.types` (containers for states, predictions and losses), `dlmkit.protocols` (capability protocols and the compatibility check), `dlmkit.exceptions` (`IncompatibleComponentsError`, and the registry's `ComponentConfigError`; the same class of the latter is also available from `dlmkit.registry`) and `dlmkit.registry` (the registry). Like the subpackages, these are imported on first attribute access.

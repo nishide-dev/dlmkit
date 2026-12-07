@@ -39,7 +39,7 @@ Tokenizers and chat templates are transformers' own, used as they are; DLMKit ad
 
 ## Reading a publisher's checkpoint with `from_pretrained`
 
-Status: implemented (the formats, their recognition, the method's precedence and the recorded origin). `load_published` reads its names through this path.
+Status: implemented (since 0.1.4: the formats, their recognition, the method's precedence and the recorded origin). `load_published` reads its names through this path.
 
 ```python downloads
 import torch

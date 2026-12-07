@@ -2,7 +2,7 @@
 
 This section is about published diffusion language models, which DLMKit reads with its own ports of their networks. This page says what a port is and which published models share a network; the other pages of the section cover loading, each family of models, and adding a port.
 
-Status: implemented (since 0.1.0 for LLaDA-8B and Dream-v0-7B: the networks, the composed models, loading, logits that match the publishers' networks, and generation that matches the publishers' generation routines token for token; since 0.1.1: LLaDA 1.5, DiffuCoder and the Nemotron-Labs-Diffusion network; since 0.1.4: reading publishers' checkpoints with `from_pretrained`; since 0.2.0: the BD3-LM checkpoints. Each model page states its own status). The published MDLM, SEDD and ELF-B weights validated in the earlier implementation are read with `load_published` of [Loading the earlier implementation's weights and published weights](loading.md#loading-the-earlier-implementations-weights-and-published-weights)
+Status: implemented (first released in 0.1.0; later additions are noted where they are described; each model page states its own status). The published MDLM, SEDD and ELF-B weights validated in the earlier implementation are read with `convert_checkpoint` of [Loading the earlier implementation's weights and published weights](loading.md#loading-the-earlier-implementations-weights-and-published-weights)
 
 ## What a port is
 
@@ -26,7 +26,7 @@ LLaDA's module names are transformers' Llama names (`model.embed_tokens`, `model
 
 ## Published models that share a network
 
-LLaDA 1.5 and DiffuCoder are published models that use the network of an existing port as it is. With the Hub API (the git blob id of each file) and a comparison of the downloaded files, the following was checked (on 4 December 2026, at the fixed revision of each repository).
+LLaDA 1.5 and DiffuCoder (since 0.1.1) are published models that use the network of an existing port as it is. With the Hub API (the git blob id of each file) and a comparison of the downloaded files, the following was checked (on 4 December 2026, at the fixed revision of each repository).
 
 | Published model | Network code | `config.json` | Generation routine | Tokenizer |
 |---|---|---|---|---|

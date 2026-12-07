@@ -329,8 +329,9 @@ assert all(row["nelbo"] >= 0 and row["standard_error"] >= 0 for row in nelbo.val
 
 One run of each, at this size, says nothing about which objective is better:
 the estimates carry Monte Carlo error, and a different seed gives different
-weights and data. The standard error in `nelbo` is the spread of the
-replicates, not a confidence interval, and it can understate the error: the
+weights and data. The standard error in `nelbo` is the estimated standard
+error of the mean across replicates (their sample standard deviation over the
+square root of their number), not a confidence interval, and it can understate the error: the
 estimator is heavy-tailed at small `t`
 ([Likelihood bound](../concepts/evaluation/likelihood-bound.md)). Report it
 with the counts it was computed from (here 8 time samples per sequence, 4
