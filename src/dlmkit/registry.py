@@ -85,10 +85,15 @@ the new class, and the old class is no longer registered, so
 :func:`to_config` refuses its components (a configuration written from one
 would be read back as the new class, which may take other arguments). A
 model that holds such a component refuses ``save_pretrained`` and ``swap``
-with it; swap in a component of the new class. Any other class that claims a
-taken name is refused. Registration and resolution hold a lock; the
-import of a built-in subpackage runs outside it, so that the registrations
-made by that import can take it.
+with it; build the component again from the current class and pass it to
+``model.swap(...)``. A function that defines and registers a class makes a
+redefinition each time it is called, so a model holding an instance from an
+earlier call is refused in the same way. Any other class that claims a taken
+name is refused. Registration and resolution hold a lock; the lock protects
+the registry's tables, not a check followed by a save, so do not register
+components while another thread saves a model. The import of a built-in
+subpackage runs outside the lock, so that the registrations made by that
+import can take it.
 
 This module imports neither torch nor any other dlmkit module at import time.
 """
@@ -328,7 +333,7 @@ class Component:
                 raise ComponentConfigError(
                     f"{_qualified(cls)} was redefined, and the configuration of "
                     f"type {config.get('type')!r} builds the new definition; call "
-                    "from_config on the new class"
+                    "from_config on the current class"
                 )
             raise ComponentConfigError(
                 f"the configuration of type {config.get('type')!r} builds a "
@@ -343,9 +348,12 @@ def _qualified(cls: type) -> str:
 
 def _is_redefinition(registered_class: type, cls: type) -> bool:
     """Whether ``cls`` is a new definition of ``registered_class``: another
-    class with the same module and qualified name."""
-    return cls is not registered_class and _qualified(cls) == _qualified(
-        registered_class
+    class with the same module and the same qualified name (compared as a
+    pair, so ``pkg.sub`` + ``C`` is not ``pkg`` + ``sub.C``). Shared with the
+    task registry."""
+    return cls is not registered_class and (cls.__module__, cls.__qualname__) == (
+        registered_class.__module__,
+        registered_class.__qualname__,
     )
 
 
@@ -365,10 +373,11 @@ def _redefined_as(cls: type) -> str | None:
 
 def _replaced_error(cls: type, name: str, *, path: str) -> ComponentConfigError:
     return ComponentConfigError(
-        f"{path}: {_qualified(cls)} was redefined, and the name {name!r} now "
-        "belongs to the new definition, so a component of the old class is not "
+        f"{path}: {_qualified(cls)} was redefined and the name {name!r} now "
+        "builds the new definition, so a component of the old class is not "
         "written to a configuration (it would be read back as the new class); "
-        "build the component again from the new class"
+        "build the component again from the current class and pass it to "
+        "model.swap(...), or rebuild the model"
     )
 
 

@@ -1249,6 +1249,33 @@ def test_a_class_of_the_same_name_in_another_module_is_still_refused() -> None:
 
 
 @pytest.mark.usefixtures("isolated_registry")
+def test_a_module_and_qualified_name_that_only_join_alike_are_refused() -> None:
+    # "pkg.sub" + "C" and "pkg" + "sub.C" spell the same dotted path but are
+    # different definitions.
+    source = """
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import register
+
+
+@register("test.dotted")
+class C(MDLMObjective):
+    pass
+"""
+    exec(source, {"__name__": "pkg.sub"})
+    namespace: dict[str, object] = {"__name__": "pkg"}
+    exec(
+        "from dlmkit.objectives import MDLMObjective\nclass C(MDLMObjective): pass\n",
+        namespace,
+    )
+    other = namespace["C"]
+    assert isinstance(other, type)
+    other.__qualname__ = "sub.C"
+
+    with pytest.raises(ValueError, match=r"'test\.dotted' is already registered"):
+        register("test.dotted")(other)
+
+
+@pytest.mark.usefixtures("isolated_registry")
 def test_a_local_class_defined_again_by_the_same_function_is_a_redefinition() -> None:
     # Two calls of one function define two classes with one module and one
     # qualified name (``make.<locals>.Local``): the same source run twice.

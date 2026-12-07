@@ -10,6 +10,8 @@ from typing import Any, ClassVar, TypeVar
 import torch
 from torch import Tensor
 
+from dlmkit.registry import _is_redefinition
+
 
 @dataclass(frozen=True)
 class GenerationRequest:
@@ -267,11 +269,7 @@ def register_task(name: str) -> Callable[[_TaskType], _TaskType]:
             existing = _TASKS.get(name)
             if existing is cls:
                 return cls
-            redefinition = existing is not None and (
-                existing.__module__,
-                existing.__qualname__,
-            ) == (cls.__module__, cls.__qualname__)
-            if existing is not None and not redefinition:
+            if existing is not None and not _is_redefinition(existing, cls):
                 raise ValueError(
                     f"the task name {name!r} is taken by {existing.__qualname__}"
                 )

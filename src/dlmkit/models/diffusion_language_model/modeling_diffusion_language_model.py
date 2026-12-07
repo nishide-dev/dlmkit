@@ -19,7 +19,7 @@ from dlmkit._time_shapes import (
     classify_time,
     layout_of,
 )
-from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.exceptions import ComponentConfigError, IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
@@ -603,21 +603,34 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         self, *args: Any, save_original_format: bool = False, **kwargs: Any
     ) -> Any:
         """Save as ``PreTrainedModel.save_pretrained`` does, after checking
-        that every component can still be written to a configuration.
+        that the configuration still describes the components.
 
-        The configuration holds the components as they were recorded when
-        the model was built or a component swapped. A component whose class
-        has since been redefined (and its registration replaced) would be
-        read back as the new class, which may take other arguments or
-        compute something else, so nothing is saved: swap in a component of
-        the new class first.
+        transformers writes the configuration, which holds each component as
+        it was recorded when the model was built or the component swapped
+        in. Before anything is written, each component is written again with
+        :func:`dlmkit.registry.to_config` and compared with its recorded
+        configuration, rebuilt and written the same way (so that arguments
+        the recorded one leaves to their defaults compare equal). Nothing is
+        saved when a component cannot be written (its class was redefined
+        since) or differs from what is recorded (it was changed in place):
+        the saved configuration would not read back as this model.
 
         Raises:
             dlmkit.registry.ComponentConfigError: If a component cannot be
-                written to a configuration.
+                written to a configuration, or differs from the configuration
+                recorded for it.
         """
-        for name in COMPONENTS:
-            to_config(getattr(self, name))
+        with torch.device("cpu"):
+            for name in COMPONENTS:
+                current = to_config(getattr(self, name))
+                recorded = to_config(self._build(name, getattr(self.config, name)))
+                if current != recorded:
+                    raise ComponentConfigError(
+                        f"model.{name} differs from config.{name}, the "
+                        "configuration that would be saved (the component was "
+                        "changed after it was recorded); build the component "
+                        f"again and pass it to model.swap({name}=...)"
+                    )
         return super().save_pretrained(
             *args, save_original_format=save_original_format, **kwargs
         )

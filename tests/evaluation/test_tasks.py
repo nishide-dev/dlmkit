@@ -30,6 +30,7 @@ from dlmkit.evaluation import (
     sequence_unigram_entropy,
     task_class,
 )
+from dlmkit.evaluation import _tasks as task_registry
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
@@ -294,7 +295,13 @@ class Echo(GenerationTask):
         return TaskScores(per_example=[{"first": float(row[0])} for row in tokens])
 
 
-def test_a_redefined_task_class_replaces_its_registration() -> None:
+def test_a_redefined_task_class_replaces_its_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Registrations made here are undone after the test.
+    monkeypatch.setattr(task_registry, "_TASKS", dict(task_registry._TASKS))
+    monkeypatch.setattr(task_registry, "_NAMES", dict(task_registry._NAMES))
+
     # Re-running a notebook cell defines a new class with the same module and
     # qualified name; it takes the name over, as in the component registry.
     def define() -> type[Task]:
