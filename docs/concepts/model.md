@@ -144,7 +144,7 @@ assert reloaded.config.objective == model.config.objective
 - Saving and reading back gives bit-for-bit identical weights, and bit-for-bit identical losses under a fixed generator. Swapping, saving and reading back gives the components after the swap.
 - User components are registered with `@register` inside an installed Python package, and that package is imported before loading.
 - What is saved is the configuration recorded when the model was assembled or when `swap` was last called. Changing an attribute of a live component afterwards is not tracked, so replace components with `swap`.
-- Before writing, `save_pretrained` calls `to_config` on every component (which reaches the components nested in its arguments) and saves nothing if one cannot be written. The check detects components whose class was redefined since ([Registry](registry.md)); it does not compare the live components with the recorded configuration, builds no component and draws no random number.
+- Before writing, `save_pretrained` calls `to_config` on every component (which reaches the components nested in its arguments) and saves nothing if any component cannot be written to a configuration, for example because its class was redefined since ([Registry](registry.md)) or because an argument holds a value that is neither a JSON value nor a registered component. It does not compare the live components with the recorded configuration, builds no component and draws no random number.
 
 ## Presets
 
