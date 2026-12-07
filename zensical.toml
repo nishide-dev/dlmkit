@@ -66,6 +66,9 @@ features = [
 ]
 font.text = "Geist"
 font.code = "Geist Mono"
+# The avatar of the repository's owner, as a 64x64 PNG. The header shows the
+# site name without a logo (stylesheets/extra.css).
+favicon = "assets/favicon.png"
 
 # Light and dark schemes, following the system preference first; the colours
 # themselves are set in stylesheets/extra.css.

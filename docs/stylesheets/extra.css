@@ -155,6 +155,14 @@ body {
   background-color: var(--dlm-bg);
 }
 
+/* No logo: the theme always draws one (an icon when no image is set), in the
+   header and at the top of the navigation drawer. The site name stands
+   alone in both places. */
+.md-header__button.md-logo,
+.md-nav__title .md-logo {
+  display: none;
+}
+
 /* Header and footer: the page background, set off by a rule. */
 .md-header {
   background-color: var(--dlm-bg);
