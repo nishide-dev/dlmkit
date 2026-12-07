@@ -126,12 +126,16 @@ class CappedMDLMObjective(Objective):
         t = self.time_sampler.sample(
             input_ids.shape[0], device=input_ids.device, generator=generator
         )
+        if bool((t <= 0).any()):
+            raise ValueError("the time sampler drew t <= 0; times must be positive")
         schedule = process.schedule
         alpha = schedule.alpha(t)
-        # The weight divides by 1 - alpha(t): refuse a time where alpha is 1
-        # (t = 0, or a schedule that stays at 1 for a while).
+        # The weight divides by 1 - alpha(t), so it is undefined where alpha is 1.
         if bool((alpha >= 1).any()):
-            raise ValueError("alpha(t) >= 1 at a drawn time; the weight is infinite")
+            raise ValueError(
+                "alpha(t) >= 1 at a drawn time, where the weight "
+                "-alpha'(t) / (1 - alpha(t)) is undefined"
+            )
         state = model.process.corrupt(
             input_ids, t, attention_mask=attention_mask, generator=generator
         ).state
@@ -147,10 +151,12 @@ class CappedMDLMObjective(Objective):
 
 `metrics` is free-form: Lightning logs each entry as `train/<name>`, and
 `model(...).metrics` returns it in a plain loop. The example checks its
-argument (`max_weight > 0`) and the times drawn: `mdlm_weight` divides by
-`1 - alpha(t)`, so every drawn time needs `alpha(t) < 1`, which fails at
-`t = 0` (a `TimeSampler` you write may draw it) and wherever a schedule you
-write stays at 1. A real
+argument (`max_weight > 0`) and the times drawn, with two separate checks.
+Times at or below zero are refused, as `MDLMObjective` refuses them (a
+`TimeSampler` you write may draw them). And `mdlm_weight` divides by
+`1 - alpha(t)`, so the weight is undefined where `alpha(t) = 1`; a time
+with `alpha(t) >= 1` (possible with a schedule you write) is refused too. A
+real
 objective should also refuse a batch with no scored token (the division
 would give `nan`) and a valid position that holds the mask token, as
 `MDLMObjective` does.
@@ -507,9 +513,10 @@ A schedule alone is the small change: subclass
 Write `alpha` continuous and non-increasing on `[0, 1]`: samplers find the
 time of a partly masked state with its inverse, `time_at_masked_fraction`.
 Keep `alpha(t) < 1` at every time the objective draws in training: MDLM's
-weight divides by `1 - alpha(t)`, so a schedule that stays at 1 for some
-`t > 0` makes it infinite (`MDLMObjective` refuses only `t <= 0`; the
-objective in section 2 refuses `alpha(t) >= 1`).
+weight divides by `1 - alpha(t)` and is undefined where `alpha(t) = 1`, as
+at a positive time where a schedule stays at 1 (`MDLMObjective` refuses
+only `t <= 0`; the objective in section 2 refuses `t <= 0` and, separately,
+`alpha(t) >= 1`).
 The consumers that take any masking schedule then use it:
 `MDLMObjective`, `BlockDiffusionObjective`, `MaskedAncestralSampler`,
 `ConfidenceUnmaskingSampler`, `BlockDiffusionSampler` and the likelihood
