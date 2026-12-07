@@ -74,10 +74,10 @@ class BlockDiffusionObjective(Objective):
        batch it can be biased (when the rows' losses depend differently on
        the time). The times are
        read as one per block by the time-shape rule
-       (``docs/architecture.md``, "The shape of a time"), and each position
-       takes its block's time. (The paper's low-discrepancy sampler, Suppl.
-       C.4, and the publisher's code assign the strata to the cells in
-       row-major order, without a permutation.)
+       (``docs/concepts/attention-structure.md``, "The shape of a time"), and
+       each position takes its block's time. (The paper's low-discrepancy
+       sampler, Suppl. C.4, and the publisher's code assign the strata to the
+       cells in row-major order, without a permutation.)
     2. Corrupts with the model's process at that time per position (the
        process must declare ``"positionwise_time"``), restores the context
        positions (``target_mask`` False) and leaves padding unchanged; with

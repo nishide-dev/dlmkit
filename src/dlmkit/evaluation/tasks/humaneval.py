@@ -42,7 +42,8 @@ HUMANEVAL_INFILLING = {
 """A Hub copy (MIT licence, as the original) of the single-line set at a fixed
 commit. Its rows were checked to equal those of
 ``data/HumanEval-SingleLineInfilling.jsonl.gz`` in GitHub
-``openai/human-eval-infilling`` (``docs/architecture.md``, section 7)."""
+``openai/human-eval-infilling`` (``docs/concepts/evaluation/benchmarks.md``,
+"Code infilling")."""
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 

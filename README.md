@@ -82,7 +82,7 @@ models are loaded and removed names of 0.1.3 (its notes list each change);
   torch's process-wide attention backends during each attention call to
   match the publisher bit for bit: do not run it alongside other attention
   computations in the same process, or set `exact_attention_kernel=False`
-  ([architecture, section 5](docs/architecture.md#5-ports-of-published-models)).
+  (["What a port is"](docs/models/index.md#what-a-port-is)).
 - A port of the published Nemotron-Labs-Diffusion networks, **network
   only** (`load_published("nemotron-labs-diffusion-8b-instruct")` or
   `from_pretrained` of the publisher's repository; 3B, 8B and
@@ -124,8 +124,9 @@ models are loaded and removed names of 0.1.3 (its notes list each change);
   estimates of the masked-diffusion bound, which are not comparable with an
   autoregressive model's exact log-likelihoods.
 
-The [release notes](docs/releases/) list what each version contains and
-[docs/architecture.md](docs/architecture.md) describes the design.
+The [release notes](docs/releases/) list what each version contains;
+the design is described in [docs/concepts/](docs/concepts/index.md) and the
+ports of published models in [docs/models/](docs/models/index.md).
 
 ## Installation
 
@@ -768,12 +769,14 @@ the training and fine-tuning runs, and what is not verified.
 
 ## Documentation
 
-[docs/validation.md](docs/validation.md) and
-[docs/licensing.md](docs/licensing.md) are in English; the other documents
-under `docs/` are in Japanese.
+The documents under `docs/` are in English, except the Japanese version of
+this README.
 
-- [docs/architecture.md](docs/architecture.md): the design (components, the model,
-  samplers, ports of published models, data, evaluation, dependency rules)
+- [docs/concepts/](docs/concepts/index.md): the design (components, the model,
+  samplers, block diffusion, data, evaluation, training and integrations,
+  dependency rules)
+- [docs/models/](docs/models/index.md): the ports of published models
+  (loading, LLaDA and Dream, Nemotron-Labs-Diffusion, BD3-LMs, adding a port)
 - [docs/validation.md](docs/validation.md): what was compared with what
   (the earlier implementation, the publishers' networks and routines,
   published numbers), how closely it agreed, and what is not verified
@@ -782,8 +785,9 @@ under `docs/` are in Japanese.
   implementations
 - [docs/releases/](docs/releases/README.md): release notes and the release procedure
 
-The same documents, with an API reference generated from the docstrings, are
-built into a site that each push to `main` deploys to
+The same documents, except `docs/releases/` (the release notes and the release
+procedure, which stay on GitHub), with an API reference generated from the
+docstrings, are built into a site that each push to `main` deploys to
 https://nishide-dev.github.io/dlmkit/.
 
 ## Development

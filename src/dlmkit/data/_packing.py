@@ -4,8 +4,8 @@ sequences, by the conventions of the methods DLMKit reproduces.
 The functions are pure (lists of token ids in, lists of token ids out), add
 no noise, and import nothing beyond the standard library, so that they can be
 used inside ``datasets.Dataset.map`` (:func:`packing_map`) and tested on small
-inputs. ``docs/architecture.md`` (the data section) says which method uses
-which convention and what is not verified.
+inputs. ``docs/concepts/data-and-training.md`` ("Packing per method") says
+which method uses which convention and what is not verified.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -65,7 +65,8 @@ def pack_documents(
     after the last full piece are dropped and counted. No token is lost or
     repeated otherwise, and the result depends on the input only.
 
-    The conventions (``docs/architecture.md``, data):
+    The conventions (``docs/concepts/data-and-training.md``, "Packing per
+    method"):
 
     - MDLM (OpenWebText, Sahoo et al., 2024): ``separator_id=eos``,
       ``bos_id=eos``, ``eos_id=eos`` with GPT-2's end-of-text id 50256 and

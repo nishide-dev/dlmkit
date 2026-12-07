@@ -1,0 +1,154 @@
+# Model structure
+
+Status: implemented (stage 2)
+
+The whole assembly is one model, `DiffusionLanguageModel` (a `PreTrainedModel`). Its configuration is one `config.json` (`DiffusionLanguageModelConfig`), and the loss is computed inside `forward`.
+
+## Configuration
+
+The parts that hold weights (the network and the representation) hold nested configurations registered with `AutoConfig`. Weightless components are held by registered name and arguments (the registry of [Registry](registry.md)).
+
+```json
+{
+  "model_type": "dlmkit_diffusion_language_model",
+  "network": {"model_type": "dlmkit_ddit", "vocab_size": 50258, "hidden_size": 768, "...": "..."},
+  "representation": null,
+  "process": {"type": "masked", "mask_token_id": 50257, "schedule": {"type": "log_linear", "eps": 0.001}},
+  "parameterization": {"type": "subs"},
+  "objective": {"type": "mdlm", "time_sampler": {"type": "uniform", "eps": 0.001, "low_discrepancy": true, "independent_strata": true}},
+  "sampler": {"type": "masked_ancestral", "time_grid": {"type": "linear_time_grid", "num_steps": 1000, "t_start": 1.0, "t_end": 1e-05}, "sampling_dtype": null, "final_step": "argmax"},
+  "time_input": "t"
+}
+```
+
+- `__init__` rebuilds everything from the configuration. The network and the representation are built with `AutoModel.from_config` and placed as the direct children `network` and `representation`. The components are built with `dlmkit.registry.from_config` and placed as the direct children `process`, `parameterization` and `objective`. A nested configuration is the same object in the composed model's configuration and in the network's (a change through either is saved).
+- `sampler` is the registered configuration of the default sampler (or `None`), which `default_sampler` in [Registration and the default sampler](samplers.md#registration-and-the-default-sampler) builds and `model.generate` uses (["`model.generate`"](samplers.md#modelgenerate)). The model's computation does not use it.
+- `time_input` is the time passed to the network: `"t"` (the time itself) or `"total_noise"` (the total noise `-log alpha_t` of the discrete family; SEDD's conditioning). The model computes the total noise from the process in float64 and passes it cast to float32.
+- At assembly and on a swap, the combination is checked (`check_assembly`). In order: `dlmkit.protocols.check_components` (the declarations of the objective and the parameterization); if `time_input = "total_noise"`, that the process satisfies `HasInterpolatingMarginal` and that the total noise at `t = 1` is finite in float64 and float32; that the network's `vocab_size` equals the process's `vocab_size` and contains `mask_token_id`; that the network's `embedding_dim` equals the representation's; that the state type the network reads (`state_type`) is the state type the objective produces; and the capabilities the objective requires of the network and the process (`check_capabilities`, [Attention structure, position ids and a time per position](attention-structure.md)). A mismatch raises `IncompatibleComponentsError`.
+- Weightless components have no weights, so they do not appear in the state dict.
+
+## Calling a network
+
+Each network is a `PreTrainedModel` that can be used on its own, registered together with its configuration class in `AutoConfig` / `AutoModel` (when `dlmkit.models` is imported; `auto_map` and `trust_remote_code` are not used). All are called the same way.
+
+```text
+network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...) -> NetworkOutput
+```
+
+- Pass exactly one of `input_ids` (tokens `[B, L]`) and `latents` (continuous states `[B, L, D]`): the one the network reads. Passing the other raises `ValueError`.
+- `timestep`: `[B]`. The network's time input (`t`, or the total noise the composed model chose). A network that declares `positionwise_time` also takes `[B, L]`.
+- `attention_mask`: `[B, L]`. True (or 1) at valid positions. Integer masks in the transformers convention are also read. A network that declares `attention_structure` also takes a structured `[B, 1, L, L]` mask (True or 1 where the query may attend to the key), applied as given; every query must allow at least one key (in a direct call, the output of a row that allows none is unspecified and not refused; [Attention structure, position ids and a time per position](attention-structure.md)). For DDiT, Transformer and Nemotron-Labs-Diffusion, other shapes and values raise `ValueError`. LLaDA and Dream convert a 2-dimensional mask to booleans without checking its shape or values, as before; a mask with another number of dimensions is checked as a structured one (other shapes and values raise `ValueError`).
+- `position_ids` (keyword, networks that declare `position_ids`): `[B, L]` or `[1, L]` integers, the positions to encode.
+- Inputs specific to a network are passed after these, by keyword (ELF: `self_condition`, `guidance_scale`, `decode`).
+- The return value is a `NetworkOutput`, whose `logits` is the raw output (logits over the vocabulary `[B, L, V]` for networks that read tokens, `[B, L, D]` for networks that read continuous states). The parameterization gives it its meaning.
+
+| Network | Configuration | Reads | Notes |
+|---|---|---|---|
+| `DDiTModel` | `DDiTConfig` (`model_type` `dlmkit_ddit`) | Tokens given `vocab_size`, continuous states given `embedding_dim` | The DiT shape and names of the MDLM and SEDD reference implementations. `time_conditioning`. `rotary_frequencies`: the float32 expression of the rotary frequencies, `"negative_power"` (`10000^(-2j / d)`, the default, that of the earlier implementation) or `"reciprocal"` (`1 / 10000^(2j / d)`, that of the published BD3-LM network, which the `bd3lm` format selects); other values are refused when the configuration is built, and a configuration saved without the field reads the default. Structured masks and position ids; a time per position without time conditioning |
+| `TransformerModel` | `TransformerConfig` (`dlmkit_transformer`) | As above | DLMKit's own bidirectional Transformer conditioned on time. Structured masks and position ids |
+| `ELFModel` | `ELFConfig` (`dlmkit_elf`) | Continuous states and the fields of `ELFState` | The maximum sentence length is `max_position_embeddings`, because transformers 5.26 refuses to save a model configuration that has an attribute named `max_length`, which it takes for a generation argument |
+| `LLaDAModel` | `LLaDAConfig` (`dlmkit_llada`) | Tokens | The port of LLaDA ([Ports of published models](../models/index.md)). Does not read the time. Structured masks and position ids |
+| `DreamModel` | `DreamConfig` (`dlmkit_dream`) | Tokens | The port of Dream ([Ports of published models](../models/index.md)). Uses transformers' `Qwen2Model` bidirectionally. Does not read the time. Without `shift_logits`, `attention_mask` also accepts a structured `[B, 1, L, L]` mask (SDPA and eager attention only), and position ids |
+| `NemotronDiffusionModel` | `NemotronDiffusionConfig` (`dlmkit_nemotron_diffusion`) | Tokens | The port of Nemotron-Labs-Diffusion ([Nemotron-Labs-Diffusion (network only)](../models/nemotron-labs-diffusion.md)). Uses transformers' `Ministral3Model` bidirectionally. Does not read the time. `attention_mask` also accepts a structured `[B, 1, L, L]` mask (SDPA and eager attention only); position ids |
+
+A network exposes, as attributes, the settings the composed model checks against its call: `reads_tokens`, `reads_time` (whether the output depends on `timestep`: False for `LLaDAModel`, `DreamModel`, `NemotronDiffusionModel` and a `DDiTModel` without time conditioning, True for the others; a caller that passes no time (Diffusers' text pipelines, [The Diffusers bridge (extra `diffusers`)](integrations.md#the-diffusers-bridge-extra-diffusers)) can drive only a network for which it is False), `vocab_size` (networks that read tokens), `embedding_dim` (networks that read continuous states), `state_type`, `state_inputs` (which fields of the state are passed under which keywords), and `capabilities` (what the call takes beyond this, [Attention structure, position ids and a time per position](attention-structure.md)). The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). The names of the modules inside the networks are those of the earlier implementation, so names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`).
+
+Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of DDiT and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights` only calls it, so a freshly built network and a network whose weights were missing in `from_pretrained` are initialised by the same rules.
+
+Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`EmbeddingRepresentationConfig`) is the learnable embedding of Gaussian embedding diffusion. `ELFRepresentation` (`ELFRepresentationConfig`) has a frozen T5 encoder and a learnable unembedding. The encoder is either included in the model's weights (`encoder_source` is `None`) or referenced by its source (`encoder_source` is a Hub repository or a local directory, `encoder_revision` a revision). A referenced encoder is not written by `save_pretrained`; the `from_pretrained` of the composed model and of the representation read it from its source (passing `token`, `cache_dir`, `local_files_only` and `proxies`; `revision` is the revision of the outer checkpoint, so it is not passed, and the encoder is read at the configuration's `encoder_revision`). Building from a configuration alone downloads nothing. The representation remembers whether its encoder holds loaded weights (from the source, from a checkpoint, or by `load_state_dict`), and while the weights are still random it rejects `encode` (and so training) with a `RuntimeError` that gives the source and how to read it. To try a small random encoder, state it explicitly with `allow_random_encoder=True` in the configuration. When the source cannot be read, an `OSError` gives the source and the revision; when some of the encoder's weights are missing from the source, a `ValueError` is raised. This guard is meant to catch the mistake of using a model built from a configuration (a preset, for example) without reading the referenced encoder; it does not check the provenance of weights already in a checkpoint.
+
+## Prediction and loss
+
+- `predict(state)` is the only path from a state to a prediction. It calls the network with the state (`input_ids` or `latents`), the time input, the mask and the fields of `state_inputs`, and applies the parameterization to the network's output. Objectives and samplers do not call the network directly. A state's attention structure, position ids and time per position reach only a network that declares them ([Attention structure, position ids and a time per position](attention-structure.md)).
+- `forward` works in two ways. Without `timestep` it trains, and returns the objective's loss as `loss` and `metrics`. With `timestep` it predicts, and returns the prediction fields (`log_probs`, `x0`, `log_score`, `logits`) for the noisy state (`input_ids` or `latents`). `logits` holds the network's raw logits, in their own dtype, only when the parameterization produces them (`SoftmaxParameterization` of the LLaDA and Dream presets), and is `None` otherwise. As with transformers models, it can be read as `out.logits`. With `return_dict=False` (the configuration's `return_dict` when it is not passed), the fields that are not `None` are returned in order as a tuple, as transformers models do (`(loss, metrics)` in training). Passing `labels` or `generator` to a prediction, or both `input_ids` and `latents` in either mode, is rejected with `ValueError`.
+- Training positions are of three kinds. Padding (`attention_mask` False) is not attended to, not noised and not scored. Context (valid positions whose `labels` is `-100`, transformers' ignore marker) stays clean (not noised), is attended to and is not scored; its tokens are read from `input_ids`. Targets (the other valid positions) are noised and scored, and their clean tokens are read from `labels` (from `input_ids` if there are none). This is the form of prompt–completion training (put the prompt in `input_ids` and set its labels to `-100`). The context is passed to the objective call as `target_mask` (True at targets). The objective restores the context positions to the clean tokens after corrupting with the process (random numbers are drawn at every position, so the draws do not depend on `target_mask`) and restricts scoring to the target positions. The loss and the metrics are normalised per target token (the denominator is the number of valid targets). Keeping the context clean is well defined for absorbing diffusion, so `target_mask` is implemented by the absorbing-process objectives `MDLMObjective`, `D3PMObjective` and `ScoreEntropyObjective`. The uniform-diffusion, Gaussian-diffusion and ELF objectives reject a training batch with context with `ValueError` (rather than silently training something else). A batch without `-100` at valid positions does not pass `target_mask`, and gives a loss bit for bit as before. A user objective without the `target_mask` argument also works unchanged on batches without context.
+- Training randomness: the objective draws times and noise from `forward`'s `generator`. With `None`, they are drawn from torch's default generator of the device. `Trainer` calls `forward(**batch)` without a generator, so `Trainer`'s `seed` (or `transformers.set_seed`) seeds the default generator and the run reproduces. In a distributed run every process is seeded with the same seed, so they draw the same random numbers at the same step. To have different random numbers per process, or to use a generator made from `(seed, step, rank)`, pass `generator` explicitly. The Lightning module does so, and for `Trainer` there is a callback that seeds the default generator at each step ([Randomness](data-and-training.md#randomness)). Holding a random state inside the model was rejected, because `forward`'s result would depend on how many times it had been called and would not reproduce across saving and resuming. Dropout always draws from the default generator.
+
+## Swapping
+
+`model.swap(objective=...)` swaps a component in one line. The keywords are `process`, `parameterization` and `objective`, and each takes a component or its registered configuration (a dict). The new combination is checked as at assembly and written back to the configuration. When the combination does not fit (`IncompatibleComponentsError`) or the component cannot be written to a configuration (an unregistered class, `ComponentConfigError`), nothing changes. An unregistered component is rejected at the swap rather than at saving so that the configuration always represents the model. An assignment such as `model.objective = ...` raises an `AttributeError` that points to `swap`. To change the network, change `network` in the configuration and build a new model.
+
+```python
+import tempfile
+
+import torch
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.schedules import UniformTimeSampler
+
+config = mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+model = DiffusionLanguageModel(config)
+batch = torch.randint(0, 63, (4, 16))
+loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
+loss.backward()
+
+model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+assert model.config.objective["time_sampler"]["low_discrepancy"] is False
+with tempfile.TemporaryDirectory() as directory:
+    model.save_pretrained(directory)
+    reloaded = DiffusionLanguageModel.from_pretrained(directory)
+assert reloaded.config.objective == model.config.objective
+```
+
+## Saving and loading
+
+`save_pretrained` writes `config.json` and `model.safetensors`. After `dlmkit.models` has been imported, `AutoModel.from_pretrained` returns a `DiffusionLanguageModel` (or, if only a network was saved, that network). Saving and reading back gives bit-for-bit identical weights, and bit-for-bit identical losses under a fixed generator. Swapping, saving and reading back gives the components after the swap. User components are registered with `@register` inside an installed Python package, and that package is imported before loading. What is saved is the configuration recorded when the model was assembled or when `swap` was last called; changing an attribute of a live component afterwards is not tracked, so replace components with `swap`. Before writing, `save_pretrained` calls `to_config` on every component (which reaches the components nested in its arguments) and saves nothing if one cannot be written: the check detects components whose class was redefined since ([Registry](registry.md)); it does not compare the live components with the recorded configuration, builds no component and draws no random number. `from_pretrained(..., dtype=torch.bfloat16)` builds every part in bf16.
+
+## Presets
+
+Three functions of `dlmkit.models` return the same model configurations as the earlier implementation's `create_mdlm`, `create_sedd` and `create_elf`; a fourth, `bd3lm_config()`, has no earlier counterpart. The model is built with `DiffusionLanguageModel(config)` (random weights, no download). The presets of the ports of published models, `llada_config()`, `dream_config()` and `nemotron_diffusion_config()`, are in ["Presets and the training objective"](../models/llada-and-dream.md#presets-and-the-training-objective) and [Nemotron-Labs-Diffusion (network only)](../models/nemotron-labs-diffusion.md).
+
+- `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`, `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`, SUBS, `MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`.
+- `sedd_config(graph="absorbing")`: a DDiT of the same size with time conditioning, called with the total noise (`time_input="total_noise"`), `LogScoreParameterization(scale_by_noise=True)`, `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`. `graph="uniform"` gives uniform diffusion (`eps=1e-3`) and a log-score that is not scaled by the noise.
+- `bd3lm_config()` (no earlier counterpart): the DDiT of `mdlm_config` (with the default `rotary_frequencies`; the `bd3lm` published format selects `"reciprocal"`, [BD3-LMs](../models/bd3lm.md)), `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 50257)`, SUBS and `BlockDiffusionObjective(4, UniformTimeSampler(eps=1e-3, independent_strata=True))`, with the default sampler `BlockDiffusionSampler(4)` (["Block diffusion (BD3-LMs)"](block-diffusion.md)).
+- `elf_config()`: an `ELFRepresentationConfig` that references the T5-small encoder at `google-t5/t5-small` (revision `df1b051`), `ELFConfig()` (the size of ELF-B), `GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`, `X0Parameterization`, and an `ELFObjective` with the published training values (`mask_padding_in_denoiser=False`).
+
+Each lets you change the network's size by keyword, or replace one of the network, the schedule, the objective and the default sampler as a whole. The default sampler is described in ["Registration and the default sampler"](samplers.md#registration-and-the-default-sampler).
+
+## What an objective requires of the model
+
+An objective does not know the model's class. What it receives is anything that has just these three (`dlmkit.objectives.DenoisingModel`, a structural Protocol):
+
+- `process`: the forward process.
+- `representation`: the representation, or `None`.
+- `predict(state)`: the prediction for a state: the parameterization applied to the network's output, which always fills the fields the parameterization lists in `provides`.
+
+The capabilities required of the representation are declared by the objective in `requires_representation`. The ELF objective calls the encoder as `encode(input_ids, attention_mask)`, so it requires `dlmkit.protocols.HasEncodingWithMask` (an `encode` that takes the mask as its second positional argument). The capability check verifies not only that the method exists but also that it can be called the way the capability calls it (the number of positional arguments in the declaration and the names of its keyword-only arguments), by binding placeholder values to the method's `inspect.signature` (`bind`). A method that requires an extra mandatory argument (positional or keyword-only) does not satisfy it; a method with extra optional arguments or `*args`, a `functools.partial` and a bound method do. A callable whose signature cannot be read (such as a built-in function) is accepted without the check. A representation that only has `encode(input_ids)` raises `IncompatibleComponentsError` at assembly.
+
+An objective is called as `objective(model, input_ids, attention_mask, generator=...)`: it draws times, corrupts with the process, predicts with `model.predict` and returns the loss (`LossOutput`). The composed model ([Model structure](#model-structure)) makes this call inside `forward`. Some objectives, like ELF's, predict several times for one loss, so the interface was not made to receive a single prediction.
+
+```python
+import torch
+from dlmkit.objectives import MDLMObjective
+from dlmkit.parameterizations import SUBSParameterization
+from dlmkit.processes import MaskedDiffusion
+from dlmkit.protocols import check_components
+from dlmkit.schedules import LogLinearInterpolatingSchedule
+from dlmkit.types import DiffusionState
+
+
+class TinyModel:
+    """Anything with `process`, `representation` and `predict` can be trained."""
+
+    def __init__(self) -> None:
+        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(), 4)
+        self.representation = None
+        self.parameterization = SUBSParameterization()
+        self.logits = torch.zeros(5, requires_grad=True)
+
+    def predict(self, state: DiffusionState):
+        raw = self.logits.expand(*state.x.shape, 5)
+        return self.parameterization(raw, state, process=self.process)
+
+
+model, objective = TinyModel(), MDLMObjective()
+check_components(
+    process=model.process,
+    parameterization=model.parameterization,
+    objective=objective,
+)
+out = objective(model, torch.tensor([[0, 1, 2, 3]]), generator=torch.Generator())
+out.loss.backward()
+```
+
+The objective call also takes a keyword-only `target_mask=`, False at the context positions (["Prediction and loss"](#prediction-and-loss)). Four helpers for writing an objective are exported from `dlmkit.objectives` (and stay importable from `dlmkit.objectives.base`, where they are defined): `check_target_mask(target_mask, input_ids)` raises `TypeError` for a target mask that is not a `torch.bool` tensor and `ValueError` for one whose shape is not that of `input_ids` (`None` is accepted), and `scored_positions(attention_mask, target_mask)` returns the positions the loss scores, `attention_mask & target_mask`, or the one that is not `None`, or `None` when both are (every position scored). `MDLMObjective`, `D3PMObjective`, `ScoreEntropyObjective`, `BlockDiffusionObjective` and the objective of `examples/set_diffusion.py` call both. `keep_context(state, x0, target_mask)` restores the clean tokens at the context positions of a state corrupted at every position, so the random numbers drawn do not depend on the target mask (`MDLMObjective`, `BlockDiffusionObjective`, and `D3PMObjective` and `ScoreEntropyObjective` under an absorbing process call it). `reject_target_mask(objective, target_mask, why)` raises `ValueError` for a target mask, for an objective whose corruption cannot keep a context clean (`GaussianX0Objective`, `ELFObjective`, and `D3PMObjective` and `ScoreEntropyObjective` under a uniform process call it).

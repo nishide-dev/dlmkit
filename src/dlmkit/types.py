@@ -29,10 +29,10 @@ class DiffusionState:
         t: Time in ``[0, 1]``; ``t = 0`` is data and ``t = 1`` is noise. A
             single time, one per row (``[B]``, or ``[B]`` followed by
             singleton dimensions) or one per position (``[B, L]``), by the
-            rule of ``docs/architecture.md``, "The shape of a time"
-            (:func:`dlmkit._time_shapes.classify_time`). A time per position
-            is read only by components that declare it: a process and a
-            network list ``"positionwise_time"`` in their ``capabilities``
+            rule of ``docs/concepts/attention-structure.md``, "The shape of a
+            time" (:func:`dlmkit._time_shapes.classify_time`). A time per
+            position is read only by components that declare it: a process and
+            a network list ``"positionwise_time"`` in their ``capabilities``
             (see :func:`dlmkit.protocols.check_capabilities`); the model
             refuses to pass such a time to a network that does not.
         attention_mask: ``[B, L]`` bool, True at valid (non-padding) positions.

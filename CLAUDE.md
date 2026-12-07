@@ -6,7 +6,8 @@
 
 | 文書 | 内容 |
 |---|---|
-| `docs/architecture.md` | 目指す設計と、その理由。節ごとに実装の状態を書く |
+| `docs/concepts/` | 目指す設計と、その理由。節ごとに実装の状態を書く |
+| `docs/models/` | 公開モデルの移植(読み込み、モデルごとの細部、移植の足し方)。節ごとに実装の状態を書く |
 | `docs/licensing.md` | ライセンス(このライブラリ、読める重みとデータ)と、参考実装の扱い。利用者向け |
 | `docs/validation.md` | 何を何と比べて確かめたか、一致の程度、検証の実行の結果、確かめていないことの要約。利用者向け。詳細な記録はリポジトリの外にある |
 | `docs/releases/` | リリースノートとリリースの手順 |
@@ -24,7 +25,8 @@
 | `examples/` | 公開 API だけで書く短い例(パッケージに入らない) |
 | `experiments/` | 検証学習と比較(パッケージに入らない)。記録は既定で git 管理外の `outputs/` に書く。利用者向けの要約は `docs/validation.md` |
 | `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
-| `zensical.toml` | 文書のサイト(https://nishide-dev.github.io/dlmkit/)の設定。依存のグループ `docs`。ナビゲーションは手で書き、`tests/test_docs_site.py` がすべての文書が載っていることを確かめる。色と書体は `docs/stylesheets/`、API リファレンスのページは `docs/api/` |
+| `overrides/` | 文書のサイトで、テーマのテンプレートを置き換えるもの(`zensical.toml` の `custom_dir`)。今はヘッダー(`partials/header.html`)だけで、サイト名をホームへのリンクにする。もとにしたテーマの版と変えた点は、ファイルの先頭に書く |
+| `zensical.toml` | 文書のサイト(https://nishide-dev.github.io/dlmkit/)の設定。依存のグループ `docs`。ナビゲーションは手で書き、`tests/test_docs_site.py` がすべての文書が載っていることを確かめる(日本語の README とリリースノートはサイトから外す)。色と書体は `docs/stylesheets/`、API リファレンスのページは `docs/api/` |
 
 ## 設計上の約束
 
@@ -66,14 +68,14 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 
 **コミットとブランチ**
 
-- Conventional Commits にスコープを付ける: `feat(models): ...`、`fix(samplers): ...`、`docs(architecture): ...`。種類は `feat`、`fix`、`refactor`、`docs`、`test`、`chore`、`perf`、`ci`、`build`。
+- Conventional Commits にスコープを付ける: `feat(models): ...`、`fix(samplers): ...`、`docs(concepts): ...`。文書のスコープは `docs(concepts)`、`docs(models)`、`docs(guides)`、`docs(site)` を使う。種類は `feat`、`fix`、`refactor`、`docs`、`test`、`chore`、`perf`、`ci`、`build`。
 - 関連する Issue があれば、件名の末尾に `(#N)` を付ける。帰属の行(`Co-Authored-By` など)は付けない。
 - `main` には直接コミットしない。作業ブランチから PR を出す。検証の記録(リポジトリの外のメンテナーの記録と、`docs/validation.md`)はコミットのハッシュを引用するので、マージはマージコミットで行い、スカッシュとリベースは使わない。
 
 **計画と文書**
 
 - 計画は GitHub の Issue に置く。リポジトリに計画用のファイルを作らない。
-- 実装を変えたら、`docs/architecture.md`(実装の状態の印を含む)と2つの README を、同じ変更の中で合わせる。これらの `python` のコードブロックは `tests/test_docs.py` が実行する。まだ実装していない API の例は ```` ```python planned ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。実装したら `python` に変える。実装済みでも、テストの環境に無いファイル(Hub の公開の重み)が要る例は ```` ```python downloads ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。
+- 実装を変えたら、設計の文書(`docs/concepts/`、`docs/models/`、できたら `docs/guides/`。実装の状態の印を含む)と2つの README を、同じ変更の中で合わせる。これらの `python` のコードブロックは `tests/test_docs.py` が実行する。まだ実装していない API の例は ```` ```python planned ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。実装したら `python` に変える。実装済みでも、テストの環境に無いファイル(Hub の公開の重み)が要る例は ```` ```python downloads ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。
 - コードと設定のファイル(テストを含む)は、設計判断の記録、GitHub の Issue、PR、レビューの経緯(何回目のレビューか、レビューした人)を引用しない。番号や経緯で指す代わりに、理由そのものを短く書く(`tests/test_process_references.py` が検査する)。
 - 利用者に見える変更は `docs/releases/unreleased.md` に書き足す。
 - `docs/validation.md` とリリースノートに書く数値は、すべて実行結果の記録から取る。確かめていないことは、確かめていないと書く。詳細な記録(手順、事前に決めた基準、実行ごとの記録)は、リポジトリの外のメンテナーの記録に置く。
@@ -106,7 +108,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 - `.github/workflows/ci.yml` は、セルフホストのランナー(ラベル `dlmkit-ci`)で動く。GitHub ホストのランナーは使えない。ジョブは3つある。
   - `check`(下記)。
   - `docs`: すべての実行で `uv run --locked --only-group docs zensical build --clean --strict` を動かし、mkdocstrings と griffe の警告も失敗にする。`main` への push ではサイトを Pages の成果物として上げる。
-  - `deploy`: `main` への push でだけ、`check` と `docs` の両方が通ったときに、`docs` の成果物を GitHub Pages に公開する。権限は `contents: read`、`pages: write`、`id-token: write` だけ。デプロイは1つずつ動き、待っているものは置き換えられずに並ぶ。実行のコミットが `main` の先頭でなければ、何も公開せずに成功する。
+  - `deploy`: `main` への push でだけ、`check` と `docs` の両方が通ったときに、`docs` の成果物を GitHub Pages に公開する。権限は `contents: read`、`pages: write`、`id-token: write` だけ。デプロイは1つずつ動き、待っているものは置き換えられずに並ぶ(待てるのは100件まで)。実行のコミットが `main` の先頭でなければ、何も公開せずに成功する。
 
   PR の実行は、同じ PR の新しい push で取り消される。`main` の実行は、互いに取り消しも置き換えもしない。先頭のコミットの実行が失敗したときは、それをやり直すまでサイトは古いままになる(手順は README の Development)。
 - `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,peft` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。

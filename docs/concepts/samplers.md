@@ -1,0 +1,155 @@
+# Samplers
+
+Status: implemented (stage 3)
+
+Samplers live outside the model (`dlmkit.samplers`). A sampler takes the model as an argument, obtains predictions only from `model.predict(state)` (it never calls the network directly), and draws every random number from the `torch.Generator` passed to it. The main form is a class that owns the whole loop (a subclass of `Sampler`), whose state exists only within one call. Beside it there are a step-form protocol (`StepScheduler`) and a generic loop that drives it (`StepSampler`). A researcher can choose to write the whole loop or just one step.
+
+## Calling convention
+
+Every sampler is called the same way.
+
+```text
+sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None,
+               attention_mask=None, generator=None, device=None) -> SamplerOutput
+```
+
+- The sequences are given either by `batch_size` and `seq_len` or by a prompt. A prompt is either a prefix `prompt_ids` (`[B, P]`, with `seq_len` the total length, longer than `P`) or `prompt_ids` with `prompt_mask` (both `[B, L]`; the positions where the mask is True are fixed). Every sequence must keep at least one position to generate.
+- `attention_mask` (only with a prompt): a mask that is False (or 0) at padding positions, of the same shape as `prompt_ids` (the `attention_mask` a tokenizer returns for a left-padded batch can be passed as it is). See ["Padding"](#padding) below.
+- `generator`: every random number is drawn from it. With `None`, they are drawn from torch's default generator of the sampling device (as in the earlier implementation).
+- `device`: the sampling device. If omitted, the model's `device` (if there is none, the device of the first parameter; if there is none either, the CPU). The generator must belong to this device. Devices are compared by type and index (CUDA without an index is treated as the current CUDA device, and other types without an index as index 0; a generator on `cuda:0` cannot sample on `cuda:1`). Every random number is drawn on this device, so a generator on another device raises `ValueError` before the model is called (torch would fail where the first random number is drawn, which can be after the model has been called).
+- Length: if the model's network has a maximum length in its configuration (`max_position_embeddings`, ELF), a longer canvas raises `ValueError` before any random number is drawn and before the model is called. For a model without a maximum, no maximum is imposed. Continuous states are held in the dtype the process's prior draws in (float32 by default), and the network reads them cast to its parameters' dtype (["Dtypes"](rules.md#dtypes)).
+- The return value is a `SamplerOutput` (a transformers `ModelOutput`): `tokens` (`[B, L]`; the prompt's tokens at prompt positions), `nfe` (the number of model calls), and for continuous methods `final_state` (the state passed to the representation's `decode` or `unembed`, `[B, L, D]`; `None` for discrete methods).
+- A call checks, in order, the arguments, the generator, the combination of components (`check(model)`) and the canvas (`check_canvas(model, canvas)`), and then runs the loop inside `sampling_mode` (evaluation mode, no gradients; at the end each module's mode is restored). If the combination does not fit, `IncompatibleComponentsError` is raised before the model is called. A sampler declares what it requires in the same form as an objective (`requires`, `requires_representation`, `requires_prediction`, and the capabilities `requires_network` and `requires_process` of [Attention structure, position ids and a time per position](attention-structure.md)). Checks that the declarations cannot express are added by overriding `check` for checks about the model, or `check_canvas` for checks about the canvas (both call the base's version first).
+- `check_canvas(model, canvas)` is the public entry point of the pre-sampling check: it verifies, without drawing random numbers or calling the model, that the sampler can fill the canvas. The base checks the network's maximum length, and the prompt and padding (that the sampler declares `supports_prompt`, that fixed tokens are not the mask and are within the vocabulary, and that only `fixed_by_position` samplers accept padding that holds the mask token). Confidence unmasking adds that the number of free positions per row is equal, and `LLaDASampler` adds to that that the blocks and steps divide evenly. `sample()` calls it, and the evaluation runner calls it for every batch before the first sample ([Running and records](evaluation/index.md#running-and-records)). So a mismatch in a later batch also fails before anything is generated.
+- The modes that `sampling_mode` switches are attributes of the model's modules, shared between threads. During sampling, the model is in evaluation mode as seen from other threads too, and at the end it returns to the modes it had at the start. Therefore a model object that is being trained, or that another call is sampling, must not be sampled from another thread (training would proceed without dropout, and the restore could overwrite modes that another call changed in the meantime). DLMKit takes no lock.
+- The model's type does not matter: anything with `process`, `representation`, `parameterization` and `predict` (`SamplingModel`, a structural Protocol) will do. If present, `device`, `network.vocab_size` (the range of prompt tokens) and `network.state_type` (ELF) are also read.
+
+Naming the return value `sequences`, after transformers' `generate`, was considered, but it was named `tokens`, whose meaning is the same for discrete and continuous methods, and the final state of continuous methods was put in a separate field.
+
+## Built-in samplers
+
+The seven samplers of the earlier implementation (v0.5.0) were moved over. Their formulas call pure functions of `dlmkit.functional`, and the samplers own only the loops. Stage 5 added two that reproduce the generation routines of published models (["Generation"](../models/llada-and-dream.md#generation)), and 0.2.0 development adds the block-diffusion sampler (["Block diffusion (BD3-LMs)"](block-diffusion.md)).
+
+| Sampler | Registered name | Process | Prediction | Options |
+|---|---|---|---|---|
+| `MaskedAncestralSampler` | `masked_ancestral` | Absorbing (`HasMaskingSchedule`) | `log_probs` | `time_grid`, `sampling_dtype`, `final_step` (`"reveal"` / `"argmax"`) |
+| `ConfidenceUnmaskingSampler` | `confidence_unmasking` | Absorbing (the parameterization must guarantee `zero_mask_probability`) | `log_probs` | `num_steps`, `confidence` (`"max_probability"` / `"margin"`) |
+| `InterpolatingAncestralSampler` | `interpolating_ancestral` | Absorbing and uniform (`HasInterpolatingMarginal`) | `log_probs` | `time_grid` |
+| `AnalyticScoreSampler` | `analytic_score` | Absorbing and uniform | `log_score` | `time_grid`, `sampling_dtype`, `final_step` (`"to_zero"` / `"denoise"`) |
+| `GaussianAncestralSampler` | `gaussian_ancestral` | Gaussian | `x0` | `time_grid`, `float64_posterior` |
+| `GaussianODESampler` | `gaussian_ode` | Gaussian (a schedule with a derivative) | `x0` | `time_grid`, `method` (`"euler"` / `"heun"`) |
+| `ELFSampler` | `elf` | Gaussian (`LinearGaussianSchedule`) | `x0` | `num_steps`, `gamma`, `guidance_scale` |
+| `LLaDASampler` | `llada` | Absorbing | `logits` | `num_steps`, `block_length`, `temperature`, `remasking`, `cfg_scale` (["Generation"](../models/llada-and-dream.md#generation)) |
+| `BlockDiffusionSampler` | `block_diffusion` | Absorbing; a network with `attention_structure`, `position_ids`, `positionwise_time` | `log_probs` | `block_size`, `reveal` (`"first_hitting"` / `"ancestral"`), `time_grid` (ancestral), `top_p`, `sampling_dtype` (["Block diffusion (BD3-LMs)"](block-diffusion.md)) |
+| `DreamSampler` | `dream` | Absorbing | `logits` | `num_steps`, `eps`, `algorithm`, `temperature`, `top_p`, `top_k`, `algorithm_temperature` (["Generation"](../models/llada-and-dream.md#generation)) |
+
+On argument names. The number of steps is `num_steps` in the samplers that own their loop, and Diffusers' conventional `num_inference_steps` in the generic loop `StepSampler` and in `DiffusersSchedulerSampler`, which wraps a Diffusers scheduler (because the step-form protocol follows the shape of a Diffusers scheduler). The guidance strengths are `cfg_scale` of `LLaDASampler` (which combines the conditional and unconditional logits as `u + (cfg_scale + 1)(c - u)`; 0 is no guidance) and `guidance_scale` of `ELFSampler` (the learned scale `omega` that the ELF network reads as an input; no formula is applied to the output). Their formulas and the meanings of their values differ, so the two scales are not interchangeable. The generator can be omitted in samplers (with `None`, they draw from the device's default generator), and is required in the evaluation's `evaluate` and `masked_diffusion_nelbo` (so that the seed and the state are written to the record and the result can be reproduced).
+
+The differences from the earlier implementation are as follows. The numbers do not change ([Agreement with the earlier implementation's outputs](internals.md#agreement-with-the-earlier-implementations-outputs)).
+
+- `sampling_dtype` is held as a name (`"float32"`, `"float64"`). A torch dtype is also accepted, and held as its name, because the configuration holds only JSON values.
+- `ConfidenceUnmaskingSampler` counts the positions it selects as revealed, so it requires a prediction that puts no probability on the mask token. Unless the parameterization lists `zero_mask_probability` in `guarantees` (SUBS does), it rejects the combination with `IncompatibleComponentsError`. The earlier implementation did not check this. The relevant golden combinations all use SUBS, so the recorded values do not change.
+- `confidence` of `ConfidenceUnmaskingSampler` is how the positions to reveal are ranked. `"max_probability"` (the default, as in the earlier implementation) is the largest probability of the predicted distribution, and `"margin"` the difference between the top two probabilities (the top probability and top probability margin of Kim et al. (2025)); both are compared in float32, and ties are left to `torch.topk`. The rule only selects positions; the tokens are drawn from the distribution as before. It was added for the comparison with the published Sudoku numbers (`docs/validation.md`). The step form has it too, and its result under the generic loop matches the loop form bit for bit.
+- `fixed_first_token` (the option that fixed the token at position 0) was replaced by prompts. A one-token prefix prompt gives the same result (the golden `masked_float64` checks the agreement this way).
+- The call changed from `sample(model, *, batch_size, seq_len, device, generator)` to the form above, and `device` can be omitted. The return value changed from `SampleOutput(tokens, nfe)` to `SamplerOutput`, which holds the final state of continuous methods.
+
+## Prompts
+
+Prompts are accepted by the absorbing-diffusion samplers (`MaskedAncestralSampler`, `ConfidenceUnmaskingSampler`, and `InterpolatingAncestralSampler` and `AnalyticScoreSampler` with the absorbing process). The prompt's tokens are placed right after the prior (all masks) is drawn. Those positions are not masks, so no step of absorbing diffusion (not even the last) changes them, and the model sees them as clean context from its first call. This is the same treatment as the context positions in training (["Prediction and loss"](model.md#prediction-and-loss): kept clean, attended to, not scored). Without padding, no attention mask is passed (every position is valid).
+
+- `prompt_mask` marks the positions to fix. Padding is marked with `attention_mask` (["Padding"](#padding) below).
+- Confidence unmasking counts the number to reveal and the model's time over the positions to generate. The masked fraction is "remaining masks / positions to generate", which has the same meaning as the fraction of target positions that are masked in training. So the number of positions to generate must be the same in every sequence (otherwise `ValueError`).
+- The uniform-diffusion, Gaussian and ELF samplers, and user samplers and schedulers that do not declare prompts (that do not have `supports_prompt = True`), reject a prompt with `IncompatibleComponentsError`, because in uniform diffusion positions that are not masks can also change at every step.
+- Prompt tokens must not be the mask token, and must be within the range of `vocab_size` if the network has it (both raise `ValueError` before the model is called).
+- With a model of exact predictions (per position, the distribution conditioned on the visible positions), the generated positions follow the distribution conditioned on the prompt (`tests/samplers/test_prompt.py` checks this on a small correlated distribution).
+
+A blockwise semi-autoregressive canvas and classifier-free guidance are available only in `LLaDASampler`, which reproduces LLaDA's routine ([Generation](../models/llada-and-dream.md#generation)). Early stopping at EOS is out of scope.
+
+## Padding
+
+A batch of prompts of different lengths (chat questions, for example) is left-padded to one length, and the padding is marked with `attention_mask`. This lifts, in stage 5, the limitation left in stage 3 (no padding mask). What was added is a single argument of `sample`, with the following meaning.
+
+- Padding positions are fixed: they keep the tokens of `prompt_ids` (the padding tokens), are not generated, and are not counted among the positions to generate (confidence unmasking's number to reveal and model time, and LLaDA's allocation, count the positions to generate).
+- They are not attended to: the sampler passes the state's `attention_mask` (a `[B, L]` bool; the positions to generate are valid) at every model call, and the network reads it.
+- With a prefix prompt, the mask covers the prefix (`[B, P]`), and the positions to generate after it are valid. On a whole canvas with `prompt_mask`, the mask also covers the whole canvas (`[B, L]`).
+- A mask without padding (all valid) is discarded. So a call that passes no mask and one that passes it are bit for bit the same, and existing calls and goldens do not change (`tests/samplers/test_padding.py`).
+- It is accepted by samplers that declare `supports_padding = True` (like `supports_prompt`, an explicitly queryable capability; samplers that do not declare it reject a canvas with padding with `IncompatibleComponentsError` in `check_canvas`). Every built-in sampler that accepts prompts declares it, except `BlockDiffusionSampler` (padding before a row's text would move its block boundaries). The generic loop follows the scheduler's `supports_padding` if it has one; if not, it accepts padding with a scheduler that declares `supports_prompt` (fixing the padding and passing the mask to the model is done by the loop itself). The generic loop passes the mask to the scheduler's `model_state` if it takes the keyword `attention_mask`, and otherwise puts it into the returned state. In the latter case, if the returned state's batch and length do not match the mask (a scheduler that changes the state's shape), it raises `ValueError`. A scheduler that changes the state's shape must take `attention_mask` and put it into the state itself.
+- When the padding token has the same id as the diffusion's mask token: `LLaDASampler` and `DreamSampler` (and their step forms) tell fixed positions from positions to generate by position, not by token (`fixed_by_position = True`; the update functions write only the positions that are "to generate and currently masked"). So they neither generate nor count such padding. The other built-in samplers recognise the positions to generate by the mask token, so they would generate such padding. They reject a call whose padding holds the mask token with `ValueError` (a limitation of the padding contract; padding with another token works). A call whose prompt (fixed positions that are not padding) holds the mask token is rejected by every sampler.
+- Confidence unmasking and LLaDA require the number of positions to generate to be the same in every row. Left-padding and generating the same number satisfies this.
+
+## Registration and the default sampler
+
+Samplers are registered components, like the other components (["Registry"](registry.md)). `to_config(sampler)` returns `{"type": "masked_ancestral", "time_grid": {...}, ...}`, and `from_config` rebuilds the sampler.
+
+The composed model's configuration holds the default sampler in `sampler` (a registered configuration, or `None`). The model's computation (`forward`, `predict`) does not use it; `dlmkit.samplers.default_sampler(model)` builds it, and `model.generate` uses it when no sampler is given (["`model.generate`"](#modelgenerate) below). The presets put in the sampler of the method they reproduce: `mdlm_config` has `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`, `sedd_config` has `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`, and `elf_config` has `ELFSampler(32, gamma=1.5, guidance_scale=3.0)` (the defaults of the earlier implementation's `mdlm_sampler`, `sedd_sampler` and `elf_sampler`). `bd3lm_config` has `BlockDiffusionSampler(block_size)` (first hitting, no nucleus, float64 draws; ["Block diffusion (BD3-LMs)"](block-diffusion.md)). `llada_config` has `LLaDASampler()` and `dream_config` has `DreamSampler()` (the defaults of the publishers' generation routines; [Generation](../models/llada-and-dream.md#generation)). Every preset can change it with `sampler=`. On a built model it is changed with `model.config.sampler = to_config(sampler)`, and `save_pretrained` saves it. It was put in the configuration so that a saved model can carry "how to generate" with it; the sampler is not made a child of the model (samplers hold no weights, and one model can be generated from in many ways). The configuration's `sampler` is neither built nor checked at assembly (it is built when it is used, and the combination is checked then).
+
+## `model.generate`
+
+Status: implemented (0.2.1)
+
+`DiffusionLanguageModel.generate(*, sampler=None, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None, attention_mask=None, generator=None, device=None) -> SamplerOutput` is a shortcut for users used to transformers' `model.generate(...)`. It only hands the call over: with `sampler=None` it builds `default_sampler(self)` (anew on every call), and it returns `sampler.sample(self, ...)` with the other arguments as given. The checks, the random draws and the restoring of the training modes are those of `Sampler.sample`, so `model.generate(...)` is bit for bit `default_sampler(model).sample(model, ...)` with the same generator (`tests/models/test_generate.py` checks masked, block and continuous methods). The rule "samplers live outside the model" is unchanged: the model holds no sampling code and no sampler.
+
+```python
+import torch
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import ConfidenceUnmaskingSampler
+
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=32, hidden_size=32, num_layers=2, num_heads=2)
+)
+# A sampler passed as sampler= is used instead of the default one.
+out = model.generate(
+    sampler=ConfidenceUnmaskingSampler(4),
+    batch_size=2,
+    seq_len=8,
+    generator=torch.Generator().manual_seed(0),
+)
+assert out.tokens.shape == (2, 8) and out.nfe == 4
+```
+
+- `sampler` takes a `Sampler`, or anything with a callable `sample` of the same call (`StepSampler`). A configuration or a registered name is not taken: `Sampler.from_config(config)` builds one, and keeping `generate` a pass-through keeps one way of naming a sampler. Anything without a callable `sample` raises `TypeError` before anything else happens, with a message that points to `Sampler.from_config`.
+- The arguments are those of `Sampler.sample`, keywords only. They are not those of transformers' `GenerationMixin.generate`: `max_new_tokens`, `do_sample`, streaming and the like are not taken, and an unknown keyword is Python's `TypeError`. The length is `seq_len`, the full length prompt included.
+- A model whose configuration names no sampler raises `default_sampler`'s `ValueError`, unless `sampler=` is given.
+- `dlmkit.samplers` is imported inside `generate`, so that the model module has no import-time dependency on the samplers (the samplers depend on the model's parts, the processes and parameterizations). This is about the module structure only: `dlmkit.models` loads the samplers anyway, since the presets build their default samplers.
+
+How transformers treats the method (checked on the locked transformers 5.26.0 and in the source of the lower bound 5.18.0): `PreTrainedModel` defines no `generate` and no longer inherits `GenerationMixin`, and `PreTrainedModel.can_generate()` looks only at `GenerationMixin` among the bases and at `prepare_inputs_for_generation`, not at `generate`. So the model stays non-generative for transformers: `can_generate()` is False, no warning is logged, the model has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`. The one place found (in both versions) that looks for the name is `Trainer` with FSDP, which registers `model.generate` as an FSDP forward method (so that the sharded parameters are gathered when it is called); it has no other effect.
+
+## The step-form protocol
+
+`StepScheduler` is a structural Protocol and does not import Diffusers. Its shape follows the conventions of Diffusers schedulers.
+
+- `set_timesteps(num_inference_steps=None, device=None)`: prepares `timesteps` and the internal state for one run. `None` means the scheduler's own number of steps.
+- `timesteps`: the times the loop goes through, one per model call, non-increasing (`t = 1` is noise; a second-order scheduler such as Heun repeats a time). One exception: `BlockDiffusionScheduler` generates block by block, and its nominal entries (not the model's times, which its `model_state` builds) do not increase within a block and start again at each block, so they are non-increasing only block by block. The generic loop only iterates over `timesteps` and passes each entry on, so it does not rely on their order; the Diffusers bridge refuses that step form.
+- `step(model_output, timestep, sample, *, generator=None, return_dict=True)`: the next state. With `return_dict`, a `StepOutput` with `prev_sample`; otherwise `(prev_sample,)`.
+
+The generic loop reads the following optional extensions if they are present. The built-in step forms use some of them.
+
+| Extension | Meaning | Used by |
+|---|---|---|
+| `prediction` | The prediction field to pass as `model_output` (default `"log_probs"`) | `AnalyticScoreScheduler` (`log_score`), the Gaussian ones and ELF (`x0`) |
+| `set_timesteps(..., generator=)` | Draws the times from the generator | `ELFScheduler` |
+| `set_timesteps(..., num_positions=)` | The steps depend on the number of positions to generate | `ConfidenceUnmaskingScheduler`, `LLaDAScheduler` |
+| `set_timesteps(..., fixed_positions=)` | Receives the fixed positions (prompt and padding, a `[B, L]` bool) and distinguishes by position | `LLaDAScheduler`, `DreamScheduler`, `BlockDiffusionScheduler` (plans its calls from them) |
+| `remaining_masks(sample)` | The number of masks left in the output (per row). The loop makes it the output's `num_masked` | `LLaDAScheduler`, `DreamScheduler` |
+| `model_state(sample, timestep, *, generator=None)` | The state to call the model with (default: `sample` and its time) | Confidence (the time is determined by the masked fraction of the state), ELF (renoises before the call, drawing random numbers, and adds the fields of `ELFState`), `BlockDiffusionScheduler` (returns the clean prefix and the current block with its structure, positions and per-position time, shorter than the canvas; with first hitting it draws the hitting time) |
+| `model_state_fields` | The fields of `DiffusionState` its `model_state` sets beyond the tokens and the time (read by the Diffusers bridge, which refuses `attention_structure` and `position_ids`) | `BlockDiffusionScheduler` |
+| `decode(sample)` | Turns the final state of a continuous method into tokens | The two Gaussian ones, ELF |
+| `check(model)` | Rejects before the model is called. A scheduler bound to a model checks here that the model passed is that model and that the current components fit | All built-in ones (they reject a model other than the one they were made from with `ValueError`, and redo the sampler's checks) |
+| `check_canvas(model, canvas)` | Rejects a canvas that cannot be filled, before random numbers are drawn and before the model is called. If it takes the keyword `num_inference_steps`, the generic loop's number of steps is passed | All built-in ones (the sampler's `check_canvas`; `LLaDAScheduler` checks the blocks against the generic loop's number of steps) |
+| `supports_prompt = True` | Accepts prompts (rejected unless declared) | The four for absorbing diffusion, LLaDA, Dream, block diffusion |
+| `requires_network`, `requires_process` | Capabilities the scheduler needs of the network and the process ([Attention structure, position ids and a time per position](attention-structure.md)); the generic loop checks them before the model is called | `BlockDiffusionScheduler` (`attention_structure`, `position_ids`, `positionwise_time`) |
+
+`StepSampler(scheduler, num_inference_steps=None).sample(...)` is called the same way as a sampler. In order: `set_timesteps`; drawing the prior (`[B, L]`, or `[B, L, D]` if there is a representation) with the generator and placing the prompt; at each time of `timesteps`, building the model's state, predicting with `model.predict` and passing the `prediction` field to `step`; after each step, placing the prompt's tokens again (the scheduler cannot change them); and at the end, `decode` (if present; the prompt is placed again after it). Before the model is called, it calls the scheduler's `check(model)`, and rejects with `IncompatibleComponentsError` a model whose parameterization does not produce the `prediction` field, and a prompt to a scheduler that does not declare `supports_prompt`. So that it can be queried like the samplers that own their loop, `StepSampler` has `supports_prompt` (which returns the scheduler's declaration as it is), `check(model)` (the scheduler's `check` and the check of the prediction field) and `check_canvas(model, canvas)` (the maximum length, the prompt and padding, the number of free positions when `set_timesteps` takes `num_positions`, and the scheduler's `check_canvas`). With these, the evaluation runner does the pre-sampling checks without distinguishing the two ([Running and records](evaluation/index.md#running-and-records)).
+
+A scheduler holds the state of one run, so one instance can be used for only one sampling at a time (two `StepSampler`s must not drive one scheduler at the same time). `set_timesteps` rebuilds the whole state (also after a run in which an exception occurred; there is a test). When calling `step` directly, call it after `set_timesteps`, once per time, in the order of `timesteps`.
+
+Every built-in sampler has its step form. `sampler.scheduler(model)` returns the paired step object (`MaskedAncestralScheduler` and so on), which has the model's components (schedule, mask id, representation). It is bound to that model by a weak reference (`weakref`), and `check` rejects driving it with another model with `ValueError`. It holds only the sampler's settings, not the model's components (schedule, mask id, process, representation). The components are read from the model at the start of `set_timesteps` on every run, after the sampler's checks have been redone against the current components. So if components are changed with `model.swap(...)` between runs, the next run uses the new components, or is rejected if they do not fit (it never silently runs with the old components). Because the reference is weak, a step form does not keep the model (and its weights) alive. Using it after the model is gone raises `RuntimeError`. `copy.copy` and `copy.deepcopy` stay bound to the same model and do not copy the model. It cannot be pickled (`TypeError`); save the sampler (a registered component) and rebuild the step form. The step form is a paired class rather than the sampler's own class in order to keep the property of the classes that own their loop that "the state exists only within a call". The step form, like a Diffusers scheduler, holds the state of the run in the instance (the step index, Heun's first velocity, ELF's self-conditioning and renoised state, `log pi`). The step index is kept by counting the calls of `step`, not looked up from the value of `timestep` (the grid `1 − i/n` of Diffusers' proposed convention (PR #14741) and the grid of DLMKit's `LinearTimeGrid` can differ by 1 ulp at times that should be equal, so looking up the index by exact equality of times can fail). Heun, like Diffusers' second-order schedulers, is called twice per interval, and `timesteps` lists the two times of each interval. `set_timesteps(n)` changes the number of steps of `LinearTimeGrid` to `n` (`ValueError` with other grids). The result of driving a step form with the generic loop matches the loop form bit for bit (tokens, NFE, call times, the final state and the generator afterwards; checked on all the goldens and on combinations with different seeds, prompts and numbers of steps).
+
+The bridge with Diffusers schedulers (wrapping a step form as a `SchedulerMixin`, using a Diffusers scheduler with a DLMKit model) is in `dlmkit.integrations.diffusers` ([The Diffusers bridge (extra `diffusers`)](integrations.md#the-diffusers-bridge-extra-diffusers)).
+
+## Randomness rules
+
+- A sampler draws every random number from the generator passed to it. The global generator is not used. The tests (`tests/samplers/test_samplers.py`) check, for all seven built-in samplers, in both the loop form and the step form, that (1) the global generator's state is the same before and after the call, (2) disturbing the global generator gives the same result with the same seed, and (3) another seed changes the result.
+- The order of the draws is the same as in the earlier implementation. ELF draws the time grid, the prior, and then each interval's noise (in the generic loop, `set_timesteps` draws the grid, and the prior is drawn after it).
+- The generator must belong to the sampling device (["Calling convention"](#calling-convention) above). Unlike Diffusers' image pipelines (which draw on the generator's device and then move the result), this is the same rule as Diffusers' discrete pipelines. The same seed gives different random numbers on a different device.
+- With `generator=None`, they are drawn from the default generator of the sampling device. `torch.manual_seed` reproduces them.

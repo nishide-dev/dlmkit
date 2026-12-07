@@ -190,8 +190,9 @@ def _states(x0: object, xt: object, first: str = "x0") -> tuple[Tensor, Tensor]:
 
 
 def _row_values(name: str, value: Tensor, states: Tensor) -> Tensor:
-    """``value`` as ``[B]``: a single value or one per row, read by the time-shape
-    rule (``docs/architecture.md``); one per position is refused."""
+    """``value`` as ``[B]``: a single value or one per row, read by the
+    time-shape rule (``docs/concepts/attention-structure.md``); one per
+    position is refused."""
     _, read = read_times({name: value}, *layout_of(states), accept=PER_ROW_KINDS)
     return read[name].expand(states.shape[0])
 
@@ -370,7 +371,7 @@ def velocity_loss_weight(
                 f"{name} is on {value.device}, but alpha is on {alpha.device}"
             )
     # Each a single value or one per row, by the time-shape rule
-    # (docs/architecture.md); all as [B].
+    # (docs/concepts/attention-structure.md); all as [B].
     batch, length = infer_layout(values)
     _, read = read_times(
         values, batch, length, accept=PER_ROW_KINDS, function="velocity_loss_weight"

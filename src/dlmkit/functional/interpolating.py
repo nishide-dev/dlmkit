@@ -132,7 +132,8 @@ def _log_pi(value: object, device: torch.device) -> tuple[Tensor, int | None]:
 
 def _per_row(name: str, quantity: Tensor, batch: int, length: int) -> Tensor:
     """``quantity`` as ``[B]``: a single value or one per row, read by the
-    time-shape rule (``docs/architecture.md``); one per position is refused."""
+    time-shape rule (``docs/concepts/attention-structure.md``); one per
+    position is refused."""
     _, read = read_times({name: quantity}, batch, length, accept=PER_ROW_KINDS)
     return read[name].expand(batch)
 

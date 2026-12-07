@@ -14,17 +14,44 @@ site_dir = "site"
 # build.
 strict = true
 # The Japanese README sits beside the documents for GitHub; the site is
-# English only.
+# English only. The release notes and the release procedure stay on GitHub,
+# where the releases are published, and are not part of the site.
 exclude_docs = """
 /README-ja.md
+/releases/
 """
 extra_css = ["stylesheets/extra.css"]
 
-# Every page is listed here; a release note added to docs/releases/ needs an
-# entry (tests/test_docs_site.py checks that every document is listed).
+# Every page is listed here (tests/test_docs_site.py checks that every
+# document on the site is listed).
 nav = [
   { "Home" = "index.md" },
-  { "Architecture" = "architecture.md" },
+  { "Concepts" = [
+    "concepts/index.md",
+    { "Model structure" = "concepts/model.md" },
+    { "Registry" = "concepts/registry.md" },
+    { "Attention structure and time" = "concepts/attention-structure.md" },
+    { "Samplers" = "concepts/samplers.md" },
+    { "Block diffusion" = "concepts/block-diffusion.md" },
+    { "Data and training" = "concepts/data-and-training.md" },
+    { "Evaluation" = [
+      "concepts/evaluation/index.md",
+      { "Likelihood bound" = "concepts/evaluation/likelihood-bound.md" },
+      { "Benchmarks" = "concepts/evaluation/benchmarks.md" },
+    ] },
+    { "Integrations" = "concepts/integrations.md" },
+    { "Dtypes and dependencies" = "concepts/rules.md" },
+    { "Correspondence with the ecosystem" = "concepts/ecosystem.md" },
+    { "Design notes" = "concepts/internals.md" },
+  ] },
+  { "Models" = [
+    "models/index.md",
+    { "Loading weights" = "models/loading.md" },
+    { "LLaDA and Dream" = "models/llada-and-dream.md" },
+    { "Nemotron-Labs-Diffusion" = "models/nemotron-labs-diffusion.md" },
+    { "BD3-LMs" = "models/bd3lm.md" },
+    { "Adding a port" = "models/adding-a-port.md" },
+  ] },
   { "Mathematics" = "discrete-diffusion.md" },
   { "Validation" = "validation.md" },
   { "Licensing" = "licensing.md" },
@@ -33,17 +60,6 @@ nav = [
     { "Models" = "api/models.md" },
     { "Samplers" = "api/samplers.md" },
     { "Objectives" = "api/objectives.md" },
-  ] },
-  { "Releases" = [
-    "releases/README.md",
-    { "Unreleased" = "releases/unreleased.md" },
-    { "0.2.1" = "releases/v0.2.1.md" },
-    { "0.2.0" = "releases/v0.2.0.md" },
-    { "0.1.4" = "releases/v0.1.4.md" },
-    { "0.1.3" = "releases/v0.1.3.md" },
-    { "0.1.2" = "releases/v0.1.2.md" },
-    { "0.1.1" = "releases/v0.1.1.md" },
-    { "0.1.0" = "releases/v0.1.0.md" },
   ] },
 ]
 
@@ -130,3 +146,101 @@ show_signature_annotations = true
 separate_signature = true
 show_symbol_type_heading = true
 show_symbol_type_toc = true
+
+# The former single design document (architecture.md) was split into the
+# pages under concepts/ and models/: its address and each of its headings'
+# anchors lead to where that section now is (tests/test_docs_site.py checks
+# that every target exists).
+[project.plugins.redirects.redirect_maps]
+"architecture.md" = "concepts/index.md"
+"architecture.md#design" = "concepts/index.md"
+"architecture.md#1-goals-and-non-goals" = "concepts/index.md#goals-and-non-goals"
+"architecture.md#why-build-on-the-hugging-face-ecosystem" = "concepts/index.md#why-build-on-the-hugging-face-ecosystem"
+"architecture.md#2-components" = "concepts/index.md#components"
+"architecture.md#attention-structure-position-ids-and-a-time-per-position" = "concepts/attention-structure.md"
+"architecture.md#the-shape-of-a-time" = "concepts/attention-structure.md#the-shape-of-a-time"
+"architecture.md#block-diffusion-bd3-lms" = "concepts/block-diffusion.md"
+"architecture.md#sampling" = "concepts/block-diffusion.md#sampling"
+"architecture.md#what-an-objective-requires-of-the-model" = "concepts/model.md#what-an-objective-requires-of-the-model"
+"architecture.md#registry" = "concepts/registry.md"
+"architecture.md#registration-contract-components-and-tasks" = "concepts/registry.md#registration-contract-components-and-tasks"
+"architecture.md#dtypes" = "concepts/rules.md#dtypes"
+"architecture.md#3-model-structure" = "concepts/model.md"
+"architecture.md#configuration" = "concepts/model.md#configuration"
+"architecture.md#calling-a-network" = "concepts/model.md#calling-a-network"
+"architecture.md#prediction-and-loss" = "concepts/model.md#prediction-and-loss"
+"architecture.md#swapping" = "concepts/model.md#swapping"
+"architecture.md#saving-and-loading" = "concepts/model.md#saving-and-loading"
+"architecture.md#presets" = "concepts/model.md#presets"
+"architecture.md#loading-the-earlier-implementations-weights-and-published-weights" = "models/loading.md#loading-the-earlier-implementations-weights-and-published-weights"
+"architecture.md#dependence-on-transformers-internals" = "concepts/internals.md#dependence-on-transformers-internals"
+"architecture.md#4-samplers" = "concepts/samplers.md"
+"architecture.md#calling-convention" = "concepts/samplers.md#calling-convention"
+"architecture.md#built-in-samplers" = "concepts/samplers.md#built-in-samplers"
+"architecture.md#prompts" = "concepts/samplers.md#prompts"
+"architecture.md#padding" = "concepts/samplers.md#padding"
+"architecture.md#registration-and-the-default-sampler" = "concepts/samplers.md#registration-and-the-default-sampler"
+"architecture.md#modelgenerate" = "concepts/samplers.md#modelgenerate"
+"architecture.md#the-step-form-protocol" = "concepts/samplers.md#the-step-form-protocol"
+"architecture.md#randomness-rules" = "concepts/samplers.md#randomness-rules"
+"architecture.md#5-ports-of-published-models" = "models/index.md"
+"architecture.md#what-a-port-is" = "models/index.md#what-a-port-is"
+"architecture.md#published-models-that-share-a-network" = "models/index.md#published-models-that-share-a-network"
+"architecture.md#loading" = "models/loading.md#loading"
+"architecture.md#reading-a-publishers-checkpoint-with-from_pretrained" = "models/loading.md#reading-a-publishers-checkpoint-with-from_pretrained"
+"architecture.md#presets-and-the-training-objective" = "models/llada-and-dream.md#presets-and-the-training-objective"
+"architecture.md#agreement-with-the-publishers-networks" = "models/llada-and-dream.md#agreement-with-the-publishers-networks"
+"architecture.md#peft-quantization-device_map" = "models/llada-and-dream.md#peft-quantization-device_map"
+"architecture.md#generation" = "models/llada-and-dream.md#generation"
+"architecture.md#nemotron-labs-diffusion-network-only" = "models/nemotron-labs-diffusion.md"
+"architecture.md#bd3-lms" = "models/bd3lm.md"
+"architecture.md#adding-a-port" = "models/adding-a-port.md"
+"architecture.md#6-data" = "concepts/data-and-training.md#data"
+"architecture.md#packing-per-method" = "concepts/data-and-training.md#packing-per-method"
+"architecture.md#why-the-collator-is-in-dlmkitdata" = "concepts/data-and-training.md#why-the-collator-is-in-dlmkitdata"
+"architecture.md#7-evaluation" = "concepts/evaluation/index.md"
+"architecture.md#tasks" = "concepts/evaluation/index.md#tasks"
+"architecture.md#running-and-records" = "concepts/evaluation/index.md#running-and-records"
+"architecture.md#scorer" = "concepts/evaluation/index.md#scorer"
+"architecture.md#metrics" = "concepts/evaluation/index.md#metrics"
+"architecture.md#likelihood-bound" = "concepts/evaluation/likelihood-bound.md"
+"architecture.md#comparison-rules" = "concepts/evaluation/index.md#comparison-rules"
+"architecture.md#sudoku" = "concepts/evaluation/benchmarks.md#sudoku"
+"architecture.md#countdown" = "concepts/evaluation/benchmarks.md#countdown"
+"architecture.md#code-infilling" = "concepts/evaluation/benchmarks.md#code-infilling"
+"architecture.md#agreement-with-the-earlier-implementation" = "concepts/evaluation/index.md#agreement-with-the-earlier-implementation"
+"architecture.md#8-training-and-integrations" = "concepts/data-and-training.md#training-and-integrations"
+"architecture.md#batches-and-the-collator" = "concepts/data-and-training.md#batches-and-the-collator"
+"architecture.md#randomness" = "concepts/data-and-training.md#randomness"
+"architecture.md#lightning-extra-lightning" = "concepts/data-and-training.md#lightning-extra-lightning"
+"architecture.md#peft" = "concepts/data-and-training.md#peft"
+"architecture.md#device_map-and-quantization" = "concepts/data-and-training.md#device_map-and-quantization"
+"architecture.md#not-verified" = "concepts/data-and-training.md#not-verified"
+"architecture.md#the-diffusers-bridge-extra-diffusers" = "concepts/integrations.md#the-diffusers-bridge-extra-diffusers"
+"architecture.md#the-lm-evaluation-harness-exit-extra-lm-eval" = "concepts/integrations.md#the-lm-evaluation-harness-exit-extra-lm-eval"
+"architecture.md#9-dependency-rules" = "concepts/rules.md#dependency-rules"
+"architecture.md#10-agreement-with-the-earlier-implementations-outputs" = "concepts/internals.md#agreement-with-the-earlier-implementations-outputs"
+"architecture.md#11-correspondence-with-the-ecosystem" = "concepts/ecosystem.md"
+"architecture.md#processes-and-diffusers-add_noise-and-step" = "concepts/ecosystem.md#processes-and-diffusers-add_noise-and-step"
+"architecture.md#time-and-diffusers-integer-timestep" = "concepts/ecosystem.md#time-and-diffusers-integer-timestep"
+"architecture.md#parameterizations-and-prediction_type" = "concepts/ecosystem.md#parameterizations-and-prediction_type"
+"architecture.md#objectives-and-transformers-loss" = "concepts/ecosystem.md#objectives-and-transformers-loss"
+"architecture.md#names-for-lengths-and-prompts" = "concepts/ecosystem.md#names-for-lengths-and-prompts"
+"architecture.md#the-registration-format-_class_name-and-_target_" = "concepts/ecosystem.md#the-registration-format-_class_name-and-_target_"
+"architecture.md#why-components-are-nnmodules" = "concepts/ecosystem.md#why-components-are-nnmodules"
+"architecture.md#training-utilities-and-their-namesakes-in-lightning-and-torch" = "concepts/ecosystem.md#training-utilities-and-their-namesakes-in-lightning-and-torch"
+"architecture.md#one-generator" = "concepts/ecosystem.md#one-generator"
+"architecture.md#time-sampler-and-sampler" = "concepts/ecosystem.md#time-sampler-and-sampler"
+"architecture.md#the-arguments-of-the-llada-and-dream-samplers" = "concepts/ecosystem.md#the-arguments-of-the-llada-and-dream-samplers"
+
+# The release notes left the site for the GitHub releases, where they are
+# published: each former page leads to its release.
+"releases/README.md" = "https://github.com/nishide-dev/dlmkit/releases"
+"releases/unreleased.md" = "https://github.com/nishide-dev/dlmkit/blob/main/docs/releases/unreleased.md"
+"releases/v0.2.1.md" = "https://github.com/nishide-dev/dlmkit/releases/tag/v0.2.1"
+"releases/v0.2.0.md" = "https://github.com/nishide-dev/dlmkit/releases/tag/v0.2.0"
+"releases/v0.1.4.md" = "https://github.com/nishide-dev/dlmkit/releases/tag/v0.1.4"
+"releases/v0.1.3.md" = "https://github.com/nishide-dev/dlmkit/releases/tag/v0.1.3"
+"releases/v0.1.2.md" = "https://github.com/nishide-dev/dlmkit/releases/tag/v0.1.2"
+"releases/v0.1.1.md" = "https://github.com/nishide-dev/dlmkit/releases/tag/v0.1.1"
+"releases/v0.1.0.md" = "https://github.com/nishide-dev/dlmkit/releases/tag/v0.1.0"

@@ -1,13 +1,13 @@
 """The one rule for the shape of a time-like argument, and every function that
 reads one.
 
-The rule (``docs/architecture.md``, "The shape of a time"): for data with batch
-``B`` and length ``L``, a time-like argument is single (one element, any
-rank), per row (``[B]`` followed only by singleton dimensions) or per position
-(exactly ``[B, L]`` with ``L > 1``); anything else is refused. Each test runs
-over the same matrix of shapes and sizes and compares each accepted call with
-an explicit reference computation, and checks that each refused call raises
-before any random number is drawn.
+The rule (``docs/concepts/attention-structure.md``, "The shape of a time"): for
+data with batch ``B`` and length ``L``, a time-like argument is single (one
+element, any rank), per row (``[B]`` followed only by singleton dimensions) or
+per position (exactly ``[B, L]`` with ``L > 1``); anything else is refused.
+Each test runs over the same matrix of shapes and sizes and compares each
+accepted call with an explicit reference computation, and checks that each
+refused call raises before any random number is drawn.
 """
 
 import math

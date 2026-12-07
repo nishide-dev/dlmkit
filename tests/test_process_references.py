@@ -7,7 +7,7 @@ documents, commit messages and PR bodies; where a case came from (a round of
 review, a reviewer) is not recorded in the code at all. The files checked are
 the same as in test_language.py: every tracked file except the documents
 (``*.md``), the licence texts, the lock file, binary files, and the files listed
-in ALLOWED. References to other documents (docs/architecture.md and its
+in ALLOWED. References to other documents (docs/concepts/model.md and its
 sections, docs/validation.md, ...) and paper citations are not
 affected.
 
@@ -175,7 +175,7 @@ def test_allowed_files_still_need_their_exception() -> None:
 
 
 def test_exclusions() -> None:
-    assert _excluded("docs/architecture.md") is not None
+    assert _excluded("docs/concepts/model.md") is not None
     assert _excluded("CLAUDE.md") is not None
     assert _excluded("uv.lock") is not None
     assert _excluded("tests/test_process_references.py") is not None
@@ -254,7 +254,7 @@ def test_each_family_is_detected(family: str, text: str) -> None:
         "decisions and the bisection compare the computed alpha",
         "the decision boundary of the classifier",
         "docs/discrete-diffusion.md, sections 5.1 and 6.4",
-        "docs/architecture.md, docs/validation.md",
+        "docs/concepts/model.md, docs/validation.md",
         "Lou et al., 2024; Austin et al., 2021",
         'Issues = "https://github.com/nishide-dev/dlmkit/issues"',
         "url = 'https://github.com/owner/repo/tree/main/docs/releases'",
