@@ -28,6 +28,7 @@ README_JA = ROOT / "docs" / "README-ja.md"
 DOCUMENTS = [
     "README.md",
     "docs/README-ja.md",
+    "docs/index.md",
     "docs/architecture.md",
     "docs/discrete-diffusion.md",
 ]
