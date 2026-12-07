@@ -1,6 +1,8 @@
 # Design
 
-The Concepts pages describe the design DLMKit aims for and the reasons behind it: the components and how they combine, the composed model, the registry, attention structure and time, samplers, block diffusion, data and training, evaluation, the integrations, and the rules on dtypes and dependencies. Most sections begin with a status line that states how much of the section is implemented, naming the release where one applies. A section marked "not implemented" is a commitment about what is to be built, and it may change when it is built. The ports of published models (loading their weights, and the details of each model) are under [Models](../models/index.md).
+The Concepts pages describe the design DLMKit aims for and the reasons behind it: the components and how they combine, the composed model, the registry, attention structure and time, samplers, block diffusion, data and training, evaluation, the integrations, and the rules on dtypes and dependencies. The ports of published models (loading their weights, and the details of each model) are under [Models](../models/index.md).
+
+Most sections begin with a status line that states how much of the section is implemented, naming the release where one applies. A section marked "not implemented" is a commitment about what is to be built, and it may change when it is built.
 
 ## Goals and non-goals
 
@@ -13,7 +15,7 @@ Status: policy (not an implementation target)
 
 ### Why build on the Hugging Face ecosystem
 
-Published diffusion language models (LLaDA, Dream and others) are all distributed as transformers models. When everything that holds weights is a transformers `PreTrainedModel`, the following work without DLMKit writing anything.
+Published diffusion language models (LLaDA, Dream and others) are all distributed as transformers models. With everything that holds weights a transformers `PreTrainedModel`, the following work without DLMKit writing anything:
 
 - `save_pretrained` / `from_pretrained` and publishing on the Hub.
 - PEFT (LoRA and others), quantization with bitsandbytes or torchao, and distribution over devices and offloading to the CPU with `device_map`.
@@ -23,7 +25,7 @@ Published diffusion language models (LLaDA, Dream and others) are all distribute
 
 Status: implemented (first released in 0.1.0; later additions are noted where they are described)
 
-A method is expressed as a combination of the following components. The emphasis is on changing part of a method by swapping just one component.
+A method is a combination of the following components, so that swapping one component changes one part of the method.
 
 | Component | Role | Location | Status |
 |---|---|---|---|
@@ -34,21 +36,40 @@ A method is expressed as a combination of the following components. The emphasis
 | Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion (since 0.2.0)) | `dlmkit.objectives` | Implemented |
 | Representation (optional) | A map between discrete tokens and a continuous space. A `PreTrainedModel` (the learnable embedding `EmbeddingRepresentation`; `ELFRepresentation`, with a frozen T5 encoder and a learnable unembedding) | `dlmkit.models` | Implemented |
 
-The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), and the code's docstrings cite its sections. The names the components share are in four top-level modules: `dlmkit.types` (containers for states, predictions and losses), `dlmkit.protocols` (capability protocols and the compatibility check), `dlmkit.exceptions` (`IncompatibleComponentsError`, and the registry's `ComponentConfigError`; the same class of the latter is also available from `dlmkit.registry`) and `dlmkit.registry` (the registry). Like the subpackages, these are imported on first attribute access.
+The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), whose sections the code's docstrings cite.
 
-Module naming: in the component packages (`objectives`, `samplers`, `processes`, `schedules`, `parameterizations`, `functional`), the public implementations are grouped by method or family in modules without an underscore, whose paths are public (`dlmkit.objectives.mdlm`, `dlmkit.samplers.llada`), next to shared modules (`base.py`, `samplers/steps.py`) and underscore-prefixed private helpers (`functional/_categorical.py`, `samplers/_options.py`). `models` has one subpackage per model (the networks, the representations and the composed model), `conversion.py` and `presets.py`, and underscore-prefixed private modules (`_saving.py` and others). `data`, `training`, `evaluation` and `integrations` expose their public names from the package; their implementation modules (underscore-prefixed, such as `dlmkit.data._packing`, and the internal subpackages `evaluation/tasks` and `evaluation/metrics`) may move without notice. A mention of a private module in these documents, or its use by the repository's own experiment scripts, does not make it public.
+The names the components share are in four top-level modules, imported on first attribute access like the subpackages:
 
-Where types live: `dlmkit.types` holds only the types every component shares (`DiffusionState`, `CorruptionOutput`, `Prediction`, `LossOutput`). A type that only one method uses lives with that method (transformers and Diffusers likewise put types that many models share in a common module, and types that only one model uses in that model's file). The ELF state `ELFState` is used only by the ELF objective, sampler and network, so it lives in the ELF objective's file (`dlmkit.objectives.elf`) and is imported from `dlmkit.objectives`. It is not in the ELF model package (`dlmkit.models.elf`) because the objective and the sampler importing it from there would form a cycle with the initialisation of `dlmkit.models` (whose presets import the objectives and the samplers).
+- `dlmkit.types`: containers for states, predictions and losses.
+- `dlmkit.protocols`: capability protocols and the compatibility check.
+- `dlmkit.exceptions`: `IncompatibleComponentsError`, and the registry's `ComponentConfigError` (the same class is also available from `dlmkit.registry`).
+- `dlmkit.registry`: the registry.
 
-The time grids live with the schedules (`dlmkit.schedules`), not with the samplers. A grid is a setting of a function of time, holds no weights, and enters a sampler's configuration as a registered name and arguments. Being in the same place as the training time distributions lets the time conventions (`t ∈ [0, 1]`, `t = 0` is data) be checked in one place.
+Module naming:
 
-The training time distributions draw one time per row of a batch. `UniformTimeSampler` (and `ClippedUniformTimeSampler`) stratify the batch with `low_discrepancy` (the default): of the `B` equal strata of the range each holds one time. With a shared offset (`independent_strata=False`) the strata are a rotation of the rows, so each row's time is uniform over the range whatever its place in the batch. With `independent_strata=True` (MDLM's reference draws, and the presets of MDLM and BD3-LMs) each stratum gets its own draw and row `i` always takes stratum `i`: the estimate of an objective that weights the time is unbiased over batches whose row order is random (shuffled data); for one fixed, ordered batch it can be biased, when the rows' losses depend differently on the time.
+- In the component packages (`objectives`, `samplers`, `processes`, `schedules`, `parameterizations`, `functional`), the public implementations are grouped by method or family in modules without an underscore, whose paths are public (`dlmkit.objectives.mdlm`, `dlmkit.samplers.llada`). Beside them are shared modules (`base.py`, `samplers/steps.py`) and underscore-prefixed private helpers (`functional/_categorical.py`, `samplers/_options.py`).
+- `models` has one subpackage per model (the networks, the representations and the composed model), `conversion.py` and `presets.py`, and underscore-prefixed private modules (`_saving.py` and others).
+- `data`, `training`, `evaluation` and `integrations` expose their public names from the package. Their implementation modules (underscore-prefixed, such as `dlmkit.data._packing`, and the internal subpackages `evaluation/tasks` and `evaluation/metrics`) may move without notice.
+
+A mention of a private module in these documents, or its use by the repository's own experiment scripts, does not make it public.
+
+Where types live: `dlmkit.types` holds only the types every component shares (`DiffusionState`, `CorruptionOutput`, `Prediction`, `LossOutput`). A type that only one method uses lives with that method, as transformers and Diffusers put types that many models share in a common module and types that only one model uses in that model's file. The ELF state `ELFState`, used only by the ELF objective, sampler and network, lives in the ELF objective's file (`dlmkit.objectives.elf`) and is imported from `dlmkit.objectives`. It is not in the ELF model package (`dlmkit.models.elf`) because the objective and the sampler importing it from there would form a cycle with the initialisation of `dlmkit.models` (whose presets import the objectives and the samplers).
+
+The time grids live with the schedules (`dlmkit.schedules`), not with the samplers. A grid is a setting of a function of time, holds no weights, and enters a sampler's configuration as a registered name and arguments. Keeping it beside the training time distributions lets the time conventions (`t ∈ [0, 1]`, `t = 0` is data) be checked in one place.
+
+The training time distributions draw one time per row of a batch. `UniformTimeSampler` (and `ClippedUniformTimeSampler`) stratify the batch with `low_discrepancy` (the default): each of the `B` equal strata of the range holds one time.
+
+- With a shared offset (`independent_strata=False`), the strata are a rotation of the rows, so each row's time is uniform over the range whatever its place in the batch.
+- With `independent_strata=True` (MDLM's reference draws, and the presets of MDLM and BD3-LMs), each stratum gets its own draw and row `i` always takes stratum `i`. The estimate of an objective that weights the time is then unbiased over batches whose row order is random (shuffled data); for one fixed, ordered batch it can be biased, when the rows' losses depend differently on the time.
 
 Commitments:
 
 - The mathematics is written as pure functions in `dlmkit.functional`, with mathematical tests. The main formulas also have tests that match recorded values bit for bit (`tests/functional/test_recorded_values.py`).
 - Time is `t ∈ [0, 1]`; `t = 0` is data and `t = 1` is noise.
 - Functions that use randomness take `generator: torch.Generator | None`.
-- An incompatible combination of components raises `IncompatibleComponentsError` at assembly or when a sampler starts. Objectives and parameterizations declare what they require of the process and the representation (`requires`, `requires_representation`, `requires_prediction`, `provides`, `guarantees`). `dlmkit.protocols.check_components` checks these declarations, and the model calls it at assembly and when a component is swapped. A component whose `check` needs a guarantee of the parameterization reads it with `dlmkit.protocols.declared_guarantees(parameterization)`, which checks the declaration's shape first (a string written for a one-element tuple would otherwise match a substring); the built-in masked samplers require `zero_mask_probability` this way. Objectives and samplers also declare the capabilities they need of the network and the process (`requires_network`, `requires_process`), which the network and the process declare in `capabilities`; `dlmkit.protocols.check_capabilities` checks them at the same moments (["Attention structure, position ids and a time per position"](attention-structure.md)).
+- An incompatible combination of components raises `IncompatibleComponentsError` at assembly or when a sampler starts.
+    - Objectives and parameterizations declare what they require of the process and the representation (`requires`, `requires_representation`, `requires_prediction`, `provides`, `guarantees`). `dlmkit.protocols.check_components` checks these declarations; the model calls it at assembly and when a component is swapped.
+    - A component whose `check` needs a guarantee of the parameterization reads it with `dlmkit.protocols.declared_guarantees(parameterization)`, which checks the declaration's shape first (a string written for a one-element tuple would otherwise match a substring). The built-in masked samplers require `zero_mask_probability` this way.
+    - Objectives and samplers also declare the capabilities they need of the network and the process (`requires_network`, `requires_process`), which the network and the process declare in `capabilities`. `dlmkit.protocols.check_capabilities` checks them at the same moments (["Attention structure, position ids and a time per position"](attention-structure.md)).
 - Base classes contain only what every implemented method uses.
 - These subpackages do not import transformers (they run with torch alone; `tests/test_import_boundary.py` checks this).
