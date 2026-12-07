@@ -4,7 +4,7 @@ These notes are for maintainers and contributors: the places where DLMKit relies
 
 ## Dependence on transformers internals
 
-The places that rely on internal behaviour of transformers that its documentation does not describe, and their workarounds. Each has a test that fails if the workaround is removed (`tests/models/`, `tests/extras/accelerate/`).
+The table lists the places that rely on internal behaviour of transformers that its documentation does not describe, and their workarounds. Each has a test that fails if the workaround is removed (`tests/models/`, `tests/extras/accelerate/`).
 
 | Behaviour | Workaround | Test |
 |---|---|---|
@@ -26,10 +26,16 @@ The places that rely on internal behaviour of transformers that its documentatio
 | When the shared embedding of a referenced encoder is missing from the file, loading records a "broken checkpoint" | When the encoder is referenced, the representation's table of shared tensors is emptied, and `load_encoder` restores the sharing | `test_a_referenced_encoder_is_read_on_loading_and_not_saved` |
 | `from_pretrained` reads a directory or repository with an `adapter_config.json` as a PEFT adapter (`transformers.utils.peft_utils.find_adapter_config_file`, only when peft is installed) and loads its base model | The composed model's `from_pretrained` asks the same function first and leaves an adapter to transformers unchanged | `test_an_adapter_directory_is_left_to_transformers`, `test_a_preset_for_an_adapter_directory_is_refused` |
 
-Keeping the network a standalone `PreTrainedModel` is also the fallback for when the composed form becomes untenable (one can move to a form that saves only the network and holds the components separately). These were checked with transformers 5.18.0 (torch 2.7.0) and 5.26.0 (torch 2.15.0) (the tests of the ports' small models also pass on both).
+These were checked with transformers 5.18.0 (torch 2.7.0) and 5.26.0 (torch 2.15.0); the tests of the ports' small models also pass on both.
+
+Keeping the network a standalone `PreTrainedModel` is also the fallback for when the composed form becomes untenable: one can move to a form that saves only the network and holds the components separately.
 
 ## Agreement with the recorded reference outputs
 
 Status: agreement checked for the networks, the representations and the composed models (since 0.1.0). Agreement checked for the samplers too (since 0.1.0). Agreement checked for the evaluation metrics, the scorer, the comparison rules and the packing rules too (since 0.1.0; [Evaluation](evaluation/index.md)). The ports of published models and agreement with the publishers' networks are in [Ports of published models](../models/index.md) and the model pages under it (["Agreement with the publishers' networks"](../models/llada-and-dream.md#agreement-with-the-publishers-networks) for LLaDA and Dream)
 
-For MDLM, SEDD, uniform diffusion, Gaussian embedding diffusion and ELF, [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs) (network outputs, predictions and losses for fixed inputs, and samples under fixed generators) are stored with hashes as test data (`tests/golden/`). That DLMKit's implementation matches them bit for bit is made a CPU test. Where they do not match, the reason is investigated and recorded. The criteria for agreement and a summary of what was checked are in `docs/validation.md`, and the contents of the goldens in `tests/golden/README.md`. For 0.1.0, for all 12 configurations of small models, the networks' raw outputs, the predictions, the representations, and the losses and metrics matched bit for bit, and for the four published weights (mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B) the network outputs and the predictions also matched bit for bit. For every sampler recorded on the 12 configurations of small models (41 combinations), the tokens, the NFE, the call times, the final states of continuous methods and the generator afterwards matched bit for bit in both the loop form and the step form, and the 41 combinations the reference rejected were rejected at the start of sampling. Short samples from the published weights also matched bit for bit locally.
+For MDLM, SEDD, uniform diffusion, Gaussian embedding diffusion and ELF, [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs) (network outputs, predictions and losses for fixed inputs, and samples under fixed generators) are stored with hashes as test data (`tests/golden/`). A CPU test checks that DLMKit's implementation matches them bit for bit. Where they do not match, the reason is investigated and recorded. The criteria for agreement and a summary of what was checked are in `docs/validation.md`, and the contents of the goldens in `tests/golden/README.md`.
+
+- For 0.1.0, for all 12 configurations of small models, the networks' raw outputs, the predictions, the representations, and the losses and metrics matched bit for bit. For the four published weights (mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B), the network outputs and the predictions also matched bit for bit.
+- For every sampler recorded on the 12 configurations of small models (41 combinations), the tokens, the NFE, the call times, the final states of continuous methods and the generator afterwards matched bit for bit in both the loop form and the step form. The 41 combinations the reference rejected were rejected at the start of sampling.
+- Short samples from the published weights also matched bit for bit locally.

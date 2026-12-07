@@ -4,13 +4,13 @@ This page is for readers who know transformers, Diffusers, Lightning or torch an
 
 Status: explanation (nothing new is built)
 
-DLMKit's names and forms are set beside the nearest ones in transformers, Diffusers, Lightning and torch. This is written so that users do not confuse things that work similarly but have different forms, or that have the same name but different meanings. The correspondence was checked against the sources of transformers 5.26, Diffusers 0.43, Lightning 2.6 and torch 2.15.
+DLMKit's names and forms are set beside the nearest ones in transformers, Diffusers, Lightning and torch, so that users do not confuse things that work similarly but have different forms, or that have the same name but different meanings. The correspondence was checked against the sources of transformers 5.26, Diffusers 0.43, Lightning 2.6 and torch 2.15.
 
 ## Processes, and Diffusers' `add_noise` and `step`
 
-Diffusers' `DDPMScheduler` holds, in one object, adding noise forwards (`add_noise(original_samples, noise, timesteps)`), one reverse step (`step(model_output, timestep, sample)`) and the noise schedule (the configuration's `num_train_timesteps`, `beta_schedule` and so on). Flow matching's `FlowMatchEulerDiscreteScheduler` does the forward direction with `scale_noise`. The text schedulers are described below. What a scheduler holds, and its names and forms, differ per scheduler. DLMKit holds these separately.
+Diffusers' `DDPMScheduler` holds, in one object, adding noise forwards (`add_noise(original_samples, noise, timesteps)`), one reverse step (`step(model_output, timestep, sample)`) and the noise schedule (the configuration's `num_train_timesteps`, `beta_schedule` and so on). Flow matching's `FlowMatchEulerDiscreteScheduler` does the forward direction with `scale_noise`; the text schedulers are described below. What a scheduler holds, and its names and forms, differ per scheduler. DLMKit holds these separately:
 
-- Processes (`dlmkit.processes`): the forward `corrupt(x0, t, generator=...)` and the prior's `sample_prior`. `add_noise` receives noise that the caller drew, but `corrupt` draws it itself from the generator passed in, because in absorbing diffusion the noise is not a tensor to add but a draw of whether to hide each token.
+- Processes (`dlmkit.processes`): the forward `corrupt(x0, t, generator=...)` and the prior's `sample_prior`. `corrupt` draws the noise itself from the generator passed in, where `add_noise` receives noise that the caller drew, because in absorbing diffusion the noise is not a tensor to add but a draw of whether to hide each token.
 - Schedules (`dlmkit.schedules`): components the process holds. The training time distributions and the inference time grids are also here ([Components](index.md#components)).
 - The reverse step: samplers and their step forms ([Samplers](samplers.md)). The step form follows in shape the reverse part of Diffusers schedulers (`set_timesteps`, `timesteps`, `step(...).prev_sample`), and holds no forward process.
 
@@ -18,7 +18,9 @@ Diffusers' text schedulers (`BlockRefinementScheduler`, `DiscreteDDIMScheduler`,
 
 ## Time, and Diffusers' integer timestep
 
-DLMKit's time is continuous, `t ∈ [0, 1]` (`t = 0` is data, `t = 1` is noise), and is a float per row (`[B]`), or per position (`[B, L]`) for the components that declare it ([The shape of a time](attention-structure.md#the-shape-of-a-time)). A network receives it (or the total noise) with the keyword `timestep` ([Calling a network](model.md#calling-a-network)). The type and the meaning of Diffusers' timestep are decided per scheduler. In the schedulers of the table below, it is an integer index. The flow-matching scheduler (`FlowMatchEulerDiscreteScheduler`) uses continuous `sigmas`, and float `timesteps` that are the `sigmas` multiplied by `num_train_timesteps`.
+DLMKit's time is continuous, `t ∈ [0, 1]` (`t = 0` is data, `t = 1` is noise), and is a float per row (`[B]`), or per position (`[B, L]`) for the components that declare it ([The shape of a time](attention-structure.md#the-shape-of-a-time)). A network receives it (or the total noise) with the keyword `timestep` ([Calling a network](model.md#calling-a-network)).
+
+The type and the meaning of Diffusers' timestep are decided per scheduler. In the schedulers of the table below, it is an integer index. The flow-matching scheduler (`FlowMatchEulerDiscreteScheduler`) uses continuous `sigmas`, and float `timesteps` that are the `sigmas` multiplied by `num_train_timesteps`.
 
 | Scheduler | timestep | Relation to DLMKit's time |
 |---|---|---|
@@ -31,7 +33,9 @@ The `timesteps` of DLMKit's step forms are DLMKit's times themselves (float `t`,
 
 ## Parameterizations and `prediction_type`
 
-Many of Diffusers' continuous schedulers (the one checked in this section is `DDPMScheduler`) choose the meaning of the network's output with the configuration's `prediction_type` (`"epsilon"`, `"sample"`, `"v_prediction"`), and convert it to `x_0` inside `step` (`FlowMatchEulerDiscreteScheduler` has no such setting and reads the output as a velocity). In DLMKit this is the component called the parameterization, and it is on the model's side, not the scheduler's (`model.predict` applies it to the network's output). Samplers and objectives read only the prediction fields that the parameterization filled, so the same sampler can drive models with different parameterizations.
+Many of Diffusers' continuous schedulers (the one checked in this section is `DDPMScheduler`) choose the meaning of the network's output with the configuration's `prediction_type` (`"epsilon"`, `"sample"`, `"v_prediction"`), and convert it to `x_0` inside `step` (`FlowMatchEulerDiscreteScheduler` has no such setting and reads the output as a velocity).
+
+In DLMKit this is the component called the parameterization, on the model's side, not the scheduler's (`model.predict` applies it to the network's output). Samplers and objectives read only the prediction fields that the parameterization filled, so the same sampler can drive models with different parameterizations.
 
 | DLMKit parameterization (fields it fills) | `prediction_type` | Notes |
 |---|---|---|
@@ -43,9 +47,14 @@ Many of Diffusers' continuous schedulers (the one checked in this section is `DD
 
 ## Objectives, and transformers' `loss/`
 
-transformers' `transformers.loss` is a collection of stateless functions that compute a loss from a model's output and labels (`ForCausalLMLoss(logits, labels, vocab_size, ...)`, `ForMaskedLMLoss` and others). Which function is used is decided by default from the name of the model's class (`"ForCausalLM"` for `...ForCausalLM`; `PreTrainedModel.loss_type`), and a model can override (assign) `loss_function` to use another function. The functions do not call the model. They only receive the output after the model has computed it in `forward`.
+transformers' `transformers.loss` is a collection of stateless functions that compute a loss from a model's output and labels (`ForCausalLMLoss(logits, labels, vocab_size, ...)`, `ForMaskedLMLoss` and others). By default the function is chosen from the name of the model's class (`"ForCausalLM"` for `...ForCausalLM`; `PreTrainedModel.loss_type`), and a model can override (assign) `loss_function` to use another function. The functions do not call the model; they only receive the output after the model has computed it in `forward`.
 
-DLMKit's objectives (`dlmkit.objectives`) have a different role. They are components with settings (the time distribution, the weighting and so on), written to `config.json` by registered name and arguments, and swapped in one line with `model.swap(objective=...)`. And they call the model themselves to compute the loss: they draw times, add noise with the process (both from the generator passed in), predict with `model.predict`, and return the loss (["What an objective requires of the model"](model.md#what-an-objective-requires-of-the-model)). This is because in diffusion training what decides the loss is not only the computation after the output, but which inputs, corrupted how and at which times, are shown to the model, and because there are methods, like ELF, that predict several times for one loss. So DLMKit's losses are neither registered as `transformers.loss` functions nor swapped in through `loss_function`. The composed model's `forward` calls the objective and returns `loss` ([Model structure](model.md)).
+DLMKit's objectives (`dlmkit.objectives`) have a different role:
+
+- They are components with settings (the time distribution, the weighting and so on), written to `config.json` by registered name and arguments, and swapped in one line with `model.swap(objective=...)`.
+- They call the model themselves to compute the loss: they draw times, add noise with the process (both from the generator passed in), predict with `model.predict`, and return the loss (["What an objective requires of the model"](model.md#what-an-objective-requires-of-the-model)). They do so because in diffusion training what decides the loss is not only the computation after the output, but which inputs, corrupted how and at which times, are shown to the model, and because some methods, like ELF, predict several times for one loss.
+
+So DLMKit's losses are neither registered as `transformers.loss` functions nor swapped in through `loss_function`. The composed model's `forward` calls the objective and returns `loss` ([Model structure](model.md)).
 
 ## Names for lengths and prompts
 
@@ -55,7 +64,7 @@ DLMKit's objectives (`dlmkit.objectives`) have a different role. They are compon
 | `prompt_ids` | The tokens to fix. A prefix (`[B, P]`), or the whole canvas together with `prompt_mask` (`[B, L]`) | `input_ids` of transformers' `generate` and of `LLaDA2Pipeline`, `prompt` of LLaDA's `generate`, `inputs` of Dream's `diffusion_generate`. All are prefix prompts; none has a form that fixes positions anywhere on the canvas |
 | `attention_mask` | The mark of the prompt's padding (left padding) | The same name, with the same meaning (what a tokenizer returns) |
 
-The length is given as the whole length rather than as the number to generate, in order to express infilling with fixed positions (Sudoku and others) and prefix prompts in the same canvas form. For `max_new_tokens` of `n`, use `seq_len = P + n`.
+For `max_new_tokens` of `n`, use `seq_len = P + n`. The length is the whole length rather than the number to generate, so that infilling with fixed positions (Sudoku and others) and prefix prompts share the same canvas form.
 
 ## The registration format, `_class_name` and `_target_`
 
@@ -64,7 +73,9 @@ The configuration of a DLMKit component is `{"type": "<registered name>", **argu
 - Diffusers' `ConfigMixin` writes the class name `_class_name` in the configuration's JSON. The class that is built is chosen by the caller (`SomeScheduler.from_config(config)` builds a `SomeScheduler` even if `_class_name` is another class; this is used to exchange schedulers), and in a pipeline, `model_index.json` points to the components by library and class name. No other component is nested inside a configuration.
 - Hydra's `_target_` is the import path of the callable, which `hydra.utils.instantiate` imports and calls.
 
-DLMKit uses registered names for `type` in order to limit what can be built from a saved `config.json` to registered classes (a configuration file cannot point to an arbitrary import path). Built-in names are reserved, and user components can be read after the module that registers them has been imported. Registered names exist per kind of component, and the kind is decided by the position in the configuration (`objective`, `sampler` and so on), so the JSON does not state the kind. Just as Diffusers' `SomeScheduler.from_config(config)` builds with the caller's class, `Sampler.from_config(config)` looks the name up within the caller's kind.
+DLMKit uses registered names for `type` to limit what can be built from a saved `config.json` to registered classes (a configuration file cannot point to an arbitrary import path). Built-in names are reserved, and user components can be read after the module that registers them has been imported.
+
+Registered names exist per kind of component, and the kind is decided by the position in the configuration (`objective`, `sampler` and so on), so the JSON does not state the kind. Just as Diffusers' `SomeScheduler.from_config(config)` builds with the caller's class, `Sampler.from_config(config)` looks the name up within the caller's kind.
 
 ## Why components are `nn.Module`s
 
@@ -80,7 +91,9 @@ Processes, schedules, parameterizations and objectives are `torch.nn.Module`s (t
 
 ## One generator
 
-Samplers, step forms and the evaluation's `evaluate` take only one `torch.Generator`, and draw every random number from it in order. Diffusers' image pipelines (`DDPMPipeline` and others) also accept a list of generators, one for each sample of the batch, but DLMKit does not accept a list (`TypeError`). Since everything is drawn from one sequence, the results depend on how the batch is formed (the same row gets different random numbers if it is drawn in another batch). The samplers that reproduce the generation routines of published models give the same tokens by drawing from one sequence in the same order as the routine ([Generation](../models/llada-and-dream.md#generation)). Diffusers' `LLaDA2Pipeline` also takes only one generator.
+Samplers, step forms and the evaluation's `evaluate` take only one `torch.Generator`, and draw every random number from it in order. DLMKit does not accept a list of generators (`TypeError`), unlike Diffusers' image pipelines (`DDPMPipeline` and others), which also accept a list of generators, one for each sample of the batch; Diffusers' `LLaDA2Pipeline` also takes only one generator.
+
+Since everything is drawn from one sequence, the results depend on how the batch is formed (the same row gets different random numbers if it is drawn in another batch). The samplers that reproduce the generation routines of published models give the same tokens by drawing from one sequence in the same order as the routine ([Generation](../models/llada-and-dream.md#generation)).
 
 ## "Time sampler" and "sampler"
 
@@ -90,7 +103,7 @@ Samplers, step forms and the evaluation's `evaluate` take only one `torch.Genera
 
 ## The arguments of the LLaDA and Dream samplers
 
-The correspondence between the arguments of `LLaDASampler` and `DreamSampler` ([Generation](../models/llada-and-dream.md#generation)) and the arguments of the publishers' generation routines. The names were checked in the publishers' code (`generate` of `generate.py` in LLaDA's GitHub, `diffusion_generate` of `generation_utils.py` in Dream's weight repository). DLMKit's names were aligned with the other samplers (`num_steps` for the number of steps, names without abbreviations).
+The tables below give the correspondence between the arguments of `LLaDASampler` and `DreamSampler` ([Generation](../models/llada-and-dream.md#generation)) and those of the publishers' generation routines. The names were checked in the publishers' code (`generate` of `generate.py` in LLaDA's GitHub, `diffusion_generate` of `generation_utils.py` in Dream's weight repository). DLMKit's names follow the other samplers (`num_steps` for the number of steps, names without abbreviations).
 
 | `LLaDASampler` | LLaDA's `generate` | Notes |
 |---|---|---|
