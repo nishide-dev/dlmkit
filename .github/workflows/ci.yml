@@ -8,9 +8,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of its previous push. Runs of
+# main are never cancelled (one could be publishing the site): a new push
+# waits for the running one, and replaces a run that is still waiting, so the
+# last push's run is the last to finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The uv that runs the job. setup-uv installs it only if it knows its
@@ -143,12 +147,20 @@ jobs:
         run: |
           set -o pipefail
           uv run --locked --only-group docs zensical build --clean --strict 2>&1 | tee "${LOG}"
-          # A docstring that mkdocstrings cannot parse loses part of its
-          # reference (a parameter, for example) with a griffe warning, which
-          # strict mode does not count.
-          if grep -q 'griffe: ' "${LOG}"; then
-            echo "::error::the API reference has docstrings that could not be parsed (griffe warnings above)"
+          # Strict mode does not count the warnings of mkdocstrings and griffe,
+          # such as a docstring section that griffe cannot parse (whose
+          # entries are then missing from the reference). They are printed as
+          # "<prefix>: <message>", the prefix being the logger's package, and
+          # only from the level of warnings up. grep exits with 1 when
+          # nothing matches and with 2 or more on an error.
+          status=0
+          grep -E '^(griffe|mkdocstrings|mkdocstrings_handlers): ' "${LOG}" || status=$?
+          if [ "${status}" -eq 0 ]; then
+            echo "::error::the API reference has warnings (above) that strict mode does not count"
             exit 1
+          elif [ "${status}" -ne 1 ]; then
+            echo "::error::could not read the build log (grep exited with ${status})"
+            exit "${status}"
           fi
 
       - name: Upload the site for deployment
@@ -158,10 +170,15 @@ jobs:
           path: site
 
   # Publishes the site built by `docs` on GitHub Pages
-  # (https://nishide-dev.github.io/dlmkit/), on a push to main only. The
-  # only job with write permissions, and only those Pages needs.
+  # (https://nishide-dev.github.io/dlmkit/), on a push to main only, and only
+  # when the checks (among them the documentation tests) passed too. The only
+  # job with write permissions, and only those Pages needs. Deployments run
+  # one at a time and a running one is never cancelled.
   deploy:
-    needs: docs
+    needs: [check, docs]
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: [self-hosted, dlmkit-ci]
     timeout-minutes: 10
