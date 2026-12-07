@@ -25,7 +25,7 @@ extra_css = ["stylesheets/extra.css"]
 # Every page is listed here (tests/test_docs_site.py checks that every
 # document on the site is listed).
 nav = [
-  { "Home" = "index.md" },
+  { "Get started" = "index.md" },
   { "Concepts" = [
     "concepts/index.md",
     { "Model structure" = "concepts/model.md" },
