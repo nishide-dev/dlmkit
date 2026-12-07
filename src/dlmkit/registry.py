@@ -75,9 +75,25 @@ name), so they are reserved from the start: registering another class of the
 same kind under a built-in name fails whether or not the built-ins have been
 imported, and :func:`from_config` imports the subpackage of a built-in name
 on first use. A component defined elsewhere is known once the module that
-registers it has been imported. Registration and resolution hold a lock; the
-import of a built-in subpackage runs outside it, so that the registrations
-made by that import can take it.
+registers it has been imported.
+
+A new definition of a registered class (another class with the same
+``__module__`` and ``__qualname__``, as re-running a notebook cell,
+reloading a module with ``importlib.reload`` or calling again a function
+that defines a class makes) replaces the registration: the name then builds
+the new class, and the old class is no longer registered, so
+:func:`to_config` refuses its components (a configuration written from one
+would be read back as the new class, which may take other arguments). A
+model that holds such a component refuses ``save_pretrained`` and ``swap``
+with it; build the component again from the current class and pass it to
+``model.swap(...)``. A function that defines and registers a class makes a
+redefinition each time it is called, so a model holding an instance from an
+earlier call is refused in the same way. Any other class that claims a taken
+name is refused. Registration and resolution hold a lock; the lock protects
+the registry's tables, not a check followed by a save, so do not register
+components while another thread saves a model. The import of a built-in
+subpackage runs outside the lock, so that the registrations made by that
+import can take it.
 
 This module imports neither torch nor any other dlmkit module at import time.
 """
@@ -185,7 +201,9 @@ def register(name: str) -> Callable[[_T], _T]:
     (see the module). The class must keep each constructor argument as an
     attribute of the same name, from which the constructor rebuilds the same
     behaviour. Registering the same class under the same name again does
-    nothing.
+    nothing. A new definition of the class registered under ``name``
+    (another class with the same ``__module__`` and ``__qualname__``)
+    replaces it, and the old class is no longer registered (see the module).
 
     Raises:
         TypeError: If ``name`` is not a non-empty string; or the class is not
@@ -195,7 +213,8 @@ def register(name: str) -> Callable[[_T], _T]:
             contains a mapping with a ``"type"`` key.
         ValueError: If ``name`` is a built-in name of the class's kind (for a
             class outside its subpackage) or registered in that kind for
-            another class, or the class is registered under another name.
+            another class that this one does not redefine, or the class is
+            registered under another name.
     """
     if not isinstance(name, str) or not name:
         raise TypeError(f"a component name must be a non-empty str, got {name!r}")
@@ -219,17 +238,20 @@ def register(name: str) -> Callable[[_T], _T]:
             )
         with _LOCK:
             names = _BY_KIND.setdefault(kind, {})
-            if names.get(name) is cls:
+            current = names.get(name)
+            if current is cls:
                 return cls
-            if name in names:
+            if current is not None and not _is_redefinition(current, cls):
                 raise ValueError(
                     f"the {kind.__name__} name {name!r} is already registered "
-                    f"for {_qualified(names[name])}"
+                    f"for {_qualified(current)}"
                 )
             if cls in _BY_CLASS:
                 raise ValueError(
                     f"{_qualified(cls)} is already registered as {_BY_CLASS[cls]!r}"
                 )
+            if current is not None:
+                del _BY_CLASS[current]
             names[name] = cls
             _BY_CLASS[cls] = name
         return cls
@@ -251,7 +273,8 @@ def to_config(component: object) -> dict[str, JSONValue]:
 
     Raises:
         ComponentConfigError: If the component's class (exactly; a subclass of
-            a registered class is not covered) is not registered, an argument
+            a registered class is not covered) is not registered (or was
+            replaced by a new definition), an argument
             is not kept as an attribute, or a value breaks the format (see the
             module).
     """
@@ -306,6 +329,12 @@ class Component:
         """
         component = from_config(config, kind=None if cls is Component else cls)
         if not isinstance(component, cls):
+            if _is_redefinition(type(component), cls):
+                raise ComponentConfigError(
+                    f"{_qualified(cls)} was redefined, and the configuration of "
+                    f"type {config.get('type')!r} builds the new definition; call "
+                    "from_config on the current class"
+                )
             raise ComponentConfigError(
                 f"the configuration of type {config.get('type')!r} builds a "
                 f"{type(component).__name__}, not a {cls.__name__}"
@@ -315,6 +344,41 @@ class Component:
 
 def _qualified(cls: type) -> str:
     return f"{cls.__module__}.{cls.__qualname__}"
+
+
+def _is_redefinition(registered_class: type, cls: type) -> bool:
+    """Whether ``cls`` is a new definition of ``registered_class``: another
+    class with the same module and the same qualified name (compared as a
+    pair, so ``pkg.sub`` + ``C`` is not ``pkg`` + ``sub.C``). Shared with the
+    task registry."""
+    return cls is not registered_class and (cls.__module__, cls.__qualname__) == (
+        registered_class.__module__,
+        registered_class.__qualname__,
+    )
+
+
+def _redefined_as(cls: type) -> str | None:
+    """The name under which a redefinition of ``cls`` replaced it, or None
+    when ``cls`` was not replaced by a redefinition."""
+    try:
+        kind = _kind_of(cls)
+    except TypeError:
+        return None
+    with _LOCK:
+        for name, registered_class in _BY_KIND.get(kind, {}).items():
+            if _is_redefinition(registered_class, cls):
+                return name
+    return None
+
+
+def _replaced_error(cls: type, name: str, *, path: str) -> ComponentConfigError:
+    return ComponentConfigError(
+        f"{path}: {_qualified(cls)} was redefined and the name {name!r} now "
+        "builds the new definition, so a component of the old class is not "
+        "written to a configuration (it would be read back as the new class); "
+        "build the component again from the current class and pass it to "
+        "model.swap(...), or rebuild the model"
+    )
 
 
 _ARGUMENTLESS_INITS = (
@@ -535,6 +599,9 @@ def _to_config(component: object, *, path: str) -> dict[str, JSONValue]:
     with _LOCK:
         name = _BY_CLASS.get(cls)
     if name is None:
+        replaced = _redefined_as(cls)
+        if replaced is not None:
+            raise _replaced_error(cls, replaced, path=path)
         raise ComponentConfigError(
             f"{path}: {_qualified(cls)} is not a registered component, so it "
             "cannot be written to a configuration; register it with "
@@ -585,7 +652,7 @@ def _to_json(value: object, *, path: str) -> JSONValue:
         return result
     with _LOCK:
         known = type(value) in _BY_CLASS
-    if known:
+    if known or _redefined_as(type(value)) is not None:
         return _to_config(value, path=path)
     raise ComponentConfigError(
         f"{path}: a value of type {type(value).__name__} is neither a JSON value "

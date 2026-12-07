@@ -15,6 +15,7 @@ from transformers import AutoModel
 from transformers.models.t5.configuration_t5 import T5Config
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
+from dlmkit import registry
 from dlmkit.data import DiffusionLanguageModelCollator
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
@@ -32,6 +33,7 @@ from dlmkit.objectives import (
     ELFState,
     GaussianX0Objective,
     MDLMObjective,
+    Objective,
     ScoreEntropyObjective,
 )
 from dlmkit.parameterizations import SUBSParameterization, X0Parameterization
@@ -242,6 +244,164 @@ def test_a_registered_user_component_round_trips(tmp_path: Path) -> None:
     assert (
         type(DiffusionLanguageModel.from_pretrained(tmp_path).objective) is WeightedMDLM
     )
+
+
+_REDEFINABLE_OBJECTIVE = """
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import register
+
+
+@register("test_models_redefined_mdlm")
+class RedefinedMDLM(MDLMObjective):
+    pass
+"""
+
+
+def _define_objective() -> type[MDLMObjective]:
+    """Define the registered objective again, as re-running a notebook cell
+    does: the same module and qualified name, a new class."""
+    namespace: dict[str, object] = {"__name__": "__main__"}
+    exec(_REDEFINABLE_OBJECTIVE, namespace)
+    cls = namespace["RedefinedMDLM"]
+    assert isinstance(cls, type) and issubclass(cls, MDLMObjective)
+    return cls
+
+
+@pytest.fixture
+def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Registrations made by a test are undone after it."""
+    monkeypatch.setattr(
+        registry,
+        "_BY_KIND",
+        {kind: dict(names) for kind, names in registry._BY_KIND.items()},
+    )
+    monkeypatch.setattr(registry, "_BY_CLASS", dict(registry._BY_CLASS))
+
+
+ACTIONABLE = (
+    r"build the component again from the current class and pass it to model\.swap"
+)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_model_holding_a_redefined_class_is_not_saved_until_swapped(
+    tmp_path: Path,
+) -> None:
+    old_class = _define_objective()
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
+    model.swap(objective=old_class())
+    old = model.objective
+    before = model.config.to_dict()
+    new_class = _define_objective()
+
+    # The configuration the model holds would build the new class, which may
+    # take other arguments or compute another loss: saving is refused.
+    with pytest.raises(ComponentConfigError, match=ACTIONABLE):
+        model.save_pretrained(tmp_path / "refused")
+    assert not (tmp_path / "refused").exists()
+    # So is swapping in another component of the old class.
+    with pytest.raises(ComponentConfigError, match=ACTIONABLE):
+        model.swap(objective=old_class())
+    assert model.objective is old
+    assert model.config.to_dict() == before
+
+    # A component of the new class is swapped in, saved and read back as it.
+    model.swap(objective=new_class())
+    model.save_pretrained(tmp_path / "saved")
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "saved")
+    assert type(reloaded.objective) is new_class
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_factory_called_twice_replaces_the_registration(tmp_path: Path) -> None:
+    # Each call defines a class with the same module and qualified name
+    # (``make.<locals>.Made``), so the second registration replaces the first,
+    # and a model that holds an instance of the first is not saved.
+    def make() -> type[MDLMObjective]:
+        @register("test_models_made_mdlm")
+        class Made(MDLMObjective):
+            pass
+
+        return Made
+
+    first = make()
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
+    model.swap(objective=first())
+    second = make()
+
+    assert registry.registered()[Objective]["test_models_made_mdlm"] is second
+    with pytest.raises(ComponentConfigError, match=ACTIONABLE):
+        model.save_pretrained(tmp_path)
+    assert not tmp_path.joinpath("config.json").exists()
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_nested_component_of_a_redefined_class_is_not_saved(tmp_path: Path) -> None:
+    # An objective built before the redefinition holds the old class's time
+    # sampler; writing the objective reaches it.
+    source = """
+from dlmkit.registry import register
+from dlmkit.schedules import UniformTimeSampler
+
+
+@register("test_models_redefined_time")
+class RedefinedTime(UniformTimeSampler):
+    pass
+"""
+    namespace: dict[str, object] = {"__name__": "__main__"}
+    exec(source, namespace)
+    old_time = namespace["RedefinedTime"]
+    assert isinstance(old_time, type) and issubclass(old_time, UniformTimeSampler)
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
+    model.swap(objective=MDLMObjective(old_time()))
+    exec(source, {"__name__": "__main__"})
+
+    with pytest.raises(ComponentConfigError, match=ACTIONABLE):
+        model.save_pretrained(tmp_path)
+    assert not tmp_path.joinpath("config.json").exists()
+
+
+_CONSTRUCTED: list[float] = []
+
+
+@register("test_models_counting_mdlm")
+class CountingMDLM(MDLMObjective):
+    """Counts its constructions, each of which draws a random number."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        _CONSTRUCTED.append(float(torch.rand(())))
+
+
+def test_saving_builds_no_component_and_draws_no_random_number(
+    tmp_path: Path,
+) -> None:
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
+    model.swap(objective=CountingMDLM())
+    constructed = len(_CONSTRUCTED)
+    state = torch.get_rng_state()
+
+    model.save_pretrained(tmp_path)
+
+    assert len(_CONSTRUCTED) == constructed
+    assert torch.equal(torch.get_rng_state(), state)
+
+
+def test_a_configuration_written_without_defaults_is_saved(tmp_path: Path) -> None:
+    # A configuration may omit arguments that have defaults (a hand-written
+    # config.json, or one saved before a default argument was added); it is
+    # saved as recorded.
+    config = CONFIGS["mdlm"]()
+    config.process = {
+        "type": "masked",
+        "mask_token_id": 63,
+        "schedule": {"type": "log_linear"},
+    }
+    config.objective = {"type": "mdlm"}
+    model = DiffusionLanguageModel(config)
+    model.save_pretrained(tmp_path)
+    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
+    assert reloaded.config.process == config.process
 
 
 def test_construction_checks_the_network_against_the_components() -> None:

@@ -82,6 +82,7 @@ __all__ = [
     "check_components",
     "check_required_structure",
     "check_requirements",
+    "declared_guarantees",
     "requires_structure",
     "satisfies",
     "unsatisfied",
@@ -439,14 +440,28 @@ def _fields(owner: object, name: str) -> tuple[str, ...]:
     return value
 
 
-def _guarantees(parameterization: object) -> tuple[str, ...]:
-    """The parameterization's ``guarantees``, after checking their shape.
+def declared_guarantees(parameterization: object) -> tuple[str, ...]:
+    """The guarantees a parameterization declares, after checking their shape.
 
-    Empty when the attribute is absent.
+    A component that needs a property of the prediction (an objective or a
+    sampler that counts every drawn token at a masked position as revealed
+    needs ``"zero_mask_probability"``) tests for it in its ``check`` with
+    ``"zero_mask_probability" in declared_guarantees(parameterization)``,
+    and raises ``IncompatibleComponentsError`` when it is missing. Reading
+    the attribute directly would accept a malformed declaration: a string
+    written for a one-element tuple, in which ``in`` finds a substring.
+
+    Args:
+        parameterization: The parameterization; its ``guarantees`` attribute
+            is read (absent means none).
+
+    Returns:
+        The declared guarantee names (empty when the attribute is absent).
 
     Raises:
-        TypeError: If it is not a tuple of strings.
-        ValueError: If it names a guarantee that is not known.
+        TypeError: If ``guarantees`` is not a tuple of strings.
+        ValueError: If it names a guarantee that is not known (the only one
+            is ``"zero_mask_probability"``).
     """
     value = getattr(parameterization, "guarantees", ())
     if not isinstance(value, tuple) or not all(isinstance(g, str) for g in value):
@@ -502,7 +517,7 @@ def check_requirements(
     requires_representation = _protocols(consumer, "requires_representation")
     requires_prediction = _fields(consumer, "requires_prediction")
     provides = _fields(parameterization, "provides")
-    _guarantees(parameterization)
+    declared_guarantees(parameterization)
     for protocol in requires:
         problems = unsatisfied(process, protocol)
         if problems:

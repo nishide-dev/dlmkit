@@ -2,6 +2,14 @@
 
 ::: dlmkit.objectives.Objective
 
+::: dlmkit.objectives.check_target_mask
+
+::: dlmkit.objectives.scored_positions
+
+::: dlmkit.objectives.keep_context
+
+::: dlmkit.objectives.reject_target_mask
+
 ::: dlmkit.objectives.MDLMObjective
 
 ::: dlmkit.objectives.D3PMObjective

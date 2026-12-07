@@ -16,6 +16,7 @@ from dlmkit.evaluation import (
     GenerationTask,
     ScorerPin,
     SudokuInfilling,
+    Task,
     TaskScores,
     UnconditionalGeneration,
     evaluate,
@@ -29,6 +30,7 @@ from dlmkit.evaluation import (
     sequence_unigram_entropy,
     task_class,
 )
+from dlmkit.evaluation import _tasks as task_registry
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
@@ -291,6 +293,41 @@ class Echo(GenerationTask):
         self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
     ) -> TaskScores:
         return TaskScores(per_example=[{"first": float(row[0])} for row in tokens])
+
+
+def test_a_redefined_task_class_replaces_its_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Registrations made here are undone after the test.
+    monkeypatch.setattr(task_registry, "_TASKS", dict(task_registry._TASKS))
+    monkeypatch.setattr(task_registry, "_NAMES", dict(task_registry._NAMES))
+
+    # Re-running a notebook cell defines a new class with the same module and
+    # qualified name; it takes the name over, as in the component registry.
+    def define() -> type[Task]:
+        namespace: dict[str, object] = {"__name__": "__main__", "Echo": Echo}
+        exec(
+            "from dlmkit.evaluation import register_task\n"
+            "@register_task('test_redefined_echo')\n"
+            "class RedefinedEcho(Echo):\n"
+            "    pass\n",
+            namespace,
+        )
+        cls = namespace["RedefinedEcho"]
+        assert isinstance(cls, type) and issubclass(cls, Task)
+        return cls
+
+    first, second = define(), define()
+
+    assert task_class("test_redefined_echo") is second
+    assert second.name == "test_redefined_echo"
+    # A different class still cannot take the name.
+    with pytest.raises(ValueError, match="taken"):
+        register_task("test_redefined_echo")(type("Other", (Echo,), {}))
+    # One name per class holds for the new definition.
+    with pytest.raises(ValueError, match="already registered as"):
+        register_task("test_redefined_echo_alias")(second)
+    assert first is not second
 
 
 def test_a_users_task_is_registered_and_run() -> None:

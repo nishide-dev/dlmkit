@@ -599,6 +599,32 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         a continuous state)."""
         return self.network.get_input_embeddings()
 
+    def save_pretrained(
+        self, *args: Any, save_original_format: bool = False, **kwargs: Any
+    ) -> Any:
+        """Save as ``PreTrainedModel.save_pretrained`` does, after checking
+        that no component is of a class whose registration was replaced.
+
+        Each component is written with :func:`dlmkit.registry.to_config`,
+        which reaches the registered components nested in its arguments, and
+        whose result is not used: it raises for a component of a class that
+        has been redefined since (its name now builds the new class), and
+        then nothing is saved. No component is built and no random number is
+        drawn. What is saved is the configuration recorded when the model was
+        assembled or a component last swapped in; the check does not compare
+        the live components with it, so an attribute of a component changed
+        afterwards is not saved (replace components with :meth:`swap`).
+
+        Raises:
+            dlmkit.registry.ComponentConfigError: If a component cannot be
+                written to a configuration.
+        """
+        for name in COMPONENTS:
+            to_config(getattr(self, name))
+        return super().save_pretrained(
+            *args, save_original_format=save_original_format, **kwargs
+        )
+
     def swap(self, **components: Any) -> Self:
         """Replace components, check the result and record it in the
         configuration.

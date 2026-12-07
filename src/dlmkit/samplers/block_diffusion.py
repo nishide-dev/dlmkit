@@ -12,7 +12,7 @@ from dlmkit.functional._categorical import check_race_rows, sample_exponential_r
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.functional.masked import ancestral_step
 from dlmkit.functional.remasking import top_p_filter
-from dlmkit.protocols import HasMaskingSchedule, _guarantees, requires_structure
+from dlmkit.protocols import HasMaskingSchedule, declared_guarantees, requires_structure
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
     check_time_grid,
@@ -249,7 +249,7 @@ class BlockDiffusionSampler(Sampler):
                 does not declare ``zero_mask_probability`` in ``guarantees``.
         """
         super().check(model)
-        if "zero_mask_probability" not in _guarantees(model.parameterization):
+        if "zero_mask_probability" not in declared_guarantees(model.parameterization):
             raise IncompatibleComponentsError(
                 f"{type(self).__name__} counts every drawn token as revealed, so it "
                 "requires a parameterization that guarantees zero_mask_probability, "

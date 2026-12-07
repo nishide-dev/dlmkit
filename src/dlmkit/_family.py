@@ -21,7 +21,7 @@ from dlmkit.functional.interpolating import _log_pi
 from dlmkit.protocols import (
     HasInterpolatingMarginal,
     HasMaskingSchedule,
-    _guarantees,
+    declared_guarantees,
     satisfies,
 )
 from dlmkit.schedules.interpolating import LogLinearInterpolatingSchedule
@@ -61,7 +61,7 @@ def check_interpolating_components(
     process_name = type(process).__name__
     _check_schedule_class(consumer, process=process)
     if satisfies(process, HasMaskingSchedule) and (
-        "zero_mask_probability" not in _guarantees(parameterization)
+        "zero_mask_probability" not in declared_guarantees(parameterization)
     ):
         raise IncompatibleComponentsError(
             f"{name} with the absorbing process {process_name} requires a "

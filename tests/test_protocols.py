@@ -23,6 +23,7 @@ from dlmkit.protocols import (
     HasTokenEncoding,
     HasUnembedding,
     check_requirements,
+    declared_guarantees,
     satisfies,
     unsatisfied,
 )
@@ -610,3 +611,23 @@ def test_keyword_only_arguments_of_the_protocol_are_passed_by_keyword() -> None:
     # take dtype and device as required keyword-only arguments.
     process = MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK_ID)
     assert satisfies(process, HasInterpolatingMarginal)
+
+
+def test_declared_guarantees_returns_the_checked_declaration() -> None:
+    class Guaranteeing:
+        guarantees = ("zero_mask_probability",)
+
+    class Malformed:
+        # A string where a tuple is meant: `in` would match a substring.
+        guarantees = "zero_mask_probability"
+
+    class Unknown:
+        guarantees = ("zero_mask_prob",)
+
+    assert declared_guarantees(Guaranteeing()) == ("zero_mask_probability",)
+    # Absent means none, like the other declarations.
+    assert declared_guarantees(object()) == ()
+    with pytest.raises(TypeError, match=r"Malformed\.guarantees must be a tuple"):
+        declared_guarantees(Malformed())
+    with pytest.raises(ValueError, match="not a known guarantee"):
+        declared_guarantees(Unknown())

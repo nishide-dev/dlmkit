@@ -37,6 +37,7 @@ PUBLIC = {
         "check_components",
         "check_required_structure",
         "check_requirements",
+        "declared_guarantees",
         "requires_structure",
         "satisfies",
         "unsatisfied",
@@ -159,6 +160,8 @@ PUBLIC = {
         "ScoreEntropyObjective",
         "check_target_mask",
         "clipped_range_variance",
+        "keep_context",
+        "reject_target_mask",
         "scored_positions",
     },
     "dlmkit.samplers": {
@@ -348,10 +351,13 @@ def test_the_target_mask_helpers_are_exported_from_objectives() -> None:
     from dlmkit import objectives
     from dlmkit.objectives import base
 
-    # A user objective needs both helpers; the package exports the very objects
-    # the shared module defines, which also stay importable from there.
+    # A user objective needs these helpers to honour the target mask (or to
+    # refuse it); the package exports the very objects the shared module
+    # defines, which also stay importable from there.
     assert objectives.check_target_mask is base.check_target_mask
     assert objectives.scored_positions is base.scored_positions
+    assert objectives.keep_context is base.keep_context
+    assert objectives.reject_target_mask is base.reject_target_mask
 
 
 def test_top_level_modules_load_on_attribute_access() -> None:

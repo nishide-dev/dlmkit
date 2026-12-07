@@ -22,7 +22,7 @@ from dlmkit.functional.masked import (
     reveal_counts,
     unmask_probability,
 )
-from dlmkit.protocols import HasMaskingSchedule, _guarantees
+from dlmkit.protocols import HasMaskingSchedule, declared_guarantees
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
     check_time_grid,
@@ -425,7 +425,7 @@ class ConfidenceUnmaskingSampler(Sampler):
                 a grid over ``[0, 1]``.
         """
         super().check(model)
-        if "zero_mask_probability" not in _guarantees(model.parameterization):
+        if "zero_mask_probability" not in declared_guarantees(model.parameterization):
             raise IncompatibleComponentsError(
                 f"{type(self).__name__} counts every chosen position as revealed, "
                 "so it requires a parameterization that guarantees "

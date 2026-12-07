@@ -4,6 +4,8 @@ from dlmkit.objectives.base import (
     DenoisingModel,
     Objective,
     check_target_mask,
+    keep_context,
+    reject_target_mask,
     scored_positions,
 )
 from dlmkit.objectives.block_diffusion import (
@@ -28,5 +30,7 @@ __all__ = [
     "ScoreEntropyObjective",
     "check_target_mask",
     "clipped_range_variance",
+    "keep_context",
+    "reject_target_mask",
     "scored_positions",
 ]

@@ -212,9 +212,24 @@ def scored_positions(
 def keep_context(
     state: DiffusionState, x0: Tensor, target_mask: Tensor | None
 ) -> DiffusionState:
-    """``state`` with the context positions (``target_mask`` False) restored to
-    the clean tokens ``x0``. The corruption is drawn for every position first,
-    so the random numbers drawn do not depend on the target mask."""
+    """``state`` with the context positions restored to the clean tokens.
+
+    An objective that keeps a context clean corrupts every position first and
+    then calls this on the corrupted state, so the random numbers it draws do
+    not depend on the target mask (a batch without context positions trains
+    exactly as before). Only ``state.x`` changes; the state given is not
+    modified.
+
+    Args:
+        state: The corrupted state.
+        x0: The clean tokens, ``[B, L]`` (the shape of ``state.x``).
+        target_mask: ``[B, L]`` bool, True at the targets and False at the
+            context; or ``None`` (every position is a target).
+
+    Returns:
+        A copy of ``state`` whose ``x`` holds ``x0`` where ``target_mask`` is
+        False, or ``state`` itself when ``target_mask`` is ``None``.
+    """
     if target_mask is None:
         return state
     return dataclasses.replace(state, x=torch.where(target_mask, state.x, x0))
@@ -223,6 +238,11 @@ def keep_context(
 def reject_target_mask(objective: object, target_mask: Tensor | None, why: str) -> None:
     """Raise ``ValueError`` when an objective that cannot keep a context clean
     is given a target mask.
+
+    An objective whose corruption cannot leave a position clean (a uniform or
+    Gaussian process, for example) calls this at the start of ``forward``, so
+    that a batch with context positions (labels of -100) is refused rather
+    than trained with the context noised.
 
     Args:
         objective: The objective (for the message).

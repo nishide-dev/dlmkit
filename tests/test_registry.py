@@ -1,6 +1,7 @@
 """The component registry: every component is rebuilt from its registered name
 and JSON arguments, and the rebuilt one behaves like the original."""
 
+import importlib
 import inspect
 import json
 import math
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import typing
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 import torch
@@ -1154,3 +1156,157 @@ def test_uniform_is_a_process_and_a_time_sampler() -> None:
     # A saved objective reads its time sampler by the argument's annotation.
     objective = Objective.from_config(to_config(MDLMObjective()))
     assert isinstance(objective.time_sampler, UniformTimeSampler)
+
+
+# --- Redefinition: the same module and qualified name registered again ---------------
+
+_REDEFINABLE = """
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import register
+
+
+@register("test.redefined")
+class Redefined(MDLMObjective):
+    version = VERSION
+"""
+
+
+def _define(version: int, module: str = "__main__") -> type[Objective]:
+    """Run the source of a registered class in a fresh namespace of ``module``,
+    as re-running a notebook cell does, and return the class it defines."""
+    namespace: dict[str, object] = {"__name__": module, "VERSION": version}
+    exec(_REDEFINABLE, namespace)
+    cls = namespace["Redefined"]
+    assert isinstance(cls, type) and issubclass(cls, Objective)
+    return cls
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_redefined_class_replaces_its_registration() -> None:
+    first = _define(1)
+    second = _define(2)
+
+    assert first is not second
+    assert registry.registered()[Objective]["test.redefined"] is second
+    rebuilt = Objective.from_config({"type": "test.redefined"})
+    assert type(rebuilt) is second
+    assert to_config(second())["type"] == "test.redefined"
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_component_of_the_replaced_class_is_not_written() -> None:
+    first = _define(1)
+    old = first()
+    _define(2)
+
+    with pytest.raises(
+        ComponentConfigError, match=r"__main__\.Redefined was redefined"
+    ):
+        to_config(old)
+    with pytest.raises(ComponentConfigError, match="was redefined"):
+        old.to_config()
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_nested_component_of_the_replaced_class_is_not_written() -> None:
+    source = """
+from dlmkit.registry import register
+from dlmkit.schedules import UniformTimeSampler
+
+
+@register("test.redefined_time")
+class RedefinedTime(UniformTimeSampler):
+    pass
+"""
+    namespace: dict[str, object] = {"__name__": "__main__"}
+    exec(source, namespace)
+    old = namespace["RedefinedTime"]
+    assert isinstance(old, type)
+    objective = MDLMObjective(old())
+    exec(source, {"__name__": "__main__"})
+
+    with pytest.raises(
+        ComponentConfigError, match=r"MDLMObjective\.time_sampler: .* was redefined"
+    ):
+        to_config(objective)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_the_old_class_builds_the_new_one_and_says_why_it_differs() -> None:
+    first = _define(1)
+    _define(2)
+
+    with pytest.raises(ComponentConfigError, match="was redefined"):
+        first.from_config({"type": "test.redefined"})
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_class_of_the_same_name_in_another_module_is_still_refused() -> None:
+    _define(1, module="__main__")
+
+    with pytest.raises(ValueError, match=r"'test\.redefined' is already registered"):
+        _define(2, module="test_another_module")
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_module_and_qualified_name_that_only_join_alike_are_refused() -> None:
+    # "pkg.sub" + "C" and "pkg" + "sub.C" spell the same dotted path but are
+    # different definitions.
+    source = """
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import register
+
+
+@register("test.dotted")
+class C(MDLMObjective):
+    pass
+"""
+    exec(source, {"__name__": "pkg.sub"})
+    namespace: dict[str, object] = {"__name__": "pkg"}
+    exec(
+        "from dlmkit.objectives import MDLMObjective\nclass C(MDLMObjective): pass\n",
+        namespace,
+    )
+    other = namespace["C"]
+    assert isinstance(other, type)
+    other.__qualname__ = "sub.C"
+
+    with pytest.raises(ValueError, match=r"'test\.dotted' is already registered"):
+        register("test.dotted")(other)
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_local_class_defined_again_by_the_same_function_is_a_redefinition() -> None:
+    # Two calls of one function define two classes with one module and one
+    # qualified name (``make.<locals>.Local``): the same source run twice.
+    def make() -> type:
+        @register("test.local")
+        class Local(MDLMObjective):
+            pass
+
+        return Local
+
+    first, second = make(), make()
+
+    assert registry.registered()[Objective]["test.local"] is second
+    assert first is not second
+
+
+@pytest.mark.usefixtures("isolated_registry")
+def test_a_reloaded_module_replaces_its_registrations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "dlmkit_test_reloaded_component"
+    (tmp_path / f"{name}.py").write_text(
+        _REDEFINABLE.replace("VERSION", "1"), encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        module = importlib.import_module(name)
+        first = module.Redefined
+        module = importlib.reload(module)
+    finally:
+        sys.modules.pop(name, None)
+
+    assert module.Redefined is not first
+    assert registry.registered()[Objective]["test.redefined"] is module.Redefined
