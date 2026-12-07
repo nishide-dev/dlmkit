@@ -234,9 +234,12 @@ def register_task(name: str) -> Callable[[_TaskType], _TaskType]:
 
     The conventions are those of the component registry
     (:func:`dlmkit.registry.register`): one class, one name. Registering the
-    same class under the same name again does nothing; a name taken by
-    another class, a class already registered under another name and a
-    built-in name used outside its module are refused. The class's
+    same class under the same name again does nothing, and a new definition
+    of the registered class (another class with the same module and
+    qualified name, as re-running a notebook cell or reloading a module
+    makes) replaces it; a name taken by another class, a class already
+    registered under another name and a built-in name used outside its
+    module are refused. The class's
     :attr:`Task.name` is set to ``name``. A subclass of a registered task is
     a class of its own and is registered under a name of its own.
 
@@ -261,10 +264,14 @@ def register_task(name: str) -> Callable[[_TaskType], _TaskType]:
         if module is not None and cls.__module__ != module:
             raise ValueError(f"the task name {name!r} is reserved for a built-in task")
         with _LOCK:
-            if _TASKS.get(name) is cls:
-                return cls
             existing = _TASKS.get(name)
-            if existing is not None:
+            if existing is cls:
+                return cls
+            redefinition = existing is not None and (
+                existing.__module__,
+                existing.__qualname__,
+            ) == (cls.__module__, cls.__qualname__)
+            if existing is not None and not redefinition:
                 raise ValueError(
                     f"the task name {name!r} is taken by {existing.__qualname__}"
                 )
@@ -272,6 +279,8 @@ def register_task(name: str) -> Callable[[_TaskType], _TaskType]:
                 raise ValueError(
                     f"{cls.__qualname__} is already registered as {_NAMES[cls]!r}"
                 )
+            if existing is not None:
+                del _NAMES[existing]
             _TASKS[name] = cls
             _NAMES[cls] = name
             cls.name = name
