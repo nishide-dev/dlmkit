@@ -587,6 +587,8 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - [licensing.md](licensing.md): ライセンス、DLMKit が読める重みとデータのライセンス、参考実装の扱い(英語)
 - [releases/](releases/README.md): リリースノートとリリースの手順
 
+同じ文書は、docstring から作った API リファレンスとともにサイトになり、`main` への push のたびに https://nishide-dev.github.io/dlmkit/ に公開される(英語)。
+
 ## 開発
 
 DLMKit は [uv](https://docs.astral.sh/uv/) で開発する。
@@ -601,6 +603,15 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 extra を要るテストは `tests/extras/<名前>` にあり、そのライブラリが無いと飛ばされる。`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,peft`(CI と同じ)を付けると、そのような飛ばしが実行を失敗させる。torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao` で動かす。DDP のテストは2つのプロセスを起動する。`-m "not ddp"` で外せる。
 
 `bash scripts/check_wheel.sh` は、wheel を作り、extra なしで新しい環境に入れて import する(別の Python は `--python 3.15`、必須の依存の下限は `--lowest`)。
+
+文書のサイト(https://nishide-dev.github.io/dlmkit/)は、`docs/` の文書と docstring から [Zensical](https://zensical.org/) で作る。設定は `zensical.toml`、依存は依存のグループ `docs` にある。`zensical serve` は http://localhost:8000 でサイトを表示し、変更のたびに作り直す。`zensical build` は静的なサイトを `site/` に書き、リンク切れ、無いアンカー、解決できない API の参照があれば失敗する(strict モード)。CI はすべての PR でサイトを作り、`main` から公開する。
+
+```bash
+uv run --only-group docs zensical serve
+uv run --only-group docs zensical build --clean
+```
+
+CI のジョブ `deploy` は、ジョブが始まった時に `main` の先頭であるコミットの実行からだけサイトを公開する。古いコミットの実行は何も公開しない。先頭の実行が失敗したか取り消された(または `main` の先頭を読めなかった)ときは、その実行をやり直すまで、サイトは古いコミットのままになる。やり直しは GitHub か `gh` で行う。失敗した実行は失敗したジョブをやり直し(`gh run rerun <実行の id> --failed`)、取り消された実行は実行の全体をやり直す(`gh run rerun <実行の id>`)。
 
 ## ライセンス
 

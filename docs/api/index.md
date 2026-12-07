@@ -1,0 +1,14 @@
+# API reference
+
+These pages are generated from the docstrings of the source code. They cover
+the entry points most code starts from; the [architecture](../architecture.md)
+describes every public name and how the parts fit together.
+
+- [Models](models.md): the composed model `DiffusionLanguageModel` (including
+  `generate`), its configuration and output, a preset and loading published
+  models by name.
+- [Samplers](samplers.md): the sampler base class and its call, the output,
+  the default sampler of a model, two masked samplers, and the step form with
+  its generic loop.
+- [Objectives](objectives.md): the objective base class and the objectives of
+  MDLM, D3PM, score entropy and block diffusion.

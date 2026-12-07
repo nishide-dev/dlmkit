@@ -45,7 +45,7 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 ## Release procedure
 
 1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`.
-2. Rename `unreleased.md` to `v<version>.md`, and rewrite its first paragraph to describe that version. Add a row to the index above, and recreate `unreleased.md` in the starting form above.
+2. Rename `unreleased.md` to `v<version>.md`, and rewrite its first paragraph to describe that version. Add a row to the index above and an entry for the note to `nav` in `zensical.toml` (the documentation site; `tests/test_docs_site.py` checks that every note is listed), and recreate `unreleased.md` in the starting form above.
 3. Pass the pre-commit check (the command in `CLAUDE.md`), open a PR, and merge it into `main` with a merge commit.
 4. Put an annotated tag on the merge commit on `main`, and push it. Replace `0.1.0` in the following example with the version being released.
 

@@ -779,8 +779,13 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 sampler anew on each call. A configuration or a registered
                 name is not taken: build the sampler with
                 ``Sampler.from_config``.
-            batch_size, seq_len, prompt_ids, prompt_mask, attention_mask,
-                generator, device: Passed to ``sampler.sample``.
+            batch_size: Passed to ``sampler.sample``.
+            seq_len: Passed to ``sampler.sample``.
+            prompt_ids: Passed to ``sampler.sample``.
+            prompt_mask: Passed to ``sampler.sample``.
+            attention_mask: Passed to ``sampler.sample``.
+            generator: Passed to ``sampler.sample``.
+            device: Passed to ``sampler.sample``.
 
         Returns:
             The sampler's output (:class:`dlmkit.samplers.SamplerOutput`).

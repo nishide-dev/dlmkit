@@ -782,6 +782,10 @@ under `docs/` are in Japanese.
   implementations
 - [docs/releases/](docs/releases/README.md): release notes and the release procedure
 
+The same documents, with an API reference generated from the docstrings, are
+built into a site that each push to `main` deploys to
+https://nishide-dev.github.io/dlmkit/.
+
 ## Development
 
 DLMKit is developed with [uv](https://docs.astral.sh/uv/):
@@ -803,6 +807,27 @@ The DDP test starts two processes; `-m "not ddp"` deselects it.
 `bash scripts/check_wheel.sh` builds the wheel, installs it without extras into a
 fresh environment and imports it (`--python 3.15` for another Python, `--lowest`
 for the lower bounds of the required dependencies).
+
+The documentation site (https://nishide-dev.github.io/dlmkit/) is built with
+[Zensical](https://zensical.org/) from the documents under `docs/` and the
+docstrings, with the settings in `zensical.toml` and the dependency group
+`docs`. `zensical serve` previews it at http://localhost:8000 and rebuilds it
+on changes; `zensical build` writes the static site to `site/` and fails on
+broken links, missing anchors and API references that do not resolve (strict
+mode). CI builds it for every pull request and publishes it from `main`.
+
+```bash
+uv run --only-group docs zensical serve
+uv run --only-group docs zensical build --clean
+```
+
+The CI job `deploy` publishes the site only from the run of the commit that is
+the head of `main` when the job starts; a run of an older commit publishes
+nothing. If the head's run fails or is cancelled (or cannot read the head of
+`main`), the site stays at an older commit until that run is re-run, on GitHub or
+with `gh`: a failed run by re-running its failed jobs
+(`gh run rerun <run id> --failed`), a cancelled run by re-running the whole
+run (`gh run rerun <run id>`).
 
 ## License
 

@@ -1,0 +1,122 @@
+# The documentation site, built with Zensical from the documents under docs/.
+# Build and preview locally: README.md, "Development".
+
+[project]
+site_name = "DLMKit"
+site_description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
+site_url = "https://nishide-dev.github.io/dlmkit/"
+repo_url = "https://github.com/nishide-dev/dlmkit"
+repo_name = "nishide-dev/dlmkit"
+copyright = "DLMKit is licensed under Apache-2.0."
+docs_dir = "docs"
+site_dir = "site"
+# Warnings (broken links and anchors, unresolved API references) fail the
+# build.
+strict = true
+# The Japanese README sits beside the documents for GitHub; the site is
+# English only.
+exclude_docs = """
+/README-ja.md
+"""
+extra_css = ["stylesheets/extra.css"]
+
+# Every page is listed here; a release note added to docs/releases/ needs an
+# entry (tests/test_docs_site.py checks that every document is listed).
+nav = [
+  { "Home" = "index.md" },
+  { "Architecture" = "architecture.md" },
+  { "Mathematics" = "discrete-diffusion.md" },
+  { "Validation" = "validation.md" },
+  { "Licensing" = "licensing.md" },
+  { "API reference" = [
+    "api/index.md",
+    { "Models" = "api/models.md" },
+    { "Samplers" = "api/samplers.md" },
+    { "Objectives" = "api/objectives.md" },
+  ] },
+  { "Releases" = [
+    "releases/README.md",
+    { "Unreleased" = "releases/unreleased.md" },
+    { "0.2.1" = "releases/v0.2.1.md" },
+    { "0.2.0" = "releases/v0.2.0.md" },
+    { "0.1.4" = "releases/v0.1.4.md" },
+    { "0.1.3" = "releases/v0.1.3.md" },
+    { "0.1.2" = "releases/v0.1.2.md" },
+    { "0.1.1" = "releases/v0.1.1.md" },
+    { "0.1.0" = "releases/v0.1.0.md" },
+  ] },
+]
+
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+font.text = "Geist"
+font.code = "Geist Mono"
+
+# Light and dark schemes, following the system preference first; the colours
+# themselves are set in stylesheets/extra.css.
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+# The documents are written for GitHub's renderer as well: only extensions
+# whose syntax means the same there (or cannot occur by accident in prose and
+# formulas) are enabled. The formulas are Unicode text in code spans and code
+# blocks, so no math extension is needed.
+[project.markdown_extensions]
+tables = {}
+footnotes = {}
+admonition = {}
+toc.permalink = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tasklist = {}
+pymdownx.magiclink = {}
+pymdownx.tilde.subscript = false
+# A nested list indented by two spaces, as GitHub accepts it (Python-Markdown
+# alone needs four).
+mdx_truly_sane_lists.nested_indent = 2
+
+# The API reference, from the docstrings (Google style) of the source tree.
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+members_order = "source"
+filters = ["!^_"]
+heading_level = 2
+show_root_heading = true
+show_root_full_path = false
+show_source = false
+show_signature_annotations = true
+separate_signature = true
+show_symbol_type_heading = true
+show_symbol_type_toc = true
