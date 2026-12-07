@@ -6,9 +6,9 @@ model with ``DiffusionLanguageModel(config)`` (random weights, nothing downloade
 or load published weights with ``DiffusionLanguageModel.from_pretrained``,
 :func:`dlmkit.models.load_published` or :func:`dlmkit.models.convert_checkpoint`.
 With no arguments, MDLM, SEDD and ELF give the structure of the method's
-published OpenWebText weights and the training configuration of the earlier
-implementation's presets (which approximate the papers' setups, checked
-against them); LLaDA, Dream and Nemotron-Labs-Diffusion give the structure of
+published OpenWebText weights and the training configuration of the recorded
+reference outputs (which approximates the papers' setups, checked against
+them); LLaDA, Dream and Nemotron-Labs-Diffusion give the structure of
 the published models and the masked-diffusion loss of fine-tuning. One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any

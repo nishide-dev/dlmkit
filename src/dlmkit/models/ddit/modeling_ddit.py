@@ -40,8 +40,8 @@ Specification (H = hidden size, C = condition width, d = H / heads):
 
 The network computes in the dtype of its parameters; the time features, the
 norms and the rotation are computed in float32 and rounded to it. With
-float32 parameters this is the computation of the earlier implementation,
-bit for bit.
+float32 parameters this is the computation of the recorded reference
+outputs, bit for bit.
 """
 
 import math
