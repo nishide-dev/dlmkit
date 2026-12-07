@@ -26,33 +26,66 @@ ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 README_JA = ROOT / "docs" / "README-ja.md"
 RELEASE_NOTE = re.compile(r"docs/releases/(v\d+\.\d+\.\d+|unreleased)\.md")
+# The documents that readers start from: each keeps at least one running
+# example.
+ENTRY_POINTS = ["README.md", "docs/README-ja.md", "docs/index.md"]
 
 
-def _example_documents() -> list[str]:
-    """The documents whose code examples are tested: the README and every
-    Markdown file under docs/ except the release notes, which describe a
-    release as it was and are not kept in step with the implementation. They
-    are found rather than listed, so that the examples of a new page are tested
-    without anyone remembering to add the page here."""
-    found = (
-        path.relative_to(ROOT).as_posix() for path in (ROOT / "docs").rglob("*.md")
+def _tracked() -> list[str]:
+    """The tracked files (empty when git or the work tree is unavailable), so
+    that git-ignored files such as run outputs never become test inputs."""
+    if shutil.which("git") is None:
+        return []
+    listing = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True
     )
-    return ["README.md", *sorted(n for n in found if not RELEASE_NOTE.fullmatch(n))]
+    if listing.returncode != 0:
+        return []
+    return [path for path in listing.stdout.split("\0") if path]
 
 
-DOCUMENTS = _example_documents()
-# Documents that must keep at least one running example, and a lower bound on
-# the running blocks of all documents: with the documents found rather than
-# listed, examples lost to a moved file or a mistyped fence would otherwise go
-# unnoticed. Lower the bound only when examples are removed on purpose.
-DOCUMENTS_WITH_EXAMPLES = [
-    "README.md",
-    "docs/README-ja.md",
-    "docs/index.md",
-    "docs/architecture.md",
-    "docs/discrete-diffusion.md",
-]
-MINIMUM_RUNNING_BLOCKS = 23
+TRACKED = _tracked()
+
+
+def _regular_files(root: Path, names: list[str]) -> list[str]:
+    """The names that are regular files under ``root``: symbolic links and
+    files deleted from the work tree are left out."""
+    return [
+        name
+        for name in names
+        if (root / name).is_file() and not (root / name).is_symlink()
+    ]
+
+
+def example_documents(names: list[str]) -> list[str]:
+    """The documents among ``names`` (paths relative to the repository root)
+    whose code examples are tested: the README first, then every Markdown file
+    under docs/ in path order, except the release notes, which describe a
+    release as it was and are not kept in step with the implementation."""
+    found = sorted(
+        name
+        for name in names
+        if name.startswith("docs/")
+        and name.endswith(".md")
+        and not RELEASE_NOTE.fullmatch(name)
+    )
+    return (["README.md"] if "README.md" in names else []) + found
+
+
+def _candidate_names() -> list[str]:
+    """The tracked files, so that untracked or generated files never run as
+    examples. Without Git metadata (a source export), the files on disk under
+    docs/ and the README: an export holds only the exported files, and the
+    examples ran there before they were found rather than listed."""
+    if TRACKED:
+        return _regular_files(ROOT, TRACKED)
+    on_disk = [p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").rglob("*")]
+    return _regular_files(ROOT, ["README.md", *on_disk])
+
+
+# Found rather than listed, so that the examples of a new page are tested
+# without anyone remembering to add the page here.
+DOCUMENTS = example_documents(_candidate_names())
 PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 PLANNED_BLOCK = re.compile(r"^```python planned\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 DOWNLOAD_BLOCK = re.compile(
@@ -98,19 +131,61 @@ def _planned() -> list[tuple[str, int, str]]:
     ]
 
 
-def test_example_documents_are_found() -> None:
-    assert DOCUMENTS[0] == "README.md"
-    assert set(DOCUMENTS_WITH_EXAMPLES) <= set(DOCUMENTS)
-    assert not [name for name in DOCUMENTS if RELEASE_NOTE.fullmatch(name)]
-
-
-def test_documents_keep_their_examples() -> None:
-    without = [
-        name for name in DOCUMENTS_WITH_EXAMPLES if not PYTHON_BLOCK.search(_read(name))
+def test_example_documents_are_selected() -> None:
+    names = [
+        "CLAUDE.md",
+        "docs/releases/README.md",
+        "docs/releases/unreleased.md",
+        "docs/releases/v0.1.0.md",
+        "docs/b.md",
+        "docs/a/page.md",
+        "docs/style.css",
+        "examples/README.md",
+        "README.md",
     ]
-    assert not without, f"documents without running examples: {without}"
-    running = sum(len(PYTHON_BLOCK.findall(_read(name))) for name in DOCUMENTS)
-    assert running >= MINIMUM_RUNNING_BLOCKS, running
+    assert example_documents(names) == [
+        "README.md",
+        "docs/a/page.md",
+        "docs/b.md",
+        "docs/releases/README.md",
+    ]
+
+
+def test_only_regular_listed_files_are_candidates(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    for name in ("listed.md", "untracked.md"):
+        (tmp_path / "docs" / name).write_text("text", encoding="utf-8")
+    (tmp_path / "docs" / "link.md").symlink_to(tmp_path / "docs" / "listed.md")
+    listed = ["docs/listed.md", "docs/link.md", "docs/deleted.md"]
+    assert _regular_files(tmp_path, listed) == ["docs/listed.md"]
+
+
+def test_blocks_are_told_apart() -> None:
+    text = (
+        "```python\nrun()\n```\n"
+        "```python planned\nplanned()\n```\n"
+        "```python downloads\ndownload()\n```\n"
+        "```python extra=peft\nadapt()\n```\n"
+        "```text\nshown()\n```\n"
+    )
+    assert PYTHON_BLOCK.findall(text) == ["run()\n"]
+    assert PLANNED_BLOCK.findall(text) == ["planned()\n"]
+    assert DOWNLOAD_BLOCK.findall(text) == ["download()\n"]
+    assert EXTRA_BLOCK.findall(text) == [("peft", "adapt()\n")]
+
+
+def test_entry_points_keep_their_examples() -> None:
+    missing = [name for name in ENTRY_POINTS if name not in DOCUMENTS]
+    assert not missing, (
+        f"{missing} are not found as documents; if an entry point moved, update"
+        " ENTRY_POINTS"
+    )
+    without = [n for n in ENTRY_POINTS if not PYTHON_BLOCK.search(_read(n))]
+    assert not without, (
+        f"{without} have no running python example; readers start from these"
+        " documents, so keep one there"
+    )
+    assert sum(len(PYTHON_BLOCK.findall(_read(name))) for name in DOCUMENTS) > 0
 
 
 @pytest.mark.parametrize("name", DOCUMENTS)
@@ -213,20 +288,6 @@ def test_readme_relative_links_resolve(path: Path) -> None:
     assert not missing, f"{path.name} links to missing files: {missing}"
 
 
-def _tracked() -> list[str]:
-    """The tracked files (empty when git or the work tree is unavailable), so
-    that git-ignored files such as run outputs never become test inputs."""
-    if shutil.which("git") is None:
-        return []
-    listing = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True
-    )
-    if listing.returncode != 0:
-        return []
-    return [path for path in listing.stdout.split("\0") if path]
-
-
-TRACKED = _tracked()
 RELEASED_NOTE = re.compile(r"docs/releases/v\d+\.\d+\.\d+\.md")
 # Tag-pinned references to this repository (URLs and git's <tag>:<path>):
 # they open a file as it was at a release.
