@@ -2,4 +2,4 @@ Changes on `main` since DLMKit 0.2.1 that no release contains yet. At the next r
 
 ## Added
 
-- The documentation is published as a site, https://nishide-dev.github.io/dlmkit/, built with Zensical from the documents under `docs/` and rebuilt from `main` on every push: the architecture, the mathematics of discrete diffusion, validation, licensing, the release notes, and an API reference generated from the docstrings (the composed model with `generate`, the samplers' entry points and the objectives). The Japanese README stays in the repository only.
+- A documentation site, built with Zensical from the documents under `docs/` and deployed to https://nishide-dev.github.io/dlmkit/ on each push to `main`: the architecture, the mathematics of discrete diffusion, validation, licensing, the release notes, and an API reference generated from the docstrings (the composed model with `generate`, the samplers' entry points and the objectives). The Japanese README stays in the repository only.

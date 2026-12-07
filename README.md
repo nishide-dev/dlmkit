@@ -783,7 +783,8 @@ under `docs/` are in Japanese.
 - [docs/releases/](docs/releases/README.md): release notes and the release procedure
 
 The same documents, with an API reference generated from the docstrings, are
-published at https://nishide-dev.github.io/dlmkit/.
+built into a site that each push to `main` deploys to
+https://nishide-dev.github.io/dlmkit/.
 
 ## Development
 
