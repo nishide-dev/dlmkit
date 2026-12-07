@@ -590,7 +590,7 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 - [licensing.md](licensing.md): ライセンス、DLMKit が読める重みとデータのライセンス、参考実装の扱い(英語)
 - [releases/](releases/README.md): リリースノートとリリースの手順
 
-リリースノートを除く同じ文書は、docstring から作った API リファレンスとともにサイトになり、`main` への push のたびに https://nishide-dev.github.io/dlmkit/ に公開される(英語)。
+`docs/releases/`(リリースノートとリリースの手順。GitHub にだけ置く)を除く同じ文書は、docstring から作った API リファレンスとともにサイトになり、`main` への push のたびに https://nishide-dev.github.io/dlmkit/ に公開される(英語)。
 
 ## 開発
 

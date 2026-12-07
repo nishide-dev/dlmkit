@@ -25,7 +25,7 @@ To add a third kind, put a base class derived from `Task` (with its own `kind` a
 
 Tasks are registered by name (`@register_task("name")`, `task_class`, `make_task(name, **arguments)`, `registered_tasks()`). The component registry ([Registry](../registry.md)) was not used, because tasks have arguments that are not JSON values, such as sequences of examples and scorers (models with weights). The registration contract is the same as the component registry's (["Registration contract"](../registry.md#registration-contract-components-and-tasks)). User tasks can be looked up after the module that registers them has been imported.
 
-There are six built-in tasks, and each is tied to a named convention in the literature (the sections below, [Likelihood bound](likelihood-bound.md) and [Benchmarks](benchmarks.md)).
+There are six built-in tasks, and each is tied to a named convention in the literature ([Likelihood bound](likelihood-bound.md) and [Benchmarks](benchmarks.md)).
 
 | Task | Kind | Registered name | Examples | Metrics |
 |---|---|---|---|---|

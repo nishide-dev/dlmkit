@@ -785,8 +785,9 @@ this README.
   implementations
 - [docs/releases/](docs/releases/README.md): release notes and the release procedure
 
-The same documents, except the release notes, with an API reference generated
-from the docstrings, are built into a site that each push to `main` deploys to
+The same documents, except `docs/releases/` (the release notes and the release
+procedure, which stay on GitHub), with an API reference generated from the
+docstrings, are built into a site that each push to `main` deploys to
 https://nishide-dev.github.io/dlmkit/.
 
 ## Development

@@ -134,6 +134,92 @@ def test_every_code_block_of_the_site_renders_as_code() -> None:
     assert not rejected, f"fences the site renders as prose: {rejected}"
 
 
+# The anchors of every heading of the former single design document
+# (docs/architecture.md, which was split into the concept and model pages),
+# sorted: each needs a redirect, since links to them may be anywhere.
+FORMER_DESIGN_ANCHORS = [
+    "1-goals-and-non-goals",
+    "10-agreement-with-the-earlier-implementations-outputs",
+    "11-correspondence-with-the-ecosystem",
+    "2-components",
+    "3-model-structure",
+    "4-samplers",
+    "5-ports-of-published-models",
+    "6-data",
+    "7-evaluation",
+    "8-training-and-integrations",
+    "9-dependency-rules",
+    "adding-a-port",
+    "agreement-with-the-earlier-implementation",
+    "agreement-with-the-publishers-networks",
+    "attention-structure-position-ids-and-a-time-per-position",
+    "batches-and-the-collator",
+    "bd3-lms",
+    "block-diffusion-bd3-lms",
+    "built-in-samplers",
+    "calling-a-network",
+    "calling-convention",
+    "code-infilling",
+    "comparison-rules",
+    "configuration",
+    "countdown",
+    "dependence-on-transformers-internals",
+    "design",
+    "device_map-and-quantization",
+    "dtypes",
+    "generation",
+    "lightning-extra-lightning",
+    "likelihood-bound",
+    "loading",
+    "loading-the-earlier-implementations-weights-and-published-weights",
+    "metrics",
+    "modelgenerate",
+    "names-for-lengths-and-prompts",
+    "nemotron-labs-diffusion-network-only",
+    "not-verified",
+    "objectives-and-transformers-loss",
+    "one-generator",
+    "packing-per-method",
+    "padding",
+    "parameterizations-and-prediction_type",
+    "peft",
+    "peft-quantization-device_map",
+    "prediction-and-loss",
+    "presets",
+    "presets-and-the-training-objective",
+    "processes-and-diffusers-add_noise-and-step",
+    "prompts",
+    "published-models-that-share-a-network",
+    "randomness",
+    "randomness-rules",
+    "reading-a-publishers-checkpoint-with-from_pretrained",
+    "registration-and-the-default-sampler",
+    "registration-contract-components-and-tasks",
+    "registry",
+    "running-and-records",
+    "sampling",
+    "saving-and-loading",
+    "scorer",
+    "sudoku",
+    "swapping",
+    "tasks",
+    "the-arguments-of-the-llada-and-dream-samplers",
+    "the-diffusers-bridge-extra-diffusers",
+    "the-lm-evaluation-harness-exit-extra-lm-eval",
+    "the-registration-format-_class_name-and-_target_",
+    "the-shape-of-a-time",
+    "the-step-form-protocol",
+    "time-and-diffusers-integer-timestep",
+    "time-sampler-and-sampler",
+    "training-utilities-and-their-namesakes-in-lightning-and-torch",
+    "what-a-port-is",
+    "what-an-objective-requires-of-the-model",
+    "why-build-on-the-hugging-face-ecosystem",
+    "why-components-are-nnmodules",
+    "why-the-collator-is-in-dlmkitdata",
+]
+
+
 def _redirects() -> dict[str, str]:
     return _config()["plugins"]["redirects"]["redirect_maps"]
 
@@ -145,9 +231,12 @@ def test_the_former_design_document_redirects() -> None:
     redirects = _redirects()
     assert not (DOCS / "architecture.md").exists()
     assert redirects["architecture.md"] == "concepts/index.md"
-    anchors = [s for s in redirects if s.startswith("architecture.md#")]
-    assert len(anchors) == 79
-    assert "architecture.md#5-ports-of-published-models" in anchors
+    anchors = sorted(
+        s.removeprefix("architecture.md#")
+        for s in redirects
+        if s.startswith("architecture.md#")
+    )
+    assert anchors == FORMER_DESIGN_ANCHORS
 
 
 def test_redirects_lead_to_existing_pages_and_anchors() -> None:
