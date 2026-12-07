@@ -54,6 +54,11 @@
   --dlm-code-special: #5c4314;
   --dlm-code-operator: #565d73;
   --dlm-code-comment: #655e46;
+  /* Inserted and deleted lines of a diff: a blue-green and a sand tint,
+     which stay apart for common colour-vision deficiencies too;
+     the lines also keep their + and - signs. */
+  --dlm-code-ins: #d3e2e0;
+  --dlm-code-del: #f1d9bf;
 }
 
 [data-md-color-scheme="slate"] {
@@ -76,6 +81,8 @@
   --dlm-code-special: #e8d49c;
   --dlm-code-operator: #b3c0c9;
   --dlm-code-comment: #c6bea3;
+  --dlm-code-ins: #304c5a;
+  --dlm-code-del: #56453b;
 }
 
 [data-md-color-scheme="default"],
@@ -126,6 +133,8 @@
   --md-code-hl-comment-color: var(--dlm-code-comment);
   --md-code-hl-generic-color: var(--dlm-code-operator);
   --md-code-hl-variable-color: var(--dlm-fg);
+  --md-typeset-ins-color: var(--dlm-code-ins);
+  --md-typeset-del-color: var(--dlm-code-del);
 
   --md-admonition-fg-color: var(--dlm-fg);
   --md-admonition-bg-color: var(--dlm-surface);
@@ -173,6 +182,16 @@ body {
   margin: 0 -0.25em;
   color: inherit;
   text-decoration: none;
+}
+
+/* Once the page is scrolled, the theme fades the site name out (opacity and
+   pointer-events) and shows the page title in its place. The link is then
+   hidden as well, so that it leaves the tab order and the accessibility
+   tree. The delay matches the theme's fade, which stays visible; scrolling
+   back shows the link at once. */
+.md-header__title--active a.dlm-home {
+  visibility: hidden;
+  transition: visibility 0s linear 0.15s;
 }
 
 .md-nav .md-nav__title[for="__drawer"] {
@@ -292,6 +311,37 @@ body {
 .md-typeset .highlight .cs,
 .md-typeset .highlight .sd {
   font-style: italic;
+}
+
+/* Pygments classes that the theme leaves uncoloured: magic names such as
+   __init__ as functions, string affixes (the f of an f-string, the b of a
+   byte string), delimiters and date literals as strings, escapes as
+   special tokens, punctuation markers as punctuation, and strong emphasis
+   in the generic colour. Errors (.err), names without a kind of their own
+   (.nx, .py, .vm), whitespace, other text and generic text keep the text
+   colour, without a box. */
+.md-typeset .highlight .fm {
+  color: var(--md-code-hl-function-color);
+}
+
+.md-typeset .highlight .sa,
+.md-typeset .highlight .dl,
+.md-typeset .highlight .ld {
+  color: var(--md-code-hl-string-color);
+}
+
+.md-typeset .highlight .esc {
+  color: var(--md-code-hl-special-color);
+}
+
+.md-typeset .highlight .pm {
+  color: var(--md-code-hl-punctuation-color);
+}
+
+.md-typeset .highlight .ges {
+  color: var(--md-code-hl-generic-color);
+  font-style: italic;
+  font-weight: bold;
 }
 
 .md-typeset table:not([class]) {
