@@ -14,6 +14,9 @@ dist/
 .coverage.*
 htmlcov/
 
+# The documentation site built by Zensical (zensical.toml)
+/site/
+
 # Data and run outputs
 /data/
 /outputs/

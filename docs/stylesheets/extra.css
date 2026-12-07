@@ -1,0 +1,258 @@
+/*
+ * The site's colours, fonts and shapes, on top of the theme's CSS variables.
+ * Two schemes: light ("default") and dark ("slate"). Navy, cream, sand and
+ * slate are the base colours; surfaces are separated by rules, not shadows.
+ */
+
+/* The fallback for Japanese text. Google Fonts serves it in unicode-range
+   slices, so a browser downloads only the slices a page uses. */
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap");
+
+:root {
+  --dlm-navy: #30364f;
+  --dlm-cream: #f0f0db;
+  --dlm-sand: #e1d9bc;
+  --dlm-slate: #acbac4;
+
+  /* The theme sets the root font size to 125% (and more on wide screens), so
+     the radius is given in pixels: 0.3125rem of a 16px root. */
+  --dlm-radius: 5px;
+
+  /* Code keeps the theme's monospaced fallbacks right after Geist Mono:
+     Geist Mono has no Greek letters, which the formulas in code use, and a
+     proportional fallback would break the alignment of code blocks. */
+  --md-text-font: "Geist", "Noto Sans JP";
+  --md-code-font: "Geist Mono";
+}
+
+[data-md-color-scheme="default"] {
+  --dlm-bg: #f8f8ee;
+  --dlm-surface: #fbfbf3;
+  --dlm-muted: #efeddd;
+  --dlm-muted-fg: #4e566b;
+  --dlm-rule: #d6cba8;
+  --dlm-border: #989a9b;
+  --dlm-fg: var(--dlm-navy);
+  --dlm-accent: var(--dlm-navy);
+  --dlm-on-accent: var(--dlm-cream);
+
+  /* Syntax highlighting, kept quiet: names and keywords in the text colour,
+     literals in a dark sand, comments and punctuation muted. */
+  --dlm-code-literal: #6b5a2b;
+}
+
+[data-md-color-scheme="slate"] {
+  --dlm-bg: var(--dlm-navy);
+  --dlm-surface: #383f58;
+  --dlm-muted: #3a4159;
+  --dlm-muted-fg: var(--dlm-slate);
+  --dlm-rule: #4a5270;
+  --dlm-border: #707482;
+  --dlm-fg: var(--dlm-cream);
+  --dlm-accent: var(--dlm-sand);
+  --dlm-on-accent: var(--dlm-navy);
+
+  --dlm-code-literal: var(--dlm-sand);
+}
+
+[data-md-color-scheme="default"],
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: var(--dlm-bg);
+  --md-default-bg-color--light: var(--dlm-bg);
+  --md-default-bg-color--lighter: var(--dlm-bg);
+  --md-default-bg-color--lightest: var(--dlm-bg);
+  --md-default-fg-color: var(--dlm-fg);
+  --md-default-fg-color--light: var(--dlm-muted-fg);
+  --md-default-fg-color--lighter: var(--dlm-border);
+  --md-default-fg-color--lightest: var(--dlm-rule);
+
+  --md-primary-fg-color: var(--dlm-accent);
+  --md-primary-fg-color--light: var(--dlm-accent);
+  --md-primary-fg-color--dark: var(--dlm-accent);
+  --md-primary-bg-color: var(--dlm-on-accent);
+  --md-primary-bg-color--light: var(--dlm-on-accent);
+  --md-accent-fg-color: var(--dlm-accent);
+  --md-accent-fg-color--transparent: var(--dlm-muted);
+  --md-accent-bg-color: var(--dlm-on-accent);
+  --md-accent-bg-color--light: var(--dlm-on-accent);
+
+  --md-typeset-color: var(--dlm-fg);
+  --md-typeset-a-color: var(--dlm-accent);
+  --md-typeset-table-color: var(--dlm-rule);
+  --md-typeset-table-color--light: var(--dlm-muted);
+  --md-typeset-kbd-color: var(--dlm-surface);
+  --md-typeset-kbd-accent-color: var(--dlm-surface);
+  --md-typeset-kbd-border-color: var(--dlm-border);
+  --md-typeset-mark-color: var(--dlm-muted);
+
+  --md-code-fg-color: var(--dlm-fg);
+  --md-code-bg-color: var(--dlm-muted);
+  --md-code-bg-color--light: var(--dlm-muted);
+  --md-code-bg-color--lighter: var(--dlm-muted);
+  --md-code-hl-color: var(--dlm-border);
+  --md-code-hl-color--light: var(--dlm-rule);
+  --md-code-hl-name-color: var(--dlm-fg);
+  --md-code-hl-keyword-color: var(--dlm-fg);
+  --md-code-hl-function-color: var(--dlm-fg);
+  --md-code-hl-constant-color: var(--dlm-fg);
+  --md-code-hl-special-color: var(--dlm-fg);
+  --md-code-hl-number-color: var(--dlm-code-literal);
+  --md-code-hl-string-color: var(--dlm-code-literal);
+  --md-code-hl-operator-color: var(--dlm-muted-fg);
+  --md-code-hl-punctuation-color: var(--dlm-muted-fg);
+  --md-code-hl-comment-color: var(--dlm-muted-fg);
+  --md-code-hl-generic-color: var(--dlm-muted-fg);
+  --md-code-hl-variable-color: var(--dlm-fg);
+
+  --md-admonition-fg-color: var(--dlm-fg);
+  --md-admonition-bg-color: var(--dlm-surface);
+  --md-footer-fg-color: var(--dlm-fg);
+  --md-footer-fg-color--light: var(--dlm-muted-fg);
+  --md-footer-fg-color--lighter: var(--dlm-muted-fg);
+  --md-footer-bg-color: var(--dlm-bg);
+  --md-footer-bg-color--dark: var(--dlm-bg);
+
+  --md-shadow-z1: none;
+  --md-shadow-z2: none;
+  --md-shadow-z3: none;
+}
+
+/* The dark scheme draws headings in white by default. */
+[data-md-color-scheme="slate"] .md-header__title,
+[data-md-color-scheme="slate"] .md-typeset h1,
+[data-md-color-scheme="slate"] .md-typeset h2,
+[data-md-color-scheme="slate"] .md-typeset h3,
+[data-md-color-scheme="slate"] .md-typeset h4,
+[data-md-color-scheme="slate"] .md-typeset h5,
+[data-md-color-scheme="slate"] .md-typeset h6 {
+  color: var(--dlm-fg);
+}
+
+body {
+  background-color: var(--dlm-bg);
+}
+
+/* Header and footer: the page background, set off by a rule. */
+.md-header {
+  background-color: var(--dlm-bg);
+  border-bottom: 1px solid var(--dlm-rule);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.md-footer,
+.md-footer-meta {
+  background-color: var(--dlm-bg);
+  border-top: 1px solid var(--dlm-rule);
+}
+
+/* Links: the accent is also the text colour in the light scheme, so links
+   are underlined to stay distinguishable from the text around them. */
+.md-typeset a {
+  text-decoration: underline;
+  text-decoration-color: var(--dlm-border);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.md-typeset a:hover,
+.md-typeset a:focus {
+  color: var(--dlm-accent);
+  text-decoration-color: currentColor;
+}
+
+/* Permalinks and the anchors of headings stay plain. */
+.md-typeset .headerlink,
+.md-typeset h1 a,
+.md-typeset h2 a,
+.md-typeset h3 a,
+.md-typeset h4 a,
+.md-typeset h5 a,
+.md-typeset h6 a {
+  text-decoration: none;
+}
+
+.md-typeset h2 {
+  padding-top: 0.6em;
+  border-top: 1px solid var(--dlm-rule);
+}
+
+/* One radius everywhere. */
+.md-typeset code,
+.md-typeset pre > code,
+.md-typeset kbd,
+.md-typeset .admonition,
+.md-typeset details,
+.md-typeset table:not([class]),
+.md-typeset .tabbed-set,
+.md-nav__link,
+.md-nav__source,
+.md-search__button,
+.md-search__form,
+.md-search__output,
+.md-content__button,
+.md-select__inner,
+.md-clipboard,
+.md-code__nav,
+.md-tooltip,
+.md-tooltip2__inner {
+  border-radius: var(--dlm-radius);
+}
+
+/* Code blocks and tables: a rule around the surface, no shadow. */
+.md-typeset pre > code {
+  border: 1px solid var(--dlm-rule);
+}
+
+.md-typeset table:not([class]) {
+  border: 1px solid var(--dlm-rule);
+}
+
+.md-typeset table:not([class]) th {
+  background-color: var(--dlm-muted);
+}
+
+.md-typeset table:not([class]) td {
+  border-top: 1px solid var(--dlm-rule);
+}
+
+/* Admonitions: the surface colour and a rule, with no coloured tint. */
+.md-typeset .admonition,
+.md-typeset details {
+  background-color: var(--dlm-surface);
+  border: 1px solid var(--dlm-rule);
+  box-shadow: none;
+}
+
+/* The search dialog and the pop-ups of the header. */
+.md-search__output,
+.md-search__scrollwrap,
+.md-select__inner {
+  background-color: var(--dlm-surface);
+}
+
+.md-search__output {
+  border: 1px solid var(--dlm-rule);
+}
+
+/* The API reference: one rule above each object, quiet symbol badges. */
+.md-typeset .doc-object + .doc-object {
+  margin-top: 1.5em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--dlm-rule);
+}
+
+.md-typeset .doc-signature {
+  background-color: var(--dlm-muted);
+}
+
+.md-typeset code.doc-symbol {
+  color: var(--dlm-muted-fg);
+  background-color: transparent;
+}
+
+/* The search button of the header: the muted surface with a rule. */
+.md-search__button {
+  background-color: var(--dlm-muted);
+  border: 1px solid var(--dlm-rule);
+}

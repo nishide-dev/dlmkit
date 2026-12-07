@@ -84,6 +84,14 @@ dev = [
     # Pinned: a new ty release can report new diagnostics.
     "ty==1.1.0",
 ]
+# The documentation site (zensical.toml), pinned: Zensical is before 1.0 and
+# its output and checks change between releases. mdx-truly-sane-lists reads
+# nested lists indented by two spaces, as GitHub does.
+docs = [
+    "mdx-truly-sane-lists==1.3",
+    "mkdocstrings-python==2.0.11",
+    "zensical==0.1.5",
+]
 # Quantized loading with torchao, tested in tests/extras/torchao (not in the
 # default environment: transformers imports torchao, when it is installed,
 # whenever it loads a model, and torchao logs deprecation notices then).
