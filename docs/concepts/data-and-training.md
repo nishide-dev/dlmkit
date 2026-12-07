@@ -1,8 +1,10 @@
 # Data and training
 
+This page covers the data functions and the collator, and how a model is trained: batches, randomness, Lightning, PEFT, `device_map` and quantization. It is for readers who prepare data or set up a training run.
+
 ## Data
 
-Status: implemented (stage 6)
+Status: implemented (since 0.1.0)
 
 DLMKit neither holds nor distributes datasets. Data is referred to by Hub id and revision, and read with `datasets` (extra `datasets`). What the library holds is the preprocessing that is part of a method's definition (tokenisation conventions, how sequences are packed, the special tokens added, lengths), as pure functions, and a collator. Nothing that adds noise is provided (noise is added by the model's objective, with an explicit generator).
 
@@ -38,7 +40,7 @@ The collator (`DiffusionLanguageModelCollator`) is in `dlmkit.data`, and the sam
 
 ## Training and integrations
 
-Status: training, PEFT, `device_map` and quantization are implemented (stage 4). The Diffusers bridge and the exit to `lm-evaluation-harness` are implemented (stage 7)
+Status: training, PEFT, `device_map` and quantization are implemented (since 0.1.0). The Diffusers bridge and the exit to `lm-evaluation-harness` are implemented (since 0.1.0)
 
 Since the loss is inside `forward`, transformers' `Trainer` can be used without subclassing, and the gradients are synchronised under distributed mechanisms such as DDP (which wrap `forward`).
 

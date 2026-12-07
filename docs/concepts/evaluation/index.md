@@ -1,6 +1,8 @@
 # Evaluation
 
-Status: implemented (stage 6). The exit to `lm-evaluation-harness` was implemented in stage 7 ([The lm-evaluation-harness exit (extra `lm-eval`)](../integrations.md#the-lm-evaluation-harness-exit-extra-lm-eval))
+This page describes DLMKit's evaluation: tasks, running them and the records written, the scorer, the metrics and the rules for comparing results. The likelihood bound and the benchmark conventions have pages of their own.
+
+Status: implemented (since 0.1.0). The exit to `lm-evaluation-harness` is implemented too (since 0.1.0; [The lm-evaluation-harness exit (extra `lm-eval`)](../integrations.md#the-lm-evaluation-harness-exit-extra-lm-eval))
 
 DLMKit's evaluation is centred on its own "task" type. It does not follow the types of the evaluation tools for autoregressive language models (`lm-evaluation-harness` and others), because diffusion language models have evaluations that those cannot express: infilling with fixed positions (Sudoku and others), making the generation settings (sampler, number of steps) part of the evaluation's conditions, the trade-off between the number of model calls (NFE) and quality, and metrics specific to diffusion language models, such as generative perplexity under a fixed scorer, entropy and likelihood bounds. `lm-evaluation-harness` is treated as one optional destination (an exit) ([The lm-evaluation-harness exit (extra `lm-eval`)](../integrations.md#the-lm-evaluation-harness-exit-extra-lm-eval); the task type does not follow it).
 

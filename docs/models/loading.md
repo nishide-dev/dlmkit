@@ -1,5 +1,7 @@
 # Loading weights
 
+This page describes the entry points that read weights (DLMKit's own saved models, publishers' checkpoints and the earlier implementation's weights) and how a publisher's checkpoint is recognised and read. It is for anyone who loads a published model.
+
 ## Loading
 
 ```python downloads

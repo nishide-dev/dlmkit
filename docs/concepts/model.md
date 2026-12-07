@@ -1,6 +1,8 @@
 # Model structure
 
-Status: implemented (stage 2)
+This page describes the composed model: its configuration, how it calls a network, prediction and loss, swapping, saving and loading, the presets, and what an objective requires of the model. It is for anyone who builds, trains or extends a model; [Swap one component](../guides/swap-a-component.md) is the step-by-step version of swapping.
+
+Status: implemented (since 0.1.0)
 
 The whole assembly is one model, `DiffusionLanguageModel` (a `PreTrainedModel`). Its configuration is one `config.json` (`DiffusionLanguageModelConfig`), and the loss is computed inside `forward`.
 

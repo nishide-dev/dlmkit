@@ -1,6 +1,8 @@
 # Ports of published models
 
-Status: implemented (stage 5: the networks, the composed models, loading, logits that match the publishers' networks, and generation that matches the publishers' generation routines token for token). The published MDLM, SEDD and ELF-B weights validated in the earlier implementation are read with `load_published` of [Loading the earlier implementation's weights and published weights](loading.md#loading-the-earlier-implementations-weights-and-published-weights)
+This section is about published diffusion language models, which DLMKit reads with its own ports of their networks. This page says what a port is and which published models share a network; the other pages of the section cover loading, each family of models, and adding a port.
+
+Status: implemented (since 0.1.0: the networks, the composed models, loading, logits that match the publishers' networks, and generation that matches the publishers' generation routines token for token). The published MDLM, SEDD and ELF-B weights validated in the earlier implementation are read with `load_published` of [Loading the earlier implementation's weights and published weights](loading.md#loading-the-earlier-implementations-weights-and-published-weights)
 
 ## What a port is
 

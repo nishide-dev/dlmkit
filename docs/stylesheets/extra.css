@@ -390,6 +390,12 @@ body {
   border-top: 1px solid var(--dlm-rule);
 }
 
+/* The first object of an API page is wrapped in its own block, so the rule
+   for a heading right after the page title does not reach its heading. */
+.md-typeset h1 + .doc-object > .doc-heading:first-child {
+  margin-top: 0;
+}
+
 .md-typeset .doc-signature {
   background-color: var(--dlm-muted);
 }

@@ -1,6 +1,6 @@
 # Design
 
-This document describes the design DLMKit aims for. The start of each section states its implementation status. A section marked "not implemented" is a commitment about what is to be built, and it may change when it is built. DLMKit grew out of an earlier internal prototype.
+The Concepts pages describe the design DLMKit aims for and the reasons behind it: the components and how they combine, the composed model, the registry, attention structure and time, samplers, block diffusion, data and training, evaluation, the integrations, and the rules on dtypes and dependencies. Most sections begin with a status line that states how much of the section is implemented, naming the release where one applies. A section marked "not implemented" is a commitment about what is to be built, and it may change when it is built. The ports of published models (loading their weights, and the details of each model) are under [Models](../models/index.md). DLMKit grew out of an earlier internal prototype.
 
 ## Goals and non-goals
 
@@ -21,7 +21,7 @@ Published diffusion language models (LLaDA, Dream and others) are all distribute
 
 ## Components
 
-Status: implemented (the mathematics, processes, schedules, parameterizations, objectives and the registry in stage 1, networks and representations in stage 2, the networks of the ports of published models in stage 5)
+Status: implemented (since 0.1.0: the mathematics, processes, schedules, parameterizations, objectives and the registry, networks and representations, and the networks of the ports of published models)
 
 A method is expressed as a combination of the following components. The emphasis is on changing part of a method by swapping just one component.
 

@@ -1,5 +1,7 @@
 # BD3-LMs
 
+This page covers reading the published BD3-LM checkpoints: the repositories, the settings of the method stored in them, the tokenizer and the comparison with the publishers' network. It is for anyone who loads or fine-tunes these checkpoints.
+
 Status: implemented (0.2.0): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case, and the four are marked output-validated (`docs/validation.md`).
 
 The publishers' repositories `kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16` and `_size1024-pretrain` hold a `config.json` with `model_type` `"bd3lm"` and `architectures` `["BD3LM"]`, the network code (not run by DLMKit) and one `model.safetensors` in float32 (about 170 million parameters). Their network is the DiT of MDLM without time conditioning, so the format lives with DDiT (`dlmkit/models/ddit/published.py`) and reads it into `DDiTModel`; the method is `bd3lm_config` (["Block diffusion (BD3-LMs)"](../concepts/block-diffusion.md)).

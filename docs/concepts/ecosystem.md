@@ -1,5 +1,7 @@
 # Correspondence with the ecosystem
 
+This page is for readers who know transformers, Diffusers, Lightning or torch and want to know how DLMKit's names and forms relate to theirs.
+
 Status: explanation (nothing new is built)
 
 DLMKit's names and forms are set beside the nearest ones in transformers, Diffusers, Lightning and torch. This is written so that users do not confuse things that work similarly but have different forms, or that have the same name but different meanings. The correspondence was checked against the sources of transformers 5.26, Diffusers 0.43, Lightning 2.6 and torch 2.15.

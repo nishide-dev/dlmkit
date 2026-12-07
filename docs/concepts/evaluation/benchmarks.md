@@ -1,5 +1,7 @@
 # Benchmarks
 
+This page sets out the conventions behind DLMKit's Sudoku, Countdown and code-infilling tasks and how they relate to those in the literature, so that numbers are compared only with numbers of the same convention.
+
 ## Sudoku
 
 Sudoku in the literature on diffusion language models has at least four conventions, which differ in board size, input form and metric. Numbers under different conventions cannot be compared. DLMKit's `sudoku_infilling` and `sudoku_4x4_prompted` each correspond to one convention in the table below. Neither is "the Sudoku benchmark of the literature" itself, and this table decides which convention's numbers each can be compared with.

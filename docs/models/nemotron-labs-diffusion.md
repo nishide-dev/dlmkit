@@ -1,5 +1,7 @@
 # Nemotron-Labs-Diffusion (network only)
 
+This page covers the port of Nemotron-Labs-Diffusion's network in its diffusion and autoregressive modes, and how the port differs from the publisher's code.
+
 Status: the network, the composed model, loading, loading in the autoregressive mode, and logits that match the publisher's network for 8B Instruct. There is no publisher generation routine (below).
 
 Nemotron-Labs-Diffusion (NVIDIA, 2026; technical report "Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding") is a Ministral 3 network trained further with an autoregressive (AR) loss and a blockwise diffusion loss. The same weights run both as AR (causal attention) and as diffusion (bidirectional attention), only by changing the direction of attention. The publisher's code switches the direction with an attribute of each attention layer.

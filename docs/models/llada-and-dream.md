@@ -1,5 +1,7 @@
 # LLaDA and Dream
 
+This page covers the LLaDA and Dream ports: their presets and training objective, the agreement with the publishers' networks, PEFT and quantization, and how their samplers reproduce the publishers' generation routines. It is for anyone who fine-tunes or generates with these models.
+
 ## Presets and the training objective
 
 `llada_config()` and `dream_config()` return a `DiffusionLanguageModelConfig` in the shape of the published model. The process, the parameterization and the objective are the same for both.
@@ -42,7 +44,7 @@ The properties that need no weights are CI tests on small random configurations 
 
 ## PEFT, quantization, `device_map`
 
-Like the other networks, the ports call their layers as modules (`test_every_layer_is_called_as_a_module`), have `get_input_embeddings`, and their `_no_split_modules` (`LLaDADecoderLayer`, `Qwen2DecoderLayer`) reach the composed model. LLaDA also supports gradient checkpointing. The general checks were done in stage 4. Here it was checked by hand, with the real weights, that one training step of LoRA (`q_proj`, `v_proj`) on 4-bit quantization (bitsandbytes NF4) works (the results are in `docs/validation.md`). transformers 5.26 fetches Hub kernels (`kernels`) for bitsandbytes quantization, so pass `use_kernels=False` offline. For LLaDA-8B-Instruct, LoRA on 4 bits was trained at real size (4 × 4 Sudoku, 50 minutes on one GPU), and it was also checked that saving the adapter and reading it back onto a freshly loaded quantized base reproduces the logits and the generation bit for bit ([validation.md](../validation.md#qlora-fine-tuning-of-llada-8b-instruct)). Gradient checkpointing is enabled on the network (`model.network.activation_checkpointing_enable()`), not on the composed model.
+Like the other networks, the ports call their layers as modules (`test_every_layer_is_called_as_a_module`), have `get_input_embeddings`, and their `_no_split_modules` (`LLaDADecoderLayer`, `Qwen2DecoderLayer`) reach the composed model. LLaDA also supports gradient checkpointing. The general checks were done for 0.1.0. Here it was checked by hand, with the real weights, that one training step of LoRA (`q_proj`, `v_proj`) on 4-bit quantization (bitsandbytes NF4) works (the results are in `docs/validation.md`). transformers 5.26 fetches Hub kernels (`kernels`) for bitsandbytes quantization, so pass `use_kernels=False` offline. For LLaDA-8B-Instruct, LoRA on 4 bits was trained at real size (4 × 4 Sudoku, 50 minutes on one GPU), and it was also checked that saving the adapter and reading it back onto a freshly loaded quantized base reproduces the logits and the generation bit for bit ([validation.md](../validation.md#qlora-fine-tuning-of-llada-8b-instruct)). Gradient checkpointing is enabled on the network (`model.network.activation_checkpointing_enable()`), not on the composed model.
 
 ## Generation
 

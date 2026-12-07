@@ -1,6 +1,8 @@
 # Samplers
 
-Status: implemented (stage 3)
+This page describes how samplers are called, the built-in samplers, prompts and padding, the default sampler and `model.generate`, the step-form protocol and the rules on randomness. It is for anyone who generates from a model or writes a sampler.
+
+Status: implemented (since 0.1.0)
 
 Samplers live outside the model (`dlmkit.samplers`). A sampler takes the model as an argument, obtains predictions only from `model.predict(state)` (it never calls the network directly), and draws every random number from the `torch.Generator` passed to it. The main form is a class that owns the whole loop (a subclass of `Sampler`), whose state exists only within one call. Beside it there are a step-form protocol (`StepScheduler`) and a generic loop that drives it (`StepSampler`). A researcher can choose to write the whole loop or just one step.
 
@@ -28,7 +30,7 @@ Naming the return value `sequences`, after transformers' `generate`, was conside
 
 ## Built-in samplers
 
-The seven samplers of the earlier implementation (v0.5.0) were moved over. Their formulas call pure functions of `dlmkit.functional`, and the samplers own only the loops. Stage 5 added two that reproduce the generation routines of published models (["Generation"](../models/llada-and-dream.md#generation)), and 0.2.0 development adds the block-diffusion sampler (["Block diffusion (BD3-LMs)"](block-diffusion.md)).
+The seven samplers of the earlier implementation (v0.5.0) were moved over. Their formulas call pure functions of `dlmkit.functional`, and the samplers own only the loops. Two more, added in 0.1.0 as well, reproduce the generation routines of published models (["Generation"](../models/llada-and-dream.md#generation)), and 0.2.0 added the block-diffusion sampler (["Block diffusion (BD3-LMs)"](block-diffusion.md)).
 
 | Sampler | Registered name | Process | Prediction | Options |
 |---|---|---|---|---|
@@ -42,6 +44,8 @@ The seven samplers of the earlier implementation (v0.5.0) were moved over. Their
 | `LLaDASampler` | `llada` | Absorbing | `logits` | `num_steps`, `block_length`, `temperature`, `remasking`, `cfg_scale` (["Generation"](../models/llada-and-dream.md#generation)) |
 | `BlockDiffusionSampler` | `block_diffusion` | Absorbing; a network with `attention_structure`, `position_ids`, `positionwise_time` | `log_probs` | `block_size`, `reveal` (`"first_hitting"` / `"ancestral"`), `time_grid` (ancestral), `top_p`, `sampling_dtype` (["Block diffusion (BD3-LMs)"](block-diffusion.md)) |
 | `DreamSampler` | `dream` | Absorbing | `logits` | `num_steps`, `eps`, `algorithm`, `temperature`, `top_p`, `top_k`, `algorithm_temperature` (["Generation"](../models/llada-and-dream.md#generation)) |
+
+`ConfidenceUnmaskingSampler` spreads the reveals as evenly as possible over its `num_steps` steps, and steps that would reveal nothing are skipped, so `nfe == min(num_steps, n)` for `n` positions to generate.
 
 On argument names. The number of steps is `num_steps` in the samplers that own their loop, and Diffusers' conventional `num_inference_steps` in the generic loop `StepSampler` and in `DiffusersSchedulerSampler`, which wraps a Diffusers scheduler (because the step-form protocol follows the shape of a Diffusers scheduler). The guidance strengths are `cfg_scale` of `LLaDASampler` (which combines the conditional and unconditional logits as `u + (cfg_scale + 1)(c - u)`; 0 is no guidance) and `guidance_scale` of `ELFSampler` (the learned scale `omega` that the ELF network reads as an input; no formula is applied to the output). Their formulas and the meanings of their values differ, so the two scales are not interchangeable. The generator can be omitted in samplers (with `None`, they draw from the device's default generator), and is required in the evaluation's `evaluate` and `masked_diffusion_nelbo` (so that the seed and the state are written to the record and the result can be reproduced).
 
@@ -67,7 +71,7 @@ A blockwise semi-autoregressive canvas and classifier-free guidance are availabl
 
 ## Padding
 
-A batch of prompts of different lengths (chat questions, for example) is left-padded to one length, and the padding is marked with `attention_mask`. This lifts, in stage 5, the limitation left in stage 3 (no padding mask). What was added is a single argument of `sample`, with the following meaning.
+A batch of prompts of different lengths (chat questions, for example) is left-padded to one length, and the padding is marked with `attention_mask`, a single argument of `sample`, with the following meaning.
 
 - Padding positions are fixed: they keep the tokens of `prompt_ids` (the padding tokens), are not generated, and are not counted among the positions to generate (confidence unmasking's number to reveal and model time, and LLaDA's allocation, count the positions to generate).
 - They are not attended to: the sampler passes the state's `attention_mask` (a `[B, L]` bool; the positions to generate are valid) at every model call, and the network reads it.

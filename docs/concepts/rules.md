@@ -1,5 +1,7 @@
 # Dtypes and dependencies
 
+This page states two sets of rules: where dtypes change between components and networks, and what DLMKit depends on and when its optional libraries are imported. It is for authors of components and networks, and for readers who run models in reduced precision or install DLMKit with extras.
+
 ## Dtypes
 
 Components hold no constants that assume float32. The dtype boundaries between components and networks are as follows.

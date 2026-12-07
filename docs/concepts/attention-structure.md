@@ -1,5 +1,7 @@
 # Attention structure, position ids and a time per position
 
+This page describes how a method sets which positions attend to which, the positions a network encodes and a time for each position, and the rules for the shape of a time. It is for authors of objectives, samplers, networks and processes for methods such as block diffusion.
+
 Status: implemented (0.2.0). The core of the block-diffusion methods; the training of BD3-LMs is built on it (["Block diffusion (BD3-LMs)"](block-diffusion.md))
 
 Some methods change which positions a position may attend to, which positions a network encodes, or corrupt each position at its own time (block diffusion trains on the concatenation of a noisy and a clean copy of the sequence, with a block-causal mask and both copies at the positions `0 .. L - 1`; Arriola et al., 2025). These are expressed with the state and with declared capabilities, not with a new kind of component.

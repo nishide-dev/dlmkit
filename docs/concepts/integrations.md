@@ -1,5 +1,7 @@
 # Integrations
 
+This page describes the two optional integrations: the bridge to Diffusers' text pipelines and schedulers, and the exit to lm-evaluation-harness. It is for readers who want to use a DLMKit model from either tool.
+
 ## The Diffusers bridge (extra `diffusers`)
 
 `dlmkit.integrations.diffusers` was checked with Diffusers 0.43.0 (the first version with text pipelines and schedulers, and the current latest). The lower bound in `pyproject.toml` is also 0.43.0. Diffusers is not a foundation: neither `import dlmkit` nor the built-in samplers import Diffusers, and this package imports it when a name is used. Text diffusion in Diffusers is young, and what a pipeline requires of a scheduler and a network is an unwritten contract per pipeline (`LLaDA2Pipeline` passes 11 keyword arguments to `step` and calls two helper methods; `DiffusionGemmaPipeline` chooses the arguments it passes with `inspect.signature`). Diffusers' proposal to align these on a common convention (PR #14741: times as decreasing floats in `(0, 1]`, outputs of a common type, control of the loop in the pipeline) is still open, and if it is merged the contract changes. DLMKit neither fixes the upstream contract on its own side nor adds tricks that work around upstream bugs.
