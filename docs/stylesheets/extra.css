@@ -157,10 +157,46 @@ body {
 
 /* No logo: the theme always draws one (an icon when no image is set), in the
    header and at the top of the navigation drawer. The site name stands
-   alone in both places. */
-.md-header__button.md-logo,
-.md-nav__title .md-logo {
+   alone in both places and links to the home page. In the header, the name
+   is a link of its own (overrides/partials/header.html) and the logo's link
+   is hidden. In the drawer, the logo's link stays in the title, is
+   stretched over the whole title (which is made its containing block) and
+   shows no icon, so that the name leads home. */
+.md-header__button.md-logo {
   display: none;
+}
+
+/* The padding gives the focus outline room around the name; the negative
+   margin keeps the name where the theme puts its title. */
+.md-header__topic a.dlm-home {
+  padding: 0 0.25em;
+  margin: 0 -0.25em;
+  color: inherit;
+  text-decoration: none;
+}
+
+.md-nav .md-nav__title[for="__drawer"] {
+  position: relative;
+}
+
+.md-nav .md-nav__title[for="__drawer"] .md-logo {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.md-nav .md-nav__title[for="__drawer"] .md-logo :is(img, svg) {
+  display: none;
+}
+
+.md-header__topic a.dlm-home:focus-visible,
+.md-nav .md-nav__title[for="__drawer"] .md-logo:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: var(--dlm-radius);
 }
 
 /* Header and footer: the page background, set off by a rule. */
