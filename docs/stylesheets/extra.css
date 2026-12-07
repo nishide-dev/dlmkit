@@ -258,9 +258,14 @@ body {
   text-decoration: none;
 }
 
+/* Sections are set apart by space and by the heading itself, not by a
+   rule. Right after the page title, the title's own margin is enough. */
 .md-typeset h2 {
-  padding-top: 0.6em;
-  border-top: 1px solid var(--dlm-rule);
+  margin-top: 2.2em;
+}
+
+.md-typeset h1 + h2 {
+  margin-top: 0;
 }
 
 /* One radius everywhere. */
@@ -285,10 +290,6 @@ body {
   border-radius: var(--dlm-radius);
 }
 
-/* Code blocks and tables: a rule around the surface, no shadow. */
-.md-typeset pre > code {
-  border: 1px solid var(--dlm-rule);
-}
 
 /* Tokens that the theme colours with another kind: True, False and None
    (keyword constants) as constants, and builtins and decorators in the
@@ -344,16 +345,23 @@ body {
   font-weight: bold;
 }
 
+/* Tables: no box. A stronger rule under the header row, a lighter one between
+   rows, none after the last row and no vertical rules. Code blocks have
+   no rule at all: their tinted surface sets them apart. */
 .md-typeset table:not([class]) {
-  border: 1px solid var(--dlm-rule);
+  border: 0;
 }
 
 .md-typeset table:not([class]) th {
-  background-color: var(--dlm-muted);
+  border-bottom: 1px solid var(--dlm-border);
 }
 
 .md-typeset table:not([class]) td {
   border-top: 1px solid var(--dlm-rule);
+}
+
+.md-typeset table:not([class]) tbody tr:first-child td {
+  border-top: 0;
 }
 
 /* Admonitions: the surface colour and a rule, with no coloured tint. */
