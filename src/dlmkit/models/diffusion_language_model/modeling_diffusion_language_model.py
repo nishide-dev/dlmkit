@@ -19,7 +19,7 @@ from dlmkit._time_shapes import (
     classify_time,
     layout_of,
 )
-from dlmkit.exceptions import ComponentConfigError, IncompatibleComponentsError
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
@@ -603,34 +603,24 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         self, *args: Any, save_original_format: bool = False, **kwargs: Any
     ) -> Any:
         """Save as ``PreTrainedModel.save_pretrained`` does, after checking
-        that the configuration still describes the components.
+        that no component is of a class whose registration was replaced.
 
-        transformers writes the configuration, which holds each component as
-        it was recorded when the model was built or the component swapped
-        in. Before anything is written, each component is written again with
-        :func:`dlmkit.registry.to_config` and compared with its recorded
-        configuration, rebuilt and written the same way (so that arguments
-        the recorded one leaves to their defaults compare equal). Nothing is
-        saved when a component cannot be written (its class was redefined
-        since) or differs from what is recorded (it was changed in place):
-        the saved configuration would not read back as this model.
+        Each component is written with :func:`dlmkit.registry.to_config`,
+        which reaches the registered components nested in its arguments, and
+        whose result is not used: it raises for a component of a class that
+        has been redefined since (its name now builds the new class), and
+        then nothing is saved. No component is built and no random number is
+        drawn. What is saved is the configuration recorded when the model was
+        assembled or a component last swapped in; the check does not compare
+        the live components with it, so an attribute of a component changed
+        afterwards is not saved (replace components with :meth:`swap`).
 
         Raises:
             dlmkit.registry.ComponentConfigError: If a component cannot be
-                written to a configuration, or differs from the configuration
-                recorded for it.
+                written to a configuration.
         """
-        with torch.device("cpu"):
-            for name in COMPONENTS:
-                current = to_config(getattr(self, name))
-                recorded = to_config(self._build(name, getattr(self.config, name)))
-                if current != recorded:
-                    raise ComponentConfigError(
-                        f"model.{name} differs from config.{name}, the "
-                        "configuration that would be saved (the component was "
-                        "changed after it was recorded); build the component "
-                        f"again and pass it to model.swap({name}=...)"
-                    )
+        for name in COMPONENTS:
+            to_config(getattr(self, name))
         return super().save_pretrained(
             *args, save_original_format=save_original_format, **kwargs
         )

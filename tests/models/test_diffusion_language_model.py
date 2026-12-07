@@ -336,13 +336,9 @@ def test_a_factory_called_twice_replaces_the_registration(tmp_path: Path) -> Non
 
 
 @pytest.mark.usefixtures("isolated_registry")
-def test_a_live_component_that_differs_from_the_configuration_is_not_saved(
-    tmp_path: Path,
-) -> None:
-    # The configuration holds what was recorded when a component was built or
-    # swapped in; transformers saves that. A component changed in place since
-    # (here its nested time sampler, after that sampler's class was
-    # redefined) would be saved as it was recorded, not as it is.
+def test_a_nested_component_of_a_redefined_class_is_not_saved(tmp_path: Path) -> None:
+    # An objective built before the redefinition holds the old class's time
+    # sampler; writing the objective reaches it.
     source = """
 from dlmkit.registry import register
 from dlmkit.schedules import UniformTimeSampler
@@ -359,25 +355,42 @@ class RedefinedTime(UniformTimeSampler):
     model = DiffusionLanguageModel(CONFIGS["mdlm"]())
     model.swap(objective=MDLMObjective(old_time()))
     exec(source, {"__name__": "__main__"})
-    # Changed in place (an instance attribute; torch's typed ``__setattr__``
-    # accepts only modules and tensors, so the instance dict is written).
-    vars(model.objective)["time_sampler"] = UniformTimeSampler()
 
-    with pytest.raises(ComponentConfigError, match=r"model\.swap\(objective=\.\.\.\)"):
+    with pytest.raises(ComponentConfigError, match=ACTIONABLE):
         model.save_pretrained(tmp_path)
     assert not tmp_path.joinpath("config.json").exists()
 
-    # Swapping the component in records it, and the model saves.
-    model.swap(objective=MDLMObjective(UniformTimeSampler()))
+
+_CONSTRUCTED: list[float] = []
+
+
+@register("test_models_counting_mdlm")
+class CountingMDLM(MDLMObjective):
+    """Counts its constructions, each of which draws a random number."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        _CONSTRUCTED.append(float(torch.rand(())))
+
+
+def test_saving_builds_no_component_and_draws_no_random_number(
+    tmp_path: Path,
+) -> None:
+    model = DiffusionLanguageModel(CONFIGS["mdlm"]())
+    model.swap(objective=CountingMDLM())
+    constructed = len(_CONSTRUCTED)
+    state = torch.get_rng_state()
+
     model.save_pretrained(tmp_path)
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    assert type(reloaded.objective.time_sampler) is UniformTimeSampler
+
+    assert len(_CONSTRUCTED) == constructed
+    assert torch.equal(torch.get_rng_state(), state)
 
 
 def test_a_configuration_written_without_defaults_is_saved(tmp_path: Path) -> None:
     # A configuration may omit arguments that have defaults (a hand-written
-    # config.json, or one saved before a default argument was added): the
-    # component built from it is the one recorded, so saving is allowed.
+    # config.json, or one saved before a default argument was added); it is
+    # saved as recorded.
     config = CONFIGS["mdlm"]()
     config.process = {
         "type": "masked",
