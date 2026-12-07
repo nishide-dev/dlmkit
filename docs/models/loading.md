@@ -135,6 +135,8 @@ LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format
 - `"mdlm-owt"`: `model.safetensors`.
 - `"sedd-small"`: `pytorch_model.bin`.
 - `"sedd-noeos-owt"`: two scalars that nothing reads are dropped.
-- `"elf-b"`: the moving average `ema_params1` of `checkpoint_95085`; two matrices saved as `(in, out)` are transposed on reading; the T5-small encoder is read from `encoder` (a local copy) or from the source in the configuration, with `encoder_options` such as `local_files_only`. The other names take no options.
+- `"elf-b"`: the moving average `ema_params1` of `checkpoint_95085`; two matrices saved as `(in, out)` are transposed on reading; the T5-small encoder is read from `encoder` (a local copy) or from the source in the configuration, with `encoder_options` such as `local_files_only`.
+
+The other names take no options.
 
 Nothing runs code from the checkpoint; the pickle containers (`pytorch_model.bin`, `checkpoint_95085`) are read with `torch.load(weights_only=True)`. The RoPE frequencies the DDiT files hold are compared with the formula and then dropped (the network computes them every time). `convert_checkpoint` checks that every parameter of the model receives exactly one tensor of matching shape (missing, unexpected and misshapen tensors raise `ValueError`). `save_pretrained` of a converted model writes DLMKit's names, so it is read back with `from_pretrained` alone, with its loading options.
