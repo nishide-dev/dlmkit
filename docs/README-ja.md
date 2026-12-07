@@ -11,14 +11,14 @@ DLMKit は、拡散言語モデルの研究のための PyTorch のライブラ�
 - 純関数の数式(`dlmkit.functional`)と、重みを持たない部品。前向きの過程(`dlmkit.processes`)、ノイズのスケジュールと時刻の分布(`dlmkit.schedules`)、パラメータ化(`dlmkit.parameterizations`)、目的関数(`dlmkit.objectives`)で、どれも素の設定(`dlmkit.registry`)から作り直せる。
 - transformers のモデルとしてのネットワーク(DDiT、Transformer、ELF)と表現、組み立てたモデル `dlmkit.models.DiffusionLanguageModel`(設定が1つで損失を `forward` の中に持つ、1つの `PreTrainedModel`)。プリセットが MDLM、SEDD、ELF を作り、`convert_checkpoint` が公開の mdlm-owt、sedd-small、sedd-noeos-owt、ELF-B の重みを読む。ブロック拡散(BD3-LMs)を学習し、ブロックごとに生成できる(`bd3lm_config`、`BlockDiffusionObjective`、`BlockDiffusionSampler`。キーと値のキャッシュは持たない)。公開の4つの OWT のチェックポイント(`kuleshov-group/bd3lm-owt-block_size4`、`8`、`16`、`1024-pretrain`)は、`from_pretrained` か、固定したリビジョンで `load_published("bd3lm-owt-block-size4")` で読み、保存されたブロックの大きさと時刻の範囲を使う。ロジットを配布元のネットワークと CPU の float32 で比べると、はじめは事前に決めた基準を満たさなかった(差は最大 7e-4、基準は 1e-4)。原因は回転位置埋め込みの周波数の float32 の式だった。配布元の式(`DDiTConfig(rotary_frequencies="reciprocal")`)で読むと、記録した12の入力で配布元とビット単位で同じになったので、出力を照合済みとしている([docs/validation.md](validation.md))。
 - モデルの外に置くサンプラー(`dlmkit.samplers`: マスクの祖先サンプリング、確信度による unmasking、補間の祖先サンプリング、SEDD の解析的なサンプラー、ガウスの祖先サンプリング、確率流の ODE、ELF のもの)。呼び方が共通で、生成器を明示して受け取り、吸収の拡散ではプロンプトを固定したまま生成し、Diffusers のスケジューラーの形の1ステップの形を持つ(汎用のループがそれを回すと同じ結果になる)。部品、ネットワーク、サンプラーは、記録した組(小さなモデルと、上の4つの公開の重み)で、以前の実装の出力とサンプルに CPU でビット単位で一致する。
-- 公開の LLaDA と Dream のネットワークの移植(配布元のリポジトリを `DiffusionLanguageModel.from_pretrained` で読み、固定したリビジョンで名前から読むときは `load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`、`diffucoder_config`)。2つの移植に、8つの公開モデルを読める: LLaDA-8B-Base、LLaDA-8B-Instruct、LLaDA 1.5(LLaDA のネットワーク)と、Dream-v0-Base-7B、Dream-v0-Instruct-7B、DiffuCoder-7B の Base、Instruct、cpGRPO(Dream のネットワーク)。そのうち 6 つ(LLaDA-8B の2つ、LLaDA 1.5、Dream-v0 の2つ、DiffuCoder-7B-cpGRPO)では、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致し(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32)、既定のサンプラーが、記録した設定(GPU の bf16)で配布元の生成のルーチンとトークン単位で同じ結果を出す。版は [docs/validation.md](validation.md) にある。DiffuCoder-7B-Base と DiffuCoder-7B-Instruct はダウンロードしておらず、ファイルを確かめた cpGRPO のものと比べただけである(ネットワークのコードは同じで、設定はネットワークを変えない欄だけが違う)。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。DiffuCoder の重みのライセンスは、非商用の研究に限る([docs/licensing.md](licensing.md))。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする([architecture.md の 5 節](architecture.md#5-ports-of-published-models))。
+- 公開の LLaDA と Dream のネットワークの移植(配布元のリポジトリを `DiffusionLanguageModel.from_pretrained` で読み、固定したリビジョンで名前から読むときは `load_published("llada-8b-instruct")`。配布元のコードは動かさない)と、それらを追加学習するためのプリセット(`llada_config`、`dream_config`、`diffucoder_config`)。2つの移植に、8つの公開モデルを読める: LLaDA-8B-Base、LLaDA-8B-Instruct、LLaDA 1.5(LLaDA のネットワーク)と、Dream-v0-Base-7B、Dream-v0-Instruct-7B、DiffuCoder-7B の Base、Instruct、cpGRPO(Dream のネットワーク)。そのうち 6 つ(LLaDA-8B の2つ、LLaDA 1.5、Dream-v0 の2つ、DiffuCoder-7B-cpGRPO)では、移植のロジットが、7 通りの固定した入力で配布元のネットワークとビット単位で一致し(1 つの型の GPU での bf16 と、そのうち 3 通りの CPU での float32)、既定のサンプラーが、記録した設定(GPU の bf16)で配布元の生成のルーチンとトークン単位で同じ結果を出す。版は [docs/validation.md](validation.md) にある。DiffuCoder-7B-Base と DiffuCoder-7B-Instruct はダウンロードしておらず、ファイルを確かめた cpGRPO のものと比べただけである(ネットワークのコードは同じで、設定はネットワークを変えない欄だけが違う)。ほかの選択肢の組み合わせは確かめておらず、ルーチンの既定は、最もよい生成の設定として勧めるものではない。DiffuCoder の重みのライセンスは、非商用の研究に限る([docs/licensing.md](licensing.md))。LLaDA の移植は、配布元とビット単位で一致させるために、既定で注意の計算のたびに torch のプロセス全体の注意の核を制限する。同じプロセスのほかの注意の計算と並行して動かさないか、`exact_attention_kernel=False` にする(["What a port is"](models/index.md#what-a-port-is))。
 - 公開の Nemotron-Labs-Diffusion のネットワークの移植。**ネットワークだけ**である(`load_published("nemotron-labs-diffusion-8b-instruct")`、または配布元のリポジトリの `from_pretrained`。3B、8B、14B の Base と Instruct)。拡散のモードは transformers 本体の `Ministral3Model` を双方向の注意で使い、自己回帰のモードは同じ重みを transformers の `Ministral3ForCausalLM` で読む(`load_published_causal_lm`)。**8B Instruct** の重みでは、両方のモードのロジットが配布元のネットワークとビット単位で一致した(CPU の float32 で、短い入力。GPU の bf16 での比較はまだ動かしていない)。ほかの 5 つは未確認である。**配布元の生成のルーチン(因果の接頭のキャッシュを使うブロックの復号)はまだ使えない**。プリセット `nemotron_diffusion_config` は既定のサンプラーを持たない。DLMKit の吸収の拡散のサンプラーは、キャンバス全体を通してこのネットワークの上で動くが、配布元の手順ではなく、出力の質は確かめていない。
 - transformers の `Trainer`(派生させない。extra `accelerate`)と、Lightning のモジュール `dlmkit.training.DiffusionLanguageModule`(extra `lightning`)での学習。Lightning のモジュールの各ステップは、実行の種、ステップ、プロセスから作った種で乱数を引く。LoRA は PEFT の API で、`device_map` による退避と量子化した読み込み(torchao、bitsandbytes)は transformers の仕組みで動く。
 - 評価(`dlmkit.evaluation`): DLMKit 自身の課題(名前で登録する)、指標を条件(サンプラー、モデルを呼んだ回数、種、モデル、版)とともに記録する実行の関数、生成パープレキシティのための固定した GPT-2 Large の採点器、エントロピー、吸収の拡散の尤度の上界(ブロックの大きさを渡すとブロック拡散の上界)、公開値と比べる規則、サンプラーの設定ごとの掃引(それぞれの生成の予算 NFE つき)、文献の名前のある慣習に結び付けた課題(位置を固定した穴埋めとしての 9 × 9 の数独、零ショットのプロンプトの補完としての 4 × 4 の数独と Countdown(d1 の慣習)、長さを固定したキャンバスでの HumanEval の1行の穴埋め)。
 - `dlmkit.data`: MDLM、SEDD、ELF の系列の詰め方の純関数。データセットは Hub の ID とリビジョンで指し、配布しない。
 - 任意の2つの橋渡し: `dlmkit.integrations.diffusers`(extra `diffusers`)は、DLMKit の1ステップの形を、変更なしの `LLaDA2Pipeline` が受け付ける Diffusers のスケジューラーとして包み(吸収の拡散で、時刻を読まないネットワーク。パイプラインが再現できないものは例外で拒む)、Diffusers のテキストのスケジューラー(吸収と一様)を DLMKit のモデルで回す。`dlmkit.integrations.lm_eval`(extra `lm-eval`)は、lm-evaluation-harness が DLMKit のモデルを評価できるようにする。対数尤度は吸収の拡散の上界の推定で、自己回帰のモデルの正確な対数尤度とは比べられない。
 
-版ごとの内容は[リリースノート](releases/)に、設計は [architecture.md](architecture.md) にある。
+版ごとの内容は[リリースノート](releases/)に、設計は [concepts/](concepts/index.md) に、公開モデルの移植は [models/](models/index.md) にある。
 
 ## インストール
 
@@ -582,12 +582,15 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 
 ## 文書
 
-- [architecture.md](architecture.md): 設計(部品、モデル、サンプラー、公開モデルの移植、データ、評価、依存の規則)
+`docs/` の文書は、この README の日本語版を除いて英語で書いてある。
+
+- [concepts/](concepts/index.md): 設計(部品、モデル、サンプラー、ブロック拡散、データ、評価、学習と橋渡し、依存の規則)
+- [models/](models/index.md): 公開モデルの移植(読み込み、LLaDA と Dream、Nemotron-Labs-Diffusion、BD3-LMs、移植の足し方)
 - [validation.md](validation.md): 何を何と比べたか(以前の実装、配布元のネットワークとルーチン、公開値)、一致の程度、確かめていないこと(英語)
 - [licensing.md](licensing.md): ライセンス、DLMKit が読める重みとデータのライセンス、参考実装の扱い(英語)
 - [releases/](releases/README.md): リリースノートとリリースの手順
 
-同じ文書は、docstring から作った API リファレンスとともにサイトになり、`main` への push のたびに https://nishide-dev.github.io/dlmkit/ に公開される(英語)。
+`docs/releases/`(リリースノートとリリースの手順。GitHub にだけ置く)を除く同じ文書は、docstring から作った API リファレンスとともにサイトになり、`main` への push のたびに https://nishide-dev.github.io/dlmkit/ に公開される(英語)。
 
 ## 開発
 

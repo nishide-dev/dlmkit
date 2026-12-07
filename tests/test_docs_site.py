@@ -1,14 +1,18 @@
 """The documentation site (zensical.toml) lists every document.
 
 The site's navigation is written out by hand, so a document added under docs/
-(a release note, most often) is on the site only once it has an entry. The
-Japanese README stays out of the site, which is in English only. Every code
-block of a page renders as code on the site, as it does on GitHub.
+is on the site only once it has an entry. The Japanese README stays out of the
+site, which is in English only, and so do the release notes, which are
+published as GitHub releases. Every code block of a page renders as code on
+the site, as it does on GitHub. The addresses of pages that moved redirect to
+where their content now is.
 """
 
 import re
 import tomllib
 from pathlib import Path
+
+from tests.test_docs import _anchors
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -37,9 +41,17 @@ def _pages(entries: list) -> list[str]:
 
 
 def _excluded() -> set[str]:
+    """The excluded paths relative to docs/ (a directory ends with /)."""
     patterns = _config().get("exclude_docs", "").split()
     assert all(pattern.startswith("/") for pattern in patterns), patterns
     return {pattern.removeprefix("/") for pattern in patterns}
+
+
+def _is_excluded(page: str) -> bool:
+    return any(
+        page == pattern or (pattern.endswith("/") and page.startswith(pattern))
+        for pattern in _excluded()
+    )
 
 
 def test_docs_dir_is_docs() -> None:
@@ -50,20 +62,26 @@ def test_every_document_is_in_the_navigation_once() -> None:
     pages = _pages(_config()["nav"])
     assert len(pages) == len(set(pages)), pages
     documents = {
-        str(path.relative_to(DOCS)) for path in DOCS.rglob("*.md")
-    } - _excluded()
+        page
+        for path in DOCS.rglob("*.md")
+        if not _is_excluded(page := str(path.relative_to(DOCS)))
+    }
     assert set(pages) == documents
 
 
-def test_every_release_note_is_on_the_site() -> None:
-    pages = set(_pages(_config()["nav"]))
-    notes = [
-        f"releases/{path.name}"
-        for path in (DOCS / "releases").glob("*.md")
-        if path.name != "README.md"
-    ]
-    assert notes
-    assert set(notes) <= pages
+def test_exclusion_patterns_match_files_and_directories() -> None:
+    assert _is_excluded("README-ja.md")
+    assert _is_excluded("releases/v0.1.0.md")
+    assert not _is_excluded("releases.md")
+    assert not _is_excluded("index.md")
+
+
+def test_the_release_notes_are_not_on_the_site() -> None:
+    # The notes are the bodies of the GitHub releases, which is where readers
+    # find them; the site links there instead.
+    assert "releases/" in _excluded()
+    assert list((DOCS / "releases").glob("*.md"))
+    assert not [p for p in _pages(_config()["nav"]) if p.startswith("releases/")]
 
 
 def test_the_japanese_readme_is_not_on_the_site() -> None:
@@ -114,3 +132,128 @@ def test_every_code_block_of_the_site_renders_as_code() -> None:
         )
     }
     assert not rejected, f"fences the site renders as prose: {rejected}"
+
+
+# The anchors of every heading of the former single design document
+# (docs/architecture.md, which was split into the concept and model pages),
+# sorted: each needs a redirect, since links to them may be anywhere.
+FORMER_DESIGN_ANCHORS = [
+    "1-goals-and-non-goals",
+    "10-agreement-with-the-earlier-implementations-outputs",
+    "11-correspondence-with-the-ecosystem",
+    "2-components",
+    "3-model-structure",
+    "4-samplers",
+    "5-ports-of-published-models",
+    "6-data",
+    "7-evaluation",
+    "8-training-and-integrations",
+    "9-dependency-rules",
+    "adding-a-port",
+    "agreement-with-the-earlier-implementation",
+    "agreement-with-the-publishers-networks",
+    "attention-structure-position-ids-and-a-time-per-position",
+    "batches-and-the-collator",
+    "bd3-lms",
+    "block-diffusion-bd3-lms",
+    "built-in-samplers",
+    "calling-a-network",
+    "calling-convention",
+    "code-infilling",
+    "comparison-rules",
+    "configuration",
+    "countdown",
+    "dependence-on-transformers-internals",
+    "design",
+    "device_map-and-quantization",
+    "dtypes",
+    "generation",
+    "lightning-extra-lightning",
+    "likelihood-bound",
+    "loading",
+    "loading-the-earlier-implementations-weights-and-published-weights",
+    "metrics",
+    "modelgenerate",
+    "names-for-lengths-and-prompts",
+    "nemotron-labs-diffusion-network-only",
+    "not-verified",
+    "objectives-and-transformers-loss",
+    "one-generator",
+    "packing-per-method",
+    "padding",
+    "parameterizations-and-prediction_type",
+    "peft",
+    "peft-quantization-device_map",
+    "prediction-and-loss",
+    "presets",
+    "presets-and-the-training-objective",
+    "processes-and-diffusers-add_noise-and-step",
+    "prompts",
+    "published-models-that-share-a-network",
+    "randomness",
+    "randomness-rules",
+    "reading-a-publishers-checkpoint-with-from_pretrained",
+    "registration-and-the-default-sampler",
+    "registration-contract-components-and-tasks",
+    "registry",
+    "running-and-records",
+    "sampling",
+    "saving-and-loading",
+    "scorer",
+    "sudoku",
+    "swapping",
+    "tasks",
+    "the-arguments-of-the-llada-and-dream-samplers",
+    "the-diffusers-bridge-extra-diffusers",
+    "the-lm-evaluation-harness-exit-extra-lm-eval",
+    "the-registration-format-_class_name-and-_target_",
+    "the-shape-of-a-time",
+    "the-step-form-protocol",
+    "time-and-diffusers-integer-timestep",
+    "time-sampler-and-sampler",
+    "training-utilities-and-their-namesakes-in-lightning-and-torch",
+    "what-a-port-is",
+    "what-an-objective-requires-of-the-model",
+    "why-build-on-the-hugging-face-ecosystem",
+    "why-components-are-nnmodules",
+    "why-the-collator-is-in-dlmkitdata",
+]
+
+
+def _redirects() -> dict[str, str]:
+    return _config()["plugins"]["redirects"]["redirect_maps"]
+
+
+def test_the_former_design_document_redirects() -> None:
+    # The single design document was split into the concept and model pages;
+    # its address and every anchor of its headings were mapped when it was
+    # split (the document no longer changes, so the set of sources is fixed).
+    redirects = _redirects()
+    assert not (DOCS / "architecture.md").exists()
+    assert redirects["architecture.md"] == "concepts/index.md"
+    anchors = sorted(
+        s.removeprefix("architecture.md#")
+        for s in redirects
+        if s.startswith("architecture.md#")
+    )
+    assert anchors == FORMER_DESIGN_ANCHORS
+
+
+def test_redirects_lead_to_existing_pages_and_anchors() -> None:
+    pages = set(_pages(_config()["nav"]))
+    broken = {}
+    for source, target in _redirects().items():
+        page, _, anchor = target.partition("#")
+        old = source.partition("#")[0]
+        if target.startswith("https://"):
+            # A page that left the site for GitHub (the release notes): the
+            # file stays in the repository, outside the site.
+            if not _is_excluded(old):
+                broken[source] = "an outside target for a page of the site"
+        elif (DOCS / old).exists():
+            broken[source] = "a document still exists at the old address"
+        elif page not in pages:
+            broken[source] = f"{page} is not a page of the site"
+        elif anchor and anchor not in _anchors(DOCS / page):
+            broken[source] = f"{page} has no heading with the anchor {anchor}"
+    assert not broken, broken

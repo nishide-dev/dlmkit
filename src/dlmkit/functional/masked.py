@@ -58,10 +58,10 @@ def mask_tokens(
         x0: Clean tokens, ``[B, L]``.
         keep_prob: Probability of keeping a token: a single value, one per
             row or one per position, read by the time-shape rule
-            (``docs/architecture.md``, "The shape of a time"). The uniform
-            draws are the same whatever the kind, so a ``[B, L]`` probability that is
-            constant along each row gives the same tokens as the ``[B]``
-            one.
+            (``docs/concepts/attention-structure.md``, "The shape of a
+            time"). The uniform draws are the same whatever the kind, so a
+            ``[B, L]`` probability that is constant along each row gives the
+            same tokens as the ``[B]`` one.
         mask_token_id: Id of the mask token.
         generator: Random number generator.
 
@@ -123,10 +123,10 @@ def mdlm_weight(alpha: Tensor, alpha_prime: Tensor) -> Tensor:
     """MDLM loss weight ``-alpha' / (1 - alpha)``, entry by entry.
 
     ``alpha`` and ``alpha_prime`` are read by the time-shape rule
-    (``docs/architecture.md``, "The shape of a time"): each is a single
-    value, one per row or one per position, and those that are not single
-    are of the same kind (else ``ValueError``). The result
-    has the normalised shape (``[]``, ``[B]`` or ``[B, L]``).
+    (``docs/concepts/attention-structure.md``, "The shape of a time"): each
+    is a single value, one per row or one per position, and those that are
+    not single are of the same kind (else ``ValueError``). The result has the
+    normalised shape (``[]``, ``[B]`` or ``[B, L]``).
 
     The caller must ensure ``alpha < 1`` (i.e. ``t > 0``); at ``alpha = 1`` the
     division by ``1 - alpha`` is undefined.
@@ -169,9 +169,9 @@ def unmask_probability(alpha_s: Tensor, alpha_t: Tensor) -> Tensor:
     """Probability that a token masked at time ``t`` is unmasked by time ``s < t``.
 
     Entry by entry; ``alpha_s`` and ``alpha_t`` are read by the time-shape
-    rule (``docs/architecture.md``, "The shape of a time"; the same kind
-    unless single, else ``ValueError``), and the result has the normalised
-    shape.
+    rule (``docs/concepts/attention-structure.md``, "The shape of a time";
+    the same kind unless single, else ``ValueError``), and the result has the
+    normalised shape.
 
     Equals ``(alpha_s - alpha_t) / (1 - alpha_t)``. The caller must ensure
     ``alpha_t < 1`` (i.e. ``t > 0``); at ``alpha_t = 1`` the division by

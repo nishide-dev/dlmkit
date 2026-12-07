@@ -95,6 +95,7 @@ def check_attention_mask(attention_mask: Tensor | None) -> None:
 def check_time(t: Tensor, x0: Tensor) -> None:
     """Raise ``ValueError`` unless ``t`` is a single time, one time per row or
     one per position for the clean states ``x0`` (``[B, L]`` or
-    ``[B, L, D]``), by the time-shape rule of ``docs/architecture.md``
+    ``[B, L, D]``), by the time-shape rule of
+    ``docs/concepts/attention-structure.md``
     (:func:`dlmkit._time_shapes.classify_time`)."""
     read_times({"t": t}, *layout_of(x0))

@@ -10,8 +10,8 @@ share of the puzzles' empty cells filled with the reference digit, pooled
 over all puzzles. It differs from the 9 x 9 fixed-position infilling task
 (``sudoku_infilling``) in grid, input form and metric; their numbers are not
 comparable. The prompt, the extraction and the scoring are written here from
-the description of the convention's procedure (``docs/architecture.md``,
-section 7, "Sudoku").
+the description of the convention's procedure
+(``docs/concepts/evaluation/benchmarks.md``, "Sudoku").
 """
 
 import re

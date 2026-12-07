@@ -1,8 +1,8 @@
 # API reference
 
 These pages are generated from the docstrings of the source code. They cover
-the entry points most code starts from; the [architecture](../architecture.md)
-describes every public name and how the parts fit together.
+the entry points most code starts from; the [concepts](../concepts/index.md)
+and [models](../models/index.md) pages describe every public name and how the parts fit together.
 
 - [Models](models.md): the composed model `DiffusionLanguageModel` (including
   `generate`), its configuration and output, a preset and loading published

@@ -99,8 +99,8 @@ class LogScoreParameterization(Parameterization):
                 # `requires` guarantees the protocol; the cast is for the
                 # type checker.
                 marginal = cast(HasInterpolatingMarginal, process)
-                # The time-shape rule (docs/architecture.md): a single time,
-                # one per row or one per position.
+                # The time-shape rule (docs/concepts/attention-structure.md):
+                # a single time, one per row or one per position.
                 _, read = read_times({"t": state.t}, *layout_of(xt))
                 scale = self._scale(read["t"], marginal, size)
                 score = score + against(scale, score)

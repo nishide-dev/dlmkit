@@ -1,7 +1,7 @@
 """The scripts under examples/ run, with every warning an error, and import
 only DLMKit's public API.
 
-The public API, for this check, follows docs/architecture.md, section 2
+The public API, for this check, follows docs/concepts/index.md, "Components"
 (see PACKAGE_ONLY below); imports and attribute chains rooted in imported
 DLMKit names are both checked. An example's own
 exactness is tested in its own file (tests/test_set_diffusion_example.py).
@@ -63,8 +63,8 @@ def test_set_diffusion() -> None:
     assert "MaskedAncestralSampler refused: the model's objective" in out, out
 
 
-# The public surface, after docs/architecture.md, section 2 ("Module naming"):
-# a module or name whose dotted path has a part that starts with an
+# The public surface, after docs/concepts/index.md, "Components" ("Module
+# naming"): a module or name whose dotted path has a part that starts with an
 # underscore is private; and `data`, `training` and `evaluation` expose their
 # public names from the package only, their implementation modules and the
 # internal subpackages `evaluation/tasks` and `evaluation/metrics` being

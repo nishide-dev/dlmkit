@@ -49,8 +49,8 @@ class VelocityParameterization(Parameterization):
     ) -> Prediction:
         schedule = cast(HasDifferentiableGaussianSchedule, process).schedule
         # A device without float64 (MPS) computes the schedule on the CPU.
-        # The time-shape rule (docs/architecture.md): a single time, one per
-        # row or one per position.
+        # The time-shape rule (docs/concepts/attention-structure.md): a
+        # single time, one per row or one per position.
         _, read = read_times({"t": state.t}, *layout_of(state.x))
         t = read["t"].to(_devices.float64_device(state.t.device)).double()
         values = (
