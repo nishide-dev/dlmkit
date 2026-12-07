@@ -10,5 +10,6 @@ describes every public name and how the parts fit together.
 - [Samplers](samplers.md): the sampler base class and its call, the output,
   the default sampler of a model, two masked samplers, and the step form with
   its generic loop.
-- [Objectives](objectives.md): the objective base class and the objectives of
-  MDLM, D3PM, score entropy and block diffusion.
+- [Objectives](objectives.md): the objective base class, the helpers an
+  objective uses for its target mask, and the objectives of MDLM, D3PM, score
+  entropy and block diffusion.

@@ -613,8 +613,8 @@ class Sampler(Component, ABC):
             method, the final continuous state.
 
         Raises:
-            TypeError, ValueError: For invalid arguments (see
-                :func:`make_canvas`), a canvas longer than the model's network
+            TypeError, ValueError: For invalid arguments (see the arguments
+                above), a canvas longer than the model's network
                 declares (``max_position_embeddings``), a generator on another
                 device, or a prompt token that is the mask token or outside the
                 vocabulary; all before any random draw or model call.

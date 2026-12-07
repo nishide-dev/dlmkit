@@ -201,11 +201,11 @@ def test_private_imports_are_detected(tmp_path: Path) -> None:
         "import dlmkit.functional as F\n"
         "from dlmkit import evaluation as ev\n"
         "from dlmkit.functional._categorical import race_choice\n"
-        "from dlmkit.protocols import _guarantees, check_capabilities\n"
+        "from dlmkit.protocols import _fields, check_capabilities\n"
         "from dlmkit.objectives import NoSuchObjective\n"
         "from dlmkit.evaluation.tasks import prompted\n"
         "from dlmkit.integrations.diffusers import DLMKitScheduler\n"
-        "dlmkit.protocols._guarantees(None)\n"
+        "dlmkit.protocols._fields(None)\n"
         "F._categorical.race_choice(None, None)\n"
         "ev.metrics\n"
         "dlmkit.protocols.check_capabilities.__name__\n",
@@ -216,11 +216,11 @@ def test_private_imports_are_detected(tmp_path: Path) -> None:
         [
             "dlmkit._optional is private",
             "dlmkit.functional._categorical.race_choice is private",
-            "dlmkit.protocols._guarantees is private",
+            "dlmkit.protocols._fields is private",
             "dlmkit.objectives has no NoSuchObjective",
             "dlmkit.evaluation.tasks.prompted is in an internal module of "
             "dlmkit.evaluation",
-            "dlmkit.protocols._guarantees is private",
+            "dlmkit.protocols._fields is private",
             "dlmkit.functional._categorical.race_choice is private",
             "dlmkit.evaluation.metrics is in an internal module of dlmkit.evaluation",
         ]

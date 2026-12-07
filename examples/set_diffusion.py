@@ -95,7 +95,11 @@ from dlmkit.objectives import (
     check_target_mask,
     scored_positions,
 )
-from dlmkit.protocols import HasMaskingSchedule, requires_structure
+from dlmkit.protocols import (
+    HasMaskingSchedule,
+    declared_guarantees,
+    requires_structure,
+)
 from dlmkit.registry import register, to_config
 from dlmkit.samplers import (
     Canvas,
@@ -514,8 +518,7 @@ class SetDiffusionSampler(Sampler):
                 "in an objective that requires the structure (model.swap("
                 "objective=...)) if the network was trained that way"
             )
-        guarantees = getattr(model.parameterization, "guarantees", ())
-        if "zero_mask_probability" not in guarantees:
+        if "zero_mask_probability" not in declared_guarantees(model.parameterization):
             raise IncompatibleComponentsError(
                 "SetDiffusionSampler requires a parameterization that guarantees "
                 f"zero_mask_probability, but {type(model.parameterization).__name__} "
