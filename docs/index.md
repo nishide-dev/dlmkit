@@ -8,11 +8,8 @@ line while the rest stays fixed. The library is built on the Hugging Face
 ecosystem: every part that holds weights is a transformers `PreTrainedModel`,
 so that saving, loading, the Hub, PEFT, quantization and `device_map` work as
 they do for any transformers model, and published diffusion language models
-load through the same entry point.
-
-DLMKit is in alpha: the API may still change in later 0.x releases. The
-[release notes](https://github.com/nishide-dev/dlmkit/releases) list what each
-version contains.
+load through the same entry point. DLMKit is in alpha: the API may still
+change in later 0.x releases.
 
 ## Installation
 
@@ -31,13 +28,13 @@ datasets, Diffusers, lm-evaluation-harness) are extras, imported only when
 used; the [README](https://github.com/nishide-dev/dlmkit#installation) lists
 them.
 
-## A short example
+## A first example
 
 MDLM at a small size: a DDiT network, masked diffusion, SUBS and the MDLM
 objective, as one transformers model with one `config.json`. The loss is
 computed inside `forward`, one component is swapped in one line, and sampling
 stays outside the model, with every random number drawn from the generator
-given.
+given. It runs on the CPU in a few seconds, without downloads.
 
 ```python
 import torch
@@ -72,28 +69,28 @@ The [README](https://github.com/nishide-dev/dlmkit#quick-start) has more
 examples: published models, block diffusion, training with transformers'
 `Trainer` and Lightning, LoRA, the Diffusers bridge and evaluation.
 
-## Documentation
+## Where to go next
 
-- [Concepts](concepts/index.md): the design (components, the model,
-  samplers, block diffusion, data, evaluation, training and integrations),
-  with the implementation status of each section.
-- [Try a new method from training](guides/new-method.md): a guide from an
-  idea to a training run and one evaluation number, with the public API
-  only: write a component, put it into a preset, train, save, generate and
+- [Try a new method from training](guides/new-method.md): write the
+  component your idea changes, train a small model, save it, generate and
   estimate the NELBO.
+- [Swap one component](guides/swap-a-component.md): change the process, the
+  parameterization or the objective of a model, and compare two variants
+  fairly.
+- [Concepts](concepts/index.md): the design and its reasons, with the
+  implementation status of each section.
 - [Models](models/index.md): the ports of published models, loading their
   weights and generating as their publishers do.
-- [Mathematics](discrete-diffusion.md): the formulas that the
-  discrete-diffusion components follow, checked against the papers.
-- [Validation](validation.md): what was compared with what (the earlier
-  implementation, the publishers' networks and routines, published numbers),
-  how closely it agreed, and what is not verified.
-- [Licensing](licensing.md): the licence, the licences of the weights and
-  datasets DLMKit can load, and the handling of reference implementations.
 - [API reference](api/index.md): the composed model, the samplers and the
   objectives, generated from the docstrings.
-- [Releases](https://github.com/nishide-dev/dlmkit/releases): the release
-  notes of each version, on GitHub.
+- [Mathematics](discrete-diffusion.md): the formulas the discrete-diffusion
+  components follow, checked against the papers.
+- [Validation](validation.md): what was compared with what, how closely it
+  agreed, and what is not verified.
+- [Licensing](licensing.md): the licence, the licences of the weights and
+  datasets DLMKit can load, and the handling of reference implementations.
+- [Release notes](https://github.com/nishide-dev/dlmkit/releases): what each
+  version contains, on GitHub.
 
 The source code is on [GitHub](https://github.com/nishide-dev/dlmkit), under
 the Apache-2.0 licence.

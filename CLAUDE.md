@@ -75,7 +75,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 **計画と文書**
 
 - 計画は GitHub の Issue に置く。リポジトリに計画用のファイルを作らない。
-- 実装を変えたら、設計の文書(`docs/concepts/`、`docs/models/`、できたら `docs/guides/`。実装の状態の印を含む)と2つの README を、同じ変更の中で合わせる。これらの `python` のコードブロックは `tests/test_docs.py` が実行する。まだ実装していない API の例は ```` ```python planned ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。実装したら `python` に変える。実装済みでも、テストの環境に無いファイル(Hub の公開の重み)が要る例は ```` ```python downloads ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。
+- 実装を変えたら、設計の文書(`docs/concepts/`、`docs/models/`。実装の状態の印を含む)とガイド(`docs/guides/`)と2つの README を、同じ変更の中で合わせる。これらの `python` のコードブロックは `tests/test_docs.py` が実行する。まだ実装していない API の例は ```` ```python planned ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。実装したら `python` に変える。実装済みでも、テストの環境に無いファイル(Hub の公開の重み)が要る例は ```` ```python downloads ```` で囲む。テストは構文だけを確かめ、スキップとして報告する。
 - コードと設定のファイル(テストを含む)は、設計判断の記録、GitHub の Issue、PR、レビューの経緯(何回目のレビューか、レビューした人)を引用しない。番号や経緯で指す代わりに、理由そのものを短く書く(`tests/test_process_references.py` が検査する)。
 - 利用者に見える変更は `docs/releases/unreleased.md` に書き足す。
 - `docs/validation.md` とリリースノートに書く数値は、すべて実行結果の記録から取る。確かめていないことは、確かめていないと書く。詳細な記録(手順、事前に決めた基準、実行ごとの記録)は、リポジトリの外のメンテナーの記録に置く。

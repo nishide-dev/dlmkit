@@ -1,6 +1,6 @@
 # Design
 
-This document describes the design DLMKit aims for. The start of each section states its implementation status. A section marked "not implemented" is a commitment about what is to be built, and it may change when it is built. DLMKit grew out of an earlier internal prototype.
+The Concepts pages describe the design DLMKit aims for and the reasons behind it: the components and how they combine, the composed model, the registry, attention structure and time, samplers, block diffusion, data and training, evaluation, the integrations, and the rules on dtypes and dependencies. Most sections begin with a status line that states how much of the section is implemented, naming the release where one applies. A section marked "not implemented" is a commitment about what is to be built, and it may change when it is built. The ports of published models (loading their weights, and the details of each model) are under [Models](../models/index.md).
 
 ## Goals and non-goals
 
@@ -21,7 +21,7 @@ Published diffusion language models (LLaDA, Dream and others) are all distribute
 
 ## Components
 
-Status: implemented (the mathematics, processes, schedules, parameterizations, objectives and the registry in stage 1, networks and representations in stage 2, the networks of the ports of published models in stage 5)
+Status: implemented (first released in 0.1.0; later additions are noted where they are described)
 
 A method is expressed as a combination of the following components. The emphasis is on changing part of a method by swapping just one component.
 
@@ -31,7 +31,7 @@ A method is expressed as a combination of the following components. The emphasis
 | Schedule | Noise schedules, training time distributions (`TimeSampler`), inference time grids (`TimeGrid`) | `dlmkit.schedules` | Implemented |
 | Network | Produces an output from the state (and the time). A `PreTrainedModel` (`DDiTModel`, `TransformerModel`, `ELFModel`, and the ports of published models `LLaDAModel` and `DreamModel`) | `dlmkit.models` | Implemented |
 | Parameterization | Maps the network's output to the quantities objectives and samplers use (the distribution of `x_0`, the score, `x_0`, the velocity) | `dlmkit.parameterizations` | Implemented |
-| Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion) | `dlmkit.objectives` | Implemented |
+| Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion (since 0.2.0)) | `dlmkit.objectives` | Implemented |
 | Representation (optional) | A map between discrete tokens and a continuous space. A `PreTrainedModel` (the learnable embedding `EmbeddingRepresentation`; `ELFRepresentation`, with a frozen T5 encoder and a learnable unembedding) | `dlmkit.models` | Implemented |
 
 The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), and the code's docstrings cite its sections. The names the components share are in four top-level modules: `dlmkit.types` (containers for states, predictions and losses), `dlmkit.protocols` (capability protocols and the compatibility check), `dlmkit.exceptions` (`IncompatibleComponentsError`, and the registry's `ComponentConfigError`; the same class of the latter is also available from `dlmkit.registry`) and `dlmkit.registry` (the registry). Like the subpackages, these are imported on first attribute access.
@@ -42,7 +42,7 @@ Where types live: `dlmkit.types` holds only the types every component shares (`D
 
 The time grids live with the schedules (`dlmkit.schedules`), not with the samplers. A grid is a setting of a function of time, holds no weights, and enters a sampler's configuration as a registered name and arguments. Being in the same place as the training time distributions lets the time conventions (`t ∈ [0, 1]`, `t = 0` is data) be checked in one place.
 
-The training time distributions draw one time per row of a batch. `UniformTimeSampler` (and `ClippedUniformTimeSampler`) stratify the batch with `low_discrepancy` (the default): of the `B` equal strata of the range each holds one time. With a shared offset (`independent_strata=False`) the strata are a rotation of the rows, so each row's time is uniform over the range whatever its place in the batch. With `independent_strata=True` (MDLM's reference draws, and the presets of MDLM and BD3-LMs) each stratum gets its own draw and row `i` always takes stratum `i`: the estimate of an objective that weights the time is unbiased over batches whose row order is random (shuffled data); for one fixed, ordered batch it can be biased, when the rows' losses depend differently on the time. This is a property of the existing samplers, unchanged.
+The training time distributions draw one time per row of a batch. `UniformTimeSampler` (and `ClippedUniformTimeSampler`) stratify the batch with `low_discrepancy` (the default): of the `B` equal strata of the range each holds one time. With a shared offset (`independent_strata=False`) the strata are a rotation of the rows, so each row's time is uniform over the range whatever its place in the batch. With `independent_strata=True` (MDLM's reference draws, and the presets of MDLM and BD3-LMs) each stratum gets its own draw and row `i` always takes stratum `i`: the estimate of an objective that weights the time is unbiased over batches whose row order is random (shuffled data); for one fixed, ordered batch it can be biased, when the rows' losses depend differently on the time.
 
 Commitments:
 
