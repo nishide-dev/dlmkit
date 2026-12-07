@@ -42,9 +42,18 @@
   --dlm-accent: var(--dlm-navy);
   --dlm-on-accent: var(--dlm-cream);
 
-  /* Syntax highlighting, kept quiet: names and keywords in the text colour,
-     literals in a dark sand, comments and punctuation muted. */
-  --dlm-code-literal: #6b5a2b;
+  /* Syntax highlighting: muted inks on the code background. Names are in the
+     text colour; each other kind of token has its own hue, at least 4.5:1
+     against the code background and against a highlighted line. Comments
+     are also italic, so that they differ from code by shape as well. */
+  --dlm-code-line: #e6e1c9;
+  --dlm-code-keyword: #6b3477;
+  --dlm-code-string: #1f5a40;
+  --dlm-code-number: #8f4a0c;
+  --dlm-code-function: #2a5a92;
+  --dlm-code-special: #5c4314;
+  --dlm-code-operator: #565d73;
+  --dlm-code-comment: #655e46;
 }
 
 [data-md-color-scheme="slate"] {
@@ -58,7 +67,15 @@
   --dlm-accent: var(--dlm-sand);
   --dlm-on-accent: var(--dlm-navy);
 
-  --dlm-code-literal: var(--dlm-sand);
+  /* Syntax highlighting: soft tints on the navy code background. */
+  --dlm-code-line: #424a64;
+  --dlm-code-keyword: #f2bfd9;
+  --dlm-code-string: #a3d6c0;
+  --dlm-code-number: #e9ae84;
+  --dlm-code-function: #a3c1ea;
+  --dlm-code-special: #e8d49c;
+  --dlm-code-operator: #b3c0c9;
+  --dlm-code-comment: #c6bea3;
 }
 
 [data-md-color-scheme="default"],
@@ -96,18 +113,18 @@
   --md-code-bg-color--light: var(--dlm-muted);
   --md-code-bg-color--lighter: var(--dlm-muted);
   --md-code-hl-color: var(--dlm-border);
-  --md-code-hl-color--light: var(--dlm-rule);
+  --md-code-hl-color--light: var(--dlm-code-line);
   --md-code-hl-name-color: var(--dlm-fg);
-  --md-code-hl-keyword-color: var(--dlm-fg);
-  --md-code-hl-function-color: var(--dlm-fg);
-  --md-code-hl-constant-color: var(--dlm-fg);
-  --md-code-hl-special-color: var(--dlm-fg);
-  --md-code-hl-number-color: var(--dlm-code-literal);
-  --md-code-hl-string-color: var(--dlm-code-literal);
-  --md-code-hl-operator-color: var(--dlm-muted-fg);
-  --md-code-hl-punctuation-color: var(--dlm-muted-fg);
-  --md-code-hl-comment-color: var(--dlm-muted-fg);
-  --md-code-hl-generic-color: var(--dlm-muted-fg);
+  --md-code-hl-keyword-color: var(--dlm-code-keyword);
+  --md-code-hl-function-color: var(--dlm-code-function);
+  --md-code-hl-constant-color: var(--dlm-code-number);
+  --md-code-hl-special-color: var(--dlm-code-special);
+  --md-code-hl-number-color: var(--dlm-code-number);
+  --md-code-hl-string-color: var(--dlm-code-string);
+  --md-code-hl-operator-color: var(--dlm-code-operator);
+  --md-code-hl-punctuation-color: var(--dlm-code-operator);
+  --md-code-hl-comment-color: var(--dlm-code-comment);
+  --md-code-hl-generic-color: var(--dlm-code-operator);
   --md-code-hl-variable-color: var(--dlm-fg);
 
   --md-admonition-fg-color: var(--dlm-fg);
@@ -208,6 +225,29 @@ body {
 /* Code blocks and tables: a rule around the surface, no shadow. */
 .md-typeset pre > code {
   border: 1px solid var(--dlm-rule);
+}
+
+/* Tokens that the theme colours with another kind: True, False and None
+   (keyword constants) as constants, and builtins and decorators in the
+   colour of special tokens rather than of constants and keywords. Comments
+   and docstrings are italic. */
+.md-typeset .highlight .kc {
+  color: var(--md-code-hl-constant-color);
+}
+
+.md-typeset .highlight .nb,
+.md-typeset .highlight .bp,
+.md-typeset .highlight .nd {
+  color: var(--md-code-hl-special-color);
+}
+
+.md-typeset .highlight .c,
+.md-typeset .highlight .c1,
+.md-typeset .highlight .ch,
+.md-typeset .highlight .cm,
+.md-typeset .highlight .cs,
+.md-typeset .highlight .sd {
+  font-style: italic;
 }
 
 .md-typeset table:not([class]) {
