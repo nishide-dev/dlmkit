@@ -203,7 +203,7 @@ Each comparison below had its target, its tolerance or band and its criterion wr
 
 ### MDLM on text8, both training paths
 
-A text8 MDLM validation configuration (a 38.9M-parameter Transformer, 8,000 steps, EMA 0.999, `bf16-mixed`) was trained from scratch on one NVIDIA RTX 6000 Ada Generation GPU, through `DiffusionLanguageModule` and through `Trainer` with `EMATrainerCallback`. The compared value is the validation `diffusion_loss_bits` of the EMA weights, averaged over five validation seeds: the average over `t` in `[1e-3, 1]` of MDLM's integrand, which is not a NELBO (no likelihood bound is computed for this schedule).
+The configuration is the text8 MDLM validation configuration of the earlier internal implementation described in [Agreement with recorded reference outputs](#agreement-with-recorded-reference-outputs) (a 38.9M-parameter Transformer, 8,000 steps, EMA 0.999, `bf16-mixed`). With that same configuration, the model was trained from scratch on one NVIDIA RTX 6000 Ada Generation GPU, through `DiffusionLanguageModule` and through `Trainer` with `EMATrainerCallback`, and compared with the value recorded for the earlier runs of that configuration (1.86707). The compared value is the validation `diffusion_loss_bits` of the EMA weights, averaged over five validation seeds: the average over `t` in `[1e-3, 1]` of MDLM's integrand, which is not a NELBO (no likelihood bound is computed for this schedule).
 
 | Run | Value | Earlier runs | Tolerance | Verdict |
 |---|---|---|---|---|

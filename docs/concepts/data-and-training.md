@@ -4,7 +4,7 @@ This page covers the data functions and the collator, and how a model is trained
 
 ## Data
 
-Status: implemented (since 0.1.0)
+Status: implemented (since 0.1.0; since 0.1.2: the text8 functions and the Sudoku helpers `sudoku_symmetry`, `balanced_subset` and `SudokuCollator`)
 
 DLMKit neither holds nor distributes datasets. Data is referred to by Hub id and revision, and read with `datasets` (extra `datasets`). What the library holds is the preprocessing that is part of a method's definition (tokenisation conventions, how sequences are packed, the special tokens added, lengths), as pure functions, and a collator. Nothing that adds noise is provided (noise is added by the model's objective, with an explicit generator).
 
@@ -40,7 +40,7 @@ The collator (`DiffusionLanguageModelCollator`) is in `dlmkit.data`, and the sam
 
 ## Training and integrations
 
-Status: training, PEFT, `device_map` and quantization are implemented (since 0.1.0). The Diffusers bridge and the exit to `lm-evaluation-harness` are implemented (since 0.1.0)
+Status: training, PEFT, `device_map` and quantization are implemented (since 0.1.0; since 0.1.2: `EMATrainerCallback`). The Diffusers bridge and the exit to `lm-evaluation-harness` are implemented (since 0.1.0)
 
 Since the loss is inside `forward`, transformers' `Trainer` can be used without subclassing, and the gradients are synchronised under distributed mechanisms such as DDP (which wrap `forward`).
 
@@ -73,6 +73,7 @@ A training batch is the composed model's dict of training inputs: `input_ids`, a
 - Validation: seeds are made from `val_seed` with `("val", val_seed, rank, dataloader_idx, batch_idx)`. The validation loss is a function of the weights and the validation data, and it does not affect the training randomness.
 - At the start of `fit`, the model is put in training mode (`from_pretrained` returns it in evaluation mode). Parts that keep themselves in evaluation mode (ELF's frozen encoder) stay as they are.
 - `EMACallback(decay)`: an exponential moving average of the weights. The average is held in float32 whatever the model's dtype (float64 for float64 values), and is cast to the model's dtype when it is put into the model (held in bf16, with `decay` 0.9999, the updates vanish in rounding and the average does not move). The average in a checkpoint is converted when it is read, so training can be resumed in another precision. Validation, `test` and `predict` are run with the averaged weights, and the training weights are restored afterwards. The average is saved in checkpoints. `with ema.ema_weights(module): module.model.save_pretrained(...)` saves the average as a transformers model.
+- Not provided: bundled training presets (such as a ready MDLM training setup), a function that reads the model's weights out of a training checkpoint, a callback that evaluates samples during training, and a text8 data module. The text8 conventions are the functions under [Data](#data).
 - EMA for `Trainer`: `EMATrainerCallback(decay)` holds an exponential moving average of `Trainer`'s training weights, with the same rules as `EMACallback` (held in float32, updated at every optimisation step, buffers copied). `Trainer` neither validates nor saves with the average, so put it in with `with ema.ema_weights(model): ...` to evaluate or save. The average is not in `Trainer`'s checkpoints, so resuming a training midway is rejected. Only resuming from a `Trainer` checkpoint is rejected. Starting a new training from a model written with `save_model` or `save_pretrained` starts a new average. That output contains the earlier average only if it was saved inside `ema_weights`. Checked only with one process and one device. Distributed, sharded and multi-GPU training are not verified.
 - Checks at real size: the result of training MDLM on text8 (the Lightning module, `Trainer`, resumption, EMA, bf16) is in `docs/validation.md`.
 - The module that imports Lightning (`dlmkit.training._lightning`) is listed in `dlmkit._optional.MODULES_WITH_EXTRAS`, and the other modules can be imported without the extra (`scripts/check_wheel.sh` checks that the listed modules raise an `ImportError` that names the extra).

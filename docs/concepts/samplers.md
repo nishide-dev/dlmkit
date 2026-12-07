@@ -2,7 +2,7 @@
 
 This page describes how samplers are called, the built-in samplers, prompts and padding, the default sampler and `model.generate`, the step-form protocol and the rules on randomness. It is for anyone who generates from a model or writes a sampler.
 
-Status: implemented (since 0.1.0)
+Status: implemented (since 0.1.0; since 0.1.2: `ConfidenceUnmaskingSampler(confidence="margin")`; since 0.2.0: `BlockDiffusionSampler`; since 0.2.1: `model.generate`)
 
 Samplers live outside the model (`dlmkit.samplers`). A sampler takes the model as an argument, obtains predictions only from `model.predict(state)` (it never calls the network directly), and draws every random number from the `torch.Generator` passed to it. The main form is a class that owns the whole loop (a subclass of `Sampler`), whose state exists only within one call. Beside it there are a step-form protocol (`StepScheduler`) and a generic loop that drives it (`StepSampler`). A researcher can choose to write the whole loop or just one step.
 

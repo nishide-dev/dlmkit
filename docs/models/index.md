@@ -2,7 +2,7 @@
 
 This section is about published diffusion language models, which DLMKit reads with its own ports of their networks. This page says what a port is and which published models share a network; the other pages of the section cover loading, each family of models, and adding a port.
 
-Status: implemented (since 0.1.0: the networks, the composed models, loading, logits that match the publishers' networks, and generation that matches the publishers' generation routines token for token). The published MDLM, SEDD and ELF-B weights validated in the earlier implementation are read with `load_published` of [Loading the earlier implementation's weights and published weights](loading.md#loading-the-earlier-implementations-weights-and-published-weights)
+Status: implemented (since 0.1.0 for LLaDA-8B and Dream-v0-7B: the networks, the composed models, loading, logits that match the publishers' networks, and generation that matches the publishers' generation routines token for token; since 0.1.1: LLaDA 1.5, DiffuCoder and the Nemotron-Labs-Diffusion network; since 0.1.4: reading publishers' checkpoints with `from_pretrained`; since 0.2.0: the BD3-LM checkpoints. Each model page states its own status). The published MDLM, SEDD and ELF-B weights validated in the earlier implementation are read with `load_published` of [Loading the earlier implementation's weights and published weights](loading.md#loading-the-earlier-implementations-weights-and-published-weights)
 
 ## What a port is
 

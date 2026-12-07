@@ -156,9 +156,8 @@ use LogLinearInterpolatingSchedule(eps=0)
 
 Read it in three parts. Before "but": the component that refuses and what it
 requires. Between "but" and the colon: what the model holds instead. After
-the colon: why, and what to use. Every refusal of a combination is an
-`IncompatibleComponentsError` of this shape, and when a swap is refused the
-model keeps all its components and its configuration. Here the fix is to
+the colon: why, and what to use. When a swap is refused, the model keeps all
+its components and its configuration. Here the fix is to
 change the process first, then the objective; the configuration form of a
 component works too:
 
@@ -263,8 +262,12 @@ To learn what one component changes, keep everything else equal:
   swap.
 - **The same data, in the same order.** Draw the batches from a generator
   with the same seed for each variant.
-- **The same draws.** Pass each variant its own generator with the same
-  seed, so that times and masks come from the same stream.
+- **Reproducible draws.** Give each variant a generator reset to the same
+  seed. That makes each run reproducible, but it does not pair the draws
+  across variants: objectives that sample times differently (continuous or
+  discrete, stratified or not) consume the generator differently, so the
+  times and masks of the two runs differ. Judge differences across several
+  training seeds, not from one pair of runs.
 - **The same network, optimizer, steps and evaluation.** Compare the
   variants on one evaluation with the same held-out data and the same
   generator, not on their training losses: different objectives report
@@ -297,6 +300,7 @@ def train(model: DiffusionLanguageModel, steps: int = 30) -> DiffusionLanguageMo
 
 
 held_out = cyclic_letters(16, torch.Generator().manual_seed(12)).tolist()
+NUM_TIME_SAMPLES, NUM_REPLICATES = 8, 4
 variants = {
     "mdlm": build(schedule=LogLinearInterpolatingSchedule(eps=0.0)),
     "d3pm": build(schedule=LogLinearInterpolatingSchedule(eps=0.0)).swap(
@@ -307,16 +311,30 @@ nelbo = {}
 for name, variant in variants.items():
     result = evaluate(
         train(variant),
-        MaskedLikelihoodBound(held_out, num_time_samples=8, num_replicates=4),
+        MaskedLikelihoodBound(
+            held_out, num_time_samples=NUM_TIME_SAMPLES, num_replicates=NUM_REPLICATES
+        ),
         generator=torch.Generator().manual_seed(13),
     )
-    nelbo[name] = (result.metrics["nelbo"], result.metrics["nelbo_standard_error"])
-assert all(value >= 0 for pair in nelbo.values() for value in pair)
+    # Report the counts with the numbers: the standard error depends on them.
+    nelbo[name] = {
+        "nelbo": result.metrics["nelbo"],
+        "standard_error": result.metrics["nelbo_standard_error"],
+        "num_time_samples": NUM_TIME_SAMPLES,
+        "num_replicates": NUM_REPLICATES,
+        "held_out_sequences": len(held_out),
+    }
+assert all(row["nelbo"] >= 0 and row["standard_error"] >= 0 for row in nelbo.values())
 ```
 
 One run of each, at this size, says nothing about which objective is better:
-the estimates carry Monte Carlo error (their standard errors are in
-`nelbo`), and a different seed gives different weights and data. For a
+the estimates carry Monte Carlo error, and a different seed gives different
+weights and data. The standard error in `nelbo` is the spread of the
+replicates, not a confidence interval, and it can understate the error: the
+estimator is heavy-tailed at small `t`
+([Likelihood bound](../concepts/evaluation/likelihood-bound.md)). Report it
+with the counts it was computed from (here 8 time samples per sequence, 4
+replicates and 16 held-out sequences). For a
 conclusion, repeat the comparison over several seeds and compare the
 per-seed results with `seed_cluster_interval`
 ([Comparison rules](../concepts/evaluation/index.md#comparison-rules));

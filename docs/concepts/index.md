@@ -21,7 +21,7 @@ Published diffusion language models (LLaDA, Dream and others) are all distribute
 
 ## Components
 
-Status: implemented (since 0.1.0: the mathematics, processes, schedules, parameterizations, objectives and the registry, networks and representations, and the networks of the ports of published models)
+Status: implemented (since 0.1.0: the mathematics, processes, schedules, parameterizations, objectives and the registry, networks and representations, and the networks of the LLaDA and Dream ports; since 0.1.1: the Nemotron-Labs-Diffusion network; since 0.2.0: the block-diffusion objective)
 
 A method is expressed as a combination of the following components. The emphasis is on changing part of a method by swapping just one component.
 
