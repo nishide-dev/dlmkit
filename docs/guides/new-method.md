@@ -4,7 +4,7 @@ This guide takes an idea for a new method to a training run and one
 evaluation number, using only DLMKit's public API. You write the component
 your idea changes, put it into a small model built from a preset, train it
 on the CPU for a few seconds, save and reload it, generate from it and
-compute a likelihood bound. Every code block on this page runs as written,
+estimate its NELBO (negative evidence lower bound). Every code block on this page runs as written,
 in order, like the cells of a notebook (the test-suite runs them).
 
 The worked example changes the objective. Section 4 says what changes when
@@ -56,8 +56,8 @@ it enters the model, not when you save.
 The idea used here: MDLM's loss weights each masked token's negative
 log-likelihood by `-alpha'(t) / (1 - alpha(t))`, which grows like `1 / t` at
 small `t`; cap that weight at a constant. This is an illustration chosen to
-be short, not a published method, and it is no longer a bound on the
-likelihood.
+be short, not a published method; the capped loss is not the integrand of
+MDLM's bound.
 
 ### Write the component
 
@@ -101,6 +101,8 @@ class CappedMDLMObjective(Objective):
         self, max_weight: float = 10.0, time_sampler: TimeSampler | None = None
     ) -> None:
         super().__init__()
+        if not max_weight > 0:
+            raise ValueError(f"max_weight must be positive, got {max_weight!r}")
         # Each argument is kept, as a JSON value or a registered component,
         # in an attribute of the same name.
         self.max_weight = float(max_weight)
@@ -124,6 +126,8 @@ class CappedMDLMObjective(Objective):
         t = self.time_sampler.sample(
             input_ids.shape[0], device=input_ids.device, generator=generator
         )
+        if bool((t <= 0).any()):  # the weight is infinite at t = 0
+            raise ValueError("the time sampler drew t <= 0")
         state = model.process.corrupt(
             input_ids, t, attention_mask=attention_mask, generator=generator
         ).state
@@ -139,9 +143,12 @@ class CappedMDLMObjective(Objective):
 ```
 
 `metrics` is free-form: Lightning logs each entry as `train/<name>`, and
-`model(...).metrics` returns it in a plain loop. A real objective should also
-refuse a batch with no scored token and a valid position that holds the mask
-token, as `MDLMObjective` does.
+`model(...).metrics` returns it in a plain loop. The example checks its
+argument (`max_weight > 0`) and the times drawn (`mdlm_weight` needs
+`alpha(t) < 1`, so `t > 0`; a `TimeSampler` you write may draw 0). A real
+objective should also refuse a batch with no scored token (the division
+would give `nan`) and a valid position that holds the mask token, as
+`MDLMObjective` does.
 
 ### Put it into a model
 
@@ -180,7 +187,10 @@ assert model.config.objective["type"] == "capped_mdlm"
 ### Train
 
 The loss is computed inside `forward`, so a plain torch loop is enough. Pass
-a `generator` so that the times and masks drawn are reproducible.
+a `generator` so that the times and masks drawn are reproducible. The
+assertion at the end is a smoke test, not a measure of quality: with five
+seeds the mean loss of the last ten steps was 0.17 to 0.30 times that of the
+first ten, and the test asks only for less than 0.75 times.
 
 ```python
 data = torch.Generator().manual_seed(0)
@@ -193,7 +203,7 @@ for step in range(100):
     output.loss.backward()
     optimizer.step()
     losses.append(output.loss.item())
-assert sum(losses[-10:]) < sum(losses[:10])
+assert sum(losses[-10:]) < 0.75 * sum(losses[:10])  # a loose smoke test
 ```
 
 The same model trains with transformers' `Trainer` or with Lightning without
@@ -252,13 +262,21 @@ assert bool((out.tokens[:, :2] == torch.tensor([3, 4])).all())
 
 ### Compute one number
 
-The number available without downloads is the likelihood bound of absorbing
-(masked) diffusion: the task `MaskedLikelihoodBound` estimates the negative
-ELBO of held-out sequences through the model's own process and predictions,
-whatever objective trained it. It needs a schedule with `alpha(1) = 0`, and
-the MDLM preset's schedule stops at `1 - 1e-3`; this preset's network does
-not read the time, so swap in the schedule with `eps=0.0` for the
-evaluation.
+The number available without downloads is an estimate of the NELBO of
+absorbing (masked) diffusion: the task `MaskedLikelihoodBound` estimates, by
+Monte Carlo over times and masks, the negative ELBO of held-out sequences
+through the model's process and predictions, whatever objective trained it.
+The NELBO itself is an upper bound on `-log p`; one estimate of it is not,
+since it carries Monte Carlo error.
+
+The estimator needs a schedule with `alpha(0) = 1` and `alpha(1) = 0`. The
+MDLM preset's schedule has `alpha(1) = 1e-3` (its `eps`), which makes the
+prior term infinite, so the model as trained has no finite NELBO. The block
+below swaps in the schedule with `eps=0.0`. That is a different forward
+process with the same trained weights: this preset's network does not read
+the time, so its predictions are the same function of the tokens, but the
+model evaluated is not the one trained, and the number belongs to the
+swapped model.
 
 ```python
 from dlmkit.evaluation import MaskedLikelihoodBound, evaluate
@@ -272,18 +290,42 @@ result = evaluate(
     MaskedLikelihoodBound(held_out, num_time_samples=16, num_replicates=4),
     generator=torch.Generator().manual_seed(4),
 )
-nelbo = result.metrics["nelbo"]  # nats per token, an upper bound on -log p
-assert nelbo >= 0
+# The NELBO estimate in nats per token, and the standard error of its
+# replicates.
+estimate = result.metrics["nelbo"]
+standard_error = result.metrics["nelbo_standard_error"]
+assert estimate >= 0 and standard_error >= 0
 ```
 
-`result.metrics` also has `nelbo_standard_error`, `bits_per_token` and
-`perplexity_bound`, and `result.to_json()` writes the number with the
-conditions that produced it (the task, the model's configuration, the
-generator's seed, the versions). The data here has an entropy of
-`ln 8 / 16 ≈ 0.13` nats per token, the lower limit of any bound. The bound
-and its assumptions are described in
+`nelbo_standard_error` is the spread of the `num_replicates` independent
+replicates divided by their square root; each replicate draws
+`num_time_samples` stratified times per sequence. The estimator is
+heavy-tailed at small `t`, so the standard error describes the replicates
+drawn, not a confidence interval; raise both counts (and the number of
+held-out sequences) for a steadier number, and report them with it. With
+`t_min > 0` the task estimates a truncated integral instead, reported as
+`truncated_nelbo` (the truncated NELBO estimate), which is not a bound. The
+data here has an entropy of `ln 8 / 16 ≈ 0.13` nats per token, so the NELBO
+of any model, the expectation of this estimate, is at least that. The
+estimator and its assumptions are described in
 [Likelihood bound](../concepts/evaluation/likelihood-bound.md); for other
 processes, see [What is not there yet](#5-what-is-not-there-yet).
+
+To keep the number, write the record to a file. `result.to_json()` returns a
+JSON string with the metrics and the conditions: the task and its arguments,
+a hash of the in-memory examples, the generator's seed and a hash of its
+state, the model's class, its number of parameters and a hash of its
+configuration (not the configuration itself), and the versions. By default
+it does not identify the weights: pass `weights_sha256=True` to `evaluate`
+to record a hash of the state dict, and save the checkpoint itself with
+`save_pretrained`.
+
+```python
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as directory:
+    Path(directory, "nelbo.json").write_text(result.to_json(), encoding="utf-8")
+```
 
 ## 3. Working in a notebook
 
@@ -329,8 +371,11 @@ Checks the declarations cannot express go in an override of `check(model)`
 that calls `super().check(model)` first; read a parameterization's
 guarantees with `dlmkit.protocols.declared_guarantees`.
 
-This sampler reveals the masked positions in a random order, an equal share
-per step, each drawn from the model's prediction (an illustration):
+This sampler reveals the positions to generate in a random order, an equal
+share per step, each drawn from the model's prediction (an illustration). It
+takes prompts and left padding: both are fixed positions (`canvas.prompt_mask`
+is True there), which it never writes, and it passes `canvas.attention_mask`
+in every state so that padding is not attended to.
 
 ```python
 from dlmkit.exceptions import IncompatibleComponentsError
@@ -343,15 +388,20 @@ from dlmkit.types import DiffusionState
 
 @register("random_order_unmasking")
 class RandomOrderSampler(Sampler):
-    """Reveal the masked positions in a random order, an equal share per
-    step, each drawn from the prediction. An illustration."""
+    """Reveal the positions to generate in a random order, an equal share
+    per step, each drawn from the prediction. An illustration."""
 
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
-    supports_prompt = True  # generate() keeps the prompt's tokens
+    supports_prompt = True  # generate() never writes a fixed position
+    supports_padding = True  # ... and passes the canvas's attention mask
 
     def __init__(self, num_steps: int = 8) -> None:
-        self.num_steps = int(num_steps)
+        if isinstance(num_steps, bool) or not isinstance(num_steps, int):
+            raise TypeError(f"num_steps must be an integer, got {num_steps!r}")
+        if num_steps < 1:
+            raise ValueError(f"num_steps must be at least 1, got {num_steps}")
+        self.num_steps = num_steps
 
     def check(self, model: SamplingModel) -> None:
         super().check(model)
@@ -369,43 +419,59 @@ class RandomOrderSampler(Sampler):
         *,
         generator: torch.Generator | None = None,
     ) -> SamplerOutput:
-        mask_id = cast(HasMaskingSchedule, model.process).mask_token_id
+        process = cast(HasMaskingSchedule, model.process)
         shape = (canvas.batch_size, canvas.seq_len)
-        prior = model.process.sample_prior(
-            shape, device=canvas.device, generator=generator
+        x = canvas.place(
+            model.process.sample_prior(shape, device=canvas.device, generator=generator)
         )
-        x = canvas.place(prior)
-        free = (x == mask_id).sum(-1)  # positions to generate, per row
+        # The positions to generate: all but the fixed ones (prompt, padding).
+        masked = (
+            torch.ones(shape, dtype=torch.bool, device=canvas.device)
+            if canvas.prompt_mask is None
+            else ~canvas.prompt_mask
+        )
+        free = masked.sum(-1)
         for step in range(self.num_steps):
-            masked = x == mask_id
             remaining = masked.sum(-1)
-            # The state's time: the fraction of the free positions still masked.
-            state = DiffusionState(x=x, t=remaining / free)
+            # The time at which training masked this fraction of the positions.
+            t = process.schedule.time_at_masked_fraction(remaining / free)
+            state = DiffusionState(x=x, t=t, attention_mask=canvas.attention_mask)
             log_probs = model.predict(state).log_probs
             assert log_probs is not None  # guaranteed by requires_prediction
-            tokens = sample_categorical(log_probs, generator=generator)
+            # Draw only at masked positions, where zero_mask_probability holds.
+            draws = x.clone()
+            draws[masked] = sample_categorical(log_probs[masked], generator=generator)
             # Rank the masked positions at random; reveal the first ones.
             scores = torch.rand(shape, device=canvas.device, generator=generator)
             rank = scores.masked_fill(~masked, 2.0).argsort(-1).argsort(-1)
             count = torch.ceil(remaining / (self.num_steps - step))
-            x = torch.where(masked & (rank < count[:, None]), tokens, x)
+            reveal = masked & (rank < count[:, None])
+            x = torch.where(reveal, draws, x)
+            masked = masked & ~reveal
         return SamplerOutput(tokens=x, nfe=self.num_steps)
 
 
+# Two prompts of different lengths, left-padded with token 0.
+prompts = torch.tensor([[0, 3, 4], [5, 6, 7]])
 out = reloaded.generate(
     sampler=RandomOrderSampler(num_steps=8),
-    prompt_ids=torch.tensor([[3, 4]] * 8),
+    prompt_ids=prompts,
+    attention_mask=torch.tensor([[0, 1, 1], [1, 1, 1]]),
     seq_len=LENGTH,
     generator=torch.Generator().manual_seed(5),
 )
+assert torch.equal(out.tokens[:, :3], prompts)  # prompt and padding kept
 assert not bool((out.tokens == LETTERS).any())  # no mask token left
 
 # Make it the model's default sampler; save_pretrained saves the choice.
 reloaded.config.sampler = to_config(RandomOrderSampler(num_steps=8))
 ```
 
-A sampler that also takes left-padded prompts declares
-`supports_padding = True` and passes `canvas.attention_mask` in every state.
+The library's checks before `generate` refuse what this sampler cannot
+take: padding whose token is the mask token, a prompt token out of the
+vocabulary, a parameterization without the guarantee. A sampler that does
+not handle fixed positions leaves `supports_prompt` and `supports_padding`
+False, and the calls with a prompt or padding are refused.
 [Samplers](../concepts/samplers.md) describes the calling convention, the
 prompt and padding rules, and the step-form protocol (`StepScheduler` and
 `StepSampler`), which lets you write one step instead of the whole loop.
@@ -428,9 +494,18 @@ mask token, which `ConfidenceUnmaskingSampler` requires). Put it in with
 A schedule alone is the small change: subclass
 `dlmkit.schedules.InterpolatingSchedule`, write `alpha(t)` and
 `alpha_prime(t)`, register it, and pass it as `schedule=` to `mdlm_config` (or
-`MaskedDiffusion(schedule, mask_token_id)` to `model.swap(process=...)`). The
-built-in masked objectives and samplers then use it. The likelihood bound
-also accepts it if `alpha(0) = 1` and `alpha(1) = 0`.
+`MaskedDiffusion(schedule, mask_token_id)` to `model.swap(process=...)`).
+Write `alpha` continuous and non-increasing on `[0, 1]`: samplers find the
+time of a partly masked state with its inverse, `time_at_masked_fraction`.
+The consumers that take any masking schedule then use it:
+`MDLMObjective`, `BlockDiffusionObjective`, `MaskedAncestralSampler`,
+`ConfidenceUnmaskingSampler`, `BlockDiffusionSampler` and the likelihood
+estimator (which also needs `alpha(0) = 1` and `alpha(1) = 0`). The
+components of the discrete family that rely on the log-linear schedule's
+closed forms refuse it at assembly or when sampling starts:
+`D3PMObjective`, `ScoreEntropyObjective`, `InterpolatingAncestralSampler`
+and `AnalyticScoreSampler`. With a SEDD- or D3PM-style method, replace the
+objective and the sampler as well.
 
 A new process is more work. Subclass `dlmkit.processes.GenerativeProcess`,
 write `corrupt` (returning a `dlmkit.types.CorruptionOutput`) and
@@ -541,16 +616,17 @@ override `configure_optimizers` in a subclass.
 These are the limits you will meet, with what to do today.
 
 - **An evaluation number for a process other than absorbing diffusion.** The
-  likelihood bound covers only absorbing diffusion with `alpha(1) = 0`, and
-  an objective cannot supply its own bound. Generative perplexity
-  (`dlmkit.evaluation.generative_perplexity`) needs the GPT-2 Large scorer
-  from the Hub. Today: report your objective's validation loss (computed on
-  held-out data under a fixed generator), or write the bound for your
-  process yourself. `UnconditionalGeneration(..., scorer=None)` runs with
+  NELBO estimator covers only absorbing diffusion with `alpha(0) = 1` and
+  `alpha(1) = 0`, and an objective cannot supply its own bound. Generative
+  perplexity (`dlmkit.evaluation.generative_perplexity`) needs a loaded,
+  pinned scorer (`load_scorer`; the default pin is GPT-2 Large, read from
+  the Hub cache or from a local directory holding the pinned files). Today:
+  report your objective's validation loss (computed on held-out data under a
+  fixed generator), or write the NELBO estimator for your process yourself. `UnconditionalGeneration(..., scorer=None)` runs with
   any sampler and gives only the unigram entropy of the samples, a check of
   diversity, not of quality ([Evaluation](../concepts/evaluation/index.md)).
 - **Evaluation during training.** There is no callback that samples or
-  computes the bound while training. Today: call `evaluate(...)` yourself
+  estimates the NELBO while training. Today: call `evaluate(...)` yourself
   every few steps in your loop, or in a Lightning or `Trainer` callback you
   write.
 - **Training glue.** There is no resumable, deterministic batch order, and

@@ -80,7 +80,7 @@ examples: published models, block diffusion, training with transformers'
 - [Try a new method from training](guides/new-method.md): a guide from an
   idea to a training run and one evaluation number, with the public API
   only: write a component, put it into a preset, train, save, generate and
-  evaluate.
+  estimate the NELBO.
 - [Models](models/index.md): the ports of published models, loading their
   weights and generating as their publishers do.
 - [Mathematics](discrete-diffusion.md): the formulas that the
