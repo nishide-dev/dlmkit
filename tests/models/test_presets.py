@@ -14,7 +14,6 @@ from dlmkit.models import (
     ELFConfig,
     ELFRepresentationConfig,
     convert_checkpoint,
-    convert_legacy_state_dict,
     elf_config,
     load_published,
     mdlm_config,
@@ -140,19 +139,6 @@ def test_presets_take_one_replaced_part() -> None:
     assert tiny.representation is not None
     assert tiny.representation.encoder_source is None
     assert tiny.network is not None and tiny.network.embedding_dim == 16
-
-
-def test_legacy_names_get_the_composed_model_prefixes() -> None:
-    weight = torch.zeros(2)
-    converted = convert_legacy_state_dict(
-        {"denoiser.head.weight": weight, "representation.embedding.weight": weight}
-    )
-    assert converted == {
-        "network.head.weight": weight,
-        "representation.embedding.weight": weight,
-    }
-    with pytest.raises(ValueError, match="earlier implementation"):
-        convert_legacy_state_dict({"backbone.x": weight})
 
 
 def _rotary(head_dim: int) -> torch.Tensor:

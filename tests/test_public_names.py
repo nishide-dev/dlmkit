@@ -222,7 +222,6 @@ PUBLIC = {
         "TransformerConfig",
         "TransformerModel",
         "convert_checkpoint",
-        "convert_legacy_state_dict",
         "diffucoder_config",
         "dream_config",
         "elf_config",
@@ -336,6 +335,16 @@ def test_all_lists_the_public_names(module_name: str) -> None:
     for name in module.__all__:
         if not _needs_a_missing_extra(module_name, name):
             assert hasattr(module, name), name
+
+
+def test_the_models_package_does_not_rename_state_dict_prefixes() -> None:
+    from dlmkit import models
+    from dlmkit.models import conversion
+
+    # Mapping ``denoiser.`` names to ``network.`` is a concern of the tests
+    # that read the recorded reference weights, not of the library.
+    for module in (models, conversion):
+        assert not hasattr(module, "convert_legacy_state_dict"), module.__name__
 
 
 def test_the_exceptions_module_holds_every_exception_of_the_library() -> None:

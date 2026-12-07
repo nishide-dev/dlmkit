@@ -15,7 +15,6 @@ from dlmkit.models._network import BackboneNetwork, DiffusionNetwork, NetworkOut
 from dlmkit.models._published import CheckpointOrigin, KnownCheckpoint, PublishedFormat
 from dlmkit.models.conversion import (
     convert_checkpoint,
-    convert_legacy_state_dict,
     load_published,
     load_published_causal_lm,
 )
@@ -83,7 +82,6 @@ __all__ = [
     "TransformerModel",
     "bd3lm_config",
     "convert_checkpoint",
-    "convert_legacy_state_dict",
     "diffucoder_config",
     "dream_config",
     "elf_config",
