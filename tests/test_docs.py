@@ -25,13 +25,34 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 README_JA = ROOT / "docs" / "README-ja.md"
-DOCUMENTS = [
+RELEASE_NOTE = re.compile(r"docs/releases/(v\d+\.\d+\.\d+|unreleased)\.md")
+
+
+def _example_documents() -> list[str]:
+    """The documents whose code examples are tested: the README and every
+    Markdown file under docs/ except the release notes, which describe a
+    release as it was and are not kept in step with the implementation. They
+    are found rather than listed, so that the examples of a new page are tested
+    without anyone remembering to add the page here."""
+    found = (
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "docs").rglob("*.md")
+    )
+    return ["README.md", *sorted(n for n in found if not RELEASE_NOTE.fullmatch(n))]
+
+
+DOCUMENTS = _example_documents()
+# Documents that must keep at least one running example, and a lower bound on
+# the running blocks of all documents: with the documents found rather than
+# listed, examples lost to a moved file or a mistyped fence would otherwise go
+# unnoticed. Lower the bound only when examples are removed on purpose.
+DOCUMENTS_WITH_EXAMPLES = [
     "README.md",
     "docs/README-ja.md",
     "docs/index.md",
     "docs/architecture.md",
     "docs/discrete-diffusion.md",
 ]
+MINIMUM_RUNNING_BLOCKS = 23
 PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 PLANNED_BLOCK = re.compile(r"^```python planned\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 DOWNLOAD_BLOCK = re.compile(
@@ -77,13 +98,25 @@ def _planned() -> list[tuple[str, int, str]]:
     ]
 
 
+def test_example_documents_are_found() -> None:
+    assert DOCUMENTS[0] == "README.md"
+    assert set(DOCUMENTS_WITH_EXAMPLES) <= set(DOCUMENTS)
+    assert not [name for name in DOCUMENTS if RELEASE_NOTE.fullmatch(name)]
+
+
+def test_documents_keep_their_examples() -> None:
+    without = [
+        name for name in DOCUMENTS_WITH_EXAMPLES if not PYTHON_BLOCK.search(_read(name))
+    ]
+    assert not without, f"documents without running examples: {without}"
+    running = sum(len(PYTHON_BLOCK.findall(_read(name))) for name in DOCUMENTS)
+    assert running >= MINIMUM_RUNNING_BLOCKS, running
+
+
 @pytest.mark.parametrize("name", DOCUMENTS)
 def test_documented_examples_run(name: str) -> None:
-    text = _read(name)
-    blocks = PYTHON_BLOCK.findall(text)
-    assert blocks or PLANNED_BLOCK.search(text), f"{name} has no python examples"
     namespace: dict[str, object] = {}
-    for block in blocks:
+    for block in PYTHON_BLOCK.findall(_read(name)):
         exec(compile(block, f"{name} example", "exec"), namespace)
 
 
