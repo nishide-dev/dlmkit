@@ -8,12 +8,13 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run of its previous push. Runs of
-# main are never cancelled (one could be publishing the site); they run one
-# at a time, in the order in which they start waiting, which need not be the
-# order of the pushes. `deploy` therefore publishes only the head of main.
+# A new push to a pull request cancels the run of its previous push (one
+# group per pull request). A run of main has a group of its own (the run's
+# id), so runs of main never cancel or replace one another: each runs, or
+# waits for the runner, to the end. Publishing the site is serialized by the
+# `deploy` job instead.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -172,17 +173,22 @@ jobs:
   # Publishes the site built by `docs` on GitHub Pages
   # (https://nishide-dev.github.io/dlmkit/), on a push to main only, and only
   # when the checks (among them the documentation tests) passed too.
-  # Deployments run one at a time and a running one is never cancelled. Runs
-  # need not reach this job in the order of their pushes, so a run whose
-  # commit is no longer the head of main publishes nothing: the run of the
-  # newer head publishes instead. The head is read after the lock of the
-  # group is taken. The only job with write permissions, and only those Pages
-  # needs; reading the head of the (private) repository needs contents: read.
+  # Deployments run one at a time and a running one is never cancelled; with
+  # `queue: max`, deploy jobs that wait for the group queue up (up to 100)
+  # instead of replacing one another. They run in the order in which they
+  # started waiting, which need not be the order of the pushes, so a job whose
+  # commit is no longer the head of main publishes nothing: the job of the
+  # head, which cannot be displaced, publishes. The head is read after the
+  # lock of the group is taken. If the head's run fails or is cancelled,
+  # nothing newer is published until it is re-run (README.md, "Development").
+  # The only job with write permissions, and only those Pages needs; reading
+  # the head of the (private) repository needs contents: read.
   deploy:
     needs: [check, docs]
     concurrency:
       group: pages
       cancel-in-progress: false
+      queue: max
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: [self-hosted, dlmkit-ci]
     timeout-minutes: 10
