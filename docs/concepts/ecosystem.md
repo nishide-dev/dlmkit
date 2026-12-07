@@ -103,7 +103,7 @@ Since everything is drawn from one sequence, the results depend on how the batch
 
 ## The arguments of the LLaDA and Dream samplers
 
-The arguments of `LLaDASampler` and `DreamSampler` ([Generation](../models/llada-and-dream.md#generation)) against those of the publishers' generation routines, checked in the publishers' code (`generate` of `generate.py` in LLaDA's GitHub, `diffusion_generate` of `generation_utils.py` in Dream's weight repository). DLMKit's names follow the other samplers (`num_steps` for the number of steps, names without abbreviations).
+The tables below give the correspondence between the arguments of `LLaDASampler` and `DreamSampler` ([Generation](../models/llada-and-dream.md#generation)) and those of the publishers' generation routines. The names were checked in the publishers' code (`generate` of `generate.py` in LLaDA's GitHub, `diffusion_generate` of `generation_utils.py` in Dream's weight repository). DLMKit's names follow the other samplers (`num_steps` for the number of steps, names without abbreviations).
 
 | `LLaDASampler` | LLaDA's `generate` | Notes |
 |---|---|---|
