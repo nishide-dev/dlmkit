@@ -118,3 +118,59 @@ jobs:
         run: |
           chmod -R u+rwX -- "${TEMP_DIR}" || true
           rm -rf -- "${TEMP_DIR}"
+
+  # The documentation site (zensical.toml), built for every run in strict
+  # mode: a broken link, a missing anchor or an API reference that does not
+  # resolve fails it. The build of a push to main is published by `deploy`.
+  docs:
+    runs-on: [self-hosted, dlmkit-ci]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          require-checksums: true
+          enable-cache: false
+
+      # Only the dependency group docs: the API reference is read from the
+      # source files, without importing the package. --clean starts from an
+      # empty build cache, as Zensical advises for CI.
+      - name: Build the site
+        env:
+          LOG: ${{ runner.temp }}/docs-build.log
+        run: |
+          set -o pipefail
+          uv run --locked --only-group docs zensical build --clean --strict 2>&1 | tee "${LOG}"
+          # A docstring that mkdocstrings cannot parse loses part of its
+          # reference (a parameter, for example) with a griffe warning, which
+          # strict mode does not count.
+          if grep -q 'griffe: ' "${LOG}"; then
+            echo "::error::the API reference has docstrings that could not be parsed (griffe warnings above)"
+            exit 1
+          fi
+
+      - name: Upload the site for deployment
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  # Publishes the site built by `docs` on GitHub Pages
+  # (https://nishide-dev.github.io/dlmkit/), on a push to main only. The
+  # only job with write permissions, and only those Pages needs.
+  deploy:
+    needs: docs
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, dlmkit-ci]
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
