@@ -44,6 +44,9 @@ nav = [
     { "Correspondence with the ecosystem" = "concepts/ecosystem.md" },
     { "Design notes" = "concepts/internals.md" },
   ] },
+  { "Guides" = [
+    { "Try a new method from training" = "guides/new-method.md" },
+  ] },
   { "Models" = [
     "models/index.md",
     { "Loading weights" = "models/loading.md" },
