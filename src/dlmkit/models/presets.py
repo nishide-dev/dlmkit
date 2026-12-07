@@ -520,10 +520,11 @@ def llada_config(
     length times the batch size in pre-training; prompts given as context
     positions, labels of ``-100``, are kept clean and not scored).
 
-    Not expressed (``docs/architecture.md``): LLaDA's supervised fine-tuning
-    divides each sequence's loss by its own response length before averaging
-    over the batch, where DLMKit divides the batch's sum by its number of
-    scored tokens; the two agree when the responses have equal lengths.
+    Not expressed (``docs/models/llada-and-dream.md``): LLaDA's supervised
+    fine-tuning divides each sequence's loss by its own response length before
+    averaging over the batch, where DLMKit divides the batch's sum by its
+    number of scored tokens; the two agree when the responses have equal
+    lengths.
 
     Build with random weights: ``DiffusionLanguageModel(llada_config(...))``; load
     the published weights with ``DiffusionLanguageModel.from_pretrained`` or
@@ -568,10 +569,10 @@ def dream_config(
     masked tokens' cross-entropy by ``1 / t``, ``t`` uniform on ``[1e-3,
     1]``).
 
-    Not expressed (``docs/architecture.md``): Dream's context-adaptive
-    token-level noise rescheduling (CART), which weights each masked token by
-    its context instead of by ``1 / t``; the value of ``eps`` in Dream's
-    training is not stated in its paper and is unverified.
+    Not expressed (``docs/models/llada-and-dream.md``): Dream's
+    context-adaptive token-level noise rescheduling (CART), which weights each
+    masked token by its context instead of by ``1 / t``; the value of ``eps``
+    in Dream's training is not stated in its paper and is unverified.
 
     Args:
         network: Another ``DreamConfig``.
@@ -665,11 +666,11 @@ def nemotron_diffusion_config(
     (``sampler.sample(model, ...)``), but it is not the publishers' routine
     and the quality of its outputs is unverified.
 
-    Not expressed (``docs/architecture.md``): the publishers' joint training
-    loss, an autoregressive loss plus a weighted block-diffusion loss
-    computed in one forward pass over the noisy and the clean sequence with a
-    block-structured mask, averaged over the batch's loss tokens; and the
-    normalisation of the diffusion loss by the number of masked tokens
+    Not expressed (``docs/models/nemotron-labs-diffusion.md``): the publishers'
+    joint training loss, an autoregressive loss plus a weighted block-diffusion
+    loss computed in one forward pass over the noisy and the clean sequence
+    with a block-structured mask, averaged over the batch's loss tokens; and
+    the normalisation of the diffusion loss by the number of masked tokens
     (DLMKit divides by the number of scored tokens).
 
     Args:

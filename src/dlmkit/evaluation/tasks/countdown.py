@@ -11,7 +11,7 @@ the convention's fallbacks), and the answer is correct when the integers in
 the expression are the given numbers and it evaluates to the target
 (:func:`check_countdown_answer`). The prompt, the
 extraction and the check are written here from the description of that
-procedure; see ``docs/architecture.md`` (section 7, "Countdown") for the
+procedure; see ``docs/concepts/evaluation/benchmarks.md`` ("Countdown") for the
 points where the convention leaves room and what DLMKit does there.
 """
 

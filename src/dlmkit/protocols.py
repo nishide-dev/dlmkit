@@ -702,8 +702,9 @@ def check_capabilities(
     instance attributes declare nothing, and a declaration does not hold for
     a class that overrides the implementing method (``forward`` for a
     network, ``corrupt`` for a process) after it, unless that class
-    redeclares it (``docs/architecture.md``). A wrapper declares nothing,
-    and a network that is ``None`` (a model without one) declares nothing.
+    redeclares it (``docs/concepts/attention-structure.md``). A wrapper
+    declares nothing, and a network that is ``None`` (a model without one)
+    declares nothing.
     A part is read only when the consumer requires something of it (so a
     component whose attribute named ``capabilities`` means something else
     keeps working with consumers that require nothing of it). The

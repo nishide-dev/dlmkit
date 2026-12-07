@@ -13,7 +13,8 @@ the same 81-digit strings (the column names ``quizzes`` and ``solutions`` of
 the Kaggle "1 million Sudoku games" set) but generate the solution after the
 puzzle as a prompt. LLM-scale diffusion models are evaluated on other
 conventions (4 x 4 grids in a text prompt; see ``sudoku_4x4_prompted``). The
-conventions are compared in ``docs/architecture.md`` (section 7, "Sudoku").
+conventions are compared in ``docs/concepts/evaluation/benchmarks.md``
+("Sudoku").
 """
 
 import hashlib
