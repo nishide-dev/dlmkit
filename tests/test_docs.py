@@ -48,13 +48,24 @@ TRACKED = _tracked()
 
 
 def _regular_files(root: Path, names: list[str]) -> list[str]:
-    """The names that are regular files under ``root``: symbolic links and
+    """The names that are regular files under ``root`` reached without a
+    symbolic link (in the file or in any directory above it, up to ``root``);
     files deleted from the work tree are left out."""
+    resolved = root.resolve()
     return [
         name
         for name in names
-        if (root / name).is_file() and not (root / name).is_symlink()
+        if (resolved / name).is_file()
+        and (resolved / name).resolve() == resolved / name
     ]
+
+
+def _candidates(root: Path, tracked: list[str]) -> list[str]:
+    """The files that may hold examples: the tracked files, so that untracked
+    or generated files never run as examples."""
+    # Without a list of tracked files (no git, or not a work tree) only the
+    # fixed entry points run, so that nothing unknown on disk becomes test input.
+    return _regular_files(root, tracked if tracked else ENTRY_POINTS)
 
 
 def example_documents(names: list[str]) -> list[str]:
@@ -72,20 +83,9 @@ def example_documents(names: list[str]) -> list[str]:
     return (["README.md"] if "README.md" in names else []) + found
 
 
-def _candidate_names() -> list[str]:
-    """The tracked files, so that untracked or generated files never run as
-    examples. Without Git metadata (a source export), the files on disk under
-    docs/ and the README: an export holds only the exported files, and the
-    examples ran there before they were found rather than listed."""
-    if TRACKED:
-        return _regular_files(ROOT, TRACKED)
-    on_disk = [p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").rglob("*")]
-    return _regular_files(ROOT, ["README.md", *on_disk])
-
-
 # Found rather than listed, so that the examples of a new page are tested
 # without anyone remembering to add the page here.
-DOCUMENTS = example_documents(_candidate_names())
+DOCUMENTS = example_documents(_candidates(ROOT, TRACKED))
 PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 PLANNED_BLOCK = re.compile(r"^```python planned\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 DOWNLOAD_BLOCK = re.compile(
@@ -156,8 +156,27 @@ def test_only_regular_listed_files_are_candidates(tmp_path: Path) -> None:
     for name in ("listed.md", "untracked.md"):
         (tmp_path / "docs" / name).write_text("text", encoding="utf-8")
     (tmp_path / "docs" / "link.md").symlink_to(tmp_path / "docs" / "listed.md")
-    listed = ["docs/listed.md", "docs/link.md", "docs/deleted.md"]
-    assert _regular_files(tmp_path, listed) == ["docs/listed.md"]
+    (tmp_path / "docs" / "linked").symlink_to(tmp_path / "docs")
+    listed = [
+        "docs/listed.md",
+        "docs/link.md",
+        "docs/linked/listed.md",
+        "docs/deleted.md",
+    ]
+    assert _candidates(tmp_path, listed) == ["docs/listed.md"]
+
+
+def test_without_tracked_files_only_entry_points_are_candidates(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "docs").mkdir()
+    for name in [*ENTRY_POINTS, "docs/other.md"]:
+        (tmp_path / name).write_text("text", encoding="utf-8")
+    assert example_documents(_candidates(tmp_path, [])) == [
+        "README.md",
+        "docs/README-ja.md",
+        "docs/index.md",
+    ]
 
 
 def test_blocks_are_told_apart() -> None:
