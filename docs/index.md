@@ -11,7 +11,8 @@ they do for any transformers model, and published diffusion language models
 load through the same entry point.
 
 DLMKit is in alpha: the API may still change in later 0.x releases. The
-[release notes](releases/README.md) list what each version contains.
+[release notes](https://github.com/nishide-dev/dlmkit/releases) list what each
+version contains.
 
 ## Installation
 
@@ -73,9 +74,11 @@ examples: published models, block diffusion, training with transformers'
 
 ## Documentation
 
-- [Architecture](architecture.md): the design (components, the model,
-  samplers, ports of published models, data, evaluation, training and
-  integrations), with the implementation status of each section.
+- [Concepts](concepts/index.md): the design (components, the model,
+  samplers, block diffusion, data, evaluation, training and integrations),
+  with the implementation status of each section.
+- [Models](models/index.md): the ports of published models, loading their
+  weights and generating as their publishers do.
 - [Mathematics](discrete-diffusion.md): the formulas that the
   discrete-diffusion components follow, checked against the papers.
 - [Validation](validation.md): what was compared with what (the earlier
@@ -85,7 +88,8 @@ examples: published models, block diffusion, training with transformers'
   datasets DLMKit can load, and the handling of reference implementations.
 - [API reference](api/index.md): the composed model, the samplers and the
   objectives, generated from the docstrings.
-- [Releases](releases/README.md): the release notes of each version.
+- [Releases](https://github.com/nishide-dev/dlmkit/releases): the release
+  notes of each version, on GitHub.
 
 The source code is on [GitHub](https://github.com/nishide-dev/dlmkit), under
 the Apache-2.0 licence.
