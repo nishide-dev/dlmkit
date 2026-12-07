@@ -54,10 +54,10 @@ models are loaded and removed names of 0.1.3 (its notes list each change);
   ancestral, the probability-flow ODE and ELF's), with one call, an explicit
   generator, prompts kept fixed under absorbing diffusion, and a step form in
   the shape of a Diffusers scheduler that a generic loop drives to the same
-  result. The components, networks and samplers reproduce the earlier
-  implementation's outputs and samples bit for bit on the CPU for the
-  recorded configurations (tiny models, and the four published weights
-  above).
+  result. The components, networks and samplers reproduce the
+  [recorded reference outputs](docs/validation.md#agreement-with-recorded-reference-outputs) and samples bit for bit on
+  the CPU for the recorded configurations (tiny models, and the four
+  published weights above).
 - Ports of the published LLaDA and Dream networks, read from the publishers'
   repositories with `DiffusionLanguageModel.from_pretrained` (or by name at
   its pinned revision with `load_published("llada-8b-instruct")`; the
@@ -723,10 +723,10 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
   diffusers 0.43.0 and lm-eval 0.4.13 or later. Diffusers and lm-eval are
   tested with these releases only.
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
-  including the comparisons with the earlier implementation's outputs on
-  tiny models, the documentation's examples, and the wheel checks above.
+  including the comparisons with the recorded reference outputs on tiny
+  models, the documentation's examples, and the wheel checks above.
 - **Opt-in local runs** (published weights, not in CI): the comparisons with
-  the earlier implementation on the mdlm-owt, sedd-small, sedd-noeos-owt and
+  the recorded reference outputs on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
   routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and
   Instruct, DiffuCoder-7B-cpGRPO, on a GPU), and the Nemotron-Labs-Diffusion
@@ -778,7 +778,7 @@ this README.
 - [docs/models/](docs/models/index.md): the ports of published models
   (loading, LLaDA and Dream, Nemotron-Labs-Diffusion, BD3-LMs, adding a port)
 - [docs/validation.md](docs/validation.md): what was compared with what
-  (the earlier implementation, the publishers' networks and routines,
+  (recorded reference outputs, the publishers' networks and routines,
   published numbers), how closely it agreed, and what is not verified
 - [docs/licensing.md](docs/licensing.md): the licence, the licences of the
   weights and datasets DLMKit can load, and the handling of reference
