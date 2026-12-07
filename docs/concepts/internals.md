@@ -4,7 +4,7 @@ These notes are for maintainers and contributors: the places where DLMKit relies
 
 ## Dependence on transformers internals
 
-The places that rely on internal behaviour of transformers that its documentation does not describe, with their workarounds. Each has a test that fails if the workaround is removed (`tests/models/`, `tests/extras/accelerate/`).
+The table lists the places that rely on internal behaviour of transformers that its documentation does not describe, and their workarounds. Each has a test that fails if the workaround is removed (`tests/models/`, `tests/extras/accelerate/`).
 
 | Behaviour | Workaround | Test |
 |---|---|---|
@@ -36,8 +36,6 @@ Status: agreement checked for the networks, the representations and the composed
 
 For MDLM, SEDD, uniform diffusion, Gaussian embedding diffusion and ELF, [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs) (network outputs, predictions and losses for fixed inputs, and samples under fixed generators) are stored with hashes as test data (`tests/golden/`). A CPU test checks that DLMKit's implementation matches them bit for bit. Where they do not match, the reason is investigated and recorded. The criteria for agreement and a summary of what was checked are in `docs/validation.md`, and the contents of the goldens in `tests/golden/README.md`.
 
-For 0.1.0:
-
-- For all 12 configurations of small models, the networks' raw outputs, the predictions, the representations, and the losses and metrics matched bit for bit. For the four published weights (mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B), the network outputs and the predictions also matched bit for bit.
+- For 0.1.0, for all 12 configurations of small models, the networks' raw outputs, the predictions, the representations, and the losses and metrics matched bit for bit. For the four published weights (mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B), the network outputs and the predictions also matched bit for bit.
 - For every sampler recorded on the 12 configurations of small models (41 combinations), the tokens, the NFE, the call times, the final states of continuous methods and the generator afterwards matched bit for bit in both the loop form and the step form. The 41 combinations the reference rejected were rejected at the start of sampling.
 - Short samples from the published weights also matched bit for bit locally.

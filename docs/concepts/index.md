@@ -25,7 +25,7 @@ Published diffusion language models (LLaDA, Dream and others) are all distribute
 
 Status: implemented (first released in 0.1.0; later additions are noted where they are described)
 
-A method is a combination of the following components, so that swapping one component changes one part of the method.
+A method is expressed as a combination of the following components. The emphasis is on changing part of a method by swapping just one component.
 
 | Component | Role | Location | Status |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Module naming:
 
 A mention of a private module in these documents, or its use by the repository's own experiment scripts, does not make it public.
 
-Where types live: `dlmkit.types` holds only the types every component shares (`DiffusionState`, `CorruptionOutput`, `Prediction`, `LossOutput`). A type that only one method uses lives with that method, as transformers and Diffusers put types that many models share in a common module and types that only one model uses in that model's file. The ELF state `ELFState`, used only by the ELF objective, sampler and network, lives in the ELF objective's file (`dlmkit.objectives.elf`) and is imported from `dlmkit.objectives`. It is not in the ELF model package (`dlmkit.models.elf`) because the objective and the sampler importing it from there would form a cycle with the initialisation of `dlmkit.models` (whose presets import the objectives and the samplers).
+Where types live: `dlmkit.types` holds only the types every component shares (`DiffusionState`, `CorruptionOutput`, `Prediction`, `LossOutput`). A type that only one method uses lives with that method (transformers and Diffusers likewise put types that many models share in a common module, and types that only one model uses in that model's file). The ELF state `ELFState` is used only by the ELF objective, sampler and network, so it lives in the ELF objective's file (`dlmkit.objectives.elf`) and is imported from `dlmkit.objectives`. It is not in the ELF model package (`dlmkit.models.elf`) because the objective and the sampler importing it from there would form a cycle with the initialisation of `dlmkit.models` (whose presets import the objectives and the samplers).
 
 The time grids live with the schedules (`dlmkit.schedules`), not with the samplers. A grid is a setting of a function of time, holds no weights, and enters a sampler's configuration as a registered name and arguments. Keeping it beside the training time distributions lets the time conventions (`t ∈ [0, 1]`, `t = 0` is data) be checked in one place.
 

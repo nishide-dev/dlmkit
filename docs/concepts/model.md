@@ -78,7 +78,7 @@ Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`Embeddin
 
 The encoder is either included in the model's weights (`encoder_source` is `None`) or referenced by its source (`encoder_source` is a Hub repository or a local directory, `encoder_revision` a revision). `save_pretrained` does not write a referenced encoder; the `from_pretrained` of the composed model and of the representation read it from its source. They pass `token`, `cache_dir`, `local_files_only` and `proxies`, but not `revision`, which is the revision of the outer checkpoint: the encoder is read at the configuration's `encoder_revision`. Building from a configuration alone downloads nothing.
 
-The representation remembers whether its encoder holds loaded weights (from the source, from a checkpoint, or by `load_state_dict`). While the weights are still random, it rejects `encode` (and so training) with a `RuntimeError` that gives the source and how to read it. To try a small random encoder, state it explicitly with `allow_random_encoder=True` in the configuration. When the source cannot be read, an `OSError` gives the source and the revision; when some of the encoder's weights are missing from the source, a `ValueError` is raised. This guard catches the mistake of using a model built from a configuration (a preset, for example) without reading the referenced encoder; it does not check the provenance of weights already in a checkpoint.
+The representation remembers whether its encoder holds loaded weights (from the source, from a checkpoint, or by `load_state_dict`). While the weights are still random, it rejects `encode` (and so training) with a `RuntimeError` that gives the source and how to read it. To try a small random encoder, state it explicitly with `allow_random_encoder=True` in the configuration. When the source cannot be read, an `OSError` gives the source and the revision; when some of the encoder's weights are missing from the source, a `ValueError` is raised. This guard is meant to catch the mistake of using a model built from a configuration (a preset, for example) without reading the referenced encoder; it does not check the provenance of weights already in a checkpoint.
 
 ## Prediction and loss
 
@@ -91,11 +91,13 @@ The representation remembers whether its encoder holds loaded weights (from the 
 
 Training positions are of three kinds:
 
-| Kind | Positions | Attended to | Noised | Scored | Clean tokens from |
-|---|---|---|---|---|---|
-| Padding | `attention_mask` False | No | No | No | |
-| Context | valid positions whose `labels` is `-100` (transformers' ignore marker) | Yes | No (stays clean) | No | `input_ids` |
-| Targets | the other valid positions | Yes | Yes | Yes | `labels` (`input_ids` if there are none) |
+| Kind | Positions | Noised | Scored | Clean tokens from |
+|---|---|---|---|---|
+| Padding | `attention_mask` False | No | No | |
+| Context | valid positions whose `labels` is `-100` (transformers' ignore marker) | No (stays clean) | No | `input_ids` |
+| Targets | the other valid positions | Yes | Yes | `labels` (`input_ids` if there are none) |
+
+Padding is not attended to; context is attended to.
 
 This is the form of prompt–completion training (put the prompt in `input_ids` and set its labels to `-100`). The context is passed to the objective call as `target_mask` (True at targets). The objective corrupts with the process, then restores the context positions to the clean tokens (random numbers are drawn at every position, so the draws do not depend on `target_mask`), and restricts scoring to the target positions. The loss and the metrics are normalised per target token (the denominator is the number of valid targets).
 

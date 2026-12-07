@@ -91,7 +91,7 @@ Processes, schedules, parameterizations and objectives are `torch.nn.Module`s (t
 
 ## One generator
 
-Samplers, step forms and the evaluation's `evaluate` take only one `torch.Generator`, and draw every random number from it in order. DLMKit does not accept a list of generators (`TypeError`), unlike Diffusers' image pipelines (`DDPMPipeline` and others), which also accept one generator for each sample of the batch; Diffusers' `LLaDA2Pipeline` also takes only one generator.
+Samplers, step forms and the evaluation's `evaluate` take only one `torch.Generator`, and draw every random number from it in order. DLMKit does not accept a list of generators (`TypeError`), unlike Diffusers' image pipelines (`DDPMPipeline` and others), which also accept a list of generators, one for each sample of the batch; Diffusers' `LLaDA2Pipeline` also takes only one generator.
 
 Since everything is drawn from one sequence, the results depend on how the batch is formed (the same row gets different random numbers if it is drawn in another batch). The samplers that reproduce the generation routines of published models give the same tokens by drawing from one sequence in the same order as the routine ([Generation](../models/llada-and-dream.md#generation)).
 
