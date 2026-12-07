@@ -126,16 +126,19 @@ class CappedMDLMObjective(Objective):
         t = self.time_sampler.sample(
             input_ids.shape[0], device=input_ids.device, generator=generator
         )
-        if bool((t <= 0).any()):  # the weight is infinite at t = 0
-            raise ValueError("the time sampler drew t <= 0")
+        schedule = process.schedule
+        alpha = schedule.alpha(t)
+        # The weight divides by 1 - alpha(t): refuse a time where alpha is 1
+        # (t = 0, or a schedule that stays at 1 for a while).
+        if bool((alpha >= 1).any()):
+            raise ValueError("alpha(t) >= 1 at a drawn time; the weight is infinite")
         state = model.process.corrupt(
             input_ids, t, attention_mask=attention_mask, generator=generator
         ).state
         state = keep_context(state, input_ids, target_mask)
         log_probs = model.predict(state).log_probs
         assert log_probs is not None  # guaranteed by requires_prediction
-        schedule = process.schedule
-        weight = mdlm_weight(schedule.alpha(t), schedule.alpha_prime(t))
+        weight = mdlm_weight(alpha, schedule.alpha_prime(t))
         weight = weight.clamp(max=self.max_weight)
         nll = masked_nll(log_probs, input_ids, state.x, process.mask_token_id, scored)
         loss = (weight * nll).sum() / num_tokens
@@ -144,8 +147,10 @@ class CappedMDLMObjective(Objective):
 
 `metrics` is free-form: Lightning logs each entry as `train/<name>`, and
 `model(...).metrics` returns it in a plain loop. The example checks its
-argument (`max_weight > 0`) and the times drawn (`mdlm_weight` needs
-`alpha(t) < 1`, so `t > 0`; a `TimeSampler` you write may draw 0). A real
+argument (`max_weight > 0`) and the times drawn: `mdlm_weight` divides by
+`1 - alpha(t)`, so every drawn time needs `alpha(t) < 1`, which fails at
+`t = 0` (a `TimeSampler` you write may draw it) and wherever a schedule you
+write stays at 1. A real
 objective should also refuse a batch with no scored token (the division
 would give `nan`) and a valid position that holds the mask token, as
 `MDLMObjective` does.
@@ -305,8 +310,10 @@ drawn, not a confidence interval; raise both counts (and the number of
 held-out sequences) for a steadier number, and report them with it. With
 `t_min > 0` the task estimates a truncated integral instead, reported as
 `truncated_nelbo` (the truncated NELBO estimate), which is not a bound. The
-data here has an entropy of `ln 8 / 16 ≈ 0.13` nats per token, so the NELBO
-of any model, the expectation of this estimate, is at least that. The
+data here has an entropy of `ln 8 / 16 ≈ 0.13` nats per token, so for any
+model the expectation of this estimate, taken over the Monte Carlo draws and
+over independently drawn held-out sequences, is at least that; on one fixed
+set of sequences it need not be. The
 estimator and its assumptions are described in
 [Likelihood bound](../concepts/evaluation/likelihood-bound.md); for other
 processes, see [What is not there yet](#5-what-is-not-there-yet).
@@ -318,7 +325,9 @@ state, the model's class, its number of parameters and a hash of its
 configuration (not the configuration itself), and the versions. By default
 it does not identify the weights: pass `weights_sha256=True` to `evaluate`
 to record a hash of the state dict, and save the checkpoint itself with
-`save_pretrained`.
+`save_pretrained`. The block below only shows the serialisation: it writes
+into a temporary directory, which is deleted at the end of the block. In a
+real run, write to a path of your own, next to the saved checkpoint.
 
 ```python
 from pathlib import Path
@@ -497,6 +506,10 @@ A schedule alone is the small change: subclass
 `MaskedDiffusion(schedule, mask_token_id)` to `model.swap(process=...)`).
 Write `alpha` continuous and non-increasing on `[0, 1]`: samplers find the
 time of a partly masked state with its inverse, `time_at_masked_fraction`.
+Keep `alpha(t) < 1` at every time the objective draws in training: MDLM's
+weight divides by `1 - alpha(t)`, so a schedule that stays at 1 for some
+`t > 0` makes it infinite (`MDLMObjective` refuses only `t <= 0`; the
+objective in section 2 refuses `alpha(t) >= 1`).
 The consumers that take any masking schedule then use it:
 `MDLMObjective`, `BlockDiffusionObjective`, `MaskedAncestralSampler`,
 `ConfidenceUnmaskingSampler`, `BlockDiffusionSampler` and the likelihood
