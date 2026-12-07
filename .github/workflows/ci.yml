@@ -9,9 +9,9 @@ permissions:
   contents: read
 
 # A new push to a pull request cancels the run of its previous push. Runs of
-# main are never cancelled (one could be publishing the site): a new push
-# waits for the running one, and replaces a run that is still waiting, so the
-# last push's run is the last to finish.
+# main are never cancelled (one could be publishing the site); they run one
+# at a time, in the order in which they start waiting, which need not be the
+# order of the pushes. `deploy` therefore publishes only the head of main.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -171,9 +171,13 @@ jobs:
 
   # Publishes the site built by `docs` on GitHub Pages
   # (https://nishide-dev.github.io/dlmkit/), on a push to main only, and only
-  # when the checks (among them the documentation tests) passed too. The only
-  # job with write permissions, and only those Pages needs. Deployments run
-  # one at a time and a running one is never cancelled.
+  # when the checks (among them the documentation tests) passed too.
+  # Deployments run one at a time and a running one is never cancelled. Runs
+  # need not reach this job in the order of their pushes, so a run whose
+  # commit is no longer the head of main publishes nothing: the run of the
+  # newer head publishes instead. The head is read after the lock of the
+  # group is taken. The only job with write permissions, and only those Pages
+  # needs; reading the head of the (private) repository needs contents: read.
   deploy:
     needs: [check, docs]
     concurrency:
@@ -183,11 +187,36 @@ jobs:
     runs-on: [self-hosted, dlmkit-ci]
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Check that this run is for the head of main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -o pipefail
+          if ! head="$(gh api "repos/${REPOSITORY}/git/ref/heads/main" --jq .object.sha)"; then
+            echo "::error::could not read the head of main; nothing is deployed"
+            exit 1
+          fi
+          if ! [[ "${head}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the head of main is not a commit id (${head}); nothing is deployed"
+            exit 1
+          fi
+          if [ "${head}" = "${SHA}" ]; then
+            echo "current=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::notice::this run is for ${SHA}, but main is now at ${head}; the run of the newer commit publishes the site, this one publishes nothing"
+            echo "current=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - id: deployment
+        if: ${{ steps.head.outputs.current == 'true' }}
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
