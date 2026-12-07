@@ -611,6 +611,8 @@ uv run --only-group docs zensical serve
 uv run --only-group docs zensical build --clean
 ```
 
+CI のジョブ `deploy` は、ジョブが始まった時に `main` の先頭であるコミットの実行からだけサイトを公開する。古いコミットの実行は何も公開しない。先頭の実行が失敗したか取り消された(または `main` の先頭を読めなかった)ときは、その実行をやり直すまで、サイトは古いコミットのままになる。GitHub で `main` の先頭のコミットの CI の実行の失敗したジョブをやり直す(または `gh run rerun <実行の id> --failed`)。
+
 ## ライセンス
 
 Apache-2.0。[LICENSE](../LICENSE) を参照。

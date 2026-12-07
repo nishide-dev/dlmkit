@@ -821,6 +821,13 @@ uv run --only-group docs zensical serve
 uv run --only-group docs zensical build --clean
 ```
 
+The CI job `deploy` publishes the site only from the run of the commit that is
+the head of `main` when the job starts; a run of an older commit publishes
+nothing. If the head's run fails or is cancelled (or cannot read the head of
+`main`), the site stays at an older commit until that run is re-run: re-run
+the failed jobs of the CI run of the head commit of `main` on GitHub (or with
+`gh run rerun <run id> --failed`).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
