@@ -2,7 +2,7 @@
 
 This section is about published diffusion language models, which DLMKit reads with its own ports of their networks. This page says what a port is and which published models share a network; the other pages of the section cover loading, each family of models, and adding a port.
 
-Status: implemented (first released in 0.1.0; later additions are noted where they are described; each model page states its own status). The published MDLM, SEDD and ELF-B weights validated in the earlier implementation are read with `convert_checkpoint` of [Loading the earlier implementation's weights and published weights](loading.md#loading-the-earlier-implementations-weights-and-published-weights)
+Status: implemented (first released in 0.1.0; later additions are noted where they are described; each model page states its own status). The published MDLM, SEDD and ELF-B weights, whose outputs agree with the [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs), are read with `convert_checkpoint` of [Loading published weights that need conversion](loading.md#loading-published-weights-that-need-conversion)
 
 ## What a port is
 

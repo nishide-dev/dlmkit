@@ -36,7 +36,11 @@ from dlmkit.schedules import (
 from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.support.golden_models import CASES, golden_model
+from tests.support.golden_models import (
+    CASES,
+    convert_recorded_state_dict,
+    golden_model,
+)
 
 # The other objectives each case was tried with (generate_v0_5_0.py,
 # objective_candidates).
@@ -239,3 +243,16 @@ def test_total_noise_is_the_network_time_of_sedd(golden_case) -> None:
         _total_noise(model.process, t)[1],
         case.tensor("predict/b/denoiser/input/total_noise"),
     )
+
+
+def test_recorded_names_get_the_composed_model_prefixes() -> None:
+    weight = torch.zeros(2)
+    converted = convert_recorded_state_dict(
+        {"denoiser.head.weight": weight, "representation.embedding.weight": weight}
+    )
+    assert converted == {
+        "network.head.weight": weight,
+        "representation.embedding.weight": weight,
+    }
+    with pytest.raises(ValueError, match="not a name of a recorded state dict"):
+        convert_recorded_state_dict({"backbone.x": weight})

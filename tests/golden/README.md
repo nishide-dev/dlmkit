@@ -165,8 +165,8 @@ def test_something(golden_case):
 ```
 
 The state dict's names are the earlier implementation's;
-`dlmkit.models.convert_legacy_state_dict` maps them to the names of
-`DiffusionLanguageModel`.
+`convert_recorded_state_dict` in `tests/support/golden_models.py` maps them to
+the names of `DiffusionLanguageModel`.
 
 ## Matching
 

@@ -352,7 +352,7 @@ bound = evaluate(
 print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 ```
 
-`DiffusionLanguageModel.from_pretrained` は、DLMKit が保存したモデルと、移植を持つ系統(LLaDA、Dream と DiffuCoder、Nemotron-Labs-Diffusion、BD3-LMs)の配布元のチェックポイントを、`config.json` で見分けて読み、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision` など)を受け取る。`revision` を指定しないときは、transformers と同じく最新のファイルを読む。配布元のファイルが表すのはネットワークだけなので、その周りの手法は `preset=` で決まり、なければ既知のリポジトリ、それもなければ系統の既定のプリセットで決まる。`model.checkpoint_origin` は、系統、読んだコミット、ファイルが属する既知のチェックポイント、その出力を配布元と照合したかどうか(`verified`)、手法の決め方を記録する。`load_published(name)` は、既知のチェックポイント(`"llada-8b-base"`、`"llada-8b-instruct"`、`"llada-1.5"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`、`"diffucoder-7b-base"`、`"diffucoder-7b-instruct"`、`"diffucoder-7b-cpgrpo"`、`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`、`"bd3lm-owt-block-size{4,8,16,1024-pretrain}"`)を、固定したリビジョンで読む。そのリビジョンでの出力を配布元と照合したのは、LLaDA-8B-Base と -Instruct、LLaDA 1.5、Dream-v0-Base と -Instruct-7B、DiffuCoder-7B-cpGRPO、Nemotron-Labs-Diffusion 8B Instruct、BD3-LM の4つのチェックポイントである([docs/validation.md](validation.md))。ほかは既知で固定しているが、出力は照合していない。`convert_checkpoint(name, path)` は、transformers の形でない、以前の実装で検証したチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)を、ローカルのファイルかディレクトリから、CPU の float32 のモデルに読む。次のブロックは公開の重みをダウンロードし(LLaDA-8B は bf16 で約 16 GB、DiffuCoder-7B-cpGRPO は約 15 GB)、生成するものは GPU を要る。
+`DiffusionLanguageModel.from_pretrained` は、DLMKit が保存したモデルと、移植を持つ系統(LLaDA、Dream と DiffuCoder、Nemotron-Labs-Diffusion、BD3-LMs)の配布元のチェックポイントを、`config.json` で見分けて読み、transformers の読み込みの選択肢(`dtype`、`device_map`、`quantization_config`、`revision` など)を受け取る。`revision` を指定しないときは、transformers と同じく最新のファイルを読む。配布元のファイルが表すのはネットワークだけなので、その周りの手法は `preset=` で決まり、なければ既知のリポジトリ、それもなければ系統の既定のプリセットで決まる。`model.checkpoint_origin` は、系統、読んだコミット、ファイルが属する既知のチェックポイント、その出力を配布元と照合したかどうか(`verified`)、手法の決め方を記録する。`load_published(name)` は、既知のチェックポイント(`"llada-8b-base"`、`"llada-8b-instruct"`、`"llada-1.5"`、`"dream-v0-base-7b"`、`"dream-v0-instruct-7b"`、`"diffucoder-7b-base"`、`"diffucoder-7b-instruct"`、`"diffucoder-7b-cpgrpo"`、`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`、`"bd3lm-owt-block-size{4,8,16,1024-pretrain}"`)を、固定したリビジョンで読む。そのリビジョンでの出力を配布元と照合したのは、LLaDA-8B-Base と -Instruct、LLaDA 1.5、Dream-v0-Base と -Instruct-7B、DiffuCoder-7B-cpGRPO、Nemotron-Labs-Diffusion 8B Instruct、BD3-LM の4つのチェックポイントである([docs/validation.md](validation.md))。ほかは既知で固定しているが、出力は照合していない。`convert_checkpoint(name, path)` は、transformers の形でない、MDLM、SEDD、ELF の公開のチェックポイント(`"mdlm-owt"`、`"sedd-small"`、`"sedd-noeos-owt"`、`"elf-b"`)を、ローカルのファイルかディレクトリから、CPU の float32 のモデルに読む。次のブロックは公開の重みをダウンロードし(LLaDA-8B は bf16 で約 16 GB、DiffuCoder-7B-cpGRPO は約 15 GB)、生成するものは GPU を要る。
 
 ```python downloads
 import torch
@@ -417,8 +417,8 @@ coder = DiffusionLanguageModel.from_pretrained(
 )
 print(coder.checkpoint_origin.method)  # "preset"
 
-# The earlier implementation's research checkpoints (MDLM, SEDD, ELF), which
-# are not in transformers' layout: converted on the CPU in float32.
+# The published research checkpoints of MDLM, SEDD and ELF, which are not in
+# transformers' layout: converted on the CPU in float32.
 mdlm = convert_checkpoint("mdlm-owt", "path/to/mdlm-owt/model.safetensors")
 
 # One's own model saved with save_pretrained reads back as it is.

@@ -35,10 +35,11 @@ class LinearTimeGrid(TimeGrid):
             (``MaskedAncestralSampler`` force-unmasks everything,
             ``GaussianAncestralSampler`` rounds its last prediction of ``x_0``
             to tokens, and ``InterpolatingAncestralSampler`` steps to ``t =
-            0``). The default ``1e-3`` keeps the grids of earlier versions.
+            0``). The default ``1e-3`` gives the grids of the recorded
+            reference samples.
 
     With ``t_end > 0`` the times are ``torch.linspace(t_start, t_end,
-    num_steps + 1)``, as in earlier versions. With ``t_end = 0`` they are
+    num_steps + 1)``, as in the recorded samples. With ``t_end = 0`` they are
     built so that their precision can be stated: time ``k`` (counting up from
     the end) is ``t_start * (k / T)``, ``T = num_steps``, computed on the CPU
     in float64 (two correctly rounded operations, relative error about

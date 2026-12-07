@@ -90,8 +90,8 @@ def linear_float32(layer: nn.Linear, x: Tensor) -> Tensor:
     The layer is always called (its hooks run, an adapter that replaces or
     wraps it applies, offloading hooks see it). The input is given in the
     dtype of the layer's parameters: with float32 parameters the product is
-    computed in float32 (the computation of the earlier implementation, bit
-    for bit); with bf16 or fp16 parameters it is computed in that dtype and
+    computed in float32 (the computation of the recorded reference outputs,
+    bit for bit); with bf16 or fp16 parameters it is computed in that dtype and
     the result is upcast to float32.
     """
     return layer(x.to(input_dtype(layer))).float()

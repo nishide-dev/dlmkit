@@ -4,7 +4,8 @@ and the way its corpus is split and cut into sequences.
 text8 is the first 100,000,000 characters of an English Wikipedia dump,
 reduced to the 26 lowercase letters and the space (Mahoney, "Large Text
 Compression Benchmark", http://mattmahoney.net/dc/textdata.html). The
-convention, as the earlier implementation's text8 recipes used it:
+convention, the one of the recorded text8 validation results
+(``docs/validation.md``):
 
 - Vocabulary: character ``i`` of :data:`TEXT8_ALPHABET` is token id ``i``
   (27 characters); the mask of absorbing diffusion is id 27, which never

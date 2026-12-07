@@ -1,6 +1,5 @@
-"""Reading weights saved under other names: the earlier implementation's state
-dicts (:func:`convert_legacy_state_dict`), the published checkpoints of the
-validated methods, which are not in transformers' layout
+"""Reading weights saved under other names: the published checkpoints of
+MDLM, SEDD and ELF, which are not in transformers' layout
 (:func:`convert_checkpoint`), and the known published checkpoints of the
 ported families by name (:func:`load_published`, :func:`load_published_causal_lm`;
 any publisher's checkpoint of these families is read with
@@ -38,31 +37,6 @@ from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModelConfig,
 )
 from dlmkit.models.elf.modeling_elf import ELFRepresentation
-
-_LEGACY_PREFIXES = {"denoiser.": "network.", "representation.": "representation."}
-
-
-def convert_legacy_state_dict(state_dict: Mapping[str, Tensor]) -> dict[str, Tensor]:
-    """The state dict of an earlier-implementation model (DLMKit v0.5.0) under
-    the names of :class:`~dlmkit.models.DiffusionLanguageModel`.
-
-    The networks keep the earlier modules' names, so only the prefixes
-    change: ``denoiser.`` becomes ``network.``, and ``representation.`` stays.
-    The values are the same tensor objects.
-
-    Raises:
-        ValueError: If a name has neither prefix.
-    """
-    converted: dict[str, Tensor] = {}
-    for name, tensor in state_dict.items():
-        for old, new in _LEGACY_PREFIXES.items():
-            if name.startswith(old):
-                converted[new + name.removeprefix(old)] = tensor
-                break
-        else:
-            raise ValueError(f"{name!r} is not a name of the earlier implementation")
-    return converted
-
 
 # --- the published checkpoints -------------------------------------------------
 
@@ -249,7 +223,8 @@ _REMOVED_ARGUMENTS = (
     "load_published reads a known checkpoint from the Hub at its pinned "
     "revision and takes no local files: read a local copy with "
     "DiffusionLanguageModel.from_pretrained(path, preset=...), and the "
-    "earlier implementation's checkpoints with convert_checkpoint(name, path)"
+    "checkpoints that are not in transformers' layout (MDLM, SEDD, ELF) with "
+    "convert_checkpoint(name, path)"
 )
 
 
@@ -428,13 +403,13 @@ def load_published(
 
     A local copy of the files is read with
     ``DiffusionLanguageModel.from_pretrained(path, preset=...)``; the
-    earlier implementation's checkpoints (MDLM, SEDD, ELF) with
+    checkpoints that are not in transformers' layout (MDLM, SEDD, ELF) with
     :func:`convert_checkpoint`.
 
     Raises:
         KeyError: If ``name`` is not a known checkpoint.
-        ValueError: If ``name`` is one of the earlier implementation's
-            checkpoints (read with :func:`convert_checkpoint`).
+        ValueError: If ``name`` is one of the checkpoints that are not in
+            transformers' layout (read with :func:`convert_checkpoint`).
         TypeError: For a positional argument after ``name``, ``weights`` or
             ``encoder`` (removed: see above), or ``preset``.
     """
@@ -448,8 +423,8 @@ def load_published(
         )
     if name in _CHECKPOINTS:
         raise ValueError(
-            f"{name} is a checkpoint of the earlier implementation, not in "
-            "transformers' layout: read it with convert_checkpoint(name, path)"
+            f"{name} is a checkpoint that is not in transformers' layout: "
+            "read it with convert_checkpoint(name, path)"
         )
     try:
         _, checkpoint = known_checkpoint(name)
@@ -475,8 +450,8 @@ def convert_checkpoint(
     **encoder_options: Any,
 ) -> DiffusionLanguageModel:
     """Read a published checkpoint that is not in transformers' layout into a
-    DLMKit model: the checkpoints of the methods validated in the earlier
-    implementation, whose outputs DLMKit reproduces.
+    DLMKit model: the published checkpoints of MDLM, SEDD and ELF, whose
+    outputs DLMKit reproduces (``docs/validation.md``).
 
     - ``"mdlm-owt"``: ``model.safetensors`` of ``kuleshov-group/mdlm-owt``
       (``mdlm_config()``).

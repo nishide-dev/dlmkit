@@ -23,11 +23,11 @@ from dlmkit.models import (
     LLaDAModel,
     TransformerConfig,
     TransformerModel,
-    convert_legacy_state_dict,
 )
 from dlmkit.models._network import NetworkOutput
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
 from tests.golden import golden
+from tests.support.golden_models import convert_recorded_state_dict
 
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
 
@@ -259,7 +259,7 @@ def test_standalone_network_reads_an_earlier_state_dict(
     golden_case, case: str, config: Callable[[], PreTrainedConfig]
 ) -> None:
     golden_data = golden_case(case)
-    converted = convert_legacy_state_dict(golden_data.state_dict)
+    converted = convert_recorded_state_dict(golden_data.state_dict)
     network = AutoModel.from_config(config()).eval()
     network.load_state_dict(
         {key.removeprefix("network."): value for key, value in converted.items()},

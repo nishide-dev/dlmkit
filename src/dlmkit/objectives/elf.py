@@ -188,10 +188,11 @@ class ELFObjective(Objective):
         decode_noise_scale: Standard deviation of the noise in a decoding
             input, positive.
         mask_padding_in_denoiser: Whether padded positions are masked in
-            the denoiser's input and attention. With ``True`` (the default
-            and the earlier behaviour) the batch's validity mask goes to the
-            process's ``corrupt``, so padded positions of the denoising
-            input keep the clean latent (zero noise), and into every state
+            the denoiser's input and attention. With ``True`` (the default,
+            the behaviour of the recorded reference outputs) the batch's
+            validity mask goes to the process's ``corrupt``, so padded
+            positions of the denoising input keep the clean latent (zero
+            noise), and into every state
             handed to the denoiser (the training pass, both passes without
             gradient, the decoding rows), so a denoiser that attends leaves
             them out of its keys. With ``False``, as in the publishers'

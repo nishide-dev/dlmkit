@@ -188,7 +188,7 @@ def test_load_published_refuses_a_preset() -> None:
         load_published("llada-8b-instruct", preset="llada")
 
 
-def test_a_legacy_name_with_a_path_points_to_convert_checkpoint(tmp_path: Path) -> None:
+def test_a_name_of_convert_checkpoint_points_to_it(tmp_path: Path) -> None:
     with pytest.raises(TypeError, match="convert_checkpoint"):
         load_published("mdlm-owt", tmp_path)
     with pytest.raises(ValueError, match="convert_checkpoint"):

@@ -492,7 +492,7 @@ The outputs of LLaDA-8B-Base and -Instruct, LLaDA 1.5, Dream-v0-Base and
 four BD3-LM checkpoints at those revisions were compared with the publishers' (see
 [docs/validation.md](docs/validation.md)); the others are known and pinned but
 not output-validated.
-`convert_checkpoint(name, path)` reads the earlier implementation's validated
+`convert_checkpoint(name, path)` reads the published MDLM, SEDD and ELF
 checkpoints (`"mdlm-owt"`, `"sedd-small"`, `"sedd-noeos-owt"`, `"elf-b"`), which
 are not in transformers' layout, from a local file or directory into a float32
 model on the CPU. The blocks below download published weights (about 16 GB in
@@ -562,8 +562,8 @@ coder = DiffusionLanguageModel.from_pretrained(
 )
 print(coder.checkpoint_origin.method)  # "preset"
 
-# The earlier implementation's research checkpoints (MDLM, SEDD, ELF), which
-# are not in transformers' layout: converted on the CPU in float32.
+# The published research checkpoints of MDLM, SEDD and ELF, which are not in
+# transformers' layout: converted on the CPU in float32.
 mdlm = convert_checkpoint("mdlm-owt", "path/to/mdlm-owt/model.safetensors")
 
 # One's own model saved with save_pretrained reads back as it is.

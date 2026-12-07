@@ -42,8 +42,8 @@ class DDiTConfig(PreTrainedConfig):
             replaced by 0, so the modulation is a learned constant.
         rotary_frequencies: The float32 expression of the rotary frequencies
             (``ROTARY_FREQUENCIES``): ``"negative_power"``, ``10000^(-2j /
-            d)``, the expression of the earlier implementation, whose outputs
-            the MDLM and SEDD weights reproduce; or ``"reciprocal"``, ``1 /
+            d)``, the expression with which the MDLM and SEDD weights
+            reproduce the recorded reference outputs; or ``"reciprocal"``, ``1 /
             10000^(2j / d)``, the expression of the published BD3-LM network,
             which the published BD3-LM checkpoints are read with.
         **kwargs: The arguments of ``PreTrainedConfig``.

@@ -5,12 +5,13 @@ Shared by the tests of the networks and of the samplers.
 """
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
+from torch import Tensor
 
 from dlmkit.models import (
     DDiTConfig,
@@ -19,7 +20,6 @@ from dlmkit.models import (
     EmbeddingRepresentationConfig,
     TransformerConfig,
     convert_checkpoint,
-    convert_legacy_state_dict,
     elf_config,
     mdlm_config,
     sedd_config,
@@ -81,6 +81,34 @@ def _gaussian(network: Any, schedule: Any, parameterization: Any, objective: Any
     )
 
 
+# The prefixes of the recorded state dicts and the names of the composed model
+# they map to: the networks' own names are the same in both.
+_RECORDED_PREFIXES = {"denoiser.": "network.", "representation.": "representation."}
+
+
+def convert_recorded_state_dict(state_dict: Mapping[str, Tensor]) -> dict[str, Tensor]:
+    """A recorded state dict (tests/golden) under the names of
+    :class:`~dlmkit.models.DiffusionLanguageModel`.
+
+    The recorded names put the network under ``denoiser.`` and the
+    representation under ``representation.``; only that prefix changes:
+    ``denoiser.`` becomes ``network.``, and ``representation.`` stays. The
+    values are the same tensor objects.
+
+    Raises:
+        ValueError: If a name has neither prefix.
+    """
+    converted: dict[str, Tensor] = {}
+    for name, tensor in state_dict.items():
+        for old, new in _RECORDED_PREFIXES.items():
+            if name.startswith(old):
+                converted[new + name.removeprefix(old)] = tensor
+                break
+        else:
+            raise ValueError(f"{name!r} is not a name of a recorded state dict")
+    return converted
+
+
 # How the earlier implementation built each case (case.json, "build"), in the
 # new API.
 CASES: dict[str, Callable[[], DiffusionLanguageModelConfig]] = {
@@ -129,7 +157,7 @@ def golden_model(case: GoldenCase) -> DiffusionLanguageModel:
     """The model of a tiny case, with its recorded weights, in eval mode."""
     torch.manual_seed(0)
     model = DiffusionLanguageModel(CASES[case.name]())
-    model.load_state_dict(convert_legacy_state_dict(case.state_dict), strict=True)
+    model.load_state_dict(convert_recorded_state_dict(case.state_dict), strict=True)
     return model.eval()
 
 
