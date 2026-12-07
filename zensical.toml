@@ -66,6 +66,12 @@ features = [
 ]
 font.text = "Geist"
 font.code = "Geist Mono"
+# The avatar of the repository's owner, as a 64x64 PNG. The header shows the
+# site name without a logo (stylesheets/extra.css).
+favicon = "assets/favicon.png"
+# Templates that replace the theme's: the header, whose site name links to
+# the home page (overrides/partials/header.html says what was changed).
+custom_dir = "overrides"
 
 # Light and dark schemes, following the system preference first; the colours
 # themselves are set in stylesheets/extra.css.
@@ -96,7 +102,11 @@ admonition = {}
 toc.permalink = true
 pymdownx.highlight.pygments_lang_class = true
 pymdownx.inlinehilite = {}
-pymdownx.superfences = {}
+# A code block's info string may carry a marker after the language for the
+# tests of the examples (```python downloads, ```python extra=lightning):
+# GitHub highlights by the first word, and relaxed headers make SuperFences
+# do the same instead of rejecting the fence and rendering it as prose.
+pymdownx.superfences.relaxed_headers = true
 pymdownx.tasklist = {}
 pymdownx.magiclink = {}
 pymdownx.tilde.subscript = false

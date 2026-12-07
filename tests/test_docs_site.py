@@ -2,14 +2,19 @@
 
 The site's navigation is written out by hand, so a document added under docs/
 (a release note, most often) is on the site only once it has an entry. The
-Japanese README stays out of the site, which is in English only.
+Japanese README stays out of the site, which is in English only. Every code
+block of a page renders as code on the site, as it does on GitHub.
 """
 
+import re
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
+FENCE_INFO = re.compile(r"^[ \t]*```(.*)$", re.MULTILINE)
+# A language name as SuperFences reads it at the start of an info string.
+LANGUAGE = r"[\w#.+-]+"
 
 
 def _config() -> dict:
@@ -63,3 +68,49 @@ def test_every_release_note_is_on_the_site() -> None:
 
 def test_the_japanese_readme_is_not_on_the_site() -> None:
     assert "README-ja.md" in _excluded()
+
+
+def _fence_infos(text: str) -> list[str]:
+    """The info strings of the opening fences of ``text``, indented ones (in
+    lists) included."""
+    fences = FENCE_INFO.findall(text)
+    assert len(fences) % 2 == 0, "a code fence is not closed"
+    return fences[::2]
+
+
+def test_fence_infos_are_paired() -> None:
+    text = "```python downloads\nx = 1\n```\n\n- item\n\n  ```\n  plain\n  ```\n"
+    assert _fence_infos(text) == ["python downloads", ""]
+
+
+def _relaxed_headers() -> bool:
+    extensions = _config()["markdown_extensions"]
+    return (
+        extensions.get("pymdownx", {})
+        .get("superfences", {})
+        .get("relaxed_headers", False)
+    )
+
+
+def test_every_code_block_of_the_site_renders_as_code() -> None:
+    # SuperFences rejects a fence whose info string has words after the
+    # language that are not its own options (``python downloads``), and the
+    # page then shows the code as prose, its comments as headings. With
+    # relaxed headers it reads the language and ignores the rest, as GitHub
+    # does.
+    word = re.compile(rf"(?:{LANGUAGE})?")
+    marked = re.compile(rf"(?:{LANGUAGE}(?: .*)?)?")
+    accepted = marked if _relaxed_headers() else word
+    pages = set(_pages(_config()["nav"]))
+    rejected = {
+        page: infos
+        for page in sorted(pages)
+        if (
+            infos := [
+                info
+                for info in _fence_infos((DOCS / page).read_text(encoding="utf-8"))
+                if not accepted.fullmatch(info)
+            ]
+        )
+    }
+    assert not rejected, f"fences the site renders as prose: {rejected}"
