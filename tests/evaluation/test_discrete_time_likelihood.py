@@ -877,7 +877,7 @@ def test_a_meaningfully_negative_kl_raises_and_rounding_is_set_to_zero(
     assert float(bound.reconstruction.min()) == 0.0
     monkeypatch.setattr(discrete_time, "posterior_kl", returning(-1e-9))
     with pytest.raises(
-        RuntimeError, match="the tolerance for its float64 rounding: a numerical failure"
+        RuntimeError, match="tolerance for its float64 rounding: a numerical failure"
     ):
         discrete_time_nelbo(
             model, ids, sampler=sampler, num_replicates=1, generator=torch.Generator()
