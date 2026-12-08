@@ -8,6 +8,7 @@ step, and keeps the latest result of each task.
 """
 
 import contextlib
+import json
 import logging
 import os
 import random
@@ -231,6 +232,30 @@ def prepare_records(directory: Path, start_step: int) -> None:
     )
 
 
+def recorded_settings(directory: Path, step: int) -> dict[str, Any] | None:
+    """The settings that the latest records at or before ``step`` under
+    ``directory`` were written with (``name``, ``every_n_steps``, ``seed``
+    and the labels recorded at that step, as :meth:`ScheduledEvaluation.settings`
+    gives them), or ``None`` when there is no such record."""
+    steps: dict[int, list[Path]] = {}
+    for path in directory.glob("*/step-*.json"):
+        match = _RECORD.fullmatch(path.name)
+        if match is not None and int(match.group(1)) <= step:
+            steps.setdefault(int(match.group(1)), []).append(path)
+    if not steps:
+        return None
+    trainings = [
+        json.loads(path.read_text(encoding="utf-8"))["conditions"]["training"]
+        for path in sorted(steps[max(steps)])
+    ]
+    return {
+        "name": trainings[0]["name"],
+        "every_n_steps": trainings[0]["every_n_steps"],
+        "seed": trainings[0]["seed"],
+        "labels": sorted(training["label"] for training in trainings),
+    }
+
+
 def write_record(path: Path, text: str) -> None:
     """Publish ``text`` at ``path`` without overwriting.
 
@@ -315,13 +340,16 @@ class ScheduledEvaluation:
             "labels": self.labels,
         }
 
-    def check_settings(self, saved: Mapping[str, Any]) -> None:
-        """Raise ``ValueError`` if a checkpoint's settings differ."""
+    def check_settings(
+        self, saved: Mapping[str, Any], source: str = "a checkpoint"
+    ) -> None:
+        """Raise ``ValueError`` if the settings saved in ``source`` (a
+        checkpoint, or the records) differ."""
         current = self.settings()
         differ = [k for k in current if saved.get(k) != current[k]]
         if differ:
             raise ValueError(
-                f"the evaluation {self.name!r} resumes from a checkpoint whose "
+                f"the evaluation {self.name!r} resumes from {source} whose "
                 f"{', '.join(differ)} differ: saved "
                 f"{ {k: saved.get(k) for k in differ} }, now "
                 f"{ {k: current[k] for k in differ} }"

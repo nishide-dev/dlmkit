@@ -31,6 +31,7 @@ from dlmkit.training._evaluation import (
     check_unique,
     isolated,
     prepare_records,
+    recorded_settings,
     write_record,
 )
 from tests.support.training_evaluation import (
@@ -582,6 +583,34 @@ def test_a_second_record_of_a_step_fails(tmp_path: Path) -> None:
     evaluation.run(model, 2, optimizers=[optimizer], training=_TRAINING)
     with pytest.raises(FileExistsError):
         evaluation.run(model, 2, optimizers=[optimizer], training=_TRAINING)
+
+
+def test_the_settings_of_the_latest_records_at_or_before_a_step(
+    tmp_path: Path,
+) -> None:
+    model, optimizer = _trained()
+    evaluation = _evaluation(
+        {"value": GlobalRandomTask(), "other": GlobalRandomTask()},
+        output_dir=tmp_path,
+    )
+    directory = tmp_path / "run"
+    assert recorded_settings(directory, 4) is None
+    evaluation.start(0)
+    for step in (2, 4, 6):
+        evaluation.run(model, step, optimizers=[optimizer], training=_TRAINING)
+    expected = {
+        "name": "run",
+        "every_n_steps": 2,
+        "seed": 5,
+        "labels": ["other", "value"],
+    }
+    # The records of step 4 (later ones are ignored), or of step 2 before it.
+    assert recorded_settings(directory, 5) == expected
+    assert recorded_settings(directory, 3) == expected
+    assert recorded_settings(directory, 1) is None
+    evaluation.check_settings(expected, source="the records")
+    with pytest.raises(ValueError, match=r"from the records whose seed differ"):
+        evaluation.check_settings({**expected, "seed": 6}, source="the records")
 
 
 # --- the schedule and the arguments -------------------------------------------------
