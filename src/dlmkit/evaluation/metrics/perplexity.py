@@ -25,6 +25,25 @@ def perplexity(value: float) -> float:
         return math.inf
 
 
+def mean_perplexity(row_means: Tensor) -> Tensor:
+    """``mean_i exp(r_i)`` of non-empty float64 row means ``r``, computed as
+    ``exp(r_max) * mean_i exp(r_i - r_max)`` so that no intermediate overflow
+    makes it ``inf``. Nothing is refused: it is ``inf`` where the result
+    overflows or a mean is ``inf``, and ``nan`` where a mean is ``nan``."""
+    if bool(torch.isnan(row_means).any()):
+        return torch.tensor(math.nan, dtype=torch.float64)
+    largest = row_means.max()
+    if bool(largest == math.inf):
+        return torch.tensor(math.inf, dtype=torch.float64)
+    scaled_mean = torch.exp(row_means - largest).mean()
+    result = torch.exp(largest) * scaled_mean
+    if not bool(torch.isfinite(result)):
+        # exp(largest) alone may overflow while the mean, at least
+        # exp(largest) / N, does not.
+        result = torch.exp(largest + torch.log(scaled_mean))
+    return result
+
+
 def perplexity_from_nll(nll: Tensor, mask: Tensor, reduction: str) -> Tensor:
     """Perplexity of the scored positions, token-weighted or as a sample mean.
 
@@ -91,14 +110,7 @@ def perplexity_from_nll(nll: Tensor, mask: Tensor, reduction: str) -> Tensor:
         if not bool((counts > 0).all()):
             empty = torch.nonzero(counts == 0).flatten().tolist()
             raise ValueError(f"no scored position in row(s) {empty}")
-        row_means = scored.sum(dim=1) / counts
-        largest = row_means.max()
-        scaled_mean = torch.exp(row_means - largest).mean()
-        result = torch.exp(largest) * scaled_mean
-        if not bool(torch.isfinite(result)):
-            # exp(largest) alone may overflow while the mean, at least
-            # exp(largest) / N, does not.
-            result = torch.exp(largest + torch.log(scaled_mean))
+        result = mean_perplexity(scored.sum(dim=1) / counts)
     if not bool(torch.isfinite(result)):
         raise ValueError("the perplexity is not finite: the exponential overflows")
     return result

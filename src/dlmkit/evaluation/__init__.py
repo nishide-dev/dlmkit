@@ -13,7 +13,9 @@ likelihood bounds and the rules for comparing a metric with a published value.
   :class:`UnconditionalGeneration` (``"unconditional_generation"``),
   :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``),
   :class:`DiscreteTimeLikelihoodBound`
-  (``"discrete_time_likelihood_bound"``) and
+  (``"discrete_time_likelihood_bound"``),
+  :class:`ScoreEntropyLikelihoodBound`
+  (``"score_entropy_likelihood_bound"``) and
   :class:`HeldOutBatchOneLoss` (``"held_out_batch_one_loss"``), with
   their scoring functions (:func:`extract_sudoku_answer`,
   :func:`score_sudoku_answer`, :func:`extract_countdown_expression`,
@@ -32,8 +34,10 @@ likelihood bounds and the rules for comparing a metric with a published value.
   :func:`frequent_word_share` (with :func:`text_words`,
   :func:`token_words`, :func:`reference_word_counts`), and the likelihood
   bounds :func:`masked_diffusion_nelbo` (:class:`LikelihoodBound`,
-  :func:`check_masked_bound`) and :func:`discrete_time_nelbo`
-  (:class:`DiscreteTimeBound`, :func:`check_discrete_time_bound`).
+  :func:`check_masked_bound`), :func:`discrete_time_nelbo`
+  (:class:`DiscreteTimeBound`, :func:`check_discrete_time_bound`) and
+  :func:`score_entropy_nelbo` (:class:`ScoreEntropyBound`,
+  :func:`check_score_entropy_bound`).
 - Comparison: :func:`seed_cluster_interval` and :func:`equivalence_verdict`.
 
 Each name is imported when it is first used, so ``import dlmkit.evaluation``
@@ -101,6 +105,15 @@ if TYPE_CHECKING:
     )
     from dlmkit.evaluation.metrics.pins import GPT2_LARGE as GPT2_LARGE
     from dlmkit.evaluation.metrics.pins import ScorerPin as ScorerPin
+    from dlmkit.evaluation.metrics.score_entropy import (
+        ScoreEntropyBound as ScoreEntropyBound,
+    )
+    from dlmkit.evaluation.metrics.score_entropy import (
+        check_score_entropy_bound as check_score_entropy_bound,
+    )
+    from dlmkit.evaluation.metrics.score_entropy import (
+        score_entropy_nelbo as score_entropy_nelbo,
+    )
     from dlmkit.evaluation.metrics.scorer import Scorer as Scorer
     from dlmkit.evaluation.metrics.scorer import load_scorer as load_scorer
     from dlmkit.evaluation.metrics.scoring import ScoredTexts as ScoredTexts
@@ -137,6 +150,9 @@ if TYPE_CHECKING:
     from dlmkit.evaluation.tasks.humaneval import normalise_lines as normalise_lines
     from dlmkit.evaluation.tasks.masked_likelihood import (
         MaskedLikelihoodBound as MaskedLikelihoodBound,
+    )
+    from dlmkit.evaluation.tasks.score_entropy_likelihood import (
+        ScoreEntropyLikelihoodBound as ScoreEntropyLikelihoodBound,
     )
     from dlmkit.evaluation.tasks.sudoku import SudokuInfilling as SudokuInfilling
     from dlmkit.evaluation.tasks.sudoku import generate_sudoku as generate_sudoku
@@ -178,6 +194,10 @@ _DEFINED_IN = {
     "LikelihoodBound": "dlmkit.evaluation.metrics.likelihood",
     "check_masked_bound": "dlmkit.evaluation.metrics.likelihood",
     "masked_diffusion_nelbo": "dlmkit.evaluation.metrics.likelihood",
+    "ScoreEntropyBound": "dlmkit.evaluation.metrics.score_entropy",
+    "check_score_entropy_bound": "dlmkit.evaluation.metrics.score_entropy",
+    "score_entropy_nelbo": "dlmkit.evaluation.metrics.score_entropy",
+    "ScoreEntropyLikelihoodBound": ("dlmkit.evaluation.tasks.score_entropy_likelihood"),
     "Scorer": "dlmkit.evaluation.metrics.scorer",
     "load_scorer": "dlmkit.evaluation.metrics.scorer",
     "generative_perplexity": "dlmkit.evaluation.metrics.perplexity",

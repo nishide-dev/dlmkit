@@ -544,6 +544,53 @@ What this says, and what it does not:
 
 DLMKit therefore provides no continuous-time bound for uniform diffusion with a `log_probs` model; the discrete-time bound of section 5.5 (`DiscreteTimeLikelihoodBound`) is the route for those models.
 
+### 6.11 The bound of a score's chain
+
+(Derived. Checked against exact references in `tests/evaluation/test_score_entropy_likelihood.py`.) This is the quantity that `score_entropy_nelbo` and the task `ScoreEntropyLikelihoodBound` estimate ([Likelihood bound](concepts/evaluation/likelihood-bound.md#the-continuous-time-bound-of-a-scores-chain)).
+
+**The chain.** For a model that outputs a log-score `s(x, t)` (section 6.8), the generative model is the continuous-time Markov chain that draws `x_1` from `π^L` at `t = 1` (all masks or uniform tokens at the target positions; context positions fixed) and runs down to `t = 0`, position `i` jumping from its token `j` to `y ≠ j` at the rate
+
+```text
+R_t(j → y) = σ(t) π_j s(x_t, t)^i_y,        σ(t) = −α'_t/α_t
+```
+
+with the score read at the current state and the model's own time `t`: the reverse-rate form of section 6.2 with the model's score in place of the ratio. One position jumps at a time; under absorbing diffusion only masked positions jump (`π_j = 0` for a clean `j`). The likelihood is `P(X_0 = x_0)`, the probability that the chain is at `x_0` at `t = 0`.
+
+**Relation to `AnalyticScoreSampler`.** In the step of section 7.1 from `t` to `s = t − h`, for `y ≠ j`, `ŝ_y = s_y/ρ − ((α_s − α_t)/α_t) π_y S = s_y + O(h)` and the factor `(1 − ρ) π_j = ((α_s − α_t)/α_s) π_j = σ(t) π_j h + O(h²)`, while the normalising sum is `1 + O(h)` (at a masked position under absorbing diffusion it is exactly 1, `(S − 1)(α_s − α_t)/α_t + ŝ_m = 1`, as long as `ŝ_m` is not clamped). So `p(x_s = y | x_t = j) = σ(t) π_j s_y h + O(h²)`, and since the positions move independently in a step, two moves in one step have probability `O(h²)`: the analytic sampler with `final_step="to_zero"` is a first-order discretisation of this chain. That the law of the sampler's chain converges to the chain's as the grid is refined is assumed here, not proven (it needs conditions on the score near `t = 0`); the tests observe it on a tiny state space (below). A finite grid, `final_step="denoise"`, and the sampler's float32 draws are other models, which this bound is not claimed for. Under absorbing diffusion the sampler's last step to `s = 0` leaves the mask out and draws every position still masked from the normalised score; in the chain, a position still masked at `t = 0` is not `x_0`. The bound is on `−log P(X_0 = x_0)`; a final draw of the remaining masks can only add probability to `x_0`, so it also bounds the chain followed by such a draw.
+
+**The bound.** For a variational process `q̂(· | x_0)` whose time reversal given `x_0` is a Markov chain with the rates `R^q(j → y) = (forward rate of y → j) · q̂(y | x_0)/q̂(j | x_0)`, the KL between the path measures (step 1 of section 6.7) bounds the KL between the marginals at `t = 0`, and `q̂` puts all its mass on `x_0` there, so
+
+```text
+−log P(X_0 = x_0) ≤ KL(q̂(x_1 | x_0) ‖ π^L) + ∫_0^1 E_{x_t ∼ q̂(x_t | x_0)} Σ_i Σ_{y ≠ x_t^i} [ R^θ − R^q + R^q log(R^q/R^θ) ] dt
+```
+
+with `R^θ` the chain's rate above (SEDD Theorem 3.6 is this inequality with `q̂ = q`).
+
+- **Uniform diffusion**: `q̂ = q`, the forward process. `R^q = σ π_j r_y`, and the integrand is `ℓ_SE(t, x_t, x_0, s)` of section 6.3 summed over the target positions. The prior term is the closed form of section 5.1 (`prior_kl`), positive with `ε > 0`, and is part of the bound.
+- **Absorbing diffusion with `ε > 0`**: `q̂ = q̃` of section 6.9, the forward process conditioned on the all-mask end, whose prior term is 0. `q̃` is the absorbing process of `α̃ = (α − ε)/(1 − ε)`, with the forward rate `σ̃ = −α̃'/α̃` into the mask and `r̃_y = q̃(y | x_0)/q̃(m | x_0) = α̃ δ(y, x_0)/(1 − α̃)`. With `s̃ = s σ/σ̃ = s (α_t − ε)/α_t`, `R^θ = σ s = σ̃ s̃`, so the integrand is `ℓ_SE` of the schedule `α̃` and the score `s̃`. At a masked position, with `w = −α'/(1 − α) = −α̃'/(1 − α̃)` (section 6.9),
+
+```text
+σ̃ Σ_v s̃_v = σ Σ_v s_v
+σ̃ r̃_{x_0} = w = σ r_{x_0}
+−σ̃ r̃ log s̃_{x_0} + σ̃ K(r̃) = w (−log s̃_{x_0} + log r̃ − 1)
+                              = w (−log s_{x_0} − log((α − ε)/α) + log((α − ε)/(1 − α)) − 1)
+                              = w (−log s_{x_0} + log(α/(1 − α)) − 1) = −σ r log s_{x_0} + σ K(r)
+```
+
+so `ℓ_SE(α̃, s̃) = ℓ_SE(α, s)` pointwise (unmasked positions give 0 under both), and
+
+```text
+NELBO(x_0) = ∫_0^1 E_{x_t ∼ q̃(x_t | x_0)} [ Σ_{masked target positions i} ℓ_SE(t, x_t, x_0, s) ] dt        (SB)
+```
+
+with the model's own schedule and score; only the masks are drawn from `q̃`. The form with `α` is the one computed: at `t = 1`, `α̃ = 0` while `α = ε > 0`, so `ℓ_SE(α, s)` is defined there. `ε = 0` is refused, conservatively, as by `ScoreEntropyObjective(score_from="log_score")` (section 6.8, "The ends of the schedule").
+
+- **A score derived from a prediction** `p` (`s = a_t p`, as `log_score_from_x0` makes it): the integrand at a masked position is MDLM's (section 6.5), so (SB) is (CB) of section 6.9 and the two bounds coincide.
+- **The training loss**: `ScoreEntropyObjective(score_from="log_score")` with the default time sampler estimates `(1 − e)^{−1} ∫_e^1 E_q[Σ ℓ_SE] dt` per token (`e = 10⁻³`) with `q` the forward process and no prior term (section 8). Under uniform diffusion it has the bound's integrand and process, but the bound adds the prior term and `∫_0^e`, and is an integral, not an average. Under absorbing diffusion with `ε > 0`, `q` leaves a position clean at `t = 1` with probability `ε`, so even on `[e, 1]` its expectation is not the bound's integral.
+- **Finite or infinite**: a score of exactly 0 (`log s = −∞`) where `R^q > 0` gives `+∞`. Whether the integral is finite depends on the integrability near `t = 0` of the full expected path-KL integrand, as for the derived score in section 6.10: a bounded score alone does not make it finite. Sufficient conditions for the log-linear schedule (derived; not necessary): under uniform diffusion, `|log s|` bounded near `t = 0` at the entries read (the expected integrand is then at most of order `log(1/t)`, which is integrable); under absorbing diffusion, `|log(s/a_t)|` bounded at the masked positions (the expected integrand is then bounded). A score with `log s → −∞` can still give a finite integral (for example a contribution `s(t) = t`, whose `log` term is integrable). DLMKit does not check this; it reports what is drawn.
+- **Heavy tail**: under absorbing diffusion with the log-linear schedule a target is masked with probability about `t` under `q̃` and its integrand is about `c/t` (the tail of section 6.9). Under uniform diffusion a position with `x_t ≠ x_0` (probability about `t`) has `r_{x_0} ≈ V/((1 − ε)t)` and, if `log s` is bounded there, contributes about `log(1/t)/t`. In both cases the mean can be finite while a single draw's second moment is infinite.
+- **An example in the tests** (two positions, three clean tokens, a score that reads the time and the tokens, `x_0 = (0, 1)`): under absorbing diffusion (`ε = 10⁻³` or `0.3`; this score's rates `σ s` do not depend on `ε`) the bound is `2.155065`, the chain's negative log-likelihood (its forward equation integrated in `log t`) `2.033238`, and that of the analytic sampler's chain on `T = 16, 64, 256` uniform steps `2.022793`, `2.030534`, `2.032556`; under uniform diffusion (`ε = 0.25`) the bound is `2.962863` (prior term `0.117783`), the chain's negative log-likelihood `2.278308`, and the sampler's chains `2.327651`, `2.288790`, `2.280812`. The distance from the sampler's chain to the limiting chain falls by about four with each fourfold `T`.
+
 ## 7. Relation to the samplers
 
 - **Absorbing**: putting the score of Ou Theorem 1 into SEDD's Tweedie τ-leaping (SEDD equation (19), Algorithm 2), a mask position is unmasked with probability `(α_s − α_t)/(1 − α_t)`, and when it is unmasked it is drawn from `p_0(· | x^UM)`. Non-mask positions are not changed (Ou Appendix D.2, equation (D.8)). This is the same as one step of `MaskedAncestralSampler` (section 3.5). The Euler method (Ou equation (D.13)) differs in general, but is the same for log-linear (Ou Appendix D.4; for log-linear as read in section 4, both probabilities become `(1 − ε)(t − s)/((1 − ε)t) = (t − s)/t`; derived).

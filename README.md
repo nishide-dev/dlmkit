@@ -131,7 +131,9 @@ models are loaded and removed names of 0.1.3 (its notes list each change);
   generative perplexity, entropy, a likelihood bound for masked diffusion
   (and, with a block size, for block diffusion), a likelihood bound of the
   finite-step chain of a sampler for masked and uniform diffusion
-  (`DiscreteTimeLikelihoodBound`), the model's own objective
+  (`DiscreteTimeLikelihoodBound`), a likelihood bound of the continuous-time
+  chain of a model that outputs a score (`ScoreEntropyLikelihoodBound`; not
+  yet released), the model's own objective
   on held-out sequences, each passed alone (`HeldOutBatchOneLoss`, for any
   objective; not a likelihood), the rules for comparing with a published value, sweeps over sampler
   settings with the generation budget (NFE) of each, and tasks tied to

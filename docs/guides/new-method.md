@@ -363,7 +363,15 @@ Which number for which family:
 | The same | `DiscreteTimeLikelihoodBound` (`discrete_time_nelbo`) | The chain of `InterpolatingAncestralSampler` on its grid |
 | Block diffusion (BD3-LMs) | `MaskedLikelihoodBound(..., block_size=...)` | The block-by-block continuous-time model |
 | Uniform diffusion with `log_probs` (D3PM, score entropy with a derived score) | `DiscreteTimeLikelihoodBound` | The chain of `InterpolatingAncestralSampler` on its grid (no continuous-time bound: it can be infinite) |
-| A score network (SEDD), Gaussian embedding diffusion, ELF | None provided | Use `HeldOutBatchOneLoss` (below) and the generation metrics |
+| A score network (SEDD), absorbing or uniform diffusion | `ScoreEntropyLikelihoodBound` (`score_entropy_nelbo`) | The continuous-time chain whose rates are the score, from the prior (what `AnalyticScoreSampler(final_step="to_zero")` approximates; not a finite grid or `final_step="denoise"`) |
+| Gaussian embedding diffusion, ELF | None provided | Use `HeldOutBatchOneLoss` (below) and the generation metrics |
+
+Each row is a bound on the likelihood of its own generative model. `nelbo`,
+`discrete_time_nelbo` and `score_entropy_nelbo` are different quantities,
+even for one network: compare a number only with the same metric of the
+same estimator (and, for `discrete_time_nelbo`, the same grid), never across
+rows. A truncated estimate (`t_min > 0`, the names starting with
+`truncated_`) is not a bound and is compared with nothing above.
 
 For any objective, including one with no likelihood estimate (a model the
 table gives no bound for, or an objective that is not a bound), the
@@ -716,9 +724,10 @@ override `configure_optimizers` in a subclass.
 These are the limits you will meet, with what to do today.
 
 - **An evaluation number for a model without a bound.** The bounds cover
-  absorbing diffusion (`MaskedLikelihoodBound`, `DiscreteTimeLikelihoodBound`)
-  and uniform diffusion with `log_probs` (`DiscreteTimeLikelihoodBound`);
-  score networks, Gaussian embedding diffusion and ELF have none here, and
+  absorbing diffusion (`MaskedLikelihoodBound`, `DiscreteTimeLikelihoodBound`),
+  uniform diffusion with `log_probs` (`DiscreteTimeLikelihoodBound`) and
+  score networks (`ScoreEntropyLikelihoodBound`, the continuous-time chain of
+  the score); Gaussian embedding diffusion and ELF have none here, and
   an objective cannot supply its own bound. Generative
   perplexity (`dlmkit.evaluation.generative_perplexity`) needs a loaded,
   pinned scorer (`load_scorer`; the default pin is GPT-2 Large, read from

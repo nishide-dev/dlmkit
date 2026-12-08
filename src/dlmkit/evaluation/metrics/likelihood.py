@@ -67,8 +67,10 @@ class LikelihoodBound:
 
     Attributes:
         value: The estimate, in nats per target token: the mean of
-            ``replicates``. With ``t_min = 0`` its expectation is the
-            negative evidence lower bound of the all-mask-start,
+            ``replicates``. With ``t_min = 0`` the expectation of the ideal
+            estimator (exact arithmetic; see :func:`masked_diffusion_nelbo`
+            for the implementation's rounding) is the negative evidence lower
+            bound of the all-mask-start,
             continuous-time ancestral model (see
             :func:`masked_diffusion_nelbo`), an upper bound on that model's
             negative log-likelihood of the targets given the context (read it
@@ -135,8 +137,11 @@ class LikelihoodBound:
 
     @property
     def perplexity_bound(self) -> float:
-        """``exp(nelbo)``: an upper bound on the perplexity, in expectation
-        (``t_min = 0`` only); ``inf`` on overflow."""
+        """``exp(nelbo)`` (``t_min = 0`` only); ``inf`` on overflow. For the
+        ideal estimator (exact arithmetic), whose expectation is the bound,
+        Jensen's inequality makes it an upper bound on the perplexity in
+        expectation; for the finite-precision implementation this is not
+        established (see :func:`masked_diffusion_nelbo`)."""
         self._bound("perplexity_bound")
         return perplexity(self.value)
 
@@ -386,9 +391,14 @@ def masked_diffusion_nelbo(
     ancestral process of its schedule (the limit of ``MaskedAncestralSampler``
     on a grid from ``t = 1`` to 0 as the steps shrink), each revealed token
     drawn from the prediction ``p(. | x_t, t)`` at the current state and the
-    model's own time ``t``. With ``t_min = 0`` the estimate is a Monte Carlo
-    estimate whose expectation is that model's negative evidence lower bound,
-    an upper bound on its negative log-likelihood. It is not a bound on the
+    model's own time ``t``. With ``t_min = 0`` the ideal estimator (times
+    uniform within their strata, exact arithmetic) has that model's negative
+    evidence lower bound, an upper bound on its negative log-likelihood, as
+    its expectation; the implementation approximates it in finite precision
+    (each time is rounded to float32 before the schedule and the model see
+    it, and the masks are drawn as described below); the size of the effect
+    of this rounding on the expectation is not quantified (no bound on it is
+    derived). It is not a bound on the
     likelihood of a finite-step sampler, of ``ConfidenceUnmaskingSampler``,
     of a sampler with an ``argmax`` final step, or of a grid that does not
     start at 1.
@@ -573,9 +583,13 @@ def masked_diffusion_nelbo(
             mask token, or a generator on another device.
         TypeError: For counts or a block size that are not integers.
 
-    Every check is made before any random number is drawn or the model is
-    called, in each call (the task ``MaskedLikelihoodBound`` calls it once
-    per batch, so it refuses at the batch that holds the offending example).
+    Every check of the model's components (:func:`check_masked_bound`, whose
+    probe of the prior uses a fresh generator), the counts and the inputs is
+    made before any random number is drawn from ``generator`` or the model
+    is called, in each call; a prediction without ``log_probs`` can only be
+    refused after a draw and a model call (the task
+    ``MaskedLikelihoodBound`` calls it once per batch, so it refuses at the
+    batch that holds the offending example).
     """
     from dlmkit.samplers.base import same_device
 
