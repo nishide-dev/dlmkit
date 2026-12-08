@@ -3,6 +3,7 @@ on small HTML fixtures: it needs neither the site nor the docs dependencies."""
 
 import importlib.util
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -52,12 +53,16 @@ def _findings(content: str) -> list[str]:
         "<p>Text\n2) a numbered item</p>",
         "<table><tr><td>- in a cell</td></tr></table>",
         "<p>- <code>code</code> after the marker</p>",
+        "<p>Text<br>- item</p>",
+        # Meant literally (an escaped marker): reported, with the remedy.
+        "<p>- 1 is negative</p>",
     ],
 )
 def test_a_list_marker_shown_as_text_is_found(content: str) -> None:
     findings = _findings(content)
     assert len(findings) == 1
     assert "list marker" in findings[0]
+    assert findings[0].endswith(check.MARKER_REMEDY)
 
 
 @pytest.mark.parametrize(
@@ -71,6 +76,7 @@ def test_a_list_marker_shown_as_text_is_found(content: str) -> None:
         "<p><a href='#'>- a link</a></p>",
         "<pre><code>- a line of code\n1. another\n```\n</code></pre>",
         "<p>Version 1.2 and -1 are numbers.</p>",
+        '<h2 id="one">1. A numbered heading</h2>',
     ],
 )
 def test_text_that_is_written_so_is_not_found(content: str) -> None:
@@ -81,6 +87,21 @@ def test_a_code_fence_shown_as_text_is_found() -> None:
     findings = _findings("<p>```python\nx = 1\n```</p>")
     assert len(findings) == 2
     assert all("code fence" in finding for finding in findings)
+    assert all(finding.endswith(check.FENCE_REMEDY) for finding in findings)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<p>Text<br>~~~</p>",
+        "<h2 id='x'>Title</h2>\n```python",
+        "<li>  ````text</li>",
+    ],
+)
+def test_fence_like_lines_are_found(content: str) -> None:
+    findings = _findings(content)
+    assert len(findings) == 1
+    assert "code fence" in findings[0]
 
 
 @pytest.mark.parametrize(
@@ -88,9 +109,12 @@ def test_a_code_fence_shown_as_text_is_found() -> None:
     [
         "<p>Three backticks: <code>```</code>.</p>",
         "<div class='highlight'><pre><code>```python\n```</code></pre></div>",
+        # Backticks or tildes that do not start a line are prose.
+        "<p>Approximately ~~~ or ``` in the middle of a sentence.</p>",
+        "<p>Text <em>```</em> in emphasis.</p>",
     ],
 )
-def test_backticks_in_code_are_not_found(content: str) -> None:
+def test_text_that_is_not_a_fence_line_is_not_found(content: str) -> None:
     assert _findings(content) == []
 
 
@@ -110,13 +134,24 @@ def test_code_blocks_and_headings_are_counted() -> None:
     assert check.html_findings(html)[1:] == (2, 2)
 
 
+def test_a_page_without_an_article_is_reported() -> None:
+    findings = check.html_findings("<html><body><p>- x</p></body></html>")[0]
+    assert len(findings) == 1
+    assert "no <article>" in findings[0]
+
+
 def test_source_counts_skip_fenced_content() -> None:
     markdown = (
         "# Title\n\nText.\n\n```python\n# a comment, not a heading\n```\n\n"
         "- item\n\n  ```text\n  ## not a heading\n  ```\n\n"
         "````markdown\n```\n# inside\n````\n\n~~~\n# tilde\n~~~\n\n## Section\n"
     )
-    assert check.source_counts(markdown) == (4, 2)
+    assert check.source_counts(markdown) == (4, 2, False)
+
+
+def test_directives_count_only_outside_fences() -> None:
+    assert check.source_counts("# A\n\n::: dlmkit.models\n")[2]
+    assert not check.source_counts("# A\n\n```text\n::: dlmkit.models\n```\n")[2]
 
 
 def test_an_unclosed_fence_is_reported() -> None:
@@ -130,14 +165,27 @@ def test_counts_that_differ_are_reported() -> None:
     # The fence was not recognised: no code block, its comment a heading.
     html = _page('<h1 id="title">Title</h1><p>```python</p><h1 id="comment">c</h1>')
     findings = check.page_findings(markdown, html)
-    assert "0 code blocks in the HTML, 1 fenced blocks in the source" in findings
-    assert "2 headings with an id in the HTML, 1 headings in the source" in findings
+    assert findings[1:] == [
+        "0 code blocks in the HTML, 1 fenced blocks in the source; "
+        + check.COUNT_REMEDY,
+        "2 headings with an id in the HTML, 1 headings in the source; "
+        + check.COUNT_REMEDY,
+    ]
 
 
 def test_counts_are_not_compared_on_api_reference_pages() -> None:
     markdown = "# Models\n\n::: dlmkit.models\n"
     html = _page('<h1 id="models">Models</h1><h2 id="x">X</h2><pre>x</pre>')
     assert check.page_findings(markdown, html) == []
+
+
+def test_counts_are_compared_when_a_directive_is_only_in_a_fence() -> None:
+    markdown = "# Models\n\n```text\n::: dlmkit.models\n```\n"
+    html = _page('<h1 id="models">Models</h1><h2 id="x">X</h2><pre>x</pre>')
+    assert check.page_findings(markdown, html) == [
+        "2 headings with an id in the HTML, 1 headings in the source; "
+        + check.COUNT_REMEDY
+    ]
 
 
 def test_matching_counts_give_no_findings() -> None:
@@ -192,7 +240,7 @@ def test_main_fails_on_findings(
 ) -> None:
     _site(tmp_path, "# Home\n", _page('<h1 id="home">Home</h1><p>- x</p>'))
     assert check.main(["--root", str(tmp_path)]) == 1
-    assert capsys.readouterr().out.startswith("index.md: a <p> shows a list marker")
+    assert capsys.readouterr().out.startswith("index.md: a list marker shown as text")
 
 
 def test_main_fails_on_a_missing_page(
@@ -202,3 +250,48 @@ def test_main_fails_on_a_missing_page(
     (tmp_path / "site" / "index.html").unlink()
     assert check.main(["--root", str(tmp_path)]) == 1
     assert "not built" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("markdown", "found"),
+    [
+        ("Title\n=====\n", ["line 2: a setext heading (underlined title)"]),
+        ("Title\n---\n", ["line 2: a setext heading (underlined title)"]),
+        (
+            "> ```python\n> x\n> ```\n",
+            ["line 1: a fence in a blockquote", "line 3: a fence in a blockquote"],
+        ),
+        ("<h2>Title</h2>\n", ["line 1: a heading written as raw HTML"]),
+        # Not those constructs: a rule after a blank line, a table, a list
+        # item before a rule, an HTML heading in code, fenced content.
+        ("Text\n\n---\n", []),
+        ("| a |\n|---|\n| 1 |\n", []),
+        ("- item\n---\n", []),
+        ("Write `<h2>` in code.\n", []),
+        ("```markdown\nTitle\n=====\n<h1>x</h1>\n> ```\n```\n", []),
+    ],
+)
+def test_unsupported_constructs(markdown: str, found: list[str]) -> None:
+    assert check.unsupported_constructs(markdown) == found
+
+
+def test_site_documents_avoid_what_the_counter_does_not_understand() -> None:
+    # The check of the built site compares counts from a small source
+    # scanner; a construct it does not understand would show there as a
+    # confusing count mismatch, so it is refused here instead.
+    with (ROOT / "zensical.toml").open("rb") as file:
+        project = tomllib.load(file)["project"]
+    docs = ROOT / project["docs_dir"]
+    found = {
+        page: lines
+        for page in check.nav_pages(project["nav"])
+        if (
+            lines := check.unsupported_constructs(
+                (docs / page).read_text(encoding="utf-8")
+            )
+        )
+    }
+    assert not found, (
+        "constructs that scripts/check_site_html.py does not count (use an "
+        f"ATX heading, '# Title', and fences outside blockquotes): {found}"
+    )
