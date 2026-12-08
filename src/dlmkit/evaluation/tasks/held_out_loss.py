@@ -42,9 +42,11 @@ DEFINITIONS = {
     "aggregate is not finite",
     "summation": "exact (math.fsum) over the examples in their order; IEEE "
     "addition in that order when a term is not finite",
-    "seeds": "for each example in order, R seeds torch.randint(0, 2**62) from "
-    "the runner's generator; replicate r runs with a new torch.Generator on "
-    "the runner generator's device, seeded with the r-th",
+    "seeds": "for each example in order, one seed s torch.randint(0, 2**62) "
+    "from the runner's generator; replicate r runs with a new torch.Generator "
+    "on the runner generator's device, seeded with "
+    "dlmkit.training.derive_seed('held_out_batch_one_loss', s, r), so that "
+    "replicate r of every example does not depend on R",
 }
 """The formulas of :class:`HeldOutBatchOneLoss`'s metrics, as its record
 states them."""
@@ -61,23 +63,79 @@ def _ids(name: str, values: Sequence[Any]) -> list[int]:
     return out
 
 
+def _exponent(terms: Sequence[float]) -> int:
+    """``k`` with every ``|term| * 2**-k`` at most 1 (0 for no or zero terms)."""
+    largest = max((abs(t) for t in terms), default=0.0)
+    return math.frexp(largest)[1] if largest > 0 else 0
+
+
+def _ldexp(x: float, k: int) -> float:
+    """``x * 2**k``, or an infinity of the sign of ``x`` when it overflows."""
+    try:
+        return math.ldexp(x, k)
+    except OverflowError:
+        return math.copysign(math.inf, x)
+
+
+def _scaled_mean(
+    terms: Sequence[float], weights: Sequence[float] | None, total: float
+) -> float:
+    """``sum(w * t) / total`` for finite terms, computed on the terms scaled
+    by a power of two (exact, outside the subnormal range), so that neither
+    a product nor a partial sum overflows; the result is ``inf`` only when it
+    overflows itself."""
+    k = _exponent(terms)
+    weights = [1.0] * len(terms) if weights is None else weights
+    scaled = math.fsum(
+        w * math.ldexp(t, -k) for w, t in zip(weights, terms, strict=True)
+    )
+    return _ldexp(scaled / total, k)
+
+
 def _sum(values: Iterable[float]) -> float:
     """The exact sum, rounded once (independent of the order); with a term
     that is not finite, IEEE addition in the given order (``math.fsum``
-    refuses ``inf - inf`` and overflow)."""
+    refuses ``inf - inf``); a sum that overflows is an infinity."""
     terms = list(values)
+    if not all(math.isfinite(t) for t in terms):
+        return sum(terms, 0.0)
     try:
         return math.fsum(terms)
-    except (OverflowError, ValueError):
-        return sum(terms, 0.0)
+    except OverflowError:
+        return _scaled_mean(terms, None, 1.0)
+
+
+def _weighted_mean(weights: Sequence[float], values: Sequence[float]) -> float:
+    """``sum(w * v) / sum(w)``: exact sums when nothing overflows, scaled
+    sums when a product or a partial sum would; IEEE arithmetic in order
+    when a value is not finite."""
+    total = _sum(weights)
+    if not all(math.isfinite(v) for v in values):
+        return sum((w * v for w, v in zip(weights, values, strict=True)), 0.0) / total
+    products = [w * v for w, v in zip(weights, values, strict=True)]
+    if all(math.isfinite(p) for p in products):
+        try:
+            return math.fsum(products) / total
+        except OverflowError:
+            pass
+    return _scaled_mean(values, weights, total)
 
 
 def _mean_and_error(values: Sequence[float]) -> tuple[float, float]:
-    mean = _sum(values) / len(values)
+    """The mean and the standard error of the mean (sample standard
+    deviation over ``sqrt(n)``). The deviations are computed on the values
+    scaled by a power of two, so that squaring them cannot overflow (the
+    standard error of finite values is at most their largest magnitude)."""
+    mean = _weighted_mean([1.0] * len(values), values)
     if len(values) < 2 or not all(math.isfinite(v) for v in values):
         return mean, math.nan
-    variance = _sum((v - mean) ** 2 for v in values) / (len(values) - 1)
-    return mean, math.sqrt(variance / len(values))
+    k = _exponent(values)
+    scaled = [math.ldexp(v, -k) for v in values]
+    centre = math.fsum(scaled) / len(scaled)
+    variance = math.fsum((u - centre) * (u - centre) for u in scaled) / (
+        len(scaled) - 1
+    )
+    return mean, _ldexp(math.sqrt(variance / len(scaled)), k)
 
 
 @register_task("held_out_batch_one_loss")
@@ -143,10 +201,16 @@ class HeldOutBatchOneLoss(ModelScoringTask):
     gives 1); a discrete one stays on its grid. ELF draws its branch per
     row, so each replicate of a sequence sees one branch.
 
-    Randomness. For each example in order, ``num_replicates`` seeds are
-    drawn from the runner's generator (``torch.randint(0, 2**62)``), and
-    replicate ``r`` runs with a new generator on that generator's device
-    seeded with the ``r``-th. Promised: the same values for the same
+    Randomness. For each example in order, one seed ``s`` is drawn from the
+    runner's generator (``torch.randint(0, 2**62)``), and replicate ``r``
+    runs with a new generator on that generator's device seeded with
+    ``dlmkit.training.derive_seed("held_out_batch_one_loss", s, r)``. So
+    replicate ``r`` of every example does not depend on ``num_replicates``:
+    the replicates of a run with ``R = 1`` are the first replicates of a run
+    with ``R = 4`` from the same generator state, and records with different
+    ``num_replicates`` can be compared replicate by replicate (their
+    aggregates and standard errors differ, being over other replicates).
+    Promised: the same values for the same
     sequences, masks, order, model and generator state, for any
     ``batch_size`` given to ``evaluate``, bit for bit (the sums are exact,
     over the examples in order). Not promised: the same numbers in another
@@ -241,6 +305,8 @@ class HeldOutBatchOneLoss(ModelScoringTask):
                 f"{type(model).__name__} has no objective: HeldOutBatchOneLoss "
                 "evaluates the objective of a composed model"
             )
+        from dlmkit.training import derive_seed
+
         device = generator.device
         modules = list(model.modules()) if isinstance(model, torch.nn.Module) else []
         modes = [(module, module.training) for module in modules]
@@ -253,13 +319,16 @@ class HeldOutBatchOneLoss(ModelScoringTask):
                 module.train(False)
             with torch.no_grad():
                 for example in examples:
-                    seeds = torch.randint(
-                        0,
-                        _SEED_BOUND,
-                        (self.num_replicates,),
-                        generator=generator,
-                        device=device,
-                    ).tolist()
+                    # One draw per example, whatever num_replicates.
+                    seed = int(
+                        torch.randint(
+                            0, _SEED_BOUND, (1,), generator=generator, device=device
+                        )
+                    )
+                    seeds = [
+                        derive_seed("held_out_batch_one_loss", seed, r)
+                        for r in range(self.num_replicates)
+                    ]
                     ids = torch.tensor([example["input_ids"]], device=device)
                     mask = example["target_mask"]
                     inputs: dict[str, Any] = {"input_ids": ids, **extra}
@@ -271,7 +340,7 @@ class HeldOutBatchOneLoss(ModelScoringTask):
                         context = len(mask) - sum(mask)
                     values = [self._loss(model, inputs, seed, device) for seed in seeds]
                     row = {
-                        "batch_one_loss": _sum(values) / len(values),
+                        "batch_one_loss": _mean_and_error(values)[0],
                         "scored_tokens": float(len(ids[0]) - context),
                         "context_tokens": float(context),
                     }
@@ -301,10 +370,8 @@ class HeldOutBatchOneLoss(ModelScoringTask):
         weighted, plain = [], []
         for r in range(self.num_replicates):
             values = [row[f"batch_one_loss/{r}"] for row in rows]
-            weighted.append(
-                _sum(n * v for n, v in zip(counts, values, strict=True)) / tokens
-            )
-            plain.append(_sum(values) / len(values))
+            weighted.append(_weighted_mean(counts, values))
+            plain.append(_mean_and_error(values)[0])
         token_mean, token_error = _mean_and_error(weighted)
         sequence_mean, sequence_error = _mean_and_error(plain)
         return {

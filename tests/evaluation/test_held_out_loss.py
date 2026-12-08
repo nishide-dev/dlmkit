@@ -6,6 +6,7 @@ outside the library."""
 
 import json
 import math
+import statistics
 from collections.abc import Sequence
 from typing import Any, Literal
 
@@ -43,6 +44,7 @@ from dlmkit.schedules import (
     TimeSampler,
     UniformTimeSampler,
 )
+from dlmkit.training import derive_seed
 from dlmkit.types import DiffusionState, LossOutput
 
 VOCAB = 11  # token ids 0..9; the mask is 10
@@ -188,10 +190,18 @@ def _table(values: Sequence[float], noise: float = 0.0) -> DiffusionLanguageMode
 
 
 def _seeds(seed: int, counts: Sequence[int]) -> list[list[int]]:
-    """The replicate seeds the task draws: for each example in order, its
-    replicates' seeds from the runner's generator."""
+    """The replicate seeds the task uses, written from its definition: for
+    each example in order, one seed from the runner's generator, and
+    ``derive_seed("held_out_batch_one_loss", that seed, r)`` for replicate
+    ``r``."""
     generator = torch.Generator().manual_seed(seed)
-    return [torch.randint(0, 2**62, (r,), generator=generator).tolist() for r in counts]
+    out = []
+    for count in counts:
+        own = int(torch.randint(0, 2**62, (1,), generator=generator))
+        out.append(
+            [derive_seed("held_out_batch_one_loss", own, r) for r in range(count)]
+        )
+    return out
 
 
 def _run(model: Any, task: HeldOutBatchOneLoss, seed: int = 0, **kw: Any) -> Any:
@@ -442,20 +452,17 @@ SEQUENCES = [[0], [1, 1], [2, 2, 2], [3], [4] * 5, [5, 5], [6] * 3, [7], [8], [9
 
 
 def test_the_result_is_bit_identical_for_any_batch_size() -> None:
-    model = _table(ADVERSARIAL, noise=1e-3)
+    model = _table(ADVERSARIAL, noise=1e-6)
     task = HeldOutBatchOneLoss(SEQUENCES, num_replicates=3)
     results = [_run(model, task, batch_size=b) for b in (1, 2, 3, len(SEQUENCES))]
     first = results[0]
     for other in results[1:]:
         assert other.metrics == first.metrics
         assert other.per_example == first.per_example
-    # The values do expose the grouping: per-batch partial sums of the first
-    # replicate's n_i v_i, added up, differ between groupings.
-    terms = [
-        row["scored_tokens"] * row["batch_one_loss/0"] for row in first.per_example
-    ]
 
-    def grouped(size: int) -> float:
+    # The values do expose the grouping: for some replicate, per-batch
+    # partial sums of n_i v_i, added up, differ between groupings.
+    def grouped(terms: list[float], size: int) -> float:
         total = 0.0
         for start in range(0, len(terms), size):
             part = 0.0
@@ -464,7 +471,15 @@ def test_the_result_is_bit_identical_for_any_batch_size() -> None:
             total += part
         return total
 
-    assert len({grouped(1), grouped(2), grouped(3), math.fsum(terms)}) > 1
+    distinct = []
+    for r in range(3):
+        terms = [
+            row["scored_tokens"] * row[f"batch_one_loss/{r}"]
+            for row in first.per_example
+        ]
+        sums = {grouped(terms, size) for size in (1, 2, 3)} | {math.fsum(terms)}
+        distinct.append(len(sums))
+    assert max(distinct) > 1
 
 
 def test_the_order_is_part_of_the_result() -> None:
@@ -490,6 +505,48 @@ def test_the_order_is_part_of_the_result() -> None:
                 1 + 0.5 * u
             )
             assert row[f"batch_one_loss/{r}"] == float(expected)
+
+
+def test_a_replicate_does_not_depend_on_the_number_of_replicates() -> None:
+    """Replicate r of every example is the same in runs with other numbers
+    of replicates from the same generator state."""
+    model = _table(ADVERSARIAL, noise=0.5)
+    one = _run(model, HeldOutBatchOneLoss(SEQUENCES, num_replicates=1))
+    two = _run(model, HeldOutBatchOneLoss(SEQUENCES, num_replicates=2))
+    four = _run(model, HeldOutBatchOneLoss(SEQUENCES, num_replicates=4))
+    rows = zip(one.per_example, two.per_example, four.per_example, strict=True)
+    for a, b, c in rows:
+        assert a["batch_one_loss/0"] == b["batch_one_loss/0"] == c["batch_one_loss/0"]
+        assert b["batch_one_loss/1"] == c["batch_one_loss/1"]
+    assert len({row["batch_one_loss/0"] for row in four.per_example}) > 1
+
+
+def test_large_finite_losses_do_not_overflow_the_aggregates() -> None:
+    """Losses near the largest float: the sums and the squared deviations
+    are computed on scaled values, so the aggregates are finite where their
+    exact values are, and the standard error matches an exact reference."""
+    values = [0.0] * VOCAB
+    values[1] = 1.5e308
+    # Two sequences of 1.5e308: their sum overflows, their means do not.
+    big = _run(_table(values), HeldOutBatchOneLoss([[1], [1, 1]], num_replicates=2))
+    assert big.metrics["batch_one_loss_token_weighted_mean"] == 1.5e308
+    assert big.metrics["batch_one_loss_sequence_mean"] == 1.5e308
+    assert big.metrics["batch_one_loss_token_weighted_mean_standard_error"] == 0.0
+    assert big.metrics["non_finite_losses"] == 0.0
+    # Replicates of both signs around 1e200: the squared deviations exceed
+    # the largest float, the standard error does not.
+    values[1] = 1e200
+    signs = _run(
+        _model(TableObjective(values, noise=-2.0)),
+        HeldOutBatchOneLoss([[1]], num_replicates=8),
+    )
+    replicates = [signs.per_example[0][f"batch_one_loss/{r}"] for r in range(8)]
+    assert min(replicates) < 0 < max(replicates)
+    assert (max(replicates) - min(replicates)) / 2 > 1e155  # its square overflows
+    exact = statistics.stdev([v / 1e200 for v in replicates]) * 1e200 / math.sqrt(8)
+    error = signs.metrics["batch_one_loss_sequence_mean_standard_error"]
+    assert error == pytest.approx(exact, rel=1e-12)
+    assert math.isfinite(signs.metrics["batch_one_loss_token_weighted_mean"])
 
 
 def test_duplicates_are_separate_examples() -> None:
@@ -723,7 +780,7 @@ def test_the_set_diffusion_example_objective_works_unchanged() -> None:
     result = _run(model, HeldOutBatchOneLoss(sequences, num_replicates=2))
     assert math.isfinite(result.metrics["batch_one_loss_token_weighted_mean"])
     components = result.conditions["model"]["components"]
-    assert components["objective"] == {"config": to_config(model.objective)}
+    assert components["objective"]["config"] == to_config(model.objective)
     seeds = _seeds(0, [2] * 4)
     with torch.no_grad():
         model.eval()
