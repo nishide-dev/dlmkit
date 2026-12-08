@@ -5,7 +5,8 @@ The functions are pure (lists of token ids in, lists of token ids out), add
 no noise, and import nothing beyond the standard library, so that they can be
 used inside ``datasets.Dataset.map`` (:func:`packing_map`) and tested on small
 inputs. ``docs/concepts/data-and-training.md`` ("Packing per method") says
-which method uses which convention and what is not verified.
+which method uses which convention; ``docs/validation.md`` ("Packing rules
+per method") says what was checked and what is not verified.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
