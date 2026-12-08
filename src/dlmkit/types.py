@@ -35,11 +35,14 @@ class DiffusionState:
             position; any other shape raises ``ValueError``. The state and
             the model's ``predict`` check only a tensor time: a time that is
             not a tensor (such as a Python number) is held and passed on
-            unchecked, and the components that read it may refuse it
-            (``LogScoreParameterization(scale_by_noise=True)`` and
-            ``VelocityParameterization`` raise ``TypeError``; the DDiT network
-            and the total noise of ``time_input = "total_noise"`` raise
-            ``AttributeError``). A single time is given as a one-element
+            unchecked. Most built-in components fail on it: the DDiT,
+            Transformer and ELF networks and the total noise of
+            ``time_input = "total_noise"`` raise ``AttributeError``, and
+            ``LogScoreParameterization(scale_by_noise=True)`` and
+            ``VelocityParameterization`` raise ``TypeError`` when called
+            directly; the LLaDA, Dream and Nemotron-Labs-Diffusion networks,
+            which ignore the time, run (``docs/concepts/attention-structure.md``
+            lists what was checked). A single time is given as a one-element
             tensor, such as ``torch.tensor(0.5)``. A time per
             position is read only by components that declare it: a process and
             a network list ``"positionwise_time"`` in their ``capabilities``
