@@ -24,12 +24,15 @@ escaped ``\\- 1 is negative``) is reported too. Each finding says what to do:
 put such text in a code span or rephrase it.
 
 The source counter understands ATX headings (``# Title``) outside fences,
-and fences of backticks or tildes, indented ones in list items included. It
-does not understand fences inside blockquotes, setext headings (a line
-underlined with ``===`` or ``---``), headings written as raw HTML
+and fences of backticks or tildes, indented ones in list items included,
+and skips a front-matter block (between ``---`` lines at the top of the
+file). It does not understand fences inside blockquotes, setext headings (a
+line underlined with ``===`` or ``---``), headings written as raw HTML
 (``<h2>``) or indented code blocks: they make the counts differ. The
 documents avoid them, and :func:`unsupported_constructs` finds the first
-three (the repository's tests run it on every page of the site).
+three (the repository's tests run it on every page of the site), except a
+setext heading inside a blockquote, which neither it nor the counter
+detects.
 
 Only the pages of the navigation in ``zensical.toml`` are read, and only
 their content (the theme's navigation, header and table of contents are not).
@@ -220,7 +223,10 @@ def html_findings(html: str) -> tuple[list[str], int, int]:
     parser.close()
     if not parser.articles:
         return (
-            ["no <article> element with the content (not a page of the theme?)"],
+            [
+                "no <article> element with the content; run the check on the "
+                "pages of a fresh `zensical build --clean` with the site's theme"
+            ],
             0,
             0,
         )
@@ -243,8 +249,9 @@ def html_findings(html: str) -> tuple[list[str], int, int]:
 
 
 def _scan(markdown: str) -> tuple[list[tuple[str, bool]], int]:
-    """Each line of a document with whether it is part of a fenced block
-    (fence lines included), and the number of fenced blocks.
+    """Each line of a document with whether it is left out of the prose (a
+    fenced block, fence lines included, or a leading front-matter block), and
+    the number of fenced blocks.
 
     Raises:
         ValueError: If a fence is not closed.
@@ -252,7 +259,10 @@ def _scan(markdown: str) -> tuple[list[tuple[str, bool]], int]:
     lines: list[tuple[str, bool]] = []
     fences = 0
     inside: str | None = None
-    for line in markdown.splitlines():
+    source = markdown.splitlines()
+    front_matter = _front_matter_length(source)
+    lines += [(line, True) for line in source[:front_matter]]
+    for line in source[front_matter:]:
         match = FENCE.match(line)
         if inside is None and match:
             inside = match.group(1)
@@ -270,8 +280,22 @@ def _scan(markdown: str) -> tuple[list[tuple[str, bool]], int]:
         ):
             inside = None
     if inside is not None:
-        raise ValueError("a code fence is not closed")
+        raise ValueError(
+            "a code fence is not closed; close it with a line of the same "
+            "character, at least as long, and nothing after it"
+        )
     return lines, fences
+
+
+def _front_matter_length(lines: list[str]) -> int:
+    """The number of lines of a front-matter block at the top of a document
+    (from a ``---`` line to the next ``---`` or ``...`` line), or 0."""
+    if not lines or lines[0].rstrip() != "---":
+        return 0
+    for number, line in enumerate(lines[1:], start=1):
+        if line.rstrip() in ("---", "..."):
+            return number + 1
+    return 0
 
 
 def source_counts(markdown: str) -> tuple[int, int, bool]:
@@ -365,7 +389,10 @@ def main(argv: list[str] | None = None) -> int:
     for page in pages:
         html = built_page(site, page)
         if not html.is_file():
-            print(f"{page}: not built (no {html})")
+            print(
+                f"{page}: not built (no {html}); run `zensical build --clean` "
+                "first, or pass the site with --site"
+            )
             found += 1
             continue
         for finding in page_findings(

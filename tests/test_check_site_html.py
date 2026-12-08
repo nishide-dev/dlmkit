@@ -138,6 +138,7 @@ def test_a_page_without_an_article_is_reported() -> None:
     findings = check.html_findings("<html><body><p>- x</p></body></html>")[0]
     assert len(findings) == 1
     assert "no <article>" in findings[0]
+    assert findings[0].endswith("with the site's theme")
 
 
 def test_source_counts_skip_fenced_content() -> None:
@@ -155,9 +156,9 @@ def test_directives_count_only_outside_fences() -> None:
 
 
 def test_an_unclosed_fence_is_reported() -> None:
-    assert check.page_findings("# T\n\n```\nx\n", _page('<h1 id="t">T</h1>')) == [
-        "a code fence is not closed"
-    ]
+    findings = check.page_findings("# T\n\n```\nx\n", _page('<h1 id="t">T</h1>'))
+    assert len(findings) == 1
+    assert findings[0].startswith("a code fence is not closed; close it")
 
 
 def test_counts_that_differ_are_reported() -> None:
@@ -249,7 +250,9 @@ def test_main_fails_on_a_missing_page(
     _site(tmp_path, "# Home\n", "")
     (tmp_path / "site" / "index.html").unlink()
     assert check.main(["--root", str(tmp_path)]) == 1
-    assert "not built" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "not built" in out
+    assert "run `zensical build --clean` first" in out
 
 
 @pytest.mark.parametrize(
@@ -295,3 +298,17 @@ def test_site_documents_avoid_what_the_counter_does_not_understand() -> None:
         "constructs that scripts/check_site_html.py does not count (use an "
         f"ATX heading, '# Title', and fences outside blockquotes): {found}"
     )
+
+
+def test_front_matter_is_skipped() -> None:
+    markdown = "---\ntitle: Home\nhide:\n  - toc\n---\n\n# Home\n\nText\n---\n"
+    assert check.unsupported_constructs(markdown) == [
+        "line 10: a setext heading (underlined title)"
+    ]
+    assert check.source_counts(markdown) == (0, 1, False)
+    assert check.source_counts("---\n# not front matter\n") == (0, 1, False)
+
+
+def test_a_setext_heading_in_a_blockquote_is_not_detected() -> None:
+    # Outside the defects the check is for; documented as not detected.
+    assert check.unsupported_constructs("> Title\n> ---\n") == []
