@@ -267,7 +267,7 @@ The tests (`tests/evaluation/test_likelihood.py`) mainly use checks that do not 
   - with a small DDiT, one block equals the estimate without `block_size` bit for bit, blocks of one replay the autoregressive terms from a position-by-position reference within float32 rounding and converge to `1 − t_min` times the autoregressive negative log-likelihood within a Chebyshev tolerance (`t_min = 0.2`), padding tokens are neither read nor scored, and every refusal leaves the generator's state unchanged.
 - Convergence: for a distribution in which masking only one target gives a negative log-likelihood of 0 (`(0, 0)` and `(1, 1)`, 1/2 each), the variance is finite, and the per-stratum variances have a closed form. A tolerance is derived from an upper bound on the variance of the stratified estimator with Chebyshev's inequality (failure probability `10⁻³`) (the derivation is written in the test), and the estimate is compared with the exact value `log 2 / 2`. The truncated value is checked the same way.
 
-### The likelihood bound with alpha(1) > 0
+### The likelihood bound when alpha(1) is positive
 
 The bound conditioned on the all-mask end ([Likelihood bound](concepts/evaluation/likelihood-bound.md), [section 6.9](discrete-diffusion.md#69-the-bound-conditioned-on-the-all-mask-end) of discrete-diffusion.md) is tested in `tests/evaluation/test_conditioned_likelihood.py` and `tests/functional/test_masked.py`, on the CPU, with float64 stand-in predictors and small randomly initialised DDiTs. Nothing was compared with published weights or published numbers.
 
