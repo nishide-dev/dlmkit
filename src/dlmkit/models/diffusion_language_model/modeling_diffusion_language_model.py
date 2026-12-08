@@ -603,13 +603,15 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         self, *args: Any, save_original_format: bool = False, **kwargs: Any
     ) -> Any:
         """Save as ``PreTrainedModel.save_pretrained`` does, after checking
-        that no component is of a class whose registration was replaced.
+        that every component can be written to a configuration.
 
         Each component is written with :func:`dlmkit.registry.to_config`,
         which reaches the registered components nested in its arguments, and
-        whose result is not used: it raises for a component of a class that
-        has been redefined since (its name now builds the new class), and
-        then nothing is saved. No component is built and no random number is
+        whose result is not used. If any component cannot be written, for
+        example because its class has been redefined since (its name now
+        builds the new class) or because an argument holds a value that is
+        neither a JSON value nor a registered component, it raises and
+        nothing is written. No component is built and no random number is
         drawn. What is saved is the configuration recorded when the model was
         assembled or a component last swapped in; the check does not compare
         the live components with it, so an attribute of a component changed
