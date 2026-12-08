@@ -452,11 +452,18 @@ def evaluate_command(args: argparse.Namespace) -> None:
         },
         "checkpoint": origin,
         "data": {
-            k: data_record[k]
-            for k in ("rows", "target_tokens", "rows_sha256", "documents_per_group")
-        }
-        if "documents_per_group" in data_record
-        else {k: data_record[k] for k in ("rows", "target_tokens", "rows_sha256")},
+            **{
+                k: data_record[k]
+                for k in (
+                    "rows",
+                    "target_tokens",
+                    "rows_sha256",
+                    "groups",
+                    "dropped_tokens",
+                )
+            },
+            "documents_per_group": data_record["data"]["documents_per_group"],
+        },
         "code": _commit(),
         "versions": _versions(),
         "gpu": torch.cuda.get_device_name(0),
