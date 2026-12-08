@@ -40,13 +40,18 @@ DEFINITIONS = {
     "sequences, masks, order, model and generator state; not the error of "
     "sampling the data, not a confidence interval; NaN when R = 1 or an "
     "aggregate is not finite",
-    "summation": "exact (math.fsum) over the examples in their order; IEEE "
-    "addition in that order when a term is not finite",
+    "summation": "math.fsum over the examples in their order (the sum rounded "
+    "once); when a partial sum overflows, the terms are first halved until "
+    "none does, which keeps a small residual left by cancelling large terms "
+    "except a subnormal one, which the halving can lose; IEEE addition in "
+    "that order when a term is not finite",
     "seeds": "for each example in order, one seed s torch.randint(0, 2**62) "
     "from the runner's generator; replicate r runs with a new torch.Generator "
     "on the runner generator's device, seeded with "
     "dlmkit.training.derive_seed('held_out_batch_one_loss', s, r), so that "
-    "replicate r of every example does not depend on R",
+    "the seed of replicate r of every example does not depend on R; its value "
+    "is then the same with deterministic model execution and all randomness "
+    "drawn from these generators",
 }
 """The formulas of :class:`HeldOutBatchOneLoss`'s metrics, as its record
 states them."""
@@ -78,11 +83,12 @@ def _ldexp(x: float, k: int) -> float:
 
 
 def _scaled_fsum(terms: Sequence[float]) -> tuple[float, int]:
-    """``(s, k)`` with ``s * 2**k`` the exact sum of finite ``terms`` rounded
-    once: ``math.fsum`` of the terms halved ``k`` times, for the smallest
-    ``k`` at which no partial sum overflows. Halving a few times is exact
-    outside the subnormal range, so a small residual left by cancelling
-    large terms is kept."""
+    """``(s, k)`` with ``s * 2**k`` the sum of finite ``terms``: ``math.fsum``
+    of the terms halved ``k`` times, for the smallest ``k`` at which no
+    partial sum overflows. Halving is exact outside the subnormal range, so a
+    small residual left by cancelling large terms is kept, except a
+    subnormal one, which the halving can lose; the result is then not the
+    exact sum rounded once."""
     k = 0
     while True:
         try:
@@ -92,9 +98,11 @@ def _scaled_fsum(terms: Sequence[float]) -> tuple[float, int]:
 
 
 def _sum(values: Iterable[float]) -> float:
-    """The exact sum, rounded once (independent of the order); with a term
-    that is not finite, IEEE addition in the given order (``math.fsum``
-    refuses ``inf - inf``); a sum that overflows itself is an infinity."""
+    """``math.fsum`` of the terms (the exact sum rounded once, independent of
+    the order); when a partial sum overflows, the sum of the halved terms of
+    ``_scaled_fsum``, which can lose a subnormal residual; with a term that
+    is not finite, IEEE addition in the given order (``math.fsum`` refuses
+    ``inf - inf``); a sum that overflows itself is an infinity."""
     terms = list(values)
     if not all(math.isfinite(t) for t in terms):
         return sum(terms, 0.0)
@@ -106,10 +114,11 @@ def _sum(values: Iterable[float]) -> float:
 
 
 def _weighted_mean(weights: Sequence[float], values: Sequence[float]) -> float:
-    """``sum(w * v) / sum(w)``: the exact sum of the products divided by the
-    weights' sum; only when a product or a partial sum overflows, the same
-    computed on values halved until it does not. IEEE arithmetic in order
-    when a value is not finite."""
+    """``sum(w * v) / sum(w)``: ``math.fsum`` of the products (the exact sum
+    rounded once) divided by the weights' sum; only when a product or a
+    partial sum overflows, the same computed on values halved until it does
+    not, which can lose a subnormal residual. IEEE arithmetic in order when a
+    value is not finite."""
     total = _sum(weights)
     if not all(math.isfinite(v) for v in values):
         return sum((w * v for w, v in zip(weights, values, strict=True)), 0.0) / total

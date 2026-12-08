@@ -6,3 +6,11 @@ Changes on `main` since DLMKit 0.2.4 that no release contains yet. At the next r
 - A registered component class may list, in `_config_omitted_defaults`, arguments added after configurations were saved; they are left out of its configuration while they have their default (page "Registry").
 - On the page "Data and training", the section "Row order and per-row strata": the requirement that the rows of each training batch be exchangeable with ordered per-row strata (the time distribution of the MDLM preset, and of the BD3-LMs preset with one block per row), the settings that break it (a sorting collator, `shuffle=False` or sequential sampling, a streaming or iterable dataset consumed in its own order, `TrainingArguments(train_sampling_strategy="group_by_length")`, a fixed batch passed repeatedly), what `permute_strata=True` does and costs, and that it does not change how the per-batch means of a length-grouped run are weighted. The README's Lightning example says that it passes one fixed batch twice to show the API.
 - On the validation page, the section "The order of the time strata".
+
+## Changed
+
+- **The descriptive strings of `HeldOutBatchOneLoss`'s record.** `definitions["summation"]` called the summation exact (`math.fsum`); when a partial sum overflows, the terms are halved first, which can lose a subnormal residual, and it now says so. `definitions["seeds"]` said that replicate `r` of every example does not depend on the number of replicates; it now says that the seed of replicate `r` does not, and that its value is the same with deterministic model execution and all randomness drawn from the generators the task supplies. This is what the task's docstring and the page "Evaluation" already said. No computation changed.
+
+## Compatibility
+
+- Records written by `HeldOutBatchOneLoss` have other text in `conditions["task"]["arguments"]["definitions"]` (`summation` and `seeds`) than records written by 0.2.4; the metrics, the per-example values and the seeds are the same. A comparison of records that includes the task's arguments sees the difference.
