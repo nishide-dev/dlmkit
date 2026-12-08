@@ -65,6 +65,7 @@ PUBLIC = {
     },
     "dlmkit.functional.masked": {
         "CONFIDENCE_RULES",
+        "all_mask_conditioned_mask_probability",
         "ancestral_step",
         "argmax_unmask",
         "confidence_unmask_step",

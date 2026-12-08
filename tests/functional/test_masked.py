@@ -1,12 +1,14 @@
 """Tests for the masked (absorbing-state) diffusion functions."""
 
 import contextlib
+import math
 
 import pytest
 import torch
 
 from dlmkit.functional import sample_categorical
 from dlmkit.functional.masked import (
+    all_mask_conditioned_mask_probability,
     ancestral_step,
     confidence_unmask_step,
     mask_tokens,
@@ -274,6 +276,90 @@ def test_unmask_probability() -> None:
 
     # s = 0 restores everything; s = t restores nothing.
     torch.testing.assert_close(prob, torch.tensor([1.0, 0.5, 0.0]))
+
+
+def _shifted_sine(
+    alpha_one: float, t: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``alpha(t) = alpha_1 + (1 - alpha_1)(1 - sin(pi t / 2))`` and its
+    ``1 - alpha(t) = (1 - alpha_1) sin(pi t / 2)``, in closed form."""
+    rest = (1 - alpha_one) * torch.sin(math.pi / 2 * t)
+    return alpha_one + (1 - alpha_one) * (1 - torch.sin(math.pi / 2 * t)), rest
+
+
+@pytest.mark.parametrize("alpha_one", [0.0, 1e-3, 0.3, 0.9])
+def test_the_conditioned_mask_probability_is_the_posterior_of_the_all_mask_end(
+    alpha_one: float,
+) -> None:
+    # Bayes with the absorbing chain (a mask is never undone): a masked
+    # position at t is masked at 1 with probability 1; an unmasked one is
+    # masked at 1 with probability 1 - alpha(1) / alpha(t). So
+    #   P(masked at t | masked at 1)
+    #     = (1 - alpha_t) / ((1 - alpha_t) + alpha_t (1 - alpha_1 / alpha_t)),
+    # computed here in float64 from that definition (with the last product
+    # written alpha_t - alpha_1, defined also where alpha_t = 0).
+    t = torch.linspace(0.0, 1.0, 101, dtype=torch.float64)
+    alpha, rest = _shifted_sine(alpha_one, t)
+    one = torch.ones((), dtype=torch.float64)
+    rest_one = _shifted_sine(alpha_one, one)[1]
+    posterior = rest / (rest + (alpha - alpha_one))
+    got = all_mask_conditioned_mask_probability(rest, rest_one)
+    torch.testing.assert_close(got, posterior, rtol=1e-12, atol=1e-15)
+    assert float(got[0]) == 0.0 and float(got[-1]) == 1.0
+
+
+def test_the_log_linear_conditioned_probability_is_t_whatever_eps() -> None:
+    # alpha(t) = 1 - (1 - eps) t gives (1 - alpha(t)) / (1 - alpha(1)) = t:
+    # the conditioned process is the one of eps = 0.
+    t = torch.rand(
+        1000, dtype=torch.float64, generator=torch.Generator().manual_seed(0)
+    )
+    one = torch.ones((), dtype=torch.float64)
+    for eps in (0.0, 1e-3, 0.3):
+        schedule = LogLinearInterpolatingSchedule(eps=eps)
+        got = all_mask_conditioned_mask_probability(
+            schedule.one_minus_alpha(t), schedule.one_minus_alpha(one)
+        )
+        torch.testing.assert_close(got, t, rtol=4e-16, atol=0.0)
+
+
+def test_without_a_clean_end_the_probability_is_one_minus_alpha_bit_for_bit() -> None:
+    t = torch.rand(100, generator=torch.Generator().manual_seed(1))
+    rest = LogLinearInterpolatingSchedule(eps=0.0).one_minus_alpha(t)
+    got = all_mask_conditioned_mask_probability(rest, torch.ones(()))
+    assert torch.equal(got, rest)
+
+
+def test_the_conditioned_probability_keeps_its_relative_precision_near_0() -> None:
+    # From 1 - alpha(t) directly: no subtraction from 1, so a probability of
+    # 1e-30 keeps all its digits, where 1 - alpha_tilde(t) computed from
+    # alpha_tilde = (alpha - alpha_1) / (1 - alpha_1) is 0.
+    schedule = LogLinearInterpolatingSchedule(eps=0.3)
+    t = torch.tensor([1e-30, 1e-12], dtype=torch.float64)
+    one = torch.ones((), dtype=torch.float64)
+    got = all_mask_conditioned_mask_probability(
+        schedule.one_minus_alpha(t), schedule.one_minus_alpha(one)
+    )
+    torch.testing.assert_close(got, t, rtol=4e-16, atol=0.0)
+    subtracted = 1 - (schedule.alpha(t) - 0.3) / (1 - 0.3)
+    assert float(subtracted[0]) == 0.0
+
+
+def test_the_conditioned_probability_is_clamped_to_the_unit_interval() -> None:
+    # A schedule may round 1 - alpha(t) a little above 1 - alpha(1) or below 0.
+    got = all_mask_conditioned_mask_probability(
+        torch.tensor([-1e-17, 0.5, 0.7000001]), torch.tensor(0.7)
+    )
+    assert got.tolist()[0] == 0.0 and got.tolist()[2] == 1.0
+    assert got.dtype == torch.float32
+
+
+@pytest.mark.parametrize("rest_one", [0.0, -0.1, math.inf, math.nan])
+def test_a_clean_probability_of_one_at_the_end_is_refused(rest_one: float) -> None:
+    with pytest.raises(ValueError, match="one_minus_alpha_one"):
+        all_mask_conditioned_mask_probability(
+            torch.tensor([0.5]), torch.tensor(rest_one)
+        )
 
 
 def _token_frequencies(tokens: torch.Tensor) -> torch.Tensor:
