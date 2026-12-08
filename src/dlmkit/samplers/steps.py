@@ -422,16 +422,20 @@ class BoundScheduler:
     """The base of the built-in step forms.
 
     A step form is bound to the model ``sampler.scheduler(model)`` built it
-    for, through a weak reference: it does not keep the model (or its
-    weights) alive, and a copy (``copy.copy``, ``copy.deepcopy``) stays bound
-    to the same model. When built, it holds only the sampler's settings and
-    the weak reference, not the model's components. Each ``set_timesteps``
-    first re-runs the sampler's checks against the model's current
-    components (:meth:`begin`), then stores the components that run needs
+    for, through a weak reference: it does not keep the model object alive,
+    and a copy (``copy.copy``, ``copy.deepcopy``) stays bound to the same
+    model. When built, it holds only the sampler's settings and the weak
+    reference, not the model's components. A successful ``set_timesteps``
+    re-checks the sampler against the model's current components
+    (:meth:`begin`) before it stores the components that run needs
     (depending on the step form: the schedule or values read from it, the
     mask id, the process, the representation); the next ``set_timesteps``
     reads them anew from the model. So a component swapped on the model
-    between runs is used, or refused, in the next run.
+    between runs is used, or refused, in the next run. The components stored
+    for a run are strong references: those with weights (a representation
+    with a learned embedding table, for example) stay alive until the next
+    ``set_timesteps`` replaces them or the step form is dropped, even if the
+    model itself is gone.
 
     :meth:`check` refuses another model; the generic loop calls it before any
     model call. A bound step form cannot be pickled (it refers to its model
