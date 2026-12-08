@@ -221,6 +221,9 @@ _LOCK = threading.RLock()
 
 BUILTIN_TASKS = {
     "countdown_prompted": "dlmkit.evaluation.tasks.countdown",
+    "discrete_time_likelihood_bound": (
+        "dlmkit.evaluation.tasks.discrete_time_likelihood"
+    ),
     "held_out_batch_one_loss": "dlmkit.evaluation.tasks.held_out_loss",
     "humaneval_infilling": "dlmkit.evaluation.tasks.humaneval",
     "masked_likelihood_bound": "dlmkit.evaluation.tasks.masked_likelihood",
