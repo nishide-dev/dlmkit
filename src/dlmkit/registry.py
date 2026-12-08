@@ -34,7 +34,15 @@ from which the constructor rebuilds the same behaviour: the argument as given,
 or a normalised form that the constructor accepts again with the same meaning
 (an ``int`` for an integer-like value, the default component for ``None``).
 What is written is the component as it is now, defaults filled in, so a
-later change of a library default does not change a saved component. The
+later change of a library default does not change a saved component. One
+exception keeps configurations written before an argument existed unchanged:
+a class may list, in a class attribute ``_config_omitted_defaults`` (a tuple
+of names, read from the class itself, not from its bases), arguments added
+later whose default keeps the earlier behaviour. Such an argument is left
+out while it has its default (the same value of the same type), and a
+configuration without it is read with that default; its default must
+therefore never change. The names must be parameters whose default is
+``None``, a ``bool``, an ``int`` or a ``str``. The
 constructor's parameters must all be nameable by keyword: positional-only
 parameters, ``*args`` and ``**kwargs`` are refused at registration, and so is
 a parameter named ``type``.
@@ -210,7 +218,9 @@ def register(name: str) -> Callable[[_T], _T]:
             a subclass of :class:`Component`, or of two kinds; or the
             constructor takes a positional-only parameter, ``*args``,
             ``**kwargs`` or a parameter named ``type``; or a default argument
-            contains a mapping with a ``"type"`` key.
+            contains a mapping with a ``"type"`` key; or the class's
+            ``_config_omitted_defaults`` is not a tuple of names of parameters
+            whose default is ``None``, a ``bool``, an ``int`` or a ``str``.
         ValueError: If ``name`` is a built-in name of the class's kind (for a
             class outside its subpackage) or registered in that kind for
             another class that this one does not redefine, or the class is
@@ -429,6 +439,37 @@ def _check_constructor(cls: type) -> None:
                 "mapping with a 'type' key, which a configuration would read as "
                 "a component"
             )
+    _check_omitted_defaults(cls)
+
+
+def _omitted_defaults(cls: type) -> tuple[str, ...]:
+    """The arguments that ``cls`` itself (not a base) leaves out of its
+    configuration while they have their default."""
+    return cls.__dict__.get("_config_omitted_defaults", ())
+
+
+def _check_omitted_defaults(cls: type) -> None:
+    names = _omitted_defaults(cls)
+    where = f"{_qualified(cls)} cannot be registered: _config_omitted_defaults"
+    if not isinstance(names, tuple) or not all(isinstance(n, str) for n in names):
+        raise TypeError(f"{where} must be a tuple of argument names, got {names!r}")
+    parameters = {parameter.name: parameter for parameter in _parameters(cls)}
+    for name in names:
+        parameter = parameters.get(name)
+        if parameter is None:
+            raise TypeError(f"{where} names {name!r}, which is not a parameter")
+        if parameter.default is parameter.empty:
+            raise TypeError(f"{where} names {name!r}, which has no default")
+        if not (parameter.default is None or type(parameter.default) in _PLAIN):
+            raise TypeError(
+                f"{where} names {name!r}, whose default {parameter.default!r} is "
+                "not None, a bool, an int or a str"
+            )
+
+
+# The types of the defaults that an omitted argument may have (compared with
+# their type, so that False is not taken for 0).
+_PLAIN = (bool, int, str)
 
 
 def _has_type_mapping(value: object) -> bool:
@@ -608,6 +649,7 @@ def _to_config(component: object, *, path: str) -> dict[str, JSONValue]:
             "dlmkit.registry.register(<name>)"
         )
     config: dict[str, JSONValue] = {"type": name}
+    omitted = _omitted_defaults(cls)
     for parameter in _parameters(cls):
         if not hasattr(component, parameter.name):
             raise ComponentConfigError(
@@ -615,9 +657,14 @@ def _to_config(component: object, *, path: str) -> dict[str, JSONValue]:
                 f"{parameter.name!r}; a registered component keeps each "
                 "constructor argument as an attribute of the same name"
             )
-        config[parameter.name] = _to_json(
-            getattr(component, parameter.name), path=f"{path}.{parameter.name}"
-        )
+        value = getattr(component, parameter.name)
+        if (
+            parameter.name in omitted
+            and type(value) is type(parameter.default)
+            and value == parameter.default
+        ):
+            continue
+        config[parameter.name] = _to_json(value, path=f"{path}.{parameter.name}")
     return config
 
 
