@@ -491,3 +491,52 @@ def test_mdlm_with_permuted_strata_changes_only_multi_row_batches() -> None:
     many_batch, many_random = loss(False, 4), loss(True, 4)
     assert many_batch[0] != many_random[0]
     assert not torch.equal(many_batch[1], many_random[1])
+
+
+# --- Guards of the omitted default ---------------------------------------------------
+# permute_strata=False is not written to configurations, so every configuration
+# that lacks the argument (all those written before it existed, and every one
+# written since with the default) is read with the current default. If the
+# default ever changed, those configurations would silently change meaning:
+# these tests must keep failing in that case.
+
+
+def test_the_default_of_permute_strata_stays_false() -> None:
+    import inspect
+
+    for cls in (UniformTimeSampler, ClippedUniformTimeSampler):
+        parameter = inspect.signature(cls).parameters["permute_strata"]
+        assert parameter.default is False, cls.__name__
+        assert cls._config_omitted_defaults == ("permute_strata",)
+
+
+@pytest.mark.parametrize(
+    ("old", "explicit"),
+    [
+        (
+            {"type": "uniform", "eps": EPS, "independent_strata": True},
+            UniformTimeSampler(eps=EPS, independent_strata=True, permute_strata=False),
+        ),
+        (
+            {"type": "clipped_uniform", "low": 0.45, "high": 0.95},
+            ClippedUniformTimeSampler(0.45, 0.95, permute_strata=False),
+        ),
+    ],
+)
+def test_an_old_configuration_draws_in_batch_order(
+    old: dict[str, object], explicit: TimeSampler
+) -> None:
+    sampler = TimeSampler.from_config(old)
+    low, high = _range(explicit)
+    for batch_size in (2, 8):
+        first = torch.Generator().manual_seed(16)
+        second = torch.Generator().manual_seed(16)
+        t = sampler.sample(batch_size, device=CPU, generator=first)
+        assert torch.equal(t, explicit.sample(batch_size, device=CPU, generator=second))
+        assert torch.equal(first.get_state(), second.get_state())
+        # Batch order, from the recorded formula: row i in stratum i.
+        reference = torch.Generator().manual_seed(16)
+        u = torch.rand(batch_size, generator=reference).double()
+        index = torch.arange(batch_size, dtype=torch.float64)
+        expected = (low + (high - low) * (index + u) / batch_size).float()
+        assert torch.equal(t, expected)

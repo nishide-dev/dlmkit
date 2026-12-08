@@ -41,7 +41,8 @@ of names, read from the class itself, not from its bases), arguments added
 later whose default keeps the earlier behaviour. Such an argument is left
 out while it has its default (the same value of the same type), and a
 configuration without it is read with that default; its default must
-therefore never change. The names must be parameters whose default is
+therefore never change, or every configuration that omits it would
+silently change meaning. The names must be parameters whose default is
 ``None``, a ``bool``, an ``int`` or a ``str``. The
 constructor's parameters must all be nameable by keyword: positional-only
 parameters, ``*args`` and ``**kwargs`` are refused at registration, and so is

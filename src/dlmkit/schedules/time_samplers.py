@@ -108,10 +108,14 @@ class UniformTimeSampler(TimeSampler):
       u_i) / B``. Each call still has one time in each stratum (in exact
       arithmetic), and each sequence's time is uniform on ``[eps, 1]``
       whatever its position, so the expected estimate of a fixed batch does
-      not depend on its order. For rows that are already exchangeable the
-      distribution of the batch's times given its rows is the same as
-      without it; the draws differ from the same seed, since the permutation
-      is one more draw from the generator per call.
+      not depend on its order. The times by position differ (without it,
+      position 0 always has the lowest stratum; with it, any position can),
+      but for rows that are already exchangeable the pairing of examples
+      with times, disregarding the order of the rows, has the same
+      distribution as without it, and so does any batch loss that does not
+      change when the rows are permuted. The draws differ from the same
+      seed, since the permutation is one more draw from the generator per
+      call.
 
     With ``B = 1`` the time is uniform on ``[eps, 1]``, and no permutation is
     drawn: both settings give the same time and leave the generator in the

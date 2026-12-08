@@ -79,7 +79,7 @@ Shuffled loading makes the rows exchangeable over the shuffle: `DataLoader(shuff
 
 `permute_strata=True` (with `independent_strata=True`; refused otherwise) removes the requirement for the time. At each call it draws a permutation of the strata from the objective's generator, after the draws within the strata, and gives each row the stratum the permutation assigns. Every call still has one time in each stratum, and each row's time is uniform over the range whatever its position, so the expected loss of a fixed batch no longer depends on its order. What it costs and changes:
 
-- For rows that are already exchangeable, the distribution of the batch's times and loss is the same as without it.
+- The times by position differ (without it, row 0 always has the lowest stratum; with it, any row can). For rows that are already exchangeable, what is preserved is the distribution of the pairing of examples with times, disregarding the order of the rows, and hence the distribution of any batch loss that does not change when the rows are permuted (such as the built-in objectives' batch losses).
 - From the same seed the draws differ: one more `torch.randperm` per call shifts every later draw of the step, so a run with it does not repeat a run without it bit for bit. A batch of one draws no permutation, so its time and the generator's state are the same either way.
 - It is not the default of any preset: `mdlm_config()` and `bd3lm_config()` keep the strata in batch order (the reference implementation's draws). Pass it explicitly:
 
