@@ -2,7 +2,7 @@ Changes on `main` since DLMKit 0.2.3 that no release contains yet. At the next r
 
 ## Added
 
-- The model identity of every evaluation record (`conditions["model"]`, written by `evaluate` and by the lm-evaluation-harness bridge's `get_model_info`) holds the model's components without weights in clear, as `components`: `process`, `parameterization` and `objective`, each as its registry configuration (`{"config": ...}`, nested components such as the objective's time sampler included), as its class and `repr` when it cannot be written to a configuration, or as `null` when the model has no such attribute. For a `torch.nn.Module` it also holds `parameter_dtypes` and `buffer_dtypes`, the number of elements of each dtype. They are aids for comparing records, not a proof that two records are comparable.
+- The model identity of every evaluation record (`conditions["model"]`, written by `evaluate` and by the lm-evaluation-harness bridge's `get_model_info`) holds the model's components without weights in clear, as `components`: `process`, `parameterization` and `objective`, each as its qualified class name and registry configuration (`{"class": ..., "config": ...}`, nested components such as the objective's time sampler included), as `{"class": ..., "config": null, "unavailable": "<exception type>"}` when the configuration cannot be read (an unregistered class, or any exception while reading it, which is recorded and does not stop the evaluation; no message and no `repr` are recorded), or as `null` when the model has no such attribute. For a `torch.nn.Module` it also holds `parameter_dtypes` and `buffer_dtypes`, the number of elements of each dtype. They are aids for comparing records, not a proof that two records are comparable.
 
 ## Compatibility
 

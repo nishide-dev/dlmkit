@@ -79,12 +79,16 @@ class EvaluationResult:
               indistinguishable in the record (``weights_sha256`` is then
               ``None``). ``components``: the model's ``process``,
               ``parameterization`` and ``objective`` as they are when the
-              run starts, each as ``{"config": ...}`` (its registry
-              configuration, nested components such as the time sampler
-              included), ``{"class": ..., "repr": ...}`` for one that
-              cannot be written to a configuration, or ``None`` when the
-              model has no such attribute. For a ``torch.nn.Module``,
-              ``parameter_dtypes`` and ``buffer_dtypes``: the number of
+              run starts, each as ``{"class": ..., "config": ...}`` (its
+              qualified class name and registry configuration, nested
+              components such as the time sampler included), as
+              ``{"class": ..., "config": None, "unavailable": ...}`` when
+              the configuration cannot be read (``unavailable`` is the
+              exception's type name, such as ``"ComponentConfigError"`` for
+              an unregistered class; no message and no ``repr`` are
+              recorded), or ``None`` when the model has no such attribute.
+              For a ``torch.nn.Module``, ``parameter_dtypes`` and
+              ``buffer_dtypes``: the number of
               elements of each dtype. These are aids for comparing records,
               not a proof that two records are comparable: the network's
               configuration, user code and changes made during the run are
@@ -149,11 +153,31 @@ _COMPONENTS = ("process", "parameterization", "objective")
 
 
 def _component(model: object, name: str) -> dict[str, Any] | None:
-    # The live component, not the configuration it was built from: what ran.
-    component = getattr(model, name, None)
+    """The live component ``name`` (not the configuration it was built from:
+    what ran), as its class and registry configuration; ``None`` when the
+    model has no such attribute.
+
+    Whatever goes wrong while reading it is recorded, not raised, so that a
+    component no task uses cannot stop an evaluation: the configuration is
+    then ``None`` and ``unavailable`` names the exception's type (never its
+    message, nor the component's ``repr``, which may hold a memory address,
+    a path or large text).
+    """
+    from dlmkit.registry import to_config
+
+    try:
+        component = getattr(model, name, None)
+    except Exception as error:  # any failure is recorded, not raised
+        return {"class": None, "config": None, "unavailable": type(error).__name__}
     if component is None:
         return None
-    return _sampler_config(component)
+    record: dict[str, Any] = {"class": _qualified(type(component))}
+    try:
+        record["config"] = to_config(component)
+    except Exception as error:  # any failure is recorded, not raised
+        record["config"] = None
+        record["unavailable"] = type(error).__name__
+    return record
 
 
 def _dtypes(tensors: Any) -> dict[str, int]:
