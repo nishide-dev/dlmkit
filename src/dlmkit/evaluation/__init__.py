@@ -1,5 +1,5 @@
-"""Evaluation of diffusion language models: tasks, a runner, metrics, a
-likelihood bound and the rules for comparing a metric with a published value.
+"""Evaluation of diffusion language models: tasks, a runner, metrics,
+likelihood bounds and the rules for comparing a metric with a published value.
 
 - Tasks: :class:`Task` of two kinds, :class:`GenerationTask` (a
   :class:`GenerationRequest` per example, a sampler generates, the task
@@ -11,7 +11,9 @@ likelihood bound and the rules for comparing a metric with a published value.
   :class:`CountdownPrompted` (``"countdown_prompted"``),
   :class:`HumanEvalInfilling` (``"humaneval_infilling"``),
   :class:`UnconditionalGeneration` (``"unconditional_generation"``),
-  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``) and
+  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``),
+  :class:`DiscreteTimeLikelihoodBound`
+  (``"discrete_time_likelihood_bound"``) and
   :class:`HeldOutBatchOneLoss` (``"held_out_batch_one_loss"``), with
   their scoring functions (:func:`extract_sudoku_answer`,
   :func:`score_sudoku_answer`, :func:`extract_countdown_expression`,
@@ -29,8 +31,9 @@ likelihood bound and the rules for comparing a metric with a published value.
   :func:`unigram_entropy`, :func:`sequence_unigram_entropy`,
   :func:`frequent_word_share` (with :func:`text_words`,
   :func:`token_words`, :func:`reference_word_counts`), and the likelihood
-  bound :func:`masked_diffusion_nelbo` (:class:`LikelihoodBound`,
-  :func:`check_masked_bound`).
+  bounds :func:`masked_diffusion_nelbo` (:class:`LikelihoodBound`,
+  :func:`check_masked_bound`) and :func:`discrete_time_nelbo`
+  (:class:`DiscreteTimeBound`, :func:`check_discrete_time_bound`).
 - Comparison: :func:`seed_cluster_interval` and :func:`equivalence_verdict`.
 
 Each name is imported when it is first used, so ``import dlmkit.evaluation``
@@ -67,6 +70,15 @@ if TYPE_CHECKING:
     from dlmkit.evaluation._tasks import register_task as register_task
     from dlmkit.evaluation._tasks import registered_tasks as registered_tasks
     from dlmkit.evaluation._tasks import task_class as task_class
+    from dlmkit.evaluation.metrics.discrete_time import (
+        DiscreteTimeBound as DiscreteTimeBound,
+    )
+    from dlmkit.evaluation.metrics.discrete_time import (
+        check_discrete_time_bound as check_discrete_time_bound,
+    )
+    from dlmkit.evaluation.metrics.discrete_time import (
+        discrete_time_nelbo as discrete_time_nelbo,
+    )
     from dlmkit.evaluation.metrics.entropy import (
         sequence_unigram_entropy as sequence_unigram_entropy,
     )
@@ -110,6 +122,9 @@ if TYPE_CHECKING:
     from dlmkit.evaluation.tasks.countdown import (
         extract_countdown_expression as extract_countdown_expression,
     )
+    from dlmkit.evaluation.tasks.discrete_time_likelihood import (
+        DiscreteTimeLikelihoodBound as DiscreteTimeLikelihoodBound,
+    )
     from dlmkit.evaluation.tasks.held_out_loss import (
         HeldOutBatchOneLoss as HeldOutBatchOneLoss,
     )
@@ -151,6 +166,10 @@ _DEFINED_IN = {
     "CountdownPrompted": "dlmkit.evaluation.tasks.countdown",
     "check_countdown_answer": "dlmkit.evaluation.tasks.countdown",
     "extract_countdown_expression": "dlmkit.evaluation.tasks.countdown",
+    "DiscreteTimeBound": "dlmkit.evaluation.metrics.discrete_time",
+    "check_discrete_time_bound": "dlmkit.evaluation.metrics.discrete_time",
+    "discrete_time_nelbo": "dlmkit.evaluation.metrics.discrete_time",
+    "DiscreteTimeLikelihoodBound": "dlmkit.evaluation.tasks.discrete_time_likelihood",
     "sequence_unigram_entropy": "dlmkit.evaluation.metrics.entropy",
     "unigram_entropy": "dlmkit.evaluation.metrics.entropy",
     "HUMANEVAL_INFILLING": "dlmkit.evaluation.tasks.humaneval",
