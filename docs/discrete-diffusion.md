@@ -267,6 +267,30 @@ For an arbitrary prediction, this cannot be said in general.
 - Derivation: under absorbing diffusion, with the end terms aligned, the same prediction function (section 5.3) and the prediction's mask probability 0, using `g(t) = E[Σ_{masked} −log p(x_0)] / (1 − α_t)` (dividing by `1 − α_t`, the probability that each position is masked, makes it the sum over positions of each position's "conditional expected NLL given that it is masked"), `L_diff` can be written `Σ_i (α_{t_{i−1}} − α_{t_i}) g(t_i)` and the continuous bound `∫ g(t) d(−α_t)`. This is a Riemann–Stieltjes sum with right-endpoint values, so if `g` is non-decreasing in `t` the discrete one is larger, and if `g` decreases somewhere it can be smaller. Example: for a model that does not look at the context and predicts closer to the data frequencies the larger `t` is (`g` decreases), the discrete sum falls below the integral.
 - `g` can be said to be non-decreasing **when the prediction equals the true posterior**. Then `g(t)` is the sum over positions of each position's "conditional entropy of the clean token given `x_t`, when that position is masked" (the division by `1 − α_t` is already done in the definition above; it is not divided again here). With independent masking per position, a state at larger `t` is a further masking of a state at smaller `t` (a Markov chain), so by the data processing inequality it is non-decreasing in `t` (derived). Being close to the true posterior does not guarantee that a trained model's `g` is monotone.
 - Also, the two bounds are **not bounds on the same quantity**. The discrete-time bound is an upper bound on `−log p` of the generative model defined by `T`-step ancestral sampling, and the continuous-time bound is an upper bound on `−log p` of the generative model defined by the reverse CTMC with rates `σ(t) π_x s_y` (Campbell equation (7) and Proposition 2, SEDD Theorem 3.6). Even when they are built from the same network, the generative models are different.
+- An example in the tests (`tests/evaluation/test_discrete_time_likelihood.py`; two positions, three clean tokens, a prediction that reads the time and the other position, absorbing diffusion): for `x_0 = (0, 1)` the discrete bounds at `T = 16, 32, 64` are `2.0211`, `2.0274`, `2.0306`, below the continuous bound `2.0339`; for `x_0 = (2, 2)` they are `2.2538`, `2.2111`, `2.1898`, above the continuous bound `2.1687`. In both cases the difference halves with each doubling of `T`.
+
+### 5.5 The bound of a sampler's chain
+
+(Derived. Checked by exact enumeration in `tests/evaluation/test_discrete_time_likelihood.py`.) This is the quantity that `discrete_time_nelbo` and the task `DiscreteTimeLikelihoodBound` estimate ([Likelihood bound](concepts/evaluation/likelihood-bound.md#the-discrete-time-bound-of-a-samplers-chain)).
+
+**The chain.** `InterpolatingAncestralSampler` with a grid `1 = g_0 > g_1 > … > g_T` (the last may be 0) defines the chain on the times `t_T = 1 > t_{T−1} > … > t_1 > t_0 = 0`, with `t_j = g_{T−j}` for `j ≥ 1`: the grid's last time is replaced by 0. The chain draws `x_{t_T}` from the prior `π^L` (all masks, or uniform tokens), and at each step from `t = t_j` to `s = t_{j−1}` draws every position independently from the posterior mixture (A) of section 3.4, `p(x_s = k | x_t) = Σ_v p(v | x_t, t) q(x_s = k | x_t, x_0 = v)`, with the prediction read at the state and the grid time `t`. The last step goes to `s = 0`, where (A) is the prediction itself. With a context (a prompt; absorbing diffusion only), the context positions are fixed in every state and the chain gives `p(targets | context)`.
+
+**The bound.** For a variational process `q̂` with the same independent, Markov structure (Jensen's inequality on the path, as in section 5.1),
+
+```text
+−log p(x_0) ≤ KL(q̂(x_{t_T} | x_0) ‖ π^L)                                                        ← prior
+            + Σ_{j=2}^{T} E_{q̂(x_{t_j} | x_0)} KL(q̂(x_{t_{j−1}} | x_{t_j}, x_0) ‖ p(x_{t_{j−1}} | x_{t_j}))  ← diffusion
+            − E_{q̂(x_{t_1} | x_0)} log p(x_0 | x_{t_1})                                                ← reconstruction
+```
+
+each KL and `log p` a sum over the target positions, since `q̂` and `p` factorise over positions given the current state. This is `L_vb` of section 5.1 on the chain's grid.
+
+- **Uniform diffusion**: `q̂ = q`, the forward process. The prior term is the closed form of section 5.1, `(α_1 + (1 − α_1)/V) log(V α_1 + 1 − α_1) + (V − 1)(1 − α_1)/V · log(1 − α_1)` per position: 0 with `ε = 0` and positive with `ε > 0` (the chain starts from `π^L`, while `q(x_1 | x_0)` keeps `x_0` with probability `α_1`). It is part of the bound and is not dropped.
+- **Absorbing diffusion**: `q̂ = q̃`, the forward process conditioned on every target position masked at `t = 1` (section 6.9), whose marginal at `t = 1` is the chain's all-mask start: the prior term is 0 for every `ε` in `[0, 1)`. The posterior of `q̃` unmasks with `(α̃_s − α̃_t)/(1 − α̃_t) = (α_s − α_t)/(1 − α_t)`, the posterior of `q`, so the step KLs are those of `q` with `x_t` drawn from `q̃`. With `ε = 0`, `q̃ = q`.
+- **One step** (`T = 1`): there is no diffusion term. Under absorbing diffusion `x_{t_1} = m^L` under `q̃`, so the bound is `−log p(x_0 | m^L, t = 1)`, the chain's negative log-likelihood itself. Under uniform diffusion it is above the likelihood in general.
+- **What it bounds**: the chain with the exact transition probabilities (A), with the prediction normalised exactly. The implementation of the sampler draws its categoricals from float32 probabilities, which differ from these by rounding; the bound is not claimed for the distribution of that finite-precision implementation. It is not a bound for another sampler (`MaskedAncestralSampler` with an `argmax` final step, `ConfidenceUnmaskingSampler`), for another grid, or for the continuous-time limit (section 5.4).
+- **Dependence on `T`** (uniform diffusion): for a prediction that does not concentrate on `x_t` as `t → 0`, the diffusion term grows with `T` while the chain's likelihood barely moves. In the tests' example (two positions, three tokens, `ε = 0`, `x_0 = (0, 1)`), the diffusion term is `1.030`, `2.481` and `4.004` at `T = 4, 16, 64`, while the chain's negative log-likelihood is `1.910`, `1.982` and `2.041`. Values of the bound at different `T` or grids are bounds on different models; compare them only at the same grid. Section 6.10 gives the continuous-time counterpart.
+- **D3PM's `nll_bound`** (section 5.2) is a one-step-per-sequence estimate of this bound on the grid `i/T`, for the same model: with `LinearTimeGrid(T, t_end=0)` the two agree in expectation (tested for `T` a power of two, where the two grids are the same numbers). The loss with `λ > 0` adds the auxiliary term and is not this bound.
 
 ## 6. The score entropy loss
 
@@ -499,6 +523,26 @@ NELBO(x_0) = ∫_0^1 −α'_t/(1 − α_t) E_{x_t ~ q̃(x_t | x_0)} [ Σ_{masked
 - Under absorbing diffusion the exact posterior `q(x_0 | x_t)` depends only on which positions are masked, not on `t` or the schedule, so it is also the exact posterior under `q̃`. (F) of section 6.7 for `α̃` then gives a mean of (CB) equal to `H(p_0)` whatever `ε`, since `p̃_1 = π^L` (derived, not tested).
 - The heavy tail of the Monte Carlo estimate near `t = 0` is unchanged: conditioning divides the mask probability by `1 − ε` and leaves the weight as it is.
 - Numerically, compute (C) as the quotient of the schedule's `1 − α_t` and `1 − α_1` (`all_mask_conditioned_mask_probability`), not as `1 − α̃_t` from `α̃_t` (section 8).
+
+### 6.10 The derived score of uniform diffusion near t = 0
+
+(Derived; the divergence is checked numerically in `tests/evaluation/test_discrete_time_likelihood.py`.) Under uniform diffusion, take the score derived from a prediction `p` of `x_0` (section 6.4) and a position with `x_t = x_0`. As `t → 0`, `r_y = ρ = (1 − α_t)/(V α_t + 1 − α_t) ≈ (1 − ε)t/V`, and for `p(y)` not of order `t`, `s_y ≈ V p(y)/((1 − ε)t)`, which dominates the bracket `s_y − r_y log s_y + K(r_y)`. The weight `σ(t)/V` tends to `(1 − ε)/V`, so
+
+```text
+ℓ_SE(t, x_t = x_0) ≈ Σ_{y ≠ x_t} p(y | x_t, t)/t = (1 − p(x_t | x_t, t))/t,
+E[Σ_i ℓ_SE(t) | x_0] ~ Σ_i (1 − p(x_0^i | x_0, t))/t        (t → 0; q(x_t = x_0 | x_0) → 1)
+```
+
+If `Σ_i (1 − p(x_0^i | x_0, t))` tends to a positive constant `C`, the diffusion integral of section 6.1 over `[t_min, 1]` grows like `C log(1/t_min)`, and the integral over `[0, 1]` is infinite. In the test (two positions, three tokens, `ε = 0.25`, `x_0 = (0, 1)`, a prediction that reads the time and the tokens), the integral grows by `5.005` per factor of 100 in `t_min` from `10⁻⁴` to `10⁻⁸`, which is `C log 100` with `C = 1.0868` read from the prediction at `t = 0`. Mixing the same prediction with the point mass on `x_t` with weight `1 − t` (probability off `x_t` of order `t`, as the true posterior's, for which `p(y | x_t) = O(t)` and (F) of section 6.7 is finite) gives an integral that converges (`2.02165` at `t_min = 10⁻⁶` and `10⁻⁸`).
+
+What this says, and what it does not:
+
+- It is a property of the ideal variational bound of the continuous-time model induced by this parameterization (a score derived from `log_probs`) and this prediction; it is not Monte Carlo noise, and no estimator of that integral is finite in expectation for such a prediction.
+- It is not a statement about the likelihood of a finite chain from the same predictions: each chain of section 5.5 has a finite likelihood (and a finite bound) when the predictions are positive.
+- It is not a statement about models that output the score directly (SEDD's score networks) or about published SEDD (uniform) results, which have their own conditions; a direct score can also give an infinite bound, and a bounded score alone does not make the bound finite.
+- "The probability off `x_t` is not `O(t)`" is not a necessary and sufficient condition: what decides is whether the residual `Σ_i (1 − p(x_0^i | x_0, t))/t` is integrable at 0.
+
+DLMKit therefore provides no continuous-time bound for uniform diffusion with a `log_probs` model; the discrete-time bound of section 5.5 (`DiscreteTimeLikelihoodBound`) is the route for those models.
 
 ## 7. Relation to the samplers
 

@@ -325,8 +325,48 @@ estimator and its assumptions are described in
 [Likelihood bound](../concepts/evaluation/likelihood-bound.md); for other
 processes, see [What is not there yet](#5-what-is-not-there-yet).
 
-For any objective, including one with no likelihood estimate (a process
-other than absorbing diffusion, or an objective that is not a bound), the
+A bound is a property of a generative model, not of the objective that
+trained it, so the choice depends on the model you will sample from. The
+task `DiscreteTimeLikelihoodBound` estimates the bound of the `T`-step chain
+of an `InterpolatingAncestralSampler` with a given grid, for absorbing and
+uniform diffusion. The sampler you pass defines what is estimated; the task
+never generates with it, and generating with another sampler or grid draws
+from another model. Its number is not comparable with `nelbo` (another
+model) or across grids:
+
+```python
+from dlmkit.evaluation import DiscreteTimeLikelihoodBound
+from dlmkit.samplers import InterpolatingAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+chain = InterpolatingAncestralSampler(LinearTimeGrid(16, t_end=0))
+discrete = evaluate(
+    reloaded,
+    DiscreteTimeLikelihoodBound(
+        held_out, sampler=chain, num_step_samples=4, num_replicates=2
+    ),
+    generator=torch.Generator().manual_seed(6),
+)
+# The estimate and its three terms, in nats per token; the prior term is 0
+# under absorbing diffusion.
+terms = ("prior", "diffusion", "reconstruction")
+total = sum(discrete.metrics[f"discrete_time_nelbo/{term}"] for term in terms)
+assert abs(total - discrete.metrics["discrete_time_nelbo"]) < 1e-9
+assert discrete.metrics["num_steps"] == 16
+```
+
+Which number for which family:
+
+| Model | Bound | Of which generative model |
+|---|---|---|
+| Absorbing diffusion with `log_probs` (MDLM, LLaDA, Dream) | `MaskedLikelihoodBound` (`nelbo`) | The continuous-time model from all masks |
+| The same | `DiscreteTimeLikelihoodBound` (`discrete_time_nelbo`) | The chain of `InterpolatingAncestralSampler` on its grid |
+| Block diffusion (BD3-LMs) | `MaskedLikelihoodBound(..., block_size=...)` | The block-by-block continuous-time model |
+| Uniform diffusion with `log_probs` (D3PM, score entropy with a derived score) | `DiscreteTimeLikelihoodBound` | The chain of `InterpolatingAncestralSampler` on its grid (no continuous-time bound: it can be infinite) |
+| A score network (SEDD), Gaussian embedding diffusion, ELF | None provided | Use `HeldOutBatchOneLoss` (below) and the generation metrics |
+
+For any objective, including one with no likelihood estimate (a model the
+table gives no bound for, or an objective that is not a bound), the
 task `HeldOutBatchOneLoss` reports the objective itself on held-out
 sequences: each sequence alone, as a batch of one, in evaluation mode,
 `num_replicates` times with its own generators. It is not a likelihood, and
@@ -675,9 +715,11 @@ override `configure_optimizers` in a subclass.
 
 These are the limits you will meet, with what to do today.
 
-- **An evaluation number for a process other than absorbing diffusion.** The
-  NELBO estimator covers only absorbing diffusion with `alpha(0) = 1` and
-  `alpha(1) < 1`, and an objective cannot supply its own bound. Generative
+- **An evaluation number for a model without a bound.** The bounds cover
+  absorbing diffusion (`MaskedLikelihoodBound`, `DiscreteTimeLikelihoodBound`)
+  and uniform diffusion with `log_probs` (`DiscreteTimeLikelihoodBound`);
+  score networks, Gaussian embedding diffusion and ELF have none here, and
+  an objective cannot supply its own bound. Generative
   perplexity (`dlmkit.evaluation.generative_perplexity`) needs a loaded,
   pinned scorer (`load_scorer`; the default pin is GPT-2 Large, read from
   the Hub cache or from a local directory holding the pinned files). Today:
