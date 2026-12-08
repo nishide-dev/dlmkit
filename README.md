@@ -830,7 +830,8 @@ to start a line with a marker is reported too; each finding says what to do (put
 it in a code span or rephrase it). The source counter understands ATX headings
 and fences of backticks or tildes, also in list items, but not fences in
 blockquotes, setext headings, raw HTML headings or indented code blocks; the
-documents avoid these, and a test refuses the first three. On the API reference
+documents avoid these, and a test refuses the first three (a setext heading
+inside a blockquote is not detected at all). On the API reference
 pages, whose headings and code blocks come from the docstrings, only the text is
 checked. CI builds and checks the site for every pull request and publishes it
 from `main`.
