@@ -29,6 +29,12 @@ The reference values were recorded from an earlier internal implementation of th
 
 The tests are in `tests/models/test_golden_tiny.py`, `tests/samplers/test_golden_samples.py`, `tests/evaluation/test_golden_metrics.py` and `tests/data/test_packing.py`; the opt-in ones carry the markers `golden_published` (`DLMKIT_GOLDEN_PUBLISHED`) and `scorer_weights` (`DLMKIT_SCORER_WEIGHTS`). How the goldens were generated is in `tests/golden/README.md`.
 
+The [recorded reference outputs](#agreement-with-recorded-reference-outputs) include the metrics, the scorer, the comparison rules and the packing rules, run on fixed inputs in the reference's pinned environment (`tests/golden/evaluation/`; `tests/golden/README.md` says how they were made). The comparison follows the golden rules ([Agreement with the recorded reference outputs](concepts/internals.md#agreement-with-the-recorded-reference-outputs)).
+
+The scores under a small random GPT-2-shaped scorer (with a byte-level tokenizer; its three files are also in the test data) (ids, negative log-likelihoods, target marks, sums, counts, lengths, truncation), the perplexities, the entropies and the intervals matched bit for bit, and the t quantiles and word shares (Python float64 computations) and the verdict labels matched exactly.
+
+The scores under the pinned GPT-2 Large matched bit for bit with local files (the test marked `scorer_weights`; pass the directory of the three files in `DLMKIT_SCORER_WEIGHTS`). CI downloads nothing, so it skips this test.
+
 The evaluation tasks, the runner (`evaluate`) and the likelihood bound have no recorded reference outputs. The bound is checked against exact values computed by enumeration, against reproductions of each draw and against convergence tolerances derived in the tests; the tasks and the runner by end-to-end tests with stand-in models.
 
 ### Packing rules per method

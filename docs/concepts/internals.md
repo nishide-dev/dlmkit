@@ -39,3 +39,15 @@ For MDLM, SEDD, uniform diffusion, Gaussian embedding diffusion and ELF, [record
 - For 0.1.0, for all 12 configurations of small models, the networks' raw outputs, the predictions, the representations, and the losses and metrics matched bit for bit. For the four published weights (mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B), the network outputs and the predictions also matched bit for bit.
 - For every sampler recorded on the 12 configurations of small models (41 combinations), the tokens, the NFE, the call times, the final states of continuous methods and the generator afterwards matched bit for bit in both the loop form and the step form. The 41 combinations the reference rejected were rejected at the start of sampling.
 - Short samples from the published weights also matched bit for bit locally.
+
+## Layout of `dlmkit.evaluation`
+
+The layout of `dlmkit.evaluation` ([Evaluation](evaluation/index.md)) is as follows.
+
+- Directly under the package: the running machinery (the task type and registry `_tasks.py`, the runner `_runner.py`, `_records.py`, which turns records into JSON values, and the sweep `_sweep.py`), and the comparison rules (`_comparison.py`, and `_student_t.py`, the quantiles of the t distribution, which only it uses).
+- `tasks/`: the built-in tasks, one per file (`sudoku.py`, `sudoku_4x4.py`, `countdown.py`, `humaneval.py`, `unconditional.py`, `masked_likelihood.py`). The common base of the two tasks solved from prompts (`prompted.py`) is also here, because it depends on the task type, only tasks use it, and the running machinery does not know it.
+- `metrics/`: metrics and scorers (`perplexity.py`, `entropy.py`, `words.py`, the likelihood bound `likelihood.py`, the scorer pins `pins.py`, loading `scorer.py`, text scoring `scoring.py`).
+
+The direction of dependence is `tasks/` → `metrics/` and the machinery, and within the machinery `_sweep.py` → `_runner.py` → `_tasks.py` → `_records.py`; `metrics/` imports neither the tasks nor the machinery. The `__init__.py` of `tasks/` and of `metrics/` imports nothing. When the registered name of a built-in task is first looked up (`task_class`, `make_task`), or its class or function is first accessed from `dlmkit.evaluation`, only that task's module is imported and the task is registered (the modules of the other tasks are not imported).
+
+To add a third kind of task ([Tasks](evaluation/index.md#tasks)), put a base class derived from `Task` (with its own `kind` and the abstract methods that kind implements) in `src/dlmkit/evaluation/_tasks.py`, and add one branch for that kind to `evaluate`. Widen the registry (`register_task`) to accept that base class too. The contracts of the two existing kinds do not change.
