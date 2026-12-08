@@ -25,6 +25,7 @@ import lightning as L
 import numpy as np
 import pytest
 import torch
+import torch.distributed.distributed_c10d as c10d
 from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.strategies import SingleDeviceStrategy
 from torch import Tensor
@@ -639,8 +640,15 @@ def test_a_single_process_on_one_device_is_accepted(tmp_path: Path) -> None:
 
 
 def test_ddp_with_one_device_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="DDPStrategy"):
-        _one(strategy="ddp")(tmp_path)
+    # The strategy starts a process group in this process before the callback
+    # refuses; it is destroyed so that later tests do not run as distributed.
+    try:
+        with pytest.raises(ValueError, match="DDPStrategy"):
+            _one(strategy="ddp")(tmp_path)
+    finally:
+        if c10d.is_initialized():
+            c10d.destroy_process_group()
+    assert not c10d.is_initialized()
 
 
 def test_another_single_device_strategy_is_refused(tmp_path: Path) -> None:
