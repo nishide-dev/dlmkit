@@ -235,6 +235,18 @@ def data_command(args: argparse.Namespace) -> None:
     print(json.dumps({k: v for k, v in record.items() if k != "data"}))
 
 
+def subset_indices(total: int, count: int | None, *, seed: int) -> list[int]:
+    """``count`` row indices drawn uniformly without replacement from
+    ``range(total)`` by a CPU generator seeded with ``seed``, ascending; every
+    row for ``None``."""
+    if count is None:
+        return list(range(total))
+    if not 0 < count <= total:
+        raise ValueError(f"cannot draw {count} of {total} rows")
+    generator = torch.Generator().manual_seed(seed)
+    return sorted(torch.randperm(total, generator=generator)[:count].tolist())
+
+
 def _load_rows(out: Path) -> tuple[torch.Tensor, dict[str, Any]]:
     record = json.loads((out / "data" / "rows.json").read_text())
     rows = torch.load(out / "data" / "rows.pt")
@@ -437,6 +449,15 @@ def evaluate_command(args: argparse.Namespace) -> None:
         if args.plan.startswith("pair-"):
             plan = CONFIG["plans"]["pair"]
             precision = args.plan.removeprefix("pair-")
+            chosen = subset_indices(
+                rows.shape[0],
+                min(plan["rows"], rows.shape[0]),
+                seed=plan["subset_seed"],
+            )
+            rows = rows[torch.tensor(chosen, dtype=torch.long)]
+            record["rows_evaluated"] = int(rows.shape[0])
+            record["rows_sha256"] = hashlib.sha256(rows.numpy().tobytes()).hexdigest()
+            record["subset"] = {"seed": plan["subset_seed"], "indices": chosen}
         else:
             plan = CONFIG["plans"]["primary"]
             if dry:

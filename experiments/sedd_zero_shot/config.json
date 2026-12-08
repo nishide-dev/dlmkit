@@ -38,12 +38,21 @@
   },
   "plans": {
     "pair": {
+      "rows": 64,
+      "subset_seed": 101,
       "num_time_samples": 8,
-      "seeds": [11]
+      "seeds": [
+        11
+      ]
     },
     "primary": {
-      "num_time_samples": 64,
-      "seeds": [0, 1, 2, 3]
+      "num_time_samples": 8,
+      "seeds": [
+        0,
+        1,
+        2,
+        3
+      ]
     }
   },
   "rules": {

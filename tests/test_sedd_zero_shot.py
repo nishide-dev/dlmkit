@@ -195,3 +195,12 @@ def test_a_failed_control_withholds_the_verdict(
     run.summarize_command(argparse.Namespace(output=str(tmp_path), dry_run=False))
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["sedd"]["verdict"] == "no verdict (the data control failed)"
+
+
+def test_the_precision_subset_is_fixed_by_its_seed(run: ModuleType) -> None:
+    first = run.subset_indices(276, 64, seed=101)
+    assert first == run.subset_indices(276, 64, seed=101)
+    assert first == sorted(set(first)) and len(first) == 64
+    assert run.subset_indices(5, None, seed=1) == [0, 1, 2, 3, 4]
+    with pytest.raises(ValueError):
+        run.subset_indices(5, 6, seed=1)
