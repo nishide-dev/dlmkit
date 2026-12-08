@@ -254,6 +254,17 @@ By hand on one GPU, not in CI:
 - One 4-bit LoRA training step (forward, backward, AdamW) on each Instruct port: LLaDA-8B-Instruct (loss 14.2448, peak GPU memory 6.45 GiB) and Dream-v0-Instruct-7B (loss 12.7133, 6.31 GiB), all gradients finite.
 - The effect of computing ELF's projection and head in bfloat16 on the tokens chosen by the unembedding (`experiments/elf_bf16_unembedding.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json); summary in [Dtypes](concepts/rules.md#dtypes)).
 
+### ELF's projections and heads in bfloat16
+
+The effect that computing ELF's projections and heads in bf16 with bf16 parameters has on the tokens the unembedding selects was measured on the decoding path (`decode=True` at time 0; the clean `x_0`, and inputs shaped like the objective's decoding rows) (`experiments/elf_bf16_unembedding.py`; the record is [the file as of v0.1.2](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json)). The share of positions where each model chose the same token as the float32 model:
+
+| Model | ELF-B (published weights, 4 sentences, 115 positions) | Small random ELF (256 positions) |
+|---|---|---|
+| All bf16 (DLMKit's computation) | 99.1% (both inputs) | 98.4% (both inputs) |
+| bf16 with only the projection, the prefix positions and the heads kept in float32 (the reference computation) | 98.3% and 97.4% | 98.8% and 99.2% |
+
+Within this measurement, computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself.
+
 ### The Diffusers bridge
 
 The tests (`tests/extras/diffusers/`, small random models on the CPU, nothing downloaded) check:
