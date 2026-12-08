@@ -627,25 +627,36 @@ class EvaluationCallback(L.Callback):
 
     **Resuming.** The callback's state in a checkpoint is its name,
     ``every_n_steps``, ``seed`` and labels, under the state key
-    ``EvaluationCallback{'name': <name>}``. A run resumed at step ``G``
-    evaluates only the steps after ``G``, and raises ``ValueError`` if the
-    saved settings differ from the callback's or the state has another
-    version. The records of steps up to ``G`` were written before the
-    checkpoint only when the checkpoint was saved after the evaluation
-    callbacks of step ``G`` ran: by Lightning's ``ModelCheckpoint``, or by
-    a callback of one's own placed after every ``EvaluationCallback``. A
-    checkpoint saved earlier in the same step (a callback before this one
-    that calls ``trainer.save_checkpoint``) resumes without the record of
-    step ``G`` if the run stopped before the evaluation, and the resumed
-    run does not detect it. A checkpoint without the callback's state
-    resumes, with the steps up to ``G`` taken as before the callback.
+    ``EvaluationCallback{'name': <name>}``. A run resumed from the
+    checkpoint of step ``G`` evaluates only the evaluations due after ``G``
+    (the scheduled steps, and the final step when it is reached), and
+    raises ``ValueError`` if the saved settings differ from the callback's
+    or the state is not of version 1. Records exist for the evaluations
+    that were due at step ``G`` and before and were written: they were
+    written before the checkpoint when it was saved after the evaluation
+    callbacks of step ``G`` ran (by Lightning's ``ModelCheckpoint``, or by
+    a callback of one's own placed after every ``EvaluationCallback``). A
+    checkpoint saved earlier in step ``G`` (a callback listed before this
+    one that calls ``trainer.save_checkpoint``) resumes without the record
+    of step ``G`` when ``G`` was due and the run stopped before its
+    evaluation; the resumed run does not detect the gap. A checkpoint
+    saved before the callback was added to the run has no state of it and
+    resumes: the callback's records then cover only the evaluations due
+    after ``G``.
 
     **Logging.** At every evaluation, the metrics are written to each of the
     trainer's loggers with ``log_metrics({"eval/<label>/<metric>": value},
-    step=global_step)``, whatever ``log_every_n_steps`` is: the step is the
-    number of optimizer steps taken, the axis on which Lightning logs the
-    training loss too (the evaluated weights at step ``k`` have had ``k``
-    updates); and one line goes to the ``dlmkit.training`` logger at INFO. Values that
+    step=global_step)``, whatever ``log_every_n_steps`` is: the row at step
+    ``k`` evaluates the weights after ``k`` optimizer updates (the average
+    with ``ema``). Lightning's ``train/loss`` row at step ``k`` is the loss
+    of the batch (with accumulation, the last micro-batch) of the ``k +
+    1``-th update, computed in training mode with the weights after ``k``
+    updates, before that update: both rows at step ``k`` refer to the
+    weights after ``k`` updates. The first evaluation is at step
+    ``every_n_steps`` (none at step 0), and with ``log_every_n_steps=1``
+    the training rows run from step 0 to ``max_steps - 1``, so the
+    evaluation of the final step has no training row at its step. One
+    line goes to the ``dlmkit.training`` logger at INFO. Values that
     are not finite pass as they are (records write them as strings). They
     are not in ``trainer.callback_metrics``, so ``ModelCheckpoint(monitor=...)``
     and ``EarlyStopping`` cannot use them.
@@ -790,7 +801,7 @@ class EvaluationCallback(L.Callback):
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         version = state_dict.get("version")
-        if version != _STATE_VERSION:
+        if type(version) is not int or version != _STATE_VERSION:
             raise ValueError(
                 f"the checkpoint holds the state of EvaluationCallback {self.name!r} "
                 f"in version {version!r}; this release reads version "

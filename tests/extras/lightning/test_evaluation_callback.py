@@ -9,6 +9,7 @@ support (distributed strategies, manual optimization, an EMA callback after
 it, duplicate names and labels).
 """
 
+import contextlib
 import csv
 import json
 import os
@@ -18,6 +19,7 @@ import signal
 import subprocess
 import sys
 import time
+import warnings
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -556,15 +558,11 @@ def test_a_run_resumed_from_model_checkpoint_continues_the_records(
     tmp_path: Path,
 ) -> None:
     _fit_with_model_checkpoint(tmp_path / "whole", 6)
-    parts = tmp_path / "parts"
-    _fit_with_model_checkpoint(parts, 4)
+    root = tmp_path / "parts"
+    _fit_with_model_checkpoint(root, 4)
     # The checkpoint of step 4 was saved after the evaluation of step 4.
-    assert _evaluated(parts / "records" / "run") == [2, 4]
-    # Resumed with the same dirpath, emptied: the earlier checkpoints are
-    # moved aside (Lightning warns about a dirpath that holds checkpoints,
-    # and about a resumed ModelCheckpoint whose dirpath changed).
-    (parts / "ck").rename(parts / "saved")
-    checkpoint = parts / "saved" / "epoch=0-step=4.ckpt"
+    assert _evaluated(root / "records" / "run") == [2, 4]
+    checkpoint = root / "ck" / "epoch=0-step=4.ckpt"
     state = torch.load(checkpoint, weights_only=False)["callbacks"]
     assert state["EvaluationCallback{'name': 'run'}"] == {
         "version": 1,
@@ -573,13 +571,24 @@ def test_a_run_resumed_from_model_checkpoint_continues_the_records(
         "seed": 0,
         "labels": ["bound"],
     }
-    _fit_with_model_checkpoint(parts, 6, checkpoint)
+
+    # The ordinary resume: the same ModelCheckpoint, its directory as the
+    # first run left it. Lightning warns that the directory is not empty;
+    # that is the only warning (pytest.warns re-emits any other, which the
+    # outer block would record).
+    with (
+        warnings.catch_warnings(record=True) as escaped,
+        pytest.warns(UserWarning, match=r"exists and is not empty") as seen,
+    ):
+        _fit_with_model_checkpoint(root, 6, checkpoint)
+    assert [str(w.message) for w in seen if "not empty" in str(w.message)] == [
+        f"Checkpoint directory {root / 'ck'} exists and is not empty."
+    ]
+    assert escaped == []
 
     expected = _records(tmp_path / "whole" / "records" / "run")
-    actual = _records(parts / "records" / "run")
-    assert (
-        sorted(actual) == sorted(expected) == [(2, "bound"), (4, "bound"), (6, "bound")]
-    )
+    actual = _records(root / "records" / "run")
+    assert sorted(actual) == sorted(expected) == [(s, "bound") for s in (2, 4, 6)]
     for key, record in expected.items():
         assert _without_seconds(actual[key]) == _without_seconds(record), key
 
@@ -713,6 +722,58 @@ def test_every_evaluation_is_written_to_the_loggers_not_to_callback_metrics(
     assert record["conditions"]["training"]["framework_version"] == L.__version__
 
 
+class LossesSeen(DiffusionLanguageModule):
+    """Keeps, for every training batch, the optimizer updates its weights
+    had and its loss."""
+
+    def __init__(self) -> None:
+        super().__init__(tiny_mdlm(), seed=0)
+        self.seen: list[tuple[int, float]] = []
+
+    def training_step(self, batch: Any, batch_idx: int) -> Tensor:
+        loss = super().training_step(batch, batch_idx)
+        self.seen.append((self.global_step, float(loss.detach())))
+        return loss
+
+
+@pytest.mark.parametrize("accumulate", [1, 2])
+def test_a_logged_step_refers_to_the_weights_after_that_many_updates(
+    tmp_path: Path, accumulate: int
+) -> None:
+    module = LossesSeen()
+    snapshot = Snapshot(None)
+    task = builtin_tasks()["bound"]
+    evaluation = EvaluationCallback(
+        {"bound": task}, name="run", every_n_steps=1, seed=0, batch_size=4
+    )
+    _trainer(
+        tmp_path,
+        max_steps=3,
+        accumulate_grad_batches=accumulate,
+        callbacks=[snapshot, evaluation],
+        logger=CSVLogger(tmp_path, name="log"),
+    ).fit(module, ResumableLoader(_batches()), _validation())
+
+    rows = _csv_rows(tmp_path)
+    train = {int(r["step"]): float(r["train/loss"]) for r in rows if r["train/loss"]}
+    evaluated = {
+        int(r["step"]): float(r["eval/bound/nelbo"])
+        for r in rows
+        if r.get("eval/bound/nelbo")
+    }
+    # Training rows at steps 0, 1, 2; evaluation rows at steps 1, 2, 3.
+    assert sorted(train) == [0, 1, 2]
+    assert sorted(evaluated) == [1, 2, 3]
+    # The training row at step k: the loss of the last micro-batch computed
+    # with the weights after k updates (before the k + 1-th).
+    last = {updates: loss for updates, loss in module.seen}
+    assert train == last
+    # The evaluation row at step k: the weights after k updates.
+    for step, value in evaluated.items():
+        offline = _offline(snapshot.states[step], task, "bound", 0)
+        assert value == offline["metrics"]["nelbo"], step
+
+
 # --- 6. distributed and other strategies -------------------------------------------
 
 
@@ -759,6 +820,12 @@ def test_another_single_device_strategy_is_refused(tmp_path: Path) -> None:
         _one(strategy=strategy)(tmp_path)
 
 
+def _kill_group(group: int) -> None:
+    # The group may have ended in the meantime.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(group, signal.SIGKILL)
+
+
 def _group_alive(group: int) -> bool:
     try:
         os.killpg(group, 0)
@@ -789,7 +856,7 @@ def test_every_process_of_a_ddp_fit_refuses(tmp_path: Path) -> None:
         try:
             _, stderr = launcher.communicate(timeout=120)
         except subprocess.TimeoutExpired:
-            os.killpg(group, signal.SIGKILL)
+            _kill_group(group)
             launcher.communicate()
             pytest.fail("the DDP run did not end within 120 seconds")
         # The second process may end just after the launcher: give it a few
@@ -798,8 +865,7 @@ def test_every_process_of_a_ddp_fit_refuses(tmp_path: Path) -> None:
         while _group_alive(group) and time.monotonic() < deadline:
             time.sleep(0.1)
     finally:
-        if _group_alive(group):
-            os.killpg(group, signal.SIGKILL)
+        _kill_group(group)
     assert launcher.returncode != 0, stderr[-4000:]
     for rank in (0, 1):
         path = tmp_path / f"refused-rank{rank}.txt"
@@ -945,7 +1011,7 @@ def test_a_state_of_another_version_is_refused() -> None:
     state = callback.state_dict()
     assert state["version"] == 1
     callback.load_state_dict(state)
-    for version in (2, None):
+    for version in (2, None, True, 1.0, "1"):
         with pytest.raises(ValueError, match="version"):
             callback.load_state_dict({**state, "version": version})
 
