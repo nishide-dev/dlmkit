@@ -32,6 +32,8 @@ The packing rule of each method. Which packing the training of each published mo
 | SEDD no-EOS (BD3-LM's `sedd-noeos-owt`) | Concatenate without adding anything, and cut at 1,024 | `pack_documents(docs, 1024)` |
 | ELF | Rows stored tokenised with the T5 tokenizer are cut at 1,024 as they are, the right is padded with id 0, and the marks of valid positions become `attention_mask`. EOS remains if it is in the stored row (it is not added) | `truncate_and_pad(rows, 1024, pad_id=0)` |
 
+MDLM's own data processing drops the remainder per group of documents (the grouping depends on the loading batches and the processes); `pack_documents` drops only the last remainder of one stream, and `packing_map` drops per batch, so neither reproduces MDLM's grouping. SEDD's training packing is undecided: the SEDD rule is that of an exploratory comparison on WikiText-103. The SEDD no-EOS rule is BD3-LM's validation rule; if the settings of BD3-LM's training script are followed, the training data has EOS between documents and nothing before or after (the SEDD rule), but the publisher's code reads a cache if there is one, so the data actually used in training is not verified.
+
 ### Why the collator is in `dlmkit.data`
 
 The collator (`DiffusionLanguageModelCollator`) depends on neither Lightning nor transformers, and it decides the form of the data (the dict of training inputs), so it is in `dlmkit.data` with the packing functions. The same class is also available from `dlmkit.training`.
