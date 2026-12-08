@@ -27,11 +27,16 @@ class DiffusionState:
     Attributes:
         x: The state at time ``t``; tokens ``[B, L]`` or continuous ``[B, L, D]``.
         t: Time in ``[0, 1]``; ``t = 0`` is data and ``t = 1`` is noise. A
-            single time, one per row (``[B]``, or ``[B]`` followed by
-            singleton dimensions) or one per position (``[B, L]``), by the
-            rule of ``docs/concepts/attention-structure.md``, "The shape of a
-            time" (a tensor of exactly one element, of any rank, is a single
-            time; one per position is exactly ``[B, L]``). A time per
+            tensor is read by the rule of
+            ``docs/concepts/attention-structure.md``, "The shape of a time",
+            in this order: exactly one element, of any rank, is a single
+            time; ``[B]``, or ``[B]`` followed by singleton dimensions, is one
+            time per row; exactly ``[B, L]`` with ``L > 1`` is one time per
+            position; any other shape raises ``ValueError``. The state also
+            holds a Python number as a single time; it checks only tensors,
+            and leaves a time that is not a tensor to the components that read
+            it (the parameterizations that read ``t`` refuse a number with
+            ``TypeError``). A time per
             position is read only by components that declare it: a process and
             a network list ``"positionwise_time"`` in their ``capabilities``
             (see :func:`dlmkit.protocols.check_capabilities`); the model

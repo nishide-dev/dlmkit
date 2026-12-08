@@ -159,9 +159,11 @@ class Task(ABC):
     def provenance(self) -> dict[str, Any]:
         """Where the examples come from, for the evaluation record: by
         default the number of examples and the SHA-256 of their canonical
-        JSON (sorted keys, no spaces, so the hash does not depend on the order
-        of mapping entries). A task read
-        from a dataset adds its repository, revision, split and columns."""
+        JSON (sorted keys, no spaces between JSON tokens, so the hash does
+        not depend on the order of mapping entries; the exact conversion and
+        serialisation are in ``docs/concepts/evaluation/index.md``, "Running
+        and records"). A task read from a dataset adds its repository,
+        revision, split and columns."""
         from dlmkit.evaluation._records import json_sha256
 
         examples = list(self.examples())

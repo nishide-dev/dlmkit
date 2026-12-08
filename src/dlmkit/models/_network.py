@@ -84,11 +84,13 @@ class DiffusionNetwork(PreTrainedModel):
       The model passes a structure and position ids only to a network that
       declares them, and only when the state has them.
 
-    Initialisation: ``_init_weights`` calls each module's
-    ``reset_parameters``, which holds the rule of that layer (the built-in
-    networks' rules are listed in ``docs/concepts/model.md``, "Calling a
-    network"), so a fresh network and a checkpoint with missing weights are
-    initialised by the same rule.
+    Initialisation: ``_init_weights(module)`` calls the module's
+    ``reset_parameters`` when it has a callable one, which holds the rule of
+    that layer; a ``PreTrainedModel`` nested inside is skipped (its own
+    initialisation applies), and a module without ``reset_parameters`` is left
+    as constructed. So a fresh network and a checkpoint with missing weights
+    are initialised by the same rule. The rule and the built-in networks'
+    layer rules are in ``docs/concepts/model.md``, "Calling a network".
     """
 
     main_input_name = "input_ids"
