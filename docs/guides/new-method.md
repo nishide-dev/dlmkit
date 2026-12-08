@@ -328,8 +328,10 @@ processes, see [What is not there yet](#5-what-is-not-there-yet).
 To keep the number, write the record to a file. `result.to_json()` returns a
 JSON string with the metrics and the conditions: the task and its arguments,
 a hash of the in-memory examples, the generator's seed and a hash of its
-state, the model's class, its number of parameters and a hash of its
-configuration (not the configuration itself), and the versions. By default
+state, the model's class, its number of parameters, a hash of its
+configuration, its process, parameterization and objective in clear (their
+registry configurations, the objective's time sampler included), the number
+of parameter and buffer elements of each dtype, and the versions. By default
 it does not identify the weights: pass `weights_sha256=True` to `evaluate`
 to record a hash of the state dict, and save the checkpoint itself with
 `save_pretrained`. The block below only shows the serialisation: it writes

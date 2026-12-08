@@ -4,6 +4,8 @@ state, and how it is written as JSON; the checks made before sampling."""
 import hashlib
 import json
 import math
+import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -26,9 +28,15 @@ from dlmkit.evaluation._records import (
     to_json_value,
     weights_sha256,
 )
-from dlmkit.evaluation._runner import EvaluationResult, model_identity
+from dlmkit.evaluation._runner import (
+    EvaluationResult,
+    _sampler_config,
+    model_identity,
+)
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.objectives import MDLMObjective, Objective
+from dlmkit.registry import register, to_config
 from dlmkit.samplers import MaskedAncestralSampler, SamplerOutput
 from dlmkit.schedules import LinearTimeGrid
 
@@ -153,6 +161,286 @@ def test_the_commit_of_a_loaded_model_is_recorded() -> None:
     identity = model_identity(model)
     assert identity["commit_hash"] == "0123456789abcdef0123456789abcdef01234567"
     assert identity["name_or_path"] == "org/model"
+
+
+def test_the_record_holds_the_model_s_components_in_clear() -> None:
+    """The components without weights are written as their registry
+    configurations, nested ones (the time sampler, the schedule) included;
+    ``config_sha256`` still hashes the configuration JSON alone."""
+    model = _tiny()
+    identity = model_identity(model)
+    components = identity["components"]
+    assert set(components) == {"process", "parameterization", "objective"}
+    assert components["objective"] == {
+        "class": "dlmkit.objectives.mdlm.MDLMObjective",
+        "config": to_config(model.objective),
+    }
+    assert components["objective"]["config"]["time_sampler"] == {
+        "type": "uniform",
+        "eps": 0.001,
+        "low_discrepancy": True,
+        "independent_strata": True,
+    }
+    assert components["process"]["config"]["schedule"] == {
+        "type": "log_linear",
+        "eps": 0.001,
+    }
+    assert components["parameterization"]["config"] == {"type": "subs"}
+    text = model.config.to_json_string(use_diff=False)
+    assert identity["config_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_a_swapped_component_is_recorded_as_it_runs() -> None:
+    model = _tiny()
+    before = model_identity(model)["components"]["objective"]
+    model.swap(objective=MDLMObjective(normalization="sequence"))
+    after = model_identity(model)["components"]["objective"]
+    assert before["config"]["normalization"] == "token"
+    assert after["config"]["normalization"] == "sequence"
+
+
+class _Unregistered(torch.nn.Module):
+    """An objective-like module whose class is not registered."""
+
+
+class _Raising(torch.nn.Module):
+    """A component whose configuration attribute raises when read."""
+
+    @property
+    def max_weight(self) -> float:
+        raise RuntimeError("a secret path /somewhere/private")
+
+
+@register("records_test_raising")
+class _RaisingObjective(Objective):
+    """A registered objective whose argument raises when read."""
+
+    def __init__(self, max_weight: float = 1.0) -> None:
+        super().__init__()
+
+    @property
+    def max_weight(self) -> float:
+        raise RuntimeError("a secret path /somewhere/private")
+
+    def forward(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+
+def _define_redefined() -> type:
+    @register("records_test_redefined")
+    class Redefined(Objective):
+        def forward(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+    return Redefined
+
+
+def test_a_missing_or_unwritable_component_is_recorded_as_such() -> None:
+    """A module without the components records each as None (absent); a
+    component whose configuration cannot be read records its class and the
+    type of the exception, never its ``repr`` or the exception's message."""
+    plain = torch.nn.Linear(2, 2)
+    identity = model_identity(plain)
+    assert identity["components"] == {
+        "process": None,
+        "parameterization": None,
+        "objective": None,
+    }
+    assert identity["parameter_dtypes"] == {"float32": 6}
+    assert identity["buffer_dtypes"] == {}
+    plain.objective = _Unregistered()
+    unwritable = model_identity(plain)["components"]["objective"]
+    assert unwritable == {
+        "class": f"{__name__}._Unregistered",
+        "config": None,
+        "unavailable": "ComponentConfigError",
+    }
+    # A registered class redefined since (its name now builds the new one).
+    old = _define_redefined()()
+    _define_redefined()
+    plain.objective = old
+    redefined = model_identity(plain)["components"]["objective"]
+    assert redefined["config"] is None
+    assert redefined["unavailable"] == "ComponentConfigError"
+    assert redefined["class"].endswith("_define_redefined.<locals>.Redefined")
+    # An attribute that raises another exception does not stop the record.
+    plain.objective = _RaisingObjective()
+    raising = model_identity(plain)["components"]["objective"]
+    assert raising == {
+        "class": f"{__name__}._RaisingObjective",
+        "config": None,
+        "unavailable": "RuntimeError",
+    }
+    assert "secret" not in json.dumps(raising)
+    plain.process = _Raising()
+    assert model_identity(plain)["components"]["process"]["unavailable"] == (
+        "ComponentConfigError"
+    )
+
+
+class _RaisingModel(torch.nn.Module):
+    """A model whose component attribute itself raises when read."""
+
+    @property
+    def objective(self) -> Any:
+        raise RuntimeError("cannot build the objective here")
+
+
+def test_a_component_attribute_that_raises_is_recorded() -> None:
+    record = model_identity(_RaisingModel())["components"]["objective"]
+    assert record == {"class": None, "config": None, "unavailable": "RuntimeError"}
+
+
+class _RaisingSampler:
+    """A sampler whose configuration raises when it is written."""
+
+    def __repr__(self) -> str:
+        return "a secret path /somewhere/private"
+
+    def sample(self, model: object, **kwargs: Any) -> SamplerOutput:
+        raise AssertionError("not called")
+
+
+def test_the_sampler_entry_has_the_shape_of_the_components() -> None:
+    registered = _sampler_config(MaskedAncestralSampler(LinearTimeGrid(2)))
+    assert registered["class"] == "dlmkit.samplers.masked.MaskedAncestralSampler"
+    assert registered["config"]["type"] == "masked_ancestral"
+    assert "unavailable" not in registered
+    unregistered = _sampler_config(_RaisingSampler())
+    assert unregistered == {
+        "class": f"{__name__}._RaisingSampler",
+        "config": None,
+        "unavailable": "ComponentConfigError",
+    }
+    assert "secret" not in json.dumps(unregistered)
+
+
+_SAMPLER_SCRIPT = """
+import json, torch
+from dlmkit.evaluation import GenerationTask, TaskScores, evaluate, register_task
+from dlmkit.evaluation import GenerationRequest
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import SamplerOutput
+
+class Plain:
+    def sample(self, model, *, batch_size=None, seq_len=None, **kw):
+        tokens = torch.ones(batch_size, seq_len, dtype=torch.long)
+        return SamplerOutput(tokens=tokens, nfe=1)
+
+@register_task("records_test_plain")
+class Plain1(GenerationTask):
+    def examples(self):
+        return [{"i": 0}]
+    def request(self, example):
+        return GenerationRequest(seq_len=4)
+    def score(self, examples, tokens):
+        return TaskScores(per_example=[{"x": 1.0} for _ in examples])
+
+torch.manual_seed(0)
+model = DiffusionLanguageModel(mdlm_config(vocab_size=11, hidden_size=16,
+    num_layers=1, num_heads=2, cond_dim=8))
+result = evaluate(model, Plain1(), sampler=Plain(), generator=torch.Generator())
+record = result.to_dict()
+del record["conditions"]["environment"]
+print(json.dumps(record, sort_keys=True))
+"""
+
+
+def test_a_record_with_an_unregistered_sampler_is_reproducible() -> None:
+    """No memory address enters a record made with an unregistered sampler:
+    two processes give byte-identical records (apart from the versions)."""
+    runs = [
+        subprocess.run(
+            [sys.executable, "-c", _SAMPLER_SCRIPT],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for _ in range(2)
+    ]
+    assert runs[0] == runs[1]
+    assert "0x" not in runs[0] and "object at" not in runs[0]
+    assert json.loads(runs[0])["conditions"]["sampler"] == {
+        "class": "__main__.Plain",
+        "config": None,
+        "unavailable": "ComponentConfigError",
+    }
+
+
+_IDENTITY_SCRIPT = """
+import json, torch
+from dlmkit.evaluation._runner import model_identity
+class Opaque(torch.nn.Module):
+    pass
+model = torch.nn.Linear(2, 2)
+model.objective = Opaque()
+print(json.dumps(model_identity(model), sort_keys=True))
+"""
+
+
+def test_the_record_of_an_unwritable_component_is_reproducible() -> None:
+    """No memory address enters the record: two processes (and two
+    instances) give byte-identical identities."""
+    runs = [
+        subprocess.run(
+            [sys.executable, "-c", _IDENTITY_SCRIPT],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for _ in range(2)
+    ]
+    assert runs[0] == runs[1]
+    assert "0x" not in runs[0]
+    assert json.loads(runs[0])["components"]["objective"] == {
+        "class": "__main__.Opaque",
+        "config": None,
+        "unavailable": "ComponentConfigError",
+    }
+    # Not a module: no parameters to describe, and no components.
+    bare = model_identity(object())
+    assert bare["components"] == dict.fromkeys(
+        ("process", "parameterization", "objective")
+    )
+    assert "parameter_dtypes" not in bare and "buffer_dtypes" not in bare
+
+
+def test_mixed_dtypes_are_recorded_per_dtype() -> None:
+    """Parameters and buffers of several dtypes are counted per dtype (in
+    elements), not described by one dtype."""
+    model = _tiny()
+    total = sum(p.numel() for p in model.parameters())
+    assert model_identity(model)["parameter_dtypes"] == {"float32": total}
+    head = model.network.get_input_embeddings()
+    head.to(torch.float64)
+    model.network.register_buffer("steps", torch.zeros(3, dtype=torch.int64))
+    model.network.register_buffer("scale", torch.ones(2, dtype=torch.bfloat16))
+    identity = model_identity(model)
+    moved = sum(p.numel() for p in head.parameters())
+    assert identity["parameter_dtypes"] == {
+        "float32": total - moved,
+        "float64": moved,
+    }
+    assert identity["buffer_dtypes"] == {"bfloat16": 2, "int64": 3}
+    record = json.loads(
+        EvaluationResult(
+            task="t", metrics={}, per_example=[], conditions={"model": identity}
+        ).to_json()
+    )
+    assert record["conditions"]["model"]["parameter_dtypes"]["float64"] == moved
+    assert record["conditions"]["model"]["components"]["objective"]["config"] == (
+        to_config(model.objective)
+    )
+
+
+def test_every_task_s_record_holds_the_components() -> None:
+    puzzles, solutions = generate_sudoku(1, blanks=5, generator=torch.Generator())
+    result = _run_sudoku(SudokuInfilling(puzzles, solutions))
+    record = json.loads(result.to_json())["conditions"]["model"]
+    assert record["components"]["objective"]["config"]["type"] == "mdlm"
+    assert record["parameter_dtypes"] == {
+        "float32": sum(p.numel() for p in _tiny().parameters())
+    }
 
 
 def _run_sudoku(task: SudokuInfilling, **kwargs: Any) -> Any:
