@@ -85,6 +85,76 @@ The conditions recorded are as follows.
 
 The NFE–quality trade-off is measured with `sweep_samplers(model, task, {"steps=64": ..., "steps=256": ...}, seed=0, **arguments of evaluate)` (since 0.1.1). For each setting, it creates a new generator on the evaluation device with the same seed and calls `evaluate`, so only the sampler differs between the settings (the same examples, the same batches, the same initial random numbers). The return value `SamplerSweep` holds an `EvaluationResult` per setting; `table()` lists, per setting, the sampler's configuration, `nfe`, `nfe_per_example` and the metrics; and `to_json()` makes the table and all the records one JSON. It adds no new abstraction (task kind or sampler type): the same can be done by repeating `evaluate`, and it saves writing out every time the recreation of the generator with the same seed for each setting (reusing it would start the second setting with different random numbers) and the alignment of the table's form. Intervals across seeds are obtained by running per seed and passing the results to the comparison rules below.
 
+## Evaluation during training
+
+Status: implemented for Lightning (`EvaluationCallback`, not yet released). A callback for transformers' `Trainer` is planned, not implemented.
+
+`EvaluationCallback(tasks, *, name, every_n_steps, seed, sampler=None, batch_size=32, pad_token_id=None, ema=None, output_dir=None, evaluate_final_step=True, weights_sha256=False)` (in `dlmkit.training`, extra `lightning`) runs tasks with `evaluate` during a `fit` of a `DiffusionLanguageModule`. `tasks` maps labels to tasks; a label and the `name` are letters, digits, `_`, `.` and `-` (not `.` or `..`).
+
+```python extra=lightning
+import tempfile
+
+import lightning as L
+import torch
+
+from dlmkit.evaluation import HeldOutBatchOneLoss
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import DiffusionLanguageModule, EMACallback, EvaluationCallback
+
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+held_out = [[5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5, 6]]
+ema = EMACallback(decay=0.999)
+with tempfile.TemporaryDirectory() as directory:
+    evaluation = EvaluationCallback(
+        {"heldout": HeldOutBatchOneLoss(held_out, num_replicates=2)},
+        name="main",
+        every_n_steps=2,
+        seed=0,
+        ema=ema,  # evaluate the moving average; list the EMA callback first
+        output_dir=directory,  # <directory>/main/heldout/step-000000002.json, ...
+    )
+    trainer = L.Trainer(
+        max_steps=3,
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        limit_val_batches=0,
+        callbacks=[ema, evaluation],
+        default_root_dir=directory,
+    )
+    batch = {"input_ids": torch.tensor(held_out * 2)}
+    trainer.fit(DiffusionLanguageModule(model), iter([batch] * 3), iter([batch]))
+    # Steps 2 and 3 (the last, max_steps) were evaluated; only the latest
+    # result of each task stays in memory.
+    assert evaluation.latest_step == 3
+    print(evaluation.latest["heldout"].metrics)
+```
+
+The schedule. A task runs at every optimizer step that is a multiple of `every_n_steps` and, with `evaluate_final_step`, at the step that reaches the trainer's `max_steps`. The evaluation happens at the end of the batch whose optimizer step it follows, after `EMACallback` has updated the average and before Lightning's `ModelCheckpoint` saves that step (Lightning moves `ModelCheckpoint` after the other callbacks). Nothing is evaluated inside a gradient-accumulation group, at step 0, or when `fit` ends: a run that ends on `max_epochs`, early stopping or a time limit is not evaluated at its end unless its last step is scheduled; evaluate the final weights with `evaluate` afterwards. Each task draws from a new generator on the model's device seeded with `derive_seed("evaluation", seed, label)`, the same at every evaluation: common random numbers, which can reduce the variance of a comparison between steps. They do not make the weights the only cause of a difference, since other weights can make a task use the numbers differently (another generated length, another branch).
+
+Weights and precision. With `ema`, the average is evaluated (rounded to the model's dtype), otherwise the training weights; the record says which (`weights`, `ema_decay`). Autocast is off and the parameters stay in the dtype they are stored in (bfloat16 under `"bf16-true"`, float32 under `"bf16-mixed"`). With a deterministic configuration, the numbers are those of `evaluate` on the same weights, in the same dtype, on the same device, with the model in eval mode and a generator with the same seed, bit for bit; nothing is promised across devices or precisions.
+
+The supported-task contract. A task passed to the callback:
+
+1. draws its random numbers only from the generator it is given (and generators made from it);
+2. changes nothing the training holds (the model's parameters and buffers, gradients, the optimizer, the data, other callbacks) and no process-wide setting;
+3. is correct with the model in eval mode.
+
+The callback restores what the evaluation itself changes, also when a task raises: torch's CPU generator and the CUDA generator of the model's device, Python's `random` and NumPy's global state, every module's mode (written back to the module's `training` attribute without calling an overridden `train()`), grad mode and autocast, and the EMA swap. Modules whose `train()` or `eval()` has side effects on the training are outside the contract. After the tasks ran, a tripwire compares what it tracks with its state before: the identity and version counter of every parameter, gradient and buffer, `requires_grad`, the number of hooks of each module, the identity and version counter of the optimizer's state tensors, and torch's default dtype and device, deterministic-algorithms, float32 matmul precision, cuDNN and anomaly settings. A difference raises `dlmkit.exceptions.EvaluationContractError` (a `RuntimeError`) and the training stops; the generators and modes are restored, what the task wrote is not. It detects the writes and replacements that torch tracks; it is not a proof that nothing changed. It does not see writes through `.data`, hooks replaced by as many others, the optimizer's scalar settings (such as the learning rate), caches kept in Python attributes, generators held by the data loader or other callbacks, and external state (files, environment variables). It wrongly refuses an in-place operation that leaves the values as they were (`mul_(1)`), since that still advances the version counter. A tracked write to a buffer during evaluation (a model that rebuilds a table) is refused. The tests run the tripwire on small random LLaDA, Dream and Nemotron-Labs-Diffusion ports after an AdamW step, with the held-out loss and unconditional generation (with `MaskedAncestralSampler`), and they pass it. Not covered: `torch.compile`d models, PEFT and accelerate hooks, CUDA generators of other devices, and a step scheduler bound to another object than the trained model.
+
+Records. With `output_dir`, each task's `EvaluationResult` is written to `<output_dir>/<name>/<label>/step-<global step, 9 digits>.json`, with `conditions["training"]`: `framework` (`"lightning"`), `framework_version`, `name`, `label`, `global_step`, `every_n_steps`, `seed`, `task_seed`, `weights`, `ema_decay`, `precision` (the trainer's setting), `autocast` (`false`), `model_mode` (`"eval"`) and `seconds` (wall time, not for comparison). A record is written to a new temporary file and linked to its name: a reader sees all of it or nothing, and no file is overwritten (a second record of one step raises `FileExistsError`). It is not made durable against a power loss. When `fit` starts, temporary files left under `<output_dir>/<name>` by an interrupted write are removed (only there), and the run fails with `FileExistsError`, naming the files, if it would contradict records already there: a new run that finds any record, or a resumed run that finds records of steps after its checkpoint's (an earlier attempt evaluated steps whose checkpoint was never saved). Records are never moved or removed by the callback; move them elsewhere or pass another `output_dir`. Passing a directory that belongs to this run is the caller's responsibility: the callback checks the settings only in part. In memory, the callback keeps only the latest result of each task (`latest`, `latest_step`); the history is in the records and the loggers.
+
+Resuming. The callback's state in a Lightning checkpoint is its `name`, `every_n_steps`, `seed` and labels, under the state key `EvaluationCallback{'name': <name>}`; a different saved setting, or a state whose `version` is not the integer 1, raises `ValueError`. A run resumed from the checkpoint of step `G` runs only the evaluations due after `G` (the scheduled steps, and the final step when it is reached). Records exist for the evaluations that were due at step `G` and before and were written (with `output_dir`). When step `G` was due, its record was written before the checkpoint if the checkpoint was saved after the evaluation callbacks of step `G` ran: by Lightning's `ModelCheckpoint`, or by a callback of one's own placed after every `EvaluationCallback`. A checkpoint saved earlier in step `G` (a callback listed before the evaluation callback that calls `trainer.save_checkpoint`) resumes without the record of step `G` when `G` was due and the run stopped before that evaluation, and the resumed run does not detect the gap. A checkpoint saved before the callback was added to the run has no state of it and resumes: the callback's records then cover only the evaluations due after `G`. The ordinary resume, `trainer.fit(..., ckpt_path=...)` with the same `ModelCheckpoint` and its directory left in place, works; Lightning then gives its usual warning for a checkpoint directory that already exists and is not empty ("Checkpoint directory … exists and is not empty."), as it does whenever a run saves into such a `dirpath`, as when resuming into the same one.
+
+Logging. At every evaluation the metrics go to each of the trainer's loggers as `log_metrics({"eval/<label>/<metric>": value, ...}, step=global_step)`, whatever `log_every_n_steps` is, and one line goes to the Python logger `dlmkit.training` at INFO. The evaluation row at step `k` evaluates the weights after `k` optimizer updates (the average with `ema`). Lightning logs `train/loss` with its own counter of optimizer steps before incrementing it: its row at step `k` is the loss of the batch (with accumulation, the last micro-batch) of the `k + 1`-th update, computed in training mode with the weights after `k` updates, before that update. So both rows at step `k` correspond to `k` updates, in different modes and on different data; they are the same weights only without `ema` (with it, the evaluation row is the average, the training row the training weights). With `log_every_n_steps=1` and `max_steps=3`, the training rows are at steps 0, 1 and 2 and the evaluation rows (`every_n_steps=1`) at 1, 2 and 3: the final step's evaluation has no training row at its step. Values that are not finite pass unchanged (a CSV holds `inf` and `nan`, a record the strings `"inf"` and `"nan"`). They are not put into `trainer.callback_metrics`, so `ModelCheckpoint(monitor=...)`, `EarlyStopping` and learning-rate schedules on a metric cannot use them.
+
+Refused when `fit` sets up: any strategy but Lightning's own `SingleDeviceStrategy` on a CPU or CUDA device (DDP, also with one device, FSDP, DeepSpeed, other single-device strategies), a world size other than 1, a module that is not a `DiffusionLanguageModule` (`TypeError`), manual optimization, an `ema` that is not among the trainer's callbacks or comes after the evaluation callback, and a label shared by two `EvaluationCallback`s (`ValueError`). Two callbacks with one `name` have one state key, which Lightning refuses when the trainer is built (`RuntimeError`). The arguments are checked when the callback is built: no task, a task of neither kind, a generation task without `sampler`, a `sampler` or `pad_token_id` without a generation task, and a `every_n_steps` or `batch_size` that is not a positive integer. The `sampler` is the runner's, which generates for the generation tasks; a task that holds a sampler of its own to define what it estimates (`DiscreteTimeLikelihoodBound`) keeps it.
+
+Outside the scope: several optimizers, evaluation in another process while training goes on, optimizer steps skipped by fp16 loss scaling (not run), and the partial accumulation group at the end of an epoch (not run; a step that advances `global_step` is treated as any other). What was checked is in [Validation](../../validation.md#evaluation-during-training-with-lightning).
+
 ## Scorer
 
 Generative perplexity is measured with a fixed scorer. `GPT2_LARGE` pins (`ScorerPin`) `config.json`, `model.safetensors` and `tokenizer.json` of `openai-community/gpt2-large` at commit `32b71b12589c2f8d625668d2335a01cac3249519` by size and SHA-256.

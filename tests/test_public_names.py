@@ -15,7 +15,11 @@ import dlmkit
 from dlmkit._optional import MODULES_WITH_EXTRAS
 
 PUBLIC = {
-    "dlmkit.exceptions": {"ComponentConfigError", "IncompatibleComponentsError"},
+    "dlmkit.exceptions": {
+        "ComponentConfigError",
+        "EvaluationContractError",
+        "IncompatibleComponentsError",
+    },
     "dlmkit.types": {
         "CorruptionOutput",
         "DiffusionState",
@@ -318,6 +322,7 @@ PUBLIC = {
         "DiffusionLanguageModule",
         "EMACallback",
         "EMATrainerCallback",
+        "EvaluationCallback",
         "Muon",
         "StepSeedCallback",
         "derive_seed",
