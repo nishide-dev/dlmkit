@@ -44,6 +44,21 @@ This concerns the samplers of [Generation](../models/llada-and-dream.md#generati
 
 **How they were written.** The step functions (`dlmkit.functional.remasking`) were implemented in DLMKit's own way after reading the routines, writing out their behaviour, and writing that specification (what is computed, and the tie and edge rules that decide the tokens) in each function's docstring. For example, the nucleus filtering maps a keep-mask, built in DLMKit's own form from the sorted cumulative probabilities, back with the inverse permutation, and the selection of positions is expressed with masks of the writable positions and torch functions. Only the numerical operations that decide the output's bits, and their order, were made the same as the routines' (softmax in the logits' dtype, the float64 Gumbel formula, the order of temperature, top-p, top-k and softmax, how the cumulative sum is taken, per-row `topk`, the normalisation and validation of `Categorical`, the order of the random draws), and comments say so at those places.
 
+## Published models that share a network: the file comparison
+
+LLaDA 1.5 and DiffuCoder use the network of an existing port as it is ([Published models that share a network](../models/index.md#published-models-that-share-a-network)). The following was checked on 4 December 2026, at the fixed revision of each repository, with the Hub API (the git blob id of each file) and a comparison of the downloaded files.
+
+| Published model | Network code | `config.json` | Generation routine | Tokenizer |
+|---|---|---|---|---|
+| `GSAI-ML/LLaDA-1.5` | `modeling_llada.py` is the same blob as LLaDA-8B-Instruct's. `configuration_llada.py` differs only in the final newline | The same blob as Instruct's | Not in the repository. The model card says to use LLaDA-8B-Instruct's `generate.py` (GitHub's `ML-GSAI/LLaDA-1.5` has only a README and images) | `tokenizer_config.json` and `special_tokens_map.json` are the same blobs as Instruct's. `tokenizer.json` has the same content as JSON (only 1 byte of formatting differs) |
+| `apple/DiffuCoder-7B-Base`, `-Instruct`, `-cpGRPO` | `modeling_dream.py` and `configuration_dream.py` are the same blobs as Dream's | Differs from Dream-v0-Instruct-7B only in fields the conversion ignores (no `_name_or_path`, `transformers_version`, `torch_dtype: float16` for Base, `use_cache: false` for Instruct) | `generation_utils.py` differs from Dream's in three places (below) | The same `DreamTokenizer` as Dream (readable with `Qwen2Tokenizer`). The template moved to `chat_template.jinja`, and its content is the same as Dream's template. Instruct and cpGRPO add the padding token `<|dlm_pad|>` (151667), and made `<|im_end|>` a special token |
+
+DiffuCoder's `generation_utils.py` differs from Dream's in three places:
+
+- `DreamGenerationConfig.validate` takes an argument `strict` (to follow the calling convention of newer transformers; it does not change generation);
+- one blank line;
+- `_sample` fixes the end of the time grid at `1e-12` without reading `eps` from the configuration. This changes the probability of revealing (`"origin"`) and the number revealed (the confidence algorithms) at every step.
+
 ## Agreement with the recorded reference outputs
 
 Status: agreement checked for the networks, the representations and the composed models (since 0.1.0). Agreement checked for the samplers too (since 0.1.0). Agreement checked for the evaluation metrics, the scorer, the comparison rules and the packing rules too (since 0.1.0; [Evaluation](evaluation/index.md)). The ports of published models and agreement with the publishers' networks are in [Ports of published models](../models/index.md) and the model pages under it (["Agreement with the publishers' networks"](../models/llada-and-dream.md#agreement-with-the-publishers-networks) for LLaDA and Dream)
