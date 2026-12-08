@@ -280,21 +280,21 @@ through the model's process and predictions, whatever objective trained it.
 The NELBO itself is an upper bound on `-log p`; one estimate of it is not,
 since it carries Monte Carlo error.
 
-The estimator needs a schedule with `alpha(0) = 1` and `alpha(1) = 0`. The
-MDLM preset's schedule has `alpha(1) = 1e-3` (its `eps`), which makes the
-prior term infinite, so the model as trained has no finite NELBO. The block
-below swaps in the schedule with `eps=0.0`. That is a different forward
-process with the same trained weights: this preset's network does not read
-the time, so its predictions are the same function of the tokens, but the
-model evaluated is not the one trained, and the number belongs to the
-swapped model.
+The model whose NELBO is estimated is the one that starts from all masks at
+`t = 1` and reveals tokens by the continuous-time ancestral process of its
+schedule, the network reading the model's own time. The number is not a
+bound on the likelihood of a finite-step sampler, such as the
+`ConfidenceUnmaskingSampler` above. The estimator needs a schedule with
+`alpha(0) = 1` and `alpha(1) < 1`, and evaluates the model as trained. The
+MDLM preset's schedule has `alpha(1) = 1e-3` (its `eps`): a token may then
+stay clean at `t = 1` in the forward process, while every sampler starts
+from all masks, so the estimator draws its masks from the forward process
+conditioned on every position being masked at `t = 1`. The record keeps that
+value as the metric `alpha_one`.
 
 ```python
 from dlmkit.evaluation import MaskedLikelihoodBound, evaluate
-from dlmkit.processes import MaskedDiffusion
-from dlmkit.schedules import LogLinearInterpolatingSchedule
 
-reloaded.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), LETTERS))
 held_out = cyclic_letters(32, torch.Generator().manual_seed(3)).tolist()
 result = evaluate(
     reloaded,
@@ -306,6 +306,7 @@ result = evaluate(
 estimate = result.metrics["nelbo"]
 standard_error = result.metrics["nelbo_standard_error"]
 assert estimate >= 0 and standard_error >= 0
+assert abs(result.metrics["alpha_one"] - 1e-3) < 1e-12
 ```
 
 `nelbo_standard_error` is the spread of the `num_replicates` independent
@@ -520,7 +521,7 @@ only `t <= 0`; the objective in section 2 refuses `t <= 0` and, separately,
 The consumers that take any masking schedule then use it:
 `MDLMObjective`, `BlockDiffusionObjective`, `MaskedAncestralSampler`,
 `ConfidenceUnmaskingSampler`, `BlockDiffusionSampler` and the likelihood
-estimator (which also needs `alpha(0) = 1` and `alpha(1) = 0`). The
+estimator (which also needs `alpha(0) = 1` and `alpha(1) < 1`). The
 components of the discrete family that rely on the log-linear schedule's
 closed forms refuse it at assembly or when sampling starts:
 `D3PMObjective`, `ScoreEntropyObjective`, `InterpolatingAncestralSampler`
@@ -637,7 +638,7 @@ These are the limits you will meet, with what to do today.
 
 - **An evaluation number for a process other than absorbing diffusion.** The
   NELBO estimator covers only absorbing diffusion with `alpha(0) = 1` and
-  `alpha(1) = 0`, and an objective cannot supply its own bound. Generative
+  `alpha(1) < 1`, and an objective cannot supply its own bound. Generative
   perplexity (`dlmkit.evaluation.generative_perplexity`) needs a loaded,
   pinned scorer (`load_scorer`; the default pin is GPT-2 Large, read from
   the Hub cache or from a local directory holding the pinned files). Today:

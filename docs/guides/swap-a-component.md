@@ -93,8 +93,14 @@ assert torch.isfinite(loss_of(model))
 
 The MDLM preset's schedule has `eps=0.001`, so `alpha(1) = 0.001`: a token
 survives to `t = 1` with that probability. The schedule with `eps=0.0`
-reaches `alpha(1) = 0`, which the NELBO estimator and the D3PM objective
-need. A new schedule means a new process, built with the same mask token.
+reaches `alpha(1) = 0`, which the D3PM objective needs with an absorbing
+process. A new schedule means a new process, built with the same mask token.
+The swap changes the forward process that the objective trains on. It does
+not change the model that starts from all masks at `t = 1`, which the
+samplers run and the NELBO estimator bounds, for a network given the model's
+own time: conditioned on every position being masked at `t = 1`, both
+log-linear schedules mask a position with probability `t`, and their reverse
+steps unmask with the same probability.
 
 ```python
 from dlmkit.processes import MaskedDiffusion
@@ -274,8 +280,9 @@ To learn what one component changes, keep everything else equal:
   different quantities (MDLM's `diffusion_loss` is not D3PM's `nll_bound`).
 
 Here MDLM and D3PM train for 30 steps on strings that cycle through the
-letters, and the NELBO of the same held-out strings is estimated for both
-(the estimator needs `alpha(1) = 0`, so both use the `eps=0.0` schedule).
+letters, and the NELBO of the same held-out strings is estimated for both.
+Both use the `eps=0.0` schedule, which the D3PM objective needs, so that the
+two differ only in the objective.
 
 ```python
 from dlmkit.evaluation import MaskedLikelihoodBound, evaluate

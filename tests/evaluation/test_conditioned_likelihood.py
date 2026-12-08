@@ -397,9 +397,9 @@ def test_the_discrete_bound_converges_to_the_continuous_integral(
 ) -> None:
     # The estimator's target is the limit of the grids' conditioned bounds.
     # The network is read at the start of each step, a first-order rule: the
-    # error halves (measured: by a factor 1.8 to 2.1) with each doubling of
+    # error halves (measured: by a factor 1.85 to 2.02) with each doubling of
     # the steps from 16 to 64, and is below 1.5% of the bound at 64 steps
-    # (measured: 1.08% to 1.24%).
+    # (measured: 0.04% to 1.23%).
     model = TimedPosterior(SCHEDULES[schedule](alpha_one))
     for x0 in ((0, 1), (0, 0)):
         exact = _continuous(model, x0)
