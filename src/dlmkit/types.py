@@ -32,11 +32,15 @@ class DiffusionState:
             in this order: exactly one element, of any rank, is a single
             time; ``[B]``, or ``[B]`` followed by singleton dimensions, is one
             time per row; exactly ``[B, L]`` with ``L > 1`` is one time per
-            position; any other shape raises ``ValueError``. The state also
-            holds a Python number as a single time; it checks only tensors,
-            and leaves a time that is not a tensor to the components that read
-            it (the parameterizations that read ``t`` refuse a number with
-            ``TypeError``). A time per
+            position; any other shape raises ``ValueError``. The state and
+            the model's ``predict`` check only a tensor time: a time that is
+            not a tensor (such as a Python number) is held and passed on
+            unchecked, and the components that read it may refuse it
+            (``LogScoreParameterization(scale_by_noise=True)`` and
+            ``VelocityParameterization`` raise ``TypeError``; the DDiT network
+            and the total noise of ``time_input = "total_noise"`` raise
+            ``AttributeError``). A single time is given as a one-element
+            tensor, such as ``torch.tensor(0.5)``. A time per
             position is read only by components that declare it: a process and
             a network list ``"positionwise_time"`` in their ``capabilities``
             (see :func:`dlmkit.protocols.check_capabilities`); the model
