@@ -14,10 +14,14 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.2.3
-([release notes](docs/releases/v0.2.3.md)), which lets the masked-diffusion
+Alpha. The current release is 0.2.4
+([release notes](docs/releases/v0.2.4.md)), which adds the evaluation task
+`HeldOutBatchOneLoss` (a model's own objective on held-out sequences, each
+passed alone; not a likelihood) and writes the model's process,
+parameterization and objective in clear into every evaluation record; 0.2.3
+([release notes](docs/releases/v0.2.3.md)) let the masked-diffusion
 likelihood bound evaluate schedules with `alpha(1) > 0` (the MDLM preset as
-trained) and refuses a Python number given where a time-like tensor is
+trained) and refused a Python number given where a time-like tensor is
 expected with a `TypeError`; 0.2.2
 ([release notes](docs/releases/v0.2.2.md)) added the documentation site, let
 a redefined component class (a re-run notebook cell, a reloaded module)
@@ -113,8 +117,9 @@ models are loaded and removed names of 0.1.3 (its notes list each change);
   a runner that records the metrics with their conditions (sampler, number
   of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
   generative perplexity, entropy, a likelihood bound for masked diffusion
-  (and, with a block size, for block diffusion),
-  the rules for comparing with a published value, sweeps over sampler
+  (and, with a block size, for block diffusion), the model's own objective
+  on held-out sequences, each passed alone (`HeldOutBatchOneLoss`, for any
+  objective; not a likelihood), the rules for comparing with a published value, sweeps over sampler
   settings with the generation budget (NFE) of each, and tasks tied to
   named conventions: 9 x 9 Sudoku as fixed-position infilling, 4 x 4 Sudoku
   and Countdown as zero-shot prompt completion (the d1 convention), and
@@ -138,12 +143,12 @@ ports of published models in [docs/models/](docs/models/index.md).
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.2.3` (or another tag or
+from the Git repository, at a release tag such as `v0.2.4` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.3"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.3"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.4"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.4"
 ```
 
 The required dependencies are torch, transformers, safetensors and
