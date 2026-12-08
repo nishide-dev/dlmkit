@@ -494,8 +494,15 @@ class BoundScheduler:
         self.sampler.check_canvas(model, canvas)
 
     def begin(self) -> Any:
-        """Start a run: check the bound model and return it (the first thing
-        ``set_timesteps`` does)."""
+        """Start a run: check the bound model and return it.
+
+        ``set_timesteps`` calls it before it stores the components of the
+        run.
+
+        Raises:
+            RuntimeError: If the bound model no longer exists.
+            IncompatibleComponentsError: If the sampler's checks fail.
+        """
         model = self.model
         self.check(model)
         return model
