@@ -87,7 +87,7 @@ The NFE–quality trade-off is measured with `sweep_samplers(model, task, {"step
 
 ## Evaluation during training
 
-Status: implemented for Lightning (`EvaluationCallback`, not yet released). A callback for transformers' `Trainer` is planned, not implemented.
+Status: implemented for Lightning (`EvaluationCallback`, not yet released) and for transformers' `Trainer` (`EvaluationTrainerCallback`, not yet released; [below](#with-transformers-trainer)). The two share the schedule, the supported-task contract, the restores, the tripwire and the records; they differ where the frameworks differ (the hook, resuming, logging, the refusals).
 
 `EvaluationCallback(tasks, *, name, every_n_steps, seed, sampler=None, batch_size=32, pad_token_id=None, ema=None, output_dir=None, evaluate_final_step=True, weights_sha256=False)` (in `dlmkit.training`, extra `lightning`) runs tasks with `evaluate` during a `fit` of a `DiffusionLanguageModule`. `tasks` maps labels to tasks; a label and the `name` are letters, digits, `_`, `.` and `-` (not `.` or `..`).
 
@@ -154,6 +154,77 @@ Logging. At every evaluation the metrics go to each of the trainer's loggers as 
 Refused when `fit` sets up: any strategy but Lightning's own `SingleDeviceStrategy` on a CPU or CUDA device (DDP, also with one device, FSDP, DeepSpeed, other single-device strategies), a world size other than 1, a module that is not a `DiffusionLanguageModule` (`TypeError`), manual optimization, an `ema` that is not among the trainer's callbacks or comes after the evaluation callback, and a label shared by two `EvaluationCallback`s (`ValueError`). Two callbacks with one `name` have one state key, which Lightning refuses when the trainer is built (`RuntimeError`). The arguments are checked when the callback is built: no task, a task of neither kind, a generation task without `sampler`, a `sampler` or `pad_token_id` without a generation task, and a `every_n_steps` or `batch_size` that is not a positive integer. The `sampler` is the runner's, which generates for the generation tasks; a task that holds a sampler of its own to define what it estimates (`DiscreteTimeLikelihoodBound`) keeps it.
 
 Outside the scope: several optimizers, evaluation in another process while training goes on, optimizer steps skipped by fp16 loss scaling (not run), and the partial accumulation group at the end of an epoch (not run; a step that advances `global_step` is treated as any other). What was checked is in [Validation](../../validation.md#evaluation-during-training-with-lightning).
+
+### With transformers' `Trainer`
+
+`EvaluationTrainerCallback(tasks, *, name, every_n_steps, seed, sampler=None, batch_size=32, pad_token_id=None, ema=None, output_dir=None, evaluate_final_step=True, weights_sha256=False)` (in `dlmkit.training`, extra `accelerate`, which `Trainer` needs) runs tasks with `evaluate` during `Trainer.train`. The arguments are those of `EvaluationCallback`, with `ema` an `EMATrainerCallback`; the arguments are checked in the same way when the callback is built.
+
+```python extra=accelerate
+import tempfile
+
+from transformers import Trainer, TrainingArguments
+
+from dlmkit.evaluation import HeldOutBatchOneLoss
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import (
+    DiffusionLanguageModelCollator,
+    EMATrainerCallback,
+    EvaluationTrainerCallback,
+    StepSeedCallback,
+)
+
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+held_out = [[5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5, 6]]
+ema = EMATrainerCallback(decay=0.999)
+with tempfile.TemporaryDirectory() as directory:
+    evaluation = EvaluationTrainerCallback(
+        {"heldout": HeldOutBatchOneLoss(held_out, num_replicates=2)},
+        name="main",
+        every_n_steps=2,
+        seed=0,
+        ema=ema,  # evaluate the moving average; list the EMA callback first
+        output_dir=f"{directory}/records",  # records/main/heldout/step-000000002.json
+    )
+    arguments = TrainingArguments(
+        output_dir=f"{directory}/trainer",
+        max_steps=3,
+        per_device_train_batch_size=2,
+        use_cpu=True,
+        report_to=[],
+        save_strategy="no",
+        logging_strategy="no",
+        disable_tqdm=True,
+    )
+    trainer = Trainer(
+        model=model,
+        args=arguments,
+        train_dataset=[{"input_ids": ids} for ids in held_out * 4],
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[StepSeedCallback(), ema, evaluation],
+    )
+    trainer.train()
+    # Steps 2 and 3 (the last, max_steps) were evaluated; the metrics are also
+    # in state.log_history, as "eval/<label>/<metric>" with the step.
+    assert evaluation.latest_step == 3
+    name = "eval/heldout/batch_one_loss_sequence_mean"
+    print([(e["step"], e[name]) for e in trainer.state.log_history if name in e])
+```
+
+The schedule is the same: every multiple of `every_n_steps` and, with `evaluate_final_step`, the step that reaches `TrainingArguments.max_steps` when it is set (a run bounded by `num_train_epochs` alone is not evaluated at its end unless its last step is scheduled; nor is a run that a callback stops early). The evaluation runs in `on_step_end`, which `Trainer` calls only at the end of an optimizer step (not within a gradient-accumulation group), after the optimizer and scheduler steps and before it logs, evaluates and saves the step; it does those after every callback's `on_step_end`, so where the evaluation callback is listed does not change that. `StepSeedCallback` seeds at the start of the step, and the generators that the evaluation changes are restored at its end, so the training draws are the same with and without the callback, with or without `StepSeedCallback`.
+
+Weights and precision. With `ema`, the average is evaluated (rounded to the model's dtype). The `EMATrainerCallback` must be listed before the evaluation callback: its `updated_step` (since this release; the step of its latest update) is compared with the step at the end of every optimizer step, and an `ema` listed after the callback or not among the trainer's callbacks is refused there, at the end of the first step, before any evaluation. Autocast is off and the parameters stay in the dtype they are stored in (float32 under `bf16=True`). Under `bf16` or `fp16`, accelerate replaces the trained model's `forward` with one that runs under autocast, which an outer `autocast(enabled=False)` does not reach; the callback runs the model's original `forward` (which accelerate keeps as `_original_forward`) for the evaluation and puts the replacement back afterwards. The numbers are then those of `evaluate` on the same float32 weights, on the same device, with the model in eval mode and a generator with the same seed, bit for bit, for a deterministic configuration (tested with `bf16=True` on the CPU; `fp16` not run).
+
+The supported-task contract, the restores and the tripwire are those above. The optimizer whose state tensors the tripwire compares is the one `Trainer` passes to its callbacks.
+
+Records are those above, with `framework` `"transformers"`, `framework_version` the transformers version and `precision` `"bf16"`, `"fp16"` or `"fp32"` from `TrainingArguments`; the same refusal of records that a run would contradict applies when training begins. `conditions["model"]["config_sha256"]` changes during a `Trainer` run: when `Trainer` saves a checkpoint, `save_pretrained` sets the configuration's `architectures` and `dtype`, so the records written before the first checkpoint of an attempt have another hash than the later ones, and the first records of a resumed attempt (before it saves) have the hash of an unsaved model, as at the start of the uninterrupted run.
+
+Resuming. The callback keeps nothing in `Trainer`'s checkpoints (`Trainer` restores a callback's state only with `restore_callback_states_from_checkpoint=True`, and then by building a new instance from saved arguments, which the tasks and the sampler cannot be). A run resumed from the checkpoint of step `G` (`trainer.train(resume_from_checkpoint=...)`, also `True` for the latest checkpoint of `output_dir`) runs only the evaluations due after `G`. With `output_dir`, it reads its records of the latest step at or before `G` when training begins and raises `ValueError` if their `every_n_steps`, `seed` or set of labels differ from the callback's; without such a record (no `output_dir`, none written yet, a checkpoint saved before the callback was added), nothing is checked, and the records then cover only the evaluations due after `G`. The tasks themselves, the sampler, `ema` and the precision are not checked. `Trainer` saves the checkpoint of a step after the evaluation of that step, so when `G` was due and records are written, the record of `G` was written before the checkpoint of `G`; a record that is missing nonetheless (removed, or written to another `output_dir`) is not detected by the resumed run. `Trainer` restores `state.log_history` from the checkpoint, so the evaluation entries of steps up to `G` come back and those of the steps after it that an earlier attempt ran are gone; the resumed run adds its own. A resumed run with `ema` is refused (`ValueError`, by the evaluation callback or by `EMATrainerCallback`, whichever begins first): the average is not in `Trainer`'s checkpoints, so there is no average to evaluate after `G`. Evaluate the average of a resumed run by not resuming, or evaluate the training weights.
+
+Logging. At every evaluation, `{"eval/<label>/<metric>": value, ..., "step": global_step}` is appended to `trainer.state.log_history`, whatever `logging_steps` is, before `Trainer` logs that step; the entries are kept in each checkpoint's `trainer_state.json` (values that are not finite as `Infinity` and `NaN`). One line goes to the Python logger `dlmkit.training` at INFO. The evaluation entry at step `k` evaluates the weights after `k` optimizer updates (the average with `ema`). The step axis differs from Lightning's: `Trainer` logs after incrementing its step, and with `logging_steps=1` its `loss` entry at step `k` is the mean loss of the micro-batches of the `k`-th update, computed in training mode with the weights after `k - 1` updates. So at one step, the `loss` entry and the evaluation entry are one update apart (with `logging_steps` larger than 1, the `loss` entry averages the updates since the previous one). The entries do not go through `on_log`, so the `report_to` integrations (W&B, TensorBoard and others) and callbacks that read `on_log` do not receive them, and `metric_for_best_model`, `load_best_model_at_end` and `EarlyStoppingCallback`, which read the metrics of `Trainer.evaluate`, cannot use them.
+
+Refused when training begins (`ValueError`): more than one process or a parallel mode other than `NOT_PARALLEL` (a `torch.distributed` launch, `DataParallel` over several GPUs, DeepSpeed, FSDP), an accelerate distributed type other than `NO`, a device other than a CPU or a CUDA device, a resumed run with `ema`, and two `EvaluationTrainerCallback`s of one run with the same `name` or a label in common (callbacks do not see each other; they meet through the run's `TrainerState`). transformers itself logs a warning, not an error, when it is given two callbacks of one class. Outside the scope as for Lightning, and the average of `EMATrainerCallback` across a resume (not saved). What was checked is in [Validation](../../validation.md#evaluation-during-training-with-transformers-trainer).
 
 ## Scorer
 
