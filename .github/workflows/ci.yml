@@ -45,7 +45,19 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           require-checksums: true
-          # The runner keeps uv's own cache between runs.
+          # The runner keeps uv's own cache between runs, in a directory of
+          # its own: setup-uv exports it as UV_CACHE_DIR for the later steps.
+          # uv hard-links the installed files to the cache's files. When the
+          # runners shared one cache on the network file system, uv sometimes
+          # failed with "No such file or directory" although the cached file
+          # was there; each failure coincided with the other runner removing
+          # its previous environment (checkout cleans the working tree), whose
+          # files were links to the same cached files. With one cache per
+          # runner, no two runners' environments share a file, which removes
+          # that overlap, and each runner runs one job at a time.
+          # The directory is named after the runner, so each runner's name
+          # must be distinct and usable as a single path component.
+          cache-local-path: ~/.cache/uv-ci/${{ runner.name }}
           enable-cache: false
 
       # The extras too, so that their tests (tests/extras) run.
@@ -137,6 +149,8 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           require-checksums: true
+          # The runner's own cache, as in `check`.
+          cache-local-path: ~/.cache/uv-ci/${{ runner.name }}
           enable-cache: false
 
       # Only the dependency group docs: the API reference is read from the
