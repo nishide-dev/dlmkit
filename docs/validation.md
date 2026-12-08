@@ -233,6 +233,20 @@ By hand on one GPU, not in CI:
 - One 4-bit LoRA training step (forward, backward, AdamW) on each Instruct port: LLaDA-8B-Instruct (loss 14.2448, peak GPU memory 6.45 GiB) and Dream-v0-Instruct-7B (loss 12.7133, 6.31 GiB), all gradients finite.
 - The effect of computing ELF's projection and head in bfloat16 on the tokens chosen by the unembedding (`experiments/elf_bf16_unembedding.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json); summary in [Dtypes](concepts/rules.md#dtypes)).
 
+### The Diffusers bridge
+
+The tests (`tests/extras/diffusers/`, small random models on the CPU, nothing downloaded) check:
+
+- that one class of scheduler written in the test as a researcher would write it (ancestral sampling that draws from the top-k) gives, under the generic loop, bit for bit the same tokens as the paired sampler that owns its loop, and that the same object, wrapped, gives the same tokens in an unmodified `LLaDA2Pipeline` (three seeds);
+- that it runs with several blocks and prompts without leaving masks;
+- that the built-in step forms (masked ancestral sampling with MDLM and LLaDA, confidence unmasking, `LLaDASampler` at temperature 0.5) give the same tokens as their samplers under the same conditions;
+- that no run changes the state of the global generator, and that disturbing it gives the same result (random numbers come only from the generator passed in);
+- that the rejections above (a `model_state` that changes tokens, a `model_state` that adds other inputs, a `step` that changes prompt or revealed tokens, each non-default pipeline option, stopping at EOS, a step form that does not take the number of steps, a DDIM with the corrector set) are rejected, and that the pipeline's default options pass.
+
+### The lm-evaluation-harness exit
+
+**Tests** (`tests/extras/lm-eval/`). A small random LLaDA and a word-level tokenizer built in the test are used. The harness runs two tasks defined in the test (JSON Lines written to `tmp_path` and read with the harness's `json` loader; generation and multiple choice) without network access. The tests check the content of the record, and that each method agrees with the result of passing the same requests directly to the sampler or the bound function it uses, with a generator of the same seed (left-padded batches, empty contexts, trailing whitespace in the context, splitting with a small BPE tokenizer that merges across the boundary, truncation, the rejections including the cache, and not using the global generator).
+
 ## Validation by use
 
 Each comparison below had its target, its tolerance or band and its criterion written down and committed before its main runs; for the QLoRA comparison, this was after an exploratory timing and reload probe, which informed the step count and the zero tolerance of the reload check. The bands and verdicts were not changed after the results. Notes added after registration are marked as such. Every run used one GPU locally, not CI, and one training seed per configuration unless stated. The runs used code from before the renames of 0.1.2 (all or part of them) and have not been repeated since.
