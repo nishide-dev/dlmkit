@@ -372,6 +372,10 @@ def test_a_users_task_is_registered_and_run() -> None:
     )
     assert result.metrics == {"first": 4.0}  # rows start at 0, 4, 8
     assert result.conditions["sampler"]["class"].endswith(".Uniform")
+    # Not registered: no configuration, the exception's type, and no repr.
+    assert result.conditions["sampler"]["config"] is None
+    assert result.conditions["sampler"]["unavailable"] == "ComponentConfigError"
+    assert set(result.conditions["sampler"]) == {"class", "config", "unavailable"}
     assert result.conditions["task"]["name"] == "test_echo"
 
 

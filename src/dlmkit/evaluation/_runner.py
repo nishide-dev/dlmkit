@@ -58,8 +58,12 @@ class EvaluationResult:
               where the examples come from (``provenance()``: a Hub
               dataset's repository, revision, split and columns, or the
               SHA-256 of in-memory examples, and their number).
-            - ``sampler`` (generation tasks): the sampler's registered
-              configuration, or its class and ``repr``; ``nfe`` and
+            - ``sampler`` (generation tasks): ``{"class": ..., "config":
+              ...}``, the sampler's qualified class name and registry
+              configuration, or ``{"class": ..., "config": None,
+              "unavailable": ...}`` with the exception's type name when the
+              configuration cannot be written (an unregistered sampler; no
+              ``repr`` is recorded); ``nfe`` and
               ``nfe_per_batch``, the model calls, ``examples_per_batch``,
               and ``nfe_per_example``, the mean over the examples of the
               calls of their batch (the generation budget per example; a
@@ -138,14 +142,31 @@ def _qualified(cls: type) -> str:
     return f"{cls.__module__}.{cls.__qualname__}"
 
 
-def _sampler_config(sampler: object) -> dict[str, Any]:
-    from dlmkit.registry import ComponentConfigError, to_config
+def _described(component: object) -> dict[str, Any]:
+    """A component (a sampler, or a part of the model) for a record: its
+    qualified class name and its registry configuration.
 
+    Whatever goes wrong while writing the configuration is recorded, not
+    raised: the configuration is then ``None`` and ``unavailable`` names the
+    exception's type (``"ComponentConfigError"`` for an unregistered or
+    redefined class). Neither the exception's message nor the component's
+    ``repr`` is recorded: a default ``repr`` holds a memory address, which
+    would make two records of the same run differ, and a custom one may hold
+    paths or large text.
+    """
+    from dlmkit.registry import to_config
+
+    record: dict[str, Any] = {"class": _qualified(type(component))}
     try:
-        return {"config": to_config(sampler)}
-    except ComponentConfigError:
-        # Not a registered component: its class and representation only.
-        return {"class": _qualified(type(sampler)), "repr": repr(sampler)}
+        record["config"] = to_config(component)
+    except Exception as error:  # any failure is recorded, not raised
+        record["config"] = None
+        record["unavailable"] = type(error).__name__
+    return record
+
+
+def _sampler_config(sampler: object) -> dict[str, Any]:
+    return _described(sampler)
 
 
 _COMPONENTS = ("process", "parameterization", "objective")
@@ -154,30 +175,16 @@ _COMPONENTS = ("process", "parameterization", "objective")
 
 def _component(model: object, name: str) -> dict[str, Any] | None:
     """The live component ``name`` (not the configuration it was built from:
-    what ran), as its class and registry configuration; ``None`` when the
-    model has no such attribute.
-
-    Whatever goes wrong while reading it is recorded, not raised, so that a
-    component no task uses cannot stop an evaluation: the configuration is
-    then ``None`` and ``unavailable`` names the exception's type (never its
-    message, nor the component's ``repr``, which may hold a memory address,
-    a path or large text).
-    """
-    from dlmkit.registry import to_config
-
+    what ran), as :func:`_described` writes it; ``None`` when the model has
+    no such attribute. A failure to read the attribute is recorded too, so
+    that a component no task uses cannot stop an evaluation."""
     try:
         component = getattr(model, name, None)
     except Exception as error:  # any failure is recorded, not raised
         return {"class": None, "config": None, "unavailable": type(error).__name__}
     if component is None:
         return None
-    record: dict[str, Any] = {"class": _qualified(type(component))}
-    try:
-        record["config"] = to_config(component)
-    except Exception as error:  # any failure is recorded, not raised
-        record["config"] = None
-        record["unavailable"] = type(error).__name__
-    return record
+    return _described(component)
 
 
 def _dtypes(tensors: Any) -> dict[str, int]:

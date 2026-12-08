@@ -28,7 +28,11 @@ from dlmkit.evaluation._records import (
     to_json_value,
     weights_sha256,
 )
-from dlmkit.evaluation._runner import EvaluationResult, model_identity
+from dlmkit.evaluation._runner import (
+    EvaluationResult,
+    _sampler_config,
+    model_identity,
+)
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.objectives import MDLMObjective, Objective
@@ -285,6 +289,82 @@ class _RaisingModel(torch.nn.Module):
 def test_a_component_attribute_that_raises_is_recorded() -> None:
     record = model_identity(_RaisingModel())["components"]["objective"]
     assert record == {"class": None, "config": None, "unavailable": "RuntimeError"}
+
+
+class _RaisingSampler:
+    """A sampler whose configuration raises when it is written."""
+
+    def __repr__(self) -> str:
+        return "a secret path /somewhere/private"
+
+    def sample(self, model: object, **kwargs: Any) -> SamplerOutput:
+        raise AssertionError("not called")
+
+
+def test_the_sampler_entry_has_the_shape_of_the_components() -> None:
+    registered = _sampler_config(MaskedAncestralSampler(LinearTimeGrid(2)))
+    assert registered["class"] == "dlmkit.samplers.masked.MaskedAncestralSampler"
+    assert registered["config"]["type"] == "masked_ancestral"
+    assert "unavailable" not in registered
+    unregistered = _sampler_config(_RaisingSampler())
+    assert unregistered == {
+        "class": f"{__name__}._RaisingSampler",
+        "config": None,
+        "unavailable": "ComponentConfigError",
+    }
+    assert "secret" not in json.dumps(unregistered)
+
+
+_SAMPLER_SCRIPT = """
+import json, torch
+from dlmkit.evaluation import GenerationTask, TaskScores, evaluate, register_task
+from dlmkit.evaluation import GenerationRequest
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import SamplerOutput
+
+class Plain:
+    def sample(self, model, *, batch_size=None, seq_len=None, **kw):
+        tokens = torch.ones(batch_size, seq_len, dtype=torch.long)
+        return SamplerOutput(tokens=tokens, nfe=1)
+
+@register_task("records_test_plain")
+class Plain1(GenerationTask):
+    def examples(self):
+        return [{"i": 0}]
+    def request(self, example):
+        return GenerationRequest(seq_len=4)
+    def score(self, examples, tokens):
+        return TaskScores(per_example=[{"x": 1.0} for _ in examples])
+
+torch.manual_seed(0)
+model = DiffusionLanguageModel(mdlm_config(vocab_size=11, hidden_size=16,
+    num_layers=1, num_heads=2, cond_dim=8))
+result = evaluate(model, Plain1(), sampler=Plain(), generator=torch.Generator())
+record = result.to_dict()
+del record["conditions"]["environment"]
+print(json.dumps(record, sort_keys=True))
+"""
+
+
+def test_a_record_with_an_unregistered_sampler_is_reproducible() -> None:
+    """No memory address enters a record made with an unregistered sampler:
+    two processes give byte-identical records (apart from the versions)."""
+    runs = [
+        subprocess.run(
+            [sys.executable, "-c", _SAMPLER_SCRIPT],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for _ in range(2)
+    ]
+    assert runs[0] == runs[1]
+    assert "0x" not in runs[0] and "object at" not in runs[0]
+    assert json.loads(runs[0])["conditions"]["sampler"] == {
+        "class": "__main__.Plain",
+        "config": None,
+        "unavailable": "ComponentConfigError",
+    }
 
 
 _IDENTITY_SCRIPT = """
