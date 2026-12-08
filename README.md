@@ -14,11 +14,15 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.2.2
-([release notes](docs/releases/v0.2.2.md)), which adds the documentation
-site, lets a redefined component class (a re-run notebook cell, a reloaded
-module) replace its registration, makes three helpers for component authors
-public and removes `convert_legacy_state_dict`; 0.2.1
+Alpha. The current release is 0.2.3
+([release notes](docs/releases/v0.2.3.md)), which lets the masked-diffusion
+likelihood bound evaluate schedules with `alpha(1) > 0` (the MDLM preset as
+trained) and refuses a Python number given where a time-like tensor is
+expected with a `TypeError`; 0.2.2
+([release notes](docs/releases/v0.2.2.md)) added the documentation site, let
+a redefined component class (a re-run notebook cell, a reloaded module)
+replace its registration, made three helpers for component authors public
+and removed `convert_legacy_state_dict`; 0.2.1
 ([release notes](docs/releases/v0.2.1.md)) added `model.generate` and let the
 LLaDA and Dream ports take a structured attention mask and position ids; 0.2.0 ([release notes](docs/releases/v0.2.0.md)) added the state fields
 and capabilities that structured methods need, and block diffusion (BD3-LMs);
@@ -134,12 +138,12 @@ ports of published models in [docs/models/](docs/models/index.md).
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.2.2` (or another tag or
+from the Git repository, at a release tag such as `v0.2.3` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.2"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.2"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.3"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.3"
 ```
 
 The required dependencies are torch, transformers, safetensors and
