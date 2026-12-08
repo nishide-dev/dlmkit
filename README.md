@@ -817,11 +817,25 @@ docstrings, with the settings in `zensical.toml` and the dependency group
 `docs`. `zensical serve` previews it at http://localhost:8000 and rebuilds it
 on changes; `zensical build` writes the static site to `site/` and fails on
 broken links, missing anchors and API references that do not resolve (strict
-mode). CI builds it for every pull request and publishes it from `main`.
+mode). Strict mode does not see Markdown that renders wrongly without breaking
+a link, so `scripts/check_site_html.py` then reads the pages of a fresh
+`zensical build --clean` (it does not notice a stale `site/`) and fails on a
+line shown as text that starts with a list marker or a code fence, and on a page
+whose numbers of code blocks and headings differ from its source's. Text meant
+to start a line with a marker is reported too; each finding says what to do (put
+it in a code span or rephrase it). The source counter understands ATX headings
+and fences of backticks or tildes, also in list items, but not fences in
+blockquotes, setext headings, raw HTML headings or indented code blocks; the
+documents avoid these, and a test refuses the first three (a setext heading
+inside a blockquote is not detected at all). On the API reference
+pages, whose headings and code blocks come from the docstrings, only the text is
+checked. CI builds and checks the site for every pull request and publishes it
+from `main`.
 
 ```bash
 uv run --only-group docs zensical serve
 uv run --only-group docs zensical build --clean
+uv run --only-group docs python scripts/check_site_html.py
 ```
 
 The CI job `deploy` publishes the site only from the run of the commit that is

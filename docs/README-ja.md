@@ -603,11 +603,12 @@ extra を要るテストは `tests/extras/<名前>` にあり、そのライブ�
 
 `bash scripts/check_wheel.sh` は、wheel を作り、extra なしで新しい環境に入れて import する(別の Python は `--python 3.15`、必須の依存の下限は `--lowest`)。
 
-文書のサイト(https://nishide-dev.github.io/dlmkit/)は、`docs/` の文書と docstring から [Zensical](https://zensical.org/) で作る。設定は `zensical.toml`、依存は依存のグループ `docs` にある。`zensical serve` は http://localhost:8000 でサイトを表示し、変更のたびに作り直す。`zensical build` は静的なサイトを `site/` に書き、リンク切れ、無いアンカー、解決できない API の参照があれば失敗する(strict モード)。CI はすべての PR でサイトを作り、`main` から公開する。
+文書のサイト(https://nishide-dev.github.io/dlmkit/)は、`docs/` の文書と docstring から [Zensical](https://zensical.org/) で作る。設定は `zensical.toml`、依存は依存のグループ `docs` にある。`zensical serve` は http://localhost:8000 でサイトを表示し、変更のたびに作り直す。`zensical build` は静的なサイトを `site/` に書き、リンク切れ、無いアンカー、解決できない API の参照があれば失敗する(strict モード)。strict モードは、リンクを壊さずに誤って表示される Markdown を見逃すので、その後に `scripts/check_site_html.py` が、新しく `zensical build --clean` で作ったページを読み(古い `site/` には気づかない)、リストの記号かコードフェンスで始まる行が文字として表示されていれば、またコードブロックと見出しの数が元の文書と違うページがあれば失敗する。意図して記号で始めた文の行も報告する。報告はそれぞれ直し方(コードスパンに入れるか、言い換える)を示す。元の文書を数える処理は、ATX の見出しと、バッククォートかチルダのフェンス(リストの項目の中のものも)を読むが、引用の中のフェンス、setext の見出し、HTML で書いた見出し、字下げのコードブロックは読まない。文書はこれらを使わず、初めの3つはテストが拒む(引用の中の setext の見出しは、どこでも検出しない)。API リファレンスのページは、見出しとコードブロックが docstring から生じるので、文字だけを確かめる。CI はすべての PR でサイトを作って確かめ、`main` から公開する。
 
 ```bash
 uv run --only-group docs zensical serve
 uv run --only-group docs zensical build --clean
+uv run --only-group docs python scripts/check_site_html.py
 ```
 
 CI のジョブ `deploy` は、ジョブが始まった時に `main` の先頭であるコミットの実行からだけサイトを公開する。古いコミットの実行は何も公開しない。先頭の実行が失敗したか取り消された(または `main` の先頭を読めなかった)ときは、その実行をやり直すまで、サイトは古いコミットのままになる。やり直しは GitHub か `gh` で行う。失敗した実行は失敗したジョブをやり直し(`gh run rerun <実行の id> --failed`)、取り消された実行は実行の全体をやり直す(`gh run rerun <実行の id>`)。

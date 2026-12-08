@@ -107,7 +107,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 
 - `.github/workflows/ci.yml` は、セルフホストのランナー(ラベル `dlmkit-ci`)で動く。GitHub ホストのランナーは使えない。ジョブは3つある。
   - `check`(下記)。
-  - `docs`: すべての実行で `uv run --locked --only-group docs zensical build --clean --strict` を動かし、mkdocstrings と griffe の警告も失敗にする。`main` への push ではサイトを Pages の成果物として上げる。
+  - `docs`: すべての実行で `uv run --locked --only-group docs zensical build --clean --strict` を動かし、mkdocstrings と griffe の警告も失敗にする。ビルドの後に `scripts/check_site_html.py` が作ったページを読み、文字として表示されたコードフェンスやリストの記号と、コードブロックと見出しの数が元の文書と違うページを失敗にする。`main` への push ではサイトを Pages の成果物として上げる。
   - `deploy`: `main` への push でだけ、`check` と `docs` の両方が通ったときに、`docs` の成果物を GitHub Pages に公開する。権限は `contents: read`、`pages: write`、`id-token: write` だけ。デプロイは1つずつ動き、待っているものは置き換えられずに並ぶ(待てるのは100件まで)。実行のコミットが `main` の先頭でなければ、何も公開せずに成功する。
 
   PR の実行は、同じ PR の新しい push で取り消される。`main` の実行は、互いに取り消しも置き換えもしない。先頭のコミットの実行が失敗したときは、それをやり直すまでサイトは古いままになる(手順は README の Development)。
