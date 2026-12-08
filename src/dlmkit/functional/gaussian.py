@@ -58,8 +58,8 @@ def gaussian_corrupt(
 
     Args:
         x0: Clean states, ``[B, ...]``.
-        alpha: Scale of the data, ``[B]`` (one per row) or ``[B, L]`` (one
-            per position).
+        alpha: Scale of the data, a tensor, ``[B]`` (one per row) or ``[B,
+            L]`` (one per position); a Python number raises ``TypeError``.
         sigma: Standard deviation of the noise, of the shape of ``alpha``.
         generator: Random number generator.
 
@@ -138,8 +138,10 @@ def gaussian_posterior(
         ``(mean, std)``: ``mean`` shaped like ``xt``, ``std`` ``[B, 1, ..., 1]``.
 
     Raises:
+        TypeError: If a schedule value is not a tensor (a Python number
+            included).
         ValueError: If a schedule value is not one per row (``[B]`` or a
-            single value); a time per position is not taken.
+            single value, one element); a time per position is not taken.
     """
     _, read = read_times(
         {

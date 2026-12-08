@@ -48,7 +48,8 @@ def resample_tokens(
         Corrupted tokens ``x_t``, ``[B, L]`` long, on the device of ``x0``.
 
     Raises:
-        TypeError: If ``vocab_size`` is a ``bool`` or not an integer.
+        TypeError: If ``vocab_size`` is a ``bool`` or not an integer, or
+            ``keep_prob`` is not a tensor (a Python number included).
         ValueError: If ``vocab_size`` is below 2, or ``keep_prob`` has
             another shape.
     """

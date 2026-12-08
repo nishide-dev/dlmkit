@@ -15,6 +15,7 @@ Changes on `main` since DLMKit 0.2.2 that no release contains yet. At the next r
 ## Fixed
 
 - On the documentation site, list items that followed an indented paragraph inside a list item were shown as one paragraph with their markers as text (in "Block diffusion", "Likelihood bound" and "Benchmarks"); they render as lists again. CI now also reads the built pages and fails on a code fence or a list marker shown as text, and on a page whose numbers of code blocks and headings differ from its source's.
+- A Python number passed where a time-like tensor is expected (the `keep_prob` of `mask_tokens` and `resample_tokens`, the `unmask_prob` of `ancestral_step`, the schedule values of `gaussian_corrupt` and `gaussian_posterior`, the `t` of the `corrupt` of `MaskedDiffusion`, `UniformDiffusion` and `GaussianDiffusion`) raised `AttributeError: 'float' object has no attribute 'shape'`; it now raises `TypeError` naming the argument, before any random number is drawn. The docstring of `mask_tokens` said its probability may be "a single value", which meant a one-element tensor; it now says so. `mdlm_weight` and `unmask_probability` still take Python numbers. Calls with tensors give the same results and draw the same random numbers as before.
 
 ## Compatibility
 

@@ -482,6 +482,65 @@ def test_python_numbers_are_single_values_kept_as_they_are() -> None:
     assert masked.mdlm_weight(torch.tensor(0.5), -0.2).shape == ()
 
 
+def _tensor_only_calls() -> dict[str, tuple[str, Callable[[torch.Generator], Any]]]:
+    """Each function that takes its time-like arguments as tensors only, called
+    with one of them as a Python number: ``(argument, call)``."""
+    x0 = _tokens(3, 5)
+    xt = _masked(3, 5)
+    row = torch.full((3,), 0.5)
+    states = torch.randn(3, 5, 2, generator=torch.Generator().manual_seed(4))
+    log_probs = torch.randn(3, 5, V, generator=torch.Generator().manual_seed(6))
+    interpolating_schedule = LogLinearInterpolatingSchedule(eps=0.0)
+    processes = {
+        "MaskedDiffusion.corrupt": (MaskedDiffusion(interpolating_schedule, MASK), x0),
+        "UniformDiffusion.corrupt": (UniformDiffusion(interpolating_schedule, V), x0),
+        "GaussianDiffusion.corrupt": (
+            GaussianDiffusion(CosineGaussianSchedule()),
+            states,
+        ),
+    }
+    process_calls = {
+        name: ("t", lambda g, p=process, d=data: p.corrupt(d, 0.5, generator=g))  # ty: ignore[invalid-argument-type] - a Python number, refused
+        for name, (process, data) in processes.items()
+    }
+    return process_calls | {
+        "mask_tokens": (
+            "keep_prob",
+            lambda g: masked.mask_tokens(x0, 0.5, MASK, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+        ),
+        "resample_tokens": (
+            "keep_prob",
+            lambda g: uniform.resample_tokens(x0, 0.5, V, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+        ),
+        "gaussian_corrupt": (
+            "sigma",
+            lambda g: gaussian.gaussian_corrupt(states, row, 0.5, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+        ),
+        "gaussian_posterior": (
+            "alpha_t",
+            lambda g: gaussian.gaussian_posterior(states, states, row, row, 0.5, row),  # ty: ignore[invalid-argument-type] - a Python number, refused
+        ),
+        "ancestral_step": (
+            "unmask_prob",
+            lambda g: masked.ancestral_step(log_probs, xt, 0.5, MASK, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+        ),
+    }
+
+
+@pytest.mark.parametrize("function", list(_tensor_only_calls()))
+def test_python_numbers_are_refused_where_only_tensors_are_taken(
+    function: str,
+) -> None:
+    # A single value is a one-element tensor; a Python number is refused with
+    # a TypeError naming the argument, before any random number is drawn.
+    name, call = _tensor_only_calls()[function]
+    g = torch.Generator().manual_seed(9)
+    before = g.get_state()
+    with pytest.raises(TypeError, match=rf"^{name} must be a tensor.*got float$"):
+        call(g)
+    assert torch.equal(g.get_state(), before)
+
+
 # --- parameterizations, the state, predict -----------------------------------------
 
 
