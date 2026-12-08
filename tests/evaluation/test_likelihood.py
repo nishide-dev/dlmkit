@@ -474,11 +474,7 @@ class Sine(InterpolatingSchedule):
     ("schedule", "message"),
     [
         (Scaled(0.9), r"alpha\(0\) = 0\.9"),
-        (LogLinearInterpolatingSchedule(eps=1e-3), r"alpha\(1\) = 0\.001"),
-        (
-            LogLinearInterpolatingSchedule(eps=1e-13),
-            r"alpha\(1\) = 1\.0003\d*e-13, not exactly 0",
-        ),
+        (Scaled(1.1), r"alpha\(0\) = 1\.1"),
     ],
 )
 def test_schedules_outside_the_assumptions_are_refused(
@@ -490,7 +486,15 @@ def test_schedules_outside_the_assumptions_are_refused(
         check_masked_bound(model)
 
 
-@pytest.mark.parametrize("schedule", [Relabelled(eps=0.0), Sine()])
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        Relabelled(eps=0.0),
+        Sine(),
+        LogLinearInterpolatingSchedule(eps=1e-3),
+        LogLinearInterpolatingSchedule(eps=1e-13),
+    ],
+)
 def test_conforming_schedules_of_any_class_are_accepted(
     schedule: InterpolatingSchedule,
 ) -> None:
@@ -558,14 +562,6 @@ def test_the_estimator_converges_under_another_schedule() -> None:
     )
     assert abs(bound.nelbo - math.log(2) / 2) < tolerance
     assert tolerance < 0.02
-
-
-def test_the_mdlm_preset_is_refused_and_can_be_swapped() -> None:
-    model = _tiny()  # alpha(1) = 1e-3
-    with pytest.raises(IncompatibleComponentsError, match=r"alpha\(1\)"):
-        check_masked_bound(model)
-    model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(0.0), 8))
-    check_masked_bound(model)
 
 
 @pytest.mark.parametrize("graph", ["absorbing", "uniform"])
@@ -788,5 +784,6 @@ def test_the_task_names_a_truncated_estimate_apart() -> None:
         "truncated_nelbo_standard_error",
         "truncated_bits_per_token",
         "target_tokens",
+        "alpha_one",
     }
     assert set(result.per_example[0]) == {"truncated_nelbo", "target_tokens"}

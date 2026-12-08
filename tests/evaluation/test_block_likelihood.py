@@ -31,7 +31,7 @@ from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.registry import register
-from dlmkit.schedules import LogLinearInterpolatingSchedule
+from dlmkit.schedules import InterpolatingSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
 
 V = 3  # clean tokens 0, 1, 2; the mask is 3
@@ -699,9 +699,20 @@ def test_blocks_smaller_than_the_sequence_need_a_block_objective() -> None:
     )
 
 
+@register("test_block_bound_half_start")
+class _HalfStart(InterpolatingSchedule):
+    """``alpha(t) = (1 - t) / 2``: ``alpha(0) = 1/2``, outside the bound."""
+
+    def alpha(self, t: Tensor) -> Tensor:
+        return (1 - t) / 2
+
+    def alpha_prime(self, t: Tensor) -> Tensor:
+        return torch.full_like(t, -0.5)
+
+
 def test_the_earlier_checks_still_come_first() -> None:
     model = _model(block_size=4)
-    model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), WMASK))
+    model.swap(process=MaskedDiffusion(_HalfStart(), WMASK))
     _refused(model, _tokens(), IncompatibleComponentsError, "alpha", block_size=4)
 
 
@@ -829,8 +840,10 @@ def test_without_a_block_size_any_context_is_accepted() -> None:
 
 
 def test_the_default_task_records_what_it_recorded_before_block_sizes() -> None:
-    # A task without block_size records exactly what the release before block
-    # sizes recorded: these values were produced by that code on this call.
+    # A task without block_size records what the release before block sizes
+    # recorded (these values were produced by that code on this call), with
+    # two additions since: the estimand among the arguments and alpha_one
+    # among the metrics.
     from tests.evaluation.test_likelihood import P0 as PLAIN
     from tests.evaluation.test_likelihood import ExactPosterior
 
@@ -841,6 +854,14 @@ def test_the_default_task_records_what_it_recorded_before_block_sizes() -> None:
     record = result.to_dict()
     assert record["conditions"]["task"] == {
         "arguments": {
+            "estimand": {
+                "generative_model": "all-mask start at t = 1, continuous-time "
+                "ancestral reverse process of the model's schedule",
+                "variational_process": "the forward process conditioned on every "
+                "position masked at t = 1",
+                "time": "continuous",
+                "network_time": "the model's own time t",
+            },
             "num_replicates": 4,
             "num_time_samples": 2,
             "pad_token_id": 0,
@@ -866,6 +887,7 @@ def test_the_default_task_records_what_it_recorded_before_block_sizes() -> None:
         "task",
     ]
     assert record["metrics"] == {
+        "alpha_one": 0.0,
         "bits_per_token": 0.699800481761533,
         "nelbo": 0.485064730887498,
         "nelbo_standard_error": 0.185580996326503,
