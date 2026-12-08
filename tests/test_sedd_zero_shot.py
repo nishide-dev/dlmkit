@@ -204,3 +204,48 @@ def test_the_precision_subset_is_fixed_by_its_seed(run: ModuleType) -> None:
     assert run.subset_indices(5, None, seed=1) == [0, 1, 2, 3, 4]
     with pytest.raises(ValueError):
         run.subset_indices(5, 6, seed=1)
+
+
+@pytest.fixture(scope="module")
+def detokenize() -> Any:
+    path = SCRIPT.with_name("detokenize.py")
+    spec = importlib.util.spec_from_file_location("sedd_zero_shot_detokenize", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.wikitext_detokenize
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("a 3 @-@ year deal", "a 3-year deal"),
+        ("1 @,@ 000 men", "1,000 men"),
+        ("3 @.@ 5 km", "3.5 km"),
+        ("end . Next , then : so ; yes ! no ? ok", "end. Next, then: so; yes! no? ok"),
+        ("the ( big ) [ red ] { box }", "the (big) [red] {box}"),
+        ('he said " hello there " to', 'he said "hello there" to'),
+        ("the dogs ' bones", "the dogs' bones"),
+        ("John 's car", "John's car"),
+        (" = = = = Deep = = = = \n", " ==== Deep ====\n"),
+        (" = = Heading = = \n", " == Heading ==\n"),
+        ("it was 20 ° C", "it was 20°C"),
+        ("in N cases", "in 1 cases"),
+        ("", ""),
+    ],
+)
+def test_the_wikitext_rules(detokenize: Any, line: str, expected: str) -> None:
+    assert detokenize(line) == expected
+
+
+def test_the_rules_apply_in_order(detokenize: Any) -> None:
+    # "= = = =" must be joined before "= =", or it would become "== ==".
+    assert detokenize("= = = =") == "===="
+    # "s '" becomes "s'" first; the quote rule then pairs that apostrophe
+    # with the next one and removes the spaces inside the pair.
+    assert detokenize("its ' x ' y") == "its'x' y"
+
+
+def test_the_registered_detokenizer_is_the_wikitext_rules(run: ModuleType) -> None:
+    assert run.CONFIG["data"]["detokenizer"] == "wikitext"
+    assert run.DETOKENIZERS["wikitext"](" @-@ ") == "-"

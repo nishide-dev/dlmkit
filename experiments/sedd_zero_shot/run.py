@@ -60,7 +60,24 @@ CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
 OUT = ROOT / "outputs" / "sedd_zero_shot"
 RECORDS = OUT / "records"
 EVALUATION_PLANS = ("control-gpt2", "pair-fp32", "pair-bf16", "primary")
+
+
+def _load_detokenizer() -> Callable[[str], str]:
+    """``wikitext_detokenize`` of the sibling module (the scripts are run
+    from the repository root, not imported as a package)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "sedd_zero_shot_detokenize", Path(__file__).with_name("detokenize.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.wikitext_detokenize
+
+
 DETOKENIZERS: dict[str, Callable[[str], str]] = {
+    "wikitext": _load_detokenizer(),
     # Only for dry runs: no detokenization at all.
     "none": lambda line: line,
 }

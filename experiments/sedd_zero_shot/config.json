@@ -30,7 +30,8 @@
     "sequence_length": 1024,
     "shards": 8,
     "lines_per_batch": 1000,
-    "grouping_note": "inferred from the publisher's preprocessing (a batched map with num_proc=8 and the default batch size): each of 8 contiguous shards is grouped in batches of 1,000 lines, each batch joined and cut into rows, each batch's remainder dropped"
+    "grouping_note": "inferred from the publisher's preprocessing (a batched map with num_proc=8 and the default batch size): each of 8 contiguous shards is grouped in batches of 1,000 lines, each batch joined and cut into rows, each batch's remainder dropped",
+    "detokenizer": "wikitext"
   },
   "estimator": {
     "t_min": 0.001,
