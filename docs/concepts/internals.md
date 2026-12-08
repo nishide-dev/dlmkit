@@ -30,6 +30,14 @@ These were checked with transformers 5.18.0 (torch 2.7.0) and 5.26.0 (torch 2.15
 
 Keeping the network a standalone `PreTrainedModel` is also the fallback for when the composed form becomes untenable: one can move to a form that saves only the network and holds the components separately.
 
+## `model.generate` and transformers
+
+These notes concern [`model.generate`](samplers.md#modelgenerate).
+
+`dlmkit.samplers` is imported inside `generate`, so that the model module has no import-time dependency on the samplers (the samplers depend on the model's parts, the processes and parameterizations). This is about the module structure only: `dlmkit.models` loads the samplers anyway, since the presets build their default samplers.
+
+How transformers treats the method (checked on the locked transformers 5.26.0 and in the source of the lower bound 5.18.0): `PreTrainedModel` defines no `generate` and no longer inherits `GenerationMixin`, and `PreTrainedModel.can_generate()` looks only at `GenerationMixin` among the bases and at `prepare_inputs_for_generation`, not at `generate`. So the model stays non-generative for transformers: `can_generate()` is False, no warning is logged, the model has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`. The one place found (in both versions) that looks for the name is `Trainer` with FSDP, which registers `model.generate` as an FSDP forward method (so that the sharded parameters are gathered when it is called); it has no other effect.
+
 ## Agreement with the recorded reference outputs
 
 Status: agreement checked for the networks, the representations and the composed models (since 0.1.0). Agreement checked for the samplers too (since 0.1.0). Agreement checked for the evaluation metrics, the scorer, the comparison rules and the packing rules too (since 0.1.0; [Evaluation](evaluation/index.md)). The ports of published models and agreement with the publishers' networks are in [Ports of published models](../models/index.md) and the model pages under it (["Agreement with the publishers' networks"](../models/llada-and-dream.md#agreement-with-the-publishers-networks) for LLaDA and Dream)
