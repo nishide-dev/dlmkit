@@ -49,7 +49,7 @@ Tokenizers and chat templates are transformers' own, used as they are; DLMKit ad
 
 - LLaDA's mask token (126336) is in the vocabulary as `<|mdm_mask|>`, but it is not the tokenizer's `mask_token`; it is referred to by `mask_token_id` in the configuration.
 - The mask token of Dream and DiffuCoder is `<|mask|>` (151666), which is the tokenizer's `mask_token`.
-- The `pad_token` of the DiffuCoder Instruct and cpGRPO tokenizers is `<|dlm_pad|>` (151667), and left-padded batches are padded with it (the attention mask is passed, so the value of the padding token does not affect the output).
+- The `pad_token` of the DiffuCoder Instruct and cpGRPO tokenizers is `<|dlm_pad|>` (151667), and left-padded batches are padded with it (the attention mask is passed, so the value of the padding token does not affect the output). These two tokenizers also make `<|im_end|>` a special token.
 - LLaDA-8B-Base's tokenizer has the Instruct template, but does not register `<|start_header_id|>`, `<|end_header_id|>` and `<|eot_id|>`, which the template uses, as special tokens (Base is not trained to follow instructions, so it is usually given text as it is).
 
 ## Reading a publisher's checkpoint with `from_pretrained`

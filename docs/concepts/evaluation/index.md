@@ -6,13 +6,7 @@ Status: implemented (first released in 0.1.0; later additions are noted where th
 
 DLMKit's evaluation is centred on its own "task" type. It does not follow the types of the evaluation tools for autoregressive language models (`lm-evaluation-harness` and others), because diffusion language models have evaluations that those cannot express: infilling with fixed positions (Sudoku and others), making the generation settings (sampler, number of steps) part of the evaluation's conditions, the trade-off between the number of model calls (NFE) and quality, and metrics specific to diffusion language models, such as generative perplexity under a fixed scorer, entropy and likelihood bounds. `lm-evaluation-harness` is treated as one optional destination (an exit) ([The lm-evaluation-harness exit (extra `lm-eval`)](../integrations.md#the-lm-evaluation-harness-exit-extra-lm-eval)).
 
-Every public name is imported from `dlmkit.evaluation`, and only from there. The modules inside the package, `tasks/` and `metrics/` included, are internal organisation, not places for public imports (`tasks` and `metrics` are visible as attributes of `dlmkit.evaluation` after modules inside them have been imported, but they are not public API and may change without notice). The layout is as follows.
-
-- Directly under the package: the running machinery (the task type and registry `_tasks.py`, the runner `_runner.py`, `_records.py`, which turns records into JSON values, and the sweep `_sweep.py`), and the comparison rules (`_comparison.py`, and `_student_t.py`, the quantiles of the t distribution, which only it uses).
-- `tasks/`: the built-in tasks, one per file (`sudoku.py`, `sudoku_4x4.py`, `countdown.py`, `humaneval.py`, `unconditional.py`, `masked_likelihood.py`). The common base of the two tasks solved from prompts (`prompted.py`) is also here, because it depends on the task type, only tasks use it, and the running machinery does not know it.
-- `metrics/`: metrics and scorers (`perplexity.py`, `entropy.py`, `words.py`, the likelihood bound `likelihood.py`, the scorer pins `pins.py`, loading `scorer.py`, text scoring `scoring.py`).
-
-The direction of dependence is `tasks/` → `metrics/` and the machinery, and within the machinery `_sweep.py` → `_runner.py` → `_tasks.py` → `_records.py`; `metrics/` imports neither the tasks nor the machinery. The `__init__.py` of `tasks/` and of `metrics/` imports nothing. When the registered name of a built-in task is first looked up (`task_class`, `make_task`), or its class or function is first accessed from `dlmkit.evaluation`, only that task's module is imported and the task is registered (the modules of the other tasks are not imported).
+Every public name is imported from `dlmkit.evaluation`, and only from there. The modules inside the package, `tasks/` and `metrics/` included, are internal organisation, not places for public imports (`tasks` and `metrics` are visible as attributes of `dlmkit.evaluation` after modules inside them have been imported, but they are not public API and may change without notice). The internal layout is described in [Design notes](../internals.md#layout-of-dlmkitevaluation).
 
 ## Tasks
 
@@ -22,8 +16,6 @@ A task (`Task`) decides where the examples come from (`examples()`: a Hub datase
 - Model-scoring tasks (`ModelScoringTask`): the task scores the examples directly with the model and a generator (`score_with_model(model, examples, *, generator) -> TaskScores`). No sampler is used. For evaluations, such as likelihood, that evaluate given sequences with the model.
 
 Both return per-example metrics and counts that are summed across batches (`TaskScores.totals`), and `aggregate` combines them (by default, the mean of the per-example metrics). `config()` writes the arguments to the record, and `provenance()` the origin of the examples (by default, the number of examples and the SHA-256 of their canonical JSON).
-
-To add a third kind, put a base class derived from `Task` (with its own `kind` and the abstract methods that kind implements) in `src/dlmkit/evaluation/_tasks.py`, and add one branch for that kind to `evaluate`. Widen the registry (`register_task`) to accept that base class too. The contracts of the two existing kinds do not change.
 
 Tasks are registered by name (`@register_task("name")`, `task_class`, `make_task(name, **arguments)`, `registered_tasks()`). Tasks do not use the component registry ([Registry](../registry.md)), because they have arguments that are not JSON values, such as sequences of examples and scorers (models with weights). The registration contract is the same as the component registry's (["Registration contract"](../registry.md#registration-contract-components-and-tasks)). User tasks can be looked up after the module that registers them has been imported.
 
@@ -88,8 +80,4 @@ The GPT-2 Large weights are not included in DLMKit and not distributed. The test
 
 ## Agreement with the recorded reference outputs
 
-The [recorded reference outputs](../../validation.md#agreement-with-recorded-reference-outputs) include the metrics, the scorer, the comparison rules and the packing rules, run on fixed inputs in the reference's pinned environment (`tests/golden/evaluation/`; `tests/golden/README.md` says how they were made). The comparison follows the golden rules ([Agreement with the recorded reference outputs](../internals.md#agreement-with-the-recorded-reference-outputs)).
-
-The scores under a small random GPT-2-shaped scorer (with a byte-level tokenizer; its three files are also in the test data) (ids, negative log-likelihoods, target marks, sums, counts, lengths, truncation), the perplexities, the entropies and the intervals matched bit for bit, and the t quantiles and word shares (Python float64 computations) and the verdict labels matched exactly.
-
-The scores under the pinned GPT-2 Large matched bit for bit with local files (the test marked `scorer_weights`; pass the directory of the three files in `DLMKIT_SCORER_WEIGHTS`). CI downloads nothing, so it skips this test.
+The metrics, the scorer and the comparison rules agree with the [recorded reference outputs](../../validation.md#agreement-with-recorded-reference-outputs) on fixed inputs in the reference's pinned environment, under a small random scorer (bit for bit, and exactly for the t quantiles, the word shares and the verdict labels), the packing rules give the same sequences and counts, and the scores under the pinned GPT-2 Large match bit for bit with local files (CI skips that test).

@@ -1,6 +1,6 @@
 # Design notes
 
-These notes are for maintainers and contributors: the places where DLMKit relies on undocumented behaviour of transformers, and how its outputs are checked against recorded reference outputs.
+These notes are for maintainers and contributors: the places where DLMKit relies on undocumented behaviour of transformers, how transformers treats `model.generate`, how the LLaDA and Dream step functions were written, how the publishers' files compare for the models that share a network and for Nemotron-Labs-Diffusion, how its outputs are checked against recorded reference outputs, and the layout of `dlmkit.evaluation`.
 
 ## Dependence on transformers internals
 
@@ -30,6 +30,48 @@ These were checked with transformers 5.18.0 (torch 2.7.0) and 5.26.0 (torch 2.15
 
 Keeping the network a standalone `PreTrainedModel` is also the fallback for when the composed form becomes untenable: one can move to a form that saves only the network and holds the components separately.
 
+## `model.generate` and transformers
+
+These notes concern [`model.generate`](samplers.md#modelgenerate).
+
+`dlmkit.samplers` is imported inside `generate`, so that the model module has no import-time dependency on the samplers (the samplers depend on the model's parts, the processes and parameterizations). This is about the module structure only: `dlmkit.models` loads the samplers anyway, since the presets build their default samplers.
+
+How transformers treats the method (checked on the locked transformers 5.26.0 and in the source of the lower bound 5.18.0): `PreTrainedModel` defines no `generate` and no longer inherits `GenerationMixin`, and `PreTrainedModel.can_generate()` looks only at `GenerationMixin` among the bases and at `prepare_inputs_for_generation`, not at `generate`. So the model stays non-generative for transformers: `can_generate()` is False, no warning is logged, the model has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`. The one place found (in both versions) that looks for the name is `Trainer` with FSDP, which registers `model.generate` as an FSDP forward method (so that the sharded parameters are gathered when it is called); it has no other effect.
+
+## How the LLaDA and Dream step functions were written
+
+This concerns the samplers of [Generation](../models/llada-and-dream.md#generation).
+
+**How they were written.** The step functions (`dlmkit.functional.remasking`) were implemented in DLMKit's own way after reading the routines, writing out their behaviour, and writing that specification (what is computed, and the tie and edge rules that decide the tokens) in each function's docstring. For example, the nucleus filtering maps a keep-mask, built in DLMKit's own form from the sorted cumulative probabilities, back with the inverse permutation, and the selection of positions is expressed with masks of the writable positions and torch functions. Only the numerical operations that decide the output's bits, and their order, were made the same as the routines' (softmax in the logits' dtype, the float64 Gumbel formula, the order of temperature, top-p, top-k and softmax, how the cumulative sum is taken, per-row `topk`, the normalisation and validation of `Categorical`, the order of the random draws), and comments say so at those places.
+
+## Published models that share a network: the file comparison
+
+LLaDA 1.5 and DiffuCoder use the network of an existing port as it is ([Published models that share a network](../models/index.md#published-models-that-share-a-network)). The following was checked on 4 December 2026, at the fixed revision of each repository, with the Hub API (the git blob id of each file) and a comparison of the downloaded files.
+
+| Published model | Network code | `config.json` | Generation routine | Tokenizer |
+|---|---|---|---|---|
+| `GSAI-ML/LLaDA-1.5` | `modeling_llada.py` is the same blob as LLaDA-8B-Instruct's. `configuration_llada.py` differs only in the final newline | The same blob as Instruct's | Not in the repository. The model card says to use LLaDA-8B-Instruct's `generate.py` (GitHub's `ML-GSAI/LLaDA-1.5` has only a README and images) | `tokenizer_config.json` and `special_tokens_map.json` are the same blobs as Instruct's. `tokenizer.json` has the same content as JSON (only 1 byte of formatting differs) |
+| `apple/DiffuCoder-7B-Base`, `-Instruct`, `-cpGRPO` | `modeling_dream.py` and `configuration_dream.py` are the same blobs as Dream's | Differs from Dream-v0-Instruct-7B only in fields the conversion ignores (no `_name_or_path`, `transformers_version`, `torch_dtype: float16` for Base, `use_cache: false` for Instruct) | `generation_utils.py` differs from Dream's in three places (below) | The same `DreamTokenizer` as Dream (readable with `Qwen2Tokenizer`). The template moved to `chat_template.jinja`, and its content is the same as Dream's template. Instruct and cpGRPO add the padding token `<|dlm_pad|>` (151667), and made `<|im_end|>` a special token |
+
+DiffuCoder's `generation_utils.py` differs from Dream's in three places:
+
+- `DreamGenerationConfig.validate` takes an argument `strict` (to follow the calling convention of newer transformers; it does not change generation);
+- one blank line;
+- `_sample` fixes the end of the time grid at `1e-12` without reading `eps` from the configuration. This changes the probability of revealing (`"origin"`) and the number revealed (the confidence algorithms) at every step.
+
+## Nemotron-Labs-Diffusion: network correspondence
+
+The port of [Nemotron-Labs-Diffusion (network only)](../models/nemotron-labs-diffusion.md) against the publisher's network. The differences, and why each of them does not affect the numbers:
+
+| Item | Publisher | Port (the core `Ministral3Model`) |
+|---|---|---|
+| Names | `encoder.*`, `diffusion_head.weight` | `model.*`, `lm_head.weight` (the two regular expressions of `NEMOTRON_DIFFUSION_KEY_MAPPING`; the inner names are the same) |
+| Attention in the diffusion mode | Passes `attn_mask=None, is_causal=False` to SDPA | Without a mask, transformers' bidirectional mask is `None`, and SDPA's `is_causal` comes from the configuration's `is_causal` (False) (the table in [Dependence on transformers internals](#dependence-on-transformers-internals)). The call is the same |
+| Attention in the AR mode | transformers' causal mask (`None` without padding, with SDPA's `is_causal=True`) | The same as the default of the core `Ministral3ForCausalLM` |
+| RoPE (YaRN) | transformers' `ROPE_INIT_FUNCTIONS["yarn"]`. sin/cos come from a matrix product of `inv_freq` and the positions (inner dimension 1) | The same table (with transformers 5.0.0 and 5.26.0, `inv_freq` was checked to have the same values for the six published configurations). sin/cos come from an elementwise product, which gives the same values as a matrix product with inner dimension 1 (checked by the agreement) |
+| Query scaling (Llama 4) | Computed from `cache_position` | Computed from `position_ids`. Below position 16384 both only multiply by 1. Agreement on longer inputs is not verified |
+| Padding | The diffusion mode discards `attention_mask` | Padding keys are masked, and positions are counted from the first valid token of each row (the same idea as Dream). The publisher has no counterpart, and there is no reference |
+
 ## Agreement with the recorded reference outputs
 
 Status: agreement checked for the networks, the representations and the composed models (since 0.1.0). Agreement checked for the samplers too (since 0.1.0). Agreement checked for the evaluation metrics, the scorer, the comparison rules and the packing rules too (since 0.1.0; [Evaluation](evaluation/index.md)). The ports of published models and agreement with the publishers' networks are in [Ports of published models](../models/index.md) and the model pages under it (["Agreement with the publishers' networks"](../models/llada-and-dream.md#agreement-with-the-publishers-networks) for LLaDA and Dream)
@@ -39,3 +81,15 @@ For MDLM, SEDD, uniform diffusion, Gaussian embedding diffusion and ELF, [record
 - For 0.1.0, for all 12 configurations of small models, the networks' raw outputs, the predictions, the representations, and the losses and metrics matched bit for bit. For the four published weights (mdlm-owt, sedd-small, sedd-noeos-owt, ELF-B), the network outputs and the predictions also matched bit for bit.
 - For every sampler recorded on the 12 configurations of small models (41 combinations), the tokens, the NFE, the call times, the final states of continuous methods and the generator afterwards matched bit for bit in both the loop form and the step form. The 41 combinations the reference rejected were rejected at the start of sampling.
 - Short samples from the published weights also matched bit for bit locally.
+
+## Layout of `dlmkit.evaluation`
+
+The layout of `dlmkit.evaluation` ([Evaluation](evaluation/index.md)) is as follows.
+
+- Directly under the package: the running machinery (the task type and registry `_tasks.py`, the runner `_runner.py`, `_records.py`, which turns records into JSON values, and the sweep `_sweep.py`), and the comparison rules (`_comparison.py`, and `_student_t.py`, the quantiles of the t distribution, which only it uses).
+- `tasks/`: the built-in tasks, one per file (`sudoku.py`, `sudoku_4x4.py`, `countdown.py`, `humaneval.py`, `unconditional.py`, `masked_likelihood.py`). The common base of the two tasks solved from prompts (`prompted.py`) is also here, because it depends on the task type, only tasks use it, and the running machinery does not know it.
+- `metrics/`: metrics and scorers (`perplexity.py`, `entropy.py`, `words.py`, the likelihood bound `likelihood.py`, the scorer pins `pins.py`, loading `scorer.py`, text scoring `scoring.py`).
+
+The direction of dependence is `tasks/` → `metrics/` and the machinery, and within the machinery `_sweep.py` → `_runner.py` → `_tasks.py` → `_records.py`; `metrics/` imports neither the tasks nor the machinery. The `__init__.py` of `tasks/` and of `metrics/` imports nothing. When the registered name of a built-in task is first looked up (`task_class`, `make_task`), or its class or function is first accessed from `dlmkit.evaluation`, only that task's module is imported and the task is registered (the modules of the other tasks are not imported).
+
+To add a third kind of task ([Tasks](evaluation/index.md#tasks)), put a base class derived from `Task` (with its own `kind` and the abstract methods that kind implements) in `src/dlmkit/evaluation/_tasks.py`, and add one branch for that kind to `evaluate`. Widen the registry (`register_task`) to accept that base class too. The contracts of the two existing kinds do not change.
