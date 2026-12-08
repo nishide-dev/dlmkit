@@ -1298,3 +1298,42 @@ def test_a_time_whose_alpha_rounds_to_one_raises_with_the_remedy(
             num_time_samples=1,
             generator=torch.Generator().manual_seed(0),
         )
+
+
+def test_near_eps_one_alpha_rounds_to_one_at_small_times_and_t_min_avoids_it() -> None:
+    # alpha(t) = 1 - (1 - eps) t rounds to 1 in float64 below about
+    # 2^-54 / (1 - eps): 5.6e-5 at eps = 1 - 1e-12. With one stratum over
+    # (0, 1], each row's time falls below it with probability about 5.6e-5;
+    # among 2^17 rows the seeded draw meets such a time before any model
+    # call, and the generator is not restored.
+    eps = 1 - 1e-12
+    schedule = LogLinearInterpolatingSchedule(eps=eps)
+    threshold = 2.0**-54 / (1 - eps)
+    below = torch.tensor([0.9 * threshold], dtype=torch.float64)
+    above = torch.tensor([1.1 * threshold], dtype=torch.float64)
+    assert float(schedule.alpha(below)[0]) == 1.0
+    assert float(schedule.alpha(above)[0]) < 1.0
+    model = ScoreModel(True, eps)
+    ids = torch.tensor([(0, 1)] * 2**17)
+    generator = torch.Generator().manual_seed(0)
+    state = generator.get_state()
+    with pytest.raises(
+        ValueError, match=r"rounds to 1 in float64.*another seed.*raise t_min"
+    ):
+        score_entropy_nelbo(
+            model, ids, num_time_samples=1, num_replicates=1, generator=generator
+        )
+    assert model.calls == []
+    assert not torch.equal(generator.get_state(), state)
+    # A t_min above the threshold avoids it, and the result is named as a
+    # truncated estimate.
+    bound = score_entropy_nelbo(
+        model,
+        ids[:4],
+        num_time_samples=1,
+        num_replicates=1,
+        generator=torch.Generator().manual_seed(0),
+        t_min=1e-4,
+    )
+    assert bound.truncated
+    assert "truncated_score_entropy_nelbo" in bound.to_dict()

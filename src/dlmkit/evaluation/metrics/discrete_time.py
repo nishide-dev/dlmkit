@@ -678,8 +678,13 @@ def discrete_time_nelbo(
         TypeError: For counts that are not integers, or tokens that are not
             ``torch.long``.
 
-    Every check of the model, the sampler, the counts and the inputs is made
-    before any random number is drawn or the model is called. The model is put
+    Every check of the model's components and the sampler
+    (:func:`check_discrete_time_bound`, whose probe of the prior uses a fresh
+    generator), the counts and the inputs is made before any random number
+    is drawn from ``generator`` or the model is called. The checks that need
+    a prediction (a missing ``log_probs``, a prior that does not match the
+    family, the support rules) and the rounding check of a step KL can only
+    raise later, after draws and model calls. The model is put
     in eval mode without gradients and its modes are restored afterwards, as
     the sampler does.
     """

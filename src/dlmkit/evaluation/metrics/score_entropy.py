@@ -152,9 +152,12 @@ class ScoreEntropyBound:
 
     @property
     def perplexity_bound(self) -> float:
-        """``exp(value)`` (``t_min = 0`` only): an upper bound on the chain's
-        perplexity of the targets in expectation over the estimate's draws
-        only through Jensen's inequality; ``inf`` on overflow."""
+        """``exp(value)`` (``t_min = 0`` only); ``inf`` on overflow. For the
+        ideal estimator (exact arithmetic), whose expectation is the bound,
+        Jensen's inequality makes it an upper bound on the chain's perplexity
+        of the targets in expectation over the draws; for the
+        finite-precision implementation this is not established (see
+        :func:`score_entropy_nelbo`)."""
         self._bound("perplexity_bound")
         return perplexity(self.value)
 
@@ -430,9 +433,11 @@ def score_entropy_nelbo(
     unbiased: its expectation is the bound above. The implementation is a
     finite-precision approximation of it: each time is rounded to float32
     before the schedule and the model see it, and ``x_t`` is drawn with
-    float64 uniforms. For a score that varies smoothly in ``t`` the effect on
-    the expectation is at rounding level; for an unrestricted time-dependent
-    score it is not controlled. The finite-state tests use smooth stand-ins.
+    float64 uniforms. The size of the effect of this rounding on the
+    expectation is not quantified: no bound on it is derived. The tests,
+    whose stand-ins vary slowly in ``t``, show no effect at their
+    tolerances (truncated estimates within Chebyshev tolerances of about 3%
+    and 6% of the exact values).
 
     Heavy tail and infinite values. The ideal estimator's variance is not
     finite in general: under absorbing
@@ -451,10 +456,25 @@ def score_entropy_nelbo(
     estimator: a bounded score alone does not make it finite, and
     finiteness depends on the integrability of the full expected path-KL
     integrand near ``t = 0`` (``docs/discrete-diffusion.md``, 6.10 and
-    6.11). A draw whose ``alpha(t)`` rounds to 1 in float64 (a time below
-    about ``1e-16``) raises ``ValueError``, saying so and that re-running
-    with another seed is the remedy; its probability is of the order of
-    ``K * B * R * 1e-16`` per call.
+    6.11).
+
+    Times where ``alpha(t)`` rounds to 1. The score entropy is computed for
+    ``alpha(t) < 1``; a drawn time at which the schedule's float64
+    ``alpha(t)`` is 1 raises ``ValueError``. The threshold depends on the
+    schedule: for ``alpha(t) = 1 - (1 - eps) t`` it is about ``2^-54 / (1 -
+    eps)`` (``5.6e-17`` for ``eps = 1e-3``, ``5.6e-5`` for ``eps = 1 -
+    1e-12``), up to the float32 rounding of the time. With ``t_min`` above
+    it no draw is affected. Otherwise, while it lies in the lowest stratum,
+    each draw there falls below it with probability about ``K (t* - t_min)
+    / (1 - t_min)`` for the threshold ``t*``, so a call fails with
+    probability about ``B R K (t* - t_min) / (1 - t_min)`` when that is
+    small. The remedies, in order: when the threshold is tiny, run again
+    with another seed; otherwise raise ``t_min`` above it (the result is then
+    a truncated estimate, named as such), or use a schedule for which
+    ``alpha(t) < 1`` is representable over the range. The generator is not
+    restored on this failure: the offsets of the current replicate, and the
+    draws of the earlier replicates and of the earlier strata of the current
+    one, have been drawn, and the model has been called for those strata.
 
     Cut-off. With ``t_min > 0`` the times are drawn on ``(t_min, 1]`` and the
     diffusion term estimates ``int_{t_min}^1``; the result is then not an
@@ -486,8 +506,14 @@ def score_entropy_nelbo(
         TypeError: For counts that are not integers, or tokens that are not
             ``torch.long``.
 
-    Every check of the model, the counts and the inputs is made before any
-    random number is drawn or the model is called. The model is put in eval
+    The checks of the model's components (:func:`check_score_entropy_bound`,
+    whose probe of the prior uses a fresh generator), the counts and the
+    inputs are made before any random number is drawn from ``generator`` or
+    the model is called. The checks that need a prediction (a missing
+    ``log_score``, a prior that does not match the family, a NaN or ``+inf``
+    in the score where it is read) and the refusal of a time whose
+    ``alpha(t)`` rounds to 1 can only raise later, after draws and model
+    calls. The model is put in eval
     mode without gradients and its modes are restored afterwards, as the
     samplers do.
     """
@@ -524,10 +550,13 @@ def score_entropy_nelbo(
         alpha = schedule.alpha(t64)
         if not bool((alpha < 1).all()):
             raise ValueError(
-                f"a drawn time, {float(t.min())!r}, is so small that alpha(t) "
-                "rounds to 1 in float64, where the score entropy is not computed; "
-                "such a draw has a probability of the order of 1e-16 per row, "
-                "stratum and replicate. Run again with another seed"
+                f"a drawn time, {float(t.min())!r}, is below the time at which "
+                "alpha(t) of the model's schedule rounds to 1 in float64 (about "
+                "2^-54 / (1 - eps) for the log-linear schedule), where the score "
+                "entropy is not computed. If that threshold is tiny, run again "
+                "with another seed; otherwise raise t_min above it (the result is "
+                "then a truncated estimate, named as such) or use a schedule for "
+                "which alpha(t) < 1 is representable over the range"
             )
         rest = schedule.one_minus_alpha(t64)
         change = (
