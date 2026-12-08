@@ -14,10 +14,18 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.2.4
-([release notes](docs/releases/v0.2.4.md)), which adds the evaluation task
+Alpha. The current release is 0.2.5
+([release notes](docs/releases/v0.2.5.md)), which adds evaluation on a
+schedule during training (`EvaluationCallback` for Lightning,
+`EvaluationTrainerCallback` for transformers' `Trainer`), a likelihood bound
+of the finite-step chain of a sampler for masked and uniform diffusion
+(`DiscreteTimeLikelihoodBound`), and an opt-in random assignment of the time
+strata to the rows of a batch (`permute_strata`), and makes the masked
+perplexity bound `inf` instead of raising `OverflowError` for very large
+estimates; 0.2.4
+([release notes](docs/releases/v0.2.4.md)) added the evaluation task
 `HeldOutBatchOneLoss` (a model's own objective on held-out sequences, each
-passed alone; not a likelihood) and writes the model's process,
+passed alone; not a likelihood) and wrote the model's process,
 parameterization and objective in clear into every evaluation record; 0.2.3
 ([release notes](docs/releases/v0.2.3.md)) let the masked-diffusion
 likelihood bound evaluate schedules with `alpha(1) > 0` (the MDLM preset as
@@ -111,13 +119,19 @@ models are loaded and removed names of 0.1.3 (its notes list each change);
 - Training with transformers' `Trainer` (no subclass; extra `accelerate`) and
   the Lightning module `dlmkit.training.DiffusionLanguageModule` (extra
   `lightning`), whose steps draw from seeds derived from the run's seed, the
-  step and the process; LoRA through the PEFT API; `device_map` offloading
-  and quantized loading (torchao, bitsandbytes) through transformers.
+  step and the process; evaluation tasks on a schedule of optimizer steps
+  during training with either (`EvaluationCallback` for the Lightning module,
+  `EvaluationTrainerCallback` for `Trainer`), with a record per evaluation;
+  LoRA through
+  the PEFT API; `device_map` offloading and quantized loading (torchao,
+  bitsandbytes) through transformers.
 - Evaluation (`dlmkit.evaluation`): DLMKit's own tasks (registered by name),
   a runner that records the metrics with their conditions (sampler, number
   of model calls, seed, model, versions), the pinned GPT-2 Large scorer for
   generative perplexity, entropy, a likelihood bound for masked diffusion
-  (and, with a block size, for block diffusion), the model's own objective
+  (and, with a block size, for block diffusion), a likelihood bound of the
+  finite-step chain of a sampler for masked and uniform diffusion
+  (`DiscreteTimeLikelihoodBound`), the model's own objective
   on held-out sequences, each passed alone (`HeldOutBatchOneLoss`, for any
   objective; not a likelihood), the rules for comparing with a published value, sweeps over sampler
   settings with the generation budget (NFE) of each, and tasks tied to
@@ -143,12 +157,12 @@ ports of published models in [docs/models/](docs/models/index.md).
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.2.4` (or another tag or
+from the Git repository, at a release tag such as `v0.2.5` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.4"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.4"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.5"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.5"
 ```
 
 The required dependencies are torch, transformers, safetensors and

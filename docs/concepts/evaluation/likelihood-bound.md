@@ -49,7 +49,7 @@ The estimator is tested, on stand-in models and a small DDiT, against exact valu
 
 ## The discrete-time bound of a sampler's chain
 
-Status: implemented (not yet released)
+Status: implemented (since 0.2.5)
 
 `discrete_time_nelbo(model, input_ids, *, sampler, target_mask=None, num_step_samples=None, num_replicates=4, generator) -> DiscreteTimeBound` estimates, by Monte Carlo, the discrete-time negative ELBO of the chain that `sampler`, an `InterpolatingAncestralSampler`, defines with the model's predictions (section 5.5 of [discrete-diffusion.md](../../discrete-diffusion.md#55-the-bound-of-a-samplers-chain)). `check_discrete_time_bound(model, sampler)` makes its checks. The task `DiscreteTimeLikelihoodBound(sequences, *, sampler, target_masks=None, num_step_samples=None, num_replicates=4)` (registered as `discrete_time_likelihood_bound`) runs it through `evaluate`.
 
