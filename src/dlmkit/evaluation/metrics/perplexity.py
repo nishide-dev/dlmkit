@@ -1,5 +1,6 @@
 """Perplexity from per-position negative log-likelihoods."""
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -12,6 +13,16 @@ if TYPE_CHECKING:
     from dlmkit.evaluation.metrics.scoring import ScoredTexts
 
 _REDUCTIONS = ("tokens", "samples")
+
+
+def perplexity(value: float) -> float:
+    """``exp(value)``, or ``inf`` where the result overflows a float
+    (``math.exp`` raises ``OverflowError`` there); ``inf`` and ``nan`` pass
+    through as ``math.exp`` gives them."""
+    try:
+        return math.exp(value)
+    except OverflowError:
+        return math.inf
 
 
 def perplexity_from_nll(nll: Tensor, mask: Tensor, reduction: str) -> Tensor:

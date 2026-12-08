@@ -15,6 +15,10 @@ Changes on `main` since DLMKit 0.2.4 that no release contains yet. At the next r
 
 - **The descriptive strings of `HeldOutBatchOneLoss`'s record.** `definitions["summation"]` called the summation exact (`math.fsum`); when a partial sum overflows, the terms are halved first, which can lose a subnormal residual, and it now says so. `definitions["seeds"]` said that replicate `r` of every example does not depend on the number of replicates; it now says that the seed of replicate `r` does not, and that its value is the same with deterministic model execution and all randomness drawn from the generators the task supplies. This is what the task's docstring and the page "Evaluation" already said. No computation changed.
 
+## Fixed
+
+- `LikelihoodBound.perplexity_bound` (and so `LikelihoodBound.to_dict()`) and the metric `perplexity_bound` of `MaskedLikelihoodBound` raised `OverflowError` for a finite NELBO estimate above about 709.78 nats per token, where `exp` overflows a float; they now give `inf` there, as `DiscreteTimeBound.perplexity_bound` and `discrete_time_perplexity_bound` already did. `inf` and `nan` estimates still give `inf` and `nan`, and every other value is unchanged.
+
 ## Compatibility
 
 - Records written by `HeldOutBatchOneLoss` have other text in `conditions["task"]["arguments"]["definitions"]` (`summation` and `seeds`) than records written by 0.2.4; the metrics, the per-example values and the seeds are the same. A comparison of records that includes the task's arguments sees the difference.

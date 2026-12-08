@@ -14,6 +14,7 @@ from torch import Tensor
 from dlmkit.evaluation import (
     LikelihoodBound,
     MaskedLikelihoodBound,
+    TaskScores,
     UnconditionalGeneration,
     check_masked_bound,
     evaluate,
@@ -671,6 +672,58 @@ def test_one_replicate_has_no_standard_error() -> None:
     assert math.isfinite(result.metrics["nelbo"])
     assert math.isnan(result.metrics["nelbo_standard_error"])
     assert json.loads(result.to_json())["metrics"]["nelbo_standard_error"] == "nan"
+
+
+# math.exp overflows a float above about 709.78: the first two values give a
+# finite perplexity, the others do not.
+_OVERFLOW_CASES = [
+    (709.5, math.exp(709.5)),
+    (709.78, math.exp(709.78)),
+    (709.79, math.inf),
+    (1e6, math.inf),
+    (math.inf, math.inf),
+    (math.nan, math.nan),
+]
+
+
+def _bound_with_value(value: float) -> LikelihoodBound:
+    return LikelihoodBound(
+        value=value,
+        standard_error=math.nan,
+        replicates=torch.tensor([value], dtype=torch.float64),
+        sequence_nll=torch.tensor([[value]], dtype=torch.float64),
+        per_sequence=torch.tensor([value], dtype=torch.float64),
+        tokens_per_sequence=torch.tensor([1]),
+        num_tokens=1,
+        num_time_samples=1,
+        t_min=0.0,
+    )
+
+
+def _same_float(actual: float, expected: float) -> bool:
+    return actual == expected or (math.isnan(actual) and math.isnan(expected))
+
+
+@pytest.mark.parametrize(("value", "expected"), _OVERFLOW_CASES)
+def test_the_perplexity_bound_is_inf_where_exp_overflows(
+    value: float, expected: float
+) -> None:
+    bound = _bound_with_value(value)
+    assert _same_float(bound.perplexity_bound, expected)
+    assert _same_float(bound.to_dict()["perplexity_bound"], expected)
+
+
+@pytest.mark.parametrize(("value", "expected"), _OVERFLOW_CASES)
+def test_the_tasks_perplexity_bound_is_inf_where_exp_overflows(
+    value: float, expected: float
+) -> None:
+    task = MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=1, num_replicates=1)
+    scores = TaskScores(
+        per_example=[{}],
+        totals={"target_tokens": 1.0, "nll_sum/0": value, "alpha_one": 0.0},
+    )
+    metrics = task.aggregate([scores])
+    assert _same_float(metrics["perplexity_bound"], expected)
 
 
 def test_a_device_other_than_the_generators_is_refused() -> None:

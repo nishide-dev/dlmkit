@@ -1679,7 +1679,7 @@ def test_the_derived_scores_continuous_bound_of_uniform_diffusion_diverges() -> 
 
 
 def test_the_perplexity_bound_is_inf_only_where_exp_overflows() -> None:
-    from dlmkit.evaluation.metrics.discrete_time import perplexity
+    from dlmkit.evaluation.metrics.perplexity import perplexity
 
     assert perplexity(709.5) == math.exp(709.5)
     assert math.isfinite(perplexity(709.7))

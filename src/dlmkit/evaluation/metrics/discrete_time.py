@@ -10,6 +10,7 @@ import torch
 from torch import Tensor, nn
 
 from dlmkit._family import check_prior_log_probs
+from dlmkit.evaluation.metrics.perplexity import perplexity
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import (
     _log_pi,
@@ -88,16 +89,6 @@ def _standard_error(replicates: Tensor) -> float:
     if replicates.numel() < 2:
         return math.nan
     return float(replicates.std().item()) / math.sqrt(replicates.numel())
-
-
-def perplexity(value: float) -> float:
-    """``exp(value)``, or ``inf`` where the result overflows a float
-    (``math.exp`` raises ``OverflowError`` there); ``inf`` and ``nan`` pass
-    through as ``math.exp`` gives them."""
-    try:
-        return math.exp(value)
-    except OverflowError:
-        return math.inf
 
 
 @dataclass(frozen=True)

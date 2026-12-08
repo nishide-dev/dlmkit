@@ -8,6 +8,7 @@ from typing import Protocol, cast
 import torch
 from torch import Tensor, nn
 
+from dlmkit.evaluation.metrics.perplexity import perplexity
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_ids, block_masked_nll
 from dlmkit.functional.masked import (
@@ -135,9 +136,9 @@ class LikelihoodBound:
     @property
     def perplexity_bound(self) -> float:
         """``exp(nelbo)``: an upper bound on the perplexity, in expectation
-        (``t_min = 0`` only)."""
+        (``t_min = 0`` only); ``inf`` on overflow."""
         self._bound("perplexity_bound")
-        return math.exp(self.value)
+        return perplexity(self.value)
 
     def to_dict(self) -> dict[str, float | int]:
         """The scalars, for an evaluation record. With ``t_min > 0`` the
