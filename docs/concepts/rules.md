@@ -12,7 +12,7 @@ Components hold no constants that assume float32. The dtype boundaries between c
 
 ELF's input projection, prefix positions (time and guidance embeddings) and two heads are computed with autocast disabled, and their results are made float32 (the places the reference computation keeps in float32). Layers are always called as modules (never bypassed with `F.linear` or by reading the weights directly), so hooks fire, and they take effect when PEFT adapters or offloading mechanisms wrap a layer. Therefore, with bf16 parameters these products are also computed in bf16, and their results are made float32. The representation's embedding and ELF's unembedding are also called as modules (when the whole table is needed, as for the rounding logits, the embedding is called with the ids of all tokens). With float32 parameters, the computation agrees bit for bit with the recorded reference outputs.
 
-Within a measurement on the decoding path with ELF-B and a small random ELF, computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself ([Validation](../validation.md#elfs-projections-and-heads-in-bfloat16)).
+Within a measurement on the decoding path with ELF-B (115 positions) and a small random ELF (256 positions), computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself ([Validation](../validation.md#elfs-projections-and-heads-in-bfloat16)).
 
 For the DDiT, Transformer and ELF networks, and for the composed MDLM, SEDD (absorbing and uniform), Gaussian embedding and ELF models, the forward pass with bf16 parameters and one training step without autocast (finite loss and gradients) are checked on the CPU.
 
