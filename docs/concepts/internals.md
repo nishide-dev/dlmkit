@@ -1,6 +1,6 @@
 # Design notes
 
-These notes are for maintainers and contributors: the places where DLMKit relies on undocumented behaviour of transformers, and how its outputs are checked against recorded reference outputs.
+These notes are for maintainers and contributors: the places where DLMKit relies on undocumented behaviour of transformers, how transformers treats `model.generate`, how the LLaDA and Dream step functions were written, how the publishers' files compare for the models that share a network and for Nemotron-Labs-Diffusion, how its outputs are checked against recorded reference outputs, and the layout of `dlmkit.evaluation`.
 
 ## Dependence on transformers internals
 
