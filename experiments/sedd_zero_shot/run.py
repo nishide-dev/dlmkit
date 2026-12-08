@@ -4,9 +4,13 @@ with the SEDD Small Absorb row of Table 1 of Lou, Meng and Ermon (2024,
 arXiv:2310.16834v3), settings fixed in config.json before the runs. Two
 numbers are reported with their Monte Carlo errors: the conditioned,
 paper-time-normalised truncated estimate of ``ScoreEntropyLikelihoodBound``
-(``exp(truncated / 0.999)``; not a bound, not the paper's loss), and the
-model's own training objective through ``HeldOutBatchOneLoss`` (the
-reconstructed publisher objective evaluated by the library). GPT-2 small's
+(``exp(truncated / 0.999)``; not a bound, not the paper's loss), and an
+evaluation-mode, batch-one version of the model's configured training
+objective through ``HeldOutBatchOneLoss`` (the same mathematical functional
+as the publisher's loss under the idealised sampling law, up to
+finite-precision and implementation differences; ``exp`` of it is an
+exponentiated, truncated, prior-free objective average, not a perplexity of
+the model and not a bound). GPT-2 small's
 perplexity on the same rows is described beside the table's GPT-2 value; it
 neither verifies nor disproves the rows.
 
@@ -44,6 +48,13 @@ noised tokens. ``primary`` takes its precision from ``decide``; ``--limit``
 with ``--precision`` makes a dry run on the first rows, written apart and
 never read by ``decide`` or ``summarize`` (unless given ``--dry-run``).
 
+A registered (not dry) plan runs only on the registered rows (count, length,
+hash in config.json), the registered checkpoint file, and a clean working
+tree; its record holds the commit and the hash of config.json, and
+``decide`` and ``summarize`` refuse records that do not share them. A plan
+that raises is aborted and leaves a failure record under
+``records/failures/`` (never overwritten); nothing is rerun to obtain a
+number, and the summary reports the quantity as unavailable with the cause.
 Results are never overwritten. Every record goes to the git-ignored
 outputs/sedd_zero_shot/ (``--output`` changes it); local paths are not
 written.
@@ -153,6 +164,101 @@ def _versions() -> dict[str, Any]:
 
 
 # --- rows and subsets ---------------------------------------------------------------
+
+
+# --- registration -------------------------------------------------------------------
+
+CONFIG_SHA256 = hashlib.sha256(
+    Path(__file__).with_name("config.json").read_bytes()
+).hexdigest()
+
+
+class RegistrationError(RuntimeError):
+    """A registered run, or the records it reads, differ from what
+    config.json registers; nothing is computed or written."""
+
+
+def check_registered_rows(data_record: dict[str, Any], rows: torch.Tensor) -> None:
+    """The rows are the registered ones: count, length, hash and detokenizer."""
+    registered = CONFIG["registered"]
+    found = {
+        "rows": int(rows.shape[0]),
+        "sequence_length": int(rows.shape[1]),
+        "rows_sha256": hashlib.sha256(rows.numpy().tobytes()).hexdigest(),
+        "detokenizer": data_record["detokenizer"],
+    }
+    expected = {
+        "rows": registered["rows"],
+        "sequence_length": CONFIG["data"]["sequence_length"],
+        "rows_sha256": registered["rows_sha256"],
+        "detokenizer": CONFIG["data"]["detokenizer"],
+    }
+    if found != expected:
+        raise RegistrationError(f"the rows are not the registered ones: {found}")
+
+
+def check_clean_commit(code: dict[str, Any]) -> None:
+    """A registered run needs a clean working tree, so that the commit in its
+    record identifies the code."""
+    if code["dirty"] or not code["commit"]:
+        raise RegistrationError(
+            "a registered plan runs only from a clean working tree at a commit"
+        )
+
+
+def check_consistent(records: dict[str, dict[str, Any]]) -> None:
+    """Every record read by decide or summarize comes from the same commit,
+    the same registered rows, the same configuration and, where it loaded
+    one, the same checkpoint file."""
+    keys = {
+        name: {
+            "commit": record["code"]["commit"],
+            "dirty": record["code"]["dirty"],
+            "rows_sha256": record["data"]["rows_sha256"],
+            "config_sha256": record["config_sha256"],
+        }
+        for name, record in records.items()
+    }
+    first = next(iter(keys.values()))
+    mismatched = {name: key for name, key in keys.items() if key != first}
+    if mismatched or first["dirty"]:
+        raise RegistrationError(f"the records do not belong together: {keys}")
+    if first["rows_sha256"] != CONFIG["registered"]["rows_sha256"]:
+        raise RegistrationError("the records were not made on the registered rows")
+    for name, record in records.items():
+        digest = record.get("checkpoint", {}).get("model_sha256")
+        if digest is not None and digest != CONFIG["checkpoint"]["model_sha256"]:
+            raise RegistrationError(f"{name}: another checkpoint file")
+
+
+def write_failure(out: Path, plan: str, error: BaseException) -> Path:
+    """A durable record of a plan that raised: kept beside the records,
+    never overwritten; nothing is rerun to obtain the number."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    path = out / RECORDS.name / "failures" / f"{plan}-{stamp}-{time.time_ns()}.json"
+    _write(
+        path,
+        {
+            "plan": plan,
+            "exception": type(error).__name__,
+            "message": str(error),
+            "code": _commit(),
+            "config_sha256": CONFIG_SHA256,
+            "time_utc": stamp,
+        },
+    )
+    return path
+
+
+def run_plan(out: Path, plan: str, body: Callable[[], None]) -> None:
+    """Run one plan; on an exception write the failure record and re-raise
+    (the plan is aborted, completed records are kept)."""
+    try:
+        body()
+    except BaseException as error:
+        if not isinstance(error, (RegistrationError, KeyboardInterrupt)):
+            write_failure(out, plan, error)
+        raise
 
 
 # --- rows ---------------------------------------------------------------------------
@@ -502,9 +608,16 @@ def evaluate_command(args: argparse.Namespace) -> None:
     dry = args.limit is not None
     rows, data_record = _load_rows(out)
     if not dry:
-        assert data_record["detokenizer"] == CONFIG["data"]["detokenizer"], (
-            "these rows were not built with the registered detokenizer"
-        )
+        check_registered_rows(data_record, rows)
+        check_clean_commit(_commit())
+    name = f"{'dry-' if dry else ''}{args.plan}"
+    run_plan(out, name, lambda: _evaluate(args, out, rows, data_record))
+
+
+def _evaluate(
+    args: argparse.Namespace, out: Path, rows: torch.Tensor, data_record: dict[str, Any]
+) -> None:
+    dry = args.limit is not None
     if dry:
         rows = rows[: args.limit]
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -518,6 +631,7 @@ def evaluate_command(args: argparse.Namespace) -> None:
         "rows_sha256": hashlib.sha256(rows.numpy().tobytes()).hexdigest(),
         "data": {k: v for k, v in data_record.items() if k not in ("data", "versions")},
         "code": _commit(),
+        "config_sha256": CONFIG_SHA256,
         "versions": _versions(),
         "gpu": torch.cuda.get_device_name(0),
         "cuda": torch.version.cuda,
@@ -725,6 +839,8 @@ def decide_command(args: argparse.Namespace) -> None:
     out = Path(args.output)
     prefix = _prefix(args)
     fp32, bf16 = _record(out, "pair-fp32", prefix), _record(out, "pair-bf16", prefix)
+    if not args.dry_run:
+        check_consistent({"pair-fp32": fp32, "pair-bf16": bf16})
     t_min = fp32["settings"]["t_min"]
     a, b = fp32["runs"][0], bf16["runs"][0]
     pairing = {
@@ -747,6 +863,9 @@ def decide_command(args: argparse.Namespace) -> None:
     else:
         difference, error, use_bf16 = math.nan, math.nan, False
     record = {
+        "code": fp32["code"],
+        "config_sha256": fp32["config_sha256"],
+        "rows_sha256": fp32["data"]["rows_sha256"],
         "relative_difference": difference,
         "standard_error": error,
         "precision": "bf16" if (use_bf16 and verified) else "fp32",
@@ -754,12 +873,26 @@ def decide_command(args: argparse.Namespace) -> None:
         "pairing_verified": verified,
         "non_finite_differences": sum(1 for d in differences if not math.isfinite(d)),
         "largest_row_difference": max((abs(d) for d in differences), default=math.nan),
-        "rule": "bf16 only if |D| + 2 SE_D <= precision_switch, the pairing is "
-        "verified and every difference is finite; fp32 otherwise",
+        "rule": "D = exp(mean row difference / (1 - t_min)) - 1 and SE_D = sd of "
+        "the row differences / (1 - t_min) / sqrt(rows), on the log scale (a "
+        "delta-method approximation of D's error); bf16 only if |D| + 2 SE_D <= "
+        "precision_switch, the pairing is verified and every difference is "
+        "finite; fp32 otherwise",
         "differences": differences,
     }
     _write(out / f"{prefix}decision.json", record)
     print(json.dumps({k: v for k, v in record.items() if k != "differences"}))
+
+
+def _unavailable(out: Path, plan: str) -> dict[str, Any]:
+    """A quantity whose record is missing: unavailable, with the failure
+    records of its plan as the cause (none if the plan was not run)."""
+    folder = out / RECORDS.name / "failures"
+    failures = sorted(folder.glob(f"{plan}-*.json")) if folder.is_dir() else []
+    return {
+        "available": False,
+        "failures": [json.loads(path.read_text()) for path in failures],
+    }
 
 
 def summarize_command(args: argparse.Namespace) -> None:
@@ -768,45 +901,64 @@ def summarize_command(args: argparse.Namespace) -> None:
     prefix = _prefix(args)
     flag = CONFIG["rules"]["precision_flag"]
     target = CONFIG["targets"]["sedd"]["perplexity"]
+    records: dict[str, dict[str, Any]] = {}
+    for plan in ("control-gpt2", "primary", "objective"):
+        try:
+            records[plan] = _record(out, plan, prefix)
+        except FileNotFoundError:
+            continue
+    if not args.dry_run and records:
+        check_consistent(records)
+        if "primary" in records:
+            decision = json.loads((out / "decision.json").read_text())
+            if (
+                decision["code"] != records["primary"]["code"]
+                or decision["config_sha256"] != records["primary"]["config_sha256"]
+                or decision["precision"] != records["primary"]["precision"]["name"]
+            ):
+                raise RegistrationError(
+                    "the main run's precision or provenance is not the decision's"
+                )
     summary: dict[str, Any] = {}
-    try:
-        control = _record(out, "control-gpt2", prefix)
+    if "control-gpt2" in records:
         summary["control"] = control_description(
-            control["control"]["row_values"],
+            records["control-gpt2"]["control"]["row_values"],
             target=CONFIG["targets"]["control"]["perplexity"],
         )
-    except FileNotFoundError:
-        summary["control"] = None
-    primary = _record(out, "primary", prefix)
-    values = [run["row_values"] for run in primary["runs"]]
-    non_finite = sum(1 for run in values for v in run if not math.isfinite(v))
-    if non_finite:
-        summary["conditioned"] = {"non_finite_rows": non_finite}
     else:
-        row = monte_carlo_estimate(
-            values,
-            primary["runs"][0]["row_tokens"],
-            time_scale=1 - primary["settings"]["t_min"],
-            target=target,
-        )
-        row["precision"] = primary["precision"]["name"]
-        row["precision_flag"] = row["relative_standard_error"] > flag
-        summary["conditioned"] = row
-    try:
-        objective = _record(out, "objective", prefix)
-        runs = objective["objective_runs"]
+        summary["control"] = _unavailable(out, f"{prefix}control-gpt2")
+    if "primary" in records:
+        primary = records["primary"]
+        values = [run["row_values"] for run in primary["runs"]]
+        non_finite = sum(1 for run in values for v in run if not math.isfinite(v))
+        if non_finite:
+            summary["conditioned"] = {"available": False, "non_finite_rows": non_finite}
+        else:
+            row = monte_carlo_estimate(
+                values,
+                primary["runs"][0]["row_tokens"],
+                time_scale=1 - primary["settings"]["t_min"],
+                target=target,
+            )
+            row["precision"] = primary["precision"]["name"]
+            row["precision_flag"] = row["relative_standard_error"] > flag
+            summary["conditioned"] = row
+    else:
+        summary["conditioned"] = _unavailable(out, f"{prefix}primary")
+    if "objective" in records:
+        runs = records["objective"]["objective_runs"]
         non_finite = sum(1 for run in runs for v in run if not math.isfinite(v))
         if non_finite:
-            summary["objective"] = {"non_finite_values": non_finite}
+            summary["objective"] = {"available": False, "non_finite_values": non_finite}
         else:
             # The objective already averages over t in [eps, 1]: no rescaling.
             row = monte_carlo_estimate(
-                runs, objective["row_tokens"], time_scale=1.0, target=target
+                runs, records["objective"]["row_tokens"], time_scale=1.0, target=target
             )
             row["precision_flag"] = row["relative_standard_error"] > flag
             summary["objective"] = row
-    except FileNotFoundError:
-        summary["objective"] = None
+    else:
+        summary["objective"] = _unavailable(out, f"{prefix}objective")
     _write(out / f"{prefix}summary.json", summary)
     print(json.dumps(summary, indent=1))
 

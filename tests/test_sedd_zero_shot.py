@@ -11,6 +11,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import torch
 
 SCRIPT = (
     Path(__file__).resolve().parents[1] / "experiments" / "sedd_zero_shot" / "run.py"
@@ -104,6 +105,17 @@ def test_the_control_is_described(run: ModuleType) -> None:
     assert "passed" not in described
 
 
+REGISTERED_ROWS = "06d065e7b5c4e8f2484ccedcfce53e68641605ec2d62ebeac70516ad4e082f8f"
+
+
+def _provenance(commit: str = "c0ffee", config: str = "cfg") -> dict[str, Any]:
+    return {
+        "code": {"commit": commit, "dirty": False},
+        "config_sha256": config,
+        "data": {"rows_sha256": REGISTERED_ROWS},
+    }
+
+
 def _scoring(
     values_by_seed: list[list[float]],
     *,
@@ -111,6 +123,7 @@ def _scoring(
     tokens: list[int] | None = None,
 ) -> dict[str, Any]:
     return {
+        **_provenance(),
         "rows_sha256": "rows",
         "settings": {"t_min": 0.001, "num_time_samples": 2, "seeds": [0]},
         "precision": {"name": "bf16"},
@@ -136,10 +149,15 @@ def test_decide_and_summarize_from_raw_records(run: ModuleType, tmp_path: Path) 
     run._write(records / "primary.json", _scoring(runs, calls=["a"], tokens=tokens))
     run._write(
         records / "objective.json",
-        {"objective_runs": [[3.6, 3.8], [3.62, 3.81]], "row_tokens": tokens},
+        {
+            **_provenance(),
+            "objective_runs": [[3.6, 3.8], [3.62, 3.81]],
+            "row_tokens": tokens,
+        },
     )
     run._write(
-        records / "control-gpt2.json", {"control": {"row_values": [math.log(41.6)] * 2}}
+        records / "control-gpt2.json",
+        {**_provenance(), "control": {"row_values": [math.log(41.6)] * 2}},
     )
     args = argparse.Namespace(output=str(tmp_path), dry_run=False)
     run.decide_command(args)
@@ -172,17 +190,19 @@ def test_unpaired_or_non_finite_runs_fall_back(run: ModuleType, tmp_path: Path) 
     records = tmp_path / run.RECORDS.name
     run._write(records / "pair-fp32.json", _scoring([[3.7, 3.8]], calls=["a"]))
     run._write(records / "pair-bf16.json", _scoring([[3.7, 3.8]], calls=["b"]))
-    run._write(
-        records / "primary.json", _scoring([[3.7, math.inf], [3.7, 3.8]], calls=["a"])
-    )
+    primary = _scoring([[3.7, math.inf], [3.7, 3.8]], calls=["a"])
+    # The main run follows the decision's fallback to fp32.
+    primary["precision"] = {"name": "fp32"}
+    run._write(records / "primary.json", primary)
     args = argparse.Namespace(output=str(tmp_path), dry_run=False)
     run.decide_command(args)
     decision = json.loads((tmp_path / "decision.json").read_text())
     assert decision["precision"] == "fp32" and not decision["pairing_verified"]
     run.summarize_command(args)
     summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["conditioned"] == {"non_finite_rows": 1}
-    assert summary["objective"] is None and summary["control"] is None
+    assert summary["conditioned"] == {"available": False, "non_finite_rows": 1}
+    assert summary["objective"] == {"available": False, "failures": []}
+    assert summary["control"] == {"available": False, "failures": []}
     primary = json.loads((records / "primary.json").read_text())
     assert primary["runs"][0]["row_values"][1] == "inf"
 
@@ -239,3 +259,98 @@ def test_the_precision_subset_is_fixed_by_its_seed(run: ModuleType) -> None:
     assert run.subset_indices(5, None, seed=1) == [0, 1, 2, 3, 4]
     with pytest.raises(ValueError):
         run.subset_indices(5, 6, seed=1)
+
+
+def test_registered_runs_need_the_registered_rows(run: ModuleType) -> None:
+    rows = torch.zeros(264, 1024, dtype=torch.int32)
+    with pytest.raises(run.RegistrationError, match="not the registered"):
+        run.check_registered_rows({"detokenizer": "wikitext"}, rows)
+    assert run.CONFIG["registered"]["rows_sha256"] == REGISTERED_ROWS
+    assert run.CONFIG["registered"]["rows"] == 264
+
+
+def test_registered_runs_need_a_clean_commit(run: ModuleType) -> None:
+    with pytest.raises(run.RegistrationError, match="clean working tree"):
+        run.check_clean_commit({"commit": "c0ffee", "dirty": True})
+    run.check_clean_commit({"commit": "c0ffee", "dirty": False})
+
+
+def _pair_records(run: ModuleType, records: Path, *, commit: str = "c0ffee") -> None:
+    run._write(records / "pair-fp32.json", _scoring([[3.7, 3.8]], calls=["a"]))
+    bf16 = _scoring([[3.7, 3.8]], calls=["a"])
+    bf16["code"]["commit"] = commit
+    run._write(records / "pair-bf16.json", bf16)
+
+
+def test_decide_refuses_records_of_other_commits(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    _pair_records(run, tmp_path / run.RECORDS.name, commit="other")
+    args = argparse.Namespace(output=str(tmp_path), dry_run=False)
+    with pytest.raises(run.RegistrationError, match="do not belong together"):
+        run.decide_command(args)
+    assert not (tmp_path / "decision.json").exists()
+
+
+@pytest.mark.parametrize("change", ["config", "rows", "checkpoint", "precision"])
+def test_summarize_refuses_records_that_do_not_belong(
+    run: ModuleType, tmp_path: Path, change: str
+) -> None:
+    records = tmp_path / run.RECORDS.name
+    _pair_records(run, records)
+    args = argparse.Namespace(output=str(tmp_path), dry_run=False)
+    run.decide_command(args)
+    primary = _scoring([[3.7, 3.8], [3.71, 3.8]], calls=["a"])
+    objective: dict[str, Any] = {
+        **_provenance(),
+        "objective_runs": [[3.6, 3.8], [3.62, 3.81]],
+        "row_tokens": [1024, 1024],
+    }
+    if change == "config":
+        objective["config_sha256"] = "another"
+    elif change == "rows":
+        primary["data"] = {"rows_sha256": "another"}
+        objective["data"] = {"rows_sha256": "another"}
+    elif change == "checkpoint":
+        objective["checkpoint"] = {"model_sha256": "another"}
+    else:
+        primary["precision"] = {"name": "fp32"}
+    run._write(records / "primary.json", primary)
+    run._write(records / "objective.json", objective)
+    with pytest.raises(run.RegistrationError):
+        run.summarize_command(args)
+    assert not (tmp_path / "summary.json").exists()
+
+
+def test_a_plan_that_raises_leaves_a_failure_record(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    def body() -> None:
+        raise ValueError("the score is NaN where it is read")
+
+    with pytest.raises(ValueError, match="NaN"):
+        run.run_plan(tmp_path, "dry-objective", body)
+    folder = tmp_path / run.RECORDS.name / "failures"
+    (failure,) = folder.glob("dry-objective-*.json")
+    record = json.loads(failure.read_text())
+    assert record["plan"] == "dry-objective" and record["exception"] == "ValueError"
+    assert "NaN" in record["message"] and "commit" in record["code"]
+    # A second failure is a second record; the first is kept as it was.
+    with pytest.raises(ValueError):
+        run.run_plan(tmp_path, "dry-objective", body)
+    assert len(list(folder.glob("dry-objective-*.json"))) == 2
+    assert json.loads(failure.read_text()) == record
+    # The summary reports the quantity as unavailable, with the causes.
+    run._write(
+        tmp_path / run.RECORDS.name / "dry-primary.json",
+        _scoring([[3.7, 3.8], [3.71, 3.8]], calls=["a"]),
+    )
+    run.summarize_command(argparse.Namespace(output=str(tmp_path), dry_run=True))
+    summary = json.loads((tmp_path / "dry-summary.json").read_text())
+    assert summary["objective"]["available"] is False
+    assert [f["exception"] for f in summary["objective"]["failures"]] == [
+        "ValueError",
+        "ValueError",
+    ]
+    assert summary["control"] == {"available": False, "failures": []}
+    assert "estimate" in summary["conditioned"]

@@ -63,5 +63,12 @@
   "rules": {
     "precision_switch": 0.003,
     "precision_flag": 0.005
+  },
+  "registered": {
+    "rows": 264,
+    "tokens": 270336,
+    "dropped_tokens": 4460,
+    "rows_sha256": "06d065e7b5c4e8f2484ccedcfce53e68641605ec2d62ebeac70516ad4e082f8f",
+    "rows_built_at_commit": "1a38f9f6c37a05a223ac34e3d20d32442a1e0587"
   }
 }

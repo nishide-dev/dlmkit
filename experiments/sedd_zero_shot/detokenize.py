@@ -5,9 +5,10 @@ import re
 # Third-party material: the rules of _RULES and their order are adapted from
 # wt_detokenizer in the Score Entropy Discrete Diffusion repository
 # (https://github.com/louaaron/Score-Entropy-Discrete-Diffusion, commit
-# 0605786da5ccb5747545e26d66fdf477187598b6; data.py), written here as data,
-# because the paper's zero-shot perplexities are defined by these exact
-# replacements and the paper does not state them. The repository is licensed
+# 0605786da5ccb5747545e26d66fdf477187598b6; data.py), written here as data:
+# the pinned publisher preprocessing applies these rules, and the paper does
+# not state any; that they were used for the reported zero-shot evaluation is
+# not verified. The repository is licensed
 # under the MIT License, Copyright (c) 2024 Aaron Lou; the licence text is in
 # THIRD_PARTY_NOTICES.md, which lists this material.
 _RULES: tuple[tuple[str, str, str], ...] = (
