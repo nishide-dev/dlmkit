@@ -25,7 +25,6 @@ from dlmkit.evaluation import (
     is_solution,
     load_scorer,
     make_task,
-    perplexity_from_nll,
     register_task,
     registered_tasks,
     sequence_unigram_entropy,
@@ -615,32 +614,29 @@ def _same_float(actual: float, expected: float) -> bool:
 
 
 # Per-sample negative log-likelihood sums and scored-target counts whose
-# perplexity is finite in both reductions; in the last pair exp(710) alone
-# overflows, but the sample mean exp(710) / 2 does not.
+# perplexity is finite in both reductions, with the token and the sample
+# perplexity. The constants are the values the task computed before the
+# sample mean was moved into a helper shared with perplexity_from_nll, so a
+# regression in that helper does not pass unnoticed. In the last pair exp(710)
+# alone overflows, but the sample mean exp(710) / 2 does not.
 _FINITE_CASES = [
-    ([3.0, 5.0], [2.0, 3.0]),
-    ([1419.0, 1419.0], [2.0, 2.0]),
-    ([710.0, 0.0], [1.0, 1.0]),
+    ([3.0, 5.0], [2.0, 3.0], "0x1.3cfe7bb5b37ecp+2", "0x1.38d6759876ae8p+2"),
+    (
+        [1419.0, 1419.0],
+        [2.0, 2.0],
+        "0x1.81e9b4b52d0c9p+1023",
+        "0x1.81e9b4b52d0c9p+1023",
+    ),
+    ([710.0, 0.0], [1.0, 1.0], "0x1.1d613bf0a8036p+512", "0x1.3e21a4645092dp+1023"),
 ]
 
 
-@pytest.mark.parametrize(("nll_sums", "counts"), _FINITE_CASES)
+@pytest.mark.parametrize(("nll_sums", "counts", "tokens", "samples"), _FINITE_CASES)
 def test_a_finite_generative_perplexity_is_computed_as_before(
-    nll_sums: list[float], counts: list[float]
+    nll_sums: list[float], counts: list[float], tokens: str, samples: str
 ) -> None:
-    # The token reduction is exp of the float64 total over the scored targets;
-    # the sample reduction is perplexity_from_nll over the per-sample means.
-    nll = torch.tensor(nll_sums, dtype=torch.float64)
-    tokens = float(torch.exp(nll.sum() / sum(counts)))
-    means = torch.tensor(
-        [[s / c] for s, c in zip(nll_sums, counts, strict=True)], dtype=torch.float64
-    )
-    samples = float(
-        perplexity_from_nll(means, torch.ones_like(means, dtype=torch.bool), "samples")
-    )
-    assert _aggregate_perplexity("tokens", nll_sums, counts) == tokens
-    assert _aggregate_perplexity("samples", nll_sums, counts) == samples
-    assert math.isfinite(tokens) and math.isfinite(samples)
+    assert _aggregate_perplexity("tokens", nll_sums, counts) == float.fromhex(tokens)
+    assert _aggregate_perplexity("samples", nll_sums, counts) == float.fromhex(samples)
 
 
 # Per-sample sums and counts whose perplexity is not finite, with the value
