@@ -315,7 +315,7 @@ The continuous-time bound of the chain of a model that outputs a log-score ([Lik
 
 The 59 tests take about 30 seconds on one CPU process with four threads (most of it the forward equation and the sampler's chains of the reference table).
 
-Not verified: the size of the effect of rounding each time to float32 on the expectation (no bound is derived; the stand-ins vary slowly in `t` and show no effect at the tolerances above); GPUs and other devices; the bound of a finite grid of `AnalyticScoreSampler`, of `final_step="denoise"` or of its float32 draws; the convergence of the sampler's chain to the continuous-time chain beyond the observations above; published numbers (for example SEDD's reported perplexity bounds, with `sedd-noeos-owt` or `sedd-small`); trained models of realistic size.
+Not verified: the size of the effect of rounding each time to float32 on the expectation (no bound is derived; the agreement of the truncated estimates with the exact values within the tolerances above does not isolate or bound it); GPUs and other devices; the bound of a finite grid of `AnalyticScoreSampler`, of `final_step="denoise"` or of its float32 draws; the convergence of the sampler's chain to the continuous-time chain beyond the observations above; published numbers (for example SEDD's reported perplexity bounds, with `sedd-noeos-owt` or `sedd-small`); trained models of realistic size.
 
 ### The held-out batch-one loss
 

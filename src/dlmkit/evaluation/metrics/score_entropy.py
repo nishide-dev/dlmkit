@@ -434,10 +434,11 @@ def score_entropy_nelbo(
     finite-precision approximation of it: each time is rounded to float32
     before the schedule and the model see it, and ``x_t`` is drawn with
     float64 uniforms. The size of the effect of this rounding on the
-    expectation is not quantified: no bound on it is derived. The tests,
-    whose stand-ins vary slowly in ``t``, show no effect at their
-    tolerances (truncated estimates within Chebyshev tolerances of about 3%
-    and 6% of the exact values).
+    expectation is not quantified: no bound on it is derived. In the tests
+    (stand-ins that vary slowly in ``t``) the truncated estimates agree with
+    the exact values within Chebyshev tolerances of about 3% and 6%; the
+    tests do not isolate the effect of the rounding, and this agreement does
+    not bound it.
 
     Heavy tail and infinite values. The ideal estimator's variance is not
     finite in general: under absorbing
@@ -511,9 +512,12 @@ def score_entropy_nelbo(
     inputs are made before any random number is drawn from ``generator`` or
     the model is called. The checks that need a prediction (a missing
     ``log_score``, a prior that does not match the family, a NaN or ``+inf``
-    in the score where it is read) and the refusal of a time whose
-    ``alpha(t)`` rounds to 1 can only raise later, after draws and model
-    calls. The model is put in eval
+    in the score where it is read) can only raise after a draw of ``x_t``
+    and a model call. The refusal of a time whose ``alpha(t)`` rounds to 1
+    raises after the current replicate's offsets are drawn and before the
+    failing stratum's draw of ``x_t`` and its model call, so it can come
+    before any model call (in the first stratum that meets such a time) or
+    after the earlier strata's draws and calls. The model is put in eval
     mode without gradients and its modes are restored afterwards, as the
     samplers do.
     """
