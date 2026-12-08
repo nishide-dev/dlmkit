@@ -847,6 +847,26 @@ def test_a_batch_coupled_objective_gives_its_batch_one_value() -> None:
 # --- record and registration ----------------------------------------------------------
 
 
+def test_the_record_states_the_summation_and_seeds_without_overstating() -> None:
+    # The overflow fallback halves the terms, which can lose a subnormal
+    # residual, so the record does not call the summation exact; and only the
+    # seed of a replicate is independent of R, the value being the same only
+    # with deterministic execution and all randomness from the generators.
+    definitions = HeldOutBatchOneLoss([[1, 2]]).config()["definitions"]
+    assert definitions["summation"] == (
+        "math.fsum over the examples in their order (the sum rounded once); "
+        "when a partial sum overflows, the terms are first halved until none "
+        "does, which keeps a small residual left by cancelling large terms "
+        "except a subnormal one, which the halving can lose; IEEE addition in "
+        "that order when a term is not finite"
+    )
+    assert definitions["seeds"].endswith(
+        "so that the seed of replicate r of every example does not depend on R; "
+        "its value is then the same with deterministic model execution and all "
+        "randomness drawn from these generators"
+    )
+
+
 def test_the_record_states_what_was_computed() -> None:
     model = _table(ADVERSARIAL, noise=0.5)
     masks = [[True, True], [False, True]]
