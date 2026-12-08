@@ -30,7 +30,8 @@ class DiffusionState:
             single time, one per row (``[B]``, or ``[B]`` followed by
             singleton dimensions) or one per position (``[B, L]``), by the
             rule of ``docs/concepts/attention-structure.md``, "The shape of a
-            time" (:func:`dlmkit._time_shapes.classify_time`). A time per
+            time" (a tensor of exactly one element, of any rank, is a single
+            time; one per position is exactly ``[B, L]``). A time per
             position is read only by components that declare it: a process and
             a network list ``"positionwise_time"`` in their ``capabilities``
             (see :func:`dlmkit.protocols.check_capabilities`); the model

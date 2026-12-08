@@ -85,9 +85,10 @@ class DiffusionNetwork(PreTrainedModel):
       declares them, and only when the state has them.
 
     Initialisation: ``_init_weights`` calls each module's
-    ``reset_parameters``, which holds the rule of that layer (see
-    ``dlmkit.models._layers``), so a fresh network and a checkpoint with
-    missing weights are initialised by the same rule.
+    ``reset_parameters``, which holds the rule of that layer (the built-in
+    networks' rules are listed in ``docs/concepts/model.md``, "Calling a
+    network"), so a fresh network and a checkpoint with missing weights are
+    initialised by the same rule.
     """
 
     main_input_name = "input_ids"
