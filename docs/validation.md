@@ -76,6 +76,35 @@ The generation configurations cover the routines' defaults, temperature 0 and po
 
 These tests (marker `published_ports`, weights from `DLMKIT_PORT_WEIGHTS`) are in `tests/models/ports/`, with the scripts that generate the references. They are opt-in and run locally, not in CI.
 
+### The references and tests of the LLaDA and Dream ports
+
+The logits of the publishers' networks for fixed inputs (seven: random tokens, masks, left padding, chat-template questions with masks) were recorded with the publishers' code in a disposable environment with the transformers each publisher pins (LLaDA 4.38.2, Dream 4.46.2), and stored in the repository as small reference files (`tests/models/ports/references/`: the SHA-256 of the whole logits tensor, the argmax at every position, the values at fixed coordinates, the numerical settings). How they are made is in `tests/models/ports/generate_references.py`.
+
+The comparisons that need downloaded weights are the tests marked `published_ports` (`tests/models/ports/test_published_ports.py`). They run only when `DLMKIT_PORT_WEIGHTS` points to a directory of weights (if it points to one and a model's directory is missing, they fail), and do not run in CI.
+
+All seven matched bit for bit in bf16 on the GPU, and the two short inputs and one with padding in float32 on the CPU (the results are above). In the same way, references were also recorded for LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO (for DiffuCoder only, the environment of the publisher's network had the transformers commit `acdbe627` that the publisher's GitHub pins); their results are above. The weights of DiffuCoder-7B-Base and -Instruct were not downloaded, and their agreement is not verified (their network code is the same file as cpGRPO's).
+
+The properties that need no weights are CI tests on small random configurations (`tests/models/ports/test_ports.py`):
+
+- construction;
+- that the renaming exactly covers the published names;
+- loading from files in the published layout;
+- that saving and reading back matches bit for bit with DLMKit's names;
+- bidirectional attention (changing a later token changes the logits at earlier positions);
+- padding (a left-padded row gives the same output as the same sequence given alone; training on a left-padded prompt–completion batch);
+- bf16;
+- the SDPA kernel settings (restored after the call with sequential calls; never touched when disabled);
+- the precision of the RoPE table and rotation;
+- the handling of the publishers' configuration fields;
+- the presets' shape and LLaDA's loss.
+
+**Agreement.** The publishers' routines were run with the publishers' code in fixed environments (the same as for the logit references), and the tokens they produced were stored in reference files (`tests/models/ports/references/*.generation.json`, made by `generate_generation_references.py`). Seeded runs were called after `torch.manual_seed`. The configurations:
+
+- LLaDA, 8: the routine's default, temperature 0, blocks, a left-padded batch of 3 questions, temperatures 0.7 and 0.5, `"random"`, guidance.
+- Dream, 8: the default, the 3 confidences, a left-padded batch, temperature 0.2 with top-p, `"origin"` at temperature 0.2, `algorithm_temperature`.
+
+The tests marked `published_ports` (`tests/models/ports/test_published_generation.py`) check that the samplers on the ports give the same tokens, in both the loop form and the step form. All 16 matched in bf16 on the GPU (above). In the same way, 33 more configurations also matched: LLaDA-8B-Base and LLaDA 1.5 (the same 8 as LLaDA; for Base, the questions were plain text), Dream-v0-Base-7B (the same 8 as Dream, with plain-text questions) and DiffuCoder-7B-cpGRPO (9, including runs with the model card's settings and questions).
+
 ### Re-run through the 0.1.4 entry points
 
 On 6 December 2026, with the code of the changes for 0.1.4 (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; the GPU tests in bfloat16 on one NVIDIA RTX 6000 Ada Generation GPU, the CPU tests in float32 with one thread), the opt-in tests were run again. They had not been run since the renames of 0.1.2. The runs used commit `5480f09`, nine commits before the tag `v0.1.4`, not the tagged code. The later commits changed only how provenance is reported (which known checkpoints are marked output-validated, the renamed origin field, the INFO line logged on loading, and the error that `load_published` raises for `preset=`), docstrings and documents; they did not change weight loading, the networks or the samplers. The tagged code itself was not run against the real weights. The weights were read from local copies of the published files with `DiffusionLanguageModel.from_pretrained(directory, preset=...)`, and the published MDLM, SEDD and ELF-B checkpoints with `convert_checkpoint`. Every comparison passed; no reference was changed.
