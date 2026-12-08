@@ -80,4 +80,4 @@ The GPT-2 Large weights are not included in DLMKit and not distributed. The test
 
 ## Agreement with the recorded reference outputs
 
-The metrics, the scorer and the comparison rules agree with the [recorded reference outputs](../../validation.md#agreement-with-recorded-reference-outputs) under a small random scorer (bit for bit, and exactly for the t quantiles, the word shares and the verdict labels), the packing rules give the same sequences and counts, and the scores under the pinned GPT-2 Large match bit for bit with local files (CI skips that test).
+The metrics, the scorer and the comparison rules agree with the [recorded reference outputs](../../validation.md#agreement-with-recorded-reference-outputs) on fixed inputs in the reference's pinned environment, under a small random scorer (bit for bit, and exactly for the t quantiles, the word shares and the verdict labels), the packing rules give the same sequences and counts, and the scores under the pinned GPT-2 Large match bit for bit with local files (CI skips that test).
