@@ -478,6 +478,12 @@ def test_a_fresh_run_fails_on_existing_records(tmp_path: Path) -> None:
     assert path.exists()
 
 
+def test_a_fresh_run_fails_on_a_record_of_step_zero(tmp_path: Path) -> None:
+    path = _record(tmp_path, "bound", 0)
+    with pytest.raises(FileExistsError, match=re.escape(str(path))):
+        prepare_records(tmp_path, 0)
+
+
 def test_a_resumed_run_fails_on_records_later_than_its_step(tmp_path: Path) -> None:
     kept = [_record(tmp_path, "bound", 2), _record(tmp_path, "bound", 4)]
     later = [_record(tmp_path, "bound", 6), _record(tmp_path, "heldout", 8)]

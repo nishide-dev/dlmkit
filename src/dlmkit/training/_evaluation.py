@@ -205,14 +205,18 @@ def prepare_records(directory: Path, start_step: int) -> None:
     Removes the temporary files that an interrupted write left in it (only
     under ``directory``). Raises ``FileExistsError`` naming the records that
     the run would contradict: any record for a run that starts at step 0,
-    the records of later steps for a resumed one. Nothing is moved.
+    the records of later steps for a resumed one (``start_step > 0``).
+    Nothing is moved.
     """
     for path in directory.glob(f"*/{_TEMPORARY}"):
         path.unlink(missing_ok=True)
     found = []
     for path in sorted(directory.glob("*/step-*.json")):
         match = _RECORD.fullmatch(path.name)
-        if match is not None and int(match.group(1)) > start_step:
+        if match is None:
+            continue
+        # A new run refuses every record; a resumed one those after its step.
+        if start_step == 0 or int(match.group(1)) > start_step:
             found.append(path)
     if not found:
         return

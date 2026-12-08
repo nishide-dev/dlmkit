@@ -545,6 +545,10 @@ class EMACallback(L.Callback):
         module._swapped_out_weights = None
 
 
+_STATE_VERSION = 1
+"""The version of the state that :class:`EvaluationCallback` saves."""
+
+
 class EvaluationCallback(L.Callback):
     """Evaluate tasks on a schedule of optimizer steps during ``fit``.
 
@@ -552,10 +556,11 @@ class EvaluationCallback(L.Callback):
     (and, with ``evaluate_final_step``, at the step that reaches the
     trainer's ``max_steps``), each task runs with
     :func:`~dlmkit.evaluation.evaluate` on the trained model, after the
-    optimizer step and before Lightning saves that step's checkpoint. Each
+    optimizer step and before Lightning's ``ModelCheckpoint`` saves that
+    step's checkpoint (Lightning moves it after the other callbacks). Each
     task draws from a new generator on the model's device seeded with
     ``derive_seed("evaluation", seed, label)``: the same numbers at every
-    evaluation (common random numbers, which reduce the variance of a
+    evaluation (common random numbers, which can reduce the variance of a
     comparison between steps; a change of the weights can still change
     which numbers a task uses, so a difference is not only the weights').
     No evaluation runs within a gradient-accumulation group, at step 0, or
@@ -623,17 +628,24 @@ class EvaluationCallback(L.Callback):
     **Resuming.** The callback's state in a checkpoint is its name,
     ``every_n_steps``, ``seed`` and labels, under the state key
     ``EvaluationCallback{'name': <name>}``. A run resumed at step ``G``
-    evaluates only the steps after ``G`` (the records of steps up to ``G``
-    were written before the checkpoint of ``G``), and raises ``ValueError``
-    if the saved settings differ from the callback's. A checkpoint without
-    the callback's state resumes, with the steps up to ``G`` taken as
-    before the callback.
+    evaluates only the steps after ``G``, and raises ``ValueError`` if the
+    saved settings differ from the callback's or the state has another
+    version. The records of steps up to ``G`` were written before the
+    checkpoint only when the checkpoint was saved after the evaluation
+    callbacks of step ``G`` ran: by Lightning's ``ModelCheckpoint``, or by
+    a callback of one's own placed after every ``EvaluationCallback``. A
+    checkpoint saved earlier in the same step (a callback before this one
+    that calls ``trainer.save_checkpoint``) resumes without the record of
+    step ``G`` if the run stopped before the evaluation, and the resumed
+    run does not detect it. A checkpoint without the callback's state
+    resumes, with the steps up to ``G`` taken as before the callback.
 
     **Logging.** At every evaluation, the metrics are written to each of the
     trainer's loggers with ``log_metrics({"eval/<label>/<metric>": value},
-    step=global_step)``, whatever ``log_every_n_steps`` is (Lightning logs
-    the training loss of the weights after ``k`` updates at step ``k`` too),
-    and one line goes to the ``dlmkit.training`` logger at INFO. Values that
+    step=global_step)``, whatever ``log_every_n_steps`` is: the step is the
+    number of optimizer steps taken, the axis on which Lightning logs the
+    training loss too (the evaluated weights at step ``k`` have had ``k``
+    updates); and one line goes to the ``dlmkit.training`` logger at INFO. Values that
     are not finite pass as they are (records write them as strings). They
     are not in ``trainer.callback_metrics``, so ``ModelCheckpoint(monitor=...)``
     and ``EarlyStopping`` cannot use them.
@@ -774,9 +786,16 @@ class EvaluationCallback(L.Callback):
         )
 
     def state_dict(self) -> dict[str, Any]:
-        return {"version": 1, **self._evaluation.settings()}
+        return {"version": _STATE_VERSION, **self._evaluation.settings()}
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        version = state_dict.get("version")
+        if version != _STATE_VERSION:
+            raise ValueError(
+                f"the checkpoint holds the state of EvaluationCallback {self.name!r} "
+                f"in version {version!r}; this release reads version "
+                f"{_STATE_VERSION} only"
+            )
         self._loaded = dict(state_dict)
 
     def on_train_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:

@@ -14,6 +14,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ import numpy as np
 import pytest
 import torch
 import torch.distributed.distributed_c10d as c10d
+from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.strategies import SingleDeviceStrategy
 from torch import Tensor
@@ -519,6 +521,97 @@ def test_a_checkpoint_without_the_callbacks_state_resumes(tmp_path: Path) -> Non
     assert _evaluated(tmp_path / "records" / "late") == [4]
 
 
+def _batches() -> list[dict[str, Tensor]]:
+    data = sequences(16)
+    return [{"input_ids": data[2 * i : 2 * i + 2]} for i in range(8)]
+
+
+def _fit_with_model_checkpoint(
+    root: Path, max_steps: int, checkpoint: Path | None = None
+) -> None:
+    evaluation = EvaluationCallback(
+        {"bound": builtin_tasks()["bound"]},
+        name="run",
+        every_n_steps=2,
+        seed=0,
+        output_dir=root / "records",
+    )
+    # Listed first on purpose: Lightning moves ModelCheckpoint after the
+    # other callbacks, so it saves a step after that step's evaluation.
+    saver = ModelCheckpoint(dirpath=root / "ck", every_n_train_steps=2, save_top_k=-1)
+    _trainer(
+        root,
+        max_steps=max_steps,
+        enable_checkpointing=True,
+        callbacks=[saver, evaluation],
+    ).fit(
+        DiffusionLanguageModule(tiny_mdlm(), seed=0),
+        ResumableLoader(_batches()),
+        _validation(),
+        ckpt_path=checkpoint,
+    )
+
+
+def test_a_run_resumed_from_model_checkpoint_continues_the_records(
+    tmp_path: Path,
+) -> None:
+    _fit_with_model_checkpoint(tmp_path / "whole", 6)
+    parts = tmp_path / "parts"
+    _fit_with_model_checkpoint(parts, 4)
+    # The checkpoint of step 4 was saved after the evaluation of step 4.
+    assert _evaluated(parts / "records" / "run") == [2, 4]
+    # Resumed with the same dirpath, emptied: the earlier checkpoints are
+    # moved aside (Lightning warns about a dirpath that holds checkpoints,
+    # and about a resumed ModelCheckpoint whose dirpath changed).
+    (parts / "ck").rename(parts / "saved")
+    checkpoint = parts / "saved" / "epoch=0-step=4.ckpt"
+    state = torch.load(checkpoint, weights_only=False)["callbacks"]
+    assert state["EvaluationCallback{'name': 'run'}"] == {
+        "version": 1,
+        "name": "run",
+        "every_n_steps": 2,
+        "seed": 0,
+        "labels": ["bound"],
+    }
+    _fit_with_model_checkpoint(parts, 6, checkpoint)
+
+    expected = _records(tmp_path / "whole" / "records" / "run")
+    actual = _records(parts / "records" / "run")
+    assert (
+        sorted(actual) == sorted(expected) == [(2, "bound"), (4, "bound"), (6, "bound")]
+    )
+    for key, record in expected.items():
+        assert _without_seconds(actual[key]) == _without_seconds(record), key
+
+
+def test_a_checkpoint_saved_before_the_evaluation_resumes_without_its_record(
+    tmp_path: Path,
+) -> None:
+    # The documented limit: a callback listed before the evaluation callback
+    # saves step 4 and the run stops before step 4 is evaluated. The resumed
+    # run starts after step 4, so step 4 has no record, and nothing reports it.
+    def fit(callbacks: list[L.Callback], checkpoint: Path | None = None) -> None:
+        evaluation = EvaluationCallback(
+            {"bound": builtin_tasks()["bound"]},
+            name="run",
+            every_n_steps=2,
+            seed=0,
+            output_dir=tmp_path / "records",
+        )
+        _trainer(tmp_path, max_steps=6, callbacks=[*callbacks, evaluation]).fit(
+            DiffusionLanguageModule(tiny_mdlm(), seed=0),
+            ResumableLoader(_batches()),
+            _validation(),
+            ckpt_path=checkpoint,
+        )
+
+    with pytest.raises(RuntimeError, match="simulated crash at step 4"):
+        fit([Save(tmp_path / "ck", 2), Crash(4)])
+    assert _evaluated(tmp_path / "records" / "run") == [2]
+    fit([], tmp_path / "ck" / "step-4.ckpt")
+    assert _evaluated(tmp_path / "records" / "run") == [2, 6]
+
+
 def test_a_fresh_run_refuses_existing_records(tmp_path: Path) -> None:
     def fit() -> None:
         evaluation = EvaluationCallback(
@@ -563,6 +656,12 @@ def _steps_evaluated(
 
 def test_the_last_step_is_evaluated_when_max_steps_is_reached(tmp_path: Path) -> None:
     assert _steps_evaluated(tmp_path, max_steps=7) == [3, 6, 7]
+
+
+def test_a_last_step_on_the_schedule_is_evaluated_once(tmp_path: Path) -> None:
+    # Step 6 is both scheduled and the last: one record, no second write.
+    assert _steps_evaluated(tmp_path, max_steps=6) == [3, 6]
+    assert len(list((tmp_path / "records" / "run").glob("*/step-000000006.json"))) == 1
 
 
 def test_the_last_step_is_not_evaluated_when_asked_not_to(tmp_path: Path) -> None:
@@ -660,26 +759,51 @@ def test_another_single_device_strategy_is_refused(tmp_path: Path) -> None:
         _one(strategy=strategy)(tmp_path)
 
 
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 @pytest.mark.ddp
 def test_every_process_of_a_ddp_fit_refuses(tmp_path: Path) -> None:
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK"):
         environment.pop(name, None)
-    start = time.monotonic()
-    result = subprocess.run(
+    # The launcher starts the second process itself: in a session of their
+    # own, both are killed together if the run hangs or fails. The refusal
+    # takes about ten seconds on an idle machine; two minutes leave room for
+    # a loaded one.
+    launcher = subprocess.Popen(
         [sys.executable, str(SCRIPT), str(tmp_path)],
         env=environment,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=300,
-        check=False,
+        start_new_session=True,
     )
-    assert result.returncode != 0, result.stderr[-4000:]
-    # The second process may write its file just after the first exits.
-    paths = [tmp_path / f"refused-rank{rank}.txt" for rank in (0, 1)]
-    while not all(p.exists() for p in paths) and time.monotonic() - start < 300:
-        time.sleep(0.1)
-    for path in paths:
+    group = launcher.pid
+    try:
+        try:
+            _, stderr = launcher.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            os.killpg(group, signal.SIGKILL)
+            launcher.communicate()
+            pytest.fail("the DDP run did not end within 120 seconds")
+        # The second process may end just after the launcher: give it a few
+        # seconds, not minutes.
+        deadline = time.monotonic() + 10
+        while _group_alive(group) and time.monotonic() < deadline:
+            time.sleep(0.1)
+    finally:
+        if _group_alive(group):
+            os.killpg(group, signal.SIGKILL)
+    assert launcher.returncode != 0, stderr[-4000:]
+    for rank in (0, 1):
+        path = tmp_path / f"refused-rank{rank}.txt"
+        assert path.exists(), f"rank {rank} did not refuse: {stderr[-4000:]}"
         assert "DDPStrategy with world size 2" in path.read_text(), path
 
 
@@ -714,7 +838,9 @@ def test_bf16_numbers_equal_an_offline_evaluation_in_the_stored_dtype(
     )
 
     dtype = "bfloat16" if precision == "bf16-true" else "float32"
-    for (step, label), record in _records(tmp_path / "records" / "run").items():
+    records = _records(tmp_path / "records" / "run")
+    assert sorted(records) == [(2, label) for label in sorted(tasks)]
+    for (step, label), record in records.items():
         offline = _offline(snapshot.states[step], tasks[label], label, 3, precision)
         assert record["metrics"] == offline["metrics"], label
         assert record["per_example"] == offline["per_example"], label
@@ -812,6 +938,16 @@ def test_arguments_are_checked_when_the_callback_is_built() -> None:
         _callback(sampler=sampler())
     with pytest.raises(TypeError, match="EMACallback"):
         _callback(ema=object())
+
+
+def test_a_state_of_another_version_is_refused() -> None:
+    callback = _callback()
+    state = callback.state_dict()
+    assert state["version"] == 1
+    callback.load_state_dict(state)
+    for version in (2, None):
+        with pytest.raises(ValueError, match="version"):
+            callback.load_state_dict({**state, "version": version})
 
 
 def test_the_state_key_is_the_name() -> None:
