@@ -276,6 +276,7 @@ PUBLIC = {
         "GenerationTask",
         "GenerativePerplexity",
         "LikelihoodBound",
+        "HeldOutBatchOneLoss",
         "MaskedLikelihoodBound",
         "ModelScoringTask",
         "ScoredTexts",

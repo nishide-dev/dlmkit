@@ -325,6 +325,43 @@ estimator and its assumptions are described in
 [Likelihood bound](../concepts/evaluation/likelihood-bound.md); for other
 processes, see [What is not there yet](#5-what-is-not-there-yet).
 
+For any objective, including one with no likelihood estimate (a process
+other than absorbing diffusion, or an objective that is not a bound), the
+task `HeldOutBatchOneLoss` reports the objective itself on held-out
+sequences: each sequence alone, as a batch of one, in evaluation mode,
+`num_replicates` times with its own generators. It is not a likelihood, and
+it is comparable only between models with the same objective configuration
+on the same sequences in the same order. Here it reports the capped
+objective of the reloaded model:
+
+```python
+from dlmkit.evaluation import HeldOutBatchOneLoss
+
+loss = evaluate(
+    reloaded,
+    HeldOutBatchOneLoss(held_out, num_replicates=2),
+    generator=torch.Generator().manual_seed(5),
+)
+# Weighted by each sequence's scored tokens; all sequences here have 16.
+value = loss.metrics["batch_one_loss_token_weighted_mean"]
+assert value >= 0 and loss.metrics["scored_tokens"] == 32 * LENGTH
+assert loss.conditions["model"]["components"]["objective"]["config"] == {
+    "type": "capped_mdlm",
+    "max_weight": 5.0,
+    "time_sampler": {
+        "type": "uniform",
+        "eps": 0.001,
+        "low_discrepancy": True,
+        "independent_strata": False,
+    },
+}
+```
+
+It costs one model call per sequence and replicate (64 here), whatever
+`batch_size`; time a few calls before a large run. The definition, the two
+weightings and what the number is not are in
+[Evaluation](../concepts/evaluation/index.md#the-held-out-batch-one-loss).
+
 To keep the number, write the record to a file. `result.to_json()` returns a
 JSON string with the metrics and the conditions: the task and its arguments,
 a hash of the in-memory examples, the generator's seed and a hash of its
@@ -644,8 +681,9 @@ These are the limits you will meet, with what to do today.
   perplexity (`dlmkit.evaluation.generative_perplexity`) needs a loaded,
   pinned scorer (`load_scorer`; the default pin is GPT-2 Large, read from
   the Hub cache or from a local directory holding the pinned files). Today:
-  report your objective's validation loss (computed on held-out data under a
-  fixed generator), or write the NELBO estimator for your process yourself. `UnconditionalGeneration(..., scorer=None)` runs with
+  report your objective itself on held-out data with `HeldOutBatchOneLoss`
+  (not a likelihood; see [Compute one number](#compute-one-number)), or
+  write the NELBO estimator for your process yourself. `UnconditionalGeneration(..., scorer=None)` runs with
   any sampler and gives only the unigram entropy of the samples, a check of
   diversity, not of quality ([Evaluation](../concepts/evaluation/index.md)).
 - **Evaluation during training.** There is no callback that samples or

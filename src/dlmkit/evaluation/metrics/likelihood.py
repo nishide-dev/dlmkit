@@ -497,13 +497,14 @@ def masked_diffusion_nelbo(
     spread over the cells of a batch instead; both are unbiased for the same
     integral.)
 
-    Heavy tail. With ``alpha(t) = 1 - t`` a target is masked with probability
-    ``t`` and then weighted by ``1 / t`` (any schedule with a finite
-    ``alpha'(0)`` behaves alike near ``t = 0``): unless its negative
-    log-likelihood given the rest vanishes, a single draw has a contribution
-    of about ``c / t`` with probability about ``t``, so its second moment
-    contains ``int_0 dt / t`` and is infinite. Stratification keeps the first
-    stratum ``(0, 1 / K]`` and does not remove this. The ideal estimate is
+    Heavy tail. With the log-linear schedule and ``t_min = 0``, a target is
+    masked with probability about ``t`` and then weighted by about ``1 / t``:
+    unless its negative log-likelihood given the rest vanishes, a single
+    draw has a contribution of about ``c / t`` with probability about ``t``,
+    so its second moment contains ``int_0 dt / t`` and is infinite.
+    Stratification keeps the first stratum ``(0, 1 / K]`` and does not
+    remove this. A positive ``t_min`` excludes this region; other schedules
+    have their own behaviour near ``t = 0``. The ideal estimate is
     unbiased (with ``t_min = 0``; up to the rounding above) and converges as
     ``K R`` grows (the mean is finite), but more slowly than a finite-variance
     estimate, and its error is dominated by rare draws with small ``t``.
