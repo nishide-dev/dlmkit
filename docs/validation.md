@@ -1,6 +1,6 @@
 # Validation
 
-This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.2.5. Release 0.2.5 added the discrete-time likelihood bound ([below](#the-discrete-time-likelihood-bound)), the option `permute_strata` of the uniform time samplers ([below](#the-order-of-the-time-strata)) and evaluation during training with Lightning and with transformers' `Trainer` ([below](#evaluation-during-training-with-lightning)), each checked by tests in the repository, and made the masked-diffusion perplexity bound `inf` where `exp` overflows instead of raising, and changed none of the other computations checked here; release 0.2.4 added the evaluation task `HeldOutBatchOneLoss`, which is checked by tests in the repository ([below](#the-held-out-batch-one-loss)), and the model's components in the evaluation records, and changed none of the computations checked here; release 0.2.3 extended the masked-diffusion likelihood bound to schedules with `alpha(1) > 0`, which is checked by tests in the repository ([below](#the-likelihood-bound-when-alpha1-is-positive)), and changed none of the other computations checked here; release 0.2.2 changed none of them (the networks, the mathematics of the components, the samplers, the loading of published weights). Nothing was re-run against published weights or on a GPU for these four releases. Since 0.1.2, the opt-in real-weight tests were re-run through the loading entry points of 0.1.4 (below); three results were obtained on 0.2.0 development code, before that release: the comparison of the published BD3-LM checkpoints with the publishers' network, their perplexities from the truncated block-diffusion NELBO estimate against the paper's Table 4 on a subset of the validation split, and a one-hour fine-tune of the pretrained checkpoint to block size 16 (all below); and, for 0.2.1, the CPU float32 logit and tokenizer tests of LLaDA-8B-Instruct and Dream-v0-Instruct-7B were run on the code of the change that lets these ports take a structured mask and position ids, before it was merged (below). Nothing else was validated anew since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
+This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.2.5. Release 0.2.5 added the discrete-time likelihood bound ([below](#the-discrete-time-likelihood-bound)), the option `permute_strata` of the uniform time samplers ([below](#the-order-of-the-time-strata)) and evaluation during training with Lightning and with transformers' `Trainer` ([below](#evaluation-during-training-with-lightning)), each checked by tests in the repository, and made the masked-diffusion perplexity bound `inf` where `exp` overflows instead of raising, and changed none of the other computations checked here; release 0.2.4 added the evaluation task `HeldOutBatchOneLoss`, which is checked by tests in the repository ([below](#the-held-out-batch-one-loss)), and the model's components in the evaluation records, and changed none of the computations checked here; release 0.2.3 extended the masked-diffusion likelihood bound to schedules with `alpha(1) > 0`, which is checked by tests in the repository ([below](#the-likelihood-bound-when-alpha1-is-positive)), and changed none of the other computations checked here; release 0.2.2 changed none of them (the networks, the mathematics of the components, the samplers, the loading of published weights). Nothing was re-run against published weights or on a GPU for these four releases. Since 0.1.2, the opt-in real-weight tests were re-run through the loading entry points of 0.1.4 (below); three results were obtained on 0.2.0 development code, before that release: the comparison of the published BD3-LM checkpoints with the publishers' network, their perplexities from the truncated block-diffusion NELBO estimate against the paper's Table 4 on a subset of the validation split, and a one-hour fine-tune of the pretrained checkpoint to block size 16 (all below); and, for 0.2.1, the CPU float32 logit and tokenizer tests of LLaDA-8B-Instruct and Dream-v0-Instruct-7B were run on the code of the change that lets these ports take a structured mask and position ids, before it was merged (below). Since 0.2.5, the published MDLM OpenWebText checkpoint was evaluated with `MaskedLikelihoodBound` on the whole OpenWebText validation split on a GPU and compared with the BD3-LMs paper's Table 4 ([below](#mdlm-against-the-bd3-lms-papers-table-4-the-whole-openwebtext-validation-split)). Nothing else was validated anew since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
 
 There are three kinds of evidence:
 
@@ -237,6 +237,95 @@ What this shows: training with `BlockDiffusionObjective` (clipped range and `res
 
 Not verified for this run: longer training and whether the estimate approaches the published checkpoint's; other seeds, GPUs, precisions and micro-batch sizes; the effect of each departure listed above (the moving average, the range search, FlexAttention, the time assignment, the loss normalisation); the publishers' own training code on these rows (not run); the Trainer path (only the Lightning path was run); that the snapshot files evaluated are those this training run saved (its record holds no snapshot hashes or run identifier: a manifest of hashes written after the run ties the record and snapshot files present then to one another, not to the run; the script records both for later runs); that the evaluation used the validation rows' hash (checked by the code before each estimate, not recorded); the reason training stopped (not recorded for this run; the summary checks instead that the last completed step plus the longest step interval reaches the hour: 3,579 s plus 32 s). The summary verifies, from the records, the start checkpoint's hash, the data settings, the completeness of the loss record (steps 1 to 139, 64 micro-batch losses each with their mean, the incomplete tail apart), that the last snapshot is step 139, the validation settings and the start and reference checkpoints' hashes of every evaluation record, and that the record files and the snapshot hashes the evaluations name are those of the manifest.
 
+## MDLM against the BD3-LMs paper's Table 4 (the whole OpenWebText validation split)
+
+The published MDLM OpenWebText checkpoint was evaluated with `MaskedLikelihoodBound` through `evaluate`, with the masked-diffusion NELBO truncated at `t_min = 1e-3`, on every row of the OpenWebText validation split. The result was turned into a paper-scale truncated estimate and compared with the MDLM row of Table 4 of Arriola et al. (arXiv:2503.09573v3, "Test perplexities on OWT for models trained for 524B tokens", MDLM ≤ 22.98). The MDLM row of Table 2 of Sahoo et al. (arXiv:2406.07524v2, ≤ 23.21) is shown without a verdict.
+
+This is the first comparison of the task `MaskedLikelihoodBound` and of the bound conditioned on the all-mask end (`alpha(1) > 0`, [above](#the-likelihood-bound-when-alpha1-is-positive)) with a published number. The script is `experiments/mdlm_owt_bound/run.py` with its `config.json`. The protocol, the seeds, the precision rule, the thresholds and the meaning of each category were written down and fixed before any of the runs reported here. They were not changed afterwards. Before that, only a short run on a prefix of the split was made, to estimate the cost; its values were not used for any choice, and a prefix is not representative of the split. The runs used the code of commit `389abc6`, recorded in every record with a clean working tree.
+
+**Protocol.**
+
+- **Checkpoint.** `kuleshov-group/mdlm-owt` at revision `d0958fa851335ece6c15260ce0025f030673c0fb`. Its `model.safetensors` has SHA-256 `47149e73…2aa4`. It is read with `convert_checkpoint("mdlm-owt", ...)` and the weights are used as supplied.
+  - Each record checks the converted model: the network has `time_conditioning=False`, the process is `MaskedDiffusion` with `LogLinearInterpolatingSchedule` (`eps = 1e-3`), `alpha(1) = 0.001`, and the parameterization is SUBS.
+  - Since `alpha(1) > 0`, the masks are drawn from the process conditioned on the all-mask end: mask probability `t`, weight `1/t`. These are the defaults of the BD3-LMs repository's MDLM evaluation (`scripts/ppl/ppl_owt_mdlm.sh`, which names this Hub checkpoint, with `ignore_bos=false`).
+- **Data.** The last 100,000 documents of the train split of `Skylion007/openwebtext` (revision `79d93d786212f7344586290adb811d4ae6a1762c`), encoded with GPT-2's tokenizer (`openai-community/gpt2` at `607a30d783dfa663caf39e06633721c8d4cfcd7e`) without special tokens, each followed by `<|endoftext|>`.
+  - Consecutive groups of 1,000 documents are each joined, cut into pieces of 1,022 tokens, and each piece is framed by `<|endoftext|>` on both sides, with each group's remainder dropped (`pack_documents` per group). The grouping of 1,000 documents is a reconstruction chosen from the publisher's batched preprocessing, not a verified copy of it.
+  - This gives 110,473 rows of 1,024 tokens (113,124,352 tokens; 100 groups; 48,360 tokens dropped; SHA-256 of the rows `994f8bdc…2f12`).
+  - Every position is scored, the framing tokens included, as in MDLM's wrapped evaluation and the BD3-LMs script with `ignore_bos=false`.
+- **Estimator.** `num_time_samples = 2` strata, `num_replicates = 1` and `t_min = 1e-3`, in batches of 32 rows in ascending order (the last batch is smaller). One CUDA generator is seeded per run. Dropout is off (evaluation mode).
+- **Scale.** For a per-token loss `f(t)`, the publishers' evaluation averages draws of `t` uniform on `[1e-3, 1]`, so it estimates `∫_{1e-3}^1 f(t) dt / (1 − 1e-3)`. DLMKit's `truncated_nelbo` weights its strata by `(1 − t_min)/K`, so it estimates the integral itself.
+  - The compared number is therefore `P = exp(truncated_nelbo / 0.999)`, the paper-scale truncated estimate. It is not an upper bound on the perplexity: it leaves out the times below `1e-3`, and the "≤" of the tables is attached to a quantity truncated in the same way.
+- **Standard error.** Let `Y_i` be row `i`'s estimate, in nats per token, from its two strata. Every row has 1,024 scored tokens, so the estimate is the mean of the `Y_i`. The registered relative standard error is `SE = s_Y / (0.999 √N)`.
+  - This is a row-spread proxy that is conservative in expectation: it also holds the differences of difficulty between rows, and it assumes the rows' draws are independent. With one replicate, the task's own replicate standard error is NaN.
+  - A non-finite `Y_i` would have meant no verdict.
+- **Precision.** A paired run, on 8,192 rows drawn uniformly without replacement (seed 101) with generator seed 11, compared float32 (autocast explicitly disabled, TF32 off) with bfloat16 autocast (`torch.autocast("cuda", dtype=torch.bfloat16)`). Parameters stayed float32 in both runs.
+  - `D = exp(mean_i(Y_i^bf16 − Y_i^fp32) / 0.999) − 1`, with `SE_D` from the spread of the per-row differences.
+  - The later runs use bfloat16 only if `abs(D) + 2 SE_D ≤ 0.3%`, the pairing is verified (the same rows and settings, and the same SHA-256 of every network call's inputs: the corrupted ids, the times and the mask), and every difference is finite. Otherwise they use float32.
+  - bfloat16 autocast is the chosen approximation to the publishers' precision (their DiT runs its blocks and output layer under bfloat16 autocast), not a verified identical precision.
+
+**Categories.** With `d = P / 22.98 − 1`, the category is decided by the point estimate:
+
+| Category | Condition | What it means |
+|---|---|---|
+| consistent | `abs(d) ≤ 1%` | The pinned Hub checkpoint's estimate under this protocol is within 1% of 22.98. This is numerical agreement, not proof of identical estimands, of the checkpoint's provenance, of the conversion or of the components' correctness |
+| inconclusive | `1% < abs(d) ≤ 3%` | The comparison does not resolve the cause of the difference |
+| not reproduced | `abs(d) > 3%` | The number 22.98 was not reproduced within 3% with this checkpoint and protocol. This is not a failed reproduction of the historical experiment, nor a defect of the library |
+| no verdict | `SE > 0.5%`, or a non-finite `Y_i` | The estimate is reported with the reason |
+
+The bands are conventions carried over from the BD3-LM Table 4 comparison above, not empirically established equivalence or confidence bounds. The interval `d ± 2 SE` is reported, and whether it straddles a band boundary is stated.
+
+**Descriptive pair.** 16,384 rows (an independent uniform draw, seed 202; 1,254 of them are also in the precision subset) were evaluated at `t_min = 0` and at `t_min = 1e-3`, with the same generator seed 22 and the precision the rule chose. The difference describes the contribution of the times below `1e-3`. It is descriptive only: at `t_min = 0` the ideal estimator's second moment is infinite, and no verdict is drawn from it.
+
+**Results.** All runs used one NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPU with Python 3.11.17, torch 2.15.0+cu132 (CUDA 13.2), transformers 5.26.0 and DLMKit 0.2.5 plus the experiment, in order, once each, with no retry. No row value was non-finite in any run.
+
+*Precision pair.*
+
+| Run | Rows | Truncated NELBO, nats per token | Network calls | Seconds | Peak memory |
+|---|---|---|---|---|---|
+| float32, autocast disabled | 8,192 | 3.110861 | 512 | 207 | 26.7 GiB |
+| bfloat16 autocast | 8,192 | 3.111289 | 512 | 88 | 23.9 GiB |
+
+The pairing was verified: the same rows, the same settings and identical input hashes at all 512 network calls. The hook observed autocast off in the float32 run and bfloat16 in the bfloat16 run, with float32 parameters in both. `D = +0.0429%` and `SE_D = 0.0019%`, so `abs(D) + 2 SE_D` is below 0.3%. By the rule, the later runs used bfloat16 autocast.
+
+*Main run (registered).*
+
+| Rows | Truncated NELBO, nats per token | Paper-scale truncated estimate | Relative SE (row-spread proxy) | Target | `d` | `d ± 2 SE` | Category |
+|---|---|---|---|---|---|---|---|
+| 110,473 | 3.139021 | 23.154 | 0.245% | 22.98 (Table 4) | +0.757% | +0.267% to +1.246% | **consistent** |
+| — | — | — | — | 23.21 (MDLM Table 2), no verdict | −0.242% | −0.731% to +0.248% | — |
+
+By the registered rule, the result is **consistent**: the pinned Hub checkpoint's paper-scale truncated estimate under this protocol is within 1% of 22.98. The interval `d ± 2 SE` straddles the 1% boundary of the band. The run took 1,222 seconds for 6,906 network calls.
+
+*Descriptive pair (no verdict).* On the same 16,384 rows with the same seed:
+
+| Quantity | Value, nats per token |
+|---|---|
+| Estimate at `t_min = 0` | 3.133408 |
+| Truncated estimate at `t_min = 1e-3` | 3.133042 |
+| Mean per-row difference | 0.000367 |
+| Per-row spread of the difference over `√N` | 0.000374 |
+
+**The GPU.** It was idle when the runs started. Other jobs started on it during the descriptive runs, which shared it for at least part of their time. They took 529 and 844 seconds for 1,024 network calls each: about 62 and 39 row predictions (rows times strata) per second, against 185 in the bfloat16 pair run and 181 in the main run.
+
+- The rates of the two pair runs and of the main run are those of an unshared device.
+- The records do not show when the other jobs started, so an overlap with the very end of the main run is not excluded.
+- Sharing the device changes the times, not the computed values.
+
+**What this shows.** Through the task `MaskedLikelihoodBound`, the all-mask conditioning and the conversion of `mdlm-owt`, DLMKit gives on the whole validation split, as reconstructed here, a paper-scale truncated estimate within 1% of the MDLM row of Table 4. It does not show that the same quantity was computed as for the table, or by the same code, or from the same weights.
+
+Not verified for this comparison:
+
+- Which code and which checkpoint produced the published 22.98 (and 23.21). The BD3-LMs script that names this Hub checkpoint is evidence of the intended recipe, not of the historical run.
+- Whether the Hub weights are an exponential moving average.
+- The training length: the model card says 1M steps and 33B tokens, and the papers say 262B (MDLM Table 2) and 524B (BD3-LMs Table 4).
+- The publishers' grouping of documents (the 1,000-document grouping is a chosen reconstruction; worker shards and caches may have grouped otherwise), their document order and their shuffled loader.
+- Their precision: bfloat16 autocast is a chosen approximation, and its measured effect here is the paired `D` above.
+- Their batch-level low-discrepancy assignment of times. Its expectation equals the full-time average only under an exchangeable assignment, whereas DLMKit covers every stratum for each row.
+- The MDLM repository's own code masks with probability `(1 − 1e-3) t` rather than `t`. A rough estimate of the effect (about −0.3% in perplexity, if a masked token's loss did not depend on the mask rate) is only an illustration, not a correction, and none was applied.
+- The numerical details of attention kernels and SUBS against the publishers' code.
+- The publishers' evaluation code on these rows (not run).
+- Other seeds, GPUs and precisions: one run with one seed per plan.
+
 ## Behavioural tests of the mechanisms
 
 ### Structured attention and positions
@@ -269,7 +358,7 @@ The tests (`tests/evaluation/test_likelihood.py`) mainly use checks that do not 
 
 ### The likelihood bound when alpha(1) is positive
 
-The bound conditioned on the all-mask end ([Likelihood bound](concepts/evaluation/likelihood-bound.md), [section 6.9](discrete-diffusion.md#69-the-bound-conditioned-on-the-all-mask-end) of discrete-diffusion.md) is tested in `tests/evaluation/test_conditioned_likelihood.py` and `tests/functional/test_masked.py`, on the CPU, with float64 stand-in predictors and small randomly initialised DDiTs. Nothing was compared with published weights or published numbers.
+The bound conditioned on the all-mask end ([Likelihood bound](concepts/evaluation/likelihood-bound.md), [section 6.9](discrete-diffusion.md#69-the-bound-conditioned-on-the-all-mask-end) of discrete-diffusion.md) is tested in `tests/evaluation/test_conditioned_likelihood.py` and `tests/functional/test_masked.py`, on the CPU, with float64 stand-in predictors and small randomly initialised DDiTs. These tests compare nothing with published weights or published numbers; one comparison with a published number, through the task on a GPU, is [below](#mdlm-against-the-bd3-lms-papers-table-4-the-whole-openwebtext-validation-split).
 
 - The mask probability `(1 − α(t))/(1 − α(1))` equals the posterior of the absorbing chain given the all-mask end, computed from its definition, at relative `1e-12` on 101 times for `α(1)` in `{0, 10⁻³, 0.3, 0.9}`; for the log-linear schedule it is `t` itself (relative `4e-16`) for `ε` in `{0, 10⁻³, 0.3}`.
 - Finite grids, by exact enumeration (two positions, two clean tokens and the mask, a prediction that reads the time and the other position): for `α(1)` in `{0, 10⁻³, 0.3}`, three schedules (log-linear, a shifted sine, and a quadratic whose conditioned schedule depends on `α(1)`), grids of 1, 4 and 64 uniform steps and one uneven grid, and all four sequences, the discrete bound under the conditioned process is at or above the exact negative log-likelihood of that grid's chain from all masks (equal for one step, where both are the same quantity). Under the log-linear schedule both are the same for every `ε` (relative `1e-12`). Without the prior term, the sum of the diffusion terms under the unconditioned process falls below the likelihood (`ε = 0.3`, 64 steps, `x_0 = (0, 1)`: `1.131` nats against `1.458`; the conditioned bound is `1.490`).
@@ -528,7 +617,7 @@ These record values under fixed settings and are not compared with published val
 
 **Evaluation and data**
 
-- The likelihood bound with `α(1) > 0` against published numbers (for example the MDLM paper's perplexity bounds): it was checked by exact enumeration and on small randomly initialised networks only.
+- The likelihood bound with `α(1) > 0` against published numbers other than the one comparison above (the published MDLM OpenWebText checkpoint against the MDLM row of the BD3-LMs paper's Table 4, as a truncated estimate on one GPU in bfloat16 autocast, with one seed), and the items listed with that comparison.
 - The discrete-time likelihood bound against published numbers (for example D3PM's text8 bounds), and for trained models: it was checked by exact enumeration and on small randomly initialised networks only.
 - The score-entropy likelihood bound against published numbers (for example SEDD's perplexity bounds), and for trained models: it was checked against exact references on a tiny state space and on small randomly initialised networks only.
 - Whether the packing rules are the ones the published weights were trained with.
