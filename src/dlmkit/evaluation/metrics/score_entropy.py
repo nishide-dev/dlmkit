@@ -71,11 +71,12 @@ class ScoreEntropyBound:
     continuous-time bound of the chain of a log-score model, with its two
     terms.
 
-    With ``t_min = 0`` the expectation of :attr:`value` is the negative
-    evidence lower bound of that chain (see :func:`score_entropy_nelbo`), an
-    upper bound on its negative log-likelihood of the targets given the
-    context, per target token. That is a property of this estimator under its
-    stated assumptions, not of a single estimate: one replicate, and one
+    With ``t_min = 0`` the expectation of the ideal estimator (exact
+    arithmetic) is the negative evidence lower bound of that chain, an upper
+    bound on its negative log-likelihood of the targets given the context,
+    per target token; the implementation approximates it in finite precision
+    (see :func:`score_entropy_nelbo`). That is a property of the estimator
+    under its stated assumptions, not of a single estimate: one replicate, and one
     sequence's estimate, may lie below the negative log-likelihood. With
     ``t_min > 0`` the diffusion integral is truncated to ``(t_min, 1]`` and
     the value is not a bound (:attr:`truncated`; :attr:`nelbo` and
@@ -424,8 +425,17 @@ def score_entropy_nelbo(
     tokens; ``value`` is the mean of the replicates and ``standard_error``
     their standard deviation over ``sqrt(R)``.
 
-    Heavy tail and infinite values. The estimator is unbiased (with ``t_min
-    = 0``), but its variance is not finite in general: under absorbing
+    Ideal estimator and implementation. With ``t_min = 0`` the ideal
+    estimator (times uniform within their strata, exact arithmetic) is
+    unbiased: its expectation is the bound above. The implementation is a
+    finite-precision approximation of it: each time is rounded to float32
+    before the schedule and the model see it, and ``x_t`` is drawn with
+    float64 uniforms. For a score that varies smoothly in ``t`` the effect on
+    the expectation is at rounding level; for an unrestricted time-dependent
+    score it is not controlled. The finite-state tests use smooth stand-ins.
+
+    Heavy tail and infinite values. The ideal estimator's variance is not
+    finite in general: under absorbing
     diffusion with the log-linear schedule a target is masked with
     probability about ``t`` and its score entropy is then about ``c / t``,
     the tail of ``masked_diffusion_nelbo``; under uniform diffusion a
@@ -438,10 +448,13 @@ def score_entropy_nelbo(
     that draw's score entropy ``+inf``, and the row's estimate, the replicate
     and ``value`` are then ``inf`` (not NaN) and ``standard_error`` NaN; and
     whether the integral is finite for a given score is not decided by the
-    estimator (a bounded score alone does not make it finite;
-    ``docs/discrete-diffusion.md``, 6.10). A draw whose ``alpha(t)`` rounds
-    to 1 in float64 (a time below about ``1e-16``, of that order of
-    probability per draw) is refused by the integrand with ``ValueError``.
+    estimator: a bounded score alone does not make it finite, and
+    finiteness depends on the integrability of the full expected path-KL
+    integrand near ``t = 0`` (``docs/discrete-diffusion.md``, 6.10 and
+    6.11). A draw whose ``alpha(t)`` rounds to 1 in float64 (a time below
+    about ``1e-16``) raises ``ValueError``, saying so and that re-running
+    with another seed is the remedy; its probability is of the order of
+    ``K * B * R * 1e-16`` per call.
 
     Cut-off. With ``t_min > 0`` the times are drawn on ``(t_min, 1]`` and the
     diffusion term estimates ``int_{t_min}^1``; the result is then not an
@@ -508,6 +521,14 @@ def score_entropy_nelbo(
         return the score entropy of each row on the CPU, float64."""
         nonlocal log_pi
         t64 = t.to(torch.float64)
+        alpha = schedule.alpha(t64)
+        if not bool((alpha < 1).all()):
+            raise ValueError(
+                f"a drawn time, {float(t.min())!r}, is so small that alpha(t) "
+                "rounds to 1 in float64, where the score entropy is not computed; "
+                "such a draw has a probability of the order of 1e-16 per row, "
+                "stratum and replicate. Run again with another seed"
+            )
         rest = schedule.one_minus_alpha(t64)
         change = (
             all_mask_conditioned_mask_probability(rest, rest_one) if absorbing else rest
@@ -537,7 +558,7 @@ def score_entropy_nelbo(
             log_score.detach().to(torch.float64),
             input_ids,
             xt,
-            schedule.alpha(t64),
+            alpha,
             rest,
             schedule.alpha_prime(t64),
             log_pi,

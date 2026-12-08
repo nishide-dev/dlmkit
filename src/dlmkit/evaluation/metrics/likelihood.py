@@ -67,8 +67,10 @@ class LikelihoodBound:
 
     Attributes:
         value: The estimate, in nats per target token: the mean of
-            ``replicates``. With ``t_min = 0`` its expectation is the
-            negative evidence lower bound of the all-mask-start,
+            ``replicates``. With ``t_min = 0`` the expectation of the ideal
+            estimator (exact arithmetic; see :func:`masked_diffusion_nelbo`
+            for the implementation's rounding) is the negative evidence lower
+            bound of the all-mask-start,
             continuous-time ancestral model (see
             :func:`masked_diffusion_nelbo`), an upper bound on that model's
             negative log-likelihood of the targets given the context (read it
@@ -386,9 +388,15 @@ def masked_diffusion_nelbo(
     ancestral process of its schedule (the limit of ``MaskedAncestralSampler``
     on a grid from ``t = 1`` to 0 as the steps shrink), each revealed token
     drawn from the prediction ``p(. | x_t, t)`` at the current state and the
-    model's own time ``t``. With ``t_min = 0`` the estimate is a Monte Carlo
-    estimate whose expectation is that model's negative evidence lower bound,
-    an upper bound on its negative log-likelihood. It is not a bound on the
+    model's own time ``t``. With ``t_min = 0`` the ideal estimator (times
+    uniform within their strata, exact arithmetic) has that model's negative
+    evidence lower bound, an upper bound on its negative log-likelihood, as
+    its expectation; the implementation approximates it in finite precision
+    (each time is rounded to float32 before the schedule and the model see
+    it, and the masks are drawn as described below), which for a prediction
+    that varies smoothly in ``t`` changes the expectation at rounding level
+    and for an unrestricted time-dependent prediction is not controlled. It
+    is not a bound on the
     likelihood of a finite-step sampler, of ``ConfidenceUnmaskingSampler``,
     of a sampler with an ``argmax`` final step, or of a grid that does not
     start at 1.

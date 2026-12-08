@@ -1,5 +1,8 @@
 """The continuous-time likelihood bound of a model that outputs a log-score:
-the limiting chain of ``AnalyticScoreSampler(final_step="to_zero")``, exact
+the continuous-time chain of its score, which
+``AnalyticScoreSampler(final_step="to_zero")`` discretises to first order
+(the convergence of the sampler's chain to it is assumed, not proven, and
+observed below on a tiny state space), exact
 references on a tiny state space, the estimator's draws, its convergence, the
 pointwise identity of the integrand under the all-mask conditioning, its
 relation to ``ScoreEntropyObjective``'s loss and to the masked bound, its
@@ -445,7 +448,7 @@ def _case_id(case: tuple[bool, float]) -> str:
     return f"{'absorbing' if absorbing else 'uniform'}-{eps}"
 
 
-# --- the limiting chain and the bound -----------------------------------------------
+# --- the continuous-time chain and the bound ------------------------------------
 
 
 @pytest.mark.parametrize("case", CASES, ids=_case_id)
@@ -515,7 +518,7 @@ def test_an_analytic_step_moves_at_the_chains_rates_to_first_order(
     assert errors[1] < 1e-2
 
 
-def test_the_bound_is_above_the_limiting_chains_likelihood() -> None:
+def test_the_bound_is_above_the_continuous_chains_likelihood() -> None:
     # The references: the bound (quadrature of the path-KL integrand under
     # the variational process, plus the prior term), the chain's negative
     # log-likelihood (its forward equation), and the analytic sampler's
@@ -1278,3 +1281,20 @@ def test_the_task_checks_its_arguments(arguments: dict[str, Any], message: str) 
     values: dict[str, Any] = {"num_time_samples": 2, **arguments}
     with pytest.raises(ValueError, match=message):
         ScoreEntropyLikelihoodBound([[0, 1]], **values)
+
+
+def test_a_time_whose_alpha_rounds_to_one_raises_with_the_remedy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Such a draw has a probability of the order of 1e-16; it is forced here.
+    def tiny(offsets: Tensor, k: int, count: int, t_min: float) -> Tensor:
+        return torch.full(offsets.shape, 1e-20, dtype=torch.float32)
+
+    monkeypatch.setattr(score_entropy_bound, "stratified_times", tiny)
+    with pytest.raises(ValueError, match=r"rounds to 1 in float64.*another seed"):
+        score_entropy_nelbo(
+            ScoreModel(True, 0.3),
+            torch.tensor([(0, 1)]),
+            num_time_samples=1,
+            generator=torch.Generator().manual_seed(0),
+        )
