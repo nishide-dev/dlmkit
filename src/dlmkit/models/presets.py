@@ -138,7 +138,13 @@ def mdlm_config(
     eps=1e-3), mask_token_id=50257)``, ``SUBSParameterization()`` and
     ``MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))``
     (times drawn independently within ordered strata, the reference
-    implementation's way). The default sampler (``config.sampler``) is
+    implementation's way: row ``i`` of a batch takes stratum ``i``, so the
+    rows of each training batch must be exchangeable, as with shuffled data;
+    sorted, length-grouped, unshuffled or streamed rows and a repeated fixed
+    batch can bias the loss). To assign the strata to the rows at random
+    instead, pass ``objective=MDLMObjective(UniformTimeSampler(eps=1e-3,
+    independent_strata=True, permute_strata=True))``; the preset keeps the
+    ordered strata. The default sampler (``config.sampler``) is
     ``MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5),
     final_step="argmax")``: the reference implementation's 1,000 updates over
     ``linspace(1, 1e-5, 1001)``, then the argmax of one more prediction for
@@ -208,7 +214,12 @@ def bd3lm_config(
     mask_token_id=50257)`` (the mask rate is ``t``, the publisher's linear
     schedule), ``SUBSParameterization()`` and
     ``BlockDiffusionObjective(4, UniformTimeSampler(eps=1e-3,
-    independent_strata=True))``. The default sampler is
+    independent_strata=True))``. With more than one block per row the
+    objective permutes the blocks' times; with one block per row
+    (``block_size`` equal to the training length) the strata are in row
+    order, as in ``mdlm_config``, so the rows of each training batch must
+    then be exchangeable, or the time sampler given ``permute_strata=True``
+    (the preset keeps the ordered strata). The default sampler is
     ``BlockDiffusionSampler(block_size)`` (first hitting, no nucleus, float64
     draws; with ``objective`` a ``BlockDiffusionObjective``, its block size).
     Pass ``time_sampler`` (for example
