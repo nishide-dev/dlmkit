@@ -503,28 +503,45 @@ def _tensor_only_calls() -> dict[str, tuple[str, Callable[[torch.Generator], Any
         name: ("t", lambda g, p=process, d=data: p.corrupt(d, 0.5, generator=g))  # ty: ignore[invalid-argument-type] - a Python number, refused
         for name, (process, data) in processes.items()
     }
-    return process_calls | {
-        "mask_tokens": (
-            "keep_prob",
-            lambda g: masked.mask_tokens(x0, 0.5, MASK, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
-        ),
-        "resample_tokens": (
-            "keep_prob",
-            lambda g: uniform.resample_tokens(x0, 0.5, V, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
-        ),
-        "gaussian_corrupt": (
-            "sigma",
-            lambda g: gaussian.gaussian_corrupt(states, row, 0.5, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
-        ),
-        "gaussian_posterior": (
-            "alpha_t",
-            lambda g: gaussian.gaussian_posterior(states, states, row, row, 0.5, row),  # ty: ignore[invalid-argument-type] - a Python number, refused
-        ),
-        "ancestral_step": (
-            "unmask_prob",
-            lambda g: masked.ancestral_step(log_probs, xt, 0.5, MASK, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
-        ),
-    }
+    calls: dict[str, tuple[str, Callable[[torch.Generator], Any]]] = dict(process_calls)
+    calls["mask_tokens"] = (
+        "keep_prob",
+        lambda g: masked.mask_tokens(x0, 0.5, MASK, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+    )
+    calls["resample_tokens"] = (
+        "keep_prob",
+        lambda g: uniform.resample_tokens(x0, 0.5, V, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+    )
+    calls["gaussian_corrupt"] = (
+        "sigma",
+        lambda g: gaussian.gaussian_corrupt(states, row, 0.5, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+    )
+    calls["gaussian_posterior"] = (
+        "alpha_t",
+        lambda g: gaussian.gaussian_posterior(states, states, row, row, 0.5, row),  # ty: ignore[invalid-argument-type] - a Python number, refused
+    )
+    calls["ancestral_step"] = (
+        "unmask_prob",
+        lambda g: masked.ancestral_step(log_probs, xt, 0.5, MASK, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
+    )
+    # A state may hold a Python number as its time; the parameterizations
+    # that read it by the rule refuse it.
+    raw = torch.randn(3, 5, V, generator=torch.Generator().manual_seed(7))
+    masked_state = DiffusionState(x=xt, t=0.5)  # ty: ignore[invalid-argument-type] - a Python-number time, which the state holds
+    gaussian_state = DiffusionState(x=states, t=0.5)  # ty: ignore[invalid-argument-type] - a Python-number time, which the state holds
+    score = LogScoreParameterization(scale_by_noise=True)
+    velocity = VelocityParameterization()
+    masked_process = processes["MaskedDiffusion.corrupt"][0]
+    gaussian_process = processes["GaussianDiffusion.corrupt"][0]
+    calls["LogScoreParameterization"] = (
+        "t",
+        lambda g: score(raw, masked_state, process=masked_process),
+    )
+    calls["VelocityParameterization"] = (
+        "t",
+        lambda g: velocity(states, gaussian_state, process=gaussian_process),
+    )
+    return calls
 
 
 @pytest.mark.parametrize("function", list(_tensor_only_calls()))
