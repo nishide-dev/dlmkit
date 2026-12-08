@@ -219,6 +219,21 @@ What holds exactly (tests in `tests/models/test_structured_attention.py`, `tests
 
 Block diffusion with the LLaDA port and the Dream port without the shift computes a finite loss and gradient (`tests/objectives/test_block_diffusion.py`).
 
+### The likelihood bound
+
+The tests (`tests/evaluation/test_likelihood.py`) mainly use checks that do not rely on probability.
+
+- Exact values: for a model that does not read the time, enumerating the value `c_M` for each set `M` of the `n` targets that is masked gives the bound exactly as `Σ_M c_M (|M| − 1)!(n − |M|)!/n!` (a beta integral). For a model that predicts the exact posterior, the value averaged over the data distribution is checked to equal the data's entropy ((F) of [section 6.7](discrete-diffusion.md#67-the-full-bound-with-the-exact-posterior)) at relative `1e-12`.
+- The parts of the estimator: the draws are reproduced by calling the generator in the same order as the estimator, and the integrand of each draw, read from the enumerated `c_M`, is compared with the estimator's per-replicate, per-sequence values (at relative `1e-12` for the exact posterior, and within float32 rounding for a small DDiT that does not read the time). Context positions are included.
+- Another schedule: with `α(t) = 1 − sin(πt/2)`, defined in the test (its end values are exact in floating point), the bound of a model that does not read the time is also the same beta integral, through the substitution `a = α(t)`. The reproduction of each draw, and convergence (with a tolerance derived by Chebyshev's inequality from the second moment `c² π²/8`), are checked. It is checked that a subclass that does not change the values is accepted.
+- End times: the function that makes the times of the strata (`stratified_times`) is given the float64 and float32 values just below 1, and 0, and it is checked that `0 < t ≤ 1` and that the weight is finite in every stratum. A run in which all the estimator's random numbers are just below 1 is also checked to give a finite value.
+- Block diffusion (`tests/evaluation/test_block_likelihood.py`):
+  - for a stand-in that predicts the exact block conditionals of a distribution over four tokens (reading only what the two-stream structure lets a noisy position see), the bound by enumeration (the sum over the blocks of the beta integrals of each block's `c_{b, M}`) averaged over the data equals the data's entropy at relative `1e-12` for block sizes 1, 2 and 4 (the chain rule);
+  - the estimator's draws, replayed with the same generator calls, equal the enumerated integrand at relative `1e-12` for block sizes 1 and 2, with context positions and with a cut-off;
+  - for a distribution of two blocks of two in which the second block depends on the first and a single masked token costs 0 (finite variance), the estimate is within a Chebyshev tolerance (failure probability `10⁻³`, derived from the closed-form per-cell variance) of the exact value;
+  - with a small DDiT, one block equals the estimate without `block_size` bit for bit (above), blocks of one replay the autoregressive terms from a position-by-position reference within float32 rounding and converge to `1 − t_min` times the autoregressive negative log-likelihood within a Chebyshev tolerance (`t_min = 0.2`), padding tokens are neither read nor scored, and every refusal leaves the generator's state unchanged.
+- Convergence: for a distribution in which masking only one target gives a negative log-likelihood of 0 (`(0, 0)` and `(1, 1)`, 1/2 each), the variance is finite, and the per-stratum variances have a closed form. A tolerance is derived from an upper bound on the variance of the stratified estimator with Chebyshev's inequality (failure probability `10⁻³`) (the derivation is written in the test), and the estimate is compared with the exact value `log 2 / 2`. The truncated value is checked the same way.
+
 ### Block diffusion against other methods
 
 How the block size relates to the other methods (tests in `tests/objectives/test_block_diffusion.py`, on the CPU, with the network in eval mode and a dropout of 0):
