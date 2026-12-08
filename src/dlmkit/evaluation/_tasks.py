@@ -227,6 +227,9 @@ BUILTIN_TASKS = {
     "held_out_batch_one_loss": "dlmkit.evaluation.tasks.held_out_loss",
     "humaneval_infilling": "dlmkit.evaluation.tasks.humaneval",
     "masked_likelihood_bound": "dlmkit.evaluation.tasks.masked_likelihood",
+    "score_entropy_likelihood_bound": (
+        "dlmkit.evaluation.tasks.score_entropy_likelihood"
+    ),
     "sudoku_4x4_prompted": "dlmkit.evaluation.tasks.sudoku_4x4",
     "sudoku_infilling": "dlmkit.evaluation.tasks.sudoku",
     "unconditional_generation": "dlmkit.evaluation.tasks.unconditional",
