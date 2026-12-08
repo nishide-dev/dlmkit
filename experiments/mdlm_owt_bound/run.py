@@ -677,7 +677,7 @@ def main() -> None:
     commands.add_parser("decide")
     commands.add_parser("summarize")
     args = parser.parse_args()
-    if args.precision is not None and args.limit is None:
+    if getattr(args, "precision", None) is not None and args.limit is None:
         parser.error("--precision is only for a dry run (--limit)")
     {
         "data": data_command,
