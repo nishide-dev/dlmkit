@@ -185,6 +185,21 @@ What this shows: training with `BlockDiffusionObjective` (clipped range and `res
 
 Not verified for this run: longer training and whether the estimate approaches the published checkpoint's; other seeds, GPUs, precisions and micro-batch sizes; the effect of each departure listed above (the moving average, the range search, FlexAttention, the time assignment, the loss normalisation); the publishers' own training code on these rows (not run); the Trainer path (only the Lightning path was run); that the snapshot files evaluated are those this training run saved (its record holds no snapshot hashes or run identifier: a manifest of hashes written after the run ties the record and snapshot files present then to one another, not to the run; the script records both for later runs); that the evaluation used the validation rows' hash (checked by the code before each estimate, not recorded); the reason training stopped (not recorded for this run; the summary checks instead that the last completed step plus the longest step interval reaches the hour: 3,579 s plus 32 s). The summary verifies, from the records, the start checkpoint's hash, the data settings, the completeness of the loss record (steps 1 to 139, 64 micro-batch losses each with their mean, the incomplete tail apart), that the last snapshot is step 139, the validation settings and the start and reference checkpoints' hashes of every evaluation record, and that the record files and the snapshot hashes the evaluations name are those of the manifest.
 
+## Behavioural tests of the mechanisms
+
+### Structured attention and positions
+
+What holds exactly (tests in `tests/models/test_structured_attention.py`, `tests/test_capabilities.py`, `tests/processes/test_positionwise_time.py`, all on the CPU, with small randomly initialised networks; the same tests run for every network that declares the structure: DDiT with and without time conditioning, Transformer, and the LLaDA, Dream (without `shift_logits`) and Nemotron-Labs-Diffusion ports):
+
+- explicit positions `0 .. L - 1` give the network's output without them, bit for bit;
+- a structure that allows everything gives the output without one, bit for bit on the CPU (both tested in float32 and bfloat16 for every network; the three ports pass a bias of zeros to the attention);
+- a permutation of the tokens together with their positions gives the permuted output (within float32 rounding), and without the positions it does not, so the positions are encoded;
+- a key that no other query may see changes only its own query's output, and under a block-causal structure changing later blocks leaves the outputs of earlier blocks unchanged, both bit for bit;
+- padded keys stay hidden under a structure; a query whose structure allows only padded keys still has its own key (no NaN);
+- two copies of a sequence that attend only within their copy and share positions give the output of the sequence alone (within float32 rounding, since the matrices have other shapes).
+
+Block diffusion with the LLaDA port and the Dream port without the shift computes a finite loss and gradient (`tests/objectives/test_block_diffusion.py`).
+
 ## Training, fine-tuning and integrations
 
 Behavioural tests on small random models, in CI without downloads: training with the Lightning module (loss decrease, bitwise reproducibility from a seed, per-step seeds, bfloat16 steps), DDP on the CPU (two processes, gloo: identical gradients and weights), `Trainer` without a subclass, bitwise resumption from a checkpoint with gradient accumulation and dropout, EMA, LoRA through PEFT (adapter save and reload bit for bit, `merge_and_unload`), `device_map` offloading to CPU and disk (bit for bit), torchao int8 loading, and the Diffusers and lm-evaluation-harness bridges (with Diffusers 0.43.0 and lm-eval 0.4.13, on the CPU).
