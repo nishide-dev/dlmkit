@@ -34,16 +34,18 @@ class DiffusionState:
             time per row; exactly ``[B, L]`` with ``L > 1`` is one time per
             position; any other shape raises ``ValueError``. The state and
             the model's ``predict`` check only a tensor time: a time that is
-            not a tensor (such as a Python number) is held and passed on
-            unchecked. Most built-in components fail on it: the DDiT,
-            Transformer and ELF networks and the total noise of
-            ``time_input = "total_noise"`` raise ``AttributeError``, and
+            not a tensor is held and passed on unchecked. With a Python number
+            as the time, most built-in components fail: the DDiT, Transformer
+            and ELF networks and the total noise of ``time_input =
+            "total_noise"`` raise ``AttributeError``, and
             ``LogScoreParameterization(scale_by_noise=True)`` and
             ``VelocityParameterization`` raise ``TypeError`` when called
             directly; the LLaDA, Dream and Nemotron-Labs-Diffusion networks,
             which ignore the time, run (``docs/concepts/attention-structure.md``
-            lists what was checked). A single time is given as a one-element
-            tensor, such as ``torch.tensor(0.5)``. A time per
+            lists what was checked). Other values that are not tensors are
+            likewise unchecked, and what happens to them depends on the
+            component. A single time is given as a one-element tensor, such as
+            ``torch.tensor(0.5)``. A time per
             position is read only by components that declare it: a process and
             a network list ``"positionwise_time"`` in their ``capabilities``
             (see :func:`dlmkit.protocols.check_capabilities`); the model
