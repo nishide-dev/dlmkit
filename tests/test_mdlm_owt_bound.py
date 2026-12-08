@@ -2,10 +2,13 @@
 draws its subsets, and applies the rules fixed before its runs. Synthetic
 documents and numbers, CPU only."""
 
+import argparse
 import importlib.util
+import json
 import math
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -154,3 +157,69 @@ def test_an_uncertain_precision_difference_keeps_fp32(run: ModuleType) -> None:
 def test_a_non_finite_comparison_gets_no_verdict(run: ModuleType) -> None:
     assert run.verdict(math.inf, 0.001, run.CONFIG["rules"]) == "no verdict"
     assert run.verdict(0.0, math.nan, run.CONFIG["rules"]) == "no verdict"
+
+
+def test_results_are_never_overwritten(run: ModuleType, tmp_path: Path) -> None:
+    path = tmp_path / "records" / "primary.json"
+    run._write(path, {"value": 1.0})
+    with pytest.raises(FileExistsError, match="never overwritten"):
+        run._write(path, {"value": 2.0})
+    assert json.loads(path.read_text()) == {"value": 1.0}
+
+
+def test_non_finite_values_are_written_as_strings(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    path = tmp_path / "r.json"
+    run._write(
+        path, {"rows": [1.5, math.inf, -math.inf, math.nan], "n": {"x": math.nan}}
+    )
+    assert json.loads(path.read_text()) == {
+        "rows": [1.5, "inf", "-inf", "nan"],
+        "n": {"x": "nan"},
+    }
+
+
+def _evaluation_record(values: list[float], *, seed: int = 11) -> dict[str, Any]:
+    return {
+        "row_indices_sha256": "rows",
+        "settings": {"t_min": 0.001, "seed": seed},
+        "network_calls": 2,
+        "network_call_sha256": ["a", "b"],
+        "precision": {"name": "bf16"},
+        "row_values": values,
+        "non_finite_rows": sum(1 for v in values if not math.isfinite(v)),
+    }
+
+
+def test_non_finite_rows_reach_the_registered_fallbacks(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    records = tmp_path / run.RECORDS.name
+    finite = [3.0, 3.2, 3.1, 3.3]
+    run._write(records / "pair-fp32.json", _evaluation_record(finite))
+    run._write(
+        records / "pair-bf16.json", _evaluation_record([3.0, math.inf, 3.1, 3.3])
+    )
+    run._write(records / "primary.json", _evaluation_record([3.0, math.nan, 3.1, 3.3]))
+    run._write(
+        records / "descriptive-t0.json", _evaluation_record([math.inf, 3.2, 3.1, 3.3])
+    )
+    run._write(records / "descriptive-t1e-3.json", _evaluation_record(finite))
+    args = argparse.Namespace(output=str(tmp_path), dry_run=False)
+
+    run.decide_command(args)
+    decision = json.loads((tmp_path / "decision.json").read_text())
+    assert decision["precision"] == "fp32"
+    assert decision["non_finite_differences"] == 1
+    assert decision["differences"][1] == "inf"
+    with pytest.raises(FileExistsError):
+        run.decide_command(args)
+
+    run.summarize_command(args)
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["primary"] == {"verdict": "no verdict", "non_finite_rows": 1}
+    assert summary["secondary"] == {"verdict": "no verdict", "non_finite_rows": 1}
+    assert summary["descriptive"]["nelbo_t0"] == "inf"
+    with pytest.raises(FileExistsError):
+        run.summarize_command(args)

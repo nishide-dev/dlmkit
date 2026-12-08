@@ -84,9 +84,36 @@ def _sha256_ints(values: Sequence[int]) -> str:
     return hashlib.sha256(json.dumps(list(values)).encode()).hexdigest()
 
 
+def _json_value(value: Any) -> Any:
+    """``value`` with every non-finite float written as the string
+    ``"nan"``, ``"inf"`` or ``"-inf"`` (as DLMKit's evaluation records write
+    them), so that a record with non-finite rows is still valid JSON; finite
+    values are unchanged."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {k: _json_value(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_value(v) for v in value]
+    return value
+
+
+def _refuse_existing(path: Path) -> None:
+    """Results are never replaced: a repeated run must not overwrite the
+    first completed one."""
+    if path.exists():
+        raise FileExistsError(
+            f"{path.name} already exists; results are never overwritten "
+            "(move it away to run again, and keep it)"
+        )
+
+
 def _write(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=1, allow_nan=False) + "\n")
+    _refuse_existing(path)
+    text = json.dumps(_json_value(value), indent=1, allow_nan=False) + "\n"
+    with path.open("x") as handle:
+        handle.write(text)
 
 
 def _commit() -> dict[str, Any]:
@@ -207,6 +234,8 @@ def data_command(args: argparse.Namespace) -> None:
     )
     out = Path(args.output)
     (out / "data").mkdir(parents=True, exist_ok=True)
+    for name in ("rows.pt", "rows.json", "subsets.json"):
+        _refuse_existing(out / "data" / name)
     torch.save(rows, out / "data" / "rows.pt")
     record = {
         "data": data,
@@ -502,7 +531,10 @@ def evaluate_command(args: argparse.Namespace) -> None:
 
 
 def _mean(values: Sequence[float]) -> float:
-    return math.fsum(values) / len(values)
+    if all(math.isfinite(v) for v in values):
+        return math.fsum(values) / len(values)
+    # fsum refuses inf - inf; a plain sum gives the non-finite mean.
+    return sum(values) / len(values)
 
 
 def _sd(values: Sequence[float]) -> float:
@@ -564,7 +596,11 @@ def _prefix(args: argparse.Namespace) -> str:
 
 
 def _record(out: Path, plan: str, prefix: str = "") -> dict[str, Any]:
-    return json.loads((out / RECORDS.name / f"{prefix}{plan}.json").read_text())
+    """An evaluation record, with its row values decoded to floats (the
+    non-finite ones are written as strings)."""
+    record = json.loads((out / RECORDS.name / f"{prefix}{plan}.json").read_text())
+    record["row_values"] = [float(v) for v in record["row_values"]]
+    return record
 
 
 def _paired(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
@@ -633,7 +669,7 @@ def summarize_command(args: argparse.Namespace) -> None:
     prefix = _prefix(args)
     primary = _record(out, "primary", prefix)
     values = primary["row_values"]
-    non_finite = primary["non_finite_rows"]
+    non_finite = sum(1 for v in values if not math.isfinite(v))
     for name, target in CONFIG["targets"].items():
         if non_finite:
             summary[name] = {"verdict": "no verdict", "non_finite_rows": non_finite}
