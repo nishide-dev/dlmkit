@@ -10,8 +10,9 @@ likelihood bound and the rules for comparing a metric with a published value.
   :class:`Sudoku4x4Prompted` (``"sudoku_4x4_prompted"``),
   :class:`CountdownPrompted` (``"countdown_prompted"``),
   :class:`HumanEvalInfilling` (``"humaneval_infilling"``),
-  :class:`UnconditionalGeneration` (``"unconditional_generation"``) and
-  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``), with
+  :class:`UnconditionalGeneration` (``"unconditional_generation"``),
+  :class:`MaskedLikelihoodBound` (``"masked_likelihood_bound"``) and
+  :class:`HeldOutBatchOneLoss` (``"held_out_batch_one_loss"``), with
   their scoring functions (:func:`extract_sudoku_answer`,
   :func:`score_sudoku_answer`, :func:`extract_countdown_expression`,
   :func:`check_countdown_answer`, :func:`normalise_lines`).
@@ -109,6 +110,9 @@ if TYPE_CHECKING:
     from dlmkit.evaluation.tasks.countdown import (
         extract_countdown_expression as extract_countdown_expression,
     )
+    from dlmkit.evaluation.tasks.held_out_loss import (
+        HeldOutBatchOneLoss as HeldOutBatchOneLoss,
+    )
     from dlmkit.evaluation.tasks.humaneval import (
         HUMANEVAL_INFILLING as HUMANEVAL_INFILLING,
     )
@@ -179,6 +183,7 @@ _DEFINED_IN = {
     "GenerationTask": "dlmkit.evaluation._tasks",
     "ModelScoringTask": "dlmkit.evaluation._tasks",
     "MaskedLikelihoodBound": "dlmkit.evaluation.tasks.masked_likelihood",
+    "HeldOutBatchOneLoss": "dlmkit.evaluation.tasks.held_out_loss",
     "GenerativePerplexity": "dlmkit.evaluation.metrics.perplexity",
     "Task": "dlmkit.evaluation._tasks",
     "TaskScores": "dlmkit.evaluation._tasks",
