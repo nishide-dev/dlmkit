@@ -27,6 +27,7 @@ from dlmkit.models import (
     bd3lm_config,
     llada_config,
     mdlm_config,
+    sedd_config,
 )
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
@@ -217,12 +218,26 @@ def test_likelihood_requests_need_the_bounds_settings() -> None:
 
 
 def test_a_model_the_bound_does_not_apply_to_is_refused() -> None:
-    # The MDLM preset's schedule keeps tokens unmasked at t = 1 (eps = 1e-3).
+    # SEDD predicts a log-score, not the log-probabilities the bound reads.
+    config = sedd_config(
+        graph="absorbing",
+        vocab_size=VOCAB,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+    )
+    with pytest.raises(IncompatibleComponentsError, match="log_probs"):
+        _harness(DiffusionLanguageModel(config), likelihood_time_samples=4)
+
+
+def test_the_mdlm_preset_is_bounded_as_trained() -> None:
+    # Its schedule keeps tokens unmasked at t = 1 (eps = 1e-3); the bound is
+    # then conditioned on the all-mask end.
     config = mdlm_config(
         vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
     )
-    with pytest.raises(IncompatibleComponentsError):
-        _harness(DiffusionLanguageModel(config), likelihood_time_samples=4)
+    _harness(DiffusionLanguageModel(config), likelihood_time_samples=4)
 
 
 def _task_file(tmp_path: Path) -> Path:

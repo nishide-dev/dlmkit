@@ -311,7 +311,7 @@ from dlmkit.evaluation import (
     generate_sudoku,
 )
 from dlmkit.samplers import MaskedAncestralSampler
-from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
+from dlmkit.schedules import LinearTimeGrid
 
 # A generation task: Sudoku as fixed-position infilling (the givens are fixed,
 # the empty cells generated). The record holds the metrics with what produced
@@ -332,17 +332,13 @@ result = evaluate(
 print(result.metrics["solved"], result.conditions["nfe"])
 record = result.to_json()
 
-# A model-scoring task, without a sampler: an upper bound on the negative
-# log-likelihood of held-out sequences under masked diffusion (it needs
-# alpha(1) = 0), in nats per token, with the spread of independent replicates.
+# A model-scoring task, without a sampler: an estimate of an upper bound on
+# the negative log-likelihood of held-out sequences under masked diffusion (of
+# the model that starts from all masks; the preset's schedule, with
+# alpha(1) = 1e-3, is evaluated as trained), in nats per token, with the
+# spread of independent replicates.
 bound_model = DiffusionLanguageModel(
-    mdlm_config(
-        vocab_size=64,
-        hidden_size=32,
-        num_layers=2,
-        num_heads=2,
-        schedule=LogLinearInterpolatingSchedule(eps=0.0),
-    )
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 )
 bound = evaluate(
     bound_model,

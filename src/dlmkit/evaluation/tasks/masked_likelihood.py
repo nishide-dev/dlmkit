@@ -9,7 +9,7 @@ from typing import Any
 import torch
 
 from dlmkit.evaluation._tasks import ModelScoringTask, TaskScores, register_task
-from dlmkit.evaluation.metrics.likelihood import masked_diffusion_nelbo
+from dlmkit.evaluation.metrics.likelihood import ESTIMAND, masked_diffusion_nelbo
 
 
 def _ids(name: str, values: Sequence[Any]) -> list[int]:
@@ -42,13 +42,24 @@ class MaskedLikelihoodBound(ModelScoringTask):
     does and does not guarantee: the estimator is heavy-tailed at small
     ``t``; with one replicate it is unavailable and reported as NaN, which
     the JSON record writes as the string ``"nan"``), ``bits_per_token``,
-    ``perplexity_bound``, ``target_tokens``.
+    ``perplexity_bound``, ``target_tokens`` and ``alpha_one`` (``alpha(1)`` of
+    the model's schedule, in float64: 0, or positive when the masks were
+    drawn from the process conditioned on the all-mask end; not a measured
+    quantity, but needed to read the others).
     Per example: ``nelbo`` (nats per target token of the example) and
     ``target_tokens``. With ``t_min > 0`` the estimate is a truncated
     integral, not a bound: the metrics are then ``truncated_nelbo``,
-    ``truncated_nelbo_standard_error``, ``truncated_bits_per_token`` and
-    ``target_tokens`` (no ``perplexity_bound``), and ``truncated_nelbo`` per
-    example.
+    ``truncated_nelbo_standard_error``, ``truncated_bits_per_token``,
+    ``target_tokens`` and ``alpha_one`` (no ``perplexity_bound``), and
+    ``truncated_nelbo`` per example.
+
+    What the numbers estimate is recorded with the task's arguments, as
+    ``estimand``: the negative evidence lower bound of the model that starts
+    from all masks at ``t = 1`` and reveals by the continuous-time ancestral
+    process of its schedule, under the forward process conditioned on every
+    position masked at ``t = 1``, with the network fed the model's own time
+    (``num_time_samples``, ``num_replicates`` and ``t_min`` are recorded
+    beside it).
 
     Args:
         sequences: The token ids of each example.
@@ -164,7 +175,10 @@ class MaskedLikelihoodBound(ModelScoringTask):
                 strict=True,
             )
         ]
-        totals = {"target_tokens": float(bound.num_tokens)}
+        totals = {
+            "target_tokens": float(bound.num_tokens),
+            "alpha_one": bound.alpha_one,
+        }
         sums = bound.sequence_nll.sum(dim=1).tolist()
         for r, value in enumerate(sums):
             totals[f"nll_sum/{r}"] = value
@@ -177,6 +191,8 @@ class MaskedLikelihoodBound(ModelScoringTask):
             for r in range(self.num_replicates)
         ]
         nelbo = sum(replicates) / len(replicates)
+        # One model scores every batch: alpha(1) is the same in each.
+        alpha_one = scores[0].totals["alpha_one"]
         if len(replicates) > 1:
             variance = sum((v - nelbo) ** 2 for v in replicates) / (len(replicates) - 1)
             error = math.sqrt(variance / len(replicates))
@@ -189,6 +205,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
                 "truncated_nelbo_standard_error": error,
                 "truncated_bits_per_token": nelbo / math.log(2),
                 "target_tokens": tokens,
+                "alpha_one": alpha_one,
             }
         return {
             "nelbo": nelbo,
@@ -196,12 +213,14 @@ class MaskedLikelihoodBound(ModelScoringTask):
             "bits_per_token": nelbo / math.log(2),
             "perplexity_bound": math.exp(nelbo),
             "target_tokens": tokens,
+            "alpha_one": alpha_one,
         }
 
     def config(self) -> dict[str, Any]:
-        """The arguments for the record; ``block_size`` only when it is set,
-        so the record of a task without one is unchanged."""
+        """The arguments for the record, with ``estimand`` (what the
+        estimator estimates); ``block_size`` only when it is set."""
         config: dict[str, Any] = {
+            "estimand": dict(ESTIMAND),
             "num_time_samples": self.num_time_samples,
             "num_replicates": self.num_replicates,
             "pad_token_id": self.pad_token_id,

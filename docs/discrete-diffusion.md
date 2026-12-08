@@ -222,7 +222,7 @@ The D3PM paper writes the prior term as `L_T` and each step's term as `L_{t−1}
   - Under absorbing diffusion with a prediction whose mask probability is 0, the KL at a position with `x_t = m` becomes `(α_s − α_t)/(1 − α_t) · (−log p(x_0))`, and the KL at a position with `x_t ≠ m` becomes 0. Sources: D3PM Appendix A.3 (general `β_t`, up to constants), MDLM equation (10), MD4 Appendix D, equation (19) and after (equal without constants). MD4 and MDLM use SUBS for `p` (the mean parameterization of MD4 equation (3)).
 - **The reconstruction term `ℓ_1`**: with (A) and `α_0 = 1`, `q(x_0 | x_{t_1}, x_0 = v) = δ_v`, so `p(x_0 | x_{t_1})` is the prediction `p(x_0)` itself, and `ℓ_1` is the prediction's cross-entropy (derived).
 - **The prior term `L_prior`**: per position, `KL(α_1 e_{x_0} + (1 − α_1) π ‖ π)`.
-  - Under absorbing diffusion with `α_1 = 0` (D3PM's schedule, `LogLinearInterpolatingSchedule(eps=0)`), it is 0. With `α_1 = ε > 0` and the prior `e_m`, the paths on which `x_0` remains have probability 0 under the prior, so it is infinite (MD4 Appendix E). MD4 Appendix E and SEDD Appendix C.1 make it finite by leaking the prior slightly to non-mask tokens. With MD4 Appendix E's `p(x_1) = (α_1/K) Σ_{j≠m} δ_j + (1 − α_1) δ_m` (`K` is the number of non-mask tokens, which MD4 writes `m`; here `m` stays the mask token), `KL = α_1 log K` (derived).
+  - Under absorbing diffusion with `α_1 = 0` (D3PM's schedule, `LogLinearInterpolatingSchedule(eps=0)`), it is 0. With `α_1 = ε > 0` and the prior `e_m`, the paths on which `x_0` remains have probability 0 under the prior, so it is infinite (MD4 Appendix E). MD4 Appendix E and SEDD Appendix C.1 make it finite by leaking the prior slightly to non-mask tokens. With MD4 Appendix E's `p(x_1) = (α_1/K) Σ_{j≠m} δ_j + (1 − α_1) δ_m` (`K` is the number of non-mask tokens, which MD4 writes `m`; here `m` stays the mask token), `KL = α_1 log K` (derived). This is a statement about the variational distribution `q`; with the forward process conditioned on the all-mask end as the variational distribution, the prior term of the all-mask prior is 0 (section 6.9).
   - Under uniform diffusion it is finite: `(α_1 + (1 − α_1)/V) log(V α_1 + 1 − α_1) + (V − 1)(1 − α_1)/V · log(1 − α_1)` (derived; 0 at `α_1 = 0`).
 
 ### 5.2 Monte Carlo estimation and the auxiliary term
@@ -423,7 +423,7 @@ Derivation:
 What this relation says:
 
 - It does not contradict the inequality (upper bound) of sections 6.1 and 6.3. The model's mean negative log-likelihood is at least `H(p_0)`, and the bound lies further above it. (F) says, as an identity, that under the true posterior the mean of the bound exceeds `H(p_0)` by `KL(p_1 ‖ π^L)`.
-- With `α_1 = 0` (`ε = 0`), `p_1 = π^L`, and the mean of the bound equals `H(p_0)`. Under uniform diffusion with `ε > 0`, the gap `KL(p_1 ‖ π^L)` is positive unless `p_0` is uniform. Under absorbing diffusion with `ε > 0`, the prior term with an all-mask prior is infinite (section 5.1), and (F) merely has `+∞` on both sides.
+- With `α_1 = 0` (`ε = 0`), `p_1 = π^L`, and the mean of the bound equals `H(p_0)`. Under uniform diffusion with `ε > 0`, the gap `KL(p_1 ‖ π^L)` is positive unless `p_0` is uniform. Under absorbing diffusion with `ε > 0`, the prior term with an all-mask prior is infinite (section 5.1), and (F) merely has `+∞` on both sides; with the conditioned variational process of section 6.9 the bound is finite.
 - The mean of the diffusion term alone is `H(x_0 | x_1)`, which in general is smaller than `H(p_0)` by `I(x_0; x_1)`. They are equal when `I(x_0; x_1) = 0`: besides the case `ε = 0`, there are degenerate cases, such as `p_0` concentrated on one sequence (both are then 0). The mean with time truncated to `[10⁻³, 1]` and without the prior term (`diffusion_loss` of section 8) in general differs from both (except in such degenerate cases, where all are 0).
 
 **Behaviour at the ends** (derived): for `0 < t < 1`, the probability of a pair of `x_0` and `x_t` has the form `p_0(x_0) γ^{L−d} β^d` (`d` is the Hamming distance; for uniform diffusion `β = (1 − α_t)/V` and `γ = α_t + β`), which is a polynomial in `t`.
@@ -460,6 +460,45 @@ The score is not normalised (under absorbing diffusion, `Σ_{v≠m} s_v = a_t` d
 **The bound and the gradient at the true ratio** (derived): putting the true ratio `log p_t(y)/p_t(x_t)` into `log s_y`, the argument of section 6.7 holds as it is. For uniform `ε > 0`, the mean of the full bound is `H(p_0) + KL(p_1 ‖ π^L)`; for absorbing `ε > 0`, the mean of the diffusion term is `H(x_0 | x_1)` (the prior term is infinite). Differentiating the expectation over `x_0` and `x_t` with respect to `log s_y` of the state `x_t` gives `Σ_{x_0} p_0(x_0) q(x_t | x_0) σ π_{x_t} (s_y − r_y) = σ π_{x_t} p_t(x_t)(s_y − E[r_y | x_t])`, and by (S) `E[r_y | x_t] = Σ_{x_0} q(x_0 | x_t) q(y | x_0)/q(x_t | x_0) = p_t(y)/p_t(x_t)`, so it is 0 at the true ratio. Both are checked by `tests/functional/test_interpolating_log_score.py` with the same enumeration (`L = 3`) and quadrature (`t = u⁴`, 64-point Gauss–Legendre) as section 6.7 (mathematical test 3). This is a test within the range of the function (`0 < α_t < 1`), not of the composed objective's mean over `[10⁻³, 1]`.
 
 **The ends of the schedule**: the objective with a direct score rejects at construction a schedule for which any of the following fails: `α_1` computed in float64 is positive, `log α_1` is finite, and the computed `1 − α_1` is smaller than 1 (this rejects `ε = 0`, and small `ε` for which `α_1` rounds to 0). It is a conservative rule, not a claim that `ε = 0` is mathematically impossible (for scaled absorbing diffusion, the limit at `t = 1` is finite; in the formula above `w_1 = 1`). The pure functions require the computed `0 < α_t < 1`.
+
+### 6.9 The bound conditioned on the all-mask end
+
+(Derived. Checked by exact enumeration in `tests/evaluation/test_conditioned_likelihood.py`.) The derivation uses only the marginal (M) with `π = e_m`, the independence of the positions, the absorption of the mask, and `α_0 = 1`. This document's guarantees remain those of its scope (log-linear). The estimator `masked_diffusion_nelbo` accepts other schedules under the assumptions written in its documentation.
+
+Under absorbing diffusion with `α_0 = 1` and `α_1 = ε ∈ [0, 1)`, the model of the masked samplers starts from the all-mask state `m^L` at `t = 1`. With `ε > 0` the standard bound, which takes the forward process `q(· | x_0)` as the variational distribution, has an infinite prior term (section 5.1). That is a property of this choice of variational distribution, not of the model: the model may give `x_0` positive probability (it does whenever every prediction it meets gives the target tokens positive probability) while this bound is infinite. Any distribution over paths that ends at `x_0` at time 0 gives a bound. Take the forward process conditioned on the all-mask end:
+
+```text
+q̃(· | x_0) = q(· | x_0, x_1 = m^L)
+```
+
+The conditioning event is a product of per-position events, so the positions stay independent. A mask is never undone, so `{x_t^i = m} ⊂ {x_1^i = m}`, and
+
+```text
+q̃(x_t^i = m | x_0) = (1 − α_t)/(1 − α_1) = 1 − α̃_t,        α̃_t = (α_t − α_1)/(1 − α_1)        (C)
+```
+
+`q̃` is the absorbing process of the schedule `α̃`, with `α̃_0 = 1` and `α̃_1 = 0`. It is still Markov and absorbing. Its marginal at `t = 1` is `m^L`, so its prior term is `KL(δ_{m^L} ‖ δ_{m^L}) = 0`.
+
+The model's reverse step unmasks a masked position with the same probability under `α` and under `α̃`:
+
+```text
+(α_s − α_t)/(1 − α_t) = (α̃_s − α̃_t)/(1 − α̃_t)        (α_s − α_t = (1 − α_1)(α̃_s − α̃_t),   1 − α_t = (1 − α_1)(1 − α̃_t))
+```
+
+So the chain from `m^L` with `α` and the chain from `m^L` with `α̃` are one model, as long as the network is given the same time `t`. The continuous-time bound of section 6.5 (MDLM equation (12)) for `α̃` keeps the weight, since `−α̃'_t/(1 − α̃_t) = −α'_t/(1 − α_t)`:
+
+```text
+NELBO(x_0) = ∫_0^1 −α'_t/(1 − α_t) E_{x_t ~ q̃(x_t | x_0)} [ Σ_{masked i} −log p(x_0^i | x_t, t) ] dt        (CB)
+```
+
+- With `ε = 0`, `q̃ = q`, and (CB) is the bound of sections 6.5 and 6.7.
+- For the log-linear schedule, `α̃_t = 1 − t` whatever `ε`, and the reverse step unmasks with probability `(t − s)/t`. So for a network whose prediction depends on the tokens and on the time `t` (or on neither time nor noise level), the model that starts from all masks, and its bound, are those of `ε = 0`: the swap to `ε = 0` changes the forward process, not this model. It does not hold for a network that reads the total noise `−log α_t`, which depends on `ε` (with `ε = 0` such a model is refused at assembly, since the total noise at `t = 1` is infinite). In floating point, the estimates of a time-conditioned network with `ε ∈ {10⁻³, 0.3}` and after the swap were equal bit for bit on the draws tested; that is an observation, not a guarantee.
+- What (CB) bounds: the negative log-likelihood of the continuous-time model that starts from all masks at `t = 1`, the limit of `MaskedAncestralSampler` (without an `argmax` final step) on a grid from 1 to 0 as the steps shrink. For a finite grid `1 = s_T > … > s_0 = 0`, D3PM's discrete-time bound (section 5.1) with `q̃` in place of `q` bounds that chain's negative log-likelihood, with a prior term of 0. (CB) is the limit of these discrete bounds; it is not a bound for a given finite grid, for `ConfidenceUnmaskingSampler`, or for a grid that does not start at 1.
+- Dropping the infinite prior term of the standard bound, and keeping `q`, does not give a bound. In the enumeration test (`L = 2`, two clean tokens, a prediction that reads the time, the log-linear schedule with `ε = 0.3`, 64 uniform steps, `x_0 = (0, 1)`), that sum is `1.131` nats while the chain's exact negative log-likelihood is `1.458` and the conditioned discrete bound `1.490`.
+- MD4 Appendix E's leaky prior (section 5.1) makes the prior term finite, but it bounds a model whose starting state is not all masks, which the library's samplers do not produce.
+- Under absorbing diffusion the exact posterior `q(x_0 | x_t)` depends only on which positions are masked, not on `t` or the schedule, so it is also the exact posterior under `q̃`. (F) of section 6.7 for `α̃` then gives a mean of (CB) equal to `H(p_0)` whatever `ε`, since `p̃_1 = π^L` (derived, not tested).
+- The heavy tail of the Monte Carlo estimate near `t = 0` is unchanged: conditioning divides the mask probability by `1 − ε` and leaves the weight as it is.
+- Numerically, compute (C) as the quotient of the schedule's `1 − α_t` and `1 − α_1` (`all_mask_conditioned_mask_probability`), not as `1 − α̃_t` from `α̃_t` (section 8).
 
 ## 7. Relation to the samplers
 

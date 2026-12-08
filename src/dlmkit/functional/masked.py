@@ -30,6 +30,7 @@ from dlmkit.functional._categorical import (
 
 __all__ = [
     "CONFIDENCE_RULES",
+    "all_mask_conditioned_mask_probability",
     "ancestral_step",
     "argmax_unmask",
     "confidence_unmask_step",
@@ -76,6 +77,69 @@ def mask_tokens(
     u = torch.rand(x0.shape, generator=generator, device=x0.device)
     keep = u < keep_prob
     return torch.where(keep, x0, mask_token_id)
+
+
+def all_mask_conditioned_mask_probability(
+    one_minus_alpha_t: Tensor, one_minus_alpha_one: Tensor | float
+) -> Tensor:
+    """The mask probability at time ``t`` of the absorbing process conditioned
+    on every position being masked at ``t = 1``.
+
+    For absorbing diffusion with independent positions, ``P(x_t^i = m) = 1 -
+    alpha(t)`` and a mask is never undone, so conditioning on ``x_1^i = m``
+    gives (``docs/discrete-diffusion.md``, "The bound conditioned on the
+    all-mask end")
+
+        P(x_t^i = m | x_1^i = m) = (1 - alpha(t)) / (1 - alpha(1)),
+
+    with the positions still independent. It is the mask probability ``1 -
+    alpha~(t)`` of the absorbing process with the schedule ``alpha~(t) =
+    (alpha(t) - alpha(1)) / (1 - alpha(1))``, which has ``alpha~(1) = 0``.
+    With ``alpha(1) = 0`` it is ``1 - alpha(t)`` itself (a division by one,
+    exact).
+
+    The result is computed as the quotient of the two arguments, which
+    should be the schedule's ``one_minus_alpha`` values: no difference with
+    one is formed, so a small probability (``t`` near 0) keeps its relative
+    precision. It is clamped to ``[0, 1]``, against a schedule whose rounding
+    puts ``1 - alpha(t)`` slightly outside ``[0, 1 - alpha(1)]``.
+
+    Args:
+        one_minus_alpha_t: ``1 - alpha(t)``, any shape.
+        one_minus_alpha_one: ``1 - alpha(1)``, a tensor that broadcasts
+            against ``one_minus_alpha_t`` (the dtypes are promoted as usual)
+            or a Python number (taken in the dtype of ``one_minus_alpha_t``);
+            every entry finite and positive.
+
+    Returns:
+        The probability, of the broadcast shape and the promoted dtype.
+
+    Raises:
+        ValueError: If an entry of ``one_minus_alpha_one`` is not finite and
+            positive (``alpha(1) = 1`` masks nothing at ``t = 1``, so there
+            is nothing to condition on).
+    """
+    if isinstance(one_minus_alpha_one, Tensor):
+        rest_one = one_minus_alpha_one.to(device=one_minus_alpha_t.device)
+    else:
+        # A Python number takes the numerator's floating dtype, as in ordinary
+        # arithmetic with a tensor (the default dtype would round a float64
+        # quotient to float32 and could underflow a tiny denominator to 0).
+        dtype = (
+            one_minus_alpha_t.dtype
+            if one_minus_alpha_t.is_floating_point()
+            else torch.get_default_dtype()
+        )
+        rest_one = torch.tensor(
+            float(one_minus_alpha_one), dtype=dtype, device=one_minus_alpha_t.device
+        )
+    if not bool((torch.isfinite(rest_one) & (rest_one > 0)).all()):
+        raise ValueError(
+            "one_minus_alpha_one must be finite and positive, got "
+            f"{rest_one.tolist()!r}: with alpha(1) = 1 no position is masked at "
+            "t = 1"
+        )
+    return (one_minus_alpha_t / rest_one).clamp(0.0, 1.0)
 
 
 def subs_log_probs(logits: Tensor, xt: Tensor, mask_token_id: int) -> Tensor:
