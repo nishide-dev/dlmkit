@@ -376,7 +376,9 @@ class EvaluationTrainerCallback(TrainerCallback):
     trainer's callbacks, or listed after this one), a model without
     accelerate's autocast wrapper under ``bf16`` or ``fp16``, and two
     ``EvaluationTrainerCallback`` with the same ``name`` or a label in
-    common. Concurrent training runs in threads are not verified.
+    common; before an evaluation, an ``ema`` that another run has started
+    since (an ``EMATrainerCallback`` serves one run at a time). Concurrent
+    training runs in threads are not verified.
 
     Args:
         tasks: The tasks by label. A label is letters, digits, ``_``, ``.``
@@ -530,6 +532,12 @@ class EvaluationTrainerCallback(TrainerCallback):
             "ema_decay": None if self.ema is None else self.ema.decay,
             "precision": _precision(args),
         }
+        if self.ema is not None and not self.ema._started_in(state):
+            raise ValueError(
+                "the EMATrainerCallback given as ema has been started by another "
+                "run since this run began, which replaced its average; an "
+                "EMATrainerCallback serves one run at a time"
+            )
         weights = (
             contextlib.nullcontext()
             if self.ema is None

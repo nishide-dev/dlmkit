@@ -646,6 +646,46 @@ def test_an_ema_started_in_an_earlier_run_is_refused(tmp_path: Path) -> None:
         _trainer(tmp_path, [_ema_evaluation(ema), ema], max_steps=1).train()
 
 
+class TrainAnother(TrainerCallback):
+    """At the start of step ``step``, trains a second Trainer with ``ema``,
+    which takes the average over for that run."""
+
+    def __init__(self, root: Path, ema: EMATrainerCallback, step: int) -> None:
+        self.root = root
+        self.ema = ema
+        self.step = step
+
+    def on_step_begin(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        **kwargs: Any,
+    ) -> None:
+        if state.global_step == self.step - 1:
+            _trainer(self.root, [self.ema], max_steps=1).train()
+
+
+def test_an_average_taken_over_by_another_run_is_refused(tmp_path: Path) -> None:
+    ema = EMATrainerCallback(decay=0.9)
+    evaluation = EvaluationTrainerCallback(
+        {"bound": builtin_tasks()["bound"]},
+        name="run",
+        every_n_steps=2,
+        seed=0,
+        ema=ema,
+        output_dir=tmp_path / "records",
+    )
+    other = TrainAnother(tmp_path / "other", ema, step=2)
+    trainer = _trainer(tmp_path, [ema, other, evaluation], max_steps=3)
+    with pytest.raises(ValueError, match="another run"):
+        trainer.train()
+    # Refused at the evaluation of step 2, before anything was recorded.
+    assert trainer.state.global_step == 2
+    assert evaluation.latest_step is None
+    assert list((tmp_path / "records").glob("*/*/step-*.json")) == []
+
+
 def test_an_ema_listed_first_is_evaluated_in_every_run(tmp_path: Path) -> None:
     ema = EMATrainerCallback(decay=0.9)
     snapshot = Snapshot(ema)
