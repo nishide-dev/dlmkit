@@ -1,6 +1,6 @@
 # Validation
 
-This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.2.5. Release 0.2.5 added the discrete-time likelihood bound ([below](#the-discrete-time-likelihood-bound)), the option `permute_strata` of the uniform time samplers ([below](#the-order-of-the-time-strata)) and evaluation during training with Lightning and with transformers' `Trainer` ([below](#evaluation-during-training-with-lightning)), each checked by tests in the repository, and made the masked-diffusion perplexity bound `inf` where `exp` overflows instead of raising, and changed none of the other computations checked here; release 0.2.4 added the evaluation task `HeldOutBatchOneLoss`, which is checked by tests in the repository ([below](#the-held-out-batch-one-loss)), and the model's components in the evaluation records, and changed none of the computations checked here; release 0.2.3 extended the masked-diffusion likelihood bound to schedules with `alpha(1) > 0`, which is checked by tests in the repository ([below](#the-likelihood-bound-when-alpha1-is-positive)), and changed none of the other computations checked here; release 0.2.2 changed none of them (the networks, the mathematics of the components, the samplers, the loading of published weights). Nothing was re-run against published weights or on a GPU for these four releases. Since 0.1.2, the opt-in real-weight tests were re-run through the loading entry points of 0.1.4 (below); three results were obtained on 0.2.0 development code, before that release: the comparison of the published BD3-LM checkpoints with the publishers' network, their perplexities from the truncated block-diffusion NELBO estimate against the paper's Table 4 on a subset of the validation split, and a one-hour fine-tune of the pretrained checkpoint to block size 16 (all below); and, for 0.2.1, the CPU float32 logit and tokenizer tests of LLaDA-8B-Instruct and Dream-v0-Instruct-7B were run on the code of the change that lets these ports take a structured mask and position ids, before it was merged (below). Since 0.2.5, the published MDLM OpenWebText checkpoint was evaluated with `MaskedLikelihoodBound` on the whole OpenWebText validation split on a GPU and compared with the BD3-LMs paper's Table 4 ([below](#mdlm-against-the-bd3-lms-papers-table-4-the-whole-openwebtext-validation-split)). Nothing else was validated anew since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
+This page summarises how DLMKit is checked: what was compared with what, on which hardware and at which precision, how closely it agreed, and what has not been verified. It describes the state of release 0.2.5. Release 0.2.5 added the discrete-time likelihood bound ([below](#the-discrete-time-likelihood-bound)), the option `permute_strata` of the uniform time samplers ([below](#the-order-of-the-time-strata)) and evaluation during training with Lightning and with transformers' `Trainer` ([below](#evaluation-during-training-with-lightning)), each checked by tests in the repository, and made the masked-diffusion perplexity bound `inf` where `exp` overflows instead of raising, and changed none of the other computations checked here; release 0.2.4 added the evaluation task `HeldOutBatchOneLoss`, which is checked by tests in the repository ([below](#the-held-out-batch-one-loss)), and the model's components in the evaluation records, and changed none of the computations checked here; release 0.2.3 extended the masked-diffusion likelihood bound to schedules with `alpha(1) > 0`, which is checked by tests in the repository ([below](#the-likelihood-bound-when-alpha1-is-positive)), and changed none of the other computations checked here; release 0.2.2 changed none of them (the networks, the mathematics of the components, the samplers, the loading of published weights). Nothing was re-run against published weights or on a GPU for these four releases. Since 0.1.2, the opt-in real-weight tests were re-run through the loading entry points of 0.1.4 (below); three results were obtained on 0.2.0 development code, before that release: the comparison of the published BD3-LM checkpoints with the publishers' network, their perplexities from the truncated block-diffusion NELBO estimate against the paper's Table 4 on a subset of the validation split, and a one-hour fine-tune of the pretrained checkpoint to block size 16 (all below); and, for 0.2.1, the CPU float32 logit and tokenizer tests of LLaDA-8B-Instruct and Dream-v0-Instruct-7B were run on the code of the change that lets these ports take a structured mask and position ids, before it was merged (below). Since 0.2.5, the published MDLM OpenWebText checkpoint was evaluated with `MaskedLikelihoodBound` on the whole OpenWebText validation split on a GPU and compared with the BD3-LMs paper's Table 4 ([below](#mdlm-against-the-bd3-lms-papers-table-4-the-whole-openwebtext-validation-split)). The published SEDD small absorbing checkpoint was evaluated on the WikiText-103 test split beside its zero-shot value, descriptively and without a verdict ([below](#sedd-small-absorbing-against-its-zero-shot-wikitext-103-value-descriptive-no-verdict)). Nothing else was validated anew since 0.1.2. The numbers come from the run records; the scripts and tests that reproduce each check are named below. The detailed records up to release 0.1.2 (the protocols registered before the runs, the run records and a dated account of each check) are in the repository history at the tag `v0.1.2`, linked below, starting with [the detailed validation record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/validation.md); later records are kept by the maintainers.
 
 There are three kinds of evidence:
 
@@ -320,6 +320,84 @@ Not verified for this comparison:
 - The publishers' evaluation code on these rows (not run).
 - Other seeds, GPUs and precisions: one run with one seed per plan.
 
+## SEDD small absorbing against its zero-shot WikiText-103 value (descriptive, no verdict)
+
+The published SEDD small absorbing checkpoint was evaluated on the WikiText-103 test split, and its numbers were set beside the SEDD Small Absorb value of Table 1 of Lou, Meng and Ermon (arXiv:2310.16834v3, WikiText103 column, ≤ 40.62). The comparison is descriptive only: it has no categories, no bands and no gate. It reports three registered descriptions, each with its distance from the published value and, for the two diffusion quantities, its Monte Carlo uncertainty, and it says what each one is and is not.
+
+The script is `experiments/sedd_zero_shot/run.py` with its `config.json` and `detokenize.py`. The protocol, the plans, the seeds, the precision rule, the statistics and the failure rules were written down and fixed before any of the runs reported here, and were not changed afterwards. Before that, dry runs on a few rows were made only to check the code paths and to estimate the cost; their values were not used for any choice. In one of them the batch size was lowered from 16 to 4 after an out-of-memory error, before registration.
+
+The five evaluation records were produced by the code of commit `0dd765a`, each recorded with a clean working tree and the same SHA-256 of `config.json`. The decision and the summary computed again from copies of the records are identical byte for byte to those of the runs. The publisher's repository has no script for its likelihood evaluation, so how Table 1 was computed is not known in any of the items below.
+
+**Protocol.**
+
+- **Checkpoint.** `louaaron/sedd-small` at revision `bf0d9f70a1617e52b452d181f6734cd7ecffc20b`. Its `pytorch_model.bin` has SHA-256 `4a93557e…01ee`. It is read with `convert_checkpoint("sedd-small", ...)` and the weights are used as supplied; whether they are a moving average is unknown.
+  - Each record checks the converted model: a network conditioned on the total noise (`time_conditioning=True`), `MaskedDiffusion` with `LogLinearInterpolatingSchedule` (`eps = 1e-3`), `alpha(1) = 0.001`, and `LogScoreParameterization` (scaled by the noise).
+- **Data.** The test split of WikiText-103 (`Salesforce/wikitext`, revision `b08601e04326c79dfdd32d625aee71d232d685c3`, `wikitext-103-raw-v1`), one example per line.
+  - Each line is detokenized and encoded with GPT-2's tokenizer (`openai-community/gpt2` at `607a30d783dfa663caf39e06633721c8d4cfcd7e`), then followed by `<|endoftext|>`.
+  - The WikiText detokenization rules are adapted from the publisher's MIT-licensed code (`wt_detokenizer` in `data.py` of `louaaron/Score-Entropy-Discrete-Diffusion` at commit `0605786`). Their notice is in `THIRD_PARTY_NOTICES.md`. The pinned publisher preprocessing applies these rules; that they were used for the reported evaluation is not verified.
+  - The lines are cut as the publisher's batched preprocessing does with `datasets` 5.2.0, which is version-dependent library behaviour: 8 contiguous shards of lines, each in batches of 1,000 lines, each batch joined and cut into rows of 1,024 tokens without BOS, and each batch's remainder dropped.
+  - This gives 264 rows (270,336 tokens; 4,460 tokens dropped; SHA-256 of the rows `06d065e7…82f8f`). A registered run refuses rows of another count, length or hash.
+  - Every position is scored.
+- **C, the conditioned estimate.** `ScoreEntropyLikelihoodBound` through `evaluate`, with `t_min = 1e-3`, `num_time_samples = 8` strata and four replicate runs (seeds 0 to 3). Each run has one CUDA generator, seeded once and advanced across batches of 4 rows.
+  - The reported number is `exp(V / 0.999)`, the library's conditioned estimator's paper-time-normalised truncated estimate. It is not an upper bound, and it is not the paper's loss.
+  - Under absorbing diffusion with `eps > 0` the estimator draws the masks from the process conditioned on the all-mask end, with mask probability `t`. The publisher's training loss masks with probability `(1 − 1e-3) t`. The two expectations therefore differ through the mask distribution; neither the sign nor the size of that difference is established.
+  - The exact relation, with `c = 1 − 1e-3` and `m` masked positions out of `L`, is `E_q[F] = E_q̃[F c^m ((1 − ct)/(1 − t))^{L − m}]` for `t < 1`. This is not a scalar correction.
+  - For the unconditioned process the omitted prior term is not zero; for the conditioned process it is zero.
+- **D, the configured objective.** The model's own training objective, as the preset configures it (`ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`), evaluated with `HeldOutBatchOneLoss`: each row alone, sixteen replicates, one generator seeded once with seed 5, in float32.
+  - Its draws are a time uniform on `[1e-3, 1)` per call, the unconditioned mask probability `(1 − 1e-3) t`, and the weight `dσ̄/dt` on the score entropy, with the total noise given to the network. It sums over positions, divides by the tokens, and adds no prior term.
+  - This is the same mathematical functional as the pinned publisher loss (`get_loss_fn` in `losses.py`) under the idealised sampling law, up to finite-precision and implementation differences. It is an evaluation-mode, batch-one version of the configured objective, not necessarily the exact scalar minimised in training.
+  - The time draw already averages over `[1e-3, 1]`, so the reported number is `exp(V)` with no rescaling. It is an exponentiated, truncated, prior-free objective average: neither a perplexity of the model nor a bound.
+- **GPT-2 sanity check.** GPT-2 small (`openai-community/gpt2` at the tokenizer's revision, float32) scores positions 2 to 1,024 of each row with the causal context before each, and the mean of the rows' means is exponentiated. It is set beside the table's GPT-2 Small value (41.60), which the authors recomputed. The paper does not say how its GPT-2 evaluation cut or scored the text, so this number neither verifies nor disproves the rows.
+- **Statistics.** `Y_{i,r}` is row `i`'s value in replicate `r`, in nats per token. For C it is the summed estimate of the row divided by its tokens; for D it is the row's objective.
+  - `V = Σ_i n_i Ȳ_i / Σ_i n_i`, and `SE² = Σ_i n_i² s_i² / (R (Σ_i n_i)²)`, with `s_i²` the row's variance over the `R` replicates.
+  - The SE is Monte Carlo uncertainty conditional on the fixed 264 retained rows. It is not uncertainty about the data construction or about systematic differences, and it treats the pseudorandom streams of rows and replicates as independent.
+  - The relative SE is a delta-method approximation, and the interval is `exp((V ± 2 SE)/s)/40.62 − 1` with `s = 0.999` for C and `s = 1` for D. It is not a calibrated confidence interval.
+  - The replicate-wide estimates and the normal-theory effective degrees of freedom are reported as diagnostics. A relative SE above 0.5% sets a precision flag, which is not a gate.
+- **Precision.** A paired run on 64 rows (seed 101, uniform without replacement, in ascending order) with `K = 8` and generator seed 11 compared float32 (autocast explicitly disabled, TF32 off) with bfloat16 autocast. Parameters stayed float32 in both runs.
+  - `D_p = exp(token-weighted mean of the per-row differences / 0.999) − 1`, and `SE_D` is the spread of the per-row differences over `0.999 √64`, on the log scale.
+  - C uses bfloat16 only if `abs(D_p) + 2 SE_D ≤ 0.3%`, the pairing is verified (the same rows and settings, and the same SHA-256 of every network call's inputs), and every difference is finite.
+  - bfloat16 autocast is the chosen approximation to the publisher's precision (its DiT runs its blocks and output layer under bfloat16 autocast), not a verified identical precision. D runs in float32.
+- **Failures.** A plan that raises is aborted and leaves a failure record, and nothing is rerun to obtain a number. None of the runs raised, and no value was non-finite.
+
+**Results.** All runs used one NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPU with Python 3.11.17, torch 2.15.0+cu132 (CUDA 13.2), transformers 5.26.0 and DLMKit 0.2.5 plus the experiment, in the registered order, once each, with no retry.
+
+*Precision pair.* The pairing was verified: the same rows, the same settings and identical input hashes at all 128 network calls of each run. The hook observed autocast off in the float32 run and bfloat16 in the bfloat16 run, with float32 parameters in both. `D_p = +0.0316%`, `SE_D = 0.0095%`, and the largest per-row difference was 0.00295 nats per token. By the rule, C used bfloat16 autocast.
+
+*The three descriptions.*
+
+| Quantity | Value, nats per token | Exponentiated | Published value | Distance | Relative SE | Interval |
+|---|---|---|---|---|---|---|
+| GPT-2 small on the rows (sanity check) | — | 39.730 | 41.60 (GPT-2 Small) | −4.49% (ratio 0.9551) | — | — |
+| C: conditioned, paper-time-normalised truncated estimate | 3.655626 (SE 0.004477) | 38.834 | 40.62 (SEDD Small Absorb) | −4.40% | 0.448% | −5.25% to −3.54% |
+| D: the configured objective, evaluation mode, batch one | 3.663813 (SE 0.027159) | 39.010 | 40.62 (SEDD Small Absorb) | −3.96% | 2.72% (precision flag set) | −9.04% to +1.40% |
+
+- C's replicate-wide estimates were 3.6606, 3.6450, 3.6604 and 3.6565 nats per token, with 379 effective degrees of freedom. Its precision flag is not set.
+- D's sixteen replicate-wide estimates ranged from 3.4583 to 3.8291 nats per token, with 3,649 effective degrees of freedom. D is coarse: its relative SE is 2.72%, and its flag is set.
+
+All three numbers are below the published values, by the distances in the table. C's interval excludes 0, and D's interval includes 0.
+
+**What this shows.** On the WikiText-103 test rows as reconstructed here, the library's conditioned estimate for the pinned checkpoint lies 4.40% below 40.62, with a Monte Carlo interval that excludes 0. The configured objective evaluated by the library lies 3.96% below it, with an interval wide enough to include 0. The GPT-2 number on the same rows lies 4.49% below the table's GPT-2 value.
+
+The cause of these distances is not established by this study. The candidate differences that the protocol names as unknown are:
+
+- the rows used for the published evaluation and its allocation of the 1,000 timesteps;
+- the checkpoint and its moving average;
+- the precision;
+- the prior term;
+- the per-token normalisation;
+- for C, the mask-distribution difference.
+
+No verdict is drawn: the study does not validate or invalidate the port, the conversion or the estimators.
+
+Not verified for this comparison:
+
+- How the published 40.62 and 41.60 were computed: the rows (detokenization, grouping, boundaries), the timestep allocation and aggregation, whether a prior term or this truncation was used, and the precision.
+- Whether the Hub revision is the checkpoint of Table 1, and whether its weights are a moving average.
+- The sign and size of the difference between C's expectation and the publisher's loss.
+- A numerical check of the score-entropy integrand against the publisher's code (the correspondence of D was established by reading the code; the conversion agrees with the recorded reference outputs on network outputs, predictions and samples, not on this evaluation).
+- The publisher's code on these rows (not run).
+- Other seeds, GPUs and precisions: one run with the registered seeds per plan.
+
 ## Behavioural tests of the mechanisms
 
 ### Structured attention and positions
@@ -398,7 +476,7 @@ The continuous-time bound of the chain of a model that outputs a log-score ([Lik
 
 The 59 tests take about 30 seconds on one CPU process with four threads (most of it the forward equation and the sampler's chains of the reference table).
 
-Not verified: the size of the effect of rounding each time to float32 on the expectation (no bound is derived; the agreement of the truncated estimates with the exact values within the tolerances above does not isolate or bound it); GPUs and other devices; the bound of a finite grid of `AnalyticScoreSampler`, of `final_step="denoise"` or of its float32 draws; the convergence of the sampler's chain to the continuous-time chain beyond the observations above; published numbers (for example SEDD's reported perplexity bounds, with `sedd-noeos-owt` or `sedd-small`); trained models of realistic size.
+Not verified: the size of the effect of rounding each time to float32 on the expectation (no bound is derived; the agreement of the truncated estimates with the exact values within the tolerances above does not isolate or bound it); GPUs and other devices; the bound of a finite grid of `AnalyticScoreSampler`, of `final_step="denoise"` or of its float32 draws; the convergence of the sampler's chain to the continuous-time chain beyond the observations above; published numbers other than the one descriptive comparison below (the truncated estimate of `sedd-small` on WikiText-103, without a verdict); trained models of realistic size other than that checkpoint.
 
 ### The held-out batch-one loss
 
@@ -613,7 +691,7 @@ These record values under fixed settings and are not compared with published val
 
 - The likelihood bound with `α(1) > 0` against published numbers other than the one comparison above (the published MDLM OpenWebText checkpoint against the MDLM row of the BD3-LMs paper's Table 4, as a truncated estimate on one GPU in bfloat16 autocast, with one seed), and the items listed with that comparison.
 - The discrete-time likelihood bound against published numbers (for example D3PM's text8 bounds), and for trained models: it was checked by exact enumeration and on small randomly initialised networks only.
-- The score-entropy likelihood bound against published numbers (for example SEDD's perplexity bounds), and for trained models: it was checked against exact references on a tiny state space and on small randomly initialised networks only.
+- The score-entropy likelihood bound against published numbers: beyond the exact references on a tiny state space and small randomly initialised networks, it was evaluated once on a published checkpoint (`sedd-small` on WikiText-103) beside a published value, descriptively and without a verdict ([above](#sedd-small-absorbing-against-its-zero-shot-wikitext-103-value-descriptive-no-verdict)).
 - Whether the packing rules are the ones the published weights were trained with.
 - d1 comparison: Countdown at length 512; Dream-v0-Instruct-7B on the prompted Sudoku and Countdown tasks; the MDLM step and precision sweep; per-answer agreement with d1's scorer.
 
