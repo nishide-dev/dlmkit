@@ -51,10 +51,17 @@ never read by ``decide`` or ``summarize`` (unless given ``--dry-run``).
 A registered (not dry) plan runs only on the registered rows (count, length,
 hash in config.json), the registered checkpoint file, and a clean working
 tree; its record holds the commit and the hash of config.json, and
-``decide`` and ``summarize`` refuse records that do not share them. A plan
-that raises is aborted and leaves a failure record under
-``records/failures/`` (never overwritten); nothing is rerun to obtain a
-number, and the summary reports the quantity as unavailable with the cause.
+``decide`` and ``summarize`` refuse records that do not share them, that
+were made with another config.json than the current one, or (for the SEDD
+plans) that name another checkpoint file; ``summarize`` also binds the
+precision decision to the registered rows, the configuration, the main run's
+commit and precision and the paired records. A plan that raises from loading
+its rows on (an interrupt included) is aborted and leaves a failure record
+under ``records/failures/`` (never overwritten); a refusal by the
+registration checks is not a failure and writes none. A registered plan with
+a failure record is refused afterwards, nothing is rerun to obtain a number,
+and the summary reports the quantity as unavailable with the cause, even if
+a completed record also exists.
 Results are never overwritten. Every record goes to the git-ignored
 outputs/sedd_zero_shot/ (``--output`` changes it); local paths are not
 written.
@@ -206,10 +213,15 @@ def check_clean_commit(code: dict[str, Any]) -> None:
         )
 
 
+SCORING_PLANS = ("pair-fp32", "pair-bf16", "primary", "objective")
+
+
 def check_consistent(records: dict[str, dict[str, Any]]) -> None:
-    """Every record read by decide or summarize comes from the same commit,
-    the same registered rows, the same configuration and, where it loaded
-    one, the same checkpoint file."""
+    """Every record read by decide or summarize comes from the same clean
+    commit, the registered rows and the current config.json; every record of
+    the SEDD checkpoint (all plans but the GPT-2 control, which loads no
+    SEDD checkpoint and is checked for the registered GPT-2 revision instead)
+    names the registered checkpoint file."""
     keys = {
         name: {
             "commit": record["code"]["commit"],
@@ -225,10 +237,25 @@ def check_consistent(records: dict[str, dict[str, Any]]) -> None:
         raise RegistrationError(f"the records do not belong together: {keys}")
     if first["rows_sha256"] != CONFIG["registered"]["rows_sha256"]:
         raise RegistrationError("the records were not made on the registered rows")
+    if first["config_sha256"] != CONFIG_SHA256:
+        raise RegistrationError("the records were made with another config.json")
     for name, record in records.items():
-        digest = record.get("checkpoint", {}).get("model_sha256")
-        if digest is not None and digest != CONFIG["checkpoint"]["model_sha256"]:
-            raise RegistrationError(f"{name}: another checkpoint file")
+        plan = name.removeprefix("dry-")
+        if plan in SCORING_PLANS:
+            digest = record.get("checkpoint", {}).get("model_sha256")
+            if digest != CONFIG["checkpoint"]["model_sha256"]:
+                raise RegistrationError(f"{name}: not the registered checkpoint file")
+        elif plan == "control-gpt2":
+            if record.get("control", {}).get("model") != CONFIG["control_model"]:
+                raise RegistrationError(f"{name}: not the registered GPT-2 revision")
+        else:
+            raise RegistrationError(f"{name}: not a registered plan")
+
+
+def failure_records(out: Path, plan: str) -> list[Path]:
+    """The failure records of a plan, oldest first."""
+    folder = out / RECORDS.name / "failures"
+    return sorted(folder.glob(f"{plan}-*.json")) if folder.is_dir() else []
 
 
 def write_failure(out: Path, plan: str, error: BaseException) -> Path:
@@ -251,13 +278,16 @@ def write_failure(out: Path, plan: str, error: BaseException) -> Path:
 
 
 def run_plan(out: Path, plan: str, body: Callable[[], None]) -> None:
-    """Run one plan; on an exception write the failure record and re-raise
-    (the plan is aborted, completed records are kept)."""
+    """Run one plan; on any exception, an interrupt included, write the
+    failure record and re-raise (the plan is aborted, completed records are
+    kept). A refusal by the registration checks (``RegistrationError``) is
+    not a plan failure and writes none."""
     try:
         body()
+    except RegistrationError:
+        raise
     except BaseException as error:
-        if not isinstance(error, (RegistrationError, KeyboardInterrupt)):
-            write_failure(out, plan, error)
+        write_failure(out, plan, error)
         raise
 
 
@@ -604,14 +634,28 @@ def _objective_run(rows: torch.Tensor) -> dict[str, Any]:
 
 
 def evaluate_command(args: argparse.Namespace) -> None:
+    """Run a plan. A registered plan that has a failure record is refused
+    (the quantity stays unavailable; the record is kept and the maintainer
+    decides). Inside ``run_plan``: the rows are loaded, the registration is
+    checked (a refusal writes no failure record), and the plan runs; any
+    other exception from loading the rows on writes a failure record."""
     out = Path(args.output)
     dry = args.limit is not None
-    rows, data_record = _load_rows(out)
-    if not dry:
-        check_registered_rows(data_record, rows)
-        check_clean_commit(_commit())
     name = f"{'dry-' if dry else ''}{args.plan}"
-    run_plan(out, name, lambda: _evaluate(args, out, rows, data_record))
+    if not dry and failure_records(out, name):
+        raise RegistrationError(
+            f"{name} has a failure record: the quantity stays unavailable; keep "
+            "the record, the maintainer decides"
+        )
+
+    def body() -> None:
+        rows, data_record = _load_rows(out)
+        if not dry:
+            check_registered_rows(data_record, rows)
+            check_clean_commit(_commit())
+        _evaluate(args, out, rows, data_record)
+
+    run_plan(out, name, body)
 
 
 def _evaluate(
@@ -838,6 +882,12 @@ def _record(out: Path, plan: str, prefix: str = "") -> dict[str, Any]:
 def decide_command(args: argparse.Namespace) -> None:
     out = Path(args.output)
     prefix = _prefix(args)
+    for plan in ("pair-fp32", "pair-bf16"):
+        if failure_records(out, f"{prefix}{plan}"):
+            raise RegistrationError(
+                f"{plan} has a failure record: no decision is made; "
+                "the maintainer decides"
+            )
     fp32, bf16 = _record(out, "pair-fp32", prefix), _record(out, "pair-bf16", prefix)
     if not args.dry_run:
         check_consistent({"pair-fp32": fp32, "pair-bf16": bf16})
@@ -887,11 +937,11 @@ def decide_command(args: argparse.Namespace) -> None:
 def _unavailable(out: Path, plan: str) -> dict[str, Any]:
     """A quantity whose record is missing: unavailable, with the failure
     records of its plan as the cause (none if the plan was not run)."""
-    folder = out / RECORDS.name / "failures"
-    failures = sorted(folder.glob(f"{plan}-*.json")) if folder.is_dir() else []
     return {
         "available": False,
-        "failures": [json.loads(path.read_text()) for path in failures],
+        "failures": [
+            json.loads(path.read_text()) for path in failure_records(out, plan)
+        ],
     }
 
 
@@ -902,7 +952,10 @@ def summarize_command(args: argparse.Namespace) -> None:
     flag = CONFIG["rules"]["precision_flag"]
     target = CONFIG["targets"]["sedd"]["perplexity"]
     records: dict[str, dict[str, Any]] = {}
-    for plan in ("control-gpt2", "primary", "objective"):
+    for plan in ("control-gpt2", "pair-fp32", "pair-bf16", "primary", "objective"):
+        if failure_records(out, f"{prefix}{plan}"):
+            # A plan that failed stays unavailable, even with a record.
+            continue
         try:
             records[plan] = _record(out, plan, prefix)
         except FileNotFoundError:
@@ -911,13 +964,17 @@ def summarize_command(args: argparse.Namespace) -> None:
         check_consistent(records)
         if "primary" in records:
             decision = json.loads((out / "decision.json").read_text())
+            pair = [records.get("pair-fp32"), records.get("pair-bf16")]
             if (
-                decision["code"] != records["primary"]["code"]
-                or decision["config_sha256"] != records["primary"]["config_sha256"]
+                None in pair
+                or decision["code"] != records["primary"]["code"]
+                or decision["config_sha256"] != CONFIG_SHA256
+                or decision["rows_sha256"] != CONFIG["registered"]["rows_sha256"]
                 or decision["precision"] != records["primary"]["precision"]["name"]
             ):
                 raise RegistrationError(
-                    "the main run's precision or provenance is not the decision's"
+                    "the main run's precision or provenance is not the decision's, "
+                    "or the paired records behind the decision are missing"
                 )
     summary: dict[str, Any] = {}
     if "control-gpt2" in records:

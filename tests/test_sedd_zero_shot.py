@@ -3,6 +3,7 @@ its Monte Carlo error, the data control and the rules fixed before its runs.
 Synthetic lines and numbers, CPU only."""
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -108,10 +109,18 @@ def test_the_control_is_described(run: ModuleType) -> None:
 REGISTERED_ROWS = "06d065e7b5c4e8f2484ccedcfce53e68641605ec2d62ebeac70516ad4e082f8f"
 
 
-def _provenance(commit: str = "c0ffee", config: str = "cfg") -> dict[str, Any]:
+CONFIG_SHA256 = hashlib.sha256(SCRIPT.with_name("config.json").read_bytes()).hexdigest()
+CHECKPOINT = "4a93557e3508c3e1ce7a179f5b5d361a822f038751806027246484ba9b4d01ee"
+GPT2 = {
+    "repository": "openai-community/gpt2",
+    "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+}
+
+
+def _provenance(commit: str = "c0ffee") -> dict[str, Any]:
     return {
         "code": {"commit": commit, "dirty": False},
-        "config_sha256": config,
+        "config_sha256": CONFIG_SHA256,
         "data": {"rows_sha256": REGISTERED_ROWS},
     }
 
@@ -124,6 +133,7 @@ def _scoring(
 ) -> dict[str, Any]:
     return {
         **_provenance(),
+        "checkpoint": {"model_sha256": CHECKPOINT},
         "rows_sha256": "rows",
         "settings": {"t_min": 0.001, "num_time_samples": 2, "seeds": [0]},
         "precision": {"name": "bf16"},
@@ -151,13 +161,17 @@ def test_decide_and_summarize_from_raw_records(run: ModuleType, tmp_path: Path) 
         records / "objective.json",
         {
             **_provenance(),
+            "checkpoint": {"model_sha256": CHECKPOINT},
             "objective_runs": [[3.6, 3.8], [3.62, 3.81]],
             "row_tokens": tokens,
         },
     )
     run._write(
         records / "control-gpt2.json",
-        {**_provenance(), "control": {"row_values": [math.log(41.6)] * 2}},
+        {
+            **_provenance(),
+            "control": {"model": GPT2, "row_values": [math.log(41.6)] * 2},
+        },
     )
     args = argparse.Namespace(output=str(tmp_path), dry_run=False)
     run.decide_command(args)
@@ -292,7 +306,19 @@ def test_decide_refuses_records_of_other_commits(
     assert not (tmp_path / "decision.json").exists()
 
 
-@pytest.mark.parametrize("change", ["config", "rows", "checkpoint", "precision"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "config",
+        "rows",
+        "checkpoint",
+        "no checkpoint",
+        "decision rows",
+        "decision config",
+        "no pair",
+        "precision",
+    ],
+)
 def test_summarize_refuses_records_that_do_not_belong(
     run: ModuleType, tmp_path: Path, change: str
 ) -> None:
@@ -303,6 +329,7 @@ def test_summarize_refuses_records_that_do_not_belong(
     primary = _scoring([[3.7, 3.8], [3.71, 3.8]], calls=["a"])
     objective: dict[str, Any] = {
         **_provenance(),
+        "checkpoint": {"model_sha256": CHECKPOINT},
         "objective_runs": [[3.6, 3.8], [3.62, 3.81]],
         "row_tokens": [1024, 1024],
     }
@@ -313,6 +340,18 @@ def test_summarize_refuses_records_that_do_not_belong(
         objective["data"] = {"rows_sha256": "another"}
     elif change == "checkpoint":
         objective["checkpoint"] = {"model_sha256": "another"}
+    elif change == "no checkpoint":
+        del objective["checkpoint"]
+    elif change == "decision rows":
+        decision = json.loads((tmp_path / "decision.json").read_text())
+        decision["rows_sha256"] = "another"
+        (tmp_path / "decision.json").write_text(json.dumps(decision))
+    elif change == "decision config":
+        decision = json.loads((tmp_path / "decision.json").read_text())
+        decision["config_sha256"] = "another"
+        (tmp_path / "decision.json").write_text(json.dumps(decision))
+    elif change == "no pair":
+        (records / "pair-bf16.json").unlink()
     else:
         primary["precision"] = {"name": "fp32"}
     run._write(records / "primary.json", primary)
@@ -354,3 +393,89 @@ def test_a_plan_that_raises_leaves_a_failure_record(
     ]
     assert summary["control"] == {"available": False, "failures": []}
     assert "estimate" in summary["conditioned"]
+
+
+def test_records_of_another_config_or_gpt2_are_refused(run: ModuleType) -> None:
+    sedd = _scoring([[3.7]], calls=["a"])
+    control = {**_provenance(), "control": {"model": GPT2, "row_values": [3.6]}}
+    run.check_consistent({"primary": sedd, "control-gpt2": control})
+    stale = {**sedd, "config_sha256": "another"}
+    with pytest.raises(run.RegistrationError):
+        run.check_consistent(
+            {"primary": stale, "control-gpt2": {**control, "config_sha256": "another"}}
+        )
+    other = {
+        **control,
+        "control": {"model": {**GPT2, "revision": "x"}, "row_values": [3.6]},
+    }
+    with pytest.raises(run.RegistrationError, match="GPT-2"):
+        run.check_consistent({"primary": sedd, "control-gpt2": other})
+    with pytest.raises(run.RegistrationError, match="not a registered plan"):
+        run.check_consistent({"another": sedd})
+
+
+def _args(tmp_path: Path, plan: str) -> argparse.Namespace:
+    return argparse.Namespace(
+        output=str(tmp_path), plan=plan, limit=None, precision=None
+    )
+
+
+def test_a_failure_while_loading_the_rows_is_recorded(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    # No rows were built: loading them raises inside the plan.
+    with pytest.raises(FileNotFoundError):
+        run.evaluate_command(_args(tmp_path, "primary"))
+    (failure,) = run.failure_records(tmp_path, "primary")
+    assert json.loads(failure.read_text())["exception"] == "FileNotFoundError"
+    # The plan is refused afterwards, and the record is kept.
+    with pytest.raises(run.RegistrationError, match="keep the record"):
+        run.evaluate_command(_args(tmp_path, "primary"))
+    assert run.failure_records(tmp_path, "primary") == [failure]
+
+
+def test_a_registration_refusal_is_not_a_failure(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    rows = torch.zeros(3, 1024, dtype=torch.int32)
+    (tmp_path / "data").mkdir()
+    torch.save(rows, tmp_path / "data" / "rows.pt")
+    digest = hashlib.sha256(rows.numpy().tobytes()).hexdigest()
+    (tmp_path / "data" / "rows.json").write_text(
+        json.dumps({"rows_sha256": digest, "detokenizer": "wikitext"})
+    )
+    with pytest.raises(run.RegistrationError, match="not the registered"):
+        run.evaluate_command(_args(tmp_path, "primary"))
+    assert run.failure_records(tmp_path, "primary") == []
+
+
+def test_an_interrupt_leaves_a_failure_record(run: ModuleType, tmp_path: Path) -> None:
+    def body() -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run.run_plan(tmp_path, "objective", body)
+    (failure,) = run.failure_records(tmp_path, "objective")
+    assert json.loads(failure.read_text())["exception"] == "KeyboardInterrupt"
+
+
+def test_a_failure_record_overrides_a_completed_record(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    records = tmp_path / run.RECORDS.name
+    run._write(
+        records / "dry-primary.json", _scoring([[3.7, 3.8], [3.71, 3.8]], calls=["a"])
+    )
+    run._write(
+        records / "dry-objective.json",
+        {**_provenance(), "objective_runs": [[3.6], [3.61]], "row_tokens": [1024]},
+    )
+    with pytest.raises(ValueError):
+        run.run_plan(
+            tmp_path, "dry-objective", lambda: (_ for _ in ()).throw(ValueError("x"))
+        )
+    run.summarize_command(argparse.Namespace(output=str(tmp_path), dry_run=True))
+    summary = json.loads((tmp_path / "dry-summary.json").read_text())
+    assert summary["objective"]["available"] is False
+    assert summary["objective"]["failures"][0]["message"] == "x"
+    assert summary["conditioned"]["rows"] == 2
