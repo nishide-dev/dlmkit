@@ -95,12 +95,15 @@ The MDLM preset's schedule has `eps=0.001`, so `alpha(1) = 0.001`: a token
 survives to `t = 1` with that probability. The schedule with `eps=0.0`
 reaches `alpha(1) = 0`, which the D3PM objective needs with an absorbing
 process. A new schedule means a new process, built with the same mask token.
-The swap changes the forward process that the objective trains on. It does
-not change the model that starts from all masks at `t = 1`, which the
-samplers run and the NELBO estimator bounds, for a network given the model's
-own time: conditioned on every position being masked at `t = 1`, both
-log-linear schedules mask a position with probability `t`, and their reverse
-steps unmask with the same probability.
+The swap changes the forward process that the objective trains on. For a
+network whose prediction depends on the tokens and the time `t` (such as this
+preset's DDiT), it does not change the model that starts from all masks at
+`t = 1`, which the samplers run and the NELBO estimator bounds: conditioned
+on every position being masked at `t = 1`, both log-linear schedules mask a
+position with probability `t`, and their reverse steps unmask with the same
+probability. A network that reads the total noise `-log alpha(t)` sees
+another input after the swap, so for it the model changes (and `eps=0.0`
+is refused for it at assembly).
 
 ```python
 from dlmkit.processes import MaskedDiffusion

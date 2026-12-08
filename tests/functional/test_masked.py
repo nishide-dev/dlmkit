@@ -354,6 +354,29 @@ def test_the_conditioned_probability_is_clamped_to_the_unit_interval() -> None:
     assert got.dtype == torch.float32
 
 
+def test_a_number_as_the_denominator_takes_the_numerators_dtype() -> None:
+    # A Python float is not rounded to the default dtype (float32): the
+    # float64 quotient keeps float64 precision, and a denominator below the
+    # float32 range does not underflow to 0.
+    got = all_mask_conditioned_mask_probability(
+        torch.tensor([0.15], dtype=torch.float64), 0.3
+    )
+    assert got.dtype == torch.float64
+    assert float(got[0]) == 0.15 / 0.3
+    tiny = all_mask_conditioned_mask_probability(
+        torch.tensor([5e-50], dtype=torch.float64), 1e-49
+    )
+    assert float(tiny[0]) == 5e-50 / 1e-49
+    # A float32 numerator with a number stays float32; tensors promote.
+    assert all_mask_conditioned_mask_probability(torch.tensor([0.5]), 1.0).dtype == (
+        torch.float32
+    )
+    mixed = all_mask_conditioned_mask_probability(
+        torch.tensor([0.15]), torch.tensor([0.3], dtype=torch.float64)
+    )
+    assert mixed.dtype == torch.float64
+
+
 @pytest.mark.parametrize("rest_one", [0.0, -0.1, math.inf, math.nan])
 def test_a_clean_probability_of_one_at_the_end_is_refused(rest_one: float) -> None:
     with pytest.raises(ValueError, match="one_minus_alpha_one"):

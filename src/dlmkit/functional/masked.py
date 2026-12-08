@@ -107,8 +107,9 @@ def all_mask_conditioned_mask_probability(
     Args:
         one_minus_alpha_t: ``1 - alpha(t)``, any shape.
         one_minus_alpha_one: ``1 - alpha(1)``, a tensor that broadcasts
-            against ``one_minus_alpha_t`` or a number; every entry finite and
-            positive.
+            against ``one_minus_alpha_t`` (the dtypes are promoted as usual)
+            or a Python number (taken in the dtype of ``one_minus_alpha_t``);
+            every entry finite and positive.
 
     Returns:
         The probability, of the broadcast shape and the promoted dtype.
@@ -118,7 +119,20 @@ def all_mask_conditioned_mask_probability(
             positive (``alpha(1) = 1`` masks nothing at ``t = 1``, so there
             is nothing to condition on).
     """
-    rest_one = torch.as_tensor(one_minus_alpha_one, device=one_minus_alpha_t.device)
+    if isinstance(one_minus_alpha_one, Tensor):
+        rest_one = one_minus_alpha_one.to(device=one_minus_alpha_t.device)
+    else:
+        # A Python number takes the numerator's floating dtype, as in ordinary
+        # arithmetic with a tensor (the default dtype would round a float64
+        # quotient to float32 and could underflow a tiny denominator to 0).
+        dtype = (
+            one_minus_alpha_t.dtype
+            if one_minus_alpha_t.is_floating_point()
+            else torch.get_default_dtype()
+        )
+        rest_one = torch.tensor(
+            float(one_minus_alpha_one), dtype=dtype, device=one_minus_alpha_t.device
+        )
     if not bool((torch.isfinite(rest_one) & (rest_one > 0)).all()):
         raise ValueError(
             "one_minus_alpha_one must be finite and positive, got "

@@ -642,6 +642,33 @@ def test_the_path_without_a_clean_end_is_unchanged_bit_for_bit(name: str) -> Non
     assert bound.alpha_one == 0.0
 
 
+@pytest.mark.parametrize("schedule", sorted(SCHEDULES))
+def test_a_tiny_clean_end_takes_the_conditioned_route_and_agrees(schedule: str) -> None:
+    # The route is chosen on the float64 alpha(1) being exactly 0. A tiny
+    # positive alpha(1) takes the conditioned route, whose arithmetic differs
+    # (float64 mask probability and weight, rounded to float32); on these
+    # draws the masks coincide and the values agree within float32 rounding
+    # (measured: at most 1.1e-7 relative; equal for two of the schedules).
+    ids = torch.randint(0, 2, (64, 4), generator=torch.Generator().manual_seed(0))
+    options: dict[str, Any] = {"num_time_samples": 16, "num_replicates": 4}
+    tiny = masked_diffusion_nelbo(
+        TimedPosterior(SCHEDULES[schedule](1e-12)),
+        ids,
+        generator=torch.Generator().manual_seed(5),
+        **options,
+    )
+    zero = masked_diffusion_nelbo(
+        TimedPosterior(SCHEDULES[schedule](0.0)),
+        ids,
+        generator=torch.Generator().manual_seed(5),
+        **options,
+    )
+    assert tiny.alpha_one > 0.0 and zero.alpha_one == 0.0
+    torch.testing.assert_close(
+        tiny.sequence_nll, zero.sequence_nll, rtol=1e-6, atol=0.0
+    )
+
+
 # --- a network that reads the time: the log-linear schedule ---------------------------
 
 
@@ -665,12 +692,13 @@ def _ddit(eps: float, *, time_conditioning: bool = True) -> DiffusionLanguageMod
 def test_the_log_linear_estimate_is_the_estimate_under_eps_0_bit_for_bit(
     seed: int, eps: float
 ) -> None:
-    # alpha~(t) = 1 - t whatever eps, and the network is fed the same time:
-    # the conditioned estimate of the model as trained is the estimate after
-    # swapping in eps = 0. The conditioned mask probability (computed in
-    # float64, rounded to the float32 of t) is t itself, so the masks are
-    # those of alpha(t) = 1 - t; the weight -alpha'(t) / (1 - alpha(t)),
-    # computed in float64 and rounded, is the float32 1 / t.
+    # alpha~(t) = 1 - t whatever eps, and this network reads the time (not
+    # the total noise), so it is fed the same input: the model as trained and
+    # the model after swapping in eps = 0 are one model. In floating point the
+    # conditioned mask probability (computed in float64, rounded to the
+    # float32 of t) is t, and the weight, computed in float64 and rounded, is
+    # the float32 1 / t, so on these draws the estimates are equal bit for
+    # bit; a draw on a float32 rounding boundary could break this.
     model = _ddit(eps)
     ids = torch.randint(0, 8, (4, 12), generator=torch.Generator().manual_seed(seed))
     options: dict[str, Any] = {"num_time_samples": 6, "num_replicates": 3}
@@ -746,7 +774,7 @@ class _DuckProcess:
 def test_a_process_other_than_the_librarys_masked_process_is_refused() -> None:
     model = TimedPosterior()
     model.process = _DuckProcess()  # ty: ignore[invalid-assignment]  # the refused case
-    with pytest.raises(IncompatibleComponentsError, match="MaskedDiffusion"):
+    with pytest.raises(IncompatibleComponentsError, match="Derive the process from"):
         check_masked_bound(model)
 
 
@@ -821,9 +849,10 @@ def test_a_log_probs_network_reading_the_total_noise_is_bounded_as_it_samples() 
 
 
 def test_a_zero_probability_gives_an_infinite_bound_not_nan() -> None:
-    # A network that puts no probability on a target that can be masked has
-    # an infinite bound (the chain cannot produce the sequence): the value,
-    # the row's estimate and the record say inf, not nan.
+    # This network gives token 1 probability 0 in every state and at every
+    # time, so the bound of (1, 1) is infinite (here the chain cannot produce
+    # it either; in general one infinite draw does not show that): the
+    # value, the row's estimate and the record say inf, not nan.
     model = TimedPosterior(_log_linear(0.3), beta=-math.inf)  # p(1) = 0
     bound = masked_diffusion_nelbo(
         model,

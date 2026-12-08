@@ -72,8 +72,9 @@ class LikelihoodBound:
             :func:`masked_diffusion_nelbo`), an upper bound on that model's
             negative log-likelihood of the targets given the context (read it
             as :attr:`nelbo`); with ``t_min > 0`` it is the truncated
-            integral, which is not a bound. ``inf`` when the model gives a
-            target that can be masked probability zero.
+            integral, which is not a bound. ``inf`` when a draw met a
+            prediction that gives a masked target probability zero (see
+            :func:`masked_diffusion_nelbo`).
         standard_error: The sample standard deviation of ``replicates`` over
             ``sqrt(R)`` (``nan`` for one replicate). See
             :func:`masked_diffusion_nelbo` for what it does and does not
@@ -268,7 +269,9 @@ def check_masked_bound(
             "the masked-diffusion likelihood bound is derived for each position "
             "masked independently with probability 1 - alpha(t), as MaskedDiffusion "
             f"masks; {type(process).__name__} is not MaskedDiffusion or a subclass, "
-            "and HasMaskingSchedule does not promise how a process masks"
+            "and HasMaskingSchedule does not promise how a process masks. Derive "
+            "the process from MaskedDiffusion, keeping its forward process (each "
+            "position masked independently with probability 1 - alpha(t))"
         )
     if getattr(model, "representation", None) is not None:
         raise IncompatibleComponentsError(
@@ -407,7 +410,9 @@ def masked_diffusion_nelbo(
     at ``t = 1`` with probability ``a1``, the prior never does); ``q~`` is the
     absorbing process of the schedule ``(alpha - a1) / (1 - a1)``, whose
     reverse step unmasks with the same probability as that of ``alpha``, so
-    the model is the same, and so is the weight. With a ``target_mask``, the
+    the model is the same, and so is the weight (for a network given the
+    time ``t``; a network that reads the total noise ``-log alpha(t)`` is
+    given the trained schedule's, as when it samples). With a ``target_mask``, the
     context positions (valid, not targets) are kept clean and are not
     scored: the result bounds ``-log p(targets | context)``, the form of
     prompt-completion training.
@@ -453,14 +458,26 @@ def masked_diffusion_nelbo(
     ``model.predict`` on the masked state at time ``t`` (the weighting of
     ``MDLMObjective``) and multiplied by ``(1 - t_min) / K``. With ``a1 = 0``
     the masks are drawn by the model's process (``corrupt``), and the weight
-    is computed from the schedule at the float32 time. With ``a1 > 0`` each
+    is computed from the schedule at the float32 time. The branch is taken on
+    ``alpha(1)`` as computed in float64: exactly 0 takes this route, and any
+    positive value, however small, the conditioned one, whose arithmetic
+    differs (tested to agree within float32 rounding at ``a1 = 1e-12``). With
+    ``a1 > 0`` each
     valid position is masked with :func:`dlmkit.functional.masked.mask_tokens`
     and the keep probability ``1 - m``, where the mask probability ``m`` is
     the quotient of the schedule's ``one_minus_alpha`` at ``t`` and at 1
     (both in float64, no difference with one) rounded to the dtype of ``t``;
     the weight is computed in float64 at the float64 time and rounded to the
-    dtype of ``t``. For the log-linear schedule the masks and weights are
-    then those of ``eps = 0``, bit for bit (tested). A draw that masks no
+    dtype of ``t``. Ideally each position is masked with probability ``m``
+    and the estimate is unbiased; in the implementation ``m`` is rounded to
+    float32 and compared with float32 uniforms, so a mask probability below
+    about ``2^-24`` (the uniforms' resolution) rounds away, as in the route
+    of ``a1 = 0``, a bias confined to times of that order. For the
+    log-linear schedule the rounded ``m`` is ``t`` and the rounded weight
+    ``1 / t``, so for a network fed the time the draws were those of ``eps =
+    0`` bit for bit in the tests (an observation, not a guarantee: a
+    float64 intermediate may fall on the other side of a float32 rounding
+    boundary). A draw that masks no
     target, or whose weight is 0 (a plateau of ``alpha``), contributes
     exactly 0. A replicate's estimate is its sum over the strata
     and the batch divided by the number of target tokens; ``value`` is the
@@ -483,17 +500,17 @@ def masked_diffusion_nelbo(
     log-likelihood given the rest vanishes, a single draw has a contribution
     of about ``c / t`` with probability about ``t``, so its second moment
     contains ``int_0 dt / t`` and is infinite. Stratification keeps the first
-    stratum ``(0, 1 / K]`` and does not remove this. The estimate is unbiased
-    (with ``t_min = 0``) and converges as ``K R`` grows (the mean is finite),
-    but more slowly than a finite-variance estimate, and its error is
-    dominated by rare draws with small ``t``. ``standard_error`` describes the
-    spread of the ``R`` replicates that were drawn: it is not a confidence
-    bound, and it tends to understate the error when no replicate drew such a
-    rare event. Use it to compare runs of the same estimator, and report it
-    with ``K`` and ``R``. Conditioning on the all-mask end does not change
-    this: it divides the mask probability by ``1 - a1`` and leaves the
-    weight as it is, so a target's contribution is still about ``c / t``
-    with probability about ``t / (1 - a1)``.
+    stratum ``(0, 1 / K]`` and does not remove this. The ideal estimate is
+    unbiased (with ``t_min = 0``; up to the rounding above) and converges as
+    ``K R`` grows (the mean is finite), but more slowly than a finite-variance
+    estimate, and its error is dominated by rare draws with small ``t``.
+    ``standard_error`` describes the spread of the ``R`` replicates that were
+    drawn: it is not a confidence bound, and it tends to understate the error
+    when no replicate drew such a rare event. Use it to compare runs of the
+    same estimator, and report it with ``K`` and ``R``. Conditioning on the
+    all-mask end does not change this: it divides the mask probability by ``1
+    - a1`` and leaves the weight as it is, so a target's contribution is still
+    about ``c / t`` with probability about ``t / (1 - a1)``.
 
     Cut-off. With ``t_min > 0`` the times are drawn on ``(t_min, 1]`` and the
     result estimates ``int_{t_min}^1 f(t) dt``, which is below the bound by
@@ -504,11 +521,16 @@ def masked_diffusion_nelbo(
     t_min)``). The default is 0.
 
     The bound holds for any prediction of ``log_probs``: one that puts
-    probability on the mask token gives a larger (looser) value. A prediction
-    that gives a target probability zero gives an infinite bound (the model
-    cannot produce the sequence): the value, the row's estimate and the
-    replicates that drew such a mask are ``inf``, and the standard error is
-    then ``nan``. Near ``a1 = 1`` the mask probability is as precise as the
+    probability on the mask token gives a larger (looser) value. A draw whose
+    prediction gives a masked target probability zero contributes ``+inf``:
+    the value, the row's estimate and that replicate are then ``inf`` (not
+    ``nan``), and the standard error ``nan``. One infinite draw does not
+    mean that the model's likelihood of the sequence is zero (another reveal
+    order or time may give it positive probability); the bound itself is
+    infinite when the states and times at which the prediction gives a
+    target probability zero have positive probability under ``q~`` and
+    positive weight. The model's likelihood is not inferred from draws.
+    Near ``a1 = 1`` the mask probability is as precise as the
     schedule's ``one_minus_alpha`` (the log-linear schedule's closed form
     keeps it to rounding; a schedule that computes it as ``1 - alpha`` loses
     relative precision as ``1 - a1`` shrinks). The model is put in eval mode
@@ -608,7 +630,8 @@ def masked_diffusion_nelbo(
     one = torch.ones(1, dtype=torch.float64, device=input_ids.device)
     alpha_one = float(schedule.alpha(one)[0])
     # The quotient's denominator, 1 - alpha(1), for the conditioned masks;
-    # None for alpha(1) = 0, where the masks are drawn by the process itself.
+    # None when the float64 alpha(1) is exactly 0, where the masks are drawn
+    # by the process itself.
     rest_one = schedule.one_minus_alpha(one) if alpha_one != 0.0 else None
     low = float(t_min)
     values = torch.zeros(num_replicates, batch, dtype=torch.float64)
