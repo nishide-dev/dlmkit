@@ -127,16 +127,7 @@ state = DiffusionState(
 log_probs = model.predict(state).log_probs  # the first block does not see the second
 ```
 
-What holds exactly (tests in `tests/models/test_structured_attention.py`, `tests/test_capabilities.py`, `tests/processes/test_positionwise_time.py`, all on the CPU, with small randomly initialised networks; the same tests run for every network that declares the structure: DDiT with and without time conditioning, Transformer, and the LLaDA, Dream (without `shift_logits`) and Nemotron-Labs-Diffusion ports):
-
-- explicit positions `0 .. L - 1` give the network's output without them, bit for bit;
-- a structure that allows everything gives the output without one, bit for bit on the CPU (both tested in float32 and bfloat16 for every network; the three ports pass a bias of zeros to the attention);
-- a permutation of the tokens together with their positions gives the permuted output (within float32 rounding), and without the positions it does not, so the positions are encoded;
-- a key that no other query may see changes only its own query's output, and under a block-causal structure changing later blocks leaves the outputs of earlier blocks unchanged, both bit for bit;
-- padded keys stay hidden under a structure; a query whose structure allows only padded keys still has its own key (no NaN);
-- two copies of a sequence that attend only within their copy and share positions give the output of the sequence alone (within float32 rounding, since the matrices have other shapes).
-
-Block diffusion with the LLaDA port and the Dream port without the shift computes a finite loss and gradient (`tests/objectives/test_block_diffusion.py`). None of this validates the published LLaDA or Dream weights under these inputs: the published weights were not trained with structured masks or explicit position ids, their behaviour and output quality under these inputs have not been validated, and training may be needed for a particular use (`docs/validation.md`).
+In tests on small randomly initialised networks on the CPU, for every network that declares the structure, explicit positions `0 .. L - 1` and a structure that allows everything give the output without them bit for bit (both tested in float32 and bfloat16), and under a block-causal structure changing later blocks leaves the outputs of earlier blocks unchanged bit for bit ([Validation](../validation.md#structured-attention-and-positions)). None of this validates the published LLaDA or Dream weights under these inputs: the published weights were not trained with structured masks or explicit position ids, their behaviour and output quality under these inputs have not been validated, and training may be needed for a particular use (`docs/validation.md`).
 
 Attention backends: DDiT and Transformer apply the mask with `torch.nn.functional.scaled_dot_product_attention` as a boolean mask (on CUDA a mask excludes the flash kernel); the LLaDA port as a float32 additive bias, cast and clamped by each layer as its padding bias is; the Dream (without `shift_logits`) and Nemotron-Labs-Diffusion ports need the SDPA or eager attention for a structured mask, which they pass as an additive bias ([Ports of published models](../models/index.md)). Whether a structure leaves the output without one unchanged on CUDA is not tested. The memory of a `[1, 1, L, L]` structure shared by the batch is `L²` bytes; with padding it becomes `[B, 1, L, L]`.
 

@@ -1,5 +1,9 @@
 Changes on `main` since DLMKit 0.2.2 that no release contains yet. At the next release this file becomes the note of that version.
 
+## Changed
+
+- **Shorter concept and model pages.** Verification detail (the checkpoints, dtypes, devices, tolerances and tests behind each agreement, and what was not verified) moved from the concept and model pages to [Validation](https://github.com/nishide-dev/dlmkit/blob/main/docs/validation.md): the structured-attention, block-diffusion and likelihood-bound tests (new section "Behavioural tests of the mechanisms"), the packing checks per method, the ELF bf16 unembedding measurement, the Diffusers and lm-evaluation-harness test lists, the evaluation golden details, and the LLaDA, Dream, Nemotron-Labs-Diffusion and BD3-LM agreement details. Material for maintainers moved to [Design notes](https://github.com/nishide-dev/dlmkit/blob/main/docs/concepts/internals.md): how transformers treats `model.generate`, how the LLaDA and Dream step functions were written, the file comparison of LLaDA 1.5 and DiffuCoder with the ports they share, the Nemotron-Labs-Diffusion network correspondence, and the layout of `dlmkit.evaluation`; the note on formats that store settings of the method moved from "BD3-LMs" to "Adding a port". Where a moved passage stated a result or a limitation, the source page now states its conclusion with its scope and links to the detail. The "Not verified" list of "Data and training" is now only in the "Not verified" section of Validation.
+
 ## Fixed
 
 - On the documentation site, list items that followed an indented paragraph inside a list item were shown as one paragraph with their markers as text (in "Block diffusion", "Likelihood bound" and "Benchmarks"); they render as lists again. CI now also reads the built pages and fails on a code fence or a list marker shown as text, and on a page whose numbers of code blocks and headings differ from its source's.

@@ -29,7 +29,26 @@ The reference values were recorded from an earlier internal implementation of th
 
 The tests are in `tests/models/test_golden_tiny.py`, `tests/samplers/test_golden_samples.py`, `tests/evaluation/test_golden_metrics.py` and `tests/data/test_packing.py`; the opt-in ones carry the markers `golden_published` (`DLMKIT_GOLDEN_PUBLISHED`) and `scorer_weights` (`DLMKIT_SCORER_WEIGHTS`). How the goldens were generated is in `tests/golden/README.md`.
 
+The [recorded reference outputs](#agreement-with-recorded-reference-outputs) include the metrics, the scorer, the comparison rules and the packing rules, run on fixed inputs in the reference's pinned environment (`tests/golden/evaluation/`; `tests/golden/README.md` says how they were made). The comparison follows the golden rules ([Agreement with the recorded reference outputs](concepts/internals.md#agreement-with-the-recorded-reference-outputs)).
+
+The scores under a small random GPT-2-shaped scorer (with a byte-level tokenizer; its three files are also in the test data) (ids, negative log-likelihoods, target marks, sums, counts, lengths, truncation), the perplexities, the entropies and the intervals matched bit for bit, and the t quantiles and word shares (Python float64 computations) and the verdict labels matched exactly.
+
+The scores under the pinned GPT-2 Large matched bit for bit with local files (the test marked `scorer_weights`; pass the directory of the three files in `DLMKIT_SCORER_WEIGHTS`). CI downloads nothing, so it skips this test.
+
 The evaluation tasks, the runner (`evaluate`) and the likelihood bound have no recorded reference outputs. The bound is checked against exact values computed by enumeration, against reproductions of each draw and against convergence tolerances derived in the tests; the tasks and the runner by end-to-end tests with stand-in models.
+
+### Packing rules per method
+
+The packing rule of each method ([Packing per method](concepts/data-and-training.md#packing-per-method)), what is checked against the [recorded reference outputs](#agreement-with-recorded-reference-outputs), and what is not verified. Which packing the training of each published model used is undecided; the table states what is known.
+
+| Method | Checked | Not verified |
+|---|---|---|
+| MDLM (OpenWebText) | Gives the same sequences and counts on fixed inputs as the reference function that made MDLM's validation sequences (goldens) | MDLM's own data processing drops the remainder per group of documents (the grouping depends on the loading batches and the processes). `pack_documents` drops only the last remainder of one stream, and `packing_map` drops per batch. Neither is the same as MDLM's grouping. Whether the row order of the current OpenWebText parquet is the order MDLM read is not verified. The reference function made only validation sequences with this rule, not training data |
+| SEDD (small) | Gives the same sequences and counts on fixed inputs as the reference function of an exploratory comparison on WikiText-103 (goldens) | SEDD's training packing is undecided. The rule of the WikiText-103 comparison was decided for that comparison, and cannot be said to be the same as the publisher's grouping or as the procedure of the paper's table (WikiText's detokenisation rules were not brought over) |
+| SEDD no-EOS (BD3-LM's `sedd-noeos-owt`) | Gives the same sequences and counts on fixed inputs as the reference function (goldens) | This is BD3-LM's validation rule. If the settings of BD3-LM's training script are followed, the training data has EOS between documents and nothing before or after (the same as the rule of the SEDD row). But the publisher's code reads a cache if there is one, so the data actually used in training is not verified |
+| ELF | Judged in a review to match the rules of the publisher's loading and training step; there is no reference function and no golden comparison. The tests check the rule on small rows | In a sample, about half of the rows of length 1,024 had no EOS. Its effect on the loss is not verified |
+
+The golden comparisons check that the functions' rules are the same as the reference functions'. The "Not verified" items above (by which rule the distributed weights were trained) cannot be checked by these comparisons.
 
 ## Agreement with the publishers' networks and routines
 
@@ -55,7 +74,40 @@ The generation configurations cover the routines' defaults, temperature 0 and po
 
 **Nemotron-Labs-Diffusion, 8B Instruct (network only).** On four short recorded inputs, in float32 on the CPU with one thread: the diffusion-mode network call and `Ministral3ForCausalLM` from `load_published_causal_lm` give the publisher's logits bit for bit, and so does the publisher's block call computed with transformers' cache on the port's backbone. The one-pass structured mask gives the same argmax at every position, with differences of at most 5.36e-6 on 32 fixed coordinates. The bfloat16 comparison on a GPU has not been run (there is no reference file), and the other five Nemotron-Labs-Diffusion models are unverified.
 
+**How the Nemotron-Labs-Diffusion comparison is made.** The logits of the publisher's network were recorded with the publisher's code in a disposable environment with the transformers of the version in the published `config.json` (5.0.0) (`tests/models/ports/generate_nemotron_diffusion_references.py`), and three kinds of call are compared (`tests/models/ports/test_published_nemotron_diffusion.py`, marked `published_ports`): the call in the diffusion mode (the whole sequence, bidirectional), the call in the AR mode (`Ministral3ForCausalLM`), and one call of the publisher's block decoding (bit for bit for the form that calls twice with the cache, and by the argmax and a bound on the difference for the form that passes once with the structured mask). For 8B Instruct in float32 on the CPU, the diffusion and AR modes and the two-call form with the cache matched bit for bit, and the one-pass form with the structured mask matched in the argmax, with differences of at most 5.36e-6 on 32 fixed coordinates. There is no record of a comparison in bf16 on the GPU.
+
 These tests (marker `published_ports`, weights from `DLMKIT_PORT_WEIGHTS`) are in `tests/models/ports/`, with the scripts that generate the references. They are opt-in and run locally, not in CI.
+
+### The references and tests of the LLaDA and Dream ports
+
+The logits of the publishers' networks for fixed inputs (seven: random tokens, masks, left padding, chat-template questions with masks) were recorded with the publishers' code in a disposable environment with the transformers each publisher pins (LLaDA 4.38.2, Dream 4.46.2), and stored in the repository as small reference files (`tests/models/ports/references/`: the SHA-256 of the whole logits tensor, the argmax at every position, the values at fixed coordinates, the numerical settings). How they are made is in `tests/models/ports/generate_references.py`.
+
+The comparisons that need downloaded weights are the tests marked `published_ports` (`tests/models/ports/test_published_ports.py`). They run only when `DLMKIT_PORT_WEIGHTS` points to a directory of weights (if it points to one and a model's directory is missing, they fail), and do not run in CI.
+
+All seven matched bit for bit in bf16 on the GPU, and the two short inputs and one with padding in float32 on the CPU (the results are above). In the same way, references were also recorded for LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO (for DiffuCoder only, the environment of the publisher's network had the transformers commit `acdbe627` that the publisher's GitHub pins); their results are above. The weights of DiffuCoder-7B-Base and -Instruct were not downloaded, and their agreement is not verified (their network code is the same file as cpGRPO's).
+
+The properties that need no weights are CI tests on small random configurations (`tests/models/ports/test_ports.py`):
+
+- construction;
+- that the renaming exactly covers the published names;
+- loading from files in the published layout;
+- that saving and reading back matches bit for bit with DLMKit's names;
+- bidirectional attention (changing a later token changes the logits at earlier positions);
+- padding (a left-padded row gives the same output as the same sequence given alone; training on a left-padded prompt–completion batch);
+- bf16;
+- the SDPA kernel settings (restored after the call with sequential calls; never touched when disabled);
+- the precision of the RoPE table and rotation;
+- the handling of the publishers' configuration fields;
+- the presets' shape and LLaDA's loss.
+
+**Agreement.** The publishers' routines were run with the publishers' code in fixed environments (the same as for the logit references), and the tokens they produced were stored in reference files (`tests/models/ports/references/*.generation.json`, made by `generate_generation_references.py`). Seeded runs were called after `torch.manual_seed`. The configurations:
+
+- LLaDA, 8: the routine's default, temperature 0, blocks, a left-padded batch of 3 questions, temperatures 0.7 and 0.5, `"random"`, guidance.
+- Dream, 8: the default, the 3 confidences, a left-padded batch, temperature 0.2 with top-p, `"origin"` at temperature 0.2, `algorithm_temperature`.
+
+The tests marked `published_ports` (`tests/models/ports/test_published_generation.py`) check that the samplers on the ports give the same tokens, in both the loop form and the step form. All 16 matched in bf16 on the GPU (above). In the same way, 33 more configurations also matched: LLaDA-8B-Base and LLaDA 1.5 (the same 8 as LLaDA; for Base, the questions were plain text), Dream-v0-Base-7B (the same 8 as Dream, with plain-text questions) and DiffuCoder-7B-cpGRPO (9, including runs with the model card's settings and questions).
+
+**The SDPA kernel restriction of the LLaDA port** (`exact_attention_kernel`, [What a port is](models/index.md#what-a-port-is)). The tests check that, with sequential calls, the memory-efficient kernel is disabled inside a call and the settings are restored after it (`test_the_exact_kernel_excludes_the_memory_efficient_backend_and_restores_the_flags`), and that with the setting disabled `sdpa_kernel` is not called and the settings do not change (`test_without_the_exact_kernel_the_flags_are_never_touched`).
 
 ### Re-run through the 0.1.4 entry points
 
@@ -185,6 +237,44 @@ What this shows: training with `BlockDiffusionObjective` (clipped range and `res
 
 Not verified for this run: longer training and whether the estimate approaches the published checkpoint's; other seeds, GPUs, precisions and micro-batch sizes; the effect of each departure listed above (the moving average, the range search, FlexAttention, the time assignment, the loss normalisation); the publishers' own training code on these rows (not run); the Trainer path (only the Lightning path was run); that the snapshot files evaluated are those this training run saved (its record holds no snapshot hashes or run identifier: a manifest of hashes written after the run ties the record and snapshot files present then to one another, not to the run; the script records both for later runs); that the evaluation used the validation rows' hash (checked by the code before each estimate, not recorded); the reason training stopped (not recorded for this run; the summary checks instead that the last completed step plus the longest step interval reaches the hour: 3,579 s plus 32 s). The summary verifies, from the records, the start checkpoint's hash, the data settings, the completeness of the loss record (steps 1 to 139, 64 micro-batch losses each with their mean, the incomplete tail apart), that the last snapshot is step 139, the validation settings and the start and reference checkpoints' hashes of every evaluation record, and that the record files and the snapshot hashes the evaluations name are those of the manifest.
 
+## Behavioural tests of the mechanisms
+
+### Structured attention and positions
+
+What holds exactly (tests in `tests/models/test_structured_attention.py`, `tests/test_capabilities.py`, `tests/processes/test_positionwise_time.py`, all on the CPU, with small randomly initialised networks; the same tests run for every network that declares the structure: DDiT with and without time conditioning, Transformer, and the LLaDA, Dream (without `shift_logits`) and Nemotron-Labs-Diffusion ports):
+
+- explicit positions `0 .. L - 1` give the network's output without them, bit for bit;
+- a structure that allows everything gives the output without one, bit for bit on the CPU (both tested in float32 and bfloat16 for every network; the three ports pass a bias of zeros to the attention);
+- a permutation of the tokens together with their positions gives the permuted output (within float32 rounding), and without the positions it does not, so the positions are encoded;
+- a key that no other query may see changes only its own query's output, and under a block-causal structure changing later blocks leaves the outputs of earlier blocks unchanged, both bit for bit;
+- padded keys stay hidden under a structure; a query whose structure allows only padded keys still has its own key (no NaN);
+- two copies of a sequence that attend only within their copy and share positions give the output of the sequence alone (within float32 rounding, since the matrices have other shapes).
+
+Block diffusion with the LLaDA port and the Dream port without the shift computes a finite loss and gradient (`tests/objectives/test_block_diffusion.py`).
+
+### The likelihood bound
+
+The tests (`tests/evaluation/test_likelihood.py`) mainly use checks that do not rely on probability.
+
+- Exact values: for a model that does not read the time, enumerating the value `c_M` for each set `M` of the `n` targets that is masked gives the bound exactly as `Σ_M c_M (|M| − 1)!(n − |M|)!/n!` (a beta integral). For a model that predicts the exact posterior, the value averaged over the data distribution is checked to equal the data's entropy ((F) of [section 6.7](discrete-diffusion.md#67-the-full-bound-with-the-exact-posterior)) at relative `1e-12`.
+- The parts of the estimator: the draws are reproduced by calling the generator in the same order as the estimator, and the integrand of each draw, read from the enumerated `c_M`, is compared with the estimator's per-replicate, per-sequence values (at relative `1e-12` for the exact posterior, and within float32 rounding for a small DDiT that does not read the time). Context positions are included.
+- Another schedule: with `α(t) = 1 − sin(πt/2)`, defined in the test (its end values are exact in floating point), the bound of a model that does not read the time is also the same beta integral, through the substitution `a = α(t)`. The reproduction of each draw, and convergence (with a tolerance derived by Chebyshev's inequality from the second moment `c² π²/8`), are checked. It is checked that a subclass that does not change the values is accepted.
+- End times: the function that makes the times of the strata (`stratified_times`) is given the float64 and float32 values just below 1, and 0, and it is checked that `0 < t ≤ 1` and that the weight is finite in every stratum. A run in which all the estimator's random numbers are just below 1 is also checked to give a finite value.
+- Block diffusion (`tests/evaluation/test_block_likelihood.py`):
+  - for a stand-in that predicts the exact block conditionals of a distribution over four tokens (reading only what the two-stream structure lets a noisy position see), the bound by enumeration (the sum over the blocks of the beta integrals of each block's `c_{b, M}`) averaged over the data equals the data's entropy at relative `1e-12` for block sizes 1, 2 and 4 (the chain rule);
+  - the estimator's draws, replayed with the same generator calls, equal the enumerated integrand at relative `1e-12` for block sizes 1 and 2, with context positions and with a cut-off;
+  - for a distribution of two blocks of two in which the second block depends on the first and a single masked token costs 0 (finite variance), the estimate is within a Chebyshev tolerance (failure probability `10⁻³`, derived from the closed-form per-cell variance) of the exact value;
+  - with a small DDiT, one block equals the estimate without `block_size` bit for bit, blocks of one replay the autoregressive terms from a position-by-position reference within float32 rounding and converge to `1 − t_min` times the autoregressive negative log-likelihood within a Chebyshev tolerance (`t_min = 0.2`), padding tokens are neither read nor scored, and every refusal leaves the generator's state unchanged.
+- Convergence: for a distribution in which masking only one target gives a negative log-likelihood of 0 (`(0, 0)` and `(1, 1)`, 1/2 each), the variance is finite, and the per-stratum variances have a closed form. A tolerance is derived from an upper bound on the variance of the stratified estimator with Chebyshev's inequality (failure probability `10⁻³`) (the derivation is written in the test), and the estimate is compared with the exact value `log 2 / 2`. The truncated value is checked the same way.
+
+### Block diffusion against other methods
+
+How the block size relates to the other methods (tests in `tests/objectives/test_block_diffusion.py`, on the CPU, with the network in eval mode and a dropout of 0):
+
+- `L' = L` (one block): there is no clean context, and the loss equals `MDLMObjective`'s with the same time distribution and generator, bit for bit in float32 and float64, with and without padding and context positions. The times drawn, the corruption and the network's output on the noisy half are the same, and the weight is applied in the same arithmetic. This needs a deterministic forward pass (eval mode, or a dropout of 0): in training mode with dropout the two objectives call the network on inputs of different lengths (`2L` and `L`), draw different dropout masks and give different losses.
+- `L' = 1` at `t = 1` (`ClippedUniformTimeSampler(1.0, 1.0)`) under the preset's linear schedule `α_t = 1 − t` (`LogLinearInterpolatingSchedule(eps=0.0)`: `α_1 = 0`, so every eligible token is masked, and the weight at `t = 1` is 1; another schedule need not give either): the loss is the autoregressive negative log-likelihood of eq. 21 (Suppl. B.4) per scored token, the mean over the scored positions of `-log p(x^i | m, x^{<i})`, equal to a position-by-position reference within float32 rounding (relative 1e-6; at most 1.3e-7 measured), also with padding and context positions, since the reference's matrices have other shapes. With times below 1 it equals that only in expectation over the masks, and only under assumptions: the linear schedule `α_t = 1 − t` (a position is masked with probability `t` and weighted by `1 / t`), the SUBS parameterization (an unmasked position contributes nothing), and a prediction at a masked position that does not depend on the time (true for a network without time conditioning, as the preset's DDiT).
+- Any `L'`: the prediction of a block equals that of a model call on the clean earlier blocks followed by the noisy block, within float32 rounding for the same reason (at most 2.0e-6 relative and 5.7e-6 absolute, measured over eight seeds and block sizes 2, 4 and 8, so the tests use 5e-6 relative); with float64 parameters the log-probabilities are equal bit for bit, since the network's differences fall below float32 precision before SUBS computes in float32.
+
 ## Training, fine-tuning and integrations
 
 Behavioural tests on small random models, in CI without downloads: training with the Lightning module (loss decrease, bitwise reproducibility from a seed, per-step seeds, bfloat16 steps), DDP on the CPU (two processes, gloo: identical gradients and weights), `Trainer` without a subclass, bitwise resumption from a checkpoint with gradient accumulation and dropout, EMA, LoRA through PEFT (adapter save and reload bit for bit, `merge_and_unload`), `device_map` offloading to CPU and disk (bit for bit), torchao int8 loading, and the Diffusers and lm-evaluation-harness bridges (with Diffusers 0.43.0 and lm-eval 0.4.13, on the CPU).
@@ -196,6 +286,31 @@ By hand on one GPU, not in CI:
 - bitsandbytes on a small random-weight MDLM: float32 loss 6.0953, 8-bit 6.0977, 4-bit (nf4, bfloat16 compute) 6.0924, and finite gradients through a LoRA over the 4-bit layers (`experiments/bitsandbytes_check.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/bitsandbytes-check.json)).
 - One 4-bit LoRA training step (forward, backward, AdamW) on each Instruct port: LLaDA-8B-Instruct (loss 14.2448, peak GPU memory 6.45 GiB) and Dream-v0-Instruct-7B (loss 12.7133, 6.31 GiB), all gradients finite.
 - The effect of computing ELF's projection and head in bfloat16 on the tokens chosen by the unembedding (`experiments/elf_bf16_unembedding.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json); summary in [Dtypes](concepts/rules.md#dtypes)).
+
+### ELF's projections and heads in bfloat16
+
+The effect that computing ELF's projections and heads in bf16 with bf16 parameters has on the tokens the unembedding selects was measured on the decoding path (`decode=True` at time 0; the clean `x_0`, and inputs shaped like the objective's decoding rows) (`experiments/elf_bf16_unembedding.py`; the record is [the file as of v0.1.2](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json)). The share of positions where each model chose the same token as the float32 model:
+
+| Model | ELF-B (published weights, 4 sentences, 115 positions) | Small random ELF (256 positions) |
+|---|---|---|
+| All bf16 (DLMKit's computation) | 99.1% (both inputs) | 98.4% (both inputs) |
+| bf16 with only the projection, the prefix positions and the heads kept in float32 (the reference computation) | 98.3% and 97.4% | 98.8% and 99.2% |
+
+Within this measurement, computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself.
+
+### The Diffusers bridge
+
+The tests (`tests/extras/diffusers/`, small random models on the CPU, nothing downloaded) check:
+
+- that one class of scheduler written in the test as a researcher would write it (ancestral sampling that draws from the top-k) gives, under the generic loop, bit for bit the same tokens as the paired sampler that owns its loop, and that the same object, wrapped, gives the same tokens in an unmodified `LLaDA2Pipeline` (three seeds);
+- that it runs with several blocks and prompts without leaving masks;
+- that the built-in step forms (masked ancestral sampling with MDLM and LLaDA, confidence unmasking, `LLaDASampler` at temperature 0.5) give the same tokens as their samplers under the same conditions;
+- that no run changes the state of the global generator, and that disturbing it gives the same result (random numbers come only from the generator passed in);
+- that the rejections of [the Diffusers bridge](concepts/integrations.md#the-diffusers-bridge-extra-diffusers) (a `model_state` that changes tokens, a `model_state` that adds other inputs, a `step` that changes prompt or revealed tokens, each non-default pipeline option, stopping at EOS, a step form that does not take the number of steps, a DDIM with the corrector set) are rejected, and that the pipeline's default options pass.
+
+### The lm-evaluation-harness exit
+
+**Tests** (`tests/extras/lm-eval/`). A small random LLaDA and a word-level tokenizer built in the test are used. The harness runs two tasks defined in the test (JSON Lines written to `tmp_path` and read with the harness's `json` loader; generation and multiple choice) without network access. The tests check the content of the record, and that each method agrees with the result of passing the same requests directly to the sampler or the bound function it uses, with a generator of the same seed (left-padded batches, empty contexts, trailing whitespace in the context, splitting with a small BPE tokenizer that merges across the boundary, truncation, the rejections including the cache, and not using the global generator).
 
 ## Validation by use
 
