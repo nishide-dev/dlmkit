@@ -550,8 +550,14 @@ def compare(values: Sequence[float], *, t_min: float, target: float) -> dict[str
     }
 
 
-def _record(out: Path, plan: str) -> dict[str, Any]:
-    return json.loads((out / RECORDS.name / f"{plan}.json").read_text())
+def _prefix(args: argparse.Namespace) -> str:
+    """``dry-`` for the records of dry runs, which the real decision and
+    summary never read."""
+    return "dry-" if args.dry_run else ""
+
+
+def _record(out: Path, plan: str, prefix: str = "") -> dict[str, Any]:
+    return json.loads((out / RECORDS.name / f"{prefix}{plan}.json").read_text())
 
 
 def _paired(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
@@ -568,7 +574,9 @@ def _paired(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
 
 def decide_command(args: argparse.Namespace) -> None:
     out = Path(args.output)
-    fp32, bf16 = _record(out, "pair-fp32"), _record(out, "pair-bf16")
+    prefix = _prefix(args)
+    fp32 = _record(out, "pair-fp32", prefix)
+    bf16 = _record(out, "pair-bf16", prefix)
     t_min = fp32["settings"]["t_min"]
     pairing = _paired(fp32, bf16)
     differences = [
@@ -607,7 +615,7 @@ def decide_command(args: argparse.Namespace) -> None:
         "verified and every difference is finite; fp32 otherwise",
         "differences": [d if math.isfinite(d) else str(d) for d in differences],
     }
-    _write(out / "decision.json", record)
+    _write(out / f"{prefix}decision.json", record)
     print(json.dumps({k: v for k, v in record.items() if k != "differences"}))
 
 
@@ -615,7 +623,8 @@ def summarize_command(args: argparse.Namespace) -> None:
     out = Path(args.output)
     rules = CONFIG["rules"]
     summary: dict[str, Any] = {}
-    primary = _record(out, "primary")
+    prefix = _prefix(args)
+    primary = _record(out, "primary", prefix)
     values = primary["row_values"]
     non_finite = primary["non_finite_rows"]
     for name, target in CONFIG["targets"].items():
@@ -638,7 +647,8 @@ def summarize_command(args: argparse.Namespace) -> None:
         summary[name] = row
     summary["precision"] = primary["precision"]["name"]
     try:
-        t0, t1 = _record(out, "descriptive-t0"), _record(out, "descriptive-t1e-3")
+        t0 = _record(out, "descriptive-t0", prefix)
+        t1 = _record(out, "descriptive-t1e-3", prefix)
         pairing = _paired(t0, t1)
         pairing.pop("same_network_inputs")
         differences = [
@@ -657,7 +667,7 @@ def summarize_command(args: argparse.Namespace) -> None:
         }
     except FileNotFoundError:
         summary["descriptive"] = None
-    _write(out / "summary.json", summary)
+    _write(out / f"{prefix}summary.json", summary)
     print(json.dumps(summary, indent=1))
 
 
@@ -674,8 +684,11 @@ def main() -> None:
     evaluate.add_argument(
         "--precision", choices=("fp32", "bf16"), help="for a dry run only"
     )
-    commands.add_parser("decide")
-    commands.add_parser("summarize")
+    for name in ("decide", "summarize"):
+        command = commands.add_parser(name)
+        command.add_argument(
+            "--dry-run", action="store_true", help="read the dry runs' records"
+        )
     args = parser.parse_args()
     if getattr(args, "precision", None) is not None and args.limit is None:
         parser.error("--precision is only for a dry run (--limit)")
