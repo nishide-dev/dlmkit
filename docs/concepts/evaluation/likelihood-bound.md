@@ -83,7 +83,7 @@ The estimator is tested by exact enumeration of the chain and of the bound on ti
 
 ## The continuous-time bound of a score's chain
 
-Status: implemented (not yet released)
+Status: implemented (since 0.2.6)
 
 `score_entropy_nelbo(model, input_ids, *, target_mask=None, num_time_samples, num_replicates=4, generator, t_min=0.0) -> ScoreEntropyBound` estimates, by Monte Carlo, the continuous-time negative ELBO of the chain whose jump rates are the score of a model that outputs `log_score` (SEDD; section 6.11 of [discrete-diffusion.md](../../discrete-diffusion.md#611-the-bound-of-a-scores-chain)). `check_score_entropy_bound(model)` makes its checks. The task `ScoreEntropyLikelihoodBound(sequences, *, num_time_samples, target_masks=None, num_replicates=4, t_min=0.0)` (registered as `score_entropy_likelihood_bound`) runs it through `evaluate`.
 
