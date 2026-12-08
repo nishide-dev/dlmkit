@@ -42,10 +42,11 @@ not near 0. The negative residuals measured against references in 60 to
 float64, ``eps`` up to ``1 - 1e-6``, steps from ``t = 1e-30`` to 0 and of
 ``2^-24`` near ``t = 0.5``, 3 to 50 states) were at most ``3.6e-15`` in
 magnitude, and the absolute errors at most ``4.7e-15``; the tolerance
-leaves a margin above ten thousand. A value below
-``-KL_ROUNDING_TOLERANCE`` would be a numerical failure of the computation,
-not a property of the model: it raises ``RuntimeError`` instead of being
-clamped."""
+leaves a margin above ten thousand over these measurements. It is a
+tolerance set from measurements, not a proven bound on the rounding. A value
+below ``-KL_ROUNDING_TOLERANCE`` is treated as a numerical failure of the
+computation, not a property of the model: it raises ``RuntimeError`` instead
+of being clamped."""
 
 ESTIMAND = {
     "generative_model": "the ideal-transition chain of "
@@ -481,8 +482,8 @@ def step_kl(
         b, i = (int(v) for v in low.nonzero()[0])
         raise RuntimeError(
             f"the step KL at position [{b}, {i}] was computed as "
-            f"{kl[b, i].item()!r}, below -{KL_ROUNDING_TOLERANCE}, the bound on "
-            "its float64 rounding: a numerical failure of the computation (a KL "
+            f"{kl[b, i].item()!r}, below -{KL_ROUNDING_TOLERANCE}, the tolerance "
+            "for its float64 rounding: a numerical failure of the computation (a KL "
             "is non-negative). Please report it with the prediction's "
             "log-probabilities at that position, x_0, x_t and the five schedule "
             "values of the step"
