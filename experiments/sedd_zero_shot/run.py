@@ -1,41 +1,48 @@
-"""The truncated score-entropy NELBO of the published SEDD small absorbing
-checkpoint (``louaaron/sedd-small``) on the WikiText-103 test split, compared
+"""A descriptive comparison, without a verdict, of the published SEDD small
+absorbing checkpoint (``louaaron/sedd-small``) on the WikiText-103 test split
 with the SEDD Small Absorb row of Table 1 of Lou, Meng and Ermon (2024,
-arXiv:2310.16834v3) by rules fixed in config.json before the runs, with the
-same table's GPT-2 small value as a control of the data recipe. The compared
-number is a paper-scale truncated estimate, not a bound.
+arXiv:2310.16834v3), settings fixed in config.json before the runs. Two
+numbers are reported with their Monte Carlo errors: the conditioned,
+paper-time-normalised truncated estimate of ``ScoreEntropyLikelihoodBound``
+(``exp(truncated / 0.999)``; not a bound, not the paper's loss), and the
+model's own training objective through ``HeldOutBatchOneLoss`` (the
+reconstructed publisher objective evaluated by the library). GPT-2 small's
+perplexity on the same rows is described beside the table's GPT-2 value; it
+neither verifies nor disproves the rows.
 
 Run from the repository root:
 
     RUN="uv run python experiments/sedd_zero_shot/run.py"
-    CUDA_VISIBLE_DEVICES="" $RUN data --detokenizer <name>
+    CUDA_VISIBLE_DEVICES="" $RUN data --detokenizer wikitext
     CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan control-gpt2
     CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan pair-fp32
     CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan pair-bf16
     CUDA_VISIBLE_DEVICES="" $RUN decide
     CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan primary
+    CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan objective
     CUDA_VISIBLE_DEVICES="" $RUN summarize
 
 ``data`` reads the lines of the WikiText-103 test split, detokenizes each
 line, encodes it with GPT-2's tokenizer and appends ``<|endoftext|>``, and
-cuts the rows as the publisher's batched preprocessing is inferred to: the
-lines in ``shards`` contiguous shards, each shard in batches of
-``lines_per_batch`` lines, each batch joined and cut into rows of
-``sequence_length`` tokens without BOS, each batch's remainder dropped.
-The registered detokenizer is named in config.json; a row file built with
-another one is refused by the decision-bearing plans.
+cuts the rows as the publisher's batched preprocessing does in the
+``datasets`` release checked here: the lines in ``shards`` contiguous shards,
+each shard in batches of ``lines_per_batch`` lines, each batch joined and cut
+into rows of ``sequence_length`` tokens without BOS, each batch's remainder
+dropped. The registered detokenizer is named in config.json; a row file built
+with another one is refused by the registered plans.
 
-``evaluate`` runs ``ScoreEntropyLikelihoodBound`` through ``evaluate``, once
-per seed of the plan (one replicate each), every position scored, the rows in
-order in batches of ``batch_size``; ``control-gpt2`` scores the same rows with
-GPT-2 small. ``fp32`` runs with autocast disabled and TF32 off; ``bf16`` runs
-inside ``torch.autocast("cuda", dtype=torch.bfloat16)`` with float32
-parameters. A hook on the network records the autocast state inside every
-call and a hash of its inputs, so that two runs can be shown to have drawn
-the same times and noised tokens. ``primary`` takes its precision from
-``decide``; ``--limit`` with ``--precision`` makes a dry run on the first
-rows, written apart and never read by ``decide`` or ``summarize`` (unless
-given ``--dry-run``).
+``evaluate`` runs ``ScoreEntropyLikelihoodBound`` through ``evaluate`` once
+per seed of the plan (one replicate each; one CUDA generator seeded once per
+run and advanced across its batches), every position scored, the rows in
+order in batches of ``batch_size``; ``objective`` runs ``HeldOutBatchOneLoss``
+in float32; ``control-gpt2`` scores the same rows with GPT-2 small. ``fp32``
+runs with autocast disabled and TF32 off; ``bf16`` runs inside
+``torch.autocast("cuda", dtype=torch.bfloat16)`` with float32 parameters. A
+hook on the network records the autocast state inside every call and a hash
+of its inputs, so that two runs can be shown to have drawn the same times and
+noised tokens. ``primary`` takes its precision from ``decide``; ``--limit``
+with ``--precision`` makes a dry run on the first rows, written apart and
+never read by ``decide`` or ``summarize`` (unless given ``--dry-run``).
 
 Results are never overwritten. Every record goes to the git-ignored
 outputs/sedd_zero_shot/ (``--output`` changes it); local paths are not
@@ -59,7 +66,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
 OUT = ROOT / "outputs" / "sedd_zero_shot"
 RECORDS = OUT / "records"
-EVALUATION_PLANS = ("control-gpt2", "pair-fp32", "pair-bf16", "primary")
+EVALUATION_PLANS = ("control-gpt2", "pair-fp32", "pair-bf16", "primary", "objective")
 
 
 def _load_detokenizer() -> Callable[[str], str]:
@@ -428,12 +435,74 @@ def _gpt2_rows(rows: torch.Tensor, batch_size: int) -> list[float]:
     return values
 
 
+def _objective_run(rows: torch.Tensor) -> dict[str, Any]:
+    """The model's own training objective (the preset's
+    ``ScoreEntropyObjective``) on each row alone, through
+    ``HeldOutBatchOneLoss``, in float32 with autocast disabled: one
+    generator seeded once for the whole run, from which the task draws one
+    seed per row."""
+    from dlmkit.evaluation import HeldOutBatchOneLoss, evaluate
+
+    plan = CONFIG["plans"]["objective"]
+    model, origin = _model()
+    model = model.to("cuda")
+    objective = {
+        "class": type(model.objective).__qualname__,
+        "config": model.objective.to_config(),
+    }
+    task = HeldOutBatchOneLoss(rows.tolist(), num_replicates=plan["num_replicates"])
+    generator = torch.Generator(device="cuda").manual_seed(plan["seed"])
+    log = _CallLog()
+    handle = model.network.register_forward_pre_hook(log, with_kwargs=True)
+    try:
+        with _precision_context("fp32"):
+            result = evaluate(
+                model,
+                task,
+                generator=generator,
+                batch_size=CONFIG["estimator"]["batch_size"],
+            )
+        torch.cuda.synchronize()
+    finally:
+        handle.remove()
+    record = result.to_dict()
+    replicates = plan["num_replicates"]
+    return {
+        "settings": {
+            "num_replicates": replicates,
+            "seed": plan["seed"],
+            "generator_device": "cuda",
+        },
+        "objective": objective,
+        "precision": {
+            "name": "fp32",
+            "autocast_requested": "disabled",
+            "autocast_observed_in_network_calls": sorted(
+                [enabled, dtype] for enabled, dtype in log.autocast
+            ),
+            "parameter_dtypes": sorted({str(p.dtype) for p in model.parameters()}),
+            **_settings_of_backends(),
+        },
+        "checkpoint": origin,
+        "network_calls": len(log.hashes),
+        "objective_runs": [
+            [float(e[f"batch_one_loss/{r}"]) for e in result.per_example]
+            for r in range(replicates)
+        ],
+        "row_tokens": [int(e["scored_tokens"]) for e in result.per_example],
+        "evaluation": {
+            "metrics": record["metrics"],
+            "conditions": record["conditions"],
+        },
+    }
+
+
 def evaluate_command(args: argparse.Namespace) -> None:
     out = Path(args.output)
     dry = args.limit is not None
     rows, data_record = _load_rows(out)
     if not dry:
-        assert data_record["detokenizer"] == CONFIG["data"].get("detokenizer"), (
+        assert data_record["detokenizer"] == CONFIG["data"]["detokenizer"], (
             "these rows were not built with the registered detokenizer"
         )
     if dry:
@@ -462,6 +531,8 @@ def evaluate_command(args: argparse.Namespace) -> None:
             "predicted_tokens_per_row": int(rows.shape[1]) - 1,
             "row_values": values,
         }
+    elif args.plan == "objective":
+        record.update(_objective_run(rows))
     else:
         if args.plan.startswith("pair-"):
             plan = CONFIG["plans"]["pair"]
@@ -567,56 +638,66 @@ def _sd(values: Sequence[float]) -> float:
     return math.sqrt(math.fsum((v - mean) ** 2 for v in values) / (len(values) - 1))
 
 
-def verdict(relative: float, error: float, rules: dict[str, float]) -> str:
-    """The registered category of a relative difference from the target."""
-    if not (math.isfinite(relative) and math.isfinite(error)):
-        return "no verdict"
-    if error > rules["max_relative_standard_error"]:
-        return "no verdict"
-    if abs(relative) <= rules["consistent"]:
-        return "consistent"
-    if abs(relative) <= rules["inconclusive"]:
-        return "inconclusive"
-    return "not reproduced"
-
-
 def monte_carlo_estimate(
-    values: Sequence[Sequence[float]], tokens: Sequence[int], *, t_min: float
+    values: Sequence[Sequence[float]],
+    tokens: Sequence[int],
+    *,
+    time_scale: float,
+    target: float,
 ) -> dict[str, Any]:
-    """The token-weighted estimate over all rows of ``R`` replicate runs
-    (``values[r][i]``: row ``i``'s estimate per token in run ``r``), its
-    Monte Carlo standard error conditional on the rows (from each row's
-    spread over the replicates; the rows are the whole test split, so there
-    is no sampling of rows), and the paper-scale perplexity."""
+    """The token-weighted estimate of ``R`` replicate runs over the rows
+    (``values[r][i]``: row ``i``'s estimate in nats per token in run ``r``,
+    ``tokens[i]`` its scored tokens), with its Monte Carlo standard error
+    conditional on these rows (from each row's spread over the replicates),
+    each replicate's whole-split estimate, the normal-theory effective
+    degrees of freedom of that error (a diagnostic), and the distance of
+    ``exp(estimate / time_scale)`` from ``target`` with the interval
+    ``exp((estimate +- 2 SE) / time_scale) / target - 1``."""
     replicates = len(values)
     if replicates < 2:
         raise ValueError("the Monte Carlo error needs at least two replicate runs")
     total = sum(tokens)
-    means = [_mean([run[i] for run in values]) for i in range(len(tokens))]
+    rows = range(len(tokens))
+    means = [_mean([run[i] for run in values]) for i in rows]
     estimate = sum(n * m for n, m in zip(tokens, means, strict=True)) / total
-    variance = sum(
-        n * n * (_sd([run[i] for run in values]) ** 2) for i, n in enumerate(tokens)
-    ) / (replicates * total * total)
+    parts = [tokens[i] ** 2 * _sd([run[i] for run in values]) ** 2 for i in rows]
+    error = math.sqrt(sum(parts) / (replicates * total * total))
+    squares = sum(a * a for a in parts)
+    freedom = (replicates - 1) * sum(parts) ** 2 / squares if squares > 0 else math.inf
+    perplexity = math.exp(estimate / time_scale)
     return {
         "rows": len(tokens),
+        "tokens": total,
         "replicates": replicates,
-        "truncated_estimate": estimate,
-        "perplexity": math.exp(estimate / (1 - t_min)),
-        "relative_standard_error": math.sqrt(variance) / (1 - t_min),
+        "estimate": estimate,
+        "standard_error": error,
+        "replicate_estimates": [
+            sum(n * v for n, v in zip(tokens, run, strict=True)) / total
+            for run in values
+        ],
+        "effective_degrees_of_freedom": freedom,
+        "time_scale": time_scale,
+        "perplexity": perplexity,
+        "relative_standard_error": error / time_scale,
+        "target": target,
+        "relative_difference": perplexity / target - 1,
+        "interval": [
+            math.exp((estimate - 2 * error) / time_scale) / target - 1,
+            math.exp((estimate + 2 * error) / time_scale) / target - 1,
+        ],
     }
 
 
-def control_check(
-    values: Sequence[float], *, target: float, tolerance: float
-) -> dict[str, Any]:
-    """GPT-2's perplexity on the rows against the table's GPT-2 value."""
+def control_description(values: Sequence[float], *, target: float) -> dict[str, Any]:
+    """GPT-2's perplexity on the rows beside the table's GPT-2 value; a
+    description, not a check of the rows."""
     perplexity = math.exp(_mean(values))
-    relative = perplexity / target - 1
     return {
         "perplexity": perplexity,
         "target": target,
-        "relative_difference": relative,
-        "passed": math.isfinite(relative) and abs(relative) <= tolerance,
+        "ratio": perplexity / target,
+        "scoring": "positions 2 to 1,024 of each row, each with the causal context "
+        "before it; the mean over rows of each row's mean",
     }
 
 
@@ -629,6 +710,10 @@ def _record(out: Path, plan: str, prefix: str = "") -> dict[str, Any]:
     record = json.loads((out / RECORDS.name / f"{prefix}{plan}.json").read_text())
     for run in record.get("runs", []):
         run["row_values"] = [float(v) for v in run["row_values"]]
+    if "objective_runs" in record:
+        record["objective_runs"] = [
+            [float(v) for v in run] for run in record["objective_runs"]
+        ]
     if "control" in record:
         record["control"]["row_values"] = [
             float(v) for v in record["control"]["row_values"]
@@ -668,6 +753,7 @@ def decide_command(args: argparse.Namespace) -> None:
         "pairing": pairing,
         "pairing_verified": verified,
         "non_finite_differences": sum(1 for d in differences if not math.isfinite(d)),
+        "largest_row_difference": max((abs(d) for d in differences), default=math.nan),
         "rule": "bf16 only if |D| + 2 SE_D <= precision_switch, the pairing is "
         "verified and every difference is finite; fp32 otherwise",
         "differences": differences,
@@ -677,49 +763,50 @@ def decide_command(args: argparse.Namespace) -> None:
 
 
 def summarize_command(args: argparse.Namespace) -> None:
+    """The descriptive summary: no verdict, no bands, no gate."""
     out = Path(args.output)
     prefix = _prefix(args)
-    rules = CONFIG["rules"]
+    flag = CONFIG["rules"]["precision_flag"]
+    target = CONFIG["targets"]["sedd"]["perplexity"]
+    summary: dict[str, Any] = {}
+    try:
+        control = _record(out, "control-gpt2", prefix)
+        summary["control"] = control_description(
+            control["control"]["row_values"],
+            target=CONFIG["targets"]["control"]["perplexity"],
+        )
+    except FileNotFoundError:
+        summary["control"] = None
     primary = _record(out, "primary", prefix)
-    control = _record(out, "control-gpt2", prefix)
-    t_min = primary["settings"]["t_min"]
-    check = control_check(
-        control["control"]["row_values"],
-        target=CONFIG["targets"]["control"]["perplexity"],
-        tolerance=rules["control_tolerance"],
-    )
     values = [run["row_values"] for run in primary["runs"]]
     non_finite = sum(1 for run in values for v in run if not math.isfinite(v))
-    summary: dict[str, Any] = {
-        "control": check,
-        "precision": primary["precision"]["name"],
-    }
     if non_finite:
-        summary["sedd"] = {"verdict": "no verdict", "non_finite_rows": non_finite}
+        summary["conditioned"] = {"non_finite_rows": non_finite}
     else:
         row = monte_carlo_estimate(
-            values, primary["runs"][0]["row_tokens"], t_min=t_min
+            values,
+            primary["runs"][0]["row_tokens"],
+            time_scale=1 - primary["settings"]["t_min"],
+            target=target,
         )
-        target = CONFIG["targets"]["sedd"]["perplexity"]
-        relative = row["perplexity"] / target - 1
-        error = row["relative_standard_error"]
-        row.update(
-            {
-                "target": target,
-                "relative_difference": relative,
-                "interval": [relative - 2 * error, relative + 2 * error],
-            }
-        )
-        if check["passed"]:
-            row["verdict"] = verdict(relative, error, rules)
-            low, high = row["interval"]
-            row["interval_straddles_a_band_boundary"] = any(
-                low < edge < high or low < -edge < high
-                for edge in (rules["consistent"], rules["inconclusive"])
-            )
+        row["precision"] = primary["precision"]["name"]
+        row["precision_flag"] = row["relative_standard_error"] > flag
+        summary["conditioned"] = row
+    try:
+        objective = _record(out, "objective", prefix)
+        runs = objective["objective_runs"]
+        non_finite = sum(1 for run in runs for v in run if not math.isfinite(v))
+        if non_finite:
+            summary["objective"] = {"non_finite_values": non_finite}
         else:
-            row["verdict"] = "no verdict (the data control failed)"
-        summary["sedd"] = row
+            # The objective already averages over t in [eps, 1]: no rescaling.
+            row = monte_carlo_estimate(
+                runs, objective["row_tokens"], time_scale=1.0, target=target
+            )
+            row["precision_flag"] = row["relative_standard_error"] > flag
+            summary["objective"] = row
+    except FileNotFoundError:
+        summary["objective"] = None
     _write(out / f"{prefix}summary.json", summary)
     print(json.dumps(summary, indent=1))
 

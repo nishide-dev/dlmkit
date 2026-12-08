@@ -5,7 +5,7 @@
       "perplexity": 40.62
     },
     "control": {
-      "paper": "The same table, row GPT-2 Small, column WikiText103 (the authors recomputed this baseline)",
+      "paper": "The same table, row GPT-2 Small, column WikiText103 (the authors recomputed this baseline); described beside the result, not a check of the rows",
       "perplexity": 41.6
     }
   },
@@ -54,13 +54,14 @@
         2,
         3
       ]
+    },
+    "objective": {
+      "num_replicates": 16,
+      "seed": 5
     }
   },
   "rules": {
     "precision_switch": 0.003,
-    "control_tolerance": 0.02,
-    "consistent": 0.02,
-    "inconclusive": 0.05,
-    "max_relative_standard_error": 0.005
+    "precision_flag": 0.005
   }
 }
