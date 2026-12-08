@@ -305,12 +305,6 @@ By the registered rule, the result is **consistent**: the pinned Hub checkpoint'
 | Mean per-row difference | 0.000367 |
 | Per-row spread of the difference over `√N` | 0.000374 |
 
-**The GPU.** It was idle when the runs started. Other jobs started on it during the descriptive runs, which shared it for at least part of their time. They took 529 and 844 seconds for 1,024 network calls each: about 62 and 39 row predictions (rows times strata) per second, against 185 in the bfloat16 pair run and 181 in the main run.
-
-- The rates of the two pair runs and of the main run are those of an unshared device.
-- The records do not show when the other jobs started, so an overlap with the very end of the main run is not excluded.
-- Sharing the device changes the times, not the computed values.
-
 **What this shows.** Through the task `MaskedLikelihoodBound`, the all-mask conditioning and the conversion of `mdlm-owt`, DLMKit gives on the whole validation split, as reconstructed here, a paper-scale truncated estimate within 1% of the MDLM row of Table 4. It does not show that the same quantity was computed as for the table, or by the same code, or from the same weights.
 
 Not verified for this comparison:
