@@ -14,8 +14,8 @@ from dlmkit.evaluation.metrics.discrete_time import (
     chain_times,
     check_step_samples,
     discrete_time_nelbo,
-    perplexity,
 )
+from dlmkit.evaluation.metrics.perplexity import perplexity
 
 
 def _ids(name: str, values: Sequence[Any]) -> list[int]:

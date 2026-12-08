@@ -10,6 +10,7 @@ import torch
 
 from dlmkit.evaluation._tasks import ModelScoringTask, TaskScores, register_task
 from dlmkit.evaluation.metrics.likelihood import ESTIMAND, masked_diffusion_nelbo
+from dlmkit.evaluation.metrics.perplexity import perplexity
 
 
 def _ids(name: str, values: Sequence[Any]) -> list[int]:
@@ -42,7 +43,8 @@ class MaskedLikelihoodBound(ModelScoringTask):
     does and does not guarantee: the estimator is heavy-tailed at small
     ``t``; with one replicate it is unavailable and reported as NaN, which
     the JSON record writes as the string ``"nan"``), ``bits_per_token``,
-    ``perplexity_bound``, ``target_tokens`` and ``alpha_one`` (``alpha(1)`` of
+    ``perplexity_bound`` (``exp(nelbo)``; ``inf`` on overflow),
+    ``target_tokens`` and ``alpha_one`` (``alpha(1)`` of
     the model's schedule, in float64: 0, or positive when the masks were
     drawn from the process conditioned on the all-mask end; not a measured
     quantity, but needed to read the others).
@@ -211,7 +213,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
             "nelbo": nelbo,
             "nelbo_standard_error": error,
             "bits_per_token": nelbo / math.log(2),
-            "perplexity_bound": math.exp(nelbo),
+            "perplexity_bound": perplexity(nelbo),
             "target_tokens": tokens,
             "alpha_one": alpha_one,
         }
