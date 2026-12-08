@@ -323,6 +323,7 @@ PUBLIC = {
         "EMACallback",
         "EMATrainerCallback",
         "EvaluationCallback",
+        "EvaluationTrainerCallback",
         "Muon",
         "StepSeedCallback",
         "derive_seed",
