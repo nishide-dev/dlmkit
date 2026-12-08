@@ -469,10 +469,13 @@ def masked_diffusion_nelbo(
     (both in float64, no difference with one) rounded to the dtype of ``t``;
     the weight is computed in float64 at the float64 time and rounded to the
     dtype of ``t``. Ideally each position is masked with probability ``m``
-    and the estimate is unbiased; in the implementation ``m`` is rounded to
-    float32 and compared with float32 uniforms, so a mask probability below
-    about ``2^-24`` (the uniforms' resolution) rounds away, as in the route
-    of ``a1 = 0``, a bias confined to times of that order. For the
+    and the estimate is unbiased; in the implementation a position is kept
+    where a float32 uniform is below the float32 keep probability ``1 - m``,
+    and ``1 - m`` rounds to exactly 1 when ``m`` is small (below about
+    ``2^-25``), so such a mask probability is lost, as with ``alpha(t)`` on
+    the route of ``a1 = 0``. For the log-linear schedule ``m`` is ``t``, so
+    the bias is confined to times of that order; for another schedule a
+    small mask probability need not occur at a comparably small time. For the
     log-linear schedule the rounded ``m`` is ``t`` and the rounded weight
     ``1 / t``, so for a network fed the time the draws were those of ``eps =
     0`` bit for bit in the tests (an observation, not a guarantee: a
@@ -522,13 +525,15 @@ def masked_diffusion_nelbo(
 
     The bound holds for any prediction of ``log_probs``: one that puts
     probability on the mask token gives a larger (looser) value. A draw whose
-    prediction gives a masked target probability zero contributes ``+inf``:
+    prediction gives a masked target probability zero, and whose weight is
+    positive, contributes ``+inf`` (with weight 0 it contributes 0):
     the value, the row's estimate and that replicate are then ``inf`` (not
     ``nan``), and the standard error ``nan``. One infinite draw does not
     mean that the model's likelihood of the sequence is zero (another reveal
     order or time may give it positive probability); the bound itself is
-    infinite when the states and times at which the prediction gives a
-    target probability zero have positive probability under ``q~`` and
+    infinite when the pairs of time and masked state at which the
+    prediction gives a target probability zero have positive probability
+    under the joint distribution of the time and the conditioned state, with
     positive weight. The model's likelihood is not inferred from draws.
     Near ``a1 = 1`` the mask probability is as precise as the
     schedule's ``one_minus_alpha`` (the log-linear schedule's closed form
