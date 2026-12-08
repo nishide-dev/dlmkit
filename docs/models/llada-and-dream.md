@@ -40,7 +40,7 @@ Not expressible with the existing components, and not built:
 
 ## Agreement with the publishers' networks
 
-The ports give the publishers' logits bit for bit on seven fixed inputs in bf16 on the GPU, and on three of them in float32 on the CPU, for LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B and DiffuCoder-7B-cpGRPO; DiffuCoder-7B-Base and -Instruct are not verified (their weights were not downloaded), and these comparisons need the downloaded weights and do not run in CI ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)).
+The ports give the publishers' logits bit for bit on seven fixed inputs in bf16 on one GPU type, and on three of them in float32 on the CPU, for LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B and DiffuCoder-7B-cpGRPO; DiffuCoder-7B-Base and -Instruct are not verified (their weights were not downloaded), and these comparisons need the downloaded weights and do not run in CI ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)). These comparisons use neither a structured attention mask nor explicit position ids: the published weights were not trained with structured masks or explicit position ids, their behaviour and output quality under these inputs have not been validated, and training may be needed for a particular use.
 
 ## PEFT, quantization, `device_map`
 
@@ -80,4 +80,4 @@ The two samplers do not require the `zero_mask_probability` guarantee (the check
 
 Since the mask token can remain in the output, the output of the two samplers (`SamplerOutput`) holds, per row, the number of masks left at generated positions in `num_masked` (`[B]`) (`None` for the other samplers), so callers do not have to scan the tokens.
 
-**Agreement.** The samplers on the ports give the tokens of the publishers' routines, in both the loop form and the step form, in bf16 on the GPU, in 8 configurations each for LLaDA-8B-Instruct and Dream-v0-Instruct-7B and in 33 more on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)).
+**Agreement.** The samplers on the ports give the tokens of the publishers' routines, in both the loop form and the step form, in bf16 on the GPU, in the recorded configurations, 8 each for LLaDA-8B-Instruct and Dream-v0-Instruct-7B and 33 more on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO; other option combinations and generation on the CPU are not verified ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)).
