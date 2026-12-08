@@ -14,13 +14,18 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.2.5
-([release notes](docs/releases/v0.2.5.md)), which adds evaluation on a
+Alpha. The current release is 0.2.6
+([release notes](docs/releases/v0.2.6.md)), which adds a likelihood bound of
+the continuous-time chain of a model that outputs a score
+(`ScoreEntropyLikelihoodBound`, `score_entropy_nelbo`), and makes
+`UnconditionalGeneration` report a non-finite sample-mean generative
+perplexity instead of raising; 0.2.5
+([release notes](docs/releases/v0.2.5.md)) added evaluation on a
 schedule during training (`EvaluationCallback` for Lightning,
 `EvaluationTrainerCallback` for transformers' `Trainer`), a likelihood bound
 of the finite-step chain of a sampler for masked and uniform diffusion
 (`DiscreteTimeLikelihoodBound`), and an opt-in random assignment of the time
-strata to the rows of a batch (`permute_strata`), and makes the masked
+strata to the rows of a batch (`permute_strata`), and made the masked
 perplexity bound `inf` instead of raising `OverflowError` for very large
 estimates; 0.2.4
 ([release notes](docs/releases/v0.2.4.md)) added the evaluation task
@@ -132,8 +137,8 @@ models are loaded and removed names of 0.1.3 (its notes list each change);
   (and, with a block size, for block diffusion), a likelihood bound of the
   finite-step chain of a sampler for masked and uniform diffusion
   (`DiscreteTimeLikelihoodBound`), a likelihood bound of the continuous-time
-  chain of a model that outputs a score (`ScoreEntropyLikelihoodBound`; not
-  yet released), the model's own objective
+  chain of a model that outputs a score (`ScoreEntropyLikelihoodBound`; since
+  0.2.6), the model's own objective
   on held-out sequences, each passed alone (`HeldOutBatchOneLoss`, for any
   objective; not a likelihood), the rules for comparing with a published value, sweeps over sampler
   settings with the generation budget (NFE) of each, and tasks tied to
@@ -159,12 +164,12 @@ ports of published models in [docs/models/](docs/models/index.md).
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.2.5` (or another tag or
+from the Git repository, at a release tag such as `v0.2.6` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.5"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.5"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.6"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.6"
 ```
 
 The required dependencies are torch, transformers, safetensors and
