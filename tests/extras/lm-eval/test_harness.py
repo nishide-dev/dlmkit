@@ -29,6 +29,7 @@ from dlmkit.models import (
     mdlm_config,
     sedd_config,
 )
+from dlmkit.registry import to_config
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -367,3 +368,15 @@ def test_a_model_trained_under_an_attention_structure_is_refused() -> None:
         HarnessLM(_block_model(), _tokenizer(), likelihood_time_samples=4, seed=3)
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
         HarnessLM(_block_model(), _tokenizer(), sampler=_sampler(), seed=3)
+
+
+def test_the_model_info_holds_the_components_in_clear() -> None:
+    lm = _harness()
+    model = lm.get_model_info()["dlmkit"]["model"]
+    objective = model["components"]["objective"]
+    assert objective["class"] == f"{type(lm.model.objective).__module__}." + (
+        type(lm.model.objective).__qualname__
+    )
+    assert objective["config"] == to_config(lm.model.objective)
+    assert "unavailable" not in objective
+    assert set(model["parameter_dtypes"]) == {"float32"}
