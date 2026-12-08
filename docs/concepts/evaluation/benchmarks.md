@@ -53,6 +53,7 @@ The tests check, with a stand-in model that knows the solution (it puts all prob
     The differences from d1 for safety (none raises an exception; each is treated as incorrect): expressions of more than 1,000 characters (not counted as using the numbers either), expressions with a run of digits longer than Python's limit on the length of integer strings (likewise), expressions whose syntax tree has more than 200 nodes or a depth of more than 50, expressions with an exponent whose absolute value exceeds 1024 or an integer power that exceeds 10,000 bits, and expressions whose value is complex (d1 compares the absolute value of the difference).
 
     In the 768 Countdown generations d1 published, no answer's verdict changed because of these differences (DLMKit's scoring before and after adding the safety limits was compared answer by answer).
+
 - Checking: as with Sudoku, rescoring d1's published generations, the aggregate values for the three lengths matched Table 1 after rounding (agreement of aggregate values).
 
 ## Code infilling
