@@ -1014,6 +1014,9 @@ def test_a_state_of_another_version_is_refused() -> None:
     for version in (2, None, True, 1.0, "1"):
         with pytest.raises(ValueError, match="version"):
             callback.load_state_dict({**state, "version": version})
+    without = {k: v for k, v in state.items() if k != "version"}
+    with pytest.raises(ValueError, match="in version None"):
+        callback.load_state_dict(without)
 
 
 def test_the_state_key_is_the_name() -> None:

@@ -632,8 +632,9 @@ class EvaluationCallback(L.Callback):
     (the scheduled steps, and the final step when it is reached), and
     raises ``ValueError`` if the saved settings differ from the callback's
     or the state is not of version 1. Records exist for the evaluations
-    that were due at step ``G`` and before and were written: they were
-    written before the checkpoint when it was saved after the evaluation
+    that were due at step ``G`` and before and were written (with
+    ``output_dir``). When step ``G`` was due, its record was written before
+    the checkpoint if the checkpoint was saved after the evaluation
     callbacks of step ``G`` ran (by Lightning's ``ModelCheckpoint``, or by
     a callback of one's own placed after every ``EvaluationCallback``). A
     checkpoint saved earlier in step ``G`` (a callback listed before this
@@ -651,9 +652,11 @@ class EvaluationCallback(L.Callback):
     with ``ema``). Lightning's ``train/loss`` row at step ``k`` is the loss
     of the batch (with accumulation, the last micro-batch) of the ``k +
     1``-th update, computed in training mode with the weights after ``k``
-    updates, before that update: both rows at step ``k`` refer to the
-    weights after ``k`` updates. The first evaluation is at step
-    ``every_n_steps`` (none at step 0), and with ``log_every_n_steps=1``
+    updates, before that update: both rows at step ``k`` correspond to
+    ``k`` updates, and they are the same weights only without ``ema`` (with
+    it, the evaluation row is the average). The first evaluation is at step
+    ``every_n_steps``, or at ``max_steps`` when that is smaller and
+    ``evaluate_final_step`` is set (none at step 0); with ``log_every_n_steps=1``
     the training rows run from step 0 to ``max_steps - 1``, so the
     evaluation of the final step has no training row at its step. One
     line goes to the ``dlmkit.training`` logger at INFO. Values that
