@@ -86,38 +86,73 @@ class UniformTimeSampler(TimeSampler):
     + (1 - eps) (i + u_i) / B``, computed in float64 and rounded once to
     float32. In exact real arithmetic the batch has one time in each stratum;
     the computed values may land on or across a stratum boundary after
-    rounding. Strata are assigned in
-    order: sequence ``i`` always gets stratum ``i``, so its own time is
-    uniform on that stratum only. The pooled times of a batch are uniform on
-    ``[eps, 1]``, but for a fixed batch each sequence's loss is integrated over
-    its own stratum only: the expected estimate depends on which sequence sits
-    at which position, and reordering a fixed batch changes it. The estimate
-    is unbiased when sequences are assigned to positions exchangeably and
-    independently of the strata, as with shuffled data loading; reductions
-    that weight sequences by unequal token counts add to the dependence on
-    position. With ``B = 1`` the time is uniform on ``[eps, 1]``. Position 0
-    with a draw of 0 gives exactly ``eps`` in float64 (``eps32`` after
-    rounding); with ``B >= 2`` a time can round up to exactly ``1``.
+    rounding.
+
+    Which sequence takes which stratum is set by ``permute_strata``:
+
+    - Without it (the default): sequence ``i`` always gets stratum ``i``, so
+      its own time is uniform on that stratum only. The pooled times of a
+      batch are uniform on ``[eps, 1]``, but for a fixed batch each
+      sequence's loss is integrated over its own stratum only: the expected
+      estimate depends on which sequence sits at which position, and
+      reordering a fixed batch changes it. The estimate is unbiased when
+      sequences are assigned to positions exchangeably and independently of
+      the strata, as with shuffled data loading; it can be biased when the
+      rows' order is related to their content (sorted or length-grouped
+      rows, an unshuffled or streamed dataset, a fixed batch), also for rows
+      of equal length. Reductions that weight sequences by unequal token
+      counts add to the dependence on position.
+    - With it: after the ``B`` draws, a permutation ``k`` of ``0, ...,
+      B - 1`` is drawn from ``generator`` (``torch.randperm``) at each call,
+      and sequence ``i`` gets stratum ``k_i``: ``t_i = eps + (1 - eps) (k_i +
+      u_i) / B``. Each call still has one time in each stratum (in exact
+      arithmetic), and each sequence's time is uniform on ``[eps, 1]``
+      whatever its position, so the expected estimate of a fixed batch does
+      not depend on its order. The times by position differ (without it,
+      position 0 always has the lowest stratum; with it, any position can),
+      but for rows that are already exchangeable the pairing of examples
+      with times, disregarding the order of the rows, has the same
+      distribution as without it, and so does any batch loss that does not
+      change when the rows are permuted. The draws differ from the same
+      seed, since the permutation is one more draw from the generator per
+      call.
+
+    With ``B = 1`` the time is uniform on ``[eps, 1]``, and no permutation is
+    drawn: both settings give the same time and leave the generator in the
+    same state. Position 0 (stratum 0) with a draw of 0 gives exactly ``eps``
+    in float64 (``eps32`` after rounding); with ``B >= 2`` a time can round
+    up to exactly ``1``.
 
     Args:
         eps: Smallest time, in ``(0, 1)``, whose float32 rounding must also be
             strictly between ``0`` and ``1``; keeps ``t`` away from ``0``,
             where the MDLM weight is undefined.
         low_discrepancy: Stratify the batch as described above.
-        independent_strata: Draw within each stratum independently, with the
-            strata in batch order (needs ``low_discrepancy``).
+        independent_strata: Draw within each stratum independently (needs
+            ``low_discrepancy``).
+        permute_strata: Assign the strata of ``independent_strata`` to the
+            sequences by a permutation drawn at each call, instead of in
+            batch order (see above; needs ``independent_strata``). Left out
+            of the configuration when it is ``False``, so a configuration
+            without it reads as ``False``.
 
     Raises:
         ValueError: If ``eps`` or its float32 rounding is not strictly
-            between ``0`` and ``1``, or if ``independent_strata`` is set
-            without ``low_discrepancy``.
+            between ``0`` and ``1``, if ``independent_strata`` is set
+            without ``low_discrepancy``, or ``permute_strata`` without
+            ``independent_strata``.
+        TypeError: If ``permute_strata`` is not a ``bool``.
     """
+
+    # Added after configurations were saved; False is the earlier behaviour.
+    _config_omitted_defaults = ("permute_strata",)
 
     def __init__(
         self,
         eps: float = 1e-3,
         low_discrepancy: bool = True,
         independent_strata: bool = False,
+        permute_strata: bool = False,
     ) -> None:
         if not 0 < eps < 1:
             raise ValueError(f"eps must be in (0, 1), got {eps}")
@@ -135,6 +170,9 @@ class UniformTimeSampler(TimeSampler):
         self.eps = eps
         self.low_discrepancy = low_discrepancy
         self.independent_strata = independent_strata
+        self.permute_strata = _checked_permute_strata(
+            permute_strata, independent_strata
+        )
 
     def sample(
         self,
@@ -161,9 +199,14 @@ class UniformTimeSampler(TimeSampler):
             draws = torch.rand(
                 batch_size, generator=generator, device=device, dtype=torch.float32
             )
+            strata = _strata(
+                batch_size, self.permute_strata, device=device, generator=generator
+            )
             # MPS has no float64: compute there on the CPU and move the result.
             work = torch.device("cpu") if draws.device.type == "mps" else draws.device
-            t = _independent_strata_times(draws.to(work), self.eps)
+            t = _independent_strata_times(
+                draws.to(work), self.eps, None if strata is None else strata.to(work)
+            )
             return t.to(dtype=torch.float32, device=draws.device)
         offset = torch.rand(1, generator=generator, device=device, dtype=torch.float32)
         # MPS has no float64: compute there on the CPU and move the result.
@@ -174,11 +217,52 @@ class UniformTimeSampler(TimeSampler):
         return t.to(dtype=torch.float32, device=offset.device)
 
 
-def _independent_strata_times(draws: Tensor, eps: float) -> Tensor:
-    """``eps + (1 - eps) (i + draws_i) / B`` in float64, before rounding."""
-    batch_size = draws.shape[0]
-    index = torch.arange(batch_size, device=draws.device, dtype=torch.float64)
-    return eps + (1 - eps) * (index + draws.double()) / batch_size
+def _independent_strata_times(
+    draws: Tensor, eps: float, strata: Tensor | None = None
+) -> Tensor:
+    """``eps + (1 - eps) (k_i + draws_i) / B`` in float64, before rounding,
+    with ``k_i = strata[i]``, or ``i`` without ``strata``."""
+    index = _stratum_index(draws, strata)
+    return eps + (1 - eps) * (index + draws.double()) / draws.shape[0]
+
+
+def _stratum_index(draws: Tensor, strata: Tensor | None) -> Tensor:
+    """Each sequence's stratum, float64 on ``draws``' device: ``strata``, or
+    ``0, ..., B - 1`` in batch order."""
+    if strata is None:
+        return torch.arange(draws.shape[0], device=draws.device, dtype=torch.float64)
+    return strata.to(device=draws.device, dtype=torch.float64)
+
+
+def _checked_permute_strata(permute_strata: object, independent_strata: bool) -> bool:
+    if not isinstance(permute_strata, bool):
+        raise TypeError(
+            f"permute_strata must be a bool, got {type(permute_strata).__name__}"
+        )
+    if permute_strata and not independent_strata:
+        raise ValueError(
+            "permute_strata needs independent_strata (and so low_discrepancy): "
+            "it assigns the independent strata to the rows, and with a shared "
+            "offset each row's time is already uniform over the range"
+        )
+    return permute_strata
+
+
+def _strata(
+    batch_size: int,
+    permute_strata: bool,
+    *,
+    device: torch.device,
+    generator: torch.Generator | None,
+) -> Tensor | None:
+    """The permutation that assigns the strata to the rows with
+    ``permute_strata``, drawn from ``generator``; ``None`` (batch order)
+    otherwise. A batch of one draws nothing, whatever ``torch.randperm(1)``
+    would do to the generator, so that a batch of one gives the same time and
+    generator state with and without ``permute_strata``."""
+    if not permute_strata or batch_size == 1:
+        return None
+    return torch.randperm(batch_size, generator=generator, device=device)
 
 
 @register("clipped_uniform")
@@ -222,15 +306,29 @@ class ClippedUniformTimeSampler(TimeSampler):
         high: Largest time, in ``[low, 1]``.
         low_discrepancy: Stratify the times of one call (see
             ``UniformTimeSampler``).
-        independent_strata: Draw within each stratum independently, with the
-            strata in order (the default here: the publisher's way of drawing
-            the block times; needs ``low_discrepancy``).
+        independent_strata: Draw within each stratum independently (the
+            default here: the publisher's way of drawing the block times;
+            needs ``low_discrepancy``).
+        permute_strata: Assign the strata to the times by a permutation drawn
+            at each call instead of stratum ``i`` to time ``i``, as in
+            ``UniformTimeSampler`` (needs ``independent_strata``). Left out of
+            the configuration when it is ``False``. ``BlockDiffusionObjective``
+            permutes its cells itself when a row has more than one block;
+            there this leaves the distribution of the cells' times as it is
+            and draws one more permutation. With one block per row it gives
+            each row a time uniform over the range whatever its position, as
+            for ``MDLMObjective``.
 
     Raises:
         ValueError: If the range is not ``0 < low <= high <= 1`` (or ``low``
-            rounds to 0 in float32), or ``independent_strata`` is set without
-            ``low_discrepancy``.
+            rounds to 0 in float32), ``independent_strata`` is set without
+            ``low_discrepancy``, or ``permute_strata`` without
+            ``independent_strata``.
+        TypeError: If ``permute_strata`` is not a ``bool``.
     """
+
+    # Added after configurations were saved; False is the earlier behaviour.
+    _config_omitted_defaults = ("permute_strata",)
 
     def __init__(
         self,
@@ -238,6 +336,7 @@ class ClippedUniformTimeSampler(TimeSampler):
         high: float,
         low_discrepancy: bool = True,
         independent_strata: bool = True,
+        permute_strata: bool = False,
     ) -> None:
         low32 = float(torch.tensor(low, dtype=torch.float32, device="cpu"))
         if not (0 < low <= high <= 1 and low32 > 0):
@@ -254,6 +353,9 @@ class ClippedUniformTimeSampler(TimeSampler):
         self.high = high
         self.low_discrepancy = low_discrepancy
         self.independent_strata = independent_strata
+        self.permute_strata = _checked_permute_strata(
+            permute_strata, independent_strata
+        )
 
     def sample(
         self,
@@ -281,10 +383,14 @@ class ClippedUniformTimeSampler(TimeSampler):
             draws = torch.rand(
                 batch_size, generator=generator, device=device, dtype=torch.float32
             )
+            strata = _strata(
+                batch_size, self.permute_strata, device=device, generator=generator
+            )
             # MPS has no float64: compute there on the CPU and move the result.
             work = torch.device("cpu") if draws.device.type == "mps" else draws.device
-            index = torch.arange(batch_size, device=work, dtype=torch.float64)
-            t = self.low + width * (index + draws.to(work).double()) / batch_size
+            moved = draws.to(work)
+            index = _stratum_index(moved, strata)
+            t = self.low + width * (index + moved.double()) / batch_size
             return t.to(dtype=torch.float32, device=draws.device)
         offset = torch.rand(1, generator=generator, device=device, dtype=torch.float32)
         work = torch.device("cpu") if offset.device.type == "mps" else offset.device

@@ -61,6 +61,45 @@ Further rules:
 - The loss is inside the composed model's `forward`; it is not a loss computed from logits and labels. So a positive value of `TrainingArguments(label_smoothing_factor=...)` (label smoothing) cannot be used. `Trainer`'s smoothing reads the output logits, but the training output has no logits, so it fails. A structured output (`DiffusionLanguageModelOutput`) has no `logits` field, and with the tuple of `config.return_dict=False`, the first element (the loss) is read as the logits (both checked with transformers 5.26).
 - When `Trainer(compute_loss_func=...)` is passed, `Trainer` (as with label smoothing) removes `labels` from the batch before calling the model, and passes the model's output, the removed `labels` and `num_items_in_batch` to the function. The output is a `DiffusionLanguageModelOutput` (with `loss` and `metrics`, and without logits) for structured output, or the tuple `(loss, metrics)` with `config.return_dict=False`. The model is called without `labels`, so on a prompt–completion batch the context positions (labels `-100`) are also noised and scored as targets. To use DLMKit's loss, do not pass `compute_loss_func`.
 
+### Row order and per-row strata
+
+With `independent_strata=True`, `UniformTimeSampler` and `ClippedUniformTimeSampler` divide the time range into `B` equal strata for a batch of `B` rows and, by default (`permute_strata=False`), give row `i` stratum `i`. This is the time distribution of `mdlm_config()` and `bd3lm_config()`; with `bd3lm_config()` it reaches the rows only when a row is one block (`block_size` equal to the training length), since with more blocks per row `BlockDiffusionObjective` permutes the cells itself ([Block diffusion](block-diffusion.md)). A row's time is then uniform over its own stratum only, not over the range.
+
+The requirement: the rows of each training batch must be exchangeable, that is, which example sits at which position must be random and unrelated to the example. Then the expected loss and gradient are those of times uniform over the range. When the order of the rows is related to their content, rows that respond differently to the time are trained on different parts of the range, and the expected loss and gradient differ from those of uniform times. This holds for rows of equal length that differ only in content as well as for rows of different lengths (unequal token counts add to it).
+
+Settings that break the requirement:
+
+- A collator that sorts the rows of a batch (by length, say). `DiffusionLanguageModelCollator` keeps the order it is given.
+- `DataLoader(shuffle=False)`, a `SequentialSampler`, or `DistributedSampler(shuffle=False)`, over a dataset whose order is related to its content (sorted, grouped, or in corpus order).
+- A streaming or iterable dataset consumed in its own order: a `DataLoader` does not shuffle an `IterableDataset`, and `Trainer` (transformers 5.26.0) ignores its sampling strategy for one.
+- Length grouping in `TrainingArguments`: with transformers 5.26.0, `train_sampling_strategy="group_by_length"` sorts each group of batches by length, longest first, so the rows of a batch are in order of length; `"sequential"` keeps the dataset's order; the documented algorithm of `"batch_rebalance"` also sorts the samples by length (not run here).
+- A fixed batch passed repeatedly, as in the README's Lightning example, which passes one batch twice to show the API.
+
+Shuffled loading makes the rows exchangeable over the shuffle: `DataLoader(shuffle=True)`, `Trainer`'s default `train_sampling_strategy="random"` on a dataset with a length, `DistributedSampler(shuffle=True)` with `set_epoch` called each epoch.
+
+`permute_strata=True` (with `independent_strata=True`; refused otherwise) removes the requirement for the time. At each call it draws a permutation of the strata from the objective's generator, after the draws within the strata, and gives each row the stratum the permutation assigns. Every call still has one time in each stratum, and each row's time is uniform over the range whatever its position, so the expected loss of a fixed batch no longer depends on its order. What it costs and changes:
+
+- The times by position differ (without it, row 0 always has the lowest stratum; with it, any row can). For rows that are already exchangeable, what is preserved is the distribution of the pairing of examples with times, disregarding the order of the rows, and hence the distribution of any batch loss that does not change when the rows are permuted (such as the built-in objectives' batch losses).
+- From the same seed the draws differ: one more `torch.randperm` per call shifts every later draw of the step, so a run with it does not repeat a run without it bit for bit. A batch of one draws no permutation, so its time and the generator's state are the same either way.
+- It is not the default of any preset: `mdlm_config()` and `bd3lm_config()` keep the strata in batch order (the reference implementation's draws). Pass it explicitly:
+
+```python
+from dlmkit.models import mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.schedules import UniformTimeSampler
+
+config = mdlm_config(
+    objective=MDLMObjective(
+        UniformTimeSampler(eps=1e-3, independent_strata=True, permute_strata=True)
+    )
+)
+assert config.objective["time_sampler"]["permute_strata"] is True
+```
+
+`permute_strata=False` is not written to a configuration, so configurations written before the option existed are unchanged, and a configuration without `permute_strata` reads as `False` ([Registry](registry.md)).
+
+What the option does not address: the weighting of batches. Each `forward` returns the mean per target token of its own batch, and accumulation and distributed training average these means with equal weights (above). When batches are built by length, a batch of short rows weighs as much as a batch of long ones, which changes the quantity being optimised whatever the time distribution: with independent times, a shared offset, or `permute_strata=True` alike. The option decides which row takes which stratum, not how batches are weighted.
+
 ### Randomness
 
 | Entry point | Random numbers of the objective | Dropout (default generator) |
@@ -86,7 +125,7 @@ Three numbers are computed from a model's objective on held-out data, and they a
 - `eval_loss` of `Trainer.evaluate`: `Trainer` calls `model.eval()` and computes each batch's loss under `torch.no_grad()` without a generator (from the default generator; `StepSeedCallback` seeds only training steps). Each batch's loss is repeated `args.eval_batch_size` times (the configured size, also for a smaller last batch) and the repeated values are averaged; with the default `logging_nan_inf_filter=True`, losses that are not finite are dropped when at least one is finite.
 - `HeldOutBatchOneLoss` ([Evaluation](evaluation/index.md#the-held-out-batch-one-loss)): each sequence alone, a batch of one without padding, with its own generator per replicate; its primary number weights each sequence's loss by its scored tokens, and a loss that is not finite is reported, not dropped.
 
-The first two depend on how the data is batched (the rows of a batch share one draw of random numbers, a stratified time sampler stratifies over the batch's rows, and the batch losses are weighted by rows), so they change with the batch size and order. They agree with the batch-one number only in expectation, and only under conditions that were derived, not tested here: every row has the same number of target tokens, the objective normalises per target token of the batch, and the time sampler gives each row the same time distribution whatever its position (not `independent_strata=True`). All three are computed in evaluation mode; the training loss, computed in training mode (dropout on), is a fourth quantity. None of them is a likelihood.
+The first two depend on how the data is batched (the rows of a batch share one draw of random numbers, a stratified time sampler stratifies over the batch's rows, and the batch losses are weighted by rows), so they change with the batch size and order. They agree with the batch-one number only in expectation, and only under conditions that were derived, not tested here: every row has the same number of target tokens, the objective normalises per target token of the batch, and the time sampler gives each row the same time distribution whatever its position (not `independent_strata=True` without `permute_strata`; see ["Row order and per-row strata"](#row-order-and-per-row-strata)). All three are computed in evaluation mode; the training loss, computed in training mode (dropout on), is a fourth quantity. None of them is a likelihood.
 
 ### Lightning (extra `lightning`)
 

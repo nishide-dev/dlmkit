@@ -68,11 +68,17 @@ class BlockDiffusionObjective(Objective):
        otherwise), and the set of times keeps its strata. With one block per
        row no permutation is drawn, so the times, and every later draw, are
        those of ``MDLMObjective`` with the same sampler and generator; then,
-       as for ``MDLMObjective``, a sampler with ``independent_strata`` gives
-       row ``i`` the ``i``-th stratum: the estimate is unbiased over batches
-       whose row order is random (shuffled data), and for one fixed, ordered
-       batch it can be biased (when the rows' losses depend differently on
-       the time). The times are
+       as for ``MDLMObjective``, a sampler with ``independent_strata`` (and
+       without ``permute_strata``) gives row ``i`` the ``i``-th
+       stratum: the estimate is unbiased over batches whose rows are
+       exchangeable (shuffled data), and for a batch whose row order is
+       related to its rows' content it can be biased (when the rows' losses
+       depend differently on the time). A sampler with
+       ``permute_strata=True`` assigns its strata by a permutation it
+       draws, which with one block per row gives each row a time uniform
+       over the range; with more blocks per row it is redundant with the
+       permutation above (the same distribution, one more permutation
+       drawn). The times are
        read as one per block by the time-shape rule
        (``docs/concepts/attention-structure.md``, "The shape of a time"), and
        each position takes its block's time. (The paper's low-discrepancy

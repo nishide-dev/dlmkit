@@ -381,6 +381,8 @@ with tempfile.TemporaryDirectory() as directory:
         default_root_dir=directory,
     )
     # Any iterable of batches, such as a DataLoader with collate_fn=collate.
+    # Here one fixed batch twice, to show the API; real training batches
+    # should come shuffled (the preset's time strata follow the row order).
     trainer.fit(module, iter([batch] * 2), iter([batch]))
     # Save the moving average as a transformers model.
     with ema.ema_weights(module):
