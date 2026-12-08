@@ -29,6 +29,8 @@ from dlmkit.evaluation._records import (
 from dlmkit.evaluation._runner import EvaluationResult, model_identity
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import to_config
 from dlmkit.samplers import MaskedAncestralSampler, SamplerOutput
 from dlmkit.schedules import LinearTimeGrid
 
@@ -153,6 +155,108 @@ def test_the_commit_of_a_loaded_model_is_recorded() -> None:
     identity = model_identity(model)
     assert identity["commit_hash"] == "0123456789abcdef0123456789abcdef01234567"
     assert identity["name_or_path"] == "org/model"
+
+
+def test_the_record_holds_the_model_s_components_in_clear() -> None:
+    """The components without weights are written as their registry
+    configurations, nested ones (the time sampler, the schedule) included;
+    ``config_sha256`` still hashes the configuration JSON alone."""
+    model = _tiny()
+    identity = model_identity(model)
+    components = identity["components"]
+    assert set(components) == {"process", "parameterization", "objective"}
+    assert components["objective"] == {"config": to_config(model.objective)}
+    assert components["objective"]["config"]["time_sampler"] == {
+        "type": "uniform",
+        "eps": 0.001,
+        "low_discrepancy": True,
+        "independent_strata": True,
+    }
+    assert components["process"]["config"]["schedule"] == {
+        "type": "log_linear",
+        "eps": 0.001,
+    }
+    assert components["parameterization"] == {"config": {"type": "subs"}}
+    text = model.config.to_json_string(use_diff=False)
+    assert identity["config_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_a_swapped_component_is_recorded_as_it_runs() -> None:
+    model = _tiny()
+    before = model_identity(model)["components"]["objective"]
+    model.swap(objective=MDLMObjective(normalization="sequence"))
+    after = model_identity(model)["components"]["objective"]
+    assert before["config"]["normalization"] == "token"
+    assert after["config"]["normalization"] == "sequence"
+
+
+class _Unregistered(torch.nn.Module):
+    """An objective-like module whose class is not registered."""
+
+
+def test_a_missing_or_unwritable_component_is_recorded_as_such() -> None:
+    """A module without the components records each as None (absent); a
+    component that cannot be written to a configuration records its class
+    and ``repr``, not a guessed configuration."""
+    plain = torch.nn.Linear(2, 2)
+    identity = model_identity(plain)
+    assert identity["components"] == {
+        "process": None,
+        "parameterization": None,
+        "objective": None,
+    }
+    assert identity["parameter_dtypes"] == {"float32": 6}
+    assert identity["buffer_dtypes"] == {}
+    plain.objective = _Unregistered()
+    unwritable = model_identity(plain)["components"]["objective"]
+    assert unwritable == {
+        "class": f"{__name__}._Unregistered",
+        "repr": "_Unregistered()",
+    }
+    # Not a module: no parameters to describe, and no components.
+    bare = model_identity(object())
+    assert bare["components"] == dict.fromkeys(
+        ("process", "parameterization", "objective")
+    )
+    assert "parameter_dtypes" not in bare and "buffer_dtypes" not in bare
+
+
+def test_mixed_dtypes_are_recorded_per_dtype() -> None:
+    """Parameters and buffers of several dtypes are counted per dtype (in
+    elements), not described by one dtype."""
+    model = _tiny()
+    total = sum(p.numel() for p in model.parameters())
+    assert model_identity(model)["parameter_dtypes"] == {"float32": total}
+    head = model.network.get_input_embeddings()
+    head.to(torch.float64)
+    model.network.register_buffer("steps", torch.zeros(3, dtype=torch.int64))
+    model.network.register_buffer("scale", torch.ones(2, dtype=torch.bfloat16))
+    identity = model_identity(model)
+    moved = sum(p.numel() for p in head.parameters())
+    assert identity["parameter_dtypes"] == {
+        "float32": total - moved,
+        "float64": moved,
+    }
+    assert identity["buffer_dtypes"] == {"bfloat16": 2, "int64": 3}
+    record = json.loads(
+        EvaluationResult(
+            task="t", metrics={}, per_example=[], conditions={"model": identity}
+        ).to_json()
+    )
+    assert record["conditions"]["model"]["parameter_dtypes"]["float64"] == moved
+    assert record["conditions"]["model"]["components"]["objective"] == {
+        "config": to_config(model.objective)
+    }
+
+
+def test_every_task_s_record_holds_the_components() -> None:
+    puzzles, solutions = generate_sudoku(1, blanks=5, generator=torch.Generator())
+    result = _run_sudoku(SudokuInfilling(puzzles, solutions))
+    record = json.loads(result.to_json())["conditions"]["model"]
+    assert record["components"]["objective"]["config"]["type"] == "mdlm"
+    assert record["parameter_dtypes"] == {
+        "float32": sum(p.numel() for p in _tiny().parameters())
+    }
 
 
 def _run_sudoku(task: SudokuInfilling, **kwargs: Any) -> Any:

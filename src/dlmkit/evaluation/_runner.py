@@ -77,7 +77,18 @@ class EvaluationResult:
               of the configuration's JSON. Without ``weights_sha256=True``,
               two checkpoints with the same configuration are
               indistinguishable in the record (``weights_sha256`` is then
-              ``None``).
+              ``None``). ``components``: the model's ``process``,
+              ``parameterization`` and ``objective`` as they are when the
+              run starts, each as ``{"config": ...}`` (its registry
+              configuration, nested components such as the time sampler
+              included), ``{"class": ..., "repr": ...}`` for one that
+              cannot be written to a configuration, or ``None`` when the
+              model has no such attribute. For a ``torch.nn.Module``,
+              ``parameter_dtypes`` and ``buffer_dtypes``: the number of
+              elements of each dtype. These are aids for comparing records,
+              not a proof that two records are comparable: the network's
+              configuration, user code and changes made during the run are
+              not covered by them.
             - ``batch_size``, ``num_examples`` and ``environment`` (the
               versions of Python, DLMKit, torch and transformers).
         tokens: The generated sequences, one list of token ids per example,
@@ -133,6 +144,26 @@ def _sampler_config(sampler: object) -> dict[str, Any]:
         return {"class": _qualified(type(sampler)), "repr": repr(sampler)}
 
 
+_COMPONENTS = ("process", "parameterization", "objective")
+"""The components without weights of a composed model, recorded in clear."""
+
+
+def _component(model: object, name: str) -> dict[str, Any] | None:
+    # The live component, not the configuration it was built from: what ran.
+    component = getattr(model, name, None)
+    if component is None:
+        return None
+    return _sampler_config(component)
+
+
+def _dtypes(tensors: Any) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for tensor in tensors:
+        key = str(tensor.dtype).removeprefix("torch.")
+        counts[key] = counts.get(key, 0) + tensor.numel()
+    return dict(sorted(counts.items()))
+
+
 def model_identity(model: object, *, hash_weights: bool = False) -> dict[str, Any]:
     """The model's identity for an evaluation record (see
     :class:`EvaluationResult`); ``hash_weights`` adds the SHA-256 of the
@@ -146,8 +177,11 @@ def model_identity(model: object, *, hash_weights: bool = False) -> dict[str, An
         commit = getattr(config, "_commit_hash", None)
         identity["commit_hash"] = commit if isinstance(commit, str) else None
         identity["config_sha256"] = hashlib.sha256(text.encode()).hexdigest()
+    identity["components"] = {name: _component(model, name) for name in _COMPONENTS}
     if isinstance(model, torch.nn.Module):
         identity["num_parameters"] = sum(p.numel() for p in model.parameters())
+        identity["parameter_dtypes"] = _dtypes(model.parameters())
+        identity["buffer_dtypes"] = _dtypes(model.buffers())
         identity["weights_sha256"] = weights_sha256(model) if hash_weights else None
     elif hash_weights:
         raise TypeError("weights_sha256=True needs a torch.nn.Module")
