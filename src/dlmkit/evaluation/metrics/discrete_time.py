@@ -25,20 +25,27 @@ from dlmkit.processes.uniform import UniformDiffusion
 from dlmkit.types import DiffusionState, Prediction
 
 KL_ROUNDING_TOLERANCE = 1e-10
-"""The largest negative rounding residual, in nats, accepted for one
-position's step KL before it is set to 0.
+"""The largest negative value, in nats, accepted for one position's step KL
+as rounding; it is set to 0.
 
 Each step KL is non-negative in exact arithmetic. It is computed in float64
 (:func:`dlmkit.functional.interpolating.posterior_kl` on the prediction
-renormalized in float64) as a sum over the states of ``q_k log(q_k / p_k)``,
-whose logarithms are formed from terms of magnitude at most a few hundred
-(the log-probabilities of a float32 prediction are above about ``-104``, the
-schedule's logarithms are bounded on the grid); the rounding of such a sum is
-of the order of ``1e-14`` (in the tests: at most ``4.4e-14`` from a 60-digit
-reference, and no value below ``-1e-14``), so the tolerance leaves a margin
-of more than a thousand. A value in ``[-KL_ROUNDING_TOLERANCE, 0)`` is
-therefore rounding and is set to 0; a value below ``-KL_ROUNDING_TOLERANCE``
-is not rounding, and raises ``RuntimeError`` instead of being clamped."""
+renormalized in float64) as a sum over the states of ``q_k log(q_k / p_k)``.
+A KL is near 0 only where ``p`` is near ``q``, where the logarithms of the
+ratios are near 0; the pieces they are formed from are logarithms of the
+schedule's values and of probabilities near ``q``'s. The prediction's
+log-probabilities themselves can be as large in magnitude as float32
+allows (``log_softmax`` of logits ``[0, -1000]`` gives ``[0, -1000]``), but
+a token whose log-probability is that far from ``q``'s makes the KL large,
+not near 0. The negative residuals measured against references in 60 to
+120 decimal digits (log-probabilities down to ``-3.4e38`` in float32 and
+float64, ``eps`` up to ``1 - 1e-6``, steps from ``t = 1e-30`` to 0 and of
+``2^-24`` near ``t = 0.5``, 3 to 50 states) were at most ``3.6e-15`` in
+magnitude, and the absolute errors at most ``4.7e-15``; the tolerance
+leaves a margin above ten thousand. A value below
+``-KL_ROUNDING_TOLERANCE`` would be a numerical failure of the computation,
+not a property of the model: it raises ``RuntimeError`` instead of being
+clamped."""
 
 ESTIMAND = {
     "generative_model": "the ideal-transition chain of "
@@ -82,9 +89,14 @@ def _standard_error(replicates: Tensor) -> float:
     return float(replicates.std().item()) / math.sqrt(replicates.numel())
 
 
-def _exp(value: float) -> float:
-    """``exp`` that gives ``inf`` instead of raising ``OverflowError``."""
-    return math.inf if value > 709.0 else math.exp(value)
+def perplexity(value: float) -> float:
+    """``exp(value)``, or ``inf`` where the result overflows a float
+    (``math.exp`` raises ``OverflowError`` there); ``inf`` and ``nan`` pass
+    through as ``math.exp`` gives them."""
+    try:
+        return math.exp(value)
+    except OverflowError:
+        return math.inf
 
 
 @dataclass(frozen=True)
@@ -167,7 +179,7 @@ class DiscreteTimeBound:
         targets in expectation over the estimate's draws only through
         Jensen's inequality (``exp`` of an unbiased estimate is not unbiased
         for ``exp`` of the bound); ``inf`` on overflow."""
-        return _exp(self.value)
+        return perplexity(self.value)
 
     def _per_token(self, term: Tensor) -> Tensor:
         return term.sum(dim=-1) / self.num_tokens
@@ -428,12 +440,14 @@ def step_kl(
     quantities of the step (``[B]``) and ``log_pi`` the float64 prior. Each
     position's KL is computed by
     :func:`dlmkit.functional.interpolating.posterior_kl` in float64; a value
-    in ``[-KL_ROUNDING_TOLERANCE, 0)`` is set to 0, and a lower one raises.
+    in ``[-KL_ROUNDING_TOLERANCE, 0)`` is set to 0, and a lower one, a
+    numerical failure of the computation, raises.
 
     Raises:
         ValueError: For a prediction of another dtype or shape, or one that
             breaks the rules where it is used.
-        RuntimeError: For a per-position KL below ``-KL_ROUNDING_TOLERANCE``.
+        RuntimeError: For a per-position KL computed below
+            ``-KL_ROUNDING_TOLERANCE`` (a numerical failure, to be reported).
     """
     batch, length = x0.shape
     if log_probs.dtype not in (torch.float32, torch.float64):
@@ -466,9 +480,12 @@ def step_kl(
     if bool(low.any()):
         b, i = (int(v) for v in low.nonzero()[0])
         raise RuntimeError(
-            f"the step KL at position [{b}, {i}] is {kl[b, i].item()!r}, below "
-            f"-{KL_ROUNDING_TOLERANCE}: a KL is non-negative, and this is not "
-            "float64 rounding"
+            f"the step KL at position [{b}, {i}] was computed as "
+            f"{kl[b, i].item()!r}, below -{KL_ROUNDING_TOLERANCE}, the bound on "
+            "its float64 rounding: a numerical failure of the computation (a KL "
+            "is non-negative). Please report it with the prediction's "
+            "log-probabilities at that position, x_0, x_t and the five schedule "
+            "values of the step"
         )
     return kl.clamp_min(0.0).sum(dim=-1)
 

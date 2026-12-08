@@ -14,6 +14,7 @@ from dlmkit.evaluation.metrics.discrete_time import (
     chain_times,
     check_step_samples,
     discrete_time_nelbo,
+    perplexity,
 )
 
 
@@ -55,7 +56,10 @@ class DiscreteTimeLikelihoodBound(ModelScoringTask):
     of the same length (True at the positions to score; the others are
     context, kept clean and not scored, which bounds ``-log p(targets |
     context)`` of the chain with the context as its prompt: absorbing
-    diffusion only, as the sampler takes a prompt only there). The runner
+    diffusion only, as the sampler takes a prompt only there). With target
+    masks the bound is for the targets' joint likelihood under the
+    prompt-conditioned chain, the context fixed as the sampler's prompt from
+    the start, not under the unconditional chain. The runner
     passes batches; within a batch the sequences of each length are scored
     together, in the order of their first example, without padding (the
     sampler's chain under uniform diffusion takes no padding), so every call
@@ -233,9 +237,7 @@ class DiscreteTimeLikelihoodBound(ModelScoringTask):
             "discrete_time_nelbo": nelbo,
             "discrete_time_nelbo_standard_error": error,
             "discrete_time_bits_per_token": nelbo / math.log(2),
-            "discrete_time_perplexity_bound": math.inf
-            if nelbo > 709.0
-            else math.exp(nelbo),
+            "discrete_time_perplexity_bound": perplexity(nelbo),
             "discrete_time_nelbo/prior": sum(s.totals["prior_sum"] for s in scores)
             / tokens,
             "discrete_time_nelbo/diffusion": diffusion,

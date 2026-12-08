@@ -717,6 +717,143 @@ def test_near_zero_step_kls_are_accurate_and_not_negative(gap: float) -> None:
             assert got == 0.0
 
 
+def _decimal_reference_kl(
+    log_probs: list[float],
+    x0: int,
+    xt: int,
+    values: tuple[float, ...],
+    absorbing: bool,
+) -> Decimal:
+    """KL(q(x_s | x_t, x_0) || p(x_s | x_t)) of one position, with the
+    schedule values and log-probabilities as given (the prediction
+    renormalized), in 120-digit decimal arithmetic in the log domain (no
+    exponent underflows). An unmasked position under absorbing diffusion is
+    carried over by both, a KL of 0."""
+    size = len(log_probs)
+    if absorbing and xt != size - 1:
+        return Decimal(0)
+    with localcontext(prec=120, Emin=-(10**17), Emax=10**17):
+        a_s, b_s, a_t, b_t, drop = (Decimal(v) for v in values)
+
+        def pi(k: int) -> Decimal:
+            return Decimal(k == size - 1) if absorbing else Decimal(1) / size
+
+        def marginal(j: int, v: int, a: Decimal, b: Decimal) -> Decimal:
+            return a * (j == v) + b * pi(j)
+
+        def posterior(k: int, v: int) -> Decimal:
+            step = a_t / a_s * (xt == k) + drop / a_s * pi(xt)
+            return step * marginal(k, v, a_s, b_s) / marginal(xt, v, a_t, b_t)
+
+        def logsumexp(terms: list[Decimal]) -> Decimal:
+            top = max(terms)
+            return top + sum(((x - top).exp() for x in terms), Decimal(0)).ln()
+
+        logs = [Decimal(v) for v in log_probs if math.isfinite(v)]
+        total = logsumexp(logs)
+        normal = [Decimal(v) - total if math.isfinite(v) else None for v in log_probs]
+        kl = Decimal(0)
+        for k in range(size):
+            qk = posterior(k, x0)
+            if qk == 0:
+                continue
+            terms = [
+                lv + posterior(k, v).ln()
+                for v, lv in enumerate(normal)
+                if lv is not None
+                and marginal(xt, v, a_t, b_t) > 0
+                and posterior(k, v) > 0
+            ]
+            kl += qk * (qk.ln() - logsumexp(terms))
+        return kl
+
+
+@pytest.mark.parametrize("absorbing", [False, True])
+@pytest.mark.parametrize("eps", [0.0, 1 - 1e-6])
+@pytest.mark.parametrize(
+    "times",
+    [
+        (1.0, 0.5),
+        (1.0, 1 - 2**-23),
+        (0.5, 0.5 - 2**-24),
+        (2**-20, 2**-21),
+        (1e-30, 0.0),
+    ],
+)
+def test_step_kls_with_extreme_log_probabilities_and_schedules(
+    monkeypatch: pytest.MonkeyPatch,
+    absorbing: bool,
+    eps: float,
+    times: tuple[float, float],
+) -> None:
+    # Log-probabilities as far from 0 as a float32 or float64 prediction can
+    # hold (-1000, -1e30, -3.4e38), with x0 the likely token (KLs near 0,
+    # where a negative residual could arise) and the unlikely one (KLs of
+    # that size), on steps near t = 1, of 2^-24 near t = 0.5, near t = 0 and
+    # to 0, with eps up to 1 - 1e-6. The raw per-position values (before the
+    # clamp) agree with a 120-digit reference within 1e-13 (relative to
+    # values above 1); measured: residuals of at most 3.6e-15 in magnitude.
+    seen: list[float] = []
+
+    def spy(*args: Any) -> Tensor:
+        out = posterior_kl(*args)
+        seen.extend(out.tolist())
+        return out
+
+    monkeypatch.setattr(discrete_time, "posterior_kl", spy)
+    size = 5 if absorbing else 4
+    schedule = LogLinearInterpolatingSchedule(eps=eps)
+    t, s = (torch.tensor([v], dtype=torch.float64) for v in times)
+    one_minus_t = schedule.one_minus_alpha(t)
+    one_minus_s = (
+        schedule.one_minus_alpha(s)
+        if times[1] > 0
+        else torch.zeros(1, dtype=torch.float64)
+    )
+    alpha_s = schedule.alpha(s) if times[1] > 0 else torch.ones(1, dtype=torch.float64)
+    values = (
+        alpha_s,
+        one_minus_s,
+        schedule.alpha(t),
+        one_minus_t,
+        one_minus_t - one_minus_s,
+    )
+    log_pi = torch.full((size,), -math.log(size), dtype=torch.float64)
+    if absorbing:
+        log_pi = torch.full((size,), -math.inf, dtype=torch.float64)
+        log_pi[size - 1] = 0.0
+    clean = size - 1 if absorbing else size
+    for far in (-1000.0, -1e30, -3.4e38):
+        for dtype in (torch.float32, torch.float64):
+            logits = torch.full((size,), far, dtype=dtype)
+            logits[0] = 0.0
+            if absorbing:
+                logits[size - 1] = -math.inf
+            log_probs = logits.log_softmax(dim=-1)
+            for x0 in (0, 1):
+                for xt in [size - 1] if absorbing else range(clean):
+                    seen.clear()
+                    got = step_kl(
+                        log_probs.reshape(1, 1, size),
+                        torch.tensor([[x0]]),
+                        torch.tensor([[xt]]),
+                        values,
+                        log_pi,
+                        torch.ones(1, 1, dtype=torch.bool),
+                    )
+                    exact = _decimal_reference_kl(
+                        log_probs.double().tolist(),
+                        x0,
+                        xt,
+                        tuple(float(v) for v in values),
+                        absorbing,
+                    )
+                    (raw,) = seen
+                    assert raw > -1e-13
+                    assert abs(raw - float(exact)) <= 1e-13 * max(1.0, float(exact))
+                    assert float(got[0]) == max(raw, 0.0)
+
+
 def test_a_meaningfully_negative_kl_raises_and_rounding_is_set_to_zero(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -739,7 +876,7 @@ def test_a_meaningfully_negative_kl_raises_and_rounding_is_set_to_zero(
     assert float(bound.diffusion.min()) == 0.0
     assert float(bound.reconstruction.min()) == 0.0
     monkeypatch.setattr(discrete_time, "posterior_kl", returning(-1e-9))
-    with pytest.raises(RuntimeError, match="not float64 rounding"):
+    with pytest.raises(RuntimeError, match="numerical failure of the computation"):
         discrete_time_nelbo(
             model, ids, sampler=sampler, num_replicates=1, generator=torch.Generator()
         )
@@ -936,57 +1073,135 @@ def test_argument_refusals_come_before_any_draw(case: str) -> None:
     assert model.calls == []
 
 
-def test_context_under_absorbing_diffusion_bounds_the_chain_with_a_prompt() -> None:
-    # The context position stays clean and is not scored: under absorbing
-    # diffusion its step KLs are 0, and the bound is that of the chain with
-    # the context as the sampler's prompt (enumerated: the chain from
-    # (mask, context)).
+def _prompted(chain: Chain, x0: Pair, context: int) -> dict[str, Any]:
+    """The chain with position ``context`` fixed to ``x0[context]`` (the
+    sampler's prompt) and the other position the target, from the
+    definitions: its exact negative log-likelihood of the target, and the
+    bound's step moments ``(E[KL], E[KL^2])`` under ``q~`` of the target
+    alone (a fixed position has the same point mass under ``q~`` and ``p``,
+    and the conditioned process's prior term is 0)."""
+    target = 1 - context
+
+    def state(j: int) -> Pair:
+        return (j, x0[1]) if target == 0 else (x0[0], j)
+
+    dist = {MASK: 1.0}
+    moments = []
+    for i in range(chain.steps):
+        preds = chain.predictions(i)
+        a_t, a_s = chain.alpha[i], chain.alpha[i + 1]
+        moves = {
+            j: chain.transition(preds[state(j)][target], j, a_s, a_t)
+            for j in range(MASK + 1)
+        }
+        new: dict[int, float] = {}
+        for j, pj in dist.items():
+            for k, pk in enumerate(moves[j]):
+                new[k] = new.get(k, 0.0) + pj * pk
+        dist = new
+        qa_t = chain.variational_alpha(a_t)
+        qa_s = chain.variational_alpha(a_s)
+        e1 = e2 = 0.0
+        for j in (x0[target], MASK):
+            qj = chain.marginal(j, x0[target], qa_t)
+            if qj == 0:
+                continue
+            q = [chain.posterior(k, j, x0[target], qa_s, qa_t) for k in range(MASK + 1)]
+            kl = sum(
+                qk * math.log(qk / pk)
+                for qk, pk in zip(q, moves[j], strict=True)
+                if qk > 0
+            )
+            e1 += qj * kl
+            e2 += qj * kl * kl
+        moments.append((e1, e2))
+    return {
+        "nll": -math.log(dist[x0[target]]),
+        "bound": sum(e1 for e1, _ in moments),
+        "moments": moments,
+    }
+
+
+@pytest.mark.parametrize("grid", GRIDS, ids=_id)
+@pytest.mark.parametrize("eps", [0.0, 0.25])
+def test_the_prompted_chains_bound_is_above_its_conditional_likelihood(
+    eps: float, grid: int | tuple[float, ...]
+) -> None:
+    # With a target mask under absorbing diffusion the bound is for the
+    # targets' likelihood under the prompt-conditioned chain (the context
+    # fixed as the sampler's prompt), not under the unconditional chain:
+    # enumerated for every sequence and either position as context, it is
+    # at or above that conditional likelihood (equal at one step), and the
+    # estimator's exact expectation (its step KLs over every state of the
+    # target) is that bound.
+    model = Predictor(True, eps)
+    sampler = _sampler(grid)
+    chain = Chain(model, sampler)
+    times = chain_times(sampler, torch.device("cpu"))
+    table, _ = chain_schedule(model.process, times)
+    log_pi = model.process.prior_log_probs(
+        CLEAN + 1, dtype=torch.float64, device=torch.device("cpu")
+    )
+    for x0 in SEQUENCES:
+        for context in (0, 1):
+            exact = _prompted(chain, x0, context)
+            assert exact["bound"] >= exact["nll"] - 1e-12
+            if chain.steps == 1:
+                assert exact["bound"] == pytest.approx(exact["nll"], rel=1e-12)
+            target = torch.tensor([[context != 0, context != 1]] * 2)
+            expectation = 0.0
+            for i in range(chain.steps):
+                a = chain.variational_alpha(chain.alpha[i])
+                states = [
+                    j
+                    for j in (x0[1 - context], MASK)
+                    if chain.marginal(j, x0[1 - context], a) > 0
+                ]
+                rows = len(states)
+                xt = torch.tensor(
+                    [[j, x0[1]] if context == 1 else [x0[0], j] for j in states]
+                )
+                log_probs = model.predict(
+                    DiffusionState(x=xt, t=times[i].expand(rows))
+                ).log_probs
+                assert log_probs is not None
+                kls = step_kl(
+                    log_probs,
+                    torch.tensor([x0] * rows),
+                    xt,
+                    tuple(table[i, n].expand(rows) for n in range(5)),
+                    log_pi,
+                    target[:rows],
+                )
+                weights = [chain.marginal(j, x0[1 - context], a) for j in states]
+                expectation += sum(
+                    w * float(kl) for w, kl in zip(weights, kls, strict=True)
+                )
+            assert expectation == pytest.approx(exact["bound"], rel=1e-11, abs=1e-13)
+
+
+def test_the_estimator_converges_to_the_prompted_chains_bound() -> None:
+    # Every step evaluated once per replicate (K = T - 1): the variance is
+    # the sum of the steps' variances; Chebyshev at delta = 1e-3.
     model = Predictor(True, 0.25)
     sampler = _sampler(4)
     chain = Chain(model, sampler)
-    x0 = (2, 1)
+    x0, rows, replicates = (2, 1), 8192, 4
     bound = discrete_time_nelbo(
         model,
-        torch.tensor([x0] * 512),
+        torch.tensor([x0] * rows),
         sampler=sampler,
-        target_mask=torch.tensor([[True, False]] * 512),
-        num_replicates=4,
+        target_mask=torch.tensor([[True, False]] * rows),
+        num_replicates=replicates,
         generator=torch.Generator().manual_seed(0),
     )
-    assert bound.num_tokens == 512
-    # The exact conditional chain and bound, by enumerating position 0 with
-    # position 1 fixed at its token.
-    dist = {MASK: 1.0}
-    for i in range(chain.steps):
-        preds = chain.predictions(i)
-        new: dict[int, float] = {}
-        for j, pj in dist.items():
-            move = chain.transition(
-                preds[j, x0[1]][0], j, chain.alpha[i + 1], chain.alpha[i]
-            )
-            for k, pk in enumerate(move):
-                new[k] = new.get(k, 0.0) + pj * pk
-        dist = new
-    nll = -math.log(dist[x0[0]])
-    exact = 0.0
-    for i in range(chain.steps):
-        preds = chain.predictions(i)
-        a = chain.variational_alpha(chain.alpha[i])
-        a_s = chain.variational_alpha(chain.alpha[i + 1])
-        for j in (x0[0], MASK):
-            qj = chain.marginal(j, x0[0], a)
-            if qj == 0:
-                continue
-            move = chain.transition(
-                preds[j, x0[1]][0], j, chain.alpha[i + 1], chain.alpha[i]
-            )
-            q = [chain.posterior(k, j, x0[0], a_s, a) for k in range(CLEAN + 1)]
-            exact += qj * sum(
-                qk * math.log(qk / pk) for qk, pk in zip(q, move, strict=True) if qk > 0
-            )
-    assert exact >= nll - 1e-12
+    assert bound.num_tokens == rows
+    exact = _prompted(chain, x0, context=1)
+    variance = sum(e2 - e1 * e1 for e1, e2 in exact["moments"])
+    tolerance = math.sqrt(variance / (rows * replicates * 1e-3))
     estimate = float(bound.sequence_estimates.mean())
-    assert estimate == pytest.approx(exact, rel=0.05)
+    assert abs(estimate - exact["bound"]) <= tolerance
+    assert tolerance < 0.1 * exact["bound"]
 
 
 # --- the tie to the sampler ----------------------------------------------------------
@@ -1459,3 +1674,13 @@ def test_the_derived_scores_continuous_bound_of_uniform_diffusion_diverges() -> 
     ]
     assert abs(concentrating[2] - concentrating[1]) < 1e-4
     assert math.isfinite(concentrating[2])
+
+
+def test_the_perplexity_bound_is_inf_only_where_exp_overflows() -> None:
+    from dlmkit.evaluation.metrics.discrete_time import perplexity
+
+    assert perplexity(709.5) == math.exp(709.5)
+    assert math.isfinite(perplexity(709.7))
+    assert perplexity(710.0) == math.inf
+    assert perplexity(math.inf) == math.inf
+    assert math.isnan(perplexity(math.nan))
