@@ -221,20 +221,26 @@ class HeldOutBatchOneLoss(ModelScoringTask):
     runner's generator (``torch.randint(0, 2**62)``), and replicate ``r``
     runs with a new generator on that generator's device seeded with
     ``dlmkit.training.derive_seed("held_out_batch_one_loss", s, r)``. So
-    replicate ``r`` of every example does not depend on ``num_replicates``:
-    the replicates of a run with ``R = 1`` are the first replicates of a run
-    with ``R = 4`` from the same generator state, and records with different
-    ``num_replicates`` can be compared replicate by replicate (their
-    aggregates and standard errors differ, being over other replicates).
-    Promised: the same values for the same
-    sequences, masks, order, model and generator state, for any
-    ``batch_size`` given to ``evaluate``, bit for bit (the sums are exact,
-    over the examples in order). Not promised: the same numbers in another
-    order (the order is part of the data's identity in the record); common
-    random numbers across models (an objective may draw differently for
-    another configuration); control of draws from torch's default
+    the seed of replicate ``r`` of every example does not depend on
+    ``num_replicates``: under the conditions below, the replicates of a run
+    with ``R = 1`` are the first replicates of a run with ``R = 4`` from the
+    same generator state, and records with different ``num_replicates`` can
+    be compared replicate by replicate (their aggregates and standard errors
+    differ, being over other replicates). The task assigns seeds per example
+    and replicate and aggregates in example order, independently of
+    ``batch_size``: the examples are aggregated in a fixed order using
+    ``math.fsum``, with scaling when intermediate sums overflow, so the
+    aggregation does not depend on the runner's batch grouping. With
+    deterministic model execution and all randomness drawn from the
+    generators the task supplies, the same sequences, masks, order, model
+    and generator state give the same values, bit for bit, for any
+    ``batch_size`` given to ``evaluate``. Draws from torch's default
     generators (dropout is off, but a user objective or network may use
-    them); equality across devices, dtypes, PyTorch versions or kernels.
+    them) and nondeterministic kernels are not controlled. Not promised
+    either: the same numbers in another order (the order is part of the
+    data's identity in the record); common random numbers across models (an
+    objective may draw differently for another configuration); equality
+    across devices, dtypes, PyTorch versions or kernels.
 
     Failures. A sequence without a scored token is refused when the task is
     built. Errors of the model's components propagate as they raise them
