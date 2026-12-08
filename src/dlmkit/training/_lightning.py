@@ -1,11 +1,14 @@
-"""The Lightning module that trains a composed model, and the EMA callback.
+"""The Lightning module that trains a composed model, the EMA callback and
+the evaluation callback.
 
 This module imports Lightning when it is imported; ``dlmkit.training``
 imports it only when one of its names is first used, so that ``import
 dlmkit.training`` works without the extra ``lightning``.
 """
 
+import contextlib
 import math
+import os
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from typing import Any, Literal
@@ -18,18 +21,25 @@ import_optional("lightning")
 
 import lightning as L  # noqa: E402
 import torch  # noqa: E402
+from lightning.pytorch.strategies import SingleDeviceStrategy  # noqa: E402
 from lightning.pytorch.utilities.types import (  # noqa: E402
     STEP_OUTPUT,
     OptimizerLRScheduler,
 )
 from torch import Tensor, nn  # noqa: E402
 
+from dlmkit.evaluation._runner import EvaluationResult  # noqa: E402
+from dlmkit.evaluation._tasks import Task  # noqa: E402
 from dlmkit.training._ema import (  # noqa: E402
     accumulator,
     accumulator_dtype,
     check_decay,
     start_average,
     update_average,
+)
+from dlmkit.training._evaluation import (  # noqa: E402
+    ScheduledEvaluation,
+    check_unique,
 )
 from dlmkit.training._muon import Muon, muon_param_groups  # noqa: E402
 from dlmkit.training._seeds import seeded_step  # noqa: E402
@@ -533,3 +543,289 @@ class EMACallback(L.Callback):
             value.copy_(self._training_weights[name])
         self._training_weights = None
         module._swapped_out_weights = None
+
+
+class EvaluationCallback(L.Callback):
+    """Evaluate tasks on a schedule of optimizer steps during ``fit``.
+
+    At every optimizer step ``s`` that is a multiple of ``every_n_steps``
+    (and, with ``evaluate_final_step``, at the step that reaches the
+    trainer's ``max_steps``), each task runs with
+    :func:`~dlmkit.evaluation.evaluate` on the trained model, after the
+    optimizer step and before Lightning saves that step's checkpoint. Each
+    task draws from a new generator on the model's device seeded with
+    ``derive_seed("evaluation", seed, label)``: the same numbers at every
+    evaluation (common random numbers, which reduce the variance of a
+    comparison between steps; a change of the weights can still change
+    which numbers a task uses, so a difference is not only the weights').
+    No evaluation runs within a gradient-accumulation group, at step 0, or
+    in ``on_train_end``: a fit that ends on ``max_epochs``, early stopping
+    or a time limit is not evaluated at its end unless its last step is
+    scheduled; evaluate its final weights with ``evaluate`` afterwards.
+
+    **Weights and precision.** With ``ema``, the
+    :class:`~dlmkit.training.EMACallback` (listed before this callback), the
+    average is evaluated (rounded to the model's dtype); otherwise the
+    training weights. The evaluation runs with autocast off and the
+    parameters in the dtype they are stored in (bfloat16 under
+    ``"bf16-true"``, float32 under ``"bf16-mixed"``): its numbers are those
+    of ``evaluate`` on the same weights in the same dtype on the same device
+    with the model in eval mode and the same generator, bit for bit, for a
+    deterministic configuration.
+
+    **The supported-task contract.** A task draws its random numbers only
+    from the generator it is given; it changes nothing the training holds
+    (the model's parameters and buffers, gradients, the optimizer, the data,
+    other callbacks) and no process-wide setting; and it is correct with the
+    model in eval mode. The callback restores what the evaluation itself
+    changes: torch's CPU generator and the model device's CUDA generator,
+    Python's ``random`` and NumPy's global state, every module's mode
+    (written back without calling ``train()``; a module whose
+    ``train()``/``eval()`` has side effects on the training is outside the
+    contract), grad mode and autocast, and the EMA swap. After the tasks
+    ran, a tripwire compares, with what they were before, the identity and
+    version counter of the parameters, gradients and buffers,
+    ``requires_grad``, the number of hooks of each module, the identity and
+    version of the optimizer's state tensors, the default dtype and device,
+    the deterministic-algorithms, float32 matmul precision, cuDNN and
+    anomaly settings, and raises
+    :class:`~dlmkit.exceptions.EvaluationContractError` on a difference
+    (the training stops; restored are the generators and modes, not what
+    the task wrote). It detects writes and replacements that torch tracks;
+    it does not prove that nothing changed: writes through ``.data``, hooks
+    replaced by as many others, the optimizer's scalar settings (such as the
+    learning rate), caches in Python attributes, generators held by others
+    and external state go unseen, and an in-place operation that keeps the
+    values (``mul_(1)``) is refused. A tracked write to a buffer during
+    evaluation (a model that rebuilds a table) is refused.
+
+    **Records.** With ``output_dir``, each task's
+    :class:`~dlmkit.evaluation.EvaluationResult` is written to
+    ``<output_dir>/<name>/<label>/step-<global step, 9 digits>.json``, with
+    ``conditions["training"]``: ``framework`` (``"lightning"``),
+    ``framework_version``, ``name``, ``label``, ``global_step``,
+    ``every_n_steps``, ``seed``, ``task_seed``, ``weights`` (``"ema"`` or
+    ``"training"``), ``ema_decay``, ``precision`` (the trainer's),
+    ``autocast`` (``False``), ``model_mode`` (``"eval"``) and ``seconds``.
+    A record is written to a new temporary file and linked to its name, so
+    a reader sees all of it or nothing and no file is overwritten (a second
+    record of one step raises ``FileExistsError``); it is not made durable
+    against a power loss. When ``fit`` starts, the temporary files that an
+    interrupted write left under ``<output_dir>/<name>`` are removed, and a
+    new run that finds records there, or a resumed run that finds records
+    of steps after the checkpoint's, raises ``FileExistsError`` naming them:
+    nothing is moved. Passing a directory that belongs to this run is the
+    caller's responsibility; the callback checks the settings only in part.
+    In memory, the callback keeps the latest result of each task
+    (:attr:`latest`, :attr:`latest_step`); the history is in the records
+    and the loggers.
+
+    **Resuming.** The callback's state in a checkpoint is its name,
+    ``every_n_steps``, ``seed`` and labels, under the state key
+    ``EvaluationCallback{'name': <name>}``. A run resumed at step ``G``
+    evaluates only the steps after ``G`` (the records of steps up to ``G``
+    were written before the checkpoint of ``G``), and raises ``ValueError``
+    if the saved settings differ from the callback's. A checkpoint without
+    the callback's state resumes, with the steps up to ``G`` taken as
+    before the callback.
+
+    **Logging.** At every evaluation, the metrics are written to each of the
+    trainer's loggers with ``log_metrics({"eval/<label>/<metric>": value},
+    step=global_step)``, whatever ``log_every_n_steps`` is (Lightning logs
+    the training loss of the weights after ``k`` updates at step ``k`` too),
+    and one line goes to the ``dlmkit.training`` logger at INFO. Values that
+    are not finite pass as they are (records write them as strings). They
+    are not in ``trainer.callback_metrics``, so ``ModelCheckpoint(monitor=...)``
+    and ``EarlyStopping`` cannot use them.
+
+    **Refused** when ``fit`` sets up (``ValueError``, ``TypeError`` for the
+    module): any strategy other than Lightning's ``SingleDeviceStrategy`` on
+    a CPU or CUDA device (DDP, FSDP, DeepSpeed, other single-device
+    strategies), a world size other than 1, a module that is not a
+    :class:`DiffusionLanguageModule`, manual optimization, ``ema`` that is
+    not among the trainer's callbacks or comes after this one, and two
+    ``EvaluationCallback`` with the same ``name`` or a label in common.
+
+    Args:
+        tasks: The tasks by label. A label is letters, digits, ``_``, ``.``
+            and ``-`` (not ``.`` or ``..``): a directory name and the middle
+            of the logged names.
+        name: The callback's name, unique in the training, with the rules of
+            a label: its state key and the directory of its records.
+        every_n_steps: Evaluate every this many optimizer steps.
+        seed: The seed from which each task's generator is derived.
+        sampler: The sampler of the generation tasks, required with one and
+            refused without. A task that takes a sampler of its own (one
+            that decides what it estimates) keeps it; this one is the
+            runner's, which generates.
+        batch_size: The most examples at once (``evaluate``'s).
+        pad_token_id: For the generation tasks, as ``evaluate`` takes it.
+        ema: The :class:`EMACallback` whose average to evaluate.
+        output_dir: The directory of the records, or ``None`` for none.
+        evaluate_final_step: Also evaluate the step that reaches
+            ``max_steps``.
+        weights_sha256: Record the SHA-256 of the evaluated weights
+            (``evaluate``'s).
+
+    Raises:
+        ValueError: For an invalid name, label, ``every_n_steps`` or
+            ``batch_size``, no task, a generation task without a sampler, or
+            a sampler or ``pad_token_id`` without a generation task.
+        TypeError: For a task of neither kind, a seed that is not an
+            integer, or an ``ema`` that is not an ``EMACallback``.
+    """
+
+    def __init__(
+        self,
+        tasks: Mapping[str, Task],
+        *,
+        name: str,
+        every_n_steps: int,
+        seed: int,
+        sampler: Any = None,
+        batch_size: int = 32,
+        pad_token_id: int | None = None,
+        ema: EMACallback | None = None,
+        output_dir: str | os.PathLike[str] | None = None,
+        evaluate_final_step: bool = True,
+        weights_sha256: bool = False,
+    ) -> None:
+        if ema is not None and not isinstance(ema, EMACallback):
+            raise TypeError(f"ema must be an EMACallback, got {type(ema).__name__}")
+        self._evaluation = ScheduledEvaluation(
+            tasks,
+            name=name,
+            every_n_steps=every_n_steps,
+            seed=seed,
+            sampler=sampler,
+            batch_size=batch_size,
+            pad_token_id=pad_token_id,
+            output_dir=output_dir,
+            evaluate_final_step=evaluate_final_step,
+            weights_sha256=weights_sha256,
+        )
+        self.ema = ema
+        self._step_before_batch = 0
+        self._loaded: dict[str, Any] | None = None
+
+    @property
+    def name(self) -> str:
+        """The callback's name."""
+        return self._evaluation.name
+
+    @property
+    def latest(self) -> dict[str, EvaluationResult]:
+        """The result of each task at the latest evaluation of this process."""
+        return self._evaluation.latest
+
+    @property
+    def latest_step(self) -> int | None:
+        """The step of :attr:`latest`, or ``None`` before the first."""
+        return self._evaluation.latest_step
+
+    @property
+    def state_key(self) -> str:
+        return self._generate_state_key(name=self.name)
+
+    def setup(
+        self, trainer: L.Trainer, pl_module: L.LightningModule, stage: str
+    ) -> None:
+        if stage != "fit":
+            return
+        self._loaded = None
+        strategy = trainer.strategy
+        device = strategy.root_device
+        if (
+            type(strategy) is not SingleDeviceStrategy
+            or trainer.world_size != 1
+            or device.type not in ("cpu", "cuda")
+        ):
+            raise ValueError(
+                "EvaluationCallback runs in a single process on one CPU or CUDA "
+                f"device; strategy {type(strategy).__name__} with world size "
+                f"{trainer.world_size} on {device} is not supported"
+            )
+        if not isinstance(pl_module, DiffusionLanguageModule):
+            raise TypeError(
+                "EvaluationCallback requires a DiffusionLanguageModule, "
+                f"got {type(pl_module).__name__}"
+            )
+        if not pl_module.automatic_optimization:
+            raise ValueError(
+                "EvaluationCallback needs Lightning's automatic optimization (its "
+                "steps are the optimizer steps)"
+            )
+        # Set on the trainer when it is built; not declared on the class.
+        callbacks: list[L.Callback] = trainer.callbacks  # ty: ignore[missing-attribute]
+        if self.ema is not None:
+            if not any(c is self.ema for c in callbacks):
+                raise ValueError(
+                    "the EMACallback given as ema is not among the trainer's callbacks"
+                )
+            position = next(i for i, c in enumerate(callbacks) if c is self.ema)
+            if position > next(i for i, c in enumerate(callbacks) if c is self):
+                raise ValueError(
+                    "the EMACallback must come before the EvaluationCallback in the "
+                    "trainer's callbacks, so that the average is updated before it "
+                    "is evaluated"
+                )
+        check_unique(
+            [c._evaluation for c in callbacks if isinstance(c, EvaluationCallback)]
+        )
+
+    def state_dict(self) -> dict[str, Any]:
+        return {"version": 1, **self._evaluation.settings()}
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        self._loaded = dict(state_dict)
+
+    def on_train_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
+        # The global step is restored from a checkpoint by now (not yet in
+        # on_fit_start).
+        if self._loaded is not None:
+            self._evaluation.check_settings(self._loaded)
+        self._evaluation.start(trainer.global_step)
+
+    def on_train_batch_start(
+        self,
+        trainer: L.Trainer,
+        pl_module: L.LightningModule,
+        batch: Any,
+        batch_idx: int,
+    ) -> None:
+        self._step_before_batch = trainer.global_step
+
+    def on_train_batch_end(
+        self,
+        trainer: L.Trainer,
+        pl_module: L.LightningModule,
+        outputs: STEP_OUTPUT,
+        batch: Any,
+        batch_idx: int,
+    ) -> None:
+        step = trainer.global_step
+        # With gradient accumulation, not every batch ends in an optimizer step.
+        if step == self._step_before_batch:
+            return
+        max_steps = trainer.max_steps if trainer.max_steps >= 0 else None
+        if not self._evaluation.is_due(step, max_steps):
+            return
+        module = _diffusion_module(pl_module)
+        training = {
+            "framework": "lightning",
+            "framework_version": L.__version__,
+            "weights": "training" if self.ema is None else "ema",
+            "ema_decay": None if self.ema is None else self.ema.decay,
+            "precision": str(trainer.precision),
+        }
+        weights = (
+            contextlib.nullcontext()
+            if self.ema is None
+            else self.ema.ema_weights(module)
+        )
+        with weights:
+            metrics = self._evaluation.run(
+                module.model, step, optimizers=trainer.optimizers, training=training
+            )
+        for logger in trainer.loggers:
+            logger.log_metrics(metrics, step=step)

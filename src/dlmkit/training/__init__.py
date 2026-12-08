@@ -2,7 +2,9 @@
 
 - :class:`DiffusionLanguageModule` (extra ``lightning``): the Lightning module, with
   per-step seeds derived from ``(seed, step, rank)``, AdamW or Muon, warmup;
-  :class:`EMACallback` keeps an exponential moving average of the weights.
+  :class:`EMACallback` keeps an exponential moving average of the weights;
+  :class:`EvaluationCallback` evaluates tasks on a schedule of optimizer
+  steps.
 - :class:`DiffusionLanguageModelCollator` (defined in :mod:`dlmkit.data`, also
   reachable here): pads examples into a batch of ``input_ids``,
   ``attention_mask`` and, for prompt-completion data, ``labels`` with ``-100``
@@ -31,6 +33,9 @@ if TYPE_CHECKING:
         DiffusionLanguageModule as DiffusionLanguageModule,
     )
     from dlmkit.training._lightning import EMACallback as EMACallback
+    from dlmkit.training._lightning import (
+        EvaluationCallback as EvaluationCallback,
+    )
     from dlmkit.training._muon import Muon as Muon
     from dlmkit.training._muon import muon_param_groups as muon_param_groups
     from dlmkit.training._seeds import derive_seed as derive_seed
@@ -42,6 +47,7 @@ _DEFINED_IN = {
     "DiffusionLanguageModule": "dlmkit.training._lightning",
     "EMACallback": "dlmkit.training._lightning",
     "EMATrainerCallback": "dlmkit.training._trainer",
+    "EvaluationCallback": "dlmkit.training._lightning",
     "Muon": "dlmkit.training._muon",
     "StepSeedCallback": "dlmkit.training._trainer",
     "derive_seed": "dlmkit.training._seeds",
@@ -54,6 +60,7 @@ __all__ = [
     "DiffusionLanguageModule",
     "EMACallback",
     "EMATrainerCallback",
+    "EvaluationCallback",
     "Muon",
     "StepSeedCallback",
     "derive_seed",
