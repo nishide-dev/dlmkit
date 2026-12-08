@@ -12,14 +12,7 @@ Components hold no constants that assume float32. The dtype boundaries between c
 
 ELF's input projection, prefix positions (time and guidance embeddings) and two heads are computed with autocast disabled, and their results are made float32 (the places the reference computation keeps in float32). Layers are always called as modules (never bypassed with `F.linear` or by reading the weights directly), so hooks fire, and they take effect when PEFT adapters or offloading mechanisms wrap a layer. Therefore, with bf16 parameters these products are also computed in bf16, and their results are made float32. The representation's embedding and ELF's unembedding are also called as modules (when the whole table is needed, as for the rounding logits, the embedding is called with the ids of all tokens). With float32 parameters, the computation agrees bit for bit with the recorded reference outputs.
 
-The effect that computing ELF's projections and heads in bf16 with bf16 parameters has on the tokens the unembedding selects was measured on the decoding path (`decode=True` at time 0; the clean `x_0`, and inputs shaped like the objective's decoding rows) (`experiments/elf_bf16_unembedding.py`; the record is [the file as of v0.1.2](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json)). The share of positions where each model chose the same token as the float32 model:
-
-| Model | ELF-B (published weights, 4 sentences, 115 positions) | Small random ELF (256 positions) |
-|---|---|---|
-| All bf16 (DLMKit's computation) | 99.1% (both inputs) | 98.4% (both inputs) |
-| bf16 with only the projection, the prefix positions and the heads kept in float32 (the reference computation) | 98.3% and 97.4% | 98.8% and 99.2% |
-
-Within this measurement, computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself.
+Within a measurement on the decoding path with ELF-B (115 positions) and a small random ELF (256 positions), computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself ([Validation](../validation.md#elfs-projections-and-heads-in-bfloat16)).
 
 For the DDiT, Transformer and ELF networks, and for the composed MDLM, SEDD (absorbing and uniform), Gaussian embedding and ELF models, the forward pass with bf16 parameters and one training step without autocast (finite loss and gradients) are checked on the CPU.
 

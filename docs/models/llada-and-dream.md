@@ -40,25 +40,7 @@ Not expressible with the existing components, and not built:
 
 ## Agreement with the publishers' networks
 
-The logits of the publishers' networks for fixed inputs (seven: random tokens, masks, left padding, chat-template questions with masks) were recorded with the publishers' code in a disposable environment with the transformers each publisher pins (LLaDA 4.38.2, Dream 4.46.2), and stored in the repository as small reference files (`tests/models/ports/references/`: the SHA-256 of the whole logits tensor, the argmax at every position, the values at fixed coordinates, the numerical settings). How they are made is in `tests/models/ports/generate_references.py`.
-
-The comparisons that need downloaded weights are the tests marked `published_ports` (`tests/models/ports/test_published_ports.py`). They run only when `DLMKIT_PORT_WEIGHTS` points to a directory of weights (if it points to one and a model's directory is missing, they fail), and do not run in CI.
-
-All seven matched bit for bit in bf16 on the GPU, and the two short inputs and one with padding in float32 on the CPU (the results are in `docs/validation.md`). In the same way, references were also recorded for LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO (for DiffuCoder only, the environment of the publisher's network had the transformers commit `acdbe627` that the publisher's GitHub pins); their results are in `docs/validation.md`. The weights of DiffuCoder-7B-Base and -Instruct were not downloaded, and their agreement is not verified (their network code is the same file as cpGRPO's).
-
-The properties that need no weights are CI tests on small random configurations (`tests/models/ports/test_ports.py`):
-
-- construction;
-- that the renaming exactly covers the published names;
-- loading from files in the published layout;
-- that saving and reading back matches bit for bit with DLMKit's names;
-- bidirectional attention (changing a later token changes the logits at earlier positions);
-- padding (a left-padded row gives the same output as the same sequence given alone; training on a left-padded prompt–completion batch);
-- bf16;
-- the SDPA kernel settings (restored after the call with sequential calls; never touched when disabled);
-- the precision of the RoPE table and rotation;
-- the handling of the publishers' configuration fields;
-- the presets' shape and LLaDA's loss.
+The ports give the publishers' logits bit for bit on seven fixed inputs in bf16 on one GPU type, and on three of them in float32 on the CPU, for LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B and DiffuCoder-7B-cpGRPO; DiffuCoder-7B-Base and -Instruct are not verified (their weights were not downloaded), and these comparisons need the downloaded weights and do not run in CI ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)). These comparisons use neither a structured attention mask nor explicit position ids: the published weights were not trained with structured masks or explicit position ids, their behaviour and output quality under these inputs have not been validated, and training may be needed for a particular use.
 
 ## PEFT, quantization, `device_map`
 
@@ -98,11 +80,4 @@ The two samplers do not require the `zero_mask_probability` guarantee (the check
 
 Since the mask token can remain in the output, the output of the two samplers (`SamplerOutput`) holds, per row, the number of masks left at generated positions in `num_masked` (`[B]`) (`None` for the other samplers), so callers do not have to scan the tokens.
 
-**How they were written.** The step functions (`dlmkit.functional.remasking`) were implemented in DLMKit's own way after reading the routines, writing out their behaviour, and writing that specification (what is computed, and the tie and edge rules that decide the tokens) in each function's docstring. For example, the nucleus filtering maps a keep-mask, built in DLMKit's own form from the sorted cumulative probabilities, back with the inverse permutation, and the selection of positions is expressed with masks of the writable positions and torch functions. Only the numerical operations that decide the output's bits, and their order, were made the same as the routines' (softmax in the logits' dtype, the float64 Gumbel formula, the order of temperature, top-p, top-k and softmax, how the cumulative sum is taken, per-row `topk`, the normalisation and validation of `Categorical`, the order of the random draws), and comments say so at those places.
-
-**Agreement.** The publishers' routines were run with the publishers' code in fixed environments (the same as for the logit references), and the tokens they produced were stored in reference files (`tests/models/ports/references/*.generation.json`, made by `generate_generation_references.py`). Seeded runs were called after `torch.manual_seed`. The configurations:
-
-- LLaDA, 8: the routine's default, temperature 0, blocks, a left-padded batch of 3 questions, temperatures 0.7 and 0.5, `"random"`, guidance.
-- Dream, 8: the default, the 3 confidences, a left-padded batch, temperature 0.2 with top-p, `"origin"` at temperature 0.2, `algorithm_temperature`.
-
-The tests marked `published_ports` (`tests/models/ports/test_published_generation.py`) check that the samplers on the ports give the same tokens, in both the loop form and the step form. All 16 matched in bf16 on the GPU (`docs/validation.md`). In the same way, 33 more configurations also matched: LLaDA-8B-Base and LLaDA 1.5 (the same 8 as LLaDA; for Base, the questions were plain text), Dream-v0-Base-7B (the same 8 as Dream, with plain-text questions) and DiffuCoder-7B-cpGRPO (9, including runs with the model card's settings and questions).
+**Agreement.** The samplers on the ports give the tokens of the publishers' routines, in both the loop form and the step form, in bf16 on the GPU, in the recorded configurations, 8 each for LLaDA-8B-Instruct and Dream-v0-Instruct-7B and 33 more on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO; other option combinations and generation on the CPU are not verified ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)).
