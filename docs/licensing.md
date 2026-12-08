@@ -38,6 +38,7 @@ DLMKit does not contain or distribute datasets. Its functions and experiment scr
 |---|---|---|
 | `Skylion007/openwebtext` | The MDLM and SEDD packing conventions (documentation) | CC0-1.0 |
 | text8 (`http://mattmahoney.net/dc/text8.zip`) | `dlmkit.data` text8 helpers; the text8 validation run read the Hub copy `ardMLX/text8` after checking it is byte-for-byte the original file | No licence statement found on the distribution page or on the Hub copy's card; the text is derived from English Wikipedia |
+| `Salesforce/wikitext` (`wikitext-103-raw-v1`) | The SEDD zero-shot comparison (`experiments/sedd_zero_shot/`) | CC-BY-SA-3.0 and GFDL (the dataset card) |
 | `sapientinc/sudoku-extreme` | The Sudoku-Extreme validation | No licence stated on the dataset card; the card says the puzzles were collected from Sudoku community sources |
 | `fhyfhy/diffusion-vs-ar-hard-sudoku` | Named in the Sudoku task's documentation | "other"; the card says the licence differs by source set |
 | Kaggle "1 million Sudoku games" (Park, 2016) | Named as the source of Ye et al.'s Sudoku data | Not checked |
@@ -46,7 +47,7 @@ DLMKit does not contain or distribute datasets. Its functions and experiment scr
 
 ## Reference implementations
 
-- DLMKit is written from the papers' formulas and from descriptions of behaviour. Code of reference implementations and of model publishers whose licence is compatible with Apache-2.0 (Apache-2.0, MIT, BSD) may be adapted into DLMKit; adapted material is marked in the source with its origin (repository, commit, file), licence and copyright notice, and listed in [THIRD_PARTY_NOTICES.md](https://github.com/nishide-dev/dlmkit/blob/main/THIRD_PARTY_NOTICES.md). So far only the strings that define an evaluation convention (the d1 prompts above) were taken this way; the networks, objectives and samplers were written independently and checked against the publishers' outputs.
+- DLMKit is written from the papers' formulas and from descriptions of behaviour. Code of reference implementations and of model publishers whose licence is compatible with Apache-2.0 (Apache-2.0, MIT, BSD) may be adapted into DLMKit; adapted material is marked in the source with its origin (repository, commit, file), licence and copyright notice, and listed in [THIRD_PARTY_NOTICES.md](https://github.com/nishide-dev/dlmkit/blob/main/THIRD_PARTY_NOTICES.md). So far only material that defines an evaluation convention was taken this way: the d1 prompts above, and the WikiText detokenization rules of SEDD's MIT-licensed code in the experiment script `experiments/sedd_zero_shot/detokenize.py` (not part of the package); the networks, objectives and samplers were written independently and checked against the publishers' outputs.
 - Code that states no licence, or whose licence is not compatible with Apache-2.0 (non-commercial or research-only terms, copyleft), is read for understanding only and is not copied, not even in paraphrase.
 - Where bitwise agreement with a publisher requires it, DLMKit reproduces numerical details (the order and precision of operations, tie-breaking rules) that it describes in its own docstrings, not the publisher's code.
 - The library never runs publishers' code. Publishers' code was run only to record the reference outputs of the ports, in isolated, offline, disposable environments.

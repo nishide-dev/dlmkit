@@ -11,3 +11,18 @@ DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The distri
   - `src/dlmkit/evaluation/tasks/sudoku_4x4.py`: the 4 x 4 Sudoku instruction text (`SYSTEM_PROMPT`) and question format, copied verbatim from `eval/sudoku.py`; the five answer-extraction patterns, copied verbatim from `eval/parse_and_get_acc.py`.
   - `src/dlmkit/evaluation/tasks/countdown.py`: the Countdown instruction text (`SYSTEM_PROMPT`) and question format, copied verbatim from `eval/countdown.py`; the allowed-character, equation and answer patterns, taken from `eval/parse_and_get_acc.py` (without their anchors, and with the expression before `=` matched on its own).
 - **Why copied:** the prompted tasks reproduce d1's evaluation convention, which is defined by these exact strings.
+
+## Score Entropy Discrete Diffusion
+
+- **Source:** Score Entropy Discrete Diffusion, the code of "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution" (Lou, Meng and Ermon, 2024), https://github.com/louaaron/Score-Entropy-Discrete-Diffusion, commit `0605786da5ccb5747545e26d66fdf477187598b6`.
+- **Licence:** MIT License. Its text follows.
+- **Notice:** Copyright (c) 2024 Aaron Lou.
+
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- **Material and where it is:**
+  - `experiments/sedd_zero_shot/detokenize.py` (an experiment script, not part of the distribution): the WikiText detokenization rules and their order (`_RULES`), adapted from `wt_detokenizer` in `data.py` and written as data.
+- **Why adapted:** the rules reproduce the pinned publisher preprocessing of the WikiText-103 rows, which the paper does not state; their use in the paper's reported zero-shot evaluation is not verified.

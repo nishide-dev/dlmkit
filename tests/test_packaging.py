@@ -172,9 +172,12 @@ def test_notices_name_each_file_with_third_party_material() -> None:
     # Each source file that holds third-party material says so next to it, and
     # the notices file lists it.
     notices = (ROOT / NOTICES).read_text(encoding="utf-8")
+    # The experiment scripts are not distributed, but the licences of the
+    # material they adapt still ask for the notice.
     marked = sorted(
         str(path.relative_to(ROOT))
-        for path in (ROOT / "src").rglob("*.py")
+        for top in ("src", "experiments")
+        for path in (ROOT / top).rglob("*.py")
         if "Third-party material:" in path.read_text(encoding="utf-8")
     )
     assert marked
