@@ -59,6 +59,19 @@ DiffuCoder's `generation_utils.py` differs from Dream's in three places:
 - one blank line;
 - `_sample` fixes the end of the time grid at `1e-12` without reading `eps` from the configuration. This changes the probability of revealing (`"origin"`) and the number revealed (the confidence algorithms) at every step.
 
+## Nemotron-Labs-Diffusion: network correspondence
+
+The port of [Nemotron-Labs-Diffusion (network only)](../models/nemotron-labs-diffusion.md) against the publisher's network. The differences, and why each of them does not affect the numbers:
+
+| Item | Publisher | Port (the core `Ministral3Model`) |
+|---|---|---|
+| Names | `encoder.*`, `diffusion_head.weight` | `model.*`, `lm_head.weight` (the two regular expressions of `NEMOTRON_DIFFUSION_KEY_MAPPING`; the inner names are the same) |
+| Attention in the diffusion mode | Passes `attn_mask=None, is_causal=False` to SDPA | Without a mask, transformers' bidirectional mask is `None`, and SDPA's `is_causal` comes from the configuration's `is_causal` (False) (the table in [Dependence on transformers internals](#dependence-on-transformers-internals)). The call is the same |
+| Attention in the AR mode | transformers' causal mask (`None` without padding, with SDPA's `is_causal=True`) | The same as the default of the core `Ministral3ForCausalLM` |
+| RoPE (YaRN) | transformers' `ROPE_INIT_FUNCTIONS["yarn"]`. sin/cos come from a matrix product of `inv_freq` and the positions (inner dimension 1) | The same table (with transformers 5.0.0 and 5.26.0, `inv_freq` was checked to have the same values for the six published configurations). sin/cos come from an elementwise product, which gives the same values as a matrix product with inner dimension 1 (checked by the agreement) |
+| Query scaling (Llama 4) | Computed from `cache_position` | Computed from `position_ids`. Below position 16384 both only multiply by 1. Agreement on longer inputs is not verified |
+| Padding | The diffusion mode discards `attention_mask` | Padding keys are masked, and positions are counted from the first valid token of each row (the same idea as Dream). The publisher has no counterpart, and there is no reference |
+
 ## Agreement with the recorded reference outputs
 
 Status: agreement checked for the networks, the representations and the composed models (since 0.1.0). Agreement checked for the samplers too (since 0.1.0). Agreement checked for the evaluation metrics, the scorer, the comparison rules and the packing rules too (since 0.1.0; [Evaluation](evaluation/index.md)). The ports of published models and agreement with the publishers' networks are in [Ports of published models](../models/index.md) and the model pages under it (["Agreement with the publishers' networks"](../models/llada-and-dream.md#agreement-with-the-publishers-networks) for LLaDA and Dream)
