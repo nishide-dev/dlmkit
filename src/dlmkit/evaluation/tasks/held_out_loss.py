@@ -77,37 +77,38 @@ def _ldexp(x: float, k: int) -> float:
         return math.copysign(math.inf, x)
 
 
-def _scaled_mean(
-    terms: Sequence[float], weights: Sequence[float] | None, total: float
-) -> float:
-    """``sum(w * t) / total`` for finite terms, computed on the terms scaled
-    by a power of two (exact, outside the subnormal range), so that neither
-    a product nor a partial sum overflows; the result is ``inf`` only when it
-    overflows itself."""
-    k = _exponent(terms)
-    weights = [1.0] * len(terms) if weights is None else weights
-    scaled = math.fsum(
-        w * math.ldexp(t, -k) for w, t in zip(weights, terms, strict=True)
-    )
-    return _ldexp(scaled / total, k)
+def _scaled_fsum(terms: Sequence[float]) -> tuple[float, int]:
+    """``(s, k)`` with ``s * 2**k`` the exact sum of finite ``terms`` rounded
+    once: ``math.fsum`` of the terms halved ``k`` times, for the smallest
+    ``k`` at which no partial sum overflows. Halving a few times is exact
+    outside the subnormal range, so a small residual left by cancelling
+    large terms is kept."""
+    k = 0
+    while True:
+        try:
+            return math.fsum(math.ldexp(t, -k) for t in terms), k
+        except OverflowError:
+            k += 1
 
 
 def _sum(values: Iterable[float]) -> float:
     """The exact sum, rounded once (independent of the order); with a term
     that is not finite, IEEE addition in the given order (``math.fsum``
-    refuses ``inf - inf``); a sum that overflows is an infinity."""
+    refuses ``inf - inf``); a sum that overflows itself is an infinity."""
     terms = list(values)
     if not all(math.isfinite(t) for t in terms):
         return sum(terms, 0.0)
     try:
         return math.fsum(terms)
     except OverflowError:
-        return _scaled_mean(terms, None, 1.0)
+        scaled, k = _scaled_fsum(terms)
+        return _ldexp(scaled, k)
 
 
 def _weighted_mean(weights: Sequence[float], values: Sequence[float]) -> float:
-    """``sum(w * v) / sum(w)``: exact sums when nothing overflows, scaled
-    sums when a product or a partial sum would; IEEE arithmetic in order
+    """``sum(w * v) / sum(w)``: the exact sum of the products divided by the
+    weights' sum; only when a product or a partial sum overflows, the same
+    computed on values halved until it does not. IEEE arithmetic in order
     when a value is not finite."""
     total = _sum(weights)
     if not all(math.isfinite(v) for v in values):
@@ -117,25 +118,40 @@ def _weighted_mean(weights: Sequence[float], values: Sequence[float]) -> float:
         try:
             return math.fsum(products) / total
         except OverflowError:
-            pass
-    return _scaled_mean(values, weights, total)
+            # A partial sum overflows: halve the products until none does.
+            scaled, k = _scaled_fsum(products)
+            return _ldexp(scaled / total, k)
+    # A product overflows: scale the values so that every product is finite.
+    k = _exponent(values)
+    halved = [math.ldexp(v, -k) for v in values]
+    scaled, extra = _scaled_fsum([w * h for w, h in zip(weights, halved, strict=True)])
+    return _ldexp(scaled / total, k + extra)
 
 
 def _mean_and_error(values: Sequence[float]) -> tuple[float, float]:
     """The mean and the standard error of the mean (sample standard
-    deviation over ``sqrt(n)``). The deviations are computed on the values
-    scaled by a power of two, so that squaring them cannot overflow (the
-    standard error of finite values is at most their largest magnitude)."""
+    deviation over ``sqrt(n)``), by the straightforward formulas; only when
+    a deviation, its square or a sum overflows from finite values, the
+    standard error is computed on the values scaled by a power of two (it is
+    at most their largest magnitude, so the result is finite)."""
     mean = _weighted_mean([1.0] * len(values), values)
-    if len(values) < 2 or not all(math.isfinite(v) for v in values):
+    n = len(values)
+    if n < 2 or not all(math.isfinite(v) for v in values):
         return mean, math.nan
+    try:
+        deviations = [v - mean for v in values]
+        if all(math.isfinite(d) for d in deviations):
+            variance = math.fsum(d**2 for d in deviations) / (n - 1)
+            error = math.sqrt(variance / n)
+            if math.isfinite(error):
+                return mean, error
+    except OverflowError:
+        pass
     k = _exponent(values)
     scaled = [math.ldexp(v, -k) for v in values]
-    centre = math.fsum(scaled) / len(scaled)
-    variance = math.fsum((u - centre) * (u - centre) for u in scaled) / (
-        len(scaled) - 1
-    )
-    return mean, _ldexp(math.sqrt(variance / len(scaled)), k)
+    centre = math.fsum(scaled) / n
+    variance = math.fsum((u - centre) * (u - centre) for u in scaled) / (n - 1)
+    return mean, _ldexp(math.sqrt(variance / n), k)
 
 
 @register_task("held_out_batch_one_loss")

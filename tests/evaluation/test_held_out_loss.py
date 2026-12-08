@@ -21,6 +21,7 @@ from dlmkit.evaluation import (
     registered_tasks,
 )
 from dlmkit.evaluation._records import generator_state_sha256
+from dlmkit.evaluation.tasks.held_out_loss import _mean_and_error
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DiffusionLanguageModel,
@@ -547,6 +548,42 @@ def test_large_finite_losses_do_not_overflow_the_aggregates() -> None:
     error = signs.metrics["batch_one_loss_sequence_mean_standard_error"]
     assert error == pytest.approx(exact, rel=1e-12)
     assert math.isfinite(signs.metrics["batch_one_loss_token_weighted_mean"])
+
+
+def _straightforward(values: list[float]) -> tuple[float, float]:
+    n = len(values)
+    mean = math.fsum(values) / n
+    variance = math.fsum((v - mean) ** 2 for v in values) / (n - 1)
+    return mean, math.sqrt(variance / n)
+
+
+def test_normal_values_use_the_straightforward_formulas_bit_for_bit() -> None:
+    """Where nothing overflows, the mean and the standard error are those of
+    the straightforward formulas (exact sum over n; sample standard deviation
+    over sqrt(n)), bit for bit; the scaling is only a fallback. (Computing
+    the standard error on scaled values always differed in the last bit for
+    4 of these 10,000 samples.)"""
+    generator = torch.Generator().manual_seed(0)
+    for _ in range(10_000):
+        n = int(torch.randint(2, 9, (1,), generator=generator))
+        scale = 10.0 ** float(torch.randint(-30, 30, (1,), generator=generator))
+        values = torch.randn(n, generator=generator, dtype=torch.float64) * scale
+        values = values.tolist()
+        assert _mean_and_error(values) == _straightforward(values)
+
+
+def test_a_cancelling_overflow_keeps_its_residual() -> None:
+    """``math.fsum`` raises on this input (an intermediate overflow); the
+    fallback halves the terms until it does not, which is exact here, so the
+    residual 1e-20 is kept: the mean is 1e-20 / 5, not 0."""
+    values = [1e308, 1e308, -1e308, -1e308, 1e-20]
+    with pytest.raises(OverflowError):
+        math.fsum(values)
+    mean, error = _mean_and_error(values)
+    assert mean == 1e-20 / 5
+    # Deviations of about 1e308: the sum of squares is 4e616, so the standard
+    # error is sqrt(4e616 / 4 / 5) = 1e308 / sqrt(5).
+    assert error == pytest.approx(1e308 / math.sqrt(5), rel=1e-12)
 
 
 def test_duplicates_are_separate_examples() -> None:
