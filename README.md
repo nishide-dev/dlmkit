@@ -821,11 +821,16 @@ docstrings, with the settings in `zensical.toml` and the dependency group
 `docs`. `zensical serve` previews it at http://localhost:8000 and rebuilds it
 on changes; `zensical build` writes the static site to `site/` and fails on
 broken links, missing anchors and API references that do not resolve (strict
-mode). CI builds it for every pull request and publishes it from `main`.
+mode). Strict mode does not see Markdown that renders wrongly without breaking
+a link, so `scripts/check_site_html.py` then reads the built pages and fails on
+a code fence or a list marker shown as text, and on a page whose numbers of code
+blocks and headings differ from its source's. CI builds and checks the site for
+every pull request and publishes it from `main`.
 
 ```bash
 uv run --only-group docs zensical serve
 uv run --only-group docs zensical build --clean
+uv run --only-group docs python scripts/check_site_html.py
 ```
 
 The CI job `deploy` publishes the site only from the run of the commit that is
