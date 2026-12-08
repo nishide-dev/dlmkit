@@ -576,7 +576,9 @@ class EvaluationCallback(L.Callback):
     ``"bf16-true"``, float32 under ``"bf16-mixed"``): its numbers are those
     of ``evaluate`` on the same weights in the same dtype on the same device
     with the model in eval mode and the same generator, bit for bit, for a
-    deterministic configuration.
+    deterministic configuration. A model or submodule that turns autocast on
+    inside its own ``forward`` is outside the contract: autocast is off only
+    around the evaluation.
 
     **The supported-task contract.** A task draws its random numbers only
     from the generator it is given; it changes nothing the training holds

@@ -12,6 +12,7 @@ labels).
 """
 
 import contextlib
+import gc
 import json
 import math
 import os
@@ -39,7 +40,13 @@ from transformers import (
     TrainingArguments,
 )
 
-from dlmkit.evaluation import GenerationTask, Task, evaluate
+from dlmkit.evaluation import (
+    GenerationTask,
+    ModelScoringTask,
+    Task,
+    TaskScores,
+    evaluate,
+)
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.training import (
     DiffusionLanguageModelCollator,
@@ -48,6 +55,7 @@ from dlmkit.training import (
     StepSeedCallback,
     derive_seed,
 )
+from dlmkit.training._trainer import _RUNS
 from tests.support.training_evaluation import (
     NonFiniteTask,
     all_tasks,
@@ -419,11 +427,12 @@ def test_a_resumed_run_evaluates_the_steps_of_an_uninterrupted_one(
             assert _without_seconds_and_config(actual[key]) == (
                 _without_seconds_and_config(record)
             ), key
-    # The configuration's hash differs where one attempt had saved a
-    # checkpoint before the evaluation and the other had not: Trainer saves
-    # with save_pretrained, which sets the configuration's architectures and
-    # dtype. The resumed attempt first saves at step 6, after evaluating it,
-    # as the uninterrupted run had not saved before step 2.
+    # The configuration's hash can differ: it is the hash of the live
+    # configuration, and save_pretrained (which Trainer calls when it saves)
+    # can fill fields of it. Here the tiny model is built anew, so each
+    # attempt's records before its first save have the hash of the unsaved
+    # configuration: the resumed attempt first saves at step 6, after
+    # evaluating it, as the uninterrupted run had not saved before step 2.
     hashes = {
         run: {
             key: r["conditions"]["model"]["config_sha256"]
@@ -583,75 +592,72 @@ def test_a_resumed_run_with_an_ema_is_refused(tmp_path: Path) -> None:
         resume("ema first")
 
 
+def _ema_evaluation(ema: EMATrainerCallback) -> EvaluationTrainerCallback:
+    return EvaluationTrainerCallback(
+        {"bound": builtin_tasks()["bound"]},
+        name="run",
+        every_n_steps=1,
+        seed=0,
+        batch_size=4,
+        ema=ema,
+    )
+
+
 def test_an_ema_callback_after_the_evaluation_callback_is_refused(
     tmp_path: Path,
 ) -> None:
     ema = EMATrainerCallback(decay=0.9)
-    evaluation = EvaluationTrainerCallback(
-        {"bound": builtin_tasks()["bound"]},
-        name="run",
-        every_n_steps=2,
-        seed=0,
-        ema=ema,
-    )
-    trainer = _trainer(tmp_path, [evaluation, ema], max_steps=3)
-    with pytest.raises(ValueError, match="before"):
+    evaluation = _ema_evaluation(ema)
+    trainer = _trainer(tmp_path, [evaluation, ema], max_steps=1)
+    with pytest.raises(
+        ValueError, match="not among the trainer's callbacks, or it comes after"
+    ):
         trainer.train()
-    # Refused at the end of the first optimizer step, before any evaluation.
-    assert trainer.state.global_step == 1
+    # Refused when training begins, before any step.
+    assert trainer.state.global_step == 0
     assert evaluation.latest_step is None
 
-    evaluation = EvaluationTrainerCallback(
-        {"bound": builtin_tasks()["bound"]},
-        name="run",
-        every_n_steps=2,
-        seed=0,
-        ema=EMATrainerCallback(decay=0.9),
-    )
-    with pytest.raises(ValueError, match="not among"):
-        _trainer(tmp_path, [evaluation], max_steps=3).train()
+
+def test_an_ema_callback_not_among_the_callbacks_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(
+        ValueError, match="not among the trainer's callbacks, or it comes after"
+    ):
+        _trainer(tmp_path, [_ema_evaluation(EMATrainerCallback())], max_steps=1).train()
 
 
-def test_updated_step_follows_the_optimizer_steps(tmp_path: Path) -> None:
-    class Watch(TrainerCallback):
-        """Listed after the EMA callback: its updated_step at every
-        micro-batch and every optimizer step."""
-
-        def __init__(self, ema: EMATrainerCallback) -> None:
-            self.ema = ema
-            self.seen: list[tuple[str, int, int | None]] = []
-
-        def on_substep_end(
-            self,
-            args: TrainingArguments,
-            state: TrainerState,
-            control: TrainerControl,
-            **kwargs: Any,
-        ) -> None:
-            self.seen.append(("substep", state.global_step, self.ema.updated_step))
-
-        def on_step_end(
-            self,
-            args: TrainingArguments,
-            state: TrainerState,
-            control: TrainerControl,
-            **kwargs: Any,
-        ) -> None:
-            self.seen.append(("step", state.global_step, self.ema.updated_step))
-
+def test_an_ema_started_in_an_earlier_run_is_refused(tmp_path: Path) -> None:
+    # An average from a one-step run, at the same step number as the next
+    # one-step run, which does not register it.
     ema = EMATrainerCallback(decay=0.9)
-    assert ema.updated_step is None
-    watch = Watch(ema)
-    _trainer(tmp_path, [ema, watch], max_steps=2, gradient_accumulation_steps=3).train()
-    # Not advanced within an accumulation group.
-    assert watch.seen == [
-        ("substep", 0, 0),
-        ("substep", 0, 0),
-        ("step", 1, 1),
-        ("substep", 1, 1),
-        ("substep", 1, 1),
-        ("step", 2, 2),
-    ]
+    _trainer(tmp_path, [ema], max_steps=1).train()
+    assert ema.average is not None
+    evaluation = _ema_evaluation(ema)
+    trainer = _trainer(tmp_path, [evaluation], max_steps=1)
+    with pytest.raises(
+        ValueError, match="not among the trainer's callbacks, or it comes after"
+    ):
+        trainer.train()
+    assert trainer.state.global_step == 0
+    assert evaluation.latest_step is None
+    # Registered after the callback in a later run, it is refused too.
+    with pytest.raises(
+        ValueError, match="not among the trainer's callbacks, or it comes after"
+    ):
+        _trainer(tmp_path, [_ema_evaluation(ema), ema], max_steps=1).train()
+
+
+def test_an_ema_listed_first_is_evaluated_in_every_run(tmp_path: Path) -> None:
+    ema = EMATrainerCallback(decay=0.9)
+    snapshot = Snapshot(ema)
+    evaluation = _ema_evaluation(ema)
+    trainer = _trainer(tmp_path, [ema, snapshot, evaluation], max_steps=1)
+    # The same Trainer trained twice: each train is a new run, from step 0.
+    for _ in range(2):
+        trainer.train()
+        assert evaluation.latest_step == 1
+        offline = _offline(snapshot.states[1], builtin_tasks()["bound"], "bound", 0)
+        assert evaluation.latest["bound"].metrics == offline["metrics"]
+        assert ema.average is not None
 
 
 # --- 5. the schedule and the log ---------------------------------------------------
@@ -921,6 +927,87 @@ def test_bf16_evaluates_the_float32_parameters_without_autocast(tmp_path: Path) 
         assert set(conditions["model"]["parameter_dtypes"]) == {"float32"}
 
 
+class Unwrap(TrainerCallback):
+    """Listed before the evaluation callback: removes one of the attributes
+    through which accelerate wraps the model's forward in autocast."""
+
+    def __init__(self, attribute: str) -> None:
+        self.attribute = attribute
+
+    def on_train_begin(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        model: torch.nn.Module | None = None,
+        **kwargs: Any,
+    ) -> None:
+        assert model is not None
+        del model.__dict__[self.attribute]
+
+
+@pytest.mark.parametrize("attribute", ["forward", "_original_forward"])
+def test_mixed_precision_without_accelerates_wrapper_is_refused(
+    tmp_path: Path, attribute: str
+) -> None:
+    evaluation = EvaluationTrainerCallback(
+        {"bound": builtin_tasks()["bound"]}, name="run", every_n_steps=1, seed=0
+    )
+    trainer = _trainer(
+        tmp_path, [Unwrap(attribute), evaluation], max_steps=1, bf16=True
+    )
+    with pytest.raises(ValueError, match=r"_original_forward.*accelerate 1\.16\.0"):
+        trainer.train()
+    assert trainer.state.global_step == 0
+
+
+class Raising(ModelScoringTask):
+    """A task that runs the model and then raises."""
+
+    name = "raising_task"
+
+    def examples(self) -> list[dict[str, Any]]:
+        return [{"index": 0}]
+
+    def score_with_model(
+        self, model: Any, examples: Any, *, generator: torch.Generator
+    ) -> TaskScores:
+        model(input_ids=sequences(1), generator=generator)
+        raise RuntimeError("the task failed")
+
+
+class Wrapper(TrainerCallback):
+    """Keeps the forward that accelerate installed when training began."""
+
+    def __init__(self) -> None:
+        self.forward: Any = None
+
+    def on_train_begin(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        model: torch.nn.Module | None = None,
+        **kwargs: Any,
+    ) -> None:
+        assert model is not None
+        self.forward = model.__dict__["forward"]
+
+
+def test_accelerates_wrapper_is_restored_when_a_task_raises(tmp_path: Path) -> None:
+    wrapper = Wrapper()
+    evaluation = EvaluationTrainerCallback(
+        {"raising": Raising()}, name="run", every_n_steps=1, seed=0
+    )
+    model = tiny_mdlm(dropout=0.1)
+    trainer = _trainer(tmp_path, [wrapper, evaluation], model, max_steps=1, bf16=True)
+    with pytest.raises(RuntimeError, match="the task failed"):
+        trainer.train()
+    assert wrapper.forward is not None
+    assert model.__dict__["forward"] is wrapper.forward
+    assert "_original_forward" in model.__dict__
+
+
 # --- 8. arguments and settings that are refused --------------------------------------
 
 
@@ -962,3 +1049,23 @@ def test_arguments_are_checked_when_the_callback_is_built() -> None:
     with pytest.raises(TypeError, match="EMATrainerCallback"):
         _callback(ema=object())
     assert _callback(name="x").name == "x"
+
+
+def test_a_runs_entry_is_removed_when_its_state_is_collected(tmp_path: Path) -> None:
+    def runs() -> int:
+        return len(_RUNS)
+
+    before = runs()
+    trainer = _trainer(tmp_path, [_callback()], max_steps=1)
+    trainer.train()
+    assert runs() == before + 1
+    del trainer
+    gc.collect()
+    assert runs() == before
+    # Also after a run that raised (a shared label).
+    trainer = _trainer(tmp_path, [_callback(), _callback(name="b")], max_steps=1)
+    with pytest.raises(ValueError, match="label 'bound'"):
+        trainer.train()
+    del trainer
+    gc.collect()
+    assert runs() == before

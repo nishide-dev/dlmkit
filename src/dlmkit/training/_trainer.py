@@ -109,11 +109,6 @@ class EMATrainerCallback(TrainerCallback):
     starts a new average, and that output holds the earlier average only if
     it was saved inside ``ema_weights``.
 
-    :attr:`updated_step` is the global step of the latest update (the step
-    training began at, before the first; ``None`` before training begins),
-    by which :class:`EvaluationTrainerCallback` checks that the average it
-    evaluates is that of the current step.
-
     Checked with one process on one device; distributed, sharded and
     multi-GPU training are not verified.
 
@@ -125,7 +120,9 @@ class EMATrainerCallback(TrainerCallback):
         check_decay(decay)
         self.decay = decay
         self.average: dict[str, Tensor] | None = None
-        self.updated_step: int | None = None
+        # The run (its TrainerState) the average was started in, by which an
+        # evaluation callback checks that the average is this run's.
+        self._run: weakref.ref[TrainerState] | None = None
 
     def on_train_begin(
         self,
@@ -144,7 +141,11 @@ class EMATrainerCallback(TrainerCallback):
                 "continue it"
             )
         self.average = start_average(model)
-        self.updated_step = state.global_step
+        self._run = weakref.ref(state)
+
+    def _started_in(self, state: TrainerState) -> bool:
+        """Whether the average was started in the run of ``state``."""
+        return self._run is not None and self._run() is state
 
     def on_step_end(
         self,
@@ -157,7 +158,6 @@ class EMATrainerCallback(TrainerCallback):
         if self.average is None or model is None:
             raise ValueError("the average starts when training begins")
         update_average(self.average, model, self.decay)
-        self.updated_step = state.global_step
 
     @contextmanager
     def ema_weights(self, model: nn.Module) -> Generator[None]:
@@ -188,39 +188,66 @@ class EMATrainerCallback(TrainerCallback):
 _RUNS: dict[int, tuple[weakref.ref[TrainerState], list[ScheduledEvaluation]]] = {}
 """The evaluations that began in each run, by the run's ``TrainerState``
 (which ``Trainer`` makes anew for every ``train`` and passes to every
-callback): callbacks do not see one another, so they meet here."""
+callback): callbacks do not see one another, so they meet here. An entry is
+removed when its state is collected, also after a run that raised."""
 
 
 def _register(state: TrainerState, evaluation: ScheduledEvaluation) -> None:
     """Add ``evaluation`` to the evaluations of the run of ``state`` and
     refuse a name or a label that another one has."""
-    for key, (run, _) in list(_RUNS.items()):
-        if run() is None:
-            del _RUNS[key]
-    run, evaluations = _RUNS.get(id(state), (None, []))
-    if run is None or run() is not state:
-        evaluations = []
-        _RUNS[id(state)] = (weakref.ref(state), evaluations)
-    evaluations.append(evaluation)
-    check_unique(evaluations)
+    key = id(state)
+    entry = _RUNS.get(key)
+    if entry is None or entry[0]() is not state:
+        entry = (weakref.ref(state), [])
+        _RUNS[key] = entry
+        weakref.finalize(state, _RUNS.pop, key, None)
+    entry[1].append(evaluation)
+    check_unique(entry[1])
+
+
+_ACCELERATE_VERIFIED = "1.16.0"
+"""The accelerate release whose autocast wrapper of ``forward`` was
+verified."""
+
+
+def _mixed_precision(args: TrainingArguments) -> bool:
+    return bool(args.bf16 or args.fp16)
+
+
+def _has_accelerate_wrapper(model: nn.Module) -> bool:
+    return "forward" in model.__dict__ and "_original_forward" in model.__dict__
+
+
+def _missing_wrapper(args: TrainingArguments) -> ValueError:
+    return ValueError(
+        f"under {_precision(args)}, EvaluationTrainerCallback expects the model's "
+        "forward to be accelerate's autocast wrapper (an attribute 'forward' of "
+        "the instance, with the original in '_original_forward', as accelerate "
+        f"{_ACCELERATE_VERIFIED} installs it), so that it can evaluate without "
+        "autocast; the model has another arrangement"
+    )
 
 
 @contextmanager
-def _original_forward(model: nn.Module) -> Generator[None]:
+def _original_forward(model: nn.Module, args: TrainingArguments) -> Generator[None]:
     """Run the block with the model's own ``forward``.
 
     Under ``bf16`` or ``fp16``, accelerate replaces the ``forward`` of the
     model that ``Trainer`` trains with one that runs under autocast (an
-    attribute of the instance, the original kept as ``_original_forward``),
-    which an outer ``autocast(enabled=False)`` does not reach. The block
-    runs with the original, and the replacement is put back afterwards.
+    attribute of the instance, the original kept in the private attribute
+    ``_original_forward``; verified with accelerate 1.16.0), which an outer
+    ``autocast(enabled=False)`` does not reach. The block runs with the
+    original, and the replacement is put back afterwards, also when the
+    block raises. Under mixed precision, a model without that arrangement
+    raises ``ValueError``; in float32 the block runs as it is.
     """
-    replaced = model.__dict__.get("forward")
-    original = model.__dict__.get("_original_forward")
-    if replaced is None or original is None:
+    if not _mixed_precision(args):
         yield
         return
-    model.forward = original
+    if not _has_accelerate_wrapper(model):
+        raise _missing_wrapper(args)
+    replaced = model.__dict__["forward"]
+    model.forward = model.__dict__["_original_forward"]
     try:
         yield
     finally:
@@ -263,7 +290,13 @@ class EvaluationTrainerCallback(TrainerCallback):
     ``bf16=True``): its numbers are those of ``evaluate`` on the same
     weights in the same dtype on the same device with the model in eval
     mode and the same generator, bit for bit, for a deterministic
-    configuration.
+    configuration. Under ``bf16`` or ``fp16``, accelerate wraps the model's
+    ``forward`` in autocast; the evaluation runs the original ``forward``,
+    which accelerate keeps in the private attribute ``_original_forward``
+    (verified with accelerate 1.16.0), and a model without that arrangement
+    is refused (``ValueError``) rather than evaluated under autocast. A
+    model or submodule that turns autocast on inside its own ``forward`` is
+    outside the contract: autocast is off only around the evaluation.
 
     **The supported-task contract** is that of
     :class:`~dlmkit.training.EvaluationCallback`: a task draws its random
@@ -339,9 +372,11 @@ class EvaluationTrainerCallback(TrainerCallback):
     process or a parallel mode other than ``NOT_PARALLEL``
     (``torch.distributed``, ``DataParallel`` on several GPUs, DeepSpeed and
     FSDP), a device other than a CPU or a CUDA device, a resumed run with
-    ``ema``, and two ``EvaluationTrainerCallback`` with the same ``name`` or
-    a label in common; at the end of the first optimizer step, an ``ema``
-    that is not among the trainer's callbacks or comes after this one.
+    ``ema``, an ``ema`` that has not started in this run (not among the
+    trainer's callbacks, or listed after this one), a model without
+    accelerate's autocast wrapper under ``bf16`` or ``fp16``, and two
+    ``EvaluationTrainerCallback`` with the same ``name`` or a label in
+    common. Concurrent training runs in threads are not verified.
 
     Args:
         tasks: The tasks by label. A label is letters, digits, ``_``, ``.``
@@ -452,6 +487,17 @@ class EvaluationTrainerCallback(TrainerCallback):
                 f"average of a run resumed at step {step}: EMATrainerCallback does "
                 "not save the average in Trainer's checkpoints"
             )
+        # Every callback's on_train_begin receives this run's state, in the
+        # order of the callbacks: an EMA listed before has started in it.
+        if self.ema is not None and not self.ema._started_in(state):
+            raise ValueError(
+                "the EMATrainerCallback given as ema has not started in this run: "
+                "it is not among the trainer's callbacks, or it comes after the "
+                "EvaluationTrainerCallback; list it before, so that the average "
+                "is updated before it is evaluated"
+            )
+        if _mixed_precision(args) and not _has_accelerate_wrapper(model):
+            raise _missing_wrapper(args)
         _register(state, self._evaluation)
         directory = self._evaluation.directory
         if directory is not None and step > 0:
@@ -472,17 +518,6 @@ class EvaluationTrainerCallback(TrainerCallback):
         **kwargs: Any,
     ) -> None:
         step = state.global_step
-        if self.ema is not None and self.ema.updated_step != step:
-            if self.ema.updated_step is None:
-                raise ValueError(
-                    "the EMATrainerCallback given as ema is not among the trainer's "
-                    "callbacks"
-                )
-            raise ValueError(
-                "the EMATrainerCallback must come before the EvaluationTrainerCallback "
-                "in the trainer's callbacks, so that the average is updated before "
-                "it is evaluated"
-            )
         max_steps = args.max_steps if args.max_steps > 0 else None
         if not self._evaluation.is_due(step, max_steps):
             return
@@ -500,7 +535,7 @@ class EvaluationTrainerCallback(TrainerCallback):
             if self.ema is None
             else self.ema.ema_weights(model)
         )
-        with weights, _original_forward(model):
+        with weights, _original_forward(model, args):
             metrics = self._evaluation.run(
                 model,
                 step,
