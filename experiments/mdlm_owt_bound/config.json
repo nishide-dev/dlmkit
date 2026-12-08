@@ -1,0 +1,63 @@
+{
+  "targets": {
+    "primary": {
+      "paper": "Arriola et al., Block Diffusion (ICLR 2025), arXiv:2503.09573v3, Table 4: test perplexities on OWT, row MDLM",
+      "perplexity": 22.98
+    },
+    "secondary": {
+      "paper": "Sahoo et al., Simple and Effective Masked Diffusion Language Models (NeurIPS 2024), arXiv:2406.07524v2, Table 2: test perplexities on OWT, row MDLM (262B tokens); shown without a verdict",
+      "perplexity": 23.21
+    }
+  },
+  "checkpoint": {
+    "name": "mdlm-owt",
+    "repository": "kuleshov-group/mdlm-owt",
+    "revision": "d0958fa851335ece6c15260ce0025f030673c0fb",
+    "file": "model.safetensors",
+    "model_sha256": "47149e73f7552f39ea9776dbe74d925d25237bcf2ed2e2ec03cdff9d51c82aa4"
+  },
+  "data": {
+    "repository": "Skylion007/openwebtext",
+    "revision": "79d93d786212f7344586290adb811d4ae6a1762c",
+    "config": "plain_text",
+    "shards": 80,
+    "validation_documents": 100000,
+    "tokenizer": "openai-community/gpt2",
+    "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "eos_token_id": 50256,
+    "sequence_length": 1024,
+    "documents_per_group": 1000,
+    "documents_per_group_note": "inferred from the publisher's preprocessing (a batched map without an explicit batch size), not verified"
+  },
+  "estimator": {
+    "t_min": 0.001,
+    "num_time_samples": 2,
+    "batch_size": 32,
+    "pad_token_id": 50256,
+    "score_every_position": true
+  },
+  "plans": {
+    "pair": {
+      "rows": 8192,
+      "subset_seed": 101,
+      "seed": 11,
+      "t_min": 0.001
+    },
+    "primary": {
+      "rows": null,
+      "seed": 0,
+      "t_min": 0.001
+    },
+    "descriptive": {
+      "rows": 16384,
+      "subset_seed": 202,
+      "seed": 22
+    }
+  },
+  "rules": {
+    "precision_switch": 0.003,
+    "consistent": 0.01,
+    "inconclusive": 0.03,
+    "max_relative_standard_error": 0.005
+  }
+}
