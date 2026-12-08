@@ -23,6 +23,10 @@ Anything else (a first dimension that is neither ``B`` nor a single element,
 a one-element argument is single and ``[1, L]`` (``L > 1``) per position; with
 ``B = L > 1`` ``[B]`` is per row and ``[B, L]`` per position.
 
+The argument must be a tensor: a Python number (or anything else that is not
+a tensor) raises ``TypeError`` naming the argument. The functions that also
+take Python numbers set them aside before the rule (:func:`read_elementwise`).
+
 A function states which kinds it accepts (:func:`read_times`): the corruption
 functions and the elementwise weights all three; the per-row functions (the
 reverse steps and posteriors) single and per row. A function with several
@@ -65,8 +69,14 @@ def classify_time(
         or ``("per_position", [B, L])``.
 
     Raises:
+        TypeError: If ``value`` is not a tensor.
         ValueError: For any other shape.
     """
+    if not isinstance(value, Tensor):
+        raise TypeError(
+            f"{name} must be a tensor (a single value is a one-element tensor, "
+            f"such as torch.tensor(0.5)), got {type(value).__name__}"
+        )
     shape = tuple(value.shape)
     if value.numel() == 1:
         return SINGLE, value if value.dim() == 0 else value.reshape(1)
@@ -96,6 +106,7 @@ def read_times(
         (``"single"`` when all are), and each argument normalised.
 
     Raises:
+        TypeError: For an argument that is not a tensor.
         ValueError: For an argument of no kind, of a kind ``function`` does
             not accept, or for two arguments that are not single and of
             different kinds.

@@ -58,9 +58,15 @@ def gaussian_corrupt(
 
     Args:
         x0: Clean states, ``[B, ...]``.
-        alpha: Scale of the data, ``[B]`` (one per row) or ``[B, L]`` (one
-            per position).
-        sigma: Standard deviation of the noise, of the shape of ``alpha``.
+        alpha: Scale of the data, a tensor: a single value (one element,
+            such as ``torch.tensor(0.5)``), one per row (``[B]``) or one per
+            position (``[B, L]``), read by the time-shape rule
+            (``docs/concepts/attention-structure.md``, "The shape of a
+            time").
+        sigma: Standard deviation of the noise, a tensor of the same kinds.
+            ``alpha`` and ``sigma`` may mix a single value with one per row
+            or one per position; those that are not single must be of one
+            kind.
         generator: Random number generator.
 
     Returns:
@@ -72,6 +78,12 @@ def gaussian_corrupt(
         state stays in its precision on its way to the network. A float32 or
         float64 ``x0`` keeps the promoted dtype (float64 coefficients give a
         float64 ``x_t``).
+
+    Raises:
+        TypeError: If ``alpha`` or ``sigma`` is not a tensor (a Python
+            number included).
+        ValueError: If ``alpha`` or ``sigma`` has another shape, or the two
+            are of different kinds and neither is single.
     """
     # The shapes are checked before the noise is drawn, so a refused call
     # leaves the generator as it was.
@@ -138,8 +150,10 @@ def gaussian_posterior(
         ``(mean, std)``: ``mean`` shaped like ``xt``, ``std`` ``[B, 1, ..., 1]``.
 
     Raises:
+        TypeError: If a schedule value is not a tensor (a Python number
+            included).
         ValueError: If a schedule value is not one per row (``[B]`` or a
-            single value); a time per position is not taken.
+            single value, one element); a time per position is not taken.
     """
     _, read = read_times(
         {

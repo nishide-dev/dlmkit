@@ -57,8 +57,9 @@ def mask_tokens(
 
     Args:
         x0: Clean tokens, ``[B, L]``.
-        keep_prob: Probability of keeping a token: a single value, one per
-            row or one per position, read by the time-shape rule
+        keep_prob: Probability of keeping a token, a tensor: a single value
+            (one element, such as ``torch.tensor(0.5)``), one per row or one
+            per position, read by the time-shape rule
             (``docs/concepts/attention-structure.md``, "The shape of a
             time"). The uniform draws are the same whatever the kind, so a
             ``[B, L]`` probability that is constant along each row gives the
@@ -70,6 +71,8 @@ def mask_tokens(
         Corrupted tokens ``x_t``, ``[B, L]``.
 
     Raises:
+        TypeError: If ``keep_prob`` is not a tensor (a Python number
+            included).
         ValueError: If ``keep_prob`` has another shape.
     """
     _, read = read_times({"keep_prob": keep_prob}, *layout_of(x0))
@@ -277,8 +280,9 @@ def ancestral_step(
     Args:
         log_probs: Predicted log-probabilities over clean tokens, ``[B, L, V]``.
         xt: Tokens at time ``t``, ``[B, L]``.
-        unmask_prob: Probability of unmasking a masked position, ``[B]`` (one
-            per row; refused per position).
+        unmask_prob: Probability of unmasking a masked position, a tensor,
+            ``[B]`` (one per row) or a single value (one element); refused
+            per position.
         mask_token_id: Id of the mask token.
         generator: Random number generator.
         dtype: ``None``, ``torch.float32`` or ``torch.float64``: the dtype of
@@ -288,6 +292,8 @@ def ancestral_step(
         Tokens at time ``s``, ``[B, L]``.
 
     Raises:
+        TypeError: If ``unmask_prob`` is not a tensor (a Python number
+            included).
         ValueError: If ``dtype`` is not one of the values above, if
             ``unmask_prob`` is not one value per row (``[B]``, or a single
             value; a time per position is not taken), or, with a

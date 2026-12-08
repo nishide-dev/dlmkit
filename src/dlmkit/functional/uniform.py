@@ -38,8 +38,11 @@ def resample_tokens(
 
     Args:
         x0: Clean tokens, ``[B, L]`` long, in ``[0, V)`` (not checked).
-        keep_prob: Probability of keeping a token, ``[B]`` (one per row) or
-            ``[B, L]`` (one per position); the draws are the same either way.
+        keep_prob: Probability of keeping a token, a tensor: a single value
+            (one element, such as ``torch.tensor(0.5)``), one per row
+            (``[B]``) or one per position (``[B, L]``), read by the
+            time-shape rule (``docs/concepts/attention-structure.md``, "The
+            shape of a time"); the draws are the same whatever the kind.
         vocab_size: Number of tokens ``V``, at least 2. Read with
             ``operator.index``.
         generator: Random number generator.
@@ -48,7 +51,8 @@ def resample_tokens(
         Corrupted tokens ``x_t``, ``[B, L]`` long, on the device of ``x0``.
 
     Raises:
-        TypeError: If ``vocab_size`` is a ``bool`` or not an integer.
+        TypeError: If ``vocab_size`` is a ``bool`` or not an integer, or
+            ``keep_prob`` is not a tensor (a Python number included).
         ValueError: If ``vocab_size`` is below 2, or ``keep_prob`` has
             another shape.
     """
