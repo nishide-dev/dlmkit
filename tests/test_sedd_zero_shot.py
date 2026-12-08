@@ -1,0 +1,197 @@
+"""The SEDD zero-shot experiment: how it cuts the WikiText lines into rows,
+its Monte Carlo error, the data control and the rules fixed before its runs.
+Synthetic lines and numbers, CPU only."""
+
+import argparse
+import importlib.util
+import json
+import math
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+SCRIPT = (
+    Path(__file__).resolve().parents[1] / "experiments" / "sedd_zero_shot" / "run.py"
+)
+EOS = 7
+
+
+@pytest.fixture(scope="module")
+def run() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("sedd_zero_shot_run", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _encode(texts: list[str]) -> list[list[int]]:
+    return [[100 + len(word) for word in text.split()] for text in texts]
+
+
+def test_shards_are_contiguous_and_the_first_ones_longer(run: ModuleType) -> None:
+    assert run.shard_bounds(10, 4) == [(0, 3), (3, 6), (6, 8), (8, 10)]
+    assert run.shard_bounds(4358, 8)[0] == (0, 545)
+    assert run.shard_bounds(4358, 8)[-1] == (3814, 4358)
+    assert run.shard_bounds(2, 4) == [(0, 1), (1, 2), (2, 2), (2, 2)]
+
+
+def test_rows_have_no_bos_and_drop_each_batchs_remainder(run: ModuleType) -> None:
+    # Two shards of two lines; batches of one line within each shard.
+    # Line "a bb ccc" gives [101, 102, 103, EOS]: one row of 3, one dropped.
+    lines = ["a bb ccc", "", "dd e", "f"]
+    rows, counts = run.build_rows(
+        lines, _encode, eos=EOS, length=3, shards=2, lines_per_batch=1
+    )
+    assert rows.tolist() == [[101, 102, 103], [102, 101, EOS]]
+    # The empty line gives EOS alone, which a batch of one cannot fill.
+    assert counts == {
+        "lines": 4,
+        "batches": 4,
+        "stream_tokens": 4 + 1 + 3 + 2,
+        "dropped_tokens": 1 + 1 + 0 + 2,
+        "rows": 2,
+    }
+
+
+def test_a_batch_never_spans_two_shards(run: ModuleType) -> None:
+    lines = ["a b", "c d", "e f"]
+    # Shards (0, 2) and (2, 3): the third line is grouped alone even though
+    # a batch could hold all three.
+    rows, counts = run.build_rows(
+        lines, _encode, eos=EOS, length=3, shards=2, lines_per_batch=1000
+    )
+    assert counts["batches"] == 2
+    assert rows.tolist() == [[101, 101, EOS], [101, 101, EOS], [101, 101, EOS]]
+
+
+def test_the_monte_carlo_error_is_the_rows_spread_over_replicates(
+    run: ModuleType,
+) -> None:
+    # Two rows of different lengths, three replicates each.
+    values = [[3.0, 4.0], [3.2, 4.0], [3.4, 4.0]]
+    tokens = [100, 300]
+    result = run.monte_carlo_estimate(values, tokens, t_min=0.0)
+    assert result["truncated_estimate"] == pytest.approx((100 * 3.2 + 300 * 4.0) / 400)
+    # Row 0's variance over replicates is 0.04; row 1's is 0.
+    expected = math.sqrt(100**2 * 0.04 / (3 * 400**2))
+    assert result["relative_standard_error"] == pytest.approx(expected)
+    assert result["perplexity"] == pytest.approx(math.exp(result["truncated_estimate"]))
+    scaled = run.monte_carlo_estimate(values, tokens, t_min=1e-3)
+    assert scaled["perplexity"] == pytest.approx(
+        math.exp(result["truncated_estimate"] / 0.999)
+    )
+    with pytest.raises(ValueError):
+        run.monte_carlo_estimate([[3.0]], [1], t_min=0.0)
+
+
+def test_the_control(run: ModuleType) -> None:
+    passed = run.control_check(
+        [math.log(41.6 * 1.019)] * 3, target=41.6, tolerance=0.02
+    )
+    assert passed["passed"] and passed["relative_difference"] == pytest.approx(0.019)
+    failed = run.control_check(
+        [math.log(41.6 * 0.979)] * 3, target=41.6, tolerance=0.02
+    )
+    assert not failed["passed"]
+
+
+@pytest.mark.parametrize(
+    ("relative", "error", "verdict"),
+    [
+        (0.02, 0.004, "consistent"),
+        (-0.0201, 0.004, "inconclusive"),
+        (0.05, 0.004, "inconclusive"),
+        (0.0501, 0.004, "not reproduced"),
+        (0.0, 0.0051, "no verdict"),
+        (math.nan, 0.001, "no verdict"),
+    ],
+)
+def test_the_verdict(
+    run: ModuleType, relative: float, error: float, verdict: str
+) -> None:
+    assert run.verdict(relative, error, run.CONFIG["rules"]) == verdict
+
+
+def _scoring(values_by_seed: list[list[float]], *, calls: list[str]) -> dict[str, Any]:
+    return {
+        "rows_sha256": "rows",
+        "settings": {"t_min": 0.001, "num_time_samples": 2, "seeds": [0]},
+        "precision": {"name": "bf16"},
+        "runs": [
+            {
+                "seed": seed,
+                "row_values": values,
+                "row_tokens": [1024] * len(values),
+                "network_call_sha256": calls,
+            }
+            for seed, values in enumerate(values_by_seed)
+        ],
+    }
+
+
+def _control(values: list[float]) -> dict[str, Any]:
+    return {"control": {"row_values": values}}
+
+
+def test_decide_and_summarize_from_records(run: ModuleType, tmp_path: Path) -> None:
+    records = tmp_path / run.RECORDS.name
+    run._write(records / "pair-fp32.json", _scoring([[3.7, 3.8]], calls=["a"]))
+    run._write(records / "pair-bf16.json", _scoring([[3.7001, 3.8001]], calls=["a"]))
+    run._write(
+        records / "primary.json",
+        _scoring([[3.70, 3.71], [3.71, 3.70], [3.70, 3.70], [3.71, 3.71]], calls=["a"]),
+    )
+    run._write(records / "control-gpt2.json", _control([math.log(41.6)] * 2))
+    args = argparse.Namespace(output=str(tmp_path), dry_run=False)
+    run.decide_command(args)
+    decision = json.loads((tmp_path / "decision.json").read_text())
+    assert decision["precision"] == "bf16" and decision["pairing_verified"]
+    run.summarize_command(args)
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["control"]["passed"]
+    assert summary["sedd"]["verdict"] in {
+        "consistent",
+        "inconclusive",
+        "not reproduced",
+    }
+    for command in (run.decide_command, run.summarize_command):
+        with pytest.raises(FileExistsError, match="never overwritten"):
+            command(args)
+
+
+def test_unpaired_or_non_finite_runs_fall_back(run: ModuleType, tmp_path: Path) -> None:
+    records = tmp_path / run.RECORDS.name
+    run._write(records / "pair-fp32.json", _scoring([[3.7, 3.8]], calls=["a"]))
+    run._write(records / "pair-bf16.json", _scoring([[3.7, 3.8]], calls=["b"]))
+    run._write(
+        records / "primary.json", _scoring([[3.7, math.inf], [3.7, 3.8]], calls=["a"])
+    )
+    run._write(records / "control-gpt2.json", _control([math.log(30.0)] * 2))
+    args = argparse.Namespace(output=str(tmp_path), dry_run=False)
+    run.decide_command(args)
+    decision = json.loads((tmp_path / "decision.json").read_text())
+    assert decision["precision"] == "fp32" and not decision["pairing_verified"]
+    run.summarize_command(args)
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["sedd"] == {"verdict": "no verdict", "non_finite_rows": 1}
+    assert not summary["control"]["passed"]
+    assert (
+        json.loads((records / "primary.json").read_text())["runs"][0]["row_values"][1]
+        == "inf"
+    )
+
+
+def test_a_failed_control_withholds_the_verdict(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    records = tmp_path / run.RECORDS.name
+    run._write(
+        records / "primary.json", _scoring([[3.7, 3.7], [3.7, 3.7]], calls=["a"])
+    )
+    run._write(records / "control-gpt2.json", _control([math.log(50.0)] * 2))
+    run.summarize_command(argparse.Namespace(output=str(tmp_path), dry_run=False))
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["sedd"]["verdict"] == "no verdict (the data control failed)"

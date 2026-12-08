@@ -1,0 +1,714 @@
+"""The truncated score-entropy NELBO of the published SEDD small absorbing
+checkpoint (``louaaron/sedd-small``) on the WikiText-103 test split, compared
+with the SEDD Small Absorb row of Table 1 of Lou, Meng and Ermon (2024,
+arXiv:2310.16834v3) by rules fixed in config.json before the runs, with the
+same table's GPT-2 small value as a control of the data recipe. The compared
+number is a paper-scale truncated estimate, not a bound.
+
+Run from the repository root:
+
+    RUN="uv run python experiments/sedd_zero_shot/run.py"
+    CUDA_VISIBLE_DEVICES="" $RUN data --detokenizer <name>
+    CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan control-gpt2
+    CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan pair-fp32
+    CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan pair-bf16
+    CUDA_VISIBLE_DEVICES="" $RUN decide
+    CUDA_VISIBLE_DEVICES=<gpu> $RUN evaluate --plan primary
+    CUDA_VISIBLE_DEVICES="" $RUN summarize
+
+``data`` reads the lines of the WikiText-103 test split, detokenizes each
+line, encodes it with GPT-2's tokenizer and appends ``<|endoftext|>``, and
+cuts the rows as the publisher's batched preprocessing is inferred to: the
+lines in ``shards`` contiguous shards, each shard in batches of
+``lines_per_batch`` lines, each batch joined and cut into rows of
+``sequence_length`` tokens without BOS, each batch's remainder dropped.
+The registered detokenizer is named in config.json; a row file built with
+another one is refused by the decision-bearing plans.
+
+``evaluate`` runs ``ScoreEntropyLikelihoodBound`` through ``evaluate``, once
+per seed of the plan (one replicate each), every position scored, the rows in
+order in batches of ``batch_size``; ``control-gpt2`` scores the same rows with
+GPT-2 small. ``fp32`` runs with autocast disabled and TF32 off; ``bf16`` runs
+inside ``torch.autocast("cuda", dtype=torch.bfloat16)`` with float32
+parameters. A hook on the network records the autocast state inside every
+call and a hash of its inputs, so that two runs can be shown to have drawn
+the same times and noised tokens. ``primary`` takes its precision from
+``decide``; ``--limit`` with ``--precision`` makes a dry run on the first
+rows, written apart and never read by ``decide`` or ``summarize`` (unless
+given ``--dry-run``).
+
+Results are never overwritten. Every record goes to the git-ignored
+outputs/sedd_zero_shot/ (``--output`` changes it); local paths are not
+written.
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import platform
+import subprocess
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import torch
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
+OUT = ROOT / "outputs" / "sedd_zero_shot"
+RECORDS = OUT / "records"
+EVALUATION_PLANS = ("control-gpt2", "pair-fp32", "pair-bf16", "primary")
+DETOKENIZERS: dict[str, Callable[[str], str]] = {
+    # Only for dry runs: no detokenization at all.
+    "none": lambda line: line,
+}
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _json_value(value: Any) -> Any:
+    """``value`` with every non-finite float written as the string
+    ``"nan"``, ``"inf"`` or ``"-inf"`` (as DLMKit's evaluation records write
+    them), so that a record with non-finite rows is still valid JSON; finite
+    values are unchanged."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {k: _json_value(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_value(v) for v in value]
+    return value
+
+
+def _refuse_existing(path: Path) -> None:
+    """Results are never replaced: a repeated run must not overwrite the
+    first completed one."""
+    if path.exists():
+        raise FileExistsError(
+            f"{path.name} already exists; results are never overwritten "
+            "(move it away to run again, and keep it)"
+        )
+
+
+def _write(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _refuse_existing(path)
+    text = json.dumps(_json_value(value), indent=1, allow_nan=False) + "\n"
+    with path.open("x") as handle:
+        handle.write(text)
+
+
+def _commit() -> dict[str, Any]:
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    )
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True
+    )
+    return {"commit": head.stdout.strip(), "dirty": bool(status.stdout.strip())}
+
+
+def _versions() -> dict[str, Any]:
+    import importlib.metadata
+
+    versions: dict[str, Any] = {"python": platform.python_version()}
+    for name in ("dlmkit", "torch", "transformers", "huggingface-hub", "pyarrow"):
+        try:
+            versions[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = None
+    return versions
+
+
+# --- rows and subsets ---------------------------------------------------------------
+
+
+# --- rows ---------------------------------------------------------------------------
+
+
+def shard_bounds(count: int, shards: int) -> list[tuple[int, int]]:
+    """The contiguous shards of ``count`` items: as equal as possible, the
+    first ``count % shards`` one item longer."""
+    size, extra = divmod(count, shards)
+    bounds = []
+    start = 0
+    for index in range(shards):
+        end = start + size + (1 if index < extra else 0)
+        bounds.append((start, end))
+        start = end
+    return bounds
+
+
+def build_rows(
+    lines: Sequence[str],
+    encode: Callable[[list[str]], list[list[int]]],
+    *,
+    eos: int,
+    length: int,
+    shards: int,
+    lines_per_batch: int,
+) -> tuple[torch.Tensor, dict[str, int]]:
+    """The rows: each line encoded and followed by ``eos``; per batch of
+    ``lines_per_batch`` lines within each of ``shards`` contiguous shards,
+    the lines joined and cut into rows of ``length`` tokens, the batch's
+    remainder dropped."""
+    pieces: list[list[int]] = []
+    counts = {
+        "lines": len(lines),
+        "batches": 0,
+        "stream_tokens": 0,
+        "dropped_tokens": 0,
+    }
+    for begin, end in shard_bounds(len(lines), shards):
+        for start in range(begin, end, lines_per_batch):
+            batch = list(lines[start : min(start + lines_per_batch, end)])
+            stream = [t for ids in encode(batch) for t in [*ids, eos]]
+            keep = len(stream) // length * length
+            pieces.extend(stream[i : i + length] for i in range(0, keep, length))
+            counts["batches"] += 1
+            counts["stream_tokens"] += len(stream)
+            counts["dropped_tokens"] += len(stream) - keep
+    rows = torch.tensor(pieces, dtype=torch.int32).view(-1, length)
+    return rows, {**counts, "rows": int(rows.shape[0])}
+
+
+def data_command(args: argparse.Namespace) -> None:
+    import pyarrow.parquet as pq
+    from huggingface_hub import hf_hub_download
+    from transformers import AutoTokenizer
+
+    data = CONFIG["data"]
+    out = Path(args.output)
+    (out / "data").mkdir(parents=True, exist_ok=True)
+    for name in ("rows.pt", "rows.json"):
+        _refuse_existing(out / "data" / name)
+    start = time.time()
+    path = Path(
+        hf_hub_download(
+            data["repository"],
+            data["file"],
+            repo_type="dataset",
+            revision=data["revision"],
+        )
+    )
+    lines = pq.read_table(path, columns=["text"]).column("text").to_pylist()
+    detokenize = DETOKENIZERS[args.detokenizer]
+    tokenizer = AutoTokenizer.from_pretrained(
+        data["tokenizer"], revision=data["tokenizer_revision"]
+    )
+    assert tokenizer is not None and tokenizer.eos_token_id == data["eos_token_id"]
+
+    def encode(texts: list[str]) -> list[list[int]]:
+        return tokenizer([detokenize(t) for t in texts], add_special_tokens=False)[
+            "input_ids"
+        ]
+
+    rows, counts = build_rows(
+        lines,
+        encode,
+        eos=data["eos_token_id"],
+        length=data["sequence_length"],
+        shards=data["shards"],
+        lines_per_batch=data["lines_per_batch"],
+    )
+    torch.save(rows, out / "data" / "rows.pt")
+    record = {
+        "data": data,
+        "detokenizer": args.detokenizer,
+        "file_sha256": _sha256_file(path),
+        **counts,
+        "target_tokens": int(rows.numel()),
+        "rows_sha256": hashlib.sha256(rows.numpy().tobytes()).hexdigest(),
+        "seconds": time.time() - start,
+        "code": _commit(),
+        "versions": _versions(),
+    }
+    _write(out / "data" / "rows.json", record)
+    print(json.dumps({k: v for k, v in record.items() if k != "data"}))
+
+
+def _load_rows(out: Path) -> tuple[torch.Tensor, dict[str, Any]]:
+    record = json.loads((out / "data" / "rows.json").read_text())
+    rows = torch.load(out / "data" / "rows.pt")
+    digest = hashlib.sha256(rows.numpy().tobytes()).hexdigest()
+    assert digest == record["rows_sha256"], "the rows changed"
+    return rows, record
+
+
+# --- evaluation ---------------------------------------------------------------------
+
+
+def _model() -> tuple[Any, dict[str, Any]]:
+    from huggingface_hub import hf_hub_download
+
+    from dlmkit.models import convert_checkpoint
+    from dlmkit.processes import MaskedDiffusion
+    from dlmkit.schedules import LogLinearInterpolatingSchedule
+
+    entry = CONFIG["checkpoint"]
+    path = Path(
+        hf_hub_download(entry["repository"], entry["file"], revision=entry["revision"])
+    )
+    digest = _sha256_file(path)
+    assert digest == entry["model_sha256"], "another checkpoint file"
+    model = convert_checkpoint(entry["name"], path)
+    process = model.process
+    assert isinstance(process, MaskedDiffusion), type(process)
+    schedule = process.schedule
+    assert isinstance(schedule, LogLinearInterpolatingSchedule), type(schedule)
+    one = torch.ones((), dtype=torch.float64)
+    checks = {
+        "network_time_conditioning": bool(model.network.config.time_conditioning),
+        "process": type(process).__qualname__,
+        "schedule": type(schedule).__qualname__,
+        "schedule_eps": float(schedule.eps),
+        "alpha_one": float(schedule.alpha(one)),
+        "parameterization": type(model.parameterization).__qualname__,
+    }
+    assert checks["network_time_conditioning"], checks
+    assert math.isclose(checks["alpha_one"], 1e-3, rel_tol=1e-9), checks
+    return model, {"name": entry["name"], "model_sha256": digest, "checks": checks}
+
+
+class _CallLog:
+    """A forward pre-hook on the network: for every call, the autocast state
+    inside the call and a SHA-256 of its tensor inputs (the noised ids and
+    the times), in call order."""
+
+    def __init__(self) -> None:
+        self.hashes: list[str] = []
+        self.autocast: set[tuple[bool, str]] = set()
+
+    def __call__(
+        self, module: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> None:
+        digest = hashlib.sha256()
+        named = [(f"arg{i}", v) for i, v in enumerate(args)] + sorted(kwargs.items())
+        for name, value in named:
+            if isinstance(value, torch.Tensor):
+                digest.update(name.encode())
+                digest.update(str(value.dtype).encode())
+                digest.update(
+                    value.detach()
+                    .cpu()
+                    .contiguous()
+                    .view(-1)
+                    .view(torch.uint8)
+                    .numpy()
+                    .tobytes()
+                )
+        self.hashes.append(digest.hexdigest())
+        self.autocast.add(
+            (torch.is_autocast_enabled("cuda"), str(torch.get_autocast_dtype("cuda")))
+        )
+
+
+def _settings_of_backends() -> dict[str, Any]:
+    return {
+        "tf32_matmul": torch.backends.cuda.matmul.allow_tf32,
+        "tf32_cudnn": torch.backends.cudnn.allow_tf32,
+        "sdp_flash": torch.backends.cuda.flash_sdp_enabled(),
+        "sdp_mem_efficient": torch.backends.cuda.mem_efficient_sdp_enabled(),
+        "sdp_math": torch.backends.cuda.math_sdp_enabled(),
+    }
+
+
+def _precision_context(precision: str) -> Any:
+    if precision == "bf16":
+        return torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+    return torch.autocast(device_type="cuda", enabled=False)
+
+
+def _score_entropy_runs(
+    model: Any,
+    rows: list[list[int]],
+    *,
+    num_time_samples: int,
+    seeds: Sequence[int],
+    precision: str,
+    batch_size: int,
+) -> tuple[list[dict[str, Any]], _CallLog]:
+    from dlmkit.evaluation import ScoreEntropyLikelihoodBound, evaluate
+
+    t_min = CONFIG["estimator"]["t_min"]
+    key = "truncated_score_entropy_nelbo" if t_min > 0 else "score_entropy_nelbo"
+    log = _CallLog()
+    handle = model.network.register_forward_pre_hook(log, with_kwargs=True)
+    runs = []
+    try:
+        for seed in seeds:
+            task = ScoreEntropyLikelihoodBound(
+                rows, num_time_samples=num_time_samples, num_replicates=1, t_min=t_min
+            )
+            generator = torch.Generator(device="cuda").manual_seed(seed)
+            first = len(log.hashes)
+            start = time.time()
+            with _precision_context(precision):
+                result = evaluate(
+                    model, task, generator=generator, batch_size=batch_size
+                )
+            torch.cuda.synchronize()
+            record = result.to_dict()
+            runs.append(
+                {
+                    "seed": seed,
+                    "seconds": time.time() - start,
+                    "row_values": [float(e[key]) for e in result.per_example],
+                    "row_tokens": [int(e["target_tokens"]) for e in result.per_example],
+                    "network_call_sha256": log.hashes[first:],
+                    "evaluation": {
+                        "metrics": record["metrics"],
+                        "conditions": record["conditions"],
+                    },
+                }
+            )
+    finally:
+        handle.remove()
+    return runs, log
+
+
+def _gpt2_rows(rows: torch.Tensor, batch_size: int) -> list[float]:
+    """GPT-2 small's mean negative log-likelihood per predicted token of each
+    row (every position after the first), in float32."""
+    from transformers import GPT2LMHeadModel
+
+    entry = CONFIG["control_model"]
+    model = GPT2LMHeadModel.from_pretrained(
+        entry["repository"], revision=entry["revision"], dtype=torch.float32
+    )
+    model = model.to("cuda").eval()
+    values: list[float] = []
+    with torch.no_grad(), torch.autocast(device_type="cuda", enabled=False):
+        for first in range(0, rows.shape[0], batch_size):
+            ids = rows[first : first + batch_size].to("cuda", dtype=torch.long)
+            logits = model(ids).logits.float()
+            nll = torch.nn.functional.cross_entropy(
+                logits[:, :-1].reshape(-1, logits.shape[-1]),
+                ids[:, 1:].reshape(-1),
+                reduction="none",
+            ).view(ids.shape[0], -1)
+            values.extend(nll.double().mean(dim=1).tolist())
+    return values
+
+
+def evaluate_command(args: argparse.Namespace) -> None:
+    out = Path(args.output)
+    dry = args.limit is not None
+    rows, data_record = _load_rows(out)
+    if not dry:
+        assert data_record["detokenizer"] == CONFIG["data"].get("detokenizer"), (
+            "these rows were not built with the registered detokenizer"
+        )
+    if dry:
+        rows = rows[: args.limit]
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    estimator = CONFIG["estimator"]
+    torch.cuda.reset_peak_memory_stats()
+    record: dict[str, Any] = {
+        "plan": args.plan,
+        "dry_run": dry,
+        "rows_evaluated": int(rows.shape[0]),
+        "rows_sha256": hashlib.sha256(rows.numpy().tobytes()).hexdigest(),
+        "data": {k: v for k, v in data_record.items() if k not in ("data", "versions")},
+        "code": _commit(),
+        "versions": _versions(),
+        "gpu": torch.cuda.get_device_name(0),
+        "cuda": torch.version.cuda,
+    }
+    start = time.time()
+    if args.plan == "control-gpt2":
+        values = _gpt2_rows(rows, estimator["batch_size"])
+        record["control"] = {
+            "model": CONFIG["control_model"],
+            "precision": "fp32",
+            "predicted_tokens_per_row": int(rows.shape[1]) - 1,
+            "row_values": values,
+        }
+    else:
+        if args.plan.startswith("pair-"):
+            plan = CONFIG["plans"]["pair"]
+            precision = args.plan.removeprefix("pair-")
+        else:
+            plan = CONFIG["plans"]["primary"]
+            if dry:
+                precision = args.precision
+                assert precision in ("fp32", "bf16"), "a dry run needs --precision"
+            else:
+                precision = json.loads((out / "decision.json").read_text())["precision"]
+        model, origin = _model()
+        model = model.to("cuda")
+        runs, log = _score_entropy_runs(
+            model,
+            rows.tolist(),
+            num_time_samples=plan["num_time_samples"],
+            seeds=plan["seeds"],
+            precision=precision,
+            batch_size=estimator["batch_size"],
+        )
+        record.update(
+            {
+                "settings": {
+                    "t_min": estimator["t_min"],
+                    "num_time_samples": plan["num_time_samples"],
+                    "num_replicates_per_run": 1,
+                    "seeds": plan["seeds"],
+                    "batch_size": estimator["batch_size"],
+                    "generator_device": "cuda",
+                    "every_position_scored": True,
+                },
+                "precision": {
+                    "name": precision,
+                    "autocast_requested": "bfloat16"
+                    if precision == "bf16"
+                    else "disabled",
+                    "autocast_observed_in_network_calls": sorted(
+                        [enabled, dtype] for enabled, dtype in log.autocast
+                    ),
+                    "parameter_dtypes": sorted(
+                        {str(p.dtype) for p in model.parameters()}
+                    ),
+                    **_settings_of_backends(),
+                },
+                "checkpoint": origin,
+                "runs": runs,
+                "non_finite_rows": sum(
+                    1 for run in runs for v in run["row_values"] if not math.isfinite(v)
+                ),
+            }
+        )
+    torch.cuda.synchronize()
+    record["seconds"] = time.time() - start
+    record["peak_memory_allocated_bytes"] = torch.cuda.max_memory_allocated()
+    name = f"{'dry-' if dry else ''}{args.plan}.json"
+    _write(out / RECORDS.name / name, record)
+    print(
+        json.dumps(
+            {
+                "plan": args.plan,
+                "dry_run": dry,
+                "rows": record["rows_evaluated"],
+                "seconds": record["seconds"],
+                "runs": [
+                    {
+                        "seed": r["seed"],
+                        "seconds": r["seconds"],
+                        "calls": len(r["network_call_sha256"]),
+                        "metrics": r["evaluation"]["metrics"],
+                    }
+                    for r in record.get("runs", [])
+                ],
+                "precision": record.get("precision", {}).get(
+                    "autocast_observed_in_network_calls"
+                ),
+            }
+        )
+    )
+
+
+# --- rules --------------------------------------------------------------------------
+
+
+def _mean(values: Sequence[float]) -> float:
+    if all(math.isfinite(v) for v in values):
+        return math.fsum(values) / len(values)
+    # fsum refuses inf - inf; a plain sum gives the non-finite mean.
+    return sum(values) / len(values)
+
+
+def _sd(values: Sequence[float]) -> float:
+    mean = _mean(values)
+    return math.sqrt(math.fsum((v - mean) ** 2 for v in values) / (len(values) - 1))
+
+
+def verdict(relative: float, error: float, rules: dict[str, float]) -> str:
+    """The registered category of a relative difference from the target."""
+    if not (math.isfinite(relative) and math.isfinite(error)):
+        return "no verdict"
+    if error > rules["max_relative_standard_error"]:
+        return "no verdict"
+    if abs(relative) <= rules["consistent"]:
+        return "consistent"
+    if abs(relative) <= rules["inconclusive"]:
+        return "inconclusive"
+    return "not reproduced"
+
+
+def monte_carlo_estimate(
+    values: Sequence[Sequence[float]], tokens: Sequence[int], *, t_min: float
+) -> dict[str, Any]:
+    """The token-weighted estimate over all rows of ``R`` replicate runs
+    (``values[r][i]``: row ``i``'s estimate per token in run ``r``), its
+    Monte Carlo standard error conditional on the rows (from each row's
+    spread over the replicates; the rows are the whole test split, so there
+    is no sampling of rows), and the paper-scale perplexity."""
+    replicates = len(values)
+    if replicates < 2:
+        raise ValueError("the Monte Carlo error needs at least two replicate runs")
+    total = sum(tokens)
+    means = [_mean([run[i] for run in values]) for i in range(len(tokens))]
+    estimate = sum(n * m for n, m in zip(tokens, means, strict=True)) / total
+    variance = sum(
+        n * n * (_sd([run[i] for run in values]) ** 2) for i, n in enumerate(tokens)
+    ) / (replicates * total * total)
+    return {
+        "rows": len(tokens),
+        "replicates": replicates,
+        "truncated_estimate": estimate,
+        "perplexity": math.exp(estimate / (1 - t_min)),
+        "relative_standard_error": math.sqrt(variance) / (1 - t_min),
+    }
+
+
+def control_check(
+    values: Sequence[float], *, target: float, tolerance: float
+) -> dict[str, Any]:
+    """GPT-2's perplexity on the rows against the table's GPT-2 value."""
+    perplexity = math.exp(_mean(values))
+    relative = perplexity / target - 1
+    return {
+        "perplexity": perplexity,
+        "target": target,
+        "relative_difference": relative,
+        "passed": math.isfinite(relative) and abs(relative) <= tolerance,
+    }
+
+
+def _prefix(args: argparse.Namespace) -> str:
+    return "dry-" if args.dry_run else ""
+
+
+def _record(out: Path, plan: str, prefix: str = "") -> dict[str, Any]:
+    """A record, with its row values decoded to floats."""
+    record = json.loads((out / RECORDS.name / f"{prefix}{plan}.json").read_text())
+    for run in record.get("runs", []):
+        run["row_values"] = [float(v) for v in run["row_values"]]
+    if "control" in record:
+        record["control"]["row_values"] = [
+            float(v) for v in record["control"]["row_values"]
+        ]
+    return record
+
+
+def decide_command(args: argparse.Namespace) -> None:
+    out = Path(args.output)
+    prefix = _prefix(args)
+    fp32, bf16 = _record(out, "pair-fp32", prefix), _record(out, "pair-bf16", prefix)
+    t_min = fp32["settings"]["t_min"]
+    a, b = fp32["runs"][0], bf16["runs"][0]
+    pairing = {
+        "same_rows": fp32["rows_sha256"] == bf16["rows_sha256"],
+        "same_settings": fp32["settings"] == bf16["settings"],
+        "same_network_inputs": a["network_call_sha256"] == b["network_call_sha256"],
+        "network_calls": [len(a["network_call_sha256"]), len(b["network_call_sha256"])],
+    }
+    verified = all(
+        pairing[k] for k in ("same_rows", "same_settings", "same_network_inputs")
+    )
+    differences = [y - x for x, y in zip(a["row_values"], b["row_values"], strict=True)]
+    tokens = a["row_tokens"]
+    if all(math.isfinite(d) for d in differences):
+        total = sum(tokens)
+        mean = sum(n * d for n, d in zip(tokens, differences, strict=True)) / total
+        error = _sd(differences) / (1 - t_min) / math.sqrt(len(differences))
+        difference = math.exp(mean / (1 - t_min)) - 1
+        use_bf16 = abs(difference) + 2 * error <= CONFIG["rules"]["precision_switch"]
+    else:
+        difference, error, use_bf16 = math.nan, math.nan, False
+    record = {
+        "relative_difference": difference,
+        "standard_error": error,
+        "precision": "bf16" if (use_bf16 and verified) else "fp32",
+        "pairing": pairing,
+        "pairing_verified": verified,
+        "non_finite_differences": sum(1 for d in differences if not math.isfinite(d)),
+        "rule": "bf16 only if |D| + 2 SE_D <= precision_switch, the pairing is "
+        "verified and every difference is finite; fp32 otherwise",
+        "differences": differences,
+    }
+    _write(out / f"{prefix}decision.json", record)
+    print(json.dumps({k: v for k, v in record.items() if k != "differences"}))
+
+
+def summarize_command(args: argparse.Namespace) -> None:
+    out = Path(args.output)
+    prefix = _prefix(args)
+    rules = CONFIG["rules"]
+    primary = _record(out, "primary", prefix)
+    control = _record(out, "control-gpt2", prefix)
+    t_min = primary["settings"]["t_min"]
+    check = control_check(
+        control["control"]["row_values"],
+        target=CONFIG["targets"]["control"]["perplexity"],
+        tolerance=rules["control_tolerance"],
+    )
+    values = [run["row_values"] for run in primary["runs"]]
+    non_finite = sum(1 for run in values for v in run if not math.isfinite(v))
+    summary: dict[str, Any] = {
+        "control": check,
+        "precision": primary["precision"]["name"],
+    }
+    if non_finite:
+        summary["sedd"] = {"verdict": "no verdict", "non_finite_rows": non_finite}
+    else:
+        row = monte_carlo_estimate(
+            values, primary["runs"][0]["row_tokens"], t_min=t_min
+        )
+        target = CONFIG["targets"]["sedd"]["perplexity"]
+        relative = row["perplexity"] / target - 1
+        error = row["relative_standard_error"]
+        row.update(
+            {
+                "target": target,
+                "relative_difference": relative,
+                "interval": [relative - 2 * error, relative + 2 * error],
+            }
+        )
+        if check["passed"]:
+            row["verdict"] = verdict(relative, error, rules)
+            low, high = row["interval"]
+            row["interval_straddles_a_band_boundary"] = any(
+                low < edge < high or low < -edge < high
+                for edge in (rules["consistent"], rules["inconclusive"])
+            )
+        else:
+            row["verdict"] = "no verdict (the data control failed)"
+        summary["sedd"] = row
+    _write(out / f"{prefix}summary.json", summary)
+    print(json.dumps(summary, indent=1))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--output", default=str(OUT))
+    commands = parser.add_subparsers(dest="command", required=True)
+    data = commands.add_parser("data")
+    data.add_argument("--detokenizer", required=True, choices=sorted(DETOKENIZERS))
+    evaluate = commands.add_parser("evaluate")
+    evaluate.add_argument("--plan", required=True, choices=EVALUATION_PLANS)
+    evaluate.add_argument("--limit", type=int, help="a dry run on the first rows")
+    evaluate.add_argument("--precision", choices=("fp32", "bf16"), help="dry run only")
+    for name in ("decide", "summarize"):
+        command = commands.add_parser(name)
+        command.add_argument("--dry-run", action="store_true", help="read the dry runs")
+    args = parser.parse_args()
+    if getattr(args, "precision", None) is not None and args.limit is None:
+        parser.error("--precision is only for a dry run (--limit)")
+    {
+        "data": data_command,
+        "evaluate": evaluate_command,
+        "decide": decide_command,
+        "summarize": summarize_command,
+    }[args.command](args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,56 @@
+{
+  "targets": {
+    "sedd": {
+      "paper": "Lou, Meng and Ermon, Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution (ICML 2024), arXiv:2310.16834v3, Table 1: zero-shot perplexities, row SEDD Small Absorb, column WikiText103",
+      "perplexity": 40.62
+    },
+    "control": {
+      "paper": "The same table, row GPT-2 Small, column WikiText103 (the authors recomputed this baseline)",
+      "perplexity": 41.6
+    }
+  },
+  "checkpoint": {
+    "name": "sedd-small",
+    "repository": "louaaron/sedd-small",
+    "revision": "bf0d9f70a1617e52b452d181f6734cd7ecffc20b",
+    "file": "pytorch_model.bin",
+    "model_sha256": "4a93557e3508c3e1ce7a179f5b5d361a822f038751806027246484ba9b4d01ee"
+  },
+  "control_model": {
+    "repository": "openai-community/gpt2",
+    "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e"
+  },
+  "data": {
+    "repository": "Salesforce/wikitext",
+    "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+    "file": "wikitext-103-raw-v1/test-00000-of-00001.parquet",
+    "tokenizer": "openai-community/gpt2",
+    "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "eos_token_id": 50256,
+    "sequence_length": 1024,
+    "shards": 8,
+    "lines_per_batch": 1000,
+    "grouping_note": "inferred from the publisher's preprocessing (a batched map with num_proc=8 and the default batch size): each of 8 contiguous shards is grouped in batches of 1,000 lines, each batch joined and cut into rows, each batch's remainder dropped"
+  },
+  "estimator": {
+    "t_min": 0.001,
+    "batch_size": 16
+  },
+  "plans": {
+    "pair": {
+      "num_time_samples": 8,
+      "seeds": [11]
+    },
+    "primary": {
+      "num_time_samples": 64,
+      "seeds": [0, 1, 2, 3]
+    }
+  },
+  "rules": {
+    "precision_switch": 0.003,
+    "control_tolerance": 0.02,
+    "consistent": 0.02,
+    "inconclusive": 0.05,
+    "max_relative_standard_error": 0.005
+  }
+}
