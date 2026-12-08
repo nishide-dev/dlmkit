@@ -30,7 +30,12 @@ class UnconditionalGeneration(GenerationTask):
     - ``generative_perplexity`` (with a scorer): the perplexity of the scored
       targets over all samples, token-weighted (``reduction="tokens"``) or the
       mean of the per-sample perplexities (``"samples"``), as
-      :func:`dlmkit.evaluation.perplexity_from_nll` computes it.
+      :func:`dlmkit.evaluation.perplexity_from_nll` computes it. A value that
+      is not finite is reported, not raised, with either reduction, so that a
+      finished run is not lost at its last step: ``inf`` where the exponential
+      overflows or a sample's negative log-likelihood is ``inf``, ``nan``
+      where one is ``nan``. :func:`dlmkit.evaluation.generative_perplexity`
+      and ``perplexity_from_nll`` raise ``ValueError`` there instead.
     - ``scored_tokens`` (with a scorer): the number of scored targets; samples
       without one count in ``samples_without_targets``.
     - ``truncated_texts`` and ``dropped_tokens`` (with a scorer): the texts
@@ -168,16 +173,13 @@ class UnconditionalGeneration(GenerationTask):
             nll = torch.tensor([row["nll_sum"] for row in counted], dtype=torch.float64)
             metrics["generative_perplexity"] = float(torch.exp(nll.sum() / tokens))
         else:
-            from dlmkit.evaluation.metrics.perplexity import perplexity_from_nll
+            from dlmkit.evaluation.metrics.perplexity import mean_perplexity
 
-            nll = torch.tensor(
-                [[row["nll_sum"] / row["scored_tokens"]] for row in counted],
+            row_means = torch.tensor(
+                [row["nll_sum"] / row["scored_tokens"] for row in counted],
                 dtype=torch.float64,
             )
-            mask = torch.ones_like(nll, dtype=torch.bool)
-            metrics["generative_perplexity"] = float(
-                perplexity_from_nll(nll, mask, "samples")
-            )
+            metrics["generative_perplexity"] = float(mean_perplexity(row_means))
         return metrics
 
     def config(self) -> dict[str, Any]:

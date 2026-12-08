@@ -25,6 +25,7 @@ from dlmkit.evaluation import (
     is_solution,
     load_scorer,
     make_task,
+    perplexity_from_nll,
     register_task,
     registered_tasks,
     sequence_unigram_entropy,
@@ -577,3 +578,119 @@ def test_allowed_truncation_is_counted() -> None:
     )
     assert (allowed.truncated_texts, allowed.dropped_tokens) == (2, 8)
     assert allowed.scored_tokens == 30
+
+
+# --- Generative perplexity: non-finite values ------------------------------------
+
+
+def _scored_task(
+    reduction: Literal["tokens", "samples"], scorer: Any = None
+) -> UnconditionalGeneration:
+    return UnconditionalGeneration(
+        2,
+        12,
+        decode=_decode,
+        scorer=object() if scorer is None else scorer,
+        reduction=reduction,
+        max_length=16,
+        decoding="letters a-h by id modulo 8",
+    )
+
+
+def _aggregate_perplexity(
+    reduction: Literal["tokens", "samples"],
+    nll_sums: Sequence[float],
+    counts: Sequence[float],
+) -> float:
+    rows = [
+        {"entropy": 0.0, "nll_sum": nll, "scored_tokens": count, "dropped_tokens": 0.0}
+        for nll, count in zip(nll_sums, counts, strict=True)
+    ]
+    metrics = _scored_task(reduction).aggregate([TaskScores(per_example=rows)])
+    return metrics["generative_perplexity"]
+
+
+def _same_float(actual: float, expected: float) -> bool:
+    return actual == expected or (math.isnan(actual) and math.isnan(expected))
+
+
+# Per-sample negative log-likelihood sums and scored-target counts whose
+# perplexity is finite in both reductions; in the last pair exp(710) alone
+# overflows, but the sample mean exp(710) / 2 does not.
+_FINITE_CASES = [
+    ([3.0, 5.0], [2.0, 3.0]),
+    ([1419.0, 1419.0], [2.0, 2.0]),
+    ([710.0, 0.0], [1.0, 1.0]),
+]
+
+
+@pytest.mark.parametrize(("nll_sums", "counts"), _FINITE_CASES)
+def test_a_finite_generative_perplexity_is_computed_as_before(
+    nll_sums: list[float], counts: list[float]
+) -> None:
+    # The token reduction is exp of the float64 total over the scored targets;
+    # the sample reduction is perplexity_from_nll over the per-sample means.
+    nll = torch.tensor(nll_sums, dtype=torch.float64)
+    tokens = float(torch.exp(nll.sum() / sum(counts)))
+    means = torch.tensor(
+        [[s / c] for s, c in zip(nll_sums, counts, strict=True)], dtype=torch.float64
+    )
+    samples = float(
+        perplexity_from_nll(means, torch.ones_like(means, dtype=torch.bool), "samples")
+    )
+    assert _aggregate_perplexity("tokens", nll_sums, counts) == tokens
+    assert _aggregate_perplexity("samples", nll_sums, counts) == samples
+    assert math.isfinite(tokens) and math.isfinite(samples)
+
+
+# Per-sample sums and counts whose perplexity is not finite, with the value
+# the task reports for both reductions: inf where the exponential overflows or
+# a sum is inf, nan where a sum is nan.
+_NON_FINITE_CASES = [
+    ([1420.0, 1420.0], [2.0, 2.0], math.inf),
+    ([1e6, 0.0], [1.0, 1.0], math.inf),
+    ([math.inf, 1.0], [1.0, 1.0], math.inf),
+    ([math.nan, 1.0], [1.0, 1.0], math.nan),
+    ([math.inf, math.nan], [1.0, 1.0], math.nan),
+]
+
+
+@pytest.mark.parametrize("reduction", ["tokens", "samples"])
+@pytest.mark.parametrize(("nll_sums", "counts", "expected"), _NON_FINITE_CASES)
+def test_a_non_finite_generative_perplexity_is_reported_not_raised(
+    reduction: Literal["tokens", "samples"],
+    nll_sums: list[float],
+    counts: list[float],
+    expected: float,
+) -> None:
+    actual = _aggregate_perplexity(reduction, nll_sums, counts)
+    assert _same_float(actual, expected)
+
+
+def _overflowing_scorer() -> Any:
+    # Scaling the final layer norm scales the logits: the targets that are not
+    # the most likely get negative log-likelihoods of about 4e4 nats, far
+    # beyond the about 709.78 at which exp overflows a float64.
+    scorer = _tiny_scorer()
+    with torch.no_grad():
+        scorer.model.transformer.ln_f.weight.mul_(1e4)
+        scorer.model.transformer.ln_f.bias.mul_(1e4)
+    return scorer
+
+
+@pytest.mark.parametrize("reduction", ["tokens", "samples"])
+def test_an_overflowing_generative_perplexity_is_inf_in_the_task_only(
+    reduction: Literal["tokens", "samples"],
+) -> None:
+    scorer = _overflowing_scorer()
+    tokens = torch.tensor([list(range(12)), [1, 3, 5, 7, 0, 2, 4, 6, 1, 1, 2, 2]])
+    task = _scored_task(reduction, scorer)
+    metrics = task.aggregate([task.score(task.examples(), tokens)])
+    assert metrics["generative_perplexity"] == math.inf
+    assert metrics["scored_tokens"] == 22.0
+    # The standalone function keeps refusing a non-finite result.
+    texts = [_decode(row) for row in tokens.tolist()]
+    with pytest.raises(ValueError, match="overflows"):
+        generative_perplexity(
+            scorer, texts, eos_targets="exclude", reduction=reduction, max_length=16
+        )
