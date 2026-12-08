@@ -717,7 +717,11 @@ the moving average of the weights; [Data and training](../concepts/data-and-trai
 describes batches, context positions and randomness. With the Lightning
 module, your objective's metrics are logged as `train/<name>` and
 `val/<name>`, and the optimizer is `"adamw"` or `"muon"`; for another,
-override `configure_optimizers` in a subclass.
+override `configure_optimizers` in a subclass. To run evaluation tasks
+(such as `HeldOutBatchOneLoss` or a likelihood bound) on a schedule while
+training, add `dlmkit.training.EvaluationCallback` (Lightning) or
+`EvaluationTrainerCallback` (`Trainer`); see
+[Evaluation during training](../concepts/evaluation/index.md#evaluation-during-training).
 
 ## 5. What is not there yet
 
@@ -737,10 +741,6 @@ These are the limits you will meet, with what to do today.
   write the NELBO estimator for your process yourself. `UnconditionalGeneration(..., scorer=None)` runs with
   any sampler and gives only the unigram entropy of the samples, a check of
   diversity, not of quality ([Evaluation](../concepts/evaluation/index.md)).
-- **Evaluation during training.** There is no callback that samples or
-  estimates the NELBO while training. Today: call `evaluate(...)` yourself
-  every few steps in your loop, or in a Lightning or `Trainer` callback you
-  write.
 - **Training glue.** There is no resumable, deterministic batch order, and
   no ready training script with validation and records. Today: write the
   loop (section 2) or use `Trainer` or Lightning, and keep the data order

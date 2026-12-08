@@ -27,10 +27,25 @@ class DiffusionState:
     Attributes:
         x: The state at time ``t``; tokens ``[B, L]`` or continuous ``[B, L, D]``.
         t: Time in ``[0, 1]``; ``t = 0`` is data and ``t = 1`` is noise. A
-            single time, one per row (``[B]``, or ``[B]`` followed by
-            singleton dimensions) or one per position (``[B, L]``), by the
-            rule of ``docs/concepts/attention-structure.md``, "The shape of a
-            time" (:func:`dlmkit._time_shapes.classify_time`). A time per
+            tensor is read by the rule of
+            ``docs/concepts/attention-structure.md``, "The shape of a time",
+            in this order: exactly one element, of any rank, is a single
+            time; ``[B]``, or ``[B]`` followed by singleton dimensions, is one
+            time per row; exactly ``[B, L]`` with ``L > 1`` is one time per
+            position; any other shape raises ``ValueError``. The state and
+            the model's ``predict`` check only a tensor time: a time that is
+            not a tensor is held and passed on unchecked. With a Python number
+            as the time, most built-in components fail: the DDiT, Transformer
+            and ELF networks and the total noise of ``time_input =
+            "total_noise"`` raise ``AttributeError``, and
+            ``LogScoreParameterization(scale_by_noise=True)`` and
+            ``VelocityParameterization`` raise ``TypeError`` when called
+            directly; the LLaDA, Dream and Nemotron-Labs-Diffusion networks,
+            which ignore the time, run (``docs/concepts/attention-structure.md``
+            lists what was checked). Other values that are not tensors are
+            likewise unchecked, and what happens to them depends on the
+            component. A single time is given as a one-element tensor, such as
+            ``torch.tensor(0.5)``. A time per
             position is read only by components that declare it: a process and
             a network list ``"positionwise_time"`` in their ``capabilities``
             (see :func:`dlmkit.protocols.check_capabilities`); the model

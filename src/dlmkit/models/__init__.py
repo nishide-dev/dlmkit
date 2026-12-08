@@ -5,8 +5,10 @@ Importing this subpackage registers every configuration and model class with
 ``AutoConfig`` and ``AutoModel`` (no ``auto_map``, no remote code), so that
 ``AutoModel.from_pretrained`` rebuilds a saved DLMKit model once
 ``dlmkit.models`` has been imported. ``DiffusionLanguageModel.from_pretrained``
-also reads the publishers' checkpoints of the formats in
-``_PUBLISHED_FORMATS``.
+also reads the publishers' checkpoints of the supported formats (LLaDA,
+Dream, Nemotron-Labs-Diffusion and BD3-LM), listed in
+``docs/models/loading.md``, "Reading a publisher's checkpoint with
+``from_pretrained``".
 """
 
 from transformers import AutoConfig, AutoModel
