@@ -31,6 +31,19 @@ The tests are in `tests/models/test_golden_tiny.py`, `tests/samplers/test_golden
 
 The evaluation tasks, the runner (`evaluate`) and the likelihood bound have no recorded reference outputs. The bound is checked against exact values computed by enumeration, against reproductions of each draw and against convergence tolerances derived in the tests; the tasks and the runner by end-to-end tests with stand-in models.
 
+### Packing rules per method
+
+The packing rule of each method ([Packing per method](concepts/data-and-training.md#packing-per-method)), what is checked against the [recorded reference outputs](#agreement-with-recorded-reference-outputs), and what is not verified. Which packing the training of each published model used is undecided; the table states what is known.
+
+| Method | Checked | Not verified |
+|---|---|---|
+| MDLM (OpenWebText) | Gives the same sequences and counts on fixed inputs as the reference function that made MDLM's validation sequences (goldens) | MDLM's own data processing drops the remainder per group of documents (the grouping depends on the loading batches and the processes). `pack_documents` drops only the last remainder of one stream, and `packing_map` drops per batch. Neither is the same as MDLM's grouping. Whether the row order of the current OpenWebText parquet is the order MDLM read is not verified. The reference function made only validation sequences with this rule, not training data |
+| SEDD (small) | Gives the same sequences and counts on fixed inputs as the reference function of an exploratory comparison on WikiText-103 (goldens) | SEDD's training packing is undecided. The rule of the WikiText-103 comparison was decided for that comparison, and cannot be said to be the same as the publisher's grouping or as the procedure of the paper's table (WikiText's detokenisation rules were not brought over) |
+| SEDD no-EOS (BD3-LM's `sedd-noeos-owt`) | Gives the same sequences and counts on fixed inputs as the reference function (goldens) | This is BD3-LM's validation rule. If the settings of BD3-LM's training script are followed, the training data has EOS between documents and nothing before or after (the same as the rule of the SEDD row). But the publisher's code reads a cache if there is one, so the data actually used in training is not verified |
+| ELF | Judged in a review to match the rules of the publisher's loading and training step; there is no reference function and no golden comparison. The tests check the rule on small rows | In a sample, about half of the rows of length 1,024 had no EOS. Its effect on the loss is not verified |
+
+The golden comparisons check that the functions' rules are the same as the reference functions'. The "Not verified" items above (by which rule the distributed weights were trained) cannot be checked by these comparisons.
+
 ## Agreement with the publishers' networks and routines
 
 The references were recorded by running the publishers' own code in an isolated, offline, disposable environment, at the transformers version each publisher pins (LLaDA 4.38.2, Dream 4.46.2, DiffuCoder the transformers commit its GitHub repository pins, Nemotron-Labs-Diffusion 5.0.0), with torch 2.15.0. They are stored in `tests/models/ports/references/` as hashes and summaries, never as tensors or weights. The weights were taken at full commit revisions, and each safetensors file's SHA-256 matched the Hub's LFS record. DLMKit side: Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0.

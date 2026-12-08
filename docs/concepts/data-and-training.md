@@ -23,16 +23,14 @@ DLMKit neither holds nor distributes datasets. Data is referred to by Hub id and
 
 ### Packing per method
 
-The packing rule of each method, what is checked against the [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs), and what is not verified. Which packing the training of each published model used is undecided; the table states what is known.
+The packing rule of each method. Which packing the training of each published model used is undecided. The MDLM, SEDD and SEDD no-EOS rules give the same sequences and counts on fixed inputs as the reference functions of the [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs); ELF's has no reference function. What is checked and what is not verified for each method is in [Validation](../validation.md#packing-rules-per-method).
 
-| Method | Rule | How to write it in DLMKit | Checked | Not verified |
-|---|---|---|---|---|
-| MDLM (OpenWebText) | Encode with the GPT-2 tokenizer without adding special tokens, append EOS (50256) after each document, concatenate, cut into pieces of 1,022 tokens, and put BOS and EOS (both 50256) before and after. Length 1,024 | `pack_documents(docs, 1024, separator_id=50256, bos_id=50256, eos_id=50256)` | Gives the same sequences and counts on fixed inputs as the reference function that made MDLM's validation sequences (goldens) | MDLM's own data processing drops the remainder per group of documents (the grouping depends on the loading batches and the processes). `pack_documents` drops only the last remainder of one stream, and `packing_map` drops per batch. Neither is the same as MDLM's grouping. Whether the row order of the current OpenWebText parquet is the order MDLM read is not verified. The reference function made only validation sequences with this rule, not training data |
-| SEDD (small) | Append EOS after each document, concatenate, and cut at 1,024. Nothing is put before or after | `pack_documents(docs, 1024, separator_id=50256)` | Gives the same sequences and counts on fixed inputs as the reference function of an exploratory comparison on WikiText-103 (goldens) | SEDD's training packing is undecided. The rule of the WikiText-103 comparison was decided for that comparison, and cannot be said to be the same as the publisher's grouping or as the procedure of the paper's table (WikiText's detokenisation rules were not brought over) |
-| SEDD no-EOS (BD3-LM's `sedd-noeos-owt`) | Concatenate without adding anything, and cut at 1,024 | `pack_documents(docs, 1024)` | Gives the same sequences and counts on fixed inputs as the reference function (goldens) | This is BD3-LM's validation rule. If the settings of BD3-LM's training script are followed, the training data has EOS between documents and nothing before or after (the same as the rule of the SEDD row). But the publisher's code reads a cache if there is one, so the data actually used in training is not verified |
-| ELF | Rows stored tokenised with the T5 tokenizer are cut at 1,024 as they are, the right is padded with id 0, and the marks of valid positions become `attention_mask`. EOS remains if it is in the stored row (it is not added) | `truncate_and_pad(rows, 1024, pad_id=0)` | Judged in a review to match the rules of the publisher's loading and training step; there is no reference function and no golden comparison. The tests check the rule on small rows | In a sample, about half of the rows of length 1,024 had no EOS. Its effect on the loss is not verified |
-
-The golden comparisons check that the functions' rules are the same as the reference functions'. The "Not verified" items above (by which rule the distributed weights were trained) cannot be checked by these comparisons.
+| Method | Rule | How to write it in DLMKit |
+|---|---|---|
+| MDLM (OpenWebText) | Encode with the GPT-2 tokenizer without adding special tokens, append EOS (50256) after each document, concatenate, cut into pieces of 1,022 tokens, and put BOS and EOS (both 50256) before and after. Length 1,024 | `pack_documents(docs, 1024, separator_id=50256, bos_id=50256, eos_id=50256)` |
+| SEDD (small) | Append EOS after each document, concatenate, and cut at 1,024. Nothing is put before or after | `pack_documents(docs, 1024, separator_id=50256)` |
+| SEDD no-EOS (BD3-LM's `sedd-noeos-owt`) | Concatenate without adding anything, and cut at 1,024 | `pack_documents(docs, 1024)` |
+| ELF | Rows stored tokenised with the T5 tokenizer are cut at 1,024 as they are, the right is padded with id 0, and the marks of valid positions become `attention_mask`. EOS remains if it is in the stored row (it is not added) | `truncate_and_pad(rows, 1024, pad_id=0)` |
 
 ### Why the collator is in `dlmkit.data`
 
@@ -44,7 +42,7 @@ Status: implemented (first released in 0.1.0; later additions are noted where th
 
 Since the loss is inside `forward`, transformers' `Trainer` can be used without subclassing, and the gradients are synchronised under distributed mechanisms such as DDP (which wrap `forward`).
 
-The loss normalisation contract is the usual one. Each `forward` returns the mean per target token of its batch. Gradient accumulation and distributed training (`Trainer`, Lightning, DDP) average these per-batch means with equal weights. When the batches have different numbers of target tokens, this is not one mean over all the target tokens of the optimisation step (`test_accumulated_micro_batches_average_their_means` pins the gradient for two micro-batches with 2 and 24 targets). The training utilities are in `dlmkit.training`, and every name is imported on first use (`import dlmkit.training` imports neither Lightning nor transformers).
+The loss normalisation contract is the usual one. Each `forward` returns the mean per target token of its batch. Gradient accumulation and distributed training (`Trainer`, Lightning, DDP) average these per-batch means with equal weights. When the batches have different numbers of target tokens, this is not one mean over all the target tokens of the optimisation step (`test_accumulated_micro_batches_average_their_means` pins the gradient for two micro-batches with 2 and 24 targets). The training utilities are in `dlmkit.training`, and every name is imported on first use (`import dlmkit.training` imports neither Lightning nor transformers). What is not verified for training (Lightning's FSDP and DeepSpeed, multi-GPU training, `push_to_hub`, bitsandbytes in CI) is listed under [Not verified](../validation.md#not-verified) in Validation.
 
 ### Batches and the collator
 
@@ -101,7 +99,3 @@ The PEFT API is used as it is: `get_peft_model(model, LoraConfig(target_modules=
 - With part of the model offloaded to the CPU and disk by `from_pretrained(..., device_map="auto", max_memory=..., offload_folder=...)`, the loss and the predictions match bit for bit. When `"auto"` splits ELF's backbone, accelerate warns about the parameters the backbone holds directly (the time, guidance and mode tokens) (the outputs are the same). The test checks ELF with an explicit device map.
 - torchao: loading with `TorchAoConfig(Int8WeightOnlyConfig())` makes the weights of the linear layers int8, and the loss differs little from float32 (the tests of the dependency group `torchao`).
 - bitsandbytes: 8-bit and 4-bit (nf4) loading and LoRA on 4 bits were checked by hand on a GPU (not run in CI; `docs/validation.md`). bitsandbytes layers hold their weights as integers and cast their inputs themselves. The network decides the input dtype of a layer from its weight's dtype, but uses float32 if the weight is not floating-point (`tests/models/test_quantized_layers.py`).
-
-### Not verified
-
-Lightning's FSDP and DeepSpeed, multi-GPU training, `push_to_hub`, bitsandbytes in CI.
