@@ -61,7 +61,10 @@ under ``records/failures/`` (never overwritten); a refusal by the
 registration checks is not a failure and writes none. A registered plan with
 a failure record is refused afterwards, nothing is rerun to obtain a number,
 and the summary reports the quantity as unavailable with the cause, even if
-a completed record also exists.
+a completed record also exists (a failed precision pair makes the main run's
+quantity unavailable). A written decision or summary is never regenerated,
+and a registered plan with a completed record is refused before anything
+runs, without a failure record.
 Results are never overwritten. Every record goes to the git-ignored
 outputs/sedd_zero_shot/ (``--output`` changes it); local paths are not
 written.
@@ -647,6 +650,10 @@ def evaluate_command(args: argparse.Namespace) -> None:
             f"{name} has a failure record: the quantity stays unavailable; keep "
             "the record, the maintainer decides"
         )
+    if not dry and (out / RECORDS.name / f"{name}.json").exists():
+        # Refused before anything runs, so a completed plan can never
+        # acquire a failure record by being invoked again.
+        raise RegistrationError(f"{name} has a completed record; it is not run again")
 
     def body() -> None:
         rows, data_record = _load_rows(out)
@@ -952,7 +959,15 @@ def summarize_command(args: argparse.Namespace) -> None:
     flag = CONFIG["rules"]["precision_flag"]
     target = CONFIG["targets"]["sedd"]["perplexity"]
     records: dict[str, dict[str, Any]] = {}
+    pair_failures = [
+        path
+        for plan in ("pair-fp32", "pair-bf16")
+        for path in failure_records(out, f"{prefix}{plan}")
+    ]
     for plan in ("control-gpt2", "pair-fp32", "pair-bf16", "primary", "objective"):
+        if plan == "primary" and pair_failures:
+            # Without its precision pair the main run has no decision behind it.
+            continue
         if failure_records(out, f"{prefix}{plan}"):
             # A plan that failed stays unavailable, even with a record.
             continue
@@ -1000,6 +1015,11 @@ def summarize_command(args: argparse.Namespace) -> None:
             row["precision"] = primary["precision"]["name"]
             row["precision_flag"] = row["relative_standard_error"] > flag
             summary["conditioned"] = row
+    elif pair_failures:
+        summary["conditioned"] = {
+            "available": False,
+            "failures": [json.loads(path.read_text()) for path in pair_failures],
+        }
     else:
         summary["conditioned"] = _unavailable(out, f"{prefix}primary")
     if "objective" in records:

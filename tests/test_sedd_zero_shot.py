@@ -479,3 +479,34 @@ def test_a_failure_record_overrides_a_completed_record(
     assert summary["objective"]["available"] is False
     assert summary["objective"]["failures"][0]["message"] == "x"
     assert summary["conditioned"]["rows"] == 2
+
+
+def test_a_completed_plan_is_not_run_again(run: ModuleType, tmp_path: Path) -> None:
+    path = tmp_path / run.RECORDS.name / "primary.json"
+    run._write(path, _scoring([[3.7]], calls=["a"]))
+    before = path.read_bytes()
+    with pytest.raises(run.RegistrationError, match="completed record"):
+        run.evaluate_command(_args(tmp_path, "primary"))
+    assert run.failure_records(tmp_path, "primary") == []
+    assert path.read_bytes() == before
+
+
+def test_a_failed_precision_pair_makes_the_main_quantity_unavailable(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    records = tmp_path / run.RECORDS.name
+    run._write(records / "pair-fp32.json", _scoring([[3.7, 3.8]], calls=["a"]))
+    run._write(
+        records / "primary.json", _scoring([[3.7, 3.8], [3.71, 3.8]], calls=["a"])
+    )
+
+    def body() -> None:
+        raise RuntimeError("out of memory")
+
+    with pytest.raises(RuntimeError):
+        run.run_plan(tmp_path, "pair-bf16", body)
+    run.summarize_command(argparse.Namespace(output=str(tmp_path), dry_run=False))
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    conditioned = summary["conditioned"]
+    assert conditioned["available"] is False
+    assert conditioned["failures"][0]["plan"] == "pair-bf16"
