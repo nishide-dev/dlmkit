@@ -6,10 +6,12 @@ A model is assembled from components (a forward process, a network, a
 parameterization, an objective), so that one component can be swapped in one
 line while the rest stays fixed. The library is built on the Hugging Face
 ecosystem: every part that holds weights is a transformers `PreTrainedModel`,
-so that saving, loading, the Hub, PEFT, quantization and `device_map` work as
-they do for any transformers model, and published diffusion language models
-load through the same entry point. DLMKit is in alpha: the API may still
-change in later 0.x releases.
+and published diffusion language models load through the same entry point.
+The composed model is a transformers `PreTrainedModel` and uses its saving
+and loading APIs and integrations, including PEFT, quantization and
+`device_map` where supported. See [Validation](validation.md) for what has
+been tested. DLMKit is in alpha: the API may still change in later 0.x
+releases.
 
 ## Installation
 

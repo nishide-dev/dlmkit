@@ -111,7 +111,7 @@ README_SECTIONS = [
     ("##", "Installation", "インストール"),
     ("##", "Quick start", "使い方の例"),
     ("##", "Documentation", "文書"),
-    ("##", "Status and roadmap", "現在の状態と今後"),
+    ("##", "Status and roadmap", "状態とロードマップ"),
     ("##", "Supported versions", "対応する版"),
     ("##", "Development", "開発"),
     ("##", "License", "ライセンス"),

@@ -2,59 +2,45 @@
 
 [日本語](docs/README-ja.md) · [Documentation](https://nishide-dev.github.io/dlmkit/)
 
-**Diffusion language models from swappable components, on the Hugging Face
-ecosystem.**
+**Diffusion language models from swappable components, on the Hugging Face ecosystem.**
 
 DLMKit is a PyTorch library for discrete (masked, uniform) and continuous
 (Gaussian, embedding-space) diffusion language models. A method is a
-composition of components (a forward process, a network, a parameterization
-and an objective) held in one transformers `PreTrainedModel`, so one
-component can be swapped in one line while the rest stays fixed, and saving,
-loading, the Hub, PEFT, quantization and `device_map` work as they do for any
-transformers model. It is for researchers who want to try a new method from
-training, and for anyone who wants to run, fine-tune or evaluate a published
-diffusion language model with explicit, reproducible sampling.
+composition of components, such as a forward process, a network and an
+objective, and one component can be swapped in one line while the rest stays
+fixed. The composed model is a transformers `PreTrainedModel` and uses its
+saving and loading APIs and integrations, including PEFT, quantization and
+`device_map` where supported. See [Validation](docs/validation.md) for what
+has been tested.
+DLMKit is for researchers who want to try a new method from training, and
+for anyone who wants to run, fine-tune or evaluate a published diffusion
+language model with reproducible sampling.
 
 ## Highlights
 
-- **One model, swappable components.** `DiffusionLanguageModel` holds the
-  components with one `config.json` and computes the loss inside `forward`;
-  `model.swap(...)` replaces one of them and the saved configuration follows.
-  Presets build MDLM, SEDD, ELF and block diffusion (BD3-LMs).
-  [Model structure](docs/concepts/model.md)
-- **Published models without remote code.** `from_pretrained` and
-  `load_published` read the publishers' safetensors into DLMKit's own ports
-  of their networks: LLaDA, Dream, DiffuCoder, Nemotron-Labs-Diffusion
-  (network only) and the BD3-LM checkpoints. `convert_checkpoint` reads the
-  published MDLM, SEDD and ELF weights.
+- **One model, swappable components.** One `config.json` describes the whole
+  method, and `model.swap(...)` replaces one component while the saved
+  configuration follows. [Model structure](docs/concepts/model.md)
+- **Published models without remote code.** LLaDA, Dream, DiffuCoder,
+  Nemotron-Labs-Diffusion, BD3-LMs, MDLM, SEDD and ELF weights are read into
+  DLMKit's own networks, without running the publisher's code.
   [Ports of published models](docs/models/index.md)
-- **Samplers outside the model.** Masked and interpolating ancestral
-  sampling, confidence unmasking, block diffusion, SEDD's analytic sampler,
-  Gaussian ancestral and probability-flow ODE sampling, ELF's, and the LLaDA
-  and Dream routines. Each takes an explicit `torch.Generator`;
-  `model.generate` hands the call to the preset's default, and a step form
-  shaped like a Diffusers scheduler gives the same tokens under a generic
-  loop. [Samplers](docs/concepts/samplers.md)
-- **Training with the tools you already use.** A plain PyTorch loop,
-  transformers' `Trainer` (no subclass) or the Lightning module
-  `DiffusionLanguageModule`, with per-step seeds, a moving average of the
-  weights, resumable training and evaluation on a schedule; LoRA through
-  PEFT. [Data and training](docs/concepts/data-and-training.md)
-- **Evaluation that records how each number was produced.** `evaluate`
-  stores the metrics with the sampler, the number of model calls, the seed,
-  the model and the library versions. Likelihood bounds for masked and block
-  diffusion, for a sampler's finite-step chain and for models that output a
-  score; generative perplexity with a pinned GPT-2 Large scorer; tasks such
-  as Sudoku, Countdown and HumanEval infilling.
+- **Samplers outside the model.** Each sampler owns its loop and draws every
+  random number from the generator it is given.
+  [Samplers](docs/concepts/samplers.md)
+- **Training with the tools you already use.** The loss is computed inside
+  `forward`, so a plain loop, transformers' `Trainer` or the Lightning module
+  trains the same model. [Data and training](docs/concepts/data-and-training.md)
+- **Evaluation that records how each number was produced.** Each result
+  keeps the conditions that produced it, such as the sampler, the seed and
+  the library versions, and the tasks include likelihood bounds.
   [Evaluation](docs/concepts/evaluation/index.md)
-- **Bridges to the ecosystem.** A DLMKit sampler as the scheduler of
-  Diffusers' `LLaDA2Pipeline`, Diffusers' text schedulers driving a DLMKit
-  model, and a model class for lm-evaluation-harness.
-  [Integrations](docs/concepts/integrations.md)
-- **Your own components.** Write a process, parameterization, objective or
-  sampler as a registered component, or a network as a transformers model,
-  and share a model that holds them, with their code, through transformers'
-  custom-code mechanism. [Try a new method from training](docs/guides/new-method.md)
+- **Bridges to the ecosystem.** A DLMKit sampler can act as the scheduler of
+  Diffusers' `LLaDA2Pipeline`, and lm-evaluation-harness can evaluate a
+  DLMKit model. [Integrations](docs/concepts/integrations.md)
+- **Your own components.** A new process, objective, sampler or network is
+  an ordinary class, and a model that holds it can be shared with its code.
+  [Try a new method from training](docs/guides/new-method.md)
 
 ## Installation
 
@@ -66,17 +52,14 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.7"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.7"
 ```
 
-The required dependencies are torch, transformers, safetensors and
-huggingface_hub. Optional features are extras, imported only when used:
-`accelerate` (transformers' `Trainer`, `device_map`), `lightning`, `peft`,
-`datasets`, `diffusers` and `lm-eval`. See
-[Installation](docs/index.md#installation) for what each one enables.
+Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,
+`diffusers` and `lm-eval`. [Installation](docs/index.md#installation) says
+what each one enables.
 
 ## Quick start
 
-A tiny MDLM model, built from a preset with one component swapped, trained
-for one step and sampled from. It runs on the CPU in seconds and downloads
-nothing.
+A tiny MDLM model: built from a preset, one component swapped, one training
+step, one sample. It runs on the CPU in seconds and downloads nothing.
 
 ```python
 import torch
@@ -112,8 +95,8 @@ out = model.generate(
 print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 ```
 
-A published model is read by name at a pinned revision. This downloads the
-weights (about 16 GB for LLaDA-8B-Instruct in bfloat16):
+A published model is read by name at a pinned revision, which downloads
+about 16 GB of weights for LLaDA-8B-Instruct in bfloat16:
 
 ```python downloads
 import torch
@@ -126,20 +109,17 @@ model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
 print(model.checkpoint_origin)  # the commit read, and whether it is verified
 ```
 
-[LLaDA and Dream](docs/models/llada-and-dream.md#generation) continues this
-example with the tokenizer, the chat template and generation.
+[LLaDA and Dream](docs/models/llada-and-dream.md#generation) continues it up to generation.
 
 ## Documentation
 
-The documentation is published at https://nishide-dev.github.io/dlmkit/;
-the same pages are under [docs/](docs/index.md).
+The documentation is published at https://nishide-dev.github.io/dlmkit/,
+and the same pages are under [docs/](docs/index.md).
 
 | Topic | Where |
 |---|---|
 | Installation, supported versions and a first example | [Get started](docs/index.md) |
-| Trying a new method: write a component, train, evaluate, share | [Try a new method from training](docs/guides/new-method.md) |
-| Conditioning on an input besides the tokens | [Train a conditional method](docs/guides/conditioning.md) |
-| Changing one component and comparing variants fairly | [Swap one component](docs/guides/swap-a-component.md) |
+| Guides: a new method from training, conditioning, swapping one component | [New method](docs/guides/new-method.md), [Conditioning](docs/guides/conditioning.md), [Swap one component](docs/guides/swap-a-component.md) |
 | The design and its reasons | [Concepts](docs/concepts/index.md) |
 | Published models and loading their weights | [Models](docs/models/index.md), [Loading weights](docs/models/loading.md) |
 | Tasks, likelihood bounds and records | [Evaluation](docs/concepts/evaluation/index.md) |
@@ -149,41 +129,34 @@ the same pages are under [docs/](docs/index.md).
 
 ## Status and roadmap
 
-DLMKit is alpha software. The current release is 0.2.7
+DLMKit is alpha software: the current release is 0.2.7
 ([release notes](docs/releases/v0.2.7.md)), and the API may still change in
-later 0.x releases. "Validated" in these documents means compared with a
-recorded reference or with a publisher's network or routine under stated
-conditions. CI checks on the CPU that the components, networks and samplers
-reproduce recorded reference outputs on tiny models; for most of the
-published checkpoints, the ports were compared with the publishers' networks
-(and, for LLaDA and Dream, their generation routines) in local runs with the
-published weights. [Validation](docs/validation.md) lists each comparison,
-which checkpoints it covers, and what is not verified.
+later 0.x releases. [Validation](docs/validation.md) states what was compared
+with what and what is not verified.
 
 Planned directions:
 
 - Block decoding with a cached clean prefix, which the
   Nemotron-Labs-Diffusion generation routine needs.
-- Public building blocks for structured methods written by users, such as
-  two-stream states and methods without a diffusion time.
+- Exploring public building blocks for user-written structured methods,
+  including how to represent two-stream states and methods without a
+  diffusion time.
 - An option to weight the training loss by tokens across batches, under
   consideration.
 - Opening the repository to the public.
 
 ## Supported versions
 
-Python 3.11 or later, torch 2.7 or later and transformers 5.18.0 or later;
-the extras' lower bounds and what CI checks are in
-[Supported versions](docs/index.md#supported-versions).
+Python 3.11+, torch 2.7+ and transformers 5.18.0+. The extras' lower bounds
+and what CI checks are in [Supported versions](docs/index.md#supported-versions).
 
 ## Development
 
-Contributions start from [Development](docs/development.md): setting up the
-repository with uv, the checks run before each commit, the tests (including
-the documentation's examples) and building the documentation site.
+[Development](docs/development.md) covers the setup with uv, the checks
+before each commit, the tests and building the documentation site.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). The weights DLMKit can read have their
-own licences (DiffuCoder's are for non-commercial research only); see
+Apache-2.0 ([LICENSE](LICENSE)). The weights DLMKit can read have their own
+licences, and DiffuCoder's are for non-commercial research only; see
 [Licensing](docs/licensing.md).
