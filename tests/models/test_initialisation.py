@@ -6,8 +6,10 @@ read from an empty state dict, so that every weight is missing and comes
 from the rules called at loading, must equal the model built directly with
 the same draws; and a model built on the meta device and initialised with
 ``init_weights`` must have the buffers of one built directly. These tests
-apply the same two comparisons, exactly, to DLMKit's networks,
-representations and composed models with tiny configurations.
+apply the same two kinds of comparison to DLMKit's networks,
+representations and composed models with tiny configurations, with the
+attention and feed-forward values of ELF's encoder excluded from the weight
+comparison as described below.
 """
 
 import copy
@@ -77,104 +79,118 @@ def _nemotron() -> NemotronDiffusionConfig:
 
 
 # The ELF encoder is transformers' T5EncoderModel nested inside a DLMKit
-# model. Its rules for T5Attention and the T5 feed-forward modules are
-# written on those parent modules, which have no parameters of their own.
-# transformers 5.26 runs them when the nested model initialises itself at
-# construction, but at loading it initialises the whole tree with the outer
-# model's setting for code defined outside the transformers package, which
-# skips a module without parameters or buffers of its own: the missing
-# encoder weights are then written by the generic rule of their own layers,
-# with another spread. The encoder is meant to hold weights read from T5 (a
-# random one is refused by ``encode`` unless ``allow_random_encoder``), so
-# its values are left out of the comparison; its keys are still compared.
-_T5_ENCODER = "encoder."
+# model. Its rules for the weights of T5Attention and of the T5 feed-forward
+# module are written on those parent modules, which have no parameters of
+# their own. transformers 5.26 runs them when the nested model initialises
+# itself at construction, but at loading it initialises the whole tree with
+# the outer model's setting for code defined outside the transformers
+# package, which skips a module without parameters or buffers of its own:
+# these missing weights are then written by the generic rule of their own
+# layers instead. The encoder is meant to hold weights read from
+# T5 (a random one is refused by ``encode`` unless ``allow_random_encoder``),
+# so exactly these values, named below for the tiny T5 of two blocks, are left
+# out of the comparison; the encoder's other values (the shared embedding,
+# the layer norms) and every key are still compared.
+_T5_RULES_ON_PARENTS = tuple(
+    f"encoder.encoder.block.{block}.layer.{name}.weight"
+    for block in range(2)
+    for name in (
+        *(f"0.SelfAttention.{projection}" for projection in "qkvo"),
+        *(("0.SelfAttention.relative_attention_bias",) if block == 0 else ()),
+        "1.DenseReluDense.wi",
+        "1.DenseReluDense.wo",
+    )
+)
 
 MODELS: dict[
-    str, tuple[type[PreTrainedModel], Callable[[], PreTrainedConfig], str | None]
+    str,
+    tuple[type[PreTrainedModel], Callable[[], PreTrainedConfig], tuple[str, ...]],
 ] = {
     "ddit": (
         DDiTModel,
         lambda: DDiTConfig(vocab_size=VOCAB, cond_dim=16, **SIZES),
-        None,
+        (),
     ),
     "ddit_time": (
         DDiTModel,
         lambda: DDiTConfig(
             vocab_size=VOCAB, cond_dim=16, time_conditioning=True, **SIZES
         ),
-        None,
+        (),
     ),
     "ddit_continuous": (
         DDiTModel,
         lambda: DDiTConfig(
             embedding_dim=8, cond_dim=16, time_conditioning=True, **SIZES
         ),
-        None,
+        (),
     ),
     "transformer": (
         TransformerModel,
         lambda: TransformerConfig(vocab_size=VOCAB, **SIZES),
-        None,
+        (),
     ),
     "transformer_continuous": (
         TransformerModel,
         lambda: TransformerConfig(embedding_dim=8, **SIZES),
-        None,
+        (),
     ),
     "elf_network": (
         ELFModel,
         lambda: ELFConfig(
             embedding_dim=8, max_position_embeddings=16, bottleneck_dim=4, **SIZES
         ),
-        None,
+        (),
     ),
-    "llada": (LLaDAModel, _llada, None),
-    "dream": (DreamModel, _dream, None),
-    "nemotron_diffusion": (NemotronDiffusionModel, _nemotron, None),
+    "llada": (LLaDAModel, _llada, ()),
+    "dream": (DreamModel, _dream, ()),
+    "nemotron_diffusion": (NemotronDiffusionModel, _nemotron, ()),
     "embedding_representation": (
         EmbeddingRepresentation,
         lambda: EmbeddingRepresentationConfig(VOCAB, 8),
-        None,
+        (),
     ),
     "elf_representation": (
         ELFRepresentation,
         lambda: ELFRepresentationConfig(
             encoder=TINY_T5, vocab_size=60, allow_random_encoder=True
         ),
-        _T5_ENCODER,
+        _T5_RULES_ON_PARENTS,
     ),
     **{
         f"model_{name}": (
             DiffusionLanguageModel,
             build,
-            "representation." + _T5_ENCODER if name == "elf" else None,
+            tuple(f"representation.{key}" for key in _T5_RULES_ON_PARENTS)
+            if name == "elf"
+            else (),
         )
         for name, build in CASES.items()
     },
     "model_llada": (
         DiffusionLanguageModel,
         lambda: llada_config(network=_llada()),
-        None,
+        (),
     ),
     "model_dream": (
         DiffusionLanguageModel,
         lambda: dream_config(network=_dream()),
-        None,
+        (),
     ),
     "model_diffucoder": (
         DiffusionLanguageModel,
         lambda: diffucoder_config(network=_dream()),
-        None,
+        (),
     ),
     "model_nemotron_diffusion": (
         DiffusionLanguageModel,
         lambda: nemotron_diffusion_config(network=_nemotron()),
-        None,
+        (),
     ),
     "model_bd3lm": (
         DiffusionLanguageModel,
         lambda: bd3lm_config(vocab_size=VOCAB, cond_dim=16, **SIZES),
-        None,
+        (),
     ),
 }
 
@@ -193,14 +209,19 @@ def same_draws_per_module(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _differing(
-    built: Mapping[str, Tensor], other: Mapping[str, Tensor], excluded: str | None
+    built: Mapping[str, Tensor],
+    other: Mapping[str, Tensor],
+    excluded: tuple[str, ...] = (),
 ) -> list[str]:
     assert sorted(built) == sorted(other)
+    # Every excluded name must exist, so that a renamed one cannot silently
+    # empty the exclusion or leave it naming nothing.
+    assert set(excluded) <= set(built)
     return sorted(
         name
         for name, value in built.items()
-        if not (excluded and name.startswith(excluded))
-        and not torch.equal(value, other[name])
+        if name not in excluded
+        and (value.dtype != other[name].dtype or not torch.equal(value, other[name]))
     )
 
 
@@ -220,6 +241,11 @@ def test_weights_missing_from_an_empty_checkpoint_are_initialised_as_at_construc
         if tensor.device.type == "meta"
     ]
     assert on_meta == []
+    # Each excluded weight belongs to a layer whose rule T5 writes on a
+    # parent without parameters of its own (attention or feed-forward).
+    for key in excluded:
+        parent = built.get_submodule(key.rsplit(".", 2)[0])
+        assert type(parent).__name__ in {"T5Attention", "T5DenseActDense"}, key
     assert _differing(built.state_dict(), loaded.state_dict(), excluded) == []
 
 
@@ -239,9 +265,7 @@ def test_init_weights_on_the_meta_device_gives_the_buffers_of_construction(
     materialised.to_empty(device="cpu")
     materialised.init_weights()
     assert (
-        _differing(
-            dict(built.named_buffers()), dict(materialised.named_buffers()), None
-        )
+        _differing(dict(built.named_buffers()), dict(materialised.named_buffers()))
         == []
     )
 
@@ -263,11 +287,11 @@ def _uninitialised_memory_as_nan() -> Generator[None]:
 
 
 def test_an_empty_checkpoint_gives_the_elf_encoder_another_spread() -> None:
-    # What the comparison above leaves out for the ELF encoder: its weights
-    # are written (no uninitialised memory), but a query projection follows
-    # T5's rule, N(0, (d_model * d_kv)^-1), only when built; read from an
-    # empty state dict it follows the generic rule of linear layers, whose
-    # standard deviation is the T5 configuration's initializer_factor (1.0).
+    # What the comparison above leaves out for the ELF encoder: no
+    # floating-point value is left as uninitialised memory, but a query
+    # projection follows T5's rule, N(0, (d_model * d_kv)^-1), only when
+    # built; read from an empty state dict it has the spread of the generic
+    # rule of linear layers, the T5 configuration's initializer_factor (1.0).
     config = ELFRepresentationConfig(
         encoder=TINY_T5, vocab_size=60, allow_random_encoder=True
     )

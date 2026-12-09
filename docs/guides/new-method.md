@@ -710,7 +710,8 @@ module that registers it (not on a parent without parameters of its own,
 whose rule is not called); write a non-persistent buffer there too. The same
 page shows an example, says what was checked, and describes the two
 comparisons of transformers' common model tests, which the built-in models
-pass (apart from the values of ELF's nested T5 encoder) and which can be run
+pass (apart from the attention and feed-forward weights of ELF's nested T5
+encoder) and which can be run
 on your network.
 To change the network of an existing model, build a new model from a configuration with the new
 `network`; `swap` does not take one.
