@@ -507,9 +507,11 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             # A subclass reads its configuration with its own config_class,
             # as transformers does, so that model_type is a DLMKit checkpoint
             # too.
-            own = {DiffusionLanguageModelConfig.model_type}
+            # A tuple: membership by equality, so that a model_type that is not
+            # a string (a list, an object) is simply of no format.
+            own: tuple[str, ...] = (DiffusionLanguageModelConfig.model_type,)
             if cls.config_class is not None:
-                own.add(cls.config_class.model_type)
+                own += (cls.config_class.model_type,)
             load = plan(pretrained_model_name_or_path, kwargs, preset, own)
         elif preset is not None:
             raise TypeError("preset needs a checkpoint to read")
