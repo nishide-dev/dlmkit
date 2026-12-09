@@ -29,7 +29,10 @@ class ShuffledBatches:
     The state (:meth:`state_dict`) is the epoch and the number of batches of
     it already read. A new instance over the same dataset with the same
     ``batch_size``, ``seed`` and ``drop_last``, given that state, continues
-    with the batches the first would have read next. Lightning saves and
+    with the batches the first would have read next, provided that reading
+    an example and ``collate_fn`` give the same result again: the state
+    holds nothing of the dataset or the collator. A batch whose reading or
+    collation raised is not counted as read. Lightning saves and
     restores the state of a training loader that has ``state_dict`` and
     ``load_state_dict`` in its checkpoints, so pass the instance itself to
     ``Trainer.fit`` as the training loader for a resumed run to read the
@@ -88,8 +91,11 @@ class ShuffledBatches:
         while self.position < len(self):
             start = self.position * self.batch_size
             examples = [self.dataset[i] for i in order[start : start + self.batch_size]]
+            batch = self.collate_fn(examples)
+            # Counted as read only once it is made, so a batch whose reading
+            # or collation raised is read again.
             self.position += 1
-            yield self.collate_fn(examples)
+            yield batch
         self.epoch += 1
         self.position = 0
 

@@ -132,3 +132,27 @@ def test_the_state_is_the_epoch_and_the_position() -> None:
 def test_a_batch_size_below_one_is_refused(batch_size: int) -> None:
     with pytest.raises(ValueError, match="batch_size"):
         ShuffledBatches(_rows(4), batch_size, seed=0)
+
+
+def test_a_batch_whose_collation_raised_is_not_counted_as_read() -> None:
+    # A retry, or a state saved after the failure, reads that batch again.
+    expected = _epochs(ShuffledBatches(_rows(6), 2, seed=0), 1)[0]
+    calls = 0
+
+    def collate(rows: list[torch.Tensor]) -> torch.Tensor:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("collation failed")
+        return torch.stack(rows)
+
+    loader = ShuffledBatches(_rows(6), 2, seed=0, collate_fn=collate)
+    batches = iter(loader)
+    assert _ids(next(batches)) == expected[0]
+    with pytest.raises(RuntimeError, match="collation failed"):
+        next(batches)
+    assert loader.state_dict() == {"epoch": 0, "position": 1}
+    restored = ShuffledBatches(_rows(6), 2, seed=0)
+    restored.load_state_dict(loader.state_dict())
+    assert [_ids(batch) for batch in restored] == expected[1:]
+    assert [_ids(batch) for batch in loader] == expected[1:]
