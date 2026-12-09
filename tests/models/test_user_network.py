@@ -553,8 +553,9 @@ def test_a_parent_rule_writes_a_missing_child_weight_only_when_it_is_called(
 ) -> None:
     # At loading, transformers (5.26, for a network defined outside its
     # package) calls a module's rule unless every parameter and buffer
-    # registered directly on that module was read. The child's weight is
-    # missing in both cases; the parent's own parameter only in the first.
+    # registered directly on that module is marked as initialised (a loaded
+    # tensor is). The child's weight is missing in both cases; the parent's
+    # own parameter only in the first.
     # Its rule is then called and writes the child's weight; otherwise it is
     # not called, and the child's weight is left as allocated (NaN here).
     network = ParentRule(ResetRulesConfig())
@@ -620,7 +621,62 @@ class ContainerRule(DiffusionNetwork):
 
 def test_the_rule_of_a_module_without_parameters_of_its_own_is_not_called() -> None:
     # transformers (5.26, for a network defined outside its package) skips a
-    # module whose own parameters and buffers are all marked as read, which is
+    # module whose own parameters and buffers are all marked as initialised, which is
     # vacuously true of a module that has none, also at construction.
     network = ContainerRule(ResetRulesConfig())
     assert not network.container.child.weight.any()
+
+
+class BufferHolder(nn.Module):
+    """A module whose only tensor of its own is a non-persistent buffer,
+    which its reset rule writes."""
+
+    table: Tensor
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.register_buffer("table", torch.zeros(width), persistent=False)
+
+    def reset_parameters(self) -> None:
+        nn.init.constant_(self.table, RULE_VALUE)
+
+
+class BufferRule(DiffusionNetwork):
+    """A network around one ``BufferHolder``."""
+
+    config_class = ResetRulesConfig
+    capabilities = ()
+
+    def __init__(self, config: ResetRulesConfig) -> None:
+        super().__init__(config)
+        self.vocab_size = config.vocab_size
+        self.embed = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.holder = BufferHolder(config.hidden_size)
+        self.post_init()
+
+    def forward(
+        self,
+        input_ids: Tensor | None = None,
+        timestep: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        **kwargs: Any,
+    ) -> NetworkOutput:
+        assert input_ids is not None
+        return NetworkOutput(logits=self.embed(input_ids) * self.holder.table)
+
+
+def test_a_module_with_only_a_non_persistent_buffer_has_its_rule_called(
+    tmp_path: Path,
+) -> None:
+    # A non-persistent buffer is never read from a checkpoint, so it counts as
+    # not initialised: the module's rule runs at construction and also when
+    # the checkpoint holds every weight.
+    network = BufferRule(ResetRulesConfig())
+    assert bool((network.holder.table == RULE_VALUE).all())
+    network.save_pretrained(tmp_path)
+    assert "holder.table" not in load_file(tmp_path / "model.safetensors")
+    with _filled_uninitialised_memory():
+        reloaded = BufferRule.from_pretrained(tmp_path)
+    assert isinstance(reloaded, BufferRule)
+    assert bool((reloaded.holder.table == RULE_VALUE).all())
+    assert torch.equal(reloaded.embed.weight, network.embed.weight)
