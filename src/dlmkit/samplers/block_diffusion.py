@@ -77,7 +77,8 @@ class BlockDiffusionSampler(Sampler):
     calls, so a call processes ``hi`` positions.
 
     With ``use_cache=True`` (Sec. 3.2 of the paper describes a key-value
-    cache), the calls and their states are the same, and each passes a
+    cache), the run follows the same call plan as the run without the cache
+    as far as both run, and each call passes a
     transformers ``DynamicCache``, created for the run and dropped at its
     end, to ``model.predict(state, cache=..., commit_until=lo)``. The first
     call of a block computes the previous block (now clean, at time 0) and
@@ -85,8 +86,10 @@ class BlockDiffusionSampler(Sampler):
     the fully fixed prompt blocks before the first call, which is not made
     for them, are kept by that call); every other call computes only the
     current block. There is no call that only writes the cache: the last
-    block's keys and values are never written. So the plan of calls, and
-    ``nfe``, are those of the run without the cache. The prediction of each
+    block's keys and values are never written. So the plan of calls is that
+    of the run without the cache; with the end-of-sequence rule, the two runs
+    are not guaranteed to stop on the same call, because rounding
+    differences can change a sampled EOS. The prediction of each
     call is, within rounding, the uncached prediction of the same state (the
     model's ``predict`` gives the conditions); the tokens of a cached and an
     uncached run are not promised to be equal, since a small numerical

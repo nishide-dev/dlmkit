@@ -62,7 +62,7 @@ Dream with `shift_logits` (its published configuration) and the Dream and Nemotr
 
 ## The cache of a clean prefix
 
-Status: implemented (unreleased): the call through `predict` with the DDiT network without time conditioning with the Nemotron-Labs-Diffusion and Dream ports (under the rotary embeddings `"default"` and `"yarn"`; Dream without `shift_logits`) and with the LLaDA port, and `BlockDiffusionSampler(use_cache=True)`. The step form does not take it yet.
+Status: implemented (since 0.2.9): the call through `predict` with the DDiT network without time conditioning with the Nemotron-Labs-Diffusion and Dream ports (under the rotary embeddings `"default"` and `"yarn"`; Dream without `shift_logits`) and with the LLaDA port, and `BlockDiffusionSampler(use_cache=True)`. The step form does not take it yet.
 
 A sampler that predicts after a clean prefix (block diffusion) can keep the prefix's keys and values between calls instead of computing them again. DLMKit uses transformers' `DynamicCache` as it is, passed to `predict` by keyword; there is no DLMKit cache type, and the model holds no cache.
 
