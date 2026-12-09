@@ -485,7 +485,7 @@ def check_padding(sampler: object, canvas: Canvas) -> None:
         )
 
 
-def check_end_of_sequence(owner: object, model: SamplingModel) -> None:
+def _check_end_of_sequence(owner: object, model: SamplingModel) -> None:
     """Check the end-of-sequence settings of a sampler or a step form
     (``eos_token_id`` and ``pad_token_id``), before any model call.
 
@@ -535,7 +535,7 @@ def check_end_of_sequence(owner: object, model: SamplingModel) -> None:
         )
 
 
-def check_prefix_canvas(owner: object, canvas: Canvas) -> None:
+def _check_prefix_canvas(owner: object, canvas: Canvas) -> None:
     """Refuse, for a sampler with the end-of-sequence rule, a canvas with a
     fixed position after a generated one in some row (fixed-position
     infilling): the output is cut at each row's end, which would drop the
@@ -558,7 +558,7 @@ def check_prefix_canvas(owner: object, canvas: Canvas) -> None:
         )
 
 
-def pad_after(tokens: Tensor, lengths: Tensor, pad_token_id: int) -> Tensor:
+def _pad_after(tokens: Tensor, lengths: Tensor, pad_token_id: int) -> Tensor:
     """A copy of ``tokens`` (``[B, L]``) with ``pad_token_id`` from each
     row's end ``lengths`` (``[B]``) on."""
     positions = torch.arange(tokens.shape[1], device=tokens.device)[None, :]

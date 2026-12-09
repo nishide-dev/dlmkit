@@ -578,18 +578,20 @@ def evaluate(
             record(indices, task.score_with_model(model, batch, generator=generator))
     else:
         assert sampler is not None
-        takes_lengths = _takes_lengths(task)
-        if getattr(sampler, "variable_length", False) and not takes_lengths:
+        # The task's signature is read only when lengths are involved, so
+        # that a fixed-length run does exactly what it did before.
+        variable = bool(getattr(sampler, "variable_length", False))
+        if variable and not _takes_lengths(task):
             raise ValueError(
                 f"{type(sampler).__name__} ends rows at different lengths "
                 f"(variable_length), but the task {label}'s score does not take "
                 "lengths and would read past each row's end; give the task a "
                 "score(examples, tokens, *, lengths=None)"
             )
-        if getattr(sampler, "variable_length", False):
+        if variable:
             from dlmkit.evaluation.tasks.prompted import (
                 PromptedTask,
-                check_answer_text,
+                _check_answer_text,
             )
 
             # The prompted form's own score reads each answer through
@@ -600,7 +602,7 @@ def evaluate(
                 isinstance(task, PromptedTask)
                 and getattr(task.score, "__func__", None) is PromptedTask.score
             ):
-                check_answer_text(task)
+                _check_answer_text(task)
         requests = [task.request(example) for example in examples]
         # Padding by the runner needs a sampler that declares padding support;
         # for any other, requests of different lengths are generated apart.
@@ -617,7 +619,7 @@ def evaluate(
             nfe_per_batch.append(None if nfe is None else int(nfe))
             found = getattr(output, "lengths", None)
             ended = None if found is None else found.detach().to("cpu").long()
-            if ended is not None and not takes_lengths:
+            if ended is not None and not _takes_lengths(task):
                 raise ValueError(
                     f"{type(sampler).__name__} returned lengths without declaring "
                     f"variable_length, and the task {label}'s score does not take "

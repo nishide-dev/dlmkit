@@ -29,14 +29,14 @@ from dlmkit.samplers.base import (
     Canvas,
     SamplerOutput,
     SamplingModel,
-    check_end_of_sequence,
+    _check_end_of_sequence,
+    _check_prefix_canvas,
+    _pad_after,
     check_generator,
     check_length,
     check_padding,
-    check_prefix_canvas,
     check_prompt,
     make_canvas,
-    pad_after,
     predicted,
     representation_dim,
     sampling_device,
@@ -309,7 +309,7 @@ class StepSampler:
                 f"{type(scheduler).__name__} sets eos_token_id but has no callable "
                 "row_ends(sample); the loop reads where rows end from it"
             )
-        check_end_of_sequence(scheduler, model)
+        _check_end_of_sequence(scheduler, model)
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """Check that the loop can fill ``canvas`` for ``model``, without
@@ -336,7 +336,7 @@ class StepSampler:
         if "num_positions" in inspect.signature(scheduler.set_timesteps).parameters:
             canvas.num_free()
         if self.variable_length:
-            check_prefix_canvas(self, canvas)
+            _check_prefix_canvas(self, canvas)
         check = getattr(scheduler, "check_canvas", None)
         if callable(check):
             options: dict[str, Any] = {}
@@ -480,19 +480,19 @@ class StepSampler:
             # a reading of the prior with the prompt.
             _, lengths = ends or _row_ends(scheduler, row_ends, x, canvas)
             pad = getattr(scheduler, "pad_token_id", None)
-            assert pad is not None  # checked by check_end_of_sequence
+            assert pad is not None  # checked by _check_end_of_sequence
             num_masked = None
             if remaining is not None:
                 num_masked = _masks_before(model, canvas, x, lengths)
             if decode is None:
                 return SamplerOutput(
-                    tokens=pad_after(x, lengths, int(pad)),
+                    tokens=_pad_after(x, lengths, int(pad)),
                     nfe=nfe,
                     num_masked=num_masked,
                     lengths=lengths,
                 )
             return SamplerOutput(
-                tokens=pad_after(canvas.place(decode(x)), lengths, int(pad)),
+                tokens=_pad_after(canvas.place(decode(x)), lengths, int(pad)),
                 nfe=nfe,
                 final_state=x,
                 num_masked=num_masked,

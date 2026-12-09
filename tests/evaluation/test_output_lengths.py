@@ -489,3 +489,35 @@ def test_a_task_with_its_own_score_is_not_refused_before_generating() -> None:
     result = _prompted_run(_prompt_task(OwnScoreCountdown), sampler)
     assert len(sampler.calls) == 1
     assert result.per_example == [{"rows": 1.0}]
+
+
+@pytest.mark.parametrize("length", [None, 3, 2])
+def test_answer_text_of_a_row_shorter_than_gen_length(length: int | None) -> None:
+    # A row shorter than gen_length: without a length the last gen_length
+    # tokens (the whole row), with one the row up to its end.
+    task = CountdownPrompted(
+        [([30, 100, 93], 23)], tokenizer=CharTokenizer(), gen_length=5
+    )
+    tokens = torch.tensor([65, 66, 67])
+    expected = {None: "ABC", 3: "ABC", 2: "AB"}[length]
+    assert task.answer_text(tokens, length) == expected
+    if length is None:
+        assert task.answer_text(tokens) == "ABC"
+
+
+def test_a_fixed_length_run_does_not_read_the_tasks_signature() -> None:
+    # A score whose signature cannot be read still runs with a fixed-length
+    # sampler, as before variable-length output.
+    task = RecordingTask(ITEMS)
+
+    class Unreadable:
+        __signature__ = "not a signature"
+
+        def __call__(self, *args: Any, **kwargs: Any) -> TaskScores:
+            return RecordingTask.score(task, *args, **kwargs)
+
+    task.score = Unreadable()
+    with pytest.raises(TypeError):
+        inspect.signature(task.score)
+    result = _run(task, FixedSampler())
+    assert result.lengths is None

@@ -47,7 +47,7 @@ def _takes_length(answer_text: Any) -> bool:
     return True
 
 
-def check_answer_text(task: "PromptedTask") -> None:
+def _check_answer_text(task: "PromptedTask") -> None:
     """Refuse a prompted task whose ``answer_text`` takes no length, for
     rows that end at different lengths.
 
@@ -136,11 +136,12 @@ class PromptedTask(GenerationTask):
         """The text of one generated sequence's free positions (its last
         ``gen_length`` tokens), up to ``length`` (the sequence's end, in its
         own coordinates) when given."""
-        start = tokens.shape[-1] - self.gen_length
-        end = tokens.shape[-1] if length is None else int(length)
-        return self.tokenizer.decode(
-            tokens[start:end].tolist(), skip_special_tokens=False
-        )
+        if length is None:
+            span = tokens[-self.gen_length :]
+        else:
+            start = max(0, tokens.shape[-1] - self.gen_length)
+            span = tokens[start : int(length)]
+        return self.tokenizer.decode(span.tolist(), skip_special_tokens=False)
 
     @abstractmethod
     def score_answer(self, example: Mapping[str, Any], answer: str) -> dict[str, float]:
@@ -178,7 +179,7 @@ class PromptedTask(GenerationTask):
                     for example, sequence in zip(examples, tokens, strict=True)
                 ]
             )
-        check_answer_text(self)
+        _check_answer_text(self)
         return TaskScores(
             per_example=[
                 self.score_answer(example, self.answer_text(sequence, int(end)))
