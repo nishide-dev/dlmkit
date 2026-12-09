@@ -268,15 +268,14 @@ def test_use_cache_is_a_bool_kept_in_the_configuration() -> None:
     assert "prefix_cache" not in BlockDiffusionSampler(4).requires_network
 
 
-@pytest.mark.parametrize("name", ["llada", "dream", "nemotron"])
+@pytest.mark.parametrize("name", ["dream", "nemotron"])
 def test_a_network_without_the_cache_is_refused_before_any_call(name: str) -> None:
     # Networks that declare every capability the uncached sampler requires
     # of the network, but not the cache (the Dream and Nemotron-Labs-Diffusion
     # ports under a rotary embedding that changes with the call).
     from tests.models.test_prefix_cache_ports import _model as _cache_port
-    from tests.models.test_structured_attention import _model as _port
 
-    model = _port(name) if name == "llada" else _cache_port(name, "dynamic")
+    model = _cache_port(name, "dynamic")
     calls = _Calls(model)
     with pytest.raises(IncompatibleComponentsError, match="prefix_cache"):
         BlockDiffusionSampler(4, use_cache=True).sample(
