@@ -132,6 +132,8 @@ Both regions are checked: with `p < c`, checking only region B would miss a row 
 - While the cache lives, do not change the weights, buffers, adapters (enabling, disabling, switching, merging), hooks, the configuration, the training mode, the dtype or the autocast state, and do not take gradients. The built-in samplers run in evaluation mode without gradients, and create and drop their cache within one `sample` call.
 - Do not write into the cache directly, and do not share one cache between calls that run at the same time.
 - Declare `"prefix_cache"` and `"positionwise"` only when they hold (below); a wrong declaration is not detected.
+- The Nemotron-Labs-Diffusion and Dream ports decide their declaration from the kind of rotary embedding alone (and, for Dream, `shift_logits`). Other options of the transformers backbone (sliding-window settings, layer types) have not been validated with the cache.
+- The cache assumes evaluation mode (no dropout), as the built-in samplers run.
 
 transformers does not check that a cache matches the inputs either; DLMKit checks what the state and the cache's shape show, and no more.
 
