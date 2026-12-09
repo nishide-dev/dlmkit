@@ -14,10 +14,15 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.2.7
-([release notes](docs/releases/v0.2.7.md)), which adds a training batch
+Alpha. The current release is 0.2.8
+([release notes](docs/releases/v0.2.8.md)), which passes extra training
+inputs of the composed model (such as a class label) to the objective, with a
+guide to training a conditional method, documents sharing a model that holds
+your own components with transformers' custom-code mechanism, and refuses at
+assembly a process that declares an unknown capability; 0.2.7
+([release notes](docs/releases/v0.2.7.md)) added a training batch
 loader whose position is saved and restored (`dlmkit.data.ShuffledBatches`,
-for exactly resumed Lightning runs), and refuses a diffusion time that is not
+for exactly resumed Lightning runs), and refused a diffusion time that is not
 a tensor with a `TypeError`; 0.2.6
 ([release notes](docs/releases/v0.2.6.md)) added a likelihood bound of
 the continuous-time chain of a model that outputs a score
@@ -168,12 +173,12 @@ ports of published models in [docs/models/](docs/models/index.md).
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.2.7` (or another tag or
+from the Git repository, at a release tag such as `v0.2.8` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.7"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.7"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.8"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.8"
 ```
 
 The required dependencies are torch, transformers, safetensors and
