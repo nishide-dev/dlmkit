@@ -3,11 +3,12 @@ recording the conditions that produced its numbers."""
 
 import hashlib
 import importlib.metadata
+import inspect
 import json
 import platform
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import torch
 from torch import Tensor
@@ -100,7 +101,17 @@ class EvaluationResult:
             - ``batch_size``, ``num_examples`` and ``environment`` (the
               versions of Python, DLMKit, torch and transformers).
         tokens: The generated sequences, one list of token ids per example,
-            when the run kept them (``keep_tokens=True``).
+            when the run kept them (``keep_tokens=True``). Each has its
+            request's own width (without the runner's padding); with
+            ``lengths``, the positions from an example's length on hold the
+            sampler's padding.
+        lengths: When the sampler returned ``SamplerOutput.lengths`` (a
+            sampler with an end-of-sequence rule), where each example's
+            output ends, one per example, in the coordinates of ``tokens``
+            (the request's canvas, without the runner's padding); kept
+            whatever ``keep_tokens`` is. An example of a batch for which the
+            sampler returned none has its request's full width. ``None``
+            when no batch returned lengths.
     """
 
     task: str
@@ -108,23 +119,28 @@ class EvaluationResult:
     per_example: list[dict[str, float]]
     conditions: dict[str, Any]
     tokens: list[list[int]] | None = field(default=None)
+    lengths: list[int] | None = field(default=None)
 
     def to_dict(self) -> dict[str, Any]:
         """The record as JSON values (``to_json_value``: non-finite numbers
-        become strings, tensors and NumPy scalars their values).
+        become strings, tensors and NumPy scalars their values). The entry
+        ``lengths`` is present only when :attr:`lengths` is not ``None``.
 
         Raises:
             TypeError: For a value that is not a JSON value, naming its path.
         """
-        return to_json_value(
-            {
-                "task": self.task,
-                "metrics": self.metrics,
-                "per_example": self.per_example,
-                "conditions": self.conditions,
-                "tokens": self.tokens,
-            }
-        )
+        record: dict[str, Any] = {
+            "task": self.task,
+            "metrics": self.metrics,
+            "per_example": self.per_example,
+            "conditions": self.conditions,
+            "tokens": self.tokens,
+        }
+        # Only a run whose sampler returned lengths has the entry, so that
+        # the record of a fixed-length run keeps its keys.
+        if self.lengths is not None:
+            record["lengths"] = self.lengths
+        return to_json_value(record)
 
     def to_json(self, **kwargs: Any) -> str:
         """``json.dumps`` of :meth:`to_dict` (``kwargs`` are passed on)."""
@@ -382,6 +398,15 @@ def _preflight(
         check_padding(sampler, canvas)
 
 
+def _takes_lengths(task: GenerationTask) -> bool:
+    """Whether the task's ``score`` names a ``lengths`` parameter."""
+    parameter = inspect.signature(task.score).parameters.get("lengths")
+    return parameter is not None and parameter.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
+
+
 def evaluate(
     model: "SamplingModel",
     task: Task,
@@ -419,6 +444,13 @@ def evaluate(
       support, and the sampler's own rules about the canvas): an
       incompatible request fails before anything is generated. A failure
       during sampling or scoring propagates and returns no partial result.
+      A sampler whose rows end at different lengths (``variable_length``;
+      ``SamplerOutput.lengths``) needs a task whose ``score`` names a
+      ``lengths`` parameter, and the pair is refused before anything is
+      generated otherwise. The runner passes ``lengths`` to ``score`` only
+      when the sampler returned them and the task names the parameter, in
+      each request's own coordinates (the runner's left padding taken off),
+      and records them per example (:attr:`EvaluationResult.lengths`).
     - :class:`ModelScoringTask`: the task scores its examples with ``model``
       and ``generator``, in batches of at most ``batch_size``; no sampler and
       no ``pad_token_id`` (either given is an error).
@@ -459,7 +491,9 @@ def evaluate(
         ValueError: If the task has no example, ``batch_size`` is not
             positive, a generation task has no sampler or a model-scoring
             task has one or a ``pad_token_id``, the generator is not on
-            ``device``, or a preflight check fails.
+            ``device``, a preflight check fails, a ``variable_length``
+            sampler is given a task whose ``score`` does not take
+            ``lengths``, or a sampler returns lengths for such a task.
         TypeError: If the task is neither kind, or ``pad_token_id`` is not an
             integer.
         IncompatibleComponentsError: If the sampler cannot take a request.
@@ -523,6 +557,8 @@ def evaluate(
     tokens: list[list[int] | None] | None = (
         [None] * len(examples) if keep_tokens else None
     )
+    ends: list[int | None] = [None] * len(examples)
+    returned_lengths = False
     scores: list[TaskScores] = []
 
     def record(indices: Sequence[int], batch_scores: TaskScores) -> None:
@@ -542,6 +578,31 @@ def evaluate(
             record(indices, task.score_with_model(model, batch, generator=generator))
     else:
         assert sampler is not None
+        # The task's signature is read only when lengths are involved, so
+        # that a fixed-length run does exactly what it did before.
+        variable = bool(getattr(sampler, "variable_length", False))
+        if variable and not _takes_lengths(task):
+            raise ValueError(
+                f"{type(sampler).__name__} ends rows at different lengths "
+                f"(variable_length), but the task {label}'s score does not take "
+                "lengths and would read past each row's end; give the task a "
+                "score(examples, tokens, *, lengths=None)"
+            )
+        if variable:
+            from dlmkit.evaluation.tasks.prompted import (
+                PromptedTask,
+                _check_answer_text,
+            )
+
+            # The prompted form's own score reads each answer through
+            # answer_text; a subclass's one-argument answer_text is refused
+            # here, before generating (a task's own score is checked when it
+            # scores).
+            if (
+                isinstance(task, PromptedTask)
+                and getattr(task.score, "__func__", None) is PromptedTask.score
+            ):
+                _check_answer_text(task)
         requests = [task.request(example) for example in examples]
         # Padding by the runner needs a sampler that declares padding support;
         # for any other, requests of different lengths are generated apart.
@@ -556,15 +617,38 @@ def evaluate(
             generated = output.tokens.detach().to("cpu")
             nfe = getattr(output, "nfe", None)
             nfe_per_batch.append(None if nfe is None else int(nfe))
+            found = getattr(output, "lengths", None)
+            ended = None if found is None else found.detach().to("cpu").long()
+            if ended is not None and not _takes_lengths(task):
+                raise ValueError(
+                    f"{type(sampler).__name__} returned lengths without declaring "
+                    f"variable_length, and the task {label}'s score does not take "
+                    "them; declare variable_length = True on the sampler so that "
+                    "the pair is refused before generating"
+                )
             # The task scores each request's own canvas, without the runner's
             # padding: rows of one length at a time.
-            lengths: dict[int, list[int]] = {}
+            # ``lengths`` is an optional keyword of ``score``, outside the
+            # abstract signature; it is passed only when the task names it.
+            score = cast(Callable[..., TaskScores], task.score)
+            widths: dict[int, list[int]] = {}
             for position, extra in enumerate(call.padding):
-                lengths.setdefault(extra, []).append(position)
-            for extra, positions in lengths.items():
+                widths.setdefault(extra, []).append(position)
+            for extra, positions in widths.items():
                 indices = [call.indices[p] for p in positions]
                 rows = generated[positions, extra:]
-                record(indices, task.score([examples[i] for i in indices], rows))
+                batch = [examples[i] for i in indices]
+                if ended is None:
+                    record(indices, task.score(batch, rows))
+                    own = [rows.shape[1]] * len(indices)
+                else:
+                    # The ends in each request's own coordinates.
+                    shifted = ended[positions] - extra
+                    record(indices, score(batch, rows, lengths=shifted))
+                    own = shifted.tolist()
+                    returned_lengths = True
+                for index, end in zip(indices, own, strict=True):
+                    ends[index] = end
                 if tokens is not None:
                     for row, index in zip(rows, indices, strict=True):
                         tokens[index] = row.tolist()
@@ -602,4 +686,5 @@ def evaluate(
         per_example=[row if row is not None else {} for row in per_example],
         conditions=conditions,
         tokens=None if tokens is None else [row for row in tokens if row is not None],
+        lengths=[end for end in ends if end is not None] if returned_lengths else None,
     )

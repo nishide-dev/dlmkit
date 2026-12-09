@@ -6,6 +6,7 @@ a prefilled ``<reasoning>`` tag, and a fixed number of free positions for
 the answer, which is decoded to text and scored."""
 
 import hashlib
+import inspect
 from abc import abstractmethod
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
@@ -36,6 +37,31 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _takes_length(answer_text: Any) -> bool:
+    """Whether a bound ``answer_text`` takes a second argument, the row's
+    end."""
+    try:
+        inspect.signature(answer_text).bind(None, 0)
+    except TypeError:
+        return False
+    return True
+
+
+def _check_answer_text(task: "PromptedTask") -> None:
+    """Refuse a prompted task whose ``answer_text`` takes no length, for
+    rows that end at different lengths.
+
+    Raises:
+        ValueError: If ``task.answer_text`` takes no second argument.
+    """
+    if not _takes_length(task.answer_text):
+        raise ValueError(
+            f"{type(task).__name__}.answer_text takes no length, so it would read "
+            "each row past its end; give it answer_text(self, tokens, "
+            "length=None), or evaluate with a fixed-length sampler"
+        )
+
+
 def positive_length(gen_length: object) -> int:
     if isinstance(gen_length, bool) or not isinstance(gen_length, int):
         raise TypeError(f"gen_length must be an integer, got {gen_length!r}")
@@ -53,9 +79,11 @@ class PromptedTask(GenerationTask):
     prompt added (``add_generation_prompt=True``), followed by ``prefill``,
     encoded without adding special tokens (the template writes them). The
     answer is ``tokenizer.decode`` of the free positions with
-    ``skip_special_tokens=False``. A subclass gives :meth:`examples` (each
-    with a ``"question"``), :meth:`score_answer` and its own
-    :meth:`config` entries.
+    ``skip_special_tokens=False``; with a sampler whose rows end at
+    different lengths (``lengths`` passed to :meth:`score`), of the free
+    positions up to the row's end (its EOS included). A subclass gives
+    :meth:`examples` (each with a ``"question"``), :meth:`score_answer` and
+    its own :meth:`config` entries.
     """
 
     def __init__(
@@ -104,24 +132,60 @@ class PromptedTask(GenerationTask):
         mask[: len(prompt)] = True
         return GenerationRequest(seq_len=length, prompt_ids=ids, prompt_mask=mask)
 
-    def answer_text(self, tokens: Tensor) -> str:
+    def answer_text(self, tokens: Tensor, length: int | None = None) -> str:
         """The text of one generated sequence's free positions (its last
-        ``gen_length`` tokens)."""
-        return self.tokenizer.decode(
-            tokens[-self.gen_length :].tolist(), skip_special_tokens=False
-        )
+        ``gen_length`` tokens), up to ``length`` (the sequence's end, in its
+        own coordinates) when given."""
+        if length is None:
+            span = tokens[-self.gen_length :]
+        else:
+            start = max(0, tokens.shape[-1] - self.gen_length)
+            span = tokens[start : int(length)]
+        return self.tokenizer.decode(span.tolist(), skip_special_tokens=False)
 
     @abstractmethod
     def score_answer(self, example: Mapping[str, Any], answer: str) -> dict[str, float]:
         """The per-example metrics of one decoded answer."""
 
     def score(
-        self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
+        self,
+        examples: Sequence[Mapping[str, Any]],
+        tokens: Tensor,
+        *,
+        lengths: Tensor | None = None,
     ) -> TaskScores:
+        """Score the answers: the free positions of each row, up to its end
+        ``lengths[i]`` when given (see
+        :meth:`dlmkit.evaluation.GenerationTask.score`).
+
+        Without ``lengths``, :meth:`answer_text` is called with the row only,
+        as before, so a subclass's own ``answer_text(self, tokens)`` keeps
+        working. With ``lengths``, it is called with the row and its end; a
+        subclass whose ``answer_text`` takes no second argument is refused
+        then (``ValueError``) rather than scored on the full width. This is
+        found before generating by :func:`dlmkit.evaluation.evaluate` when
+        the task's ``score`` is this method, and otherwise (a subclass's own
+        ``score`` that calls it) when the first batch is scored.
+
+        Raises:
+            ValueError: With ``lengths``, if ``answer_text`` takes no length.
+        """
+        if lengths is None:
+            # The one-argument call, which a subclass's own answer_text takes;
+            # each row is decoded and then scored, one row at a time.
+            return TaskScores(
+                per_example=[
+                    self.score_answer(example, self.answer_text(sequence))
+                    for example, sequence in zip(examples, tokens, strict=True)
+                ]
+            )
+        _check_answer_text(self)
         return TaskScores(
             per_example=[
-                self.score_answer(example, self.answer_text(sequence))
-                for example, sequence in zip(examples, tokens, strict=True)
+                self.score_answer(example, self.answer_text(sequence, int(end)))
+                for example, sequence, end in zip(
+                    examples, tokens, lengths.tolist(), strict=True
+                )
             ]
         )
 

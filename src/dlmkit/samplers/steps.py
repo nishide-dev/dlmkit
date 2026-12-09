@@ -29,6 +29,9 @@ from dlmkit.samplers.base import (
     Canvas,
     SamplerOutput,
     SamplingModel,
+    _check_end_of_sequence,
+    _check_prefix_canvas,
+    _pad_after,
     check_generator,
     check_length,
     check_padding,
@@ -132,6 +135,26 @@ class StepScheduler(Protocol):
       object that does not declare it takes no prompt
       (``IncompatibleComponentsError``). The built-in step forms of
       absorbing diffusion declare it.
+    - ``eos_token_id``, ``pad_token_id`` and ``row_ends(sample)``: the
+      end-of-sequence rule (names as in transformers). ``eos_token_id`` is one
+      id or a sequence of ids, or ``None`` (absent means ``None``): no rule. A
+      non-``None`` ``eos_token_id`` is itself the declaration of the rule, so
+      a scheduler that only stores such an id as metadata must name the
+      attribute otherwise or set it to ``None``; a ``pad_token_id`` alone
+      declares nothing. A scheduler whose ``eos_token_id`` is not ``None``
+      must have a callable ``row_ends`` and a ``pad_token_id``;
+      ``row_ends(sample)`` returns ``(ended, lengths)``, ``[B]`` bool and
+      ``[B]`` long, where each row of the state ``sample`` ends (as
+      :func:`dlmkit.functional.eos_end` computes it over the positions the
+      scheduler will not change any more). The loop calls it once after every
+      step (so the reading after the last step run, whether the loop exits
+      early or not, is the final state's), and once on the initial state (the
+      prior with the prompt) only when the plan has no step; it leaves the
+      loop once every row has ended, and pads the output (not the running
+      state) after each row's end with ``pad_token_id``. ``row_ends`` must
+      only read: it must not change the state, the scheduler's run or anything
+      else, and must not draw random numbers. No built-in step form sets the
+      rule yet.
 
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which
@@ -221,6 +244,13 @@ class StepSampler:
         return self.supports_prompt
 
     @property
+    def variable_length(self) -> bool:
+        """Whether the loop ends rows at the end-of-sequence rule and
+        returns ``lengths``: the scheduler's ``eos_token_id`` is not
+        ``None``."""
+        return getattr(self.scheduler, "eos_token_id", None) is not None
+
+    @property
     def fixed_by_position(self) -> bool:
         """Whether the loop's scheduler tells fixed positions by position
         (``fixed_by_position``), so that padding may hold the mask token."""
@@ -239,11 +269,17 @@ class StepSampler:
         scheduler that builds one has a ``model_state`` (the loop's default
         state has no structure). While sampling, the loop also refuses a
         state from ``model_state`` without a structure when the objective
-        requires one, before predicting on it.
+        requires one, before predicting on it. Last, for a scheduler with
+        the end-of-sequence rule (``eos_token_id`` not ``None``): a callable
+        ``row_ends``, a ``pad_token_id``, and neither of the two ids the
+        model's mask token.
 
         Raises:
             IncompatibleComponentsError: If the scheduler's check fails or the
                 parameterization does not provide the field.
+            ValueError: If the end-of-sequence settings are incomplete or
+                name the mask token.
+            TypeError: If an end-of-sequence id is not an integer.
         """
         scheduler = self.scheduler
         check = getattr(scheduler, "check", None)
@@ -271,6 +307,12 @@ class StepSampler:
                 "structure; the model's objective requires one. Give the "
                 "scheduler a model_state that builds structured states"
             )
+        if self.variable_length and not callable(getattr(scheduler, "row_ends", None)):
+            raise ValueError(
+                f"{type(scheduler).__name__} sets eos_token_id but has no callable "
+                "row_ends(sample); the loop reads where rows end from it"
+            )
+        _check_end_of_sequence(scheduler, model)
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """Check that the loop can fill ``canvas`` for ``model``, without
@@ -278,7 +320,9 @@ class StepSampler:
         :meth:`dlmkit.samplers.Sampler.check_canvas`): the length bound of the
         model's network, the prompt and its padding against the scheduler's
         declarations, the same number of free positions in every row when
-        the scheduler's ``set_timesteps`` takes ``num_positions``, and last
+        the scheduler's ``set_timesteps`` takes ``num_positions``, with the
+        end-of-sequence rule a canvas whose generated positions all come
+        after the fixed ones (the output is cut at each row's end), and last
         the scheduler's own ``check_canvas(model, canvas)`` when it has one
         (given the loop's ``num_inference_steps`` when it takes that keyword).
         :meth:`sample` calls it before any model call.
@@ -294,6 +338,8 @@ class StepSampler:
         check_padding(self, canvas)
         if "num_positions" in inspect.signature(scheduler.set_timesteps).parameters:
             canvas.num_free()
+        if self.variable_length:
+            _check_prefix_canvas(self, canvas)
         check = getattr(scheduler, "check_canvas", None)
         if callable(check):
             options: dict[str, Any] = {}
@@ -322,6 +368,28 @@ class StepSampler:
         model's states carry the mask: the loop passes it to ``model_state``
         when that takes an ``attention_mask`` keyword, and otherwise sets it
         on the state.
+
+        With the end-of-sequence rule (the scheduler's ``eos_token_id``),
+        the loop calls ``row_ends`` once after each step (once the prompt is
+        put back) and leaves the loop once every row has ended; the reading
+        after the last step run gives the output's ``lengths``. With no step
+        in the plan, it calls ``row_ends`` once on the initial state (the
+        prior with the prompt). ``row_ends`` must only read the state and
+        draw no random number, so that the run until the exit is the run
+        without the rule. ``num_masked``
+        (for a scheduler with ``remaining_masks``) counts the mask tokens at
+        the generated positions before each row's end, on the state before
+        padding (``None`` when the process has no mask token), and
+        ``tokens`` is a copy of the final tokens with ``pad_token_id`` from
+        each row's end on; the running state is never padded.
+
+        Raises:
+            ValueError: Besides the checks of
+                :meth:`dlmkit.samplers.Sampler.sample`, an incomplete
+                end-of-sequence rule (see :meth:`check`), a canvas with a
+                fixed position after a generated one under the rule, or a
+                ``row_ends`` result that is not one bool and one integer
+                per row within the canvas.
         """
         device = sampling_device(model, device)
         canvas = make_canvas(
@@ -365,6 +433,11 @@ class StepSampler:
             ):
                 mask_options["attention_mask"] = canvas.attention_mask
             structured = requires_structure(model)
+            row_ends = (
+                getattr(scheduler, "row_ends", None) if self.variable_length else None
+            )
+            # The rule's last reading, of the current state.
+            ends: tuple[Tensor, Tensor] | None = None
             nfe = 0
             for timestep in scheduler.timesteps:
                 if model_state is None:
@@ -390,15 +463,90 @@ class StepSampler:
                 result = scheduler.step(output, timestep, x, generator=generator)
                 # A scheduler that takes a prompt cannot change it.
                 x = canvas.place(result.prev_sample)
+                if row_ends is not None:
+                    ends = _row_ends(scheduler, row_ends, x, canvas)
+                    if bool(ends[0].all()):
+                        break
             decode = getattr(scheduler, "decode", None)
-            if decode is None:
-                remaining = getattr(scheduler, "remaining_masks", None)
+            if row_ends is None:
+                # Without the rule: the members read and the calls made are
+                # exactly those of the loop before variable-length output.
+                if decode is None:
+                    remaining = getattr(scheduler, "remaining_masks", None)
+                    return SamplerOutput(
+                        tokens=x,
+                        nfe=nfe,
+                        num_masked=None if remaining is None else remaining(x),
+                    )
                 return SamplerOutput(
-                    tokens=x,
-                    nfe=nfe,
-                    num_masked=None if remaining is None else remaining(x),
+                    tokens=canvas.place(decode(x)), nfe=nfe, final_state=x
                 )
-            return SamplerOutput(tokens=canvas.place(decode(x)), nfe=nfe, final_state=x)
+            remaining = getattr(scheduler, "remaining_masks", None)
+            # The final state's ends: the last reading, or (after zero steps)
+            # a reading of the prior with the prompt.
+            _, lengths = ends or _row_ends(scheduler, row_ends, x, canvas)
+            pad = getattr(scheduler, "pad_token_id", None)
+            assert pad is not None  # checked by _check_end_of_sequence
+            num_masked = None
+            if remaining is not None:
+                num_masked = _masks_before(model, canvas, x, lengths)
+            if decode is None:
+                return SamplerOutput(
+                    tokens=_pad_after(x, lengths, int(pad)),
+                    nfe=nfe,
+                    num_masked=num_masked,
+                    lengths=lengths,
+                )
+            return SamplerOutput(
+                tokens=_pad_after(canvas.place(decode(x)), lengths, int(pad)),
+                nfe=nfe,
+                final_state=x,
+                num_masked=num_masked,
+                lengths=lengths,
+            )
+
+
+def _row_ends(
+    scheduler: object, row_ends: Any, sample: Tensor, canvas: Canvas
+) -> tuple[Tensor, Tensor]:
+    """The scheduler's ``row_ends(sample)``, checked: one bool and one
+    integer per row, each end within the canvas."""
+    ended, lengths = row_ends(sample)
+    batch = canvas.batch_size
+    if (
+        not isinstance(ended, Tensor)
+        or not isinstance(lengths, Tensor)
+        or ended.dtype != torch.bool
+        or lengths.is_floating_point()
+        or lengths.dtype == torch.bool
+        or tuple(ended.shape) != (batch,)
+        or tuple(lengths.shape) != (batch,)
+    ):
+        raise ValueError(
+            f"{type(scheduler).__name__}.row_ends must return a [B] bool tensor "
+            f"and a [B] integer tensor, for B = {batch}"
+        )
+    if bool(((lengths < 0) | (lengths > canvas.seq_len)).any()):
+        raise ValueError(
+            f"{type(scheduler).__name__}.row_ends returned an end outside "
+            f"[0, {canvas.seq_len}]"
+        )
+    return ended, lengths.to(torch.long)
+
+
+def _masks_before(
+    model: SamplingModel, canvas: Canvas, sample: Tensor, lengths: Tensor
+) -> Tensor | None:
+    """The mask tokens at the generated positions before each row's end;
+    ``None`` when the model's process has no mask token."""
+    mask = getattr(model.process, "mask_token_id", None)
+    if mask is None:
+        return None
+    positions = torch.arange(canvas.seq_len, device=sample.device)[None, :]
+    counted = (sample == mask) & (positions < lengths.to(sample.device)[:, None])
+    if canvas.prompt_mask is not None:
+        counted &= ~canvas.prompt_mask
+    return counted.sum(-1)
 
 
 def _with_mask(

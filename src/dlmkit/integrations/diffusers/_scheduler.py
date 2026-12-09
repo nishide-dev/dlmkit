@@ -112,7 +112,10 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
     ``minimal_topk``, ``max_post_steps``) are accepted at their defaults,
     which then have no effect, and refused with any other value
     (``ValueError``). Stopping at EOS is refused: pass ``eos_early_stop=False``
-    when the pipeline has an EOS token.
+    when the pipeline has an EOS token. A step form with the end-of-sequence
+    rule (``eos_token_id`` not ``None``; ``StepSampler.variable_length``) is
+    refused when this scheduler is built (``ValueError``): the pipeline owns
+    the loop and would not read where rows end.
 
     With one block that covers the prompt and the generated positions
     (``block_length = prompt length + gen_length``), the pipeline calls the
@@ -144,6 +147,13 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
         # The configuration is registered by hand: Diffusers' decorator maps
         # positional arguments onto the wrong names when one is left out of
         # the configuration, and the step form is not JSON.
+        if getattr(scheduler, "eos_token_id", None) is not None:
+            raise ValueError(
+                f"{type(scheduler).__name__} sets eos_token_id (the end-of-sequence "
+                "rule of DLMKit's generic loop), which LLaDA2Pipeline does not "
+                "read: the pipeline owns the loop. Use the step form with "
+                "StepSampler, or one without eos_token_id"
+            )
         emitted = getattr(scheduler, "model_state_fields", ())
         if isinstance(emitted, tuple) and (
             "attention_structure" in emitted or "position_ids" in emitted

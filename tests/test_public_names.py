@@ -56,6 +56,7 @@ PUBLIC = {
         "to_config",
     },
     "dlmkit.functional": {
+        "eos_end",
         "newton_schulz",
         "sample_categorical",
         "sample_exponential_race",

@@ -189,6 +189,18 @@ class GenerationTask(Task):
     ) -> TaskScores:
         """Score generated tokens.
 
+        A task that can score rows of different lengths takes an optional
+        keyword ``lengths`` too: ``score(examples, tokens, *, lengths=None)``.
+        The runner passes it only when the task's signature names it and the
+        sampler returned lengths (``SamplerOutput.lengths``, a sampler with
+        an end-of-sequence rule); ``lengths[i]`` is where row ``i`` ends in
+        the request's own coordinates (``tokens[i, :lengths[i]]`` is its
+        output, the positions after it hold the sampler's padding), ``[N]``
+        long on the CPU. A sampler that declares ``variable_length`` is
+        refused, before anything is generated, with a task whose ``score``
+        does not name it. The keyword is not part of this abstract signature,
+        so that a task without it stays a valid subclass.
+
         Args:
             examples: The examples of one batch.
             tokens: ``[N, L]``, the generated sequences of these examples (on
