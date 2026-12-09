@@ -50,7 +50,7 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 
 ## Release procedure
 
-1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`.
+1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. In `README.md`, change the tag in the two install commands of "Installation" and, in the first paragraph of "Status and roadmap", the current release and the link to its note; make the same changes in the same places of `docs/README-ja.md`, and change the tag in "Installation" of `docs/index.md` (its text and its install commands).
 2. Rename `unreleased.md` to `v<version>.md`, and rewrite its first paragraph to describe that version. Add a row to the index above, and recreate `unreleased.md` in the starting form above.
 3. Pass the pre-commit check (the command in `CLAUDE.md`), open a PR, and merge it into `main` with a merge commit.
 4. Put an annotated tag on the merge commit on `main`, and push it. Replace `0.1.0` in the following example with the version being released.

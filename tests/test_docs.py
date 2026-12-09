@@ -107,12 +107,12 @@ LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
 # A section added, removed or moved in only one of the two files fails.
 README_SECTIONS = [
     ("#", "DLMKit", "DLMKit"),
-    ("##", "Status", "現在の状態"),
+    ("##", "Highlights", "特徴"),
     ("##", "Installation", "インストール"),
     ("##", "Quick start", "使い方の例"),
-    ("##", "Supported versions and validation", "対応する版と検証"),
-    ("##", "Limitations", "制限"),
     ("##", "Documentation", "文書"),
+    ("##", "Status and roadmap", "現在の状態と今後"),
+    ("##", "Supported versions", "対応する版"),
     ("##", "Development", "開発"),
     ("##", "License", "ライセンス"),
 ]
