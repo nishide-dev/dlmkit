@@ -226,10 +226,14 @@ class NemotronDiffusionSampler(Sampler):
 
     - The routine does not count its prompt call, and makes and counts a
       causal call after the last block it runs; the sampler makes none there
-      (no block would read its seed). For one row, with the same EOS, the
-      two counts are equal, except when a seed is EOS and the block has more
-      than one position: the routine then still calls that block once, and
-      the sampler, whose row has ended at the seed, makes one call fewer.
+      (no block would read its seed). From the routine's control flow as
+      read (not from a comparison with its outputs), for one row, with the
+      same EOS, when both make the same decisions and no mask remains
+      before the EOS, the two counts are expected to be equal, except when
+      a seed is EOS and the block has more than one position: the routine
+      then still calls that block once, and the sampler, whose row has
+      ended at the seed, makes one call fewer. Outside these conditions
+      nothing is promised about the two counts.
     - The routine ends the block of every row as soon as one row's block
       holds an EOS with no mask before it, and returns once every row holds
       an EOS anywhere in its generated part (masks before it included). The
