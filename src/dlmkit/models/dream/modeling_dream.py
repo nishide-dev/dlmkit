@@ -13,12 +13,22 @@ and adds the output layer and the conventions of the published network:
   padded query that attends to nothing. The publishers' routine shifts
   every row by one physical position; the two agree wherever their routine
   reads the output (positions after the prompt), and the exactness tests
-  compare the unshifted output;
+  compare the unshifted output. The padding the shift is meant for is
+  contiguous: left padding (a prefix of invalid positions) or right padding
+  (a suffix). With an invalid position inside the sequence, the output at
+  the valid position directly after it is taken from the invalid
+  position's hidden state: it depends on the padded token, is not a
+  meaningful prediction under any attention implementation, and may differ
+  between SDPA and eager attention;
 - for a batch with padding, the attention mask is the ``[B, 1, L, L]``
   boolean mask of pairs of valid positions and the positions are counted
   from each row's first valid token (padded positions get position 1),
   which is what the publishers' generation routine passes to their network.
-  Without padding, no mask and the default positions ``0 .. L - 1``.
+  Under eager attention, which adds a 4-dimensional mask to the scores, the
+  same pairs are given as an additive bias, each padded query allowed its
+  own key; at the valid positions of rows padded at either end the outputs
+  then agree with SDPA's. Without padding, no mask and the default
+  positions ``0 .. L - 1``.
 
 Beyond the published network's call, the port takes a structured attention
 mask and position ids (the capabilities ``"attention_structure"`` and
