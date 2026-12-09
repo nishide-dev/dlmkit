@@ -999,10 +999,12 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         except BaseException as error:
             try:
                 restore(cache, lengths)
-            except BaseException as failure:
+            except BaseException:
+                # A fixed text: formatting the cut's own error could raise
+                # and replace the original one.
                 error.add_note(
-                    "the cache could not be cut back to its length before the call "
-                    f"({type(failure).__name__}: {failure}); discard it"
+                    "the cache could not be cut back to its length before the "
+                    "call; discard it"
                 )
             raise
         return prediction

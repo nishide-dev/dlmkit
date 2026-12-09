@@ -765,6 +765,26 @@ def test_a_failure_while_cutting_after_the_call_restores_the_cache(
     _same(_layer_tensors(cache), _layer_tensors(reference))
 
 
+class _Unprintable(RuntimeError):
+    """An error whose text cannot be formatted."""
+
+    def __str__(self) -> str:
+        raise RuntimeError("formatting failed")
+
+
+def test_a_restore_error_that_cannot_be_formatted_keeps_the_original_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = _block_model()
+    cache = _cache_of(model, 2)
+    handle = _fail_in_parameterization(model)
+    _crop_failing_at(monkeypatch, set(range(100)), _Unprintable())
+    with torch.no_grad(), pytest.raises(_Boom) as info:
+        model.predict(_causal_state(6), cache=cache)
+    handle.remove()
+    assert any("discard" in note for note in getattr(info.value, "__notes__", []))
+
+
 def test_a_failed_cut_after_the_call_that_cannot_be_restored_is_noted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
