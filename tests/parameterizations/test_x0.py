@@ -23,4 +23,4 @@ def test_raw_output_is_the_x0_prediction() -> None:
 def test_needs_nothing_of_the_process() -> None:
     assert X0Parameterization.requires == ()
     assert X0Parameterization.provides == ("x0",)
-    assert X0Parameterization.guarantees == ()
+    assert X0Parameterization.guarantees == ("positionwise",)

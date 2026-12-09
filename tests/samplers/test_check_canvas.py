@@ -28,9 +28,9 @@ class _Counted(DiffusionLanguageModel):
 
     calls = 0
 
-    def predict(self, state: Any) -> Any:
+    def predict(self, state: Any, **options: Any) -> Any:
         type(self).calls += 1
-        return super().predict(state)
+        return super().predict(state, **options)
 
 
 def _llada() -> _Counted:

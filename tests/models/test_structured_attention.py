@@ -1084,16 +1084,19 @@ def test_every_built_in_declares_its_intended_set() -> None:
     assert _capabilities_of(GaussianDiffusion(CosineGaussianSchedule()), "corrupt") == (
         "positionwise_time",
     )
+    # Only the DDiT without time conditioning declares the cache of a clean
+    # prefix; the ports declare the three others.
     assert _capabilities_of(_ddit(), "forward") == NETWORK_CAPABILITIES
+    layout = ("attention_structure", "position_ids", "positionwise_time")
     structure_and_positions = ("attention_structure", "position_ids")
     assert _capabilities_of(_ddit(True), "forward") == structure_and_positions
     assert _capabilities_of(_transformer(), "forward") == structure_and_positions
-    assert _capabilities_of(_nemotron(), "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(_nemotron(), "forward") == layout
     assert "forward" in vars(LLaDAModel)
-    assert vars(LLaDAModel)["capabilities"] == NETWORK_CAPABILITIES
+    assert vars(LLaDAModel)["capabilities"] == layout
     assert "forward" in vars(DreamModel)
     assert isinstance(vars(DreamModel)["capabilities"], property)
-    assert _capabilities_of(_dream_network(), "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(_dream_network(), "forward") == layout
     assert _capabilities_of(_dream_network(shift_logits=True), "forward") == (
         "positionwise_time",
     )

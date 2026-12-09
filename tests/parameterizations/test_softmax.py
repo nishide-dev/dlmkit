@@ -39,7 +39,7 @@ def test_declarations() -> None:
     assert SoftmaxParameterization.requires == ()
     # It may put probability on any token, the mask of an absorbing process
     # included, so it promises nothing.
-    assert SoftmaxParameterization.guarantees == ()
+    assert SoftmaxParameterization.guarantees == ("positionwise",)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])

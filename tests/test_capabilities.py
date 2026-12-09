@@ -58,6 +58,7 @@ def test_the_capability_names() -> None:
         "attention_structure",
         "position_ids",
         "positionwise_time",
+        "prefix_cache",
     )
     assert PROCESS_CAPABILITIES == ("positionwise_time",)
 
@@ -353,10 +354,15 @@ def test_the_time_conditioned_networks_declare_structure_and_positions() -> None
         assert model.network.capabilities == ("attention_structure", "position_ids")
 
 
+# The ports declare the three capabilities of the layout, not the cache of a
+# clean prefix.
+LAYOUT = ("attention_structure", "position_ids", "positionwise_time")
+
+
 def test_the_nemotron_port_declares_all_three() -> None:
     config = _with(nemotron_diffusion_config(network=_nemotron()), NeedsStructure())
     model = DiffusionLanguageModel(config)
-    assert model.network.capabilities == NETWORK_CAPABILITIES
+    assert model.network.capabilities == LAYOUT
     model.swap(objective=NeedsPositionwiseTime())
 
 
@@ -370,7 +376,7 @@ def test_the_nemotron_port_declares_all_three() -> None:
 )
 def test_llada_and_unshifted_dream_declare_all_three(config: Any) -> None:
     model = DiffusionLanguageModel(_with(config(), NeedsStructure()))
-    assert model.network.capabilities == NETWORK_CAPABILITIES
+    assert model.network.capabilities == LAYOUT
     model.swap(objective=NeedsPositionwiseTime())
 
 

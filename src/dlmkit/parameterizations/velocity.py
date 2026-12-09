@@ -34,7 +34,9 @@ class VelocityParameterization(Parameterization):
     converted to float32 (also under autocast) and ``x_0 = (sigma'_32 x_t -
     sigma_32 u_32) / D_32`` is computed in float32 with autocast disabled. It
     needs the schedule's derivatives
-    (``requires = (HasDifferentiableGaussianSchedule,)``).
+    (``requires = (HasDifferentiableGaussianSchedule,)``). Declares
+    ``guarantees = ("positionwise",)``: the schedule's values are taken at
+    each position's own time.
 
     Raises:
         ValueError: If ``D`` is not positive and finite at a time of
@@ -43,6 +45,7 @@ class VelocityParameterization(Parameterization):
 
     provides = ("x0",)
     requires = (HasDifferentiableGaussianSchedule,)
+    guarantees = ("positionwise",)
 
     def forward(
         self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
