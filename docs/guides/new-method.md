@@ -862,51 +862,48 @@ code.mkdir()
 (code / "shared_method.py").write_text(MODULE)
 ```
 
-Build the model from a preset's configuration, as before, and save it. The
-`sys.path` line stands for your module being importable.
-
-```python
-import sys
-
-sys.path.insert(0, str(code))
-import shared_method  # noqa: E402
-
-base = mdlm_config(
-    network=shared_method.MixerConfig(vocab_size=LETTERS + 1),
-    objective=shared_method.ScaledMDLMObjective(scale=0.5),
-)
-torch.manual_seed(0)
-shared = shared_method.SharedDLM(shared_method.SharedDLMConfig(**base.to_dict()))
-checkpoint = pathlib.Path(workspace.name, "checkpoint")
-shared.save_pretrained(checkpoint)
-assert sorted(os.listdir(checkpoint)) == [
-    "config.json",
-    "model.safetensors",
-    "shared_method.py",
-]
-```
-
-`config.json` now also holds
-`"auto_map": {"AutoConfig": "shared_method.SharedDLMConfig", "AutoModel": "shared_method.SharedDLM"}`.
-Another process loads it without importing `shared_method`. transformers
-copies the module into its module cache (`HF_MODULES_CACHE`, under
-`HF_HOME` by default) and imports it from there; the example points the
-cache into the temporary directory so that it leaves nothing behind.
+Save the model in a process that imports your module: build it from a
+preset's configuration, as before, and call `save_pretrained`. Load it in
+another process that does not: `AutoModel.from_pretrained` reads `auto_map`
+and imports the copied file. Both scripts print a generation under the same
+fixed generator. Here they run as subprocesses of this page, so that the
+page itself imports and registers nothing of the module; in practice they
+are two separate programs, often on different machines.
 
 ```python
 import subprocess
+import sys
 
-from dlmkit.samplers import ConfidenceUnmaskingSampler
+SAVE = """
+import sys
+
+import torch
+
+import shared_method
+from dlmkit.models import mdlm_config
+
+base = mdlm_config(
+    network=shared_method.MixerConfig(vocab_size=9),
+    objective=shared_method.ScaledMDLMObjective(scale=0.5),
+)
+torch.manual_seed(0)
+model = shared_method.SharedDLM(shared_method.SharedDLMConfig(**base.to_dict()))
+model.save_pretrained(sys.argv[1])
+"""
 
 LOAD = """
 import sys
 
-import torch
 from transformers import AutoModel
+
+model = AutoModel.from_pretrained(sys.argv[1], trust_remote_code=True)
+"""
+
+GENERATE = """
+import torch
 
 from dlmkit.samplers import ConfidenceUnmaskingSampler
 
-model = AutoModel.from_pretrained(sys.argv[1], trust_remote_code=True)
 out = model.generate(
     sampler=ConfidenceUnmaskingSampler(num_steps=4),
     batch_size=2,
@@ -915,51 +912,67 @@ out = model.generate(
 )
 print(type(model).__name__, type(model.objective).__name__, out.tokens.tolist())
 """
+
+checkpoint = pathlib.Path(workspace.name, "checkpoint")
 environment = {
     **os.environ,
+    # The saving process finds the module as an installed one would be found.
+    "PYTHONPATH": str(code),
+    # transformers copies the module into its module cache to import it.
     "HF_MODULES_CACHE": str(pathlib.Path(workspace.name, "modules")),
 }
-result = subprocess.run(
-    [sys.executable, "-c", LOAD, str(checkpoint)],
-    env=environment,
-    capture_output=True,
-    text=True,
-    check=True,
-)
-expected = shared.generate(
-    sampler=ConfidenceUnmaskingSampler(num_steps=4),
-    batch_size=2,
-    seq_len=8,
-    generator=torch.Generator().manual_seed(0),
-)
-assert result.stdout.strip() == (
-    f"SharedDLM ScaledMDLMObjective {expected.tokens.tolist()}"
-)
-sys.path.remove(str(code))
+saved = subprocess.run(
+    [sys.executable, "-c", SAVE + GENERATE, str(checkpoint)],
+    env=environment, capture_output=True, text=True, check=True,
+)  # fmt: skip
+assert sorted(os.listdir(checkpoint)) == [
+    "config.json",
+    "model.safetensors",
+    "shared_method.py",
+]
+
+del environment["PYTHONPATH"]  # the loading process cannot import it
+loaded = subprocess.run(
+    [sys.executable, "-c", LOAD + GENERATE, str(checkpoint)],
+    env=environment, capture_output=True, text=True, check=True,
+)  # fmt: skip
+assert loaded.stdout.startswith("SharedDLM ScaledMDLMObjective ")
+assert loaded.stdout == saved.stdout
 workspace.cleanup()
 ```
 
+`config.json` now also holds
+`"auto_map": {"AutoConfig": "shared_method.SharedDLMConfig", "AutoModel": "shared_method.SharedDLM"}`.
+transformers copies the module into its module cache (`HF_MODULES_CACHE`,
+under `HF_HOME` by default) and imports it from there; the example points
+the cache into the temporary directory so that it leaves nothing behind.
 The loaded model is a `SharedDLM` whose classes come from the copied file;
 in the tests its weights, its `predict` output and a generation under a
 fixed generator are bit-for-bit those of the saving process, and a model
 loaded this way saves and loads again in the same way.
 
-**Trust.** This is transformers' trust boundary, unchanged: the code in the
-checkpoint runs only when the loader passes `trust_remote_code=True`, and
-then transformers imports (so executes) the copied file. Read the file
-before you pass it. `DiffusionLanguageModel.from_pretrained` itself never
-follows `auto_map` and runs no code from a checkpoint
-([Loading](../models/loading.md#reading-a-publishers-checkpoint-with-from_pretrained)); loading with the
-custom code is transformers' `AutoModel.from_pretrained`.
+**Trust.** This uses transformers' trust boundary unchanged. When custom
+code is needed, transformers can execute it if the caller passes
+`trust_remote_code=True`, or if the caller leaves the argument unset and
+approves the interactive prompt. Inspect the code before allowing it to
+run. `DiffusionLanguageModel.from_pretrained` itself never follows
+`auto_map` and runs no code from a checkpoint
+([Loading](../models/loading.md#reading-a-publishers-checkpoint-with-from_pretrained));
+loading with the custom code is transformers' `AutoModel.from_pretrained`.
 
 What the tests observed with transformers 5.26.0 (the version in the lock),
 each in a fresh process that had not imported the user's module:
 
-- **Without `trust_remote_code=True`**, transformers asks on the terminal
-  whether to run the code; a process that cannot ask (no interactive input)
-  raises `ValueError` ("... contains custom code which must be executed to
-  correctly load the model ... Please pass the argument
-  `trust_remote_code=True` to allow custom code to be run.").
+- **`trust_remote_code` left unset**: transformers asks "Do you wish to run
+  the custom code? [y/N]", reading the answer from standard input, twice in
+  one `AutoModel.from_pretrained` (once for the configuration class, once
+  for the model class). With both answered `y`, the code runs and the model
+  loads as above. With an answer `n`, or when no answer can be read (standard
+  input closed), it raises `ValueError` ("... contains custom code which
+  must be executed to correctly load the model ... Please pass the argument
+  `trust_remote_code=True` to allow custom code to be run."). The tests
+  answer through standard input, not a terminal.
+- **`trust_remote_code=False`**: the same `ValueError`, without asking.
 - **`DiffusionLanguageModel.from_pretrained(checkpoint)`** raises
   `ValueError` ("config.json has model_type 'shared_dlm' ..., which DLMKit
   does not read"), with or without `trust_remote_code=True`. Load with
