@@ -38,6 +38,7 @@ from dlmkit.samplers import (
     StepSampler,
     default_sampler,
 )
+from dlmkit.samplers.block_diffusion import BlockDiffusionScheduler, _Run
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
 
@@ -113,12 +114,21 @@ class Biased:
         return Prediction(log_probs=log_probs.log_softmax(-1))
 
 
-def _sampler(reveal: str, **options: Any) -> BlockDiffusionSampler:
-    if reveal == "ancestral":
+def _sampler(setting: str, **options: Any) -> BlockDiffusionSampler:
+    """The sampler of a setting: either reveal mode, first hitting with
+    nucleus filtering, or first hitting with float32 draws."""
+    if setting == "ancestral":
         return BlockDiffusionSampler(
             4, reveal="ancestral", time_grid=LinearTimeGrid(3), **options
         )
+    if setting == "top_p":
+        return BlockDiffusionSampler(4, top_p=0.9, **options)
+    if setting == "float32":
+        return BlockDiffusionSampler(4, sampling_dtype="float32", **options)
     return BlockDiffusionSampler(4, **options)
+
+
+SETTINGS = ["first_hitting", "ancestral", "top_p", "float32"]
 
 
 def _rule(eos: int | list[int]) -> dict[str, Any]:
@@ -213,7 +223,7 @@ def _check_equivalence(
 
 @pytest.mark.parametrize("eos", list(EOS_IDS))
 @pytest.mark.parametrize("canvas", list(CANVASES))
-@pytest.mark.parametrize("reveal", ["first_hitting", "ancestral"])
+@pytest.mark.parametrize("reveal", SETTINGS)
 @pytest.mark.parametrize("form", ["loop", "steps"])
 def test_the_rule_cuts_the_run_without_it_bit_for_bit(
     form: str, reveal: str, canvas: str, eos: str
@@ -254,7 +264,7 @@ def test_the_rule_cuts_the_run_without_it_bit_for_bit(
 
 @pytest.mark.parametrize("eos", list(EOS_IDS))
 @pytest.mark.parametrize("canvas", list(CANVASES))
-@pytest.mark.parametrize("reveal", ["first_hitting", "ancestral"])
+@pytest.mark.parametrize("reveal", SETTINGS)
 def test_the_loop_and_the_step_form_agree_bit_for_bit(
     reveal: str, canvas: str, eos: str
 ) -> None:
@@ -280,7 +290,7 @@ def test_the_loop_and_the_step_form_agree_bit_for_bit(
 
 
 @pytest.mark.parametrize("canvas", list(CANVASES))
-@pytest.mark.parametrize("reveal", ["first_hitting", "ancestral"])
+@pytest.mark.parametrize("reveal", SETTINGS)
 def test_with_the_cache_the_rule_cuts_the_cached_run_without_it(
     reveal: str, canvas: str
 ) -> None:
@@ -319,6 +329,138 @@ def test_with_the_cache_the_rule_cuts_the_cached_run_without_it(
                 assert all(call["cache"] is not None for call in stopped_calls.calls)
                 if cast(int, stopped.nfe) < cast(int, full.nfe):
                     early += 1
+    assert early > 0
+
+
+def _snapshot(
+    run: _Run, x: Tensor, generator: torch.Generator, scheduler: Any
+) -> dict[str, Any]:
+    """Everything a reading of the rule could change: the supplied and the
+    global generators, the run (its mask probabilities, free positions and
+    plan), the state read, and the step form's counters and times."""
+    snapshot: dict[str, Any] = {
+        "generator": generator.get_state(),
+        "global": torch.get_rng_state(),
+        "mask_prob": None if run.mask_prob is None else run.mask_prob.clone(),
+        "free": run.free.clone(),
+        "plan": list(run.plan),
+        "x": x.clone(),
+    }
+    if scheduler is not None:
+        snapshot["index"] = scheduler._index
+        snapshot["prepared"] = scheduler._prepared
+        snapshot["timesteps"] = scheduler.timesteps.clone()
+        snapshot["run"] = scheduler._run
+    return snapshot
+
+
+def _same(before: dict[str, Any], after: dict[str, Any]) -> None:
+    assert before.keys() == after.keys()
+    for key, value in before.items():
+        if isinstance(value, Tensor):
+            assert torch.equal(value, after[key]), key
+        elif key == "run":
+            assert value is after[key]
+        else:
+            assert value == after[key], key
+
+
+class Probe:
+    """Wraps ``_Run.step`` and ``_Run.row_ends`` (both forms go through
+    them): records the generator's state after each reveal, and snapshots
+    everything before and after each reading of the rule."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, generator: torch.Generator
+    ) -> None:
+        self.generator = generator
+        self.scheduler: BlockDiffusionScheduler | None = None
+        self.after_reveal: list[Tensor] = []
+        self.readings: list[tuple[dict[str, Any], dict[str, Any], Tensor]] = []
+        step, row_ends = _Run.step, _Run.row_ends
+        probe = self
+
+        def recording_step(run: _Run, *args: Any, **kwargs: Any) -> Tensor:
+            x = step(run, *args, **kwargs)
+            probe.after_reveal.append(probe.generator.get_state())
+            return x
+
+        def checked_row_ends(run: _Run, x: Tensor, eos: Any) -> tuple[Tensor, Tensor]:
+            before = _snapshot(run, x, probe.generator, probe.scheduler)
+            ended, lengths = row_ends(run, x, eos)
+            after = _snapshot(run, x, probe.generator, probe.scheduler)
+            probe.readings.append((before, after, ended.clone()))
+            return ended, lengths
+
+        monkeypatch.setattr(_Run, "step", recording_step)
+        monkeypatch.setattr(_Run, "row_ends", checked_row_ends)
+
+
+@pytest.mark.parametrize("canvas", list(CANVASES))
+@pytest.mark.parametrize("reveal", SETTINGS)
+@pytest.mark.parametrize("form", ["loop", "steps"])
+def test_reading_the_rule_changes_nothing_and_draws_nothing(
+    form: str, reveal: str, canvas: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Snapshots around every reading, the one that causes the exit
+    # included: the supplied generator, torch's global generator, the run
+    # and (step form) the scheduler's counters are unchanged by it. And the
+    # generator at the exit is where the unstopped run's is after the same
+    # reveal, so nothing was drawn between the last reveal and the exit.
+    model = _model()
+    options, _ = CANVASES[canvas]
+    early = 0
+    for shift in SHIFTS.values():
+        for seed in SEEDS:
+            generator = torch.Generator().manual_seed(seed)
+            full_probe = Probe(monkeypatch, generator)
+            biased = Biased(model, shift, 3, generator)
+            try:
+                sampler = _sampler(reveal)
+                if form == "loop":
+                    full = sampler.sample(model, generator=generator, **options)
+                else:
+                    scheduler = sampler.scheduler(model)
+                    full = StepSampler(scheduler).sample(
+                        model, generator=generator, **options
+                    )
+            finally:
+                biased.close()
+            monkeypatch.undo()
+            assert full_probe.readings == []
+
+            generator = torch.Generator().manual_seed(seed)
+            probe = Probe(monkeypatch, generator)
+            biased = Biased(model, shift, 3, generator)
+            torch.manual_seed(seed)
+            try:
+                sampler = _sampler(reveal, **_rule(3))
+                if form == "loop":
+                    out = sampler.sample(model, generator=generator, **options)
+                else:
+                    probe.scheduler = sampler.scheduler(model)
+                    out = StepSampler(probe.scheduler).sample(
+                        model, generator=generator, **options
+                    )
+            finally:
+                biased.close()
+            monkeypatch.undo()
+            nfe = cast(int, out.nfe)
+            # One reading after each reveal, the last one deciding the exit.
+            assert len(probe.readings) == len(probe.after_reveal) == nfe
+            for before, after, _ in probe.readings:
+                _same(before, after)
+            if nfe < cast(int, full.nfe):
+                early += 1
+                assert bool(probe.readings[-1][2].all())
+            assert all(not bool(ended.all()) for _, _, ended in probe.readings[:-1])
+            # The generator at the exit is the unstopped run's after the
+            # same reveal.
+            assert torch.equal(generator.get_state(), full_probe.after_reveal[nfe - 1])
+            for mine, theirs in zip(
+                probe.after_reveal, full_probe.after_reveal, strict=False
+            ):
+                assert torch.equal(mine, theirs)
     assert early > 0
 
 
