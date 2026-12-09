@@ -21,15 +21,16 @@ class SUBSParameterization(Parameterization):
     :func:`dlmkit.functional.masked.subs_log_probs`). The id of the mask
     token is read from the process on every call (``process.mask_token_id``).
 
-    Declares ``guarantees = ("zero_mask_probability",)``: the mask token's
-    log-probability is exactly ``-inf`` at masked positions, and the
-    distribution there is a float32 log-softmax (finite logits keep it free
-    of NaN).
+    Declares ``guarantees = ("zero_mask_probability", "positionwise")``: the
+    mask token's log-probability is exactly ``-inf`` at masked positions, and
+    the distribution there is a float32 log-softmax (finite logits keep it
+    free of NaN); each position's prediction is computed from that position
+    alone.
     """
 
     provides = ("log_probs",)
     requires = (HasMaskingSchedule,)
-    guarantees = ("zero_mask_probability",)
+    guarantees = ("zero_mask_probability", "positionwise")
 
     def forward(
         self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess

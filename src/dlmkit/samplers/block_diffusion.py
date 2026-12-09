@@ -1,11 +1,13 @@
-"""The block-diffusion sampler (BD3-LM; Arriola et al., 2025), without a cache."""
+"""The block-diffusion sampler (BD3-LM; Arriola et al., 2025), with an
+optional exact cache of the clean prefix."""
 
 import operator
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 import torch
 from torch import Tensor
+from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional._categorical import check_race_rows, sample_exponential_race
@@ -31,14 +33,28 @@ from dlmkit.samplers.masked import _ancestral_times, _ancestral_unmask_probabili
 from dlmkit.samplers.steps import BoundScheduler, StepOutput, step_output
 from dlmkit.schedules.interpolating import InterpolatingSchedule
 from dlmkit.schedules.time_grids import TimeGrid
-from dlmkit.types import DiffusionState
+from dlmkit.types import DiffusionState, Prediction
 
 _REQUIRED_NETWORK = ("attention_structure", "position_ids", "positionwise_time")
 
 
+class _PredictsWithCache(Protocol):
+    """A model whose ``predict`` takes the cache of a clean prefix (the
+    composed model's); what the sampler needs of it with ``use_cache``."""
+
+    def predict(
+        self,
+        state: DiffusionState,
+        *,
+        cache: DynamicCache | None = None,
+        commit_until: int | None = None,
+    ) -> Prediction: ...
+
+
 @register("block_diffusion")
 class BlockDiffusionSampler(Sampler):
-    """Block-by-block sampling of a block-diffusion model, without a cache.
+    """Block-by-block sampling of a block-diffusion model, with an optional
+    exact cache of the clean prefix.
 
     Arriola et al. (2025), "Block Diffusion: Interpolating Between
     Autoregressive and Diffusion Language Models" (arXiv:2503.09573). The
@@ -52,9 +68,28 @@ class BlockDiffusionSampler(Sampler):
     the block's time on the block. This is the input under which
     ``BlockDiffusionObjective`` trains the block's predictions (its noisy
     stream sees the clean earlier blocks and its own block). The prediction
-    of the block's positions is used; nothing is cached between calls, so a
-    call processes ``hi`` positions (Sec. 3.2 of the paper describes a
-    key-value cache, which this sampler does not implement).
+    of the block's positions is used. By default nothing is cached between
+    calls, so a call processes ``hi`` positions.
+
+    With ``use_cache=True`` (Sec. 3.2 of the paper describes a key-value
+    cache), the calls and their states are the same, and each passes a
+    transformers ``DynamicCache``, created for the run and dropped at its
+    end, to ``model.predict(state, cache=..., commit_until=lo)``. The first
+    call of a block computes the previous block (now clean, at time 0) and
+    the current one, and keeps the previous block's keys and values (all
+    the fully fixed prompt blocks before the first call, which is not made
+    for them, are kept by that call); every other call computes only the
+    current block. There is no call that only writes the cache: the last
+    block's keys and values are never written. So the plan of calls, and
+    ``nfe``, are those of the run without the cache. The prediction of each
+    call is, within rounding, the uncached prediction of the same state (the
+    model's ``predict`` gives the conditions); the tokens of a cached and an
+    uncached run are not promised to be equal, since a small numerical
+    difference can change a discrete choice. The model's network must
+    declare ``"prefix_cache"`` (the DDiT network without time conditioning,
+    as in the released BD3-LMs) and its parameterization guarantee
+    ``"positionwise"`` (both are checked when sampling starts). The step form
+    (:meth:`scheduler`) does not take the cache.
 
     A block whose positions are all fixed (prompt) is skipped without a
     call. Within a block, ``reveal`` chooses how masked positions are
@@ -177,9 +212,13 @@ class BlockDiffusionSampler(Sampler):
         top_p: Nucleus filtering, in ``(0, 1]``; ``None`` or 1 for none.
         sampling_dtype: ``"float32"`` or ``"float64"`` (or the torch
             dtypes); kept as the name.
+        use_cache: Cache the clean prefix's keys and values between calls
+            (see above). Off by default: the uncached calls are the
+            reference.
 
     Raises:
-        TypeError: If ``time_grid`` is not a ``TimeGrid``.
+        TypeError: If ``time_grid`` is not a ``TimeGrid``, or ``use_cache``
+            is not a bool.
         ValueError: If ``block_size`` is below 1, ``reveal`` is not one of
             the two modes, ``time_grid`` is missing for ``"ancestral"`` or
             given for ``"first_hitting"``, ``top_p`` is outside ``(0, 1]``,
@@ -191,6 +230,8 @@ class BlockDiffusionSampler(Sampler):
     requires_network = _REQUIRED_NETWORK
     supports_prompt = True
     supports_padding = False
+    # Saved configurations keep their form: use_cache is written only when on.
+    _config_omitted_defaults = ("use_cache",)
 
     def __init__(
         self,
@@ -200,6 +241,7 @@ class BlockDiffusionSampler(Sampler):
         time_grid: TimeGrid | None = None,
         top_p: float | None = None,
         sampling_dtype: str | torch.dtype = "float64",
+        use_cache: bool = False,
     ) -> None:
         self.block_size = operator.index(block_size)
         if self.block_size < 1:
@@ -236,25 +278,42 @@ class BlockDiffusionSampler(Sampler):
                 "dtypes), got None"
             )
         self.sampling_dtype = cast(str, sampling_dtype_option(sampling_dtype))
+        if not isinstance(use_cache, bool):
+            raise TypeError(f"use_cache must be a bool, got {use_cache!r}")
+        self.use_cache = use_cache
+        if use_cache:
+            self.requires_network = (*_REQUIRED_NETWORK, "prefix_cache")
 
     def check(self, model: SamplingModel) -> None:
-        """The declarations (:meth:`Sampler.check`), then that the
+        """The declarations (:meth:`Sampler.check`; with ``use_cache``, the
+        network must also declare ``"prefix_cache"``), then that the
         parameterization guarantees ``zero_mask_probability``: a drawn token
         must never be the mask token, so that each first-hitting call reveals
-        one position and the ancestral mode's last step leaves no mask.
+        one position and the ancestral mode's last step leaves no mask. With
+        ``use_cache``, it must also guarantee ``"positionwise"``.
 
         Raises:
             IncompatibleComponentsError: If the model's components do not
                 provide what this sampler requires, or the parameterization
-                does not declare ``zero_mask_probability`` in ``guarantees``.
+                does not declare ``zero_mask_probability`` (and, with the
+                cache, ``positionwise``) in ``guarantees``.
         """
         super().check(model)
-        if "zero_mask_probability" not in declared_guarantees(model.parameterization):
+        guarantees = declared_guarantees(model.parameterization)
+        if "zero_mask_probability" not in guarantees:
             raise IncompatibleComponentsError(
                 f"{type(self).__name__} counts every drawn token as revealed, so it "
                 "requires a parameterization that guarantees zero_mask_probability, "
                 f"but {type(model.parameterization).__name__} does not declare it "
                 "in `guarantees`"
+            )
+        if self.use_cache and "positionwise" not in guarantees:
+            raise IncompatibleComponentsError(
+                f"{type(self).__name__}(use_cache=True) passes the parameterization "
+                "only the positions after the cache, so it requires a "
+                "parameterization that guarantees positionwise, but "
+                f"{type(model.parameterization).__name__} does not (a class that "
+                "overrides forward declares it again on itself)"
             )
         if self.reveal == "first_hitting":
             _check_hitting_schedule(
@@ -310,14 +369,47 @@ class BlockDiffusionSampler(Sampler):
             generator=generator,
         )
         x = canvas.place(x)
+        if self.use_cache:
+            return self._generate_cached(model, run, x, generator)
         for call in run.plan:
             state = run.state(x, call, generator)
             log_probs = predicted(model.predict(state), "log_probs")
             x = run.step(log_probs, x, call, generator)
         return SamplerOutput(tokens=x, nfe=len(run.plan))
 
+    def _generate_cached(
+        self,
+        model: SamplingModel,
+        run: "_Run",
+        x: Tensor,
+        generator: torch.Generator | None,
+    ) -> SamplerOutput:
+        """The loop with the cache: the same calls, each keeping the
+        positions before its block (``commit_until = call.lo``) and reading
+        its prediction from ``start``, the cache's length before it."""
+        predicts = cast(_PredictsWithCache, model)
+        cache = DynamicCache()
+        start = 0
+        for call in run.plan:
+            state = run.state(x, call, generator)
+            prediction = predicts.predict(state, cache=cache, commit_until=call.lo)
+            x = run.step(predicted(prediction, "log_probs"), x, call, generator, start)
+            start = call.lo
+        return SamplerOutput(tokens=x, nfe=len(run.plan))
+
     def scheduler(self, model: SamplingModel) -> "BlockDiffusionScheduler":
-        """The step form for ``model`` (see :class:`BlockDiffusionScheduler`)."""
+        """The step form for ``model`` (see :class:`BlockDiffusionScheduler`).
+
+        Raises:
+            ValueError: With ``use_cache=True``: the step form does not take
+                the cache.
+        """
+        if self.use_cache:
+            raise ValueError(
+                "the step form of BlockDiffusionSampler does not take the cache; "
+                "use the sampler's own loop (sample) with use_cache=True, or "
+                "use_cache=False for the step form"
+            )
         self.check(model)
         return BlockDiffusionScheduler(self, model)
 
@@ -523,12 +615,14 @@ class _Run:
         x: Tensor,
         call: _Call,
         generator: torch.Generator | None,
+        start: int = 0,
     ) -> Tensor:
-        """The canvas after the call's reveal."""
+        """The canvas after the call's reveal; ``log_probs`` hold the
+        positions from ``start`` on (the cache's length before the call)."""
         dtype = cast(torch.dtype, sampling_dtype(self.sampler.sampling_dtype))
         top_p = self.sampler.top_p
         block = x[:, call.lo : call.hi]
-        predicted_block = log_probs[:, call.lo : call.hi]
+        predicted_block = log_probs[:, call.lo - start : call.hi - start]
         if self.times is not None:
             assert self.alphas is not None
             if top_p is not None and top_p < 1:

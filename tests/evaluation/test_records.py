@@ -639,9 +639,9 @@ class _Counted(DiffusionLanguageModel):
 
     calls = 0
 
-    def predict(self, state: Any) -> Any:
+    def predict(self, state: Any, **options: Any) -> Any:
         type(self).calls += 1
-        return super().predict(state)
+        return super().predict(state, **options)
 
 
 def test_an_incompatible_scheduler_fails_before_sampling() -> None:
@@ -721,9 +721,9 @@ class _CountedLLaDA(DiffusionLanguageModel):
 
     calls = 0
 
-    def predict(self, state: Any) -> Any:
+    def predict(self, state: Any, **options: Any) -> Any:
         type(self).calls += 1
-        return super().predict(state)
+        return super().predict(state, **options)
 
 
 @pytest.mark.parametrize("form", ["sampler", "step"])

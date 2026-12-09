@@ -62,7 +62,7 @@ def test_declarations() -> None:
     plain = LogScoreParameterization()
     assert plain.provides == ("log_score",)
     assert plain.requires == (HasInterpolatingMarginal,)
-    assert plain.guarantees == ()
+    assert plain.guarantees == ("positionwise",)
     assert plain.scale_by_noise is False
     scaled = LogScoreParameterization(scale_by_noise=True)
     assert scaled.requires == (HasInterpolatingMarginal, HasMaskingSchedule)

@@ -51,9 +51,9 @@ def _recording(model: DiffusionLanguageModel) -> list[DiffusionState]:
     states: list[DiffusionState] = []
     predict = model.predict
 
-    def recording(state: DiffusionState) -> Any:
+    def recording(state: DiffusionState, **options: Any) -> Any:
         states.append(state)
-        return predict(state)
+        return predict(state, **options)
 
     model.predict = recording
     return states

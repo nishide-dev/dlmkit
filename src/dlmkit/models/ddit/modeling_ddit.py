@@ -33,6 +33,14 @@ Specification (H = hidden size, C = condition width, d = H / heads):
   where the query may attend to the key) applied as given.
 - Output: ``norm_final(h) * (1 + scale) + shift`` with (shift, scale) from a
   zero-initialised linear map of the condition.
+- Cache (without time conditioning): with a transformers ``DynamicCache``
+  holding the rotated keys and the values of ``p`` earlier positions in
+  every layer, the call on the next ``q`` positions appends theirs
+  (``cache.update``) and attends to all ``p + q``; the mask is then ``[B, 1,
+  q, p + q]`` and the positions default to ``p .. p + q - 1``. Every other
+  part of the computation is per position (the condition is the same
+  constant for every row when the time is not read), so this gives the
+  rows of the call on all ``p + q`` positions.
 - Around the backbone: a token embedding drawn from ``U(-1/sqrt(H),
   1/sqrt(H))`` and a zero-initialised projection to the vocabulary (a network
   that reads tokens), or linear projections from and to the width ``D`` of a
@@ -49,6 +57,7 @@ import math
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
+from transformers import Cache, DynamicCache
 from transformers import initialization as init
 
 from dlmkit.models._layers import (
@@ -59,6 +68,7 @@ from dlmkit.models._layers import (
     rotary_angles,
 )
 from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
+from dlmkit.models._prefix_cache import prefix_length
 from dlmkit.models.ddit.configuration_ddit import ROTARY_FREQUENCIES, DDiTConfig
 
 TIME_FEATURES = 256
@@ -147,16 +157,25 @@ class DDiTBlock(nn.Module):
         cond: Tensor,
         rotary: tuple[Tensor, Tensor],
         key_mask: Tensor | None,
+        *,
+        cache: Cache | None = None,
+        layer_index: int = 0,
     ) -> Tensor:
         modulation = self.adaLN_modulation(cond)[:, None, :]
         shift1, scale1, gate1, shift2, scale2, gate2 = modulation.chunk(6, dim=-1)
         x = self.norm1(h) * (1 + scale1) + shift1
-        h = h + gate1 * self.branch_dropout(self._attention(x, rotary, key_mask))
+        attention = self._attention(x, rotary, key_mask, cache, layer_index)
+        h = h + gate1 * self.branch_dropout(attention)
         x = self.norm2(h) * (1 + scale2) + shift2
         return h + gate2 * self.branch_dropout(self.mlp(x))
 
     def _attention(
-        self, x: Tensor, rotary: tuple[Tensor, Tensor], key_mask: Tensor | None
+        self,
+        x: Tensor,
+        rotary: tuple[Tensor, Tensor],
+        key_mask: Tensor | None,
+        cache: Cache | None = None,
+        layer_index: int = 0,
     ) -> Tensor:
         batch, length, hidden = x.shape
         head_dim = hidden // self.num_heads
@@ -165,6 +184,10 @@ class DDiTBlock(nn.Module):
         q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)  # each [B, heads, L, d]
         cos, sin = rotary
         q, k = _rotate(q, cos, sin), _rotate(k, cos, sin)
+        if cache is not None:
+            # The cached positions' keys (rotated at their positions) and
+            # values come first, then this call's.
+            k, v = cache.update(k, v, layer_index)
         out = F.scaled_dot_product_attention(q, k, v, attn_mask=key_mask)
         return self.attn_out(out.transpose(1, 2).reshape(batch, length, hidden))
 
@@ -226,6 +249,8 @@ class DDiTBackbone(nn.Module):
         t: Tensor,
         attention_mask: Tensor | None = None,
         position_ids: Tensor | None = None,
+        *,
+        cache: Cache | None = None,
     ) -> Tensor:
         if not self.time_conditioning:
             # The time is replaced by 0 per row; a time per position by 0 per
@@ -244,8 +269,12 @@ class DDiTBackbone(nn.Module):
             key_mask = attention_mask
         else:
             key_mask = attention_mask[:, None, None, :]
-        for block in self.blocks:
-            h = block(h, cond, rotary, key_mask)
+        if cache is None:
+            for block in self.blocks:
+                h = block(h, cond, rotary, key_mask)
+        else:
+            for index, block in enumerate(self.blocks):
+                h = block(h, cond, rotary, key_mask, cache=cache, layer_index=index)
         return self.output_layer(h, cond)
 
     def _inv_freq(self, device: torch.device) -> Tensor:
@@ -298,13 +327,21 @@ class DDiTModel(BackboneNetwork):
 
     @property
     def capabilities(self) -> tuple[str, ...]:  # ty: ignore[incompatible-property-override] - a property in place of the base's class attribute, since it depends on the configuration
-        """Structured masks and position ids; also a time per position when
-        the network does not read the time (no time conditioning). Defined on
+        """Structured masks and position ids; also, when the network does not
+        read the time (no time conditioning), a time per position and the
+        cache of a clean prefix (with time conditioning, the time of the row
+        conditions every position and changes from call to call, so cached
+        keys and values would not be those of the current call). Defined on
         this class with ``forward``, so a subclass that overrides ``forward``
         has none unless it redeclares them."""
         if self.config.time_conditioning:
             return ("attention_structure", "position_ids")
-        return ("attention_structure", "position_ids", "positionwise_time")
+        return (
+            "attention_structure",
+            "position_ids",
+            "positionwise_time",
+            "prefix_cache",
+        )
 
     def forward(
         self,
@@ -314,6 +351,7 @@ class DDiTModel(BackboneNetwork):
         *,
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
+        cache: Cache | None = None,
     ) -> NetworkOutput:
         """Run the network.
 
@@ -330,7 +368,15 @@ class DDiTModel(BackboneNetwork):
             latents: A continuous state ``[B, L, D]``, for a network that
                 reads continuous states.
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
-                integers; ``None`` is ``0 .. L - 1``.
+                integers; ``None`` is ``0 .. L - 1`` (``p .. p + L - 1``
+                after ``p`` cached positions).
+            cache: Without time conditioning only: a transformers
+                ``DynamicCache`` holding the keys and values of ``p`` earlier
+                positions in every layer (one per layer when ``p > 0``; an
+                empty one to start). Each layer appends those of the ``L``
+                positions given and attends to all ``p + L``; the mask is
+                then ``[B, p + L]`` or ``[B, 1, L, p + L]``. The cache keeps
+                what was appended (the model's ``predict`` cuts it back).
 
         Returns:
             ``NetworkOutput`` whose ``logits`` are ``[B, L, V]`` (tokens) or
@@ -340,7 +386,10 @@ class DDiTModel(BackboneNetwork):
             ValueError: If the state the network does not read is given, the
                 one it reads is missing, ``timestep`` is missing or is not
                 ``[B]`` while time conditioning is on, or the mask or the
-                position ids have another shape (or the mask other values).
+                position ids have another shape (or the mask other values);
+                or, with a ``cache``, time conditioning is on, or the cache
+                holds positions in another number of layers than the
+                network's, or in layers of different lengths.
         """
         state = check_inputs(self, input_ids, latents)
         if timestep is None:
@@ -352,6 +401,12 @@ class DDiTModel(BackboneNetwork):
                 f"DDiTModel with time conditioning reads one time per row, "
                 f"timestep [B]; got {tuple(timestep.shape)}"
             )
+        if cache is not None:
+            return NetworkOutput(
+                logits=self._run_cached(
+                    state, timestep, attention_mask, position_ids, cache
+                )
+            )
         mask = network_mask(attention_mask, state.shape)
         positions = checked_position_ids(position_ids, state.shape)
         # The three-argument call of 0.1 without position ids, so that a
@@ -361,3 +416,38 @@ class DDiTModel(BackboneNetwork):
         else:
             logits = self.run_ends(state, timestep, mask, positions)
         return NetworkOutput(logits=logits)
+
+    def _run_cached(
+        self,
+        state: Tensor,
+        timestep: Tensor,
+        attention_mask: Tensor | None,
+        position_ids: Tensor | None,
+        cache: Cache,
+    ) -> Tensor:
+        """The call after the positions ``cache`` holds (see ``forward``)."""
+        if self.config.time_conditioning:
+            raise ValueError(
+                "DDiTModel with time conditioning does not take a cache: the "
+                "time of the row conditions every position, so cached keys and "
+                "values would not be those of a call at another time"
+            )
+        if not isinstance(cache, DynamicCache):
+            raise TypeError(
+                f"cache must be a transformers DynamicCache, got {type(cache).__name__}"
+            )
+        past = prefix_length(cache)
+        layers = self.config.num_layers
+        if past > 0 and len(cache.layers) != layers:
+            raise ValueError(
+                f"the cache holds {past} positions in {len(cache.layers)} layers, "
+                f"and DDiTModel has {layers} attention layers; use the cache "
+                "written by this network"
+            )
+        batch, length = int(state.shape[0]), int(state.shape[1])
+        mask = network_mask(attention_mask, state.shape, past)
+        positions = checked_position_ids(position_ids, state.shape)
+        if positions is None:
+            positions = torch.arange(past, past + length, device=state.device)
+            positions = positions[None].expand(batch, length)
+        return self.run_ends(state, timestep, mask, positions, cache=cache)
