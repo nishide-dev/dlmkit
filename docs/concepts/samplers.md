@@ -70,7 +70,7 @@ Prompts are accepted by the absorbing-diffusion samplers (`MaskedAncestralSample
 - Prompt tokens must not be the mask token, and must be within the range of `vocab_size` if the network has it (both raise `ValueError` before the model is called).
 - With a model of exact predictions (per position, the distribution conditioned on the visible positions), the generated positions follow the distribution conditioned on the prompt (`tests/samplers/test_prompt.py` checks this on a small correlated distribution).
 
-A blockwise semi-autoregressive canvas and classifier-free guidance are available only in `LLaDASampler`, which reproduces LLaDA's routine ([Generation](../models/llada-and-dream.md#generation)). Ending rows at EOS is described in ["Variable-length output"](#variable-length-output) below: the output contract and the generic loop support it, but no built-in sampler stops early yet.
+A blockwise semi-autoregressive canvas and classifier-free guidance are available only in `LLaDASampler`, which reproduces LLaDA's routine ([Generation](../models/llada-and-dream.md#generation)). Ending rows at EOS is described in ["Variable-length output"](#variable-length-output) below; the one built-in sampler that does it is `BlockDiffusionSampler` with `eos_token_id` and `pad_token_id`.
 
 ## Padding
 
@@ -87,7 +87,7 @@ A batch of prompts of different lengths (chat questions, for example) is left-pa
 
 ## Variable-length output
 
-Status: output contract, generic loop, evaluation and bridges implemented (unreleased); no built-in sampler sets the end-of-sequence rule yet, so no built-in sampler stops early or returns `lengths`
+Status: output contract, generic loop, evaluation and bridges implemented (unreleased); one built-in sampler sets the end-of-sequence rule: `BlockDiffusionSampler` (and its step form) with `eos_token_id` and `pad_token_id` ([below](#the-built-in-sampler-with-the-rule)). No other built-in sampler stops early or returns `lengths`
 
 The output keeps the canvas's fixed width `[B, L]`, and a sampler with an end-of-sequence rule says where each row ends in `SamplerOutput.lengths` (`[B]` long). Row `b`'s output is `tokens[b, :lengths[b]]`, prompt included; it ends one past its first EOS (the EOS is part of the output, as in transformers' `sequences`), or at `L` for a row that did not end. The positions from `lengths[b]` on hold the sampler's `pad_token_id`; the lengths, not the padding, tell where a row ends. The width is not cut, because the evaluation runner and the tasks read rows in the canvas's coordinates (the prompt's positions, the runner's padding).
 
@@ -107,7 +107,7 @@ prompt = torch.tensor([[3, 4], [5, 6]])
 out = MaskedAncestralSampler(LinearTimeGrid(8)).sample(
     model, prompt_ids=prompt, seq_len=10, generator=torch.Generator().manual_seed(0)
 )
-assert out.lengths is None  # no built-in sampler sets the rule yet
+assert out.lengths is None  # this sampler has no end-of-sequence rule
 
 # Cut the final output after each row's first EOS (here token 2) at a
 # generated position. On a final output nothing changes any more, but a mask
@@ -126,7 +126,7 @@ What the contract says about the other fields:
 - Rows that have ended are not frozen: until the loop exits they are computed, take part in the draws and change as in a run without the rule, and the positions after their end are overwritten in the output only. Whether to exit is decided without drawing a random number and without changing the state, so a run with the rule computes what the run without it computes up to the exit.
 - The loop exits once every row has ended at a check; otherwise every planned call is made (no block or step is skipped).
 
-`Sampler.variable_length` (a class attribute, `False` by default) declares that a sampler, as configured, ends rows and returns `lengths`; the evaluation runner reads it before generating. `StepSampler.variable_length` is True when its scheduler's `eos_token_id` is not `None`.
+`Sampler.variable_length` (a class attribute, `False` by default) declares that a sampler, as configured, ends rows and returns `lengths`; the evaluation runner reads it before generating. `StepSampler.variable_length` is True when its scheduler's `eos_token_id` is not `None`. `BlockDiffusionSampler` sets it on the instance from its `eos_token_id`.
 
 The generic loop ([below](#the-step-form-protocol)) supports the rule through three optional members of a scheduler, with transformers' names: `eos_token_id`, `pad_token_id` and `row_ends(sample) -> (ended, lengths)` (`[B]` bool and `[B]` long, typically `eos_end` over the positions the scheduler will not change any more). There is no separate declaration on the scheduler: `eos_token_id` not `None` is the declaration. So a scheduler that only stores an EOS id as metadata under that name is read as declaring the rule (it needs `row_ends` and `pad_token_id`, and the Diffusers bridge refuses it): name the attribute otherwise, or set it to `None`. A `pad_token_id` alone declares nothing. With it, the loop:
 
@@ -135,9 +135,35 @@ The generic loop ([below](#the-step-form-protocol)) supports the rule through th
 - for a scheduler with `remaining_masks`, counts `num_masked` itself: the mask tokens (the model's process's `mask_token_id`; `None` without one) at the generated positions before each row's end, on the state before padding;
 - returns as `tokens` a copy of the final tokens with `pad_token_id` from each row's end on. The running state is never padded.
 
-With a scheduler without an `eos_token_id` attribute (or with it `None`), the loop runs exactly as before (it reads no other member of the rule and makes no other call): `lengths` is `None` and nothing else differs (`tests/samplers/test_output_lengths.py` checks the loop with small schedulers written in the test: early exit, padding of the output only, masks left after an EOS, several EOS ids, a padding id equal to an EOS id, rows that never end, a run of zero steps, and the refusals above).
+With a scheduler without an `eos_token_id` attribute (or with it `None`), the loop runs exactly as before (it reads no other member of the rule and makes no other call): `lengths` is `None` and nothing else differs (`tests/samplers/test_output_lengths.py` checks the loop with small schedulers written in the test: early exit, padding of the output only, masks left after an EOS, several EOS ids, a padding id equal to an EOS id, rows that never end, a run of zero steps, and the refusals above; `tests/samplers/test_block_diffusion_eos.py` checks it with `BlockDiffusionScheduler`).
 
 Not included: freezing ended rows, removing them from the batch, skipping a block's remaining steps, stopping inside a block by a method-specific criterion, transformers' `StoppingCriteria` at call time, and stop strings.
+
+### The built-in sampler with the rule
+
+`BlockDiffusionSampler(block_size, ..., eos_token_id=None, pad_token_id=None)` takes the rule as two construction arguments with transformers' names ([Block diffusion](block-diffusion.md#ending-rows-at-eos)). `eos_token_id` is one id or a sequence of ids; with it, `pad_token_id` is required (`ValueError` when the sampler is built). The committed positions are the generated positions that do not hold the mask token (a revealed token never changes in this sampler), so a row ends one past its first generated EOS once every generated position before it is revealed. The rule is read after each call's reveal; the loop exits once every row has ended, and otherwise makes every planned call. Ended rows are not frozen. With the rule, `variable_length` is True, a canvas with a fixed position after a generated one is refused, and an id equal to the model's mask token is refused when sampling starts. The step form, `BlockDiffusionScheduler`, has the attributes `eos_token_id` and `pad_token_id` and the member `row_ends(sample)`, and under the generic loop gives the loop form's `tokens`, `lengths` and `nfe` bit for bit, with the generator in the same state after the run. The options are written to the sampler's configuration only when set, so a configuration without them reads and saves as before. `num_masked` stays `None`: the sampler leaves no mask before a row's end.
+
+```python
+import torch
+from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.samplers import BlockDiffusionSampler
+
+model = DiffusionLanguageModel(
+    bd3lm_config(block_size=4, vocab_size=16, hidden_size=32, num_layers=1, num_heads=2)
+)
+sampler = BlockDiffusionSampler(4, eos_token_id=[2, 3], pad_token_id=0)
+assert sampler.variable_length
+out = sampler.sample(
+    model,
+    prompt_ids=torch.tensor([[5, 6], [7, 8]]),
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert out.lengths is not None and out.nfe <= 14
+texts = [row[:end].tolist() for row, end in zip(out.tokens, out.lengths)]
+```
+
+What the tests show (`tests/samplers/test_block_diffusion_eos.py`, on the CPU with a small random BD3-LM and stand-ins): with the rule, the tokens up to each row's end and `lengths` equal, bit for bit, those of the run without the rule from the same generator state cut afterwards with `eos_end`, and `nfe` is at most that run's; the calls up to the exit see the same states with the generator in the same state (the rule draws nothing); a run in which some row never ends makes every call and leaves the generator where the run without the rule does. This rests on each model call being deterministic for its input state; it was tested for both reveal modes, with and without a prompt, one and several EOS ids, rows that end at different times, rows that never end and EOS at the first generated position. With `use_cache=True`, a stopped cached run equals the cached run without the rule cut afterwards in the same way, and makes no call after every row has ended. Not promised: that a cached and an uncached run stop at the same time or give the same lengths (their predictions agree within rounding only, and a near tie can change a token); that a batch gives the results of its rows run one by one (the draws depend on the batch, as without the rule).
 
 ## Registration and the default sampler
 
@@ -237,7 +263,7 @@ The generic loop reads the following optional extensions if they are present. Th
 | `set_timesteps(..., num_positions=)` | The steps depend on the number of positions to generate | `ConfidenceUnmaskingScheduler`, `LLaDAScheduler` |
 | `set_timesteps(..., fixed_positions=)` | Receives the fixed positions (prompt and padding, a `[B, L]` bool) and distinguishes by position | `LLaDAScheduler`, `DreamScheduler`, `BlockDiffusionScheduler` (plans its calls from them) |
 | `remaining_masks(sample)` | The number of masks left in the output (per row). The loop makes it the output's `num_masked` (with the end-of-sequence rule, the loop counts the masks before each row's end itself) | `LLaDAScheduler`, `DreamScheduler` |
-| `eos_token_id`, `pad_token_id`, `row_ends(sample)` | The end-of-sequence rule ([Variable-length output](#variable-length-output)): with `eos_token_id` not `None`, the loop calls `row_ends` after each step, exits once every row has ended and pads the output after each row's end | None yet (the tests' schedulers) |
+| `eos_token_id`, `pad_token_id`, `row_ends(sample)` | The end-of-sequence rule ([Variable-length output](#variable-length-output)): with `eos_token_id` not `None`, the loop calls `row_ends` after each step, exits once every row has ended and pads the output after each row's end | `BlockDiffusionScheduler` (with `eos_token_id`) |
 | `model_state(sample, timestep, *, generator=None)` | The state to call the model with (default: `sample` and its time) | Confidence (the time is determined by the masked fraction of the state), ELF (renoises before the call, drawing random numbers, and adds the fields of `ELFState`), `BlockDiffusionScheduler` (returns the clean prefix and the current block with its structure, positions and per-position time, shorter than the canvas; with first hitting it draws the hitting time) |
 | `model_state_fields` | The fields of `DiffusionState` its `model_state` sets beyond the tokens and the time (read by the Diffusers bridge, which refuses `attention_structure` and `position_ids`) | `BlockDiffusionScheduler` |
 | `decode(sample)` | Turns the final state of a continuous method into tokens | The two Gaussian ones, ELF |
