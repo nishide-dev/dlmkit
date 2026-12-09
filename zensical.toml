@@ -46,6 +46,7 @@ nav = [
   ] },
   { "Guides" = [
     { "Try a new method from training" = "guides/new-method.md" },
+    { "Train a conditional method" = "guides/conditioning.md" },
     { "Swap one component" = "guides/swap-a-component.md" },
   ] },
   { "Models" = [

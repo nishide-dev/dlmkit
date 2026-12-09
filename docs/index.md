@@ -74,6 +74,9 @@ examples: published models, block diffusion, training with transformers'
 - [Try a new method from training](guides/new-method.md): write the
   component your idea changes, train a small model, save it, generate and
   estimate the NELBO.
+- [Train a conditional method](guides/conditioning.md): pass an input besides
+  the tokens, such as a class label, through training with a plain loop,
+  `Trainer` and Lightning, and use it to predict and sample.
 - [Swap one component](guides/swap-a-component.md): change the process, the
   parameterization or the objective of a model, and compare two variants
   fairly.
