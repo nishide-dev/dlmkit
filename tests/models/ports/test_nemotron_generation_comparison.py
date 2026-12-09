@@ -1,0 +1,1154 @@
+"""The logic of the comparison of ``NemotronDiffusionSampler`` with the
+publisher's generation routine (``compare_nemotron_generation.py``), on
+synthetic data and on a small random Nemotron-Labs-Diffusion port, and the
+consistency of the fixed cases (``nemotron_generation_cases.py``).
+
+No weights and no publisher code: the "routine" of the end-to-end tests is
+the specification written in ``tests/support/nemotron_routine.py`` from a
+description of the routine, run on the small port, and its logits are the
+sampler's own teacher-forced predictions. So these tests check the
+bookkeeping (calls, pairing, the correction of ``nfe``, teacher forcing,
+decisions, classification), not any agreement with the publisher.
+"""
+
+import dataclasses
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from safetensors.torch import save_file
+from torch import Tensor
+
+from tests.models.ports import compare_nemotron_generation as compare
+from tests.support.nemotron_routine import (
+    EOS,
+    MASK,
+    Bias,
+    Rule,
+    install,
+    model,
+    network_of,
+    reference,
+)
+
+# The module the comparison itself reads.
+cases = compare.cases
+Call = compare.Call
+OPERATIONS = compare.sampler_operations(MASK)
+
+# --- the fixed cases -------------------------------------------------------------
+
+
+def test_every_fixed_run_is_a_whole_number_of_blocks_within_the_lengths() -> None:
+    for case_set in cases.SETS.values():
+        names = [run.name for run in case_set.runs]
+        assert len(names) == len(set(names))
+        for run in case_set.runs:
+            setting = cases.SETTINGS[run.setting]
+            assert run.prompt in cases.PROMPTS
+            assert 64 <= run.max_new_tokens <= 256
+            assert run.max_new_tokens % setting.block_length == 0
+
+
+def test_the_two_gpu_sets_share_no_prompt() -> None:
+    exploratory = {run.prompt for run in cases.SETS["gpu-exploratory"].runs}
+    confirmation = {run.prompt for run in cases.SETS["gpu-confirmation"].runs}
+    assert not exploratory & confirmation
+
+
+def test_each_set_has_the_three_primary_settings_and_a_secondary_one() -> None:
+    for case_set in cases.SETS.values():
+        settings = {run.setting for run in case_set.runs}
+        assert {"card", "eval", "count", "seed1", "seed2"} <= settings
+        assert any(not cases.SETTINGS[s].primary for s in settings)
+        assert set(case_set.required) == set(cases.REQUIRED)
+    assert cases.SETTINGS["card"] == cases.Setting(32, 0.9)
+    assert cases.SETTINGS["eval"] == cases.Setting(8, 0.9)
+    assert cases.SETTINGS["count"] == cases.Setting(32, None)
+    for setting in cases.SETTINGS.values():
+        assert (setting.seed is None) == setting.primary
+
+
+def test_development_cases_are_not_fixed_cases() -> None:
+    fixed_prompts = {p.input_ids for p in cases.PROMPTS.values()}
+    for name, prompt in cases.DEVELOPMENT_PROMPTS.items():
+        assert name not in cases.PROMPTS
+        assert prompt.input_ids not in fixed_prompts
+    assert not set(cases.DEVELOPMENT_SETS) & set(cases.SETS)
+    assert not set(cases.DEVELOPMENT_SETTINGS) & set(cases.SETTINGS)
+    assert all(not cases.is_fixed(name) for name in cases.DEVELOPMENT_SETS)
+
+
+def test_the_pinned_commits_are_unset_or_full_hashes() -> None:
+    for name in cases.SETS:
+        pinned = cases.pinned_commit(name)
+        assert pinned is None or (len(pinned) == 40 and int(pinned, 16) >= 0)
+
+
+# --- tokens and nfe --------------------------------------------------------------
+
+P = 3  # prompt length of the synthetic rows
+
+
+def test_cut_at_eos_keeps_the_first_eos_after_the_prompt() -> None:
+    assert compare.cut_at_eos([EOS, 5, 6, 7, EOS, 9, EOS], P, EOS) == [
+        EOS,
+        5,
+        6,
+        7,
+        EOS,
+    ]
+    assert compare.cut_at_eos([1, 2, 3, 4, 5], P, EOS) == [1, 2, 3, 4, 5]
+
+
+def test_mask_before_eos() -> None:
+    assert compare.mask_before_eos([1, 1, 1, 4, MASK, EOS], P, EOS, MASK)
+    assert not compare.mask_before_eos([1, 1, 1, 4, EOS, MASK], P, EOS, MASK)
+    assert not compare.mask_before_eos([1, 1, 1, MASK, 4], P, EOS, MASK)
+
+
+@pytest.mark.parametrize(
+    ("generated", "block_length", "masked_seeds", "end", "difference"),
+    [
+        # No EOS, up to the last block: equal counts.
+        ([4, 5, 6, 7], 2, set(), "no_eos", 0),
+        # EOS revealed by a block call: equal counts.
+        ([4, EOS, 6, 7], 2, set(), "eos_reveal", 0),
+        # EOS as the seed of the second block, blocks of 2: the routine
+        # still calls that block once.
+        ([4, 5, EOS, 7], 2, set(), "eos_seed", -1),
+        # The same with blocks of one position: no block call.
+        ([4, EOS], 1, set(), "eos_seed", 0),
+        # A seed that was the mask token, revealed as EOS by a block call.
+        ([4, 5, EOS, 7], 2, {1}, "eos_reveal", 0),
+    ],
+)
+def test_the_ending_and_the_corrected_nfe_follow_the_four_cases(
+    generated: list[int],
+    block_length: int,
+    masked_seeds: set[int],
+    end: str,
+    difference: int,
+) -> None:
+    tokens = [1, 1, 1, *generated]
+    assert compare.ending(tokens, P, block_length, EOS, masked_seeds) == end
+    assert compare.expected_nfe(10, end, block_length) == 10 + difference
+
+
+def test_masked_seed_blocks_are_read_from_the_block_calls() -> None:
+    calls = [
+        Call("prompt", (1, 1, 1), 0),
+        Call("block", (1, 1, 1, MASK, MASK), 3),
+        Call("commit", (1, 1, 1, 4, 5), 3),
+        Call("block", (1, 1, 1, 4, 5, 6, MASK), 5),
+    ]
+    assert compare.masked_seed_blocks(calls, P, 2, MASK) == {0}
+
+
+def test_publisher_calls_rebuild_the_tokens_from_the_cache_history() -> None:
+    record = {
+        "calls": [
+            {"kind": "prompt", "cache_length": 0, "input_ids": [1, 2, 3]},
+            {"kind": "block", "cache_length": 3, "input_ids": [4, MASK]},
+            {"kind": "commit", "cache_length": 3, "input_ids": [4, 5]},
+            {"kind": "block", "cache_length": 5, "input_ids": [6, MASK]},
+        ]
+    }
+    assert compare.publisher_calls(record) == [
+        Call("prompt", (1, 2, 3), 0),
+        Call("block", (1, 2, 3, 4, MASK), 3),
+        Call("commit", (1, 2, 3, 4, 5), 3),
+        Call("block", (1, 2, 3, 4, 5, 6, MASK), 5),
+    ]
+    record["calls"][3]["cache_length"] = 3
+    with pytest.raises(ValueError, match="cache lengths"):
+        compare.publisher_calls(record)
+
+
+# --- pairing ---------------------------------------------------------------------
+
+PROMPT_CALL = Call("prompt", (1, 2, 3), 0)
+BLOCK = Call("block", (1, 2, 3, 4, MASK), 3)
+COMMIT = Call("commit", (1, 2, 3, 4, 5), 3)
+EXTRA = Call("block", (1, 2, 3, 4, 5, EOS, MASK), 5)
+LAST = Call("commit", (1, 2, 3, 4, 5, EOS, 6), 5)
+
+
+def test_the_routines_causal_call_after_the_last_block_is_not_paired() -> None:
+    pairing = compare.pair_calls(
+        [PROMPT_CALL, BLOCK], [PROMPT_CALL, BLOCK, COMMIT], False
+    )
+    assert pairing.pairs == [(0, 0), (1, 1)]
+    assert pairing.diverged_at is None
+    assert pairing.publisher_only == [2]
+    assert pairing.publisher_only_expected
+
+
+def test_the_block_call_after_an_eos_seed_is_not_paired() -> None:
+    dlmkit = [PROMPT_CALL, BLOCK, COMMIT]
+    publisher = [PROMPT_CALL, BLOCK, COMMIT, EXTRA, LAST]
+    pairing = compare.pair_calls(dlmkit, publisher, True)
+    assert pairing.pairs == [(0, 0), (1, 1), (2, 2)]
+    assert pairing.publisher_only == [3, 4]
+    assert pairing.publisher_only_expected
+    # Without an EOS seed, a block call there is not by design.
+    assert not compare.pair_calls(dlmkit, publisher, False).publisher_only_expected
+
+
+def test_pairing_stops_where_kind_tokens_or_start_differ() -> None:
+    other = Call("block", (1, 2, 3, 7, MASK), 3)
+    pairing = compare.pair_calls(
+        [PROMPT_CALL, other], [PROMPT_CALL, BLOCK, COMMIT], False
+    )
+    assert pairing.pairs == [(0, 0)]
+    assert pairing.diverged_at == 1
+    assert not pairing.publisher_only_expected
+    shifted = Call("block", BLOCK.tokens, 0)
+    assert compare.pair_calls([shifted], [BLOCK], False).diverged_at == 0
+    commit = Call("commit", BLOCK.tokens, 3)
+    assert compare.pair_calls([commit], [BLOCK], False).diverged_at == 0
+
+
+# --- decisions -------------------------------------------------------------------
+
+V = 8
+
+
+def _logits(*rows: dict[int, float]) -> Tensor:
+    out = torch.zeros(len(rows), V)
+    for i, row in enumerate(rows):
+        for token, value in row.items():
+            out[i, token] = value
+    return out
+
+
+def test_a_seed_flip_is_reproduced_with_the_two_values() -> None:
+    publisher = _logits({3: 5.0, 4: 4.9999})[0]
+    dlmkit = _logits({3: 5.0, 4: 5.0001})[0]
+    record = compare.explain_seed(publisher, dlmkit, OPERATIONS)
+    assert record["publisher_result"] == 3
+    assert record["dlmkit_result"] == 4
+    assert record["tokens"] == [3, 4]
+    assert record["publisher_values"] == [5.0, pytest.approx(4.9999)]
+    assert record["undecidable"] is None
+    assert record["flip_reproduced"]
+    assert record["flip_level"] == "values"
+
+
+def test_a_tie_at_the_seed_is_undecidable() -> None:
+    publisher = _logits({3: 5.0, 4: 5.0})[0]
+    dlmkit = _logits({3: 5.0, 4: 5.0001})[0]
+    record = compare.explain_seed(publisher, dlmkit, OPERATIONS)
+    assert record["undecidable"] == "tie at the largest logit"
+
+
+def test_a_candidate_flip_in_a_block_is_reproduced_with_the_two_values() -> None:
+    block = torch.tensor([3, MASK % V, MASK % V])
+    mask = MASK % V
+    publisher = _logits({3: 9.0}, {1: 6.0, 2: 5.9999}, {5: 9.0})
+    dlmkit = _logits({3: 9.0}, {1: 6.0, 2: 6.0001}, {5: 9.0})
+    operations = compare.sampler_operations(mask)
+    record = compare.explain_reveal(
+        publisher, dlmkit, block, torch.tensor([2]), None, mask, operations
+    )
+    assert record["decision"] == "candidate"
+    assert record["positions"] == [1]
+    assert record["publisher_candidates"] == [1]
+    assert record["dlmkit_candidates"] == [2]
+    assert record["flip_reproduced"]
+    assert record["flip_level"] == "values"
+
+
+def test_a_threshold_flip_is_told_from_an_order_flip() -> None:
+    mask = 7
+    operations = compare.sampler_operations(mask)
+    block = torch.tensor([3, mask, mask])
+    # The same candidates and order; position 2's confidence crosses 0.5.
+    publisher = _logits({3: 9.0}, {1: 9.0}, {2: 0.97})
+    dlmkit = _logits({3: 9.0}, {1: 9.0}, {2: 0.99})
+    p = publisher[2].softmax(-1)[2]
+    d = dlmkit[2].softmax(-1)[2]
+    threshold = float((p + d) / 2)
+    assert p < threshold <= d
+    record = compare.explain_reveal(
+        publisher, dlmkit, block, torch.tensor([2]), threshold, mask, operations
+    )
+    assert record["decision"] == "threshold"
+    assert record["positions"] == [2]
+    assert record["flip_reproduced"]
+    assert record["flip_level"] == "positions"
+    # Without a threshold, one reveal: the higher confidence goes first.
+    publisher = _logits({3: 9.0}, {1: 5.0}, {2: 4.999})
+    dlmkit = _logits({3: 9.0}, {1: 5.0}, {2: 5.001})
+    record = compare.explain_reveal(
+        publisher, dlmkit, block, torch.tensor([1]), None, mask, operations
+    )
+    assert record["decision"] == "topk_order"
+    assert sorted(record["positions"]) == [1, 2]
+    assert record["flip_reproduced"]
+
+
+def test_equal_confidences_at_an_involved_position_are_undecidable() -> None:
+    mask = 7
+    operations = compare.sampler_operations(mask)
+    block = torch.tensor([3, mask, mask])
+    publisher = _logits({3: 9.0}, {1: 5.0}, {2: 5.0})
+    dlmkit = _logits({3: 9.0}, {1: 5.0}, {2: 5.001})
+    record = compare.explain_reveal(
+        publisher, dlmkit, block, torch.tensor([1]), None, mask, operations
+    )
+    assert record["undecidable"] == "tie between confidences"
+
+
+def test_decisions_find_the_first_differing_call_and_check_the_routines() -> None:
+    mask = 7
+    operations = compare.sampler_operations(mask)
+    setting = cases.Setting(block_length=2, threshold=None)
+    calls = [
+        Call("prompt", (1, 2), 0),
+        Call("block", (1, 2, 3, mask), 2),
+        Call("commit", (1, 2, 3, 4), 2),
+        Call("block", (1, 2, 3, 4, 5, mask), 4),
+        Call("commit", (1, 2, 3, 4, 5, 6), 4),
+    ]
+    publisher = [
+        _logits({0: 1.0}, {3: 9.0})[None],
+        _logits({3: 9.0}, {4: 9.0})[None],
+        _logits({4: 9.0}, {5: 9.0})[None],
+        _logits({5: 9.0}, {6: 6.0, 1: 5.9999})[None],
+        _logits({5: 9.0}, {0: 9.0})[None],
+    ]
+    dlmkit = [t.clone() for t in publisher]
+    dlmkit[3][0, 1, 1] = 6.0001
+    records, first = compare.decisions(
+        publisher, dlmkit, calls, setting, mask, operations, skip={4}
+    )
+    assert [r["consistent"] for r in records] == [True] * 5
+    assert [r["differs"] for r in records] == [False, False, False, True, False]
+    assert first is not None
+    assert first["call"] == 3
+    assert first["decision"] == "candidate"
+    assert first["flip_reproduced"]
+    # An operation that does not give the routine's own decision is reported.
+    calls[2] = Call("commit", (1, 2, 3, 4), 2)
+    publisher[2] = _logits({4: 9.0}, {6: 9.0})[None]
+    dlmkit[2] = publisher[2].clone()
+    records, first = compare.decisions(
+        publisher, dlmkit, calls, setting, mask, operations, skip={4}
+    )
+    assert not records[2]["consistent"]
+    assert first == {"call": 2, "decision": "seed", "consistent": False}
+
+
+# --- classification --------------------------------------------------------------
+
+
+def _classify(
+    publisher: list[int], nfe: int, dlmkit: list[int], dlmkit_nfe: int, **options: Any
+) -> dict[str, Any]:
+    defaults: dict[str, Any] = {
+        "prompt_length": P,
+        "block_length": 2,
+        "eos": EOS,
+        "mask": MASK,
+        "masked_seeds": set(),
+        "first_difference": None,
+        "divergence_call": None,
+    }
+    return compare.classify(
+        publisher, nfe, dlmkit, dlmkit_nfe, **{**defaults, **options}
+    )
+
+
+FLIP = {
+    "call": 3,
+    "decision": "candidate",
+    "consistent": True,
+    "dlmkit_consistent": True,
+    "undecidable": None,
+    "flip_reproduced": True,
+    "flip_level": "values",
+}
+
+
+def test_a_match_needs_equal_tokens_and_the_corrected_nfe() -> None:
+    run = [1, 1, 1, 4, 5, EOS]
+    result = _classify(run, 5, run, 4)
+    assert result["classification"] == "match"
+    assert (result["publisher_nfe"], result["dlmkit_nfe"]) == (5, 4)
+    assert result["nfe_correspondence"] == {
+        "available": True,
+        "expected": 4,
+        "equal": True,
+    }
+
+
+def test_an_unrelated_nfe_mismatch_is_unexplained() -> None:
+    run = [1, 1, 1, 4, 5, EOS]
+    # The same decisions everywhere, yet another count.
+    result = _classify(run, 5, run, 5)
+    assert result["classification"] == "unexplained"
+    assert result["reason"] == "no decision differs under teacher forcing"
+    assert result["nfe_correspondence"]["equal"] is False
+    # A decision differs, but not the one at which the sampler's run parted.
+    result = _classify(run, 5, run, 5, first_difference=FLIP, divergence_call=6)
+    assert result["classification"] == "unexplained"
+    assert "parted" in result["reason"]
+    assert not result["nfe_correspondence"]["available"]
+
+
+def test_an_nfe_mismatch_from_the_parting_decision_is_explained() -> None:
+    run = [1, 1, 1, 4, 5, EOS]
+    result = _classify(run, 5, run, 5, first_difference=FLIP, divergence_call=3)
+    assert result["classification"] == "numerically explained"
+    assert result["nfe_correspondence"] == {
+        "available": False,
+        "reason": "the sampler's run parted from the routine's calls",
+    }
+
+
+def test_matching_runs_match_whatever_teacher_forcing_shows() -> None:
+    # The routine and the sampler's own run chose token 3 at the prompt
+    # call; the teacher-forced replay chose 4. Both runs give the same
+    # tokens and counts, and followed the same calls throughout.
+    run = [1, 2, 3, 4]
+    replay = {
+        "call": 0,
+        "decision": "seed",
+        "consistent": True,
+        "dlmkit_consistent": False,
+        "publisher_result": 3,
+        "dlmkit_result": 4,
+    }
+    result = compare.classify(
+        run,
+        2,
+        run,
+        2,
+        prompt_length=2,
+        block_length=1,
+        eos=EOS,
+        mask=MASK,
+        masked_seeds=set(),
+        first_difference=replay,
+        divergence_call=None,
+    )
+    assert result["classification"] == "match"
+    assert result["nfe_correspondence"] == {
+        "available": True,
+        "expected": 2,
+        "equal": True,
+    }
+    assert result["teacher_forced_anomaly"]["call"] == 0
+    assert (
+        _classify([1, 1, 1, 4, EOS], 3, [1, 1, 1, 4, EOS], 3)["teacher_forced_anomaly"]
+        is None
+    )
+
+
+def test_a_mask_before_the_eos_is_out_of_scope_without_an_nfe_verdict() -> None:
+    run = [1, 1, 1, MASK, 5, EOS]
+    result = _classify(run, 5, run, 4)
+    assert result["classification"] == "out of scope"
+    assert "routine" in result["reason"]
+    assert result["nfe_correspondence"]["available"] is False
+    assert "nfe_equal" not in result
+    assert "equal" not in result["nfe_correspondence"]
+
+
+def test_differences_are_explained_only_by_a_reproduced_decidable_flip() -> None:
+    publisher, dlmkit = [1, 1, 1, 4, 5, EOS], [1, 1, 1, 4, 6, EOS]
+    options = {"first_difference": FLIP, "divergence_call": 3}
+    result = _classify(publisher, 3, dlmkit, 3, **options)
+    assert result["classification"] == "numerically explained"
+    assert result["first_token_difference"] == 4
+    result = _classify(
+        publisher,
+        3,
+        dlmkit,
+        3,
+        first_difference={**FLIP, "flip_level": "positions"},
+        divergence_call=3,
+    )
+    assert result["classification"] == "numerically explained"
+    for change, reason in [
+        ({"consistent": False}, "does not give the routine's decision"),
+        ({"dlmkit_consistent": False}, "decision of the sampler's run"),
+        ({"undecidable": "tie between confidences"}, "tie between confidences"),
+        ({"flip_reproduced": False, "flip_level": None}, "does not flip"),
+        # A flip that only the whole tensor reproduces explains nothing.
+        (
+            {"flip_reproduced": False, "flip_level": "whole"},
+            "only by the whole tensor",
+        ),
+    ]:
+        result = _classify(
+            publisher,
+            3,
+            dlmkit,
+            3,
+            first_difference={**FLIP, **change},
+            divergence_call=3,
+        )
+        assert result["classification"] == "unexplained", change
+        assert reason in result["reason"]
+    result = _classify(publisher, 3, dlmkit, 3)
+    assert result["classification"] == "unexplained"
+    assert result["reason"] == "no decision differs under teacher forcing"
+
+
+def test_no_explanation_is_attempted_at_a_positive_temperature() -> None:
+    publisher, dlmkit = [1, 1, 1, 4, 5, EOS], [1, 1, 1, 4, 6, EOS]
+    result = _classify(
+        publisher,
+        3,
+        dlmkit,
+        3,
+        temperature=0.5,
+        **{"first_difference": FLIP, "divergence_call": 3},
+    )
+    assert result["classification"] == "unexplained"
+    assert result["reason"] == "no explanation attempted at positive temperature"
+
+
+def test_a_flip_that_only_the_whole_tensor_reproduces_is_a_diagnostic() -> None:
+    mask = 7
+    block = torch.tensor([3, mask, mask])
+    publisher = _logits({3: 9.0}, {1: 5.0}, {2: 4.999})
+    # A difference outside the positions involved too, which only the
+    # whole tensor carries.
+    dlmkit = _logits({3: 9.001}, {1: 5.0}, {2: 5.001})
+
+    def whole_only(
+        logits: Tensor,
+        block: Tensor,
+        counts: Tensor,
+        temperature: float,
+        threshold: float | None,
+        generator: torch.Generator | None,
+    ) -> Tensor:
+        """A stand-in operation whose decision follows the sampler's whole
+        tensor only, so that no partial substitution flips it."""
+        out = block.clone()
+        if torch.equal(logits[0], dlmkit):
+            out[0, 1] = 1
+        else:
+            out[0, 2] = 2
+        return out
+
+    operations = compare.Operations(seed=OPERATIONS.seed, reveal=whole_only)
+    record = compare.explain_reveal(
+        publisher, dlmkit, block, torch.tensor([1]), None, mask, operations
+    )
+    assert record["flip_level"] == "whole"
+    assert record["flip_reproduced"] is False
+    result = _classify(
+        [1, 1, 1, 4, 5, EOS],
+        3,
+        [1, 1, 1, 4, 6, EOS],
+        3,
+        first_difference={
+            "call": 3,
+            "consistent": True,
+            "dlmkit_consistent": True,
+            **record,
+        },
+        divergence_call=3,
+    )
+    assert result["classification"] == "unexplained"
+    assert "only by the whole tensor" in result["reason"]
+
+
+def test_non_finite_values_outside_the_chosen_tokens_are_undecidable() -> None:
+    # The seed: -inf at a token that is neither side's choice.
+    publisher = torch.tensor([-torch.inf, 5.0, 4.999, 0.0])
+    dlmkit = torch.tensor([-torch.inf, 5.0, 5.001, 0.0])
+    record = compare.explain_seed(publisher, dlmkit, OPERATIONS)
+    assert record["tokens"] == [1, 2]
+    assert record["undecidable"] == compare.NON_FINITE
+    # A reveal: -inf in a row that is not involved, and NaN at a vocabulary
+    # entry of an involved row that is neither candidate.
+    mask = 7
+    operations = compare.sampler_operations(mask)
+    block = torch.tensor([3, mask, mask])
+    publisher = _logits({3: 9.0, 0: -torch.inf}, {1: 6.0, 2: 5.9999}, {5: 9.0})
+    dlmkit = _logits({3: 9.0, 0: -torch.inf}, {1: 6.0, 2: 6.0001}, {5: 9.0})
+    record = compare.explain_reveal(
+        publisher, dlmkit, block, torch.tensor([2]), None, mask, operations
+    )
+    assert record["positions"] == [1]
+    assert record["undecidable"] == compare.NON_FINITE
+    publisher = _logits({3: 9.0}, {1: 6.0, 2: 5.9999, 6: torch.nan}, {5: 9.0})
+    dlmkit = _logits({3: 9.0}, {1: 6.0, 2: 6.0001}, {5: 9.0})
+    record = compare.explain_reveal(
+        publisher, dlmkit, block, torch.tensor([2]), None, mask, operations
+    )
+    assert record["undecidable"] == compare.NON_FINITE
+
+
+def test_the_explanation_records_the_difference_and_the_margins() -> None:
+    publisher = _logits({3: 5.0, 4: 4.9999})[0]
+    dlmkit = _logits({3: 5.0, 4: 5.0001})[0]
+    record = compare.explain_seed(publisher, dlmkit, OPERATIONS)
+    assert record["measured_difference"] == [0.0, pytest.approx(2e-4, rel=1e-2)]
+    assert record["margins"]["publisher"] == pytest.approx(1e-4, rel=1e-2)
+    assert record["margins"]["dlmkit"] == pytest.approx(1e-4, rel=1e-2)
+    assert record["max_abs_difference"] == pytest.approx(2e-4, rel=1e-2)
+
+
+# --- end to end on a small random port ------------------------------------------
+
+
+def _record(found: Any, prompt: Tensor, block_length: int) -> dict[str, Any]:
+    """A record in the recording's format from the specification's calls."""
+    calls = []
+    for kind, tokens in zip(found.calls, found.inputs, strict=True):
+        start = 0 if kind == "prompt" else tokens.shape[1] - block_length
+        calls.append(
+            {
+                "kind": kind,
+                "cache_length": start,
+                "input_ids": tokens[0, start:].tolist(),
+            }
+        )
+    return {
+        "input_ids": prompt[0].tolist(),
+        "output_ids": found.tokens[0].tolist(),
+        "nfe": found.nfe,
+        "calls": calls,
+    }
+
+
+@pytest.mark.parametrize(
+    ("block_length", "threshold", "rules", "end"),
+    [
+        (2, None, (), "no_eos"),
+        (3, 0.5, (Rule(causal=False, position=9, token=EOS),), "eos_reveal"),
+        # The causal call after the second block predicts EOS for the third
+        # block's first position.
+        (2, None, (Rule(causal=True, position=8, token=EOS),), "eos_seed"),
+        (1, None, (Rule(causal=True, position=6, token=EOS),), "eos_seed"),
+    ],
+)
+def test_a_run_against_the_specification_matches_and_pairs(
+    block_length: int, threshold: float | None, rules: tuple[Rule, ...], end: str
+) -> None:
+    composed = model(torch.float64)
+    prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
+    max_new = block_length * 3
+    setting = cases.Setting(block_length, threshold)
+    bias = Bias(rules)
+    found = reference(
+        network_of(composed),
+        prompt,
+        max_new,
+        block_length,
+        threshold=threshold,
+        eos_token_id=EOS,
+        bias=bias,
+    )
+    record = _record(found, prompt, block_length)
+    calls = compare.publisher_calls(record)
+    handle = install(network_of(composed), bias)
+    try:
+        # The "routine's" logits: the cached form's teacher-forced
+        # predictions on its states.
+        tensors = compare.teacher_forced(
+            composed, calls, 5, max_new, block_length, True
+        )
+        result = compare.compare_run(
+            composed,
+            "run",
+            setting,
+            max_new,
+            record,
+            tensors,
+            ["cached", "uncached"],
+            True,
+            eos=EOS,
+        )
+    finally:
+        handle.remove()
+    assert result["ending"] == end
+    for form in ("cached", "uncached"):
+        found_form = result["forms"][form]
+        behaviour = found_form["behaviour"]
+        assert behaviour["classification"] == "match", (form, behaviour)
+        assert found_form["first_difference"] is None
+        assert all(
+            r["consistent"] and not r["differs"] for r in found_form["decisions"]
+        )
+        pairing = found_form["pairing"]
+        assert pairing["diverged_at"] is None
+        assert pairing["publisher_only_expected"]
+        assert len(pairing["publisher_only"]) == (
+            2 if end == "eos_seed" and block_length > 1 else 1
+        )
+    cached = result["forms"]["cached"]
+    assert cached["strict"] == {"applies": True, "passed": True}
+    assert cached["teacher_forced"]["bitwise_equal"] == len(calls)
+    assert cached["pairing"]["bitwise_equal"] == cached["pairing"]["pairs"]
+    assert "strict" not in result["forms"]["uncached"]
+
+
+def test_a_changed_logit_breaks_the_strict_criterion_and_shows_in_decisions() -> None:
+    composed = model(torch.float64)
+    prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
+    found = reference(network_of(composed), prompt, 4, 2, eos_token_id=EOS, bias=Bias())
+    record = _record(found, prompt, 2)
+    calls = compare.publisher_calls(record)
+    handle = install(network_of(composed), Bias())
+    try:
+        tensors = compare.teacher_forced(composed, calls, 5, 4, 2, True)
+        # The "routine" chose another first seed: its logits favour another
+        # token by a hair, and its recorded calls follow that token.
+        seed = record["calls"][1]["input_ids"][0]
+        last = tensors[0][0, -1]
+        other = int(last.topk(2).indices[1])
+        tensors[0] = tensors[0].clone()
+        tensors[0][0, -1, other] = last[seed] + 1e-9
+        result = compare.compare_run(
+            composed,
+            "run",
+            cases.Setting(2, None),
+            4,
+            record,
+            tensors,
+            ["cached"],
+            True,
+            eos=EOS,
+        )
+    finally:
+        handle.remove()
+    cached = result["forms"]["cached"]
+    assert not cached["strict"]["passed"]
+    assert cached["teacher_forced"]["bitwise_equal"] == len(calls) - 1
+    # The operation on the changed logits no longer gives the decision the
+    # routine's next call shows.
+    assert cached["first_difference"]["call"] == 0
+    assert not cached["first_difference"]["consistent"]
+    assert not cached["decisions"][0]["consistent"]
+
+
+# --- the guards before a fixed set -----------------------------------------------
+
+guard = compare.guard
+GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+CASES_TEMPLATE = """PROMPT = 1
+CPU_COMMIT: str | None = None
+GPU_EXPLORATORY_COMMIT: str | None = None
+GPU_CONFIRMATION_COMMIT: str | None = None
+GPU_CONFIRMATION_CRITERION: str | None = None
+"""
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, **GIT_IDENTITY},
+    ).stdout.strip()
+
+
+def _assign(root: Path, name: str, value: str) -> None:
+    """Set ``name`` in the throwaway cases file, over several lines for the
+    criterion as a formatter would wrap a long string."""
+    path = root / "cases.py"
+    lines = path.read_text().splitlines()
+    index = next(i for i, line in enumerate(lines) if line.startswith(name))
+    end = index + 1
+    while end < len(lines) and lines[end].startswith((" ", ")")):
+        end += 1
+    lines[index:end] = [f"{name}: str | None = {value}"]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, "commit", "-q", "-am", message)
+    return _git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    """A throwaway repository with a cases file and a tool."""
+    root = tmp_path / "repository"
+    root.mkdir()
+    _git(root, "init", "-q")
+    (root / "cases.py").write_text(CASES_TEMPLATE)
+    (root / "tool.py").write_text("TOOL = 1\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "cases")
+    return root
+
+
+@pytest.fixture
+def pinned_repository(repository: Path) -> tuple[Path, str]:
+    """The repository with the CPU set pinned at its first commit."""
+    pinned = _git(repository, "rev-parse", "HEAD")
+    _assign(repository, "CPU_COMMIT", f'"{pinned}"')
+    _commit(repository, "pin cpu")
+    return repository, pinned
+
+
+def _check(root: Path, pinned: str | None, running: str = "cpu") -> None:
+    guard.check_pinned(pinned, running, root, ("cases.py", "tool.py"), "cases.py")
+
+
+def test_the_pins_are_the_only_change_allowed(
+    pinned_repository: tuple[Path, str],
+) -> None:
+    root, pinned = pinned_repository
+    _check(root, pinned)
+    with pytest.raises(guard.Refused, match="not set"):
+        _check(root, None)
+
+
+def test_each_set_keeps_its_records_through_the_whole_sequence(
+    repository: Path,
+) -> None:
+    root = repository
+    # Pin the CPU set: its records are valid.
+    cpu = _git(root, "rev-parse", "HEAD")
+    _assign(root, "CPU_COMMIT", f'"{cpu}"')
+    _commit(root, "pin cpu")
+    _check(root, cpu, "cpu")
+    # The library may move between sets; pin and run the exploratory set.
+    (root / "library.py").write_text("LIBRARY = 2\n")
+    _git(root, "add", "library.py")
+    exploratory = _commit(root, "library")
+    _assign(root, "GPU_EXPLORATORY_COMMIT", f'"{exploratory}"')
+    _commit(root, "pin exploratory")
+    _check(root, cpu, "cpu")
+    _check(root, exploratory, "gpu-exploratory")
+    # Commit the criterion, then pin the confirmation set.
+    _assign(root, "GPU_CONFIRMATION_CRITERION", '(\n    "a bound"\n    " in words"\n)')
+    confirmation = _commit(root, "criterion")
+    _assign(root, "GPU_CONFIRMATION_COMMIT", f'"{confirmation}"')
+    _commit(root, "pin confirmation")
+    _check(root, cpu, "cpu")
+    _check(root, exploratory, "gpu-exploratory")
+    _check(root, confirmation, "gpu-confirmation")
+    # The criterion may not change after the confirmation set's pin.
+    _assign(root, "GPU_CONFIRMATION_CRITERION", '"another bound"')
+    _commit(root, "change the criterion")
+    _check(root, cpu, "cpu")
+    _check(root, exploratory, "gpu-exploratory")
+    with pytest.raises(guard.Refused, match="cases have changed"):
+        _check(root, confirmation, "gpu-confirmation")
+    # A change to the definitions invalidates every set.
+    path = root / "cases.py"
+    path.write_text(path.read_text().replace("PROMPT = 1", "PROMPT = 2"))
+    _commit(root, "change a prompt")
+    for pinned, running in [
+        (cpu, "cpu"),
+        (exploratory, "gpu-exploratory"),
+        (confirmation, "gpu-confirmation"),
+    ]:
+        with pytest.raises(guard.Refused, match="cases have changed"):
+            _check(root, pinned, running)
+
+
+@pytest.mark.parametrize(
+    "state", ["unstaged", "staged", "staged_cancelled", "untracked"]
+)
+def test_uncommitted_cases_or_tooling_are_refused(
+    pinned_repository: tuple[Path, str], state: str
+) -> None:
+    root, pinned = pinned_repository
+    if state == "untracked":
+        _git(root, "rm", "-q", "--cached", "tool.py")
+        _git(root, "commit", "-q", "-m", "untrack")
+        with pytest.raises(guard.Refused, match="not committed"):
+            _check(root, pinned)
+        return
+    path = root / "cases.py"
+    committed = path.read_text()
+    path.write_text(committed.replace("PROMPT = 1", "PROMPT = 2"))
+    if state != "unstaged":
+        _git(root, "add", "cases.py")
+    if state == "staged_cancelled":
+        # The working tree is back to HEAD, but the index still differs.
+        path.write_text(committed)
+    with pytest.raises(guard.Refused, match="not committed"):
+        _check(root, pinned)
+
+
+@pytest.mark.parametrize("name", ["cases.py", "tool.py"])
+def test_committed_changes_since_the_pin_are_refused(
+    pinned_repository: tuple[Path, str], name: str
+) -> None:
+    root, pinned = pinned_repository
+    path = root / name
+    path.write_text(path.read_text().replace("= 1", "= 2"))
+    _git(root, "commit", "-q", "-am", "change")
+    with pytest.raises(guard.Refused, match="changed since"):
+        _check(root, pinned)
+
+
+def test_a_pin_that_is_not_an_ancestor_is_refused(
+    pinned_repository: tuple[Path, str],
+) -> None:
+    root, _ = pinned_repository
+    with pytest.raises(guard.Refused, match="not an ancestor"):
+        _check(root, "0" * 40)
+
+
+def test_the_protected_files_are_the_cases_and_the_tooling() -> None:
+    names = {Path(name).name for name in guard.PROTECTED}
+    assert names == {
+        "nemotron_generation_cases.py",
+        "nemotron_generation_guard.py",
+        "generate_nemotron_generation_references.py",
+        "compare_nemotron_generation.py",
+        "generate_references.py",
+    }
+    assert all((guard.ROOT / name).is_file() for name in guard.PROTECTED)
+    assert {name: cases.pinned_commit(name) for name in cases.SETS} == {
+        "cpu": cases.CPU_COMMIT,
+        "gpu-exploratory": cases.GPU_EXPLORATORY_COMMIT,
+        "gpu-confirmation": cases.GPU_CONFIRMATION_COMMIT,
+    }
+    assert all(hasattr(cases, name) for name in cases.PIN_NAMES)
+
+
+def test_a_record_of_another_definition_of_the_set_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    digest = guard.set_digest("cpu")
+    assert digest == guard.set_digest("cpu")
+    assert digest != guard.set_digest("gpu-exploratory")
+    guard.check_digest({"set_digest": digest}, "cpu")
+    with pytest.raises(guard.Refused, match="another definition"):
+        guard.check_digest({"set_digest": "0" * 64}, "cpu")
+    monkeypatch.setitem(
+        cases.SETTINGS, "card", cases.Setting(block_length=32, threshold=0.8)
+    )
+    with pytest.raises(guard.Refused, match="another definition"):
+        guard.check_digest({"set_digest": digest}, "cpu")
+
+
+def test_the_confirmation_set_waits_for_the_exploratory_one(tmp_path: Path) -> None:
+    exploratory = guard.record_paths(tmp_path, "gpu-exploratory")
+    guard.check_confirmation_order("cpu", None, exploratory)
+    guard.check_confirmation_order("gpu-exploratory", None, exploratory)
+    with pytest.raises(guard.Refused, match="CRITERION"):
+        guard.check_confirmation_order("gpu-confirmation", None, exploratory)
+    with pytest.raises(guard.Refused, match="CRITERION"):
+        guard.check_confirmation_order("gpu-confirmation", "", exploratory)
+    with pytest.raises(guard.Refused, match="no records"):
+        guard.check_confirmation_order("gpu-confirmation", "a bound", exploratory)
+    exploratory[0].write_text("{}")
+    with pytest.raises(guard.Refused, match="no records"):
+        guard.check_confirmation_order("gpu-confirmation", "a bound", exploratory)
+    exploratory[1].write_text("{}")
+    guard.check_confirmation_order("gpu-confirmation", "a bound", exploratory)
+
+
+def test_the_tensors_stay_outside_the_repository_or_ignored(tmp_path: Path) -> None:
+    root = tmp_path / "repository"
+    root.mkdir()
+    _git(root, "init", "-q")
+    (root / ".gitignore").write_text("/outputs/\n")
+    assert (
+        guard.check_tensor_path(tmp_path / "elsewhere", root)
+        == (tmp_path / "elsewhere").resolve()
+    )
+    assert (
+        guard.check_tensor_path(root / "outputs" / "tensors", root)
+        == (root / "outputs" / "tensors").resolve()
+    )
+    for refused in (root / "tests" / "references", root / "outputs" / ".." / "x"):
+        with pytest.raises(guard.Refused, match="not ignored"):
+            guard.check_tensor_path(refused, root)
+
+
+def test_versions_and_weights_other_than_pinned_are_refused(tmp_path: Path) -> None:
+    pinned = {"python": "3.11", "torch": "2.15.0", "transformers": "5.26.0"}
+    guard.check_versions(
+        {"python": "3.11.17", "torch": "2.15.0+cu132", "transformers": "5.26.0"},
+        pinned,
+    )
+    for package, version in [
+        ("python", "3.12.1"),
+        ("torch", "2.14.0"),
+        ("transformers", "5.0.0"),
+    ]:
+        found = {"python": "3.11.17", "torch": "2.15.0", "transformers": "5.26.0"}
+        with pytest.raises(guard.Refused, match=package):
+            guard.check_versions({**found, package: version}, pinned)
+    (tmp_path / "model.safetensors").write_bytes(b"weights")
+    digest = hashlib.sha256(b"weights").hexdigest()
+    assert guard.check_weights(tmp_path, {"model.safetensors": digest}) == {
+        "model.safetensors": digest
+    }
+    with pytest.raises(guard.Refused, match="SHA-256"):
+        guard.check_weights(tmp_path, {"model.safetensors": "0" * 64})
+    with pytest.raises(guard.Refused, match="safetensors files"):
+        guard.check_weights(tmp_path, {"other.safetensors": digest})
+
+
+# --- what the comparison verifies in the records ---------------------------------
+
+
+def _summary(tensor: Tensor) -> dict[str, Any]:
+    return {
+        "dtype": str(tensor.dtype).removeprefix("torch."),
+        "shape": list(tensor.shape),
+        "sha256": compare.sha256(tensor),
+    }
+
+
+def test_each_tensor_must_be_the_recorded_one(tmp_path: Path) -> None:
+    tensors = [torch.randn(1, 3, 5), torch.randn(1, 2, 5)]
+    path = tmp_path / "run.safetensors"
+    save_file({f"call_{i:04d}": t for i, t in enumerate(tensors)}, str(path))
+    run = {"calls": [{"logits": _summary(t)} for t in tensors]}
+    loaded = compare.load_tensors(path, run)
+    assert all(torch.equal(a, b) for a, b in zip(loaded, tensors, strict=True))
+    for change, message in [
+        ({"dtype": "bfloat16"}, "recorded"),
+        ({"shape": [1, 3, 6]}, "recorded"),
+        ({"sha256": "0" * 64}, "does not hash"),
+    ]:
+        changed = {"calls": [{"logits": {**run["calls"][0]["logits"], **change}}]}
+        changed["calls"].append(run["calls"][1])
+        with pytest.raises(guard.Refused, match=message):
+            compare.load_tensors(path, changed)
+    with pytest.raises(guard.Refused, match="tensors for"):
+        compare.load_tensors(path, {"calls": run["calls"][:1]})
+
+
+def _fixed_record(name: str) -> dict[str, Any]:
+    return {
+        "revision": cases.REVISION,
+        "set": name,
+        "eos_token_id": cases.EOS_TOKEN_ID,
+        "set_digest": guard.set_digest(name),
+        "dlmkit_commit": cases.pinned_commit(name),
+        "runs": [
+            {
+                "name": run.name,
+                "prompt": run.prompt,
+                "setting": run.setting,
+                "setting_values": dataclasses.asdict(cases.setting_of(run)),
+                "max_new_tokens": run.max_new_tokens,
+                "input_ids": list(cases.prompt_of(run).input_ids),
+            }
+            for run in cases.SETS[name].runs
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "revision",
+        "set",
+        "eos",
+        "digest",
+        "pin",
+        "runs",
+        "prompt",
+        "setting",
+        "new_tokens",
+    ],
+)
+def test_a_record_that_is_not_of_the_fixed_cases_is_refused(change: str) -> None:
+    record = _fixed_record("cpu")
+    compare.verify_record(record, "cpu")
+    run = record["runs"][0]
+    if change == "revision":
+        record["revision"] = "0" * 40
+    elif change == "set":
+        record["set"] = "gpu-exploratory"
+    elif change == "eos":
+        record["eos_token_id"] = 2
+    elif change == "digest":
+        record["set_digest"] = "0" * 64
+    elif change == "pin":
+        record["dlmkit_commit"] = "0" * 40
+    elif change == "runs":
+        record["runs"] = record["runs"][1:]
+    elif change == "prompt":
+        run["input_ids"] = [*run["input_ids"][:-1], 14]
+    elif change == "setting":
+        run["setting_values"] = {**run["setting_values"], "threshold": 0.8}
+    else:
+        run["max_new_tokens"] = 128
+    with pytest.raises(guard.Refused):
+        compare.verify_record(record, "cpu")
+
+
+def test_runs_that_part_at_their_first_call_never_match() -> None:
+    parted = compare.Pairing(pairs=[], diverged_at=0, publisher_only_expected=False)
+    first = compare.divergence_call(parted, 3)
+    assert first == compare.PARTED_AT_FIRST_CALL
+    assert first is not None
+    assert compare.divergence_call(compare.Pairing([], None, [0], False), 0) == (
+        compare.PARTED_AT_FIRST_CALL
+    )
+    assert compare.divergence_call(compare.Pairing([(0, 0)], 1, [], False), 2) == 0
+    assert (
+        compare.divergence_call(compare.Pairing([(0, 0)], None, [1], True), 1) is None
+    )
+    # Different first calls, yet the same output tokens and the expected
+    # count: not a match, and no decision explains it.
+    run = [1, 1, 1, 4, 5, EOS]
+    result = _classify(run, 5, run, 4, divergence_call=first)
+    assert result["classification"] == "unexplained"
+    assert not result["nfe_correspondence"]["available"]
+    result = _classify(
+        run, 5, run, 4, divergence_call=first, first_difference={**FLIP, "call": 0}
+    )
+    assert result["classification"] == "unexplained"
+
+
+@pytest.mark.parametrize(
+    ("criterion", "refused"),
+    [
+        ('(\n    "a bound"\n    " in words"\n)', None),
+        ('"a" + str(PROMPT)', "None or a string constant"),
+        ("1.5", "None or a string constant"),
+    ],
+)
+def test_the_criterion_must_be_a_plain_literal(
+    pinned_repository: tuple[Path, str], criterion: str, refused: str | None
+) -> None:
+    root, pinned = pinned_repository
+    _assign(root, "GPU_CONFIRMATION_CRITERION", criterion)
+    _commit(root, "criterion")
+    if refused is None:
+        _check(root, pinned)
+    else:
+        with pytest.raises(guard.Refused, match=refused):
+            _check(root, pinned)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'GPU_CONFIRMATION_CRITERION = "again"\n',
+        'def f() -> None:\n    global CPU_COMMIT\n    CPU_COMMIT = "x"\n',
+        "if True:\n    GPU_EXPLORATORY_COMMIT = None\n",
+    ],
+)
+def test_each_permitted_name_is_assigned_once_at_module_level(
+    pinned_repository: tuple[Path, str], extra: str
+) -> None:
+    root, pinned = pinned_repository
+    path = root / "cases.py"
+    path.write_text(path.read_text() + extra)
+    _commit(root, "assign again")
+    with pytest.raises(guard.Refused, match="exactly once"):
+        _check(root, pinned)
