@@ -10,7 +10,7 @@ There are three kinds of evidence:
 
 ## How agreement is judged
 
-In these documents, "validated" (for a published checkpoint, "output-validated") means compared, under the conditions stated on this page, with a recorded reference or with a publisher's network or generation routine, and meeting the comparison's criterion. The comparisons with recorded reference outputs on tiny models run in CI on the CPU; those that need published weights or a GPU run locally ([Limits](#limits)).
+On this page, agreement with a recorded reference or a publisher's network or generation routine means that the comparison met its stated criterion under the conditions given. For a known published checkpoint, "output-validated" means that its outputs were compared with the publisher's and met the comparison's criterion; `checkpoint_origin.verified` additionally requires that the files read are those of that checkpoint at its pinned revision. The comparisons with recorded reference outputs on tiny models run in CI on the CPU; those that need published weights or a GPU run locally ([Limits](#limits)).
 
 Shapes, dtypes and integer outputs (tokens, numbers of model calls) must always match exactly. Floating-point values are compared in one of two ways:
 
