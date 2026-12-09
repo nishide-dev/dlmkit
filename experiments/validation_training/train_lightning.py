@@ -62,7 +62,12 @@ def histories(logger: CSVLogger) -> tuple[list[dict], list[dict]]:
     step after the batch, at which the metrics were computed.
     """
     steps: dict[int, dict[str, float]] = {}
-    with (Path(logger.log_dir) / "metrics.csv").open(newline="") as file:
+    path = Path(logger.log_dir) / "metrics.csv"
+    if not path.exists():
+        # Lightning writes no file when nothing was logged (a run shorter
+        # than the logging and validation intervals).
+        return [], []
+    with path.open(newline="") as file:
         for row in csv.DictReader(file):
             merged = steps.setdefault(int(row["step"]) + 1, {})
             merged.update({k: float(v) for k, v in row.items() if v and k != "step"})

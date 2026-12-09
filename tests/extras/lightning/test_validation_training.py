@@ -127,3 +127,43 @@ def test_the_histories_hold_what_the_trainer_computed(
     assert [row["step"] for row in validation] == [4, 8, 12]
     for row in validation:
         assert row == {"step": row["step"], **reference.validation[row["step"]]}
+
+
+def test_a_run_shorter_than_both_intervals_has_empty_histories(
+    tmp_path: Path, script: ModuleType
+) -> None:
+    # Nothing is logged before the first logging and validation steps, and
+    # Lightning then writes no metrics file at all. An epoch has 50 batches,
+    # as many as the logging interval (Lightning warns about fewer).
+    torch.manual_seed(0)
+    model = DiffusionLanguageModel(
+        mdlm_config(
+            vocab_size=28, hidden_size=32, num_layers=1, num_heads=2, cond_dim=16
+        )
+    )
+    rows = torch.randint(
+        0, 27, (200, 8), dtype=torch.uint8, generator=torch.Generator().manual_seed(1)
+    )
+    common = sys.modules["common"]
+    logger = CSVLogger(tmp_path, name="csv")
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        max_steps=2,
+        val_check_interval=1000,
+        check_val_every_n_epoch=None,
+        num_sanity_val_steps=0,
+        log_every_n_steps=50,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        enable_checkpointing=False,
+        logger=logger,
+        callbacks=[LearningRateMonitor(logging_interval="step")],
+    )
+    trainer.fit(
+        DiffusionLanguageModule(model, seed=0),
+        common.train_batches(rows, 4, 0),
+        common.OrderedBatches(rows[:8], 4, torch.device("cpu")),
+    )
+    assert not (Path(logger.log_dir) / "metrics.csv").exists()
+    assert script.histories(logger) == ([], [])
