@@ -4,10 +4,10 @@ This guide trains a model conditioned on an input besides the tokens, here a
 class label, using only DLMKit's public API. The same steps apply to any
 per-row input a method needs (a guidance signal, a task id). You write four
 parts, train with a plain loop, transformers' `Trainer` and Lightning,
-predict and sample with the label, and save and reload. Every code block on
-this page runs as written, in order (the test-suite runs them; the
-`Trainer` and Lightning blocks run in the tests of their extras, after the
-blocks before them).
+predict and sample with the label, and save and reload. The test suite runs
+the plain Python blocks in order. Each extra's tests run its blocks after the
+preceding plain Python blocks and preceding blocks of the same extra, in a
+separate namespace for the page and extra.
 
 It builds on [Try a new method from training](new-method.md), which
 introduces objectives, samplers and networks one at a time.
@@ -374,10 +374,14 @@ the call:
   `remove_unused_columns=True` it drops the dataset columns that the model's
   `forward` does not name, keeping `label`, `label_ids` and
   `TrainingArguments.label_names`; the model's `forward` names its extra
-  inputs only as `**state_fields`. A column named `label` is therefore kept;
-  any other name (`class_id`, say) is dropped before the collator unless you
-  pass `TrainingArguments(remove_unused_columns=False)`. The tests run both
-  cases.
+  inputs only as `**state_fields`. A column named `label` or `label_ids`, or
+  listed in `TrainingArguments.label_names`, is therefore kept. Other names
+  that `forward` does not name, such as `class_id` when it is not in
+  `label_names`, are dropped before the collator unless you pass
+  `TrainingArguments(remove_unused_columns=False)`. The tests run both cases
+  with a map-style PyTorch dataset. The `datasets.Dataset` column-removal
+  path uses the same signature-column list, as read from the transformers
+  source; it has not been run here.
 - **Lightning.** `DiffusionLanguageModule` calls `model(**batch,
   generator=...)` with the whole batch, so a key in the batch reaches
   `forward`.
@@ -411,8 +415,8 @@ with tempfile.TemporaryDirectory() as directory:
         use_cpu=True,
         report_to=[],
         disable_tqdm=True,
-        # Not needed for a column named label (Trainer keeps it); needed for
-        # any other name.
+        # Not needed for label, label_ids, or names in label_names; needed for
+        # other columns that forward does not name.
         remove_unused_columns=False,
     )
     trainer = Trainer(
@@ -461,7 +465,10 @@ with tempfile.TemporaryDirectory() as directory:
   `DiffusionState`s, so they cannot drive this network; `predict` refuses
   their states. `HeldOutBatchOneLoss` calls the model's `forward` with the
   tokens (and their `labels`) only, so the objective above computes its loss
-  there without class labels.
+  there without class labels. The sampler refusal is tested with a built-in
+  sampler. The evaluation-task behaviour above is based on reading the code,
+  not an execution of those tasks with this network. GPU, distributed
+  training, and dependency lower bounds were not verified for this example.
 - Classifier-free guidance (dropping labels in training, mixing the
   conditional and unconditional predictions in sampling) is not shown; the
   network's unconditional row (`label=None`) is where it would start.
