@@ -234,6 +234,17 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
                 positions = torch.where(valid, valid.long().cumsum(-1) - 1, 1)
             # A query attends to a key when both are valid.
             mask = (valid.unsqueeze(-1) & valid.unsqueeze(-2)).unsqueeze(1)
+            if self.config._attn_implementation == "eager":
+                # Eager attention adds a 4-dimensional mask to the scores, so
+                # booleans would hide no key: give it the additive bias of a
+                # structured mask, with each padded query allowed its own key
+                # so that no row is empty (a float64 bias becomes -inf in its
+                # float32 softmax, and an empty row would give NaN). SDPA keeps
+                # the booleans, which the publishers' routine passes.
+                diagonal = torch.eye(
+                    mask.shape[-1], dtype=torch.bool, device=mask.device
+                )
+                mask = structured_attention_bias(self, mask | diagonal)
         hidden = self.model(
             input_ids=tokens, attention_mask=mask, position_ids=positions
         ).last_hidden_state

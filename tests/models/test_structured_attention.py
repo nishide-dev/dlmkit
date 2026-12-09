@@ -1217,3 +1217,85 @@ def test_a_number_given_as_a_tensor_time_reproduces_the_number_time_output(
     assert out.dtype == torch.float32 and out.shape == (B, L, V)
     assert out.double().sum().item() == total
     assert out[1, 5, :4].tolist() == entries
+
+
+# --- padding under eager attention -----------------------------------------------
+
+
+def _eager_and_sdpa(
+    name: str, side: str, dtype: torch.dtype
+) -> tuple[Tensor, Tensor, Tensor]:
+    """The logits of the same network under SDPA and under eager attention for
+    a batch with one padded row (``side``: where its padding is), and the
+    validity mask."""
+    from tests.models.test_prefix_cache_ports import _network
+
+    port, shift = {
+        "dream_shifted": ("dream", True),
+        "dream": ("dream", False),
+        "nemotron": ("nemotron", False),
+    }[name]
+    valid = torch.ones(B, L, dtype=torch.bool)
+    if side == "left":
+        valid[0, :3] = False
+    else:
+        valid[0, -3:] = False
+    tokens = _tokens()
+    outputs = []
+    for attention in ("sdpa", "eager"):
+        network = _network(port, shift=shift, attention=attention, dtype=dtype)
+        with torch.no_grad():
+            outputs.append(network(input_ids=tokens, attention_mask=valid).logits)
+    return outputs[0], outputs[1], valid
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64], ids=str)
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("name", ["dream_shifted", "dream", "nemotron"])
+def test_padding_under_eager_attention_agrees_with_sdpa(
+    name: str, side: str, dtype: torch.dtype
+) -> None:
+    """Eager attention adds a mask to the scores, so a padding mask must reach
+    it as an additive bias, not as booleans (which would add 1 and 0 and hide
+    no key)."""
+    sdpa, eager, valid = _eager_and_sdpa(name, side, dtype)
+    # transformers' eager attention takes its softmax in float32 also for a
+    # float64 network, so the two agree to float32's tolerance.
+    torch.testing.assert_close(eager[valid].float(), sdpa[valid].float())
+    assert bool(eager.isfinite().all())
+
+
+class _MaskSeen:
+    """Records the ``attention_mask`` that reaches the backbone."""
+
+    def __init__(self, backbone: torch.nn.Module) -> None:
+        self.masks: list[Any] = []
+        backbone.register_forward_pre_hook(self._hook, with_kwargs=True)
+
+    def _hook(self, module: torch.nn.Module, args: Any, kwargs: Any) -> None:
+        self.masks.append(kwargs.get("attention_mask"))
+
+
+def test_dream_padding_reaches_sdpa_as_booleans_and_eager_as_a_bias() -> None:
+    """Under SDPA the padding mask stays the boolean mask of pairs of valid
+    positions that the publishers' routine passes (the exactness against
+    their outputs rests on it); without padding no mask is passed."""
+    from tests.models.test_prefix_cache_ports import _network
+
+    valid = torch.ones(B, L, dtype=torch.bool)
+    valid[0, :3] = False
+    pairs = (valid.unsqueeze(-1) & valid.unsqueeze(-2)).unsqueeze(1)
+    for attention in ("sdpa", "eager"):
+        network = _network("dream", shift=True, attention=attention)
+        seen = _MaskSeen(network.model)
+        with torch.no_grad():
+            network(input_ids=_tokens(), attention_mask=valid)
+            network(input_ids=_tokens(), attention_mask=torch.ones_like(valid))
+        mask, unpadded = seen.masks
+        assert unpadded is None
+        if attention == "sdpa":
+            assert mask.dtype == torch.bool and torch.equal(mask, pairs)
+        else:
+            # The pairs of valid positions, and each padded query's own key.
+            assert mask.dtype == torch.float32
+            assert torch.equal(mask == 0, pairs | torch.eye(L, dtype=torch.bool))
