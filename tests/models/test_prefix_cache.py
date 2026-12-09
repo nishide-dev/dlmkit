@@ -709,6 +709,73 @@ def test_a_failed_restore_is_noted_on_the_error(
     assert any("discard" in note for note in getattr(info.value, "__notes__", []))
 
 
+def _crop_failing_at(
+    monkeypatch: pytest.MonkeyPatch, calls: set[int], error: BaseException
+) -> list[int]:
+    """Make the calls of ``DynamicLayer.crop`` whose index (counted from 0)
+    is in ``calls`` raise ``error`` before cutting; the others cut. Returns
+    the record of the counts passed."""
+    crop = DynamicLayer.crop
+    record: list[int] = []
+
+    def failing(self: DynamicLayer, tokens_to_remove: int) -> None:
+        index = len(record)
+        record.append(tokens_to_remove)
+        if index in calls:
+            raise error
+        crop(self, tokens_to_remove)
+
+    monkeypatch.setattr(DynamicLayer, "crop", failing)
+    return record
+
+
+# The cut after a successful computation can fail at its first layer, or
+# after it has cut some layers (a partial cut); a KeyboardInterrupt too.
+TRIM_FAILURES: dict[str, tuple[set[int], BaseException]] = {
+    "first_layer": ({0}, RuntimeError("cannot crop")),
+    "after_a_partial_cut": ({1}, RuntimeError("cannot crop")),
+    "interrupt": ({1}, KeyboardInterrupt()),
+}
+
+
+@pytest.mark.parametrize("commit", [False, True])
+@pytest.mark.parametrize("name", list(TRIM_FAILURES))
+def test_a_failure_while_cutting_after_the_call_restores_the_cache(
+    monkeypatch: pytest.MonkeyPatch, name: str, commit: bool
+) -> None:
+    model = _block_model(torch.float64)
+    cache = _cache_of(model, 2)
+    reference = _cache_of(model, 2)
+    before = _layer_tensors(cache)
+    calls, error = TRIM_FAILURES[name]
+    record = _crop_failing_at(monkeypatch, calls, error)
+    state = _causal_state(6)
+    with torch.no_grad(), pytest.raises(type(error)) as info:
+        model.predict(state, cache=cache, commit_until=4 if commit else None)
+    assert record  # the cut was attempted
+    # Cut back to the lengths at the start, so the cache is usable: no note.
+    assert _lengths(cache) == [2] * SIZES["num_layers"]
+    _same(_layer_tensors(cache), before)
+    assert not getattr(info.value, "__notes__", [])
+    monkeypatch.undo()
+    with torch.no_grad():
+        after = model.predict(state, cache=cache, commit_until=4)
+        expected = model.predict(state, cache=reference, commit_until=4)
+    assert torch.equal(_log_probs(after), _log_probs(expected))
+    _same(_layer_tensors(cache), _layer_tensors(reference))
+
+
+def test_a_failed_cut_after_the_call_that_cannot_be_restored_is_noted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = _block_model()
+    cache = _cache_of(model, 2)
+    _crop_failing_at(monkeypatch, set(range(100)), RuntimeError("cannot crop"))
+    with torch.no_grad(), pytest.raises(RuntimeError, match="cannot crop") as info:
+        model.predict(_causal_state(6), cache=cache)
+    assert any("discard" in note for note in getattr(info.value, "__notes__", []))
+
+
 def test_read_only_calls_leave_the_cache_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

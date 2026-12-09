@@ -818,7 +818,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         be 0 and ``c`` 0 or ``L``. The network checks that the cache has one
         layer per attention layer when ``p > 0``.
 
-        If the call raises (in any layer, in the parameterization, or a
+        If the call raises (in any layer, in the parameterization, while
+        cutting the layers back to ``c`` after them, or a
         ``KeyboardInterrupt``), every layer that existed is cut back to its
         length at the start, so its length, keys and values are those it
         had; a layer the call created is left initialised with no positions
@@ -992,6 +993,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                         f"{type(self.parameterization).__name__} declares {field} "
                         "in `provides` but returned a prediction without it"
                     )
+            # Inside the handler: a cut that fails part way (or is
+            # interrupted) is undone like any other failure of the call.
+            restore(cache, [end] * len(cache.layers))
         except BaseException as error:
             try:
                 restore(cache, lengths)
@@ -1001,7 +1005,6 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                     f"({type(failure).__name__}: {failure}); discard it"
                 )
             raise
-        restore(cache, [end] * len(cache.layers))
         return prediction
 
     def generate(
