@@ -90,7 +90,11 @@ class DiffusionNetwork(PreTrainedModel):
     and how, are up to whoever writes it. ``_init_weights`` returns at once
     for a ``PreTrainedModel``, so its call for the network itself writes
     nothing; for a model nested inside, transformers dispatches that
-    model's own ``_init_weights``.
+    model's own ``_init_weights``. This is the rule of the networks that
+    subclass this class (DDiT, Transformer, ELF and a network of your own
+    that does not override it). The port networks ``LLaDAModel``,
+    ``DreamModel`` and ``NemotronDiffusionModel`` do not subclass it: they
+    use transformers' default ``PreTrainedModel._init_weights``.
 
     When transformers calls ``_init_weights`` is its behaviour: as of
     transformers 5.26, according to its initialisation flags, which skip,
@@ -111,11 +115,18 @@ class DiffusionNetwork(PreTrainedModel):
     ``torch.nn.init`` into a module of your own is not skipped.
 
     So write a layer's rule in ``reset_parameters`` by calling those
-    functions on the parameters themselves, and register a parameter that a
-    checkpoint may lack directly on a small module whose
-    ``reset_parameters`` writes it; check that the module's rule runs for the
-    loading arrangement you use. When rules run, and what was checked, are
-    in ``docs/concepts/model.md``, "Calling a network".
+    functions on the parameters themselves. For a parameter that no
+    ``reset_parameters`` writes (one registered on the network itself or on
+    a module without that method), follow transformers' convention:
+    override ``_init_weights``, call ``super()._init_weights(module)`` first
+    so that the call of ``reset_parameters`` stays, and write the parameter
+    with ``transformers.initialization`` in a branch keyed on the module
+    that registers it (``isinstance(module, YourNetwork)`` for the
+    network's own); write a non-persistent buffer there too. Do not key a
+    rule on a module without parameters or buffers of its own: for a
+    network defined outside the transformers package, transformers skips
+    such a module. When rules run, and what was checked, are in
+    ``docs/concepts/model.md``, "Calling a network".
     """
 
     main_input_name = "input_ids"

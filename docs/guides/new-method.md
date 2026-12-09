@@ -700,10 +700,18 @@ themselves, as `nn.init.<name>(self.weight, ...)` or
 at loading and writes a weight the checkpoint did provide, a direct in-place
 write, or an init function imported by name into your module, overwrites it.
 In the ordinary `from_pretrained` path, a weight the checkpoint lacks holds
-uninitialised memory unless a rule called at loading writes it. Register a
-parameter that a checkpoint may lack directly on a small module whose
-`reset_parameters` writes it; check that the module's rule runs for the
-loading arrangement you use. The same page says what was checked.
+uninitialised memory unless a rule called at loading writes it. For a
+parameter that no `reset_parameters` writes (one registered on the network
+itself, or on a module without that method), follow transformers'
+convention: override `_init_weights`, call `super()._init_weights(module)`
+first so that the call of `reset_parameters` stays, and write the parameter
+with a function of `transformers.initialization` in a branch keyed on the
+module that registers it (not on a parent without parameters of its own,
+whose rule is not called); write a non-persistent buffer there too. The same
+page shows an example, says what was checked, and describes the two
+comparisons of transformers' common model tests, which the built-in models
+pass (apart from the values of ELF's nested T5 encoder) and which can be run
+on your network.
 To change the network of an existing model, build a new model from a configuration with the new
 `network`; `swap` does not take one.
 

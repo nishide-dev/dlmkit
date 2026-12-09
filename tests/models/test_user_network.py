@@ -9,7 +9,9 @@ that these promises are kept whatever the guide shows. It is written the way
 a researcher trying a new idea would write it: torch layers, one layer with
 its own initialisation rule, a parameter registered on the network itself,
 and a small transformers model nested inside. A second, smaller network
-shows which ways of writing a reset rule keep loaded weights.
+shows which ways of writing a reset rule keep loaded weights, and a subclass
+writes the rules for the parameters that no ``reset_parameters`` writes in
+transformers' convention, by overriding ``_init_weights``.
 """
 
 from collections.abc import Generator
@@ -366,12 +368,14 @@ def _filled_uninitialised_memory() -> Generator[None]:
 def test_a_missing_parameter_without_a_rule_is_not_initialised_at_loading(
     tmp_path: Path, key: str
 ) -> None:
-    # The library's current limit: from_pretrained builds the network on the
-    # meta device, so a parameter the checkpoint lacks has no constructed value,
-    # and `_init_weights` writes only through a module's `reset_parameters`. A
-    # parameter registered on the network itself or on a module without one is
-    # therefore left as allocated. With uninitialised memory filled with NaN the
-    # outcome is deterministic: all NaN, never the constructed value.
+    # The limit when no rule writes a parameter: from_pretrained builds the
+    # network on the meta device, so a parameter the checkpoint lacks has no
+    # constructed value, and the inherited `_init_weights` writes only through
+    # a module's `reset_parameters`. A parameter registered on the network
+    # itself or on a module without one, with no `_init_weights` override
+    # writing it, is therefore left as allocated. With uninitialised memory
+    # filled with NaN the outcome is deterministic: all NaN, never the
+    # constructed value.
     model = _randomized(_model())
     directory = _saved(model, tmp_path, key)
     before = _determinism()
@@ -382,6 +386,63 @@ def test_a_missing_parameter_without_a_rule_is_not_initialised_at_loading(
     expected = model.state_dict()
     for name, value in reloaded.state_dict().items():
         if name != key:
+            assert torch.equal(value, expected[name]), name
+
+
+RULE_VALUE = 0.5
+"""The value the overriding ``_init_weights`` writes, other than ``GATE``."""
+
+
+class ConventionalTimeMixerConfig(TimeMixerConfig):
+    model_type = "user_network_contract_convention"
+
+    # transformers 5.26 turns a configuration subclass without an `__init__`
+    # of its own into a dataclass whose generated `__init__` replaces the
+    # parent's, so the subclass defines one that calls the parent's.
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+
+
+class ConventionalTimeMixer(TimeMixer):
+    """``TimeMixer`` with rules for its parameters that no ``reset_parameters``
+    writes, in transformers' convention: ``_init_weights`` overridden, the
+    inherited rule called first, each rule keyed on the module that registers
+    the parameters, written with ``transformers.initialization``."""
+
+    config_class = ConventionalTimeMixerConfig
+
+    def _init_weights(self, module: nn.Module) -> None:
+        super()._init_weights(module)
+        if isinstance(module, ConventionalTimeMixer):
+            init.constant_(module.gate, RULE_VALUE)
+        elif isinstance(module, Scale):
+            init.constant_(module.weight, RULE_VALUE)
+
+
+AutoConfig.register(
+    ConventionalTimeMixerConfig.model_type, ConventionalTimeMixerConfig, exist_ok=True
+)
+AutoModel.register(ConventionalTimeMixerConfig, ConventionalTimeMixer, exist_ok=True)
+
+
+def test_a_network_following_the_transformers_convention_initialises_its_own_parameters(
+    tmp_path: Path,
+) -> None:
+    missing = ("network.gate", "network.scale.weight")
+    fresh = DiffusionLanguageModel(mdlm_config(network=ConventionalTimeMixerConfig()))
+    for key in missing:
+        assert bool((fresh.get_parameter(key) == RULE_VALUE).all()), key
+    # The inherited rule still reaches the layers' `reset_parameters`.
+    assert not fresh.get_parameter("network.head.weight").any()
+    model = _randomized(fresh)
+    directory = _saved(model, tmp_path, *missing)
+    with _filled_uninitialised_memory():
+        reloaded = DiffusionLanguageModel.from_pretrained(directory)
+    for key in missing:
+        assert bool((reloaded.get_parameter(key) == RULE_VALUE).all()), key
+    expected = model.state_dict()
+    for name, value in reloaded.state_dict().items():
+        if name not in missing:
             assert torch.equal(value, expected[name]), name
 
 

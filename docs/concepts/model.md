@@ -72,7 +72,7 @@ A network exposes, as attributes, the settings the composed model checks against
 
 The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). Module names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`).
 
-Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of DDiT and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights(module)` only calls it, and a network written by a user that subclasses `DiffusionNetwork` inherits exactly this:
+Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of DDiT and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights(module)` only calls it, and a network written by a user that subclasses `DiffusionNetwork` inherits exactly this (the representations and the composed model define the same `_init_weights`). The port networks `LLaDAModel`, `DreamModel` and `NemotronDiffusionModel` do not subclass `DiffusionNetwork`; they use transformers' default `PreTrainedModel._init_weights`. The inherited rule:
 
 - For a module with a callable `reset_parameters` (torch's `nn.Linear`, `nn.Embedding` and `nn.LayerNorm`, for example, and any layer of your own that defines one), it calls that method. It does not check what the method writes: which parameters it writes, and how (which matters at loading, below), are up to whoever writes it.
 - For a `PreTrainedModel` it does nothing. So its call for the network itself does not write the parameters registered on the network (`self.gate = nn.Parameter(...)` in the network's `__init__`); for a transformers model nested inside the network, transformers dispatches that model's own `_init_weights` instead.
@@ -90,13 +90,89 @@ In the ordinary `from_pretrained` path that the tests use, transformers builds t
   - Overwritten, in the tests: a loaded weight when the rule writes it in place directly (`self.weight.fill_(...)`), or calls `constant_` imported into the user's own module with `from torch.nn.init import constant_` (that name is not replaced).
   - Not checked: other ways of writing, such as an initialisation function applied to a view of the parameter.
 
-So write a layer's rule in `reset_parameters` by calling the functions on the parameters themselves as `nn.init.<name>(self.weight, ...)` or `transformers.initialization.<name>(self.weight, ...)`, and register a parameter that a checkpoint may lack directly on a small module whose `reset_parameters` writes it; check that the module's rule runs for the loading arrangement you use. `tests/models/test_user_network.py` checks these cases on networks written with the public API only.
+So write a layer's rule in `reset_parameters` by calling the functions on the parameters themselves as `nn.init.<name>(self.weight, ...)` or `transformers.initialization.<name>(self.weight, ...)`.
+
+For a parameter that no `reset_parameters` writes (one registered on the network itself, or on a module without that method), follow transformers' convention for model authors (the docstring of `PreTrainedModel._init_weights` and transformers' guide to adding a model): override `_init_weights`.
+
+- Call `super()._init_weights(module)` first, so that the call of `reset_parameters` stays.
+- Write the parameter with a function of `transformers.initialization`, in a branch keyed on the module that registers it: `isinstance(module, YourNetwork)` for a parameter registered on the network, `isinstance(module, YourLayer)` for one registered on a layer. Do not key a rule on a module without parameters or buffers of its own: such a module is skipped (above), so the rule is not called.
+- Allocate the parameter in `__init__` (`torch.empty` is enough) and write its value in the rule: in the meta-device loading path, a value written only in `__init__` is not kept. Write a non-persistent buffer in `_init_weights` too.
+
+```python
+import torch
+from torch import nn
+from transformers import PreTrainedConfig
+from transformers import initialization as init
+
+from dlmkit.models import DiffusionNetwork, NetworkOutput
+
+
+class GatedConfig(PreTrainedConfig):
+    model_type = "gated_example"
+
+    def __init__(self, vocab_size: int = 9, hidden_size: int = 8, **kwargs):
+        self.vocab_size = vocab_size
+        self.hidden_size = hidden_size
+        super().__init__(**kwargs)
+
+
+class Scale(nn.Module):
+    """A layer without reset_parameters."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.empty(width))
+
+
+class Gated(DiffusionNetwork):
+    config_class = GatedConfig
+    reads_time = False
+    capabilities = ()
+
+    def __init__(self, config: GatedConfig) -> None:
+        super().__init__(config)
+        self.vocab_size = config.vocab_size
+        self.embed = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.scale = Scale(config.hidden_size)
+        self.gate = nn.Parameter(torch.empty(config.hidden_size))
+        self.head = nn.Linear(config.hidden_size, config.vocab_size)
+        self.post_init()
+
+    def _init_weights(self, module: nn.Module) -> None:
+        super()._init_weights(module)  # the layers' reset_parameters
+        if isinstance(module, Gated):
+            init.zeros_(module.gate)
+        elif isinstance(module, Scale):
+            init.ones_(module.weight)
+
+    def forward(self, input_ids=None, timestep=None, attention_mask=None, **kwargs):
+        h = self.embed(input_ids) * self.scale.weight + self.gate
+        return NetworkOutput(logits=self.head(h))
+
+
+# Both parameters missing from the weights read: the rule writes them.
+weights = Gated(GatedConfig()).state_dict()
+del weights["gate"], weights["scale.weight"]
+loaded = Gated.from_pretrained(None, config=GatedConfig(), state_dict=weights)
+assert not loaded.gate.any() and bool((loaded.scale.weight == 1).all())
+```
+
+In the tests, a user network written this way had both kinds of parameter written by its rule when built and, with both missing from a checkpoint, when read with `from_pretrained`, and the weights in the checkpoint were kept (`test_a_network_following_the_transformers_convention_initialises_its_own_parameters`). Registering such a parameter on a small module whose `reset_parameters` writes it also works in the tests; check that the module's rule runs for the loading arrangement you use. `tests/models/test_user_network.py` checks these cases on networks written with the public API only.
+
+transformers checks its own models with two common tests, and `tests/models/test_initialisation.py` applies the same two comparisons, exactly, to every built-in network and representation, and to composed models built with every preset and with the combinations of the recorded tiny cases, all with tiny configurations. The same comparisons can be run on a network of your own:
+
+- Weights: with torch reseeded before transformers initialises each module, a model read from an empty state dict (`from_pretrained(None, config=config, state_dict={})`, so that every weight is missing) has no tensor left on the meta device and equals the model built directly. All the built-in models pass, except the values of ELF's nested T5 encoder, which the comparison leaves out (below).
+- Buffers: a model built on the meta device, moved with `to_empty(device="cpu")` and initialised with `init_weights()` has the buffers of a model built with transformers' initialisation of each module replaced by a function that does nothing. All the built-in models pass.
+
+These comparisons read an empty state dict only. They do not check a checkpoint that lacks only some weights, in which a module whose direct parameters were all loaded is skipped (above).
 
 Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`EmbeddingRepresentationConfig`) is the learnable embedding of Gaussian embedding diffusion. `ELFRepresentation` (`ELFRepresentationConfig`) has a frozen T5 encoder and a learnable unembedding.
 
 The encoder is either included in the model's weights (`encoder_source` is `None`) or referenced by its source (`encoder_source` is a Hub repository or a local directory, `encoder_revision` a revision). `save_pretrained` does not write a referenced encoder; the `from_pretrained` of the composed model and of the representation read it from its source. They pass `token`, `cache_dir`, `local_files_only` and `proxies`, but not `revision`, which is the revision of the outer checkpoint: the encoder is read at the configuration's `encoder_revision`. Building from a configuration alone downloads nothing.
 
 The representation remembers whether its encoder holds loaded weights (from the source, from a checkpoint, or by `load_state_dict`). While the weights are still random, it rejects `encode` (and so training) with a `RuntimeError` that gives the source and how to read it. To try a small random encoder, state it explicitly with `allow_random_encoder=True` in the configuration. When the source cannot be read, an `OSError` gives the source and the revision; when some of the encoder's weights are missing from the source, a `ValueError` is raised. This guard is meant to catch the mistake of using a model built from a configuration (a preset, for example) without reading the referenced encoder; it does not check the provenance of weights already in a checkpoint.
+
+A random encoder is not initialised the same way when built and when read from a checkpoint that lacks it. In the tests, with a tiny T5 configuration, reading an ELF representation from an empty state dict wrote every encoder weight (none left uninitialised), but a query projection of the encoder's attention followed T5's rule, `N(0, (d_model * d_kv)^-1)`, only when built; read from the empty state dict, its standard deviation was that of the generic rule of linear layers, the T5 configuration's `initializer_factor` (1.0) (`test_an_empty_checkpoint_gives_the_elf_encoder_another_spread`). As of transformers 5.26, T5's rules for its attention and feed-forward weights are written on parent modules without parameters of their own: the nested T5 model runs them when it initialises itself at construction, but at loading transformers initialises the whole model with the outer model's handling of code defined outside its package, which skips such modules (see "Calling a network"). The comparison of all the weights in `tests/models/test_initialisation.py` therefore leaves out the encoder's values.
 
 ## Prediction and loss
 
