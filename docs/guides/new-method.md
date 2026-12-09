@@ -694,13 +694,17 @@ The attributes the model checks are listed in
 [Calling a network](../concepts/model.md#calling-a-network). The inherited
 `_init_weights` calls each module's own `reset_parameters`, when the network
 is built and, for the modules whose weights a checkpoint lacks, in
-`from_pretrained`; what that method writes is up to you. Write it with
-`torch.nn.init` or `transformers.initialization`: a direct in-place write
-overwrites weights the checkpoint did provide. A parameter registered on the
-network itself or on a module without `reset_parameters` keeps its
-constructed value in a new network, but holds uninitialised memory when a
-checkpoint lacks it; put such a parameter in a module that sets it in
-`reset_parameters` (the same page has the rule). To change the network
+`from_pretrained`; what that method writes is up to you. Call the
+initialisation functions on the parameters themselves, as
+`nn.init.<name>(self.weight, ...)` or
+`transformers.initialization.<name>(self.weight, ...)`: when the method runs
+at loading and writes a weight the checkpoint did provide, a direct in-place
+write, or an init function imported by name into your module, overwrites it
+(the same page lists what was checked). A
+parameter that the method does not write, or that sits on the network itself
+or on a module without `reset_parameters`, keeps its constructed value in a
+new network, but holds uninitialised memory when a checkpoint lacks it; put
+such a parameter in a module whose `reset_parameters` writes it. To change the network
 of an existing model, build a new model from a configuration with the new
 `network`; `swap` does not take one.
 
