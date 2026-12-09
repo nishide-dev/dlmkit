@@ -135,10 +135,7 @@ def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> Non
     network does not declare on its class (read only when the state has one
     of them)."""
     wanted = [field for field in _LAYOUT_FIELDS if getattr(state, field) is not None]
-    if (
-        isinstance(state.t, Tensor)
-        and classify_time("t", state.t, *layout_of(state.x))[0] == PER_POSITION
-    ):
+    if classify_time("t", state.t, *layout_of(state.x))[0] == PER_POSITION:
         wanted.append("positionwise_time")
     if not wanted:
         return
@@ -699,7 +696,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         before these fields existed.
 
         Raises:
-            TypeError: If the state is not of the class the network reads.
+            TypeError: If the state is not of the class the network reads, or
+                its time is not a tensor.
             ValueError: If the total noise is not finite at a time of
                 ``state.t``.
             IncompatibleComponentsError: If the parameterization returned a
@@ -717,22 +715,19 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 f"{type(state).__name__}"
             )
         # Also here, not only when the state is built: a subclass whose
-        # __post_init__ does not call the base's skips the check there.
+        # __post_init__ does not call the base's skips the check there, and a
+        # field assigned after the state was built was never checked. A time
+        # that is not a tensor is refused here, before anything is computed.
         _check_layout(state)
         _check_state_inputs(network)
         _check_layout_capabilities(network, state)
         # A 0-dimensional or [1] time and one per position reach the network
         # as given (the call they always had); a single time of higher rank
         # as [1]; one per row with singleton dimensions ([B, 1]) as [B].
-        if isinstance(state.t, Tensor):
-            kind, normal = classify_time("t", state.t, *layout_of(state.x))
-        else:
-            # A Python number is a single time, passed as it is.
-            kind, normal = SINGLE, state.t
+        kind, normal = classify_time("t", state.t, *layout_of(state.x))
         time = (
             normal
-            if kind == PER_ROW
-            or (isinstance(state.t, Tensor) and state.t.dim() > 1 and kind == SINGLE)
+            if kind == PER_ROW or (state.t.dim() > 1 and kind == SINGLE)
             else state.t
         )
         if self.config.time_input == "total_noise":
@@ -897,7 +892,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         the default generator.
 
         Prediction (``timestep`` given): the state ``input_ids`` (tokens) or
-        ``latents`` (continuous) at ``timestep``, with the extra fields of the
+        ``latents`` (continuous) at ``timestep`` (a tensor, read as the
+        state's time ``t``), with the extra fields of the
         state the network reads as keywords (ELF: ``decode``,
         ``self_condition``, ``guidance_scale``); returns the prediction's
         fields. ``labels`` and ``generator`` belong to training and are
@@ -918,7 +914,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 ``labels`` or ``generator`` come with ``timestep``, context
                 positions have no ``input_ids``, or the objective cannot keep a
                 context clean.
-            TypeError: If extra keywords are given in training.
+            TypeError: If extra keywords are given in training, or
+                ``timestep`` is given and is not a tensor.
         """
         output = self._forward(
             input_ids,
