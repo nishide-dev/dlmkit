@@ -63,7 +63,7 @@ DiffuCoder's `generation_utils.py` differs from Dream's in three places:
 
 ## Nemotron-Labs-Diffusion: network correspondence
 
-The port of [Nemotron-Labs-Diffusion (network only)](../models/nemotron-labs-diffusion.md) against the publisher's network. The differences, and why each of them does not affect the numbers:
+The port of [Nemotron-Labs-Diffusion](../models/nemotron-labs-diffusion.md) against the publisher's network. The differences, and why each of them does not affect the numbers:
 
 | Item | Publisher | Port (the core `Ministral3Model`) |
 |---|---|---|

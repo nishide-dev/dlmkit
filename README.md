@@ -136,8 +136,9 @@ with what and what is not verified.
 
 Planned directions:
 
-- Reproducing the Nemotron-Labs-Diffusion generation routine; cached-prefix
-  block decoding is implemented, but that routine is not yet reproduced.
+- Verifying the Nemotron-Labs-Diffusion generation routine: on `main`, the
+  routine exists as a sampler (`NemotronDiffusionSampler`, without the cache
+  yet), but it is not verified against the publisher's outputs.
 - Exploring public building blocks for user-written structured methods,
   including how to represent two-stream states and methods without a
   diffusion time.
