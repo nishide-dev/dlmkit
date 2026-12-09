@@ -47,6 +47,21 @@ def _takes_length(answer_text: Any) -> bool:
     return True
 
 
+def check_answer_text(task: "PromptedTask") -> None:
+    """Refuse a prompted task whose ``answer_text`` takes no length, for
+    rows that end at different lengths.
+
+    Raises:
+        ValueError: If ``task.answer_text`` takes no second argument.
+    """
+    if not _takes_length(task.answer_text):
+        raise ValueError(
+            f"{type(task).__name__}.answer_text takes no length, so it would read "
+            "each row past its end; give it answer_text(self, tokens, "
+            "length=None), or evaluate with a fixed-length sampler"
+        )
+
+
 def positive_length(gen_length: object) -> int:
     if isinstance(gen_length, bool) or not isinstance(gen_length, int):
         raise TypeError(f"gen_length must be an integer, got {gen_length!r}")
@@ -147,30 +162,29 @@ class PromptedTask(GenerationTask):
         working. With ``lengths``, it is called with the row and its end; a
         subclass whose ``answer_text`` takes no second argument is refused
         then (``ValueError``) rather than scored on the full width. This is
-        found when the first batch is scored, after it is generated: the
-        runner's check before generating reads only ``score``'s signature.
+        found before generating by :func:`dlmkit.evaluation.evaluate` when
+        the task's ``score`` is this method, and otherwise (a subclass's own
+        ``score`` that calls it) when the first batch is scored.
 
         Raises:
             ValueError: With ``lengths``, if ``answer_text`` takes no length.
         """
         if lengths is None:
-            # The one-argument call, which a subclass's own answer_text takes.
-            answers = [self.answer_text(sequence) for sequence in tokens]
-        else:
-            if not _takes_length(self.answer_text):
-                raise ValueError(
-                    f"{type(self).__name__}.answer_text takes no length, so it "
-                    "would read each row past its end; give it answer_text(self, "
-                    "tokens, length=None), or evaluate with a fixed-length sampler"
-                )
-            answers = [
-                self.answer_text(sequence, int(end))
-                for sequence, end in zip(tokens, lengths.tolist(), strict=True)
-            ]
+            # The one-argument call, which a subclass's own answer_text takes;
+            # each row is decoded and then scored, one row at a time.
+            return TaskScores(
+                per_example=[
+                    self.score_answer(example, self.answer_text(sequence))
+                    for example, sequence in zip(examples, tokens, strict=True)
+                ]
+            )
+        check_answer_text(self)
         return TaskScores(
             per_example=[
-                self.score_answer(example, answer)
-                for example, answer in zip(examples, answers, strict=True)
+                self.score_answer(example, self.answer_text(sequence, int(end)))
+                for example, sequence, end in zip(
+                    examples, tokens, lengths.tolist(), strict=True
+                )
             ]
         )
 

@@ -394,3 +394,98 @@ def test_a_one_argument_answer_text_still_scores_without_lengths() -> None:
     # With lengths, it would read past the end: refused, not scored whole.
     with pytest.raises(ValueError, match="answer_text takes no length"):
         task.score([example], row, lengths=torch.tensor([len(prompt) + 3]))
+
+
+class OrderedCountdown(CountdownPrompted):
+    """Records the order of its answer_text and score_answer calls."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.calls: list[str] = []
+
+    def answer_text(self, tokens: Tensor, length: int | None = None) -> str:
+        self.calls.append("decode")
+        return super().answer_text(tokens, length)
+
+    def score_answer(self, example: Mapping[str, Any], answer: str) -> dict[str, float]:
+        self.calls.append("score")
+        return super().score_answer(example, answer)
+
+
+@pytest.mark.parametrize("with_lengths", [False, True])
+def test_each_row_is_decoded_then_scored_in_turn(with_lengths: bool) -> None:
+    task = OrderedCountdown(
+        # Two problems whose prompts have the same length.
+        [([30, 100, 93], 23), ([31, 100, 93], 24)],
+        tokenizer=CharTokenizer(),
+        gen_length=GEN,
+    )
+    examples = task.examples()
+    rows = []
+    for example in examples:
+        request = task.request(example)
+        assert request.prompt_ids is not None
+        rows.append(request.prompt_ids.tolist())
+    tokens = torch.tensor(rows)
+    lengths = torch.full((2,), tokens.shape[1]) if with_lengths else None
+    task.score(examples, tokens, lengths=lengths)
+    assert task.calls == ["decode", "score", "decode", "score"]
+
+
+class FirstTokenEndingSampler(EndingSampler):
+    """Writes EOS at every row's first generated position and ends it there."""
+
+    def sample(self, model: Any, **options: Any) -> SamplerOutput:
+        self.calls.append(options)
+        prompt_ids, prompt_mask = options["prompt_ids"], options["prompt_mask"]
+        start = (~prompt_mask).long().argmax(-1)
+        tokens = prompt_ids.clone()
+        rows = torch.arange(tokens.shape[0])
+        tokens[~prompt_mask] = PAD
+        tokens[rows, start] = EOS
+        return SamplerOutput(tokens=tokens, nfe=1, lengths=start + 1)
+
+
+def _prompted_run(task: Any, sampler: Any) -> Any:
+    # A stand-in model whose process has a mask token and no vocabulary
+    # bound, so that the character tokenizer's prompts are taken; the
+    # stand-in sampler never calls it.
+    from tests.evaluation.stand_ins import Answerer
+
+    return evaluate(
+        Answerer({}, 4),
+        task,
+        sampler=sampler,
+        generator=torch.Generator().manual_seed(0),
+    )
+
+
+def _prompt_task(cls: type[CountdownPrompted]) -> CountdownPrompted:
+    return cls([([30, 100, 93], 23)], tokenizer=CharTokenizer(), gen_length=4)
+
+
+def test_a_one_argument_answer_text_is_refused_before_generating() -> None:
+    sampler = FirstTokenEndingSampler()
+    with pytest.raises(ValueError, match="answer_text takes no length"):
+        _prompted_run(_prompt_task(OwnAnswerCountdown), sampler)
+    assert sampler.calls == []
+
+
+class OwnScoreCountdown(OwnAnswerCountdown):
+    """Its own score, which reads lengths without answer_text's length."""
+
+    def score(
+        self,
+        examples: Sequence[Mapping[str, Any]],
+        tokens: Tensor,
+        *,
+        lengths: Tensor | None = None,
+    ) -> TaskScores:
+        return TaskScores(per_example=[{"rows": 1.0} for _ in examples])
+
+
+def test_a_task_with_its_own_score_is_not_refused_before_generating() -> None:
+    sampler = FirstTokenEndingSampler()
+    result = _prompted_run(_prompt_task(OwnScoreCountdown), sampler)
+    assert len(sampler.calls) == 1
+    assert result.per_example == [{"rows": 1.0}]

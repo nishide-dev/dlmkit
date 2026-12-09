@@ -586,6 +586,21 @@ def evaluate(
                 "lengths and would read past each row's end; give the task a "
                 "score(examples, tokens, *, lengths=None)"
             )
+        if getattr(sampler, "variable_length", False):
+            from dlmkit.evaluation.tasks.prompted import (
+                PromptedTask,
+                check_answer_text,
+            )
+
+            # The prompted form's own score reads each answer through
+            # answer_text; a subclass's one-argument answer_text is refused
+            # here, before generating (a task's own score is checked when it
+            # scores).
+            if (
+                isinstance(task, PromptedTask)
+                and getattr(task.score, "__func__", None) is PromptedTask.score
+            ):
+                check_answer_text(task)
         requests = [task.request(example) for example in examples]
         # Padding by the runner needs a sampler that declares padding support;
         # for any other, requests of different lengths are generated apart.
