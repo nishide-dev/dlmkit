@@ -138,7 +138,8 @@ def llada_config_from_published(config: Mapping[str, Any]) -> LLaDAConfig:
       ``init_fn`` (initialisation of fresh weights),
       ``precision`` (the training precision; the dtype is chosen at
       loading), ``flash_attention`` (a kernel library of the publishers'
-      network), ``use_cache`` (neither network has a cache).
+      network), ``use_cache`` (the publishers' network has no cache; the port's
+      cache is passed to each call).
 
     Any other field is refused, since it may change the network.
 

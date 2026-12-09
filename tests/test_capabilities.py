@@ -371,7 +371,7 @@ def test_the_nemotron_port_declares_all_four() -> None:
 @pytest.mark.parametrize(
     ("config", "expected"),
     [
-        (lambda: llada_config(network=_llada()), LAYOUT),
+        (lambda: llada_config(network=_llada()), WITH_CACHE),
         (lambda: dream_config(network=_dream(shift_logits=False)), WITH_CACHE),
     ],
     ids=["llada", "dream_unshifted"],

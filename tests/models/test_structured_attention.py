@@ -1086,10 +1086,9 @@ def test_every_built_in_declares_its_intended_set() -> None:
     )
     # The cache of a clean prefix: the DDiT without time conditioning, and the
     # Nemotron-Labs-Diffusion and unshifted Dream ports (their small
-    # configurations use the rotary embeddings "yarn" and "default"); LLaDA
-    # declares the three others.
+    # configurations use the rotary embeddings "yarn" and "default"), and
+    # LLaDA in every configuration.
     assert _capabilities_of(_ddit(), "forward") == NETWORK_CAPABILITIES
-    layout = ("attention_structure", "position_ids", "positionwise_time")
     structure_and_positions = ("attention_structure", "position_ids")
     assert _capabilities_of(_ddit(True), "forward") == structure_and_positions
     assert _capabilities_of(_transformer(), "forward") == structure_and_positions
@@ -1097,7 +1096,7 @@ def test_every_built_in_declares_its_intended_set() -> None:
     assert "forward" in vars(NemotronDiffusionModel)
     assert isinstance(vars(NemotronDiffusionModel)["capabilities"], property)
     assert "forward" in vars(LLaDAModel)
-    assert vars(LLaDAModel)["capabilities"] == layout
+    assert vars(LLaDAModel)["capabilities"] == NETWORK_CAPABILITIES
     assert "forward" in vars(DreamModel)
     assert isinstance(vars(DreamModel)["capabilities"], property)
     assert _capabilities_of(_dream_network(), "forward") == NETWORK_CAPABILITIES

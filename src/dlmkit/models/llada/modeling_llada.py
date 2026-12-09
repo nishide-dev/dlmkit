@@ -41,6 +41,22 @@ The port handles them as follows:
   the ids ``0 .. L - 1`` give the default call bit for bit; for ids beyond
   the table or below 0, a table is computed in the same way for that call
   only, and not kept.
+
+The port also takes the cache of a clean prefix (the capability
+``"prefix_cache"``): with a transformers ``DynamicCache`` holding the rotated
+keys and the values of ``p`` earlier positions in every layer, the call on
+the next ``q`` positions appends theirs (``cache.update``, before the keys
+and values are shared among the query heads) and attends to all ``p + q``;
+the mask is then ``[B, 1, q, p + q]`` (the same float32 bias as above) or
+``[B, p + q]``, and the positions default to ``p .. p + q - 1``. Every other
+part of the computation is per position, and the rotary frequencies depend
+on ``rope_theta`` alone, so this gives the rows of the call on all ``p + q``
+positions in every configuration. The published weights were trained with
+bidirectional attention, under which the cached positions would see later
+ones: the model's ``predict`` refuses such a call on a non-empty cache.
+Declaring the capability is a statement about the exactness of the cached
+call under a structure whose prefix does not look forward, not about what
+the published weights produce under such a structure.
 """
 
 from typing import Any, ClassVar
@@ -49,11 +65,13 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 from torch.nn.attention import SDPBackend, sdpa_kernel
+from transformers import Cache
 from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.models.llama.modeling_llama import LlamaMLP, LlamaRMSNorm
 
 from dlmkit.models._layers import checked_position_ids, network_mask
 from dlmkit.models._network import NetworkOutput, check_inputs
+from dlmkit.models._prefix_cache import network_prefix_length
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.types import DiffusionState
@@ -107,7 +125,14 @@ class LLaDAAttention(nn.Module):
         return rotated.to(x.dtype)
 
     def forward(
-        self, hidden: Tensor, sin: Tensor, cos: Tensor, bias: Tensor | None
+        self,
+        hidden: Tensor,
+        sin: Tensor,
+        cos: Tensor,
+        bias: Tensor | None,
+        *,
+        cache: Cache | None = None,
+        layer_index: int = 0,
     ) -> Tensor:
         batch, length, width = hidden.shape
         q = self.q_proj(hidden).view(batch, length, self.num_heads, self.head_dim)
@@ -119,6 +144,10 @@ class LLaDAAttention(nn.Module):
         )
         q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
         q, k = self.rotate(q, sin, cos), self.rotate(k, sin, cos)
+        if cache is not None:
+            # The cached positions' keys (rotated at their positions) and
+            # values come first, then this call's; each key head once.
+            k, v = cache.update(k, v, layer_index)
         if bias is not None and bias.dtype != k.dtype:
             # float32's lowest value overflows to -inf in a narrower dtype;
             # the bias is clamped to that dtype's lowest finite value instead.
@@ -151,9 +180,28 @@ class LLaDADecoderLayer(GradientCheckpointingLayer):
         self.mlp = LlamaMLP(config)
 
     def forward(
-        self, hidden: Tensor, sin: Tensor, cos: Tensor, bias: Tensor | None
+        self,
+        hidden: Tensor,
+        sin: Tensor,
+        cos: Tensor,
+        bias: Tensor | None,
+        *,
+        cache: Cache | None = None,
+        layer_index: int = 0,
     ) -> Tensor:
-        hidden = hidden + self.self_attn(self.input_layernorm(hidden), sin, cos, bias)
+        if cache is None:
+            hidden = hidden + self.self_attn(
+                self.input_layernorm(hidden), sin, cos, bias
+            )
+        else:
+            hidden = hidden + self.self_attn(
+                self.input_layernorm(hidden),
+                sin,
+                cos,
+                bias,
+                cache=cache,
+                layer_index=layer_index,
+            )
         return hidden + self.mlp(self.post_attention_layernorm(hidden))
 
 
@@ -189,7 +237,8 @@ class LLaDAModel(OwnNamesOnSave):
 
     The network is not conditioned on time: ``timestep`` is accepted, as by
     every network, and not read. Gradient checkpointing is supported
-    (``gradient_checkpointing_enable``); there is no key/value cache.
+    (``gradient_checkpointing_enable``). The keys and values of a clean
+    prefix can be cached between calls (``cache``, the module docstring).
     """
 
     config_class = LLaDAConfig
@@ -209,11 +258,15 @@ class LLaDAModel(OwnNamesOnSave):
     state_inputs: ClassVar[dict[str, str]] = {}
     # The time is not read, so a time per position is accepted (and ignored).
     # Structured masks and position ids are taken, though the published
-    # network was not trained with them (the module docstring).
+    # network was not trained with them (the module docstring). The cache of
+    # a clean prefix in every configuration: no option makes a position's
+    # computation outside the attention depend on other positions or on the
+    # call (the rotary frequencies depend on rope_theta alone).
     capabilities: tuple[str, ...] = (
         "attention_structure",
         "position_ids",
         "positionwise_time",
+        "prefix_cache",
     )
 
     def __init__(self, config: LLaDAConfig) -> None:
@@ -294,6 +347,7 @@ class LLaDAModel(OwnNamesOnSave):
         *,
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
+        cache: Cache | None = None,
     ) -> NetworkOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``.
 
@@ -313,21 +367,35 @@ class LLaDAModel(OwnNamesOnSave):
                 is checked as a structured one.
             latents: Not accepted (the network reads tokens).
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
-                integers; ``None`` is ``0 .. L - 1`` (also with padding).
+                integers; ``None`` is ``0 .. L - 1`` (also with padding;
+                ``p .. p + L - 1`` after ``p`` cached positions).
                 With a position beyond ``max_position_embeddings - 1`` or
                 below 0, the call computes a rotary table spanning from the
                 smaller of zero and the lowest position through the largest
                 position, so its time and temporary memory grow with that
                 span, not with the sequence length.
+            cache: A transformers ``DynamicCache`` holding the keys and
+                values of ``p`` earlier positions in every layer (one per
+                layer when ``p > 0``; an empty one to start). Each layer
+                appends those of the ``L`` positions given and attends to all
+                ``p + L``; the mask is then ``[B, p + L]`` or ``[B, 1, L, p +
+                L]``, checked. The cache keeps what was appended (the
+                model's ``predict`` cuts it back).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, or
                 a mask that is not 2-dimensional is not ``[B, 1, L, L]`` or
                 holds other values than 0 and 1, or the position ids have
-                another shape or dtype.
+                another shape or dtype; or, with a ``cache``, the mask is not
+                ``[B, p + L]`` or ``[B, 1, L, p + L]``, or the cache holds
+                positions in another number of layers than the network's, or
+                in layers of different lengths.
+            TypeError: If ``cache`` is not a ``DynamicCache``.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
+        if cache is not None:
+            return self._run_cached(tokens, attention_mask, position_ids, cache)
         mask = network_mask(attention_mask, tokens.shape)
         positions = checked_position_ids(position_ids, tokens.shape)
         hidden = self.model.embed_tokens(tokens)
@@ -350,4 +418,38 @@ class LLaDAModel(OwnNamesOnSave):
             )
         for layer in self.model.layers:
             hidden = layer(hidden, sin, cos, bias)
+        return NetworkOutput(logits=self.lm_head(self.model.norm(hidden)))
+
+    def _run_cached(
+        self,
+        tokens: Tensor,
+        attention_mask: Tensor | None,
+        position_ids: Tensor | None,
+        cache: Cache,
+    ) -> NetworkOutput:
+        """The call after the positions ``cache`` holds (see ``forward``)."""
+        past = network_prefix_length(
+            cache, self.config.num_hidden_layers, type(self).__name__
+        )
+        batch, length = tokens.shape
+        mask = network_mask(attention_mask, tokens.shape, past)
+        positions = checked_position_ids(position_ids, tokens.shape)
+        if positions is None:
+            positions = torch.arange(past, past + length, device=tokens.device)
+            positions = positions[None].expand(batch, length)
+        hidden = self.model.embed_tokens(tokens)
+        sin, cos = self.rotary_at(positions, hidden.device)
+        bias = None
+        if mask is not None and (mask.dim() == 4 or not bool(mask.all())):
+            # As in the call without a cache: the rectangular structure
+            # [B, 1, L, p + L], or a key bias [B, 1, 1, p + L] for padding.
+            allowed = mask if mask.dim() == 4 else mask[:, None, None, :]
+            lowest = torch.finfo(torch.float32).min
+            bias = torch.where(
+                allowed,
+                torch.zeros((), dtype=torch.float32, device=mask.device),
+                torch.full((), lowest, dtype=torch.float32, device=mask.device),
+            )
+        for index, layer in enumerate(self.model.layers):
+            hidden = layer(hidden, sin, cos, bias, cache=cache, layer_index=index)
         return NetworkOutput(logits=self.lm_head(self.model.norm(hidden)))
