@@ -85,23 +85,32 @@ class DiffusionNetwork(PreTrainedModel):
       declares them, and only when the state has them.
 
     Initialisation: ``_init_weights(module)`` calls the module's
-    ``reset_parameters`` when it has a callable one, which holds the rule of
-    that layer, and does nothing else. A ``PreTrainedModel`` is skipped: a
-    model nested inside keeps its own initialisation, and the parameters
-    registered on the network itself are not touched. A module without
-    ``reset_parameters`` is left as constructed. transformers calls
-    ``_init_weights`` when the network is built (``post_init``) and, in
-    ``from_pretrained``, for the modules whose weights the checkpoint lacks;
-    the weights read from the checkpoint are kept. So a weight missing from a
-    checkpoint is initialised by the same rule as in a fresh network when it
-    belongs to a module with ``reset_parameters`` or to a nested model. A
-    missing parameter with no such rule (one registered on the network
-    itself, or on a module without ``reset_parameters``) is not initialised:
-    ``from_pretrained`` builds the network on the meta device, so there is no
-    constructed value, and the parameter holds uninitialised memory. Put a
-    parameter that a checkpoint may lack in a module with
-    ``reset_parameters``. The rule and the built-in networks' layer rules are
-    in ``docs/concepts/model.md``, "Calling a network".
+    ``reset_parameters`` when it has a callable one, and does nothing else.
+    It does not check what that method writes: initialising every parameter
+    of the module, and only through the functions named below, is the
+    responsibility of whoever writes it. ``_init_weights`` returns at once
+    for a ``PreTrainedModel``, so it never touches the parameters registered
+    on the network itself; for a model nested inside, transformers
+    dispatches that model's own ``_init_weights``.
+
+    - At construction (``post_init``), the modules are already built, so a
+      parameter that no ``reset_parameters`` writes keeps the value its
+      module's ``__init__`` gave it.
+    - In ``from_pretrained``, transformers builds the network on the meta
+      device and calls ``_init_weights`` for the modules whose weights the
+      checkpoint lacks. A parameter that the checkpoint lacks and no rule
+      writes (one registered on the network itself, or on a module without
+      ``reset_parameters``) has no constructed value and holds uninitialised
+      memory. A weight read from the checkpoint survives the call only when
+      the ``reset_parameters`` of its module writes through
+      ``torch.nn.init`` or ``transformers.initialization``, which skip
+      loaded tensors during loading; a direct in-place write
+      (``weight.fill_(...)``) overwrites the loaded weights of that module.
+
+    So write a layer's rule in ``reset_parameters`` with those functions, and
+    put a parameter that a checkpoint may lack in a module whose
+    ``reset_parameters`` sets it. The rule and the built-in networks' layer
+    rules are in ``docs/concepts/model.md``, "Calling a network".
     """
 
     main_input_name = "input_ids"

@@ -74,11 +74,19 @@ The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwor
 
 Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of DDiT and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights(module)` only calls it, and a network written by a user that subclasses `DiffusionNetwork` inherits exactly this:
 
-- A module with a callable `reset_parameters` (torch's `nn.Linear`, `nn.Embedding` and `nn.LayerNorm`, for example, and any layer of your own that defines one) is initialised by it.
-- A `PreTrainedModel` is skipped: a transformers model nested inside the network keeps its own `_init_weights`, and parameters registered on the network itself (`self.gate = nn.Parameter(...)` in the network's `__init__`) are not touched.
-- A module without `reset_parameters` is left as constructed.
+- For a module with a callable `reset_parameters` (torch's `nn.Linear`, `nn.Embedding` and `nn.LayerNorm`, for example, and any layer of your own that defines one), it calls that method. It does not check what the method writes: that it initialises every parameter of its module, and does so through the functions named below, is up to whoever writes it.
+- For a `PreTrainedModel` it does nothing. So the parameters registered on the network itself (`self.gate = nn.Parameter(...)` in the network's `__init__`) are never written by it; for a transformers model nested inside the network, transformers dispatches that model's own `_init_weights` instead.
+- For any other module it does nothing.
 
-transformers calls `_init_weights` when the network is built (`post_init`) and, in `from_pretrained`, for the modules whose weights the checkpoint lacks; the weights read from the checkpoint are kept, also by a `reset_parameters` that uses `torch.nn.init`. So a weight missing from a checkpoint is initialised by the same rule as in a freshly built network when it belongs to a module with `reset_parameters` or to a nested `PreTrainedModel`. A missing parameter with no such rule, registered on the network itself or on a module without `reset_parameters`, is not initialised: `from_pretrained` builds the network on the meta device, so there is no constructed value to keep, and the parameter holds uninitialised memory (transformers' loading report still lists it as missing and newly initialised). Put a parameter that a checkpoint may lack in a small module that sets it in `reset_parameters`. `tests/models/test_user_network.py` checks these rules on a network written with the public API only.
+When the network is built, transformers calls `_init_weights` from `post_init`, after every module has been constructed: a parameter that no `reset_parameters` writes keeps the value its module's `__init__` gave it.
+
+In `from_pretrained`, transformers builds the network on the meta device and calls `_init_weights` only for the modules whose weights the checkpoint lacks:
+
+- A missing weight of a module with `reset_parameters` gets that method's rule, as in a freshly built network, and a missing weight of a nested `PreTrainedModel` gets that model's rule.
+- A missing parameter that no rule writes, registered on the network itself or on a module without `reset_parameters`, has no constructed value to keep: it holds uninitialised memory (transformers' loading report still lists it as missing and newly initialised).
+- A weight read from the checkpoint survives the call only when its module's `reset_parameters` writes through `torch.nn.init` or `transformers.initialization`, which skip tensors that were loaded. A direct in-place write such as `self.weight.fill_(0.0)` is not guarded, and overwrites the loaded weights of that module whenever another of its weights is missing.
+
+So write a layer's rule in `reset_parameters` with `torch.nn.init` or `transformers.initialization`, and put a parameter that a checkpoint may lack in a small module whose `reset_parameters` sets it. `tests/models/test_user_network.py` checks these rules, including both limits, on a network written with the public API only.
 
 Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`EmbeddingRepresentationConfig`) is the learnable embedding of Gaussian embedding diffusion. `ELFRepresentation` (`ELFRepresentationConfig`) has a frozen T5 encoder and a learnable unembedding.
 
@@ -183,7 +191,7 @@ Every keyword of every preset, with its default and what it selects. All are key
 | `sedd_config` | `objective` | `None` | The objective; `None` is `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")` |
 | `sedd_config` | `sampler` | `None` | The default sampler; `None` is `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")` |
 | `sedd_config` | `**network_options` | | Arguments of `DDiTConfig` |
-| `bd3lm_config` | `block_size` | `4` | Positions per block of `BlockDiffusionObjective` and of the default `BlockDiffusionSampler` |
+| `bd3lm_config` | `block_size` | `4` | Positions per block. Without `objective`: those of the preset's `BlockDiffusionObjective` and of the default `BlockDiffusionSampler`. With `objective`, it does not configure that objective; the default `BlockDiffusionSampler` then takes the given objective's block size when it is a `BlockDiffusionObjective`, and this value otherwise (an explicit `sampler` replaces it) |
 | `bd3lm_config` | `vocab_size` | `None` | Number of token ids, the mask included; `None` takes the given network's `vocab_size`, else 50258 |
 | `bd3lm_config` | `mask_token_id` | `None` | The mask token of `MaskedDiffusion`; `None` is the last id |
 | `bd3lm_config` | `network` | `None` | A network configuration in place of the DDiT; it must declare `attention_structure`, `position_ids` and `positionwise_time` |
@@ -192,7 +200,7 @@ Every keyword of every preset, with its default and what it selects. All are key
 | `bd3lm_config` | `sampler` | `None` | The default sampler; `None` is `BlockDiffusionSampler` with the objective's block size (`block_size` when the objective is not a `BlockDiffusionObjective`) |
 | `bd3lm_config` | `**network_options` | | Arguments of `DDiTConfig` (`rotary_frequencies="reciprocal"` for the publisher's rotary frequencies) |
 | `elf_config` | `encoder` | `None` | The T5 configuration of the encoder; `None` is T5-small's encoder |
-| `elf_config` | `encoder_source` | `None` | The pretrained encoder to reference (Hub repository or local directory); `None` is `google-t5/t5-small` when `encoder` is `None`, and the encoder is part of the model's weights otherwise |
+| `elf_config` | `encoder_source` | `None` | The pretrained encoder to reference (Hub repository or local directory), read by `from_pretrained` and not saved; a given source stays referenced also when `encoder` is given. `None` becomes `google-t5/t5-small` when `encoder` is `None` too; with `encoder` given and no source, the source stays `None` and the encoder is part of the model's weights |
 | `elf_config` | `encoder_revision` | `None` | Its revision; `None` is `df1b051` when `encoder` and `encoder_source` are both `None` |
 | `elf_config` | `vocab_size` | `32100` | Number of tokens of the representation's unembedding |
 | `elf_config` | `allow_random_encoder` | `False` | Let the representation encode with random encoder weights |
