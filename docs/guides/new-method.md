@@ -8,8 +8,9 @@ estimate its NELBO (negative evidence lower bound). Every code block on this pag
 in order, like the cells of a notebook (the test-suite runs them).
 
 The worked example changes the objective. Section 4 says what changes when
-your idea is a sampler, a parameterization, a process, a schedule or a
-network, and section 5 lists what you cannot do yet.
+your idea is a sampler, a parameterization, a process, a schedule, a
+network or an input besides the tokens, and what the closed sets of names
+leave open; section 5 lists what you cannot do yet.
 
 The page says how, not why. For the reasons behind the rules it follows, see
 [Components](../concepts/index.md#components), [Registry](../concepts/registry.md)
@@ -31,7 +32,7 @@ runs.
 | How sequences are generated | `Sampler` (`dlmkit.samplers`) | `generate`, returning a `SamplerOutput` | `requires`, `requires_prediction`, `supports_prompt`, `supports_padding`; optionally `requires_network`, `requires_process` |
 | What the network's output means | `Parameterization` (`dlmkit.parameterizations`) | `forward`, returning a `Prediction` | `provides`, `requires`, `guarantees` |
 | How data is corrupted | `GenerativeProcess` (`dlmkit.processes`) | `corrupt`, `sample_prior` | `capabilities`, and what the protocols your objective and sampler require ask for (such as `HasMaskingSchedule` in `dlmkit.protocols`) |
-| The network | `DiffusionNetwork` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities` |
+| The network | `DiffusionNetwork` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities`; optionally `state_type`, `state_inputs` |
 
 The base classes' docstrings give the methods' signatures; the examples
 below show the objective's, the sampler's and the network's in full.
@@ -727,6 +728,78 @@ that cannot take them is refused at assembly. See
 example `examples/set_diffusion.py` in the repository, a published method
 written outside the library as a user objective and a user sampler.
 
+### An input besides the tokens
+
+A method conditioned on something per row (a class label, a guidance
+signal) passes it to the network in a subclass of `DiffusionState`: the
+network and the objective name that class as `state_type`, and the network's
+`state_inputs` maps a network argument to a state field. In training, the
+model's `forward` passes a keyword it does not name itself (`label=...`) to
+the objective, whose `forward` names it as a parameter; a keyword the
+objective does not name is refused with `TypeError`. So the batch key reaches
+the objective through `Trainer` and the Lightning module too.
+[Train a conditional method](conditioning.md) is a worked class-conditional
+example: the four parts, training with a plain loop, `Trainer` and
+Lightning, prediction, a sampler, and saving.
+
+### Extension points
+
+The names that declarations use are closed sets: the fields of
+`dlmkit.types.Prediction` (`log_probs`, `x0`, `log_score`, `logits`), the
+capabilities (`dlmkit.protocols.NETWORK_CAPABILITIES` and
+`PROCESS_CAPABILITIES`) and the guarantees (`"zero_mask_probability"`). An
+unknown name raises `ValueError`. They stay closed because the library acts
+on each name: a capability decides what `predict` passes to the network and
+what `corrupt` receives, and a field or a guarantee is what the checks at
+assembly compare. So the model can refuse an incompatible combination when
+it is assembled, and a misspelt name (`requires_prediction = ("log_prob",)`)
+is refused there instead of failing later. What a method needs beyond these
+names goes through four extension points that work today:
+
+- **A protocol of your own in `requires`.** An objective's (or a
+  parameterization's, or a sampler's) `requires` takes any protocol class,
+  not only those of `dlmkit.protocols`. The process is checked against its
+  methods and annotated attributes at assembly, and one that lacks them is
+  refused with `IncompatibleComponentsError` naming the protocol and what is
+  missing. This is how to require something new of a process (an insertion
+  rate, say): a new capability name is refused at assembly, whatever the
+  objective ([Attention structure and time](../concepts/attention-structure.md)).
+- **A state subclass for extra network inputs.** `state_type` and
+  `state_inputs`, as in the previous section. The model checks at assembly
+  that the network and the objective name the same class. The built-in
+  objectives and samplers build plain `DiffusionState`s, so with such a
+  network you write the objective and the sampler as well.
+- **A subclass of `Prediction` for a further output.** A parameterization
+  may return a subclass of `Prediction` with a further field (a planner's
+  per-position logit, say); `predict` returns it as it is, `has` counts the
+  field, and your objective and sampler read it. The network carries the
+  further output as extra channels of `logits`: the model compares the
+  network's `vocab_size` attribute with the process, not the width of the
+  logits. The limits:
+  - `predict` passes the parameterization the network output's `logits`
+    only; other fields of a subclass of `NetworkOutput` do not reach it.
+    That is why the further output is packed into `logits`, whose meaning
+    then goes beyond vocabulary logits.
+  - The field's name cannot be declared: in `provides` or
+    `requires_prediction` it raises `ValueError` (the declared names stay
+    those of the base class). So the declarations do not catch a
+    parameterization that does not fill it: `model.swap(parameterization=
+    SUBSParameterization())` on such a model is accepted, and the objective
+    fails in training with `AttributeError` when it reads the field. This
+    follows from carrying the output outside the declared names, not from
+    `swap`; the next point is the remedy.
+  - `forward(..., timestep=...)` returns the base fields only (its output
+    class has no other), so read the further field with `model.predict`.
+- **An override of `check`.** What the declarations cannot express goes in
+  an override of the objective's `check(*, process, representation,
+  parameterization)` that calls `super().check(...)` first and raises
+  `IncompatibleComponentsError`. It runs at assembly and on every swap, and a
+  refused swap changes nothing: an objective that reads a further field
+  refuses any parameterization other than the one that returns it. A
+  sampler's `check(model)` runs when sampling starts (the sampler above
+  checks a guarantee this way). A property that no guarantee name expresses
+  is checked the same way, since an unknown guarantee name is refused.
+
 ### Train with Trainer or Lightning
 
 The model built above is a transformers model with the loss inside
@@ -775,10 +848,10 @@ These are the limits you will meet, with what to do today.
 - **Closed sets of names.** The fields of `Prediction`, the network and
   process capabilities (`dlmkit.protocols.NETWORK_CAPABILITIES`,
   `PROCESS_CAPABILITIES`) and the guarantee names are fixed; an unknown name
-  raises `ValueError`. Today: reuse an existing field (an objective may
-  read `x0` or `logits` as it needs), or pass extra inputs through a
-  subclass of `DiffusionState` with the network's `state_type` and
-  `state_inputs`.
+  raises `ValueError`. Today: use the extension points of section 4 (a
+  protocol of your own, a state subclass, a subclass of `Prediction`
+  carried in `logits`, an override of `check`), with the limits listed
+  there.
 - **Sharing a model that holds your components.** `config.json` holds only
   the registered names, so whoever loads it needs your code installed and
   imported first, and the error does not say which module that is. Today:
