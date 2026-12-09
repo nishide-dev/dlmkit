@@ -142,22 +142,42 @@ class Bias:
         return out
 
 
+def _offset(mask: object, ids: Tensor) -> int:
+    """The number of cached positions before a call's ``q`` new ones: its
+    structured mask is ``[B, 1, q, p + q]`` (0 without a structured mask)."""
+    if isinstance(mask, Tensor) and mask.dim() == 4:
+        return mask.shape[-1] - ids.shape[1]
+    return 0
+
+
+def _lower_triangular(mask: object, offset: int) -> bool:
+    """Whether a structured mask lets each new position see the cached
+    positions, itself and the new positions before it, and nothing else."""
+    return (
+        isinstance(mask, Tensor)
+        and mask.dim() == 4
+        and torch.equal(mask, torch.ones_like(mask).tril(diagonal=offset))
+    )
+
+
 def install(network: nn.Module, bias: Bias) -> RemovableHandle:
-    """Apply ``bias`` to every call of ``network`` (an uncached call: the
-    output at index ``i`` is the position ``i``)."""
+    """Apply ``bias`` to every call of ``network``, uncached (the output at
+    index ``i`` is the position ``i``) or on a cache of ``p`` positions (the
+    output at index ``i`` is the position ``p + i``; the rows are told apart
+    by their first tokens as given to the last call on no cache)."""
+    first: list[Tensor] = []
 
     def hook(
         module: nn.Module, args: Any, kwargs: dict[str, Any], output: NetworkOutput
     ) -> NetworkOutput:
         mask = kwargs.get("attention_mask")
-        causal = (
-            isinstance(mask, Tensor)
-            and mask.dim() == 4
-            and torch.equal(mask, torch.ones_like(mask).tril())
-        )
-        assert output.logits is not None
         ids = kwargs["input_ids"]
-        return NetworkOutput(logits=bias(output.logits, ids[:, 0], 0, causal))
+        offset = _offset(mask, ids)
+        causal = _lower_triangular(mask, offset)
+        if offset == 0:
+            first[:] = [ids[:, 0]]
+        assert output.logits is not None
+        return NetworkOutput(logits=bias(output.logits, first[0], offset, causal))
 
     return network.register_forward_hook(hook, with_kwargs=True)
 
@@ -317,13 +337,14 @@ def reference(
 
 def record_calls(composed: DiffusionLanguageModel) -> tuple[list[str], RemovableHandle]:
     """The kind of each call of the composed model's network (``"causal"``
-    for a lower-triangular attention, ``"block"`` otherwise), in order."""
+    for a lower-triangular attention, on a cache or not, ``"block"``
+    otherwise), in order."""
     kinds: list[str] = []
 
     def hook(module: nn.Module, args: Any, kwargs: dict[str, Any]) -> None:
         mask = kwargs.get("attention_mask")
         assert isinstance(mask, Tensor)
-        lower = torch.equal(mask, torch.ones_like(mask).tril())
+        lower = _lower_triangular(mask, _offset(mask, kwargs["input_ids"]))
         kinds.append("causal" if lower else "block")
 
     handle = network_of(composed).register_forward_pre_hook(hook, with_kwargs=True)

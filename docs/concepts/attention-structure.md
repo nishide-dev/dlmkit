@@ -62,7 +62,7 @@ Dream with `shift_logits` (its published configuration) and the Dream and Nemotr
 
 ## The cache of a clean prefix
 
-Status: implemented (since 0.2.9): the call through `predict` with the DDiT network without time conditioning with the Nemotron-Labs-Diffusion and Dream ports (under the rotary embeddings `"default"` and `"yarn"`; Dream without `shift_logits`) and with the LLaDA port, and `BlockDiffusionSampler(use_cache=True)`. The step form does not take it yet.
+Status: implemented (since 0.2.9): the call through `predict` with the DDiT network without time conditioning with the Nemotron-Labs-Diffusion and Dream ports (under the rotary embeddings `"default"` and `"yarn"`; Dream without `shift_logits`) and with the LLaDA port, and `BlockDiffusionSampler(use_cache=True)`. Implemented, unreleased: `NemotronDiffusionSampler(use_cache=True)` (["Generation" in "Nemotron-Labs-Diffusion"](../models/nemotron-labs-diffusion.md#generation)). The step form does not take it yet.
 
 A sampler that predicts after a clean prefix (block diffusion) can keep the prefix's keys and values between calls instead of computing them again. DLMKit uses transformers' `DynamicCache` as it is, passed to `predict` by keyword; there is no DLMKit cache type, and the model holds no cache.
 
@@ -137,7 +137,7 @@ Both regions are checked: with `p < c`, checking only region B would miss a row 
 
 transformers does not check that a cache matches the inputs either; DLMKit checks what the state and the cache's shape show, and no more.
 
-A subclass of the model or a wrapper that overrides `predict(state)` keeps working for uncached calls, which still pass only `state`. To take part in cached sampling (`BlockDiffusionSampler(use_cache=True)`), its `predict` must also accept the keywords `cache` and `commit_until` and pass them on.
+A subclass of the model or a wrapper that overrides `predict(state)` keeps working for uncached calls, which still pass only `state`. To take part in cached sampling (`BlockDiffusionSampler(use_cache=True)`, `NemotronDiffusionSampler(use_cache=True)`), its `predict` must also accept the keywords `cache` and `commit_until` and pass them on.
 
 **The declarations.** A network declares `"prefix_cache"` when its `forward` takes `cache` (a `DynamicCache` holding `p` positions in every layer) with a `[B, 1, q, p + q]` mask and `[B, q]` positions, each attention layer appends its new keys and values with `cache.update(keys, values, layer_index)` and attends to all of them, and outside the attention it computes each position from that position's token, position, validity (and time, if it reads it) alone: no operation across positions, a position encoding whose frequencies do not depend on the call (transformers' `"dynamic"` and `"longrope"` RoPE do), no conditioning per row that changes from call to call, the output at position `i` from the hidden state at `i`. When `p > 0` it checks that the cache has one layer per attention layer. DDiT declares it without time conditioning only (its property follows the configuration, as for `positionwise_time`); with time conditioning the row's time conditions every position and the block sampler changes it at every call.
 
@@ -149,7 +149,7 @@ A parameterization guarantees `"positionwise"` when the prediction at each posit
 
 `"positionwise"` is read with the rule of the capabilities above: the declaration counts only from the class (a class attribute or a property named `guarantees`), and a class earlier in the MRO than the declaring one that defines `forward` (a subclass that overrides it, a mixin placed first, one side of a diamond) voids it; such a class declares it again on itself to have it, and an instance attribute declares nothing. A subclass that overrides `forward` could compute across positions (a mean over the positions, say) and must not inherit the guarantee. `dlmkit.protocols.declared_guarantees` applies this to `"positionwise"` only; `"zero_mask_probability"` is still read as before, as a plain attribute, inherited by subclasses and readable from an instance.
 
-**Not yet.** The step form has no cache: `BlockDiffusionSampler(use_cache=True).scheduler(model)` raises `ValueError`. Nothing has been measured on a GPU, in bfloat16 or with published weights ([Validation](../validation.md#the-cache-of-a-clean-prefix)).
+**Not yet.** The step form has no cache: `BlockDiffusionSampler(use_cache=True).scheduler(model)` raises `ValueError` (`NemotronDiffusionSampler` has no step form at all). Nothing has been measured on a GPU, in bfloat16 or with published weights ([Validation](../validation.md#the-cache-of-a-clean-prefix)).
 
 ## The shape of a time
 

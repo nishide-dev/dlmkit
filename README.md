@@ -137,8 +137,9 @@ with what and what is not verified.
 Planned directions:
 
 - Verifying the Nemotron-Labs-Diffusion generation routine: on `main`, the
-  routine exists as a sampler (`NemotronDiffusionSampler`, without the cache
-  yet), but it is not verified against the publisher's outputs.
+  routine exists as a sampler (`NemotronDiffusionSampler`, with an optional
+  cache of the clean prefix), but it is not verified against the publisher's
+  outputs.
 - Exploring public building blocks for user-written structured methods,
   including how to represent two-stream states and methods without a
   diffusion time.
