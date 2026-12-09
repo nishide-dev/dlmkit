@@ -57,7 +57,7 @@ import math
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
-from transformers import Cache, DynamicCache
+from transformers import Cache
 from transformers import initialization as init
 
 from dlmkit.models._layers import (
@@ -68,7 +68,7 @@ from dlmkit.models._layers import (
     rotary_angles,
 )
 from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
-from dlmkit.models._prefix_cache import prefix_length
+from dlmkit.models._prefix_cache import network_prefix_length
 from dlmkit.models.ddit.configuration_ddit import ROTARY_FREQUENCIES, DDiTConfig
 
 TIME_FEATURES = 256
@@ -432,18 +432,7 @@ class DDiTModel(BackboneNetwork):
                 "time of the row conditions every position, so cached keys and "
                 "values would not be those of a call at another time"
             )
-        if not isinstance(cache, DynamicCache):
-            raise TypeError(
-                f"cache must be a transformers DynamicCache, got {type(cache).__name__}"
-            )
-        past = prefix_length(cache)
-        layers = self.config.num_layers
-        if past > 0 and len(cache.layers) != layers:
-            raise ValueError(
-                f"the cache holds {past} positions in {len(cache.layers)} layers, "
-                f"and DDiTModel has {layers} attention layers; use the cache "
-                "written by this network"
-            )
+        past = network_prefix_length(cache, self.config.num_layers, "DDiTModel")
         batch, length = int(state.shape[0]), int(state.shape[1])
         mask = network_mask(attention_mask, state.shape, past)
         positions = checked_position_ids(position_ids, state.shape)

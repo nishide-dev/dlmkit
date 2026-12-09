@@ -193,8 +193,9 @@ def network_mask(
 
 
 def structured_attention_bias(network: PreTrainedModel, allowed: Tensor) -> Tensor:
-    """A structured mask ``[B, 1, L, L]`` (True where the query may attend to
-    the key) as the additive bias that transformers' SDPA and eager attention
+    """A structured mask ``[B, 1, L, L]``, or ``[B, 1, L, p + L]`` after ``p``
+    cached positions (True where the query may attend to the key), as the
+    additive bias that transformers' SDPA and eager attention
     both apply as given: 0 where the query may attend, the most negative value
     of the activations' dtype elsewhere (eager attention adds a boolean mask
     to the scores rather than excluding its false entries).

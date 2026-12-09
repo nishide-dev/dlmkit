@@ -5,12 +5,29 @@ back to given lengths.
 The cache is transformers' own; DLMKit keeps no record of it. Every layer
 must be a plain ``DynamicLayer``: a layer with a window or one that
 quantises its keys and values crops differently or changes the values.
+
+Also what the networks that take the cache share: the check of a cache in a
+network's own call, and, for the ports that run a transformers backbone,
+the rotary embeddings under which they take it and the call of the backbone
+with it.
 """
 
-from typing import cast
+import functools
+import inspect
+from collections.abc import Callable, Mapping
+from typing import Any, cast
 
-from transformers import DynamicCache
+from torch import nn
+from transformers import Cache, DynamicCache
 from transformers.cache_utils import DynamicLayer
+
+CACHE_ROPE_TYPES = ("default", "yarn")
+"""The rotary embeddings of transformers under which a port with a
+transformers backbone takes the cache: their frequencies are fixed by the
+configuration. ``"dynamic"`` rewrites them from the largest position of a
+call and ``"longrope"`` switches them when a call passes the original
+length, so keys cached by one call would not be those of another; the other
+kinds are not declared until they are tested."""
 
 
 def _layers(cache: DynamicCache) -> list[DynamicLayer]:
@@ -92,3 +109,82 @@ def restore(cache: DynamicCache, lengths: list[int]) -> None:
         removed = layer.get_seq_length() - target
         if removed >= 1:
             layer.crop(-removed)
+
+
+def network_prefix_length(cache: object, layers: int, network: str) -> int:
+    """For a network's own call with ``cache``: the number of positions it
+    holds, after checking that it is a ``DynamicCache`` and, when it holds
+    any, that it has one layer per attention layer of the network
+    (``layers``; ``network`` names it in the message).
+
+    Raises:
+        TypeError: If ``cache`` is not a ``DynamicCache``.
+        ValueError: If the layers hold different numbers of positions, or
+            positions in another number of layers than ``layers``.
+    """
+    if not isinstance(cache, DynamicCache):
+        raise TypeError(
+            f"cache must be a transformers DynamicCache, got {type(cache).__name__}"
+        )
+    past = prefix_length(cache)
+    if past > 0 and len(cache.layers) != layers:
+        raise ValueError(
+            f"the cache holds {past} positions in {len(cache.layers)} layers, "
+            f"and {network} has {layers} attention layers; use the cache "
+            "written by this network"
+        )
+    return past
+
+
+def rope_type(config: object) -> object:
+    """The kind of rotary embedding of a transformers configuration
+    (``rope_parameters["rope_type"]``), or None when it names none."""
+    parameters = getattr(config, "rope_parameters", None)
+    return parameters.get("rope_type") if isinstance(parameters, Mapping) else None
+
+
+def takes_cache_rope(config: object) -> bool:
+    """Whether the configuration's rotary embedding is one under which a
+    port takes the cache (:data:`CACHE_ROPE_TYPES`)."""
+    return rope_type(config) in CACHE_ROPE_TYPES
+
+
+def check_cache_rope(config: object, network: str) -> None:
+    """Refuse a cache under a rotary embedding that is not in
+    :data:`CACHE_ROPE_TYPES` (``network`` names the network in the message).
+
+    Raises:
+        ValueError: If the configuration's rotary embedding is another.
+    """
+    if not takes_cache_rope(config):
+        raise ValueError(
+            f"{network} with the rotary embedding {rope_type(config)!r} does not "
+            f"take a cache; only {' and '.join(map(repr, CACHE_ROPE_TYPES))} do: "
+            "'dynamic' and 'longrope' change their frequencies with the positions "
+            "of a call, so cached keys would not be those of another call, and "
+            "the other kinds have not been tested with a cache"
+        )
+
+
+@functools.cache
+def _keyword_of(forward: Callable[..., Any]) -> str:
+    parameters = inspect.signature(forward).parameters
+    return "cache" if "cache" in parameters else "past_key_values"
+
+
+def backbone_cache_keyword(backbone: nn.Module) -> str:
+    """The keyword under which a transformers backbone takes its cache:
+    ``cache`` when its ``forward`` names it (transformers 5.24 and later,
+    which warn about the old name), ``past_key_values`` otherwise."""
+    return _keyword_of(type(backbone).forward)
+
+
+def call_backbone(backbone: nn.Module, cache: Cache | None, **inputs: Any) -> Any:
+    """``backbone(**inputs)``, with ``cache`` under the backbone's keyword
+    when one is given (the call without a cache is unchanged).
+
+    transformers' attention appends the new keys and values to a cache it
+    is given whatever ``use_cache`` says, as the ports need."""
+    if cache is None:
+        return backbone(**inputs)
+    return backbone(**inputs, **{backbone_cache_keyword(backbone): cache})
