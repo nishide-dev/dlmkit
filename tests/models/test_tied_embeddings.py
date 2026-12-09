@@ -109,10 +109,14 @@ def _transformers_warnings(
     its own handler on stderr and does not propagate to the root logger,
     where caplog listens: within the block, its records go to caplog only."""
     root = logging.getLogger("transformers")
-    monkeypatch.setattr(root, "handlers", [])
-    monkeypatch.setattr(root, "propagate", True)
     records: list[logging.LogRecord] = []
-    with caplog.at_level(logging.WARNING, logger="transformers"):
+    # Restored when the block exits, also on an exception.
+    with (
+        monkeypatch.context() as patch,
+        caplog.at_level(logging.WARNING, logger="transformers"),
+    ):
+        patch.setattr(root, "handlers", [])
+        patch.setattr(root, "propagate", True)
         caplog.clear()
         yield records
         records.extend(
