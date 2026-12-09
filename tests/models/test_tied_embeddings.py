@@ -8,7 +8,9 @@ embedding, and their configurations refuse the flag.
 """
 
 import json
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -50,12 +52,29 @@ _SIZES: dict[str, Any] = {
     "eos_token_id": None,
 }
 
+# YaRN with the published factor (16) over the tiny table, so that the
+# rotary settings agree with max_position_embeddings (transformers warns when
+# they do not).
+_NEMOTRON_ROPE: dict[str, Any] = {
+    "rope_type": "yarn",
+    "rope_theta": 1_000_000.0,
+    "factor": 16.0,
+    "beta_fast": 32.0,
+    "beta_slow": 1.0,
+    "mscale": 1.0,
+    "mscale_all_dim": 1.0,
+    "llama_4_scaling_beta": 0.1,
+    "original_max_position_embeddings": _SIZES["max_position_embeddings"] // 16,
+}
+
 PORTS: dict[str, tuple[type[PreTrainedModel], Callable[..., PreTrainedConfig]]] = {
     "dream": (DreamModel, lambda **o: DreamConfig(**_SIZES, **o)),
     "llada": (LLaDAModel, lambda **o: LLaDAConfig(**_SIZES, **o)),
     "nemotron_diffusion": (
         NemotronDiffusionModel,
-        lambda **o: NemotronDiffusionConfig(**_SIZES, head_dim=8, **o),
+        lambda **o: NemotronDiffusionConfig(
+            **_SIZES, head_dim=8, rope_parameters=dict(_NEMOTRON_ROPE), **o
+        ),
     ),
 }
 
@@ -75,6 +94,44 @@ def _tokens(batch: int = 2, length: int = 12) -> Tensor:
 def _logits(network: Any, tokens: Tensor) -> Tensor:
     with torch.no_grad():
         return network(input_ids=tokens).logits
+
+
+# What transformers logs when a configuration asks for tying but the
+# checkpoint holds both tensors with different values.
+_NOT_TIED = "both are present in the checkpoints with different values"
+
+
+@contextmanager
+def _transformers_warnings(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> Generator[list[logging.LogRecord]]:
+    """The warnings transformers logs inside the block. transformers logs to
+    its own handler on stderr and does not propagate to the root logger,
+    where caplog listens: within the block, its records go to caplog only."""
+    root = logging.getLogger("transformers")
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "propagate", True)
+    records: list[logging.LogRecord] = []
+    with caplog.at_level(logging.WARNING, logger="transformers"):
+        caplog.clear()
+        yield records
+        records.extend(
+            r
+            for r in caplog.records
+            if r.name.startswith("transformers") and r.levelno >= logging.WARNING
+        )
+
+
+def _write_legacy(directory: Path, network: Any) -> None:
+    """A checkpoint of an untied port under a configuration that sets
+    tie_word_embeddings, as earlier versions saved it."""
+    config = network.config.to_dict()
+    config["tie_word_embeddings"] = True
+    (directory / "config.json").write_text(json.dumps(config))
+    save_file(
+        {key: value.contiguous() for key, value in network.state_dict().items()},
+        directory / "model.safetensors",
+    )
 
 
 def _is_tied(network: Any) -> bool:
@@ -127,22 +184,25 @@ def test_resizing_a_tied_port_keeps_it_tied(name: str) -> None:
 
 @pytest.mark.parametrize("name", list(PORTS))
 def test_an_untied_checkpoint_saved_with_the_flag_reads_back_identically(
-    tmp_path: Path, name: str
+    tmp_path: Path,
+    name: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Earlier versions accepted tie_word_embeddings=True without tying, so
     # such a checkpoint holds two different tensors under a configuration
-    # that asks for tying. transformers then keeps both (with a logged
-    # warning) rather than discarding one: the outputs stay those of the
-    # saved network.
+    # that asks for tying. transformers then keeps both and logs a warning
+    # rather than discarding one: the outputs stay those of the saved
+    # network.
     untied = _port(name, seed=1)
-    config = untied.config.to_dict()
-    config["tie_word_embeddings"] = True
-    (tmp_path / "config.json").write_text(json.dumps(config))
-    save_file(
-        {key: value.contiguous() for key, value in untied.state_dict().items()},
-        tmp_path / "model.safetensors",
-    )
-    reloaded, info = type(untied).from_pretrained(tmp_path, output_loading_info=True)
+    _write_legacy(tmp_path, untied)
+    with _transformers_warnings(caplog, monkeypatch) as logged:
+        reloaded, info = type(untied).from_pretrained(
+            tmp_path, output_loading_info=True
+        )
+    (record,) = logged
+    assert _NOT_TIED in record.getMessage()
+    assert "lm_head.weight" in record.getMessage()
     assert not info["missing_keys"] and not info["unexpected_keys"]
     assert reloaded.config.tie_word_embeddings is True
     assert not _is_tied(reloaded)
@@ -150,6 +210,29 @@ def test_an_untied_checkpoint_saved_with_the_flag_reads_back_identically(
         assert torch.equal(reloaded.state_dict()[key], value), key
     tokens = _tokens()
     assert torch.equal(_logits(reloaded.eval(), tokens), _logits(untied, tokens))
+
+
+@pytest.mark.parametrize("name", list(PORTS))
+def test_clearing_the_flag_of_an_untied_checkpoint_keeps_it_untied_on_resizing(
+    tmp_path: Path,
+    name: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Loading keeps the two tensors, but the configuration still asks for
+    # tying, so resizing (or tie_weights) would tie them and lose the output
+    # layer. Setting the flag to False first keeps them apart.
+    untied = _port(name, seed=1)
+    _write_legacy(tmp_path, untied)
+    with _transformers_warnings(caplog, monkeypatch):
+        reloaded = type(untied).from_pretrained(tmp_path).eval()
+    reloaded.config.tie_word_embeddings = False
+    reloaded.resize_token_embeddings(VOCAB + 16, mean_resizing=False)
+    reloaded.tie_weights()
+    assert not _is_tied(reloaded)
+    assert torch.equal(reloaded.lm_head.weight[:VOCAB], untied.lm_head.weight)
+    tokens = _tokens()
+    assert torch.equal(_logits(reloaded, tokens)[..., :VOCAB], _logits(untied, tokens))
 
 
 @pytest.mark.parametrize("name", list(PORTS))
@@ -210,7 +293,10 @@ def test_a_network_without_a_tieable_output_layer_refuses_the_flag(
 
 @pytest.mark.parametrize("name", list(PORTS))
 def test_an_untied_composed_checkpoint_saved_with_the_flag_reads_back_identically(
-    tmp_path: Path, name: str
+    tmp_path: Path,
+    name: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # As above, for a composed model saved by an earlier version.
     _, config = PORTS[name]
@@ -220,9 +306,13 @@ def test_an_untied_composed_checkpoint_saved_with_the_flag_reads_back_identicall
     saved = json.loads((tmp_path / "config.json").read_text())
     saved["network"]["tie_word_embeddings"] = True
     (tmp_path / "config.json").write_text(json.dumps(saved))
-    reloaded, info = DiffusionLanguageModel.from_pretrained(
-        tmp_path, output_loading_info=True
-    )
+    with _transformers_warnings(caplog, monkeypatch) as logged:
+        reloaded, info = DiffusionLanguageModel.from_pretrained(
+            tmp_path, output_loading_info=True
+        )
+    (record,) = logged
+    assert _NOT_TIED in record.getMessage()
+    assert "network.lm_head.weight" in record.getMessage()
     assert not info["missing_keys"] and not info["unexpected_keys"]
     assert reloaded.network.config.tie_word_embeddings is True
     assert not _is_tied(reloaded.network)
@@ -234,3 +324,7 @@ def test_an_untied_composed_checkpoint_saved_with_the_flag_reads_back_identicall
         for m in (model, reloaded)
     ]
     assert torch.equal(losses[0], losses[1])
+    # The flag of the nested network, cleared, keeps the two apart.
+    reloaded.network.config.tie_word_embeddings = False
+    reloaded.tie_weights()
+    assert not _is_tied(reloaded.network)
