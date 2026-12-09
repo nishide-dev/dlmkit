@@ -142,6 +142,9 @@ More examples, each on the page that describes it:
 - [Train a conditional method](guides/conditioning.md): pass an input besides
   the tokens, such as a class label, through training with a plain loop,
   `Trainer` and Lightning, and use it to predict and sample.
+- [Fine-tune on chat data](guides/sft.md): supervised fine-tuning with a
+  chat template, the prompt kept clean and the response noised, with
+  transformers' `Trainer` and LoRA through PEFT.
 - [Swap one component](guides/swap-a-component.md): change the process, the
   parameterization or the objective of a model, and compare two variants
   fairly.

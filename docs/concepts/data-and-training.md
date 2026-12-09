@@ -63,7 +63,7 @@ Further rules:
 - The loss is inside the composed model's `forward`; it is not a loss computed from logits and labels. So a positive value of `TrainingArguments(label_smoothing_factor=...)` (label smoothing) cannot be used. `Trainer`'s smoothing reads the output logits, but the training output has no logits, so it fails. A structured output (`DiffusionLanguageModelOutput`) has no `logits` field, and with the tuple of `config.return_dict=False`, the first element (the loss) is read as the logits (both checked with transformers 5.26).
 - When `Trainer(compute_loss_func=...)` is passed, `Trainer` (as with label smoothing) removes `labels` from the batch before calling the model, and passes the model's output, the removed `labels` and `num_items_in_batch` to the function. The output is a `DiffusionLanguageModelOutput` (with `loss` and `metrics`, and without logits) for structured output, or the tuple `(loss, metrics)` with `config.return_dict=False`. The model is called without `labels`, so on a prompt–completion batch the context positions (labels `-100`) are also noised and scored as targets. To use DLMKit's loss, do not pass `compute_loss_func`.
 
-Fine-tuning on prompt–completion pairs with `Trainer` (extra `accelerate`), with the step seeds ([Randomness](#randomness)) and a moving average of the weights saved at the end:
+Fine-tuning on prompt–completion pairs with `Trainer` (extra `accelerate`), with the step seeds ([Randomness](#randomness)) and a moving average of the weights saved at the end. [Fine-tune on chat data](../guides/sft.md) takes the same path from a tokenizer's chat template, with conversations of several turns, responses filled with EOS, an evaluation loss and LoRA:
 
 ```python extra=accelerate
 import tempfile

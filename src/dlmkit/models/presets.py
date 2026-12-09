@@ -531,11 +531,14 @@ def llada_config(
     length times the batch size in pre-training; prompts given as context
     positions, labels of ``-100``, are kept clean and not scored).
 
-    Not expressed (``docs/models/llada-and-dream.md``): LLaDA's supervised
-    fine-tuning divides each sequence's loss by its own response length before
-    averaging over the batch, where DLMKit divides the batch's sum by its
-    number of scored tokens; the two agree when the responses have equal
-    lengths.
+    The preset's objective uses the default normalisation (``"token"``):
+    the batch's summed loss divided by its number of scored tokens. LLaDA's
+    supervised fine-tuning divides each sequence's loss by its own response
+    length before averaging over the batch; pass
+    ``objective=MDLMObjective(UniformTimeSampler(eps=1e-3,
+    low_discrepancy=False), normalization="sequence")`` for that form
+    (``docs/models/llada-and-dream.md``). The two agree when the responses
+    have equal lengths.
 
     Build with random weights: ``DiffusionLanguageModel(llada_config(...))``; load
     the published weights with ``DiffusionLanguageModel.from_pretrained`` or

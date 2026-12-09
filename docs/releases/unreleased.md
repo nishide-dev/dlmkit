@@ -1,5 +1,9 @@
 Changes on `main` since DLMKit 0.2.8 that no release contains yet. At the next release this file becomes the note of that version.
 
+## Added
+
+- **A guide to fine-tuning on chat data.** "Fine-tune on chat data" (`docs/guides/sft.md`) shows supervised fine-tuning with the public API: a tokenizer's chat template, prompts kept clean and responses noised through the collator's `prompt_ids` and `completion_ids`, conversations of several turns through the template's assistant mask, responses filled with EOS as in LLaDA's fine-tuning, `MDLMObjective(normalization="sequence")`, transformers' `Trainer` with an evaluation loss, LoRA through PEFT, and generation from a chat prompt. It also says why TRL's `SFTTrainer` does not apply. The test suite runs its examples on a tiny random model on the CPU.
+
 ## Changed
 
 - **A shorter README.** The README now gives what DLMKit is, its highlights with links into the documentation, the installation, one runnable example (and one that loads a published model), links to the documentation, a short status with planned directions, and the supported versions. Nothing was dropped: its other examples moved to the pages that describe them ("Registry", "Samplers", "Data and training", "Evaluation", "Integrations", "Loading weights", "LLaDA and Dream"), where the test suite runs them as before; the list of extras and the supported versions moved to "Get started"; the development instructions moved to a new page, "Development"; the per-feature status and the limitations were already on the concept, model and validation pages. The Japanese README follows the same structure. "Validation" now states what agreement and "output-validated" mean, and the "Get started" page describes the composed model's use of transformers' saving, loading and integrations without claiming more than was tested.
