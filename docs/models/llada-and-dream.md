@@ -38,6 +38,31 @@ Not expressible with the existing components, and not built:
 - CART of the Dream paper (above).
 - The value of `eps` in Dream's training is not stated in the paper and is not verified. The Dream preset uses the same value as LLaDA.
 
+The LLaDA preset at a tiny size, with random weights, takes a training step like any other model:
+
+```python
+import torch
+from dlmkit.models import DiffusionLanguageModel, llada_config
+
+# A port of a published network (LLaDA) with LLaDA's training loss, at a tiny
+# size with random weights; nothing is downloaded.
+tiny = llada_config(
+    vocab_size=64,
+    hidden_size=32,
+    intermediate_size=64,
+    num_hidden_layers=2,
+    num_attention_heads=4,
+    max_position_embeddings=64,
+    mask_token_id=63,
+    pad_token_id=0,
+    eos_token_id=0,
+)
+model = DiffusionLanguageModel(tiny)
+batch = torch.randint(0, 63, (4, 16))
+loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
+loss.backward()
+```
+
 ## Agreement with the publishers' networks
 
 The ports give the publishers' logits bit for bit on seven fixed inputs in bf16 on one GPU type, and on three of them in float32 on the CPU, for LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B and DiffuCoder-7B-cpGRPO; DiffuCoder-7B-Base and -Instruct are not verified (their weights were not downloaded), and these comparisons need the downloaded weights and do not run in CI ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)). These comparisons use neither a structured attention mask nor explicit position ids: the published weights were not trained with structured masks or explicit position ids, their behaviour and output quality under these inputs have not been validated, and training may be needed for a particular use.
@@ -47,6 +72,35 @@ The ports give the publishers' logits bit for bit on seven fixed inputs in bf16 
 Like the other networks, the ports call their layers as modules (`test_every_layer_is_called_as_a_module`), have `get_input_embeddings`, and their `_no_split_modules` (`LLaDADecoderLayer`, `Qwen2DecoderLayer`) reach the composed model; the general checks were done for 0.1.0. LLaDA also supports gradient checkpointing. Gradient checkpointing is enabled on the network (`model.network.activation_checkpointing_enable()`), not on the composed model.
 
 For these ports, it was checked by hand, with the real weights, that one training step of LoRA (`q_proj`, `v_proj`) on 4-bit quantization (bitsandbytes NF4) works (the results are in `docs/validation.md`). For LLaDA-8B-Instruct, LoRA on 4 bits was trained at real size (4 × 4 Sudoku, 50 minutes on one GPU), and it was also checked that saving the adapter and reading it back onto a freshly loaded quantized base reproduces the logits and the generation bit for bit ([validation.md](../validation.md#qlora-fine-tuning-of-llada-8b-instruct)). transformers 5.26 fetches Hub kernels (`kernels`) for bitsandbytes quantization, so pass `use_kernels=False` offline.
+
+One LoRA step on 4-bit weights, as checked by hand (downloads LLaDA-8B-Instruct and needs a GPU with bitsandbytes):
+
+```python downloads
+import torch
+from peft import LoraConfig, get_peft_model
+from transformers import BitsAndBytesConfig
+
+from dlmkit.models import DiffusionLanguageModel
+
+# LoRA through PEFT on a port over 4-bit weights (bitsandbytes, on a GPU), as
+# checked by hand on both Instruct ports. Offline, pass use_kernels=False:
+# transformers otherwise fetches kernels from the Hub.
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct",
+    dtype=torch.bfloat16,
+    quantization_config=BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_compute_dtype=torch.bfloat16,
+    ),
+    device_map={"": 0},
+)
+lora = get_peft_model(
+    model, LoraConfig(r=8, lora_alpha=16, target_modules=["q_proj", "v_proj"])
+)
+batch = torch.randint(0, 126336, (2, 64), device="cuda")  # below the mask id
+lora(input_ids=batch).loss.backward()
+```
 
 ## Generation
 
@@ -81,3 +135,94 @@ The two samplers do not require the `zero_mask_probability` guarantee (the check
 Since the mask token can remain in the output, the output of the two samplers (`SamplerOutput`) holds, per row, the number of masks left at generated positions in `num_masked` (`[B]`) (`None` for the other samplers), so callers do not have to scan the tokens.
 
 **Agreement.** The samplers on the ports give the tokens of the publishers' routines, in both the loop form and the step form, in bf16 on the GPU, in the recorded configurations, 8 each for LLaDA-8B-Instruct and Dream-v0-Instruct-7B and 33 more on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO; other option combinations and generation on the CPU are not verified ([Validation](../validation.md#the-references-and-tests-of-the-llada-and-dream-ports)).
+
+**Examples.** Both download published weights (about 16 GB in bf16 for LLaDA-8B, about 15 GB for DiffuCoder-7B-cpGRPO) and need a GPU. LLaDA-8B-Instruct answering two chat prompts of different lengths with its default sampler:
+
+```python downloads
+import torch
+from transformers import PreTrainedTokenizerFast
+
+from dlmkit.models import DiffusionLanguageModel
+
+# LLaDA-8B-Instruct, read by DLMKit's port of the network (no remote code).
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
+).to("cuda")
+# The publisher's tokenizer, read without the publisher's code, at the commit
+# the weights came from.
+tokenizer = PreTrainedTokenizerFast.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct",
+    revision=model.checkpoint_origin.commit,
+    padding_side="left",
+)
+
+# The published chat template, applied by the transformers tokenizer.
+questions = ["What is the capital of France?", "Write a haiku about the sea."]
+texts = [
+    tokenizer.apply_chat_template(
+        [{"role": "user", "content": question}],
+        add_generation_prompt=True,
+        tokenize=False,
+    )
+    for question in questions
+]
+prompt = tokenizer(texts, add_special_tokens=False, padding=True, return_tensors="pt")
+
+# The default sampler reproduces LLaDA's own routine (128 steps, 128 tokens);
+# the padding of the shorter prompt is neither attended to nor generated.
+out = model.generate(
+    prompt_ids=prompt["input_ids"],
+    attention_mask=prompt["attention_mask"],
+    seq_len=prompt["input_ids"].shape[1] + 128,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
+answers = tokenizer.batch_decode(
+    out.tokens[:, prompt["input_ids"].shape[1] :], skip_special_tokens=True
+)
+print(answers)
+```
+
+DiffuCoder-7B-cpGRPO with the settings of its model card:
+
+```python downloads
+import torch
+from transformers import Qwen2Tokenizer
+
+from dlmkit.models import DiffusionLanguageModel
+from dlmkit.samplers import DreamSampler
+
+# DiffuCoder runs on Dream's port; its known repository gives it DiffuCoder's
+# preset. Its routine ends the time grid at 1e-12; these are the model card's
+# settings (one token per step).
+model = DiffusionLanguageModel.from_pretrained(
+    "apple/DiffuCoder-7B-cpGRPO", dtype=torch.bfloat16
+).to("cuda")
+tokenizer = Qwen2Tokenizer.from_pretrained(
+    "apple/DiffuCoder-7B-cpGRPO", revision=model.checkpoint_origin.commit
+)
+text = tokenizer.apply_chat_template(
+    [{"role": "user", "content": "Write a function that reverses a list."}],
+    add_generation_prompt=True,
+    tokenize=False,
+)
+prompt = tokenizer(text, add_special_tokens=False, return_tensors="pt")
+sampler = DreamSampler(
+    256,
+    eps=1e-12,
+    algorithm="entropy",
+    algorithm_temperature=0.0,
+    temperature=0.4,
+    top_p=0.95,
+    top_k=None,
+)
+out = sampler.sample(
+    model,
+    prompt_ids=prompt["input_ids"].to("cuda"),
+    seq_len=prompt["input_ids"].shape[1] + 256,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
+answer = tokenizer.decode(out.tokens[0, prompt["input_ids"].shape[1] :])
+print(answer.split("<|dlm_pad|>")[0])
+```
+
+DiffuCoder's weights are licensed for non-commercial research only ([Licensing](../licensing.md)).

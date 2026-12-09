@@ -123,6 +123,49 @@ assert out.tokens.shape == (2, 8) and out.nfe == 4
 
 For transformers the model stays non-generative (checked with transformers 5.26.0 and in the source of 5.18.0; `can_generate()` is False, it has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`); how transformers treats the method is in [Design notes](internals.md#modelgenerate-and-transformers).
 
+A sampler with a prompt, the same sampler in its step form under the generic loop ([below](#the-step-form-protocol)), the preset's default sampler, and `model.generate`, on a small MDLM model with random weights:
+
+```python
+import torch
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import ConfidenceUnmaskingSampler, StepSampler, default_sampler
+
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+batch = torch.randint(0, 63, (4, 16))
+
+# Sample outside the model, every random number from the generator given; the
+# prompt's tokens stay fixed and the model sees them as clean context.
+sampler = ConfidenceUnmaskingSampler(num_steps=8)
+prompt = batch[:2, :4]
+out = sampler.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
+
+# The same sampler as one step in the shape of a Diffusers scheduler, driven
+# by the generic loop: the same tokens, bit for bit.
+loop = StepSampler(sampler.scheduler(model))
+again = loop.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(again.tokens, out.tokens)
+
+# The preset names its default sampler in the configuration.
+print(default_sampler(model).to_config()["type"])  # masked_ancestral
+
+# model.generate hands the call to that sampler, or to the one given, and
+# returns its output unchanged; the sampling stays outside the model.
+same = model.generate(
+    sampler=sampler,
+    prompt_ids=prompt,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(same.tokens, out.tokens)
+```
+
 ## The step-form protocol
 
 `StepScheduler` is a structural Protocol and does not import Diffusers. Its shape follows the conventions of Diffusers schedulers.

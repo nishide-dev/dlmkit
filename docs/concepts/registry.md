@@ -2,6 +2,34 @@
 
 Components can be rebuilt from a registered name and JSON-valued arguments (`dlmkit.registry`). The composed model holds its weightless components in this form in its configuration (`config.json`). The registry does not use transformers and deals in plain dicts, so it can be nested inside a `PreTrainedConfig`.
 
+A process written to its configuration and rebuilt from it, then used to corrupt a sequence:
+
+```python
+import torch
+from dlmkit import processes, registry, schedules
+
+process = processes.MaskedDiffusion(
+    schedules.LogLinearInterpolatingSchedule(eps=1e-3), mask_token_id=3
+)
+
+# Every component is written to a configuration by its registered name and
+# arguments, and rebuilt from it. Names are unique within a kind of component
+# (the objective "elf" and the sampler "elf" are two components), so the
+# configuration is read with its kind.
+config = process.to_config()
+assert config["type"] == "masked" and config["schedule"]["type"] == "log_linear"
+rebuilt = registry.from_config(config, kind=processes.GenerativeProcess)
+assert rebuilt.to_config() == config
+assert processes.GenerativeProcess.from_config(config).to_config() == config
+
+# Random functions take an explicit generator; t = 0 is data, t = 1 is noise.
+x0 = torch.tensor([[0, 1, 2, 1]])
+noisy = process.corrupt(
+    x0, torch.tensor([0.5]), generator=torch.Generator().manual_seed(0)
+)
+print(noisy.state.x)
+```
+
 - Names exist per kind of component: the objective `elf` and the sampler `elf` are different names. The kind is determined by the base class of the registered class that directly inherits `dlmkit.registry.Component` (`GenerativeProcess`, `InterpolatingSchedule`, `GaussianSchedule`, `TimeSampler`, `TimeGrid`, `Parameterization`, `Objective`, `Sampler`; a user class that directly inherits `Component` is itself a new kind). Subclasses at any depth belong to the kind of their base. A class that does not derive from `Component`, and a class that belongs to two kinds (one with two bases that directly inherit `Component`), raise `TypeError` at registration.
 - `@register("name")` registers a class under its kind. If the name is already registered to another class within the same kind, registration raises `ValueError`, unless the new class is a redefinition of the registered one (see the next item). The same class cannot be registered under another name either.
 - Built-in names are reserved within their kind from the start: the registry holds, without importing them, a table of the kinds, the names and the subpackages that register them (a kind is written as the full name of its base class). Registering a class from outside the built-in subpackages under a built-in name of the same kind raises `ValueError`, whether before or after the built-in one is imported. In another kind, a built-in name can be registered.

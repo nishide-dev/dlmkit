@@ -23,10 +23,57 @@ pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit
 ```
 
 The required dependencies are torch, transformers, safetensors and
-huggingface_hub. Optional features (transformers' `Trainer`, Lightning, PEFT,
-datasets, Diffusers, lm-evaluation-harness) are extras, imported only when
-used; the [README](https://github.com/nishide-dev/dlmkit#installation) lists
-them.
+huggingface_hub. Optional features are extras, imported only when used; a
+missing one is reported with the extra to install:
+
+- `accelerate`: transformers' `Trainer` and loading with `device_map`.
+- `lightning`: the Lightning training module.
+- `peft`: LoRA and other adapters (the PEFT API, unchanged).
+- `datasets`: reading datasets from the Hub (`dlmkit.data`, Sudoku).
+- `diffusers`: the Diffusers bridge.
+- `lm-eval`: the lm-evaluation-harness exit (`eval` is an alias of it, kept
+  from DLMKit 0.1.0).
+
+Quantized loading uses transformers' own integrations; install bitsandbytes
+or torchao separately.
+
+```python
+import dlmkit
+
+print(dlmkit.__version__)
+```
+
+### Supported versions
+
+- **Python**: 3.11 or later. CI runs the tests on Python 3.11 and installs
+  and imports the wheel on Python 3.11 and 3.15.
+- **Required dependencies**: torch 2.7 or later, transformers 5.18.0 or
+  later, safetensors 0.8.0 or later, huggingface_hub 1.31.0 or later. The
+  tests run with the versions in `uv.lock` (torch 2.15.0, transformers
+  5.26.0). At the lower bounds (torch 2.7.0, transformers 5.18.0), CI only
+  imports the wheel; the model, sampler, training, PEFT, offloading and
+  bridge tests were run there by hand.
+- **Extras**: accelerate 1.3.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
+  diffusers 0.43.0 and lm-eval 0.4.13 or later. Diffusers and lm-eval are
+  tested with these releases only.
+- **CI** (CPU only, no downloads): the whole test suite with every extra,
+  including the comparisons with the recorded reference outputs on tiny
+  models, the documentation's examples, and the wheel checks above.
+- **Opt-in local runs** (published weights, not in CI): the comparisons with
+  the recorded reference outputs on the mdlm-owt, sedd-small, sedd-noeos-owt and
+  ELF-B weights; the ports against the publishers' networks and generation
+  routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and
+  Instruct, DiffuCoder-7B-cpGRPO, on a GPU), and the Nemotron-Labs-Diffusion
+  port's two attention modes (8B Instruct; compared in float32 on the CPU
+  only, the bfloat16 comparison on a GPU has not been run); the
+  pinned GPT-2 Large scorer; and
+  manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
+  Instruct ports, and QLoRA training and adapter reloading of
+  LLaDA-8B-Instruct.
+
+[Validation](validation.md) summarises each comparison (what was compared
+with what, hardware, precision and agreement), the results of the training
+and fine-tuning runs, and what is not verified.
 
 ## A first example
 
@@ -65,9 +112,25 @@ out = model.generate(
 assert torch.equal(out.tokens[:, :4], batch[:2, :4]) and out.nfe == 8
 ```
 
-The [README](https://github.com/nishide-dev/dlmkit#quick-start) has more
-examples: published models, block diffusion, training with transformers'
-`Trainer` and Lightning, LoRA, the Diffusers bridge and evaluation.
+More examples, each on the page that describes it:
+
+- [Loading weights](models/loading.md): published models by name or
+  repository, local copies, and the converted MDLM, SEDD and ELF checkpoints;
+  [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
+  publishers' routines, and LoRA on 4-bit weights.
+- [Samplers](concepts/samplers.md#modelgenerate): prompts, the step form under
+  the generic loop, and `model.generate`; [Block diffusion](concepts/block-diffusion.md):
+  training and sampling block by block.
+- [Data and training](concepts/data-and-training.md): transformers' `Trainer`
+  on prompt–completion pairs, the Lightning module, the moving average of the
+  weights, resumable training and LoRA.
+- [Evaluation](concepts/evaluation/index.md#running-and-records): a
+  generation task and a likelihood bound with their records, and evaluation
+  during training.
+- [Integrations](concepts/integrations.md): a DLMKit sampler inside
+  Diffusers' `LLaDA2Pipeline`, and lm-evaluation-harness.
+- [Registry](concepts/registry.md): writing a component to its configuration
+  and rebuilding it.
 
 ## Where to go next
 
@@ -92,6 +155,8 @@ examples: published models, block diffusion, training with transformers'
   agreed, and what is not verified.
 - [Licensing](licensing.md): the licence, the licences of the weights and
   datasets DLMKit can load, and the handling of reference implementations.
+- [Development](development.md): setting up the repository, the checks and
+  tests, and building this site.
 - [Release notes](https://github.com/nishide-dev/dlmkit/releases): what each
   version contains, on GitHub.
 

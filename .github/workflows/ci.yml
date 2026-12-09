@@ -200,7 +200,8 @@ jobs:
   # commit is no longer the head of main publishes nothing: the job of the
   # head, which cannot be displaced, publishes. The head is read after the
   # lock of the group is taken. If the head's run fails or is cancelled,
-  # nothing newer is published until it is re-run (README.md, "Development").
+  # nothing newer is published until it is re-run (docs/development.md,
+  # "The documentation site").
   # The only job with write permissions, and only those Pages needs; reading
   # the head of the (private) repository needs contents: read.
   deploy:
