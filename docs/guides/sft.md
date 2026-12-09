@@ -242,8 +242,8 @@ batch = collate([fill_with_eos(example), multi_turn])
 ```
 
 The prompt reaches the network clean. A forward hook on the network shows
-what it is given in one training step: the masks fall only on the
-response's positions.
+what it is given in one training step: the context reaches it unchanged,
+and the masks fall only on the response's positions.
 
 ```python
 seen = {}
@@ -262,6 +262,11 @@ context = valid & (batch["labels"] == -100)
 response = valid & ~context
 assert torch.equal(seen["x"][context], batch["input_ids"][context])
 assert bool((seen["x"][response] == tokenizer.mask_token_id).any())
+# Every position the noise masked is a response position.
+new_masks = (seen["x"] == tokenizer.mask_token_id) & (
+    batch["input_ids"] != tokenizer.mask_token_id
+)
+assert not bool((new_masks & ~response).any())
 assert torch.isfinite(loss)
 ```
 
@@ -276,9 +281,11 @@ it is (extra `accelerate`). What matters:
   `completion_ids`: `Trainer` drops the dataset columns that the model's
   `forward` does not name before the collator sees them. Examples of
   `input_ids` and `labels` (the multi-turn form) pass with the default.
-- No `compute_loss_func` and no `label_smoothing_factor`: both read logits
-  that the training output does not have, and the first removes `labels`,
-  so the prompt would be noised and scored
+- Do not pass `compute_loss_func` or enable label smoothing
+  (`label_smoothing_factor`). Both cause `Trainer` to remove `labels` before
+  calling the model, so context positions are noised and scored. Label
+  smoothing also expects logits that the training output does not provide.
+  Use the loss returned by the model's `forward`
   ([Batches and the collator](../concepts/data-and-training.md#batches-and-the-collator)).
 - `StepSeedCallback` seeds each step's draws from the seed and the step
   ([Randomness](../concepts/data-and-training.md#randomness)).
@@ -381,10 +388,13 @@ resumed run to continue an uninterrupted one bit for bit are in
 ### Generate an answer
 
 Generation takes the prompt as rendered for training, with
-`add_generation_prompt=True`, and a canvas of the response length. With
-responses filled with EOS, the answer ends at the first `<eot>`, and what
-follows is cut off. `LLaDASampler` does not stop early at EOS
-([Prompts](../concepts/samplers.md#prompts)).
+`add_generation_prompt=True`, and a canvas of the response length.
+`LLaDASampler` does not stop early at EOS
+([Prompts](../concepts/samplers.md#prompts)), so the answer is cut at the
+first token that ends it: here the template's end of turn `<eot>` or EOS,
+whichever comes first (a model may emit EOS without `<eot>`). Which tokens
+end an answer depends on your template: find its end-of-turn token (some
+templates use EOS itself) and cut at each of them.
 
 ```python extra=accelerate
 from dlmkit.samplers import LLaDASampler
@@ -397,7 +407,10 @@ out = LLaDASampler(num_steps=RESPONSE_LENGTH).sample(
     generator=torch.Generator().manual_seed(0),
 )
 response = out.tokens[0, prompt.shape[1] :].tolist()
-answer = response[: response.index(EOT)] if EOT in response else response
+stop_ids = {EOT, tokenizer.eos_token_id}
+end = next((i for i, token in enumerate(response) if token in stop_ids), len(response))
+answer = response[:end]
+assert not stop_ids & set(answer)
 print(tokenizer.decode(answer))
 ```
 
@@ -478,15 +491,36 @@ of the previous section. This was checked by hand (transformers 5.26.0,
 PEFT 0.22.0: evaluation losses reported, only the LoRA weights changed); the
 tests run the plain loop above.
 
+## With a real model
+
+- **Response length.** With responses filled with EOS, choose the length
+  long enough for the responses you keep, and generate with a canvas of the
+  same length; `fill_with_eos` above refuses a longer response rather than
+  cutting it.
+- **Maximum length and truncation.** The collator neither truncates nor
+  checks lengths: it pads to the longest example of the batch. Drop or cut
+  long examples yourself before collating, keeping prompt and response
+  within the network's `max_position_embeddings`. A response cut before its
+  end-of-turn token trains the model on answers that do not end.
+- **Padding side.** The collator always pads on the right, whatever the
+  tokenizer's `padding_side`. For generation, a batch of prompts of
+  different lengths is left-padded and marked with `attention_mask`
+  ([Padding](../concepts/samplers.md#padding)).
+- **The template.** Decode what the data marks as targets, as the examples
+  above do, and check that it is the assistant's text with its end-of-turn
+  token, and that the prompt rendered with `add_generation_prompt=True` is
+  a prefix of the full conversation.
+
 ## What this guide does not cover
 
-- **TRL's `SFTTrainer`.** It does not train a diffusion model. It computes
-  the loss itself instead of taking the loss of the model's `forward`, where
-  a DLMKit model computes its diffusion loss: by default the negative
-  log-probability of each next token (the labels shifted by one position,
-  the autoregressive loss), or `compute_loss_func` applied to the model's
-  outputs. This was read in the source of TRL 1.19.0, not run here. Use
-  `Trainer` as above.
+- **TRL's `SFTTrainer`.** In TRL 1.19.0, its ordinary training path
+  computes the loss itself rather than taking the loss of the model's
+  `forward`, where a DLMKit model computes its diffusion loss: by default the
+  negative log-probability of each next token (the labels shifted by one
+  position, the autoregressive loss), or `compute_loss_func` applied to the
+  model's outputs. (Other configurations, such as its DeepSpeed sequence
+  parallelism, take another path.) This comes from reading that version's
+  source, not from a run. Use `Trainer` as above.
 - **Published weights.** The steps above were run on a tiny random model
   only. What [Validation](../validation.md) records for fine-tuning
   published weights is one 4-bit LoRA training step on LLaDA-8B-Instruct and
