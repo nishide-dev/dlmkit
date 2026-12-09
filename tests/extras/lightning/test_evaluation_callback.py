@@ -34,6 +34,7 @@ from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.strategies import SingleDeviceStrategy
 from torch import Tensor
 
+from dlmkit.data import ShuffledBatches
 from dlmkit.evaluation import GenerationTask, Task, evaluate
 from dlmkit.training import (
     DiffusionLanguageModule,
@@ -72,27 +73,14 @@ class ShuffledLoader:
         return -(-len(self.data) // self.batch_size)
 
 
-class ResumableLoader:
-    """A sized iterable of batches that keeps its position in its state."""
+def _input_ids(rows: list[Tensor]) -> dict[str, Tensor]:
+    return {"input_ids": torch.stack(rows)}
 
-    def __init__(self, batches: list[dict[str, Tensor]]) -> None:
-        self.batches = batches
-        self.position = 0
 
-    def __iter__(self) -> Iterator[dict[str, Tensor]]:
-        while self.position < len(self.batches):
-            self.position += 1
-            yield self.batches[self.position - 1]
-        self.position = 0
-
-    def __len__(self) -> int:
-        return len(self.batches)
-
-    def state_dict(self) -> dict[str, int]:
-        return {"position": self.position}
-
-    def load_state_dict(self, state: dict[str, int]) -> None:
-        self.position = state["position"]
+def resumable_loader() -> ShuffledBatches:
+    """Eight shuffled batches of two per epoch; the position is in the
+    loader's state, which Lightning saves in its checkpoints."""
+    return ShuffledBatches(sequences(16), 2, seed=0, collate_fn=_input_ids)
 
 
 class Snapshot(L.Callback):
@@ -405,12 +393,10 @@ def _fit_resumable(
         accumulate_grad_batches=2,
         callbacks=callbacks,
     )
-    data = sequences(16)
-    batches = [{"input_ids": data[2 * i : 2 * i + 2]} for i in range(8)]
     module = DiffusionLanguageModule(
         tiny_mdlm(dropout=0.1), seed=11, learning_rate=1e-2
     )
-    trainer.fit(module, ResumableLoader(batches), _validation(), ckpt_path=checkpoint)
+    trainer.fit(module, resumable_loader(), _validation(), ckpt_path=checkpoint)
     return module, ema, first, second
 
 
@@ -495,15 +481,13 @@ def test_a_resumed_run_with_other_settings_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_checkpoint_without_the_callbacks_state_resumes(tmp_path: Path) -> None:
-    data = sequences(16)
-    batches = [{"input_ids": data[2 * i : 2 * i + 2]} for i in range(8)]
     _trainer(
         tmp_path,
         max_steps=2,
         callbacks=[Save(tmp_path / "ck", 2)],
     ).fit(
         DiffusionLanguageModule(tiny_mdlm(), seed=0),
-        ResumableLoader(batches),
+        resumable_loader(),
         _validation(),
     )
     checkpoint = next((tmp_path / "ck").glob("*.ckpt"))
@@ -516,16 +500,11 @@ def test_a_checkpoint_without_the_callbacks_state_resumes(tmp_path: Path) -> Non
     )
     _trainer(tmp_path, max_steps=4, callbacks=[evaluation], limit_val_batches=0).fit(
         DiffusionLanguageModule(tiny_mdlm(), seed=0),
-        ResumableLoader(batches),
+        resumable_loader(),
         _validation(),
         ckpt_path=checkpoint,
     )
     assert _evaluated(tmp_path / "records" / "late") == [4]
-
-
-def _batches() -> list[dict[str, Tensor]]:
-    data = sequences(16)
-    return [{"input_ids": data[2 * i : 2 * i + 2]} for i in range(8)]
 
 
 def _fit_with_model_checkpoint(
@@ -548,7 +527,7 @@ def _fit_with_model_checkpoint(
         callbacks=[saver, evaluation],
     ).fit(
         DiffusionLanguageModule(tiny_mdlm(), seed=0),
-        ResumableLoader(_batches()),
+        resumable_loader(),
         _validation(),
         ckpt_path=checkpoint,
     )
@@ -609,7 +588,7 @@ def test_a_checkpoint_saved_before_the_evaluation_resumes_without_its_record(
         )
         _trainer(tmp_path, max_steps=6, callbacks=[*callbacks, evaluation]).fit(
             DiffusionLanguageModule(tiny_mdlm(), seed=0),
-            ResumableLoader(_batches()),
+            resumable_loader(),
             _validation(),
             ckpt_path=checkpoint,
         )
@@ -752,7 +731,7 @@ def test_a_logged_step_refers_to_the_weights_after_that_many_updates(
         accumulate_grad_batches=accumulate,
         callbacks=[snapshot, evaluation],
         logger=CSVLogger(tmp_path, name="log"),
-    ).fit(module, ResumableLoader(_batches()), _validation())
+    ).fit(module, resumable_loader(), _validation())
 
     rows = _csv_rows(tmp_path)
     train = {int(r["step"]): float(r["train/loss"]) for r in rows if r["train/loss"]}

@@ -2,6 +2,7 @@
 reproducible, validation is seeded, the optimizers and the warmup, bf16
 parameters, prompt-completion batches."""
 
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,9 +10,11 @@ from typing import Any
 import lightning as L
 import pytest
 import torch
+from lightning.pytorch.callbacks import ModelCheckpoint
 from torch import Tensor
 from transformers.models.t5.configuration_t5 import T5Config
 
+from dlmkit.data import ShuffledBatches
 from dlmkit.models import DiffusionLanguageModel, elf_config, mdlm_config
 from dlmkit.training import (
     DiffusionLanguageModelCollator,
@@ -478,68 +481,109 @@ def test_a_seeded_step_restores_the_default_generator_when_it_raises() -> None:
     assert torch.equal(torch.random.get_rng_state(), before)
 
 
-class _ResumableLoader:
-    """A sized iterable of batches that keeps its position in its state."""
-
-    def __init__(self, batches: list[dict[str, Tensor]]) -> None:
-        self.batches = batches
-        self.position = 0
-
-    def __iter__(self) -> Any:
-        while self.position < len(self.batches):
-            self.position += 1
-            yield self.batches[self.position - 1]
-        self.position = 0
-
-    def __len__(self) -> int:
-        return len(self.batches)
-
-    def state_dict(self) -> dict[str, int]:
-        return {"position": self.position}
-
-    def load_state_dict(self, state: dict[str, int]) -> None:
-        self.position = state["position"]
+def _input_ids(rows: list[Tensor]) -> dict[str, Tensor]:
+    return {"input_ids": torch.stack(rows)}
 
 
-def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
+class _Batches(L.Callback):
+    """Records the rows of every training batch, by global step and
+    micro-batch."""
+
+    def __init__(self) -> None:
+        self.read: list[tuple[int, list[list[int]]]] = []
+
+    def on_train_batch_start(
+        self,
+        trainer: L.Trainer,
+        pl_module: L.LightningModule,
+        batch: Any,
+        batch_idx: int,
+    ) -> None:
+        self.read.append((trainer.global_step, batch["input_ids"].tolist()))
+
+
+def _fit_shuffled(
+    root: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+    max_steps: int,
+    ckpt_path: Path | None = None,
+    **options: Any,
+) -> tuple[L.Trainer, _Batches]:
+    # Dropout on and two batches per optimizer step; ShuffledBatches keeps
+    # its position in its state, which Lightning saves in the checkpoint.
+    # Ten rows in batches of two give five batches per epoch, and Lightning
+    # steps on the last batch of an epoch alone: steps 1-3 read epoch 0,
+    # steps 4-6 epoch 1, and the order changes every epoch.
+    ids = torch.randint(0, 60, (10, 12), generator=torch.Generator().manual_seed(3))
+    recorder = _Batches()
+    trainer = make_trainer(
+        max_steps=max_steps,
+        accumulate_grad_batches=2,
+        limit_val_batches=0,
+        default_root_dir=root,
+        callbacks=[recorder, *options.pop("callbacks", [])],
+        **options,
+    )
+    module = DiffusionLanguageModule(
+        mdlm(dropout=0.1), seed=11, learning_rate=1e-2, warmup_steps=3
+    )
+    loader = ShuffledBatches(ids, 2, seed=5, collate_fn=_input_ids)
+    trainer.fit(module, loader, make_loader(batches(1)), ckpt_path=ckpt_path)
+    return trainer, recorder
+
+
+def _after(recorder: _Batches, step: int) -> list[tuple[int, list[list[int]]]]:
+    return [(g, rows) for g, rows in recorder.read if g >= step]
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        pytest.param(1, id="mid-epoch"),
+        pytest.param(3, id="end-of-epoch"),
+        pytest.param(4, id="mid-second-epoch"),
+    ],
+)
+def test_a_resumed_run_gives_the_batches_and_weights_of_an_uninterrupted_one(
     tmp_path: Path,
     make_trainer: Callable[..., L.Trainer],
     make_loader: Callable[..., Any],
+    stop: int,
 ) -> None:
-    # Dropout on and two batches per optimizer step; the run is interrupted
-    # after an optimizer step in the middle of an epoch. The data must resume
-    # where it stopped: the loader here keeps its position in its state, which
-    # Lightning saves in the checkpoint.
-    ids = torch.randint(0, 60, (8, 12), generator=torch.Generator().manual_seed(3))
-    data = [{"input_ids": ids[2 * i : 2 * i + 2]} for i in range(4)]
+    # The run is interrupted after optimizer step ``stop`` and resumed from
+    # two kinds of checkpoint: the one Lightning's ModelCheckpoint saved
+    # during the uninterrupted run, and one saved after ``fit`` stopped at
+    # ``max_steps``. A resumed run has the ModelCheckpoint of the run that
+    # saved its checkpoint, as Lightning asks, with its directory emptied
+    # (Lightning warns about a directory that is not empty).
+    def fit(saves: str, max_steps: int, checkpoint: Path | None = None) -> Any:
+        directory = tmp_path / saves
+        if checkpoint is not None:
+            shutil.rmtree(directory)
+        saver = ModelCheckpoint(dirpath=directory, every_n_train_steps=1, save_top_k=-1)
+        return _fit_shuffled(
+            tmp_path / "root",
+            make_trainer,
+            make_loader,
+            max_steps,
+            checkpoint,
+            callbacks=[saver],
+            enable_checkpointing=True,
+        )
 
-    def run(max_steps: int, ckpt_path: Path | None = None) -> L.Trainer:
-        trainer = make_trainer(
-            max_steps=max_steps,
-            accumulate_grad_batches=2,
-            limit_val_batches=0,
-            default_root_dir=tmp_path,
-        )
-        module = DiffusionLanguageModule(
-            mdlm(dropout=0.1), seed=11, learning_rate=1e-2, warmup_steps=3
-        )
-        trainer.fit(
-            module,
-            _ResumableLoader(data),
-            make_loader(batches(1)),
-            ckpt_path=ckpt_path,
-        )
-        return trainer
-
-    uninterrupted = run(6)
-    first = run(1)
-    path = tmp_path / "interrupted.ckpt"
-    first.save_checkpoint(path)
-    resumed = run(6, ckpt_path=path)
-    assert resumed.global_step == uninterrupted.global_step == 6
-    a = state(uninterrupted.lightning_module.get_submodule("model"))
-    b = state(resumed.lightning_module.get_submodule("model"))
-    assert same(a, b)
+    uninterrupted, read = fit("uninterrupted", 8)
+    (during_fit,) = (tmp_path / "uninterrupted").glob(f"*-step={stop}.ckpt")
+    during_fit = during_fit.rename(tmp_path / "during-fit.ckpt")
+    first, _ = fit("first", stop)
+    after_fit = tmp_path / "after-fit.ckpt"
+    first.save_checkpoint(after_fit)
+    expected = state(uninterrupted.lightning_module.get_submodule("model"))
+    for saves, checkpoint in (("uninterrupted", during_fit), ("first", after_fit)):
+        resumed, resumed_read = fit(saves, 8, checkpoint)
+        assert resumed.global_step == uninterrupted.global_step == 8
+        assert resumed_read.read == _after(read, stop)
+        assert same(state(resumed.lightning_module.get_submodule("model")), expected)
 
 
 class _Gradients(L.Callback):

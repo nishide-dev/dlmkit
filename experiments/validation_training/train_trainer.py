@@ -17,6 +17,7 @@ evaluated as in the Lightning run. Outputs go to
 """
 
 import argparse
+import math
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ from common import (
 )
 from torch import Tensor
 from torch.utils.data import Dataset
-from transformers import Trainer, TrainerCallback, TrainingArguments
+from transformers import Trainer, TrainingArguments
 
 from dlmkit.training import EMATrainerCallback, StepSeedCallback
 
@@ -57,24 +58,10 @@ class Rows(Dataset[dict[str, Tensor]]):
 
 def collate(examples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
     """Stack equal-length examples; text8 sequences have no padding, so no
-    attention mask is passed (the network then attends to every position)."""
+    attention mask is passed (the network then attends to every position).
+    DiffusionLanguageModelCollator would add an attention mask and labels,
+    which would change the model's inputs from those of the recorded runs."""
     return {"input_ids": torch.stack([e["input_ids"] for e in examples])}
-
-
-class History(TrainerCallback):
-    def __init__(self) -> None:
-        self.train: list[dict[str, float]] = []
-
-    def on_log(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
-        logs = kwargs.get("logs") or {}
-        if "loss" in logs:
-            self.train.append(
-                {
-                    "step": state.global_step,
-                    "train/loss": float(logs["loss"]),
-                    "lr": float(logs.get("learning_rate", float("nan"))),
-                }
-            )
 
 
 def main() -> None:
@@ -124,13 +111,12 @@ def main() -> None:
         disable_tqdm=True,
     )
     ema = EMATrainerCallback(decay=config.ema_decay)
-    history = History()
     trainer = Trainer(
         model=model,
         args=training_arguments,
         train_dataset=Rows(train_rows),
         data_collator=collate,
-        callbacks=[StepSeedCallback(), ema, history],
+        callbacks=[StepSeedCallback(), ema],
     )
     fit_clock = Clock()
     trainer.train()
@@ -152,7 +138,15 @@ def main() -> None:
         },
         "global_step": trainer.state.global_step,
         "seconds": {"data": data_seconds, "fit": fit_seconds},
-        "train_history": history.train,
+        "train_history": [
+            {
+                "step": entry["step"],
+                "train/loss": float(entry["loss"]),
+                "lr": float(entry.get("learning_rate", math.nan)),
+            }
+            for entry in trainer.state.log_history
+            if "loss" in entry
+        ],
         "final_weights_sha256": {"training": weights_sha256(model)},
     }
     model.save_pretrained(out / "training")

@@ -13,6 +13,7 @@ Outputs (checkpoints, weights, the record) go to ``outputs/validation_training/
 """
 
 import argparse
+import csv
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,6 @@ from common import (
     Clock,
     Config,
     OrderedBatches,
-    ShuffledBatches,
     build_model,
     environment,
     generation_metrics,
@@ -32,53 +32,55 @@ from common import (
     sha256_file,
     split_tensor,
     text8_file,
+    train_batches,
     validate,
     weights_sha256,
     write_record,
 )
-from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.callbacks import LearningRateMonitor, ModelCheckpoint
 from lightning.pytorch.loggers import CSVLogger
 
 from dlmkit.training import DiffusionLanguageModule, EMACallback
 
+# The logged names kept in the training rows, and their names there.
+TRAIN_METRICS = {
+    "lr-AdamW": "lr",
+    "train/loss": "train/loss",
+    "train/diffusion_loss_bits": "train/diffusion_loss_bits",
+}
 
-class History(L.Callback):
-    """The training loss and learning rate every ``every`` steps, and every
-    in-training validation's metrics (on the EMA weights)."""
 
-    def __init__(self, every: int) -> None:
-        self.every = every
-        self.train: list[dict[str, float]] = []
-        self.validation: list[dict[str, float]] = []
+def histories(logger: CSVLogger) -> tuple[list[dict], list[dict]]:
+    """The training rows (the learning rate the step used, from
+    ``LearningRateMonitor``, the training loss and the loss in bits, every
+    ``log_every_n_steps`` steps) and the in-training validation rows (on the
+    EMA weights) of this run's ``metrics.csv``.
 
-    def on_train_batch_end(
-        self,
-        trainer: L.Trainer,
-        pl_module: L.LightningModule,
-        outputs: Any,
-        batch: Any,
-        batch_idx: int,
-    ) -> None:
-        step = trainer.global_step
-        if step % self.every == 0:
-            metrics = trainer.callback_metrics
-            row = {"step": step, "lr": trainer.optimizers[0].param_groups[0]["lr"]}
-            for name in ("train/loss", "train/diffusion_loss_bits"):
-                if name in metrics:
-                    row[name] = float(metrics[name])
-            self.train.append(row)
-
-    def on_validation_end(
-        self, trainer: L.Trainer, pl_module: L.LightningModule
-    ) -> None:
-        if trainer.sanity_checking:
-            return
-        metrics = trainer.callback_metrics
-        row = {"step": trainer.global_step}
-        for name, value in metrics.items():
-            if name.startswith("val/"):
-                row[name] = float(value)
-        self.validation.append(row)
+    The logger writes each logging call as a row of its own; the rows of
+    one logged step are merged. Its step counts the optimizer steps before
+    the logged batch, so a row's ``step`` here is that plus one: the global
+    step after the batch, at which the metrics were computed.
+    """
+    steps: dict[int, dict[str, float]] = {}
+    path = Path(logger.log_dir) / "metrics.csv"
+    if not path.exists():
+        # Lightning writes no file when nothing was logged (a run shorter
+        # than the logging and validation intervals).
+        return [], []
+    with path.open(newline="") as file:
+        for row in csv.DictReader(file):
+            merged = steps.setdefault(int(row["step"]) + 1, {})
+            merged.update({k: float(v) for k, v in row.items() if v and k != "step"})
+    train, validation = [], []
+    for step, row in sorted(steps.items()):
+        if "train/loss" in row:
+            kept = {new: row[old] for old, new in TRAIN_METRICS.items() if old in row}
+            train.append({"step": step} | kept)
+        if any(k.startswith("val/") for k in row):
+            validation.append(
+                {"step": step} | {k: v for k, v in row.items() if k.startswith("val/")}
+            )
+    return train, validation
 
 
 def main() -> None:
@@ -131,7 +133,7 @@ def main() -> None:
         warmup_steps=config.warmup_steps,
     )
     ema = EMACallback(decay=config.ema_decay)
-    history = History(config.log_every_n_steps)
+    logger = CSVLogger(out, name="csv")
     trainer = L.Trainer(
         accelerator="gpu",
         devices=1,
@@ -144,19 +146,20 @@ def main() -> None:
         log_every_n_steps=config.log_every_n_steps,
         enable_progress_bar=False,
         deterministic=args.deterministic,
-        logger=CSVLogger(out, name="csv"),
+        logger=logger,
         callbacks=[
             ema,
-            history,
+            LearningRateMonitor(logging_interval="step"),
             ModelCheckpoint(dirpath=out / "checkpoints", save_top_k=0, save_last=True),
         ],
     )
-    train_loader = ShuffledBatches(train_rows, config.batch_size, config.seed, device)
+    train_loader = train_batches(train_rows, config.batch_size, config.seed)
     val_loader = OrderedBatches(val_rows, config.batch_size, device)
     fit_clock = Clock()
     trainer.fit(module, train_loader, val_loader, ckpt_path=args.ckpt_path)
     fit_seconds = fit_clock.seconds()
     trainer.save_checkpoint(out / "final.ckpt")
+    train_history, validation_history = histories(logger)
 
     record: dict[str, Any] = {
         "kind": "lightning",
@@ -176,8 +179,8 @@ def main() -> None:
         },
         "global_step": trainer.global_step,
         "seconds": {"data": data_seconds, "fit": fit_seconds},
-        "train_history": history.train,
-        "validation_history": history.validation,
+        "train_history": train_history,
+        "validation_history": validation_history,
         "final_weights_sha256": {"training": weights_sha256(model)},
     }
     with ema.ema_weights(module):

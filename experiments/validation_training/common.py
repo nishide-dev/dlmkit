@@ -21,11 +21,11 @@ from dlmkit.data import (
     TEXT8_MASK_TOKEN_ID,
     TEXT8_SHA256,
     TEXT8_VOCAB_SIZE,
+    ShuffledBatches,
     decode_text8,
     text8_sequences,
 )
 from dlmkit.models import DiffusionLanguageModel, TransformerConfig, mdlm_config
-from dlmkit.training import derive_seed
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -111,52 +111,21 @@ def split_tensor(corpus: bytes, split: str, seq_len: int) -> tuple[Tensor, dict]
     }
 
 
-class ShuffledBatches:
-    """Training batches ``{"input_ids": [B, L] long}`` in a seeded random
-    order, the last partial batch of an epoch dropped, endless over epochs.
+def stack_input_ids(rows: list[Tensor]) -> dict[str, Tensor]:
+    """A batch ``{"input_ids": [B, L] long}`` of equal-length rows; text8
+    sequences have no padding, so no attention mask is passed (the network
+    then attends to every position)."""
+    return {"input_ids": torch.stack(rows).long()}
 
-    The order of epoch ``e`` is a permutation drawn from
-    ``derive_seed("data", seed, e)``, and the position is the loader's state
-    (``state_dict``), which Lightning saves in its checkpoints: a resumed run
-    reads the batches the uninterrupted one read.
-    """
 
-    def __init__(
-        self, rows: Tensor, batch_size: int, seed: int, device: torch.device
-    ) -> None:
-        self.rows = rows
-        self.batch_size = batch_size
-        self.seed = seed
-        self.device = device
-        self.epoch = 0
-        self.position = 0
-
-    def __len__(self) -> int:
-        return len(self.rows) // self.batch_size
-
-    def _order(self) -> Tensor:
-        generator = torch.Generator().manual_seed(
-            derive_seed("data", self.seed, self.epoch)
-        )
-        return torch.randperm(len(self.rows), generator=generator)
-
-    def __iter__(self) -> Iterator[dict[str, Tensor]]:
-        order = self._order()
-        while self.position < len(self):
-            start = self.position * self.batch_size
-            index = order[start : start + self.batch_size]
-            self.position += 1
-            batch = self.rows[index].to(self.device, non_blocking=True).long()
-            yield {"input_ids": batch}
-        self.epoch += 1
-        self.position = 0
-
-    def state_dict(self) -> dict[str, int]:
-        return {"epoch": self.epoch, "position": self.position}
-
-    def load_state_dict(self, state: dict[str, int]) -> None:
-        self.epoch = state["epoch"]
-        self.position = state["position"]
+def train_batches(rows: Tensor, batch_size: int, seed: int) -> ShuffledBatches:
+    """The training batches: ``dlmkit.data.ShuffledBatches`` over the rows,
+    the order of epoch ``e`` drawn from ``derive_seed("data", seed, e)``,
+    the last partial batch of an epoch dropped, endless over epochs. The
+    position is the loader's state, which Lightning saves in its
+    checkpoints: a resumed run reads the batches the uninterrupted one
+    read."""
+    return ShuffledBatches(rows, batch_size, seed=seed, collate_fn=stack_input_ids)
 
 
 class OrderedBatches:

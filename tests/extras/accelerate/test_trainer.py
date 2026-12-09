@@ -372,3 +372,56 @@ def test_labels_of_plain_sequences_leave_training_unchanged(tmp_path: Path) -> N
         ).train()
         weights.append(state(trained))
     assert same(weights[0], weights[1])
+
+
+class _Recording(DiffusionLanguageModelCollator):
+    """Records the input ids of every batch it makes."""
+
+    def __init__(self) -> None:
+        super().__init__(pad_token_id=0)
+        self.batches: list[list[list[int]]] = []
+
+    def __call__(self, examples: Any) -> dict[str, Tensor]:
+        batch = super().__call__(examples)
+        self.batches.append(batch["input_ids"].tolist())
+        return batch
+
+
+@pytest.mark.parametrize("step_seeds", [True, False], ids=["step-seeds", "no-callback"])
+@pytest.mark.parametrize(
+    "stop",
+    [
+        pytest.param(1, id="mid-epoch"),
+        pytest.param(2, id="end-of-epoch"),
+        pytest.param(3, id="mid-second-epoch"),
+    ],
+)
+def test_a_resumed_run_reads_the_batches_and_gives_the_weights_of_an_uninterrupted_one(
+    tmp_path: Path, stop: int, step_seeds: bool
+) -> None:
+    # Nothing beyond Trainer's own saving and resuming: it skips the batches
+    # an interrupted run read and restores the generators from the
+    # checkpoint. Sixteen examples in batches of four, two batches per
+    # optimizer step: two steps per epoch, and the order changes every epoch.
+    def run(max_steps: int, checkpoint: str | None = None) -> tuple[Any, _Recording]:
+        trained = model(dropout=0.1)
+        collator = _Recording()
+        Trainer(
+            model=trained,
+            args=arguments(
+                tmp_path / "out",
+                max_steps=max_steps,
+                gradient_accumulation_steps=2,
+                save_strategy="steps",
+                save_steps=1,
+            ),
+            train_dataset=dataset(),
+            data_collator=collator,
+            callbacks=[StepSeedCallback()] if step_seeds else [],
+        ).train(resume_from_checkpoint=checkpoint)
+        return trained, collator
+
+    uninterrupted, read = run(6)
+    resumed, resumed_read = run(6, str(tmp_path / "out" / f"checkpoint-{stop}"))
+    assert resumed_read.batches == read.batches[2 * stop :]
+    assert same(state(resumed), state(uninterrupted))
