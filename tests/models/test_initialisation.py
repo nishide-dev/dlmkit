@@ -287,11 +287,12 @@ def _uninitialised_memory_as_nan() -> Generator[None]:
 
 
 def test_an_empty_checkpoint_gives_the_elf_encoder_another_spread() -> None:
-    # What the comparison above leaves out for the ELF encoder: no
-    # floating-point value is left as uninitialised memory, but a query
-    # projection follows T5's rule, N(0, (d_model * d_kv)^-1), only when
-    # built; read from an empty state dict it has the spread of the generic
-    # rule of linear layers, the T5 configuration's initializer_factor (1.0).
+    # What the comparison above leaves out for the ELF encoder: with
+    # uninitialised memory filled with NaN, no floating-point state-dict
+    # value contains NaN, but a query projection follows T5's rule,
+    # N(0, (d_model * d_kv)^-1), only when built; read from an empty state
+    # dict it has the spread of the generic rule of linear layers, the T5
+    # configuration's initializer_factor (1.0).
     config = ELFRepresentationConfig(
         encoder=TINY_T5, vocab_size=60, allow_random_encoder=True
     )
