@@ -1335,5 +1335,5 @@ def test_the_output_after_a_hole_depends_on_the_padded_token() -> None:
     second = _shifted_dream_with_a_hole("sdpa", other)
     assert float((first[0, 5] - second[0, 5]).abs().max()) > 1e-2
     unaffected = torch.ones(B, L, dtype=torch.bool)
-    unaffected[0, 4:6] = False
+    unaffected[0, 5] = False
     assert torch.equal(first[unaffected], second[unaffected])

@@ -15,11 +15,13 @@ and adds the output layer and the conventions of the published network:
   reads the output (positions after the prompt), and the exactness tests
   compare the unshifted output. The padding the shift is meant for is
   contiguous: left padding (a prefix of invalid positions) or right padding
-  (a suffix). With an invalid position inside the sequence, the output at
-  the valid position directly after it is taken from the invalid
-  position's hidden state: it depends on the padded token, is not a
-  meaningful prediction under any attention implementation, and may differ
-  between SDPA and eager attention;
+  (a suffix). After at least one valid position, if an invalid position
+  is followed by a valid position, that valid position takes its output
+  from the invalid position's hidden state. In small random models, this
+  output changed when only the invalid token changed under both SDPA and
+  eager attention; it is not a meaningful prediction and may differ between
+  the two implementations. The first valid position after left padding
+  instead keeps its own output;
 - for a batch with padding, the attention mask is the ``[B, 1, L, L]``
   boolean mask of pairs of valid positions and the positions are counted
   from each row's first valid token (padded positions get position 1),
