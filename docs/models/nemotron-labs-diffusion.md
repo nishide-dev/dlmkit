@@ -1,8 +1,8 @@
-# Nemotron-Labs-Diffusion (network only)
+# Nemotron-Labs-Diffusion
 
-This page covers the port of Nemotron-Labs-Diffusion's network in its diffusion and autoregressive modes, and how the port differs from the publisher's code.
+This page covers the port of Nemotron-Labs-Diffusion's network in its diffusion and autoregressive modes, how the port differs from the publisher's code, and the sampler that follows the publisher's generation routine.
 
-Status: implemented (0.1.1): the network, the composed model, loading, loading in the autoregressive mode, and logits that match the publisher's network for 8B Instruct. There is no publisher generation routine (below).
+Status: implemented (0.1.1): the network, the composed model, loading, loading in the autoregressive mode, and logits that match the publisher's network for 8B Instruct. Implemented, unreleased: `NemotronDiffusionSampler`, which follows the publisher's generation routine without the cache; its outputs have not been compared with the publisher's ([below](#generation)).
 
 Nemotron-Labs-Diffusion (NVIDIA, 2026; technical report "Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding") is a Ministral 3 network trained further with an autoregressive (AR) loss and a blockwise diffusion loss. The same weights run both as AR (causal attention) and as diffusion (bidirectional attention), only by changing the direction of attention. The publisher's code switches the direction with an attribute of each attention layer.
 
@@ -16,7 +16,7 @@ Every query row of a structured mask must allow attention to at least one key (i
 
 One call of the publisher's block decoding (the prefix is run with causal attention and stored in the cache, and the block attends bidirectionally to the cache and to itself) is mathematically the same as one pass over the whole sequence with a mask that is causal on the prefix and all True on the rows of the block. But the shapes of the matrices differ, so it does not match bit for bit (the agreement paragraph below records the difference). To reproduce the same call bit for bit, call the port's backbone `network.model` twice with transformers' cache (`DynamicCache`) and the forward argument `is_causal` (`is_causal=True` for the prefix, `is_causal=False` for the block). This is transformers' mechanism as it is.
 
-**The cache of a clean prefix** (since 0.2.9). The port declares `"prefix_cache"` under the rotary embeddings `"default"` and `"yarn"` (the six published models use `"yarn"`, with the factor fixed by the configuration), so `model.predict(state, cache=..., commit_until=...)` and `BlockDiffusionSampler(use_cache=True)` take it ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Its call takes `cache`, a `DynamicCache` holding `p` positions, with a `[B, 1, q, p + q]` boolean mask (made the same additive bias as a square one) or a `[B, p + q]` padding mask; the positions default to `p .. p + q − 1`. The port passes the cache to `Ministral3Model` under the keyword that its `forward` names (`cache` from transformers 5.24.0, `past_key_values` before). The query scaling of Ministral 3 depends only on each query's own position, so it does not change cached keys. Under another rotary embedding the port does not declare it and a call with a `cache` raises `ValueError`, as does a cache with `p > 0` whose number of layers is not `num_hidden_layers`. On small random networks on the CPU, the publisher's form (a causal prefix, then a block that attends to it and to itself) through `predict` agrees with the uncached prediction of the same state, and the port's two calls with the rectangular mask give the bits of the `is_causal` form above ([Validation](../validation.md#the-cache-of-a-clean-prefix)); the cached path has not been compared with the publisher's outputs on the published weights. DLMKit still has no sampler that reproduces the publisher's decoding (below).
+**The cache of a clean prefix** (since 0.2.9). The port declares `"prefix_cache"` under the rotary embeddings `"default"` and `"yarn"` (the six published models use `"yarn"`, with the factor fixed by the configuration), so `model.predict(state, cache=..., commit_until=...)` and `BlockDiffusionSampler(use_cache=True)` take it ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Its call takes `cache`, a `DynamicCache` holding `p` positions, with a `[B, 1, q, p + q]` boolean mask (made the same additive bias as a square one) or a `[B, p + q]` padding mask; the positions default to `p .. p + q − 1`. The port passes the cache to `Ministral3Model` under the keyword that its `forward` names (`cache` from transformers 5.24.0, `past_key_values` before). The query scaling of Ministral 3 depends only on each query's own position, so it does not change cached keys. Under another rotary embedding the port does not declare it and a call with a `cache` raises `ValueError`, as does a cache with `p > 0` whose number of layers is not `num_hidden_layers`. On small random networks on the CPU, the publisher's form (a causal prefix, then a block that attends to it and to itself) through `predict` agrees with the uncached prediction of the same state, and the port's two calls with the rectangular mask give the bits of the `is_causal` form above ([Validation](../validation.md#the-cache-of-a-clean-prefix)); the cached path has not been compared with the publisher's outputs on the published weights. The sampler that follows the publisher's decoding ([below](#generation)) does not use the cache yet.
 
 **Autoregressive mode.** `load_published_causal_lm(name, weights=None, **options)` (a function of `dlmkit.models`) reads the same published files (the repository at the pinned revision, or `weights`, a local directory or another repository with the published layout), with the same renaming, into transformers' `Ministral3ForCausalLM` (the configuration is the `Ministral3Config` of the network, with causal attention). It is a transformers model itself, so `generate` and the cache can be used as they are; DLMKit does not treat AR models as components.
 
@@ -80,14 +80,84 @@ transformers warns about a `factor` below 1, but the table has the same values i
 - The normalisation of the loss. The publisher's code divides by the number of masked positions (global loss averaging, which divides over the whole batch; equation 5 of the report), and DLMKit divides by the number of scored positions.
 - Two-stage training (AR only, then both), and masked fractions that differ per data-parallel rank.
 
-**Generation.** The publisher's generation routine is not reproduced. The preset has no default sampler (`config.sampler` is None, and `default_sampler` fails, giving the reason). The publisher's diffusion decoding (`generate`):
+## Generation
 
-1. runs the prompt with causal attention to build the KV cache;
-2. makes the AR prediction at the last position the first token of the block;
-3. reveals a block of 32 tokens with bidirectional calls that only read the cache, in confidence order and with a threshold;
-4. runs the block with causal attention to write it to the cache, and moves to the next block;
-5. stops at EOS.
+Status: implemented, unreleased, without the cache. Not verified against the publisher: no output of the publisher's routine has been recorded or compared, the published weights have not been sampled, and nothing has run on a GPU. What exists is tested on the CPU with small randomly initialised models only (below).
 
-DLMKit's cache of a clean prefix gives steps 1, 3 and 4 the same calls as states with a structure (causal over the prompt and the decided blocks, bidirectional within the current block), but no sampler runs them: DLMKit has no AR seed for a block, no sampler that reveals with the threshold (the reveal rule itself is the `threshold` keyword of `dlmkit.functional.remasking.llada_step`, unreleased; ["Generation" in "LLaDA and Dream"](llada-and-dream.md#generation)) and no variable-length stopping (to be handled in 0.3, as a block-diffusion mechanism). Self-speculation (`linear_spec_generate`) and its draft LoRA (`linear_spec_lora`) are absent too.
+The publisher's diffusion decoding (`generate` of `modeling_nemotron_labs_diffusion.py` in the weight repository, at the pinned revision, with its default `causal_context=True`, which the model card's call uses) runs the prompt causally and keeps it in a key-value cache, takes the first token of a block (its seed) from the prediction at the last position, reveals the rest of the block with bidirectional calls that read the cache, in confidence order and optionally with a threshold, then runs the block causally to keep it in the cache and to take the next block's seed, and stops at EOS. DLMKit does not copy the publisher's generation code (its licence for code is not established); the sampler is written from a description of what that code does.
 
-Among DLMKit's existing samplers, those that run with the softmax parameterization (`MaskedAncestralSampler`, `LLaDASampler`) pass the whole canvas bidirectionally every time, and run on this network too (`test_masked_samplers_run_over_the_whole_canvas`). But that is not the publisher's procedure (the prompt is also attended to bidirectionally, and there is no AR prediction as the block's seed), and the output quality is not verified.
+`NemotronDiffusionSampler(block_length, *, threshold=None, temperature=0.0, eos_token_id=None, pad_token_id=None, use_cache=False)` (`dlmkit.samplers`, registered as `nemotron_diffusion`) is that procedure as a sampler that owns its loop. The canvas is a prompt of `P ≥ 1` tokens, a prefix of the same length in every row (no padding: the routine takes none), followed by blocks of `block_length` positions aligned to the prompt's end; `L − P` must be a whole number of blocks. Every prediction comes from `model.predict` on the tokens `0 .. n − 1`, the positions `0 .. n − 1`, one time per row and an attention structure. The calls are of three kinds:
+
+| Call | State | Structure | Output read |
+|---|---|---|---|
+| The prompt call | `x[:, :P]` | causal (lower triangular) | the last position: the first block's seed |
+| A block call (block `lo .. hi − 1`) | `x[:, :hi]` | causal over the positions before `lo`; every position of the block attends to `0 .. hi − 1` | the block's positions: the reveal |
+| The causal call after a block, when another follows | `x[:, :hi]` | causal | the last position: the next block's seed |
+
+Each call computes in one pass what the routine computes with the cache (the same in exact arithmetic; the matrices have other shapes, so not necessarily bit for bit; [above](#nemotron-labs-diffusion)). The model time is 0 for the causal calls and, for a block call, the schedule's time at the masked fraction of the positions to generate (as for `LLaDASampler`); the network does not read it.
+
+- **The seed.** The argmax of the logits at temperature 0; otherwise one draw from `softmax(logits / temperature)` in the logits' dtype (`torch.multinomial`). It is chosen from the whole vocabulary, so it may be the mask token; the position then stays masked for the block calls, as in the routine.
+- **The reveal** is `dlmkit.functional.remasking.llada_step` on the block's logits `[B, block_length, V]`: candidates by the argmax (with Gumbel scores from float64 uniforms at a positive temperature), confidence the candidate's probability under the softmax in the logits' dtype. Without a threshold, the block's masks at its start (after the seed) are split over `block_length` calls as LLaDA splits them. With `threshold`, each call ranks every masked position of the row's block with one `torch.topk`, reveals the first whatever its confidence and drops each later one whose confidence is below the threshold (`confidence < threshold`). A candidate that is the mask token leaves its position masked.
+- **The end of a block.** Before each block call, the loop goes to the next block when no row's block holds a mask; a block takes at most `block_length` calls. Masks left after the last call (a mask seed, or a mask candidate) stay for the rest of the run, as in the routine.
+- **Draws** come from the `generator` given, in the routine's order: the prompt call's seed, the Gumbel uniforms of each block call (temperature above 0), each causal call's seed (the routine also draws a seed after its last block, where the sampler makes no call). At temperature 0 nothing is drawn.
+- **Stopping.** With `eos_token_id` (and `pad_token_id`, required with it), rows end at the end-of-sequence rule of ["Variable-length output"](../concepts/samplers.md#variable-length-output): a row ends one past its first generated EOS once every generated position before it holds a token that is not the mask (a seed or a revealed token never changes). The rule is read after every call that changes the tokens (the seed's placement included); ended rows are not frozen, and the loop stops once every row has ended. `eos_token_id=None` (the default) means no rule; the routine uses the configured EOS (11 for the Instruct models) when given none, so pass it to stop as the model card does. `num_masked` counts the masks left at the generated positions (before each row's end, with the rule).
+- **The prediction field.** The sampler reads `logits` (`SoftmaxParameterization` provides them). It assumes, without being able to check it, that under the causal structure the network's output at position `i` is the raw logits of the token at `i + 1`, and that `logits` is that output unchanged. That holds for the published weights (trained by the publisher with an autoregressive loss too) with `SoftmaxParameterization`; another network that takes the structures, or the port with random weights, runs without an error and gives meaningless seeds.
+- **No step form.** `scheduler(model)` raises `ValueError`: the number of calls depends on the data, and the generic loop cannot skip planned entries ([The step-form protocol](../concepts/samplers.md#the-step-form-protocol)).
+- **No cache yet.** `use_cache=True` raises `NotImplementedError` when the sampler is built; every call recomputes the prefix.
+- The preset's default sampler is still `None`. The model card calls the routine with `block_length=32`, `threshold=0.9`, 512 new tokens and the tokenizer's EOS; the corresponding sampler is `NemotronDiffusionSampler(32, threshold=0.9, eos_token_id=tokenizer.eos_token_id, pad_token_id=...)` (any padding id other than the mask token; it may be the EOS id), with `seq_len` the prompt's length plus 512.
+
+```python
+import torch
+from dlmkit.models import (
+    DiffusionLanguageModel,
+    NemotronDiffusionConfig,
+    nemotron_diffusion_config,
+)
+from dlmkit.samplers import NemotronDiffusionSampler
+
+# A tiny network with random weights: the calls run, the tokens mean nothing.
+network = NemotronDiffusionConfig(
+    vocab_size=128,
+    hidden_size=32,
+    intermediate_size=64,
+    num_hidden_layers=2,
+    num_attention_heads=4,
+    num_key_value_heads=2,
+    head_dim=8,
+    mask_token_id=100,
+)
+model = DiffusionLanguageModel(nemotron_diffusion_config(network=network))
+sampler = NemotronDiffusionSampler(4, threshold=0.9, eos_token_id=11, pad_token_id=11)
+prompt = torch.tensor([[1, 5, 6], [1, 7, 8]])
+out = sampler.sample(
+    model, prompt_ids=prompt, seq_len=3 + 12, generator=torch.Generator().manual_seed(0)
+)
+assert out.lengths is not None and out.nfe <= 1 + 3 * 4 + 2
+texts = [row[:end].tolist() for row, end in zip(out.tokens, out.lengths)]
+```
+
+**Where the sampler differs from the routine, by design.**
+
+- *Batches.* The routine ends the block of every row as soon as one row's block holds an EOS with no mask before it, leaving the other rows' masks in place for good. The sampler ends rows only by the rule above and never shortens another row's block. On the CPU in float64 at temperature 0, each row of a batch gives the tokens of that row run alone (a test on a small random model); a positive temperature draws in the batch's shape, so a batch is not promised its rows' results run one by one. Only single rows are to be compared with the routine.
+- *A mask before an EOS.* The routine returns once every row holds an EOS anywhere in its generated part; the rule does not end a row whose EOS comes after a mask. With one row, this is one way the two can differ: a mask that stays in a block (a mask seed or a mask candidate) before an EOS; whether the published weights ever choose the mask token there is not known. Numerical differences between the two computations can also change a decision (a candidate, an order, a comparison with the threshold, a seed), after which the runs differ.
+- *`nfe`.* The sampler counts every call of `model.predict`, the prompt call included, and makes no causal call after the last block it runs (no block would read its seed). The routine does not count its prompt call, and makes and counts a causal call after its last block. The table below is a prediction from the routine's control flow as read, not an agreement established by comparing with the publisher's outputs (no such comparison has been made). It holds for one row, with the same EOS given to both, under two conditions: the two computations make the same decisions (the same candidates, orders, threshold comparisons and seeds), and no mask remains before the EOS. Writing `D` for the block calls both make:
+
+| How the run ends | The routine's count | The sampler's `nfe` |
+|---|---|---|
+| At the last of `N` blocks, without EOS | `D + N` | `1 + D + (N − 1)`: the same |
+| An EOS revealed in block `k + 1` | `D + (k + 1)` | `1 + D + k`: the same |
+| The seed of block `k + 1` is EOS, `block_length > 1` | `D + 1 + (k + 1)` (it still calls that block once) | `1 + D + k`: one fewer |
+| The seed of block `k + 1` is EOS, `block_length = 1` | `D + (k + 1)` | `1 + D + k`: the same |
+
+The tokens to compare are the routine's (cut one past the EOS) and `tokens[:, :lengths]`; in the third case the routine's extra call reveals only positions after the EOS.
+
+Also by design, not included: `causal_context=False`, the thinking budget (`max_thinking_tokens`, `end_think_token_id`), self-speculation (`linear_spec_generate`) and its draft LoRA (`linear_spec_lora`), and the routine's draws from torch's global generator (the sampler draws from the generator given, in the same order).
+
+**What the tests show** (on the CPU, with a Nemotron-Labs-Diffusion port of width 32, 2 layers and vocabulary 64 whose weights were replaced by random values, mostly in float64). They are not evidence of agreement with the publisher:
+
+- *Against a specification* (`tests/samplers/test_nemotron_diffusion_routine.py`): a reference of the routine written in the tests from the description above (not from the publisher's code), run on the port's backbone in the publisher's call shape (a transformers `DynamicCache` and the backbone's `is_causal` switch). With one row, the sampler gave the reference's tokens in these runs, and its `nfe` followed the table above, for prompts of 1, 3 and 6 tokens, blocks of 1, 2 and 4 positions, no threshold and thresholds 0.3 and 0.9, temperatures 0 and 0.8 (the same seed on both sides), and for each case of the table, with a bias added to the output layer to place EOS where a case needs it. The sampler computes each call in one pass and the reference with the cache, so they agree within rounding; the exact token agreement was checked only in this environment (the CPU, mostly float64, the torch and transformers of the lock file), not for every torch release or kernel. The kinds of calls (causal or not) are the reference's, without its last causal call. Two constructed cases with masks left in a block: a mask before an EOS keeps the row going to the end and is counted in `num_masked`; a mask after the EOS lets the row end and is not counted. A mask seed: with one position per block, the block takes one call and may keep the mask, and an EOS after it does not end the row; with longer blocks, the block calls reveal the seed's position.
+- *Within DLMKit* (`tests/samplers/test_nemotron_diffusion_sampler.py`): with the rule, the tokens up to each row's end and `lengths` equal, bit for bit, those of the run without the rule cut afterwards with `eos_end`, with no more calls (EOS tokens placed by a bias or left to the network, without and with a threshold, temperatures 0 and 0.9, blocks of 1 and 3 positions); the rows of a batch at temperature 0 in float64; the refusals (padding, prompts of different lengths, a prompt that is not a prefix, no prompt, an empty prompt (`prompt_ids` of length 0, or a `prompt_mask` with no fixed position), blocks that do not divide, a parameterization without `logits`, a model whose network declares neither the structure nor the positions, a network that declares the structure but not the positions, an EOS or padding id that is the mask token, and at construction a missing `pad_token_id`, a threshold that is not finite, `use_cache=True`), each before any random draw and any call; a parameterization that declares `logits` without returning them is refused by `predict` at the first call, before the first draw; every draw from the generator given; the configuration, saved with a model and read back.
+
+Not verified: any comparison with the publisher's code or outputs (tokens, `nfe`, draws), on the CPU or on a GPU; the published weights, bfloat16 and GPUs; whether the publisher's code draws the same random numbers from a generator of the same seed as the sampler does from the generator given; the cached form.
+
+Among DLMKit's other samplers, those that run with the softmax parameterization (`MaskedAncestralSampler`, `LLaDASampler`) pass the whole canvas bidirectionally every time, and run on this network too (`test_masked_samplers_run_over_the_whole_canvas`). But that is not the publisher's procedure (the prompt is also attended to bidirectionally, and there is no seed from a causal prediction), and the output quality is not verified.

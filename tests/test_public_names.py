@@ -192,6 +192,7 @@ PUBLIC = {
         "LLaDAScheduler",
         "MaskedAncestralSampler",
         "MaskedAncestralScheduler",
+        "NemotronDiffusionSampler",
         "Sampler",
         "SamplerOutput",
         "SamplingModel",

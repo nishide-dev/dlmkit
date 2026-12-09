@@ -65,7 +65,7 @@ Built-in names:
 - Time grids: `linear_time_grid`.
 - Parameterizations: `subs`, `softmax`, `log_score`, `x0`, `velocity`.
 - Objectives: `mdlm`, `d3pm`, `score_entropy`, `gaussian_x0`, `elf`, `block_diffusion`.
-- Samplers: `masked_ancestral`, `confidence_unmasking`, `block_diffusion`, `interpolating_ancestral`, `analytic_score`, `gaussian_ancestral`, `gaussian_ode`, `elf`, `llada`, `dream` ([Samplers](samplers.md)).
+- Samplers: `masked_ancestral`, `confidence_unmasking`, `block_diffusion`, `interpolating_ancestral`, `analytic_score`, `gaussian_ancestral`, `gaussian_ode`, `elf`, `llada`, `dream`, `nemotron_diffusion` ([Samplers](samplers.md)).
 
 ## Registration contract (components and tasks)
 

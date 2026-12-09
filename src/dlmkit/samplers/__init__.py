@@ -4,7 +4,8 @@ A sampler stays outside the model: it takes the model, calls only
 ``model.predict`` and draws every random number from the generator it is
 given. Every sampler has the same call (``sampler.sample(model, batch_size=...,
 seq_len=..., generator=...)``, or a prompt instead of the batch size) and
-returns a :class:`SamplerOutput`. Each built-in sampler also has a step form
+returns a :class:`SamplerOutput`. Each built-in sampler but
+:class:`NemotronDiffusionSampler` also has a step form
 (``sampler.scheduler(model)``), an object of the one-step protocol
 :class:`StepScheduler` that the generic loop :class:`StepSampler` drives to
 the same result, bit for bit.
@@ -43,6 +44,7 @@ from dlmkit.samplers.masked import (
     MaskedAncestralSampler,
     MaskedAncestralScheduler,
 )
+from dlmkit.samplers.nemotron_diffusion import NemotronDiffusionSampler
 from dlmkit.samplers.steps import StepOutput, StepSampler, StepScheduler
 
 __all__ = [
@@ -67,6 +69,7 @@ __all__ = [
     "LLaDAScheduler",
     "MaskedAncestralSampler",
     "MaskedAncestralScheduler",
+    "NemotronDiffusionSampler",
     "Sampler",
     "SamplerOutput",
     "SamplingModel",

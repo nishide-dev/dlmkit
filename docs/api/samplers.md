@@ -10,6 +10,8 @@
 
 ::: dlmkit.samplers.ConfidenceUnmaskingSampler
 
+::: dlmkit.samplers.NemotronDiffusionSampler
+
 ::: dlmkit.samplers.StepScheduler
 
 ::: dlmkit.samplers.StepOutput
