@@ -454,6 +454,13 @@ def test_a_mask_seed_of_a_longer_block_is_revealed_by_the_block_calls(
 # call keeps the prompt, a block call reads the cache and keeps nothing, and
 # the causal call after a block keeps it. Its calls then have the reference's
 # shapes (queries on the prompt or the block, keys on the cache and them).
+# As for the uncached comparisons, the exact agreement of tokens and counts is
+# what was seen in float64 on the CPU with the locked versions, not a promise.
+
+SCOPE = (
+    "seen in float64 on the CPU with the locked versions, not promised: check "
+    "a mismatch against the decision margins before treating it as a defect"
+)
 
 
 def _cached(
@@ -476,8 +483,8 @@ def test_cached_tokens_and_calls_are_the_routines(
         threshold=threshold,
         temperature=temperature,
     )
-    assert torch.equal(out.tokens[0], expected.tokens[0])
-    assert out.nfe == expected.nfe
+    assert torch.equal(out.tokens[0], expected.tokens[0]), SCOPE
+    assert out.nfe == expected.nfe, SCOPE
     assert out.num_masked is not None and int(out.num_masked[0]) == 0
 
 
@@ -494,8 +501,8 @@ def test_a_cached_run_ends_at_a_revealed_eos_with_the_routines_tokens_and_calls(
     )
     end = prompt_length + block * block_length + offset + 1
     assert out.lengths is not None and int(out.lengths[0]) == end
-    assert torch.equal(_output(out), expected.tokens[0])
-    assert out.nfe == expected.nfe
+    assert torch.equal(_output(out), expected.tokens[0]), SCOPE
+    assert out.nfe == expected.nfe, SCOPE
 
 
 @pytest.mark.parametrize("block_length", [1, 4])
@@ -512,8 +519,8 @@ def test_a_cached_run_ends_at_an_eos_seed_with_the_routines_tokens(
         _prompt(prompt_length, 7), block_length, bias=bias, eos=EOS, blocks=4
     )
     assert out.lengths is not None and int(out.lengths[0]) == seed_position + 1
-    assert torch.equal(_output(out), expected.tokens[0])
-    assert out.nfe == expected.nfe - (1 if block_length > 1 else 0)
+    assert torch.equal(_output(out), expected.tokens[0]), SCOPE
+    assert out.nfe == expected.nfe - (1 if block_length > 1 else 0), SCOPE
 
 
 def test_a_cached_run_keeps_a_mask_before_an_eos_as_without_the_cache() -> None:
@@ -562,8 +569,8 @@ def test_a_cached_mask_seed_of_a_one_position_block_takes_one_call(eos: bool) ->
     assert out.num_masked is not None and int(out.num_masked[0]) == 1
     assert out.nfe == 1 + 2 + (blocks - 1)
     if not eos:
-        assert torch.equal(out.tokens[0], expected.tokens[0])
-        assert out.nfe == expected.nfe
+        assert torch.equal(out.tokens[0], expected.tokens[0]), SCOPE
+        assert out.nfe == expected.nfe, SCOPE
 
 
 @pytest.mark.parametrize("threshold", [None, 0.5])

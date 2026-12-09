@@ -17,7 +17,9 @@ and without the cache. Token equality between a cached and an uncached run,
 and so the point where a run with the end-of-sequence rule stops and its
 ``nfe``, is not promised (a small numerical difference can change a
 discrete choice); the fixed-seed float64 comparison below is a regression
-observation, not a proof of equivalence.
+observation, not a proof of equivalence. Where a bias gives every decision
+a margin far above that rounding, equal runs follow from the promise, and
+are tested as such.
 
 The comparisons with a reference of the publisher's routine are in
 ``test_nemotron_diffusion_routine.py``.
@@ -363,6 +365,57 @@ def test_with_the_cache_the_rule_gives_the_cached_run_without_it_cut_afterwards(
 # --- an observation, not a promise ---------------------------------------------------
 
 
+@pytest.mark.parametrize("eos", [False, True], ids=["no_rule", "rule"])
+@pytest.mark.parametrize("temperature", [0.0, 0.8])
+@pytest.mark.parametrize("threshold", [None, 0.5])
+def test_runs_whose_decisions_have_a_wide_margin_are_the_same_with_the_cache(
+    threshold: float | None, temperature: float, eos: bool
+) -> None:
+    """A bias of 100 on the chosen token at every generated position (and an
+    EOS placed in the second block) gives every argmax, reveal order,
+    threshold comparison and seed a margin far above the rounding that the
+    per-call comparison bounds. So the cached run gives the uncached run's
+    tokens, lengths and number of calls because of that margin, not by
+    chance."""
+    prompt_length, block_length = 3, 4
+    eos_position = prompt_length + block_length + 2
+    rules = []
+    for b in range(BLOCKS):
+        lo = prompt_length + b * block_length
+        rules.append(Rule(causal=True, position=lo - 1, token=3 + lo % 50))
+        for position in range(lo + 1, lo + block_length):
+            token = EOS if position == eos_position else 3 + (position * 11) % 50
+            rules.append(Rule(causal=False, position=position, token=token))
+    options: dict[str, Any] = {"threshold": threshold, "temperature": temperature}
+    if eos:
+        options.update(eos_token_id=EOS, pad_token_id=PAD)
+    runs = [
+        _sample(
+            model(),
+            _prompt(2, prompt_length, 6),
+            block_length,
+            bias=Bias(rules),
+            use_cache=use_cache,
+            **options,
+        )
+        for use_cache in (False, True)
+    ]
+    assert torch.equal(runs[0].tokens, runs[1].tokens)
+    assert runs[0].nfe == runs[1].nfe
+    if eos:
+        assert runs[0].lengths is not None and runs[1].lengths is not None
+        assert torch.equal(runs[0].lengths, runs[1].lengths)
+        assert runs[1].lengths.tolist() == [eos_position + 1] * 2
+
+
+# Shown when an observation below fails: its decisions are left to the random
+# network, so their margins are not controlled.
+OBSERVATION = (
+    "an observation in float64 on the CPU with the locked versions, not a "
+    "promise: check a mismatch against the decision margins (the per-call "
+    "comparison bounds the cache's rounding) before treating it as a defect"
+)
+
 OBSERVED: list[dict[str, Any]] = [
     {"threshold": None, "temperature": 0.0},
     {"threshold": 0.5, "temperature": 0.0},
@@ -382,7 +435,9 @@ def test_tokens_and_calls_of_a_cached_float64_run_as_a_fixed_seed_regression(
     these seeds the cached run gives the uncached run's tokens, lengths and
     number of calls (EOS and the mask token are not kept away). A small
     numerical difference at a discrete choice can make two runs differ, and
-    with the end-of-sequence rule stop on different calls."""
+    with the end-of-sequence rule stop on different calls. The runs above
+    whose decisions have a wide margin are the ones that follow from the
+    cache's promise."""
     options = dict(OBSERVED[case])
     eos = options.pop("eos", False)
     if eos:
@@ -401,11 +456,11 @@ def test_tokens_and_calls_of_a_cached_float64_run_as_a_fixed_seed_regression(
         )
         for use_cache in (False, True)
     ]
-    assert torch.equal(runs[0].tokens, runs[1].tokens)
-    assert runs[0].nfe == runs[1].nfe
+    assert torch.equal(runs[0].tokens, runs[1].tokens), OBSERVATION
+    assert runs[0].nfe == runs[1].nfe, OBSERVATION
     if eos:
         assert runs[0].lengths is not None and runs[1].lengths is not None
-        assert torch.equal(runs[0].lengths, runs[1].lengths)
+        assert torch.equal(runs[0].lengths, runs[1].lengths), OBSERVATION
 
 
 # --- refusals ------------------------------------------------------------------------
