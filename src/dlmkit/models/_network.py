@@ -86,11 +86,22 @@ class DiffusionNetwork(PreTrainedModel):
 
     Initialisation: ``_init_weights(module)`` calls the module's
     ``reset_parameters`` when it has a callable one, which holds the rule of
-    that layer; a ``PreTrainedModel`` nested inside is skipped (its own
-    initialisation applies), and a module without ``reset_parameters`` is left
-    as constructed. So a fresh network and a checkpoint with missing weights
-    are initialised by the same rule. The rule and the built-in networks'
-    layer rules are in ``docs/concepts/model.md``, "Calling a network".
+    that layer, and does nothing else. A ``PreTrainedModel`` is skipped: a
+    model nested inside keeps its own initialisation, and the parameters
+    registered on the network itself are not touched. A module without
+    ``reset_parameters`` is left as constructed. transformers calls
+    ``_init_weights`` when the network is built (``post_init``) and, in
+    ``from_pretrained``, for the modules whose weights the checkpoint lacks;
+    the weights read from the checkpoint are kept. So a weight missing from a
+    checkpoint is initialised by the same rule as in a fresh network when it
+    belongs to a module with ``reset_parameters`` or to a nested model. A
+    missing parameter with no such rule (one registered on the network
+    itself, or on a module without ``reset_parameters``) is not initialised:
+    ``from_pretrained`` builds the network on the meta device, so there is no
+    constructed value, and the parameter holds uninitialised memory. Put a
+    parameter that a checkpoint may lack in a module with
+    ``reset_parameters``. The rule and the built-in networks' layer rules are
+    in ``docs/concepts/model.md``, "Calling a network".
     """
 
     main_input_name = "input_ids"
