@@ -191,6 +191,17 @@ def test_a_known_model_type_with_other_architectures_is_unknown(
         DiffusionLanguageModel.from_pretrained(tmp_path)
 
 
+@pytest.mark.parametrize("model_type", [["llada"], {"name": "llada"}])
+def test_a_model_type_that_is_not_a_string_is_of_no_format(
+    tmp_path: Path, model_type: object
+) -> None:
+    _write(tmp_path, "llada")
+    raw = json.loads((tmp_path / "config.json").read_text())
+    (tmp_path / "config.json").write_text(json.dumps({**raw, "model_type": model_type}))
+    with pytest.raises(ValueError, match="which DLMKit does not read"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
 def test_an_option_the_port_does_not_implement_is_refused(tmp_path: Path) -> None:
     _write(tmp_path, "llada")
     raw = json.loads((tmp_path / "config.json").read_text())

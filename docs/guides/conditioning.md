@@ -335,7 +335,9 @@ assert out.tokens.shape == (4, LENGTH) and not bool((out.tokens == LETTERS).any(
 
 The network and the objective are written to `config.json` as any user
 component is ([Save and reload](new-method.md#save-and-reload)): whoever
-loads the model imports the module that defines and registers them first.
+loads the model imports the module that defines and registers them first,
+or the model is shared together with that module
+([Share a model that holds your components](new-method.md#5-share-a-model-that-holds-your-components)).
 
 ```python
 import tempfile

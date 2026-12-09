@@ -135,6 +135,13 @@ JSONValue = None | bool | int | float | str | list["JSONValue"] | dict[str, "JSO
 _T = TypeVar("_T", bound=type)
 
 _LOCK = threading.RLock()
+
+_SHARING_HINT = (
+    "share the model together with that module (see 'Share a model that holds "
+    "your components' in the guide 'Try a new method from training')"
+)
+"""The end of the errors for a name that the loading process does not know:
+the other way to make it known than importing the module."""
 _BY_KIND: dict[type, dict[str, type]] = {}
 _BY_CLASS: dict[type, str] = {}
 
@@ -632,7 +639,8 @@ def _lookup(
     )
     raise ComponentConfigError(
         f"{path}: no {what} is registered as {name!r} (known: "
-        f"{', '.join(known)}); import the module that registers it first"
+        f"{', '.join(known)}); import the module that registers it first, "
+        f"or {_SHARING_HINT}"
     )
 
 

@@ -1310,3 +1310,14 @@ def test_a_reloaded_module_replaces_its_registrations(
 
     assert module.Redefined is not first
     assert registry.registered()[Objective]["test.redefined"] is module.Redefined
+
+
+def test_an_unknown_name_points_to_both_ways_of_loading_a_users_component() -> None:
+    with pytest.raises(ComponentConfigError) as raised:
+        from_config({"type": "no_such_component"})
+    message = str(raised.value)
+    assert message.endswith(
+        "import the module that registers it first, or share the model together "
+        "with that module (see 'Share a model that holds your components' in "
+        "the guide 'Try a new method from training')"
+    )

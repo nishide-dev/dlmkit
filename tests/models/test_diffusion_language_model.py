@@ -164,6 +164,23 @@ def test_config_nests_the_network_and_names_the_components() -> None:
     assert rebuilt.to_diff_dict() == model.config.to_diff_dict()
 
 
+@pytest.mark.parametrize("field", ["network", "representation"])
+def test_an_unregistered_model_type_points_to_both_ways_of_loading_it(
+    field: str,
+) -> None:
+    data = CONFIGS["mdlm"]().to_dict()
+    data[field] = {"model_type": "no_such_network", "hidden_size": 8}
+    with pytest.raises(ValueError) as raised:
+        DiffusionLanguageModelConfig.from_dict(data)
+    assert str(raised.value) == (
+        f"the {field} configuration has model_type 'no_such_network', for which "
+        "no configuration class is registered with transformers' AutoConfig; "
+        "import the module that registers it first, or share the model together "
+        "with that module (see 'Share a model that holds your components' in "
+        "the guide 'Try a new method from training')"
+    )
+
+
 def test_swap_replaces_one_component_and_the_config_follows(tmp_path: Path) -> None:
     model = _randomized(DiffusionLanguageModel(CONFIGS["mdlm"]())).train()
     objective = MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))
