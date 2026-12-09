@@ -401,7 +401,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         exception has none):
 
         - ``model_type`` ``"dlmkit_diffusion_language_model"`` (a model saved
-          with ``save_pretrained``), a ``config.json`` without ``model_type``,
+          with ``save_pretrained``) or, for a subclass, the ``model_type`` of
+          its ``config_class``, a ``config.json`` without ``model_type``,
           a PEFT adapter directory, an explicit adapter selection
           (a non-empty ``adapter_kwargs``, not inspected at all), or a
           ``config`` given for a checkpoint of no published format:
@@ -503,12 +504,13 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             raise TypeError("give config or preset, not both")
         load = None
         if pretrained_model_name_or_path is not None:
-            load = plan(
-                pretrained_model_name_or_path,
-                kwargs,
-                preset,
-                DiffusionLanguageModelConfig.model_type,
-            )
+            # A subclass reads its configuration with its own config_class,
+            # as transformers does, so that model_type is a DLMKit checkpoint
+            # too.
+            own = {DiffusionLanguageModelConfig.model_type}
+            if cls.config_class is not None:
+                own.add(cls.config_class.model_type)
+            load = plan(pretrained_model_name_or_path, kwargs, preset, own)
         elif preset is not None:
             raise TypeError("preset needs a checkpoint to read")
         if isinstance(load, Unresolved):

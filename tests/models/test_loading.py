@@ -14,6 +14,7 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 import dlmkit.models.elf.modeling_elf as modeling_elf
 from dlmkit.models import (
     DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     ELFRepresentation,
     ELFRepresentationConfig,
     elf_config,
@@ -162,3 +163,61 @@ def test_a_source_missing_encoder_weights_is_refused(t5_source: str) -> None:
         model.load_referenced_weights()
     with pytest.raises(RuntimeError, match="random weights"):
         _train(model)
+
+
+class _SubclassConfig(DiffusionLanguageModelConfig):
+    model_type = "loading_test_subclass"
+
+    def __init__(self, **kwargs: Any) -> None:
+        # transformers turns a configuration subclass without an __init__ of
+        # its own into a dataclass whose generated __init__ skips the parent's.
+        super().__init__(**kwargs)
+
+
+class _Subclass(DiffusionLanguageModel):
+    config_class = _SubclassConfig
+
+
+def _tiny_config() -> DiffusionLanguageModelConfig:
+    return mdlm_config(vocab_size=9, hidden_size=16, num_layers=1, num_heads=2)
+
+
+def test_a_subclass_reads_a_checkpoint_of_its_own_model_type(tmp_path: Path) -> None:
+    torch.manual_seed(0)
+    model = _Subclass(_SubclassConfig(**_tiny_config().to_dict()))
+    model.save_pretrained(tmp_path)
+    loaded = _Subclass.from_pretrained(tmp_path)
+    assert type(loaded) is _Subclass
+    assert type(loaded.config) is _SubclassConfig
+    for key, value in model.state_dict().items():
+        assert torch.equal(loaded.state_dict()[key], value), key
+    # It holds its method, as any DLMKit checkpoint does.
+    with pytest.raises(TypeError, match="is a DLMKit checkpoint"):
+        _Subclass.from_pretrained(tmp_path, preset="mdlm")
+    # The composed model's own class still reads only its own model_type.
+    with pytest.raises(ValueError, match=r"'loading_test_subclass'.*does not read"):
+        DiffusionLanguageModel.from_pretrained(tmp_path)
+
+
+def test_a_subclass_still_reads_a_checkpoint_of_the_composed_model(
+    tmp_path: Path,
+) -> None:
+    torch.manual_seed(0)
+    DiffusionLanguageModel(_tiny_config()).save_pretrained(tmp_path)
+    assert type(_Subclass.from_pretrained(tmp_path)) is _Subclass
+
+
+def test_a_configuration_subclass_without_its_own_init_skips_the_parents() -> None:
+    # transformers turns such a subclass into a dataclass: the nested network
+    # configuration stays a dict and the model cannot be built.
+    class NoInitConfig(DiffusionLanguageModelConfig):
+        model_type = "loading_test_no_init"
+
+    config = NoInitConfig(**_tiny_config().to_dict())
+    assert isinstance(config.network, dict)
+    with pytest.raises(
+        ValueError, match="Unrecognized configuration class <class 'dict'>"
+    ):
+        DiffusionLanguageModel(config)
+    # With an __init__ that calls the parent's, the configuration is complete.
+    assert not isinstance(_SubclassConfig(**_tiny_config().to_dict()).network, dict)

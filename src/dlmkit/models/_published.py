@@ -21,7 +21,7 @@ import copy
 import importlib
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -403,10 +403,11 @@ def plan(
     source: str | os.PathLike[str],
     kwargs: dict[str, Any],
     preset: "str | Preset | None",
-    own_model_type: str,
+    own_model_types: Collection[str],
 ) -> PublishedLoad | Unresolved | None:
     """How to read ``source``: None or :class:`Unresolved` when transformers
-    reads it as it would without DLMKit (a DLMKit checkpoint, a PEFT adapter
+    reads it as it would without DLMKit (a DLMKit checkpoint, whose
+    ``model_type`` is one of ``own_model_types``, a PEFT adapter
     directory, an explicit adapter selection with a non-empty ``adapter_kwargs``, a
     configuration given for a checkpoint that is not of a published format,
     a ``config.json`` without ``model_type``; :class:`Unresolved` for a Hub
@@ -480,10 +481,10 @@ def plan(
             raise
         return None
     model_type = raw.get("model_type")
-    if model_type == own_model_type:
+    if model_type in own_model_types:
         if preset is not None:
             raise TypeError(
-                f"{path} is a DLMKit checkpoint (model_type {own_model_type!r}), "
+                f"{path} is a DLMKit checkpoint (model_type {model_type!r}), "
                 "which holds its method, so preset is refused for it (the one "
                 "exception to a preset choosing the format): load it and use "
                 "model.swap(...) or set model.config.sampler"
