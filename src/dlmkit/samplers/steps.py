@@ -153,8 +153,9 @@ class StepScheduler(Protocol):
       loop once every row has ended, and pads the output (not the running
       state) after each row's end with ``pad_token_id``. ``row_ends`` must
       only read: it must not change the state, the scheduler's run or anything
-      else, and must not draw random numbers. No built-in step form sets the
-      rule yet.
+      else, and must not draw random numbers. Among the built-in step forms,
+      ``BlockDiffusionScheduler`` has the rule when its sampler has
+      ``eos_token_id``.
 
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which
