@@ -10,9 +10,9 @@ block fenced as ``python downloads`` shows an implemented API that needs files
 the tests do not have (published weights from the Hub): it is compiled and
 reported as skipped. A block fenced as ``python extra=<name>`` needs the
 libraries of ``tests/extras/<name>``: it is compiled here, and the tests of
-that directory run the blocks of each document in order in one namespace
-(:func:`run_extra_examples`), so that the guard of the extras' tests covers
-them.
+that directory run the blocks of each document in order in one namespace,
+after the document's earlier ``python`` blocks (:func:`run_extra_examples`),
+so that the guard of the extras' tests covers them.
 """
 
 import re
@@ -93,6 +93,10 @@ DOWNLOAD_BLOCK = re.compile(
 )
 EXTRA_BLOCK = re.compile(
     r"^```python extra=([a-z]+)\n(.*?)^```$", re.MULTILINE | re.DOTALL
+)
+# A block that runs: ``python`` (an empty group) or ``python extra=<name>``.
+RUNNABLE_BLOCK = re.compile(
+    r"^```python(?: extra=([a-z]+))?\n(.*?)^```$", re.MULTILINE | re.DOTALL
 )
 EXTRAS = sorted(p.name for p in (ROOT / "tests" / "extras").iterdir() if p.is_dir())
 FENCED_BLOCK = re.compile(r"^```[^\n]*\n.*?^```$", re.MULTILINE | re.DOTALL)
@@ -259,16 +263,51 @@ def test_examples_of_extras_are_valid_python(name: str) -> None:
         compile(block, f"{name} example of an extra {index}", "exec")
 
 
+def extra_examples(text: str, extra: str) -> list[tuple[bool, str]]:
+    """The blocks of one document that the tests of ``extra`` run, in order:
+    its blocks fenced ``python`` and ``python extra=<extra>`` up to the last
+    of the latter (none when it has none), each with whether it is one of
+    the latter. So a block of an extra builds on the document's earlier
+    blocks, as a notebook cell does."""
+    blocks = [
+        (block_extra == extra, block)
+        for block_extra, block in RUNNABLE_BLOCK.findall(text)
+        if block_extra in ("", extra)
+    ]
+    last = max((i for i, (own, _) in enumerate(blocks) if own), default=-1)
+    return blocks[: last + 1]
+
+
+def test_an_extra_runs_the_earlier_blocks_of_its_document() -> None:
+    text = (
+        "```python\nfirst()\n```\n"
+        "```python extra=peft\nadapt()\n```\n"
+        "```python extra=lightning\nfit()\n```\n"
+        "```python\nsecond()\n```\n"
+        "```python extra=peft\nmerge()\n```\n"
+        "```python\nafter()\n```\n"
+    )
+    assert extra_examples(text, "peft") == [
+        (False, "first()\n"),
+        (True, "adapt()\n"),
+        (False, "second()\n"),
+        (True, "merge()\n"),
+    ]
+    assert extra_examples(text, "diffusers") == []
+
+
 def run_extra_examples(extra: str) -> int:
-    """Run the blocks fenced ``python extra=<extra>`` of every document, in
-    order, one namespace per document; return how many ran."""
+    """Run, for every document with blocks fenced ``python extra=<extra>``,
+    those blocks and the document's earlier ``python`` blocks
+    (:func:`extra_examples`), in order, one namespace per document; return
+    how many blocks of the extra ran."""
     count = 0
     for name in DOCUMENTS:
         namespace: dict[str, object] = {}
-        for block_extra, block in EXTRA_BLOCK.findall(_read(name)):
-            if block_extra == extra:
-                exec(compile(block, f"{name} example ({extra})", "exec"), namespace)
-                count += 1
+        for own, block in extra_examples(_read(name), extra):
+            label = f"{name} example ({extra})" if own else f"{name} example"
+            exec(compile(block, label, "exec"), namespace)
+            count += int(own)
     return count
 
 
