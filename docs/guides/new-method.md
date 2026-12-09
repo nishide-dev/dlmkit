@@ -741,11 +741,11 @@ These are the limits you will meet, with what to do today.
   write the NELBO estimator for your process yourself. `UnconditionalGeneration(..., scorer=None)` runs with
   any sampler and gives only the unigram entropy of the samples, a check of
   diversity, not of quality ([Evaluation](../concepts/evaluation/index.md)).
-- **Training glue.** There is no resumable, deterministic batch order, and
-  no ready training script with validation and records. Today: write the
-  loop (section 2) or use `Trainer` or Lightning, and keep the data order
-  yourself (Lightning resumes exactly only with a data loader that saves its
-  position).
+- **Training glue.** There is no ready training script with validation and
+  records. Today: write the loop (section 2) or use `Trainer` or Lightning.
+  For a run that resumes exactly, `Trainer` needs nothing more; with
+  Lightning, pass `dlmkit.data.ShuffledBatches` as the training loader
+  ([Resumable training](../concepts/data-and-training.md#resumable-training)).
 - **User networks.** Writing one works as shown in section 4, but the
   library has no helper for the transformers registration, and the layers
   the built-in networks share (`BackboneNetwork`'s embedding and output

@@ -241,6 +241,7 @@ PUBLIC = {
     "dlmkit.data": {
         "DiffusionLanguageModelCollator",
         "Packed",
+        "ShuffledBatches",
         "SudokuCollator",
         "TEXT8_ALPHABET",
         "TEXT8_MASK_TOKEN_ID",

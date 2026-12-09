@@ -89,7 +89,8 @@ class DiffusionLanguageModule(L.LightningModule):
     and the distributed configuration (number of processes, which data each
     gets) are the caller's to fix. A resumed run gives the uninterrupted
     run's weights when its data loader resumes where it stopped (a loader
-    that keeps its position in its state, which Lightning saves). The
+    that keeps its position in its state, which Lightning saves, such as
+    ``dlmkit.data.ShuffledBatches``). The
     numbers depend on the device type (CPU and CUDA generators give different
     streams from one seed). With
     ``seed=None``, the steps draw from torch's default generators, which the

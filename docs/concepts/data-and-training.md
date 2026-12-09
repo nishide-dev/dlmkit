@@ -16,6 +16,7 @@ DLMKit neither holds nor distributes datasets. Data is referred to by Hub id and
 | `tokenize_documents(tokenizer, texts)` | Tokenisation without adding special tokens (a transformers tokenizer or a `tokenizers.Tokenizer`). The tokens a method adds are added by the packing functions |
 | `load_hub_dataset(repo_id, *, revision, split, **kwargs)` | Passes to `datasets.load_dataset`, requiring the revision to be a full commit id (extra `datasets`). The cache, streaming, tokens and so on are as in `datasets` |
 | `DiffusionLanguageModelCollator(pad_token_id)` | Right-pads examples into a training batch (["Batches and the collator"](#batches-and-the-collator)). Also available as `dlmkit.training.DiffusionLanguageModelCollator` |
+| `ShuffledBatches(dataset, batch_size, *, seed, collate_fn=None, drop_last=True)` (since 0.2.7) | Training batches of a map-style dataset in a seeded order per epoch, with the epoch and the position in its state (`state_dict`, `load_state_dict`), so that a resumed Lightning run reads the batches of an uninterrupted one (["Resumable training"](#resumable-training)) |
 | `text8_sequences(corpus, split, *, seq_len=256)`, `encode_text8`, `decode_text8`, `TEXT8_*` (since 0.1.2) | The text8 conventions. The 27 characters are ids 0–26 and the mask is 27 (vocabulary 28); the corpus is split in order into 90 million training, 5 million validation and 5 million test characters, and each split is cut into pieces of `seq_len` by `pack_documents` without adding anything (the remainder is dropped). Only the size of the corpus is checked; the content is checked by the caller against `TEXT8_SHA256`. The encoding is returned as `bytes` (one byte per character), using only the standard library |
 | `sudoku_symmetry(puzzle, solution, *, generator=None)` (since 0.1.2) | Draws one Sudoku symmetry (a transpose with probability 1/2, permutations of the bands and of the rows within a band, of the stacks and of the columns within a stack, a relabelling of the digits) and applies the same one to the puzzle and the solution (the augmentation of HRM, Wang et al. (2025)). The tests check that each map sends rows, columns and boxes to rows, columns and boxes, so a solved board maps to a solved board, and the given digits map to the same number of given digits |
 | `balanced_subset(ratings, count, *, edges=(0, 5, 20, 50), exclude=(), generator=None)` (since 0.1.2) | The indices of rows drawn in equal numbers from difficulty intervals (the shortfall of an interval drawn uniformly from the rest). The default intervals are the `rating` intervals that Helbling et al. (2026) used on Sudoku-Extreme |
@@ -114,9 +115,81 @@ What the option does not address: the weighting of batches. Each `forward` retur
 
 In this way, two trainings with the same seed, initial values and data give the same weights, DDP processes draw different random numbers, a resumed training draws the same random numbers as an uninterrupted one, and the training randomness does not depend on how often validation runs. The step seed decides only the random numbers of the objective and of dropout. The data order, the data loader's workers and their seeds, and the distributed setup (the number of processes and the data each receives) are fixed by the user.
 
-An interrupted and resumed Lightning training gives the same weights as an uninterrupted one when the data loader resumes from the position where it stopped (a loader that holds its position in its state, which Lightning saves in the checkpoint); this is tested on a small model with gradient accumulation and dropout (`test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one`).
+An interrupted and resumed training gives the same weights as an uninterrupted one only when it also reads the same batches; how to set that up with Lightning and with `Trainer` is in ["Resumable training"](#resumable-training).
 
 `StepSeedCallback` seeds the default generator at the start of each step and does not restore it. Whatever draws from the default generator in the course of a step (the data loader, user callbacks, evaluation at the end of a step) uses the same sequence, so it changes the random numbers of the later micro-batches of the same step. There is no separate generator for the objective. CPU and CUDA generators produce different sequences from the same seed, so the values depend on the device type.
+
+### Resumable training
+
+A resumed run continues an uninterrupted one bit for bit when it restores the weights, the optimizer and its schedule, the random numbers of the steps, and the position in the data. The two frameworks restore the first three from their checkpoints (the step seeds above make the random numbers a function of the step); the data position is where they differ.
+
+**Lightning.** Lightning saves and restores the state of the training loader only when the loader object passed to `fit` has `state_dict` and `load_state_dict` (Lightning 2.6.6, read in its source). `torch.utils.data.DataLoader` has neither, so a run resumed with `DataLoader(shuffle=True)` does not continue its order. `dlmkit.data.ShuffledBatches` is such a loader: the order of epoch `e` is `torch.randperm(len(dataset))` from a CPU generator seeded with `derive_seed("data", seed, e)`, each batch is `collate_fn` (by default `default_collate`, as in a `DataLoader`) of its examples, and its state is the epoch and the number of its batches already read. Pass it to `fit` directly, not wrapped in a `DataLoader`:
+
+```python extra=lightning
+import tempfile
+from pathlib import Path
+
+import lightning as L
+import torch
+
+from dlmkit.data import ShuffledBatches
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import DiffusionLanguageModule
+
+rows = torch.randint(0, 60, (10, 8), generator=torch.Generator().manual_seed(0))
+
+
+def input_ids(examples: list[torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {"input_ids": torch.stack(examples)}
+
+
+def fit(directory: str, max_steps: int, ckpt_path: Path | None = None) -> L.Trainer:
+    torch.manual_seed(0)  # the same initial weights in every run
+    model = DiffusionLanguageModel(
+        mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+    )
+    trainer = L.Trainer(
+        max_steps=max_steps,
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        limit_val_batches=0,
+        default_root_dir=directory,
+    )
+    batches = ShuffledBatches(rows, 4, seed=0, collate_fn=input_ids)
+    validation = iter([{"input_ids": rows[:2]}])
+    trainer.fit(
+        DiffusionLanguageModule(model, seed=0), batches, validation, ckpt_path=ckpt_path
+    )
+    return trainer
+
+
+with tempfile.TemporaryDirectory() as directory:
+    uninterrupted = fit(directory, max_steps=5)
+    interrupted = fit(directory, max_steps=3)  # stops in the middle of an epoch
+    checkpoint = Path(directory) / "step-3.ckpt"
+    interrupted.save_checkpoint(checkpoint)
+    resumed = fit(directory, max_steps=5, ckpt_path=checkpoint)
+    for a, b in zip(
+        uninterrupted.lightning_module.parameters(),
+        resumed.lightning_module.parameters(),
+        strict=True,
+    ):
+        assert torch.equal(a, b)
+```
+
+The checkpoint can as well come from `ModelCheckpoint` during the run. With `EMACallback`, the average is in the checkpoint and resumes with it; `EvaluationCallback`'s resume rules are in [Evaluation during training](evaluation/index.md#evaluation-during-training).
+
+**transformers' `Trainer`.** Nothing beyond `Trainer`'s own mechanism is needed: save with `save_strategy="steps"` and `save_steps`, and resume with `trainer.train(resume_from_checkpoint=...)`. `Trainer` restores the generators from the checkpoint and skips the batches the interrupted run had read, so the same seed (`TrainingArguments.seed`, and `data_seed` when set) gives the same order. `StepSeedCallback` is optional for this. `EMATrainerCallback` refuses a resumed run (the average is not in `Trainer`'s checkpoints, above).
+
+What was checked, all in one process on the CPU with small random MDLM models (dropout on, two batches per optimizer step):
+
+- `ShuffledBatches` alone: the order of each epoch is the seeded permutation, each epoch takes every row once, the last partial batch is dropped or kept (`drop_last`), batches are made by `collate_fn`, and a new instance given the state of one stopped in the middle or at the end of an epoch reads the batches the first would have read next.
+- Lightning 2.6.6 with `ShuffledBatches`: resumed after an optimizer step in the middle of the first epoch, at its end, and in the middle of the second (epochs of five batches, so an epoch ends on a step of one batch), from the checkpoint `ModelCheckpoint` saved during an uninterrupted run and from one saved with `save_checkpoint` after a shorter `fit`, the resumed run read the uninterrupted run's batches and reached its weights bit for bit. With `EMACallback`, `EvaluationCallback` and a mid-run checkpoint, the weights, the average and the evaluation records (except their wall time) also matched ([Validation](../validation.md#evaluation-during-training-with-lightning)).
+- transformers 5.26.0 `Trainer` with `save_steps=1`: resumed in the middle of the first epoch, at its end, and in the middle of the second, with and without `StepSeedCallback`, the resumed run read the uninterrupted run's batches and reached its weights bit for bit.
+
+Not verified: GPUs, distributed training (`ShuffledBatches` does not split the data between processes: every process would read the same batches), data-loader workers (`ShuffledBatches` has none; `Trainer` was run with `dataloader_num_workers=0`), the lower bounds of the dependencies, iterable and streaming datasets, `Trainer`'s length grouping, and resuming with another dataset size, batch size or seed than the interrupted run's (`ShuffledBatches` then gives another order without an error).
 
 ### Validation losses and the held-out batch-one loss
 
