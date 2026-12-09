@@ -588,7 +588,9 @@ you fill (`log_probs`, `x0`, `log_score`, `logits`); objectives and samplers
 are checked against it. List in `guarantees` the properties your prediction
 has that consumers ask for (`"zero_mask_probability"`: no probability on the
 mask token, which `ConfidenceUnmaskingSampler` requires). Put it in with
-`model.swap(parameterization=...)`; a preset has no keyword for it.
+`model.swap(parameterization=...)`; a preset has no keyword for it
+([Preset keywords](../concepts/model.md#preset-keywords) lists the keywords
+each preset takes).
 [Model structure](../concepts/model.md#prediction-and-loss) says how
 `predict` applies it.
 
@@ -689,9 +691,20 @@ with tempfile.TemporaryDirectory() as directory:
 ```
 
 The attributes the model checks are listed in
-[Calling a network](../concepts/model.md#calling-a-network). Weights are
-initialised by each module's own `reset_parameters`. To change the network
-of an existing model, build a new model from a configuration with the new
+[Calling a network](../concepts/model.md#calling-a-network). The inherited
+`_init_weights` calls a module's own `reset_parameters`; when transformers
+calls it, during construction and loading, follows its initialisation flags
+(the same page describes the check). What that method writes is up to you. Call the initialisation functions on the parameters
+themselves, as `nn.init.<name>(self.weight, ...)` or
+`transformers.initialization.<name>(self.weight, ...)`: when the method runs
+at loading and writes a weight the checkpoint did provide, a direct in-place
+write, or an init function imported by name into your module, overwrites it.
+In the ordinary `from_pretrained` path, a weight the checkpoint lacks holds
+uninitialised memory unless a rule called at loading writes it. Register a
+parameter that a checkpoint may lack directly on a small module whose
+`reset_parameters` writes it; check that the module's rule runs for the
+loading arrangement you use. The same page says what was checked.
+To change the network of an existing model, build a new model from a configuration with the new
 `network`; `swap` does not take one.
 
 ### Attention structure and a time per position

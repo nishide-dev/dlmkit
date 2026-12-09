@@ -2,11 +2,14 @@
 ``create_sedd``, ``create_elf``), and the conversions rename checkpoints as
 documented."""
 
+import ast
+import inspect
 from pathlib import Path
 
 import pytest
 import torch
 
+import dlmkit.models
 from dlmkit.models import (
     DDiTConfig,
     DiffusionLanguageModel,
@@ -21,6 +24,9 @@ from dlmkit.models import (
 )
 from dlmkit.models.conversion import _convert_ddit, _convert_elf
 from dlmkit.models.elf.configuration_elf import T5_SMALL_REVISION, T5_SMALL_SOURCE
+
+MODEL_PAGE = Path(__file__).resolve().parents[2] / "docs" / "concepts" / "model.md"
+KEYWORD_TABLE_HEADER = "| Preset | Keyword | Default | Selects |"
 
 
 def _meta(config: DiffusionLanguageModelConfig) -> DiffusionLanguageModel:
@@ -216,3 +222,58 @@ def test_convert_checkpoint_names_its_checkpoints(tmp_path: Path) -> None:
         convert_checkpoint("mdlm-owt", tmp_path, local_files_only=True)
     with pytest.raises(TypeError, match="takes no options"):
         convert_checkpoint("sedd-small", tmp_path, encoder=tmp_path)
+
+
+def _documented_keywords() -> list[tuple[str, str, str]]:
+    """The rows ``(preset, keyword, default)`` of the table of preset keywords
+    in ``docs/concepts/model.md``, with the code quotes removed."""
+    lines = MODEL_PAGE.read_text(encoding="utf-8").splitlines()
+    start = lines.index(KEYWORD_TABLE_HEADER) + 2
+    rows: list[tuple[str, str, str]] = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        preset, keyword, default = (
+            cell.strip().strip("`") for cell in line.strip().strip("|").split("|")[:3]
+        )
+        rows.append((preset, keyword, default))
+    return rows
+
+
+def _coded_keywords() -> list[tuple[str, str, object]]:
+    """The keywords ``(preset, keyword, default)`` of every preset that
+    ``dlmkit.models`` exports, in signature order; the network options are
+    ``**network_options`` with no default."""
+    presets = [
+        name
+        for name in dlmkit.models.__all__
+        if name.endswith("_config")
+        and getattr(dlmkit.models, name).__module__ == "dlmkit.models.presets"
+    ]
+    rows: list[tuple[str, str, object]] = []
+    for name in presets:
+        for parameter in inspect.signature(
+            getattr(dlmkit.models, name)
+        ).parameters.values():
+            if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+                rows.append((name, f"**{parameter.name}", inspect.Parameter.empty))
+            else:
+                assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, parameter
+                rows.append((name, parameter.name, parameter.default))
+    return rows
+
+
+def test_the_table_of_preset_keywords_is_the_code() -> None:
+    documented = _documented_keywords()
+    coded = _coded_keywords()
+    # Grouped by preset in the order of the table, keywords in signature order.
+    order = list(dict.fromkeys(preset for preset, _, _ in documented))
+    coded.sort(key=lambda row: order.index(row[0]) if row[0] in order else len(order))
+    assert [(p, k) for p, k, _ in documented] == [(p, k) for p, k, _ in coded]
+    for (preset, keyword, written), (_, _, default) in zip(
+        documented, coded, strict=True
+    ):
+        if default is inspect.Parameter.empty:
+            assert written == "", (preset, keyword)
+        else:
+            assert ast.literal_eval(written) == default, (preset, keyword)

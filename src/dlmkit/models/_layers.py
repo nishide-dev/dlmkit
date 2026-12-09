@@ -3,11 +3,9 @@
 Each network initialises itself through ``reset_parameters`` of its modules:
 the classes below carry the rule of the layer in that method, and a network's
 ``_init_weights`` calls it (:func:`reset_module`). transformers calls
-``_init_weights`` when a model is built (``post_init``) and, in
-``from_pretrained``, for the modules whose weights the checkpoint lacks. The
-initialisation functions of ``transformers.initialization`` skip a tensor that
-was loaded, so a loaded weight is never overwritten; inside transformers'
-initialisation the functions of ``torch.nn.init`` are guarded the same way.
+``_init_weights`` during construction and loading according to its
+initialisation flags. Guarded initialisation functions skip tensors marked as
+initialised, but other writes can overwrite loaded weights.
 """
 
 import math
@@ -61,11 +59,11 @@ class TokenEmbedding(nn.Embedding):
 
 
 def reset_module(module: nn.Module) -> None:
-    """Initialise ``module``'s own parameters with its ``reset_parameters``.
+    """Call ``module``'s ``reset_parameters``, if present.
 
-    The body of the networks' ``_init_weights``. A nested ``PreTrainedModel``
-    (an encoder inside a representation) is left alone: transformers
-    initialises it with its own ``_init_weights``.
+    The body of the networks' ``_init_weights``. A ``PreTrainedModel`` is left
+    alone; for a nested one (an encoder inside a representation), transformers
+    dispatches its own ``_init_weights``.
     """
     if isinstance(module, PreTrainedModel):
         return
