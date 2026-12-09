@@ -13,12 +13,24 @@ and adds the output layer and the conventions of the published network:
   padded query that attends to nothing. The publishers' routine shifts
   every row by one physical position; the two agree wherever their routine
   reads the output (positions after the prompt), and the exactness tests
-  compare the unshifted output;
+  compare the unshifted output. The padding the shift is meant for is
+  contiguous: left padding (a prefix of invalid positions) or right padding
+  (a suffix). After at least one valid position, if an invalid position
+  is followed by a valid position, that valid position takes its output
+  from the invalid position's hidden state. In small random models, this
+  output changed when only the invalid token changed under both SDPA and
+  eager attention; it is not a meaningful prediction and may differ between
+  the two implementations. The first valid position after left padding
+  instead keeps its own output;
 - for a batch with padding, the attention mask is the ``[B, 1, L, L]``
   boolean mask of pairs of valid positions and the positions are counted
   from each row's first valid token (padded positions get position 1),
   which is what the publishers' generation routine passes to their network.
-  Without padding, no mask and the default positions ``0 .. L - 1``.
+  Under eager attention, which adds a 4-dimensional mask to the scores, the
+  same pairs are given as an additive bias, each padded query allowed its
+  own key; at the valid positions of rows padded at either end the outputs
+  then agree with SDPA's. Without padding, no mask and the default
+  positions ``0 .. L - 1``.
 
 Beyond the published network's call, the port takes a structured attention
 mask and position ids (the capabilities ``"attention_structure"`` and
@@ -42,7 +54,16 @@ shift:
   the Nemotron-Labs-Diffusion port; it needs the SDPA or eager attention.
   The positions are ``0 .. L - 1`` unless ``position_ids`` are given;
 - ``position_ids`` are used as given, also with a padding mask, where they
-  replace the count from each row's first valid token.
+  replace the count from each row's first valid token;
+- with a transformers ``DynamicCache`` holding the keys and values of ``p``
+  earlier positions (``cache``), the call on the next ``q`` positions passes
+  it to the backbone, whose attention appends theirs and attends to all
+  ``p + q``: the mask is then ``[B, 1, q, p + q]`` (turned into the additive
+  bias as above) or ``[B, p + q]``, and the positions default to ``p .. p +
+  q - 1``. Taken only under the rotary embeddings ``"default"`` (the
+  published one) and ``"yarn"``, whose frequencies the call does not change.
+  With the shift the cache is refused: the output at the first position
+  after the cache would come from the cached position before it.
 
 The published checkpoint has transformers' Qwen2 names (``model.layers.N...``,
 ``lm_head``), which are the port's: nothing is renamed. No code of the
@@ -53,6 +74,7 @@ from typing import ClassVar, cast
 
 import torch
 from torch import Tensor, nn
+from transformers import Cache
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
 from dlmkit.models._layers import (
@@ -61,6 +83,12 @@ from dlmkit.models._layers import (
     structured_attention_bias,
 )
 from dlmkit.models._network import NetworkOutput, check_inputs
+from dlmkit.models._prefix_cache import (
+    call_backbone,
+    check_cache_rope,
+    network_prefix_length,
+    takes_cache_rope,
+)
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.types import DiffusionState
@@ -106,12 +134,16 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     def capabilities(self) -> tuple[str, ...]:
         """A time per position (accepted and ignored: the time is not read);
         structured masks and position ids too when ``config.shift_logits`` is
-        off (the module docstring). Defined on this class with ``forward``,
-        so a subclass that overrides ``forward`` has none unless it
-        redeclares them."""
+        off, and then also the cache of a clean prefix under the rotary
+        embeddings ``"default"`` and ``"yarn"`` (the module docstring).
+        Defined on this class with ``forward``, so a subclass that overrides
+        ``forward`` has none unless it redeclares them."""
         if cast(DreamConfig, self.config).shift_logits:
             return ("positionwise_time",)
-        return ("attention_structure", "position_ids", "positionwise_time")
+        names = ("attention_structure", "position_ids", "positionwise_time")
+        if takes_cache_rope(self.config):
+            return (*names, "prefix_cache")
+        return names
 
     def get_input_embeddings(self) -> nn.Module:
         return self.model.embed_tokens
@@ -127,6 +159,7 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         *,
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
+        cache: Cache | None = None,
     ) -> NetworkOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``,
         shifted to their positions when ``config.shift_logits``.
@@ -149,7 +182,17 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
             latents: Not accepted (the network reads tokens).
             position_ids: Without ``config.shift_logits``, the positions to
                 encode, ``[B, L]`` or ``[1, L]`` integers, used as given (also
-                with padding). ``None`` keeps the network's own positions.
+                with padding). ``None`` keeps the network's own positions
+                (``p .. p + L - 1`` after ``p`` cached positions).
+            cache: Without ``config.shift_logits`` and under the rotary
+                embeddings ``"default"`` and ``"yarn"`` only: a transformers
+                ``DynamicCache`` holding the keys and values of ``p`` earlier
+                positions in every layer (one per layer when ``p > 0``; an
+                empty one to start). Each layer appends those of the ``L``
+                positions given and attends to all ``p + L``; the mask is
+                then ``[B, p + L]`` or ``[B, 1, L, p + L]``, checked. The
+                cache keeps what was appended (the model's ``predict`` cuts
+                it back).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, a
@@ -157,14 +200,21 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
                 holds other values than 0 and 1, the position ids have
                 another shape or dtype, a structured mask or position ids are given with
                 ``config.shift_logits``, or a structured mask is given to
-                another attention implementation than SDPA or eager.
+                another attention implementation than SDPA or eager; or, with
+                a ``cache``, ``config.shift_logits`` is set, the rotary
+                embedding is another, or the cache holds positions in
+                another number of layers than the network's, or in layers of
+                different lengths.
+            TypeError: If ``cache`` is not a ``DynamicCache``.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
+        shift = cast(DreamConfig, self.config).shift_logits
+        if cache is not None:
+            return self._run_cached(tokens, attention_mask, position_ids, cache)
         mask = network_mask(attention_mask, tokens.shape)
         positions = checked_position_ids(position_ids, tokens.shape)
         structured = mask is not None and mask.dim() == 4
-        shift = cast(DreamConfig, self.config).shift_logits
         if shift and (structured or positions is not None):
             raise ValueError(
                 "DreamModel with config.shift_logits takes neither a structured "
@@ -196,6 +246,17 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
                 positions = torch.where(valid, valid.long().cumsum(-1) - 1, 1)
             # A query attends to a key when both are valid.
             mask = (valid.unsqueeze(-1) & valid.unsqueeze(-2)).unsqueeze(1)
+            if self.config._attn_implementation == "eager":
+                # Eager attention adds a 4-dimensional mask to the scores, so
+                # booleans would hide no key: give it the additive bias of a
+                # structured mask, with each padded query allowed its own key
+                # so that no row is empty (a float64 bias becomes -inf in its
+                # float32 softmax, and an empty row would give NaN). SDPA keeps
+                # the booleans, which the publishers' routine passes.
+                diagonal = torch.eye(
+                    mask.shape[-1], dtype=torch.bool, device=mask.device
+                )
+                mask = structured_attention_bias(self, mask | diagonal)
         hidden = self.model(
             input_ids=tokens, attention_mask=mask, position_ids=positions
         ).last_hidden_state
@@ -204,3 +265,37 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
             # Position i takes the output at i - 1, but for ``own``.
             logits = torch.where(own.unsqueeze(-1), logits, logits.roll(1, dims=1))
         return NetworkOutput(logits=logits)
+
+    def _run_cached(
+        self,
+        tokens: Tensor,
+        attention_mask: Tensor | None,
+        position_ids: Tensor | None,
+        cache: Cache,
+    ) -> NetworkOutput:
+        """The call after the positions ``cache`` holds (see ``forward``)."""
+        if cast(DreamConfig, self.config).shift_logits:
+            raise ValueError(
+                "DreamModel with config.shift_logits does not take a cache: the "
+                "output at the first position after the cache would be the "
+                "network's output at the cached position before it; set "
+                "config.shift_logits = False to use one"
+            )
+        check_cache_rope(self.config, type(self).__name__)
+        past = network_prefix_length(
+            cache, self.config.num_hidden_layers, type(self).__name__
+        )
+        mask = network_mask(attention_mask, tokens.shape, past)
+        positions = checked_position_ids(position_ids, tokens.shape)
+        if mask is not None and mask.dim() == 4:
+            mask = structured_attention_bias(self, mask)
+        elif mask is not None and bool(mask.all()):
+            mask = None
+        hidden = call_backbone(
+            self.model,
+            cache,
+            input_ids=tokens,
+            attention_mask=mask,
+            position_ids=positions,
+        ).last_hidden_state
+        return NetworkOutput(logits=self.lm_head(hidden))

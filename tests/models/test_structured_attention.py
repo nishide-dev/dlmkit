@@ -1084,19 +1084,23 @@ def test_every_built_in_declares_its_intended_set() -> None:
     assert _capabilities_of(GaussianDiffusion(CosineGaussianSchedule()), "corrupt") == (
         "positionwise_time",
     )
-    # Only the DDiT without time conditioning declares the cache of a clean
-    # prefix; the ports declare the three others.
+    # The cache of a clean prefix: the DDiT without time conditioning, and the
+    # Nemotron-Labs-Diffusion and unshifted Dream ports (their small
+    # configurations use the rotary embeddings "yarn" and "default"); LLaDA
+    # declares the three others.
     assert _capabilities_of(_ddit(), "forward") == NETWORK_CAPABILITIES
     layout = ("attention_structure", "position_ids", "positionwise_time")
     structure_and_positions = ("attention_structure", "position_ids")
     assert _capabilities_of(_ddit(True), "forward") == structure_and_positions
     assert _capabilities_of(_transformer(), "forward") == structure_and_positions
-    assert _capabilities_of(_nemotron(), "forward") == layout
+    assert _capabilities_of(_nemotron(), "forward") == NETWORK_CAPABILITIES
+    assert "forward" in vars(NemotronDiffusionModel)
+    assert isinstance(vars(NemotronDiffusionModel)["capabilities"], property)
     assert "forward" in vars(LLaDAModel)
     assert vars(LLaDAModel)["capabilities"] == layout
     assert "forward" in vars(DreamModel)
     assert isinstance(vars(DreamModel)["capabilities"], property)
-    assert _capabilities_of(_dream_network(), "forward") == layout
+    assert _capabilities_of(_dream_network(), "forward") == NETWORK_CAPABILITIES
     assert _capabilities_of(_dream_network(shift_logits=True), "forward") == (
         "positionwise_time",
     )
@@ -1213,3 +1217,123 @@ def test_a_number_given_as_a_tensor_time_reproduces_the_number_time_output(
     assert out.dtype == torch.float32 and out.shape == (B, L, V)
     assert out.double().sum().item() == total
     assert out[1, 5, :4].tolist() == entries
+
+
+# --- padding under eager attention -----------------------------------------------
+
+
+def _eager_and_sdpa(
+    name: str, side: str, dtype: torch.dtype
+) -> tuple[Tensor, Tensor, Tensor]:
+    """The logits of the same network under SDPA and under eager attention for
+    a batch with one padded row (``side``: where its padding is), and the
+    validity mask."""
+    from tests.models.test_prefix_cache_ports import _network
+
+    port, shift = {
+        "dream_shifted": ("dream", True),
+        "dream": ("dream", False),
+        "nemotron": ("nemotron", False),
+    }[name]
+    valid = torch.ones(B, L, dtype=torch.bool)
+    if side == "left":
+        valid[0, :3] = False
+    else:
+        valid[0, -3:] = False
+    tokens = _tokens()
+    outputs = []
+    for attention in ("sdpa", "eager"):
+        network = _network(port, shift=shift, attention=attention, dtype=dtype)
+        with torch.no_grad():
+            outputs.append(network(input_ids=tokens, attention_mask=valid).logits)
+    return outputs[0], outputs[1], valid
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64], ids=str)
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("name", ["dream_shifted", "dream", "nemotron"])
+def test_padding_under_eager_attention_agrees_with_sdpa(
+    name: str, side: str, dtype: torch.dtype
+) -> None:
+    """Eager attention adds a mask to the scores, so a padding mask must reach
+    it as an additive bias, not as booleans (which would add 1 and 0 and hide
+    no key)."""
+    sdpa, eager, valid = _eager_and_sdpa(name, side, dtype)
+    # transformers' eager attention takes its softmax in float32 also for a
+    # float64 network, so the two agree to float32's tolerance.
+    torch.testing.assert_close(eager[valid].float(), sdpa[valid].float())
+    assert bool(eager.isfinite().all())
+
+
+class _MaskSeen:
+    """Records the ``attention_mask`` that reaches the backbone."""
+
+    def __init__(self, backbone: torch.nn.Module) -> None:
+        self.masks: list[Any] = []
+        backbone.register_forward_pre_hook(self._hook, with_kwargs=True)
+
+    def _hook(self, module: torch.nn.Module, args: Any, kwargs: Any) -> None:
+        self.masks.append(kwargs.get("attention_mask"))
+
+
+def test_dream_padding_reaches_sdpa_as_booleans_and_eager_as_a_bias() -> None:
+    """Under SDPA the padding mask stays the boolean mask of pairs of valid
+    positions that the publishers' routine passes (the exactness against
+    their outputs rests on it); without padding no mask is passed."""
+    from tests.models.test_prefix_cache_ports import _network
+
+    valid = torch.ones(B, L, dtype=torch.bool)
+    valid[0, :3] = False
+    pairs = (valid.unsqueeze(-1) & valid.unsqueeze(-2)).unsqueeze(1)
+    for attention in ("sdpa", "eager"):
+        network = _network("dream", shift=True, attention=attention)
+        seen = _MaskSeen(network.model)
+        with torch.no_grad():
+            network(input_ids=_tokens(), attention_mask=valid)
+            network(input_ids=_tokens(), attention_mask=torch.ones_like(valid))
+        mask, unpadded = seen.masks
+        assert unpadded is None
+        if attention == "sdpa":
+            assert mask.dtype == torch.bool and torch.equal(mask, pairs)
+        else:
+            # The pairs of valid positions, and each padded query's own key.
+            assert mask.dtype == torch.float32
+            assert torch.equal(mask == 0, pairs | torch.eye(L, dtype=torch.bool))
+
+
+def _shifted_dream_with_a_hole(attention: str, tokens: Tensor) -> Tensor:
+    from tests.models.test_prefix_cache_ports import _network
+
+    valid = torch.ones(B, L, dtype=torch.bool)
+    valid[0, 4] = False
+    network = _network("dream", shift=True, attention=attention)
+    with torch.no_grad():
+        return network(input_ids=tokens, attention_mask=valid).logits
+
+
+def test_a_hole_with_the_shift_agrees_but_after_the_hole() -> None:
+    """With ``shift_logits`` and an invalid position inside a row (position 4
+    of row 0), eager and SDPA attention agree at every valid position except
+    the one directly after the hole, whose output comes from the hole's
+    hidden state (excluded: see the next test)."""
+    tokens = _tokens()
+    sdpa = _shifted_dream_with_a_hole("sdpa", tokens)
+    eager = _shifted_dream_with_a_hole("eager", tokens)
+    compared = torch.ones(B, L, dtype=torch.bool)
+    compared[0, 4:6] = False
+    torch.testing.assert_close(eager[compared], sdpa[compared])
+
+
+def test_the_output_after_a_hole_depends_on_the_padded_token() -> None:
+    """Why the position after a hole is excluded: under SDPA its shifted
+    output changes when only the padded token changes, so it is no
+    prediction of anything; the other positions do not change."""
+    tokens = _tokens()
+    other = tokens.clone()
+    other[0, 4] = (tokens[0, 4] + 7) % MASK
+    first = _shifted_dream_with_a_hole("sdpa", tokens)
+    second = _shifted_dream_with_a_hole("sdpa", other)
+    assert float((first[0, 5] - second[0, 5]).abs().max()) > 1e-2
+    unaffected = torch.ones(B, L, dtype=torch.bool)
+    unaffected[0, 5] = False
+    assert torch.equal(first[unaffected], second[unaffected])

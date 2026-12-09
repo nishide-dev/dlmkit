@@ -354,29 +354,33 @@ def test_the_time_conditioned_networks_declare_structure_and_positions() -> None
         assert model.network.capabilities == ("attention_structure", "position_ids")
 
 
-# The ports declare the three capabilities of the layout, not the cache of a
-# clean prefix.
+# The ports declare the three capabilities of the layout; the Nemotron and
+# unshifted Dream ports also the cache of a clean prefix, under the rotary
+# embeddings of their small configurations ("yarn" and "default").
 LAYOUT = ("attention_structure", "position_ids", "positionwise_time")
+WITH_CACHE = (*LAYOUT, "prefix_cache")
 
 
-def test_the_nemotron_port_declares_all_three() -> None:
+def test_the_nemotron_port_declares_all_four() -> None:
     config = _with(nemotron_diffusion_config(network=_nemotron()), NeedsStructure())
     model = DiffusionLanguageModel(config)
-    assert model.network.capabilities == LAYOUT
+    assert model.network.capabilities == WITH_CACHE
     model.swap(objective=NeedsPositionwiseTime())
 
 
 @pytest.mark.parametrize(
-    "config",
+    ("config", "expected"),
     [
-        lambda: llada_config(network=_llada()),
-        lambda: dream_config(network=_dream(shift_logits=False)),
+        (lambda: llada_config(network=_llada()), LAYOUT),
+        (lambda: dream_config(network=_dream(shift_logits=False)), WITH_CACHE),
     ],
     ids=["llada", "dream_unshifted"],
 )
-def test_llada_and_unshifted_dream_declare_all_three(config: Any) -> None:
+def test_llada_and_unshifted_dream_declare_the_layout(
+    config: Any, expected: tuple[str, ...]
+) -> None:
     model = DiffusionLanguageModel(_with(config(), NeedsStructure()))
-    assert model.network.capabilities == LAYOUT
+    assert model.network.capabilities == expected
     model.swap(objective=NeedsPositionwiseTime())
 
 

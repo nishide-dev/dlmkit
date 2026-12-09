@@ -523,7 +523,7 @@ def test_a_time_conditioned_ddit_is_refused() -> None:
         )
 
 
-NON_DECLARING = ["transformer", "llada", "dream", "nemotron"]
+NON_DECLARING = ["transformer", "llada"]
 
 
 @pytest.mark.parametrize("name", NON_DECLARING)
