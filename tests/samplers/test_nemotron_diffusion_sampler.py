@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 import torch
 from doubles import Backbone, ComposedModel, TokenDenoiser
-from torch import Tensor
+from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import eos_end
@@ -284,6 +284,12 @@ def _canvas_case(name: str) -> dict[str, Any]:
         return {"prompt_ids": ids, "prompt_mask": fixed}
     if name == "no_prompt":
         return {"batch_size": 2, "seq_len": length}
+    if name == "empty_prefix":
+        # Six positions to generate: a whole number of blocks of 3.
+        return {"prompt_ids": torch.zeros(2, 0, dtype=torch.long), "seq_len": 6}
+    if name == "empty_prompt_mask":
+        ids = torch.full((2, 6), 5)
+        return {"prompt_ids": ids, "prompt_mask": torch.zeros(2, 6, dtype=torch.bool)}
     assert name == "blocks_do_not_divide"
     return {"prompt_ids": PROMPTS, "seq_len": 4 + 7}
 
@@ -293,6 +299,8 @@ CANVASES = {
     "unequal_prompts": (ValueError, "same length"),
     "not_a_prefix": (ValueError, "prefix"),
     "no_prompt": (ValueError, "prompt"),
+    "empty_prefix": (ValueError, "empty"),
+    "empty_prompt_mask": (ValueError, "empty"),
     "blocks_do_not_divide": (ValueError, "block_length"),
 }
 
@@ -347,16 +355,48 @@ def _without_structure() -> Any:
     )
 
 
+class _StructureOnly(TokenDenoiser):
+    """A network that declares structured attention but not position ids."""
+
+    capabilities = ("attention_structure",)
+
+    def forward(self, state: DiffusionState) -> Tensor:
+        return super().forward(state)
+
+
+class _WithNetwork(ComposedModel):
+    """The stand-in model, with its network under the composed model's
+    name."""
+
+    @property
+    def network(self) -> nn.Module:
+        return self.denoiser
+
+
+def _without_position_ids() -> Any:
+    return _WithNetwork(
+        MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK),
+        _StructureOnly(Backbone(hidden_size=8), VOCAB),
+        SoftmaxParameterization(),
+        MDLMObjective(),
+    )
+
+
 MODELS = {
     "a_parameterization_without_logits": (
         _without_logits,
         IncompatibleComponentsError,
         "logits",
     ),
-    "a_network_without_structures": (
+    "a_model_without_a_network_that_declares_structures": (
         _without_structure,
         IncompatibleComponentsError,
         "attention_structure",
+    ),
+    "a_network_with_structures_without_position_ids": (
+        _without_position_ids,
+        IncompatibleComponentsError,
+        "a network with position_ids",
     ),
 }
 

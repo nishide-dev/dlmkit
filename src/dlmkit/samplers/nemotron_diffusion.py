@@ -60,8 +60,8 @@ def _prompt_length(canvas: Canvas) -> int:
     row.
 
     Raises:
-        ValueError: Without a prompt, or for a prompt that is not a prefix
-            of one length.
+        ValueError: Without a prompt, for an empty one, or for a prompt that
+            is not a prefix of one length.
     """
     if canvas.prompt_mask is None:
         raise ValueError(
@@ -76,6 +76,12 @@ def _prompt_length(canvas: Canvas) -> int:
             f"row (it takes no padding), but the rows fix {lengths.tolist()} positions"
         )
     length = int(lengths[0])
+    if length == 0:
+        raise ValueError(
+            "NemotronDiffusionSampler needs a prompt of at least one token, but "
+            "the prompt is empty: its first call predicts the first generated "
+            "token from the prompt's last position"
+        )
     positions = torch.arange(canvas.seq_len, device=fixed.device)[None, :]
     if not torch.equal(fixed, (positions < length).expand_as(fixed)):
         raise ValueError(
@@ -327,9 +333,9 @@ class NemotronDiffusionSampler(Sampler):
         positions after it are a whole number of blocks.
 
         Raises:
-            ValueError: Without a prompt, for a prompt that is not a prefix
-                of one length, for positions that are not a whole number of
-                blocks, or as :meth:`Sampler.check_canvas`.
+            ValueError: Without a prompt, for an empty prompt, for one that
+                is not a prefix of one length, for positions that are not a
+                whole number of blocks, or as :meth:`Sampler.check_canvas`.
             IncompatibleComponentsError: As :meth:`Sampler.check_canvas`.
         """
         super().check_canvas(model, canvas)
