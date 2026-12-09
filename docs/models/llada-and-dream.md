@@ -102,6 +102,12 @@ batch = torch.randint(0, 126336, (2, 64), device="cuda")  # below the mask id
 lora(input_ids=batch).loss.backward()
 ```
 
+## The cache of a clean prefix
+
+Status: implemented (unreleased) for Dream without `shift_logits`; not yet for LLaDA.
+
+The Dream port declares `"prefix_cache"` when `config.shift_logits` is off and the rotary embedding is `"default"` (the published one) or `"yarn"`, so `model.predict(state, cache=..., commit_until=...)` and `BlockDiffusionSampler(use_cache=True)` take it ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Its call takes `cache`, a `DynamicCache` holding `p` positions, with a `[B, 1, q, p + q]` boolean mask (made the same additive bias as a square one; SDPA and eager attention only) or a `[B, p + q]` padding mask; the positions default to `p .. p + q − 1`. The port passes the cache to `Qwen2Model` under the keyword that its `forward` names (`cache` from transformers 5.24.0, `past_key_values` before). The published configuration shifts its output (`shift_logits`): the output at the first position after the cache would then be the network's output at the cached position before it, so the shifting port does not declare the cache, and a call with one raises `ValueError`; so does a call under another rotary embedding, or with a cache of `p > 0` whose number of layers is not `num_hidden_layers`. The published weights were not trained without the shift, so a model that uses the cache needs weights trained for it; the tests use small random networks ([Validation](../validation.md#the-cache-of-a-clean-prefix)).
+
 ## Generation
 
 Two samplers reproduce the publishers' generation routines (`dlmkit.samplers.llada` and `dlmkit.samplers.dream`; the step formulas are in `dlmkit.functional.remasking`). Both have a loop form and a step form (`LLaDAScheduler`, `DreamScheduler`), and the results under the generic loop match bit for bit. Every random number is drawn from the generator passed in (the publishers' routines draw from torch's global generator, but drawing in the same order from a generator with the same seed gives the same random numbers).
