@@ -42,7 +42,7 @@ The samplers' formulas call pure functions of `dlmkit.functional`, and the sampl
 | `GaussianODESampler` | `gaussian_ode` | Gaussian (a schedule with a derivative) | `x0` | `time_grid`, `method` (`"euler"` / `"heun"`) |
 | `ELFSampler` | `elf` | Gaussian (`LinearGaussianSchedule`) | `x0` | `num_steps`, `gamma`, `guidance_scale` |
 | `LLaDASampler` | `llada` | Absorbing | `logits` | `num_steps`, `block_length`, `temperature`, `remasking`, `cfg_scale` (["Generation"](../models/llada-and-dream.md#generation)) |
-| `BlockDiffusionSampler` | `block_diffusion` | Absorbing; a network with `attention_structure`, `position_ids`, `positionwise_time` | `log_probs` | `block_size`, `reveal` (`"first_hitting"` / `"ancestral"`), `time_grid` (ancestral), `top_p`, `sampling_dtype` (["Block diffusion (BD3-LMs)"](block-diffusion.md)) |
+| `BlockDiffusionSampler` | `block_diffusion` | Absorbing; a network with `attention_structure`, `position_ids`, `positionwise_time` | `log_probs` | `block_size`, `reveal` (`"first_hitting"` / `"ancestral"`), `time_grid` (ancestral), `top_p`, `sampling_dtype`, `use_cache` (an exact cache of the clean prefix, off by default; it also needs a network with `prefix_cache` and a parameterization that guarantees `positionwise`) (["Block diffusion (BD3-LMs)"](block-diffusion.md)) |
 | `DreamSampler` | `dream` | Absorbing | `logits` | `num_steps`, `eps`, `algorithm`, `temperature`, `top_p`, `top_k`, `algorithm_temperature` (["Generation"](../models/llada-and-dream.md#generation)) |
 
 `ConfidenceUnmaskingSampler` spreads the reveals as evenly as possible over its `num_steps` steps, and steps that would reveal nothing are skipped, so `nfe == min(num_steps, n)` for `n` positions to generate.
