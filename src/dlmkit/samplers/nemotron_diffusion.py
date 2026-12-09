@@ -1,6 +1,6 @@
 """The sampler for the generation routine that Nemotron-Labs-Diffusion's
 publisher describes (its ``generate``, block decoding with a causal seed),
-without the cache of a clean prefix."""
+with an optional exact cache of the clean prefix."""
 
 import math
 import operator
@@ -9,11 +9,13 @@ from typing import SupportsIndex, cast
 
 import torch
 from torch import Tensor
+from transformers import DynamicCache
 
 from dlmkit._validation import positive_int
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional._stopping import eos_end, eos_ids
 from dlmkit.functional.remasking import llada_step, transfer_counts, writable_positions
-from dlmkit.protocols import HasMaskingSchedule
+from dlmkit.protocols import HasMaskingSchedule, declared_guarantees
 from dlmkit.registry import register
 from dlmkit.samplers._published_common import nonnegative
 from dlmkit.samplers.base import (
@@ -26,9 +28,12 @@ from dlmkit.samplers.base import (
     _pad_after,
     predicted,
 )
+from dlmkit.samplers.block_diffusion import _PredictsWithCache
 from dlmkit.samplers.llada import _masked_time
 from dlmkit.samplers.steps import StepScheduler, _masks_before
 from dlmkit.types import DiffusionState
+
+_REQUIRED_NETWORK = ("attention_structure", "position_ids")
 
 
 def _threshold_option(threshold: object) -> float | None:
@@ -145,7 +150,8 @@ def _seed(
 class NemotronDiffusionSampler(Sampler):
     """Block decoding with a causal seed, as the generation routine
     ``generate`` of Nemotron-Labs-Diffusion's publisher does it
-    (``causal_context=True``), without the cache of a clean prefix.
+    (``causal_context=True``), with an optional exact cache of the clean
+    prefix.
 
     The canvas is a prompt of ``P`` positions, the same in every row (a
     prefix; no padding), followed by blocks of ``block_length`` positions
@@ -188,6 +194,30 @@ class NemotronDiffusionSampler(Sampler):
     is the schedule's time at the masked fraction of the positions to
     generate (as for ``LLaDASampler``); the other calls are at time 0. The
     published network does not read the time.
+
+    With ``use_cache=True``, each call has the same state and passes a
+    transformers ``DynamicCache``, created for the run and dropped at its
+    end, to ``model.predict(state, cache=..., commit_until=...)``: the
+    prompt call keeps the prompt's keys and values (``commit_until = P``); a
+    block call computes only its block and keeps nothing (no
+    ``commit_until``); the causal call after a block computes that block and
+    keeps it (``commit_until = hi``), so every position kept is one that no
+    later call changes. A cached prediction holds only the positions after
+    the cache's length before the call, and the sampler reads the block and
+    the last position from there. The causal calls cannot be folded into the
+    next block's first call (that call's input already holds the seed they
+    give), so the run follows the same call plan as the run without the
+    cache as far as both run; with the end-of-sequence rule, the two runs
+    are not guaranteed to stop on the same call, because rounding
+    differences can change a sampled EOS. The prediction of each call is,
+    within rounding, the uncached prediction of the same state (the model's
+    ``predict`` gives the conditions); the tokens of a cached and an
+    uncached run are not promised to be equal, since a small numerical
+    difference can change a discrete choice. The model's network must
+    declare ``"prefix_cache"`` (the port does under the published rotary
+    embedding) and its parameterization guarantee ``"positionwise"``
+    (``SoftmaxParameterization`` does); both are checked when sampling
+    starts, before any draw or call.
 
     Every draw comes from ``generator``, in the routine's order: the seed of
     the prompt call, then for each block call the Gumbel uniforms
@@ -264,19 +294,18 @@ class NemotronDiffusionSampler(Sampler):
             rule. Kept as an ``int``, or a list for a sequence.
         pad_token_id: The id written after each row's end in the output;
             required with ``eos_token_id`` (it may be an EOS id).
-        use_cache: Must be ``False``: the cache of a clean prefix is not
-            available for this sampler yet.
+        use_cache: Cache the clean prefix's keys and values between calls
+            (see above).
 
     Raises:
         TypeError: For an argument of the wrong type.
         ValueError: For an argument out of range, or ``eos_token_id``
             without ``pad_token_id``.
-        NotImplementedError: With ``use_cache=True``.
     """
 
     requires = (HasMaskingSchedule,)
     requires_prediction = ("logits",)
-    requires_network = ("attention_structure", "position_ids")
+    requires_network = _REQUIRED_NETWORK
     supports_prompt = True
     supports_padding = False
 
@@ -307,26 +336,36 @@ class NemotronDiffusionSampler(Sampler):
             )
         if not isinstance(use_cache, bool):
             raise TypeError(f"use_cache must be a bool, got {use_cache!r}")
-        if use_cache:
-            raise NotImplementedError(
-                "NemotronDiffusionSampler(use_cache=True) is not available yet: "
-                "this version computes every call without the cache of a clean "
-                "prefix; use use_cache=False"
-            )
         self.use_cache = use_cache
+        if use_cache:
+            self.requires_network = (*_REQUIRED_NETWORK, "prefix_cache")
         self.variable_length = self.eos_token_id is not None
 
     def check(self, model: SamplingModel) -> None:
-        """The declarations (:meth:`Sampler.check`), then, with
-        ``eos_token_id``, that neither an EOS id nor ``pad_token_id`` is the
-        model's mask token.
+        """The declarations (:meth:`Sampler.check`; with ``use_cache``, the
+        network must also declare ``"prefix_cache"``), then, with
+        ``use_cache``, that the parameterization guarantees
+        ``"positionwise"``, then, with ``eos_token_id``, that neither an EOS
+        id nor ``pad_token_id`` is the model's mask token.
 
         Raises:
             IncompatibleComponentsError: If the model's components do not
-                provide what this sampler requires.
+                provide what this sampler requires (with the cache, a
+                parameterization that does not declare ``positionwise`` in
+                ``guarantees`` included).
             ValueError: If an EOS id or ``pad_token_id`` is the mask token.
         """
         super().check(model)
+        if self.use_cache and "positionwise" not in declared_guarantees(
+            model.parameterization
+        ):
+            raise IncompatibleComponentsError(
+                f"{type(self).__name__}(use_cache=True) passes the parameterization "
+                "only the positions after the cache, so it requires a "
+                "parameterization that guarantees positionwise, but "
+                f"{type(model.parameterization).__name__} does not (a class that "
+                "overrides forward declares it again on itself)"
+            )
         if self.eos_token_id is not None:
             _check_end_of_sequence(self, model)
 
@@ -397,15 +436,38 @@ class NemotronDiffusionSampler(Sampler):
         ended, _ = self._row_ends(x, free, mask)
         return bool(ended.all())
 
+    @staticmethod
+    def _logits(
+        model: SamplingModel,
+        state: DiffusionState,
+        cache: DynamicCache | None,
+        commit_until: int | None,
+    ) -> Tensor:
+        """The logits of ``model.predict(state)``; with a cache, of the call
+        that reads it and keeps the positions before ``commit_until`` (none
+        more for ``None``)."""
+        if cache is None:
+            return predicted(model.predict(state), "logits")
+        predicts = cast(_PredictsWithCache, model)
+        if commit_until is None:
+            prediction = predicts.predict(state, cache=cache)
+        else:
+            prediction = predicts.predict(state, cache=cache, commit_until=commit_until)
+        return predicted(prediction, "logits")
+
     def _causal_seed(
         self,
         model: SamplingModel,
         x: Tensor,
         length: int,
         generator: torch.Generator | None,
+        cache: DynamicCache | None,
+        start: int,
     ) -> Tensor:
         """The causal call on ``x[:, :length]`` and the seed of the position
-        ``length`` from its last output."""
+        ``length`` from its last output. With a cache, which holds the
+        positions before ``start``, the call also keeps those up to
+        ``length``; without, ``start`` is 0."""
         batch, device = x.shape[0], x.device
         state = DiffusionState(
             x=x[:, :length],
@@ -413,8 +475,8 @@ class NemotronDiffusionSampler(Sampler):
             attention_structure=_causal(length, device),
             position_ids=torch.arange(length, device=device)[None],
         )
-        logits = predicted(model.predict(state), "logits")
-        last = _read(logits, 0, length - 1, length)[:, 0]
+        logits = self._logits(model, state, cache, length)
+        last = _read(logits, start, length - 1, length)[:, 0]
         return _seed(last, self.temperature, generator)
 
     def _loop(
@@ -432,14 +494,20 @@ class NemotronDiffusionSampler(Sampler):
         size = self.block_length
         num_blocks = (x.shape[1] - prompt) // size
         nfe = 0
+        # With the cache, ``kept`` is the number of positions it holds (the
+        # start of each cached prediction); without, it stays 0.
+        cache = DynamicCache() if self.use_cache else None
+        kept = 0
         for b in range(num_blocks):
             lo = prompt + b * size
             hi = lo + size
             # The seed of the block: from the prompt call, or from the causal
             # call over the blocks before it. Its position holds the mask
             # token until now.
-            seed = self._causal_seed(model, x, lo, generator)
+            seed = self._causal_seed(model, x, lo, generator, cache, kept)
             nfe += 1
+            if cache is not None:
+                kept = lo
             x = x.clone()
             x[:, lo] = seed
             if self._ended(x, free, mask):
@@ -456,11 +524,11 @@ class NemotronDiffusionSampler(Sampler):
                     attention_structure=_block_structure(lo, hi, x.device),
                     position_ids=torch.arange(hi, device=x.device)[None],
                 )
-                logits = predicted(model.predict(state), "logits")
+                logits = self._logits(model, state, cache, None)
                 nfe += 1
                 count = counts[:, step] if self.threshold is None else masked.sum(-1)
                 revealed = llada_step(
-                    _read(logits, 0, lo, hi),
+                    _read(logits, kept, lo, hi),
                     block,
                     count,
                     torch.zeros_like(masked),

@@ -518,11 +518,6 @@ def test_logits_declared_but_not_returned_fail_at_the_first_call_before_a_draw(
             TypeError,
             "use_cache",
         ),
-        (
-            lambda: NemotronDiffusionSampler(2, use_cache=True),
-            NotImplementedError,
-            "use_cache",
-        ),
     ],
 )
 def test_the_constructor_checks_its_arguments(
