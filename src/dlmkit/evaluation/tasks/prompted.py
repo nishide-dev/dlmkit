@@ -53,9 +53,11 @@ class PromptedTask(GenerationTask):
     prompt added (``add_generation_prompt=True``), followed by ``prefill``,
     encoded without adding special tokens (the template writes them). The
     answer is ``tokenizer.decode`` of the free positions with
-    ``skip_special_tokens=False``. A subclass gives :meth:`examples` (each
-    with a ``"question"``), :meth:`score_answer` and its own
-    :meth:`config` entries.
+    ``skip_special_tokens=False``; with a sampler whose rows end at
+    different lengths (``lengths`` passed to :meth:`score`), of the free
+    positions up to the row's end (its EOS included). A subclass gives
+    :meth:`examples` (each with a ``"question"``), :meth:`score_answer` and
+    its own :meth:`config` entries.
     """
 
     def __init__(
@@ -104,11 +106,14 @@ class PromptedTask(GenerationTask):
         mask[: len(prompt)] = True
         return GenerationRequest(seq_len=length, prompt_ids=ids, prompt_mask=mask)
 
-    def answer_text(self, tokens: Tensor) -> str:
+    def answer_text(self, tokens: Tensor, length: int | None = None) -> str:
         """The text of one generated sequence's free positions (its last
-        ``gen_length`` tokens)."""
+        ``gen_length`` tokens), up to ``length`` (the sequence's end, in its
+        own coordinates) when given."""
+        start = tokens.shape[-1] - self.gen_length
+        end = tokens.shape[-1] if length is None else int(length)
         return self.tokenizer.decode(
-            tokens[-self.gen_length :].tolist(), skip_special_tokens=False
+            tokens[start:end].tolist(), skip_special_tokens=False
         )
 
     @abstractmethod
@@ -116,12 +121,22 @@ class PromptedTask(GenerationTask):
         """The per-example metrics of one decoded answer."""
 
     def score(
-        self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
+        self,
+        examples: Sequence[Mapping[str, Any]],
+        tokens: Tensor,
+        *,
+        lengths: Tensor | None = None,
     ) -> TaskScores:
+        """Score the answers: the free positions of each row, up to its end
+        ``lengths[i]`` when given (see
+        :meth:`dlmkit.evaluation.GenerationTask.score`)."""
+        ends: list[int | None] = (
+            [None] * len(examples) if lengths is None else lengths.tolist()
+        )
         return TaskScores(
             per_example=[
-                self.score_answer(example, self.answer_text(sequence))
-                for example, sequence in zip(examples, tokens, strict=True)
+                self.score_answer(example, self.answer_text(sequence, end))
+                for example, sequence, end in zip(examples, tokens, ends, strict=True)
             ]
         )
 

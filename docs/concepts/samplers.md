@@ -20,7 +20,7 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 - `generator`: every random number is drawn from it. With `None`, they are drawn from torch's default generator of the sampling device.
 - `device`: the sampling device. If omitted, the model's `device` (if there is none, the device of the first parameter; if there is none either, the CPU). The generator must belong to this device. Devices are compared by type and index (CUDA without an index is treated as the current CUDA device, and other types without an index as index 0; a generator on `cuda:0` cannot sample on `cuda:1`). Every random number is drawn on this device, so a generator on another device raises `ValueError` before the model is called (torch would fail where the first random number is drawn, which can be after the model has been called).
 - Length: if the model's network has a maximum length in its configuration (`max_position_embeddings`, ELF), a longer canvas raises `ValueError` before any random number is drawn and before the model is called. For a model without a maximum, no maximum is imposed. Continuous states are held in the dtype the process's prior draws in (float32 by default), and the network reads them cast to its parameters' dtype (["Dtypes"](rules.md#dtypes)).
-- The return value is a `SamplerOutput` (a transformers `ModelOutput`): `tokens` (`[B, L]`; the prompt's tokens at prompt positions), `nfe` (the number of model calls), and for continuous methods `final_state` (the state passed to the representation's `decode` or `unembed`, `[B, L, D]`; `None` for discrete methods).
+- The return value is a `SamplerOutput` (a transformers `ModelOutput`): `tokens` (`[B, L]`; the prompt's tokens at prompt positions), `nfe` (the number of model calls), for continuous methods `final_state` (the state passed to the representation's `decode` or `unembed`, `[B, L, D]`; `None` for discrete methods), `num_masked` (the masks left at generated positions, for the samplers that can leave some; `None` otherwise) and `lengths` (where each row ends, for a sampler with an end-of-sequence rule; `None` otherwise, every row having the full width; ["Variable-length output"](#variable-length-output) below). A `None` field is left out of `to_tuple()` and of integer indexing, as for every `ModelOutput`; `lengths` is the last field, so the indices of the others do not depend on it. These fields are a documented contract that the built-in samplers are written to keep; it is not checked at run time.
 - A call checks, in order, the arguments, the generator, the combination of components (`check(model)`) and the canvas (`check_canvas(model, canvas)`), and then runs the loop inside `sampling_mode` (evaluation mode, no gradients; at the end each module's mode is restored). If the combination does not fit, `IncompatibleComponentsError` is raised before the model is called. A sampler declares what it requires in the same form as an objective (`requires`, `requires_representation`, `requires_prediction`, and the capabilities `requires_network` and `requires_process` of [Attention structure, position ids and a time per position](attention-structure.md)). Checks that the declarations cannot express are added by overriding `check` for checks about the model, or `check_canvas` for checks about the canvas (both call the base's version first).
 - `check_canvas(model, canvas)` is the public entry point of the pre-sampling check: it verifies, without drawing random numbers or calling the model, that the sampler can fill the canvas. The base checks the network's maximum length, and the prompt and padding (that the sampler declares `supports_prompt`, that fixed tokens are not the mask and are within the vocabulary, and that only `fixed_by_position` samplers accept padding that holds the mask token). Confidence unmasking adds that the number of free positions per row is equal, and `LLaDASampler` adds to that that the blocks and steps divide evenly. `sample()` calls it, and the evaluation runner calls it for every batch before the first sample ([Running and records](evaluation/index.md#running-and-records)). So a mismatch in a later batch also fails before anything is generated.
 - A model object that is being trained, or that another call is sampling, must not be sampled from another thread. The modes that `sampling_mode` switches are attributes of the model's modules, shared between threads: during sampling the model is in evaluation mode as seen from other threads too, and at the end it returns to the modes it had at the start (training would proceed without dropout, and the restore could overwrite modes that another call changed in the meantime). DLMKit takes no lock.
@@ -70,7 +70,7 @@ Prompts are accepted by the absorbing-diffusion samplers (`MaskedAncestralSample
 - Prompt tokens must not be the mask token, and must be within the range of `vocab_size` if the network has it (both raise `ValueError` before the model is called).
 - With a model of exact predictions (per position, the distribution conditioned on the visible positions), the generated positions follow the distribution conditioned on the prompt (`tests/samplers/test_prompt.py` checks this on a small correlated distribution).
 
-A blockwise semi-autoregressive canvas and classifier-free guidance are available only in `LLaDASampler`, which reproduces LLaDA's routine ([Generation](../models/llada-and-dream.md#generation)). Early stopping at EOS is out of scope.
+A blockwise semi-autoregressive canvas and classifier-free guidance are available only in `LLaDASampler`, which reproduces LLaDA's routine ([Generation](../models/llada-and-dream.md#generation)). Ending rows at EOS is described in ["Variable-length output"](#variable-length-output) below: the output contract and the generic loop support it, but no built-in sampler stops early yet.
 
 ## Padding
 
@@ -84,6 +84,59 @@ A batch of prompts of different lengths (chat questions, for example) is left-pa
 - The generic loop follows the scheduler's `supports_padding` if it has one; if not, it accepts padding with a scheduler that declares `supports_prompt` (fixing the padding and passing the mask to the model is done by the loop itself). The generic loop passes the mask to the scheduler's `model_state` if it takes the keyword `attention_mask`, and otherwise puts it into the returned state. In the latter case, if the returned state's batch and length do not match the mask (a scheduler that changes the state's shape), it raises `ValueError`. A scheduler that changes the state's shape must take `attention_mask` and put it into the state itself.
 - When the padding token has the same id as the diffusion's mask token: `LLaDASampler` and `DreamSampler` (and their step forms) tell fixed positions from positions to generate by position, not by token (`fixed_by_position = True`; the update functions write only the positions that are "to generate and currently masked"). So they neither generate nor count such padding. The other built-in samplers recognise the positions to generate by the mask token, so they would generate such padding. They reject a call whose padding holds the mask token with `ValueError` (a limitation of the padding contract; padding with another token works). A call whose prompt (fixed positions that are not padding) holds the mask token is rejected by every sampler.
 - Confidence unmasking and LLaDA require the number of positions to generate to be the same in every row. Left-padding and generating the same number satisfies this.
+
+## Variable-length output
+
+Status: output contract, generic loop, evaluation and bridges implemented (unreleased); no built-in sampler sets the end-of-sequence rule yet, so no built-in sampler stops early or returns `lengths`
+
+The output keeps the canvas's fixed width `[B, L]`, and a sampler with an end-of-sequence rule says where each row ends in `SamplerOutput.lengths` (`[B]` long). Row `b`'s output is `tokens[b, :lengths[b]]`, prompt included; it ends one past its first EOS (the EOS is part of the output, as in transformers' `sequences`), or at `L` for a row that did not end. The positions from `lengths[b]` on hold the sampler's `pad_token_id`; the lengths, not the padding, tell where a row ends. The width is not cut, because the evaluation runner and the tasks read rows in the canvas's coordinates (the prompt's positions, the runner's padding).
+
+The rule (`dlmkit.functional.eos_end(tokens, committed, free, eos_token_id) -> (ended, lengths)`): a row ends at the first of its generated positions (`free`) that is committed (its token does not change for the rest of the run) and holds an id of `eos_token_id` (one id or a sequence of ids), provided every generated position before it is committed. EOS tokens of the prompt and of other fixed positions are not counted. Which positions are committed is the sampler's to say: for the built-in samplers of absorbing diffusion, which never change a token once it is not a mask, the generated positions that do not hold the mask token. A sampler whose tokens can change at every step (uniform diffusion, Gaussian, ELF) has no committed position before its last step; on a final output, every position is committed. The function is public so that the final output of a sampler without the rule (for example `LLaDASampler` or `DreamSampler`) can be cut the same way:
+
+```python
+import torch
+from dlmkit.functional import eos_end
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=16, hidden_size=32, num_layers=1, num_heads=2)
+)
+prompt = torch.tensor([[3, 4], [5, 6]])
+out = MaskedAncestralSampler(LinearTimeGrid(8)).sample(
+    model, prompt_ids=prompt, seq_len=10, generator=torch.Generator().manual_seed(0)
+)
+assert out.lengths is None  # no built-in sampler sets the rule yet
+
+# Cut the final output after each row's first EOS (here token 2) at a
+# generated position; a final token that is not a mask is committed.
+free = torch.ones_like(out.tokens, dtype=torch.bool)
+free[:, :2] = False
+committed = free & (out.tokens != model.process.mask_token_id)
+ended, lengths = eos_end(out.tokens, committed, free, eos_token_id=2)
+texts = [row[:end].tolist() for row, end in zip(out.tokens, lengths)]
+```
+
+What the contract says about the other fields:
+
+- `nfe` keeps its meaning (the model calls of the run, counted by the sampler; one call evaluates every row of the batch). With the rule it depends on the data: at most the planned number of calls.
+- `num_masked` counts the masks at the generated positions before each row's end, on the state before padding.
+- Rows that have ended are not frozen: until the loop exits they are computed, take part in the draws and change as in a run without the rule, and the positions after their end are overwritten in the output only. Whether to exit is decided without drawing a random number and without changing the state, so a run with the rule computes what the run without it computes up to the exit.
+- The loop exits once every row has ended at a check; otherwise every planned call is made (no block or step is skipped).
+
+`Sampler.variable_length` (a class attribute, `False` by default) declares that a sampler, as configured, ends rows and returns `lengths`; the evaluation runner reads it before generating. `StepSampler.variable_length` is True when its scheduler's `eos_token_id` is not `None`.
+
+The generic loop ([below](#the-step-form-protocol)) supports the rule through three optional members of a scheduler, with transformers' names: `eos_token_id`, `pad_token_id` and `row_ends(sample) -> (ended, lengths)` (`[B]` bool and `[B]` long, typically `eos_end` over the positions the scheduler will not change any more). There is no separate declaration on the scheduler: `eos_token_id` not `None` is the declaration. With it, the loop:
+
+- checks at the start of sampling, before any model call, that `row_ends` is callable and `pad_token_id` is given (`ValueError` otherwise), that neither `pad_token_id` nor any EOS id is the model's mask token (`ValueError`: padding would be indistinguishable from masks left in the output, and a mask is never committed; `pad_token_id` may be an EOS id), and that every row's generated positions come after its fixed positions (`ValueError` for a canvas with a fixed position after a generated one, as in fixed-position infilling: cutting at the end would drop it; a prefix prompt with left padding is taken);
+- calls `row_ends` after each step (once the prompt is put back) and leaves the loop when every row has ended; its result for the final state (after zero steps too, on the prior with the prompt) gives `lengths`;
+- for a scheduler with `remaining_masks`, counts `num_masked` itself: the mask tokens (the model's process's `mask_token_id`; `None` without one) at the generated positions before each row's end, on the state before padding;
+- returns as `tokens` a copy of the final tokens with `pad_token_id` from each row's end on. The running state is never padded.
+
+Without `eos_token_id` (or with `None`), the loop runs exactly as before: `lengths` is `None` and nothing else differs (`tests/samplers/test_output_lengths.py` checks the loop with small schedulers written in the test: early exit, padding of the output only, masks left after an EOS, several EOS ids, a padding id equal to an EOS id, rows that never end, a run of zero steps, and the refusals above).
+
+Not included: freezing ended rows, removing them from the batch, skipping a block's remaining steps, stopping inside a block by a method-specific criterion, transformers' `StoppingCriteria` at call time, and stop strings.
 
 ## Registration and the default sampler
 
@@ -182,7 +235,8 @@ The generic loop reads the following optional extensions if they are present. Th
 | `set_timesteps(..., generator=)` | Draws the times from the generator | `ELFScheduler` |
 | `set_timesteps(..., num_positions=)` | The steps depend on the number of positions to generate | `ConfidenceUnmaskingScheduler`, `LLaDAScheduler` |
 | `set_timesteps(..., fixed_positions=)` | Receives the fixed positions (prompt and padding, a `[B, L]` bool) and distinguishes by position | `LLaDAScheduler`, `DreamScheduler`, `BlockDiffusionScheduler` (plans its calls from them) |
-| `remaining_masks(sample)` | The number of masks left in the output (per row). The loop makes it the output's `num_masked` | `LLaDAScheduler`, `DreamScheduler` |
+| `remaining_masks(sample)` | The number of masks left in the output (per row). The loop makes it the output's `num_masked` (with the end-of-sequence rule, the loop counts the masks before each row's end itself) | `LLaDAScheduler`, `DreamScheduler` |
+| `eos_token_id`, `pad_token_id`, `row_ends(sample)` | The end-of-sequence rule ([Variable-length output](#variable-length-output)): with `eos_token_id` not `None`, the loop calls `row_ends` after each step, exits once every row has ended and pads the output after each row's end | None yet (the tests' schedulers) |
 | `model_state(sample, timestep, *, generator=None)` | The state to call the model with (default: `sample` and its time) | Confidence (the time is determined by the masked fraction of the state), ELF (renoises before the call, drawing random numbers, and adds the fields of `ELFState`), `BlockDiffusionScheduler` (returns the clean prefix and the current block with its structure, positions and per-position time, shorter than the canvas; with first hitting it draws the hitting time) |
 | `model_state_fields` | The fields of `DiffusionState` its `model_state` sets beyond the tokens and the time (read by the Diffusers bridge, which refuses `attention_structure` and `position_ids`) | `BlockDiffusionScheduler` |
 | `decode(sample)` | Turns the final state of a continuous method into tokens | The two Gaussian ones, ELF |
@@ -197,7 +251,8 @@ The generic loop reads the following optional extensions if they are present. Th
 2. drawing the prior (`[B, L]`, or `[B, L, D]` if there is a representation) with the generator and placing the prompt;
 3. at each time of `timesteps`, building the model's state, predicting with `model.predict` and passing the `prediction` field to `step`;
 4. after each step, placing the prompt's tokens again (the scheduler cannot change them);
-5. at the end, `decode` (if present; the prompt is placed again after it).
+5. with the end-of-sequence rule, after each step, `row_ends`, leaving the loop once every row has ended;
+6. at the end, `decode` (if present; the prompt is placed again after it), and with the rule, the output's `lengths` and its padding after each row's end.
 
 Before the model is called, it calls the scheduler's `check(model)`, and rejects with `IncompatibleComponentsError` a model whose parameterization does not produce the `prediction` field, and a prompt to a scheduler that does not declare `supports_prompt`. So that it can be queried like the samplers that own their loop, `StepSampler` has `supports_prompt` (which returns the scheduler's declaration as it is), `check(model)` (the scheduler's `check` and the check of the prediction field) and `check_canvas(model, canvas)` (the maximum length, the prompt and padding, the number of free positions when `set_timesteps` takes `num_positions`, and the scheduler's `check_canvas`). With these, the evaluation runner does the pre-sampling checks without distinguishing the two ([Running and records](evaluation/index.md#running-and-records)).
 

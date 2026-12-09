@@ -64,10 +64,19 @@ class SamplingModel(Protocol):
 class SamplerOutput(ModelOutput):
     """What a sampler returns.
 
+    The fields are a documented contract that the built-in samplers are
+    written to keep; it is not checked at run time (neither for them nor
+    for a user's sampler).
+
     Attributes:
         tokens: The sampled token ids, ``[B, L]`` long; the prompt's positions
-            hold the prompt.
-        nfe: The number of model calls (function evaluations).
+            hold the prompt. With ``lengths``, row ``b``'s output is
+            ``tokens[b, :lengths[b]]``, and the positions from ``lengths[b]``
+            on are not part of it: they hold the sampler's ``pad_token_id``.
+        nfe: The number of model calls (function evaluations) of this run,
+            counted by the sampler (one call evaluates every row of the
+            batch), or ``None``. With an end-of-sequence rule it depends on
+            the data: at most the planned number of calls.
         final_state: For a continuous method, the state that was turned into
             tokens (the input of the representation's ``decode`` or
             ``unembed``), ``[B, L, D]``; ``None`` for a discrete method.
@@ -75,13 +84,25 @@ class SamplerOutput(ModelOutput):
             (``LLaDASampler`` and ``DreamSampler``, as the published routines
             they reproduce), the number of mask tokens left at the generated
             positions of each sequence, ``[B]`` long; ``None`` for the
-            samplers that leave none.
+            samplers that leave none. With ``lengths``, only the generated
+            positions before each row's end are counted, on the state before
+            padding.
+        lengths: With an end-of-sequence rule, where each row ends, ``[B]``
+            long (exclusive, in the canvas's coordinates, prompt and padding
+            included): one past the row's first EOS (the EOS is part of the
+            output), or ``L`` for a row that did not end. ``None`` for a
+            sampler without the rule, or a run that does not set it; every
+            row then has the full width. Appended last, so that the indices
+            of the other fields are unchanged; as for every ``ModelOutput``,
+            a ``None`` field is left out of ``to_tuple()`` and of integer
+            indexing.
     """
 
     tokens: Tensor
     nfe: int | None = None
     final_state: Tensor | None = None
     num_masked: Tensor | None = None
+    lengths: Tensor | None = None
 
 
 @contextmanager
@@ -464,6 +485,87 @@ def check_padding(sampler: object, canvas: Canvas) -> None:
         )
 
 
+def check_end_of_sequence(owner: object, model: SamplingModel) -> None:
+    """Check the end-of-sequence settings of a sampler or a step form
+    (``eos_token_id`` and ``pad_token_id``), before any model call.
+
+    Nothing is checked when ``eos_token_id`` is ``None`` (no rule). With the
+    rule, ``pad_token_id`` is required: it fills the output after each
+    row's end, and the lengths, not the padding, tell where a row ends. When
+    the model's process has a mask token, neither the padding nor any EOS id
+    may be it: the padding would be indistinguishable from masks left in
+    the output, and a mask is never a committed token. The padding may be
+    an EOS id.
+
+    Raises:
+        TypeError: If an id is not an integer.
+        ValueError: If ``pad_token_id`` is missing, an id is negative, no EOS
+            id is given, or an id is the mask token.
+    """
+    from dlmkit.functional._stopping import eos_ids
+
+    eos = getattr(owner, "eos_token_id", None)
+    if eos is None:
+        return
+    name = type(owner).__name__
+    ids = eos_ids(eos)
+    pad = getattr(owner, "pad_token_id", None)
+    if pad is None:
+        raise ValueError(
+            f"{name} sets eos_token_id but no pad_token_id; the output is padded "
+            "after each row's end, so the end-of-sequence rule needs one"
+        )
+    if isinstance(pad, bool) or not isinstance(pad, SupportsIndex):
+        raise TypeError(f"{name}.pad_token_id must be a token id, got {pad!r}")
+    pad = operator.index(pad)
+    if pad < 0:
+        raise ValueError(f"{name}.pad_token_id must be non-negative, got {pad}")
+    mask = getattr(model.process, "mask_token_id", None)
+    if mask is None:
+        return
+    if pad == mask:
+        raise ValueError(
+            f"{name}.pad_token_id is the mask token {mask}: padding would be "
+            "indistinguishable from masks left in the output"
+        )
+    if mask in ids:
+        raise ValueError(
+            f"{name}.eos_token_id holds the mask token {mask}, which is never a "
+            "committed token"
+        )
+
+
+def check_prefix_canvas(owner: object, canvas: Canvas) -> None:
+    """Refuse, for a sampler with the end-of-sequence rule, a canvas with a
+    fixed position after a generated one in some row (fixed-position
+    infilling): the output is cut at each row's end, which would drop the
+    fixed positions after it. A prefix prompt (with left padding) is taken.
+
+    Raises:
+        ValueError: If some row has a fixed position after a generated one.
+    """
+    if canvas.prompt_mask is None:
+        return
+    free = ~canvas.prompt_mask
+    first = free.to(torch.uint8).argmax(-1, keepdim=True)
+    positions = torch.arange(canvas.seq_len, device=free.device)[None, :]
+    if bool((canvas.prompt_mask & (positions > first)).any()):
+        raise ValueError(
+            f"{type(owner).__name__} ends rows at EOS and cuts the output there, "
+            "so it takes only canvases whose generated positions all come after "
+            "the fixed ones (a prefix prompt); this canvas has a fixed position "
+            "after a generated one"
+        )
+
+
+def pad_after(tokens: Tensor, lengths: Tensor, pad_token_id: int) -> Tensor:
+    """A copy of ``tokens`` (``[B, L]``) with ``pad_token_id`` from each
+    row's end ``lengths`` (``[B]``) on."""
+    positions = torch.arange(tokens.shape[1], device=tokens.device)[None, :]
+    after = positions >= lengths.to(tokens.device)[:, None]
+    return tokens.masked_fill(after, pad_token_id)
+
+
 class Sampler(Component, ABC):
     """A generation algorithm, kept outside the model so that one trained model
     can be sampled by several of them. It owns its loop, and its state lives
@@ -498,6 +600,10 @@ class Sampler(Component, ABC):
             of absorbing diffusion do).
         supports_padding: Whether :meth:`sample` takes padding of the prompt
             (``attention_mask``); the built-in samplers that take a prompt do.
+        variable_length: Whether this sampler, as configured, ends rows at
+            an end-of-sequence rule and returns ``SamplerOutput.lengths``.
+            The evaluation runner reads it before generating, to refuse a
+            task that does not take lengths. No built-in sampler sets it yet.
 
     Samplers are registered components: :func:`dlmkit.registry.to_config`
     writes one as ``{"type": name, **arguments}``, and a model's
@@ -516,6 +622,7 @@ class Sampler(Component, ABC):
     requires_process: tuple[str, ...]
     supports_prompt: bool = False
     supports_padding: bool = False
+    variable_length: bool = False
 
     def check(self, model: SamplingModel) -> None:
         """Check that ``model`` can be sampled by this sampler: the protocols

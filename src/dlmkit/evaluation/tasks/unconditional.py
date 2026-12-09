@@ -49,6 +49,10 @@ class UnconditionalGeneration(GenerationTask):
     Per example: ``nll_sum`` and ``scored_tokens`` (with a scorer) and
     ``entropy``.
 
+    With a sampler whose rows end at different lengths, :meth:`score` takes
+    them (``lengths``): each row is read, for the entropy and the decoding,
+    only up to its end (its EOS included).
+
     Args:
         num_samples: The number of sequences.
         seq_len: The canvas length.
@@ -129,16 +133,32 @@ class UnconditionalGeneration(GenerationTask):
         return GenerationRequest(seq_len=self.seq_len)
 
     def score(
-        self, examples: Sequence[Mapping[str, Any]], tokens: Tensor
+        self,
+        examples: Sequence[Mapping[str, Any]],
+        tokens: Tensor,
+        *,
+        lengths: Tensor | None = None,
     ) -> TaskScores:
-        entropy = sequence_unigram_entropy(tokens.to(torch.int64)).tolist()
+        """Score the generated rows, each up to its end ``lengths[i]`` when
+        given (see :meth:`dlmkit.evaluation.GenerationTask.score`), or whole."""
+        if lengths is None:
+            outputs = list(tokens)
+            entropy = sequence_unigram_entropy(tokens.to(torch.int64)).tolist()
+        else:
+            outputs = [
+                row[: int(end)] for row, end in zip(tokens, lengths, strict=True)
+            ]
+            entropy = [
+                float(sequence_unigram_entropy(row[None].to(torch.int64))[0])
+                for row in outputs
+            ]
         rows: list[dict[str, float]] = [{"entropy": value} for value in entropy]
         if self.scorer is None or self.decode is None:
             return TaskScores(per_example=rows)
         from dlmkit.evaluation.metrics.perplexity import check_truncation
         from dlmkit.evaluation.metrics.scoring import score_texts
 
-        texts = [self.decode(row.tolist()) for row in tokens]
+        texts = [self.decode(row.tolist()) for row in outputs]
         scored = score_texts(
             self.scorer, texts, max_length=self.max_length, eos_targets=self.eos_targets
         )
