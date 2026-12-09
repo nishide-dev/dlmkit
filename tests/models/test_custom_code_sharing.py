@@ -241,6 +241,10 @@ try:
         from transformers import AutoModel
 
         model = AutoModel.from_pretrained(directory)
+    elif how == "auto_refused":
+        from transformers import AutoModel
+
+        model = AutoModel.from_pretrained(directory, trust_remote_code=False)
     elif how == "dlmkit":
         from dlmkit.models import DiffusionLanguageModel
 
@@ -313,15 +317,21 @@ def _environment(home: Path) -> dict[str, str]:
     return environment
 
 
-def _run(root: Path, script: str, *args: str | Path) -> dict[str, Any]:
+def _run(
+    root: Path, script: str, *args: str | Path, answer: str | None = None
+) -> dict[str, Any]:
     """Run ``script`` (a file in ``root / "scripts"``) in a fresh interpreter,
-    from an empty directory, with stdin closed (non-interactive), and return
-    the fields it reported, with its standard error as ``"stderr"``."""
+    from an empty directory, and return the fields it reported, with its
+    standard output and error as ``"stdout"`` and ``"stderr"``.
+
+    Without ``answer``, stdin is closed (a process that cannot be asked);
+    with it, ``answer`` is what stdin holds (a user typing it at a prompt)."""
     result = subprocess.run(
         [sys.executable, str(root / "scripts" / script), *map(str, args)],
         cwd=root / "cwd",
         env=_environment(root / "hf"),
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if answer is None else None,
+        input=answer,
         capture_output=True,
         text=True,
         check=False,
@@ -329,7 +339,11 @@ def _run(root: Path, script: str, *args: str | Path) -> dict[str, Any]:
     )
     lines = [line for line in result.stdout.splitlines() if line.startswith("RESULT ")]
     assert result.returncode == 0 and len(lines) == 1, result.stdout + result.stderr
-    return {**json.loads(lines[0].removeprefix("RESULT ")), "stderr": result.stderr}
+    return {
+        **json.loads(lines[0].removeprefix("RESULT ")),
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+    }
 
 
 @pytest.fixture(scope="module")
@@ -442,10 +456,64 @@ def test_importing_dlmkit_first_does_not_change_the_loading(saved: Path) -> None
     assert loaded["equal"] is True
 
 
-def test_without_trust_remote_code_a_non_interactive_process_refuses(
+PROMPT = "Do you wish to run the custom code? [y/N]"
+"""The end of transformers' question when ``trust_remote_code`` is omitted."""
+
+
+def test_an_omitted_trust_remote_code_asks_and_a_process_that_cannot_answer_refuses(
     saved: Path,
 ) -> None:
     loaded = _run(saved, "load.py", saved / "out" / "shared", "auto_untrusted")
+    assert PROMPT in loaded["stdout"]
+    assert loaded["ok"] is False
+    assert loaded["type"] == "ValueError"
+    assert "contains custom code which must be executed" in loaded["message"]
+    assert "trust_remote_code=True" in loaded["message"]
+
+
+def test_an_omitted_trust_remote_code_runs_the_code_once_the_prompt_is_approved(
+    saved: Path,
+) -> None:
+    loaded = _run(
+        saved,
+        "load.py",
+        saved / "out" / "shared",
+        "auto_untrusted",
+        "--compare",
+        saved / "out" / "shared-reference.safetensors",
+        answer="y\ny\n",
+    )
+    # transformers asks twice in one load (once for the configuration class,
+    # once for the model class), and both must be approved.
+    assert loaded["stdout"].count(PROMPT) == 2
+    assert loaded["ok"] is True
+    assert loaded["model"] == "SharedDLM"
+    assert loaded["model_module"].startswith("transformers_modules.")
+    assert loaded["equal"] is True
+
+
+def test_an_omitted_trust_remote_code_refuses_unless_every_prompt_is_approved(
+    saved: Path,
+) -> None:
+    loaded = _run(
+        saved, "load.py", saved / "out" / "shared", "auto_untrusted", answer="n\n"
+    )
+    assert loaded["stdout"].count(PROMPT) == 1
+    assert loaded["ok"] is False
+    assert loaded["type"] == "ValueError"
+    assert "contains custom code which must be executed" in loaded["message"]
+    # Approving the first question only: the second finds no answer.
+    loaded = _run(
+        saved, "load.py", saved / "out" / "shared", "auto_untrusted", answer="y\n"
+    )
+    assert loaded["stdout"].count(PROMPT) == 2
+    assert loaded["ok"] is False
+    assert loaded["type"] == "ValueError"
+
+
+def test_an_explicit_false_refuses_without_asking(saved: Path) -> None:
+    loaded = _run(saved, "load.py", saved / "out" / "shared", "auto_refused")
+    assert PROMPT not in loaded["stdout"]
     assert loaded["ok"] is False
     assert loaded["type"] == "ValueError"
     assert "contains custom code which must be executed" in loaded["message"]
