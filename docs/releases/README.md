@@ -7,6 +7,7 @@ The changes of each version are recorded in one file per version. The body of th
 | Version | Note |
 |---|---|
 | (unreleased) | [unreleased.md](unreleased.md) |
+| 0.2.7 | [v0.2.7.md](v0.2.7.md) |
 | 0.2.6 | [v0.2.6.md](v0.2.6.md) |
 | 0.2.5 | [v0.2.5.md](v0.2.5.md) |
 | 0.2.4 | [v0.2.4.md](v0.2.4.md) |
