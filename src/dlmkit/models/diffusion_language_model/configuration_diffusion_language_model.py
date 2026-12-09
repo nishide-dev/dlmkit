@@ -4,8 +4,9 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from transformers import AutoConfig, PreTrainedConfig
+from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-from dlmkit.registry import JSONValue, to_config
+from dlmkit.registry import _SHARING_HINT, JSONValue, to_config
 
 if TYPE_CHECKING:
     from dlmkit.objectives.base import Objective
@@ -31,6 +32,15 @@ def _model_config(value: object, name: str) -> PreTrainedConfig | None:
         model_type = fields.pop("model_type", None)
         if not isinstance(model_type, str):
             raise ValueError(f"the {name} configuration has no model_type")
+        # The same lookup as AutoConfig.for_model, whose own error lists every
+        # registered model_type and not how to make this one known.
+        if model_type not in CONFIG_MAPPING:
+            raise ValueError(
+                f"the {name} configuration has model_type {model_type!r}, for "
+                "which no configuration class is registered with transformers' "
+                f"AutoConfig; import the module that registers it first, or "
+                f"{_SHARING_HINT}"
+            )
         return AutoConfig.for_model(model_type, **fields)
     raise TypeError(
         f"{name} must be a PreTrainedConfig or its dict, got {type(value).__name__}"
