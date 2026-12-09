@@ -36,7 +36,9 @@ class DiffusionLanguageModelCollator:
     ``attention_mask`` (1 at the example's positions, 0 at padding, as
     transformers' tokenizers give it) and ``labels``: an example's own labels,
     ``-100`` over a prompt, or else its own tokens, padded with ``-100``.
-    Other keys are dropped. Padding is neither attended to, noised nor
+    Other keys are dropped: to carry an input that the objective takes
+    besides the tokens (a class label), wrap the collator and add the key to
+    the batch it returns. Padding is neither attended to, noised nor
     scored, so the pad id only has to be a token of the vocabulary. Labels
     equal to the tokens (``-100`` only at padding) train exactly as a batch
     without labels: every valid position is a target.

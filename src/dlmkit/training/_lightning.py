@@ -65,7 +65,9 @@ class DiffusionLanguageModule(L.LightningModule):
     ``forward``, synchronise the gradients. A batch is a mapping of the
     model's training inputs: ``input_ids``, and optionally ``attention_mask``
     and ``labels`` (``-100`` marks context, as in transformers; see
-    :class:`~dlmkit.training.DiffusionLanguageModelCollator`). Each step logs the loss
+    :class:`~dlmkit.training.DiffusionLanguageModelCollator`), and any further
+    input that the model's objective takes (such as a class label), which the
+    model's ``forward`` passes to it. Each step logs the loss
     as ``<stage>/loss`` and every metric of the output as ``<stage>/<name>``
     (``stage`` is ``train`` or ``val``); a metric named ``loss`` is rejected.
     The loss of a step is the mean over its batch's target tokens; with

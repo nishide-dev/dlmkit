@@ -29,7 +29,9 @@ from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
+    PROCESS_CAPABILITIES,
     HasInterpolatingMarginal,
+    _declared,
     _effective_capabilities,
     check_capabilities,
     check_components,
@@ -191,8 +193,11 @@ def check_assembly(
     the network and the objective read and build the same ``state_type``
     (when either has one); that the network's ``state_inputs`` maps no field
     to an argument the model fills itself (``input_ids``, ``latents``,
-    ``timestep``, ``attention_mask``, ``position_ids``); last, the
-    capabilities the objective requires of the network and the process
+    ``timestep``, ``attention_mask``, ``position_ids``); that the process's
+    class-level ``capabilities`` declaration, when it has one that holds, is
+    a tuple of names of :data:`dlmkit.protocols.PROCESS_CAPABILITIES`,
+    whatever the objective requires; last, the capabilities the objective
+    requires of the network and the process
     (:func:`dlmkit.protocols.check_capabilities`).
 
     Raises:
@@ -259,6 +264,9 @@ def check_assembly(
             "must be the same class"
         )
     _check_state_inputs(network)
+    # Whatever the objective requires: a process that declares an unknown or
+    # malformed capability would otherwise pass or fail by the objective.
+    _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
     check_capabilities(objective, network=network, process=process)
 
 
@@ -891,6 +899,19 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         numbers unless it is seeded differently). Dropout always draws from
         the default generator.
 
+        Extra keywords in training (any keyword this method does not name,
+        such as a class label) are model-specific inputs, as in transformers:
+        each is passed by keyword to the objective's ``forward``, which must
+        name it as a parameter that can be passed by keyword. The names the
+        model fills itself (the objective's first three positional
+        parameters, ``generator`` and ``target_mask``) do not count, nor does
+        a ``**kwargs`` parameter. Any other keyword raises ``TypeError``,
+        naming the objective and the keywords it takes. ``Trainer`` passes
+        such a batch key only when it keeps the column: it drops the columns
+        that this signature does not name except ``label``, ``label_ids`` and
+        ``TrainingArguments.label_names``, unless
+        ``TrainingArguments(remove_unused_columns=False)``.
+
         Prediction (``timestep`` given): the state ``input_ids`` (tokens) or
         ``latents`` (continuous) at ``timestep`` (a tensor, read as the
         state's time ``t``), with the extra fields of the
@@ -914,7 +935,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 ``labels`` or ``generator`` come with ``timestep``, context
                 positions have no ``input_ids``, or the objective cannot keep a
                 context clean.
-            TypeError: If extra keywords are given in training, or
+            TypeError: If an extra keyword in training is not one the
+                objective takes, ``latents`` is given in training, or
                 ``timestep`` is neither ``None`` (which selects training) nor
                 a tensor.
         """
@@ -959,30 +981,29 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                     "generator (a collated training batch holds labels)"
                 )
             return self._prediction(input_ids, latents, timestep, mask, state_fields)
-        if state_fields or latents is not None:
-            names = sorted(
-                {*state_fields, *(["latents"] if latents is not None else [])}
-            )
-            raise TypeError(
-                f"{', '.join(names)} are inputs of a prediction (with timestep)"
-            )
+        if latents is not None:
+            raise TypeError("latents is an input of a prediction (with timestep)")
+        parameters = inspect.signature(self.objective.forward).parameters
+        _check_objective_inputs(type(self.objective).__name__, parameters, state_fields)
         clean, target_mask = _targets(input_ids, labels, mask)
         if target_mask is None:
             # Without context positions, the call of an objective that predates
             # target masks.
-            out = self.objective(self, clean, mask, generator=generator)
+            out = self.objective(self, clean, mask, generator=generator, **state_fields)
         else:
-            if (
-                "target_mask"
-                not in inspect.signature(self.objective.forward).parameters
-            ):
+            if "target_mask" not in parameters:
                 raise ValueError(
                     f"{type(self.objective).__name__} does not take a target_mask, "
                     "so it cannot train on a batch with context positions "
                     "(labels of -100 at valid positions)"
                 )
             out = self.objective(
-                self, clean, mask, generator=generator, target_mask=target_mask
+                self,
+                clean,
+                mask,
+                generator=generator,
+                target_mask=target_mask,
+                **state_fields,
             )
         return DiffusionLanguageModelOutput(loss=out.loss, metrics=out.metrics)
 
@@ -1009,6 +1030,54 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             log_score=prediction.log_score,
             logits=prediction.logits,
         )
+
+
+_KEYWORD_KINDS = (
+    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    inspect.Parameter.KEYWORD_ONLY,
+)
+
+
+def _objective_inputs(parameters: Mapping[str, inspect.Parameter]) -> list[str]:
+    """The names of the extra training inputs an objective's ``forward``
+    takes, from its signature (without ``self``): the parameters that can be
+    passed by keyword, except the three it receives positionally (the model,
+    the clean tokens and the validity mask, whatever their names) and
+    ``generator`` and ``target_mask``, which the model fills. A ``**kwargs``
+    parameter names nothing."""
+    positional = [
+        name
+        for name, parameter in parameters.items()
+        if parameter.kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ][:3]
+    filled = {*positional, "generator", "target_mask"}
+    return [
+        name
+        for name, parameter in parameters.items()
+        if parameter.kind in _KEYWORD_KINDS and name not in filled
+    ]
+
+
+def _check_objective_inputs(
+    objective: str,
+    parameters: Mapping[str, inspect.Parameter],
+    given: Mapping[str, object],
+) -> None:
+    """Refuse the extra training keywords that the objective's ``forward``
+    does not take (:func:`_objective_inputs`), naming the objective, the
+    keywords and those it takes."""
+    accepted = _objective_inputs(parameters)
+    refused = sorted(name for name in given if name not in accepted)
+    if not refused:
+        return
+    takes = f"takes: {', '.join(accepted)}" if accepted else "takes none"
+    raise TypeError(
+        f"{objective}.forward does not take {', '.join(map(repr, refused))}: in "
+        "training, a keyword that the model's forward does not name goes to the "
+        f"objective, and {objective}.forward {takes} (with timestep, a prediction "
+        "reads such keywords as fields of the state the network reads)"
+    )
 
 
 def _targets(

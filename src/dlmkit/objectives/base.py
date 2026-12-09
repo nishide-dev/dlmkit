@@ -141,6 +141,14 @@ class Objective(Component, nn.Module, ABC):
     ) -> LossOutput:
         """Return the loss of ``model`` on a batch of clean token sequences.
 
+        An objective that needs inputs besides the tokens (a class label, a
+        guidance signal) names each as a further parameter that can be
+        passed by keyword, such as ``label: Tensor | None = None``. The
+        model's training ``forward`` passes it every extra keyword it is
+        called with, so a batch key of that name reaches it through
+        ``Trainer`` and the Lightning module, and refuses a keyword that no
+        such parameter names (a ``**kwargs`` parameter names nothing).
+
         Args:
             model: The model being trained (see :class:`DenoisingModel`).
             input_ids: Clean token ids, ``[B, L]`` long.
