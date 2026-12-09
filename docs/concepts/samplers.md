@@ -87,7 +87,7 @@ A batch of prompts of different lengths (chat questions, for example) is left-pa
 
 ## Variable-length output
 
-Status: output contract, generic loop, evaluation and bridges implemented (unreleased); one built-in sampler sets the end-of-sequence rule: `BlockDiffusionSampler` (and its step form) with `eos_token_id` and `pad_token_id` ([below](#the-built-in-sampler-with-the-rule)). No other built-in sampler stops early or returns `lengths`
+Status: output contract, generic loop, evaluation and bridges implemented (since 0.2.9); one built-in sampler sets the end-of-sequence rule: `BlockDiffusionSampler` (and its step form) with `eos_token_id` and `pad_token_id` ([below](#the-built-in-sampler-with-the-rule)). No other built-in sampler stops early or returns `lengths`
 
 The output keeps the canvas's fixed width `[B, L]`, and a sampler with an end-of-sequence rule says where each row ends in `SamplerOutput.lengths` (`[B]` long). Row `b`'s output is `tokens[b, :lengths[b]]`, prompt included; it ends one past its first EOS (the EOS is part of the output, as in transformers' `sequences`), or at `L` for a row that did not end. The positions from `lengths[b]` on hold the sampler's `pad_token_id`; the lengths, not the padding, tell where a row ends. The width is not cut, because the evaluation runner and the tasks read rows in the canvas's coordinates (the prompt's positions, the runner's padding).
 
