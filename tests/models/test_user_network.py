@@ -551,10 +551,10 @@ class ParentRule(DiffusionNetwork):
 def test_a_parent_rule_writes_a_missing_child_weight_only_when_it_is_called(
     tmp_path: Path, parent_missing: bool
 ) -> None:
-    # At loading, transformers (5.26, for a network defined outside its
-    # package) calls a module's rule unless every parameter and buffer
-    # registered directly on that module is marked as initialised (a loaded
-    # tensor is). The child's weight is missing in both cases; the parent's
+    # In this loading arrangement, the parent is not already marked as
+    # initialised. transformers (5.26, for a network defined outside its
+    # package) skips it when all its direct parameters and buffers are marked
+    # as initialised. The child's weight is missing in both cases; the parent's
     # own parameter only in the first.
     # Its rule is then called and writes the child's weight; otherwise it is
     # not called, and the child's weight is left as allocated (NaN here).
@@ -668,9 +668,9 @@ class BufferRule(DiffusionNetwork):
 def test_a_module_with_only_a_non_persistent_buffer_has_its_rule_called(
     tmp_path: Path,
 ) -> None:
-    # A non-persistent buffer is never read from a checkpoint, so it counts as
-    # not initialised: the module's rule runs at construction and also when
-    # the checkpoint holds every weight.
+    # In this arrangement the module and its non-persistent buffer are not
+    # marked as initialised. The rule runs at construction and when loading
+    # a checkpoint containing every persistent weight.
     network = BufferRule(ResetRulesConfig())
     assert bool((network.holder.table == RULE_VALUE).all())
     network.save_pretrained(tmp_path)
