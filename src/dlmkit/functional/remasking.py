@@ -30,6 +30,7 @@ Ye et al. (2025), "Dream 7B: Diffusion Large Language Models"; Chang et al.
 "The Curious Case of Neural Text Degeneration" (nucleus sampling).
 """
 
+import math
 from typing import Literal
 
 import torch
@@ -122,6 +123,28 @@ def _rowwise_top(scores: Tensor, counts: Tensor, eligible: Tensor) -> Tensor:
     return chosen & eligible
 
 
+def _rowwise_top_above(
+    scores: Tensor, counts: Tensor, eligible: Tensor, threshold: float
+) -> Tensor:
+    """``[B, L]`` bool: in each row ``b``, the first of the ``counts[b]``
+    highest scores and the others of them not below ``threshold``,
+    restricted to ``eligible`` positions."""
+    chosen = torch.zeros_like(eligible)
+    for row, count in enumerate(counts.tolist()):
+        if count > 0:
+            # One topk per row over the whole count, as without a threshold:
+            # another k may order equal scores differently.
+            indices = scores[row].topk(count).indices
+            # Fixed by agreement with the published Nemotron-Labs-Diffusion
+            # routine: a position is dropped when its score is below the
+            # threshold, compared in the scores' dtype, so a NaN score is
+            # kept.
+            kept = ~(scores[row, indices] < threshold)
+            kept[0] = True
+            chosen[row, indices[kept]] = True
+    return chosen & eligible
+
+
 def llada_step(
     logits: Tensor,
     x: Tensor,
@@ -132,6 +155,7 @@ def llada_step(
     free: Tensor | None = None,
     temperature: float = 0.0,
     remasking: Literal["low_confidence", "random"] = "low_confidence",
+    threshold: float | None = None,
     generator: torch.Generator | None = None,
 ) -> Tensor:
     """One step of LLaDA's generation.
@@ -148,12 +172,29 @@ def llada_step(
     its position masked.
 
     Edge: when a sequence has fewer eligible positions than ``counts[b]``,
-    only those are revealed. (The published routine would also write
-    candidates at masked positions beyond the block in that case, which
-    needs an earlier step to have chosen the mask token.)
+    only those are revealed. ``counts[b]`` must not exceed the sequence
+    length ``L`` (``torch.topk`` raises otherwise). (The published routine
+    would also write candidates at masked positions beyond the block in that
+    case, which needs an earlier step to have chosen the mask token.)
+
+    Threshold (the reveal rule of the published Nemotron-Labs-Diffusion
+    routine): with ``threshold`` given, sequence ``b`` ranks its positions by
+    confidence with the same ``torch.topk`` of ``k = counts[b]``, reveals the
+    first of that order whatever its confidence, and drops each later one
+    whose confidence is below the threshold (``confidence < threshold``,
+    compared in the logits' dtype; a confidence equal to the threshold is
+    revealed, and so is a NaN confidence, which is never below it). That
+    routine passes the number of the sequence's eligible positions as
+    ``counts[b]``; a smaller ``k`` may order equal confidences differently.
+    A sequence with no eligible position or a count of 0 reveals nothing
+    (a count must still not exceed ``L``),
+    and a first position whose candidate is the mask token stays masked as
+    above. The threshold must be finite, and needs ``"low_confidence"``
+    (a uniform draw compared with a threshold has no meaning); both are
+    checked before any draw. ``None`` reveals by count alone.
 
     Draws: the Gumbel uniforms (temperature above 0), then the random
-    confidences (``"random"``).
+    confidences (``"random"``). The threshold draws nothing.
 
     Args:
         logits: Raw logits ``[B, L, V]``.
@@ -165,6 +206,8 @@ def llada_step(
             all.
         temperature: The sampling temperature (0: the argmax).
         remasking: ``"low_confidence"`` or ``"random"``.
+        threshold: A finite confidence below which revealed positions after
+            the first are dropped; ``None`` for none.
         generator: The random number generator.
 
     Returns:
@@ -172,6 +215,14 @@ def llada_step(
     """
     if remasking not in ("low_confidence", "random"):
         raise ValueError(f"unknown remasking {remasking!r}")
+    if threshold is not None:
+        if not math.isfinite(threshold):
+            raise ValueError(f"threshold must be finite, got {threshold!r}")
+        if remasking == "random":
+            raise ValueError(
+                "a threshold needs remasking='low_confidence': random "
+                "confidences are uniform draws, not probabilities"
+            )
     eligible = writable_positions(x, mask_token_id, free) & ~beyond
     candidates = gumbel_scores(logits, temperature, generator=generator).argmax(-1)
     if remasking == "random":
@@ -183,7 +234,10 @@ def llada_step(
         probabilities = logits.softmax(dim=-1)
         confidence = probabilities.gather(-1, candidates.unsqueeze(-1)).squeeze(-1)
     confidence = confidence.masked_fill(~eligible, -torch.inf)
-    chosen = _rowwise_top(confidence, counts, eligible)
+    if threshold is None:
+        chosen = _rowwise_top(confidence, counts, eligible)
+    else:
+        chosen = _rowwise_top_above(confidence, counts, eligible, threshold)
     return torch.where(chosen, candidates, x)
 
 
