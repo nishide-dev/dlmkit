@@ -21,8 +21,8 @@ DLMKit は、離散(マスク、一様)と連続(ガウス、埋め込み空間)
 DLMKit には Python 3.11 以上が要る。パッケージの索引には置いていないので、Git のリポジトリからリリースのタグを指定して入れる。
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.8"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.8"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.9"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.9"
 ```
 
 任意の機能は extra で入れる: `accelerate`、`lightning`、`peft`、`datasets`、`diffusers`、`lm-eval`。それぞれで何が使えるかは [Installation](index.md#installation) にある。
@@ -97,11 +97,11 @@ print(model.checkpoint_origin)  # the commit read, and whether it is verified
 
 ## 状態とロードマップ
 
-DLMKit はアルファである。今のリリースは 0.2.8 で([リリースノート](releases/v0.2.8.md)、英語)、API はこの後の 0.x のリリースで変わりうる。何を何と比べたか、何を確かめていないかは [Validation](validation.md) にある。
+DLMKit はアルファである。今のリリースは 0.2.9 で([リリースノート](releases/v0.2.9.md)、英語)、API はこの後の 0.x のリリースで変わりうる。何を何と比べたか、何を確かめていないかは [Validation](validation.md) にある。
 
 今後の方向:
 
-- キャッシュした確定済みの接頭を使うブロックの復号。Nemotron-Labs-Diffusion の生成のルーチンに要る。
+- Nemotron-Labs-Diffusion の生成のルーチンの再現。キャッシュした確定済みの接頭を使うブロックの復号は実装済みだが、そのルーチンはまだ再現していない。
 - 利用者が書く構造を持つ手法のための、公開の部品の検討。2つの流れの状態や、拡散の時刻を持たない手法をどう表すかを含む。
 - 学習の損失を、バッチをまたいでトークンで重み付けする選択肢(検討中)。
 - リポジトリの公開。
