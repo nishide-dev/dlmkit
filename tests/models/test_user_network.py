@@ -8,9 +8,12 @@ The network is defined here rather than taken from the guide's example, so
 that these promises are kept whatever the guide shows. It is written the way
 a researcher trying a new idea would write it: torch layers, one layer with
 its own initialisation rule, a parameter registered on the network itself,
-and a small transformers model nested inside.
+and a small transformers model nested inside. A second, smaller network
+shows where a reset rule stops keeping loaded weights.
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -284,19 +287,27 @@ def test_saving_and_reading_back_gives_the_same_model(tmp_path: Path) -> None:
 
 
 def test_a_fresh_network_follows_the_initialisation_rule() -> None:
-    network = _network(_model())
+    with torch.random.fork_rng():
+        torch.manual_seed(0)
+        network = _network(_model())
     # A module's own `reset_parameters` gives the rule.
     assert not network.head.weight.any() and not network.head.bias.any()
     # transformers' default would draw linear layers from N(0, 0.02^2); a torch
-    # layer keeps torch's rule (uniform within 1 / sqrt(fan_in)).
+    # layer keeps torch's rule, uniform on [-b, b] with b = 1 / sqrt(fan_in).
+    # For n such draws the mean of w^2 is b^2 / 3 with variance
+    # (b^4 / 5 - b^4 / 9) / n; ten standard deviations bound a failure by
+    # Chebyshev at 1% (and the mean under N(0, 0.02^2), 4e-4, lies far below).
+    weight = network.mix.weight.detach()
     bound = 1 / HIDDEN**0.5
-    assert float(network.mix.weight.detach().abs().max()) <= bound
-    assert float(network.mix.weight.detach().std()) > 0.5 * bound / 3**0.5
-    # A nested transformers model keeps its own initialisation.
+    assert float(weight.abs().max()) <= bound
+    tolerance = 10 * (bound**4 * (1 / 5 - 1 / 9) / weight.numel()) ** 0.5
+    assert abs(float(weight.pow(2).mean()) - bound**2 / 3) <= tolerance
+    # A nested transformers model gets its own initialisation.
     assert bool((network.encoder.proj.weight == INNER_WEIGHT).all())
     assert not network.encoder.proj.bias.any()
-    # A module without `reset_parameters`, and a parameter registered on the
-    # network itself, are left as constructed.
+    # At construction, a parameter that no rule writes (on a module without
+    # `reset_parameters`, or registered on the network itself) keeps the value
+    # its module was built with.
     assert bool((network.scale.weight == GATE).all())
     assert bool((network.gate == GATE).all())
 
@@ -323,19 +334,143 @@ def test_weights_missing_at_loading_follow_the_rule_and_loaded_ones_are_kept(
             assert torch.equal(value, expected[name]), name
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "from_pretrained builds the network on the meta device, so a missing "
-        "parameter has no constructed value; `_init_weights` initialises only "
-        "modules with `reset_parameters`, and such a parameter keeps "
-        "uninitialised memory"
-    ),
-)
+def _determinism() -> tuple[bool, bool, bool]:
+    """torch's global settings that ``_filled_uninitialised_memory`` changes:
+    deterministic algorithms, their warn-only mode, and the filling of
+    uninitialised memory."""
+    fill = torch.utils.deterministic.fill_uninitialized_memory  # ty: ignore[missing-attribute] - a property set on the module's class at import
+    return (
+        torch.are_deterministic_algorithms_enabled(),
+        torch.is_deterministic_algorithms_warn_only_enabled(),
+        bool(fill),
+    )
+
+
+@contextmanager
+def _filled_uninitialised_memory() -> Generator[None]:
+    """Make torch fill uninitialised memory with NaN (for floating point)
+    while the block runs, and restore the global settings afterwards, also
+    when the block raises."""
+    deterministic, warn_only, fill = _determinism()
+    torch.use_deterministic_algorithms(True)
+    torch.utils.deterministic.fill_uninitialized_memory = True  # ty: ignore[missing-attribute] - a property set on the module's class at import
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
+        torch.utils.deterministic.fill_uninitialized_memory = fill  # ty: ignore[missing-attribute] - a property set on the module's class at import
+
+
 @pytest.mark.parametrize("key", ["network.gate", "network.scale.weight"])
-def test_a_missing_parameter_without_a_rule_takes_its_constructed_value(
+def test_a_missing_parameter_without_a_rule_is_not_initialised_at_loading(
     tmp_path: Path, key: str
 ) -> None:
+    # The library's current limit: from_pretrained builds the network on the
+    # meta device, so a parameter the checkpoint lacks has no constructed value,
+    # and `_init_weights` writes only through a module's `reset_parameters`. A
+    # parameter registered on the network itself or on a module without one is
+    # therefore left as allocated. With uninitialised memory filled with NaN the
+    # outcome is deterministic: all NaN, never the constructed value.
     model = _randomized(_model())
-    reloaded = DiffusionLanguageModel.from_pretrained(_saved(model, tmp_path, key))
-    assert bool((reloaded.get_parameter(key) == GATE).all())
+    directory = _saved(model, tmp_path, key)
+    before = _determinism()
+    with _filled_uninitialised_memory():
+        reloaded = DiffusionLanguageModel.from_pretrained(directory)
+    assert _determinism() == before
+    assert bool(reloaded.get_parameter(key).isnan().all())
+    expected = model.state_dict()
+    for name, value in reloaded.state_dict().items():
+        if name != key:
+            assert torch.equal(value, expected[name]), name
+
+
+class ResetRulesConfig(PreTrainedConfig):
+    model_type = "user_network_contract_reset_rules"
+
+    def __init__(
+        self, vocab_size: int = VOCAB, hidden_size: int = HIDDEN, **kwargs: Any
+    ) -> None:
+        self.vocab_size = vocab_size
+        self.hidden_size = hidden_size
+        super().__init__(**kwargs)
+
+
+RULE_VALUE = 42.0
+"""The value both reset rules below write into every weight."""
+
+
+class InitFunctionReset(nn.Linear):
+    """A rule written with ``torch.nn.init``, which transformers guards
+    while loading."""
+
+    def reset_parameters(self) -> None:
+        nn.init.constant_(self.weight, RULE_VALUE)
+        if self.bias is not None:
+            nn.init.constant_(self.bias, RULE_VALUE)
+
+
+class DirectWriteReset(nn.Linear):
+    """The same rule written as direct in-place writes, which nothing
+    guards."""
+
+    def reset_parameters(self) -> None:
+        with torch.no_grad():
+            self.weight.fill_(RULE_VALUE)
+            if self.bias is not None:
+                self.bias.fill_(RULE_VALUE)
+
+
+class ResetRules(DiffusionNetwork):
+    """Two layers that differ only in how their reset rule writes."""
+
+    config_class = ResetRulesConfig
+    capabilities = ()
+
+    def __init__(self, config: ResetRulesConfig) -> None:
+        super().__init__(config)
+        self.vocab_size = config.vocab_size
+        self.embed = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.guarded = InitFunctionReset(config.hidden_size, config.hidden_size)
+        self.direct = DirectWriteReset(config.hidden_size, config.hidden_size)
+        self.post_init()
+
+    def forward(
+        self,
+        input_ids: Tensor | None = None,
+        timestep: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        **kwargs: Any,
+    ) -> NetworkOutput:
+        assert input_ids is not None
+        return NetworkOutput(logits=self.direct(self.guarded(self.embed(input_ids))))
+
+
+AutoConfig.register(ResetRulesConfig.model_type, ResetRulesConfig, exist_ok=True)
+AutoModel.register(ResetRulesConfig, ResetRules, exist_ok=True)
+
+
+def test_a_loaded_weight_survives_only_a_reset_through_the_init_functions(
+    tmp_path: Path,
+) -> None:
+    # Each layer's bias is missing and its weight is in the checkpoint, so
+    # loading calls each layer's `reset_parameters`. transformers skips loaded
+    # tensors inside `torch.nn.init` and its own initialisation functions, but
+    # cannot stop a direct in-place write, which overwrites the loaded weight.
+    network = ResetRules(ResetRulesConfig())
+    generator = torch.Generator().manual_seed(0)
+    with torch.no_grad():
+        for parameter in network.parameters():
+            parameter.copy_(torch.randn(parameter.shape, generator=generator))
+    network.save_pretrained(tmp_path)
+    path = tmp_path / "model.safetensors"
+    state = load_file(path)
+    del state["guarded.bias"], state["direct.bias"]
+    save_file(state, path, metadata={"format": "pt"})
+    reloaded = ResetRules.from_pretrained(tmp_path)
+    assert isinstance(reloaded, ResetRules)
+    for layer in (reloaded.guarded, reloaded.direct):
+        assert bool((layer.bias == RULE_VALUE).all())
+    assert torch.equal(reloaded.guarded.weight, network.guarded.weight)
+    assert bool((reloaded.direct.weight == RULE_VALUE).all())
+    assert not bool((network.direct.weight == RULE_VALUE).any())
+    assert torch.equal(reloaded.embed.weight, network.embed.weight)
