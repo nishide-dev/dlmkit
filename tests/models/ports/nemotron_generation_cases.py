@@ -22,15 +22,19 @@ means a new set, compared from scratch):
   secondary (a positive temperature);
 - the required cases and how each is expected to arise naturally.
 
-``DLMKIT_COMMIT`` is the one value set at run time: before a fixed set is
-recorded and compared, it is set to the commit whose library code is
-compared, in a commit of its own. Both scripts then refuse to run a fixed
-set unless this file and the tooling are committed and unchanged since that
-commit, except for the line that sets it (``nemotron_generation_guard.py``);
-the comparison also refuses when the library (``src/``) or the lock file
-differ from it. Each record carries a digest of its set's definition, and
-neither script adds to or compares against a set whose stored digest differs
-from the current one.
+Each fixed set has its own pinned commit, the values set at run time:
+``CPU_COMMIT``, ``GPU_EXPLORATORY_COMMIT`` and ``GPU_CONFIRMATION_COMMIT``
+(``pinned_commit``). Before a set is recorded and compared, its pin is set
+to the commit whose library code is compared, in a commit of its own. Both
+scripts then refuse to run that set unless this file and the tooling are
+committed and unchanged since its pin, except for the pins themselves and,
+for the sets other than ``gpu-confirmation``, ``GPU_CONFIRMATION_CRITERION``
+(``nemotron_generation_guard.py``); the comparison also refuses when the
+library (``src/``) or the lock file differ from the set's pin. So the
+library may move between sets, and setting the GPU criterion after the
+exploratory run leaves the CPU and exploratory records valid. Each record
+carries a digest of its set's definition, and neither script adds to or
+compares against a set whose stored digest differs from the current one.
 
 The GPU part has two disjoint sets: an exploratory one, run first and
 published whatever it shows, and a confirmation one, whose criterion is fixed
@@ -74,9 +78,12 @@ PUBLISHER_ENVIRONMENT = {"python": "3.11", "torch": "2.15.0", "transformers": "5
 DLMKIT_ENVIRONMENT = {"python": "3.11", "torch": "2.15.0", "transformers": "5.26.0"}
 ATTENTION_IMPLEMENTATION = "sdpa"
 
-# The library commit under comparison; set before a fixed set is compared
-# (see the module's docstring).
-DLMKIT_COMMIT: str | None = None
+# The library commit under comparison for each fixed set; each is set
+# before its set is recorded and compared (see the module's docstring).
+CPU_COMMIT: str | None = None
+GPU_EXPLORATORY_COMMIT: str | None = None
+GPU_CONFIRMATION_COMMIT: str | None = None
+PIN_NAMES = ("CPU_COMMIT", "GPU_EXPLORATORY_COMMIT", "GPU_CONFIRMATION_COMMIT")
 
 
 @dataclass(frozen=True)
@@ -353,6 +360,15 @@ def case_set(name: str) -> CaseSet:
     if name in SETS:
         return SETS[name]
     return DEVELOPMENT_SETS[name]
+
+
+def pinned_commit(name: str) -> str | None:
+    """The pinned commit of a fixed set."""
+    return {
+        "cpu": CPU_COMMIT,
+        "gpu-exploratory": GPU_EXPLORATORY_COMMIT,
+        "gpu-confirmation": GPU_CONFIRMATION_COMMIT,
+    }[name]
 
 
 def is_fixed(name: str) -> bool:

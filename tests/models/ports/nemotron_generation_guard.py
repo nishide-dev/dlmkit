@@ -7,11 +7,11 @@ in the publisher's throwaway environment too.
 Each check raises ``Refused`` with the reason; the scripts stop on it.
 """
 
+import ast
 import dataclasses
 import hashlib
 import json
 import platform
-import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -34,8 +34,7 @@ PROTECTED = tuple(
     )
 )
 CASES_FILE = str((HERE / "nemotron_generation_cases.py").relative_to(ROOT))
-# The one line of the cases file that may change after the pinned commit.
-PIN_LINE = re.compile(r'^DLMKIT_COMMIT: str \| None = (None|"[0-9a-f]{40}")$')
+CRITERION = "GPU_CONFIRMATION_CRITERION"
 
 
 class Refused(Exception):
@@ -48,36 +47,56 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _without(source: str, names: Sequence[str]) -> str:
+    """The module's syntax tree with the values assigned to ``names``
+    blanked (comments and layout are not compared)."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign | ast.Assign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id in names for t in targets):
+                node.value = ast.Constant(None)
+    return ast.dump(tree)
+
+
 def check_pinned(
     pinned: str | None,
+    running: str,
     root: Path = ROOT,
     files: Sequence[str] = PROTECTED,
     cases_file: str = CASES_FILE,
 ) -> None:
-    """The protected files are tracked, have no staged or unstaged change,
-    and are unchanged since ``pinned``, except for the line of the cases
-    file that sets the pinned commit itself."""
+    """For the fixed set ``running`` pinned at ``pinned``: the protected
+    files are tracked, the index matches HEAD and the working tree matches
+    the index, the tooling is unchanged since the pin, and so is the cases
+    file but for the pins and, unless the running set is
+    ``gpu-confirmation``, the GPU criterion."""
     if pinned is None:
         raise Refused(
-            "DLMKIT_COMMIT is not set: set it to the commit under comparison, "
-            "in a commit of its own, before running a fixed set"
+            f"the pinned commit of {running} is not set: set it to the commit "
+            "under comparison, in a commit of its own, before running the set"
         )
     for name in files:
         if _git(root, "ls-files", "--error-unmatch", name).returncode != 0:
             raise Refused(f"{name} is not committed")
-    if _git(root, "diff", "--quiet", "HEAD", "--", *files).returncode != 0:
+    staged = _git(root, "diff", "--cached", "--quiet", "HEAD", "--", *files)
+    unstaged = _git(root, "diff", "--quiet", "--", *files)
+    if staged.returncode != 0 or unstaged.returncode != 0:
         raise Refused("the cases or the tooling have changes that are not committed")
     if _git(root, "merge-base", "--is-ancestor", pinned, "HEAD").returncode != 0:
-        raise Refused(f"DLMKIT_COMMIT {pinned} is not an ancestor of HEAD")
+        raise Refused(f"the pin {pinned} of {running} is not an ancestor of HEAD")
     others = [name for name in files if name != cases_file]
     if _git(root, "diff", "--quiet", pinned, "HEAD", "--", *others).returncode != 0:
-        raise Refused(f"the tooling has changed since DLMKIT_COMMIT {pinned}")
-    diff = _git(root, "diff", "-U0", pinned, "HEAD", "--", cases_file).stdout
-    for line in diff.splitlines():
-        if line.startswith(("+++", "---")) or not line.startswith(("+", "-")):
-            continue
-        if not PIN_LINE.match(line[1:]):
-            raise Refused(f"the cases have changed since DLMKIT_COMMIT {pinned}")
+        raise Refused(f"the tooling has changed since the pin {pinned} of {running}")
+    then = _git(root, "show", f"{pinned}:{cases_file}")
+    if then.returncode != 0:
+        raise Refused(f"the cases are not in the pin {pinned} of {running}")
+    now = _git(root, "show", f"HEAD:{cases_file}").stdout
+    allowed = [*cases.PIN_NAMES]
+    if running != "gpu-confirmation":
+        allowed.append(CRITERION)
+    if _without(then.stdout, allowed) != _without(now, allowed):
+        raise Refused(f"the cases have changed since the pin {pinned} of {running}")
 
 
 def set_digest(name: str) -> str:

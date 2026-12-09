@@ -27,9 +27,11 @@ environment (an interpreter under the repository, or one that can import
 safetensors file against the pinned values; that the tokenizer gives the
 fixed prompt ids; that the tensors' directory is outside the repository or
 ignored by git. For a fixed set, also: that the cases and this tooling are
-committed and unchanged since ``DLMKIT_COMMIT`` (but for the line that sets
-it), that a stored record of the set is of the same definition (its digest),
-and, for ``gpu-confirmation``, that the exploratory set's records exist and
+committed and unchanged since the set's pinned commit
+(``nemotron_generation_cases.pinned_commit``; the pins and, for sets other
+than ``gpu-confirmation``, the GPU criterion may differ), that a stored
+record of the set is of the same definition (its digest), and, for
+``gpu-confirmation``, that the exploratory set's records exist and
 ``GPU_CONFIRMATION_CRITERION`` is set.
 
 What the script does not check and remains the operator's responsibility:
@@ -245,7 +247,7 @@ def main() -> None:
         tensor_root = guard.check_tensor_path(args.tensors)
         digest = None
         if cases.is_fixed(args.set):
-            guard.check_pinned(cases.DLMKIT_COMMIT)
+            guard.check_pinned(cases.pinned_commit(args.set), args.set)
             guard.check_confirmation_order(
                 args.set,
                 cases.GPU_CONFIRMATION_CRITERION,
@@ -325,7 +327,9 @@ def main() -> None:
         "set": args.set,
         "fixed": cases.is_fixed(args.set),
         "set_digest": digest,
-        "dlmkit_commit": cases.DLMKIT_COMMIT,
+        "dlmkit_commit": (
+            cases.pinned_commit(args.set) if cases.is_fixed(args.set) else None
+        ),
         "device": case_set.device,
         "dtype": case_set.dtype,
         "attention_implementation": model.config._attn_implementation,

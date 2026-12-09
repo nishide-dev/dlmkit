@@ -40,7 +40,10 @@ For each run of the set and each form of the sampler (``cached``:
   block call's reveals) made by the sampler's own operations on both
   sides' logits from the same generator state, and against the decision the
   routine's next call shows;
-- a behavioural class (``classify``): ``match``, ``numerically explained``
+- a behavioural class of the two actual runs (``classify``): ``match``
+  (the same tokens and the expected count, whatever teacher forcing shows;
+  a decision that differs under teacher forcing is reported apart as an
+  anomaly), ``numerically explained``
   (see ``classify``: at temperature 0 only, the first differing decision is
   the one at which the sampler's own run parted, the operation reproduces
   both sides' actual decisions, its inputs are finite and untied, and the
@@ -61,10 +64,12 @@ SHA-256; the routine's record is of the set as the cases define it (its
 inputs and settings); each logits tensor has the dtype, shape and SHA-256
 that the record gives for its call; and the tensors' directory is outside
 the repository or ignored by git. For a fixed set, also: the cases and the
-tooling are committed and unchanged since ``DLMKIT_COMMIT`` (but for the
-line that sets it), the library (``src/``) and the lock file are those of
-that commit, the record and any earlier comparison of the set carry the
-digest of the set's current definition, and, for ``gpu-confirmation``, the
+tooling are committed and unchanged since the set's pinned commit
+(``nemotron_generation_cases.pinned_commit``; the pins and, for sets other
+than ``gpu-confirmation``, the GPU criterion may differ), the library
+(``src/``) and the lock file are those of that commit, the record and any
+earlier comparison of the set carry the digest of the set's current
+definition (and the record the set's pin), and, for ``gpu-confirmation``, the
 exploratory set's records exist and ``GPU_CONFIRMATION_CRITERION`` is set. A
 development set runs on any commit. The output is one JSON file per set.
 """
@@ -562,10 +567,15 @@ def classify(
     routine's, or its last call when it stopped where the routine went on
     (``None`` when the calls pair to the end as designed).
 
-    Both counts are always reported. The count the sampler is expected to
-    have (the routine's, corrected for the known differences of the two
-    counts) is given only where that correspondence holds: the same
-    decisions on both sides and no mask before an EOS.
+    The class is about the two actual runs only. Both counts are always
+    reported. The count the sampler is expected to have (the routine's,
+    corrected for the known differences of the two counts) is given only
+    where that correspondence holds: the sampler's run followed the
+    routine's calls throughout (``divergence_call`` is ``None``), the tokens
+    are the same, and no mask is left before an EOS. Same tokens and the
+    expected count are a match, whatever teacher forcing shows; a decision
+    that differs under teacher forcing in a matching run is reported as
+    ``teacher_forced_anomaly``.
 
     A difference is numerically explained only when all of these hold at the
     first differing decision: it is the decision at which the sampler's run
@@ -610,21 +620,35 @@ def classify(
         }
         result.update(classification="out of scope", reason="; ".join(reasons))
         return result
-    if first_difference is None:
+    if divergence_call is not None:
+        result["nfe_correspondence"] = {
+            "available": False,
+            "reason": "the sampler's run parted from the routine's calls",
+        }
+    elif not tokens_equal:
+        result["nfe_correspondence"] = {
+            "available": False,
+            "reason": "the tokens differ",
+        }
+    else:
         expected = expected_nfe(publisher_nfe, end, block_length)
         result["nfe_correspondence"] = {
             "available": True,
             "expected": expected,
             "equal": expected == dlmkit_nfe,
         }
-    else:
-        result["nfe_correspondence"] = {
-            "available": False,
-            "reason": "the decisions differ under teacher forcing",
-        }
     correspondence = result["nfe_correspondence"]
-    if tokens_equal and correspondence["available"] and correspondence["equal"]:
-        result.update(classification="match", reason=None)
+    if correspondence["available"] and correspondence["equal"]:
+        anomaly = None
+        if first_difference is not None:
+            anomaly = {
+                "call": first_difference["call"],
+                "note": "a decision differs under teacher forcing although "
+                "the two runs match",
+            }
+        result.update(
+            classification="match", reason=None, teacher_forced_anomaly=anomaly
+        )
         return result
     result.update(
         classification="unexplained",
@@ -1083,7 +1107,7 @@ def load_tensors(path: Path, run: Mapping[str, Any]) -> list[Tensor]:
 def verify_record(record: Mapping[str, Any], name: str) -> None:
     """The routine's record is of the set as the cases define it: revision,
     EOS, runs, prompts, settings and new tokens (and, for a fixed set, the
-    digest of the set's definition)."""
+    digest of the set's definition and the set's pinned commit)."""
     case_set = cases.case_set(name)
     if record.get("revision") != cases.REVISION or record.get("set") != name:
         raise guard.Refused("the record is not of this set and revision")
@@ -1091,6 +1115,8 @@ def verify_record(record: Mapping[str, Any], name: str) -> None:
         raise guard.Refused("the record's EOS is not the cases'")
     if cases.is_fixed(name):
         guard.check_digest(record, name)
+        if record.get("dlmkit_commit") != cases.pinned_commit(name):
+            raise guard.Refused("the record was not made at the set's pinned commit")
     if [run["name"] for run in record["runs"]] != [run.name for run in case_set.runs]:
         raise guard.Refused("the record's runs are not the set's")
     for run, recorded in zip(case_set.runs, record["runs"], strict=True):
@@ -1113,7 +1139,7 @@ def check_library(pinned: str, root: Path = guard.ROOT) -> None:
         check=False,
     )
     if changed.returncode != 0:
-        raise guard.Refused(f"src/ or uv.lock differ from DLMKIT_COMMIT {pinned}")
+        raise guard.Refused(f"src/ or uv.lock differ from the set's pin {pinned}")
 
 
 def _head() -> str:
@@ -1293,8 +1319,8 @@ def main() -> None:
     record_path, _ = guard.record_paths(args.record, args.set)
     try:
         if fixed:
-            guard.check_pinned(cases.DLMKIT_COMMIT)
-            check_library(cast(str, cases.DLMKIT_COMMIT))
+            guard.check_pinned(cases.pinned_commit(args.set), args.set)
+            check_library(cast(str, cases.pinned_commit(args.set)))
             guard.check_confirmation_order(
                 args.set,
                 cases.GPU_CONFIRMATION_CRITERION,
@@ -1365,7 +1391,7 @@ def main() -> None:
         "fixed": fixed,
         "set_digest": guard.set_digest(args.set) if fixed else None,
         "dlmkit_commit": _head(),
-        "pinned_commit": cases.DLMKIT_COMMIT,
+        "pinned_commit": cases.pinned_commit(args.set) if fixed else None,
         "weights_sha256": weights,
         "device": case_set.device,
         "dtype": case_set.dtype,

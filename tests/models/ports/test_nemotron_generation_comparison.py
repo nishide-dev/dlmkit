@@ -83,9 +83,10 @@ def test_development_cases_are_not_fixed_cases() -> None:
     assert all(not cases.is_fixed(name) for name in cases.DEVELOPMENT_SETS)
 
 
-def test_the_pinned_commit_is_unset_or_a_full_hash() -> None:
-    pinned = cases.DLMKIT_COMMIT
-    assert pinned is None or (len(pinned) == 40 and int(pinned, 16) >= 0)
+def test_the_pinned_commits_are_unset_or_full_hashes() -> None:
+    for name in cases.SETS:
+        pinned = cases.pinned_commit(name)
+        assert pinned is None or (len(pinned) == 40 and int(pinned, 16) >= 0)
 
 
 # --- tokens and nfe --------------------------------------------------------------
@@ -406,8 +407,47 @@ def test_an_nfe_mismatch_from_the_parting_decision_is_explained() -> None:
     assert result["classification"] == "numerically explained"
     assert result["nfe_correspondence"] == {
         "available": False,
-        "reason": "the decisions differ under teacher forcing",
+        "reason": "the sampler's run parted from the routine's calls",
     }
+
+
+def test_matching_runs_match_whatever_teacher_forcing_shows() -> None:
+    # The routine and the sampler's own run chose token 3 at the prompt
+    # call; the teacher-forced replay chose 4. Both runs give the same
+    # tokens and counts, and followed the same calls throughout.
+    run = [1, 2, 3, 4]
+    replay = {
+        "call": 0,
+        "decision": "seed",
+        "consistent": True,
+        "dlmkit_consistent": False,
+        "publisher_result": 3,
+        "dlmkit_result": 4,
+    }
+    result = compare.classify(
+        run,
+        2,
+        run,
+        2,
+        prompt_length=2,
+        block_length=1,
+        eos=EOS,
+        mask=MASK,
+        masked_seeds=set(),
+        first_difference=replay,
+        divergence_call=None,
+    )
+    assert result["classification"] == "match"
+    assert result["nfe_correspondence"] == {
+        "available": True,
+        "expected": 2,
+        "equal": True,
+    }
+    assert result["teacher_forced_anomaly"]["call"] == 0
+    assert (
+        _classify([1, 1, 1, 4, EOS], 3, [1, 1, 1, 4, EOS], 3)["teacher_forced_anomaly"]
+        is None
+    )
 
 
 def test_a_mask_before_the_eos_is_out_of_scope_without_an_nfe_verdict() -> None:
@@ -703,7 +743,12 @@ GIT_IDENTITY = {
     "GIT_COMMITTER_NAME": "test",
     "GIT_COMMITTER_EMAIL": "test@example.invalid",
 }
-PIN = "DLMKIT_COMMIT: str | None = {}\n"
+CASES_TEMPLATE = """PROMPT = 1
+CPU_COMMIT: str | None = None
+GPU_EXPLORATORY_COMMIT: str | None = None
+GPU_CONFIRMATION_COMMIT: str | None = None
+GPU_CONFIRMATION_CRITERION: str | None = None
+"""
 
 
 def _git(root: Path, *args: str) -> str:
@@ -716,28 +761,51 @@ def _git(root: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def _assign(root: Path, name: str, value: str) -> None:
+    """Set ``name`` in the throwaway cases file, over several lines for the
+    criterion as a formatter would wrap a long string."""
+    path = root / "cases.py"
+    lines = path.read_text().splitlines()
+    index = next(i for i, line in enumerate(lines) if line.startswith(name))
+    end = index + 1
+    while end < len(lines) and lines[end].startswith((" ", ")")):
+        end += 1
+    lines[index:end] = [f"{name}: str | None = {value}"]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, "commit", "-q", "-am", message)
+    return _git(root, "rev-parse", "HEAD")
+
+
 @pytest.fixture
-def pinned_repository(tmp_path: Path) -> tuple[Path, str]:
-    """A repository with a cases file and a tool, the pinned commit, and a
-    later commit that sets the pin and changes nothing else."""
+def repository(tmp_path: Path) -> Path:
+    """A throwaway repository with a cases file and a tool."""
     root = tmp_path / "repository"
     root.mkdir()
     _git(root, "init", "-q")
-    (root / "cases.py").write_text("PROMPT = 1\n" + PIN.format("None"))
+    (root / "cases.py").write_text(CASES_TEMPLATE)
     (root / "tool.py").write_text("TOOL = 1\n")
     _git(root, "add", ".")
     _git(root, "commit", "-q", "-m", "cases")
-    pinned = _git(root, "rev-parse", "HEAD")
-    (root / "cases.py").write_text("PROMPT = 1\n" + PIN.format(f'"{pinned}"'))
-    _git(root, "commit", "-q", "-am", "pin")
-    return root, pinned
+    return root
 
 
-def _check(root: Path, pinned: str | None) -> None:
-    guard.check_pinned(pinned, root, ("cases.py", "tool.py"), "cases.py")
+@pytest.fixture
+def pinned_repository(repository: Path) -> tuple[Path, str]:
+    """The repository with the CPU set pinned at its first commit."""
+    pinned = _git(repository, "rev-parse", "HEAD")
+    _assign(repository, "CPU_COMMIT", f'"{pinned}"')
+    _commit(repository, "pin cpu")
+    return repository, pinned
 
 
-def test_the_pin_line_is_the_only_change_allowed(
+def _check(root: Path, pinned: str | None, running: str = "cpu") -> None:
+    guard.check_pinned(pinned, running, root, ("cases.py", "tool.py"), "cases.py")
+
+
+def test_the_pins_are_the_only_change_allowed(
     pinned_repository: tuple[Path, str],
 ) -> None:
     root, pinned = pinned_repository
@@ -746,7 +814,54 @@ def test_the_pin_line_is_the_only_change_allowed(
         _check(root, None)
 
 
-@pytest.mark.parametrize("state", ["unstaged", "staged", "untracked"])
+def test_each_set_keeps_its_records_through_the_whole_sequence(
+    repository: Path,
+) -> None:
+    root = repository
+    # Pin the CPU set: its records are valid.
+    cpu = _git(root, "rev-parse", "HEAD")
+    _assign(root, "CPU_COMMIT", f'"{cpu}"')
+    _commit(root, "pin cpu")
+    _check(root, cpu, "cpu")
+    # The library may move between sets; pin and run the exploratory set.
+    (root / "library.py").write_text("LIBRARY = 2\n")
+    _git(root, "add", "library.py")
+    exploratory = _commit(root, "library")
+    _assign(root, "GPU_EXPLORATORY_COMMIT", f'"{exploratory}"')
+    _commit(root, "pin exploratory")
+    _check(root, cpu, "cpu")
+    _check(root, exploratory, "gpu-exploratory")
+    # Commit the criterion, then pin the confirmation set.
+    _assign(root, "GPU_CONFIRMATION_CRITERION", '(\n    "a bound"\n    " in words"\n)')
+    confirmation = _commit(root, "criterion")
+    _assign(root, "GPU_CONFIRMATION_COMMIT", f'"{confirmation}"')
+    _commit(root, "pin confirmation")
+    _check(root, cpu, "cpu")
+    _check(root, exploratory, "gpu-exploratory")
+    _check(root, confirmation, "gpu-confirmation")
+    # The criterion may not change after the confirmation set's pin.
+    _assign(root, "GPU_CONFIRMATION_CRITERION", '"another bound"')
+    _commit(root, "change the criterion")
+    _check(root, cpu, "cpu")
+    _check(root, exploratory, "gpu-exploratory")
+    with pytest.raises(guard.Refused, match="cases have changed"):
+        _check(root, confirmation, "gpu-confirmation")
+    # A change to the definitions invalidates every set.
+    path = root / "cases.py"
+    path.write_text(path.read_text().replace("PROMPT = 1", "PROMPT = 2"))
+    _commit(root, "change a prompt")
+    for pinned, running in [
+        (cpu, "cpu"),
+        (exploratory, "gpu-exploratory"),
+        (confirmation, "gpu-confirmation"),
+    ]:
+        with pytest.raises(guard.Refused, match="cases have changed"):
+            _check(root, pinned, running)
+
+
+@pytest.mark.parametrize(
+    "state", ["unstaged", "staged", "staged_cancelled", "untracked"]
+)
 def test_uncommitted_cases_or_tooling_are_refused(
     pinned_repository: tuple[Path, str], state: str
 ) -> None:
@@ -757,9 +872,14 @@ def test_uncommitted_cases_or_tooling_are_refused(
         with pytest.raises(guard.Refused, match="not committed"):
             _check(root, pinned)
         return
-    (root / "cases.py").write_text("PROMPT = 2\n" + PIN.format(f'"{pinned}"'))
-    if state == "staged":
+    path = root / "cases.py"
+    committed = path.read_text()
+    path.write_text(committed.replace("PROMPT = 1", "PROMPT = 2"))
+    if state != "unstaged":
         _git(root, "add", "cases.py")
+    if state == "staged_cancelled":
+        # The working tree is back to HEAD, but the index still differs.
+        path.write_text(committed)
     with pytest.raises(guard.Refused, match="not committed"):
         _check(root, pinned)
 
@@ -794,12 +914,12 @@ def test_the_protected_files_are_the_cases_and_the_tooling() -> None:
         "generate_references.py",
     }
     assert all((guard.ROOT / name).is_file() for name in guard.PROTECTED)
-    pin = f'DLMKIT_COMMIT: str | None = "{"a" * 40}"'
-    assert guard.PIN_LINE.match(pin)
-    assert guard.PIN_LINE.match("DLMKIT_COMMIT: str | None = None")
-    assert not guard.PIN_LINE.match('DLMKIT_COMMIT: str | None = "main"')
-    source = (guard.ROOT / guard.CASES_FILE).read_text().splitlines()
-    assert sum(bool(guard.PIN_LINE.match(line)) for line in source) == 1
+    assert {name: cases.pinned_commit(name) for name in cases.SETS} == {
+        "cpu": cases.CPU_COMMIT,
+        "gpu-exploratory": cases.GPU_EXPLORATORY_COMMIT,
+        "gpu-confirmation": cases.GPU_CONFIRMATION_COMMIT,
+    }
+    assert all(hasattr(cases, name) for name in cases.PIN_NAMES)
 
 
 def test_a_record_of_another_definition_of_the_set_is_refused(
@@ -915,6 +1035,7 @@ def _fixed_record(name: str) -> dict[str, Any]:
         "set": name,
         "eos_token_id": cases.EOS_TOKEN_ID,
         "set_digest": guard.set_digest(name),
+        "dlmkit_commit": cases.pinned_commit(name),
         "runs": [
             {
                 "name": run.name,
@@ -931,7 +1052,17 @@ def _fixed_record(name: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     "change",
-    ["revision", "set", "eos", "digest", "runs", "prompt", "setting", "new_tokens"],
+    [
+        "revision",
+        "set",
+        "eos",
+        "digest",
+        "pin",
+        "runs",
+        "prompt",
+        "setting",
+        "new_tokens",
+    ],
 )
 def test_a_record_that_is_not_of_the_fixed_cases_is_refused(change: str) -> None:
     record = _fixed_record("cpu")
@@ -945,6 +1076,8 @@ def test_a_record_that_is_not_of_the_fixed_cases_is_refused(change: str) -> None
         record["eos_token_id"] = 2
     elif change == "digest":
         record["set_digest"] = "0" * 64
+    elif change == "pin":
+        record["dlmkit_commit"] = "0" * 40
     elif change == "runs":
         record["runs"] = record["runs"][1:]
     elif change == "prompt":

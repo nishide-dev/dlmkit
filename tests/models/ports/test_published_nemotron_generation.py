@@ -5,18 +5,20 @@ generation routine (the records in ``tests/models/ports/references``:
 ``*.generation-comparison.<set>.json`` from ``compare_nemotron_generation.py``;
 the fixed cases in ``nemotron_generation_cases.py``).
 
-Marked ``published_ports`` and configured as ``test_published_ports.py``.
-While a set has not been recorded, its tests are skipped (no set has been
-yet; docs/validation.md). The record's consistency with the fixed cases
-needs no weights. With the weights, the sampler is run again on each run of
-the set, in each form, and must give the tokens and ``nfe`` that the
-comparison recorded for the sampler; where the comparison classified a run
-as matching the routine, those are also the routine's (its output, and its
-``nfe`` corrected as the comparison corrects it). On the CPU set, the cached
-form's teacher-forced calls must hash as recorded, and as many of them must
-equal the routine's bit for bit as the comparison found. The CPU set runs in
-float32 with one thread, the GPU sets in bfloat16 on the first visible CUDA
-device; with an 8B network these runs are long.
+While a set has not been recorded and compared, its tests are skipped (no
+set has been yet; docs/validation.md). The records' consistency with the
+fixed cases (including the set's own pinned commit and the digest of its
+definition) needs no weights and runs in the normal suite once the records
+exist. The tests that need the weights are marked ``published_ports`` and
+configured as ``test_published_ports.py``. With the weights, the sampler is
+run again on each run of the set, in each form, and must give the tokens and
+``nfe`` that the comparison recorded for the sampler; where the comparison
+classified a run as matching the routine, those are also the routine's (its
+output, and its ``nfe`` corrected as the comparison corrects it). On the CPU
+set, the cached form's teacher-forced calls must hash as recorded, and as
+many of them must equal the routine's bit for bit as the comparison found.
+The CPU set runs in float32 with one thread, the GPU sets in bfloat16 on the
+first visible CUDA device; with an 8B network these runs are long.
 """
 
 import json
@@ -28,8 +30,6 @@ import torch
 from tests.models.ports import compare_nemotron_generation as compare
 from tests.models.ports.test_published_ports import REFERENCES, _weights
 from tests.support.published import from_directory
-
-pytestmark = pytest.mark.published_ports
 
 cases = compare.cases
 SETS = tuple(cases.SETS)
@@ -64,13 +64,14 @@ def test_the_records_are_of_the_fixed_cases(name: str) -> None:
             assert side[package].split("+")[0] == pinned[package]
         if case_set.threads is not None:
             assert side["threads"] == case_set.threads
-    assert comparison["pinned_commit"] == cases.DLMKIT_COMMIT is not None
+    pinned = cases.pinned_commit(name)
+    assert pinned is not None
+    assert comparison["pinned_commit"] == record["dlmkit_commit"] == pinned
     assert (
         record["set_digest"]
         == comparison["set_digest"]
         == (compare.guard.set_digest(name))
     )
-    assert record["dlmkit_commit"] == cases.DLMKIT_COMMIT
     assert comparison["weights_sha256"] == cases.WEIGHTS_SHA256
     assert [run["name"] for run in record["runs"]] == [
         run.name for run in case_set.runs
@@ -103,6 +104,7 @@ def set_threads(request: pytest.FixtureRequest) -> Any:
         torch.set_num_threads(threads)
 
 
+@pytest.mark.published_ports
 @pytest.mark.parametrize("name", SETS)
 def test_the_sampler_gives_the_compared_tokens_and_nfe(
     name: str,
@@ -143,6 +145,7 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
     assert not failures, "\n".join(failures)
 
 
+@pytest.mark.published_ports
 @pytest.mark.parametrize("name", ["cpu"])
 def test_the_cached_teacher_forced_calls_hash_as_compared(
     name: str, set_threads: None
