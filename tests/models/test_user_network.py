@@ -9,7 +9,7 @@ that these promises are kept whatever the guide shows. It is written the way
 a researcher trying a new idea would write it: torch layers, one layer with
 its own initialisation rule, a parameter registered on the network itself,
 and a small transformers model nested inside. A second, smaller network
-shows where a reset rule stops keeping loaded weights.
+shows which ways of writing a reset rule keep loaded weights.
 """
 
 from collections.abc import Generator
@@ -21,6 +21,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
+from torch.nn.init import constant_ as imported_constant_
 from transformers import (
     AutoConfig,
     AutoModel,
@@ -352,9 +353,9 @@ def _filled_uninitialised_memory() -> Generator[None]:
     while the block runs, and restore the global settings afterwards, also
     when the block raises."""
     deterministic, warn_only, fill = _determinism()
-    torch.use_deterministic_algorithms(True)
-    torch.utils.deterministic.fill_uninitialized_memory = True  # ty: ignore[missing-attribute] - a property set on the module's class at import
     try:
+        torch.use_deterministic_algorithms(True)
+        torch.utils.deterministic.fill_uninitialized_memory = True  # ty: ignore[missing-attribute] - a property set on the module's class at import
         yield
     finally:
         torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
@@ -400,8 +401,7 @@ RULE_VALUE = 42.0
 
 
 class InitFunctionReset(nn.Linear):
-    """A rule written with ``torch.nn.init``, which transformers guards
-    while loading."""
+    """A rule that calls ``nn.init.constant_`` on each parameter itself."""
 
     def reset_parameters(self) -> None:
         nn.init.constant_(self.weight, RULE_VALUE)
@@ -409,9 +409,18 @@ class InitFunctionReset(nn.Linear):
             nn.init.constant_(self.bias, RULE_VALUE)
 
 
+class ImportedAliasReset(nn.Linear):
+    """The same rule through a name imported from ``torch.nn.init`` into this
+    module, which transformers does not replace while it initialises."""
+
+    def reset_parameters(self) -> None:
+        imported_constant_(self.weight, RULE_VALUE)
+        if self.bias is not None:
+            imported_constant_(self.bias, RULE_VALUE)
+
+
 class DirectWriteReset(nn.Linear):
-    """The same rule written as direct in-place writes, which nothing
-    guards."""
+    """The same rule written as direct in-place writes."""
 
     def reset_parameters(self) -> None:
         with torch.no_grad():
@@ -421,7 +430,7 @@ class DirectWriteReset(nn.Linear):
 
 
 class ResetRules(DiffusionNetwork):
-    """Two layers that differ only in how their reset rule writes."""
+    """Layers that differ only in how their reset rule writes."""
 
     config_class = ResetRulesConfig
     capabilities = ()
@@ -429,9 +438,12 @@ class ResetRules(DiffusionNetwork):
     def __init__(self, config: ResetRulesConfig) -> None:
         super().__init__(config)
         self.vocab_size = config.vocab_size
-        self.embed = nn.Embedding(config.vocab_size, config.hidden_size)
-        self.guarded = InitFunctionReset(config.hidden_size, config.hidden_size)
-        self.direct = DirectWriteReset(config.hidden_size, config.hidden_size)
+        width = config.hidden_size
+        self.embed = nn.Embedding(config.vocab_size, width)
+        self.guarded = InitFunctionReset(width, width)
+        self.alias = ImportedAliasReset(width, width)
+        self.direct = DirectWriteReset(width, width)
+        self.complete = DirectWriteReset(width, width)
         self.post_init()
 
     def forward(
@@ -442,35 +454,47 @@ class ResetRules(DiffusionNetwork):
         **kwargs: Any,
     ) -> NetworkOutput:
         assert input_ids is not None
-        return NetworkOutput(logits=self.direct(self.guarded(self.embed(input_ids))))
+        h = self.embed(input_ids)
+        h = self.complete(self.direct(self.alias(self.guarded(h))))
+        return NetworkOutput(logits=h)
 
 
 AutoConfig.register(ResetRulesConfig.model_type, ResetRulesConfig, exist_ok=True)
 AutoModel.register(ResetRulesConfig, ResetRules, exist_ok=True)
 
 
-def test_a_loaded_weight_survives_only_a_reset_through_the_init_functions(
+def test_how_a_reset_rule_writes_decides_whether_a_loaded_weight_is_kept(
     tmp_path: Path,
 ) -> None:
-    # Each layer's bias is missing and its weight is in the checkpoint, so
-    # loading calls each layer's `reset_parameters`. transformers skips loaded
-    # tensors inside `torch.nn.init` and its own initialisation functions, but
-    # cannot stop a direct in-place write, which overwrites the loaded weight.
+    # The bias of `guarded`, `alias` and `direct` is missing and their weights
+    # are in the checkpoint; `complete` has both. While it initialises,
+    # transformers replaces `torch.nn.init.constant_` (as an attribute of that
+    # module) with a version that skips loaded tensors; the alias imported into
+    # this module and a direct in-place write are not replaced.
     network = ResetRules(ResetRulesConfig())
     generator = torch.Generator().manual_seed(0)
     with torch.no_grad():
         for parameter in network.parameters():
             parameter.copy_(torch.randn(parameter.shape, generator=generator))
+    assert not any(bool((p == RULE_VALUE).any()) for p in network.parameters())
     network.save_pretrained(tmp_path)
     path = tmp_path / "model.safetensors"
     state = load_file(path)
-    del state["guarded.bias"], state["direct.bias"]
+    for name in ("guarded", "alias", "direct"):
+        del state[f"{name}.bias"]
     save_file(state, path, metadata={"format": "pt"})
     reloaded = ResetRules.from_pretrained(tmp_path)
     assert isinstance(reloaded, ResetRules)
-    for layer in (reloaded.guarded, reloaded.direct):
+    # The missing biases get the rule however it is written.
+    for layer in (reloaded.guarded, reloaded.alias, reloaded.direct):
         assert bool((layer.bias == RULE_VALUE).all())
+    # `nn.init.constant_` keeps the loaded weight; the imported alias and the
+    # direct write overwrite it.
     assert torch.equal(reloaded.guarded.weight, network.guarded.weight)
+    assert bool((reloaded.alias.weight == RULE_VALUE).all())
     assert bool((reloaded.direct.weight == RULE_VALUE).all())
-    assert not bool((network.direct.weight == RULE_VALUE).any())
+    # A layer whose weights were all read is not reset, so even a direct write
+    # leaves it as loaded.
+    assert torch.equal(reloaded.complete.weight, network.complete.weight)
+    assert torch.equal(reloaded.complete.bias, network.complete.bias)
     assert torch.equal(reloaded.embed.weight, network.embed.weight)
