@@ -588,7 +588,9 @@ you fill (`log_probs`, `x0`, `log_score`, `logits`); objectives and samplers
 are checked against it. List in `guarantees` the properties your prediction
 has that consumers ask for (`"zero_mask_probability"`: no probability on the
 mask token, which `ConfidenceUnmaskingSampler` requires). Put it in with
-`model.swap(parameterization=...)`; a preset has no keyword for it.
+`model.swap(parameterization=...)`; a preset has no keyword for it
+([Preset keywords](../concepts/model.md#preset-keywords) lists the keywords
+each preset takes).
 [Model structure](../concepts/model.md#prediction-and-loss) says how
 `predict` applies it.
 
@@ -690,7 +692,12 @@ with tempfile.TemporaryDirectory() as directory:
 
 The attributes the model checks are listed in
 [Calling a network](../concepts/model.md#calling-a-network). Weights are
-initialised by each module's own `reset_parameters`. To change the network
+initialised by each module's own `reset_parameters`, when the network is
+built and, for weights a checkpoint lacks, in `from_pretrained`. A parameter
+registered on the network itself or on a module without `reset_parameters`
+keeps its constructed value in a new network, but is not initialised when a
+checkpoint lacks it; put such a parameter in a module that sets it in
+`reset_parameters` (the same page has the rule). To change the network
 of an existing model, build a new model from a configuration with the new
 `network`; `swap` does not take one.
 

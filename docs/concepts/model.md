@@ -72,7 +72,13 @@ A network exposes, as attributes, the settings the composed model checks against
 
 The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). Module names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`).
 
-Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of DDiT and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights(module)` only calls it: it calls the module's `reset_parameters` when the module has a callable one, skips a `PreTrainedModel` nested inside the network (its own initialisation applies), and leaves a module without `reset_parameters` as constructed. So a freshly built network and a network whose weights were missing in `from_pretrained` are initialised by the same rules.
+Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of DDiT and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights(module)` only calls it, and a network written by a user that subclasses `DiffusionNetwork` inherits exactly this:
+
+- A module with a callable `reset_parameters` (torch's `nn.Linear`, `nn.Embedding` and `nn.LayerNorm`, for example, and any layer of your own that defines one) is initialised by it.
+- A `PreTrainedModel` is skipped: a transformers model nested inside the network keeps its own `_init_weights`, and parameters registered on the network itself (`self.gate = nn.Parameter(...)` in the network's `__init__`) are not touched.
+- A module without `reset_parameters` is left as constructed.
+
+transformers calls `_init_weights` when the network is built (`post_init`) and, in `from_pretrained`, for the modules whose weights the checkpoint lacks; the weights read from the checkpoint are kept, also by a `reset_parameters` that uses `torch.nn.init`. So a weight missing from a checkpoint is initialised by the same rule as in a freshly built network when it belongs to a module with `reset_parameters` or to a nested `PreTrainedModel`. A missing parameter with no such rule, registered on the network itself or on a module without `reset_parameters`, is not initialised: `from_pretrained` builds the network on the meta device, so there is no constructed value to keep, and the parameter holds uninitialised memory (transformers' loading report still lists it as missing and newly initialised). Put a parameter that a checkpoint may lack in a small module that sets it in `reset_parameters`. `tests/models/test_user_network.py` checks these rules on a network written with the public API only.
 
 Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`EmbeddingRepresentationConfig`) is the learnable embedding of Gaussian embedding diffusion. `ELFRepresentation` (`ELFRepresentationConfig`) has a frozen T5 encoder and a learnable unembedding.
 
@@ -156,6 +162,69 @@ Four functions of `dlmkit.models` return the configurations of the methods: `mdl
 - `elf_config()`: an `ELFRepresentationConfig` that references the T5-small encoder at `google-t5/t5-small` (revision `df1b051`), `ELFConfig()` (the size of ELF-B), `GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`, `X0Parameterization`, and an `ELFObjective` with the published training values (`mask_padding_in_denoiser=False`).
 
 Each takes the network's size by keyword, and can replace one of the network, the schedule, the objective and the default sampler as a whole. The default sampler is described in ["Registration and the default sampler"](samplers.md#registration-and-the-default-sampler).
+
+### Preset keywords
+
+Every keyword of every preset, with its default and what it selects. All are keyword-only. `**network_options` are arguments of the preset's network configuration that replace the preset's values (`hidden_size`, `num_layers`, ...); they cannot be combined with `network=`, which raises `ValueError`.
+
+| Preset | Keyword | Default | Selects |
+|---|---|---|---|
+| `mdlm_config` | `vocab_size` | `None` | Number of token ids, the mask included; `None` takes the given network's `vocab_size`, else 50258 |
+| `mdlm_config` | `mask_token_id` | `None` | The mask token of `MaskedDiffusion`; `None` is the last id |
+| `mdlm_config` | `network` | `None` | A network configuration in place of the DDiT (a user network's included) |
+| `mdlm_config` | `schedule` | `None` | The schedule of `MaskedDiffusion`; `None` is `LogLinearInterpolatingSchedule(eps=1e-3)` |
+| `mdlm_config` | `objective` | `None` | The objective; `None` is `MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))` |
+| `mdlm_config` | `sampler` | `None` | The default sampler; `None` is `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")` |
+| `mdlm_config` | `**network_options` | | Arguments of `DDiTConfig` |
+| `sedd_config` | `graph` | `"absorbing"` | `"absorbing"`: `MaskedDiffusion` with the last id as mask and `LogScoreParameterization(scale_by_noise=True)`; `"uniform"`: `UniformDiffusion` over the whole vocabulary and `LogScoreParameterization()` |
+| `sedd_config` | `vocab_size` | `None` | Number of token ids; `None` takes the given network's `vocab_size`, else 50258 |
+| `sedd_config` | `network` | `None` | A network configuration in place of the DDiT with time conditioning |
+| `sedd_config` | `schedule` | `None` | The schedule of the process; `None` is `LogLinearInterpolatingSchedule(eps=1e-3)` |
+| `sedd_config` | `objective` | `None` | The objective; `None` is `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")` |
+| `sedd_config` | `sampler` | `None` | The default sampler; `None` is `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")` |
+| `sedd_config` | `**network_options` | | Arguments of `DDiTConfig` |
+| `bd3lm_config` | `block_size` | `4` | Positions per block of `BlockDiffusionObjective` and of the default `BlockDiffusionSampler` |
+| `bd3lm_config` | `vocab_size` | `None` | Number of token ids, the mask included; `None` takes the given network's `vocab_size`, else 50258 |
+| `bd3lm_config` | `mask_token_id` | `None` | The mask token of `MaskedDiffusion`; `None` is the last id |
+| `bd3lm_config` | `network` | `None` | A network configuration in place of the DDiT; it must declare `attention_structure`, `position_ids` and `positionwise_time` |
+| `bd3lm_config` | `time_sampler` | `None` | The time sampler of `BlockDiffusionObjective`; `None` is `UniformTimeSampler(eps=1e-3, independent_strata=True)`. Not used when `objective` is given |
+| `bd3lm_config` | `objective` | `None` | The objective; `None` is `BlockDiffusionObjective(block_size, time_sampler)` |
+| `bd3lm_config` | `sampler` | `None` | The default sampler; `None` is `BlockDiffusionSampler` with the objective's block size (`block_size` when the objective is not a `BlockDiffusionObjective`) |
+| `bd3lm_config` | `**network_options` | | Arguments of `DDiTConfig` (`rotary_frequencies="reciprocal"` for the publisher's rotary frequencies) |
+| `elf_config` | `encoder` | `None` | The T5 configuration of the encoder; `None` is T5-small's encoder |
+| `elf_config` | `encoder_source` | `None` | The pretrained encoder to reference (Hub repository or local directory); `None` is `google-t5/t5-small` when `encoder` is `None`, and the encoder is part of the model's weights otherwise |
+| `elf_config` | `encoder_revision` | `None` | Its revision; `None` is `df1b051` when `encoder` and `encoder_source` are both `None` |
+| `elf_config` | `vocab_size` | `32100` | Number of tokens of the representation's unembedding |
+| `elf_config` | `allow_random_encoder` | `False` | Let the representation encode with random encoder weights |
+| `elf_config` | `network` | `None` | Another `ELFConfig`; its `embedding_dim` must be the encoder's width |
+| `elf_config` | `objective` | `None` | The objective; `None` is `ELFObjective` with the published training values |
+| `elf_config` | `sampler` | `None` | The default sampler; `None` is `ELFSampler(32, gamma=1.5, guidance_scale=3.0)` |
+| `elf_config` | `**network_options` | | Arguments of `ELFConfig` (`embedding_dim` defaults to the encoder's width) |
+| `llada_config` | `network` | `None` | Another `LLaDAConfig` |
+| `llada_config` | `objective` | `None` | The objective; `None` is `MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))` |
+| `llada_config` | `sampler` | `None` | The default sampler; `None` is `LLaDASampler()` |
+| `llada_config` | `**network_options` | | Arguments of `LLaDAConfig` |
+| `dream_config` | `network` | `None` | Another `DreamConfig` |
+| `dream_config` | `objective` | `None` | The objective; `None` is that of `llada_config` |
+| `dream_config` | `sampler` | `None` | The default sampler; `None` is `DreamSampler()` |
+| `dream_config` | `**network_options` | | Arguments of `DreamConfig` |
+| `diffucoder_config` | `network` | `None` | Another `DreamConfig` |
+| `diffucoder_config` | `objective` | `None` | The objective; `None` is that of `llada_config` |
+| `diffucoder_config` | `sampler` | `None` | The default sampler; `None` is `DreamSampler(eps=1e-12)` |
+| `diffucoder_config` | `**network_options` | | Arguments of `DreamConfig` |
+| `nemotron_diffusion_config` | `network` | `None` | Another `NemotronDiffusionConfig` |
+| `nemotron_diffusion_config` | `objective` | `None` | The objective; `None` is that of `llada_config` |
+| `nemotron_diffusion_config` | `sampler` | `None` | The default sampler; `None` is no default sampler |
+| `nemotron_diffusion_config` | `**network_options` | | Arguments of `NemotronDiffusionConfig` |
+
+What no preset takes as a keyword is replaced another way:
+
+- The parameterization: `model.swap(parameterization=...)` after building (each preset fixes it, and in `sedd_config` it follows `graph`).
+- The process as a whole (beyond `schedule`, `vocab_size` and `mask_token_id`), and the schedule of `bd3lm_config`, `elf_config` and the ports' presets: `model.swap(process=...)`.
+- The time sampler of a preset without `time_sampler` (all but `bd3lm_config`): pass the objective with that time sampler as `objective=`, or swap it in.
+- The default sampler after building: `model.config.sampler = to_config(...)` (["Registration and the default sampler"](samplers.md#registration-and-the-default-sampler)).
+
+Every swap is checked as at assembly ([Swapping](#swapping)). `tests/models/test_presets.py` checks that this table lists every keyword of every preset in `dlmkit.models` with the default the code has.
 
 ## What an objective requires of the model
 
