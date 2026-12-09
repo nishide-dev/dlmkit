@@ -1299,3 +1299,41 @@ def test_dream_padding_reaches_sdpa_as_booleans_and_eager_as_a_bias() -> None:
             # The pairs of valid positions, and each padded query's own key.
             assert mask.dtype == torch.float32
             assert torch.equal(mask == 0, pairs | torch.eye(L, dtype=torch.bool))
+
+
+def _shifted_dream_with_a_hole(attention: str, tokens: Tensor) -> Tensor:
+    from tests.models.test_prefix_cache_ports import _network
+
+    valid = torch.ones(B, L, dtype=torch.bool)
+    valid[0, 4] = False
+    network = _network("dream", shift=True, attention=attention)
+    with torch.no_grad():
+        return network(input_ids=tokens, attention_mask=valid).logits
+
+
+def test_a_hole_with_the_shift_agrees_but_after_the_hole() -> None:
+    """With ``shift_logits`` and an invalid position inside a row (position 4
+    of row 0), eager and SDPA attention agree at every valid position except
+    the one directly after the hole, whose output comes from the hole's
+    hidden state (excluded: see the next test)."""
+    tokens = _tokens()
+    sdpa = _shifted_dream_with_a_hole("sdpa", tokens)
+    eager = _shifted_dream_with_a_hole("eager", tokens)
+    compared = torch.ones(B, L, dtype=torch.bool)
+    compared[0, 4:6] = False
+    torch.testing.assert_close(eager[compared], sdpa[compared])
+
+
+def test_the_output_after_a_hole_depends_on_the_padded_token() -> None:
+    """Why the position after a hole is excluded: under SDPA its shifted
+    output changes when only the padded token changes, so it is no
+    prediction of anything; the other positions do not change."""
+    tokens = _tokens()
+    other = tokens.clone()
+    other[0, 4] = (tokens[0, 4] + 7) % MASK
+    first = _shifted_dream_with_a_hole("sdpa", tokens)
+    second = _shifted_dream_with_a_hole("sdpa", other)
+    assert float((first[0, 5] - second[0, 5]).abs().max()) > 1e-2
+    unaffected = torch.ones(B, L, dtype=torch.bool)
+    unaffected[0, 4:6] = False
+    assert torch.equal(first[unaffected], second[unaffected])
