@@ -2,7 +2,9 @@
 
 The published models are Ministral 3 networks whose diffusion mode attends
 bidirectionally, so the port runs transformers' own ``Ministral3Model`` with
-``config.is_causal = False`` and adds the untied output layer:
+``config.is_causal = False`` and adds the output layer (untied, as published;
+tied to the input embedding when ``config.tie_word_embeddings`` is set, as in
+transformers' ``Ministral3ForCausalLM``):
 
 - the output at position ``i`` is the prediction for position ``i`` (no
   shift), as in the publishers' diffusion mode;
@@ -54,8 +56,9 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     ``PreTrainedModel`` with the network call of
     :class:`~dlmkit.models.DiffusionNetwork`.
 
-    It holds transformers' ``Ministral3Model`` (``model``) and an untied
-    output layer (``lm_head``): the names of transformers'
+    It holds transformers' ``Ministral3Model`` (``model``) and an output
+    layer (``lm_head``, untied unless ``config.tie_word_embeddings``): the
+    names of transformers'
     ``Ministral3ForCausalLM``, which reads the same weights as the
     autoregressive mode. The network is not conditioned on time:
     ``timestep`` is accepted, as by every network, and not read. Attention is
@@ -67,6 +70,9 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
 
     config_class = NemotronDiffusionConfig
     main_input_name = "input_ids"
+    # Tied when config.tie_word_embeddings is set (False by default and in
+    # every published checkpoint), as in transformers' causal language models.
+    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
 
     reads_tokens = True
     reads_time = False

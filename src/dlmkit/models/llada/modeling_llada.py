@@ -197,6 +197,9 @@ class LLaDAModel(OwnNamesOnSave):
     base_model_prefix = "model"
     main_input_name = "input_ids"
     _no_split_modules = ["LLaDADecoderLayer"]  # noqa: RUF012 - transformers reads and replaces it
+    # Tied when config.tie_word_embeddings is set (False by default and in
+    # every published checkpoint), as in transformers' causal language models.
+    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
     supports_gradient_checkpointing = True
     _supports_sdpa = True
 

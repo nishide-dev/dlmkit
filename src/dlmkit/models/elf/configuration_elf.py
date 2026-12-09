@@ -8,7 +8,7 @@ from transformers import PreTrainedConfig
 from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit._validation import check_vocab_size, positive_int
-from dlmkit.models._config import check_heads
+from dlmkit.models._config import check_heads, refuse_tied_embeddings
 
 T5_SMALL_SOURCE = "google-t5/t5-small"
 """The Hub repository of the T5-small encoder that ELF-B embeds text with."""
@@ -53,12 +53,15 @@ class ELFConfig(PreTrainedConfig):
             configuration holding ``max_length``, which it reads as a
             generation parameter.)
         bottleneck_dim: Inner width of the input projection.
-        **kwargs: The arguments of ``PreTrainedConfig``.
+        **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
+            is False and cannot be set: the model has no output layer that
+            shares the input embedding.
 
     Raises:
         TypeError: If a width is not an integer.
         ValueError: If a width is below 1, ``hidden_size`` is not divisible by
-            ``num_heads``, or the per-head dimension is odd.
+            ``num_heads``, the per-head dimension is odd, or
+            ``tie_word_embeddings`` is true.
     """
 
     model_type = "dlmkit_elf"
@@ -86,7 +89,7 @@ class ELFConfig(PreTrainedConfig):
             "max_position_embeddings", max_position_embeddings
         )
         self.bottleneck_dim = positive_int("bottleneck_dim", bottleneck_dim)
-        kwargs.setdefault("tie_word_embeddings", False)
+        refuse_tied_embeddings("ELFConfig", kwargs)
         super().__init__(**kwargs)
 
 
@@ -124,14 +127,17 @@ class ELFRepresentationConfig(PreTrainedConfig):
             weights (for tests with a tiny random encoder). Otherwise a model
             built from the configuration refuses to encode until the
             encoder's weights are loaded.
-        **kwargs: The arguments of ``PreTrainedConfig``.
+        **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
+            is False and cannot be set: the model has no output layer that
+            shares the input embedding.
 
     Raises:
         TypeError: If ``vocab_size`` is not an integer or a scalar is not a
             real number.
         ValueError: If ``vocab_size`` is below 2, a scalar is not finite,
             ``latent_std`` is not positive, the encoder's configuration is not
-            a T5 one, or a revision is given without a source.
+            a T5 one, a revision is given without a source, or
+            ``tie_word_embeddings`` is true.
     """
 
     model_type = "dlmkit_elf_representation"
@@ -177,5 +183,5 @@ class ELFRepresentationConfig(PreTrainedConfig):
             raise ValueError(f"latent_std must be positive, got {latent_std!r}")
         self.encoder_source = encoder_source
         self.encoder_revision = encoder_revision
-        kwargs.setdefault("tie_word_embeddings", False)
+        refuse_tied_embeddings("ELFRepresentationConfig", kwargs)
         super().__init__(**kwargs)

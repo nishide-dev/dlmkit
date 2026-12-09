@@ -70,8 +70,12 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     """DLMKit's port of the Dream network, a ``PreTrainedModel`` with the
     network call of :class:`~dlmkit.models.DiffusionNetwork`.
 
-    It holds transformers' ``Qwen2Model`` (``model``) and an untied output
-    layer (``lm_head``), the layout and names of the published checkpoint.
+    It holds transformers' ``Qwen2Model`` (``model``) and an output layer
+    (``lm_head``), the layout and names of the published checkpoint. The
+    output layer is untied, as in the published checkpoints, unless
+    ``config.tie_word_embeddings`` is set: it then shares its weight with
+    the input embedding, as in transformers' ``Qwen2ForCausalLM`` (Qwen2.5
+    models up to 3B tie them).
     The network is not conditioned on time: ``timestep`` is accepted, as by
     every network, and not read. Attention is computed by transformers'
     implementation chosen at loading (``attn_implementation``, SDPA by
@@ -82,6 +86,9 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
 
     config_class = DreamConfig
     main_input_name = "input_ids"
+    # Tied when config.tie_word_embeddings is set (False by default and in
+    # every published checkpoint), as in transformers' causal language models.
+    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
 
     reads_tokens = True
     reads_time = False
