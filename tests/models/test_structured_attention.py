@@ -2,9 +2,11 @@
 through the model's ``predict`` and the networks that declare them (DDiT,
 Transformer, the LLaDA, Dream and Nemotron-Labs-Diffusion ports)."""
 
+import dataclasses
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 from torch import Tensor
@@ -24,6 +26,7 @@ from dlmkit.models import (
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
+    sedd_config,
 )
 from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
     check_assembly,
@@ -1097,21 +1100,113 @@ def test_every_built_in_declares_its_intended_set() -> None:
     assert "forward" in vars(ELFModel) and "capabilities" not in vars(ELFModel)
 
 
-# --- Python numbers as times on the prediction path ------------------------------
+# --- a time that is not a tensor is refused on the prediction path ---------------
 
 
-@pytest.mark.parametrize(
-    "config",
-    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
-    ids=["llada", "dream"],
-)
-def test_a_python_number_time_reaches_the_network_as_it_is(config: Any) -> None:
-    model = DiffusionLanguageModel(config()).eval()
-    seen: list[Any] = []
-    model.network.register_forward_pre_hook(
-        lambda module, args, kwargs: seen.append(kwargs["timestep"]), with_kwargs=True
+NON_TENSOR_TIMES = {
+    "float": 0.5,
+    "int": 1,
+    "none": None,
+    "tuple": (0.3, 0.7),
+    "numpy_scalar": np.float64(0.5),
+}
+# Networks that read the time and networks that ignore it.
+REFUSING_NETWORKS = ["ddit_time", "transformer", "llada", "dream", "nemotron"]
+
+
+@dataclasses.dataclass
+class _UncheckedState(DiffusionState):
+    """A subclass whose ``__post_init__`` does not call the base's, so that
+    only ``predict`` checks it."""
+
+    def __post_init__(self) -> None:
+        pass
+
+
+def _refused_before_the_network(model: DiffusionLanguageModel, call: Any) -> None:
+    calls: list[object] = []
+    model.network.register_forward_pre_hook(lambda *args: calls.append(args))
+    with pytest.raises(TypeError) as caught, torch.no_grad():
+        call()
+    message = str(caught.value)
+    assert "t must be a torch.Tensor" in message and "torch.tensor(t)" in message
+    assert not calls
+
+
+@pytest.mark.parametrize("time", NON_TENSOR_TIMES.values(), ids=NON_TENSOR_TIMES)
+@pytest.mark.parametrize("name", REFUSING_NETWORKS)
+def test_predict_refuses_a_time_that_is_not_a_tensor(name: str, time: object) -> None:
+    model = _model(name)
+    assigned = DiffusionState(x=_tokens(), t=_times())
+    assigned.t = time  # ty: ignore[invalid-assignment] - the value the test refuses
+    unchecked = _UncheckedState(x=_tokens(), t=time)  # ty: ignore[invalid-argument-type] - the value the test refuses
+
+    _refused_before_the_network(model, lambda: model.predict(assigned))
+    _refused_before_the_network(model, lambda: model.predict(unchecked))
+
+
+# Without ``timestep`` (``None``), ``forward`` trains instead of predicting.
+NUMBER_LIKE_TIMES = {k: v for k, v in NON_TENSOR_TIMES.items() if v is not None}
+
+
+@pytest.mark.parametrize("time", NUMBER_LIKE_TIMES.values(), ids=NUMBER_LIKE_TIMES)
+@pytest.mark.parametrize("name", REFUSING_NETWORKS)
+def test_forward_refuses_a_timestep_that_is_not_a_tensor(
+    name: str, time: object
+) -> None:
+    model = _model(name)
+
+    _refused_before_the_network(
+        model,
+        lambda: model(input_ids=_tokens(), timestep=time),
     )
-    tokens = _tokens()
-    out = _logits(model, DiffusionState(x=tokens, t=0.4))  # ty: ignore[invalid-argument-type] - a number, as before 0.2.0
-    assert seen[-1] == 0.4 and type(seen[-1]) is float
-    assert torch.equal(out, _logits(model, DiffusionState(x=tokens, t=_times())))
+
+
+def test_the_total_noise_time_input_refuses_a_time_that_is_not_a_tensor() -> None:
+    model = DiffusionLanguageModel(sedd_config(network=_ddit(True).config)).eval()
+    state = DiffusionState(x=_tokens(), t=_times())
+    state.t = 0.5  # ty: ignore[invalid-assignment] - the value the test refuses
+
+    _refused_before_the_network(model, lambda: model.predict(state))
+
+
+# The log-probabilities of ``_model(name)`` on ``_tokens()`` with the time
+# given as the Python number 0.4, which these networks (they ignore the time)
+# used to receive as it was: the sum in float64 and entries ``[1, 5, :4]``.
+# The migration to ``torch.tensor(0.4)`` must reproduce them exactly.
+PINNED_NUMBER_TIME_OUTPUTS = {
+    "llada": (
+        -6397.678160905838,
+        [
+            -4.137528419494629,
+            -4.049510955810547,
+            -4.051647186279297,
+            -3.952354669570923,
+        ],
+    ),
+    "dream": (
+        -6398.05570435524,
+        [
+            -4.138023376464844,
+            -4.1881489753723145,
+            -4.269556999206543,
+            -4.157402992248535,
+        ],
+    ),
+    "nemotron": (
+        -6397.988931655884,
+        [-4.071295738220215, -4.096782207489014, -4.29794454574585, -4.032638072967529],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", PINNED_NUMBER_TIME_OUTPUTS)
+def test_a_number_given_as_a_tensor_time_reproduces_the_number_time_output(
+    name: str,
+) -> None:
+    total, entries = PINNED_NUMBER_TIME_OUTPUTS[name]
+    out = _logits(_model(name), DiffusionState(x=_tokens(), t=torch.tensor(0.4)))
+
+    assert out.dtype == torch.float32 and out.shape == (B, L, V)
+    assert out.double().sum().item() == total
+    assert out[1, 5, :4].tolist() == entries
