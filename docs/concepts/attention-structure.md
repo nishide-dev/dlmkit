@@ -32,7 +32,7 @@ Capabilities are names, declared by the part that provides them and required by 
 
 | Part | Attribute | Names |
 |---|---|---|
-| Network | `capabilities` | `"attention_structure"` (takes a `[B, 1, L, L]` boolean `attention_mask`, applied as given; every query must allow at least one key, which `predict` guarantees, and in a direct call the output of a row that allows none is unspecified and not refused; the list above on how `predict` passes the structure), `"position_ids"` (takes `position_ids`), `"positionwise_time"` (takes a `[B, L]` `timestep`; a network that does not read the time declares it when it accepts and ignores one) (`dlmkit.protocols.NETWORK_CAPABILITIES`) |
+| Network | `capabilities` | `"attention_structure"` (takes a `[B, 1, L, L]` boolean `attention_mask`, applied as given; every query must allow at least one key, which `predict` guarantees, and in a direct call the output of a row that allows none is unspecified and not refused; the list above on how `predict` passes the structure), `"position_ids"` (takes `position_ids`), `"positionwise_time"` (takes a `[B, L]` `timestep`; a network that does not read the time declares it when it accepts and ignores one), `"prefix_cache"` (takes a transformers `DynamicCache` as `cache` and computes each position from that position alone outside the attention; ["The cache of a clean prefix"](#the-cache-of-a-clean-prefix)) (`dlmkit.protocols.NETWORK_CAPABILITIES`) |
 | Process | `capabilities` | `"positionwise_time"`: `corrupt` takes `t` of shape `[B, L]` and corrupts each position at its own time (`dlmkit.protocols.PROCESS_CAPABILITIES`) |
 | Objective, sampler, step-form scheduler | `requires_network`, `requires_process` | The names it needs of each |
 
@@ -50,13 +50,100 @@ What the built-in parts declare:
 
 | Part | Declares | Notes |
 |---|---|---|
-| `DDiTModel` | `attention_structure`, `position_ids`, and `positionwise_time` without time conditioning | Without time conditioning the time is replaced by 0 per row, so a `[B, L]` time is accepted. With time conditioning a `[B, L]` timestep raises `ValueError` |
+| `DDiTModel` | `attention_structure`, `position_ids`, and `positionwise_time` and `prefix_cache` without time conditioning | Without time conditioning the time is replaced by 0 per row, so a `[B, L]` time is accepted. With time conditioning a `[B, L]` timestep raises `ValueError`, and so does a `cache` (the row's time conditions every position and changes from call to call) |
 | `TransformerModel` | `attention_structure`, `position_ids` | Time conditioned per row (adaLN); a `[B, L]` timestep raises `ValueError` |
-| `NemotronDiffusionModel` | all three | Does not read the time. Explicit `position_ids` are used as given, also with padding |
-| `LLaDAModel` | all three | Does not read the time, so a `[B, L]` time is accepted and ignored (the output equals that of the `[B]` time, bit for bit). A structured mask enters the attention as a float32 additive bias of the same form as its padding bias; explicit `position_ids` select the rows of its rotary table, also with padding (for positions beyond the table or below 0, a table computed the same way for that call only, not kept). The published weights were not trained with structured masks or explicit position ids. Their behaviour and output quality under these inputs have not been validated; training may be needed for a particular use. (`docs/validation.md`) |
-| `DreamModel` | all three without `shift_logits`; `positionwise_time` with it (the published configuration) | Does not read the time (as LLaDA). With `config.shift_logits` the output at position `i` is the network's output at the position before it, which attends as row `i − 1` of a structure allows and encodes the position of `i − 1`, so a structure or positions given for position `i` would not describe what its output depends on; the declaration is a property of the configuration, a component that needs them is refused at assembly, and a direct call with a structured mask or `position_ids` raises `ValueError`. Without the shift, a structured mask is passed to the attention as an additive bias (SDPA and eager attention only, as the Nemotron-Labs-Diffusion port), and explicit `position_ids` are used as given, also with padding. The published weights were not trained with structured masks or explicit position ids. Their behaviour and output quality under these inputs have not been validated; training may be needed for a particular use. |
+| `NemotronDiffusionModel` | `attention_structure`, `position_ids`, `positionwise_time` | Does not read the time. Explicit `position_ids` are used as given, also with padding |
+| `LLaDAModel` | `attention_structure`, `position_ids`, `positionwise_time` | Does not read the time, so a `[B, L]` time is accepted and ignored (the output equals that of the `[B]` time, bit for bit). A structured mask enters the attention as a float32 additive bias of the same form as its padding bias; explicit `position_ids` select the rows of its rotary table, also with padding (for positions beyond the table or below 0, a table computed the same way for that call only, not kept). The published weights were not trained with structured masks or explicit position ids. Their behaviour and output quality under these inputs have not been validated; training may be needed for a particular use. (`docs/validation.md`) |
+| `DreamModel` | `attention_structure`, `position_ids`, `positionwise_time` without `shift_logits`; `positionwise_time` with it (the published configuration) | Does not read the time (as LLaDA). With `config.shift_logits` the output at position `i` is the network's output at the position before it, which attends as row `i − 1` of a structure allows and encodes the position of `i − 1`, so a structure or positions given for position `i` would not describe what its output depends on; the declaration is a property of the configuration, a component that needs them is refused at assembly, and a direct call with a structured mask or `position_ids` raises `ValueError`. Without the shift, a structured mask is passed to the attention as an additive bias (SDPA and eager attention only, as the Nemotron-Labs-Diffusion port), and explicit `position_ids` are used as given, also with padding. The published weights were not trained with structured masks or explicit position ids. Their behaviour and output quality under these inputs have not been validated; training may be needed for a particular use. |
 | `ELFModel` | nothing | Reads the time per row; not trained with structured masks or external positions |
 | `MaskedDiffusion`, `UniformDiffusion`, `GaussianDiffusion` | `positionwise_time` | A `[B, L]` time that is constant along each row gives the same corruption, noise and generator state as the `[B]` time, bit for bit (the uniform draws are the same); another shape raises `ValueError` |
+
+No port declares `prefix_cache` yet: LLaDA, Dream and Nemotron-Labs-Diffusion are refused by a cached call. Transformer and ELF condition every position on the row's time, and do not declare it.
+
+## The cache of a clean prefix
+
+Status: implemented (unreleased): the call through `predict` with the DDiT network without time conditioning, and `BlockDiffusionSampler(use_cache=True)`. The ports and the step form do not take it yet.
+
+A sampler that predicts after a clean prefix (block diffusion) can keep the prefix's keys and values between calls instead of computing them again. DLMKit uses transformers' `DynamicCache` as it is, passed to `predict` by keyword; there is no DLMKit cache type, and the model holds no cache.
+
+```python
+import torch
+from transformers import DynamicCache
+
+from dlmkit.functional.block import block_causal_structure
+from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.types import DiffusionState
+
+model = DiffusionLanguageModel(
+    bd3lm_config(
+        block_size=4,
+        vocab_size=32,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        cond_dim=16,
+        dropout=0.0,
+    )
+).eval()
+x = torch.randint(0, 31, (2, 12))
+t = torch.zeros(2, 12)
+t[:, 8:] = 0.5
+state = DiffusionState(
+    x=x,
+    t=t,
+    attention_structure=block_causal_structure(12, 4),
+    position_ids=torch.arange(12)[None],
+)
+cache = DynamicCache()
+with torch.no_grad():
+    first = model.predict(
+        state, cache=cache, commit_until=8
+    )  # computes 0 .. 11, keeps 0 .. 7
+    again = model.predict(state, cache=cache)  # computes 8 .. 11 only, reads the cache
+    full = model.predict(state)
+assert first.log_probs.shape[1] == 12 and again.log_probs.shape[1] == 4
+torch.testing.assert_close(again.log_probs, full.log_probs[:, 8:])
+```
+
+**The call.** `model.predict(state, cache=cache, commit_until=c)`. The state is the one an uncached call takes: all `L` positions, the square structure, the positions (`position_ids` are required), the time. The cache holds the keys and values of the positions `0 .. p − 1` in every attention layer, `p` being its length when the call starts (`DynamicCache()` for none). Only the positions `p .. L − 1` go through the network and the parameterization, and the prediction holds only those (each field `[B, L − p, ...]`). `commit_until = c` (`p ≤ c ≤ L`) keeps the keys and values of `p .. c − 1` in the cache as well; without it the call only reads. After the call every layer holds `c` positions (`p` without `commit_until`): the positions the network appended after them are removed with the layer's `crop`, called only with a negative count of at least 1 (never 0, and never a positive count, whose meaning changed between transformers releases).
+
+The network receives the rows `p .. L − 1` of the mask an uncached call would get (the structure with the padded keys hidden and the diagonal allowed, or, without a structure, every valid key), `[B, 1, L − p, L]` booleans; `position_ids` `[B, L − p]`; and `cache`. The parameterization receives a `DiffusionState` of the positions `p .. L − 1`: `x`, the time (cut when it is per position) and the validity mask, without the structure or the position ids.
+
+**What is promised.** When the conditions below hold, the cached prediction is, in exact arithmetic, the uncached prediction `predict(state)` of the positions `p .. L − 1`. In floating point the two are computed with matrices of other shapes (the queries are `L − p` rows, and part of the keys were computed in an earlier call), so they are not promised to agree bit for bit. The tests compare them on the same state with an absolute tolerance of `1e-10` for float64 tensors and `torch.testing.assert_close`'s defaults for float32 (["Validation"](../validation.md#the-cache-of-a-clean-prefix) gives the configurations and the measured differences); these are the tests' thresholds on those configurations, not bounds for every input. DDiT computes its norms and rotations in float32 even with float64 weights. The promise covers states on which the uncached `predict(state)` is defined: `LogScoreParameterization(scale_by_noise=True)` refuses a time with `alpha_t` 0 or 1, such as a prefix at time 0, which the cached call does not pass to the parameterization. Tokens drawn by a sampler with and without the cache are not promised to be equal: a small numerical difference can change a discrete choice, after which the runs diverge.
+
+**Checked on every cached call.**
+
+| Refused | Exception |
+|---|---|
+| The network does not declare `"prefix_cache"`; the parameterization does not guarantee `"positionwise"` (below); the network has `state_inputs`; the state is a subclass of `DiffusionState` (nothing declares which further fields are per position) | `IncompatibleComponentsError` |
+| `cache` is not a `DynamicCache` | `TypeError` |
+| A layer that is not a plain `DynamicLayer` (a layer with a window or quantised keys and values crops differently or changes the values; `DynamicCache()` built without a configuration has plain layers); layers holding different numbers of positions (a layer that is not initialised holds none, so with `p > 0` such a layer is refused); a layer written for another number of rows | `ValueError` |
+| No `position_ids` in the state; `p ≥ L`; `commit_until` outside `[p, L]`; `commit_until` without a cache | `ValueError` |
+| In the mask the network would get, a row before `p` sees a column from `p` on (region A), or a row before `c` sees a column from `c` on (region B) | `ValueError` naming a row and a column |
+
+Both regions are checked: with `p < c`, checking only region B would miss a row before `p` that sees a column between `p` and `c`. Without a structure every position sees every other, so `p` must be 0 and `c` 0 or `L`. Under a block-causal structure the boundaries are the starts of blocks; under a causal structure any position is one. The network checks what `predict` cannot know: DDiT refuses (`ValueError`) a cache with `p > 0` whose number of layers is not its number of attention layers. A cache whose heads or head width do not match fails in `torch.cat`. A cache of the right shape written for another model is not detected.
+
+**Failures and read-only calls.** `predict` notes each layer's length when it starts. If the call raises anywhere (in any layer, in the parameterization, while cutting the layers back to `c` after a successful computation, also part way through, or a `KeyboardInterrupt`), every layer is cut back to its length at the start, and the exception is raised again. `DynamicLayer` appends by concatenation and crops by slicing, so a layer that existed keeps its length, keys and values bit for bit; a layer that the call created stays initialised with no positions and with the batch size it was written with (a cache is then usable again with the same batch, and a new one is needed for another). If cutting back fails itself, a note on the exception says that the cache must be discarded. A call without `commit_until` leaves the layers that existed as they were, in the same way; repeated read-only calls do not change the cache.
+
+**The caller's contract (not checked).**
+
+- After writing the cache, do not change the prefix's tokens, positions, validity, the structure's `[0:p, 0:p]` part or (for a network that reads it) its time, and never rewrite a cached position. A change of structure or validity inside the prefix lies outside the two regions, so it is not detected.
+- A cache is bound to the rows it was first written with; use a new one for another batch.
+- While the cache lives, do not change the weights, buffers, adapters (enabling, disabling, switching, merging), hooks, the configuration, the training mode, the dtype or the autocast state, and do not take gradients. The built-in samplers run in evaluation mode without gradients, and create and drop their cache within one `sample` call.
+- Do not write into the cache directly, and do not share one cache between calls that run at the same time.
+- Declare `"prefix_cache"` and `"positionwise"` only when they hold (below); a wrong declaration is not detected.
+
+transformers does not check that a cache matches the inputs either; DLMKit checks what the state and the cache's shape show, and no more.
+
+A subclass of the model or a wrapper that overrides `predict(state)` keeps working for uncached calls, which still pass only `state`. To take part in cached sampling (`BlockDiffusionSampler(use_cache=True)`), its `predict` must also accept the keywords `cache` and `commit_until` and pass them on.
+
+**The declarations.** A network declares `"prefix_cache"` when its `forward` takes `cache` (a `DynamicCache` holding `p` positions in every layer) with a `[B, 1, q, p + q]` mask and `[B, q]` positions, each attention layer appends its new keys and values with `cache.update(keys, values, layer_index)` and attends to all of them, and outside the attention it computes each position from that position's token, position, validity (and time, if it reads it) alone: no operation across positions, a position encoding whose frequencies do not depend on the call (transformers' `"dynamic"` and `"longrope"` RoPE do), no conditioning per row that changes from call to call, the output at position `i` from the hidden state at `i`. When `p > 0` it checks that the cache has one layer per attention layer. DDiT declares it without time conditioning only (its property follows the configuration, as for `positionwise_time`); with time conditioning the row's time conditions every position and the block sampler changes it at every call.
+
+A parameterization guarantees `"positionwise"` when the prediction at each position is computed from the network's raw output at that position, the state's values there (`x`, the time, the validity) and values read from the process that are constants (the mask token, the vocabulary size) or functions applied to the time element by element (`alpha`, `sigma`, ...), without reading the structure or the position ids. The five built-in parameterizations declare it (SUBS, softmax, `X0Parameterization`, `LogScoreParameterization` with and without `scale_by_noise`, `VelocityParameterization`); the tests compare each with and without the cache on times that differ from position to position. For a user's process and schedule, the parameterization that declares it promises that the values it reads are of this kind.
+
+`"positionwise"` is read with the rule of the capabilities above: the declaration counts only from the class (a class attribute or a property named `guarantees`), and a class earlier in the MRO than the declaring one that defines `forward` (a subclass that overrides it, a mixin placed first, one side of a diamond) voids it; such a class declares it again on itself to have it, and an instance attribute declares nothing. A subclass that overrides `forward` could compute across positions (a mean over the positions, say) and must not inherit the guarantee. `dlmkit.protocols.declared_guarantees` applies this to `"positionwise"` only; `"zero_mask_probability"` is still read as before, as a plain attribute, inherited by subclasses and readable from an instance.
+
+**Not yet.** The ports (Nemotron-Labs-Diffusion, Dream without `shift_logits`, LLaDA) do not declare `"prefix_cache"`. The step form has no cache: `BlockDiffusionSampler(use_cache=True).scheduler(model)` raises `ValueError`. Nothing has been measured on a GPU, in bfloat16 or with published weights ([Validation](../validation.md#the-cache-of-a-clean-prefix)).
 
 ## The shape of a time
 

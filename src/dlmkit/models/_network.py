@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from torch import Tensor, nn
-from transformers import PreTrainedModel
+from transformers import Cache, PreTrainedModel
 from transformers.utils import ModelOutput
 
 from dlmkit.models._layers import (
@@ -78,7 +78,11 @@ class DiffusionNetwork(PreTrainedModel):
       query may attend to the key), applied as given;
       ``"position_ids"``: a keyword ``position_ids`` (``[B, L]`` integers),
       the positions to encode; ``"positionwise_time"``: ``timestep`` may be
-      ``[B, L]``, one time per position. An objective or sampler that needs
+      ``[B, L]``, one time per position; ``"prefix_cache"``: a keyword
+      ``cache``, a transformers ``DynamicCache`` holding the keys and values
+      of earlier positions, read and appended to by each attention layer
+      (:data:`dlmkit.protocols.NETWORK_CAPABILITIES` gives what it
+      promises). An objective or sampler that needs
       one lists it in ``requires_network``, and the model refuses a network
       that does not declare it when it is assembled (or sampling starts).
       The model passes a structure and position ids only to a network that
@@ -209,6 +213,8 @@ class BackboneNetwork(DiffusionNetwork):
         time: Tensor,
         mask: Tensor | None,
         position_ids: Tensor | None = None,
+        *,
+        cache: Cache | None = None,
     ) -> Tensor:
         """Embed or project ``state``, run the backbone and project out.
 
@@ -217,10 +223,13 @@ class BackboneNetwork(DiffusionNetwork):
         backbone is called as ``backbone(h, time, mask)`` without position
         ids, as before they existed (so a backbone written for that call keeps
         working), and as ``backbone(h, time, mask, position_ids)`` with them.
+        With a ``cache`` (a network that declares ``"prefix_cache"``), it is
+        passed on as the keyword ``cache``, after the position ids.
         """
         extra = () if position_ids is None else (position_ids,)
+        options = {} if cache is None else {"cache": cache}
         if self.reads_tokens:
             h = self.embedding(state)
-            return self.head(self.backbone(h, time, mask, *extra))
+            return self.head(self.backbone(h, time, mask, *extra, **options))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
-        return self.out_proj(self.backbone(h, time, mask, *extra))
+        return self.out_proj(self.backbone(h, time, mask, *extra, **options))

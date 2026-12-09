@@ -395,7 +395,7 @@ def satisfies(component: object, protocol: type[_T]) -> TypeGuard[_T]:
 
 _PREDICTION_FIELDS = tuple(field.name for field in dataclasses.fields(Prediction))
 
-_GUARANTEES = ("zero_mask_probability",)
+_GUARANTEES = ("zero_mask_probability", "positionwise")
 """The names a parameterization may list in ``guarantees``.
 
 ``"zero_mask_probability"``: when the process satisfies ``HasMaskingSchedule``,
@@ -403,6 +403,17 @@ at every position where ``state.x`` is ``process.mask_token_id`` (a masked
 position) the prediction's ``log_probs[..., mask_token_id]`` is exactly
 ``-inf``, and the distribution there is float32 or float64, has no NaN and is
 normalized within rounding. Nothing is promised at the other positions.
+
+``"positionwise"``: the prediction at position ``i`` is computed only from
+the network's raw output at ``i``, the state's values at ``i`` (``x``, the
+time, the validity) and values read from the process that are either
+constants (the mask token, the vocabulary size) or functions applied to the
+time element by element (the schedule's ``alpha``, ``sigma``, ...); the
+attention structure and the position ids are not read. Cutting the state to
+a range of positions and predicting then gives the prediction of those
+positions. It holds only for the class that declares it on itself: a class
+that overrides ``forward`` after the declaration does not have it unless it
+declares it again (:func:`declared_guarantees`).
 """
 
 
@@ -452,6 +463,16 @@ def declared_guarantees(parameterization: object) -> tuple[str, ...]:
     the attribute directly would accept a malformed declaration: a string
     written for a one-element tuple, in which ``in`` finds a substring.
 
+    ``"zero_mask_probability"`` is read as the attribute ``guarantees`` is
+    (from the instance or its class, inherited by subclasses).
+    ``"positionwise"`` is kept only when it also holds under the rule of the
+    capabilities (``docs/concepts/attention-structure.md``): it is declared
+    on the class (a class attribute or a property named ``guarantees``), and
+    no class earlier in the MRO than the declaring one defines ``forward``.
+    A subclass that overrides ``forward`` may compute across positions, so it
+    does not inherit ``"positionwise"``; it declares it again on its own class
+    to have it.
+
     Args:
         parameterization: The parameterization; its ``guarantees`` attribute
             is read (absent means none).
@@ -461,8 +482,8 @@ def declared_guarantees(parameterization: object) -> tuple[str, ...]:
 
     Raises:
         TypeError: If ``guarantees`` is not a tuple of strings.
-        ValueError: If it names a guarantee that is not known (the only one
-            is ``"zero_mask_probability"``).
+        ValueError: If it names a guarantee that is not known
+            (``"zero_mask_probability"``, ``"positionwise"``).
     """
     value = getattr(parameterization, "guarantees", ())
     if not isinstance(value, tuple) or not all(isinstance(g, str) for g in value):
@@ -475,7 +496,20 @@ def declared_guarantees(parameterization: object) -> tuple[str, ...]:
                 f"{type(parameterization).__name__}.guarantees names {name}, which "
                 f"is not a known guarantee ({', '.join(_GUARANTEES)})"
             )
+    if "positionwise" in value and not _positionwise_holds(parameterization)[0]:
+        value = tuple(name for name in value if name != "positionwise")
     return value
+
+
+def _positionwise_holds(parameterization: object) -> tuple[bool, str]:
+    """Whether the class of ``parameterization`` declares ``"positionwise"``
+    for its own ``forward`` (the rule of the capabilities), and, when it does
+    not, why."""
+    declaration, why = _effective_declaration(parameterization, "forward", "guarantees")
+    if isinstance(declaration, tuple) and "positionwise" in declaration:
+        return True, ""
+    name = type(parameterization).__name__
+    return False, why or f"{name} does not declare positionwise on its class."
 
 
 def check_requirements(
@@ -510,8 +544,8 @@ def check_requirements(
             field names or of guarantee names (such as ``("log_probs")``, a
             string, for ``("log_probs",)``).
         ValueError: If a declaration names a field that ``Prediction`` does
-            not have, or a guarantee that is not known (the only one is
-            ``"zero_mask_probability"``).
+            not have, or a guarantee that is not known (the known ones are
+            ``"zero_mask_probability"`` and ``"positionwise"``).
     """
     name = type(consumer).__name__
     requires = _protocols(consumer, "requires")
@@ -611,7 +645,12 @@ def check_components(
     )
 
 
-NETWORK_CAPABILITIES = ("attention_structure", "position_ids", "positionwise_time")
+NETWORK_CAPABILITIES = (
+    "attention_structure",
+    "position_ids",
+    "positionwise_time",
+    "prefix_cache",
+)
 """The capabilities a network may declare in ``capabilities``:
 
 - ``"attention_structure"``: its call takes a ``[B, 1, L, L]`` boolean
@@ -621,7 +660,21 @@ NETWORK_CAPABILITIES = ("attention_structure", "position_ids", "positionwise_tim
   and encodes those positions instead of its own;
 - ``"positionwise_time"``: its call takes a ``timestep`` of one time per
   position, ``[B, L]`` (a network that does not read the time declares it
-  when it accepts and ignores such a time).
+  when it accepts and ignores such a time);
+- ``"prefix_cache"``: its call takes a keyword ``cache``, a transformers
+  ``DynamicCache`` holding the keys and values of the positions before the
+  ``q`` positions it is given (``p`` of them, the same in every layer), with
+  an ``attention_mask`` of ``[B, 1, q, p + q]`` booleans and ``position_ids``
+  of ``[B, q]``; each attention layer appends the keys and values of the new
+  positions with ``cache.update(keys, values, layer_index)`` and attends to
+  all of them; it checks, when ``p > 0``, that the cache has one layer per
+  attention layer. Outside the attention it computes each position from that
+  position's token, position, validity (and time, if it reads it) alone,
+  encodes positions with frequencies that do not depend on the call, has no
+  conditioning per row that changes between calls, and takes the output at
+  position ``i`` from the hidden state at ``i``. Declared only when this
+  holds (``docs/concepts/attention-structure.md``, "The cache of a clean
+  prefix"); a wrong declaration is not detected.
 """
 
 PROCESS_CAPABILITIES = ("positionwise_time",)
@@ -658,49 +711,63 @@ def _capability_names(
     return value
 
 
-def _effective_capabilities(component: object, method: str) -> tuple[object, str]:
-    """The capabilities that the class of ``component`` declares for its
-    implementation of ``method`` (``"corrupt"`` for a process, ``"forward"``
-    for a network), and, when there are none, why.
+def _effective_declaration(
+    component: object, method: str, attribute: str
+) -> tuple[object, str]:
+    """The declaration ``attribute`` that the class of ``component`` makes
+    for its implementation of ``method``, and, when there is none, why.
+
+    The capabilities of networks (``"capabilities"`` for ``"forward"``) and
+    processes (``"capabilities"`` for ``"corrupt"``) and the guarantee
+    ``"positionwise"`` of parameterizations (``"guarantees"`` for
+    ``"forward"``) are read with this rule.
 
     The rule fails closed. A declaration is a class-level statement: a class
-    attribute or a property named ``capabilities``, the first one found
-    through ``type(component).__mro__``; instance attributes are ignored. It
-    is valid only if no class earlier in the MRO defines ``method``
-    (positions are compared, so an overriding mixin or a diamond also
-    invalidates it); otherwise the class has none. A wrapper (a compiled
-    module, a proxy) declares nothing on its own class and so has none.
+    attribute or a property named ``attribute``, the first one found through
+    ``type(component).__mro__``; instance attributes are ignored. It is valid
+    only if no class earlier in the MRO defines ``method`` (positions are
+    compared, so an overriding mixin or a diamond also invalidates it);
+    otherwise the class has none. A wrapper (a compiled module, a proxy)
+    declares nothing on its own class and so has none.
 
     Returns:
-        ``(capabilities, why)``: the declaration (unchecked; possibly
-        ``()``), and an empty string, or a sentence for an error message
-        when the class has no valid declaration.
+        ``(declaration, why)``: the declaration (unchecked; possibly ``()``),
+        and an empty string, or a sentence for an error message when the
+        class has no valid declaration.
     """
     klass = type(component)
     mro = klass.__mro__
-    declaring = next((i for i, c in enumerate(mro) if "capabilities" in vars(c)), None)
+    declaring = next((i for i, c in enumerate(mro) if attribute in vars(c)), None)
     implementing = next((i for i, c in enumerate(mro) if method in vars(c)), None)
-    on_instance = "capabilities" in getattr(component, "__dict__", {})
+    on_instance = attribute in getattr(component, "__dict__", {})
     note = (
-        f" {klass.__name__} has a capabilities attribute on the instance, which "
-        "declares nothing: capabilities are declared on the class (a class "
+        f" {klass.__name__} has a {attribute} attribute on the instance, which "
+        f"declares nothing: {attribute} are declared on the class (a class "
         "attribute or a property)."
         if on_instance
         else ""
     )
     if declaring is None:
-        return (), f"{klass.__name__} declares no capabilities on its class.{note}"
+        return (), f"{klass.__name__} declares no {attribute} on its class.{note}"
     if implementing is not None and implementing < declaring:
         return (), (
             f"{mro[implementing].__name__} overrides {method} after "
-            f"{mro[declaring].__name__} declared capabilities, so they do not hold "
-            f"for {klass.__name__}; declare capabilities on the overriding class to "
+            f"{mro[declaring].__name__} declared {attribute}, so they do not hold "
+            f"for {klass.__name__}; declare {attribute} on the overriding class to "
             f"opt in.{note}"
         )
-    declaration = vars(mro[declaring])["capabilities"]
+    declaration = vars(mro[declaring])[attribute]
     if isinstance(declaration, property):
         declaration = declaration.__get__(component, klass)
     return declaration, note.strip()
+
+
+def _effective_capabilities(component: object, method: str) -> tuple[object, str]:
+    """The capabilities that the class of ``component`` declares for its
+    implementation of ``method`` (``"corrupt"`` for a process, ``"forward"``
+    for a network), and, when there are none, why
+    (:func:`_effective_declaration` with ``"capabilities"``)."""
+    return _effective_declaration(component, method, "capabilities")
 
 
 def _declared(

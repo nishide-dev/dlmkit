@@ -432,7 +432,7 @@ def test_the_two_discrete_protocols_are_independent() -> None:
             ("zero_mask_prob",),
             ValueError,
             "_Provider.guarantees names zero_mask_prob, which is not a known "
-            "guarantee (zero_mask_probability)",
+            "guarantee (zero_mask_probability, positionwise)",
         ),
     ],
 )

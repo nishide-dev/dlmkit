@@ -49,7 +49,7 @@ def test_declares_the_masking_process_it_reads() -> None:
     assert SUBSParameterization.requires == (HasMaskingSchedule,)
     assert SUBSParameterization.provides == ("log_probs",)
     # The mask gets probability exactly zero at masked positions.
-    assert SUBSParameterization.guarantees == ("zero_mask_probability",)
+    assert SUBSParameterization.guarantees == ("zero_mask_probability", "positionwise")
 
 
 def test_takes_no_mask_token_id() -> None:

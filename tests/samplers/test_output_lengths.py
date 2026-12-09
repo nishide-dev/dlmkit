@@ -14,6 +14,7 @@ from torch import Tensor
 
 from dlmkit.functional import eos_end
 from dlmkit.samplers import (
+    BlockDiffusionSampler,
     ConfidenceUnmaskingSampler,
     DreamSampler,
     LLaDASampler,
@@ -146,6 +147,8 @@ def test_samplers_are_fixed_length_by_default() -> None:
         ConfidenceUnmaskingSampler(2),
         LLaDASampler(num_steps=2, block_length=4),
         DreamSampler(num_steps=2),
+        BlockDiffusionSampler(4),
+        BlockDiffusionSampler(4, use_cache=True),
     ):
         assert sampler.variable_length is False
     from tests.support.golden_samplers import SAMPLERS

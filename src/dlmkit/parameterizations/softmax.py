@@ -118,12 +118,14 @@ class SoftmaxParameterization(Parameterization):
     allocate a float32 tensor of the batch, the length and the vocabulary.
 
     It needs nothing of the process (``requires`` is empty) and does not read
-    it. It declares no ``guarantees``: it may put probability on any token,
+    it. Of the ``guarantees`` it declares only ``"positionwise"`` (each
+    position from that position alone): it may put probability on any token,
     the mask token of an absorbing process included, so the components of the
     discrete diffusion family reject it with a masked process.
     """
 
     provides = ("log_probs", "logits")
+    guarantees = ("positionwise",)
 
     def forward(
         self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess

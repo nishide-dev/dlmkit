@@ -46,7 +46,8 @@ class LogScoreParameterization(Parameterization):
     ``(HasInterpolatingMarginal, HasMaskingSchedule)``.
 
     Declares ``provides = ("log_score",)``, ``requires =
-    (HasInterpolatingMarginal,)`` and no ``guarantees``. Under absorbing
+    (HasInterpolatingMarginal,)`` and ``guarantees = ("positionwise",)`` (the
+    scale is a function of each position's own time). Under absorbing
     diffusion no guarantee of a zero mask probability is needed: an unmasked
     position gets the filler, and at a masked position the mask column is
     the diagonal, which is not read. It has no parameters, so the state dict
@@ -61,7 +62,7 @@ class LogScoreParameterization(Parameterization):
 
     provides = ("log_score",)
     requires = (HasInterpolatingMarginal,)
-    guarantees = ()
+    guarantees = ("positionwise",)
 
     def __init__(self, *, scale_by_noise: bool = False) -> None:
         super().__init__()

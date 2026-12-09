@@ -107,11 +107,14 @@ def bool_mask(attention_mask: Tensor | None) -> Tensor | None:
 
 
 def checked_attention_mask(
-    mask: Tensor | None, shape: tuple[int, ...]
+    mask: Tensor | None, shape: tuple[int, ...], past: int = 0
 ) -> Tensor | None:
     """The attention mask as booleans, after checking its shape and values: a
     padding mask ``[B, L]`` or a structured mask ``[B, 1, L, L]`` for tokens
-    of shape ``[B, L]``, holding booleans or the values 0 and 1 only.
+    of shape ``[B, L]``, holding booleans or the values 0 and 1 only. After
+    ``past`` cached positions, the keys are those and the ``L`` new ones: a
+    padding mask ``[B, past + L]`` or a structured mask ``[B, 1, L, past +
+    L]``.
 
     Raises:
         ValueError: For another shape or other values (an additive mask).
@@ -119,7 +122,14 @@ def checked_attention_mask(
     if mask is None:
         return None
     batch, length = int(shape[0]), int(shape[1])
-    if tuple(mask.shape) not in ((batch, length), (batch, 1, length, length)):
+    keys = past + length
+    if tuple(mask.shape) not in ((batch, keys), (batch, 1, length, keys)):
+        if past:
+            raise ValueError(
+                f"attention_mask has the shape [B, p + L] (padding) or [B, 1, L, "
+                f"p + L] (structured) with B = {batch}, L = {length} and p = {past} "
+                f"cached positions; got {tuple(mask.shape)}"
+            )
         raise ValueError(
             f"attention_mask has the shape [B, L] (padding) or [B, 1, L, L] "
             f"(structured) with B = {batch}, L = {length}; got {tuple(mask.shape)}"
@@ -168,14 +178,18 @@ def rotary_angles(position_ids: Tensor, inv_freq: Tensor) -> Tensor:
     return (position_ids.to(torch.float32)[..., None] * inv_freq)[:, None]
 
 
-def network_mask(mask: Tensor | None, shape: tuple[int, ...]) -> Tensor | None:
+def network_mask(
+    mask: Tensor | None, shape: tuple[int, ...], past: int = 0
+) -> Tensor | None:
     """The attention mask of a network that takes structured masks, as
     booleans: a ``[B, L]`` validity mask is converted as before
     (:func:`bool_mask`, unchecked), any other mask is checked as a structured
-    one (:func:`checked_attention_mask`)."""
-    if mask is None or mask.dim() == 2:
+    one (:func:`checked_attention_mask`). After ``past`` cached positions
+    (a network that takes a cache), every mask is checked, with ``past + L``
+    keys."""
+    if past == 0 and (mask is None or mask.dim() == 2):
         return bool_mask(mask)
-    return checked_attention_mask(mask, shape)
+    return checked_attention_mask(mask, shape, past)
 
 
 def structured_attention_bias(network: PreTrainedModel, allowed: Tensor) -> Tensor:

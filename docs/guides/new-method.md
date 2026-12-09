@@ -589,7 +589,9 @@ network's output. List in `provides` the fields of `dlmkit.types.Prediction`
 you fill (`log_probs`, `x0`, `log_score`, `logits`); objectives and samplers
 are checked against it. List in `guarantees` the properties your prediction
 has that consumers ask for (`"zero_mask_probability"`: no probability on the
-mask token, which `ConfidenceUnmaskingSampler` requires). Put it in with
+mask token, which `ConfidenceUnmaskingSampler` requires; `"positionwise"`:
+each position predicted from itself alone, which the cache of a clean prefix
+requires, and which a subclass that overrides `forward` must declare again). Put it in with
 `model.swap(parameterization=...)`; a preset has no keyword for it
 ([Preset keywords](../concepts/model.md#preset-keywords) lists the keywords
 each preset takes).
@@ -748,7 +750,8 @@ Lightning, prediction, a sampler, and saving.
 The names that declarations use are closed sets: the fields of
 `dlmkit.types.Prediction` (`log_probs`, `x0`, `log_score`, `logits`), the
 capabilities (`dlmkit.protocols.NETWORK_CAPABILITIES` and
-`PROCESS_CAPABILITIES`) and the guarantees (`"zero_mask_probability"`). An
+`PROCESS_CAPABILITIES`) and the guarantees (`"zero_mask_probability"`,
+`"positionwise"`). An
 unknown name raises `ValueError`. They stay closed because the library acts
 on each name: a capability decides what `predict` passes to the network and
 what `corrupt` receives, and a field or a guarantee is what the checks at

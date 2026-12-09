@@ -2,13 +2,14 @@
 
 import inspect
 import math
+import operator
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self, cast
 
 import torch
 from torch import Tensor, nn
-from transformers import AutoModel, PreTrainedModel
+from transformers import AutoModel, DynamicCache, PreTrainedModel
 from transformers.utils import ModelOutput
 
 from dlmkit._optional import import_optional
@@ -23,6 +24,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
+from dlmkit.models._prefix_cache import check_cache, layer_lengths, restore
 from dlmkit.models._published import CheckpointOrigin
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.objectives.base import Objective
@@ -33,8 +35,10 @@ from dlmkit.protocols import (
     HasInterpolatingMarginal,
     _declared,
     _effective_capabilities,
+    _positionwise_holds,
     check_capabilities,
     check_components,
+    declared_guarantees,
     unsatisfied,
 )
 from dlmkit.registry import from_config, to_config
@@ -170,6 +174,70 @@ def _structured_mask(structure: Tensor, valid: Tensor | None, batch: int) -> Ten
     if valid is not None:
         allowed = allowed & valid[:, None, None, :]
     return allowed | diagonal
+
+
+def _check_cache_components(
+    network: nn.Module, parameterization: object, state: DiffusionState
+) -> None:
+    """Refuse a cached call for parts whose computation is not declared to be
+    per position, or whose inputs the cache cannot cut (see
+    :meth:`DiffusionLanguageModel.predict`)."""
+    declaration, why = _effective_capabilities(network, "forward")
+    if not (isinstance(declaration, tuple) and "prefix_cache" in declaration):
+        raise IncompatibleComponentsError(
+            f"a cached prediction needs a network with prefix_cache, but "
+            f"{type(network).__name__} does not declare it in its capabilities. "
+            f"{why}".rstrip()
+        )
+    if "positionwise" not in declared_guarantees(parameterization):
+        _, why = _positionwise_holds(parameterization)
+        raise IncompatibleComponentsError(
+            "a cached prediction passes the parameterization only the positions "
+            "after the cache, so it needs a parameterization that guarantees "
+            f"positionwise, but {type(parameterization).__name__} does not. {why}"
+        )
+    if getattr(network, "state_inputs", {}):
+        raise IncompatibleComponentsError(
+            f"{type(network).__name__} reads further state fields (state_inputs), "
+            "which a cached prediction cannot cut to the positions after the "
+            "cache (nothing declares which of them are per position)"
+        )
+    if type(state) is not DiffusionState:
+        raise IncompatibleComponentsError(
+            f"a cached prediction takes a DiffusionState, not the subclass "
+            f"{type(state).__name__}, whose further fields it cannot cut to the "
+            "positions after the cache"
+        )
+
+
+def _allowed(state: DiffusionState) -> Tensor:
+    """The ``[B, 1, L, L]`` boolean mask of a call on ``state``: the
+    structure as :func:`_structured_mask` makes it, or, without one, every
+    valid key for every query."""
+    batch, length = state.x.shape[0], state.x.shape[1]
+    if state.attention_structure is not None:
+        return _structured_mask(state.attention_structure, state.attention_mask, batch)
+    if state.attention_mask is None:
+        return torch.ones(1, 1, 1, 1, dtype=torch.bool, device=state.x.device).expand(
+            batch, 1, length, length
+        )
+    valid = state.attention_mask.bool()
+    return valid[:, None, None, :].expand(batch, 1, length, length)
+
+
+def _check_boundary(allowed: Tensor, start: int, what: str) -> None:
+    """Refuse a mask in which a row before ``start`` sees a column from
+    ``start`` on."""
+    region = allowed[..., :start, start:]
+    if region.numel() and bool(region.any()):
+        _, _, row, column = (int(v) for v in region.nonzero()[0])
+        raise ValueError(
+            f"row {row} of the attention structure sees column {start + column}, "
+            f"but {what} ends before position {start}: positions written to the "
+            "cache must not see later positions, whose keys and values would "
+            "change. With a block-causal structure, the boundary is the start of "
+            "a block"
+        )
 
 
 def check_assembly(
@@ -677,7 +745,13 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             setattr(self.config, name, configs[name])
         return self
 
-    def predict(self, state: DiffusionState) -> Prediction:
+    def predict(
+        self,
+        state: DiffusionState,
+        *,
+        cache: DynamicCache | None = None,
+        commit_until: int | None = None,
+    ) -> Prediction:
         """The prediction for ``state``: the parameterization applied to the
         network's raw output.
 
@@ -707,6 +781,73 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         A state without them gives the network exactly the call it had
         before these fields existed.
 
+        With a ``cache`` (a transformers ``DynamicCache``), the call reuses
+        the keys and values of a clean prefix. The state is the same as
+        without it (all ``L`` positions, the square structure, the
+        positions, the time); the cache holds the keys and values of the
+        positions ``0 .. p - 1`` in every attention layer, ``p`` its length
+        at the start of the call (``DynamicCache()`` for none). Only the
+        positions ``p .. L - 1`` are computed, and the prediction holds only
+        them (each field ``[B, L - p, ...]``): in exact arithmetic it is the
+        uncached prediction of those positions, when the network declares
+        ``"prefix_cache"``, the parameterization guarantees
+        ``"positionwise"``, and the caller keeps the contract below. In
+        floating point the two are computed with matrices of other shapes,
+        so they agree within rounding, not bit for bit. ``commit_until = c``
+        (``p <= c <= L``) also keeps the keys and values of the positions
+        ``p .. c - 1`` in the cache; without it the call only reads it.
+        Afterwards every layer holds ``c`` positions (``p`` without
+        ``commit_until``): what the call appended after them is cut with
+        ``crop`` (called only with a negative count of at least 1).
+
+        Checked on every cached call: that the network declares
+        ``"prefix_cache"`` and the parameterization ``"positionwise"`` (read
+        as the capabilities are: a subclass that overrides ``forward`` must
+        declare it again), that the network has no ``state_inputs`` and the
+        state is a ``DiffusionState`` itself (``IncompatibleComponentsError``);
+        that every layer of the cache is a ``DynamicLayer`` (``TypeError`` if
+        the cache is not a ``DynamicCache``), that all layers hold the same
+        number of positions (a layer that is not initialised holds none) and
+        were written for the state's batch size, that the state has
+        ``position_ids``, that ``p < L`` and ``p <= c <= L``, and that in the
+        mask the network would get (the structure with the padding and the
+        diagonal, or every valid key without a structure) no row before
+        ``p`` sees a column from ``p`` on and no row before ``c`` sees a
+        column from ``c`` on (``ValueError``, naming a row and a column).
+        Without a structure every position sees every other, so ``p`` must
+        be 0 and ``c`` 0 or ``L``. The network checks that the cache has one
+        layer per attention layer when ``p > 0``.
+
+        If the call raises (in any layer, in the parameterization, while
+        cutting the layers back to ``c`` after them, or a
+        ``KeyboardInterrupt``), every layer that existed is cut back to its
+        length at the start, so its length, keys and values are those it
+        had; a layer the call created is left initialised with no positions
+        (and the batch size it was written with). If the cut itself fails,
+        a note is added to the error: the cache must then be discarded.
+
+        The caller's contract, which is not checked:
+
+        - After writing the cache, do not change the prefix's tokens,
+          positions, validity, the structure's ``[0:p, 0:p]`` part or (for a
+          network that reads it) its time; never rewrite a cached position.
+          A change of structure or validity inside the prefix is not
+          detected.
+        - A cache is bound to the batch (the rows) it was first written
+          with; use a new cache for another batch.
+        - While the cache lives, do not change the weights, buffers,
+          adapters (enabling, disabling, switching, merging), hooks, the
+          configuration, the training mode, the dtype or the autocast state,
+          and do not take gradients (the built-in samplers run in evaluation
+          mode without gradients).
+        - Do not write into the cache directly, and do not share one cache
+          between calls that run at the same time.
+        - A network declares ``"prefix_cache"`` and a parameterization
+          ``"positionwise"`` only when their computation is per position as
+          :data:`dlmkit.protocols.NETWORK_CAPABILITIES` and
+          :func:`dlmkit.protocols.declared_guarantees` say; a wrong
+          declaration is not detected.
+
         Raises:
             TypeError: If the state is not of the class the network reads, or
                 its time is not a tensor.
@@ -717,7 +858,11 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 structure, position ids or a time per position that the
                 network does not declare (an objective or sampler that builds
                 such states declares ``requires_network``, and is refused
-                when the model is assembled or sampling starts).
+                when the model is assembled or sampling starts); with a
+                cache, as listed above.
+            ValueError: With a cache, as listed above; and ``commit_until``
+                without a cache.
+            TypeError: If ``cache`` is not a ``DynamicCache``.
         """
         network = self.network
         state_type = getattr(network, "state_type", DiffusionState)
@@ -733,6 +878,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         _check_layout(state)
         _check_state_inputs(network)
         _check_layout_capabilities(network, state)
+        if cache is None and commit_until is not None:
+            raise ValueError("commit_until needs a cache")
+        if cache is not None:
+            _check_cache_components(network, self.parameterization, state)
         # A 0-dimensional or [1] time and one per position reach the network
         # as given (the call they always had); a single time of higher rank
         # as [1]; one per row with singleton dimensions ([B, 1]) as [B].
@@ -752,6 +901,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                     f"= {time[i].item()}"
                 )
             time = rounded
+        if cache is not None:
+            return self._predict_cached(state, time, kind, cache, commit_until)
         inputs: dict[str, Any] = {
             "timestep": time,
             "attention_mask": state.attention_mask,
@@ -778,6 +929,84 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                     f"{type(self.parameterization).__name__} declares {field} in "
                     "`provides` but returned a prediction without it"
                 )
+        return prediction
+
+    def _predict_cached(
+        self,
+        state: DiffusionState,
+        time: Tensor,
+        kind: str,
+        cache: DynamicCache,
+        commit_until: int | None,
+    ) -> Prediction:
+        """The cached call of :meth:`predict`, after the checks of the state
+        and the components; ``time`` is the network's time input for the
+        whole state, of the kind ``kind``."""
+        batch, length = state.x.shape[0], state.x.shape[1]
+        start = check_cache(cache, batch)
+        if state.position_ids is None:
+            raise ValueError(
+                "a cached prediction needs the state's position_ids: the "
+                "network's default positions count from the start of its input, "
+                "which is no longer position 0"
+            )
+        if start >= length:
+            raise ValueError(
+                f"the cache holds {start} positions and the state has {length}: "
+                "there is nothing to predict after the cache"
+            )
+        end = start if commit_until is None else operator.index(commit_until)
+        if not start <= end <= length:
+            raise ValueError(
+                f"commit_until must be between the cache's length {start} and the "
+                f"state's length {length}, got {end}"
+            )
+        allowed = _allowed(state)
+        _check_boundary(allowed, start, "the cache")
+        if end != start:
+            _check_boundary(allowed, end, "commit_until")
+        network = self.network
+        inputs: dict[str, Any] = {
+            "timestep": time[:, start:] if kind == PER_POSITION else time,
+            "attention_mask": allowed[:, :, start:, :],
+            "position_ids": state.position_ids.expand(batch, length)[:, start:],
+            "cache": cache,
+        }
+        x = state.x[:, start:]
+        inputs["input_ids" if getattr(network, "reads_tokens", True) else "latents"] = x
+        part = DiffusionState(
+            x=x,
+            t=state.t[:, start:] if kind == PER_POSITION else state.t,
+            attention_mask=(
+                None
+                if state.attention_mask is None
+                else state.attention_mask[:, start:]
+            ),
+        )
+        lengths = layer_lengths(cache)
+        try:
+            raw = network(**inputs).logits
+            prediction = self.parameterization(raw, part, process=self.process)
+            for field in self.parameterization.provides:
+                if not prediction.has(field):
+                    raise IncompatibleComponentsError(
+                        f"{type(self.parameterization).__name__} declares {field} "
+                        "in `provides` but returned a prediction without it"
+                    )
+            # Inside the handler: a cut that fails part way (or is
+            # interrupted) is undone like any other failure of the call.
+            restore(cache, [end] * len(cache.layers))
+        except BaseException as error:
+            try:
+                restore(cache, lengths)
+            except BaseException:
+                # A fixed text: formatting the cut's own error could raise
+                # and replace the original one.
+                error.add_note(
+                    "the cache could not be cut back to its length before the "
+                    "call; discard it"
+                )
+            raise
         return prediction
 
     def generate(
