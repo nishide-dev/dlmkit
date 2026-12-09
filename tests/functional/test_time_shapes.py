@@ -524,11 +524,14 @@ def _tensor_only_calls() -> dict[str, tuple[str, Callable[[torch.Generator], Any
         "unmask_prob",
         lambda g: masked.ancestral_step(log_probs, xt, 0.5, MASK, generator=g),  # ty: ignore[invalid-argument-type] - a Python number, refused
     )
-    # A state may hold a Python number as its time; the parameterizations
-    # that read it by the rule refuse it.
+    # The state refuses a Python-number time when it is built; one assigned
+    # afterwards reaches a parameterization called directly, which refuses it
+    # too.
     raw = torch.randn(3, 5, V, generator=torch.Generator().manual_seed(7))
-    masked_state = DiffusionState(x=xt, t=0.5)  # ty: ignore[invalid-argument-type] - a Python-number time, which the state holds
-    gaussian_state = DiffusionState(x=states, t=0.5)  # ty: ignore[invalid-argument-type] - a Python-number time, which the state holds
+    masked_state = DiffusionState(x=xt, t=row)
+    masked_state.t = 0.5  # ty: ignore[invalid-assignment] - a Python number, refused
+    gaussian_state = DiffusionState(x=states, t=row)
+    gaussian_state.t = 0.5  # ty: ignore[invalid-assignment] - a Python number, refused
     score = LogScoreParameterization(scale_by_noise=True)
     velocity = VelocityParameterization()
     masked_process = processes["MaskedDiffusion.corrupt"][0]

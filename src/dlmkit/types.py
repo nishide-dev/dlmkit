@@ -32,20 +32,11 @@ class DiffusionState:
             in this order: exactly one element, of any rank, is a single
             time; ``[B]``, or ``[B]`` followed by singleton dimensions, is one
             time per row; exactly ``[B, L]`` with ``L > 1`` is one time per
-            position; any other shape raises ``ValueError``. The state and
-            the model's ``predict`` check only a tensor time: a time that is
-            not a tensor is held and passed on unchecked. With a Python number
-            as the time, most built-in components fail: the DDiT, Transformer
-            and ELF networks and the total noise of ``time_input =
-            "total_noise"`` raise ``AttributeError``, and
-            ``LogScoreParameterization(scale_by_noise=True)`` and
-            ``VelocityParameterization`` raise ``TypeError`` when called
-            directly; the LLaDA, Dream and Nemotron-Labs-Diffusion networks,
-            which ignore the time, run (``docs/concepts/attention-structure.md``
-            lists what was checked). Other values that are not tensors are
-            likewise unchecked, and what happens to them depends on the
-            component. A single time is given as a one-element tensor, such as
-            ``torch.tensor(0.5)``. A time per
+            position; any other shape raises ``ValueError``. The time must be
+            a ``torch.Tensor``: anything else (a Python number, ``None``, a
+            tuple, a NumPy scalar) raises ``TypeError``. A single time is
+            given as a one-element tensor, such as ``torch.tensor(0.5)``. A
+            time per
             position is read only by components that declare it: a process and
             a network list ``"positionwise_time"`` in their ``capabilities``
             (see :func:`dlmkit.protocols.check_capabilities`); the model
@@ -80,11 +71,12 @@ class DiffusionState:
             Nemotron-Labs-Diffusion port requires them to be at least 0).
 
     What is checked, when the state is built (also by
-    ``dataclasses.replace``) and again by the model's ``predict``: ``t``
-    follows the rule above for the batch and length of ``x``, so any other
-    shape (such as ``[2, 1]`` for ``B = 3``) raises ``ValueError``; its dtype
-    is not checked. The structure must be ``torch.bool`` (``TypeError``) of
-    one of the two shapes above (``ValueError``); the position ids must have
+    ``dataclasses.replace``) and again by the model's ``predict``: ``t`` is a
+    tensor (``TypeError`` otherwise) that follows the rule above for the batch
+    and length of ``x``, so any other shape (such as ``[2, 1]`` for ``B = 3``)
+    raises ``ValueError``; its dtype is not checked. The structure must be
+    ``torch.bool`` (``TypeError``) of one of the two shapes above
+    (``ValueError``); the position ids must have
     one of the dtypes ``int8``, ``int16``, ``int32``, ``int64`` and ``uint8``
     (``TypeError`` for any other) and one of the two shapes above
     (``ValueError``). Only shapes and dtypes are read, no values.
@@ -117,15 +109,22 @@ def _check_layout(state: DiffusionState) -> None:
     call the base's skips the first check).
 
     Raises:
-        TypeError: For a structure that is not ``torch.bool`` or position ids
-            of another dtype than the ordinary integer ones.
+        TypeError: For a time that is not a tensor, a structure that is not
+            ``torch.bool`` or position ids of another dtype than the ordinary
+            integer ones.
         ValueError: For a time, structure or position ids whose shape does
             not fit ``x``.
     """
     t, structure, positions = state.t, state.attention_structure, state.position_ids
     batch, length = layout_of(state.x)
-    if isinstance(t, Tensor):
-        classify_time("t", t, batch, length)
+    if not isinstance(t, Tensor):
+        raise TypeError(
+            "t must be a torch.Tensor: a single time (one element, of any rank), "
+            "one time per row ([B], or [B] followed by singleton dimensions) or "
+            "one time per position ([B, L]); a Python number t can be passed as "
+            f"torch.tensor(t). Got {type(t).__name__}"
+        )
+    classify_time("t", t, batch, length)
     if structure is not None:
         if not isinstance(structure, Tensor) or structure.dtype != torch.bool:
             raise TypeError(

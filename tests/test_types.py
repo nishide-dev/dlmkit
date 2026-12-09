@@ -1,7 +1,9 @@
 """Tests for the core data types."""
 
 import dataclasses
+from collections.abc import Callable
 
+import numpy as np
 import pytest
 import torch
 
@@ -156,6 +158,68 @@ def test_a_time_per_position_has_the_batch_and_length_of_the_state() -> None:
     for shape in [(2, 4), (1, 5), (2, 5, 1)]:
         with pytest.raises(ValueError, match="t "):
             DiffusionState(x=_tokens(), t=torch.zeros(shape))
+
+
+NON_TENSOR_TIMES = {
+    "float": 0.5,
+    "int": 1,
+    "none": None,
+    "tuple": (0.3, 0.7),
+    "numpy_scalar": np.float64(0.5),
+}
+
+
+def _refused_time(make: Callable[[], object]) -> None:
+    with pytest.raises(TypeError) as caught:
+        make()
+    message = str(caught.value)
+    assert "t must be a torch.Tensor" in message
+    assert "torch.tensor(t)" in message
+    assert "[B]" in message and "[B, L]" in message
+
+
+@pytest.mark.parametrize("time", NON_TENSOR_TIMES.values(), ids=NON_TENSOR_TIMES)
+def test_a_time_that_is_not_a_tensor_is_refused_when_the_state_is_built(
+    time: object,
+) -> None:
+    _refused_time(lambda: DiffusionState(x=_tokens(), t=time))  # ty: ignore[invalid-argument-type] - the value the test refuses
+    _refused_time(lambda: DiffusionState(_tokens(), time))  # ty: ignore[invalid-argument-type] - the value the test refuses
+
+
+@pytest.mark.parametrize("time", NON_TENSOR_TIMES.values(), ids=NON_TENSOR_TIMES)
+def test_replace_refuses_a_time_that_is_not_a_tensor(time: object) -> None:
+    state = DiffusionState(x=_tokens(), t=torch.zeros(2))
+
+    _refused_time(lambda: dataclasses.replace(state, t=time))
+
+
+@pytest.mark.parametrize("time", NON_TENSOR_TIMES.values(), ids=NON_TENSOR_TIMES)
+def test_the_elf_state_refuses_a_time_that_is_not_a_tensor(time: object) -> None:
+    x = torch.zeros(2, 3, 4)
+    _refused_time(
+        lambda: ELFState(
+            x=x,
+            t=time,  # ty: ignore[invalid-argument-type] - the value the test refuses
+            decode=torch.zeros(2, dtype=torch.bool),
+            self_condition=torch.zeros_like(x),
+            guidance_scale=torch.ones(2),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "shape", [(), (1,), (1, 1), (2,), (2, 1), (2, 1, 1), (2, 5)], ids=str
+)
+@pytest.mark.parametrize(
+    "dtype", [torch.float32, torch.float64, torch.bfloat16, torch.int64, torch.bool]
+)
+def test_tensor_times_of_the_accepted_shapes_are_kept_whatever_their_dtype(
+    shape: tuple[int, ...], dtype: torch.dtype
+) -> None:
+    time = torch.zeros(shape, dtype=dtype)
+    state = DiffusionState(x=_tokens(), t=time)
+
+    assert state.t is time
 
 
 def test_replace_checks_the_new_fields_again() -> None:
