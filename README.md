@@ -136,8 +136,8 @@ with what and what is not verified.
 
 Planned directions:
 
-- Block decoding with a cached clean prefix, which the
-  Nemotron-Labs-Diffusion generation routine needs.
+- Reproducing the Nemotron-Labs-Diffusion generation routine; cached-prefix
+  block decoding is implemented, but that routine is not yet reproduced.
 - Exploring public building blocks for user-written structured methods,
   including how to represent two-stream states and methods without a
   diffusion time.
