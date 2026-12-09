@@ -149,8 +149,9 @@ texts = [row[:end].tolist() for row, end in zip(out.tokens, out.lengths)]
 | The seed of block `k + 1` is EOS, `block_length > 1` | `D + 1 + (k + 1)` (it still calls that block once) | `1 + D + k`: one fewer |
 | The seed of block `k + 1` is EOS, `block_length = 1` | `D + (k + 1)` | `1 + D + k`: the same |
 
-  The tokens to compare are the routine's (cut one past the EOS) and `tokens[:, :lengths]`; in the third case the routine's extra call reveals only positions after the EOS.
-- *Not included:* `causal_context=False`, the thinking budget (`max_thinking_tokens`, `end_think_token_id`), self-speculation (`linear_spec_generate`) and its draft LoRA (`linear_spec_lora`), and the routine's draws from torch's global generator (the sampler draws from the generator given, in the same order).
+The tokens to compare are the routine's (cut one past the EOS) and `tokens[:, :lengths]`; in the third case the routine's extra call reveals only positions after the EOS.
+
+Also by design, not included: `causal_context=False`, the thinking budget (`max_thinking_tokens`, `end_think_token_id`), self-speculation (`linear_spec_generate`) and its draft LoRA (`linear_spec_lora`), and the routine's draws from torch's global generator (the sampler draws from the generator given, in the same order).
 
 **What the tests show** (on the CPU, with a Nemotron-Labs-Diffusion port of width 32, 2 layers and vocabulary 64 whose weights were replaced by random values, mostly in float64). They are not evidence of agreement with the publisher:
 
