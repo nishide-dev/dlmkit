@@ -22,10 +22,15 @@ means a new set, compared from scratch):
   secondary (a positive temperature);
 - the required cases and how each is expected to arise naturally.
 
-``DLMKIT_COMMIT`` is the one value set at run time: before the comparison of
-a fixed set, it is set to the commit whose library code is compared, in a
-commit of its own, and the comparison script refuses to run a fixed set when
-the library (``src/``) or the lock file differ from that commit.
+``DLMKIT_COMMIT`` is the one value set at run time: before a fixed set is
+recorded and compared, it is set to the commit whose library code is
+compared, in a commit of its own. Both scripts then refuse to run a fixed
+set unless this file and the tooling are committed and unchanged since that
+commit, except for the line that sets it (``nemotron_generation_guard.py``);
+the comparison also refuses when the library (``src/``) or the lock file
+differ from it. Each record carries a digest of its set's definition, and
+neither script adds to or compares against a set whose stored digest differs
+from the current one.
 
 The GPU part has two disjoint sets: an exploratory one, run first and
 published whatever it shows, and a confirmation one, whose criterion is fixed

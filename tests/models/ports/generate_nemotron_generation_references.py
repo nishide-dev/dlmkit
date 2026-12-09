@@ -4,30 +4,43 @@
 ``NemotronDiffusionSampler`` (``compare_nemotron_generation.py``).
 
 Like ``generate_nemotron_diffusion_references.py``, this script is not run by
-the test suite and does not run in this repository's environment: it loads
-the publisher's code shipped with the weights (``trust_remote_code``), which
-DLMKit itself never does. The routine is called as it is; this script only
-observes its model calls from outside, with a forward pre-hook and a forward
-hook on the model, and copies none of its code. Run it after reading that
-code, in a throwaway environment with the transformers of the published
-``config.json`` and the torch of this repository's lock file (the versions
-in ``PUBLISHER_ENVIRONMENT``), offline, with no credentials, in isolated
-mode::
+the test suite: it loads the publisher's code shipped with the weights
+(``trust_remote_code``), which DLMKit itself never does. The routine is
+called as it is; this script only observes its model calls from outside,
+with a forward pre-hook and a forward hook on the model, and copies none of
+its code::
 
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=<an empty directory> \\
-    CUDA_VISIBLE_DEVICES="" python -I \\
+    CUDA_VISIBLE_DEVICES="" <throwaway environment>/bin/python -I \\
         tests/models/ports/generate_nemotron_generation_references.py cpu \\
         --weights <directory of the published files> \\
         --tensors outputs/nemotron-generation/tensors \\
         --output tests/models/ports/references
 
+What the script checks, and refuses to run without: isolated interpreter
+mode (``python -I``); ``HF_HUB_OFFLINE=1`` and ``TRANSFORMERS_OFFLINE=1``; no
+Hugging Face token in the environment variables or readable by
+``huggingface_hub``; the pinned Python, torch and transformers
+(``PUBLISHER_ENVIRONMENT``); that it is not running in this repository's own
+environment (an interpreter under the repository, or one that can import
+``dlmkit``); the MD5 of the publisher's code files and the SHA-256 of each
+safetensors file against the pinned values; that the tokenizer gives the
+fixed prompt ids; that the tensors' directory is outside the repository or
+ignored by git. For a fixed set, also: that the cases and this tooling are
+committed and unchanged since ``DLMKIT_COMMIT`` (but for the line that sets
+it), that a stored record of the set is of the same definition (its digest),
+and, for ``gpu-confirmation``, that the exploratory set's records exist and
+``GPU_CONFIRMATION_CRITERION`` is set.
+
+What the script does not check and remains the operator's responsibility:
+that the environment is a throwaway one made for this run, that the process
+has no network access (the offline variables only ask the libraries not to
+connect), that no other credentials are reachable from it, and that the
+publisher's code was read before it is run.
+
 The first argument names a set of ``nemotron_generation_cases.py`` (``cpu``,
 ``gpu-exploratory``, ``gpu-confirmation``, or the development set ``smoke``,
-whose output belongs in ``outputs/``, not in the repository). Before loading
-anything, the script checks the environment (isolated mode, offline
-variables, no Hugging Face token, the pinned versions), the MD5 of the
-publisher's code files and the SHA-256 of each safetensors file against the
-pinned values, and that the tokenizer gives the fixed prompt ids.
+whose output belongs in ``outputs/``, not in the repository).
 
 For each run it records the routine's output and ``nfe`` and, for each model
 call in order, its kind (``prompt``: the causal call on the prompt that
@@ -35,16 +48,17 @@ fills the cache; ``block``: a bidirectional call on the block that reads the
 cache without keeping it; ``commit``: the causal call on the block that keeps
 it), the cache's length before the call, the call's input ids (with the
 cache's history, enough to rebuild the state of every call) and a summary of
-its logits (the SHA-256 of the whole tensor, the argmax at every position,
-the values at a few fixed coordinates). The whole logits tensors go to
-``--tensors``, one safetensors file per run (key ``call_NNNN``); keep them out
-of the repository (``outputs/`` is ignored by git). The repository gets the
-JSON file only.
+its logits (the SHA-256 of the whole tensor, its dtype and shape, the argmax
+at every position, the values at a few fixed coordinates). The whole logits
+tensors go to ``--tensors``, one safetensors file per run (key
+``call_NNNN``). The repository gets the JSON file only.
 """
 
 import argparse
+import dataclasses
 import hashlib
 import importlib.metadata
+import importlib.util
 import json
 import os
 import re
@@ -58,6 +72,7 @@ from transformers import AutoModel, PreTrainedTokenizerFast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nemotron_generation_cases as cases
+import nemotron_generation_guard as guard
 from generate_references import environment, sha256
 
 SAMPLES_PER_CALL = 8
@@ -65,7 +80,8 @@ TOKEN_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_HUB_TOKEN"
 
 
 def check_environment() -> None:
-    """Isolated mode, offline, no credentials, the pinned versions."""
+    """Isolated mode, offline variables, no Hugging Face token, the pinned
+    versions, and not this repository's own environment."""
     problems = []
     if not sys.flags.isolated:
         problems.append("run with python -I (isolated mode)")
@@ -79,12 +95,21 @@ def check_environment() -> None:
 
     if get_token() is not None:
         problems.append("a Hugging Face token is readable; point HF_HOME elsewhere")
-    for package in ("torch", "transformers"):
-        found = importlib.metadata.version(package).split("+")[0]
-        if found != cases.PUBLISHER_ENVIRONMENT[package]:
-            problems.append(
-                f"{package} {found} instead of {cases.PUBLISHER_ENVIRONMENT[package]}"
-            )
+    if Path(sys.prefix).resolve().is_relative_to(guard.ROOT) or (
+        importlib.util.find_spec("dlmkit") is not None
+    ):
+        problems.append("this is the repository's environment, not a throwaway one")
+    try:
+        guard.check_versions(
+            {
+                "python": guard.python_version(),
+                "torch": importlib.metadata.version("torch"),
+                "transformers": importlib.metadata.version("transformers"),
+            },
+            cases.PUBLISHER_ENVIRONMENT,
+        )
+    except guard.Refused as refused:
+        problems.append(str(refused))
     if problems:
         raise SystemExit("environment: " + "; ".join(problems))
 
@@ -97,17 +122,7 @@ def check_files(weights: Path) -> dict[str, Any]:
         if digest != expected:
             raise SystemExit(f"{name}: MD5 {digest}, pinned {expected}")
         found["code_md5"][name] = digest
-    present = sorted(path.name for path in weights.glob("*.safetensors"))
-    if present != sorted(cases.WEIGHTS_SHA256):
-        raise SystemExit(f"safetensors files {present}, pinned {cases.WEIGHTS_SHA256}")
-    for name, expected in cases.WEIGHTS_SHA256.items():
-        digest = hashlib.sha256()
-        with (weights / name).open("rb") as handle:
-            while chunk := handle.read(1 << 24):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            raise SystemExit(f"{name}: SHA-256 {digest.hexdigest()}, pinned {expected}")
-        found["weights_sha256"][name] = expected
+    found["weights_sha256"] = guard.check_weights(weights)
     return found
 
 
@@ -225,9 +240,24 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     case_set = cases.case_set(args.set)
-
-    check_environment()
-    files = check_files(args.weights)
+    try:
+        check_environment()
+        tensor_root = guard.check_tensor_path(args.tensors)
+        digest = None
+        if cases.is_fixed(args.set):
+            guard.check_pinned(cases.DLMKIT_COMMIT)
+            guard.check_confirmation_order(
+                args.set,
+                cases.GPU_CONFIRMATION_CRITERION,
+                guard.record_paths(args.output, "gpu-exploratory"),
+            )
+            digest = guard.set_digest(args.set)
+            existing, _ = guard.record_paths(args.output, args.set)
+            if existing.is_file():
+                guard.check_digest(json.loads(existing.read_text()), args.set)
+        files = check_files(args.weights)
+    except guard.Refused as refused:
+        raise SystemExit(f"refused: {refused}") from None
     # The class the published tokenizer_config.json names, read directly so
     # that loading the tokenizer runs no code from the repository.
     tokenizer = PreTrainedTokenizerFast.from_pretrained(args.weights)
@@ -248,7 +278,7 @@ def main() -> None:
     assert model.mask_token_id == cases.MASK_TOKEN_ID
 
     observer = Observer(model)
-    tensors = args.tensors / args.set
+    tensors = tensor_root / args.set
     tensors.mkdir(parents=True, exist_ok=True)
     runs = []
     for run in case_set.runs:
@@ -274,6 +304,7 @@ def main() -> None:
                 "name": run.name,
                 "prompt": run.prompt,
                 "setting": run.setting,
+                "setting_values": dataclasses.asdict(setting),
                 "max_new_tokens": run.max_new_tokens,
                 "input_ids": list(cases.prompt_of(run).input_ids),
                 "output_ids": output_ids,
@@ -293,6 +324,8 @@ def main() -> None:
         "routine": cases.ROUTINE,
         "set": args.set,
         "fixed": cases.is_fixed(args.set),
+        "set_digest": digest,
+        "dlmkit_commit": cases.DLMKIT_COMMIT,
         "device": case_set.device,
         "dtype": case_set.dtype,
         "attention_implementation": model.config._attn_implementation,

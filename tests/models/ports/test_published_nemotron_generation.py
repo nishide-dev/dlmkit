@@ -65,6 +65,13 @@ def test_the_records_are_of_the_fixed_cases(name: str) -> None:
         if case_set.threads is not None:
             assert side["threads"] == case_set.threads
     assert comparison["pinned_commit"] == cases.DLMKIT_COMMIT is not None
+    assert (
+        record["set_digest"]
+        == comparison["set_digest"]
+        == (compare.guard.set_digest(name))
+    )
+    assert record["dlmkit_commit"] == cases.DLMKIT_COMMIT
+    assert comparison["weights_sha256"] == cases.WEIGHTS_SHA256
     assert [run["name"] for run in record["runs"]] == [
         run.name for run in case_set.runs
     ]
@@ -130,7 +137,7 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
                         len(recorded["input_ids"]),
                         cases.EOS_TOKEN_ID,
                     )
-                    or int(output.nfe) != behaviour["publisher_nfe_corrected"]
+                    or int(output.nfe) != behaviour["nfe_correspondence"]["expected"]
                 ):
                     failures.append(f"{run.name} {form}: not the routine's run")
     assert not failures, "\n".join(failures)

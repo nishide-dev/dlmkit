@@ -22,11 +22,14 @@ For each run of the set and each form of the sampler (``cached``:
   before it, logits at the call's input positions);
 - tokens and ``nfe``, each reported literally: the routine's output (cut
   one past its first EOS) against the sampler's ``tokens[:, :lengths]``, and
-  the sampler's ``nfe`` against the routine's corrected for the two counts'
-  known differences (the sampler counts its call on the prompt; the routine
-  makes and counts a causal call after the last block it runs; when a seed
-  is EOS and blocks hold more than one position, the routine still calls
-  that block once and the sampler does not);
+  both counts as they are. Where the two counts' known correspondence holds
+  (the same decisions, no mask before an EOS), also the sampler's expected
+  count: the routine's, corrected for their known differences (the sampler
+  counts its call on the prompt; the routine makes and counts a causal call
+  after the last block it runs; when a seed is EOS and blocks hold more than
+  one position, the routine still calls that block once and the sampler
+  does not); elsewhere the correspondence is marked unavailable, with the
+  reason;
 - teacher forcing: every call of the routine is made again on the sampler's
   side with the routine's state and cache history (with the cache, the same
   sequence of prompt, block and causal calls on one ``DynamicCache``), also
@@ -38,40 +41,56 @@ For each run of the set and each form of the sampler (``cached``:
   sides' logits from the same generator state, and against the decision the
   routine's next call shows;
 - a behavioural class (``classify``): ``match``, ``numerically explained``
-  (tokens or ``nfe`` differ, and the first differing decision flips with the
-  same operation when the publisher's inputs are given the measured
-  difference), ``unexplained`` (any other difference, including ties and
-  non-finite values), or ``out of scope`` (a mask left before an EOS, where
-  the correspondence of the two routines does not hold);
+  (see ``classify``: at temperature 0 only, the first differing decision is
+  the one at which the sampler's own run parted, the operation reproduces
+  both sides' actual decisions, its inputs are finite and untied, and the
+  measured difference at the decision's values or positions alone flips it;
+  a flip reproduced only by the whole tensor is a diagnostic and does not
+  explain), ``unexplained`` (any other difference; at a positive temperature
+  no explanation is attempted), or ``out of scope`` (a mask left before an
+  EOS, where the correspondence of the two routines does not hold);
 - the strict criterion, for the cached form (``strict``): the sampler's calls
   paired with the routine's by kind, tokens and cache length, every paired
   logits tensor equal bit for bit. Whether it applies is the set's (the CPU
   set in float32 with one thread); it is reported apart from the class.
 
-A fixed set compares only the library code at
-``nemotron_generation_cases.DLMKIT_COMMIT`` (the script refuses otherwise);
-``--allow-unpinned`` runs a development set on any code. The output is one
-JSON file per set.
+Before loading the model, the script refuses to go on unless: the Python,
+torch and transformers versions are those pinned for this side
+(``DLMKIT_ENVIRONMENT``); the weights' safetensors files have the pinned
+SHA-256; the routine's record is of the set as the cases define it (its
+inputs and settings); each logits tensor has the dtype, shape and SHA-256
+that the record gives for its call; and the tensors' directory is outside
+the repository or ignored by git. For a fixed set, also: the cases and the
+tooling are committed and unchanged since ``DLMKIT_COMMIT`` (but for the
+line that sets it), the library (``src/``) and the lock file are those of
+that commit, the record and any earlier comparison of the set carry the
+digest of the set's current definition, and, for ``gpu-confirmation``, the
+exploratory set's records exist and ``GPU_CONFIRMATION_CRITERION`` is set. A
+development set runs on any commit. The output is one JSON file per set.
 """
 
 import argparse
+import dataclasses
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
 import torch
+import transformers
 from safetensors import safe_open
 from torch import Tensor
 from transformers import DynamicCache
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nemotron_generation_cases as cases
+import nemotron_generation_guard as guard
 
 KINDS = ("prompt", "block", "commit")
 
@@ -268,40 +287,55 @@ def _finite(*tensors: Tensor) -> bool:
     return all(bool(torch.isfinite(t).all()) for t in tensors)
 
 
+NON_FINITE = (
+    "non-finite values among the operation's inputs or results (any non-finite "
+    "value, -inf included, is treated as undecidable)"
+)
+# The levels at which a reproduced flip explains a difference: the measured
+# difference at the decision's values only, or at the positions involved
+# only. A flip reproduced only by the whole tensor is recorded as a
+# diagnostic and explains nothing.
+EXPLAINING_LEVELS = ("values", "positions")
+
+
 def explain_seed(
-    publisher: Tensor,
-    dlmkit: Tensor,
-    temperature: float,
-    operations: Operations,
-    generator: torch.Generator | None = None,
+    publisher: Tensor, dlmkit: Tensor, operations: Operations
 ) -> dict[str, Any]:
-    """A seed that differs, from the last position's logits ``[V]`` of each
-    side: both sides' values at the two chosen tokens, and whether giving
-    the publisher's logits the measured difference at those values (then at
-    the whole position) flips the operation's result to the sampler's."""
-    state = None if generator is None else generator.get_state()
+    """A seed that differs at temperature 0, from the last position's logits
+    ``[V]`` of each side: both sides' values at the two chosen tokens, the
+    measured difference and the margins there, and whether giving the
+    publisher's logits the measured difference at those two values (then,
+    as a diagnostic only, everywhere) flips the operation's result to the
+    sampler's."""
 
     def seed(logits: Tensor) -> int:
-        _restore(generator, state)
-        return int(operations.seed(logits[None], temperature, generator)[0])
+        return int(operations.seed(logits[None], 0.0, None)[0])
 
     chosen_publisher, chosen_dlmkit = seed(publisher), seed(dlmkit)
     tokens = [chosen_publisher, chosen_dlmkit]
+    publisher_values = [float(publisher[t]) for t in tokens]
+    dlmkit_values = [float(dlmkit[t]) for t in tokens]
     record: dict[str, Any] = {
         "decision": "seed",
-        "operation": "argmax"
-        if temperature == 0
-        else "multinomial of softmax(logits / temperature)",
+        "operation": "argmax",
         "publisher_result": chosen_publisher,
         "dlmkit_result": chosen_dlmkit,
         "tokens": tokens,
-        "publisher_values": [float(publisher[t]) for t in tokens],
-        "dlmkit_values": [float(dlmkit[t]) for t in tokens],
+        "publisher_values": publisher_values,
+        "dlmkit_values": dlmkit_values,
+        "measured_difference": [
+            d - p for p, d in zip(publisher_values, dlmkit_values, strict=True)
+        ],
+        "max_abs_difference": float((dlmkit.double() - publisher.double()).abs().max()),
+        "margins": {
+            "publisher": publisher_values[0] - publisher_values[1],
+            "dlmkit": dlmkit_values[1] - dlmkit_values[0],
+        },
     }
     reason = None
-    if not _finite(publisher[tokens], dlmkit[tokens]):
-        reason = "non-finite values"
-    elif temperature == 0 and (_tied(publisher) or _tied(dlmkit)):
+    if not _finite(publisher, dlmkit):
+        reason = NON_FINITE
+    elif _tied(publisher) or _tied(dlmkit):
         reason = "tie at the largest logit"
     record["undecidable"] = reason
     record.update(
@@ -313,7 +347,6 @@ def explain_seed(
             chosen_dlmkit,
         )
     )
-    _restore(generator, state)
     return record
 
 
@@ -333,12 +366,17 @@ def _reproduce(
 ) -> dict[str, Any]:
     """Give the publisher's tensor the sampler's values at each level's index
     in turn (the measured difference there) and stop at the first level
-    whose decision is the sampler's."""
+    whose decision is the sampler's. ``flip_reproduced`` holds only for the
+    explaining levels; ``flip_level`` names the level found, ``"whole"``
+    included, as a diagnostic."""
     for level, index in levels:
         perturbed = publisher.clone()
         perturbed[index] = dlmkit[index]
         if _equal(decide(perturbed), target):
-            return {"flip_reproduced": True, "flip_level": level}
+            return {
+                "flip_reproduced": level in EXPLAINING_LEVELS,
+                "flip_level": level,
+            }
     return {"flip_reproduced": False, "flip_level": None}
 
 
@@ -353,26 +391,23 @@ def explain_reveal(
     dlmkit: Tensor,
     block: Tensor,
     counts: Tensor,
-    temperature: float,
     threshold: float | None,
     mask: int,
     operations: Operations,
-    generator: torch.Generator | None = None,
 ) -> dict[str, Any]:
-    """A block call's reveals that differ, from the block's logits ``[n, V]``
-    of each side and the block ``[n]`` before the call: what differs first
-    (a candidate, the order of the confidences, or a comparison with the
-    threshold), both sides' candidates, logits and confidences at the
-    positions involved, and whether the publisher's logits with the
-    measured difference (at the values of the two candidates, at the
-    positions involved, then everywhere) flip the operation's result to the
+    """A block call's reveals that differ at temperature 0, from the block's
+    logits ``[n, V]`` of each side and the block ``[n]`` before the call:
+    what differs (a candidate, the order of the confidences, or a comparison
+    with the threshold), both sides' candidates, logits and confidences at
+    the positions involved, the measured difference and the margins there,
+    and whether the publisher's logits with the measured difference (at the
+    values of the two candidates, then at the positions involved, then, as a
+    diagnostic only, everywhere) flip the operation's result to the
     sampler's."""
-    state = None if generator is None else generator.get_state()
 
     def reveal(logits: Tensor) -> Tensor:
-        _restore(generator, state)
         return operations.reveal(
-            logits[None], block[None], counts, temperature, threshold, generator
+            logits[None], block[None], counts, 0.0, threshold, None
         )[0]
 
     result_publisher, result_dlmkit = reveal(publisher), reveal(dlmkit)
@@ -389,7 +424,7 @@ def explain_reveal(
     involved = (candidates_differ | (revealed_publisher != revealed_dlmkit)).nonzero()[
         :, 0
     ]
-    if temperature == 0 and bool(candidates_differ.any()):
+    if bool(candidates_differ.any()):
         decision = "candidate"
     elif threshold is not None and _same_order(
         confidence_publisher, confidence_dlmkit, masked
@@ -398,6 +433,19 @@ def explain_reveal(
     else:
         decision = "topk_order"
     positions = involved.tolist()
+    top_publisher = publisher[involved].double().topk(2, dim=-1).values
+    top_dlmkit = dlmkit[involved].double().topk(2, dim=-1).values
+    margins: dict[str, Any] = {
+        "publisher_argmax": (top_publisher[:, 0] - top_publisher[:, 1]).tolist(),
+        "dlmkit_argmax": (top_dlmkit[:, 0] - top_dlmkit[:, 1]).tolist(),
+    }
+    if threshold is not None:
+        margins["publisher_threshold"] = (
+            confidence_publisher[involved].double() - threshold
+        ).tolist()
+        margins["dlmkit_threshold"] = (
+            confidence_dlmkit[involved].double() - threshold
+        ).tolist()
     record: dict[str, Any] = {
         "decision": decision,
         "operation": "llada_step (argmax candidate, softmax confidence, topk"
@@ -425,11 +473,28 @@ def explain_reveal(
             ]
             for p in positions
         ],
+        "measured_difference": {
+            "max_abs_per_position": (
+                (dlmkit[involved].double() - publisher[involved].double())
+                .abs()
+                .amax(-1)
+                .tolist()
+            ),
+            "confidence": (
+                confidence_dlmkit[involved].double()
+                - confidence_publisher[involved].double()
+            ).tolist(),
+        },
+        "max_abs_difference": float((dlmkit.double() - publisher.double()).abs().max()),
+        "margins": margins,
     }
     reason = None
-    if not _finite(publisher[involved], dlmkit[involved]):
-        reason = "non-finite values"
-    elif temperature == 0 and (_tied(publisher[involved]) or _tied(dlmkit[involved])):
+    inputs_finite = _finite(
+        publisher, dlmkit, confidence_publisher, confidence_dlmkit
+    ) and (threshold is None or math.isfinite(threshold))
+    if not inputs_finite:
+        reason = NON_FINITE
+    elif _tied(publisher[involved]) or _tied(dlmkit[involved]):
         reason = "tie at the largest logit"
     elif _confidence_tie(confidence_publisher, masked, involved) or _confidence_tie(
         confidence_dlmkit, masked, involved
@@ -442,7 +507,6 @@ def explain_reveal(
         levels.append(("values", (involved[:, None], pairs[involved])))
     levels += [("positions", (involved,)), ("whole", (Ellipsis,))]
     record.update(_reproduce(publisher, dlmkit, levels, reveal, result_dlmkit))
-    _restore(generator, state)
     return record
 
 
@@ -482,26 +546,43 @@ def classify(
     mask: int,
     masked_seeds: set[int],
     first_difference: dict[str, Any] | None,
+    divergence_call: int | None,
+    temperature: float = 0.0,
 ) -> dict[str, Any]:
     """The behavioural class of a run of one form.
 
     ``publisher_tokens`` is the routine's output (it cuts one past its first
-    EOS), ``dlmkit_tokens`` the sampler's ``tokens[:, :lengths]`` of the row;
-    ``first_difference`` is the first decision that differs under teacher
-    forcing (``None`` when none does), as ``explain_seed`` or
-    ``explain_reveal`` give it with ``"consistent"``: whether the operation on
-    the publisher's logits gives the decision the routine's next call shows.
+    EOS), ``dlmkit_tokens`` the sampler's ``tokens[:, :lengths]`` of the row.
+    ``first_difference`` is the first call (in the routine's order, the
+    calls past the run's end excluded) whose decision differs under teacher
+    forcing or whose operation on the routine's logits does not give the
+    routine's decision (``None`` when there is none), as ``decisions`` gives
+    it. ``divergence_call`` is the call whose decision the sampler's own run
+    took differently: the last call before its calls stop pairing with the
+    routine's, or its last call when it stopped where the routine went on
+    (``None`` when the calls pair to the end as designed).
+
+    Both counts are always reported. The count the sampler is expected to
+    have (the routine's, corrected for the known differences of the two
+    counts) is given only where that correspondence holds: the same
+    decisions on both sides and no mask before an EOS.
+
+    A difference is numerically explained only when all of these hold at the
+    first differing decision: it is the decision at which the sampler's run
+    parted (``divergence_call``); the operation on the routine's logits gives
+    the routine's decision and on the sampler's teacher-forced logits the
+    decision of the sampler's own run; its inputs are finite and untied; and
+    the measured difference at the decision's values or positions alone
+    flips it (the whole tensor does not count). Otherwise it is unexplained;
+    at a positive temperature no explanation is attempted.
     """
     publisher_tokens = cut_at_eos(publisher_tokens, prompt_length, eos)
     end = ending(publisher_tokens, prompt_length, block_length, eos, masked_seeds)
-    corrected = expected_nfe(publisher_nfe, end, block_length)
     tokens_equal = list(publisher_tokens) == list(dlmkit_tokens)
     result: dict[str, Any] = {
         "tokens_equal": tokens_equal,
         "publisher_nfe": publisher_nfe,
-        "publisher_nfe_corrected": corrected,
         "dlmkit_nfe": dlmkit_nfe,
-        "nfe_equal": corrected == dlmkit_nfe,
         "ending": end,
     }
     if tokens_equal:
@@ -523,38 +604,72 @@ def classify(
     if mask_before_eos(dlmkit_tokens, prompt_length, eos, mask):
         reasons.append("the sampler's output holds a mask before its EOS")
     if reasons:
+        result["nfe_correspondence"] = {
+            "available": False,
+            "reason": "a mask before an EOS",
+        }
         result.update(classification="out of scope", reason="; ".join(reasons))
         return result
-    if tokens_equal and result["nfe_equal"]:
+    if first_difference is None:
+        expected = expected_nfe(publisher_nfe, end, block_length)
+        result["nfe_correspondence"] = {
+            "available": True,
+            "expected": expected,
+            "equal": expected == dlmkit_nfe,
+        }
+    else:
+        result["nfe_correspondence"] = {
+            "available": False,
+            "reason": "the decisions differ under teacher forcing",
+        }
+    correspondence = result["nfe_correspondence"]
+    if tokens_equal and correspondence["available"] and correspondence["equal"]:
         result.update(classification="match", reason=None)
         return result
-    if first_difference is None:
-        result.update(
-            classification="unexplained",
-            reason="no decision differs under teacher forcing",
-        )
-    elif not first_difference.get("consistent", False):
-        result.update(
-            classification="unexplained",
-            reason="the operation on the routine's logits does not give the "
-            "routine's decision",
-        )
-    elif first_difference.get("undecidable"):
-        result.update(
-            classification="unexplained", reason=first_difference["undecidable"]
-        )
-    elif not first_difference.get("flip_reproduced"):
-        result.update(
-            classification="unexplained",
-            reason="the measured difference does not flip the decision",
-        )
-    else:
+    result.update(
+        classification="unexplained",
+        reason=_unexplained(first_difference, divergence_call, temperature),
+    )
+    if result["reason"] is None:
+        assert first_difference is not None
         result.update(
             classification="numerically explained",
             reason=f"{first_difference['decision']} flips at call "
             f"{first_difference['call']} ({first_difference['flip_level']})",
         )
     return result
+
+
+def _unexplained(
+    first: dict[str, Any] | None, divergence_call: int | None, temperature: float
+) -> str | None:
+    """Why a difference is not numerically explained (``None`` if it is)."""
+    if temperature > 0:
+        return "no explanation attempted at positive temperature"
+    if first is None:
+        return "no decision differs under teacher forcing"
+    if divergence_call is None or first["call"] != divergence_call:
+        return (
+            "the first differing decision is not the one at which the sampler's "
+            "run parted from the routine's"
+        )
+    if not first.get("consistent", False):
+        return (
+            "the operation on the routine's logits does not give the routine's decision"
+        )
+    if not first.get("dlmkit_consistent", False):
+        return (
+            "the operation on the sampler's teacher-forced logits does not give "
+            "the decision of the sampler's run"
+        )
+    if first.get("undecidable"):
+        return first["undecidable"]
+    if not first.get("flip_reproduced"):
+        level = first.get("flip_level")
+        if level == "whole":
+            return "the flip is reproduced only by the whole tensor's difference"
+        return "the measured difference does not flip the decision"
+    return None
 
 
 # --- running the sampler and teacher forcing ------------------------------------
@@ -758,6 +873,7 @@ def decisions(
     operations: Operations,
     skip: set[int],
     device: torch.device | str = "cpu",
+    own_logits: Sequence[Tensor | None] = (),
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Each call's decision on both sides' logits, from the same generator
     state, with the generator then left where the routine's draws leave it;
@@ -765,7 +881,15 @@ def decisions(
     call whose decisions differ or whose operation on the routine's logits
     does not give the routine's decision (``skip``: calls whose decisions
     only reach past the run's end). The operations run on ``device``, with a
-    generator there, as the routine's draws do."""
+    generator there, as the routine's draws do.
+
+    ``own_logits`` holds, for each of the routine's calls that the sampler's
+    own run made too (paired by kind, tokens and cache length), the logits
+    of that run's call (``None`` or missing for the others): at temperature
+    0, the first difference also tells whether the operation on the
+    teacher-forced logits gives the decision of the sampler's own run
+    (``dlmkit_consistent``). At a positive temperature, the first difference
+    is located but not explained."""
     generator = None
     if setting.temperature > 0:
         generator = torch.Generator(device=device).manual_seed(setting.seed or 0)
@@ -831,34 +955,32 @@ def decisions(
                     "decision": "seed" if call.kind != "block" else "reveal",
                     "consistent": False,
                 }
-            elif call.kind == "block":
-                _restore(generator, state)
+            elif setting.temperature > 0:
                 first = {
                     "call": index,
+                    "decision": "seed" if call.kind != "block" else "reveal",
                     "consistent": consistent,
-                    **explain_reveal(
-                        publisher,
-                        dlmkit,
-                        block,
-                        count,
-                        setting.temperature,
-                        setting.threshold,
-                        mask,
-                        operations,
-                        generator,
-                    ),
+                    "explanation": "not attempted at positive temperature",
                 }
             else:
-                _restore(generator, state)
+                own = own_logits[index] if index < len(own_logits) else None
                 first = {
                     "call": index,
                     "consistent": consistent,
-                    **explain_seed(
-                        publisher[-1],
-                        dlmkit[-1],
-                        setting.temperature,
-                        operations,
-                        generator,
+                    "dlmkit_consistent": own is not None
+                    and torch.equal(decide(own[0].to(device)), result_dlmkit),
+                    **(
+                        explain_reveal(
+                            publisher,
+                            dlmkit,
+                            block,
+                            count,
+                            setting.threshold,
+                            mask,
+                            operations,
+                        )
+                        if call.kind == "block"
+                        else explain_seed(publisher[-1], dlmkit[-1], operations)
                     ),
                 }
         # Leave the generator where the routine's draws leave it.
@@ -939,35 +1061,80 @@ def skipped_calls(calls: Sequence[Call], end: str, block_length: int) -> set[int
 # --- the script -----------------------------------------------------------------
 
 
-def _load_tensors(path: Path) -> list[Tensor]:
+def load_tensors(path: Path, run: Mapping[str, Any]) -> list[Tensor]:
+    """A run's logits tensors, each checked against the summary of the
+    routine's record (number, dtype, shape and SHA-256)."""
     with safe_open(str(path), framework="pt") as handle:
         keys = sorted(handle.keys())
-        return [handle.get_tensor(key) for key in keys]
+        tensors = [handle.get_tensor(key) for key in keys]
+    calls = run["calls"]
+    if keys != [f"call_{i:04d}" for i in range(len(calls))]:
+        raise guard.Refused(f"{path}: {len(keys)} tensors for {len(calls)} calls")
+    for index, (tensor, call) in enumerate(zip(tensors, calls, strict=True)):
+        summary = call["logits"]
+        found = (str(tensor.dtype).removeprefix("torch."), list(tensor.shape))
+        if found != (summary["dtype"], summary["shape"]):
+            raise guard.Refused(f"{path}: call {index} is {found}, recorded {summary}")
+        if sha256(tensor) != summary["sha256"]:
+            raise guard.Refused(f"{path}: call {index} does not hash as recorded")
+    return tensors
 
 
-def _check_commit(allow_unpinned: bool, fixed: bool) -> str:
-    root = Path(__file__).resolve().parents[3]
-    head = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    if not fixed and allow_unpinned:
-        return head
-    pinned = cases.DLMKIT_COMMIT
-    if pinned is None:
-        raise SystemExit(
-            "DLMKIT_COMMIT is not set: set it to the commit under comparison, "
-            "commit that, then run (or --allow-unpinned for a development set)"
-        )
+def verify_record(record: Mapping[str, Any], name: str) -> None:
+    """The routine's record is of the set as the cases define it: revision,
+    EOS, runs, prompts, settings and new tokens (and, for a fixed set, the
+    digest of the set's definition)."""
+    case_set = cases.case_set(name)
+    if record.get("revision") != cases.REVISION or record.get("set") != name:
+        raise guard.Refused("the record is not of this set and revision")
+    if record.get("eos_token_id") != cases.EOS_TOKEN_ID:
+        raise guard.Refused("the record's EOS is not the cases'")
+    if cases.is_fixed(name):
+        guard.check_digest(record, name)
+    if [run["name"] for run in record["runs"]] != [run.name for run in case_set.runs]:
+        raise guard.Refused("the record's runs are not the set's")
+    for run, recorded in zip(case_set.runs, record["runs"], strict=True):
+        expected = {
+            "prompt": run.prompt,
+            "setting": run.setting,
+            "setting_values": dataclasses.asdict(cases.setting_of(run)),
+            "max_new_tokens": run.max_new_tokens,
+            "input_ids": list(cases.prompt_of(run).input_ids),
+        }
+        found = {key: recorded.get(key) for key in expected}
+        if found != expected:
+            raise guard.Refused(f"{run.name}: the record's inputs are not the cases'")
+
+
+def check_library(pinned: str, root: Path = guard.ROOT) -> None:
+    """The library and the lock file are those of the pinned commit."""
     changed = subprocess.run(
         ["git", "-C", str(root), "diff", "--quiet", pinned, "--", "src", "uv.lock"],
         check=False,
     )
     if changed.returncode != 0:
-        raise SystemExit(f"src/ or uv.lock differ from DLMKIT_COMMIT {pinned}")
-    return head
+        raise guard.Refused(f"src/ or uv.lock differ from DLMKIT_COMMIT {pinned}")
+
+
+def _head() -> str:
+    return subprocess.run(
+        ["git", "-C", str(guard.ROOT), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def divergence_call(pairing: Pairing, dlmkit_calls: int) -> int | None:
+    """The call whose decision the sampler's run took differently from the
+    routine: the last paired call before the calls stop pairing, or the
+    sampler's last call when it stopped where the routine did not (``None``
+    when the calls pair to the end as designed)."""
+    if pairing.diverged_at is not None:
+        return pairing.diverged_at - 1 if pairing.diverged_at > 0 else None
+    if not pairing.publisher_only_expected:
+        return dlmkit_calls - 1
+    return None
 
 
 def compare_run(
@@ -1021,9 +1188,17 @@ def compare_run(
             )
             for i in range(len(pub_calls))
         ]
+        pairing = pair_calls(
+            calls,
+            pub_calls,
+            eos_seed_extra_block=end == "eos_seed" and setting.block_length > 1,
+        )
+        own: list[Tensor | None] = [None] * len(pub_calls)
+        for i, j in pairing.pairs:
+            own[j] = logits[i]
         skip = skipped_calls(pub_calls, end, setting.block_length)
         records, first = decisions(
-            tensors, forced, pub_calls, setting, mask, operations, skip, device
+            tensors, forced, pub_calls, setting, mask, operations, skip, device, own
         )
         behaviour = classify(
             record["output_ids"],
@@ -1036,11 +1211,8 @@ def compare_run(
             mask=mask,
             masked_seeds=masked_seeds,
             first_difference=first,
-        )
-        pairing = pair_calls(
-            calls,
-            pub_calls,
-            eos_seed_extra_block=end == "eos_seed" and setting.block_length > 1,
+            divergence_call=divergence_call(pairing, len(calls)),
+            temperature=setting.temperature,
         )
         paired_equal = [
             bool(
@@ -1092,7 +1264,9 @@ def compare_run(
             "tokens",
             behaviour["tokens_equal"],
             "nfe",
-            behaviour["nfe_equal"],
+            behaviour["publisher_nfe"],
+            behaviour["dlmkit_nfe"],
+            behaviour["nfe_correspondence"],
             "paired",
             len(pairing.pairs),
             "bitwise",
@@ -1113,18 +1287,39 @@ def main() -> None:
     parser.add_argument("--record", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--forms", default="cached,uncached")
-    parser.add_argument("--allow-unpinned", action="store_true")
     args = parser.parse_args()
     case_set = cases.case_set(args.set)
     fixed = cases.is_fixed(args.set)
-    commit = _check_commit(args.allow_unpinned, fixed)
-    record = json.loads(
-        (args.record / f"{cases.NAME}.generation.{args.set}.json").read_text()
-    )
-    if record["revision"] != cases.REVISION or record["set"] != args.set:
-        raise SystemExit("the record is not of this set and revision")
-    if [run["name"] for run in record["runs"]] != [run.name for run in case_set.runs]:
-        raise SystemExit("the record's runs are not the set's")
+    record_path, _ = guard.record_paths(args.record, args.set)
+    try:
+        if fixed:
+            guard.check_pinned(cases.DLMKIT_COMMIT)
+            check_library(cast(str, cases.DLMKIT_COMMIT))
+            guard.check_confirmation_order(
+                args.set,
+                cases.GPU_CONFIRMATION_CRITERION,
+                guard.record_paths(args.record, "gpu-exploratory"),
+            )
+            _, existing = guard.record_paths(args.output, args.set)
+            if existing.is_file():
+                guard.check_digest(json.loads(existing.read_text()), args.set)
+        guard.check_versions(
+            {
+                "python": guard.python_version(),
+                "torch": torch.__version__,
+                "transformers": transformers.__version__,
+            },
+            cases.DLMKIT_ENVIRONMENT,
+        )
+        record = json.loads(record_path.read_text())
+        verify_record(record, args.set)
+        weights = guard.check_weights(args.weights)
+        tensor_root = guard.check_tensor_path(args.tensors) / args.set
+        tensors = [
+            load_tensors(tensor_root / run["tensors"], run) for run in record["runs"]
+        ]
+    except guard.Refused as refused:
+        raise SystemExit(f"refused: {refused}") from None
 
     dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16}[case_set.dtype]
     if case_set.threads is not None:
@@ -1145,8 +1340,9 @@ def main() -> None:
     )
     results = []
     with torch.no_grad():
-        for run, run_record in zip(case_set.runs, record["runs"], strict=True):
-            tensors = _load_tensors(args.tensors / args.set / run_record["tensors"])
+        for run, run_record, run_tensors in zip(
+            case_set.runs, record["runs"], tensors, strict=True
+        ):
             results.append(
                 compare_run(
                     model,
@@ -1154,13 +1350,12 @@ def main() -> None:
                     cases.setting_of(run),
                     run.max_new_tokens,
                     run_record,
-                    tensors,
+                    run_tensors,
                     forms,
                     strict_applies,
                 )
             )
 
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from generate_references import environment
 
     out = {
@@ -1168,8 +1363,10 @@ def main() -> None:
         "revision": cases.REVISION,
         "set": args.set,
         "fixed": fixed,
-        "dlmkit_commit": commit,
+        "set_digest": guard.set_digest(args.set) if fixed else None,
+        "dlmkit_commit": _head(),
         "pinned_commit": cases.DLMKIT_COMMIT,
+        "weights_sha256": weights,
         "device": case_set.device,
         "dtype": case_set.dtype,
         "attention_implementation": attention,
