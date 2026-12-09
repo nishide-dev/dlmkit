@@ -8,8 +8,9 @@ reference is a specification, run on DLMKit's port of the network in the
 publisher's call shape (a causal call on the prompt filling a transformers
 cache, block calls on the cache, causal calls keeping each block). The
 sampler computes each call in one pass under an attention structure
-instead, so the two agree within rounding; float64 keeps every decision
-away from it.
+instead, so the two agree within rounding; in float64 on the CPU, with
+these small random models, every decision was far enough from it for the
+tokens to agree exactly (not promised for other environments).
 
 All of them run one row, where the routine's batch behaviour (one row's EOS
 ending the block of every row) and the end-of-sequence rule of the sampler
