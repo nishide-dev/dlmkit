@@ -80,6 +80,33 @@ The generation configurations cover the routines' defaults, temperature 0 and po
 
 These tests (marker `published_ports`, weights from `DLMKIT_PORT_WEIGHTS`) are in `tests/models/ports/`, with the scripts that generate the references. They are opt-in and run locally, not in CI.
 
+**Nemotron-Labs-Diffusion's generation routine (tooling and fixed cases; nothing compared yet).** `NemotronDiffusionSampler` has not been compared with the publisher's generation routine (`generate` of `modeling_nemotron_labs_diffusion.py`, MD5 `4889454846505050bac5337639b525ee`, Hub commit `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc`). Status: **CPU: not run. GPU: not run** (neither the exploratory nor the confirmation set). What exists:
+
+- `tests/models/ports/nemotron_generation_cases.py`: the cases, fixed before any comparison run. Every run is one row with EOS 11 given to both sides. Primary settings (temperature 0): the model card's `block_length=32, threshold=0.9`, the publisher's GitHub evaluation default `block_length=8, threshold=0.9`, and `block_length=32` without a threshold; `block_length=1` and `block_length=2` without a threshold for the seed cases. Secondary: temperature 0.5 with seeds, on the first two settings.
+- `generate_nemotron_generation_references.py`: runs the publisher's routine unchanged, in a disposable, offline environment with no credentials (transformers 5.0.0, torch 2.15.0, `python -I`, `trust_remote_code` only there), after checking the code's MD5 and the safetensors file's SHA-256 against the Hub's record. It observes each model call from outside (its kind, the cache's length, its input tokens and its whole logits). The repository gets the tokens, `nfe` and summaries; the logits tensors stay outside it.
+- `compare_nemotron_generation.py`: runs the sampler with and without its cache, compares tokens and `nfe` separately and literally, and repeats every call of the routine on the sampler's side with the routine's states and cache history (also after the two runs part). It also records each decision on both sides' logits. The opt-in tests in `test_published_nemotron_generation.py` read the committed records and are skipped until they exist; the comparison's own logic is tested in CI on small random models (`test_nemotron_generation_comparison.py`).
+
+| Set | Device, dtype | Prompts (chat template) | New tokens | Runs |
+|---|---|---|---|---|
+| `cpu` | CPU, float32, one thread | 3 short-answer, 1 long-answer | 64 | 16 |
+| `gpu-exploratory` | GPU, bfloat16 | 2 short-answer, 1 long-answer | 128 (long: 256) | 11 |
+| `gpu-confirmation` | GPU, bfloat16 | 3 others (none shared with the exploratory set) | 128 (long: 256) | 11 |
+
+Required cases, each expected to arise without forcing it: a run that ends by EOS (short answers), a run that reaches the last block (long answers), a seed that is EOS with `block_length=1` (every token is a seed there) and with `block_length=2` (when the answer's last token falls on a block's last position). A required case that does not arise is to be reported as not run.
+
+How the results will be reported. Each run is classified by behaviour (tokens and corrected `nfe`): **match**; **numerically explained mismatch**, where the first differing decision is recorded with both sides' inputs, and the operation flips when the routine's inputs get the measured difference; **unexplained mismatch**, which includes ties and non-finite values; or **out of scope** when a mask is left before an EOS. Separately, the teacher-forced logits are reported per call (bit for bit, the largest logit and confidence differences, the decision margins). So is the strict CPU criterion, fixed in advance. It applies to the cached form in float32 with one thread and SDPA: every call of the sampler paired with a call of the routine (same kind, tokens and cache length) must give the whole logits tensor bit for bit. The routine's causal call after the last block, and its block call after a seed that is EOS, are not paired; they are compared teacher-forced. The uncached form has no bitwise criterion. The GPU criterion is set after the exploratory run, whose observations are published whatever they are, and then tried on the confirmation set.
+
+The two counts of calls are expected to correspond as follows, for one row, the same EOS, the same decisions and no mask left before the EOS. The routine does not count its call on the prompt; it makes and counts a causal call after the last block it runs. These come from the routine's control flow and are not yet checked against its outputs:
+
+| End of the run | The routine's `nfe` against the sampler's |
+|---|---|
+| No EOS, up to the last block | Equal |
+| EOS revealed by a block call | Equal |
+| A seed is EOS, `block_length > 1` | The sampler's is 1 smaller |
+| A seed is EOS, `block_length = 1` | Equal |
+
+Not to be compared: batches of more than one row (the routine ends every row's block when one row's block ends; the sampler does not, by design), the routine's thinking budget, `causal_context=False`, self-speculation, and the other five Nemotron-Labs-Diffusion checkpoints.
+
 ### The references and tests of the LLaDA and Dream ports
 
 The logits of the publishers' networks for fixed inputs (seven: random tokens, masks, left padding, chat-template questions with masks) were recorded with the publishers' code in a disposable environment with the transformers each publisher pins (LLaDA 4.38.2, Dream 4.46.2), and stored in the repository as small reference files (`tests/models/ports/references/`: the SHA-256 of the whole logits tensor, the argmax at every position, the values at fixed coordinates, the numerical settings). How they are made is in `tests/models/ports/generate_references.py`.
@@ -727,7 +754,7 @@ These record values under fixed settings and are not compared with published val
 - Other GPU types, other torch releases, inputs longer than 4096 tokens, agreement under the torch release the publishers specify, generation on the CPU, and generation option combinations other than those recorded (for example LLaDA's random remasking with blocks, or guidance with a positive temperature); the behaviour of the exact attention kernel option under concurrent use.
 - DiffuCoder-7B-Base and DiffuCoder-7B-Instruct (weights not downloaded). They are known checkpoints of `load_published`, pinned and read with the same port, but not output-validated (`KnownCheckpoint.validated` is false, so their `checkpoint_origin.verified` is false).
 - The 4-bit LoRA training step on LLaDA-8B-Base, LLaDA 1.5, Dream-v0-Base-7B and DiffuCoder-7B-cpGRPO (nor on DiffuCoder-7B-Base and -Instruct); real-size LoRA training on Dream (only one step was checked) and on the ports other than LLaDA-8B-Instruct.
-- Nemotron-Labs-Diffusion: the comparison in bfloat16 on a GPU (there is no reference); the 3B and 14B models and the three Base models (known checkpoints, not output-validated); inputs longer than 16384 positions, padded inputs, other GPU types and other torch releases; the publisher's generation routine, which is not reproduced.
+- Nemotron-Labs-Diffusion: the comparison in bfloat16 on a GPU (there is no reference); the 3B and 14B models and the three Base models (known checkpoints, not output-validated); inputs longer than 16384 positions, padded inputs, other GPU types and other torch releases; `NemotronDiffusionSampler` against the publisher's generation routine (the cases are fixed and the scripts exist, but no comparison has been run on the CPU or on a GPU).
 - The time cut-off of Dream's training loss, which its paper does not state (`dream_config` uses LLaDA's `1e-3`).
 - LLaDA, Dream and DiffuCoder under a structured attention mask or explicit position ids (block diffusion, set diffusion): the published weights were not trained with structured masks or explicit position ids. Their behaviour and output quality under these inputs have not been validated; training may be needed for a particular use. No such training has been run or validated. What is tested is the mechanism, on small randomly initialised networks on the CPU ([Attention structure, position ids and a time per position](concepts/attention-structure.md)), not the quality of the published weights under a structure. Whether a structure that allows every key gives bit for bit the output without one on CUDA is not tested either.
 - BD3-LMs: the items listed at the end of their sections above, including the fine-tuning at the paper's length (only a one-hour trend run was made).
