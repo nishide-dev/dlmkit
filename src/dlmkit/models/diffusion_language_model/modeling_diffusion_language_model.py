@@ -915,7 +915,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 positions have no ``input_ids``, or the objective cannot keep a
                 context clean.
             TypeError: If extra keywords are given in training, or
-                ``timestep`` is given and is not a tensor.
+                ``timestep`` is neither ``None`` (which selects training) nor
+                a tensor.
         """
         output = self._forward(
             input_ids,
