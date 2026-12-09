@@ -229,6 +229,72 @@ def test_a_refused_swap_leaves_the_model_unchanged() -> None:
     assert type(model.objective) is MDLMObjective
 
 
+@register("test_capabilities_process_with_unknown")
+class _ProcessWithUnknownCapability(MaskedDiffusion):
+    """A process that declares a name the library does not know."""
+
+    capabilities = ("positionwise_time", "insertion")
+
+
+@register("test_capabilities_process_with_other_meaning")
+class _MaskedWithOtherMeaning(MaskedDiffusion):
+    capabilities = 3  # ty: ignore[invalid-assignment] - the malformed declaration under test
+
+
+@pytest.mark.parametrize("objective", [MDLMObjective, NeedsPositionwiseTime])
+def test_an_unknown_process_capability_is_refused_at_assembly_whatever_the_objective(
+    objective: type[MDLMObjective],
+) -> None:
+    model = DiffusionLanguageModel(_tiny(objective=objective()))
+    before = copy.deepcopy(model.config.process)
+    process = _ProcessWithUnknownCapability(LogLinearInterpolatingSchedule(), 15)
+
+    with pytest.raises(ValueError) as caught:
+        model.swap(process=process)
+    assert str(caught.value) == (
+        "_ProcessWithUnknownCapability.capabilities names 'insertion', which is "
+        "not a known process capability (positionwise_time)"
+    )
+    assert model.config.process == before
+
+    config = _tiny(objective=objective())
+    config.process = to_config(process)
+    with pytest.raises(ValueError, match="_ProcessWithUnknownCapability"):
+        DiffusionLanguageModel(config)
+
+
+def test_a_malformed_process_declaration_is_refused_at_assembly() -> None:
+    model = DiffusionLanguageModel(_tiny())
+    process = _MaskedWithOtherMeaning(LogLinearInterpolatingSchedule(), 15)
+    with pytest.raises(TypeError, match=r"_MaskedWithOtherMeaning\.capabilities"):
+        model.swap(process=process)
+
+
+def test_the_capability_check_names_the_process_class() -> None:
+    with pytest.raises(ValueError) as caught:
+        check_capabilities(
+            _Consumer(process=("positionwise_time",)),
+            network=_Network(),
+            process=_Process(("attention_structure",)),
+        )
+    assert str(caught.value).startswith("_Process.capabilities names")
+
+
+def test_every_built_in_process_declares_known_capabilities() -> None:
+    from dlmkit.registry import registered
+
+    built_in = {
+        name: cls
+        for name, cls in registered()[GenerativeProcess].items()
+        if cls.__module__.startswith("dlmkit.")
+    }
+    assert "masked" in built_in
+    for name, cls in built_in.items():
+        declared = cls.__dict__.get("capabilities", ())
+        assert isinstance(declared, tuple), name
+        assert set(declared) <= set(PROCESS_CAPABILITIES), name
+
+
 class _NeedsStructureSampler(MaskedAncestralSampler):
     requires_network = ("attention_structure",)
 

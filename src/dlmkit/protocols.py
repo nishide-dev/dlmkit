@@ -407,30 +407,31 @@ normalized within rounding. Nothing is promised at the other positions.
 
 
 def _not_a_tuple(
-    owner: object, name: str, what: str, value: object, entry: type
+    owner: str, name: str, what: str, value: object, entry: type
 ) -> TypeError:
-    """The error for a declaration that is not a tuple of ``entry``.
+    """The error for a declaration ``<owner>.<name>`` (``owner`` a class
+    name) that is not a tuple of ``entry``.
 
     A bare entry is most likely a forgotten trailing comma, so the message
     says how to write a single entry.
     """
     hint = "; write (X,) for a single entry" if isinstance(value, entry) else ""
-    return TypeError(
-        f"{type(owner).__name__}.{name} must be a tuple of {what}, got {value!r}{hint}"
-    )
+    return TypeError(f"{owner}.{name} must be a tuple of {what}, got {value!r}{hint}")
 
 
 def _protocols(owner: object, name: str) -> tuple[type, ...]:
     value = getattr(owner, name, ())
     if not isinstance(value, tuple) or not all(isinstance(p, type) for p in value):
-        raise _not_a_tuple(owner, name, "protocol classes", value, type)
+        raise _not_a_tuple(type(owner).__name__, name, "protocol classes", value, type)
     return value
 
 
 def _fields(owner: object, name: str) -> tuple[str, ...]:
     value = getattr(owner, name, ())
     if not isinstance(value, tuple) or not all(isinstance(f, str) for f in value):
-        raise _not_a_tuple(owner, name, "Prediction field names", value, str)
+        raise _not_a_tuple(
+            type(owner).__name__, name, "Prediction field names", value, str
+        )
     for field in value:
         if field not in _PREDICTION_FIELDS:
             raise ValueError(
@@ -466,7 +467,7 @@ def declared_guarantees(parameterization: object) -> tuple[str, ...]:
     value = getattr(parameterization, "guarantees", ())
     if not isinstance(value, tuple) or not all(isinstance(g, str) for g in value):
         raise _not_a_tuple(
-            parameterization, "guarantees", "guarantee names", value, str
+            type(parameterization).__name__, "guarantees", "guarantee names", value, str
         )
     for name in value:
         if name not in _GUARANTEES:
@@ -636,14 +637,23 @@ def _capabilities(
 ) -> tuple[str, ...]:
     """The names declared in ``owner.<name>`` (empty when absent), after
     checking their shape and that each is a known ``kind`` capability."""
-    value = getattr(owner, name, ())
+    return _capability_names(
+        type(owner).__name__, name, getattr(owner, name, ()), known, kind
+    )
+
+
+def _capability_names(
+    owner: str, name: str, value: object, known: tuple[str, ...], kind: str
+) -> tuple[str, ...]:
+    """``value``, the declaration ``<owner>.<name>`` (``owner`` a class name),
+    after checking that it is a tuple of known ``kind`` capability names."""
     if not isinstance(value, tuple) or not all(isinstance(v, str) for v in value):
         raise _not_a_tuple(owner, name, "capability names", value, str)
     for entry in value:
         if entry not in known:
             raise ValueError(
-                f"{type(owner).__name__}.{name} names {entry!r}, which is not a "
-                f"known {kind} capability ({', '.join(known)})"
+                f"{owner}.{name} names {entry!r}, which is not a known {kind} "
+                f"capability ({', '.join(known)})"
             )
     return value
 
@@ -699,9 +709,10 @@ def _declared(
     """The effective capabilities of ``component`` after checking the shape of
     its class-level declaration, and the explanation when it has none."""
     declaration, why = _effective_capabilities(component, method)
-    holder = type("declaration", (), {"capabilities": declaration})()
-    _capabilities(holder, "capabilities", known, kind)
-    return tuple(declaration), why  # ty: ignore[invalid-argument-type] - checked just above
+    names = _capability_names(
+        type(component).__name__, "capabilities", declaration, known, kind
+    )
+    return names, why
 
 
 def check_capabilities(
@@ -721,8 +732,9 @@ def check_capabilities(
     declares nothing, and a network that is ``None`` (a model without one)
     declares nothing.
     A part is read only when the consumer requires something of it (so a
-    component whose attribute named ``capabilities`` means something else
-    keeps working with consumers that require nothing of it). The
+    network whose attribute named ``capabilities`` means something else
+    keeps working with consumers that require nothing of it); the composed
+    model checks its process's declaration at assembly in any case. The
     declarations' shapes are checked first, then the requirements.
 
     Args:

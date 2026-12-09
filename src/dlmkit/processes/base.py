@@ -38,11 +38,13 @@ class GenerativeProcess(Component, nn.Module, ABC):
     objective or a sampler that needs it lists it in ``requires_process``, and
     a process that does not declare it is refused when the model is
     assembled (or sampling starts). A process that does not declare it is
-    only ever given a time per row, ``[B]``.
+    only ever given a time per row, ``[B]``. The composed model also refuses,
+    when it is assembled, a process whose class declares ``capabilities``
+    that are not a tuple of these names, whatever the objective requires.
     """
 
-    # Annotation only: no attribute on the base, so a subclass from before
-    # 0.2.0 may still use the name; no declaration means no capabilities.
+    # Annotation only: no attribute on the base, so no declaration means no
+    # capabilities (a buffer of that name on an instance declares nothing).
     capabilities: tuple[str, ...]
 
     @abstractmethod

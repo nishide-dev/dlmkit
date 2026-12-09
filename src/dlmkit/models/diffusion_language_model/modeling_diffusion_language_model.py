@@ -29,7 +29,9 @@ from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
+    PROCESS_CAPABILITIES,
     HasInterpolatingMarginal,
+    _declared,
     _effective_capabilities,
     check_capabilities,
     check_components,
@@ -191,8 +193,11 @@ def check_assembly(
     the network and the objective read and build the same ``state_type``
     (when either has one); that the network's ``state_inputs`` maps no field
     to an argument the model fills itself (``input_ids``, ``latents``,
-    ``timestep``, ``attention_mask``, ``position_ids``); last, the
-    capabilities the objective requires of the network and the process
+    ``timestep``, ``attention_mask``, ``position_ids``); that the process's
+    class-level ``capabilities`` declaration, when it has one that holds, is
+    a tuple of names of :data:`dlmkit.protocols.PROCESS_CAPABILITIES`,
+    whatever the objective requires; last, the capabilities the objective
+    requires of the network and the process
     (:func:`dlmkit.protocols.check_capabilities`).
 
     Raises:
@@ -259,6 +264,9 @@ def check_assembly(
             "must be the same class"
         )
     _check_state_inputs(network)
+    # Whatever the objective requires: a process that declares an unknown or
+    # malformed capability would otherwise pass or fail by the objective.
+    _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
     check_capabilities(objective, network=network, process=process)
 
 
