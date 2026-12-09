@@ -741,3 +741,38 @@ def test_without_a_cache_the_call_is_unchanged() -> None:
             plain = network(input_ids=ids).logits
             explicit = network(input_ids=ids, cache=None).logits
         assert torch.equal(plain, explicit)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("attention", ATTENTION)
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+@pytest.mark.parametrize("port", PORTS)
+def test_padding_without_a_structure_agrees_with_the_uncached_call(
+    port: str, dtype: torch.dtype, attention: str, side: str
+) -> None:
+    """Without a structure every position sees every other, so the cache can
+    only start empty; the uncached call then takes the padding mask itself
+    (no structured mask), which must hide the same keys."""
+    model = _model(port, attention=attention, dtype=dtype)
+    length = 10
+    x = _tokens(2, length, seed=7)
+    x[:, 6:] = MASK
+    valid = torch.ones(2, length, dtype=torch.bool)
+    if side == "left":
+        valid[0, :3] = False
+    else:
+        valid[0, -3:] = False
+    state = DiffusionState(
+        x=x,
+        t=torch.tensor([0.4, 0.7]),
+        attention_mask=valid,
+        position_ids=(valid.long().cumsum(-1) - 1).clamp(min=0),
+    )
+    cache = DynamicCache()
+    with torch.no_grad():
+        uncached = _log_probs(model.predict(state))
+        read = _log_probs(model.predict(state, cache=cache))
+        kept = _log_probs(model.predict(state, cache=cache, commit_until=length))
+    assert _lengths(cache) == [length] * 2
+    for cached in (read, kept):
+        _close(cached[valid], uncached[valid], dtype)
