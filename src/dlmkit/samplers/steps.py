@@ -136,22 +136,25 @@ class StepScheduler(Protocol):
       (``IncompatibleComponentsError``). The built-in step forms of
       absorbing diffusion declare it.
     - ``eos_token_id``, ``pad_token_id`` and ``row_ends(sample)``: the
-      end-of-sequence rule (names as in transformers). ``eos_token_id`` is
-      one id or a sequence of ids, or ``None`` (absent means ``None``): no
-      rule. A scheduler whose ``eos_token_id`` is not ``None`` must have a
-      callable ``row_ends`` and a ``pad_token_id``; ``row_ends(sample)``
-      returns ``(ended, lengths)``, ``[B]`` bool and ``[B]`` long, where
-      each row of the state ``sample`` ends (as
+      end-of-sequence rule (names as in transformers). ``eos_token_id`` is one
+      id or a sequence of ids, or ``None`` (absent means ``None``): no rule. A
+      non-``None`` ``eos_token_id`` is itself the declaration of the rule, so
+      a scheduler that only stores such an id as metadata must name the
+      attribute otherwise or set it to ``None``; a ``pad_token_id`` alone
+      declares nothing. A scheduler whose ``eos_token_id`` is not ``None``
+      must have a callable ``row_ends`` and a ``pad_token_id``;
+      ``row_ends(sample)`` returns ``(ended, lengths)``, ``[B]`` bool and
+      ``[B]`` long, where each row of the state ``sample`` ends (as
       :func:`dlmkit.functional.eos_end` computes it over the positions the
-      scheduler will not change any more). The loop calls it once after
-      every step (so the reading after the last step run, whether the loop
-      exits early or not, is the final state's), and once on the initial
-      state (the prior with the prompt) only when the plan has no step; it
-      leaves the loop once every row has ended, and pads the output (not
-      the running state) after each row's end with ``pad_token_id``.
-      ``row_ends`` must only read: it must not change the state, the
-      scheduler's run or anything else, and must not draw random numbers.
-      No built-in step form sets the rule yet.
+      scheduler will not change any more). The loop calls it once after every
+      step (so the reading after the last step run, whether the loop exits
+      early or not, is the final state's), and once on the initial state (the
+      prior with the prompt) only when the plan has no step; it leaves the
+      loop once every row has ended, and pads the output (not the running
+      state) after each row's end with ``pad_token_id``. ``row_ends`` must
+      only read: it must not change the state, the scheduler's run or anything
+      else, and must not draw random numbers. No built-in step form sets the
+      rule yet.
 
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which
@@ -465,9 +468,11 @@ class StepSampler:
                     if bool(ends[0].all()):
                         break
             decode = getattr(scheduler, "decode", None)
-            remaining = getattr(scheduler, "remaining_masks", None)
             if row_ends is None:
+                # Without the rule: the members read and the calls made are
+                # exactly those of the loop before variable-length output.
                 if decode is None:
+                    remaining = getattr(scheduler, "remaining_masks", None)
                     return SamplerOutput(
                         tokens=x,
                         nfe=nfe,
@@ -476,6 +481,7 @@ class StepSampler:
                 return SamplerOutput(
                     tokens=canvas.place(decode(x)), nfe=nfe, final_state=x
                 )
+            remaining = getattr(scheduler, "remaining_masks", None)
             # The final state's ends: the last reading, or (after zero steps)
             # a reading of the prior with the prompt.
             _, lengths = ends or _row_ends(scheduler, row_ends, x, canvas)

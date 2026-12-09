@@ -483,3 +483,48 @@ def test_row_ends_is_read_once_per_step_or_once_without_steps(
     last = scheduler.seen[-1]
     _, expected = eos_end(last, free & (last != MASK), free, EOS)
     assert out.lengths is not None and torch.equal(out.lengths, expected)
+
+
+class DecodingScheduler(ScriptedScheduler):
+    """A scheduler with decode and a remaining_masks member that raises when
+    read: without the rule the loop never reads it on the decode path."""
+
+    def decode(self, sample: Tensor) -> Tensor:
+        return sample
+
+    @property
+    def remaining_masks(self) -> Any:
+        raise AssertionError("remaining_masks read")
+
+
+def test_without_the_rule_the_decode_path_reads_no_other_member() -> None:
+    model = _model()
+    loop = _loop(DecodingScheduler(_table(), [[2, 3], [4, 5], [6, 7]]))
+    out, calls = _sample(loop, model, prompt_ids=PROMPT, seq_len=8)
+    assert out.lengths is None and out.num_masked is None
+    assert out.final_state is not None and calls == 3
+
+
+def test_a_pad_token_id_alone_does_not_set_the_rule() -> None:
+    model = _model()
+    order = [[2, 3], [4, 5], [6, 7]]
+    scheduler = ScriptedScheduler(_table(), order, pad_token_id=PAD)
+    loop = _loop(scheduler)
+    assert loop.variable_length is False
+    out, calls = _sample(loop, model, prompt_ids=PROMPT, seq_len=8)
+    assert out.lengths is None and calls == 3
+    assert not bool((out.tokens == PAD).any())
+
+
+def test_an_eos_token_id_alone_declares_the_rule_and_is_refused() -> None:
+    # An EOS id kept as metadata under that name is read as the rule.
+    model = _model()
+    scheduler = ScriptedScheduler(_table(), [[2, 3]], eos_token_id=EOS)
+    loop = _loop(scheduler)
+    assert loop.variable_length is True
+    with (
+        recording_predict(model) as states,
+        pytest.raises(ValueError, match="eos_token_id"),
+    ):
+        loop.sample(model, prompt_ids=PROMPT, seq_len=8)
+    assert not states
