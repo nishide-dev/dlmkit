@@ -9,7 +9,8 @@ in order, like the cells of a notebook (the test-suite runs them).
 
 The worked example changes the objective. Section 4 says what changes when
 your idea is a sampler, a parameterization, a process, a schedule or a
-network, and section 5 lists what you cannot do yet.
+network, section 5 how to share a model that holds your components, and
+section 6 lists what you cannot do yet.
 
 The page says how, not why. For the reasons behind the rules it follows, see
 [Components](../concepts/index.md#components), [Registry](../concepts/registry.md)
@@ -248,9 +249,9 @@ assert reloaded.objective.max_weight == 5.0
 process that loads the model must have imported the module that registers
 the class first; otherwise `from_pretrained` raises `ComponentConfigError`
 ("no Objective is registered as 'capped_mdlm' ...; import the module that
-registers it first"). Here the class is defined in the same process. For a
-model you load elsewhere, put your components in a module or package you can
-import and import it before `from_pretrained`.
+registers it first, or share the model together with that module ...").
+Here the class is defined in the same process. For a model you load
+elsewhere, see [section 5](#5-share-a-model-that-holds-your-components).
 
 ### Generate
 
@@ -323,7 +324,7 @@ over independently drawn held-out sequences, is at least that; on one fixed
 set of sequences it need not be. The
 estimator and its assumptions are described in
 [Likelihood bound](../concepts/evaluation/likelihood-bound.md); for other
-processes, see [What is not there yet](#5-what-is-not-there-yet).
+processes, see [What is not there yet](#6-what-is-not-there-yet).
 
 A bound is a property of a generative model, not of the objective that
 trained it, so the choice depends on the model you will sample from. The
@@ -745,7 +746,259 @@ training, add `dlmkit.training.EvaluationCallback` (Lightning) or
 `EvaluationTrainerCallback` (`Trainer`); see
 [Evaluation during training](../concepts/evaluation/index.md#evaluation-during-training).
 
-## 5. What is not there yet
+## 5. Share a model that holds your components
+
+`config.json` holds your components' registered names and arguments and
+your network's `model_type`, not their code. A process that loads the model
+must know the classes first. There are two supported ways:
+
+- **Import your module first.** Put your components and your network in a
+  package that whoever loads the model installs, and import it before
+  `DiffusionLanguageModel.from_pretrained` (as in
+  [Save and reload](#save-and-reload)). Say in the model card which module
+  to import. Nothing is copied with the checkpoint, and no code runs from it.
+- **Ship the code with the checkpoint**, with transformers' own custom-code
+  mechanism, used as it is. Your module subclasses the composed model and
+  its configuration and registers both for transformers' Auto classes;
+  `save_pretrained` then copies the module next to the weights and writes
+  `auto_map` in `config.json`, and another process loads the model with
+  `AutoModel.from_pretrained(directory, trust_remote_code=True)` without
+  installing or importing anything of yours. DLMKit adds nothing to this
+  mechanism. The rest of this section shows it.
+
+Everything that the copied code must define goes into one module: your
+components, your network with its registration, and the two subclasses. The
+configuration subclass gets its own `model_type` and an explicit `__init__`
+that calls the parent's. Here the module is written to a temporary
+directory so that the example runs as it is; yours is an ordinary file.
+
+```python
+import os
+import pathlib
+
+MODULE = '''\
+"""A user's method, shared with transformers' custom-code mechanism."""
+
+import torch
+from torch import nn
+from transformers import AutoConfig, AutoModel, PreTrainedConfig
+
+from dlmkit.models import (
+    DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
+    DiffusionNetwork,
+    NetworkOutput,
+)
+from dlmkit.objectives import MDLMObjective
+from dlmkit.registry import register
+
+
+class MixerConfig(PreTrainedConfig):
+    model_type = "shared_mixer"
+
+    def __init__(self, vocab_size: int = 9, hidden_size: int = 32, **kwargs):
+        self.vocab_size = vocab_size
+        self.hidden_size = hidden_size
+        super().__init__(**kwargs)
+
+
+class Mixer(DiffusionNetwork):
+    config_class = MixerConfig
+    reads_time = False
+    capabilities = ()
+
+    def __init__(self, config: MixerConfig) -> None:
+        super().__init__(config)
+        self.vocab_size = config.vocab_size
+        self.embed = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.mix = nn.Linear(config.hidden_size, config.hidden_size)
+        self.head = nn.Linear(config.hidden_size, config.vocab_size)
+        self.post_init()
+
+    def forward(self, input_ids=None, timestep=None, attention_mask=None, **kwargs):
+        h = self.embed(input_ids)
+        pooled = h.mean(1, keepdim=True)
+        return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
+
+
+AutoConfig.register("shared_mixer", MixerConfig, exist_ok=True)
+AutoModel.register(MixerConfig, Mixer, exist_ok=True)
+
+
+@register("shared_scaled_mdlm")
+class ScaledMDLMObjective(MDLMObjective):
+    """MDLM's loss multiplied by a constant."""
+
+    def __init__(self, scale: float = 1.0, normalization: str = "token") -> None:
+        super().__init__(normalization=normalization)
+        self.scale = scale
+
+    def forward(self, model, input_ids, attention_mask=None, **kwargs):
+        out = super().forward(model, input_ids, attention_mask, **kwargs)
+        out.loss = out.loss * self.scale
+        return out
+
+
+class SharedDLMConfig(DiffusionLanguageModelConfig):
+    model_type = "shared_dlm"
+
+    def __init__(self, **kwargs):
+        # Without an __init__ of its own, transformers turns the subclass
+        # into a dataclass that skips the parent's __init__.
+        super().__init__(**kwargs)
+
+
+class SharedDLM(DiffusionLanguageModel):
+    config_class = SharedDLMConfig
+
+
+SharedDLMConfig.register_for_auto_class()
+SharedDLM.register_for_auto_class("AutoModel")
+'''
+
+workspace = tempfile.TemporaryDirectory()
+code = pathlib.Path(workspace.name, "code")
+code.mkdir()
+(code / "shared_method.py").write_text(MODULE)
+```
+
+Build the model from a preset's configuration, as before, and save it. The
+`sys.path` line stands for your module being importable.
+
+```python
+import sys
+
+sys.path.insert(0, str(code))
+import shared_method  # noqa: E402
+
+base = mdlm_config(
+    network=shared_method.MixerConfig(vocab_size=LETTERS + 1),
+    objective=shared_method.ScaledMDLMObjective(scale=0.5),
+)
+torch.manual_seed(0)
+shared = shared_method.SharedDLM(shared_method.SharedDLMConfig(**base.to_dict()))
+checkpoint = pathlib.Path(workspace.name, "checkpoint")
+shared.save_pretrained(checkpoint)
+assert sorted(os.listdir(checkpoint)) == [
+    "config.json",
+    "model.safetensors",
+    "shared_method.py",
+]
+```
+
+`config.json` now also holds
+`"auto_map": {"AutoConfig": "shared_method.SharedDLMConfig", "AutoModel": "shared_method.SharedDLM"}`.
+Another process loads it without importing `shared_method`. transformers
+copies the module into its module cache (`HF_MODULES_CACHE`, under
+`HF_HOME` by default) and imports it from there; the example points the
+cache into the temporary directory so that it leaves nothing behind.
+
+```python
+import subprocess
+
+from dlmkit.samplers import ConfidenceUnmaskingSampler
+
+LOAD = """
+import sys
+
+import torch
+from transformers import AutoModel
+
+from dlmkit.samplers import ConfidenceUnmaskingSampler
+
+model = AutoModel.from_pretrained(sys.argv[1], trust_remote_code=True)
+out = model.generate(
+    sampler=ConfidenceUnmaskingSampler(num_steps=4),
+    batch_size=2,
+    seq_len=8,
+    generator=torch.Generator().manual_seed(0),
+)
+print(type(model).__name__, type(model.objective).__name__, out.tokens.tolist())
+"""
+environment = {
+    **os.environ,
+    "HF_MODULES_CACHE": str(pathlib.Path(workspace.name, "modules")),
+}
+result = subprocess.run(
+    [sys.executable, "-c", LOAD, str(checkpoint)],
+    env=environment,
+    capture_output=True,
+    text=True,
+    check=True,
+)
+expected = shared.generate(
+    sampler=ConfidenceUnmaskingSampler(num_steps=4),
+    batch_size=2,
+    seq_len=8,
+    generator=torch.Generator().manual_seed(0),
+)
+assert result.stdout.strip() == (
+    f"SharedDLM ScaledMDLMObjective {expected.tokens.tolist()}"
+)
+sys.path.remove(str(code))
+workspace.cleanup()
+```
+
+The loaded model is a `SharedDLM` whose classes come from the copied file;
+in the tests its weights, its `predict` output and a generation under a
+fixed generator are bit-for-bit those of the saving process, and a model
+loaded this way saves and loads again in the same way.
+
+**Trust.** This is transformers' trust boundary, unchanged: the code in the
+checkpoint runs only when the loader passes `trust_remote_code=True`, and
+then transformers imports (so executes) the copied file. Read the file
+before you pass it. `DiffusionLanguageModel.from_pretrained` itself never
+follows `auto_map` and runs no code from a checkpoint
+([Loading](../models/loading.md#reading-a-publishers-checkpoint-with-from_pretrained)); loading with the
+custom code is transformers' `AutoModel.from_pretrained`.
+
+What the tests observed with transformers 5.26.0 (the version in the lock),
+each in a fresh process that had not imported the user's module:
+
+- **Without `trust_remote_code=True`**, transformers asks on the terminal
+  whether to run the code; a process that cannot ask (no interactive input)
+  raises `ValueError` ("... contains custom code which must be executed to
+  correctly load the model ... Please pass the argument
+  `trust_remote_code=True` to allow custom code to be run.").
+- **`DiffusionLanguageModel.from_pretrained(checkpoint)`** raises
+  `ValueError` ("config.json has model_type 'shared_dlm' ..., which DLMKit
+  does not read"), with or without `trust_remote_code=True`. Load with
+  `AutoModel`, or, in a process that has imported your module, with
+  `SharedDLM.from_pretrained(checkpoint)` (a subclass reads checkpoints of
+  its own configuration's `model_type`).
+- **Keep a `model_type` of your own.** A configuration subclass that keeps
+  DLMKit's `model_type` is saved with `auto_map` too, but transformers
+  prefers a class registered locally for a `model_type` over `auto_map`:
+  once `dlmkit.models` has been imported, DLMKit's class is used, the copied
+  module is never imported, and loading fails at your network with
+  `ValueError` ("the network configuration has model_type ..., for which no
+  configuration class is registered with transformers' AutoConfig ...").
+- **Write the configuration's `__init__`.** Without one, the nested network
+  configuration stays a dict and building the model raises `ValueError`
+  ("Unrecognized configuration class <class 'dict'> for this kind of
+  AutoModel").
+- **Do not import your original module after loading the copy** in the same
+  process: both register the same component names from different modules,
+  and the import raises `ValueError` ("the Objective name '...' is already
+  registered for transformers_modules....").
+- **Registering only the network** for the Auto classes copies nothing:
+  transformers copies the code of the model being saved, not of the models
+  nested in it. The checkpoint holds `config.json` and `model.safetensors`
+  only, and loading raises the `ValueError` about the network's
+  `model_type` above.
+- **Classes defined in `__main__`** (a notebook, or a script run directly)
+  are not copied: transformers logs "We can't save the code defining ... as
+  it's been defined in `__main__`", writes no `auto_map`, and loading raises
+  `ValueError` ("The checkpoint you are trying to load has model type ...
+  but Transformers does not recognize this architecture.").
+- Saving a model loaded this way also writes a `generation_config.json`
+  (the reason was not looked into).
+
+Not verified: loading custom code from a Hub repository (only local
+directories were tried, offline), other transformers versions than 5.26.0,
+and a module that imports sibling files (only one file was tried).
+
+## 6. What is not there yet
 
 These are the limits you will meet, with what to do today.
 
@@ -779,11 +1032,11 @@ These are the limits you will meet, with what to do today.
   read `x0` or `logits` as it needs), or pass extra inputs through a
   subclass of `DiffusionState` with the network's `state_type` and
   `state_inputs`.
-- **Sharing a model that holds your components.** `config.json` holds only
-  the registered names, so whoever loads it needs your code installed and
-  imported first, and the error does not say which module that is. Today:
-  publish your components as a package and say in the model card which
-  module to import.
+- **Naming the module to import.** `config.json` holds only the
+  registered names, so the error for an unknown name or network
+  `model_type` does not say which module defines it. Today: name the module
+  in the model card, or ship the code with the checkpoint
+  ([section 5](#5-share-a-model-that-holds-your-components)).
 - **`swap` scope.** `swap` replaces the process, the parameterization and
   the objective only. Today: change the default sampler with
   `model.config.sampler = to_config(sampler)` and the network or the
