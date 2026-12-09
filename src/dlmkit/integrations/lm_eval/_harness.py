@@ -40,7 +40,9 @@ class HarnessLM(LM):
       sampler fills ``max_gen_toks`` positions after it (the request's value,
       or the adapter's default) with the adapter's generator, and the
       generated positions are decoded (``skip_special_tokens=True``) and cut
-      at the first of the request's ``until`` strings. The whole canvas is
+      at the first of the request's ``until`` strings. With a sampler whose
+      rows end at different lengths (``SamplerOutput.lengths``), only the
+      generated positions before each row's end are decoded. The whole canvas is
       generated before the cut: unlike an autoregressive model, the tokens
       before a stop string can depend on the length of the canvas. The
       sampler's own settings decide everything else: a request's other
@@ -279,7 +281,12 @@ class HarnessLM(LM):
                 device=self._device,
             )
         self._counts["generation_nfe"] += int(output.nfe or 0)
-        generated = output.tokens[:, width:].tolist()
+        # A sampler with an end-of-sequence rule says where each row ends;
+        # the positions after it are not part of the output.
+        ends = getattr(output, "lengths", None)
+        rows = output.tokens.tolist()
+        stops = [len(row) for row in rows] if ends is None else ends.tolist()
+        generated = [row[width:end] for row, end in zip(rows, stops, strict=True)]
         return [
             self.tokenizer.decode(tokens, skip_special_tokens=True)
             for tokens in generated

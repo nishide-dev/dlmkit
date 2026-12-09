@@ -656,3 +656,20 @@ def test_a_step_count_the_step_form_does_not_take_is_refused() -> None:
 def test_a_configured_ddim_corrector_is_refused() -> None:
     with pytest.raises(ValueError, match="corrector_steps"):
         DiffusersSchedulerSampler(DiscreteDDIMScheduler(corrector_steps=2), 4)
+
+
+def test_a_step_form_with_the_end_of_sequence_rule_is_refused() -> None:
+    # The pipeline owns the loop and does not read the step form's row ends.
+    class Ending(TopKAncestralScheduler):
+        eos_token_id: int | None = 1
+        pad_token_id = 0
+
+        def row_ends(self, sample: Tensor) -> tuple[Tensor, Tensor]:
+            raise AssertionError("not called")
+
+    with pytest.raises(ValueError, match="eos_token_id"):
+        DLMKitScheduler(Ending(MASK, 4, 4))
+    # Without the rule (eos_token_id None) it is taken.
+    unset = Ending(MASK, 4, 4)
+    unset.eos_token_id = None
+    DLMKitScheduler(unset)

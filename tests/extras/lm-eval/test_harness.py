@@ -380,3 +380,53 @@ def test_the_model_info_holds_the_components_in_clear() -> None:
     assert objective["config"] == to_config(lm.model.objective)
     assert "unavailable" not in objective
     assert set(model["parameter_dtypes"]) == {"float32"}
+
+
+class EndingSampler:
+    """The masked sampler, with each row ended two positions after the
+    prompt; the positions after the end hold a visible word ("yes"), as a
+    sampler's output may (only ``lengths`` tells where a row ends)."""
+
+    def __init__(self) -> None:
+        self.inner = _sampler()
+
+    def check(self, model: Any) -> None:
+        self.inner.check(model)
+
+    def sample(self, model: Any, **options: Any) -> Any:
+        from dlmkit.samplers import SamplerOutput
+
+        out = self.inner.sample(model, **options)
+        width = options["prompt_ids"].shape[1]
+        tokens = out.tokens.clone()
+        tokens[:, width + 2 :] = WORDS.index("yes")
+        lengths = torch.full((tokens.shape[0],), width + 2, dtype=torch.long)
+        return SamplerOutput(tokens=tokens, nfe=out.nfe, lengths=lengths)
+
+
+def test_generation_decodes_each_row_up_to_its_end() -> None:
+    lm = HarnessLM(
+        _model(), _tokenizer(), sampler=EndingSampler(), seed=3, batch_size=2
+    )
+    requests = [
+        _request("generate_until", "1 + 2 =", {"max_gen_toks": 6}),
+        _request("generate_until", "3 =", {"max_gen_toks": 6}),
+    ]
+    texts = lm.generate_until(requests)
+    assert all("yes" not in text.split() for text in texts)
+    # The masked sampler's samples, read only up to the end.
+    tokenizer = _tokenizer()
+    ids = torch.tensor([[4, 14, 5, 13], [0, 0, 6, 13]])
+    valid = torch.tensor([[True] * 4, [False, False, True, True]])
+    out = _sampler().sample(
+        lm.model,
+        prompt_ids=ids,
+        attention_mask=valid,
+        seq_len=10,
+        generator=torch.Generator().manual_seed(3),
+    )
+    expected = [
+        tokenizer.decode(row, skip_special_tokens=True)
+        for row in out.tokens[:, 4:6].tolist()
+    ]
+    assert texts == expected
