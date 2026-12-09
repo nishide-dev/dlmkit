@@ -2,8 +2,9 @@
 optional exact cache of the clean prefix."""
 
 import operator
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol, SupportsIndex, cast
 
 import torch
 from torch import Tensor
@@ -11,6 +12,7 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional._categorical import check_race_rows, sample_exponential_race
+from dlmkit.functional._stopping import eos_end, eos_ids
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.functional.masked import ancestral_step
 from dlmkit.functional.remasking import top_p_filter
@@ -27,6 +29,9 @@ from dlmkit.samplers.base import (
     Sampler,
     SamplerOutput,
     SamplingModel,
+    _check_end_of_sequence,
+    _check_prefix_canvas,
+    _pad_after,
     predicted,
 )
 from dlmkit.samplers.masked import _ancestral_times, _ancestral_unmask_probability
@@ -163,12 +168,40 @@ class BlockDiffusionSampler(Sampler):
     :func:`dlmkit.functional.sample_exponential_race`. Per ancestral step:
     the draws of :func:`dlmkit.functional.masked.ancestral_step`.
 
+    With ``eos_token_id`` (one id or a sequence of ids; ``pad_token_id`` is
+    then required), rows end at the end-of-sequence rule
+    (:func:`dlmkit.functional.eos_end`) over the committed positions: the
+    generated positions that do not hold the mask token, since a revealed
+    token never changes. A row ends one past its first generated position
+    that holds an EOS id, once every generated position before it is
+    revealed. The rule is read after each call's reveal, from the tokens
+    only: it draws no random number and changes nothing. Ended rows are not
+    frozen: they are computed and take part in the draws as without the
+    rule. Once every row has ended, the loop makes no further call (with
+    the cache too: no call is made to write the cache); otherwise it makes
+    every planned call (no block or step is skipped). The output's
+    ``tokens`` are a copy of the final tokens with ``pad_token_id`` from
+    each row's end on (the running state is never padded), and ``lengths``
+    gives each row's end (``L`` for a row that did not end); ``nfe`` is the
+    number of calls made. So, when each model call is deterministic for its
+    input state and changes no observable state other than the generator,
+    the tokens up to each row's end and ``lengths`` are, bit for bit, those
+    of the run without the rule from the same generator state cut
+    afterwards by the same rule, and ``nfe`` is at most that run's. A
+    cached and an uncached run may draw other tokens, and so stop at other
+    times; a batch is not promised the results of its rows run one by one.
+    With the rule, a canvas with a fixed position after a generated one is
+    refused (``ValueError``): cutting at the end would drop it. Neither id
+    may be the model's mask token (``ValueError`` when sampling starts). The
+    options are written to the sampler's configuration only when set.
+
     The defaults (first hitting with drawn hitting times, no nucleus, float64
     draws) follow the sampling configuration of the paper's released code;
     the draws differ (they come from ``generator``, one hitting time per
     row, not from global random states), and the released code's options for
-    variable lengths, stopping on an EOS token or a low entropy and a
-    sliding window longer than the network's context are not implemented.
+    variable lengths (stopping on an EOS token or a low entropy) and a
+    sliding window longer than the network's context are not implemented
+    (the end-of-sequence rule above is DLMKit's, not that code's).
     The paper's Table 7 used nucleus sampling with ``p = 0.9``, ``T = 5000``
     steps per block with first hitting and 64-bit Gumbel draws,
     variable-length generation with those stopping rules, and 300 samples of
@@ -215,14 +248,22 @@ class BlockDiffusionSampler(Sampler):
         use_cache: Cache the clean prefix's keys and values between calls
             (see above). Off by default: the uncached calls are the
             reference.
+        eos_token_id: The end-of-sequence rule's id, or ids (see above);
+            ``None`` (the default): no rule, every row has the full width
+            and ``lengths`` is ``None``. Kept as an ``int``, or a list for a
+            sequence.
+        pad_token_id: The id written after each row's end in the output;
+            required with ``eos_token_id`` (it may be an EOS id).
 
     Raises:
-        TypeError: If ``time_grid`` is not a ``TimeGrid``, or ``use_cache``
-            is not a bool.
+        TypeError: If ``time_grid`` is not a ``TimeGrid``, ``use_cache`` is
+            not a bool, or an EOS or padding id is not an integer.
         ValueError: If ``block_size`` is below 1, ``reveal`` is not one of
             the two modes, ``time_grid`` is missing for ``"ancestral"`` or
             given for ``"first_hitting"``, ``top_p`` is outside ``(0, 1]``,
-            or ``sampling_dtype`` is not one of the two dtypes.
+            ``sampling_dtype`` is not one of the two dtypes,
+            ``eos_token_id`` is given without ``pad_token_id``, names no id,
+            or an id is negative.
     """
 
     requires = (HasMaskingSchedule,)
@@ -230,8 +271,9 @@ class BlockDiffusionSampler(Sampler):
     requires_network = _REQUIRED_NETWORK
     supports_prompt = True
     supports_padding = False
-    # Saved configurations keep their form: use_cache is written only when on.
-    _config_omitted_defaults = ("use_cache",)
+    # Saved configurations keep their form: use_cache is written only when on,
+    # the end-of-sequence options only when set.
+    _config_omitted_defaults = ("use_cache", "eos_token_id", "pad_token_id")
 
     def __init__(
         self,
@@ -242,6 +284,8 @@ class BlockDiffusionSampler(Sampler):
         top_p: float | None = None,
         sampling_dtype: str | torch.dtype = "float64",
         use_cache: bool = False,
+        eos_token_id: int | Sequence[int] | None = None,
+        pad_token_id: int | None = None,
     ) -> None:
         self.block_size = operator.index(block_size)
         if self.block_size < 1:
@@ -283,6 +327,19 @@ class BlockDiffusionSampler(Sampler):
         self.use_cache = use_cache
         if use_cache:
             self.requires_network = (*_REQUIRED_NETWORK, "prefix_cache")
+        self.eos_token_id: int | list[int] | None = None
+        if eos_token_id is not None:
+            ids = eos_ids(eos_token_id)
+            self.eos_token_id = (
+                list(ids) if isinstance(eos_token_id, Sequence) else ids[0]
+            )
+        self.pad_token_id = _pad_option(pad_token_id)
+        if self.eos_token_id is not None and self.pad_token_id is None:
+            raise ValueError(
+                "eos_token_id needs pad_token_id: the output is padded after "
+                "each row's end"
+            )
+        self.variable_length = self.eos_token_id is not None
 
     def check(self, model: SamplingModel) -> None:
         """The declarations (:meth:`Sampler.check`; with ``use_cache``, the
@@ -292,11 +349,15 @@ class BlockDiffusionSampler(Sampler):
         one position and the ancestral mode's last step leaves no mask. With
         ``use_cache``, it must also guarantee ``"positionwise"``.
 
+        With ``eos_token_id``, last, that neither the EOS ids nor
+        ``pad_token_id`` is the model's mask token.
+
         Raises:
             IncompatibleComponentsError: If the model's components do not
                 provide what this sampler requires, or the parameterization
                 does not declare ``zero_mask_probability`` (and, with the
                 cache, ``positionwise``) in ``guarantees``.
+            ValueError: If an EOS id or ``pad_token_id`` is the mask token.
         """
         super().check(model)
         guarantees = declared_guarantees(model.parameterization)
@@ -320,22 +381,28 @@ class BlockDiffusionSampler(Sampler):
                 cast(HasMaskingSchedule, model.process).schedule,
                 cast(torch.dtype, sampling_dtype(self.sampling_dtype)),
             )
+        if self.eos_token_id is not None:
+            _check_end_of_sequence(self, model)
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
-        """The base checks, then that the canvas is a whole number of blocks,
-        that no fixed position lies in a later block than a free position of
-        its row, and that the model may be sampled block by block (see the
-        class).
+        """The base checks, then, with ``eos_token_id``, that no fixed
+        position comes after a generated one in its row, then that the
+        canvas is a whole number of blocks, that no fixed position lies in a
+        later block than a free position of its row, and that the model may
+        be sampled block by block (see the class).
 
         Raises:
             ValueError: If the canvas is not a whole number of blocks, a fixed
-                position lies in a later block than a free one, or as
+                position lies in a later block than a free one (with
+                ``eos_token_id``: after a generated one), or as
                 :meth:`Sampler.check_canvas`.
             IncompatibleComponentsError: If the model's objective requires no
                 attention structure and the blocks are smaller than the
                 canvas; or as :meth:`Sampler.check_canvas`.
         """
         super().check_canvas(model, canvas)
+        if self.eos_token_id is not None:
+            _check_prefix_canvas(self, canvas)
         if canvas.seq_len % self.block_size != 0:
             raise ValueError(
                 f"the canvas of {canvas.seq_len} positions is not a whole number "
@@ -369,6 +436,8 @@ class BlockDiffusionSampler(Sampler):
             generator=generator,
         )
         x = canvas.place(x)
+        if self.eos_token_id is not None:
+            return self._generate_ending(model, run, x, generator)
         if self.use_cache:
             return self._generate_cached(model, run, x, generator)
         for call in run.plan:
@@ -397,6 +466,46 @@ class BlockDiffusionSampler(Sampler):
             start = call.lo
         return SamplerOutput(tokens=x, nfe=len(run.plan))
 
+    def _generate_ending(
+        self,
+        model: SamplingModel,
+        run: "_Run",
+        x: Tensor,
+        generator: torch.Generator | None,
+    ) -> SamplerOutput:
+        """The loop with the end-of-sequence rule: the calls of
+        :meth:`generate` (or, with the cache, of :meth:`_generate_cached`),
+        each followed by a reading of where the rows end, up to the call
+        after which every row has ended."""
+        eos, pad = self.eos_token_id, self.pad_token_id
+        assert eos is not None and pad is not None  # checked when built
+        cache = DynamicCache() if self.use_cache else None
+        start = 0
+        nfe = 0
+        lengths: Tensor | None = None
+        for call in run.plan:
+            state = run.state(x, call, generator)
+            if cache is None:
+                log_probs = predicted(model.predict(state), "log_probs")
+                x = run.step(log_probs, x, call, generator)
+            else:
+                prediction = cast(_PredictsWithCache, model).predict(
+                    state, cache=cache, commit_until=call.lo
+                )
+                log_probs = predicted(prediction, "log_probs")
+                x = run.step(log_probs, x, call, generator, start)
+                start = call.lo
+            nfe += 1
+            ended, lengths = run.row_ends(x, eos)
+            if bool(ended.all()):
+                break
+        if lengths is None:
+            # No call planned (not reached: a canvas keeps a free position).
+            _, lengths = run.row_ends(x, eos)
+        return SamplerOutput(
+            tokens=_pad_after(x, lengths, pad), nfe=nfe, lengths=lengths
+        )
+
     def scheduler(self, model: SamplingModel) -> "BlockDiffusionScheduler":
         """The step form for ``model`` (see :class:`BlockDiffusionScheduler`).
 
@@ -423,6 +532,18 @@ class _LinearSchedule:
 
 
 _LINEAR = cast(InterpolatingSchedule, _LinearSchedule())
+
+
+def _pad_option(pad_token_id: object) -> int | None:
+    """``pad_token_id`` as a non-negative ``int``, or ``None``."""
+    if pad_token_id is None:
+        return None
+    if isinstance(pad_token_id, bool) or not isinstance(pad_token_id, SupportsIndex):
+        raise TypeError(f"pad_token_id must be a token id, got {pad_token_id!r}")
+    pad = operator.index(pad_token_id)
+    if pad < 0:
+        raise ValueError(f"pad_token_id must be non-negative, got {pad}")
+    return pad
 
 
 def _check_objective(
@@ -609,6 +730,15 @@ class _Run:
             position_ids=torch.arange(call.hi, device=device)[None],
         )
 
+    def row_ends(
+        self, x: Tensor, eos_token_id: int | Sequence[int]
+    ) -> tuple[Tensor, Tensor]:
+        """Where each row of ``x`` ends under the end-of-sequence rule: the
+        committed positions are the generated ones that do not hold the mask
+        token (a revealed token never changes). Reads ``x`` only."""
+        committed = self.free & (x != self.mask_token_id)
+        return eos_end(x, committed, self.free, eos_token_id)
+
     def step(
         self,
         log_probs: Tensor,
@@ -709,6 +839,14 @@ class BlockDiffusionScheduler(BoundScheduler):
     ``set_timesteps`` is call ``k`` of the plan. ``model_state_fields``
     names the fields its states set beyond the tokens and the time
     (``attention_structure``, ``position_ids``).
+
+    ``eos_token_id`` and ``pad_token_id`` are the sampler's (``None``
+    without the end-of-sequence rule). With the rule, ``row_ends(sample)``
+    returns where each row of ``sample`` ends, ``(ended, lengths)``, over
+    the generated positions that do not hold the mask token; it reads the
+    state only (no draw, no change of the run), and the generic loop calls
+    it after each step and exits once every row has ended. The step form
+    does not take the cache.
     """
 
     prediction = "log_probs"
@@ -720,8 +858,26 @@ class BlockDiffusionScheduler(BoundScheduler):
     def __init__(self, sampler: BlockDiffusionSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
         self.block_sampler = sampler
+        self.eos_token_id = sampler.eos_token_id
+        self.pad_token_id = sampler.pad_token_id
         self._run: _Run | None = None
         self._prepared = -1
+
+    def row_ends(self, sample: Tensor) -> tuple[Tensor, Tensor]:
+        """Where each row of ``sample`` ends (see the class).
+
+        Raises:
+            RuntimeError: Without the end-of-sequence rule, or before
+                ``set_timesteps``.
+        """
+        if self.eos_token_id is None:
+            raise RuntimeError(
+                "row_ends needs the end-of-sequence rule; build the sampler with "
+                "eos_token_id and pad_token_id"
+            )
+        if self._run is None:
+            raise RuntimeError("call set_timesteps before row_ends")
+        return self._run.row_ends(sample, self.eos_token_id)
 
     def set_timesteps(
         self,

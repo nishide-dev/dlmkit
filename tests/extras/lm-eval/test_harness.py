@@ -430,3 +430,41 @@ def test_generation_decodes_each_row_up_to_its_end() -> None:
         for row in out.tokens[:, 4:6].tolist()
     ]
     assert texts == expected
+
+
+def test_the_block_sampler_with_the_end_of_sequence_rule() -> None:
+    # The block sampler takes no padding, so a batch is served only when its
+    # contexts encode to the same number of tokens (or one request at a
+    # time). The digits are EOS ids too, so that rows of this random model
+    # end early.
+    from dlmkit.samplers import BlockDiffusionSampler
+
+    eos = [WORDS.index("<eos>"), *range(WORDS.index("0"), WORDS.index("9") + 1)]
+    sampler = BlockDiffusionSampler(2, eos_token_id=eos, pad_token_id=0)
+    model = _block_model()
+    lm = HarnessLM(model, _tokenizer(), sampler=sampler, seed=3, batch_size=2)
+    requests = [
+        _request("generate_until", "1 + 2 =", {"max_gen_toks": 6}),
+        _request("generate_until", "3 + 4 =", {"max_gen_toks": 6}),
+    ]
+    texts = lm.generate_until(requests)
+    tokenizer = _tokenizer()
+    ids = torch.tensor([[4, 14, 5, 13], [6, 14, 7, 13]])
+    out = sampler.sample(
+        model, prompt_ids=ids, seq_len=10, generator=torch.Generator().manual_seed(3)
+    )
+    assert out.lengths is not None
+    assert int(out.lengths.min()) < 10  # some row ends before the canvas's end
+    expected = [
+        tokenizer.decode(row[4:end], skip_special_tokens=True)
+        for row, end in zip(out.tokens.tolist(), out.lengths.tolist(), strict=True)
+    ]
+    assert texts == expected
+    # Contexts of different lengths in one batch are left-padded: refused.
+    with pytest.raises(IncompatibleComponentsError, match="padding"):
+        lm.generate_until(
+            [
+                _request("generate_until", "1 + 2 =", {"max_gen_toks": 6}),
+                _request("generate_until", "3 =", {"max_gen_toks": 6}),
+            ]
+        )

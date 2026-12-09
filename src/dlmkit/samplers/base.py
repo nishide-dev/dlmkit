@@ -603,7 +603,8 @@ class Sampler(Component, ABC):
         variable_length: Whether this sampler, as configured, ends rows at
             an end-of-sequence rule and returns ``SamplerOutput.lengths``.
             The evaluation runner reads it before generating, to refuse a
-            task that does not take lengths. No built-in sampler sets it yet.
+            task that does not take lengths. Among the built-in samplers,
+            ``BlockDiffusionSampler`` with ``eos_token_id`` sets it.
 
     Samplers are registered components: :func:`dlmkit.registry.to_config`
     writes one as ``{"type": name, **arguments}``, and a model's
