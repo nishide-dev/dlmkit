@@ -1,9 +1,26 @@
 """Checks shared by the network configurations (private)."""
 
 import math
-from typing import NamedTuple, SupportsFloat
+from typing import Any, NamedTuple, SupportsFloat
 
 from dlmkit._validation import check_vocab_size, positive_int
+
+
+def refuse_tied_embeddings(name: str, kwargs: dict[str, Any]) -> None:
+    """Default ``tie_word_embeddings`` to False in a configuration's
+    ``kwargs``, and refuse True: the model has no output layer that shares
+    the input embedding. (transformers' own configurations of networks that
+    cannot tie refuse the flag in the same way.)
+
+    Raises:
+        ValueError: If ``tie_word_embeddings`` is true.
+    """
+    kwargs.setdefault("tie_word_embeddings", False)
+    if kwargs["tie_word_embeddings"]:
+        raise ValueError(
+            f"tie_word_embeddings is not supported for {name}: the model has "
+            "no output layer that can share the input embedding"
+        )
 
 
 class Widths(NamedTuple):

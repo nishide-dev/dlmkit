@@ -4,7 +4,7 @@ from typing import Any, ClassVar
 
 from transformers import PreTrainedConfig
 
-from dlmkit.models._config import check_widths
+from dlmkit.models._config import check_widths, refuse_tied_embeddings
 
 
 class TransformerConfig(PreTrainedConfig):
@@ -24,13 +24,15 @@ class TransformerConfig(PreTrainedConfig):
         num_heads: Number of attention heads.
         dropout: Dropout on the attention weights and on the residual
             branches, in ``[0, 1]``.
-        **kwargs: The arguments of ``PreTrainedConfig``.
+        **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
+            is False and cannot be set: the network has no output layer that
+            shares the input embedding.
 
     Raises:
         TypeError: If a width is not an integer.
         ValueError: If a width is below 1, ``hidden_size`` is not divisible by
-            ``num_heads``, the per-head dimension is odd, or ``dropout`` is
-            outside ``[0, 1]``.
+            ``num_heads``, the per-head dimension is odd, ``dropout`` is
+            outside ``[0, 1]``, or ``tie_word_embeddings`` is true.
     """
 
     model_type = "dlmkit_transformer"
@@ -63,5 +65,5 @@ class TransformerConfig(PreTrainedConfig):
         self.num_layers = widths.num_layers
         self.num_heads = widths.num_heads
         self.dropout = widths.dropout
-        kwargs.setdefault("tie_word_embeddings", False)
+        refuse_tied_embeddings("TransformerConfig", kwargs)
         super().__init__(**kwargs)

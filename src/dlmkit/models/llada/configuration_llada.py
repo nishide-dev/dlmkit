@@ -66,7 +66,9 @@ class LLaDAConfig(PreTrainedConfig):
             bits).
         initializer_range: Standard deviation of the initial weights.
         **kwargs: The arguments of ``PreTrainedConfig`` (``pad_token_id`` and
-            ``eos_token_id`` default to the published 126081).
+            ``eos_token_id`` default to the published 126081;
+            ``tie_word_embeddings`` defaults to False, as published, and True
+            ties the output layer to the input embedding).
 
     Raises:
         TypeError: If a size is not an integer or a real number.

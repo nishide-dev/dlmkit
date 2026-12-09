@@ -5,7 +5,7 @@ from typing import Any, ClassVar
 from transformers import PreTrainedConfig
 
 from dlmkit._validation import positive_int
-from dlmkit.models._config import check_widths
+from dlmkit.models._config import check_widths, refuse_tied_embeddings
 
 ROTARY_FREQUENCIES = ("negative_power", "reciprocal")
 """The expressions of the rotary frequencies ``f_j``, ``j = 0 .. d/2 - 1``
@@ -46,14 +46,16 @@ class DDiTConfig(PreTrainedConfig):
             reproduce the recorded reference outputs; or ``"reciprocal"``, ``1 /
             10000^(2j / d)``, the expression of the published BD3-LM network,
             which the published BD3-LM checkpoints are read with.
-        **kwargs: The arguments of ``PreTrainedConfig``.
+        **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
+            is False and cannot be set: the network has no output layer that
+            shares the input embedding.
 
     Raises:
         TypeError: If a width is not an integer.
         ValueError: If a width is below 1, ``hidden_size`` is not divisible by
             ``num_heads``, the per-head dimension is odd, ``dropout`` is
-            outside ``[0, 1]``, or ``rotary_frequencies`` is not one of
-            ``ROTARY_FREQUENCIES``.
+            outside ``[0, 1]``, ``rotary_frequencies`` is not one of
+            ``ROTARY_FREQUENCIES``, or ``tie_word_embeddings`` is true.
     """
 
     model_type = "dlmkit_ddit"
@@ -101,5 +103,5 @@ class DDiTConfig(PreTrainedConfig):
                 f"got {rotary_frequencies!r}"
             )
         self.rotary_frequencies = rotary_frequencies
-        kwargs.setdefault("tie_word_embeddings", False)
+        refuse_tied_embeddings("DDiTConfig", kwargs)
         super().__init__(**kwargs)
