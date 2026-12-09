@@ -63,6 +63,55 @@ Further rules:
 - The loss is inside the composed model's `forward`; it is not a loss computed from logits and labels. So a positive value of `TrainingArguments(label_smoothing_factor=...)` (label smoothing) cannot be used. `Trainer`'s smoothing reads the output logits, but the training output has no logits, so it fails. A structured output (`DiffusionLanguageModelOutput`) has no `logits` field, and with the tuple of `config.return_dict=False`, the first element (the loss) is read as the logits (both checked with transformers 5.26).
 - When `Trainer(compute_loss_func=...)` is passed, `Trainer` (as with label smoothing) removes `labels` from the batch before calling the model, and passes the model's output, the removed `labels` and `num_items_in_batch` to the function. The output is a `DiffusionLanguageModelOutput` (with `loss` and `metrics`, and without logits) for structured output, or the tuple `(loss, metrics)` with `config.return_dict=False`. The model is called without `labels`, so on a prompt–completion batch the context positions (labels `-100`) are also noised and scored as targets. To use DLMKit's loss, do not pass `compute_loss_func`.
 
+Fine-tuning on prompt–completion pairs with `Trainer` (extra `accelerate`), with the step seeds ([Randomness](#randomness)) and a moving average of the weights saved at the end:
+
+```python extra=accelerate
+import tempfile
+
+from transformers import Trainer, TrainingArguments
+
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import (
+    DiffusionLanguageModelCollator,
+    EMATrainerCallback,
+    StepSeedCallback,
+)
+
+# Fine-tune on prompt-completion pairs with transformers' Trainer, unchanged:
+# the prompt is context (kept clean, not scored), the completion is noised.
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+examples = [{"prompt_ids": [1, 2, 3], "completion_ids": [4, 5, 6, 7]}] * 8
+ema = EMATrainerCallback(decay=0.999)
+with tempfile.TemporaryDirectory() as directory:
+    arguments = TrainingArguments(
+        directory,
+        max_steps=2,
+        per_device_train_batch_size=4,
+        use_cpu=True,
+        report_to=[],
+        disable_tqdm=True,
+        # Keep prompt_ids and completion_ids for the collator.
+        remove_unused_columns=False,
+    )
+    trainer = Trainer(
+        model=model,
+        args=arguments,
+        train_dataset=examples,
+        # Always gives labels (-100 at padding and over the prompt), which
+        # Trainer needs to report eval_loss; a custom collator should too.
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        # Seeds each step from (seed, step, process); keeps a moving average.
+        callbacks=[StepSeedCallback(), ema],
+    )
+    trainer.train()
+    # Save the moving average of the weights.
+    with ema.ema_weights(model):
+        trainer.save_model(directory)
+    reloaded = DiffusionLanguageModel.from_pretrained(directory)
+```
+
 ### Row order and per-row strata
 
 With `independent_strata=True`, `UniformTimeSampler` and `ClippedUniformTimeSampler` divide the time range into `B` equal strata for a batch of `B` rows and, by default (`permute_strata=False`), give row `i` stratum `i`. This is the time distribution of `mdlm_config()` and `bd3lm_config()`; with `bd3lm_config()` it reaches the rows only when a row is one block (`block_size` equal to the training length), since with more blocks per row `BlockDiffusionObjective` permutes the cells itself ([Block diffusion](block-diffusion.md)). A row's time is then uniform over its own stratum only, not over the range.
@@ -75,7 +124,7 @@ Settings that break the requirement:
 - `DataLoader(shuffle=False)`, a `SequentialSampler`, or `DistributedSampler(shuffle=False)`, over a dataset whose order is related to its content (sorted, grouped, or in corpus order).
 - A streaming or iterable dataset consumed in its own order: a `DataLoader` does not shuffle an `IterableDataset`, and `Trainer` (transformers 5.26.0) ignores its sampling strategy for one.
 - Length grouping in `TrainingArguments`: with transformers 5.26.0, `train_sampling_strategy="group_by_length"` sorts each group of batches by length, longest first, so the rows of a batch are in order of length; `"sequential"` keeps the dataset's order; the documented algorithm of `"batch_rebalance"` also sorts the samples by length (not run here).
-- A fixed batch passed repeatedly, as in the README's Lightning example, which passes one batch twice to show the API.
+- A fixed batch passed repeatedly, as in the example of [Lightning](#lightning-extra-lightning), which passes one batch twice to show the API.
 
 Shuffled loading makes the rows exchangeable over the shuffle: `DataLoader(shuffle=True)`, `Trainer`'s default `train_sampling_strategy="random"` on a dataset with a length, `DistributedSampler(shuffle=True)` with `set_epoch` called each epoch.
 
@@ -218,9 +267,78 @@ The first two depend on how the data is batched (the rows of a batch share one d
 - The module that imports Lightning (`dlmkit.training._lightning`) is listed in `dlmkit._optional.MODULES_WITH_EXTRAS`, and the other modules can be imported without the extra (`scripts/check_wheel.sh` checks that the listed modules raise an `ImportError` that names the extra).
 - Training steps of small MDLM and ELF models with `precision="bf16-true"` (parameters in bf16, no autocast) are checked on the CPU.
 
+Training with the Lightning module and saving the moving average as a transformers model:
+
+```python extra=lightning
+import tempfile
+
+import lightning as L
+
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.training import (
+    DiffusionLanguageModelCollator,
+    DiffusionLanguageModule,
+    EMACallback,
+)
+
+# Lightning: each step draws from seeds derived from (seed, step, rank), so two
+# runs give the same weights and the processes of a DDP run draw differently.
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+collate = DiffusionLanguageModelCollator(pad_token_id=0)
+batch = collate([{"input_ids": [5, 6, 7, 8, 9]}, {"input_ids": [1, 2, 3]}] * 2)
+module = DiffusionLanguageModule(model, seed=0, learning_rate=3e-4, warmup_steps=10)
+ema = EMACallback(decay=0.999)
+with tempfile.TemporaryDirectory() as directory:
+    trainer = L.Trainer(
+        max_steps=2,
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        callbacks=[ema],
+        default_root_dir=directory,
+    )
+    # Any iterable of batches, such as a DataLoader with collate_fn=collate.
+    # Here one fixed batch twice, to show the API; real training batches
+    # should come shuffled (the preset's time strata follow the row order).
+    trainer.fit(module, iter([batch] * 2), iter([batch]))
+    # Save the moving average as a transformers model.
+    with ema.ema_weights(module):
+        model.save_pretrained(directory)
+```
+
 ### PEFT
 
 The PEFT API is used as it is: `get_peft_model(model, LoraConfig(target_modules=[...]))` (without `task_type`, naming the network's layers explicitly; `attn_qkv` and `attn_out` for DDiT), `peft_model.save_pretrained` (the adapter only), `PeftModel.from_pretrained(DiffusionLanguageModel.from_pretrained(base), adapter)`, and `merge_and_unload()` (which gives back a `DiffusionLanguageModel`). With a reloaded adapter, the loss and the samples under a fixed generator match bit for bit. Only the LoRA weights are trained. transformers' `load_adapter` is not used (it gave logits different from PEFT's on a ported network; the cause is not verified). No helpers are needed.
+
+```python extra=peft
+import tempfile
+
+import torch
+from peft import LoraConfig, PeftModel, get_peft_model
+
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+
+# LoRA through the PEFT API, with the network's layer names as targets.
+base = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+batch = torch.randint(0, 63, (4, 16))
+with tempfile.TemporaryDirectory() as directory:
+    base.save_pretrained(f"{directory}/base")
+    lora = get_peft_model(
+        base, LoraConfig(r=8, target_modules=["attn_qkv", "attn_out"])
+    )
+    lora(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+    lora.save_pretrained(f"{directory}/adapter")  # the adapter alone
+    reloaded = PeftModel.from_pretrained(
+        DiffusionLanguageModel.from_pretrained(f"{directory}/base"),
+        f"{directory}/adapter",
+    )
+    merged = reloaded.merge_and_unload()  # a DiffusionLanguageModel again
+```
 
 ### `device_map` and quantization
 

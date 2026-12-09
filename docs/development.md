@@ -1,0 +1,76 @@
+# Development
+
+This page is for contributors: how to set up the repository, run the checks and tests, check the wheel, and build the documentation site.
+
+## Setup and checks
+
+DLMKit is developed with [uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/nishide-dev/dlmkit.git
+cd dlmkit
+uv sync --all-extras
+uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24
+```
+
+The tests that need an extra live in `tests/extras/<name>` and are skipped when
+its libraries are missing; with
+`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,peft` (as in
+CI) such a skip fails the run. The torchao tests run with
+`DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
+The DDP test starts two processes; `-m "not ddp"` deselects it.
+
+The code examples of the documents are run by the tests (`tests/test_docs.py`):
+a block fenced `python` runs, the blocks of one document in order in one
+namespace; `python extra=<name>` blocks run in the tests of `tests/extras/<name>`;
+`python downloads` blocks (published weights from the Hub) and `python planned`
+blocks (an API not implemented yet) are compiled and reported as skipped.
+
+## The wheel
+
+`bash scripts/check_wheel.sh` builds the wheel, installs it without extras into a
+fresh environment and imports it (`--python 3.15` for another Python, `--lowest`
+for the lower bounds of the required dependencies).
+
+## The documentation site
+
+The documentation site (https://nishide-dev.github.io/dlmkit/) is built with
+[Zensical](https://zensical.org/) from the documents under `docs/` and the
+docstrings, with the settings in `zensical.toml` and the dependency group
+`docs`. `zensical serve` previews it at http://localhost:8000 and rebuilds it
+on changes; `zensical build` writes the static site to `site/` and fails on
+broken links, missing anchors and API references that do not resolve (strict
+mode). Strict mode does not see Markdown that renders wrongly without breaking
+a link, so `scripts/check_site_html.py` then reads the pages of a fresh
+`zensical build --clean` (it does not notice a stale `site/`) and fails on a
+line shown as text that starts with a list marker or a code fence, and on a page
+whose numbers of code blocks and headings differ from its source's. Text meant
+to start a line with a marker is reported too; each finding says what to do (put
+it in a code span or rephrase it). The source counter understands ATX headings
+and fences of backticks or tildes, also in list items, but not fences in
+blockquotes, setext headings, raw HTML headings or indented code blocks; the
+documents avoid these, and a test refuses the first three (a setext heading
+inside a blockquote is not detected at all). On the API reference
+pages, whose headings and code blocks come from the docstrings, only the text is
+checked. CI builds and checks the site for every pull request and publishes it
+from `main`.
+
+```bash
+uv run --only-group docs zensical serve
+uv run --only-group docs zensical build --clean
+uv run --only-group docs python scripts/check_site_html.py
+```
+
+The CI job `deploy` publishes the site only from the run of the commit that is
+the head of `main` when the job starts; a run of an older commit publishes
+nothing. If the head's run fails or is cancelled (or cannot read the head of
+`main`), the site stays at an older commit until that run is re-run, on GitHub or
+with `gh`: a failed run by re-running its failed jobs
+(`gh run rerun <run id> --failed`), a cancelled run by re-running the whole
+run (`gh run rerun <run id>`).
+
+## Releases
+
+The release notes and the release procedure are in
+[docs/releases/](https://github.com/nishide-dev/dlmkit/blob/main/docs/releases/README.md)
+on GitHub (they are not part of this site).

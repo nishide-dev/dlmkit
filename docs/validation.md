@@ -10,6 +10,8 @@ There are three kinds of evidence:
 
 ## How agreement is judged
 
+On this page, agreement with a recorded reference or a publisher's network or generation routine means that the comparison met its stated criterion under the conditions given. For a known published checkpoint, "output-validated" means that its outputs were compared with the publisher's and met the comparison's criterion; `checkpoint_origin.verified` additionally requires that the files read are those of that checkpoint at its pinned revision. The comparisons with recorded reference outputs on tiny models run in CI on the CPU; those that need published weights or a GPU run locally ([Limits](#limits)).
+
 Shapes, dtypes and integer outputs (tokens, numbers of model calls) must always match exactly. Floating-point values are compared in one of two ways:
 
 - **Bit for bit**: every value equal bit for bit (`-0.0` and `0.0` count as different; NaN is compared by position). This applies to the recorded reference outputs (the goldens) under the torch release they were recorded with (2.15.0, the one in `uv.lock`) with one intra-op thread, and to the ports, whose references are stored as the SHA-256 of whole logits tensors and as complete token sequences. The BD3-LM references are the exception: the repository holds summaries, and the comparison's criterion needs the publishers' full logits, which are not distributed (section "BD3-LMs" below).

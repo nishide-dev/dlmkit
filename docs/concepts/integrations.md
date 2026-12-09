@@ -29,6 +29,47 @@ Text diffusion in Diffusers is young, and what a pipeline requires of a schedule
 
 **Saving.** The configuration of `DLMKitScheduler` is only `block_length` and `num_inference_steps`; the step form cannot be made JSON, so it is not saved. A pipeline that contains it cannot be read back after `save_pretrained` (build it again).
 
+DLMKit's step form as the scheduler of an unmodified `LLaDA2Pipeline`, on a small MDLM model with random weights:
+
+```python extra=diffusers
+import torch
+from diffusers.pipelines.llada2.pipeline_llada2 import LLaDA2Pipeline
+
+from dlmkit.integrations.diffusers import DLMKitScheduler, PipelineModel
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+# MDLM's network ignores the time, which Diffusers' text pipelines never pass.
+model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+).eval()
+sampler = MaskedAncestralSampler(LinearTimeGrid(8))
+
+# DLMKit's step form as the scheduler of an unmodified LLaDA2Pipeline, and the
+# model in the call the pipeline makes of its network.
+pipe = LLaDA2Pipeline(
+    model=PipelineModel(model), scheduler=DLMKitScheduler(sampler.scheduler(model))
+)
+pipe.set_progress_bar_config(disable=True)
+prompt = torch.tensor([[1, 2, 3, 4]])
+out = pipe(
+    input_ids=prompt,
+    gen_length=12,
+    block_length=16,  # one block over the prompt and the generated positions
+    num_inference_steps=8,
+    mask_token_id=63,
+    output_type="seq",
+    generator=torch.Generator().manual_seed(0),
+)
+
+# With one block, the pipeline gives the tokens of DLMKit's own sampler.
+own = sampler.sample(
+    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+)
+assert torch.equal(out.sequences, own.tokens[:, 4:])
+```
+
 **Limitations remaining upstream (0.43.0).**
 
 - CPU generators and GPU pipelines: Diffusers' discrete pipelines and schedulers pass the generator as it is to `torch.multinomial` and the like, and draw on the state's device, so PyTorch rejects running a CUDA or MPS pipeline with a CPU generator (Diffusers issue #15285; the PR that fixes it is still open). This is the same as DLMKit's rule (the generator belongs to the sampling device; [Samplers](samplers.md)), so the bridge does not intervene. Create the generator on the pipeline's device. Not checked on a GPU.
@@ -46,6 +87,39 @@ lm_eval.simple_evaluate(model=HarnessLM(model, tokenizer, sampler=..., seed=0,
 ```
 
 It is not registered for `--model` on the harness's command line (pass it from Python). Chat templates (`apply_chat_template`) are not implemented.
+
+An example on LLaDA-8B-Base (downloads about 16 GB in bf16 and needs a GPU):
+
+```python downloads
+import lm_eval
+import torch
+from transformers import PreTrainedTokenizerFast
+
+from dlmkit.integrations.lm_eval import HarnessLM
+from dlmkit.models import load_published
+from dlmkit.samplers import LLaDASampler
+
+# LLaDA-8B-Base at its pinned revision, whose outputs were validated.
+model = load_published("llada-8b-base", dtype=torch.bfloat16).to("cuda")
+tokenizer = PreTrainedTokenizerFast.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Base", revision=model.checkpoint_origin.commit
+)
+
+# An exit to lm-evaluation-harness's benchmarks: generation with an explicit
+# sampler and seed; log-likelihoods are Monte Carlo estimates of a lower bound
+# (the masked-diffusion ELBO), not exact. The settings are recorded in
+# results["config"]["dlmkit"].
+lm = HarnessLM(
+    model,
+    tokenizer,
+    sampler=LLaDASampler(num_steps=64),
+    seed=0,
+    max_gen_toks=64,
+    likelihood_time_samples=128,
+)
+results = lm_eval.simple_evaluate(model=lm, tasks=["arc_easy"])
+print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
+```
 
 | Request | How it is answered |
 |---|---|

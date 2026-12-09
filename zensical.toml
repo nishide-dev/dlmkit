@@ -1,5 +1,5 @@
 # The documentation site, built with Zensical from the documents under docs/.
-# Build and preview locally: README.md, "Development".
+# Build and preview locally: docs/development.md, "The documentation site".
 
 [project]
 site_name = "DLMKit"
@@ -60,6 +60,7 @@ nav = [
   { "Mathematics" = "discrete-diffusion.md" },
   { "Validation" = "validation.md" },
   { "Licensing" = "licensing.md" },
+  { "Development" = "development.md" },
   { "API reference" = [
     "api/index.md",
     { "Models" = "api/models.md" },

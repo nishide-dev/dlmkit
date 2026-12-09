@@ -86,6 +86,56 @@ The conditions recorded are as follows.
 
 The NFE–quality trade-off is measured with `sweep_samplers(model, task, {"steps=64": ..., "steps=256": ...}, seed=0, **arguments of evaluate)` (since 0.1.1). For each setting, it creates a new generator on the evaluation device with the same seed and calls `evaluate`, so only the sampler differs between the settings (the same examples, the same batches, the same initial random numbers). The return value `SamplerSweep` holds an `EvaluationResult` per setting; `table()` lists, per setting, the sampler's configuration, `nfe`, `nfe_per_example` and the metrics; and `to_json()` makes the table and all the records one JSON. It adds no new abstraction (task kind or sampler type): the same can be done by repeating `evaluate`, and it saves writing out every time the recreation of the generator with the same seed for each setting (reusing it would start the second setting with different random numbers) and the alignment of the table's form. Intervals across seeds are obtained by running per seed and passing the results to the comparison rules below.
 
+A generation task and a model-scoring task, on small models with random weights (nothing is downloaded):
+
+```python
+import torch
+from dlmkit.evaluation import (
+    MaskedLikelihoodBound,
+    SudokuInfilling,
+    evaluate,
+    generate_sudoku,
+)
+from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+# A generation task: Sudoku as fixed-position infilling (the givens are fixed,
+# the empty cells generated). The record holds the metrics with what produced
+# them: the data's hash, the sampler's configuration, the number of model
+# calls, the generator's seed and state, the model and the versions.
+puzzles, solutions = generate_sudoku(
+    4, blanks=30, generator=torch.Generator().manual_seed(0)
+)
+digits = DiffusionLanguageModel(
+    mdlm_config(vocab_size=11, hidden_size=32, num_layers=2, num_heads=2)
+)
+result = evaluate(
+    digits,
+    SudokuInfilling(puzzles, solutions),
+    sampler=MaskedAncestralSampler(LinearTimeGrid(8), final_step="argmax"),
+    generator=torch.Generator().manual_seed(0),
+)
+print(result.metrics["solved"], result.conditions["nfe"])
+record = result.to_json()
+
+# A model-scoring task, without a sampler: an estimate of an upper bound on
+# the negative log-likelihood of held-out sequences under masked diffusion (of
+# the model that starts from all masks; the preset's schedule, with
+# alpha(1) = 1e-3, is evaluated as trained), in nats per token, with the
+# spread of independent replicates.
+batch = torch.randint(0, 63, (4, 16))
+bound_model = DiffusionLanguageModel(
+    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+)
+bound = evaluate(
+    bound_model,
+    MaskedLikelihoodBound(batch.tolist(), num_time_samples=8, num_replicates=4),
+    generator=torch.Generator().manual_seed(0),
+)
+print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
+```
+
 ## Evaluation during training
 
 Status: implemented for Lightning (`EvaluationCallback`, since 0.2.5) and for transformers' `Trainer` (`EvaluationTrainerCallback`, since 0.2.5; [below](#with-transformers-trainer)). The two share the schedule, the supported-task contract, the restores, the tripwire and the records; they differ where the frameworks differ (the hook, resuming, logging, the refusals).

@@ -52,6 +52,36 @@ Tokenizers and chat templates are transformers' own, used as they are; DLMKit ad
 - The `pad_token` of the DiffuCoder Instruct and cpGRPO tokenizers is `<|dlm_pad|>` (151667), and left-padded batches are padded with it (the attention mask is passed, so the value of the padding token does not affect the output). These two tokenizers also make `<|im_end|>` a special token.
 - LLaDA-8B-Base's tokenizer has the Instruct template, but does not register `<|start_header_id|>`, `<|end_header_id|>` and `<|eot_id|>`, which the template uses, as special tokens (Base is not trained to follow instructions, so it is usually given text as it is).
 
+The three entry points side by side (the first downloads LLaDA-8B-Base, about 16 GB in bf16; the others read local files):
+
+```python downloads
+import torch
+
+from dlmkit.models import DiffusionLanguageModel, convert_checkpoint, load_published
+
+# A known checkpoint by name: its repository at its pinned revision, with its
+# preset. LLaDA-8B-Base's outputs at that revision were compared with the
+# publisher's, so the files read are verified.
+base = load_published("llada-8b-base", dtype=torch.bfloat16)
+assert base.checkpoint_origin.verified
+
+# A local copy of a publisher's files, or a fine-tune saved in a publisher's
+# format: the files describe only the network, so name the method's preset
+# (without it, the format's default preset is used and recorded as a guess).
+coder = DiffusionLanguageModel.from_pretrained(
+    "path/to/diffucoder", preset="diffucoder"
+)
+print(coder.checkpoint_origin.method)  # "preset"
+
+# The published research checkpoints of MDLM, SEDD and ELF, which are not in
+# transformers' layout: converted on the CPU in float32.
+mdlm = convert_checkpoint("mdlm-owt", "path/to/mdlm-owt/model.safetensors")
+
+# One's own model saved with save_pretrained reads back as it is.
+mdlm.save_pretrained("mdlm-owt-dlmkit")
+again = DiffusionLanguageModel.from_pretrained("mdlm-owt-dlmkit")
+```
+
 ## Reading a publisher's checkpoint with `from_pretrained`
 
 Status: implemented (since 0.1.4: the formats, their recognition, the method's precedence and the recorded origin). `load_published` reads its names through this path.

@@ -807,10 +807,12 @@ The model built above is a transformers model with the loss inside
 `forward`, so it trains with transformers' `Trainer` (extra `accelerate`)
 and with Lightning's `dlmkit.training.DiffusionLanguageModule` (extra
 `lightning`) as any preset does: build it with your component and pass it
-in. The [README's quick start](https://github.com/nishide-dev/dlmkit#quick-start)
-has both, with `DiffusionLanguageModelCollator`, the seeding callbacks and
-the moving average of the weights; [Data and training](../concepts/data-and-training.md)
-describes batches, context positions and randomness. With the Lightning
+in. [Data and training](../concepts/data-and-training.md) has an example of
+each, with `DiffusionLanguageModelCollator`, the seeding callbacks and the
+moving average of the weights
+([`Trainer`](../concepts/data-and-training.md#batches-and-the-collator),
+[Lightning](../concepts/data-and-training.md#lightning-extra-lightning)),
+and describes batches, context positions and randomness. With the Lightning
 module, your objective's metrics are logged as `train/<name>` and
 `val/<name>`, and the optimizer is `"adamw"` or `"muon"`; for another,
 override `configure_optimizers` in a subclass. To run evaluation tasks
