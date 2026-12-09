@@ -92,35 +92,30 @@ class DiffusionNetwork(PreTrainedModel):
     nothing; for a model nested inside, transformers dispatches that
     model's own ``_init_weights``.
 
-    Which modules transformers calls ``_init_weights`` for is its
-    behaviour. As of transformers 5.26, for a network defined outside its
-    package, it skips a module when every parameter and buffer registered
-    directly on it is marked as read from a checkpoint (so always a module
-    with none of its own), and calls it otherwise. A rule may also write
-    parameters of other modules.
-
-    - At construction (``post_init``), the modules are already built, so a
-      parameter that no rule writes keeps the value its module's
-      ``__init__`` gave it.
-    - In ``from_pretrained``, transformers builds the network on the meta
-      device and reads the checkpoint first. A missing weight that no rule
-      called at loading writes holds uninitialised memory. A weight read
-      from the checkpoint is overwritten when such a rule writes to it and
-      the write is not skipped. In the same version, the functions of
-      ``transformers.initialization`` skip a tensor marked as loaded, and
-      so, while transformers initialises, do the ``torch.nn.init``
-      functions called as attributes of that module
-      (``nn.init.constant_(self.weight, ...)``). When a rule writes a loaded
-      weight in place directly (``self.weight.fill_(...)``) or with a
-      function imported by name from ``torch.nn.init`` into a module of
-      your own, the write is not skipped and overwrites the loaded weight.
-      Other ways of writing are not checked.
+    When transformers calls ``_init_weights`` is its behaviour: as of
+    transformers 5.26, according to its initialisation flags, which skip,
+    among others, a module whose parameters and buffers registered directly
+    on it are all marked as initialised (so always a module with none). A
+    rule may write another module's parameters. In the tested fresh
+    networks, parameters that no later initialisation rule writes retain
+    their constructed values. In the ordinary ``from_pretrained`` path the
+    tests use, the network is built on the meta device and the checkpoint is
+    read first: a missing weight that no rule called at loading writes holds
+    uninitialised memory, and a loaded weight is overwritten when such a
+    rule writes to it and the write is not skipped. The functions of
+    ``transformers.initialization`` skip a tensor marked as initialised, and
+    so, while transformers initialises, do the ``torch.nn.init`` functions
+    called as attributes of that module
+    (``nn.init.constant_(self.weight, ...)``); a direct in-place write
+    (``self.weight.fill_(...)``) or a function imported by name from
+    ``torch.nn.init`` into a module of your own is not skipped.
 
     So write a layer's rule in ``reset_parameters`` by calling those
     functions on the parameters themselves, and register a parameter that a
-    checkpoint may lack directly on a module whose ``reset_parameters``
-    writes it. What was checked, and the built-in networks' layer rules, are in
-    ``docs/concepts/model.md``, "Calling a network".
+    checkpoint may lack directly on a small module whose
+    ``reset_parameters`` writes it; check that the module's rule runs for the
+    loading arrangement you use. When rules run, and what was checked, are
+    in ``docs/concepts/model.md``, "Calling a network".
     """
 
     main_input_name = "input_ids"

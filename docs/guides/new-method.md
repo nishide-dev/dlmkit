@@ -692,18 +692,18 @@ with tempfile.TemporaryDirectory() as directory:
 
 The attributes the model checks are listed in
 [Calling a network](../concepts/model.md#calling-a-network). The inherited
-`_init_weights` calls a module's own `reset_parameters`, and transformers
-calls it for a module that has a parameter or buffer registered on it: for
-every such module when the network is built, and in `from_pretrained` for
-such a module with one that was not read from the checkpoint. What that
-method writes is up to you. Call the initialisation functions on the parameters
+`_init_weights` calls a module's own `reset_parameters`; when transformers
+calls it, during construction and loading, follows its initialisation flags
+(the same page describes the check). What that method writes is up to you. Call the initialisation functions on the parameters
 themselves, as `nn.init.<name>(self.weight, ...)` or
 `transformers.initialization.<name>(self.weight, ...)`: when the method runs
 at loading and writes a weight the checkpoint did provide, a direct in-place
 write, or an init function imported by name into your module, overwrites it.
-A weight the checkpoint lacks holds uninitialised memory unless a rule called
-at loading writes it; register such a parameter directly on a module whose
-`reset_parameters` writes it. The same page says what was checked.
+In the ordinary `from_pretrained` path, a weight the checkpoint lacks holds
+uninitialised memory unless a rule called at loading writes it. Register a
+parameter that a checkpoint may lack directly on a small module whose
+`reset_parameters` writes it; check that the module's rule runs for the
+loading arrangement you use. The same page says what was checked.
 To change the network of an existing model, build a new model from a configuration with the new
 `network`; `swap` does not take one.
 
