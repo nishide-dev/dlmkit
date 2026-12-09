@@ -165,12 +165,15 @@ def install(network: nn.Module, bias: Bias) -> RemovableHandle:
 @dataclass
 class Reference:
     """What the reference returns: the tokens (prompt included, cut as the
-    routine cuts them), its count of calls, and each call made, in order
-    (``"prompt"``, ``"block"`` or ``"commit"``)."""
+    routine cuts them), its count of calls, each call made, in order
+    (``"prompt"``, ``"block"`` or ``"commit"``), and the tokens each call
+    stands for: the prompt, or every token up to the end of its block (the
+    cache and the call's input together)."""
 
     tokens: Tensor
     nfe: int
     calls: list[str] = field(default_factory=list)
+    inputs: list[Tensor] = field(default_factory=list)
 
 
 def _counts(masked: Tensor, steps: int) -> Tensor:
@@ -263,6 +266,7 @@ def reference(
     first_tokens = prompt_ids[:, 0]
     cache = DynamicCache()
     calls: list[str] = []
+    inputs: list[Tensor] = []
 
     def run(ids: Tensor, offset: int, is_causal: bool) -> Tensor:
         hidden = call_backbone(
@@ -275,6 +279,7 @@ def reference(
         return logits if bias is None else bias(logits, first_tokens, offset, causal)
 
     calls.append("prompt")
+    inputs.append(prompt_ids.clone())
     seed = _seed(run(prompt_ids, 0, True)[:, -1], temperature, generator)
     x = prompt_ids.clone()
     nfe = 0
@@ -289,6 +294,7 @@ def reference(
                 break
             nfe += 1
             calls.append("block")
+            inputs.append(x.clone())
             logits = run(x[:, lo:], lo, False)
             # The block call does not keep its keys and values.
             cache.crop(-block_length)
@@ -299,13 +305,14 @@ def reference(
                 break
         nfe += 1
         calls.append("commit")
+        inputs.append(x.clone())
         seed = _seed(run(x[:, lo:], lo, True)[:, -1], temperature, generator)
         if eos_token_id is not None:
             is_eos = x[:, prompt_length:] == eos_token_id
             if bool(is_eos.any(-1).all()):
                 last = int(is_eos.long().argmax(-1).max())
-                return Reference(x[:, : prompt_length + last + 1], nfe, calls)
-    return Reference(x, nfe, calls)
+                return Reference(x[:, : prompt_length + last + 1], nfe, calls, inputs)
+    return Reference(x, nfe, calls, inputs)
 
 
 def record_calls(composed: DiffusionLanguageModel) -> tuple[list[str], RemovableHandle]:

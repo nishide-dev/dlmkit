@@ -22,13 +22,15 @@ positions. A bias on the output layer (``Bias``) places EOS and the mask
 token where a case needs them, and keeps them away elsewhere.
 """
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
 from torch import Tensor
 
+from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.samplers import NemotronDiffusionSampler, SamplerOutput
+from dlmkit.types import DiffusionState
 from tests.support.nemotron_routine import (
     EOS,
     MASK,
@@ -160,6 +162,77 @@ def test_the_calls_are_the_routines_without_the_last_causal_call(
     assert expected.calls[-1] == "commit"
     assert kinds == [names[call] for call in expected.calls[:-1]]
     assert out.nfe == len(kinds)
+
+
+def _expected_structure(kind: str, lo: int, hi: int) -> Tensor:
+    """The structure the description gives each kind of call: lower
+    triangular for the prompt call and a causal call; for a block call,
+    lower triangular over the positions before the block and every position
+    up to the block's end for the block's rows."""
+    allowed = torch.ones(hi, hi, dtype=torch.bool).tril()
+    if kind == "block":
+        allowed[lo:hi] = True
+    return allowed
+
+
+@pytest.mark.parametrize("threshold", [None, 0.5])
+@pytest.mark.parametrize("block_length", [1, 3])
+def test_every_call_state_is_the_description(
+    block_length: int, threshold: float | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every state given to ``model.predict``: the tokens the reference's
+    call stands for, the structure of its kind, the positions ``0 .. n - 1``
+    and one time per row: 0 for the prompt call and the causal calls; for a
+    block call, the schedule's time at the masked fraction of the positions
+    to generate (the positions after the block are all masked). The tiny
+    network reads neither the time nor explicit positions, so only this
+    test pins them."""
+    prompt_length, blocks, batch = 4, 3, 2
+    prompt = torch.cat([_prompt(prompt_length, 21), _prompt(prompt_length, 22)])
+    composed = model()
+    new = block_length * blocks
+    length = prompt_length + new
+    expected = reference(
+        network_of(composed), prompt, new, block_length, threshold=threshold
+    )
+    states: list[DiffusionState] = []
+    predict = composed.predict
+
+    def recording(state: DiffusionState, **options: Any) -> Any:
+        states.append(state)
+        return predict(state, **options)
+
+    monkeypatch.setattr(composed, "predict", recording)
+    NemotronDiffusionSampler(block_length, threshold=threshold).sample(
+        composed, prompt_ids=prompt, seq_len=length
+    )
+    calls, inputs = expected.calls[:-1], expected.inputs[:-1]
+    assert len(states) == len(calls)
+    schedule = cast(HasMaskingSchedule, composed.process).schedule
+    for state, kind, tokens in zip(states, calls, inputs, strict=True):
+        n = tokens.shape[1]
+        lo = n - block_length if kind == "block" else n
+        assert torch.equal(state.x, tokens)
+        assert state.attention_mask is None
+        structure = state.attention_structure
+        assert structure is not None
+        assert torch.equal(
+            structure.expand(batch, 1, n, n),
+            _expected_structure(kind, lo, n).expand(batch, 1, n, n),
+        )
+        assert state.position_ids is not None
+        assert torch.equal(
+            state.position_ids.expand(batch, n), torch.arange(n).expand(batch, n)
+        )
+        assert state.t.shape == (batch,)
+        if kind == "block":
+            masked = (tokens[:, prompt_length:] == MASK).sum(-1) + (length - n)
+            fraction = masked.double() / new
+            time = schedule.time_at_masked_fraction(fraction)
+            torch.testing.assert_close(state.t.double(), time.double())
+            assert bool((state.t > 0).all())
+        else:
+            assert bool((state.t == 0).all())
 
 
 # --- the end of a row, and the number of calls ------------------------------------
