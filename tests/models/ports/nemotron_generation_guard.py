@@ -47,15 +47,41 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _assigned_names(node: ast.AST) -> list[str]:
+    """The names a statement or expression assigns to."""
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, ast.AnnAssign | ast.AugAssign | ast.NamedExpr):
+        targets = [node.target]
+    else:
+        return []
+    return [
+        name.id
+        for target in targets
+        for name in ast.walk(target)
+        if isinstance(name, ast.Name)
+    ]
+
+
 def _without(source: str, names: Sequence[str]) -> str:
     """The module's syntax tree with the values assigned to ``names``
-    blanked (comments and layout are not compared)."""
+    blanked (comments and layout are not compared). Each of ``names`` must be
+    assigned exactly once, at module level, to a plain literal: ``None`` or
+    a string constant (implicitly concatenated strings, over several lines
+    in parentheses, parse to one)."""
     tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.AnnAssign | ast.Assign):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if any(isinstance(t, ast.Name) and t.id in names for t in targets):
-                node.value = ast.Constant(None)
+    for name in names:
+        assignments = [node for node in ast.walk(tree) if name in _assigned_names(node)]
+        if len(assignments) != 1 or assignments[0] not in tree.body:
+            raise Refused(f"{name} must be assigned exactly once, at module level")
+        node = assignments[0]
+        if not (
+            isinstance(node, ast.Assign | ast.AnnAssign)
+            and isinstance(node.value, ast.Constant)
+            and (node.value.value is None or isinstance(node.value.value, str))
+        ):
+            raise Refused(f"{name} must be None or a string constant")
+        node.value = ast.Constant(None)
     return ast.dump(tree)
 
 

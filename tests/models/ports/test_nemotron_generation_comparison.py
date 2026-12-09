@@ -1088,3 +1088,67 @@ def test_a_record_that_is_not_of_the_fixed_cases_is_refused(change: str) -> None
         run["max_new_tokens"] = 128
     with pytest.raises(guard.Refused):
         compare.verify_record(record, "cpu")
+
+
+def test_runs_that_part_at_their_first_call_never_match() -> None:
+    parted = compare.Pairing(pairs=[], diverged_at=0, publisher_only_expected=False)
+    first = compare.divergence_call(parted, 3)
+    assert first == compare.PARTED_AT_FIRST_CALL
+    assert first is not None
+    assert compare.divergence_call(compare.Pairing([], None, [0], False), 0) == (
+        compare.PARTED_AT_FIRST_CALL
+    )
+    assert compare.divergence_call(compare.Pairing([(0, 0)], 1, [], False), 2) == 0
+    assert (
+        compare.divergence_call(compare.Pairing([(0, 0)], None, [1], True), 1) is None
+    )
+    # Different first calls, yet the same output tokens and the expected
+    # count: not a match, and no decision explains it.
+    run = [1, 1, 1, 4, 5, EOS]
+    result = _classify(run, 5, run, 4, divergence_call=first)
+    assert result["classification"] == "unexplained"
+    assert not result["nfe_correspondence"]["available"]
+    result = _classify(
+        run, 5, run, 4, divergence_call=first, first_difference={**FLIP, "call": 0}
+    )
+    assert result["classification"] == "unexplained"
+
+
+@pytest.mark.parametrize(
+    ("criterion", "refused"),
+    [
+        ('(\n    "a bound"\n    " in words"\n)', None),
+        ('"a" + str(PROMPT)', "None or a string constant"),
+        ("1.5", "None or a string constant"),
+    ],
+)
+def test_the_criterion_must_be_a_plain_literal(
+    pinned_repository: tuple[Path, str], criterion: str, refused: str | None
+) -> None:
+    root, pinned = pinned_repository
+    _assign(root, "GPU_CONFIRMATION_CRITERION", criterion)
+    _commit(root, "criterion")
+    if refused is None:
+        _check(root, pinned)
+    else:
+        with pytest.raises(guard.Refused, match=refused):
+            _check(root, pinned)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'GPU_CONFIRMATION_CRITERION = "again"\n',
+        'def f() -> None:\n    global CPU_COMMIT\n    CPU_COMMIT = "x"\n',
+        "if True:\n    GPU_EXPLORATORY_COMMIT = None\n",
+    ],
+)
+def test_each_permitted_name_is_assigned_once_at_module_level(
+    pinned_repository: tuple[Path, str], extra: str
+) -> None:
+    root, pinned = pinned_repository
+    path = root / "cases.py"
+    path.write_text(path.read_text() + extra)
+    _commit(root, "assign again")
+    with pytest.raises(guard.Refused, match="exactly once"):
+        _check(root, pinned)

@@ -565,7 +565,8 @@ def classify(
     it. ``divergence_call`` is the call whose decision the sampler's own run
     took differently: the last call before its calls stop pairing with the
     routine's, or its last call when it stopped where the routine went on
-    (``None`` when the calls pair to the end as designed).
+    (``None`` when the calls pair to the end as designed, and
+    ``PARTED_AT_FIRST_CALL`` when the first calls already differ).
 
     The class is about the two actual runs only. Both counts are always
     reported. The count the sampler is expected to have (the routine's,
@@ -1151,15 +1152,22 @@ def _head() -> str:
     ).stdout.strip()
 
 
+# The runs parted at their first call, before any decision: no call's
+# decision explains it. Distinct from ``None`` (paired throughout).
+PARTED_AT_FIRST_CALL = -1
+
+
 def divergence_call(pairing: Pairing, dlmkit_calls: int) -> int | None:
     """The call whose decision the sampler's run took differently from the
     routine: the last paired call before the calls stop pairing, or the
-    sampler's last call when it stopped where the routine did not (``None``
-    when the calls pair to the end as designed)."""
+    sampler's last call when it stopped where the routine did not;
+    ``PARTED_AT_FIRST_CALL`` when the first calls already differ (or the
+    sampler made none); ``None`` only when the calls pair to the end as
+    designed."""
     if pairing.diverged_at is not None:
-        return pairing.diverged_at - 1 if pairing.diverged_at > 0 else None
+        return max(pairing.diverged_at - 1, PARTED_AT_FIRST_CALL)
     if not pairing.publisher_only_expected:
-        return dlmkit_calls - 1
+        return max(dlmkit_calls - 1, PARTED_AT_FIRST_CALL)
     return None
 
 
