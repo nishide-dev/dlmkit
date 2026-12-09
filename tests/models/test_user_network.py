@@ -498,3 +498,129 @@ def test_how_a_reset_rule_writes_decides_whether_a_loaded_weight_is_kept(
     assert torch.equal(reloaded.complete.weight, network.complete.weight)
     assert torch.equal(reloaded.complete.bias, network.complete.bias)
     assert torch.equal(reloaded.embed.weight, network.embed.weight)
+
+
+class Child(nn.Module):
+    """A module with a weight and no reset rule of its own."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(width))
+
+
+class Parent(nn.Module):
+    """A module whose reset rule also writes its child's weight."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.child = Child(width)
+        self.own = nn.Parameter(torch.zeros(width))
+        self.reset_parameters()
+
+    def reset_parameters(self) -> None:
+        nn.init.constant_(self.own, RULE_VALUE)
+        nn.init.constant_(self.child.weight, RULE_VALUE)
+
+
+class ParentRule(DiffusionNetwork):
+    """A network around one ``Parent``."""
+
+    config_class = ResetRulesConfig
+    capabilities = ()
+
+    def __init__(self, config: ResetRulesConfig) -> None:
+        super().__init__(config)
+        self.vocab_size = config.vocab_size
+        self.embed = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.parent = Parent(config.hidden_size)
+        self.post_init()
+
+    def forward(
+        self,
+        input_ids: Tensor | None = None,
+        timestep: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        **kwargs: Any,
+    ) -> NetworkOutput:
+        assert input_ids is not None
+        h = self.embed(input_ids) * self.parent.own * self.parent.child.weight
+        return NetworkOutput(logits=h)
+
+
+@pytest.mark.parametrize("parent_missing", [True, False])
+def test_a_parent_rule_writes_a_missing_child_weight_only_when_it_is_called(
+    tmp_path: Path, parent_missing: bool
+) -> None:
+    # At loading, transformers (5.26, for a network defined outside its
+    # package) calls a module's rule unless every parameter and buffer
+    # registered directly on that module was read. The child's weight is
+    # missing in both cases; the parent's own parameter only in the first.
+    # Its rule is then called and writes the child's weight; otherwise it is
+    # not called, and the child's weight is left as allocated (NaN here).
+    network = ParentRule(ResetRulesConfig())
+    generator = torch.Generator().manual_seed(0)
+    with torch.no_grad():
+        for parameter in network.parameters():
+            parameter.copy_(torch.randn(parameter.shape, generator=generator))
+    network.save_pretrained(tmp_path)
+    path = tmp_path / "model.safetensors"
+    state = load_file(path)
+    del state["parent.child.weight"]
+    if parent_missing:
+        del state["parent.own"]
+    save_file(state, path, metadata={"format": "pt"})
+    with _filled_uninitialised_memory():
+        reloaded = ParentRule.from_pretrained(tmp_path)
+    assert isinstance(reloaded, ParentRule)
+    child, own = reloaded.parent.child.weight, reloaded.parent.own
+    if parent_missing:
+        assert bool((child == RULE_VALUE).all()) and bool((own == RULE_VALUE).all())
+    else:
+        assert bool(child.isnan().all())
+        assert torch.equal(own, network.parent.own)
+    assert torch.equal(reloaded.embed.weight, network.embed.weight)
+
+
+class Container(nn.Module):
+    """A module with no parameter of its own whose reset rule writes its
+    child's weight."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.child = Child(width)
+
+    def reset_parameters(self) -> None:
+        nn.init.constant_(self.child.weight, RULE_VALUE)
+
+
+class ContainerRule(DiffusionNetwork):
+    """A network around one ``Container``."""
+
+    config_class = ResetRulesConfig
+    capabilities = ()
+
+    def __init__(self, config: ResetRulesConfig) -> None:
+        super().__init__(config)
+        self.vocab_size = config.vocab_size
+        self.container = Container(config.hidden_size)
+        self.post_init()
+
+    def forward(
+        self,
+        input_ids: Tensor | None = None,
+        timestep: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        **kwargs: Any,
+    ) -> NetworkOutput:
+        assert input_ids is not None
+        return NetworkOutput(
+            logits=self.container.child.weight.expand(*input_ids.shape, -1)
+        )
+
+
+def test_the_rule_of_a_module_without_parameters_of_its_own_is_not_called() -> None:
+    # transformers (5.26, for a network defined outside its package) skips a
+    # module whose own parameters and buffers are all marked as read, which is
+    # vacuously true of a module that has none, also at construction.
+    network = ContainerRule(ResetRulesConfig())
+    assert not network.container.child.weight.any()
