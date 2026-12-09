@@ -604,12 +604,14 @@ class Sampler(Component, ABC):
             an end-of-sequence rule and returns ``SamplerOutput.lengths``.
             The evaluation runner reads it before generating, to refuse a
             task that does not take lengths. Among the built-in samplers,
-            ``BlockDiffusionSampler`` with ``eos_token_id`` sets it.
+            ``BlockDiffusionSampler`` and ``NemotronDiffusionSampler`` with
+            ``eos_token_id`` set it.
 
     Samplers are registered components: :func:`dlmkit.registry.to_config`
     writes one as ``{"type": name, **arguments}``, and a model's
     configuration can name its default sampler (:func:`default_sampler`).
-    Each built-in sampler also has a step form (:meth:`scheduler`) that the
+    Each built-in sampler but ``NemotronDiffusionSampler`` also has a step
+    form (:meth:`scheduler`) that the
     generic loop :class:`~dlmkit.samplers.StepSampler` drives to the same
     result, bit for bit.
     """
@@ -766,7 +768,8 @@ class Sampler(Component, ABC):
 
         Raises:
             NotImplementedError: If the sampler has no step form (every
-                built-in sampler has one).
+                built-in sampler but ``NemotronDiffusionSampler``, which
+                raises ``ValueError`` with its reason, has one).
         """
         raise NotImplementedError(f"{type(self).__name__} has no step form")
 

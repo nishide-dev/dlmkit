@@ -65,6 +65,7 @@ from dlmkit.samplers import (
     InterpolatingAncestralSampler,
     LLaDASampler,
     MaskedAncestralSampler,
+    NemotronDiffusionSampler,
     Sampler,
 )
 from dlmkit.schedules import (
@@ -175,6 +176,9 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
             time_grid=LinearTimeGrid(4),
             top_p=0.9,
             sampling_dtype="float32",
+        ),
+        (Sampler, "nemotron_diffusion"): NemotronDiffusionSampler(
+            8, threshold=0.9, temperature=0.5, eos_token_id=[2, 11], pad_token_id=0
         ),
         (Sampler, "dream"): DreamSampler(
             8,

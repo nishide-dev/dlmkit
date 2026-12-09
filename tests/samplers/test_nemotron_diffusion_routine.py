@@ -1,0 +1,368 @@
+"""Specification tests of ``NemotronDiffusionSampler``: its tokens, number of
+calls and calls against a reference of the publisher's routine written in
+the tests from a description of that routine (``tests/support/
+nemotron_routine.py``), on a small random Nemotron-Labs-Diffusion port.
+
+These are not comparisons with the publisher's code or outputs: the
+reference is a specification, run on DLMKit's port of the network in the
+publisher's call shape (a causal call on the prompt filling a transformers
+cache, block calls on the cache, causal calls keeping each block). The
+sampler computes each call in one pass under an attention structure
+instead, so the two agree within rounding; float64 keeps every decision
+away from it.
+
+All of them run one row, where the routine's batch behaviour (one row's EOS
+ending the block of every row) and the end-of-sequence rule of the sampler
+cannot differ. The number of calls differs from the routine's count by
+design: the sampler counts the call on the prompt and makes no causal call
+after the last block it runs, and when a seed is EOS it ends there, where
+the routine still calls the block once when the block holds more
+positions. A bias on the output layer (``Bias``) places EOS and the mask
+token where a case needs them, and keeps them away elsewhere.
+"""
+
+from typing import Any
+
+import pytest
+import torch
+from torch import Tensor
+
+from dlmkit.samplers import NemotronDiffusionSampler, SamplerOutput
+from tests.support.nemotron_routine import (
+    EOS,
+    MASK,
+    PAD,
+    Bias,
+    Reference,
+    Rule,
+    install,
+    model,
+    network_of,
+    record_calls,
+    reference,
+)
+
+BLOCKS = 3
+
+
+def _prompt(length: int, seed: int = 0) -> Tensor:
+    generator = torch.Generator().manual_seed(seed)
+    return torch.randint(3, MASK, (1, length), generator=generator)
+
+
+def _run(
+    prompt: Tensor,
+    block_length: int,
+    *,
+    bias: Bias | None = None,
+    seed: int = 0,
+    eos: int | None = None,
+    blocks: int = BLOCKS,
+    **options: Any,
+) -> tuple[SamplerOutput, Reference]:
+    """The sampler's output and the reference's, with the same bias and a
+    generator of the same seed each."""
+    composed = model()
+    bias = bias or Bias()
+    new = block_length * blocks
+    expected = reference(
+        network_of(composed),
+        prompt,
+        new,
+        block_length,
+        eos_token_id=eos,
+        generator=torch.Generator().manual_seed(seed),
+        bias=bias,
+        **options,
+    )
+    sampler = NemotronDiffusionSampler(
+        block_length,
+        eos_token_id=eos,
+        pad_token_id=None if eos is None else PAD,
+        **options,
+    )
+    handle = install(network_of(composed), bias)
+    try:
+        out = sampler.sample(
+            composed,
+            prompt_ids=prompt,
+            seq_len=prompt.shape[1] + new,
+            generator=torch.Generator().manual_seed(seed),
+        )
+    finally:
+        handle.remove()
+    return out, expected
+
+
+def _output(out: SamplerOutput) -> Tensor:
+    """The row's output: cut at its end with the rule, whole without it."""
+    if out.lengths is None:
+        return out.tokens[0]
+    return out.tokens[0, : int(out.lengths[0])]
+
+
+# --- tokens and calls -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize("temperature", [0.0, 0.8])
+@pytest.mark.parametrize("threshold", [None, 0.3, 0.9])
+@pytest.mark.parametrize("block_length", [1, 2, 4])
+@pytest.mark.parametrize("prompt_length", [1, 3, 6])
+def test_tokens_and_calls_are_the_routines(
+    prompt_length: int,
+    block_length: int,
+    threshold: float | None,
+    temperature: float,
+    seed: int,
+) -> None:
+    """Without EOS, the run goes to the last block in both, and the sampler's
+    count (the call on the prompt included, no causal call after the last
+    block) equals the routine's (the causal call after the last block
+    included, the call on the prompt not)."""
+    out, expected = _run(
+        _prompt(prompt_length, seed),
+        block_length,
+        seed=seed,
+        threshold=threshold,
+        temperature=temperature,
+    )
+    assert torch.equal(out.tokens[0], expected.tokens[0])
+    assert out.nfe == expected.nfe
+    assert out.lengths is None
+    assert out.num_masked is not None and int(out.num_masked[0]) == 0
+
+
+@pytest.mark.parametrize("threshold", [None, 0.5])
+@pytest.mark.parametrize("block_length", [1, 3])
+def test_the_calls_are_the_routines_without_the_last_causal_call(
+    block_length: int, threshold: float | None
+) -> None:
+    """The prompt call and each causal call between blocks are lower
+    triangular; a block call is not, unless the block has one position (it
+    then sees the prefix and itself, as a causal call does)."""
+    prompt = _prompt(4, 3)
+    composed = model()
+    new = block_length * BLOCKS
+    expected = reference(
+        network_of(composed), prompt, new, block_length, threshold=threshold
+    )
+    kinds, handle = record_calls(composed)
+    try:
+        out = NemotronDiffusionSampler(block_length, threshold=threshold).sample(
+            composed, prompt_ids=prompt, seq_len=4 + new
+        )
+    finally:
+        handle.remove()
+    block_kind = "causal" if block_length == 1 else "block"
+    names = {"prompt": "causal", "block": block_kind, "commit": "causal"}
+    assert expected.calls[-1] == "commit"
+    assert kinds == [names[call] for call in expected.calls[:-1]]
+    assert out.nfe == len(kinds)
+
+
+# --- the end of a row, and the number of calls ------------------------------------
+
+
+def _eos_in_block(
+    prompt_length: int, block_length: int, block: int, offset: int
+) -> Bias:
+    position = prompt_length + block * block_length + offset
+    return Bias([Rule(causal=block_length == 1, position=position, token=EOS)])
+
+
+@pytest.mark.parametrize("threshold", [None, 0.5])
+@pytest.mark.parametrize("block", [0, 1])
+@pytest.mark.parametrize("offset", [1, 3], ids=["inside", "last"])
+def test_an_eos_revealed_in_a_block_ends_the_row_with_the_routines_tokens_and_calls(
+    offset: int, block: int, threshold: float | None
+) -> None:
+    """An EOS revealed by a block call: at the block's second position (the
+    row ends after the call that reveals it, as the routine's check ends the
+    block) or at its last (the row ends once the block is full). The routine
+    then makes one more causal call and returns; the sampler stops, and
+    counts the call on the prompt instead: the same number."""
+    prompt_length, block_length = 3, 4
+    bias = _eos_in_block(prompt_length, block_length, block, offset)
+    out, expected = _run(
+        _prompt(prompt_length, 5),
+        block_length,
+        bias=bias,
+        eos=EOS,
+        threshold=threshold,
+    )
+    end = prompt_length + block * block_length + offset + 1
+    assert out.lengths is not None and int(out.lengths[0]) == end
+    assert torch.equal(_output(out), expected.tokens[0])
+    assert expected.calls[-1] == "commit"
+    assert out.nfe == expected.nfe
+    # Padding after the end, and no mask before it.
+    assert bool((out.tokens[0, end:] == PAD).all())
+    assert out.num_masked is not None and int(out.num_masked[0]) == 0
+
+
+@pytest.mark.parametrize("block", [0, 1], ids=["from_the_prompt", "after_a_block"])
+def test_an_eos_seed_of_a_longer_block_ends_the_row_one_call_earlier(
+    block: int,
+) -> None:
+    """A seed that is EOS ends the row where it is placed. With more than one
+    position in the block, the routine still calls the block once (the block
+    holds masks), then makes its causal call: the sampler's count is one
+    below the routine's."""
+    prompt_length, block_length = 3, 4
+    seed_position = prompt_length + block * block_length
+    bias = Bias([Rule(causal=True, position=seed_position - 1, token=EOS)])
+    out, expected = _run(_prompt(prompt_length, 7), block_length, bias=bias, eos=EOS)
+    assert out.lengths is not None and int(out.lengths[0]) == seed_position + 1
+    assert torch.equal(_output(out), expected.tokens[0])
+    assert out.nfe == expected.nfe - 1
+    # The prompt call, each earlier block's calls and its causal call.
+    assert out.nfe == 1 + block * (block_length - 1 + 1)
+    assert expected.calls[-2:] == ["block", "commit"]
+
+
+@pytest.mark.parametrize("block", [0, 2], ids=["from_the_prompt", "after_blocks"])
+def test_an_eos_seed_of_a_one_position_block_has_the_routines_count(block: int) -> None:
+    """With one position per block, the routine makes no block call for a
+    seed (the block holds no mask) and its causal call stands for the
+    sampler's call on the prompt: the same number."""
+    prompt_length = 3
+    seed_position = prompt_length + block
+    bias = Bias([Rule(causal=True, position=seed_position - 1, token=EOS)])
+    out, expected = _run(_prompt(prompt_length, 8), 1, bias=bias, eos=EOS, blocks=4)
+    assert out.lengths is not None and int(out.lengths[0]) == seed_position + 1
+    assert torch.equal(_output(out), expected.tokens[0])
+    assert out.nfe == expected.nfe == 1 + block
+    assert "block" not in expected.calls
+
+
+def test_an_eos_that_never_comes_leaves_the_full_width() -> None:
+    out, expected = _run(_prompt(5, 9), 2, eos=EOS, threshold=0.4)
+    assert out.lengths is not None and int(out.lengths[0]) == out.tokens.shape[1]
+    assert torch.equal(_output(out), expected.tokens[0])
+    assert out.nfe == expected.nfe
+
+
+# --- masks left in a block ------------------------------------------------------------
+
+
+def test_a_mask_before_an_eos_keeps_the_row_going_and_is_counted() -> None:
+    """A position whose candidate is always the mask token stays masked
+    through the block's calls (each reveals it as a mask, up to the cap of
+    ``block_length`` calls), and the block is kept with it. An EOS revealed
+    in the next block is after that mask, so the row does not end: the run
+    makes every call of the run without the rule, and the mask is counted.
+    (The routine returns after that block instead, as its check after a
+    block reads only whether an EOS was generated.)"""
+    prompt_length, block_length = 3, 4
+    lo = prompt_length
+    bias = Bias(
+        [
+            Rule(causal=False, position=lo + 1, token=MASK),
+            Rule(causal=False, position=lo + 2, token=7, strength=30.0),
+            Rule(causal=False, position=lo + 3, token=8, strength=20.0),
+            Rule(causal=False, position=lo + block_length + 1, token=EOS),
+        ]
+    )
+    prompt = _prompt(prompt_length, 11)
+    out, expected = _run(prompt, block_length, bias=bias, eos=EOS, threshold=0.5)
+    without, _ = _run(prompt, block_length, bias=bias, threshold=0.5)
+    length = prompt_length + block_length * BLOCKS
+    assert out.lengths is not None and int(out.lengths[0]) == length
+    assert int(out.tokens[0, lo + 1]) == MASK
+    assert int(out.tokens[0, lo + block_length + 1]) == EOS
+    assert out.num_masked is not None and int(out.num_masked[0]) == 1
+    assert torch.equal(out.tokens, without.tokens)
+    assert out.nfe == without.nfe
+    # The routine stops after the second block: outside the correspondence.
+    assert expected.tokens.shape[1] < length
+
+
+def test_a_mask_only_after_the_eos_ends_the_row_without_counting_it() -> None:
+    """The mask token chosen after an EOS: the EOS and every position before
+    it are committed, so the row ends; the mask after its end is not
+    counted, and the routine's tokens and count are the sampler's."""
+    prompt_length, block_length = 3, 4
+    lo = prompt_length
+    bias = Bias(
+        [
+            Rule(causal=False, position=lo + 3, token=MASK),
+            Rule(causal=False, position=lo + 1, token=7, strength=30.0),
+            Rule(causal=False, position=lo + 2, token=EOS, strength=20.0),
+        ]
+    )
+    out, expected = _run(
+        _prompt(prompt_length, 12), block_length, bias=bias, eos=EOS, threshold=0.5
+    )
+    assert out.lengths is not None and int(out.lengths[0]) == lo + 3
+    assert out.num_masked is not None and int(out.num_masked[0]) == 0
+    assert torch.equal(_output(out), expected.tokens[0])
+    assert out.nfe == expected.nfe == 2
+
+
+# --- a seed that is the mask token --------------------------------------------------
+
+
+@pytest.mark.parametrize("eos", [False, True], ids=["no_eos", "eos_later"])
+def test_a_mask_seed_of_a_one_position_block_takes_one_call_and_may_stay_masked(
+    eos: bool,
+) -> None:
+    """The seed of the first block is the mask token and so is the block
+    call's candidate there: the block takes its one call (its cap) and keeps
+    the mask, and the next seed (read from the same output) is a mask too,
+    which its block call reveals. An EOS seed later is after a mask, so the
+    row does not end."""
+    prompt_length, blocks = 3, 5
+    rules = [
+        Rule(causal=True, position=prompt_length - 1, token=MASK),
+        Rule(causal=True, position=prompt_length, token=MASK),
+    ]
+    if eos:
+        rules.append(Rule(causal=True, position=prompt_length + 2, token=EOS))
+    prompt = _prompt(prompt_length, 13)
+    out, expected = _run(
+        prompt, 1, bias=Bias(rules), eos=EOS if eos else None, blocks=blocks
+    )
+    assert int(out.tokens[0, prompt_length]) == MASK
+    assert int(out.tokens[0, prompt_length + 1]) not in (MASK, EOS)
+    assert out.num_masked is not None and int(out.num_masked[0]) == 1
+    # The prompt call, one block call for each of the two mask seeds, and a
+    # causal call before each later block.
+    assert out.nfe == 1 + 2 + (blocks - 1)
+    if eos:
+        assert int(out.tokens[0, prompt_length + 3]) == EOS
+        assert out.lengths is not None and int(out.lengths[0]) == prompt_length + blocks
+    else:
+        assert out.lengths is None
+        assert torch.equal(out.tokens[0], expected.tokens[0])
+        assert out.nfe == expected.nfe
+
+
+@pytest.mark.parametrize("eos", [False, True], ids=["no_eos", "eos_later"])
+def test_a_mask_seed_of_a_longer_block_is_revealed_by_the_block_calls(
+    eos: bool,
+) -> None:
+    """A mask seed in a block of four: the block starts with four masks,
+    split over its four calls, and the block calls reveal the seed's
+    position as any other (their candidates are not the mask token here)."""
+    prompt_length, block_length = 3, 4
+    rules = [Rule(causal=True, position=prompt_length - 1, token=MASK)]
+    if eos:
+        rules.append(
+            Rule(causal=False, position=prompt_length + block_length + 1, token=EOS)
+        )
+    out, expected = _run(
+        _prompt(prompt_length, 14),
+        block_length,
+        bias=Bias(rules),
+        eos=EOS if eos else None,
+    )
+    assert int(out.tokens[0, prompt_length]) != MASK
+    assert out.num_masked is not None and int(out.num_masked[0]) == 0
+    assert torch.equal(_output(out), expected.tokens[0])
+    assert out.nfe == expected.nfe
+    # Four calls for the first block: one reveal each.
+    assert expected.calls[1:6] == ["block"] * 4 + ["commit"]
+    if eos:
+        end = prompt_length + block_length + 2
+        assert out.lengths is not None and int(out.lengths[0]) == end
