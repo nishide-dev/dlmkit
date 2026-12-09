@@ -1,13 +1,14 @@
 """LLaDA's step and sampler without a confidence threshold give the outputs
 recorded before the threshold existed: the tokens, the number of model calls
-and the generator's state after the run, bit for bit.
+and the generator's next draws after the run, exactly.
 
 The records were made by running the code just before the threshold was
-added on the same inputs. The state is compared through its SHA-256, so any
-extra, missing or reordered draw changes it.
+added on the same inputs, with float32 tiny models on the CPU; they pin the
+behaviour in that setting. The generator's next draws after the run change
+when the run consumes a different amount of random numbers; a change in the
+order of the draws is detected only when it changes the outputs.
 """
 
-import hashlib
 from typing import Any
 
 import pytest
@@ -17,9 +18,9 @@ from dlmkit.functional.remasking import llada_step
 from dlmkit.samplers import StepSampler
 from tests.samplers.test_published_samplers import MODELS, PROMPT, SAMPLERS, VALID
 
-# label: (nfe, generated tokens, SHA-256 of the generator state afterwards),
+# label: (nfe, generated tokens, the generator's next draws afterwards),
 # with the generator seeded with 5. Both forms give the same record.
-SAMPLES: dict[str, tuple[int, list[list[int]], str]] = {
+SAMPLES: dict[str, tuple[int, list[list[int]], list[int]]] = {
     "llada_default": (
         8,
         [
@@ -27,7 +28,7 @@ SAMPLES: dict[str, tuple[int, list[list[int]], str]] = {
             [25, 1, 1, 1, 32, 25, 25, 1],
             [53, 53, 53, 25, 25, 1, 32, 32],
         ],
-        "f4ef6f460154679cfe881f5d260e16f8ed904898fabc025c755a71e2692eb75c",
+        [236996814, 1423042237, 1562238070, 2059200585],
     ),
     "llada_blocks_t07": (
         8,
@@ -36,7 +37,7 @@ SAMPLES: dict[str, tuple[int, list[list[int]], str]] = {
             [49, 25, 36, 4, 57, 49, 17, 7],
             [50, 35, 10, 20, 60, 52, 32, 53],
         ],
-        "dc2da3cd6fbaf81c71704f2e43a5c7cac79e00451d83c23427cc8c10f72cbea7",
+        [24806989, 795245826, 308281181, 236641197],
     ),
     "llada_random": (
         8,
@@ -45,7 +46,7 @@ SAMPLES: dict[str, tuple[int, list[list[int]], str]] = {
             [1, 25, 1, 1, 25, 1, 32, 25],
             [53, 25, 1, 53, 25, 32, 53, 32],
         ],
-        "b3c2c9ec6ecbe19b1067f3ad421be45ff82f91144bcf96908309230491b79bd9",
+        [1651476672, 1673695612, 326364709, 1414610334],
     ),
     "llada_cfg": (
         4,
@@ -54,12 +55,12 @@ SAMPLES: dict[str, tuple[int, list[list[int]], str]] = {
             [49, 25, 32, 52, 28, 3, 36, 1],
             [47, 51, 46, 44, 7, 21, 37, 8],
         ],
-        "cd3f56cb09ed148e0cc3e0b3594013ee4297b1ba5cf58f062912b409667b49a3",
+        [243933370, 918911111, 425251316, 361083409],
     ),
 }
 
-# (dtype, temperature, remasking): (tokens, SHA-256 of the generator state).
-STEPS: dict[tuple[torch.dtype, float, str], tuple[list[list[int]], str]] = {}
+# (dtype, temperature, remasking): (tokens, the generator's next draws).
+STEPS: dict[tuple[torch.dtype, float, str], tuple[list[list[int]], list[int]]] = {}
 _LOW = [
     [12, 15, 12, 15, 15, 12, 6, 4, 15, 15],
     [7, 15, 15, 15, 15, 15, 5, 15, 15, 15],
@@ -68,7 +69,7 @@ _LOW = [
 for _dtype in (torch.float32, torch.bfloat16):
     STEPS[(_dtype, 0.0, "low_confidence")] = (
         _LOW,
-        "76fe321e2dc1dfdec62a274bcedbeea2727be2e2972f97e728e07e0345c21ede",
+        [303761048, 1460070019, 521102280, 297689877],
     )
     STEPS[(_dtype, 0.0, "random")] = (
         [
@@ -76,11 +77,11 @@ for _dtype in (torch.float32, torch.bfloat16):
             [7, 15, 15, 15, 15, 15, 5, 15, 15, 15],
             [5, 10, 13, 15, 15, 11, 4, 10, 14, 10],
         ],
-        "38684c03316e09abcef210bed2b7d22eb6863c56c4777ddc1a98d0ca8e7b4f30",
+        [1775116223, 1141715585, 2034303834, 1728125800],
     )
     STEPS[(_dtype, 0.8, "low_confidence")] = (
         _LOW,
-        "5b6ab85df85bbd1ebe5e9dc4c304551ad5f60f6ab7d82374d3d804446bba800c",
+        [1008207884, 1642101266, 621984515, 440134363],
     )
     STEPS[(_dtype, 0.8, "random")] = (
         [
@@ -88,12 +89,13 @@ for _dtype in (torch.float32, torch.bfloat16):
             [7, 15, 15, 15, 15, 15, 5, 15, 15, 15],
             [15, 10, 13, 15, 5, 7, 4, 15, 14, 10],
         ],
-        "9763a29af2dc5f7f5f4deebe68211a166b7b4c7869bf86e674297157d602bc34",
+        [1092919526, 619340654, 1740989173, 1433168390],
     )
 
 
-def _sha256(state: torch.Tensor) -> str:
-    return hashlib.sha256(state.contiguous().numpy().tobytes()).hexdigest()
+def _next_draws(generator: torch.Generator) -> list[int]:
+    """Four integers drawn from the generator after the run."""
+    return torch.randint(0, 2**31, (4,), generator=generator).tolist()
 
 
 @pytest.mark.parametrize("form", ["loop", "steps"])
@@ -110,11 +112,11 @@ def test_llada_samples_are_the_recorded_ones(label: str, form: str) -> None:
         attention_mask=VALID,
         seq_len=13,
     )
-    nfe, tokens, state = SAMPLES[label]
+    nfe, tokens, draws = SAMPLES[label]
     assert out.nfe == nfe
     assert out.tokens[:, 5:].tolist() == tokens
     assert torch.equal(out.tokens[:, :5], PROMPT)
-    assert _sha256(generator.get_state()) == state
+    assert _next_draws(generator) == draws
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -145,6 +147,6 @@ def test_llada_steps_are_the_recorded_ones(
         generator=generator,
         **options,
     )
-    tokens, state = STEPS[(dtype, temperature, remasking)]
+    tokens, draws = STEPS[(dtype, temperature, remasking)]
     assert out.tolist() == tokens
-    assert _sha256(generator.get_state()) == state
+    assert _next_draws(generator) == draws

@@ -99,7 +99,7 @@ def test_rows_with_nothing_to_reveal_are_left_as_they_are() -> None:
             [4, 5, 6],  # no masked position
             [MASK, MASK, 6],  # masked, but all of them beyond the block
             [MASK, MASK, MASK],  # masked, but a count of 0
-            [MASK, 5, 6],  # one to reveal, a count above it
+            [MASK, 5, 6],  # one to reveal, a count above it (not above the length)
         ]
     )
     beyond = torch.zeros_like(x, dtype=torch.bool)
@@ -125,7 +125,7 @@ def test_ties_follow_the_order_of_one_topk_over_the_count() -> None:
     # Seven masked positions with the same confidence, all below the
     # threshold: the one revealed is the first of the row's topk with k = 7
     # (the number of positions that may be revealed). A topk with another k
-    # may order the ties differently, and does here.
+    # may order the ties differently.
     logits = _logits([[(1, 0.3)] * 7])
     x = torch.full((1, 7), MASK)
     out = _step(logits, x, [7], 0.9)
@@ -133,7 +133,26 @@ def test_ties_follow_the_order_of_one_topk_over_the_count() -> None:
     confidence = logits[0].softmax(-1)[:, 1]
     first = int(confidence.topk(7).indices[0])
     assert revealed == [first]
-    assert int(confidence.topk(1).indices[0]) != first
+
+
+@pytest.mark.parametrize("threshold", [None, 0.5])
+def test_each_row_is_ranked_with_one_topk_of_its_count(
+    monkeypatch: pytest.MonkeyPatch, threshold: float | None
+) -> None:
+    # The k of every topk the step takes, whatever the backend does with
+    # ties: one call per row with a positive count, with k the row's count.
+    calls: list[int] = []
+    topk = torch.Tensor.topk
+
+    def recording(self: torch.Tensor, k: int, *args, **kwargs):
+        calls.append(k)
+        return topk(self, k, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "topk", recording)
+    logits = _logits([[(1, 0.9), (2, 0.8), (3, 0.3), (4, 0.6)]] * 3)
+    x = torch.full((3, 4), MASK)
+    _step(logits, x, [4, 0, 2], threshold)
+    assert calls == [4, 2]
 
 
 @pytest.mark.parametrize("threshold", [math.nan, math.inf, -math.inf])

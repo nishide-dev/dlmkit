@@ -172,9 +172,10 @@ def llada_step(
     its position masked.
 
     Edge: when a sequence has fewer eligible positions than ``counts[b]``,
-    only those are revealed. (The published routine would also write
-    candidates at masked positions beyond the block in that case, which
-    needs an earlier step to have chosen the mask token.)
+    only those are revealed. ``counts[b]`` must not exceed the sequence
+    length ``L`` (``torch.topk`` raises otherwise). (The published routine
+    would also write candidates at masked positions beyond the block in that
+    case, which needs an earlier step to have chosen the mask token.)
 
     Threshold (the reveal rule of the published Nemotron-Labs-Diffusion
     routine): with ``threshold`` given, sequence ``b`` ranks its positions by
@@ -185,7 +186,8 @@ def llada_step(
     revealed, and so is a NaN confidence, which is never below it). That
     routine passes the number of the sequence's eligible positions as
     ``counts[b]``; a smaller ``k`` may order equal confidences differently.
-    A sequence with no eligible position or a count of 0 reveals nothing,
+    A sequence with no eligible position or a count of 0 reveals nothing
+    (a count must still not exceed ``L``),
     and a first position whose candidate is the mask token stays masked as
     above. The threshold must be finite, and needs ``"low_confidence"``
     (a uniform draw compared with a threshold has no meaning); both are
