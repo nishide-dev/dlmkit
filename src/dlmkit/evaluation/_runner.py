@@ -123,21 +123,24 @@ class EvaluationResult:
 
     def to_dict(self) -> dict[str, Any]:
         """The record as JSON values (``to_json_value``: non-finite numbers
-        become strings, tensors and NumPy scalars their values).
+        become strings, tensors and NumPy scalars their values). The entry
+        ``lengths`` is present only when :attr:`lengths` is not ``None``.
 
         Raises:
             TypeError: For a value that is not a JSON value, naming its path.
         """
-        return to_json_value(
-            {
-                "task": self.task,
-                "metrics": self.metrics,
-                "per_example": self.per_example,
-                "conditions": self.conditions,
-                "tokens": self.tokens,
-                "lengths": self.lengths,
-            }
-        )
+        record: dict[str, Any] = {
+            "task": self.task,
+            "metrics": self.metrics,
+            "per_example": self.per_example,
+            "conditions": self.conditions,
+            "tokens": self.tokens,
+        }
+        # Only a run whose sampler returned lengths has the entry, so that
+        # the record of a fixed-length run keeps its keys.
+        if self.lengths is not None:
+            record["lengths"] = self.lengths
+        return to_json_value(record)
 
     def to_json(self, **kwargs: Any) -> str:
         """``json.dumps`` of :meth:`to_dict` (``kwargs`` are passed on)."""

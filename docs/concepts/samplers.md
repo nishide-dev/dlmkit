@@ -91,7 +91,7 @@ Status: output contract, generic loop, evaluation and bridges implemented (unrel
 
 The output keeps the canvas's fixed width `[B, L]`, and a sampler with an end-of-sequence rule says where each row ends in `SamplerOutput.lengths` (`[B]` long). Row `b`'s output is `tokens[b, :lengths[b]]`, prompt included; it ends one past its first EOS (the EOS is part of the output, as in transformers' `sequences`), or at `L` for a row that did not end. The positions from `lengths[b]` on hold the sampler's `pad_token_id`; the lengths, not the padding, tell where a row ends. The width is not cut, because the evaluation runner and the tasks read rows in the canvas's coordinates (the prompt's positions, the runner's padding).
 
-The rule (`dlmkit.functional.eos_end(tokens, committed, free, eos_token_id) -> (ended, lengths)`): a row ends at the first of its generated positions (`free`) that is committed (its token does not change for the rest of the run) and holds an id of `eos_token_id` (one id or a sequence of ids), provided every generated position before it is committed. EOS tokens of the prompt and of other fixed positions are not counted. Which positions are committed is the sampler's to say: for the built-in samplers of absorbing diffusion, which never change a token once it is not a mask, the generated positions that do not hold the mask token. A sampler whose tokens can change at every step (uniform diffusion, Gaussian, ELF) has no committed position before its last step; on a final output, every position is committed. The function is public so that the final output of a sampler without the rule (for example `LLaDASampler` or `DreamSampler`) can be cut the same way:
+The rule (`dlmkit.functional.eos_end(tokens, committed, free, eos_token_id) -> (ended, lengths)`): a row ends at the first of its generated positions (`free`) that is committed (its token does not change for the rest of the run) and holds an id of `eos_token_id` (one id or a sequence of ids), provided every generated position before it is committed. EOS tokens of the prompt and of other fixed positions are not counted. Which positions are committed is the sampler's to say: for the built-in samplers of absorbing diffusion, which never change a token once it is not a mask, the generated positions that do not hold the mask token. A sampler whose tokens can change at every step (uniform diffusion, Gaussian, ELF) has no committed position before its last step. On a final output no token changes any more, but a mask left there is still not committed: build `committed` from the generated positions that do not hold the mask token, as the example below does. The function is public so that the final output of a sampler without the rule (for example `LLaDASampler` or `DreamSampler`) can be cut the same way:
 
 ```python
 import torch
@@ -110,7 +110,8 @@ out = MaskedAncestralSampler(LinearTimeGrid(8)).sample(
 assert out.lengths is None  # no built-in sampler sets the rule yet
 
 # Cut the final output after each row's first EOS (here token 2) at a
-# generated position; a final token that is not a mask is committed.
+# generated position. On a final output nothing changes any more, but a mask
+# left there is not committed, so the mask token's positions are excluded.
 free = torch.ones_like(out.tokens, dtype=torch.bool)
 free[:, :2] = False
 committed = free & (out.tokens != model.process.mask_token_id)
@@ -130,7 +131,7 @@ What the contract says about the other fields:
 The generic loop ([below](#the-step-form-protocol)) supports the rule through three optional members of a scheduler, with transformers' names: `eos_token_id`, `pad_token_id` and `row_ends(sample) -> (ended, lengths)` (`[B]` bool and `[B]` long, typically `eos_end` over the positions the scheduler will not change any more). There is no separate declaration on the scheduler: `eos_token_id` not `None` is the declaration. With it, the loop:
 
 - checks at the start of sampling, before any model call, that `row_ends` is callable and `pad_token_id` is given (`ValueError` otherwise), that neither `pad_token_id` nor any EOS id is the model's mask token (`ValueError`: padding would be indistinguishable from masks left in the output, and a mask is never committed; `pad_token_id` may be an EOS id), and that every row's generated positions come after its fixed positions (`ValueError` for a canvas with a fixed position after a generated one, as in fixed-position infilling: cutting at the end would drop it; a prefix prompt with left padding is taken);
-- calls `row_ends` after each step (once the prompt is put back) and leaves the loop when every row has ended; its result for the final state (after zero steps too, on the prior with the prompt) gives `lengths`;
+- calls `row_ends` once after each step (once the prompt is put back) and leaves the loop when every row has ended; the reading after the last step run (whether the loop exits early or runs its whole plan) gives `lengths`. Only when the plan has no step does it call `row_ends`, once, on the initial state (the prior with the prompt). `row_ends` must only read: it must not change the state or the scheduler's run, and must not draw random numbers;
 - for a scheduler with `remaining_masks`, counts `num_masked` itself: the mask tokens (the model's process's `mask_token_id`; `None` without one) at the generated positions before each row's end, on the state before padding;
 - returns as `tokens` a copy of the final tokens with `pad_token_id` from each row's end on. The running state is never padded.
 

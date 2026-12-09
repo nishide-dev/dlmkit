@@ -143,10 +143,15 @@ class StepScheduler(Protocol):
       returns ``(ended, lengths)``, ``[B]`` bool and ``[B]`` long, where
       each row of the state ``sample`` ends (as
       :func:`dlmkit.functional.eos_end` computes it over the positions the
-      scheduler will not change any more). The loop calls it after every
-      step and on the final state, leaves the loop once every row has ended,
-      and pads the output (not the running state) after each row's end with
-      ``pad_token_id``. No built-in step form sets the rule yet.
+      scheduler will not change any more). The loop calls it once after
+      every step (so the reading after the last step run, whether the loop
+      exits early or not, is the final state's), and once on the initial
+      state (the prior with the prompt) only when the plan has no step; it
+      leaves the loop once every row has ended, and pads the output (not
+      the running state) after each row's end with ``pad_token_id``.
+      ``row_ends`` must only read: it must not change the state, the
+      scheduler's run or anything else, and must not draw random numbers.
+      No built-in step form sets the rule yet.
 
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which
@@ -362,11 +367,13 @@ class StepSampler:
         on the state.
 
         With the end-of-sequence rule (the scheduler's ``eos_token_id``),
-        the loop calls ``row_ends`` after each step (once the prompt is put
-        back) and leaves the loop once every row has ended; it then calls
-        ``row_ends`` on the final state (also after zero steps) for the
-        output's ``lengths``. The rule reads the state and draws nothing, so
-        the run until the exit is the run without the rule. ``num_masked``
+        the loop calls ``row_ends`` once after each step (once the prompt is
+        put back) and leaves the loop once every row has ended; the reading
+        after the last step run gives the output's ``lengths``. With no step
+        in the plan, it calls ``row_ends`` once on the initial state (the
+        prior with the prompt). ``row_ends`` must only read the state and
+        draw no random number, so that the run until the exit is the run
+        without the rule. ``num_masked``
         (for a scheduler with ``remaining_masks``) counts the mask tokens at
         the generated positions before each row's end, on the state before
         padding (``None`` when the process has no mask token), and

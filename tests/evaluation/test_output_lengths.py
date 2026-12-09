@@ -7,6 +7,7 @@ gives.
 """
 
 import inspect
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -248,7 +249,8 @@ def test_a_fixed_length_sampler_records_no_lengths() -> None:
     task = RecordingTask(ITEMS)
     result = _run(task, FixedSampler())
     assert result.lengths is None
-    assert result.to_dict()["lengths"] is None
+    assert "lengths" not in result.to_dict()
+    assert "lengths" not in json.loads(result.to_json())
     assert all(lengths is None for _, lengths in task.seen)
     # A task without lengths still runs with it.
     assert _run(FullWidthTask(ITEMS), FixedSampler()).lengths is None
@@ -354,3 +356,41 @@ def test_the_tasks_that_take_lengths_name_them() -> None:
         parameter = inspect.signature(cls.score).parameters["lengths"]
         assert parameter.default is None
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_the_record_of_a_fixed_length_run_keeps_its_keys() -> None:
+    # The serialized record's keys before variable-length output existed.
+    result = _run(RecordingTask(ITEMS), FixedSampler())
+    assert list(result.to_dict()) == [
+        "task",
+        "metrics",
+        "per_example",
+        "conditions",
+        "tokens",
+    ]
+    assert list(json.loads(result.to_json())) == list(result.to_dict())
+
+
+class OwnAnswerCountdown(CountdownPrompted):
+    """A subclass with its own one-argument answer_text."""
+
+    def answer_text(self, tokens: Tensor) -> str:  # ty: ignore[incompatible-method-override]  # an older one-argument form
+        return super().answer_text(tokens).strip()
+
+
+def test_a_one_argument_answer_text_still_scores_without_lengths() -> None:
+    task = OwnAnswerCountdown(
+        [([30, 100, 93], 23)], tokenizer=CharTokenizer(), gen_length=GEN
+    )
+    (example,) = task.examples()
+    request = task.request(example)
+    assert request.prompt_ids is not None
+    prompt = request.prompt_ids[: request.seq_len - GEN].tolist()
+    answer = "\\boxed{30+93-100}"
+    row = torch.tensor([prompt + [ord(c) for c in answer.ljust(GEN)]])
+    assert task.score([example], row).per_example == [
+        {"correct": 1.0, "uses_numbers": 1.0}
+    ]
+    # With lengths, it would read past the end: refused, not scored whole.
+    with pytest.raises(ValueError, match="answer_text takes no length"):
+        task.score([example], row, lengths=torch.tensor([len(prompt) + 3]))

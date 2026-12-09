@@ -6,6 +6,7 @@ a prefilled ``<reasoning>`` tag, and a fixed number of free positions for
 the answer, which is decoded to text and scored."""
 
 import hashlib
+import inspect
 from abc import abstractmethod
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
@@ -34,6 +35,16 @@ class ChatTokenizer(Protocol):
 def sha256_text(text: str) -> str:
     """The SHA-256 of ``text`` in UTF-8, in hexadecimal."""
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _takes_length(answer_text: Any) -> bool:
+    """Whether a bound ``answer_text`` takes a second argument, the row's
+    end."""
+    try:
+        inspect.signature(answer_text).bind(None, 0)
+    except TypeError:
+        return False
+    return True
 
 
 def positive_length(gen_length: object) -> int:
@@ -129,14 +140,37 @@ class PromptedTask(GenerationTask):
     ) -> TaskScores:
         """Score the answers: the free positions of each row, up to its end
         ``lengths[i]`` when given (see
-        :meth:`dlmkit.evaluation.GenerationTask.score`)."""
-        ends: list[int | None] = (
-            [None] * len(examples) if lengths is None else lengths.tolist()
-        )
+        :meth:`dlmkit.evaluation.GenerationTask.score`).
+
+        Without ``lengths``, :meth:`answer_text` is called with the row only,
+        as before, so a subclass's own ``answer_text(self, tokens)`` keeps
+        working. With ``lengths``, it is called with the row and its end; a
+        subclass whose ``answer_text`` takes no second argument is refused
+        then (``ValueError``) rather than scored on the full width. This is
+        found when the first batch is scored, after it is generated: the
+        runner's check before generating reads only ``score``'s signature.
+
+        Raises:
+            ValueError: With ``lengths``, if ``answer_text`` takes no length.
+        """
+        if lengths is None:
+            # The one-argument call, which a subclass's own answer_text takes.
+            answers = [self.answer_text(sequence) for sequence in tokens]
+        else:
+            if not _takes_length(self.answer_text):
+                raise ValueError(
+                    f"{type(self).__name__}.answer_text takes no length, so it "
+                    "would read each row past its end; give it answer_text(self, "
+                    "tokens, length=None), or evaluate with a fixed-length sampler"
+                )
+            answers = [
+                self.answer_text(sequence, int(end))
+                for sequence, end in zip(tokens, lengths.tolist(), strict=True)
+            ]
         return TaskScores(
             per_example=[
-                self.score_answer(example, self.answer_text(sequence, end))
-                for example, sequence, end in zip(examples, tokens, ends, strict=True)
+                self.score_answer(example, answer)
+                for example, answer in zip(examples, answers, strict=True)
             ]
         )
 

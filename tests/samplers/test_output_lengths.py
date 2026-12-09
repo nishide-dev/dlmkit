@@ -449,3 +449,37 @@ def test_row_ends_must_return_one_value_per_row() -> None:
     scheduler = Wrong(_table(), [[2, 3]], eos_token_id=EOS, pad_token_id=PAD)
     with pytest.raises(ValueError, match="row_ends"):
         _loop(scheduler).sample(model, prompt_ids=PROMPT, seq_len=8)
+
+
+@pytest.mark.parametrize(
+    ("table", "order", "calls"),
+    [
+        # Every row ends after the second of three steps: read after steps 1
+        # and 2, and not again.
+        (_table(), [[2, 3], [4, 5], [6, 7]], 2),
+        # No row ends: read once after each of the three steps.
+        (
+            torch.tensor([[0, 0, 1, 2, 3, 4, 1, 2], [0, 0, 2, 3, 1, 4, 4, 2]]),
+            [[2, 3], [4, 5], [6, 7]],
+            3,
+        ),
+        # No step: read once, on the prior with the prompt.
+        (_table(), [], 1),
+    ],
+    ids=["early-exit", "whole-plan", "no-step"],
+)
+def test_row_ends_is_read_once_per_step_or_once_without_steps(
+    table: Tensor, order: list[list[int]], calls: int
+) -> None:
+    model = _model()
+    scheduler = EndingScheduler(table, order, eos_token_id=EOS, pad_token_id=PAD)
+    with recording_predict(model) as states:
+        out = _loop(scheduler).sample(model, prompt_ids=PROMPT, seq_len=8)
+    assert len(scheduler.seen) == calls
+    assert len(states) == len(scheduler.seen) or not order
+    # The lengths are those of the last reading.
+    free = torch.ones(2, 8, dtype=torch.bool)
+    free[:, :2] = False
+    last = scheduler.seen[-1]
+    _, expected = eos_end(last, free & (last != MASK), free, EOS)
+    assert out.lengths is not None and torch.equal(out.lengths, expected)

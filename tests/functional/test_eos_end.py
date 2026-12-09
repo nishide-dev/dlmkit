@@ -145,3 +145,13 @@ def test_wrong_shapes_and_types_are_refused(
             default if free is None else free,
             eos,
         )
+
+
+def test_rows_without_positions() -> None:
+    tokens = torch.zeros(3, 0, dtype=torch.long)
+    free = torch.zeros(3, 0, dtype=torch.bool)
+    ended, lengths = eos_end(tokens, free, free, EOS)
+    assert ended.tolist() == [False, False, False]
+    assert lengths.tolist() == [0, 0, 0]
+    assert ended.dtype == torch.bool and lengths.dtype == torch.long
+    assert ended.device == tokens.device and lengths.device == tokens.device

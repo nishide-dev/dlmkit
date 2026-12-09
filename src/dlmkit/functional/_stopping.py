@@ -59,8 +59,9 @@ def eos_end(
     the run; which positions are committed is the caller's to say, and the
     rule is only as right as that. For the built-in samplers of absorbing
     diffusion, which never change a token once it is not a mask, the
-    generated positions that do not hold the mask token are committed; on a
-    final output, the same holds for any sampler (nothing changes any more).
+    generated positions that do not hold the mask token are committed. On a
+    final output, no token changes any more, but a mask left there is still
+    not committed: build ``committed`` without the mask token's positions.
     A committed position must not hold the mask token.
 
     Args:
@@ -97,7 +98,13 @@ def eos_end(
                 f"{name} {tuple(value.shape)} must have the shape of tokens "
                 f"{tuple(tokens.shape)}"
             )
-    length = tokens.shape[1]
+    batch, length = tokens.shape
+    if length == 0:
+        # No position, so no EOS: no row ends, and every row is empty.
+        return (
+            torch.zeros(batch, dtype=torch.bool, device=tokens.device),
+            torch.zeros(batch, dtype=torch.long, device=tokens.device),
+        )
     is_eos = torch.isin(tokens, torch.tensor(ids, device=tokens.device))
     final = committed & is_eos
     # The first generated position that decides: a gap (not committed) or a
