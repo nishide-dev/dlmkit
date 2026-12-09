@@ -14,10 +14,14 @@ load through the same entry point.
 
 ## Status
 
-Alpha. The current release is 0.2.6
-([release notes](docs/releases/v0.2.6.md)), which adds a likelihood bound of
+Alpha. The current release is 0.2.7
+([release notes](docs/releases/v0.2.7.md)), which adds a training batch
+loader whose position is saved and restored (`dlmkit.data.ShuffledBatches`,
+for exactly resumed Lightning runs), and refuses a diffusion time that is not
+a tensor with a `TypeError`; 0.2.6
+([release notes](docs/releases/v0.2.6.md)) added a likelihood bound of
 the continuous-time chain of a model that outputs a score
-(`ScoreEntropyLikelihoodBound`, `score_entropy_nelbo`), and makes
+(`ScoreEntropyLikelihoodBound`, `score_entropy_nelbo`), and made
 `UnconditionalGeneration` report a non-finite sample-mean generative
 perplexity instead of raising; 0.2.5
 ([release notes](docs/releases/v0.2.5.md)) added evaluation on a
@@ -164,12 +168,12 @@ ports of published models in [docs/models/](docs/models/index.md).
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.2.6` (or another tag or
+from the Git repository, at a release tag such as `v0.2.7` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.6"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.6"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.7"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.7"
 ```
 
 The required dependencies are torch, transformers, safetensors and
