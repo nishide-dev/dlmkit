@@ -23,27 +23,90 @@ means a new set, compared from scratch):
 - the required cases and how each is expected to arise naturally.
 
 Each fixed set has its own pinned commit, the values set at run time:
-``CPU_COMMIT``, ``GPU_EXPLORATORY_COMMIT`` and ``GPU_CONFIRMATION_COMMIT``
-(``pinned_commit``). Before a set is recorded and compared, its pin is set
-to the commit whose library code is compared, in a commit of its own. Both
-scripts then refuse to run that set unless this file and the tooling are
-committed and unchanged since its pin, except for the pins themselves and,
-for the sets other than ``gpu-confirmation``, ``GPU_CONFIRMATION_CRITERION``
-(``nemotron_generation_guard.py``); the comparison also refuses when the
-library (``src/``) or the lock file differ from the set's pin. So the
-library may move between sets, and setting the GPU criterion after the
-exploratory run leaves the CPU and exploratory records valid. Each record
-carries a digest of its set's definition, and neither script adds to or
-compares against a set whose stored digest differs from the current one.
+``CPU_COMMIT``, ``CPU_2_COMMIT``, ``GPU_EXPLORATORY_COMMIT`` and
+``GPU_CONFIRMATION_COMMIT`` (``pinned_commit``). Before a set is recorded and
+compared, its pin is set to the commit whose library code is compared, in a
+commit of its own. Both scripts then refuse to run that set unless this file
+and the tooling are committed and unchanged since its pin, except for the
+pins themselves and, for the sets other than ``gpu-confirmation``,
+``GPU_CONFIRMATION_CRITERION`` (``nemotron_generation_guard.py``); the
+comparison also refuses when the library (``src/``) or the lock file differ
+from the set's pin. So the library may move between sets, and setting the
+GPU criterion after the exploratory run leaves the CPU and exploratory
+records valid. Each record carries a digest of its set's definition, and
+neither script adds to or compares against a set whose stored digest
+differs from the current one.
+
+Adding the second CPU set changed this file and the tooling after the first
+CPU set's pin, so both scripts now refuse to run ``cpu``; it has been
+recorded and compared and is never run again. Its committed records stay
+checked against its digest, which covers only its own runs and is unchanged
+by the addition.
 
 The GPU part has two disjoint sets: an exploratory one, run first and
 published whatever it shows, and a confirmation one, whose criterion is fixed
 (``GPU_CONFIRMATION_CRITERION``) after the exploratory run and before the
-confirmation run. The CPU set has a criterion fixed now
+confirmation run. The CPU sets have a criterion fixed now
 (``CPU_STRICT_CRITERION``).
 
 Every run is one row (the routine's batch behaviour is not reproduced by
 design), with EOS 11 given to both sides.
+
+The second CPU set (``cpu-2``)
+------------------------------
+
+The first CPU set (``cpu``) has been recorded and compared; its records, its
+pin and its result (a fail of the strict criterion, in its two runs with
+``block_length = 1``) are kept as they are and are never run again. Since
+then the port passes a cached call of one position, which may attend to
+every key, to attention without a mask. ``cpu-2`` is defined after that
+change and before any run of it, under the same procedure and the same
+strict criterion as ``cpu``.
+
+Purpose: to test, on cases fixed before any run with the changed port,
+whether the strict criterion is met, in particular at block length 1, and
+that nothing else regressed (the behavioural classes, reported separately,
+over every primary setting of the first set).
+
+Choices, and why:
+
+- Independence from development. The two runs of the first set that failed
+  the criterion, ``capital-seed1-64`` and ``colors-seed1-64``, were replayed
+  during the investigation of the failure and after the change, so their
+  outcome is already known informally. They are included, so that the set
+  shows them under the fixed procedure, and marked in ``replayed`` as
+  replayed in development before this set was fixed. The set's evidential
+  weight rests on four new prompts (``spider``, ``gold``, ``ocean``,
+  ``evens``) that no set and no development case has run in any form: they
+  were only tokenized, with the tokenizer class and chat template the
+  recording uses (``check_prompts``), when this set was written.
+- Block length 1 on every new prompt (``seed1``), since that is where the
+  first set failed; on the three short answers it is expected to end by an
+  EOS seed, and on the long list to make about 64 calls of one position, more
+  than any run of the first set.
+- Every other primary setting on new prompts at least once: ``card`` on
+  ``spider`` and ``evens``, ``eval`` on ``gold`` and ``evens``, ``count`` on
+  ``ocean`` and ``evens``, ``seed2`` on the three short answers (as in the
+  first set, three short answers at ``seed2`` for an EOS seed with
+  ``block_length > 1``). ``evens`` takes the three block settings that the
+  first set ran on its long list, so that the long answer is covered as in
+  the first set.
+- One secondary run, ``spider-seed1_t05-64``: temperature 0.5 at block
+  length 1 on a new prompt (the first set had no positive temperature at
+  block length 1). Its classification follows the same rules as every
+  positive temperature: no numerical explanation is attempted.
+- 64 new tokens, one row, EOS 11, temperature 0 without a seed for the
+  primary settings, as in the first set; 16 runs in all.
+
+The required cases (``REQUIRED_CPU_2``) are expected to arise as in the
+first set; one that does not arise is reported as not run.
+
+How the result will be reported (``CPU_2_REPORTING``), fixed before any run:
+"CPU, second set: pass" only if every paired call of every run of the set,
+the secondary run and the two replayed runs included, is bit for bit equal
+in the cached form; otherwise "CPU, second set: fail". The behavioural
+classes are reported separately and do not decide it. The first set's
+"fail" stays in the report beside it, whatever this set gives.
 """
 
 from dataclasses import dataclass, field
@@ -81,9 +144,15 @@ ATTENTION_IMPLEMENTATION = "sdpa"
 # The library commit under comparison for each fixed set; each is set
 # before its set is recorded and compared (see the module's docstring).
 CPU_COMMIT: str | None = "a6a4f1790523f2efa9df1168fb3224198af04551"
+CPU_2_COMMIT: str | None = None
 GPU_EXPLORATORY_COMMIT: str | None = None
 GPU_CONFIRMATION_COMMIT: str | None = None
-PIN_NAMES = ("CPU_COMMIT", "GPU_EXPLORATORY_COMMIT", "GPU_CONFIRMATION_COMMIT")
+PIN_NAMES = (
+    "CPU_COMMIT",
+    "CPU_2_COMMIT",
+    "GPU_EXPLORATORY_COMMIT",
+    "GPU_CONFIRMATION_COMMIT",
+)
 
 
 @dataclass(frozen=True)
@@ -169,6 +238,40 @@ PROMPTS = {
             "1010 10 1503 19464 1010 12 13"
         ),
     ),
+    # The new prompts of the second CPU set: never run in any form before
+    # that set (see the module's docstring). Short answers first.
+    "spider": Prompt(
+        "How many legs does a spider have? Answer with the number only.",
+        _ids(
+            "10 25708 1010 11 1010 10 3263 1010 7801 3325 17547 3120 1261 "
+            "77942 1736 1063 3450 1454 1278 2782 2342 1046 11 1010 10 1503 "
+            "19464 1010 12 13"
+        ),
+    ),
+    "gold": Prompt(
+        "What is the chemical symbol for gold? Answer with the symbol only.",
+        _ids(
+            "10 25708 1010 11 1010 10 3263 1010 7493 1395 1278 11883 9501 "
+            "1394 10634 1063 3450 1454 1278 9501 2342 1046 11 1010 10 1503 "
+            "19464 1010 12 13"
+        ),
+    ),
+    "ocean": Prompt(
+        "Which ocean is the largest? Answer in one sentence.",
+        _ids(
+            "10 25708 1010 11 1010 10 3263 1010 45184 27208 1395 1278 12347 "
+            "1063 3450 1294 1925 19286 1046 11 1010 10 1503 19464 1010 12 13"
+        ),
+    ),
+    # A long answer: expected to reach the last block without an EOS.
+    "evens": Prompt(
+        "List the even numbers from 2 to 300, separated by commas.",
+        _ids(
+            "10 25708 1010 11 1010 10 3263 1010 2525 1278 3199 8091 1562 "
+            "1032 1050 1317 1032 1051 1048 1048 1044 17205 1536 2009 1288 "
+            "1046 11 1010 10 1503 19464 1010 12 13"
+        ),
+    ),
 }
 
 
@@ -209,6 +312,9 @@ SETTINGS = {
     # seed on the sampler's side.
     "card_t05": Setting(block_length=32, threshold=0.9, temperature=0.5, seed=0),
     "eval_t05": Setting(block_length=8, threshold=0.9, temperature=0.5, seed=1),
+    # Secondary, second CPU set: blocks of one position at a positive
+    # temperature, so every token is a seed drawn with ``multinomial``.
+    "seed1_t05": Setting(block_length=1, threshold=None, temperature=0.5, seed=2),
 }
 
 
@@ -227,7 +333,10 @@ class Run:
 
 @dataclass(frozen=True)
 class CaseSet:
-    """The runs of one set, on one device in one dtype."""
+    """The runs of one set, on one device in one dtype. ``strict``: the
+    strict CPU criterion (``CPU_STRICT_CRITERION``) applies to its cached
+    form. ``replayed``: runs whose outcome was known informally before the
+    set was fixed, by run name, with how."""
 
     device: str
     dtype: str
@@ -235,6 +344,8 @@ class CaseSet:
     runs: tuple[Run, ...]
     note: str = ""
     required: dict[str, str] = field(default_factory=dict)
+    strict: bool = False
+    replayed: dict[str, str] = field(default_factory=dict)
 
 
 def _runs(prompt: str, settings: tuple[str, ...], new_tokens: int) -> list[Run]:
@@ -268,6 +379,36 @@ REQUIRED = {
     ),
 }
 
+# The same required cases in the second CPU set, from its own runs.
+REQUIRED_CPU_2 = {
+    "ends_by_eos": (
+        "the short-answer prompts spider, gold and ocean with 64 new tokens: "
+        "the answer and its EOS are expected within the first block or two"
+    ),
+    "reaches_last_block": (
+        "the long-answer prompt evens (a list of numbers): no EOS is expected "
+        "before the last block, in card, eval, count and seed1"
+    ),
+    "eos_seed_block_length_1": (
+        "setting seed1 on spider, gold and ocean (and the replayed capital and "
+        "colors): every token is a seed, so the EOS that ends the answer is a "
+        "seed"
+    ),
+    "eos_seed_block_length_above_1": (
+        "setting seed2 on spider, gold and ocean: the EOS is a seed when the "
+        "answer's last token falls on a block's last position (about one run "
+        "in two); it may also arise by chance in the other settings"
+    ),
+}
+
+_REPLAYED = (
+    "replayed in development before this set was fixed: a run of the first "
+    "CPU set that failed the strict criterion there, replayed during the "
+    "investigation of that failure and after the port's change, so its "
+    "outcome was known informally; included to show it under the fixed "
+    "procedure, not counted as independent evidence"
+)
+
 SETS = {
     # The strict CPU criterion (``CPU_STRICT_CRITERION``) applies to the
     # cached form of this set; the uncached form is classified by behaviour
@@ -284,6 +425,29 @@ SETS = {
             + _runs("capital", _SECONDARY, 64)
         ),
         required=REQUIRED,
+        strict=True,
+    ),
+    # Defined after the port's change for one-position cached calls, before
+    # any run with it (see the module's docstring): the same device, dtype,
+    # threads, new tokens and strict criterion as ``cpu``.
+    "cpu-2": CaseSet(
+        device="cpu",
+        dtype="float32",
+        threads=1,
+        runs=tuple(
+            _runs("capital", ("seed1",), 64)
+            + _runs("colors", ("seed1",), 64)
+            + _runs("spider", ("seed1", "card", "seed2"), 64)
+            + _runs("gold", ("seed1", "eval", "seed2"), 64)
+            + _runs("ocean", ("seed1", "count", "seed2"), 64)
+            + _runs("evens", ("seed1", *_PRIMARY), 64)
+            + _runs("spider", ("seed1_t05",), 64)
+        ),
+        note="second CPU set: defined after the port's change for "
+        "one-position cached calls, before any run with it",
+        required=REQUIRED_CPU_2,
+        strict=True,
+        replayed={"capital-seed1-64": _REPLAYED, "colors-seed1-64": _REPLAYED},
     ),
     # Run first; its observations are published whatever they are, and the
     # GPU criterion is set after it.
@@ -329,6 +493,15 @@ CPU_STRICT_CRITERION = (
     "are compared teacher-forced and reported apart. Reported separately from "
     "the behavioural classification."
 )
+# How the second CPU set's result is reported, fixed before any run of it.
+CPU_2_REPORTING = (
+    "CPU, second set: pass, only if every paired call of every run of the set "
+    "(the secondary run and the two replayed runs included) has the whole "
+    "logits tensor equal bit for bit in the cached form; otherwise CPU, second "
+    "set: fail. The behavioural classes are reported separately and do not "
+    "decide it. The first CPU set's fail stays in the report beside it, "
+    "whatever the second set gives."
+)
 # Fixed after the exploratory GPU run, before the confirmation run.
 GPU_CONFIRMATION_CRITERION: str | None = None
 
@@ -366,6 +539,7 @@ def pinned_commit(name: str) -> str | None:
     """The pinned commit of a fixed set."""
     return {
         "cpu": CPU_COMMIT,
+        "cpu-2": CPU_2_COMMIT,
         "gpu-exploratory": GPU_EXPLORATORY_COMMIT,
         "gpu-confirmation": GPU_CONFIRMATION_COMMIT,
     }[name]

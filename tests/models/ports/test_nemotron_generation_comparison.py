@@ -84,6 +84,129 @@ def test_development_cases_are_not_fixed_cases() -> None:
     assert all(not cases.is_fixed(name) for name in cases.DEVELOPMENT_SETS)
 
 
+def test_the_strict_criterion_applies_to_the_cpu_sets_only() -> None:
+    applies = [
+        name
+        for name, case_set in cases.SETS.items()
+        if compare.strict_applies(case_set)
+    ]
+    assert applies == ["cpu", "cpu-2"]
+    for name in applies:
+        case_set = cases.SETS[name]
+        assert (case_set.device, case_set.dtype, case_set.threads) == (
+            "cpu",
+            "float32",
+            1,
+        )
+    # A set marked strict on another device, dtype or thread count does not
+    # get the criterion.
+    loose = dataclasses.replace(cases.SETS["cpu"], threads=4)
+    assert not compare.strict_applies(loose)
+
+
+# The digest of the first CPU set's definition, as its committed records
+# carry it: adding sets, prompts or settings must leave it unchanged.
+FIRST_CPU_SET_DIGEST = (
+    "89ba8e2e09d3c73d2e3999872ffe8fd106130979e04c4de5d73ce6eacd0c70d0"
+)
+
+
+def test_the_first_cpu_set_is_defined_as_when_it_was_run() -> None:
+    assert guard.set_digest("cpu") == FIRST_CPU_SET_DIGEST
+    assert [run.name for run in cases.SETS["cpu"].runs] == [
+        f"{prompt}-{setting}-64"
+        for prompt, settings in [
+            ("capital", ("card", "eval", "count", "seed1", "seed2")),
+            ("colors", ("card", "eval", "count", "seed1", "seed2")),
+            ("sky", ("seed2",)),
+            ("numbers", ("card", "eval", "count")),
+            ("capital", ("card_t05", "eval_t05")),
+        ]
+        for setting in settings
+    ]
+    assert not cases.SETS["cpu"].replayed
+
+
+SECOND = cases.SETS["cpu-2"]
+REPLAYED = {"capital-seed1-64", "colors-seed1-64"}
+
+
+def test_the_second_cpu_set_replays_the_two_failing_runs_and_marks_them() -> None:
+    names = [run.name for run in SECOND.runs]
+    assert set(SECOND.replayed) == REPLAYED
+    assert set(names) >= REPLAYED
+    first = {run.name for run in cases.SETS["cpu"].runs}
+    # Only the marked runs repeat a run of the first set.
+    assert set(names) & first == REPLAYED
+    for note in SECOND.replayed.values():
+        assert "replayed in development before this set was fixed" in note
+
+
+def _new_prompts() -> set[str]:
+    """The prompts of the second CPU set that no other set or development
+    case uses."""
+    others = {
+        run.prompt
+        for name, case_set in cases.SETS.items()
+        if name != "cpu-2"
+        for run in case_set.runs
+    }
+    return {run.prompt for run in SECOND.runs} - others
+
+
+def test_the_second_cpu_set_rests_on_new_prompts() -> None:
+    new = _new_prompts()
+    assert len(new) >= 3
+    # The prompts of the replayed runs are the only ones not new.
+    assert {run.prompt for run in SECOND.runs} - new == {"capital", "colors"}
+    used = {
+        cases.PROMPTS[run.prompt].input_ids
+        for name, case_set in cases.SETS.items()
+        if name != "cpu-2"
+        for run in case_set.runs
+    }
+    development = {p.input_ids for p in cases.DEVELOPMENT_PROMPTS.values()}
+    for prompt in new:
+        assert cases.PROMPTS[prompt].input_ids not in used | development
+    settings = {
+        prompt: {run.setting for run in SECOND.runs if run.prompt == prompt}
+        for prompt in new
+    }
+    # Block length 1 on every new prompt.
+    assert all("seed1" in found for found in settings.values())
+    # Every primary setting on a new prompt at least once.
+    on_new = set().union(*settings.values())
+    assert {"card", "eval", "count", "seed1", "seed2"} <= on_new
+    # One secondary run, at block length 1, on a new prompt.
+    secondary = [run for run in SECOND.runs if not cases.SETTINGS[run.setting].primary]
+    assert len(secondary) == 1
+    assert secondary[0].prompt in new
+    assert cases.SETTINGS[secondary[0].setting].block_length == 1
+    # At least one long answer that is expected to reach the last block.
+    assert any({"card", "eval", "count"} <= found for found in settings.values()), (
+        "a long-answer prompt with the three primary block settings"
+    )
+
+
+def test_the_second_cpu_set_has_the_size_and_conventions_of_the_first() -> None:
+    first = cases.SETS["cpu"]
+    assert 14 <= len(SECOND.runs) <= 18
+    assert {run.max_new_tokens for run in SECOND.runs} == {64}
+    assert (SECOND.device, SECOND.dtype, SECOND.threads) == (
+        first.device,
+        first.dtype,
+        first.threads,
+    )
+    assert SECOND.strict and first.strict
+    assert set(SECOND.required) == set(cases.REQUIRED)
+    assert cases.pinned_commit("cpu-2") is cases.CPU_2_COMMIT
+    assert guard.set_digest("cpu-2") != guard.set_digest("cpu")
+    for setting in {cases.SETTINGS[run.setting] for run in SECOND.runs}:
+        if setting.primary:
+            assert setting.seed is None
+    assert "pass" in cases.CPU_2_REPORTING and "fail" in cases.CPU_2_REPORTING
+
+
 def test_the_pinned_commits_are_unset_or_full_hashes() -> None:
     for name in cases.SETS:
         pinned = cases.pinned_commit(name)
@@ -696,6 +819,46 @@ def test_a_run_against_the_specification_matches_and_pairs(
     assert "strict" not in result["forms"]["uncached"]
 
 
+def test_a_positive_temperature_run_of_one_position_blocks_matches_and_pairs() -> None:
+    # The second CPU set's secondary setting: every token is a seed drawn by
+    # ``multinomial``, from generators seeded alike on both sides.
+    setting = cases.SETTINGS["seed1_t05"]
+    assert (setting.block_length, setting.threshold) == (1, None)
+    assert setting.temperature > 0 and setting.seed is not None
+    composed = model(torch.float64)
+    prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
+    max_new = 6
+    found = reference(
+        network_of(composed),
+        prompt,
+        max_new,
+        1,
+        temperature=setting.temperature,
+        eos_token_id=EOS,
+        generator=torch.Generator().manual_seed(setting.seed),
+    )
+    record = _record(found, prompt, 1)
+    calls = compare.publisher_calls(record)
+    tensors = compare.teacher_forced(composed, calls, 5, max_new, 1, True)
+    result = compare.compare_run(
+        composed,
+        "run",
+        setting,
+        max_new,
+        record,
+        tensors,
+        ["cached", "uncached"],
+        True,
+        eos=EOS,
+    )
+    for form in ("cached", "uncached"):
+        behaviour = result["forms"][form]["behaviour"]
+        assert behaviour["classification"] == "match", (form, behaviour)
+    cached = result["forms"]["cached"]
+    assert cached["strict"] == {"applies": True, "passed": True}
+    assert cached["teacher_forced"]["bitwise_equal"] == len(calls)
+
+
 def test_a_changed_logit_breaks_the_strict_criterion_and_shows_in_decisions() -> None:
     composed = model(torch.float64)
     prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
@@ -746,6 +909,7 @@ GIT_IDENTITY = {
 }
 CASES_TEMPLATE = """PROMPT = 1
 CPU_COMMIT: str | None = None
+CPU_2_COMMIT: str | None = None
 GPU_EXPLORATORY_COMMIT: str | None = None
 GPU_CONFIRMATION_COMMIT: str | None = None
 GPU_CONFIRMATION_CRITERION: str | None = None
@@ -824,13 +988,21 @@ def test_each_set_keeps_its_records_through_the_whole_sequence(
     _assign(root, "CPU_COMMIT", f'"{cpu}"')
     _commit(root, "pin cpu")
     _check(root, cpu, "cpu")
-    # The library may move between sets; pin and run the exploratory set.
+    # The library may move between sets; pin and run the second CPU set.
     (root / "library.py").write_text("LIBRARY = 2\n")
     _git(root, "add", "library.py")
+    second = _commit(root, "library")
+    _assign(root, "CPU_2_COMMIT", f'"{second}"')
+    _commit(root, "pin cpu-2")
+    _check(root, cpu, "cpu")
+    _check(root, second, "cpu-2")
+    # Pin and run the exploratory set.
+    (root / "library.py").write_text("LIBRARY = 3\n")
     exploratory = _commit(root, "library")
     _assign(root, "GPU_EXPLORATORY_COMMIT", f'"{exploratory}"')
     _commit(root, "pin exploratory")
     _check(root, cpu, "cpu")
+    _check(root, second, "cpu-2")
     _check(root, exploratory, "gpu-exploratory")
     # Commit the criterion, then pin the confirmation set.
     _assign(root, "GPU_CONFIRMATION_CRITERION", '(\n    "a bound"\n    " in words"\n)')
@@ -838,12 +1010,14 @@ def test_each_set_keeps_its_records_through_the_whole_sequence(
     _assign(root, "GPU_CONFIRMATION_COMMIT", f'"{confirmation}"')
     _commit(root, "pin confirmation")
     _check(root, cpu, "cpu")
+    _check(root, second, "cpu-2")
     _check(root, exploratory, "gpu-exploratory")
     _check(root, confirmation, "gpu-confirmation")
     # The criterion may not change after the confirmation set's pin.
     _assign(root, "GPU_CONFIRMATION_CRITERION", '"another bound"')
     _commit(root, "change the criterion")
     _check(root, cpu, "cpu")
+    _check(root, second, "cpu-2")
     _check(root, exploratory, "gpu-exploratory")
     with pytest.raises(guard.Refused, match="cases have changed"):
         _check(root, confirmation, "gpu-confirmation")
@@ -853,6 +1027,7 @@ def test_each_set_keeps_its_records_through_the_whole_sequence(
     _commit(root, "change a prompt")
     for pinned, running in [
         (cpu, "cpu"),
+        (second, "cpu-2"),
         (exploratory, "gpu-exploratory"),
         (confirmation, "gpu-confirmation"),
     ]:
@@ -905,6 +1080,27 @@ def test_a_pin_that_is_not_an_ancestor_is_refused(
         _check(root, "0" * 40)
 
 
+def test_adding_a_set_after_a_pin_refuses_the_pinned_set(repository: Path) -> None:
+    # A set pinned while the cases file had no line for a later set's pin
+    # (as the first CPU set was): adding that set changes more than the
+    # pins, so the pinned set can no longer be recorded or compared, while
+    # its committed records stay checked by their digest.
+    root = repository
+    path = root / "cases.py"
+    path.write_text(path.read_text().replace("CPU_2_COMMIT: str | None = None\n", ""))
+    pinned = _commit(root, "cases without the second set")
+    _assign(root, "CPU_COMMIT", f'"{pinned}"')
+    _commit(root, "pin cpu")
+    path.write_text(
+        path.read_text().replace(
+            "GPU_EXPLORATORY", "CPU_2_COMMIT: str | None = None\nGPU_EXPLORATORY", 1
+        )
+    )
+    _commit(root, "add the second set")
+    with pytest.raises(guard.Refused, match="CPU_2_COMMIT must be assigned"):
+        _check(root, pinned, "cpu")
+
+
 def test_the_protected_files_are_the_cases_and_the_tooling() -> None:
     names = {Path(name).name for name in guard.PROTECTED}
     assert names == {
@@ -917,10 +1113,17 @@ def test_the_protected_files_are_the_cases_and_the_tooling() -> None:
     assert all((guard.ROOT / name).is_file() for name in guard.PROTECTED)
     assert {name: cases.pinned_commit(name) for name in cases.SETS} == {
         "cpu": cases.CPU_COMMIT,
+        "cpu-2": cases.CPU_2_COMMIT,
         "gpu-exploratory": cases.GPU_EXPLORATORY_COMMIT,
         "gpu-confirmation": cases.GPU_CONFIRMATION_COMMIT,
     }
     assert all(hasattr(cases, name) for name in cases.PIN_NAMES)
+    assert set(cases.PIN_NAMES) == {
+        "CPU_COMMIT",
+        "CPU_2_COMMIT",
+        "GPU_EXPLORATORY_COMMIT",
+        "GPU_CONFIRMATION_COMMIT",
+    }
 
 
 def test_a_record_of_another_definition_of_the_set_is_refused(

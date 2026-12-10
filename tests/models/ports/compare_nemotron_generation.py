@@ -64,8 +64,9 @@ For each run of the set and each form of the sampler (``cached``:
   EOS, where the correspondence of the two routines does not hold);
 - the strict criterion, for the cached form (``strict``): the sampler's calls
   paired with the routine's by kind, tokens and cache length, every paired
-  logits tensor equal bit for bit. Whether it applies is the set's (the CPU
-  set in float32 with one thread); it is reported apart from the class.
+  logits tensor equal bit for bit. Whether it applies is the set's
+  (``strict_applies``: the CPU sets, in float32 with one thread); it is
+  reported apart from the class.
 
 Before loading the model, the script refuses to go on unless: the Python,
 torch and transformers versions are those pinned for this side
@@ -1132,6 +1133,17 @@ def verify_record(record: Mapping[str, Any], name: str) -> None:
         guard.check_run_inputs(name, recorded)
 
 
+def strict_applies(case_set: cases.CaseSet) -> bool:
+    """Whether the strict CPU criterion applies to a set's cached form: a set
+    marked for it, on the CPU in float32 with one thread."""
+    return (
+        case_set.strict
+        and case_set.device == "cpu"
+        and case_set.dtype == "float32"
+        and case_set.threads == 1
+    )
+
+
 def check_library(pinned: str, root: Path = guard.ROOT) -> None:
     """The library and the lock file are those of the pinned commit."""
     changed = subprocess.run(
@@ -1398,9 +1410,7 @@ def main() -> None:
     attention = model.network.config._attn_implementation
     if attention != cases.ATTENTION_IMPLEMENTATION:
         raise SystemExit(f"attention implementation {attention}")
-    strict_applies = (
-        args.set == "cpu" and case_set.dtype == "float32" and case_set.threads == 1
-    )
+    applies = strict_applies(case_set)
 
     from generate_references import environment
 
@@ -1421,7 +1431,7 @@ def main() -> None:
         "environment": environment(case_set.device),
         "publisher_environment": record["environment"],
         "publisher_record_sha256": guard.digest_of(record),
-        "strict_criterion": cases.CPU_STRICT_CRITERION if strict_applies else None,
+        "strict_criterion": cases.CPU_STRICT_CRITERION if applies else None,
     }
     with torch.no_grad():
         for run, run_record in zip(case_set.runs, record["runs"], strict=True):
@@ -1435,7 +1445,7 @@ def main() -> None:
                 run_record,
                 tensors[run.name],
                 forms,
-                strict_applies,
+                applies,
             )
             result["publisher_run_sha256"] = guard.digest_of(run_record)
             guard.write_part(parts, "comparison", args.set, header, result)
