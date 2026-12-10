@@ -13,6 +13,7 @@ decisions, classification), not any agreement with the publisher.
 
 import dataclasses
 import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -1152,3 +1153,61 @@ def test_each_permitted_name_is_assigned_once_at_module_level(
     _commit(root, "assign again")
     with pytest.raises(guard.Refused, match="exactly once"):
         _check(root, pinned)
+
+
+# --- runs split over processes -----------------------------------------------------
+
+
+def test_a_subset_of_runs_is_selected_in_the_sets_order() -> None:
+    names = [run.name for run in cases.SETS["cpu"].runs]
+    assert guard.select_runs("cpu", None) == names
+    assert guard.select_runs("cpu", f"{names[3]},{names[0]}") == [names[0], names[3]]
+    for requested in ("not-a-run", f"{names[0]},not-a-run", ","):
+        with pytest.raises(guard.Refused, match="not runs of cpu"):
+            guard.select_runs("cpu", requested)
+
+
+def test_finished_runs_are_skipped_and_the_parts_assemble(tmp_path: Path) -> None:
+    names = [run.name for run in cases.SETS["cpu"].runs]
+    header = {"set": "cpu", "environment": {"threads": 1}}
+    assert guard.pending_runs(tmp_path, "record", "cpu", names) == names
+    # Two processes, each with some runs, in any order.
+    for name in reversed(names[::2]):
+        guard.write_part(tmp_path, "record", "cpu", header, {"name": name, "nfe": 1})
+    assert guard.pending_runs(tmp_path, "record", "cpu", names) == names[1::2]
+    with pytest.raises(guard.Refused, match="without a part"):
+        guard.assemble(tmp_path, "record", "cpu")
+    for name in names[1::2]:
+        guard.write_part(tmp_path, "record", "cpu", header, {"name": name, "nfe": 2})
+    assert guard.pending_runs(tmp_path, "record", "cpu", names) == []
+    assert not list(tmp_path.rglob("*.tmp"))
+    record = guard.assemble(tmp_path, "record", "cpu")
+    assert [run["name"] for run in record["runs"]] == names
+    assert {key: record[key] for key in header} == header
+    # The comparison's parts are kept apart from the record's.
+    assert guard.pending_runs(tmp_path, "comparison", "cpu", names) == names
+
+
+def test_parts_of_different_headers_or_runs_do_not_assemble(tmp_path: Path) -> None:
+    names = [run.name for run in cases.SETS["cpu"].runs]
+    for name in names:
+        guard.write_part(
+            tmp_path, "record", "cpu", {"environment": {"threads": 1}}, {"name": name}
+        )
+    guard.write_part(
+        tmp_path, "record", "cpu", {"environment": {"threads": 4}}, {"name": names[5]}
+    )
+    with pytest.raises(guard.Refused, match="another header"):
+        guard.assemble(tmp_path, "record", "cpu")
+    guard.write_part(
+        tmp_path, "record", "cpu", {"environment": {"threads": 1}}, {"name": names[5]}
+    )
+    guard.assemble(tmp_path, "record", "cpu")
+    path = guard.part_path(tmp_path, "record", "cpu", names[2])
+    path.write_text(
+        json.dumps(
+            {"header": {"environment": {"threads": 1}}, "run": {"name": names[3]}}
+        )
+    )
+    with pytest.raises(guard.Refused, match="holds"):
+        guard.assemble(tmp_path, "record", "cpu")

@@ -11,7 +11,13 @@ logits tensors (the git-ignored directory the recording wrote)::
         --weights <directory of the published files> \\
         --tensors outputs/nemotron-generation/tensors \\
         --record tests/models/ports/references \\
-        --output tests/models/ports/references
+        --parts outputs/nemotron-generation/parts \\
+        --output tests/models/ports/references [--runs <name>,<name>]
+
+As for the recording, a set's runs may be split over several processes with
+``--runs``; each finished run is written as a part under ``--parts``, a
+process started again skips the runs whose parts exist, and ``--assemble``
+writes the set's one comparison from the parts of all its runs.
 
 For each run of the set and each form of the sampler (``cached``:
 ``use_cache=True``; ``uncached``), it computes:
@@ -1310,6 +1316,14 @@ def compare_run(
     return result
 
 
+def _write(path: Path, record: dict[str, Any]) -> None:
+    """The record as JSON, the innermost lists of numbers on one line each."""
+    text = json.dumps(record, indent=1)
+    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + "\n")
+
+
 def main() -> None:
     from dlmkit.models import DiffusionLanguageModel
     from dlmkit.models._published import known_checkpoint
@@ -1319,13 +1333,24 @@ def main() -> None:
     parser.add_argument("--weights", type=Path, required=True)
     parser.add_argument("--tensors", type=Path, required=True)
     parser.add_argument("--record", type=Path, required=True)
+    parser.add_argument("--parts", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--forms", default="cached,uncached")
+    parser.add_argument(
+        "--runs", help="comma-separated run names of the set (default: all)"
+    )
+    parser.add_argument(
+        "--assemble",
+        action="store_true",
+        help="build the set's comparison from the parts of all its runs",
+    )
     args = parser.parse_args()
     case_set = cases.case_set(args.set)
     fixed = cases.is_fixed(args.set)
     record_path, _ = guard.record_paths(args.record, args.set)
+    _, out_path = guard.record_paths(args.output, args.set)
     try:
+        parts = guard.check_tensor_path(args.parts)
         if fixed:
             guard.check_pinned(cases.pinned_commit(args.set), args.set)
             check_library(cast(str, cases.pinned_commit(args.set)))
@@ -1334,9 +1359,19 @@ def main() -> None:
                 cases.GPU_CONFIRMATION_CRITERION,
                 guard.record_paths(args.record, "gpu-exploratory"),
             )
-            _, existing = guard.record_paths(args.output, args.set)
-            if existing.is_file():
-                guard.check_digest(json.loads(existing.read_text()), args.set)
+            if out_path.is_file():
+                guard.check_digest(json.loads(out_path.read_text()), args.set)
+        if args.assemble:
+            comparison = guard.assemble(parts, "comparison", args.set)
+            if fixed:
+                guard.check_digest(comparison, args.set)
+            if comparison["pinned_commit"] != (
+                cases.pinned_commit(args.set) if fixed else None
+            ):
+                raise guard.Refused("the parts were not made at the set's pin")
+            _write(out_path, comparison)
+            print("wrote", out_path)
+            return
         guard.check_versions(
             {
                 "python": guard.python_version(),
@@ -1347,11 +1382,18 @@ def main() -> None:
         )
         record = json.loads(record_path.read_text())
         verify_record(record, args.set)
+        selected = guard.select_runs(args.set, args.runs)
+        pending = guard.pending_runs(parts, "comparison", args.set, selected)
+        if not pending:
+            print("every selected run has its part")
+            return
         weights = guard.check_weights(args.weights)
         tensor_root = guard.check_tensor_path(args.tensors) / args.set
-        tensors = [
-            load_tensors(tensor_root / run["tensors"], run) for run in record["runs"]
-        ]
+        tensors = {
+            run["name"]: load_tensors(tensor_root / run["tensors"], run)
+            for run in record["runs"]
+            if run["name"] in pending
+        }
     except guard.Refused as refused:
         raise SystemExit(f"refused: {refused}") from None
 
@@ -1372,27 +1414,10 @@ def main() -> None:
     strict_applies = (
         args.set == "cpu" and case_set.dtype == "float32" and case_set.threads == 1
     )
-    results = []
-    with torch.no_grad():
-        for run, run_record, run_tensors in zip(
-            case_set.runs, record["runs"], tensors, strict=True
-        ):
-            results.append(
-                compare_run(
-                    model,
-                    run.name,
-                    cases.setting_of(run),
-                    run.max_new_tokens,
-                    run_record,
-                    run_tensors,
-                    forms,
-                    strict_applies,
-                )
-            )
 
     from generate_references import environment
 
-    out = {
+    header = {
         "model": cases.NAME,
         "revision": cases.REVISION,
         "set": args.set,
@@ -1403,19 +1428,28 @@ def main() -> None:
         "weights_sha256": weights,
         "device": case_set.device,
         "dtype": case_set.dtype,
+        "forms": forms,
         "attention_implementation": attention,
         "training": model.training,
         "environment": environment(case_set.device),
         "publisher_environment": record["environment"],
         "strict_criterion": cases.CPU_STRICT_CRITERION if strict_applies else None,
-        "runs": results,
     }
-    args.output.mkdir(parents=True, exist_ok=True)
-    path = args.output / f"{cases.NAME}.generation-comparison.{args.set}.json"
-    text = json.dumps(out, indent=1)
-    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
-    path.write_text(text + "\n")
-    print("wrote", path)
+    with torch.no_grad():
+        for run, run_record in zip(case_set.runs, record["runs"], strict=True):
+            if run.name not in pending:
+                continue
+            result = compare_run(
+                model,
+                run.name,
+                cases.setting_of(run),
+                run.max_new_tokens,
+                run_record,
+                tensors[run.name],
+                forms,
+                strict_applies,
+            )
+            guard.write_part(parts, "comparison", args.set, header, result)
 
 
 if __name__ == "__main__":

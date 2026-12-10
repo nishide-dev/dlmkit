@@ -235,3 +235,68 @@ def record_paths(directory: Path, name: str) -> tuple[Path, Path]:
         directory / f"{cases.NAME}.generation.{name}.json",
         directory / f"{cases.NAME}.generation-comparison.{name}.json",
     )
+
+
+# --- runs split over processes ---------------------------------------------------
+#
+# A set's runs may be recorded or compared by several processes side by side,
+# each given some of the run names. Each process writes one part per finished
+# run (a JSON file: the header that the whole record will carry, and the run)
+# into a parts directory outside the repository or ignored by git; a process
+# started again skips the runs whose parts exist. Once every run has its
+# part, ``assemble`` builds the one record of the set, refusing a missing
+# part or parts whose headers differ.
+
+
+def select_runs(name: str, requested: str | None) -> list[str]:
+    """The set's run names that ``requested`` (comma-separated; ``None`` for
+    all) names, in the set's order."""
+    names = [run.name for run in cases.case_set(name).runs]
+    if requested is None:
+        return names
+    wanted = [item for item in requested.split(",") if item]
+    unknown = sorted(set(wanted) - set(names))
+    if unknown or not wanted:
+        raise Refused(f"runs {unknown or wanted} are not runs of {name}")
+    return [run for run in names if run in wanted]
+
+
+def part_path(parts: Path, kind: str, name: str, run: str) -> Path:
+    """The part of one run: ``kind`` is ``"record"`` (the routine's side) or
+    ``"comparison"``."""
+    return parts / kind / name / f"{run}.json"
+
+
+def pending_runs(parts: Path, kind: str, name: str, runs: Sequence[str]) -> list[str]:
+    """The runs that have no part yet."""
+    return [run for run in runs if not part_path(parts, kind, name, run).is_file()]
+
+
+def write_part(
+    parts: Path, kind: str, name: str, header: Mapping[str, Any], run: Mapping[str, Any]
+) -> Path:
+    """Write one run's part whole or not at all (a temporary file, then a
+    rename)."""
+    path = part_path(parts, kind, name, run["name"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"header": header, "run": run}))
+    temporary.replace(path)
+    return path
+
+
+def assemble(parts: Path, kind: str, name: str) -> dict[str, Any]:
+    """The set's record from the parts of all its runs, in the set's order,
+    with the header they share."""
+    runs = [run.name for run in cases.case_set(name).runs]
+    missing = pending_runs(parts, kind, name, runs)
+    if missing:
+        raise Refused(f"runs without a part yet: {missing}")
+    loaded = [json.loads(part_path(parts, kind, name, run).read_text()) for run in runs]
+    header = loaded[0]["header"]
+    for run, part in zip(runs, loaded, strict=True):
+        if part["header"] != header:
+            raise Refused(f"the part of {run} was made under another header")
+        if part["run"]["name"] != run:
+            raise Refused(f"the part of {run} holds {part['run']['name']}")
+    return {**header, "runs": [part["run"] for part in loaded]}
