@@ -138,8 +138,11 @@ Planned directions:
 
 - Verifying the Nemotron-Labs-Diffusion generation routine: on `main`, the
   routine exists as a sampler (`NemotronDiffusionSampler`, with an optional
-  cache of the clean prefix), but it is not verified against the publisher's
-  outputs.
+  cache of the clean prefix). It was compared with the publisher's outputs in
+  16 runs on the CPU in float32: the behaviour (tokens and call counts)
+  matched in all 16, and the strict bitwise criterion set before the runs
+  failed in two of them (the cause has not been investigated). The comparison
+  on a GPU has not been run.
 - Exploring public building blocks for user-written structured methods,
   including how to represent two-stream states and methods without a
   diffusion time.

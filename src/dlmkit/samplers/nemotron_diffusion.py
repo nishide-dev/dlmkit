@@ -277,8 +277,11 @@ class NemotronDiffusionSampler(Sampler):
     The routine's thinking budget, ``causal_context=False`` and
     self-speculation are not included. The defaults are the routine's
     (no threshold, temperature 0); the model card calls it with
-    ``block_length=32, threshold=0.9``. The tokens have not been compared
-    with the publisher's outputs.
+    ``block_length=32, threshold=0.9``. The tokens and call counts were
+    compared with the publisher's outputs only in 16 runs of the 8B Instruct
+    weights on the CPU in float32 (docs/validation.md): they matched in all
+    16, and the strict bitwise criterion set before those runs failed in the
+    two with ``block_length=1``.
 
     The sampler has no step form (:meth:`scheduler` raises): its number of
     calls depends on the data, and the generic loop has no way to skip
