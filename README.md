@@ -152,7 +152,11 @@ Planned directions:
   independent evidence; the other 14 runs use four prompts not previously
   run
   ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
-  GPU: not run.
+  GPU: exploratory only (no criterion yet). In 11 single-row runs of 8B
+  Instruct in bfloat16 on one GPU model, behaviour matched in 7 cached and 9
+  uncached runs. One cached run was numerically explained; 3 cached and 2
+  uncached runs were unexplained. Tokens differed in one run, and no
+  teacher-forced or paired call's logits were bit for bit equal.
 - Exploring public building blocks for user-written structured methods,
   including how to represent two-stream states and methods without a
   diffusion time.

@@ -6,13 +6,13 @@ generation routine (the records in ``tests/models/ports/references``:
 the fixed cases in ``nemotron_generation_cases.py``).
 
 While a set has not been recorded and compared, its tests are skipped (the
-two CPU sets have been; the GPU sets have not; docs/validation.md). The
-records' consistency with the fixed cases (including the set's own pinned
-commit and the digest of its definition) needs no weights and runs in the
-normal suite once the records exist. The tests that need the weights are
-marked ``published_ports`` and configured as ``test_published_ports.py``.
-With the weights, the tokenizer must give every fixed prompt's ids (as the
-recording checks before it runs), and the sampler
+two CPU sets and the exploratory GPU set have been; the confirmation set has
+not; docs/validation.md). The records' consistency with the fixed cases
+(including the set's own pinned commit and the digest of its definition)
+needs no weights and runs in the normal suite once the records exist. The
+tests that need the weights are marked ``published_ports`` and configured as
+``test_published_ports.py``. With the weights, the tokenizer must give every
+fixed prompt's ids (as the recording checks before it runs), and the sampler
 is run again on each run of the set, in each form, and must give the tokens
 and ``nfe`` that the comparison recorded for the sampler; where the
 comparison classified a run as matching the routine, those are also the
@@ -25,9 +25,17 @@ mask since the records were made (strict expected failures; the records are
 kept as they are). Each test runs per run of the set. The CPU sets run in
 float32 with one thread, the GPU sets in bfloat16 on the first visible CUDA
 device; with an 8B network these runs are long.
+
+The exploratory GPU record is evidence of one comparison, not a
+deterministic regression baseline. Replaying it checks repeatability of the
+sampler's recorded run, not agreement with the publisher; a different result
+is not by itself a sampler failure. So the replay of its tokens and ``nfe``
+runs only when ``DLMKIT_REPLAY_EXPLORATORY=1`` is set; the check of its
+records against the fixed cases needs no weights and always runs.
 """
 
 import json
+import os
 from typing import Any
 
 import pytest
@@ -40,6 +48,9 @@ from tests.support.published import from_directory
 
 cases = compare.cases
 SETS = tuple(cases.SETS)
+# Sets whose records are not a regression baseline for the sampler's replay.
+EXPLORATORY = ("gpu-exploratory",)
+REPLAY_EXPLORATORY = "DLMKIT_REPLAY_EXPLORATORY"
 
 
 def _records(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -168,6 +179,11 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
     index: int,
     set_threads: None,
 ) -> None:
+    if name in EXPLORATORY and os.environ.get(REPLAY_EXPLORATORY) != "1":
+        pytest.skip(
+            f"{name} is exploratory: its replay checks repeatability, not agreement "
+            f"with the publisher (set {REPLAY_EXPLORATORY}=1 to run it)"
+        )
     record, comparison = _records(name)
     model = _model(name)
     device = next(model.parameters()).device
