@@ -6,13 +6,13 @@ generation routine (the records in ``tests/models/ports/references``:
 the fixed cases in ``nemotron_generation_cases.py``).
 
 While a set has not been recorded and compared, its tests are skipped (the
-two CPU sets have been; the GPU sets have not; docs/validation.md). The
-records' consistency with the fixed cases (including the set's own pinned
-commit and the digest of its definition) needs no weights and runs in the
-normal suite once the records exist. The tests that need the weights are
-marked ``published_ports`` and configured as ``test_published_ports.py``.
-With the weights, the tokenizer must give every fixed prompt's ids (as the
-recording checks before it runs), and the sampler
+two CPU sets and the exploratory GPU set have been; the confirmation set has
+not; docs/validation.md). The records' consistency with the fixed cases
+(including the set's own pinned commit and the digest of its definition)
+needs no weights and runs in the normal suite once the records exist. The
+tests that need the weights are marked ``published_ports`` and configured as
+``test_published_ports.py``. With the weights, the tokenizer must give every
+fixed prompt's ids (as the recording checks before it runs), and the sampler
 is run again on each run of the set, in each form, and must give the tokens
 and ``nfe`` that the comparison recorded for the sampler; where the
 comparison classified a run as matching the routine, those are also the

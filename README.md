@@ -152,7 +152,10 @@ Planned directions:
   independent evidence; the other 14 runs use four prompts not previously
   run
   ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
-  GPU: not run.
+  GPU: exploratory only (no criterion yet). In 11 single-row runs in
+  bfloat16 on one GPU, behaviour matched the routine's in 7 runs in the
+  cached form and 9 in the uncached form, one run's tokens differed, and no
+  call's logits were bit for bit equal.
 - Exploring public building blocks for user-written structured methods,
   including how to represent two-stream states and methods without a
   diffusion time.
