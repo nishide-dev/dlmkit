@@ -51,8 +51,10 @@ shift:
 - a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
   key) is given to transformers' attention as an additive bias (0 where
   allowed, the most negative value of the parameters' dtype elsewhere), as by
-  the Nemotron-Labs-Diffusion port; it needs the SDPA or eager attention.
-  The positions are ``0 .. L - 1`` unless ``position_ids`` are given;
+  the Nemotron-Labs-Diffusion port (no mask for one query position that
+  may attend to every key in every row, as there); it needs the SDPA or
+  eager attention. The positions are ``0 .. L - 1`` unless ``position_ids``
+  are given;
 - ``position_ids`` are used as given, also with a padding mask, where they
   replace the count from each row's first valid token;
 - with a transformers ``DynamicCache`` holding the keys and values of ``p``
@@ -81,6 +83,7 @@ from dlmkit.models._layers import (
     checked_position_ids,
     network_mask,
     structured_attention_bias,
+    structured_backbone_mask,
 )
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import (
@@ -226,7 +229,7 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         if structured:
             hidden = self.model(
                 input_ids=tokens,
-                attention_mask=structured_attention_bias(self, mask),
+                attention_mask=structured_backbone_mask(self, mask),
                 position_ids=positions,
             ).last_hidden_state
             return NetworkOutput(logits=self.lm_head(hidden))
@@ -288,7 +291,7 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         mask = network_mask(attention_mask, tokens.shape, past)
         positions = checked_position_ids(position_ids, tokens.shape)
         if mask is not None and mask.dim() == 4:
-            mask = structured_attention_bias(self, mask)
+            mask = structured_backbone_mask(self, mask)
         elif mask is not None and bool(mask.all()):
             mask = None
         hidden = call_backbone(

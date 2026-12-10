@@ -209,12 +209,42 @@ def structured_attention_bias(network: PreTrainedModel, allowed: Tensor) -> Tens
         ValueError: If the network's attention implementation is neither
             SDPA nor eager.
     """
+    _check_structured_attention(network)
+    dtype = input_dtype(network.get_input_embeddings())
+    bias = torch.zeros(allowed.shape, dtype=dtype, device=allowed.device)
+    return bias.masked_fill(~allowed, torch.finfo(dtype).min)
+
+
+def structured_backbone_mask(
+    network: PreTrainedModel, allowed: Tensor
+) -> Tensor | None:
+    """The ``attention_mask`` to give a transformers backbone for a
+    structured mask ``allowed`` (``[B, 1, L, p + L]``, True where the query
+    may attend to the key): ``None`` when the query has one position
+    (``L = 1``) and every row allows every key, otherwise
+    :func:`structured_attention_bias`.
+
+    In the first case the bias would be all zeros, and no mask is what
+    transformers' own decoding passes for a single query: some transformers
+    releases compute a single-position query with grouped key and value
+    heads in another arrangement when a mask is given, which rounds
+    differently. A batch in which only some rows allow every key keeps the
+    bias for every row.
+
+    Raises:
+        ValueError: If the network's attention implementation is neither
+            SDPA nor eager (also when no mask is returned).
+    """
+    if allowed.shape[-2] == 1 and bool(allowed.all()):
+        _check_structured_attention(network)
+        return None
+    return structured_attention_bias(network, allowed)
+
+
+def _check_structured_attention(network: PreTrainedModel) -> None:
     implementation = network.config._attn_implementation
     if implementation not in ("sdpa", "eager"):
         raise ValueError(
             f"a structured attention_mask needs the sdpa or eager attention; "
             f"the network uses {implementation!r}"
         )
-    dtype = input_dtype(network.get_input_embeddings())
-    bias = torch.zeros(allowed.shape, dtype=dtype, device=allowed.device)
-    return bias.masked_fill(~allowed, torch.finfo(dtype).min)
