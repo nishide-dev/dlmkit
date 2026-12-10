@@ -60,10 +60,12 @@ pin and its result (a fail of the strict criterion, in its two runs with
 ``block_length = 1``) are kept as they are and are never run again. Since
 then the port passes a cached call of one position, which may attend to
 every key, to attention without a mask. ``cpu-2`` is defined after that
-change and before any run of it, under the same procedure and the same
-strict criterion as ``cpu``.
+change and before any run of the set under the fixed procedure, under the
+same procedure and the same strict criterion as ``cpu``. Two of its runs
+had already been replayed in development with the changed port (see
+``replayed`` below); none of the others has been run in any form.
 
-Purpose: to test, on cases fixed before any run with the changed port,
+Purpose: to test, on cases fixed before any fixed-procedure run of the set,
 whether the strict criterion is met, in particular at block length 1, and
 that nothing else regressed (the behavioural classes, reported separately,
 over every primary setting of the first set).
@@ -101,12 +103,18 @@ Choices, and why:
 The required cases (``REQUIRED_CPU_2``) are expected to arise as in the
 first set; one that does not arise is reported as not run.
 
-How the result will be reported (``CPU_2_REPORTING``), fixed before any run:
-"CPU, second set: pass" only if every paired call of every run of the set,
-the secondary run and the two replayed runs included, is bit for bit equal
-in the cached form; otherwise "CPU, second set: fail". The behavioural
-classes are reported separately and do not decide it. The first set's
-"fail" stays in the report beside it, whatever this set gives.
+How the result will be reported (``CPU_2_REPORTING``), fixed before any
+fixed-procedure run of the set: "CPU, second set: pass" only if, for every
+run of the set (the secondary run and the two replayed runs included), in
+the cached form, the sampler's calls pair with the routine's throughout (at
+least one pair, no divergence, and no unmatched call other than the
+routine-only calls expected by design) and every paired call has the whole
+logits tensor equal bit for bit (the comparison's ``strict.passed``);
+otherwise "CPU, second set: fail", a divergence or an unexpected unmatched
+call included. The behavioural classes are reported separately and do not
+decide it. A required case that does not arise naturally is reported as not
+run. The first set's "fail" stays in the report beside it, whatever this
+set gives.
 """
 
 from dataclasses import dataclass, field
@@ -428,7 +436,8 @@ SETS = {
         strict=True,
     ),
     # Defined after the port's change for one-position cached calls, before
-    # any run with it (see the module's docstring): the same device, dtype,
+    # any fixed-procedure run of the set (two runs had been replayed in
+    # development; see the module's docstring): the same device, dtype,
     # threads, new tokens and strict criterion as ``cpu``.
     "cpu-2": CaseSet(
         device="cpu",
@@ -444,7 +453,7 @@ SETS = {
             + _runs("spider", ("seed1_t05",), 64)
         ),
         note="second CPU set: defined after the port's change for "
-        "one-position cached calls, before any run with it",
+        "one-position cached calls, before any fixed-procedure run of the set",
         required=REQUIRED_CPU_2,
         strict=True,
         replayed={"capital-seed1-64": _REPLAYED, "colors-seed1-64": _REPLAYED},
@@ -493,14 +502,20 @@ CPU_STRICT_CRITERION = (
     "are compared teacher-forced and reported apart. Reported separately from "
     "the behavioural classification."
 )
-# How the second CPU set's result is reported, fixed before any run of it.
+# How the second CPU set's result is reported, fixed before any
+# fixed-procedure run of it.
 CPU_2_REPORTING = (
-    "CPU, second set: pass, only if every paired call of every run of the set "
-    "(the secondary run and the two replayed runs included) has the whole "
-    "logits tensor equal bit for bit in the cached form; otherwise CPU, second "
-    "set: fail. The behavioural classes are reported separately and do not "
-    "decide it. The first CPU set's fail stays in the report beside it, "
-    "whatever the second set gives."
+    "CPU, second set: pass, only if, for every run of the set (the secondary "
+    "run and the two replayed runs included), in the cached form, the "
+    "sampler's calls pair with the routine's throughout (at least one pair, no "
+    "divergence, and no unmatched call other than the routine-only calls "
+    "expected by design) and every paired call has the whole logits tensor "
+    "equal bit for bit (the comparison's strict.passed); otherwise CPU, second "
+    "set: fail, a divergence or an unexpected unmatched call included. The "
+    "behavioural classes are reported separately and do not decide it. A "
+    "required case that does not arise naturally is reported as not run. The "
+    "first CPU set's fail stays in the report beside it, whatever the second "
+    "set gives."
 )
 # Fixed after the exploratory GPU run, before the confirmation run.
 GPU_CONFIRMATION_CRITERION: str | None = None

@@ -204,7 +204,8 @@ def test_the_second_cpu_set_has_the_size_and_conventions_of_the_first() -> None:
     for setting in {cases.SETTINGS[run.setting] for run in SECOND.runs}:
         if setting.primary:
             assert setting.seed is None
-    assert "pass" in cases.CPU_2_REPORTING and "fail" in cases.CPU_2_REPORTING
+    for phrase in ("pass", "fail", "divergence", "unmatched", "not run"):
+        assert phrase in cases.CPU_2_REPORTING
 
 
 def test_the_pinned_commits_are_unset_or_full_hashes() -> None:
