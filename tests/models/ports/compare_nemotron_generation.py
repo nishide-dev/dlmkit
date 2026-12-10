@@ -859,10 +859,19 @@ def teacher_forced(
 
 
 def call_statistics(
-    publisher: Tensor, dlmkit: Tensor, call: Call, threshold: float | None, mask: int
+    publisher: Tensor,
+    dlmkit: Tensor,
+    call: Call,
+    threshold: float | None,
+    mask: int,
+    device: torch.device | str = "cpu",
 ) -> dict[str, Any]:
     """Whole-tensor agreement of one call's logits ``[1, n, V]`` and the
-    margins of its decisions (on the routine's logits)."""
+    margins of its decisions (on the routine's logits). The logit
+    differences are taken on the tensors as stored; the confidences behind
+    the decisions are computed on ``device``, where the decisions are made,
+    in the logits' dtype, and the threshold margin is measured against the
+    threshold in that dtype, as the comparison that decides is made."""
     stats: dict[str, Any] = {
         "kind": call.kind,
         "start": call.start,
@@ -873,19 +882,21 @@ def call_statistics(
     }
     a, b = publisher[0].double(), dlmkit[0].double()
     stats["max_abs_logit_difference"] = float((a - b).abs().max())
-    candidate = publisher[0].argmax(-1, keepdim=True)
-    confidence_publisher = publisher[0].softmax(-1).gather(-1, candidate)[:, 0]
-    confidence_dlmkit = dlmkit[0].softmax(-1).gather(-1, candidate)[:, 0]
+    on_device_publisher = publisher[0].to(device)
+    on_device_dlmkit = dlmkit[0].to(device)
+    candidate = on_device_publisher.argmax(-1, keepdim=True)
+    confidence_publisher = on_device_publisher.softmax(-1).gather(-1, candidate)[:, 0]
+    confidence_dlmkit = on_device_dlmkit.softmax(-1).gather(-1, candidate)[:, 0]
     stats["max_abs_confidence_difference"] = float(
         (confidence_publisher.double() - confidence_dlmkit.double()).abs().max()
     )
     if call.kind == "block":
-        rows = torch.tensor(call.tokens[call.start :]) == mask
+        rows = torch.tensor(call.tokens[call.start :], device=device) == mask
     else:
-        rows = torch.zeros(publisher.shape[1], dtype=torch.bool)
+        rows = torch.zeros(publisher.shape[1], dtype=torch.bool, device=device)
         rows[-1] = True
     if bool(rows.any()):
-        top = publisher[0][rows].double().topk(2, dim=-1).values
+        top = on_device_publisher[rows].double().topk(2, dim=-1).values
         stats["argmax_margin"] = float((top[:, 0] - top[:, 1]).min())
         if call.kind == "block":
             confidences = (
@@ -894,7 +905,10 @@ def call_statistics(
             if len(confidences) > 1:
                 stats["rank_margin"] = float((confidences[:-1] - confidences[1:]).min())
             if threshold is not None:
-                stats["threshold_margin"] = float((confidences - threshold).abs().min())
+                in_dtype = torch.tensor(
+                    threshold, dtype=confidence_publisher.dtype, device=device
+                ).double()
+                stats["threshold_margin"] = float((confidences - in_dtype).abs().min())
     return stats
 
 
@@ -1229,7 +1243,7 @@ def compare_run(
         )
         statistics = [
             call_statistics(
-                tensors[i], forced[i], pub_calls[i], setting.threshold, mask
+                tensors[i], forced[i], pub_calls[i], setting.threshold, mask, device
             )
             for i in range(len(pub_calls))
         ]

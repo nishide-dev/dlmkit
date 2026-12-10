@@ -531,13 +531,31 @@ DEVELOPMENT_PROMPTS = {
         ),
     ),
 }
-DEVELOPMENT_SETTINGS = {"dev4": Setting(block_length=4, threshold=None)}
+DEVELOPMENT_SETTINGS = {
+    "dev4": Setting(block_length=4, threshold=None),
+    "dev4_th": Setting(block_length=4, threshold=0.9),
+    "dev4_t05": Setting(block_length=4, threshold=None, temperature=0.5, seed=0),
+}
 DEVELOPMENT_SETS = {
     "smoke": CaseSet(
         device="cpu",
         dtype="float32",
         threads=4,
         runs=(Run("hello", "dev4", 8),),
+        note="development only: not a fixed case, not a validation result",
+    ),
+    # The GPU sets' device and dtype: checks that both scripts run there end
+    # to end (a count, a threshold, and a positive temperature with its
+    # generator on the device) before a GPU set is pinned.
+    "smoke-gpu": CaseSet(
+        device="cuda",
+        dtype="bfloat16",
+        threads=None,
+        runs=(
+            Run("hello", "dev4", 8),
+            Run("hello", "dev4_th", 8),
+            Run("hello", "dev4_t05", 8),
+        ),
         note="development only: not a fixed case, not a validation result",
     ),
 }

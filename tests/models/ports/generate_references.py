@@ -40,6 +40,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 import platform
 import re
 from pathlib import Path
@@ -208,6 +209,9 @@ def environment(device: str) -> dict[str, Any]:
         "threads": torch.get_num_threads(),
         "cpu_capability": torch.backends.cpu.get_cpu_capability(),
         "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
+        # As set in the process's environment (None when unset): it decides
+        # whether cuBLAS may choose its workspace, and so its kernels, freely.
+        "cublas_workspace_config": os.environ.get("CUBLAS_WORKSPACE_CONFIG"),
     }
     if device == "cuda":
         settings.update(

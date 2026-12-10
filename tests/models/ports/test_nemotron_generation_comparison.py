@@ -84,6 +84,33 @@ def test_development_cases_are_not_fixed_cases() -> None:
     assert all(not cases.is_fixed(name) for name in cases.DEVELOPMENT_SETS)
 
 
+def test_a_development_set_runs_the_gpu_conditions_end_to_end() -> None:
+    # The GPU sets' device and dtype, on development cases only: a check that
+    # the tooling runs there, never a validation result.
+    smoke = cases.case_set("smoke-gpu")
+    gpu = cases.SETS["gpu-exploratory"]
+    assert (smoke.device, smoke.dtype, smoke.threads) == (
+        gpu.device,
+        gpu.dtype,
+        gpu.threads,
+    )
+    assert not cases.is_fixed("smoke-gpu")
+    assert not compare.strict_applies(smoke)
+    names = [run.name for run in smoke.runs]
+    assert len(names) == len(set(names))
+    assert guard.select_runs("smoke-gpu", None) == names
+    settings = [cases.setting_of(run) for run in smoke.runs]
+    # A threshold, a count and a positive temperature: each path the fixed
+    # GPU sets take, the generator on the device included.
+    assert any(s.threshold is not None for s in settings)
+    assert any(s.threshold is None and s.primary for s in settings)
+    assert any(not s.primary and s.seed is not None for s in settings)
+    for run, setting in zip(smoke.runs, settings, strict=True):
+        assert run.prompt in cases.DEVELOPMENT_PROMPTS
+        assert run.max_new_tokens % setting.block_length == 0
+        assert (setting.seed is None) == setting.primary
+
+
 def test_the_strict_criterion_applies_to_the_cpu_sets_only() -> None:
     applies = [
         name
@@ -723,6 +750,109 @@ def test_the_explanation_records_the_difference_and_the_margins() -> None:
     assert record["margins"]["publisher"] == pytest.approx(1e-4, rel=1e-2)
     assert record["margins"]["dlmkit"] == pytest.approx(1e-4, rel=1e-2)
     assert record["max_abs_difference"] == pytest.approx(2e-4, rel=1e-2)
+
+
+# --- per-call statistics ------------------------------------------------------------
+
+STATISTICS_MASK = 7
+
+
+def _block_call(length: int, masked: int) -> Call:
+    """A block call over positions 3 to 3 + length, the last ``masked`` of
+    them masked."""
+    tokens = (1, 1, 1) + (5,) * (length - masked) + (STATISTICS_MASK,) * masked
+    return Call("block", tokens, 3)
+
+
+def _previous_statistics(
+    publisher: Tensor, dlmkit: Tensor, call: Call, threshold: float | None
+) -> dict[str, Any]:
+    """The decision statistics as they were computed for the recorded CPU
+    sets: on the stored tensors, the threshold margin against the threshold
+    as a Python float."""
+    out: dict[str, Any] = {}
+    candidate = publisher[0].argmax(-1, keepdim=True)
+    confidence_publisher = publisher[0].softmax(-1).gather(-1, candidate)[:, 0]
+    confidence_dlmkit = dlmkit[0].softmax(-1).gather(-1, candidate)[:, 0]
+    out["max_abs_confidence_difference"] = float(
+        (confidence_publisher.double() - confidence_dlmkit.double()).abs().max()
+    )
+    rows = torch.tensor(call.tokens[call.start :]) == STATISTICS_MASK
+    top = publisher[0][rows].double().topk(2, dim=-1).values
+    out["argmax_margin"] = float((top[:, 0] - top[:, 1]).min())
+    confidences = confidence_publisher[rows].double().sort(descending=True).values
+    out["rank_margin"] = float((confidences[:-1] - confidences[1:]).min())
+    if threshold is not None:
+        out["threshold_margin"] = float((confidences - threshold).abs().min())
+    return out
+
+
+def test_float32_statistics_on_the_cpu_are_those_of_the_recorded_sets() -> None:
+    # Everything but the threshold margin is computed as before, bit for
+    # bit; the threshold margin is now measured against the threshold in
+    # the confidences' dtype, as the comparison that decides is made, which
+    # moves it by at most the float32 rounding of the threshold.
+    g = torch.Generator().manual_seed(0)
+    call = _block_call(6, 4)
+    publisher = torch.randn(1, 6, 50, generator=g) * 3
+    dlmkit = publisher + 1e-5 * torch.randn(1, 6, 50, generator=g)
+    for threshold in (None, 0.9, 0.3):
+        found = compare.call_statistics(
+            publisher, dlmkit, call, threshold, STATISTICS_MASK
+        )
+        before = _previous_statistics(publisher, dlmkit, call, threshold)
+        for key in ("max_abs_confidence_difference", "argmax_margin", "rank_margin"):
+            assert found[key] == before[key], key
+        if threshold is None:
+            assert "threshold_margin" not in found
+        else:
+            rounding = abs(float(torch.tensor(threshold)) - threshold)
+            assert abs(found["threshold_margin"] - before["threshold_margin"]) <= (
+                rounding
+            )
+
+
+def test_the_threshold_margin_is_measured_in_the_logits_dtype() -> None:
+    # A bfloat16 confidence of 0.8984375 is the bfloat16 value of 0.9, so the
+    # comparison that decides keeps it (it is not below the threshold); its
+    # margin is 0, not the 0.0015625 a comparison in double reports.
+    call = _block_call(2, 2)
+    logits = torch.zeros(1, 2, 2, dtype=torch.bfloat16)
+    logits[0, :, 0] = 2.171875
+    logits[0, 1, 0] = 4.0
+    confidence = logits[0].softmax(-1)[:, 0]
+    assert float(confidence[0]) == 0.8984375
+    assert not bool(confidence[0] < 0.9)
+    found = compare.call_statistics(logits, logits, call, 0.9, STATISTICS_MASK)
+    assert found["threshold_margin"] == 0.0
+    assert found["max_abs_confidence_difference"] == 0.0
+
+
+def test_the_decision_statistics_run_on_the_given_device() -> None:
+    # The stored tensors are on the CPU; the confidences behind a decision
+    # are computed where the decision is made. On the CPU the result is the
+    # same as without a device.
+    g = torch.Generator().manual_seed(1)
+    call = _block_call(4, 3)
+    publisher = torch.randn(1, 4, 30, generator=g).to(torch.bfloat16)
+    dlmkit = publisher.clone()
+    dlmkit[0, 1, 2] += 0.125
+    default = compare.call_statistics(publisher, dlmkit, call, 0.5, STATISTICS_MASK)
+    on_cpu = compare.call_statistics(
+        publisher, dlmkit, call, 0.5, STATISTICS_MASK, device="cpu"
+    )
+    assert default == on_cpu
+
+
+def test_the_environment_records_the_cublas_workspace_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.models.ports.generate_references import environment
+
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    assert environment("cpu")["cublas_workspace_config"] is None
+    monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    assert environment("cpu")["cublas_workspace_config"] == ":4096:8"
 
 
 # --- end to end on a small random port ------------------------------------------
