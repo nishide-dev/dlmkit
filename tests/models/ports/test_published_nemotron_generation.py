@@ -6,21 +6,23 @@ generation routine (the records in ``tests/models/ports/references``:
 the fixed cases in ``nemotron_generation_cases.py``).
 
 While a set has not been recorded and compared, its tests are skipped (the
-CPU set has been; the GPU sets have not; docs/validation.md). The records'
-consistency with the fixed cases (including the set's own pinned commit and
-the digest of its definition) needs no weights and runs in the normal suite
-once the records exist. The tests that need the weights are marked
-``published_ports`` and configured as ``test_published_ports.py``. With the
-weights, the sampler is run again on each run of the set, in each form, and
-must give the tokens and ``nfe`` that the comparison recorded for the
-sampler; where the comparison classified a run as matching the routine,
-those are also the routine's (its output, and its ``nfe`` corrected as the
-comparison corrects it). On the CPU set, the cached form's teacher-forced
-calls must hash as recorded, and as many of them must equal the routine's
-bit for bit as the comparison found, except in the two runs with
+first CPU set has been; the second CPU set and the GPU sets have not;
+docs/validation.md). The records' consistency with the fixed cases
+(including the set's own pinned commit and the digest of its definition)
+needs no weights and runs in the normal suite once the records exist. The
+tests that need the weights are marked ``published_ports`` and configured as
+``test_published_ports.py``. With the weights, the tokenizer must give every
+fixed prompt's ids (as the recording checks before it runs), and the sampler
+is run again on each run of the set, in each form, and must give the tokens
+and ``nfe`` that the comparison recorded for the sampler; where the
+comparison classified a run as matching the routine, those are also the
+routine's (its output, and its ``nfe`` corrected as the comparison corrects
+it). On the CPU sets, the cached form's teacher-forced calls must hash as
+recorded, and as many of them must equal the routine's bit for bit as the
+comparison found, except, in the first CPU set, the two runs with
 ``block_length = 1``, whose one-position calls the port has made without a
 mask since the records were made (strict expected failures; the records are
-kept as they are). Each test runs per run of the set. The CPU set runs in
+kept as they are). Each test runs per run of the set. The CPU sets run in
 float32 with one thread, the GPU sets in bfloat16 on the first visible CUDA
 device; with an 8B network these runs are long.
 """
@@ -30,6 +32,7 @@ from typing import Any
 
 import pytest
 import torch
+from transformers import PreTrainedTokenizerFast
 
 from tests.models.ports import compare_nemotron_generation as compare
 from tests.models.ports.test_published_ports import REFERENCES, _weights
@@ -91,6 +94,23 @@ def test_the_records_are_of_the_fixed_cases(name: str) -> None:
         assert tuple(recorded["input_ids"]) == cases.PROMPTS[run.prompt].input_ids
 
 
+@pytest.mark.published_ports
+def test_the_tokenizer_gives_the_fixed_prompt_ids() -> None:
+    # The class the published tokenizer_config.json names, read directly,
+    # and the chat template as the recording applies it (no model is run).
+    tokenizer = PreTrainedTokenizerFast.from_pretrained(_weights(cases.NAME))
+    prompts = {**cases.PROMPTS, **cases.DEVELOPMENT_PROMPTS}
+    found = {}
+    for name, prompt in prompts.items():
+        text = tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt.question}],
+            add_generation_prompt=True,
+            tokenize=False,
+        )
+        found[name] = tuple(tokenizer(text, add_special_tokens=False)["input_ids"])
+    assert found == {name: prompt.input_ids for name, prompt in prompts.items()}
+
+
 _MODELS: dict[str, Any] = {}
 
 
@@ -122,18 +142,19 @@ def set_threads(request: pytest.FixtureRequest) -> Any:
         torch.set_num_threads(threads)
 
 
-def _runs(names: tuple[str, ...], expected_to_fail: dict[str, str] | None = None):
-    """``(name, index)`` for every run of the sets, with the run's name as
-    the test id; the runs in ``expected_to_fail`` are strict expected
-    failures, with the reason given there."""
+def _runs(
+    names: tuple[str, ...], expected_to_fail: dict[tuple[str, str], str] | None = None
+):
+    """``(name, index)`` for every run of the sets, with the set's and the
+    run's names as the test id; the runs in ``expected_to_fail``, by set and
+    run name, are strict expected failures, with the reason given there."""
     params = []
     for name in names:
         for index, run in enumerate(cases.SETS[name].runs):
             marks = []
-            if expected_to_fail and run.name in expected_to_fail:
-                marks = [
-                    pytest.mark.xfail(strict=True, reason=expected_to_fail[run.name])
-                ]
+            reason = (expected_to_fail or {}).get((name, run.name))
+            if reason is not None:
+                marks = [pytest.mark.xfail(strict=True, reason=reason)]
             params.append(
                 pytest.param(name, index, id=f"{name}-{run.name}", marks=marks)
             )
@@ -182,27 +203,30 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
     assert not failures, "\n".join(failures)
 
 
-# The two CPU runs with block_length = 1. Every call after the prompt in
-# them is a one-position causal call over the cache, which the port now
-# makes without an attention mask (the call transformers' own decoding
-# makes); under the transformers release of the records that rounds
-# differently from the all-zero bias it passed when they were recorded, so
-# the logits no longer equal the recorded ones. The records are kept as the
-# evidence of the comparison as it was made.
+# The two runs of the first CPU set with block_length = 1 (the second CPU
+# set has runs of the same names, to be recorded after the change and not
+# expected to fail). Every call after the prompt in them is a one-position
+# causal call over the cache, which the port now makes without an attention
+# mask (the call transformers' own decoding makes); under the transformers
+# release of the records that rounds differently from the all-zero bias it
+# passed when they were recorded, so the logits no longer equal the
+# recorded ones. The records are kept as the evidence of the comparison as
+# it was made.
 _UNMASKED_SINGLE_QUERY = (
     "the port now makes this run's one-position calls without a mask, so its "
     "logits no longer equal the ones recorded before that change; the record "
     "is kept as the evidence of the recorded comparison"
 )
 CHANGED_SINCE_RECORDED = {
-    "capital-seed1-64": _UNMASKED_SINGLE_QUERY,
-    "colors-seed1-64": _UNMASKED_SINGLE_QUERY,
+    ("cpu", "capital-seed1-64"): _UNMASKED_SINGLE_QUERY,
+    ("cpu", "colors-seed1-64"): _UNMASKED_SINGLE_QUERY,
 }
 
 
 @pytest.mark.published_ports
 @pytest.mark.parametrize(
-    ("name", "index"), _runs(("cpu",), expected_to_fail=CHANGED_SINCE_RECORDED)
+    ("name", "index"),
+    _runs(("cpu", "cpu-2"), expected_to_fail=CHANGED_SINCE_RECORDED),
 )
 def test_the_cached_teacher_forced_calls_hash_as_compared(
     name: str, index: int, set_threads: None
