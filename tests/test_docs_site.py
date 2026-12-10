@@ -257,3 +257,21 @@ def test_redirects_lead_to_existing_pages_and_anchors() -> None:
         elif anchor and anchor not in _anchors(DOCS / page):
             broken[source] = f"{page} has no heading with the anchor {anchor}"
     assert not broken, broken
+
+
+def test_the_repository_link_shows_the_github_mark() -> None:
+    # The icon is one of the theme's bundled icons, named by its path under
+    # the theme's .icons directory; the theme's default is the generic git
+    # icon.
+    assert _config()["theme"]["icon"]["repo"] == "fontawesome/brands/github"
+
+
+def test_the_header_has_no_rule_of_its_own() -> None:
+    # The theme already draws a hairline under the header (a box shadow in
+    # the divider colour); a border of the site's own on the header stacked
+    # with it into a line twice as thick.
+    css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if ".md-header" in [s.strip() for s in selectors.split(",")]:
+            assert "border" not in body, body
