@@ -15,7 +15,23 @@ its code::
         tests/models/ports/generate_nemotron_generation_references.py cpu \\
         --weights <directory of the published files> \\
         --tensors outputs/nemotron-generation/tensors \\
-        --output tests/models/ports/references
+        --parts outputs/nemotron-generation/parts \\
+        --output tests/models/ports/references [--runs <name>,<name>]
+
+A set's runs may be split over several processes side by side, each given
+some run names with ``--runs`` (each process keeps the set's own threads).
+Each finished run is published as a part under ``--parts`` (outside the
+repository or ignored by git, as the tensors), and its tensors under a file
+name of their own; neither is ever replaced (a second process given the same
+run is refused). Every existing part is checked against the current set
+(its pin and digest, the run's fixed inputs and settings, the pinned
+versions, weights and code, the set's threads) before a process started
+again skips its run, and again when the same command with ``--assemble`` (no
+model is loaded) writes the set's one record to ``--output``; a part that
+does not fit, a missing part or an unexpected file is refused. This guards
+against mistakes, not against deliberate re-recording: recording a run again
+after deleting its part is not prevented by the tooling and is ruled out by
+procedure (each fixed run is recorded once; a part is never deleted).
 
 What the script checks, and refuses to run without: isolated interpreter
 mode (``python -I``); ``HF_HUB_OFFLINE=1`` and ``TRANSFORMERS_OFFLINE=1``; no
@@ -63,8 +79,8 @@ import importlib.metadata
 import importlib.util
 import json
 import os
-import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -239,14 +255,27 @@ def main() -> None:
     parser.add_argument("set", choices=[*cases.SETS, *cases.DEVELOPMENT_SETS])
     parser.add_argument("--weights", type=Path, required=True)
     parser.add_argument("--tensors", type=Path, required=True)
+    parser.add_argument("--parts", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--runs", help="comma-separated run names of the set (default: all)"
+    )
+    parser.add_argument(
+        "--assemble",
+        action="store_true",
+        help="build the set's record from the parts of all its runs",
+    )
     args = parser.parse_args()
     case_set = cases.case_set(args.set)
+    fixed = cases.is_fixed(args.set)
     try:
-        check_environment()
+        if not args.assemble:
+            check_environment()
         tensor_root = guard.check_tensor_path(args.tensors)
+        parts = guard.check_tensor_path(args.parts)
         digest = None
-        if cases.is_fixed(args.set):
+        out, _ = guard.record_paths(args.output, args.set)
+        if fixed:
             guard.check_pinned(cases.pinned_commit(args.set), args.set)
             guard.check_confirmation_order(
                 args.set,
@@ -254,9 +283,24 @@ def main() -> None:
                 guard.record_paths(args.output, "gpu-exploratory"),
             )
             digest = guard.set_digest(args.set)
-            existing, _ = guard.record_paths(args.output, args.set)
-            if existing.is_file():
-                guard.check_digest(json.loads(existing.read_text()), args.set)
+            if out.is_file():
+                guard.check_digest(json.loads(out.read_text()), args.set)
+        if args.assemble:
+            record = guard.assemble(parts, "record", args.set)
+            if fixed:
+                guard.check_digest(record, args.set)
+            if record["dlmkit_commit"] != (
+                cases.pinned_commit(args.set) if fixed else None
+            ):
+                raise guard.Refused("the parts were not made at the set's pin")
+            guard.write_json(out, record)
+            print("wrote", out)
+            return
+        selected = guard.select_runs(args.set, args.runs)
+        pending = guard.pending_runs(parts, "record", args.set, selected)
+        if not pending:
+            print("every selected run has its part")
+            return
         files = check_files(args.weights)
     except guard.Refused as refused:
         raise SystemExit(f"refused: {refused}") from None
@@ -279,11 +323,29 @@ def main() -> None:
     assert model.config._attn_implementation == cases.ATTENTION_IMPLEMENTATION
     assert model.mask_token_id == cases.MASK_TOKEN_ID
 
+    header = {
+        "model": cases.NAME,
+        "repository": cases.REPOSITORY,
+        "revision": cases.REVISION,
+        "routine": cases.ROUTINE,
+        "set": args.set,
+        "fixed": fixed,
+        "set_digest": digest,
+        "dlmkit_commit": cases.pinned_commit(args.set) if fixed else None,
+        "device": case_set.device,
+        "dtype": case_set.dtype,
+        "attention_implementation": model.config._attn_implementation,
+        "training": model.training,
+        "environment": environment(case_set.device),
+        **files,
+        "eos_token_id": cases.EOS_TOKEN_ID,
+    }
     observer = Observer(model)
     tensors = tensor_root / args.set
     tensors.mkdir(parents=True, exist_ok=True)
-    runs = []
     for run in case_set.runs:
+        if run.name not in pending:
+            continue
         setting = cases.setting_of(run)
         prompt = torch.tensor([cases.prompt_of(run).input_ids], device=case_set.device)
         observer.reset()
@@ -298,54 +360,29 @@ def main() -> None:
             eos_token_id=cases.EOS_TOKEN_ID,
         )
         check_calls(observer.calls)
-        path = tensors / f"{run.name}.safetensors"
-        save_file(observer.tensors, str(path))
-        output_ids = output[0].tolist()
-        runs.append(
-            {
-                "name": run.name,
-                "prompt": run.prompt,
-                "setting": run.setting,
-                "setting_values": dataclasses.asdict(setting),
-                "max_new_tokens": run.max_new_tokens,
-                "input_ids": list(cases.prompt_of(run).input_ids),
-                "output_ids": output_ids,
-                "nfe": int(nfe),
-                "text": tokenizer.decode(output_ids[prompt.shape[1] :]),
-                "tensors": path.name,
-                "calls": observer.calls,
-            }
+        # A name of its own for each attempt: a published tensor file is
+        # never replaced, whatever another process does with the same run.
+        path = guard.publish_new(
+            tensors / f"{run.name}.{uuid.uuid4().hex[:12]}.safetensors",
+            lambda temporary: save_file(observer.tensors, str(temporary)),
         )
+        output_ids = output[0].tolist()
+        record_run = {
+            "name": run.name,
+            "prompt": run.prompt,
+            "setting": run.setting,
+            "setting_values": dataclasses.asdict(setting),
+            "max_new_tokens": run.max_new_tokens,
+            "input_ids": list(cases.prompt_of(run).input_ids),
+            "output_ids": output_ids,
+            "nfe": int(nfe),
+            "text": tokenizer.decode(output_ids[prompt.shape[1] :]),
+            "tensors": path.name,
+            "calls": observer.calls,
+        }
+        guard.write_part(parts, "record", args.set, header, record_run)
         print(run.name, "nfe", int(nfe), "calls", len(observer.calls), flush=True)
     observer.remove()
-
-    record = {
-        "model": cases.NAME,
-        "repository": cases.REPOSITORY,
-        "revision": cases.REVISION,
-        "routine": cases.ROUTINE,
-        "set": args.set,
-        "fixed": cases.is_fixed(args.set),
-        "set_digest": digest,
-        "dlmkit_commit": (
-            cases.pinned_commit(args.set) if cases.is_fixed(args.set) else None
-        ),
-        "device": case_set.device,
-        "dtype": case_set.dtype,
-        "attention_implementation": model.config._attn_implementation,
-        "training": model.training,
-        "environment": environment(case_set.device),
-        **files,
-        "eos_token_id": cases.EOS_TOKEN_ID,
-        "runs": runs,
-    }
-    args.output.mkdir(parents=True, exist_ok=True)
-    out = args.output / f"{cases.NAME}.generation.{args.set}.json"
-    text = json.dumps(record, indent=1)
-    # Innermost lists of numbers on one line each, to keep the file short.
-    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
-    out.write_text(text + "\n")
-    print("wrote", out)
 
 
 if __name__ == "__main__":

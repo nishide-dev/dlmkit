@@ -11,9 +11,12 @@ import ast
 import dataclasses
 import hashlib
 import json
+import os
 import platform
+import re
 import subprocess
-from collections.abc import Mapping, Sequence
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -235,3 +238,241 @@ def record_paths(directory: Path, name: str) -> tuple[Path, Path]:
         directory / f"{cases.NAME}.generation.{name}.json",
         directory / f"{cases.NAME}.generation-comparison.{name}.json",
     )
+
+
+# --- runs split over processes ---------------------------------------------------
+#
+# A set's runs may be recorded or compared by several processes side by side,
+# each given some of the run names. Each process publishes one part per
+# finished run (a JSON file: the header that the whole record will carry,
+# and the run) into a parts directory outside the repository or ignored by
+# git. A part is published only if none exists for that run (never
+# replaced), and every part is checked against the current fixed set before
+# a process skips its run and when the set's record is assembled from the
+# parts. This guards against mistakes (stale parts, overlapping processes,
+# a wrong environment); re-recording a run after deleting its part is not
+# prevented here and is ruled out by procedure: each fixed run is recorded
+# once, and a part is never deleted.
+
+INCOMPLETE = ".incomplete"
+# The forms a fixed set's comparison covers, both of them.
+FORMS = ["cached", "uncached"]
+KINDS = ("record", "comparison")
+
+
+def digest_of(value: Any) -> str:
+    """The SHA-256 of a JSON value in a canonical form."""
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def write_json(path: Path, record: Mapping[str, Any]) -> None:
+    """A record as the repository keeps it: indented JSON with the innermost
+    lists of numbers on one line each, to keep the file short."""
+    text = json.dumps(record, indent=1)
+    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + "\n")
+
+
+def select_runs(name: str, requested: str | None) -> list[str]:
+    """The set's run names that ``requested`` (comma-separated; ``None`` for
+    all) names, in the set's order."""
+    names = [run.name for run in cases.case_set(name).runs]
+    if requested is None:
+        return names
+    wanted = [item for item in requested.split(",") if item]
+    unknown = sorted(set(wanted) - set(names))
+    if unknown or not wanted:
+        raise Refused(f"runs {unknown or wanted} are not runs of {name}")
+    return [run for run in names if run in wanted]
+
+
+def part_path(parts: Path, kind: str, name: str, run: str) -> Path:
+    """The part of one run: ``kind`` is ``"record"`` (the routine's side) or
+    ``"comparison"``."""
+    return parts / kind / name / f"{run}.json"
+
+
+def publish_new(path: Path, write: Callable[[Path], object]) -> Path:
+    """Write a file under a temporary name of its own, then publish it at
+    ``path`` only if nothing is there (a hard link, which never replaces);
+    the temporary name is removed in any case. A writer that stops before
+    the link leaves no file at ``path``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=INCOMPLETE
+    )
+    os.close(handle)
+    temporary = Path(name)
+    try:
+        write(temporary)
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            raise Refused(f"{path} exists already; it is never replaced") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
+def write_part(
+    parts: Path,
+    kind: str,
+    name: str,
+    header: Mapping[str, Any],
+    run: Mapping[str, Any],
+) -> Path:
+    """Publish one run's part; refused if the run has a part already."""
+    path = part_path(parts, kind, name, run["name"])
+    part = {"kind": kind, "header": header, "run": run}
+    return publish_new(path, lambda temporary: temporary.write_text(json.dumps(part)))
+
+
+def check_run_inputs(name: str, recorded: Mapping[str, Any]) -> None:
+    """A recorded run of the routine is the set's run of that name with its
+    fixed inputs and settings (prompt ids, new tokens, block length,
+    threshold, temperature, seed)."""
+    runs = {run.name: run for run in cases.case_set(name).runs}
+    run = runs.get(recorded.get("name", ""))
+    if run is None:
+        raise Refused(f"{recorded.get('name')} is not a run of {name}")
+    expected = {
+        "prompt": run.prompt,
+        "setting": run.setting,
+        "setting_values": dataclasses.asdict(cases.setting_of(run)),
+        "max_new_tokens": run.max_new_tokens,
+        "input_ids": list(cases.prompt_of(run).input_ids),
+    }
+    if {key: recorded.get(key) for key in expected} != expected:
+        raise Refused(f"{run.name}: the inputs are not the cases'")
+
+
+def check_part(
+    part: Mapping[str, Any],
+    kind: str,
+    name: str,
+    run: str,
+    publisher: Mapping[str, Any] | None = None,
+) -> None:
+    """A part is of the current set as defined and pinned now, made in the
+    pinned environment with the set's threads and the pinned weights, for
+    the run it is named after; a comparison's part was computed against
+    ``publisher``, the routine's record as it is now."""
+    case_set = cases.case_set(name)
+    fixed = cases.is_fixed(name)
+    pin = cases.pinned_commit(name) if fixed else None
+    header, found = part.get("header", {}), part.get("run", {})
+    problems = []
+
+    def expect(label: str, value: Any, wanted: Any) -> None:
+        if value != wanted:
+            problems.append(f"{label} {value!r}, expected {wanted!r}")
+
+    expect("kind", part.get("kind"), kind)
+    expect("run", found.get("name"), run)
+    expect("set", header.get("set"), name)
+    expect("revision", header.get("revision"), cases.REVISION)
+    expect("set digest", header.get("set_digest"), set_digest(name) if fixed else None)
+    expect("device", header.get("device"), case_set.device)
+    expect("dtype", header.get("dtype"), case_set.dtype)
+    expect("weights", header.get("weights_sha256"), cases.WEIGHTS_SHA256)
+    expect(
+        "attention",
+        header.get("attention_implementation"),
+        cases.ATTENTION_IMPLEMENTATION,
+    )
+    environment = header.get("environment", {})
+    if case_set.threads is not None:
+        expect("threads", environment.get("threads"), case_set.threads)
+    pinned_versions = (
+        cases.PUBLISHER_ENVIRONMENT if kind == "record" else cases.DLMKIT_ENVIRONMENT
+    )
+    try:
+        check_versions(
+            {package: str(environment.get(package)) for package in pinned_versions},
+            pinned_versions,
+        )
+    except Refused as refused:
+        problems.append(str(refused))
+    if kind == "record":
+        expect("pin", header.get("dlmkit_commit"), pin)
+        expect("code", header.get("code_md5"), cases.CODE_MD5)
+        expect("EOS", header.get("eos_token_id"), cases.EOS_TOKEN_ID)
+        try:
+            check_run_inputs(name, found)
+        except Refused as refused:
+            problems.append(str(refused))
+    else:
+        expect("pin", header.get("pinned_commit"), pin)
+        if fixed:
+            expect("forms", header.get("forms"), FORMS)
+        if publisher is None:
+            problems.append("no routine's record to check the part against")
+        else:
+            expect(
+                "routine's record",
+                header.get("publisher_record_sha256"),
+                digest_of(publisher),
+            )
+            entries = {entry["name"]: entry for entry in publisher.get("runs", [])}
+            expect(
+                "routine's run",
+                found.get("publisher_run_sha256"),
+                digest_of(entries[run]) if run in entries else None,
+            )
+    if problems:
+        raise Refused(f"the {kind} part of {run} does not fit: " + "; ".join(problems))
+
+
+def _check_directory(parts: Path, kind: str, name: str) -> None:
+    """Nothing in the set's parts directory but parts of its runs (and the
+    temporary files of writers that stopped)."""
+    directory = parts / kind / name
+    if not directory.is_dir():
+        return
+    expected = {f"{run.name}.json" for run in cases.case_set(name).runs}
+    unexpected = sorted(
+        path.name
+        for path in directory.iterdir()
+        if path.name not in expected and not path.name.endswith(INCOMPLETE)
+    )
+    if unexpected:
+        raise Refused(f"unexpected files among the parts of {name}: {unexpected}")
+
+
+def pending_runs(
+    parts: Path,
+    kind: str,
+    name: str,
+    runs: Sequence[str],
+    publisher: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """The runs that have no part yet; every existing part of them is
+    checked first (``check_part``)."""
+    _check_directory(parts, kind, name)
+    pending = []
+    for run in runs:
+        path = part_path(parts, kind, name, run)
+        if path.is_file():
+            check_part(json.loads(path.read_text()), kind, name, run, publisher)
+        else:
+            pending.append(run)
+    return pending
+
+
+def assemble(
+    parts: Path, kind: str, name: str, publisher: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The set's record from the parts of all its runs, each checked
+    (``check_part``), in the set's order, with the header they share."""
+    runs = [run.name for run in cases.case_set(name).runs]
+    missing = pending_runs(parts, kind, name, runs, publisher)
+    if missing:
+        raise Refused(f"runs without a part yet: {missing}")
+    loaded = [json.loads(part_path(parts, kind, name, run).read_text()) for run in runs]
+    header = loaded[0]["header"]
+    for run, part in zip(runs, loaded, strict=True):
+        if part["header"] != header:
+            raise Refused(f"the part of {run} was made under another header")
+    return {**header, "runs": [part["run"] for part in loaded]}

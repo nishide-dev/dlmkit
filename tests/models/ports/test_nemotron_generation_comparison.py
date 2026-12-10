@@ -13,6 +13,7 @@ decisions, classification), not any agreement with the publisher.
 
 import dataclasses
 import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -1152,3 +1153,259 @@ def test_each_permitted_name_is_assigned_once_at_module_level(
     _commit(root, "assign again")
     with pytest.raises(guard.Refused, match="exactly once"):
         _check(root, pinned)
+
+
+# --- runs split over processes -----------------------------------------------------
+
+
+def test_a_subset_of_runs_is_selected_in_the_sets_order() -> None:
+    names = [run.name for run in cases.SETS["cpu"].runs]
+    assert guard.select_runs("cpu", None) == names
+    assert guard.select_runs("cpu", f"{names[3]},{names[0]}") == [names[0], names[3]]
+    for requested in ("not-a-run", f"{names[0]},not-a-run", ","):
+        with pytest.raises(guard.Refused, match="not runs of cpu"):
+            guard.select_runs("cpu", requested)
+
+
+def _environment(pinned: dict[str, str], threads: int | None) -> dict[str, Any]:
+    return {
+        "python": pinned["python"] + ".17",
+        "torch": pinned["torch"] + "+cu132",
+        "transformers": pinned["transformers"],
+        "threads": threads,
+    }
+
+
+def _common(name: str) -> dict[str, Any]:
+    case_set = cases.SETS[name]
+    return {
+        "set": name,
+        "revision": cases.REVISION,
+        "set_digest": guard.set_digest(name),
+        "device": case_set.device,
+        "dtype": case_set.dtype,
+        "weights_sha256": dict(cases.WEIGHTS_SHA256),
+        "attention_implementation": cases.ATTENTION_IMPLEMENTATION,
+    }
+
+
+def _record_header(name: str = "cpu") -> dict[str, Any]:
+    return {
+        **_common(name),
+        "dlmkit_commit": cases.pinned_commit(name),
+        "code_md5": dict(cases.CODE_MD5),
+        "eos_token_id": cases.EOS_TOKEN_ID,
+        "environment": _environment(
+            cases.PUBLISHER_ENVIRONMENT, cases.SETS[name].threads
+        ),
+    }
+
+
+def _record_run(run: Any) -> dict[str, Any]:
+    return {
+        "name": run.name,
+        "prompt": run.prompt,
+        "setting": run.setting,
+        "setting_values": dataclasses.asdict(cases.setting_of(run)),
+        "max_new_tokens": run.max_new_tokens,
+        "input_ids": list(cases.prompt_of(run).input_ids),
+        "output_ids": [1, 2],
+    }
+
+
+def _write_records(
+    parts: Path, runs: list[Any], header: dict[str, Any] | None = None
+) -> None:
+    for run in runs:
+        guard.write_part(
+            parts, "record", "cpu", header or _record_header(), _record_run(run)
+        )
+
+
+RUNS = list(cases.SETS["cpu"].runs)
+NAMES = [run.name for run in RUNS]
+
+
+def test_finished_runs_are_skipped_and_the_parts_assemble(tmp_path: Path) -> None:
+    assert guard.pending_runs(tmp_path, "record", "cpu", NAMES) == NAMES
+    # Two processes, each with some runs, in any order.
+    _write_records(tmp_path, RUNS[::2][::-1])
+    assert guard.pending_runs(tmp_path, "record", "cpu", NAMES) == NAMES[1::2]
+    with pytest.raises(guard.Refused, match="without a part"):
+        guard.assemble(tmp_path, "record", "cpu")
+    _write_records(tmp_path, RUNS[1::2])
+    assert guard.pending_runs(tmp_path, "record", "cpu", NAMES) == []
+    assert not list(tmp_path.rglob("*" + guard.INCOMPLETE))
+    record = guard.assemble(tmp_path, "record", "cpu")
+    assert [run["name"] for run in record["runs"]] == NAMES
+    assert {key: record[key] for key in _record_header()} == _record_header()
+    # The comparison's parts are kept apart from the record's.
+    assert guard.pending_runs(tmp_path, "comparison", "cpu", NAMES) == NAMES
+
+
+def test_a_published_part_is_never_replaced(tmp_path: Path) -> None:
+    _write_records(tmp_path, RUNS[:1])
+    path = guard.part_path(tmp_path, "record", "cpu", NAMES[0])
+    first = path.read_text()
+    second = {**_record_run(RUNS[0]), "output_ids": [9, 9]}
+    with pytest.raises(guard.Refused, match="never replaced"):
+        guard.write_part(tmp_path, "record", "cpu", _record_header(), second)
+    assert path.read_text() == first
+    assert not list(tmp_path.rglob("*" + guard.INCOMPLETE))
+    # The same for any published file, a tensor file included.
+    tensor = tmp_path / "tensors" / "run.abc.safetensors"
+    guard.publish_new(tensor, lambda temporary: temporary.write_bytes(b"first"))
+    with pytest.raises(guard.Refused, match="never replaced"):
+        guard.publish_new(tensor, lambda temporary: temporary.write_bytes(b"second"))
+    assert tensor.read_bytes() == b"first"
+
+
+def test_an_interrupted_writer_publishes_nothing(tmp_path: Path) -> None:
+    path = guard.part_path(tmp_path, "record", "cpu", NAMES[0])
+
+    def interrupted(temporary: Path) -> None:
+        temporary.write_text("{")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        guard.publish_new(path, interrupted)
+    assert not path.exists()
+    assert not list(tmp_path.rglob("*" + guard.INCOMPLETE))
+    # A temporary file that a killed writer left is not a part.
+    (path.parent / f".{path.name}.x{guard.INCOMPLETE}").write_text("{")
+    assert guard.pending_runs(tmp_path, "record", "cpu", NAMES) == NAMES
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "threads",
+        "torch",
+        "python",
+        "weights",
+        "code",
+        "inputs",
+        "pin",
+        "digest",
+        "kind",
+    ],
+)
+def test_uniformly_wrong_parts_are_refused_on_resume_and_assembly(
+    tmp_path: Path, change: str
+) -> None:
+    header = _record_header()
+    runs = [_record_run(run) for run in RUNS]
+    if change == "threads":
+        header["environment"]["threads"] = 4
+    elif change == "torch":
+        header["environment"]["torch"] = "2.14.0"
+    elif change == "python":
+        header["environment"]["python"] = "3.12.1"
+    elif change == "weights":
+        header["weights_sha256"] = {"model.safetensors": "0" * 64}
+    elif change == "code":
+        header["code_md5"] = {**header["code_md5"], "modeling_ministral.py": "0"}
+    elif change == "inputs":
+        for run in runs:
+            run["input_ids"] = run["input_ids"][:-1]
+    elif change == "pin":
+        header["dlmkit_commit"] = "0" * 40
+    elif change == "digest":
+        header["set_digest"] = "0" * 64
+    for run in runs:
+        guard.write_part(tmp_path, "record", "cpu", header, run)
+    if change == "kind":
+        for path in (tmp_path / "record" / "cpu").iterdir():
+            part = json.loads(path.read_text())
+            path.write_text(json.dumps({**part, "kind": "comparison"}))
+    with pytest.raises(guard.Refused, match="does not fit"):
+        guard.pending_runs(tmp_path, "record", "cpu", NAMES)
+    with pytest.raises(guard.Refused, match="does not fit"):
+        guard.assemble(tmp_path, "record", "cpu")
+
+
+def test_unexpected_files_among_the_parts_are_refused(tmp_path: Path) -> None:
+    _write_records(tmp_path, RUNS)
+    guard.assemble(tmp_path, "record", "cpu")
+    (tmp_path / "record" / "cpu" / "notes.txt").write_text("x")
+    with pytest.raises(guard.Refused, match="unexpected files"):
+        guard.assemble(tmp_path, "record", "cpu")
+    with pytest.raises(guard.Refused, match="unexpected files"):
+        guard.pending_runs(tmp_path, "record", "cpu", NAMES)
+
+
+def _comparison_header(publisher: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **_common("cpu"),
+        "pinned_commit": cases.pinned_commit("cpu"),
+        "environment": _environment(cases.DLMKIT_ENVIRONMENT, 1),
+        "forms": ["cached", "uncached"],
+        "publisher_record_sha256": guard.digest_of(publisher),
+    }
+
+
+def _write_comparisons(parts: Path, publisher: dict[str, Any], runs: list[Any]) -> None:
+    entries = {entry["name"]: entry for entry in publisher["runs"]}
+    for run in runs:
+        guard.write_part(
+            parts,
+            "comparison",
+            "cpu",
+            _comparison_header(publisher),
+            {
+                "name": run.name,
+                "forms": {},
+                "publisher_run_sha256": guard.digest_of(entries[run.name]),
+            },
+        )
+
+
+def test_comparison_parts_are_bound_to_the_routines_record(tmp_path: Path) -> None:
+    publisher = {**_record_header(), "runs": [_record_run(run) for run in RUNS]}
+    _write_comparisons(tmp_path, publisher, RUNS)
+    assembled = guard.assemble(tmp_path, "comparison", "cpu", publisher)
+    assert assembled["forms"] == ["cached", "uncached"]
+    other = json.loads(json.dumps(publisher))
+    other["runs"][3]["output_ids"] = [7]
+    for check in (
+        lambda: guard.assemble(tmp_path, "comparison", "cpu", other),
+        lambda: guard.pending_runs(tmp_path, "comparison", "cpu", NAMES, other),
+        lambda: guard.assemble(tmp_path, "comparison", "cpu"),
+    ):
+        with pytest.raises(guard.Refused, match="does not fit"):
+            check()
+
+
+def test_one_process_and_several_give_the_same_file(tmp_path: Path) -> None:
+    one, several = tmp_path / "one", tmp_path / "several"
+    _write_records(one, RUNS)
+    _write_records(several, RUNS[5:])
+    _write_records(several, RUNS[:5][::-1])
+    files = []
+    for parts in (one, several):
+        out = parts / "record.json"
+        guard.write_json(out, guard.assemble(parts, "record", "cpu"))
+        files.append(out.read_bytes())
+    assert files[0] == files[1]
+
+
+def test_a_fixed_comparison_needs_both_forms(tmp_path: Path) -> None:
+    publisher = {**_record_header(), "runs": [_record_run(run) for run in RUNS]}
+    entries = {entry["name"]: entry for entry in publisher["runs"]}
+    header = {**_comparison_header(publisher), "forms": ["cached"]}
+    for run in RUNS:
+        guard.write_part(
+            tmp_path,
+            "comparison",
+            "cpu",
+            header,
+            {
+                "name": run.name,
+                "forms": {},
+                "publisher_run_sha256": guard.digest_of(entries[run.name]),
+            },
+        )
+    with pytest.raises(guard.Refused, match="forms"):
+        guard.pending_runs(tmp_path, "comparison", "cpu", NAMES, publisher)
+    with pytest.raises(guard.Refused, match="forms"):
+        guard.assemble(tmp_path, "comparison", "cpu", publisher)
