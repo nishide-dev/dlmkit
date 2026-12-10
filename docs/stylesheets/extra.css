@@ -218,10 +218,11 @@ body {
   border-radius: var(--dlm-radius);
 }
 
-/* Header and footer: the page background, set off by a rule. */
+/* Header and footer: the page background, set off by a rule. The rule under
+   the header is the theme's own (a box shadow in the divider colour, which
+   is --dlm-rule here); a border on top of it would double its thickness. */
 .md-header {
   background-color: var(--dlm-bg);
-  border-bottom: 1px solid var(--dlm-rule);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
