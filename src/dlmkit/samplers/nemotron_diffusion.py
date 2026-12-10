@@ -277,8 +277,12 @@ class NemotronDiffusionSampler(Sampler):
     The routine's thinking budget, ``causal_context=False`` and
     self-speculation are not included. The defaults are the routine's
     (no threshold, temperature 0); the model card calls it with
-    ``block_length=32, threshold=0.9``. The tokens have not been compared
-    with the publisher's outputs.
+    ``block_length=32, threshold=0.9``. On a fixed set of 16 single-row CPU
+    runs in float32, the tokens and corrected call counts matched the
+    routine's in both forms; the strict bitwise criterion on the cached
+    form was not met with ``block_length=1``, a difference traced to
+    rounding between the transformers releases of the two sides
+    (``docs/validation.md``).
 
     The sampler has no step form (:meth:`scheduler` raises): its number of
     calls depends on the data, and the generic loop has no way to skip

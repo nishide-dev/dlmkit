@@ -141,8 +141,11 @@ Planned directions:
   cache of the clean prefix). CPU: fail. In 16 single-row runs of the 8B
   Instruct checkpoint on CPU in float32, tokens and corrected call counts
   matched the publisher's outputs in both sampler forms. The strict bitwise
-  criterion set before the runs failed in two runs; the cause has not been
-  investigated. GPU: not run.
+  criterion set before the runs failed in two runs; the failure was traced
+  afterwards to a rounding difference between the two transformers releases
+  used, and the recorded result is unchanged
+  ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
+  GPU: not run.
 - Exploring public building blocks for user-written structured methods,
   including how to represent two-stream states and methods without a
   diffusion time.
