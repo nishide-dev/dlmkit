@@ -147,7 +147,10 @@ Planned directions:
   Second set, fixed after the port was changed to pass a cached call of one
   position that may attend to every key without a mask: pass. Every paired
   call of the cached form was bit for bit equal to the routine's, and tokens
-  and corrected call counts matched in both sampler forms
+  and corrected call counts matched in both sampler forms. Two of the 16 runs
+  had been replayed in development before the set was fixed and are not
+  independent evidence; the other 14 runs use four prompts not previously
+  run
   ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
   GPU: not run.
 - Exploring public building blocks for user-written structured methods,
