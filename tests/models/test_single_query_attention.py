@@ -19,17 +19,23 @@ from torch import Tensor
 from transformers import DynamicCache, PreTrainedModel
 from transformers.modeling_utils import AttentionInterface
 
+from dlmkit.models import DreamModel, NemotronDiffusionModel
 from dlmkit.models._layers import structured_attention_bias, structured_backbone_mask
 from dlmkit.models._prefix_cache import backbone_cache_keyword
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache_ports import (
+    ATTENTION,
     DTYPES,
     PORTS,
+    Network,
     _close,
+    _dream_config,
     _log_probs,
     _model,
+    _nemotron_config,
     _network,
     _network_of,
+    _ready,
     _tokens,
 )
 
@@ -264,3 +270,97 @@ def test_the_networks_have_grouped_key_and_value_heads() -> None:
         config = _network_of(_model(port)).config
         groups = config.num_attention_heads // (config.num_key_value_heads or 0)
         assert groups > 1
+
+
+# --- a sliding window keeps the bias ---------------------------------------------
+
+WINDOW = 2
+
+
+def _sliding_network(port: str, attention: str) -> Network:
+    """A network whose backbone builds a sliding-window mask of its own when
+    it is given no mask (Ministral 3's ``sliding_window``; Qwen2's sliding
+    layers, here every layer)."""
+    if port == "nemotron":
+        nemotron = _nemotron_config()
+        nemotron.sliding_window = WINDOW
+        network: Network = NemotronDiffusionModel(nemotron)
+    else:
+        dream = _dream_config()
+        dream.use_sliding_window = True
+        dream.sliding_window = WINDOW
+        dream.layer_types = ["sliding_attention"] * dream.num_hidden_layers
+        network = DreamModel(dream)
+    _ready(network, attention, torch.float64, seed=0)
+    return network
+
+
+@pytest.mark.parametrize("attention", ATTENTION)
+@pytest.mark.parametrize("port", PORTS)
+def test_a_sliding_window_keeps_the_bias_of_a_single_query_that_allows_every_key(
+    port: str, attention: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Given no mask, the backbone would build its own sliding-window mask and
+    hide the keys outside the window; the explicit bias lets the query attend
+    to every key, as the structure says. So the port keeps the bias, and its
+    output is that of the backbone called with the explicit bias."""
+    network = _sliding_network(port, attention)
+    allowed = _allowed(2, 1, 7)
+    assert structured_backbone_mask(network, allowed) is not None
+    ids = _tokens(2, 7, seed=15)
+    keyword = backbone_cache_keyword(network.model)
+    position = torch.tensor([[6]])
+    with torch.no_grad():
+        caches = [_prefilled(network, ids, 6) for _ in range(3)]
+        explicit = network.lm_head(
+            network.model(
+                input_ids=ids[:, 6:],
+                attention_mask=structured_attention_bias(network, allowed),
+                position_ids=position,
+                **{keyword: caches[0]},
+            ).last_hidden_state
+        )
+        windowed = network.lm_head(
+            network.model(
+                input_ids=ids[:, 6:], position_ids=position, **{keyword: caches[1]}
+            ).last_hidden_state
+        )
+        masks = _Masks(monkeypatch)
+        actual = network(
+            input_ids=ids[:, 6:],
+            attention_mask=allowed,
+            position_ids=position,
+            cache=caches[2],
+        ).logits
+    # The window matters for this call: without a mask the output changes.
+    assert float((windowed - explicit).abs().max()) > 1e-3
+    assert torch.equal(actual, explicit)
+    if attention == "sdpa":
+        recorded = masks.take()
+        assert len(recorded) == 2
+        assert all(mask is not None for mask in recorded)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"sliding_window": WINDOW},
+        {"layer_types": ["full_attention", "sliding_attention"]},
+        {"attention_chunk_size": WINDOW},
+    ],
+    ids=["sliding_window", "layer_types", "attention_chunk_size"],
+)
+@pytest.mark.parametrize("port", PORTS)
+def test_any_setting_that_restricts_attention_without_a_mask_keeps_the_bias(
+    port: str, setting: dict[str, Any]
+) -> None:
+    """When in doubt the bias is kept: a configuration under which the
+    backbone, given no mask, could restrict attention by itself."""
+    network = _network(port)
+    allowed = _allowed(2, 1, 7)
+    assert structured_backbone_mask(network, allowed) is None
+    for name, value in setting.items():
+        setattr(network.config, name, value)
+    mask = structured_backbone_mask(network, allowed)
+    assert mask is not None
+    assert torch.equal(mask, structured_attention_bias(network, allowed))

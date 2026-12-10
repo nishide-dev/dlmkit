@@ -15,7 +15,8 @@ transformers' ``Ministral3ForCausalLM``):
   ``0 .. L - 1`` unless ``position_ids`` are given; it needs the SDPA or
   eager attention. A structure of one query position that allows every key
   in every row is given as no mask, the call transformers' own decoding
-  makes (``structured_backbone_mask``). A causal prefix
+  makes, unless a sliding window is configured, under which no mask would
+  hide the keys outside the window (``structured_backbone_mask``). A causal prefix
   followed by a block that attends to every position is what the
   publishers' block decoding computes with a cache of the prefix;
 - ``position_ids`` from the caller are used as given;

@@ -52,7 +52,8 @@ shift:
   key) is given to transformers' attention as an additive bias (0 where
   allowed, the most negative value of the parameters' dtype elsewhere), as by
   the Nemotron-Labs-Diffusion port (no mask for one query position that
-  may attend to every key in every row, as there); it needs the SDPA or
+  may attend to every key in every row, as there, unless sliding-window
+  layers are configured); it needs the SDPA or
   eager attention. The positions are ``0 .. L - 1`` unless ``position_ids``
   are given;
 - ``position_ids`` are used as given, also with a padding mask, where they

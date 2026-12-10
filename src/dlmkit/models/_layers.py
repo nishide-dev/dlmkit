@@ -231,14 +231,36 @@ def structured_backbone_mask(
     differently. A batch in which only some rows allow every key keeps the
     bias for every row.
 
+    The bias is also kept whenever the backbone could build a restrictive
+    mask of its own from no mask: under a sliding window (``sliding_window``
+    set, or a layer type other than full attention), which would hide the
+    keys outside the window, and under chunked attention.
+
     Raises:
         ValueError: If the network's attention implementation is neither
             SDPA nor eager (also when no mask is returned).
     """
-    if allowed.shape[-2] == 1 and bool(allowed.all()):
+    if (
+        allowed.shape[-2] == 1
+        and _full_attention_without_a_mask(network)
+        and bool(allowed.all())
+    ):
         _check_structured_attention(network)
         return None
     return structured_attention_bias(network, allowed)
+
+
+def _full_attention_without_a_mask(network: PreTrainedModel) -> bool:
+    """Whether the network's configuration leaves every key to every query
+    when its backbone is given no mask: no sliding window, no layer of
+    another type than full attention, no chunked attention."""
+    config = network.config
+    if getattr(config, "sliding_window", None) is not None:
+        return False
+    if getattr(config, "attention_chunk_size", None) is not None:
+        return False
+    layer_types = getattr(config, "layer_types", None) or ()
+    return all(kind == "full_attention" for kind in layer_types)
 
 
 def _check_structured_attention(network: PreTrainedModel) -> None:
