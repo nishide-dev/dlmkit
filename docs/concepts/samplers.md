@@ -30,7 +30,7 @@ The return value is named `tokens` rather than `sequences` (after transformers' 
 
 ## Built-in samplers
 
-The samplers' formulas call pure functions of `dlmkit.functional`, and the samplers own only the loops. Two reproduce the generation routines of published models (["Generation"](../models/llada-and-dream.md#generation)), and one, since 0.2.0, is the block-diffusion sampler (["Block diffusion (BD3-LMs)"](block-diffusion.md)). One more (unreleased), `NemotronDiffusionSampler`, follows the generation routine of Nemotron-Labs-Diffusion's publisher as that routine was read and described; its outputs have not been compared with the publisher's (["Generation" in "Nemotron-Labs-Diffusion"](../models/nemotron-labs-diffusion.md#generation)).
+The samplers' formulas call pure functions of `dlmkit.functional`, and the samplers own only the loops. Two reproduce the generation routines of published models (["Generation"](../models/llada-and-dream.md#generation)), and one, since 0.2.0, is the block-diffusion sampler (["Block diffusion (BD3-LMs)"](block-diffusion.md)). One more (unreleased), `NemotronDiffusionSampler`, follows the generation routine of Nemotron-Labs-Diffusion's publisher. The fixed CPU comparison failed its strict bitwise criterion; behaviour matched in both forms for the 16 recorded runs of one checkpoint in float32. GPU: not run (["Generation" in "Nemotron-Labs-Diffusion"](../models/nemotron-labs-diffusion.md#generation)).
 
 | Sampler | Registered name | Process | Prediction | Options |
 |---|---|---|---|---|
