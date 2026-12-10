@@ -17,9 +17,12 @@ sampler; where the comparison classified a run as matching the routine,
 those are also the routine's (its output, and its ``nfe`` corrected as the
 comparison corrects it). On the CPU set, the cached form's teacher-forced
 calls must hash as recorded, and as many of them must equal the routine's
-bit for bit as the comparison found. The CPU set runs in float32 with one
-thread, the GPU sets in bfloat16 on the first visible CUDA device; with an
-8B network these runs are long.
+bit for bit as the comparison found, except in the two runs with
+``block_length = 1``, whose one-position calls the port has made without a
+mask since the records were made (strict expected failures; the records are
+kept as they are). Each test runs per run of the set. The CPU set runs in
+float32 with one thread, the GPU sets in bfloat16 on the first visible CUDA
+device; with an 8B network these runs are long.
 """
 
 import json
@@ -88,13 +91,23 @@ def test_the_records_are_of_the_fixed_cases(name: str) -> None:
         assert tuple(recorded["input_ids"]) == cases.PROMPTS[run.prompt].input_ids
 
 
+_MODELS: dict[str, Any] = {}
+
+
 def _model(name: str) -> Any:
-    weights = _weights(cases.NAME)
-    case_set = cases.SETS[name]
-    if case_set.device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("no CUDA device")
-    dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16}[case_set.dtype]
-    return from_directory(cases.NAME, weights, dtype=dtype).to(case_set.device)
+    """The set's model, loaded once per module (a test runs per run of the
+    set, and the network has 8B parameters)."""
+    if name not in _MODELS:
+        weights = _weights(cases.NAME)
+        case_set = cases.SETS[name]
+        if case_set.device == "cuda" and not torch.cuda.is_available():
+            pytest.skip("no CUDA device")
+        dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16}[case_set.dtype]
+        _MODELS.clear()
+        _MODELS[name] = from_directory(cases.NAME, weights, dtype=dtype).to(
+            case_set.device
+        )
+    return _MODELS[name]
 
 
 @pytest.fixture
@@ -109,79 +122,118 @@ def set_threads(request: pytest.FixtureRequest) -> Any:
         torch.set_num_threads(threads)
 
 
+def _runs(names: tuple[str, ...], expected_to_fail: dict[str, str] | None = None):
+    """``(name, index)`` for every run of the sets, with the run's name as
+    the test id; the runs in ``expected_to_fail`` are strict expected
+    failures, with the reason given there."""
+    params = []
+    for name in names:
+        for index, run in enumerate(cases.SETS[name].runs):
+            marks = []
+            if expected_to_fail and run.name in expected_to_fail:
+                marks = [
+                    pytest.mark.xfail(strict=True, reason=expected_to_fail[run.name])
+                ]
+            params.append(
+                pytest.param(name, index, id=f"{name}-{run.name}", marks=marks)
+            )
+    return params
+
+
 @pytest.mark.published_ports
-@pytest.mark.parametrize("name", SETS)
+@pytest.mark.parametrize(("name", "index"), _runs(SETS))
 def test_the_sampler_gives_the_compared_tokens_and_nfe(
     name: str,
+    index: int,
     set_threads: None,
 ) -> None:
     record, comparison = _records(name)
     model = _model(name)
     device = next(model.parameters()).device
+    run = cases.SETS[name].runs[index]
+    recorded, compared = record["runs"][index], comparison["runs"][index]
+    assert recorded["name"] == compared["name"] == run.name
     failures = []
     with torch.no_grad():
-        for run, recorded, compared in zip(
-            cases.SETS[name].runs, record["runs"], comparison["runs"], strict=True
-        ):
-            setting = cases.SETTINGS[run.setting]
-            prompt = torch.tensor([recorded["input_ids"]], device=device)
-            for form, found in compared["forms"].items():
-                output, _, _ = compare.run_sampler(
-                    model, prompt, run.max_new_tokens, setting, form == "cached"
+        setting = cases.SETTINGS[run.setting]
+        prompt = torch.tensor([recorded["input_ids"]], device=device)
+        for form, found in compared["forms"].items():
+            output, _, _ = compare.run_sampler(
+                model, prompt, run.max_new_tokens, setting, form == "cached"
+            )
+            assert output.lengths is not None
+            tokens = output.tokens[0, : int(output.lengths[0])].tolist()
+            if (tokens, int(output.nfe)) != (
+                found["dlmkit_tokens"],
+                found["dlmkit_nfe"],
+            ):
+                failures.append(f"{run.name} {form}: not the compared run")
+            behaviour = found["behaviour"]
+            if behaviour["classification"] == "match" and (
+                tokens
+                != compare.cut_at_eos(
+                    recorded["output_ids"],
+                    len(recorded["input_ids"]),
+                    cases.EOS_TOKEN_ID,
                 )
-                assert output.lengths is not None
-                tokens = output.tokens[0, : int(output.lengths[0])].tolist()
-                if (tokens, int(output.nfe)) != (
-                    found["dlmkit_tokens"],
-                    found["dlmkit_nfe"],
-                ):
-                    failures.append(f"{run.name} {form}: not the compared run")
-                behaviour = found["behaviour"]
-                if behaviour["classification"] == "match" and (
-                    tokens
-                    != compare.cut_at_eos(
-                        recorded["output_ids"],
-                        len(recorded["input_ids"]),
-                        cases.EOS_TOKEN_ID,
-                    )
-                    or int(output.nfe) != behaviour["nfe_correspondence"]["expected"]
-                ):
-                    failures.append(f"{run.name} {form}: not the routine's run")
+                or int(output.nfe) != behaviour["nfe_correspondence"]["expected"]
+            ):
+                failures.append(f"{run.name} {form}: not the routine's run")
     assert not failures, "\n".join(failures)
 
 
+# The two CPU runs with block_length = 1. Every call after the prompt in
+# them is a one-position causal call over the cache, which the port now
+# makes without an attention mask (the call transformers' own decoding
+# makes); under the transformers release of the records that rounds
+# differently from the all-zero bias it passed when they were recorded, so
+# the logits no longer equal the recorded ones. The records are kept as the
+# evidence of the comparison as it was made.
+_UNMASKED_SINGLE_QUERY = (
+    "the port now makes this run's one-position calls without a mask, so its "
+    "logits no longer equal the ones recorded before that change; the record "
+    "is kept as the evidence of the recorded comparison"
+)
+CHANGED_SINCE_RECORDED = {
+    "capital-seed1-64": _UNMASKED_SINGLE_QUERY,
+    "colors-seed1-64": _UNMASKED_SINGLE_QUERY,
+}
+
+
 @pytest.mark.published_ports
-@pytest.mark.parametrize("name", ["cpu"])
+@pytest.mark.parametrize(
+    ("name", "index"), _runs(("cpu",), expected_to_fail=CHANGED_SINCE_RECORDED)
+)
 def test_the_cached_teacher_forced_calls_hash_as_compared(
-    name: str, set_threads: None
+    name: str, index: int, set_threads: None
 ) -> None:
     record, comparison = _records(name)
     model = _model(name)
+    run = cases.SETS[name].runs[index]
+    recorded, compared = record["runs"][index], comparison["runs"][index]
+    assert recorded["name"] == compared["name"] == run.name
     failures = []
     with torch.no_grad():
-        for run, recorded, compared in zip(
-            cases.SETS[name].runs, record["runs"], comparison["runs"], strict=True
-        ):
-            calls = compare.publisher_calls(recorded)
-            forced = compare.teacher_forced(
-                model,
-                calls,
-                len(recorded["input_ids"]),
-                run.max_new_tokens,
-                cases.SETTINGS[run.setting].block_length,
-                True,
-            )
-            statistics = compared["forms"]["cached"]["teacher_forced"]
-            hashes = [compare.sha256(logits) for logits in forced]
-            if hashes != [call["dlmkit_sha256"] for call in statistics["per_call"]]:
-                failures.append(f"{run.name}: not the compared logits")
-            equal = sum(
-                found == call["logits"]["sha256"]
-                for found, call in zip(hashes, recorded["calls"], strict=True)
-            )
-            if equal != statistics["bitwise_equal"]:
-                failures.append(
-                    f"{run.name}: {equal} calls equal to the routine's, "
-                    f"{statistics['bitwise_equal']} compared"
-                )
+        calls = compare.publisher_calls(recorded)
+        forced = compare.teacher_forced(
+            model,
+            calls,
+            len(recorded["input_ids"]),
+            run.max_new_tokens,
+            cases.SETTINGS[run.setting].block_length,
+            True,
+        )
+    statistics = compared["forms"]["cached"]["teacher_forced"]
+    hashes = [compare.sha256(logits) for logits in forced]
+    if hashes != [call["dlmkit_sha256"] for call in statistics["per_call"]]:
+        failures.append(f"{run.name}: not the compared logits")
+    equal = sum(
+        found == call["logits"]["sha256"]
+        for found, call in zip(hashes, recorded["calls"], strict=True)
+    )
+    if equal != statistics["bitwise_equal"]:
+        failures.append(
+            f"{run.name}: {equal} of {len(hashes)} calls equal to the routine's, "
+            f"{statistics['bitwise_equal']} compared"
+        )
     assert not failures, "\n".join(failures)
