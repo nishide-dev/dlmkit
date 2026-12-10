@@ -20,12 +20,18 @@ its code::
 
 A set's runs may be split over several processes side by side, each given
 some run names with ``--runs`` (each process keeps the set's own threads).
-Each finished run is written as a part under ``--parts`` (outside the
-repository or ignored by git, as the tensors); a process started again skips
-the runs whose parts exist. Once every run has its part, the same command
-with ``--assemble`` (no model is loaded) writes the set's one record to
-``--output``, refusing a missing part or parts made under different headers
-(environment, pin, digest).
+Each finished run is published as a part under ``--parts`` (outside the
+repository or ignored by git, as the tensors), and its tensors under a file
+name of their own; neither is ever replaced (a second process given the same
+run is refused). Every existing part is checked against the current set
+(its pin and digest, the run's fixed inputs and settings, the pinned
+versions, weights and code, the set's threads) before a process started
+again skips its run, and again when the same command with ``--assemble`` (no
+model is loaded) writes the set's one record to ``--output``; a part that
+does not fit, a missing part or an unexpected file is refused. This guards
+against mistakes, not against deliberate re-recording: recording a run again
+after deleting its part is not prevented by the tooling and is ruled out by
+procedure (each fixed run is recorded once; a part is never deleted).
 
 What the script checks, and refuses to run without: isolated interpreter
 mode (``python -I``); ``HF_HUB_OFFLINE=1`` and ``TRANSFORMERS_OFFLINE=1``; no
@@ -73,8 +79,8 @@ import importlib.metadata
 import importlib.util
 import json
 import os
-import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -244,15 +250,6 @@ def check_calls(calls: list[dict[str, Any]]) -> None:
             history += call["input_ids"]
 
 
-def write_record(path: Path, record: dict[str, Any]) -> None:
-    """The record as JSON, the innermost lists of numbers on one line each
-    to keep the file short."""
-    text = json.dumps(record, indent=1)
-    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text + "\n")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("set", choices=[*cases.SETS, *cases.DEVELOPMENT_SETS])
@@ -296,7 +293,7 @@ def main() -> None:
                 cases.pinned_commit(args.set) if fixed else None
             ):
                 raise guard.Refused("the parts were not made at the set's pin")
-            write_record(out, record)
+            guard.write_json(out, record)
             print("wrote", out)
             return
         selected = guard.select_runs(args.set, args.runs)
@@ -363,8 +360,12 @@ def main() -> None:
             eos_token_id=cases.EOS_TOKEN_ID,
         )
         check_calls(observer.calls)
-        path = tensors / f"{run.name}.safetensors"
-        save_file(observer.tensors, str(path))
+        # A name of its own for each attempt: a published tensor file is
+        # never replaced, whatever another process does with the same run.
+        path = guard.publish_new(
+            tensors / f"{run.name}.{uuid.uuid4().hex[:12]}.safetensors",
+            lambda temporary: save_file(observer.tensors, str(temporary)),
+        )
         output_ids = output[0].tolist()
         record_run = {
             "name": run.name,

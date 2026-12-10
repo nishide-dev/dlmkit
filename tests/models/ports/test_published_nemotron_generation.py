@@ -73,6 +73,10 @@ def test_the_records_are_of_the_fixed_cases(name: str) -> None:
         == (compare.guard.set_digest(name))
     )
     assert comparison["weights_sha256"] == cases.WEIGHTS_SHA256
+    assert comparison["forms"] == ["cached", "uncached"]
+    assert comparison["publisher_record_sha256"] == compare.guard.digest_of(record)
+    for recorded, compared in zip(record["runs"], comparison["runs"], strict=True):
+        assert compared["publisher_run_sha256"] == compare.guard.digest_of(recorded)
     assert [run["name"] for run in record["runs"]] == [
         run.name for run in case_set.runs
     ]

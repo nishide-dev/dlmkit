@@ -15,9 +15,13 @@ logits tensors (the git-ignored directory the recording wrote)::
         --output tests/models/ports/references [--runs <name>,<name>]
 
 As for the recording, a set's runs may be split over several processes with
-``--runs``; each finished run is written as a part under ``--parts``, a
-process started again skips the runs whose parts exist, and ``--assemble``
-writes the set's one comparison from the parts of all its runs.
+``--runs``; each finished run is published as a part under ``--parts`` and
+never replaced, every existing part is checked against the current set and
+against the routine's record it was computed from (a digest of the record
+and of the run's entry) before a process started again skips its run, and
+``--assemble`` writes the set's one comparison from the checked parts of all
+its runs. Comparing a run again after deleting its part is not prevented by
+the tooling and is ruled out by procedure.
 
 For each run of the set and each form of the sampler (``cached``:
 ``use_cache=True``; ``uncached``), it computes:
@@ -81,11 +85,9 @@ development set runs on any commit. The output is one JSON file per set.
 """
 
 import argparse
-import dataclasses
 import hashlib
 import json
 import math
-import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -1126,17 +1128,8 @@ def verify_record(record: Mapping[str, Any], name: str) -> None:
             raise guard.Refused("the record was not made at the set's pinned commit")
     if [run["name"] for run in record["runs"]] != [run.name for run in case_set.runs]:
         raise guard.Refused("the record's runs are not the set's")
-    for run, recorded in zip(case_set.runs, record["runs"], strict=True):
-        expected = {
-            "prompt": run.prompt,
-            "setting": run.setting,
-            "setting_values": dataclasses.asdict(cases.setting_of(run)),
-            "max_new_tokens": run.max_new_tokens,
-            "input_ids": list(cases.prompt_of(run).input_ids),
-        }
-        found = {key: recorded.get(key) for key in expected}
-        if found != expected:
-            raise guard.Refused(f"{run.name}: the record's inputs are not the cases'")
+    for recorded in record["runs"]:
+        guard.check_run_inputs(name, recorded)
 
 
 def check_library(pinned: str, root: Path = guard.ROOT) -> None:
@@ -1316,14 +1309,6 @@ def compare_run(
     return result
 
 
-def _write(path: Path, record: dict[str, Any]) -> None:
-    """The record as JSON, the innermost lists of numbers on one line each."""
-    text = json.dumps(record, indent=1)
-    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text + "\n")
-
-
 def main() -> None:
     from dlmkit.models import DiffusionLanguageModel
     from dlmkit.models._published import known_checkpoint
@@ -1351,6 +1336,7 @@ def main() -> None:
     _, out_path = guard.record_paths(args.output, args.set)
     try:
         parts = guard.check_tensor_path(args.parts)
+        tensor_root = guard.check_tensor_path(args.tensors) / args.set
         if fixed:
             guard.check_pinned(cases.pinned_commit(args.set), args.set)
             check_library(cast(str, cases.pinned_commit(args.set)))
@@ -1361,15 +1347,17 @@ def main() -> None:
             )
             if out_path.is_file():
                 guard.check_digest(json.loads(out_path.read_text()), args.set)
+        record = json.loads(record_path.read_text())
+        verify_record(record, args.set)
         if args.assemble:
-            comparison = guard.assemble(parts, "comparison", args.set)
+            comparison = guard.assemble(parts, "comparison", args.set, record)
             if fixed:
                 guard.check_digest(comparison, args.set)
             if comparison["pinned_commit"] != (
                 cases.pinned_commit(args.set) if fixed else None
             ):
                 raise guard.Refused("the parts were not made at the set's pin")
-            _write(out_path, comparison)
+            guard.write_json(out_path, comparison)
             print("wrote", out_path)
             return
         guard.check_versions(
@@ -1380,15 +1368,12 @@ def main() -> None:
             },
             cases.DLMKIT_ENVIRONMENT,
         )
-        record = json.loads(record_path.read_text())
-        verify_record(record, args.set)
         selected = guard.select_runs(args.set, args.runs)
-        pending = guard.pending_runs(parts, "comparison", args.set, selected)
+        pending = guard.pending_runs(parts, "comparison", args.set, selected, record)
         if not pending:
             print("every selected run has its part")
             return
         weights = guard.check_weights(args.weights)
-        tensor_root = guard.check_tensor_path(args.tensors) / args.set
         tensors = {
             run["name"]: load_tensors(tensor_root / run["tensors"], run)
             for run in record["runs"]
@@ -1433,6 +1418,7 @@ def main() -> None:
         "training": model.training,
         "environment": environment(case_set.device),
         "publisher_environment": record["environment"],
+        "publisher_record_sha256": guard.digest_of(record),
         "strict_criterion": cases.CPU_STRICT_CRITERION if strict_applies else None,
     }
     with torch.no_grad():
@@ -1449,6 +1435,7 @@ def main() -> None:
                 forms,
                 strict_applies,
             )
+            result["publisher_run_sha256"] = guard.digest_of(run_record)
             guard.write_part(parts, "comparison", args.set, header, result)
 
 
