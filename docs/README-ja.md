@@ -1,35 +1,36 @@
 # DLMKit
 
-[English](../README.md)(英語版を正とする) · [文書のサイト](https://nishide-dev.github.io/dlmkit/)(英語)
+[English](../README.md)(英語版を正とする) · [ドキュメント](https://nishide-dev.github.io/dlmkit/)(英語)
 
-**差し替えられる部品で組み立てる拡散言語モデルを、Hugging Face のエコシステムの上で。**
+**Hugging Face のエコシステム上で、差し替えられる部品から拡散言語モデルを組み立てる。**
 
-DLMKit は、離散(マスク、一様)と連続(ガウス、埋め込み空間)の拡散言語モデルのための PyTorch のライブラリである。手法は、前向きの過程、ネットワーク、目的関数などの部品の組み合わせで、ほかを固定したまま部品を1つだけ1行で差し替えられる。組み立てたモデルは transformers の `PreTrainedModel` で、その保存と読み込みの API と連携の仕組みを使う。PEFT、量子化、`device_map` も、対応する範囲で使える。何を確かめたかは [Validation](validation.md) にある。新しい手法を学習から試したい研究者と、公開されている拡散言語モデルを再現できるサンプリングで動かし、追加学習し、評価したい人のためのライブラリである。
+DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型、埋め込み空間型)の言語モデルを扱う PyTorch ライブラリである。手法は前向き過程、ネットワーク、目的関数などの部品の組み合わせとして表し、ほかの部品はそのままに、1つの部品だけを1行で差し替えられる。組み立てたモデルは transformers の `PreTrainedModel` であり、保存と読み込みの API や各種の連携機能は transformers のものを使う。PEFT、量子化、`device_map` も、対応している範囲で使える。検証した内容は [Validation](validation.md) を参照。
+新しい手法を学習から試したい研究者と、公開されている拡散言語モデルを、再現可能なサンプリングのもとで動かし、ファインチューニングし、評価したい人に向けたライブラリである。
 
 ## 特徴
 
-- **部品を差し替えられる1つのモデル。** 1つの `config.json` が手法の全体を表し、`model.swap(...)` で部品を1つ替えると、保存する設定もそれに従う。[Model structure](concepts/model.md)
-- **配布元のコードを動かさない公開モデルの読み込み。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、BD3-LMs、MDLM、SEDD、ELF の重みを、配布元のコードを動かさずに DLMKit 自身のネットワークに読む。[Ports of published models](models/index.md)
-- **モデルの外のサンプラー。** サンプラーはループを自分で持ち、乱数をすべて渡された生成器から引く。[Samplers](concepts/samplers.md)
-- **使い慣れた道具での学習。** 損失を `forward` の中で計算するので、素のループでも、transformers の `Trainer` でも、Lightning のモジュールでも、同じモデルを学習できる。[Data and training](concepts/data-and-training.md)
-- **数値がどう出たかを記録する評価。** 評価の結果は、サンプラー、種、ライブラリの版など、それを出した条件を持ち、課題には尤度の上界も含まれる。[Evaluation](concepts/evaluation/index.md)
-- **エコシステムへの橋渡し。** DLMKit のサンプラーを Diffusers の `LLaDA2Pipeline` のスケジューラーとして使え、lm-evaluation-harness で DLMKit のモデルを評価できる。[Integrations](concepts/integrations.md)
-- **自分の部品。** 新しい過程、目的関数、サンプラー、ネットワークは普通のクラスとして書け、それを持つモデルはコードとともに共有できる。[Try a new method from training](guides/new-method.md)
+- **モデルの部品を1つずつ差し替えられる。** 手法全体を1つの `config.json` で表す。`model.swap(...)` で部品を1つ差し替えると、保存される設定も追従する。[Model structure](concepts/model.md)
+- **リモートコードなしで公開モデルを読み込める。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、BD3-LMs、MDLM、SEDD、ELF の重みを、配布元のコードを実行せずに DLMKit 独自のネットワークへ読み込む。[Ports of published models](models/index.md)
+- **サンプラーはモデルの外に置く。** 各サンプラーは自分のループを持ち、乱数はすべて渡された乱数生成器から引く。[Samplers](concepts/samplers.md)
+- **使い慣れたツールで学習できる。** 損失は `forward` の中で計算するので、素の学習ループ、transformers の `Trainer`、Lightning のモジュールのどれでも同じモデルを学習できる。[Data and training](concepts/data-and-training.md)
+- **評価では数値の出どころを記録する。** 評価結果には、サンプラー、シード、ライブラリのバージョンなど、その結果を出したときの条件が残る。評価タスクには尤度のバウンドも含まれる。[Evaluation](concepts/evaluation/index.md)
+- **エコシステムと連携できる。** DLMKit のサンプラーは Diffusers の `LLaDA2Pipeline` のスケジューラーとして使える。また、lm-evaluation-harness で DLMKit のモデルを評価できる。[Integrations](concepts/integrations.md)
+- **自作の部品を組み込める。** 過程、目的関数、サンプラー、ネットワークは、どれも普通のクラスとして新しく書ける。自作の部品を持つモデルは、そのコードと一緒に共有できる。[Try a new method from training](guides/new-method.md)
 
 ## インストール
 
-DLMKit には Python 3.11 以上が要る。パッケージの索引には置いていないので、Git のリポジトリからリリースのタグを指定して入れる。
+Python 3.11 以上が必要である。DLMKit はパッケージインデックスには公開していないので、Git リポジトリからリリースタグを指定してインストールする。
 
 ```bash
 pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.9"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.9"
 ```
 
-任意の機能は extra で入れる: `accelerate`、`lightning`、`peft`、`datasets`、`diffusers`、`lm-eval`。それぞれで何が使えるかは [Installation](index.md#installation) にある。
+オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`diffusers`、`lm-eval` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。
 
-## 使い方の例
+## クイックスタート
 
-小さな MDLM のモデルを、プリセットから作って部品を1つ差し替え、1ステップ学習して、サンプリングする。CPU で数秒で動き、何もダウンロードしない。
+小さな MDLM をプリセットから作り、部品を1つ差し替えてから、1ステップ学習して1回サンプリングする例である。CPU で数秒で終わり、何もダウンロードしない。
 
 ```python
 import torch
@@ -65,7 +66,7 @@ out = model.generate(
 print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 ```
 
-公開モデルは、名前を指定して固定したリビジョンで読む。これは重みをダウンロードする(bfloat16 の LLaDA-8B-Instruct で約 16 GB)。
+公開モデルは名前で指定し、固定したリビジョンから読み込む。次の例は、bfloat16 の LLaDA-8B-Instruct の重みを約 16 GB ダウンロードする。
 
 ```python downloads
 import torch
@@ -78,42 +79,42 @@ model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
 print(model.checkpoint_origin)  # the commit read, and whether it is verified
 ```
 
-[LLaDA and Dream](models/llada-and-dream.md#generation) が、この例を生成まで続ける。
+この続きとして生成まで行う例は [LLaDA and Dream](models/llada-and-dream.md#generation) にある。
 
-## 文書
+## ドキュメント
 
-文書は https://nishide-dev.github.io/dlmkit/ に公開している(英語)。同じページが [docs/](index.md) にある。
+ドキュメントは https://nishide-dev.github.io/dlmkit/ で公開している(英語)。同じページは [docs/](index.md) にもある。
 
-| 内容 | 場所 |
+| 内容 | 参照先 |
 |---|---|
-| インストール、対応する版、最初の例 | [Get started](index.md) |
-| ガイド: 新しい手法を学習から試す、条件付け、部品を1つ替える | [New method](guides/new-method.md)、[Conditioning](guides/conditioning.md)、[Swap one component](guides/swap-a-component.md) |
+| インストール、対応バージョン、最初の例 | [Get started](index.md) |
+| ガイド: 新しい手法を学習から試す、条件付け、部品を1つ差し替える | [New method](guides/new-method.md)、[Conditioning](guides/conditioning.md)、[Swap one component](guides/swap-a-component.md) |
 | 設計とその理由 | [Concepts](concepts/index.md) |
-| 公開モデルと、その重みの読み込み | [Models](models/index.md)、[Loading weights](models/loading.md) |
-| 課題、尤度の上界、記録 | [Evaluation](concepts/evaluation/index.md) |
-| 何を何と比べたか、確かめていないこと | [Validation](validation.md) |
-| DLMKit と、読める重みとデータのライセンス | [Licensing](licensing.md) |
-| 各版の内容 | [リリースノート](releases/README.md) |
+| 公開モデルと重みの読み込み | [Models](models/index.md)、[Loading weights](models/loading.md) |
+| 評価タスク、尤度のバウンド、記録 | [Evaluation](concepts/evaluation/index.md) |
+| 何を何と比較したか、何が未検証か | [Validation](validation.md) |
+| DLMKit 本体と、DLMKit が読み込む重みとデータのライセンス | [Licensing](licensing.md) |
+| 各バージョンの内容 | [リリースノート](releases/README.md) |
 
-## 状態とロードマップ
+## 現状とロードマップ
 
-DLMKit はアルファである。今のリリースは 0.2.9 で([リリースノート](releases/v0.2.9.md)、英語)、API はこの後の 0.x のリリースで変わりうる。何を何と比べたか、何を確かめていないかは [Validation](validation.md) にある。
+DLMKit はアルファ版である。現在のリリースは 0.2.9 で([リリースノート](releases/v0.2.9.md)、英語)、API は今後の 0.x のリリースでまだ変わる可能性がある。何を何と比較したか、何が未検証かは [Validation](validation.md) に書いてある。
 
-今後の方向:
+今後は次の方向で進める予定である。
 
-- Nemotron-Labs-Diffusion の生成のルーチンの検証。`main` では、そのルーチンはサンプラー(`NemotronDiffusionSampler`。確定済みのプレフィックスのキャッシュは任意)として存在するが、配布元の出力と照らして確かめてはいない。
-- 利用者が書く構造を持つ手法のための、公開の部品の検討。2つの流れの状態や、拡散の時刻を持たない手法をどう表すかを含む。
-- 学習の損失を、バッチをまたいでトークンで重み付けする選択肢(検討中)。
-- リポジトリの公開。
+- Nemotron-Labs-Diffusion の生成ルーチンの検証。`main` ではこのルーチンをサンプラー `NemotronDiffusionSampler` として実装しており、確定済みのプレフィックスのキャッシュも任意で使える。ただし、配布元の出力と照らし合わせた検証はしていない。
+- 利用者が独自の構造を持つ手法を実装するための公開部品の検討。2ストリームの状態や、拡散時刻を持たない手法をどう表現するかも含む。
+- 学習損失を、複数のバッチにまたがってトークン単位で重み付けするオプション(検討中)。
+- リポジトリの一般公開。
 
-## 対応する版
+## 対応バージョン
 
-Python 3.11 以上、torch 2.7 以上、transformers 5.18.0 以上。extra の下限と CI が確かめることは [Supported versions](index.md#supported-versions) にある。
+Python 3.11 以上、torch 2.7 以上、transformers 5.18.0 以上。各 extra の下限バージョンと、CI で確認している内容は [Supported versions](index.md#supported-versions) を参照。
 
 ## 開発
 
-[Development](development.md) に、uv での準備、コミット前の確認、テスト、文書のサイトの作り方がある。
+uv を使った環境構築、コミットのたびに行うチェック、テスト、ドキュメントサイトのビルドについては [Development](development.md) を参照。
 
 ## ライセンス
 
-Apache-2.0。[LICENSE](../LICENSE) を参照。DLMKit が読める重みには、それぞれのライセンスがある(DiffuCoder のものは非商用の研究に限る)。[Licensing](licensing.md) を参照。
+Apache-2.0([LICENSE](../LICENSE))。DLMKit で読み込める重みにはそれぞれのライセンスがあり、DiffuCoder の重みは非商用の研究用途に限られる。詳しくは [Licensing](licensing.md) を参照。
