@@ -153,7 +153,7 @@ ATTENTION_IMPLEMENTATION = "sdpa"
 # before its set is recorded and compared (see the module's docstring).
 CPU_COMMIT: str | None = "a6a4f1790523f2efa9df1168fb3224198af04551"
 CPU_2_COMMIT: str | None = "1b236e0248f3bc1a5d77f1cd4df41513f1377e44"
-GPU_EXPLORATORY_COMMIT: str | None = None
+GPU_EXPLORATORY_COMMIT: str | None = "2715df8e64294b1415e68c02f9f6cc75d192a812"
 GPU_CONFIRMATION_COMMIT: str | None = None
 PIN_NAMES = (
     "CPU_COMMIT",
