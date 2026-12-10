@@ -152,7 +152,7 @@ ATTENTION_IMPLEMENTATION = "sdpa"
 # The library commit under comparison for each fixed set; each is set
 # before its set is recorded and compared (see the module's docstring).
 CPU_COMMIT: str | None = "a6a4f1790523f2efa9df1168fb3224198af04551"
-CPU_2_COMMIT: str | None = None
+CPU_2_COMMIT: str | None = "1b236e0248f3bc1a5d77f1cd4df41513f1377e44"
 GPU_EXPLORATORY_COMMIT: str | None = None
 GPU_CONFIRMATION_COMMIT: str | None = None
 PIN_NAMES = (
