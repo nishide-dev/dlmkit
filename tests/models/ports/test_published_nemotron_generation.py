@@ -6,13 +6,13 @@ generation routine (the records in ``tests/models/ports/references``:
 the fixed cases in ``nemotron_generation_cases.py``).
 
 While a set has not been recorded and compared, its tests are skipped (the
-first CPU set has been; the second CPU set and the GPU sets have not;
-docs/validation.md). The records' consistency with the fixed cases
-(including the set's own pinned commit and the digest of its definition)
-needs no weights and runs in the normal suite once the records exist. The
-tests that need the weights are marked ``published_ports`` and configured as
-``test_published_ports.py``. With the weights, the tokenizer must give every
-fixed prompt's ids (as the recording checks before it runs), and the sampler
+two CPU sets have been; the GPU sets have not; docs/validation.md). The
+records' consistency with the fixed cases (including the set's own pinned
+commit and the digest of its definition) needs no weights and runs in the
+normal suite once the records exist. The tests that need the weights are
+marked ``published_ports`` and configured as ``test_published_ports.py``.
+With the weights, the tokenizer must give every fixed prompt's ids (as the
+recording checks before it runs), and the sampler
 is run again on each run of the set, in each form, and must give the tokens
 and ``nfe`` that the comparison recorded for the sampler; where the
 comparison classified a run as matching the routine, those are also the
@@ -204,8 +204,8 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
 
 
 # The two runs of the first CPU set with block_length = 1 (the second CPU
-# set has runs of the same names, to be recorded after the change and not
-# expected to fail). Every call after the prompt in them is a one-position
+# set has runs of the same names, recorded after the change and not expected
+# to fail). Every call after the prompt in them is a one-position
 # causal call over the cache, which the port now makes without an attention
 # mask (the call transformers' own decoding makes); under the transformers
 # release of the records that rounds differently from the all-zero bias it

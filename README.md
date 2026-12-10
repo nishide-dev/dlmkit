@@ -138,12 +138,19 @@ Planned directions:
 
 - Verifying the Nemotron-Labs-Diffusion generation routine: on `main`, the
   routine exists as a sampler (`NemotronDiffusionSampler`, with an optional
-  cache of the clean prefix). CPU: fail. In 16 single-row runs of the 8B
-  Instruct checkpoint on CPU in float32, tokens and corrected call counts
-  matched the publisher's outputs in both sampler forms. The strict bitwise
-  criterion set before the runs failed in two runs; the failure was traced
-  afterwards to a rounding difference between the two transformers releases
-  used, and the recorded result is unchanged
+  cache of the clean prefix). Two fixed CPU sets, each of 16 single-row runs
+  of the 8B Instruct checkpoint on CPU in float32. First set: fail. Tokens
+  and corrected call counts matched the publisher's outputs in both sampler
+  forms, but the strict bitwise criterion set before the runs failed in two
+  runs; the failure was traced afterwards to a rounding difference between
+  the two transformers releases used, and the recorded result is unchanged.
+  Second set, fixed after the port was changed to pass a cached call of one
+  position that may attend to every key without a mask: pass. Every paired
+  call of the cached form was bit for bit equal to the routine's, and tokens
+  and corrected call counts matched in both sampler forms. Two of the 16 runs
+  had been replayed in development before the set was fixed and are not
+  independent evidence; the other 14 runs use four prompts not previously
+  run
   ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
   GPU: not run.
 - Exploring public building blocks for user-written structured methods,
