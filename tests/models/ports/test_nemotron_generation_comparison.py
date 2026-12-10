@@ -84,6 +84,33 @@ def test_development_cases_are_not_fixed_cases() -> None:
     assert all(not cases.is_fixed(name) for name in cases.DEVELOPMENT_SETS)
 
 
+def test_a_development_set_runs_the_gpu_conditions_end_to_end() -> None:
+    # The GPU sets' device and dtype, on development cases only: a check that
+    # the tooling runs there, never a validation result.
+    smoke = cases.case_set("smoke-gpu")
+    gpu = cases.SETS["gpu-exploratory"]
+    assert (smoke.device, smoke.dtype, smoke.threads) == (
+        gpu.device,
+        gpu.dtype,
+        gpu.threads,
+    )
+    assert not cases.is_fixed("smoke-gpu")
+    assert not compare.strict_applies(smoke)
+    names = [run.name for run in smoke.runs]
+    assert len(names) == len(set(names))
+    assert guard.select_runs("smoke-gpu", None) == names
+    settings = [cases.setting_of(run) for run in smoke.runs]
+    # A threshold, a count and a positive temperature: each path the fixed
+    # GPU sets take, the generator on the device included.
+    assert any(s.threshold is not None for s in settings)
+    assert any(s.threshold is None and s.primary for s in settings)
+    assert any(not s.primary and s.seed is not None for s in settings)
+    for run, setting in zip(smoke.runs, settings, strict=True):
+        assert run.prompt in cases.DEVELOPMENT_PROMPTS
+        assert run.max_new_tokens % setting.block_length == 0
+        assert (setting.seed is None) == setting.primary
+
+
 def test_the_strict_criterion_applies_to_the_cpu_sets_only() -> None:
     applies = [
         name

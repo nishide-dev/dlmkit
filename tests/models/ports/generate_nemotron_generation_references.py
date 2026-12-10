@@ -57,8 +57,9 @@ connect), that no other credentials are reachable from it, and that the
 publisher's code was read before it is run.
 
 The first argument names a set of ``nemotron_generation_cases.py`` (``cpu``,
-``cpu-2``, ``gpu-exploratory``, ``gpu-confirmation``, or the development set
-``smoke``, whose output belongs in ``outputs/``, not in the repository).
+``cpu-2``, ``gpu-exploratory``, ``gpu-confirmation``, or a development set,
+``smoke`` on the CPU or ``smoke-gpu`` on a GPU in bfloat16, whose output
+belongs in ``outputs/``, not in the repository).
 
 For each run it records the routine's output and ``nfe`` and, for each model
 call in order, its kind (``prompt``: the causal call on the prompt that
