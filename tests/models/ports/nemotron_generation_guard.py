@@ -255,6 +255,8 @@ def record_paths(directory: Path, name: str) -> tuple[Path, Path]:
 # once, and a part is never deleted.
 
 INCOMPLETE = ".incomplete"
+# The forms a fixed set's comparison covers, both of them.
+FORMS = ["cached", "uncached"]
 KINDS = ("record", "comparison")
 
 
@@ -403,6 +405,8 @@ def check_part(
             problems.append(str(refused))
     else:
         expect("pin", header.get("pinned_commit"), pin)
+        if fixed:
+            expect("forms", header.get("forms"), FORMS)
         if publisher is None:
             problems.append("no routine's record to check the part against")
         else:

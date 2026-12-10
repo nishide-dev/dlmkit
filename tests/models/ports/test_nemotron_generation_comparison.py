@@ -1387,3 +1387,25 @@ def test_one_process_and_several_give_the_same_file(tmp_path: Path) -> None:
         guard.write_json(out, guard.assemble(parts, "record", "cpu"))
         files.append(out.read_bytes())
     assert files[0] == files[1]
+
+
+def test_a_fixed_comparison_needs_both_forms(tmp_path: Path) -> None:
+    publisher = {**_record_header(), "runs": [_record_run(run) for run in RUNS]}
+    entries = {entry["name"]: entry for entry in publisher["runs"]}
+    header = {**_comparison_header(publisher), "forms": ["cached"]}
+    for run in RUNS:
+        guard.write_part(
+            tmp_path,
+            "comparison",
+            "cpu",
+            header,
+            {
+                "name": run.name,
+                "forms": {},
+                "publisher_run_sha256": guard.digest_of(entries[run.name]),
+            },
+        )
+    with pytest.raises(guard.Refused, match="forms"):
+        guard.pending_runs(tmp_path, "comparison", "cpu", NAMES, publisher)
+    with pytest.raises(guard.Refused, match="forms"):
+        guard.assemble(tmp_path, "comparison", "cpu", publisher)

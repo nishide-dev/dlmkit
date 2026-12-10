@@ -1334,7 +1334,10 @@ def main() -> None:
     fixed = cases.is_fixed(args.set)
     record_path, _ = guard.record_paths(args.record, args.set)
     _, out_path = guard.record_paths(args.output, args.set)
+    forms = args.forms.split(",")
     try:
+        if fixed and forms != guard.FORMS:
+            raise guard.Refused(f"a fixed set is compared in both forms {guard.FORMS}")
         parts = guard.check_tensor_path(args.parts)
         tensor_root = guard.check_tensor_path(args.tensors) / args.set
         if fixed:
@@ -1395,7 +1398,6 @@ def main() -> None:
     attention = model.network.config._attn_implementation
     if attention != cases.ATTENTION_IMPLEMENTATION:
         raise SystemExit(f"attention implementation {attention}")
-    forms = args.forms.split(",")
     strict_applies = (
         args.set == "cpu" and case_set.dtype == "float32" and case_set.threads == 1
     )
