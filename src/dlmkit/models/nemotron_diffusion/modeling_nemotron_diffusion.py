@@ -13,7 +13,10 @@ transformers' ``Ministral3ForCausalLM``):
 - a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
   key) is given to the attention as an additive bias, with the positions
   ``0 .. L - 1`` unless ``position_ids`` are given; it needs the SDPA or
-  eager attention. A causal prefix
+  eager attention. A structure of one query position that allows every key
+  in every row is given as no mask, the call transformers' own decoding
+  makes, unless a sliding window is configured, under which no mask would
+  hide the keys outside the window (``structured_backbone_mask``). A causal prefix
   followed by a block that attends to every position is what the
   publishers' block decoding computes with a cache of the prefix;
 - ``position_ids`` from the caller are used as given;
@@ -51,7 +54,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
 from dlmkit.models._layers import (
     checked_attention_mask,
     checked_position_ids,
-    structured_attention_bias,
+    structured_backbone_mask,
 )
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import (
@@ -187,7 +190,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
             # is not defined below 0.
             raise ValueError("position_ids must be at least 0 for this network")
         if mask is not None and mask.dim() == 4:
-            mask = structured_attention_bias(self, mask)
+            mask = structured_backbone_mask(self, mask)
         elif mask is not None and bool(mask.all()):
             mask = None
         elif mask is not None and positions is None and cache is None:

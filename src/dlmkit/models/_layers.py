@@ -209,12 +209,64 @@ def structured_attention_bias(network: PreTrainedModel, allowed: Tensor) -> Tens
         ValueError: If the network's attention implementation is neither
             SDPA nor eager.
     """
+    _check_structured_attention(network)
+    dtype = input_dtype(network.get_input_embeddings())
+    bias = torch.zeros(allowed.shape, dtype=dtype, device=allowed.device)
+    return bias.masked_fill(~allowed, torch.finfo(dtype).min)
+
+
+def structured_backbone_mask(
+    network: PreTrainedModel, allowed: Tensor
+) -> Tensor | None:
+    """The ``attention_mask`` to give a transformers backbone for a
+    structured mask ``allowed`` (``[B, 1, L, p + L]``, True where the query
+    may attend to the key): ``None`` when the query has one position
+    (``L = 1``) and every row allows every key, otherwise
+    :func:`structured_attention_bias`.
+
+    In the first case the bias would be all zeros, and no mask is what
+    transformers' own decoding passes for a single query: some transformers
+    releases compute a single-position query with grouped key and value
+    heads in another arrangement when a mask is given, which rounds
+    differently. A batch in which only some rows allow every key keeps the
+    bias for every row.
+
+    The bias is also kept whenever the backbone could build a restrictive
+    mask of its own from no mask: under a sliding window (``sliding_window``
+    set, or a layer type other than full attention), which would hide the
+    keys outside the window, and under chunked attention.
+
+    Raises:
+        ValueError: If the network's attention implementation is neither
+            SDPA nor eager (also when no mask is returned).
+    """
+    if (
+        allowed.shape[-2] == 1
+        and _full_attention_without_a_mask(network)
+        and bool(allowed.all())
+    ):
+        _check_structured_attention(network)
+        return None
+    return structured_attention_bias(network, allowed)
+
+
+def _full_attention_without_a_mask(network: PreTrainedModel) -> bool:
+    """Whether the network's configuration leaves every key to every query
+    when its backbone is given no mask: no sliding window, no layer of
+    another type than full attention, no chunked attention."""
+    config = network.config
+    if getattr(config, "sliding_window", None) is not None:
+        return False
+    if getattr(config, "attention_chunk_size", None) is not None:
+        return False
+    layer_types = getattr(config, "layer_types", None) or ()
+    return all(kind == "full_attention" for kind in layer_types)
+
+
+def _check_structured_attention(network: PreTrainedModel) -> None:
     implementation = network.config._attn_implementation
     if implementation not in ("sdpa", "eager"):
         raise ValueError(
             f"a structured attention_mask needs the sdpa or eager attention; "
             f"the network uses {implementation!r}"
         )
-    dtype = input_dtype(network.get_input_embeddings())
-    bias = torch.zeros(allowed.shape, dtype=dtype, device=allowed.device)
-    return bias.masked_fill(~allowed, torch.finfo(dtype).min)
