@@ -47,7 +47,9 @@ The GPU part has two disjoint sets: an exploratory one, run first and
 published whatever it shows, and a confirmation one, whose criterion is fixed
 (``GPU_CONFIRMATION_CRITERION``) after the exploratory run and before the
 confirmation run. The CPU sets have a criterion fixed now
-(``CPU_STRICT_CRITERION``).
+(``CPU_STRICT_CRITERION``). The GPU criterion was fixed after the exploratory
+set's records were made, before the confirmation set is pinned; it was
+chosen after seeing those records (``GPU_CONFIRMATION_REPORTING``).
 
 Every run is one row (the routine's batch behaviour is not reproduced by
 design), with EOS 11 given to both sides.
@@ -344,7 +346,8 @@ class CaseSet:
     """The runs of one set, on one device in one dtype. ``strict``: the
     strict CPU criterion (``CPU_STRICT_CRITERION``) applies to its cached
     form. ``replayed``: runs whose outcome was known informally before the
-    set was fixed, by run name, with how."""
+    set was fixed, by run name, with how. ``gpu_criterion``: the GPU
+    criterion (``GPU_CONFIRMATION_CRITERION``) decides the set's verdict."""
 
     device: str
     dtype: str
@@ -354,6 +357,7 @@ class CaseSet:
     required: dict[str, str] = field(default_factory=dict)
     strict: bool = False
     replayed: dict[str, str] = field(default_factory=dict)
+    gpu_criterion: bool = False
 
 
 def _runs(prompt: str, settings: tuple[str, ...], new_tokens: int) -> list[Run]:
@@ -489,6 +493,7 @@ SETS = {
         note="confirmation: run only after GPU_CONFIRMATION_CRITERION is fixed "
         "and committed",
         required=REQUIRED,
+        gpu_criterion=True,
     ),
 }
 
@@ -518,7 +523,97 @@ CPU_2_REPORTING = (
     "set gives."
 )
 # Fixed after the exploratory GPU run, before the confirmation run.
-GPU_CONFIRMATION_CRITERION: str | None = None
+GPU_CONFIRMATION_CRITERION: str | None = (
+    "GPU, confirmation set: pass only if the comparison holds exactly the set's "
+    "fixed runs (none missing, none extra, none twice), each in both forms "
+    "(cached and uncached), and, for every primary run (temperature 0, as the "
+    "fixed cases give it), both forms are accepted; otherwise fail. An "
+    "incomplete record (every defect is reported), a record malformed in shape "
+    "where the judgement reads it (in any run, one at a positive temperature "
+    "included) or an unevaluable form makes the set fail with the reason "
+    "unevaluable, and every reason found is reported together, each occurrence "
+    "of a repeated run judged on its own. The calls past the run's end are "
+    "derived from the record itself, never taken from a flag in it: the "
+    "routine's last call and, when the routine's recorded ending is an EOS seed "
+    "in blocks of more than one position, the block calls of its last block; "
+    "without a recorded ending, no call is excepted. A form is accepted only if "
+    "all of these hold, a behavioural match included. (i) The sampler's actual "
+    "decisions: at every call of the sampler's own run, taken in that run's "
+    "order and independently of any pairing with the routine (after the runs "
+    "parted too), whose decision its next state shows (the tokens its next call "
+    "holds, or its output after its last call), the operation applied to the "
+    "sampler's own logits of that call, as that run computed them, from that "
+    "call's own state and step, gives that decision; a call whose decision "
+    "nothing shows (a seed past its output) carries no check; a missing check "
+    "where the decision is shown makes the form unevaluable, and a failing "
+    "check is reported as well. (ii) At every decision, the calls past the "
+    "run's end excepted, the operation applied to the routine's logits gives "
+    "the routine's decision. (iii) If the sampler's run left the routine's "
+    "calls, it did not do so at the first call, and the decision at the last "
+    "call that paired is among the decisions that differ under teacher forcing. "
+    "(iv) The form is not out of scope (a mask before an EOS). (v) If its "
+    "behavioural class is not match, at least one decision differs under "
+    "teacher forcing. (vi) Every decision that differs under teacher forcing on "
+    "the routine's states, the calls past the run's end excepted, carries the "
+    "explanation the comparison records (otherwise the form is unevaluable) and "
+    "is of kind (a) or (b). It is judged on what differs in its outputs, in "
+    "respects: for a seed, one respect, the two tokens chosen; for a reveal, "
+    "one candidate respect for each position revealed on both sides with "
+    "different tokens; for the positions revealed on one side only, when a "
+    "threshold is set and both sides rank the masked positions alike, one "
+    "threshold respect for each such position, otherwise one top-k order "
+    "respect for all of them. For both kinds: no value is non-finite in the "
+    "whole of what the decision reads (for a seed, the logits of the last "
+    "position over the vocabulary; for a reveal, the logits of the block and "
+    "all its confidences), not only at the positions that differ; where the "
+    "sampler's run made the call, its own decision there is the one the "
+    "operation gives on its teacher-forced logits; and the measured difference "
+    "applied to only the positions whose revealed output differs (for a seed, "
+    "or for a reveal that differs only in candidates, first to only the two "
+    "candidates' values) flips the operation's result to the sampler's, never "
+    "the whole tensor. (a) Numerically explained: besides, no tie as the "
+    "existing rule defines it. (b) A tie decision: every respect is a tie, each "
+    "on its own and on at least one side, the side free to differ from respect "
+    "to respect: a seed respect, or a candidate respect, is a tie when, on that "
+    "side, the logits of the two tokens chosen by the two sides (at that "
+    "position) are exactly equal in the logits' dtype; a threshold respect is a "
+    "tie when, on that side, the confidence at that position is within one "
+    "spacing of the dtype of the threshold converted to that dtype (the spacing "
+    "being the gap to the next representable number above the threshold's "
+    "magnitude, the bound inclusive), and only by this rule; a top-k order "
+    "respect is a tie only across the selection boundary: with P the positions "
+    "revealed by the routine only and S those revealed by the sampler only, P "
+    "and S have the same size and can be matched one to one so that each "
+    "matched pair has exactly equal confidence in that dtype on at least one "
+    "side; a tie between two positions revealed by the same side, or with a "
+    "position whose revealed output does not differ, never counts. A decision "
+    "that is undecidable under the existing rule and has any respect that is "
+    "not a tie is of neither kind. Runs at a positive temperature do not decide "
+    "the verdict; they are run and reported in full beside it. Reported beside "
+    "the verdict, deciding nothing: per run and form the behavioural class as "
+    "the existing rules give it (a tie stays unexplained there), whether the "
+    "tokens are equal, the literal call counts, the number of differing "
+    "decisions of each kind, the largest logit and confidence differences, how "
+    "many runs have equal tokens, and the required cases that arose or were not "
+    "run."
+)
+# How the confirmation set's result is reported, fixed with the criterion.
+GPU_CONFIRMATION_REPORTING = (
+    "GPU, confirmation set: pass or fail by GPU_CONFIRMATION_CRITERION; there "
+    "is no third outcome (an unevaluable form is a fail, with the reason "
+    "unevaluable). A pass shows that, in this set, every difference from the "
+    "routine arose at a decision that is numerically explained or a tie "
+    "decision; it does not show that the sampler produces the routine's tokens "
+    "on a GPU in bfloat16 (in the exploratory set one of 11 runs produced "
+    "different text). A decision is checked only as far as the run's output "
+    "shows it: what a final block call would have revealed after the end of the "
+    "output is neither observed nor checked. This criterion, including its "
+    "treatment of ties, was chosen after seeing the exploratory set's records; "
+    "the confirmation set's prompts are disjoint from the exploratory set's and "
+    "had not been run on a GPU in any form (one of them, colors, had been run "
+    "in the two CPU sets, in float32 with 64 new tokens, one of those runs also "
+    "replayed in development; translate and countdown had not been run at all)."
+)
 
 # Development cases: never part of a fixed set, never reported as
 # validation. Used to check that the instrumentation runs end to end.
