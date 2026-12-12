@@ -47,7 +47,9 @@ The GPU part has two disjoint sets: an exploratory one, run first and
 published whatever it shows, and a confirmation one, whose criterion is fixed
 (``GPU_CONFIRMATION_CRITERION``) after the exploratory run and before the
 confirmation run. The CPU sets have a criterion fixed now
-(``CPU_STRICT_CRITERION``).
+(``CPU_STRICT_CRITERION``). The GPU criterion was fixed after the exploratory
+set's records were made, before the confirmation set is pinned; it was
+chosen after seeing those records (``GPU_CONFIRMATION_REPORTING``).
 
 Every run is one row (the routine's batch behaviour is not reproduced by
 design), with EOS 11 given to both sides.
@@ -344,7 +346,8 @@ class CaseSet:
     """The runs of one set, on one device in one dtype. ``strict``: the
     strict CPU criterion (``CPU_STRICT_CRITERION``) applies to its cached
     form. ``replayed``: runs whose outcome was known informally before the
-    set was fixed, by run name, with how."""
+    set was fixed, by run name, with how. ``gpu_criterion``: the GPU
+    criterion (``GPU_CONFIRMATION_CRITERION``) decides the set's verdict."""
 
     device: str
     dtype: str
@@ -354,6 +357,7 @@ class CaseSet:
     required: dict[str, str] = field(default_factory=dict)
     strict: bool = False
     replayed: dict[str, str] = field(default_factory=dict)
+    gpu_criterion: bool = False
 
 
 def _runs(prompt: str, settings: tuple[str, ...], new_tokens: int) -> list[Run]:
@@ -489,6 +493,7 @@ SETS = {
         note="confirmation: run only after GPU_CONFIRMATION_CRITERION is fixed "
         "and committed",
         required=REQUIRED,
+        gpu_criterion=True,
     ),
 }
 
@@ -518,7 +523,53 @@ CPU_2_REPORTING = (
     "set gives."
 )
 # Fixed after the exploratory GPU run, before the confirmation run.
-GPU_CONFIRMATION_CRITERION: str | None = None
+GPU_CONFIRMATION_CRITERION: str | None = (
+    "GPU, confirmation set: pass only if, for every primary run (temperature 0) "
+    "of the set and for each of the two forms (cached and uncached), every "
+    "decision that differs is of an accepted kind; otherwise fail. (1) A form "
+    "whose behavioural class is match and in which no decision differs under "
+    "teacher forcing is accepted. (2) Otherwise every decision that differs "
+    "between the two sides (the decision at which the sampler's own run left "
+    "the routine's call sequence, and every decision that differs under "
+    "teacher forcing on the routine's states, the calls whose decisions reach "
+    "past the run's end excepted) must be either (a) numerically explained "
+    "under the existing rule (no tie, no non-finite value, the same operation "
+    "reproduces each side's decision from its own logits, and the measured "
+    "difference applied to only the decision-relevant values or positions "
+    "flips it), or (b) a tie decision: on at least one side the values the "
+    "decision compares are exactly equal in the logits' dtype (the two largest "
+    "logits for a seed or a candidate; the confidences whose order decides a "
+    "top-k reveal), or, for a threshold comparison, a side's confidence is "
+    "within one spacing of the dtype at the threshold converted to that dtype; "
+    "and the same operation reproduces each side's decision from its own "
+    "logits; and the measured difference applied to only the decision-"
+    "relevant values or positions (never the whole tensor) flips it; and no "
+    "non-finite value is involved. Any other differing decision (a margin "
+    "above those bounds on both sides, a flip reproduced only by the whole "
+    "tensor, one that cannot be reproduced, one involving a non-finite value) "
+    "makes the set fail. (3) The sampler's own decisions must be those its "
+    "teacher-forced logits give, where the record allows the check; an "
+    "inconsistency makes the set fail. (4) Runs at a positive temperature do "
+    "not decide the verdict; they are run and reported in full beside it. "
+    "(5) Reported beside the verdict, deciding nothing: per run and form the "
+    "behavioural class as the existing rules give it, whether the tokens are "
+    "equal, the literal call counts, the number of differing decisions of each "
+    "kind, the largest logit and confidence differences, how many runs have "
+    "equal tokens, and the required cases that arose or not run."
+)
+# How the confirmation set's result is reported, fixed with the criterion.
+GPU_CONFIRMATION_REPORTING = (
+    "GPU, confirmation set: pass or fail by GPU_CONFIRMATION_CRITERION. A pass "
+    "shows that, in this set, every difference from the routine arose at a "
+    "decision that is numerically explained or a tie decision; it does not "
+    "show that the sampler produces the routine's tokens on a GPU in bfloat16 "
+    "(in the exploratory set one of 11 runs produced different text). This "
+    "criterion, including its treatment of ties, was chosen after seeing the "
+    "exploratory set's records; the confirmation set's prompts are disjoint "
+    "from the exploratory set's and had not been run on a GPU in any form "
+    "(one of them, colors, had been run in the two CPU sets, in float32 with "
+    "64 new tokens; translate and countdown had not been run at all)."
+)
 
 # Development cases: never part of a fixed set, never reported as
 # validation. Used to check that the instrumentation runs end to end.

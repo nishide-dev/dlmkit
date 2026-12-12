@@ -67,6 +67,10 @@ For each run of the set and each form of the sampler (``cached``:
   logits tensor equal bit for bit. Whether it applies is the set's
   (``strict_applies``: the CPU sets, in float32 with one thread); it is
   reported apart from the class.
+- the GPU criterion, for a set that carries it (``judge_set``, written
+  when the set's comparison is assembled): a judgement of every differing
+  decision of every primary run and form, on top of the classes (which it
+  does not change), and the set's verdict.
 
 Before loading the model, the script refuses to go on unless: the Python,
 torch and transformers versions are those pinned for this side
@@ -347,9 +351,10 @@ def explain_seed(
         },
     }
     reason = None
+    record["tie"] = {"publisher": _tied(publisher), "dlmkit": _tied(dlmkit)}
     if not _finite(publisher, dlmkit):
         reason = NON_FINITE
-    elif _tied(publisher) or _tied(dlmkit):
+    elif record["tie"]["publisher"] or record["tie"]["dlmkit"]:
         reason = "tie at the largest logit"
     record["undecidable"] = reason
     record.update(
@@ -453,13 +458,24 @@ def explain_reveal(
         "publisher_argmax": (top_publisher[:, 0] - top_publisher[:, 1]).tolist(),
         "dlmkit_argmax": (top_dlmkit[:, 0] - top_dlmkit[:, 1]).tolist(),
     }
+    within: dict[str, bool] = {}
     if threshold is not None:
+        # The comparison that decides is made in the confidences' dtype.
+        in_dtype = threshold_in_dtype(threshold, confidence_publisher.dtype)
         margins["publisher_threshold"] = (
-            confidence_publisher[involved].double() - threshold
+            confidence_publisher[involved].double() - in_dtype
         ).tolist()
         margins["dlmkit_threshold"] = (
-            confidence_dlmkit[involved].double() - threshold
+            confidence_dlmkit[involved].double() - in_dtype
         ).tolist()
+        step = spacing(in_dtype, confidence_publisher.dtype)
+        within = {
+            side: bool((values[involved].double() - in_dtype).abs().le(step).any())
+            for side, values in (
+                ("publisher", confidence_publisher),
+                ("dlmkit", confidence_dlmkit),
+            )
+        }
     record: dict[str, Any] = {
         "decision": decision,
         "operation": "llada_step (argmax candidate, softmax confidence, topk"
@@ -515,6 +531,20 @@ def explain_reveal(
     ):
         reason = "tie between confidences"
     record["undecidable"] = reason
+    record["tie"] = {
+        "publisher": _decision_tie(
+            decision, publisher, confidence_publisher, masked, involved
+        ),
+        "dlmkit": _decision_tie(decision, dlmkit, confidence_dlmkit, masked, involved),
+    }
+    if threshold is not None:
+        record["threshold_in_dtype"] = threshold_in_dtype(
+            threshold, confidence_publisher.dtype
+        )
+        record["spacing"] = spacing(
+            record["threshold_in_dtype"], confidence_publisher.dtype
+        )
+        record["within_one_spacing"] = within
     pairs = torch.stack([candidate_publisher, candidate_dlmkit], -1)
     levels: list[tuple[str, Any]] = []
     if decision == "candidate":
@@ -522,6 +552,39 @@ def explain_reveal(
     levels += [("positions", (involved,)), ("whole", (Ellipsis,))]
     record.update(_reproduce(publisher, dlmkit, levels, reveal, result_dlmkit))
     return record
+
+
+def threshold_in_dtype(threshold: float, dtype: torch.dtype) -> float:
+    """The threshold as the comparison that decides sees it: converted to
+    the confidences' dtype."""
+    return float(torch.tensor(threshold, dtype=dtype))
+
+
+def spacing(value: float, dtype: torch.dtype) -> float:
+    """The spacing of ``dtype``'s representable numbers at ``value`` (the
+    gap to the next number above a nonzero normal ``value``)."""
+    if value == 0:
+        return float(torch.finfo(dtype).tiny)
+    return math.ldexp(torch.finfo(dtype).eps, math.frexp(abs(value))[1] - 1)
+
+
+def _decision_tie(
+    decision: str,
+    logits: Tensor,
+    confidence: Tensor,
+    masked: Tensor,
+    involved: Tensor,
+) -> bool:
+    """Whether, on one side, the values a reveal decision compares are
+    exactly equal: the two largest logits at a position involved (a
+    candidate), or the confidence of a position involved and that of another
+    masked position (an order). A threshold comparison has no tie of this
+    kind (its bound is the spacing at the threshold)."""
+    if decision == "candidate":
+        return _tied(logits[involved])
+    if decision == "topk_order":
+        return _confidence_tie(confidence, masked, involved)
+    return False
 
 
 def _same_order(a: Tensor, b: Tensor, masked: Tensor) -> bool:
@@ -704,6 +767,277 @@ def _unexplained(
             return "the flip is reproduced only by the whole tensor's difference"
         return "the measured difference does not flip the decision"
     return None
+
+
+# --- the GPU criterion -------------------------------------------------------------
+#
+# A judgement on top of the classes above (which it does not change), for the
+# sets that carry the GPU criterion (``CaseSet.gpu_criterion``): a primary
+# run's form is accepted if it matches with no decision differing under
+# teacher forcing, or if every decision that differs is numerically explained
+# or a tie decision, the sampler's own decisions being those its
+# teacher-forced logits give. See ``GPU_CONFIRMATION_CRITERION``.
+
+TIE_REASONS = ("tie at the largest logit", "tie between confidences")
+DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
+
+
+def recorded_divergence(form: Mapping[str, Any]) -> int | None:
+    """``divergence_call`` from a form's recorded pairing."""
+    pairing = form["pairing"]
+    if pairing["diverged_at"] is not None:
+        return max(pairing["diverged_at"] - 1, PARTED_AT_FIRST_CALL)
+    if not pairing["publisher_only_expected"]:
+        return max(len(form["dlmkit_calls"]) - 1, PARTED_AT_FIRST_CALL)
+    return None
+
+
+def criterion_tie(
+    explanation: Mapping[str, Any], threshold: float | None, dtype: torch.dtype
+) -> bool:
+    """Whether a differing decision is a tie decision in the criterion's
+    sense: on at least one side the values it compares are exactly equal
+    (the two largest logits of a seed or of a candidate; the confidences
+    whose order decides a reveal), or, for a threshold comparison, a side's
+    confidence is within one spacing of the dtype of the threshold in that
+    dtype. Read from the explanation record; records made before the tie
+    and spacing were recorded are read from the values they hold."""
+    decision = explanation["decision"]
+    if decision == "threshold":
+        if "within_one_spacing" in explanation:
+            return any(explanation["within_one_spacing"].values())
+        assert threshold is not None
+        bound = threshold_in_dtype(threshold, dtype)
+        step = spacing(bound, dtype)
+        return any(
+            abs(value - bound) <= step
+            for side in ("publisher_confidences", "dlmkit_confidences")
+            for value in explanation[side]
+        )
+    if "tie" in explanation:
+        return any(explanation["tie"].values())
+    if decision == "seed":
+        return any(
+            explanation[side][0] == explanation[side][1]
+            for side in ("publisher_values", "dlmkit_values")
+        )
+    if decision == "candidate":
+        return any(
+            a == b
+            for side in ("publisher_logits", "dlmkit_logits")
+            for a, b in explanation[side]
+        )
+    return explanation.get("undecidable") in TIE_REASONS
+
+
+def judge_decision(
+    entry: Mapping[str, Any],
+    explanation: Mapping[str, Any] | None,
+    threshold: float | None,
+    dtype: torch.dtype,
+) -> dict[str, Any]:
+    """One differing decision under the criterion: ``explained`` (a),
+    ``tie`` (b), ``failing`` (neither), or ``unevaluable`` (the record holds
+    no explanation of it)."""
+    call = entry["call"]
+
+    def verdict(kind: str, reason: str | None = None) -> dict[str, Any]:
+        return {"call": call, "judgement": kind, "reason": reason}
+
+    if not isinstance(explanation, Mapping) or "decision" not in explanation:
+        return verdict("unevaluable", "no explanation of this decision is recorded")
+    if explanation.get("undecidable") == NON_FINITE:
+        return verdict("failing", NON_FINITE)
+    if not entry["consistent"]:
+        return verdict(
+            "failing",
+            "the operation on the routine's logits does not give the routine's "
+            "decision",
+        )
+    if explanation.get("dlmkit_consistent") is False:
+        return verdict(
+            "failing",
+            "the sampler's own run did not take the decision its teacher-forced "
+            "logits give",
+        )
+    if explanation.get("flip_level") not in EXPLAINING_LEVELS:
+        if explanation.get("flip_level") == "whole":
+            return verdict("failing", "the flip is reproduced only by the whole tensor")
+        return verdict("failing", "the measured difference does not flip it")
+    if explanation.get("undecidable") is None:
+        return verdict("explained")
+    if criterion_tie(explanation, threshold, dtype):
+        return verdict("tie")
+    return verdict("failing", f"undecidable ({explanation['undecidable']}), not a tie")
+
+
+def judge_form(
+    form: Mapping[str, Any],
+    setting: cases.Setting,
+    dtype: torch.dtype,
+    skipped: set[int] | None = None,
+) -> dict[str, Any]:
+    """One form of one run under the criterion. ``skipped``: the calls
+    whose decisions reach past the run's end (read from the decisions'
+    records when they carry it)."""
+    behaviour = form["behaviour"]
+    records = form["decisions"]
+    if skipped is None:
+        skipped = {entry["call"] for entry in records if entry.get("skipped")}
+    differing = [e for e in records if e["differs"] and e["call"] not in skipped]
+    inconsistent = [
+        e["call"] for e in records if not e["consistent"] and e["call"] not in skipped
+    ]
+    first = form.get("first_difference")
+    judged = []
+    for entry in differing:
+        explanation = entry.get("explanation")
+        if explanation is None and first is not None and first["call"] == entry["call"]:
+            explanation = first
+        judged.append(judge_decision(entry, explanation, setting.threshold, dtype))
+    counts = {
+        kind: sum(j["judgement"] == kind for j in judged)
+        for kind in ("explained", "tie", "failing", "unevaluable")
+    }
+    result: dict[str, Any] = {
+        "decides": setting.primary,
+        "class": behaviour["classification"],
+        "tokens_equal": behaviour["tokens_equal"],
+        "publisher_nfe": behaviour["publisher_nfe"],
+        "dlmkit_nfe": behaviour["dlmkit_nfe"],
+        "differing_decisions": counts,
+        "decisions": judged,
+        "max_abs_logit_difference": form["teacher_forced"]["max_abs_logit_difference"],
+        "max_abs_confidence_difference": form["teacher_forced"][
+            "max_abs_confidence_difference"
+        ],
+    }
+    if not setting.primary:
+        result["verdict"] = None
+        result["reasons"] = ["a positive temperature does not decide the verdict"]
+        return result
+    reasons = []
+    if behaviour["classification"] == "match" and not differing and not inconsistent:
+        result.update(verdict="accepted", reasons=[])
+        return result
+    if behaviour["classification"] == "out of scope":
+        reasons.append("out of scope: " + str(behaviour.get("reason")))
+    for call in inconsistent:
+        reasons.append(
+            f"call {call}: the operation on the routine's logits does not give "
+            "the routine's decision"
+        )
+    if not differing:
+        reasons.append(
+            "the behaviour differs but no decision differs under teacher forcing"
+        )
+    divergence = recorded_divergence(form)
+    if divergence == PARTED_AT_FIRST_CALL:
+        reasons.append("the runs parted at their first call, before any decision")
+    elif divergence is not None and divergence not in {e["call"] for e in differing}:
+        reasons.append(
+            f"the sampler's run parted at call {divergence}, whose decision does "
+            "not differ under teacher forcing"
+        )
+    reasons += [
+        f"call {j['call']}: {j['reason']}"
+        for j in judged
+        if j["judgement"] == "failing"
+    ]
+    if reasons:
+        verdict = "not accepted"
+    elif counts["unevaluable"]:
+        verdict = "unevaluable"
+        reasons = [
+            f"call {j['call']}: {j['reason']}"
+            for j in judged
+            if j["judgement"] == "unevaluable"
+        ]
+    else:
+        verdict = "accepted"
+    result.update(verdict=verdict, reasons=reasons)
+    return result
+
+
+def required_cases(comparison: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The runs, by the routine's ending, in which each required case arose
+    (an empty list: not run)."""
+    found: dict[str, list[str]] = {name: [] for name in cases.REQUIRED}
+    settings = _settings(comparison["set"])
+    for run in comparison["runs"]:
+        setting = settings[run["name"]]
+        end = run["ending"]
+        if end in ("eos_reveal", "eos_seed"):
+            found["ends_by_eos"].append(run["name"])
+        if end == "no_eos":
+            found["reaches_last_block"].append(run["name"])
+        if end == "eos_seed":
+            key = (
+                "eos_seed_block_length_1"
+                if setting.block_length == 1
+                else "eos_seed_block_length_above_1"
+            )
+            found[key].append(run["name"])
+    return found
+
+
+def judge_set(
+    comparison: Mapping[str, Any],
+    skipped: Mapping[str, Mapping[str, set[int]]] | None = None,
+) -> dict[str, Any]:
+    """The criterion's verdict for a set's comparison: ``pass`` only if
+    every primary run is accepted in both forms, ``fail`` if any is not,
+    ``unevaluable`` if the record cannot decide it; with everything reported
+    beside it, deciding nothing."""
+    dtype = DTYPES[comparison["dtype"]]
+    settings = _settings(comparison["set"])
+    runs = {}
+    for run in comparison["runs"]:
+        setting = settings[run["name"]]
+        runs[run["name"]] = {
+            form: judge_form(
+                found,
+                setting,
+                dtype,
+                None if skipped is None else skipped[run["name"]][form],
+            )
+            for form, found in run["forms"].items()
+        }
+    verdicts = [
+        judged["verdict"]
+        for forms in runs.values()
+        for judged in forms.values()
+        if judged["decides"]
+    ]
+    if "not accepted" in verdicts:
+        verdict = "fail"
+    elif "unevaluable" in verdicts:
+        verdict = "unevaluable"
+    else:
+        verdict = "pass"
+    return {
+        "criterion": cases.GPU_CONFIRMATION_CRITERION,
+        "reporting": cases.GPU_CONFIRMATION_REPORTING,
+        "verdict": verdict,
+        "runs": runs,
+        "tokens_equal": {
+            form: sum(
+                r["forms"][form]["behaviour"]["tokens_equal"]
+                for r in comparison["runs"]
+            )
+            for form in FORMS_REPORTED
+        },
+        "runs_total": len(comparison["runs"]),
+        "required_cases": required_cases(comparison),
+    }
+
+
+FORMS_REPORTED = ("cached", "uncached")
+
+
+def _settings(name: str) -> dict[str, cases.Setting]:
+    """A set's settings by run name."""
+    return {run.name: cases.setting_of(run) for run in cases.case_set(name).runs}
 
 
 # --- running the sampler and teacher forcing ------------------------------------
@@ -936,8 +1270,11 @@ def decisions(
     of that run's call (``None`` or missing for the others): at temperature
     0, the first difference also tells whether the operation on the
     teacher-forced logits gives the decision of the sampler's own run
-    (``dlmkit_consistent``). At a positive temperature, the first difference
-    is located but not explained."""
+    (``dlmkit_consistent``). At temperature 0, every decision that differs
+    carries the same explanation record as the first (``explanation``), with
+    ``dlmkit_consistent`` ``None`` where the sampler's run did not make that
+    call. At a positive temperature, the first difference is located but not
+    explained."""
     generator = None
     if setting.temperature > 0:
         generator = torch.Generator(device=device).manual_seed(setting.seed or 0)
@@ -985,17 +1322,43 @@ def decisions(
         result_dlmkit = decide(dlmkit)
         consistent = observed is None or torch.equal(result_publisher, observed)
         differs = not torch.equal(result_publisher, result_dlmkit)
-        records.append(
-            {
-                "call": index,
-                "kind": call.kind,
-                "publisher": result_publisher.tolist(),
-                "dlmkit": result_dlmkit.tolist(),
-                "observed": None if observed is None else observed.tolist(),
-                "consistent": consistent,
-                "differs": differs,
+        entry: dict[str, Any] = {
+            "call": index,
+            "kind": call.kind,
+            "publisher": result_publisher.tolist(),
+            "dlmkit": result_dlmkit.tolist(),
+            "observed": None if observed is None else observed.tolist(),
+            "consistent": consistent,
+            "differs": differs,
+            "skipped": index in skip,
+        }
+        explained: dict[str, Any] | None = None
+        if differs and setting.temperature == 0:
+            # Every differing decision gets the same record as the first:
+            # whether the sampler's own run, where it made this call too,
+            # took the decision its teacher-forced logits give (``None``
+            # where it did not make the call), and the explanation attempt.
+            own = own_logits[index] if index < len(own_logits) else None
+            explained = {
+                "dlmkit_consistent": None
+                if own is None
+                else bool(torch.equal(decide(own[0].to(device)), result_dlmkit)),
+                **(
+                    explain_reveal(
+                        publisher,
+                        dlmkit,
+                        block,
+                        count,
+                        setting.threshold,
+                        mask,
+                        operations,
+                    )
+                    if call.kind == "block"
+                    else explain_seed(publisher[-1], dlmkit[-1], operations)
+                ),
             }
-        )
+            entry["explanation"] = explained
+        records.append(entry)
         if first is None and index not in skip and (differs or not consistent):
             if not differs:
                 first = {
@@ -1011,25 +1374,12 @@ def decisions(
                     "explanation": "not attempted at positive temperature",
                 }
             else:
-                own = own_logits[index] if index < len(own_logits) else None
+                assert explained is not None
                 first = {
                     "call": index,
                     "consistent": consistent,
-                    "dlmkit_consistent": own is not None
-                    and torch.equal(decide(own[0].to(device)), result_dlmkit),
-                    **(
-                        explain_reveal(
-                            publisher,
-                            dlmkit,
-                            block,
-                            count,
-                            setting.threshold,
-                            mask,
-                            operations,
-                        )
-                        if call.kind == "block"
-                        else explain_seed(publisher[-1], dlmkit[-1], operations)
-                    ),
+                    **explained,
+                    "dlmkit_consistent": bool(explained["dlmkit_consistent"]),
                 }
         # Leave the generator where the routine's draws leave it.
         decide(publisher)
@@ -1386,6 +1736,8 @@ def main() -> None:
                 cases.pinned_commit(args.set) if fixed else None
             ):
                 raise guard.Refused("the parts were not made at the set's pin")
+            if case_set.gpu_criterion:
+                comparison["gpu_criterion"] = judge_set(comparison)
             guard.write_json(out_path, comparison)
             print("wrote", out_path)
             return
