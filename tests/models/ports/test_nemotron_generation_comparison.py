@@ -940,6 +940,10 @@ def test_a_run_against_the_specification_matches_and_pairs(
         pairing = found_form["pairing"]
         assert pairing["diverged_at"] is None
         assert pairing["publisher_only_expected"]
+        # The sampler's actual decision at every call it made is the one
+        # the operation gives on its own logits.
+        checks = [r["sampler_consistent"] for r in found_form["decisions"]]
+        assert set(checks) <= {True, None} and True in checks
         assert len(pairing["publisher_only"]) == (
             2 if end == "eos_seed" and block_length > 1 else 1
         )
@@ -1033,7 +1037,7 @@ def test_a_changed_logit_breaks_the_strict_criterion_and_shows_in_decisions() ->
 
 BF16 = torch.bfloat16
 PRIMARY = cases.Setting(block_length=2, threshold=None)
-WITH_THRESHOLD = cases.Setting(block_length=2, threshold=0.9)
+OPERATIONS_MASK7 = compare.sampler_operations(7)
 
 
 def _explanation(
@@ -1044,15 +1048,30 @@ def _explanation(
     tie: tuple[bool, bool] = (False, False),
     **extra: Any,
 ) -> dict[str, Any]:
-    return {
+    """A seed's explanation, or a reveal's with one respect of ``decision``'s
+    kind on the positions whose output differs."""
+    record = {
         "decision": decision,
         "undecidable": undecidable,
         "flip_level": flip_level,
         "flip_reproduced": flip_level in ("values", "positions"),
         "dlmkit_consistent": dlmkit_consistent,
-        "tie": {"publisher": tie[0], "dlmkit": tie[1]},
         **extra,
     }
+    tied = {"publisher": tie[0], "dlmkit": tie[1]}
+    if decision == "seed":
+        record["tie"] = tied
+    else:
+        record.setdefault(
+            "criterion",
+            {
+                "positions": [0],
+                "respects": [{"kind": decision, "positions": [0], "tie": tied}],
+                "non_finite": undecidable == compare.NON_FINITE,
+                "flip_level": flip_level,
+            },
+        )
+    return record
 
 
 def _differing(call: int, explanation: Any, consistent: bool = True) -> dict:
@@ -1062,15 +1081,24 @@ def _differing(call: int, explanation: Any, consistent: bool = True) -> dict:
         "consistent": consistent,
         "skipped": False,
         "explanation": explanation,
+        "sampler_decision": [1],
+        "sampler_consistent": True,
     }
 
 
-def _same(call: int, consistent: bool = True, skipped: bool = False) -> dict:
+def _same(
+    call: int,
+    consistent: bool = True,
+    skipped: bool = False,
+    sampler: bool | None = True,
+) -> dict:
     return {
         "call": call,
         "differs": False,
         "consistent": consistent,
         "skipped": skipped,
+        "sampler_decision": None if sampler is None else [1],
+        "sampler_consistent": sampler,
     }
 
 
@@ -1109,9 +1137,31 @@ def _verdict(form: dict[str, Any], setting: cases.Setting = PRIMARY) -> dict:
     return compare.judge_form(form, setting, BF16)
 
 
+def _reasons(judged: dict[str, Any]) -> str:
+    return " | ".join(judged["reasons"])
+
+
 def test_a_match_with_no_differing_decision_is_accepted() -> None:
     judged = _verdict(_form("match", (_same(0), _same(1), _same(2, skipped=True))))
     assert (judged["verdict"], judged["reasons"]) == ("accepted", [])
+
+
+def test_a_match_is_not_accepted_before_the_parting_and_sampler_checks() -> None:
+    # A behavioural match whose runs parted at the first call.
+    first = _form("match", (_same(0), _same(1)), diverged_at=0)
+    assert "parted at their first call" in _reasons(_verdict(first))
+    # ... or at a call whose decision does not differ.
+    later = _form("match", (_same(0), _same(1)), diverged_at=2)
+    assert "parted at call 1" in _reasons(_verdict(later))
+    # A match whose sampler took, at a call, a decision other than the one
+    # the operation gives on its own logits.
+    wrong = _form("match", (_same(0), _same(1, sampler=False)))
+    judged = _verdict(wrong)
+    assert judged["verdict"] == "not accepted"
+    assert "call 1: the sampler's run did not take" in _reasons(judged)
+    # Calls the sampler never made carry no check.
+    absent = _form("match", (_same(0), _same(1, sampler=None)))
+    assert _verdict(absent)["verdict"] == "accepted"
 
 
 def test_a_numerically_explained_difference_is_accepted() -> None:
@@ -1127,6 +1177,7 @@ def test_a_numerically_explained_difference_is_accepted() -> None:
         ("seed", "values", (False, True), "tie at the largest logit"),
         ("topk_order", "positions", (True, False), "tie between confidences"),
         ("candidate", "values", (True, True), "tie at the largest logit"),
+        ("threshold", "positions", (False, True), "tie between confidences"),
     ],
 )
 def test_a_tie_decision_flipped_at_the_decision_is_accepted(
@@ -1143,28 +1194,21 @@ def test_a_tie_decision_flipped_at_the_decision_is_accepted(
 @pytest.mark.parametrize(
     ("explanation", "reason"),
     [
-        # A tie whose flip only the whole tensor reproduces.
         (
             _explanation(
                 "seed", "tie at the largest logit", "whole", tie=(True, False)
             ),
             "only by the whole tensor",
         ),
-        # A clear margin on both sides: the measured difference does not flip.
         (_explanation("seed", None, None), "does not flip"),
-        # A non-finite value.
         (_explanation("seed", compare.NON_FINITE, "values"), "non-finite"),
-        # The sampler's own run did not take its teacher-forced decision.
-        (_explanation("seed", None, "values", dlmkit_consistent=False), "own run"),
-        # Undecidable for a reason that is not a tie of the criterion's kind.
         (
-            _explanation(
-                "threshold",
-                "tie between confidences",
-                "positions",
-                within_one_spacing={"publisher": False, "dlmkit": False},
-            ),
-            "not a tie",
+            _explanation("seed", None, "values", dlmkit_consistent=False),
+            "teacher-forced logits",
+        ),
+        (
+            _explanation("threshold", "tie between confidences", "positions"),
+            "not a tie in threshold",
         ),
     ],
 )
@@ -1173,7 +1217,41 @@ def test_a_differing_decision_of_another_kind_fails(
 ) -> None:
     judged = _verdict(_form("unexplained", (_differing(0, explanation),), 1))
     assert judged["verdict"] == "not accepted"
-    assert any(reason in r for r in judged["reasons"]), judged["reasons"]
+    assert reason in _reasons(judged)
+
+
+def test_a_decision_differing_in_two_respects_needs_both_accepted() -> None:
+    def two(candidate_tie: bool, order_tie: bool) -> dict[str, Any]:
+        return _explanation(
+            "candidate",
+            "tie at the largest logit",
+            "positions",
+            criterion={
+                "positions": [0, 1, 2],
+                "respects": [
+                    {
+                        "kind": "candidate",
+                        "positions": [0],
+                        "tie": {"publisher": candidate_tie, "dlmkit": False},
+                    },
+                    {
+                        "kind": "topk_order",
+                        "positions": [1, 2],
+                        "tie": {"publisher": False, "dlmkit": order_tie},
+                    },
+                ],
+                "non_finite": False,
+                "flip_level": "positions",
+            },
+        )
+
+    for candidate_tie, order_tie, verdict in [
+        (True, True, "accepted"),
+        (True, False, "not accepted"),
+        (False, True, "not accepted"),
+    ]:
+        form = _form("unexplained", (_differing(0, two(candidate_tie, order_tie)),), 1)
+        assert _verdict(form)["verdict"] == verdict
 
 
 def test_every_differing_decision_counts_not_only_the_first() -> None:
@@ -1195,28 +1273,37 @@ def test_a_match_with_a_teacher_forced_difference_is_judged_too() -> None:
 
 
 def test_a_routine_decision_the_operation_does_not_give_fails() -> None:
-    form = _form("match", (_same(0, consistent=False),))
+    judged = _verdict(_form("match", (_same(0, consistent=False),)))
+    assert judged["verdict"] == "not accepted"
+    assert "routine's decision" in _reasons(judged)
+
+
+def test_parting_or_a_difference_without_differing_decision_fails() -> None:
+    form = _form("unexplained", (_same(0), _same(1), _differing(2, _explanation())), 2)
+    assert "parted at call 1" in _reasons(_verdict(form))
+    assert _verdict(_form("unexplained", (), 0))["verdict"] == "not accepted"
+    nothing = _form("unexplained", (_same(0), _same(1)), None, tokens_equal=False)
+    assert "no decision differs" in _reasons(_verdict(nothing))
+    scope = _form("out of scope", (_same(0),))
+    assert "out of scope" in _reasons(_verdict(scope))
+
+
+def test_every_reason_is_kept_unevaluable_included() -> None:
+    form = _form(
+        "unexplained",
+        (_differing(0, None), _differing(1, _explanation("seed", None, None))),
+        1,
+    )
     judged = _verdict(form)
     assert judged["verdict"] == "not accepted"
-    assert "routine's decision" in judged["reasons"][0]
-
-
-def test_parting_at_a_decision_that_does_not_differ_fails() -> None:
-    # The sampler's run left the routine's calls after call 1, whose
-    # decision does not differ under teacher forcing.
-    form = _form("unexplained", (_same(0), _same(1), _differing(2, _explanation())), 2)
-    assert "parted at call 1" in " ".join(_verdict(form)["reasons"])
-    assert _verdict(_form("unexplained", (), 0))["verdict"] == "not accepted"
-    # A behaviour difference that no differing decision accounts for.
-    nothing = _form("unexplained", (_same(0), _same(1)), None, tokens_equal=False)
-    assert _verdict(nothing)["verdict"] == "not accepted"
-
-
-def test_a_missing_explanation_is_unevaluable_not_accepted() -> None:
-    form = _form("unexplained", (_differing(0, _explanation()), _differing(1, None)), 1)
-    judged = _verdict(form)
-    assert judged["verdict"] == "unevaluable"
-    assert judged["differing_decisions"]["unevaluable"] == 1
+    text = _reasons(judged)
+    assert "call 1: the measured difference does not flip it" in text
+    assert "unevaluable: call 0" in text
+    alone = _verdict(_form("unexplained", (_differing(0, None),), 1))
+    assert alone["verdict"] == "unevaluable"
+    # A record made before the sampler's actual decisions were recorded.
+    legacy = _form("match", ({"call": 0, "differs": False, "consistent": True},))
+    assert "not recorded" in _reasons(_verdict(legacy))
 
 
 def test_a_positive_temperature_does_not_decide() -> None:
@@ -1227,8 +1314,110 @@ def test_a_positive_temperature_does_not_decide() -> None:
     assert judged["verdict"] is None
 
 
+def test_the_spacing_is_refused_at_zero() -> None:
+    with pytest.raises(ValueError, match="no spacing"):
+        compare.spacing(0.0, BF16)
+    assert compare.spacing(0.8984375, BF16) == 2.0**-8
+    assert (
+        compare.spacing(compare.threshold_in_dtype(0.9, torch.float32), torch.float32)
+        == 2.0**-24
+    )
+
+
+def _reveal(
+    publisher: list[list[float]],
+    dlmkit: list[list[float]],
+    count: int = 1,
+    threshold: float | None = None,
+    dtype: torch.dtype = torch.float32,
+) -> dict[str, Any]:
+    """The explanation of a reveal over a block of masked positions (mask
+    token 7)."""
+    record = compare.explain_reveal(
+        torch.tensor(publisher, dtype=dtype),
+        torch.tensor(dlmkit, dtype=dtype),
+        torch.full((len(publisher),), 7),
+        torch.tensor([count]),
+        threshold,
+        7,
+        OPERATIONS_MASK7,
+    )
+    return record
+
+
+def _judge_reveal(
+    record: dict[str, Any], threshold: float | None = None, dtype=torch.float32
+) -> dict[str, Any]:
+    setting = cases.Setting(
+        block_length=len(record["publisher_result"]), threshold=threshold
+    )
+    form = _form("unexplained", (_differing(0, record),), 1)
+    return compare.judge_form(form, setting, dtype)
+
+
+def test_an_unrelated_candidate_tie_does_not_make_an_order_disagreement_a_tie() -> None:
+    # The routine reveals position 0, the sampler position 2; position 1 is
+    # revealed by neither, its candidate changes and its routine logits tie.
+    record = _reveal([[4, 0], [1, 1], [2, 0]], [[2, 0], [1, 1.1], [4, 0]])
+    assert record["publisher_result"] == [0, 7, 7]
+    assert record["dlmkit_result"] == [7, 7, 0]
+    # The fields the behavioural classes use are as designed.
+    assert record["decision"] == "candidate"
+    assert record["undecidable"] == "tie at the largest logit"
+    # The criterion judges what differs in the outputs: an order, untied.
+    criterion = record["criterion"]
+    assert criterion["positions"] == [0, 2]
+    assert [r["kind"] for r in criterion["respects"]] == ["topk_order"]
+    assert criterion["respects"][0]["tie"] == {"publisher": False, "dlmkit": False}
+    judged = _judge_reveal(record)
+    assert judged["verdict"] == "not accepted"
+    assert "not a tie in topk_order" in _reasons(judged)
+    # The mirror: the tie on the sampler's side.
+    mirror = _reveal([[2, 0], [1, 1.1], [4, 0]], [[4, 0], [1, 1], [2, 0]])
+    assert mirror["criterion"]["positions"] == [0, 2]
+    assert _judge_reveal(mirror)["verdict"] == "not accepted"
+
+
+def test_a_candidate_tie_counts_where_the_revealed_token_differs() -> None:
+    # Both reveal position 0, the routine token 0 (a tie with token 1 on its
+    # logits), the sampler token 1.
+    record = _reveal([[1, 1, -5], [0, 0, 0]], [[1, 1.1, -5], [0, 0, 0]])
+    assert record["publisher_result"] == [0, 7]
+    assert record["dlmkit_result"] == [1, 7]
+    respects = record["criterion"]["respects"]
+    assert [r["kind"] for r in respects] == ["candidate"]
+    assert respects[0]["tie"] == {"publisher": True, "dlmkit": False}
+    assert record["criterion"]["flip_level"] == "values"
+    assert _judge_reveal(record)["verdict"] == "accepted"
+    # The mirror.
+    mirror = _reveal([[1, 1.1, -5], [0, 0, 0]], [[1, 1, -5], [0, 0, 0]])
+    assert mirror["criterion"]["respects"][0]["tie"] == {
+        "publisher": False,
+        "dlmkit": True,
+    }
+    assert _judge_reveal(mirror)["verdict"] == "accepted"
+
+
+def test_a_top_k_tie_counts_only_among_the_positions_whose_reveal_differs() -> None:
+    # Positions 0 and 1 tie on the routine's side; the sampler reveals 1.
+    tied = _reveal([[2.0, 0], [2.0, 0], [0.5, 0]], [[2.0, 0], [2.1, 0], [0.5, 0]])
+    respects = tied["criterion"]["respects"]
+    assert tied["criterion"]["positions"] == [0, 1]
+    assert respects[0]["tie"] == {"publisher": True, "dlmkit": False}
+    assert _judge_reveal(tied)["verdict"] == "accepted"
+    # Position 0 ties only with position 2, whose reveal does not differ:
+    # undecidable for the classes, but not a tie for the criterion.
+    other = _reveal([[2.0, 0], [1.5, 0], [2.0, 0]], [[1.0, 0], [2.5, 0], [1.5, 0]])
+    assert other["undecidable"] == "tie between confidences"
+    assert other["criterion"]["respects"][0]["tie"] == {
+        "publisher": False,
+        "dlmkit": False,
+    }
+    assert _judge_reveal(other)["verdict"] == "not accepted"
+
+
 @pytest.mark.parametrize(
-    ("dtype", "steps", "tie"),
+    ("dtype", "steps", "accepted"),
     [
         (BF16, 1, True),
         (BF16, 2, False),
@@ -1237,104 +1426,56 @@ def test_a_positive_temperature_does_not_decide() -> None:
     ],
 )
 def test_a_threshold_comparison_is_a_tie_within_one_spacing(
-    dtype: torch.dtype, steps: int, tie: bool
+    dtype: torch.dtype, steps: int, accepted: bool
 ) -> None:
+    # Recorded before the outputs-based record existed: read from the
+    # confidences at the positions whose output differs.
     bound = compare.threshold_in_dtype(0.9, dtype)
     step = compare.spacing(bound, dtype)
-    if dtype == BF16:
-        assert (bound, step) == (0.8984375, 2.0**-8)
-    else:
-        assert step == 2.0**-24
     confidence = bound + steps * step
-    # Representable in the dtype, as a recorded confidence is.
     assert float(torch.tensor(confidence, dtype=dtype)) == confidence
-    recorded = {
+    legacy = {
         "decision": "threshold",
+        "undecidable": "tie between confidences",
+        "flip_level": "positions",
+        "dlmkit_consistent": True,
+        "positions": [1],
+        "publisher_result": [5, 6],
+        "dlmkit_result": [5, 7],
         "publisher_confidences": [confidence],
         "dlmkit_confidences": [bound - 3 * step],
     }
-    assert compare.criterion_tie(recorded, 0.9, dtype) is tie
+    setting = cases.Setting(block_length=2, threshold=0.9)
+    form = _form("unexplained", (_differing(0, legacy),), 1)
+    verdict = compare.judge_form(form, setting, dtype)["verdict"]
+    assert (verdict == "accepted") is accepted
 
 
-def test_a_bfloat16_threshold_decision_records_its_margins_in_the_dtype() -> None:
+def test_a_bfloat16_threshold_decision_is_judged_in_the_dtype() -> None:
     # Confidences 0.90234375 (one bfloat16 spacing above 0.9 in bfloat16)
-    # and 0.88671875 at the same position, candidate 0 on both sides.
-    mask = 7
-    block = torch.tensor([mask, mask])
-
-    def logits(a: float) -> Tensor:
-        out = torch.zeros(2, 2, dtype=BF16)
-        out[:, 0] = a
-        out[0, 0] = 9.0
-        return out
-
-    publisher, dlmkit = logits(2.21875), logits(2.0625)
-    confidences = [float(x.softmax(-1)[1, 0]) for x in (publisher, dlmkit)]
-    assert confidences == [0.90234375, 0.88671875]
-    record = compare.explain_reveal(
-        publisher, dlmkit, block, torch.tensor([2]), 0.9, mask, OPERATIONS_MASK7
+    # and 0.88671875 at position 1, candidate 0 on both sides.
+    record = _reveal(
+        [[9.0, 0.0], [2.21875, 0.0]],
+        [[9.0, 0.0], [2.0625, 0.0]],
+        count=2,
+        threshold=0.9,
+        dtype=BF16,
     )
     assert record["decision"] == "threshold"
-    assert record["threshold_in_dtype"] == 0.8984375
     assert record["margins"]["publisher_threshold"] == [0.00390625]
     assert record["margins"]["dlmkit_threshold"] == [-0.01171875]
-    assert record["within_one_spacing"] == {"publisher": True, "dlmkit": False}
-    assert compare.criterion_tie(record, 0.9, BF16)
-
-
-OPERATIONS_MASK7 = compare.sampler_operations(7)
-
-
-def _order(publisher: list[float], dlmkit: list[float]) -> dict[str, Any]:
-    """The explanation of a reveal by count (one position) over three
-    masked positions, each position's candidate 0 with logit ``a`` against
-    0 (confidence ``sigmoid(a)``)."""
-
-    def logits(values: list[float]) -> Tensor:
-        out = torch.zeros(len(values), 2)
-        out[:, 0] = torch.tensor(values)
-        return out
-
-    record = compare.explain_reveal(
-        logits(publisher),
-        logits(dlmkit),
-        torch.tensor([7, 7, 7]),
-        torch.tensor([1]),
-        None,
-        7,
-        OPERATIONS_MASK7,
+    criterion = record["criterion"]
+    assert (criterion["threshold_in_dtype"], criterion["spacing"]) == (
+        0.8984375,
+        2.0**-8,
     )
-    assert record["decision"] == "topk_order"
-    return record
+    assert criterion["respects"][0]["kind"] == "threshold"
+    assert criterion["respects"][0]["tie"] == {"publisher": True, "dlmkit": False}
 
 
-def test_a_top_k_tie_counts_only_among_the_positions_whose_reveal_differs() -> None:
-    # Positions 0 and 1 tie on the routine's side; the sampler's logits
-    # reveal position 1 instead of 0.
-    tied = _order([2.0, 2.0, 0.5], [2.0, 2.1, 0.5])
-    assert tied["positions"] == [0, 1]
-    assert tied["tie"] == {"publisher": True, "dlmkit": False}
-    assert tied["undecidable"] == "tie between confidences"
-    assert tied["flip_level"] == "positions"
-    form = _form("unexplained", (_differing(0, tied),), 1)
-    assert _verdict(form, cases.Setting(3, None))["verdict"] == "accepted"
-    # Position 0 ties only with position 2, whose reveal does not differ:
-    # undecidable for the classes, but not a tie for the criterion.
-    other = _order([2.0, 1.5, 2.0], [1.0, 2.5, 1.5])
-    assert other["positions"] == [0, 1]
-    assert other["tie"] == {"publisher": False, "dlmkit": False}
-    assert other["undecidable"] == "tie between confidences"
-    judged = _verdict(_form("unexplained", (_differing(0, other),), 1))
-    assert judged["verdict"] == "not accepted"
-    assert "not a tie" in judged["reasons"][0]
-    # The same reading from a record that holds only the confidences.
-    for record, tie in ((tied, True), (other, False)):
-        legacy = {k: v for k, v in record.items() if k != "tie"}
-        assert compare.criterion_tie(legacy, None, torch.float32) is tie
-
-
-def test_every_differing_decision_gets_an_explanation_record() -> None:
-    # Two seed calls of blocks of one position, both differing.
+def test_every_call_records_the_decision_the_sampler_took() -> None:
+    # Two seed calls of blocks of one position, both differing between the
+    # routine's and the sampler's teacher-forced logits.
     calls = [Call("prompt", (1, 2, 3), 0), Call("commit", (1, 2, 3, 4), 3)]
     calls.append(Call("commit", (1, 2, 3, 4, 5), 4))
     publisher = [_logits({4: 2.0, 6: 1.0})[None], _logits({5: 2.0, 6: 1.0})[None]]
@@ -1342,19 +1483,52 @@ def test_every_differing_decision_gets_an_explanation_record() -> None:
     dlmkit = [_logits({4: 1.0, 6: 2.0})[None], _logits({5: 1.0, 6: 1.5})[None]]
     dlmkit.append(_logits({1: 1.0})[None])
     setting = cases.Setting(block_length=1, threshold=None)
+    # The sampler's own run made the first call only: its logits there give
+    # 6, and its next state shows it took 6; nothing shows a second decision.
     records, first = compare.decisions(
-        publisher, dlmkit, calls, setting, MASK, OPERATIONS, {2}
+        publisher,
+        dlmkit,
+        calls,
+        setting,
+        MASK,
+        OPERATIONS,
+        {2},
+        own_logits=[dlmkit[0], None, None],
+        own_observed=[[6], None, None],
     )
     assert first is not None and first["call"] == 0
+    assert [r["sampler_consistent"] for r in records] == [True, None, None]
     explained = [r for r in records if r["differs"]]
     assert [r["call"] for r in explained] == [0, 1]
-    for r in explained:
-        assert r["explanation"]["decision"] == "seed"
-        assert r["explanation"]["dlmkit_consistent"] is None
-        assert r["explanation"]["flip_level"] == "values"
+    assert explained[1]["explanation"]["dlmkit_consistent"] is None
     assert [r["skipped"] for r in records] == [False, False, True]
     form = _form("unexplained", tuple(records), 1)
     assert compare.judge_form(form, setting, torch.float32)["verdict"] == "accepted"
+    # The same, had the sampler's run shown another seed than its logits give.
+    records, _ = compare.decisions(
+        publisher,
+        dlmkit,
+        calls,
+        setting,
+        MASK,
+        OPERATIONS,
+        {2},
+        own_logits=[dlmkit[0], None, None],
+        own_observed=[[4], None, None],
+    )
+    assert records[0]["sampler_consistent"] is False
+    judged = compare.judge_form(_form("unexplained", tuple(records), 1), setting, BF16)
+    assert judged["verdict"] == "not accepted"
+
+
+def test_the_sampler_decision_is_read_from_its_next_state() -> None:
+    calls = [Call("prompt", (1, 2, 3), 0), Call("block", (1, 2, 3, 4, 7), 3)]
+    calls.append(Call("commit", (1, 2, 3, 4, 9), 3))
+    output = [1, 2, 3, 4, 9, 11]
+    assert compare.sampler_decision(calls, 0, output, False) == [4]
+    assert compare.sampler_decision(calls, 1, output, True) == [4, 9]
+    assert compare.sampler_decision(calls, 2, output, False) == [11]
+    assert compare.sampler_decision(calls, 2, output[:5], False) is None
 
 
 def _comparison(forms: dict[str, dict[str, Any]], set_name: str) -> dict[str, Any]:
@@ -1372,47 +1546,67 @@ def _comparison(forms: dict[str, dict[str, Any]], set_name: str) -> dict[str, An
 def test_the_set_passes_only_if_every_primary_form_is_accepted() -> None:
     comparison = _comparison({}, "gpu-confirmation")
     judged = compare.judge_set(comparison)
-    assert judged["verdict"] == "pass"
+    assert (judged["verdict"], judged["reasons"]) == ("pass", [])
     assert judged["criterion"] == cases.GPU_CONFIRMATION_CRITERION
     assert judged["tokens_equal"] == {"cached": 11, "uncached": 11}
     assert judged["required_cases"]["reaches_last_block"] == []
-    primary = next(
-        r.name for r in cases.SETS["gpu-confirmation"].runs if r.setting == "card"
-    )
-    secondary = next(
-        r.name for r in cases.SETS["gpu-confirmation"].runs if r.setting == "card_t05"
-    )
+    runs = cases.SETS["gpu-confirmation"].runs
+    primary = next(r.name for r in runs if r.setting == "card")
+    secondary = next(r.name for r in runs if r.setting == "card_t05")
     failing = _form(
         "unexplained", (_differing(0, _explanation("seed", None, None)),), 1
     )
-    # A failing secondary run does not decide the verdict.
     sampled = _comparison(
         {secondary: {"cached": failing, "uncached": failing}}, "gpu-confirmation"
     )
     assert compare.judge_set(sampled)["verdict"] == "pass"
-    # A failing primary form fails the set, in either form.
     one = _comparison(
         {primary: {"cached": _form("match"), "uncached": failing}}, "gpu-confirmation"
     )
     assert compare.judge_set(one)["verdict"] == "fail"
     missing = _form("unexplained", (_differing(0, None),), 1)
-    forms = {primary: {"cached": missing, "uncached": _form("match")}}
-    # For the set that carries the criterion, unevaluable is a fail.
+    forms = {primary: {"cached": missing, "uncached": failing}}
     judged = compare.judge_set(_comparison(forms, "gpu-confirmation"))
-    assert (judged["verdict"], judged["reasons"]) == ("fail", ["unevaluable"])
-    # A record of a set without a verdict is only reported as unevaluable.
+    assert judged["verdict"] == "fail"
+    text = " | ".join(judged["reasons"])
+    assert "unevaluable: call 0" in text and "does not flip" in text
+    forms = {primary: {"cached": missing, "uncached": _form("match")}}
+    judged = compare.judge_set(_comparison(forms, "gpu-confirmation"))
+    assert judged["verdict"] == "fail"
     exploratory = next(
         r.name for r in cases.SETS["gpu-exploratory"].runs if r.setting == "card"
     )
     forms = {exploratory: {"cached": missing, "uncached": _form("match")}}
-    judged = compare.judge_set(_comparison(forms, "gpu-exploratory"))
-    assert judged["verdict"] == "unevaluable"
+    assert compare.judge_set(_comparison(forms, "gpu-exploratory"))["verdict"] == (
+        "unevaluable"
+    )
+
+
+def test_a_record_without_exactly_the_fixed_runs_fails() -> None:
+    complete = _comparison({}, "gpu-confirmation")
+    cases_ = {
+        "a primary run missing": complete["runs"][1:],
+        "no runs": [],
+        "an extra run": [
+            *complete["runs"],
+            {**complete["runs"][0], "name": "x-card-1"},
+        ],
+        "a duplicate": [*complete["runs"], complete["runs"][0]],
+        "a form missing": [
+            {**complete["runs"][0], "forms": {"cached": _form("match")}},
+            *complete["runs"][1:],
+        ],
+    }
+    for label, runs in cases_.items():
+        judged = compare.judge_set({**complete, "runs": runs})
+        assert judged["verdict"] == "fail", label
+        assert judged["reasons"][0].startswith("unevaluable: "), label
 
 
 def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
     assert [n for n, s in cases.SETS.items() if s.gpu_criterion] == ["gpu-confirmation"]
-    assert cases.GPU_CONFIRMATION_CRITERION
-    assert "pass only if" in cases.GPU_CONFIRMATION_CRITERION
+    text = cases.GPU_CONFIRMATION_CRITERION
+    assert text and "pass only if" in text
     for phrase in (
         "out of scope",
         "at the first call",
@@ -1420,15 +1614,16 @@ def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
         "does not count",
         "only by this rule",
         "inclusive",
-        "not available",
+        "next state",
+        "own logits of that call",
+        "exactly the set's fixed runs",
         "unevaluable form makes the set fail",
+        "revealed output differs",
+        "every respect",
     ):
-        assert phrase in cases.GPU_CONFIRMATION_CRITERION, phrase
-    assert "no third outcome" in cases.GPU_CONFIRMATION_REPORTING
-    for phrase in ("does not show", "after seeing", "disjoint", "had not been run"):
-        assert phrase in cases.GPU_CONFIRMATION_REPORTING
-    # The exploratory records exist and the criterion is set: the order the
-    # confirmation set needs.
+        assert phrase in text, phrase
+    for phrase in ("does not show", "after seeing", "disjoint", "no third outcome"):
+        assert phrase in cases.GPU_CONFIRMATION_REPORTING, phrase
     guard.check_confirmation_order(
         "gpu-confirmation",
         cases.GPU_CONFIRMATION_CRITERION,

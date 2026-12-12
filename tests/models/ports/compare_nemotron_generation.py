@@ -458,7 +458,6 @@ def explain_reveal(
         "publisher_argmax": (top_publisher[:, 0] - top_publisher[:, 1]).tolist(),
         "dlmkit_argmax": (top_dlmkit[:, 0] - top_dlmkit[:, 1]).tolist(),
     }
-    within: dict[str, bool] = {}
     if threshold is not None:
         # The comparison that decides is made in the confidences' dtype.
         in_dtype = threshold_in_dtype(threshold, confidence_publisher.dtype)
@@ -468,14 +467,6 @@ def explain_reveal(
         margins["dlmkit_threshold"] = (
             confidence_dlmkit[involved].double() - in_dtype
         ).tolist()
-        step = spacing(in_dtype, confidence_publisher.dtype)
-        within = {
-            side: bool((values[involved].double() - in_dtype).abs().le(step).any())
-            for side, values in (
-                ("publisher", confidence_publisher),
-                ("dlmkit", confidence_dlmkit),
-            )
-        }
     record: dict[str, Any] = {
         "decision": decision,
         "operation": "llada_step (argmax candidate, softmax confidence, topk"
@@ -531,25 +522,103 @@ def explain_reveal(
     ):
         reason = "tie between confidences"
     record["undecidable"] = reason
-    record["tie"] = {
-        "publisher": _decision_tie(
-            decision, publisher, confidence_publisher, masked, involved
-        ),
-        "dlmkit": _decision_tie(decision, dlmkit, confidence_dlmkit, masked, involved),
-    }
-    if threshold is not None:
-        record["threshold_in_dtype"] = threshold_in_dtype(
-            threshold, confidence_publisher.dtype
-        )
-        record["spacing"] = spacing(
-            record["threshold_in_dtype"], confidence_publisher.dtype
-        )
-        record["within_one_spacing"] = within
     pairs = torch.stack([candidate_publisher, candidate_dlmkit], -1)
     levels: list[tuple[str, Any]] = []
     if decision == "candidate":
         levels.append(("values", (involved[:, None], pairs[involved])))
     levels += [("positions", (involved,)), ("whole", (Ellipsis,))]
+    record.update(_reproduce(publisher, dlmkit, levels, reveal, result_dlmkit))
+    # The above is what the behavioural classes use, as designed. The GPU
+    # criterion judges the decision on what differs in its outputs instead.
+    record["criterion"] = _output_respects(
+        publisher,
+        dlmkit,
+        masked,
+        mask,
+        (result_publisher, result_dlmkit),
+        (confidence_publisher, confidence_dlmkit),
+        pairs,
+        threshold,
+        reveal,
+    )
+    return record
+
+
+def _output_respects(
+    publisher: Tensor,
+    dlmkit: Tensor,
+    masked: Tensor,
+    mask: int,
+    results: tuple[Tensor, Tensor],
+    confidences: tuple[Tensor, Tensor],
+    pairs: Tensor,
+    threshold: float | None,
+    reveal: Callable[[Tensor], Tensor],
+) -> dict[str, Any]:
+    """For the GPU criterion, a reveal decision judged on its differing
+    outputs only: the positions whose revealed output differs (``positions``)
+    and, for each respect in which they differ, its kind and whether each
+    side ties there. A position revealed on both sides with different tokens
+    is a ``candidate`` respect (tie: the two largest logits equal there); a
+    position revealed on one side only is an order respect, ``threshold``
+    when a threshold is set and both sides rank the masked positions alike
+    (tie: a confidence there within one spacing of the threshold in the
+    confidences' dtype), ``topk_order`` otherwise (tie: two of those
+    positions with equal confidence). The flip is the publisher's logits
+    given the measured difference at those positions only (at the two
+    candidates' values first when only candidates differ)."""
+    result_publisher, result_dlmkit = results
+    confidence_publisher, confidence_dlmkit = confidences
+    differ = masked & (result_publisher != result_dlmkit)
+    unrevealed_publisher = result_publisher == mask
+    unrevealed_dlmkit = result_dlmkit == mask
+    both = differ & ~unrevealed_publisher & ~unrevealed_dlmkit
+    one = differ & (unrevealed_publisher ^ unrevealed_dlmkit)
+    positions = differ.nonzero()[:, 0]
+    respects: list[dict[str, Any]] = []
+    if bool(both.any()):
+        rows = both.nonzero()[:, 0]
+        respects.append(
+            {
+                "kind": "candidate",
+                "positions": rows.tolist(),
+                "tie": {
+                    "publisher": _tied(publisher[rows]),
+                    "dlmkit": _tied(dlmkit[rows]),
+                },
+            }
+        )
+    record: dict[str, Any] = {"positions": positions.tolist(), "respects": respects}
+    if bool(one.any()):
+        rows = one.nonzero()[:, 0]
+        if threshold is not None and _same_order(
+            confidence_publisher, confidence_dlmkit, masked
+        ):
+            bound = threshold_in_dtype(threshold, confidence_publisher.dtype)
+            step = spacing(bound, confidence_publisher.dtype)
+            record.update(threshold_in_dtype=bound, spacing=step)
+            tie = {
+                side: bool((values[rows].double() - bound).abs().le(step).any())
+                for side, values in (
+                    ("publisher", confidence_publisher),
+                    ("dlmkit", confidence_dlmkit),
+                )
+            }
+            kind = "threshold"
+        else:
+            tie = {
+                "publisher": _duplicated(confidence_publisher[rows].tolist()),
+                "dlmkit": _duplicated(confidence_dlmkit[rows].tolist()),
+            }
+            kind = "topk_order"
+        respects.append({"kind": kind, "positions": rows.tolist(), "tie": tie})
+    record["non_finite"] = not _finite(
+        publisher, dlmkit, confidence_publisher, confidence_dlmkit
+    )
+    levels: list[tuple[str, Any]] = []
+    if bool(both.any()) and not bool(one.any()):
+        levels.append(("values", (positions[:, None], pairs[positions])))
+    levels += [("positions", (positions,)), ("whole", (Ellipsis,))]
     record.update(_reproduce(publisher, dlmkit, levels, reveal, result_dlmkit))
     return record
 
@@ -561,32 +630,12 @@ def threshold_in_dtype(threshold: float, dtype: torch.dtype) -> float:
 
 
 def spacing(value: float, dtype: torch.dtype) -> float:
-    """The spacing of ``dtype``'s representable numbers at ``value`` (the
-    gap to the next number above a nonzero normal ``value``)."""
-    if value == 0:
-        return float(torch.finfo(dtype).tiny)
+    """The spacing of ``dtype``'s representable numbers at ``value``: the gap
+    to the next representable number above ``|value|``, for a nonzero normal
+    ``value`` (the fixed thresholds are; zero is refused)."""
+    if value == 0 or abs(value) < torch.finfo(dtype).tiny:
+        raise ValueError(f"no spacing is defined here for {value!r}")
     return math.ldexp(torch.finfo(dtype).eps, math.frexp(abs(value))[1] - 1)
-
-
-def _decision_tie(
-    decision: str,
-    logits: Tensor,
-    confidence: Tensor,
-    masked: Tensor,
-    involved: Tensor,
-) -> bool:
-    """Whether, on one side, the values a reveal decision compares are
-    exactly equal in the criterion's sense: the two largest logits at a
-    position involved (a candidate), or the confidences of two positions
-    involved, those whose reveal differs between the two sides (an order; a
-    confidence equal to that of a masked position not involved does not
-    count, unlike for ``undecidable``). A threshold comparison has no tie of
-    this kind (its bound is the spacing at the threshold)."""
-    if decision == "candidate":
-        return _tied(logits[involved])
-    if decision == "topk_order":
-        return _duplicated(confidence[involved].tolist())
-    return False
 
 
 def _duplicated(values: Sequence[float]) -> bool:
@@ -779,13 +828,12 @@ def _unexplained(
 # --- the GPU criterion -------------------------------------------------------------
 #
 # A judgement on top of the classes above (which it does not change), for the
-# sets that carry the GPU criterion (``CaseSet.gpu_criterion``): a primary
-# run's form is accepted if it matches with no decision differing under
-# teacher forcing, or if every decision that differs is numerically explained
-# or a tie decision, the sampler's own decisions being those its
-# teacher-forced logits give. See ``GPU_CONFIRMATION_CRITERION``.
+# sets that carry the GPU criterion (``CaseSet.gpu_criterion``). The rule is
+# ``GPU_CONFIRMATION_CRITERION``; these functions apply it to a comparison
+# record, step by step as that text states it.
 
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
+UNEVALUABLE = "unevaluable"
 
 
 def recorded_divergence(form: Mapping[str, Any]) -> int | None:
@@ -798,47 +846,45 @@ def recorded_divergence(form: Mapping[str, Any]) -> int | None:
     return None
 
 
-def criterion_tie(
+def _legacy_respects(
     explanation: Mapping[str, Any], threshold: float | None, dtype: torch.dtype
-) -> bool:
-    """Whether a differing decision is a tie decision in the criterion's
-    sense: on at least one side the values it compares are exactly equal
-    (the two largest logits of a seed or of a candidate; the confidences
-    whose order decides a reveal), or, for a threshold comparison, a side's
-    confidence is within one spacing of the dtype of the threshold in that
-    dtype. Read from the explanation record; records made before the tie
-    and spacing were recorded are read from the values they hold."""
-    decision = explanation["decision"]
-    if decision == "threshold":
-        if "within_one_spacing" in explanation:
-            return any(explanation["within_one_spacing"].values())
+) -> dict[str, Any] | None:
+    """The criterion's reading of a reveal explanation recorded before the
+    outputs-based record existed: possible only when the positions it
+    records are exactly those whose revealed output differs (``None``
+    otherwise)."""
+    differ = [
+        i
+        for i, (a, b) in enumerate(
+            zip(
+                explanation["publisher_result"],
+                explanation["dlmkit_result"],
+                strict=True,
+            )
+        )
+        if a != b
+    ]
+    if explanation["positions"] != differ or explanation["decision"] == "candidate":
+        return None
+    sides = ("publisher_confidences", "dlmkit_confidences")
+    if explanation["decision"] == "threshold":
         assert threshold is not None
         bound = threshold_in_dtype(threshold, dtype)
         step = spacing(bound, dtype)
-        return any(
-            abs(value - bound) <= step
-            for side in ("publisher_confidences", "dlmkit_confidences")
-            for value in explanation[side]
-        )
-    if "tie" in explanation:
-        return any(explanation["tie"].values())
-    if decision == "topk_order":
-        return any(
-            _duplicated(explanation[side])
-            for side in ("publisher_confidences", "dlmkit_confidences")
-        )
-    if decision == "seed":
-        return any(
-            explanation[side][0] == explanation[side][1]
-            for side in ("publisher_values", "dlmkit_values")
-        )
-    if decision == "candidate":
-        return any(
-            a == b
-            for side in ("publisher_logits", "dlmkit_logits")
-            for a, b in explanation[side]
-        )
-    return False
+        tie = {
+            side.split("_")[0]: any(abs(v - bound) <= step for v in explanation[side])
+            for side in sides
+        }
+    else:
+        tie = {side.split("_")[0]: _duplicated(explanation[side]) for side in sides}
+    return {
+        "positions": differ,
+        "respects": [
+            {"kind": explanation["decision"], "positions": differ, "tie": tie}
+        ],
+        "non_finite": explanation.get("undecidable") == NON_FINITE,
+        "flip_level": explanation.get("flip_level"),
+    }
 
 
 def judge_decision(
@@ -847,17 +893,41 @@ def judge_decision(
     threshold: float | None,
     dtype: torch.dtype,
 ) -> dict[str, Any]:
-    """One differing decision under the criterion: ``explained`` (a),
+    """One decision that differs under teacher forcing: ``explained`` (a),
     ``tie`` (b), ``failing`` (neither), or ``unevaluable`` (the record holds
-    no explanation of it)."""
+    no explanation the criterion can read)."""
     call = entry["call"]
 
     def verdict(kind: str, reason: str | None = None) -> dict[str, Any]:
         return {"call": call, "judgement": kind, "reason": reason}
 
     if not isinstance(explanation, Mapping) or "decision" not in explanation:
-        return verdict("unevaluable", "no explanation of this decision is recorded")
-    if explanation.get("undecidable") == NON_FINITE:
+        return verdict(UNEVALUABLE, "no explanation of this decision is recorded")
+    respects: Mapping[str, Any] | None
+    if explanation["decision"] == "seed":
+        tie = explanation.get("tie")
+        if tie is None:
+            values = ("publisher_values", "dlmkit_values")
+            tie = {
+                side.split("_")[0]: explanation[side][0] == explanation[side][1]
+                for side in values
+            }
+        seed: dict[str, Any] = {
+            "respects": [{"kind": "seed", "tie": tie}],
+            "non_finite": explanation.get("undecidable") == NON_FINITE,
+            "flip_level": explanation.get("flip_level"),
+        }
+        respects = seed
+    else:
+        respects = explanation.get("criterion") or _legacy_respects(
+            explanation, threshold, dtype
+        )
+        if respects is None:
+            return verdict(
+                UNEVALUABLE,
+                "the recorded explanation does not separate the outputs that differ",
+            )
+    if respects["non_finite"]:
         return verdict("failing", NON_FINITE)
     if not entry["consistent"]:
         return verdict(
@@ -868,18 +938,22 @@ def judge_decision(
     if explanation.get("dlmkit_consistent") is False:
         return verdict(
             "failing",
-            "the sampler's own run did not take the decision its teacher-forced "
-            "logits give",
+            "the sampler's own decision is not the one its teacher-forced logits give",
         )
-    if explanation.get("flip_level") not in EXPLAINING_LEVELS:
-        if explanation.get("flip_level") == "whole":
+    if respects["flip_level"] not in EXPLAINING_LEVELS:
+        if respects["flip_level"] == "whole":
             return verdict("failing", "the flip is reproduced only by the whole tensor")
         return verdict("failing", "the measured difference does not flip it")
     if explanation.get("undecidable") is None:
         return verdict("explained")
-    if criterion_tie(explanation, threshold, dtype):
+    untied = [r["kind"] for r in respects["respects"] if not any(r["tie"].values())]
+    if not untied:
         return verdict("tie")
-    return verdict("failing", f"undecidable ({explanation['undecidable']}), not a tie")
+    return verdict(
+        "failing",
+        f"undecidable ({explanation['undecidable']}), and not a tie in "
+        f"{', '.join(untied)}",
+    )
 
 
 def judge_form(
@@ -888,17 +962,14 @@ def judge_form(
     dtype: torch.dtype,
     skipped: set[int] | None = None,
 ) -> dict[str, Any]:
-    """One form of one run under the criterion. ``skipped``: the calls
-    whose decisions reach past the run's end (read from the decisions'
-    records when they carry it)."""
+    """One form of one run under the criterion, every check made and every
+    reason kept. ``skipped``: the calls whose decisions reach past the run's
+    end (read from the decisions' records when they carry it)."""
     behaviour = form["behaviour"]
     records = form["decisions"]
     if skipped is None:
         skipped = {entry["call"] for entry in records if entry.get("skipped")}
     differing = [e for e in records if e["differs"] and e["call"] not in skipped]
-    inconsistent = [
-        e["call"] for e in records if not e["consistent"] and e["call"] not in skipped
-    ]
     first = form.get("first_difference")
     judged = []
     for entry in differing:
@@ -908,7 +979,7 @@ def judge_form(
         judged.append(judge_decision(entry, explanation, setting.threshold, dtype))
     counts = {
         kind: sum(j["judgement"] == kind for j in judged)
-        for kind in ("explained", "tie", "failing", "unevaluable")
+        for kind in ("explained", "tie", "failing", UNEVALUABLE)
     }
     result: dict[str, Any] = {
         "decides": setting.primary,
@@ -927,45 +998,56 @@ def judge_form(
         result["verdict"] = None
         result["reasons"] = ["a positive temperature does not decide the verdict"]
         return result
-    reasons = []
-    if behaviour["classification"] == "match" and not differing and not inconsistent:
-        result.update(verdict="accepted", reasons=[])
-        return result
-    if behaviour["classification"] == "out of scope":
-        reasons.append("out of scope: " + str(behaviour.get("reason")))
-    for call in inconsistent:
-        reasons.append(
-            f"call {call}: the operation on the routine's logits does not give "
-            "the routine's decision"
-        )
-    if not differing:
-        reasons.append(
-            "the behaviour differs but no decision differs under teacher forcing"
-        )
+    failing: list[str] = []
+    open_: list[str] = []
+    # The sampler's actual decision at every call it made (made before any
+    # other check, for a match as for anything else).
+    if any("sampler_consistent" not in entry for entry in records):
+        open_.append("the sampler's actual decisions are not recorded")
+    else:
+        failing += [
+            f"call {entry['call']}: the sampler's run did not take the decision "
+            "the operation gives on its own logits"
+            for entry in records
+            if entry["sampler_consistent"] is False
+        ]
+    failing += [
+        f"call {entry['call']}: the operation on the routine's logits does not "
+        "give the routine's decision"
+        for entry in records
+        if not entry["consistent"] and entry["call"] not in skipped
+    ]
     divergence = recorded_divergence(form)
     if divergence == PARTED_AT_FIRST_CALL:
-        reasons.append("the runs parted at their first call, before any decision")
+        failing.append("the runs parted at their first call, before any decision")
     elif divergence is not None and divergence not in {e["call"] for e in differing}:
-        reasons.append(
+        failing.append(
             f"the sampler's run parted at call {divergence}, whose decision does "
             "not differ under teacher forcing"
         )
-    reasons += [
+    if behaviour["classification"] == "out of scope":
+        failing.append("out of scope: " + str(behaviour.get("reason")))
+    if behaviour["classification"] != "match" and not differing:
+        failing.append(
+            "the behaviour differs but no decision differs under teacher forcing"
+        )
+    failing += [
         f"call {j['call']}: {j['reason']}"
         for j in judged
         if j["judgement"] == "failing"
     ]
-    if reasons:
+    open_ += [
+        f"call {j['call']}: {j['reason']}"
+        for j in judged
+        if j["judgement"] == UNEVALUABLE
+    ]
+    if failing:
         verdict = "not accepted"
-    elif counts["unevaluable"]:
-        verdict = "unevaluable"
-        reasons = [
-            f"call {j['call']}: {j['reason']}"
-            for j in judged
-            if j["judgement"] == "unevaluable"
-        ]
+    elif open_:
+        verdict = UNEVALUABLE
     else:
         verdict = "accepted"
+    reasons = failing + [f"{UNEVALUABLE}: {reason}" for reason in open_]
     result.update(verdict=verdict, reasons=reasons)
     return result
 
@@ -976,8 +1058,10 @@ def required_cases(comparison: Mapping[str, Any]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {name: [] for name in cases.REQUIRED}
     settings = _settings(comparison["set"])
     for run in comparison["runs"]:
-        setting = settings[run["name"]]
-        end = run["ending"]
+        setting = settings.get(run.get("name", ""))
+        end = run.get("ending")
+        if setting is None:
+            continue
         if end in ("eos_reveal", "eos_seed"):
             found["ends_by_eos"].append(run["name"])
         if end == "no_eos":
@@ -992,17 +1076,51 @@ def required_cases(comparison: Mapping[str, Any]) -> dict[str, list[str]]:
     return found
 
 
+def _complete(comparison: Mapping[str, Any]) -> str | None:
+    """Why a comparison does not hold exactly the set's fixed runs, each in
+    both forms (``None`` when it does)."""
+    names = [run.get("name") for run in comparison.get("runs", [])]
+    fixed = list(_settings(comparison["set"]))
+    if len(names) != len(set(names)):
+        return "a run is recorded more than once"
+    if set(names) != set(fixed):
+        missing = sorted(set(fixed) - set(names))
+        extra = sorted(str(n) for n in set(names) - set(fixed))
+        return f"the runs are not the set's (missing {missing}, extra {extra})"
+    for run in comparison["runs"]:
+        if set(run.get("forms", {})) != set(FORMS_REPORTED):
+            return f"{run['name']} does not hold both forms"
+    return None
+
+
 def judge_set(
     comparison: Mapping[str, Any],
     skipped: Mapping[str, Mapping[str, set[int]]] | None = None,
 ) -> dict[str, Any]:
-    """The criterion's verdict for a set's comparison: ``pass`` only if
-    every primary run is accepted in both forms, ``fail`` otherwise, an
-    unevaluable form included (reason ``unevaluable``); with everything
-    reported beside it, deciding nothing. Only for a set that does not carry
-    the criterion (a record made before every differing decision was
-    explained, which has no verdict) is an unevaluable form reported as
-    ``unevaluable``."""
+    """The criterion's verdict for a set's comparison: ``pass`` only if the
+    record holds exactly the set's fixed runs in both forms and every
+    primary run (as the fixed cases give it) is accepted in both forms;
+    ``fail`` otherwise, with every reason kept (``unevaluable`` among them
+    for an incomplete record or an unevaluable form). Only for a set that
+    does not carry the criterion (a record without a verdict) is an
+    unevaluable record reported as ``unevaluable`` rather than ``fail``.
+    Everything else is reported beside the verdict, deciding nothing."""
+    binding = cases.case_set(comparison["set"]).gpu_criterion
+    base: dict[str, Any] = {
+        "criterion": cases.GPU_CONFIRMATION_CRITERION,
+        "reporting": cases.GPU_CONFIRMATION_REPORTING,
+    }
+    incomplete = _complete(comparison)
+    if incomplete is not None:
+        return {
+            **base,
+            "verdict": "fail" if binding else UNEVALUABLE,
+            "reasons": [f"{UNEVALUABLE}: {incomplete}"],
+            "runs": {},
+            "tokens_equal": None,
+            "runs_total": len(comparison.get("runs", [])),
+            "required_cases": required_cases(comparison),
+        }
     dtype = DTYPES[comparison["dtype"]]
     settings = _settings(comparison["set"])
     runs = {}
@@ -1010,35 +1128,33 @@ def judge_set(
         setting = settings[run["name"]]
         runs[run["name"]] = {
             form: judge_form(
-                found,
+                run["forms"][form],
                 setting,
                 dtype,
                 None if skipped is None else skipped[run["name"]][form],
             )
-            for form, found in run["forms"].items()
+            for form in FORMS_REPORTED
         }
-    verdicts = [
-        judged["verdict"]
-        for forms in runs.values()
-        for judged in forms.values()
+    deciding = [
+        (name, form, judged)
+        for name, forms in runs.items()
+        for form, judged in forms.items()
         if judged["decides"]
     ]
-    reasons = []
-    if "not accepted" in verdicts:
+    reasons = [
+        f"{name} {form}: {reason}"
+        for name, form, judged in deciding
+        if judged["verdict"] != "accepted"
+        for reason in judged["reasons"]
+    ]
+    if any(j["verdict"] == "not accepted" for _, _, j in deciding):
         verdict = "fail"
-        reasons.append("a deciding form is not accepted")
-    elif "unevaluable" in verdicts:
-        # For a set that carries the criterion, an unevaluable form is a
-        # fail; only a record made before every differing decision was
-        # explained (which has no verdict) is left unevaluable.
-        binding = cases.case_set(comparison["set"]).gpu_criterion
-        verdict = "fail" if binding else "unevaluable"
-        reasons.append("unevaluable")
+    elif any(j["verdict"] == UNEVALUABLE for _, _, j in deciding):
+        verdict = "fail" if binding else UNEVALUABLE
     else:
         verdict = "pass"
     return {
-        "criterion": cases.GPU_CONFIRMATION_CRITERION,
-        "reporting": cases.GPU_CONFIRMATION_REPORTING,
+        **base,
         "verdict": verdict,
         "reasons": reasons,
         "runs": runs,
@@ -1278,6 +1394,7 @@ def decisions(
     skip: set[int],
     device: torch.device | str = "cpu",
     own_logits: Sequence[Tensor | None] = (),
+    own_observed: Sequence[Sequence[int] | None] = (),
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Each call's decision on both sides' logits, from the same generator
     state, with the generator then left where the routine's draws leave it;
@@ -1296,7 +1413,16 @@ def decisions(
     carries the same explanation record as the first (``explanation``), with
     ``dlmkit_consistent`` ``None`` where the sampler's run did not make that
     call. At a positive temperature, the first difference is located but not
-    explained."""
+    explained.
+
+    ``own_observed`` holds, for the same calls, the decision the sampler's
+    own run actually took there, as its next state shows it (the tokens its
+    next call holds, or its output after its last call), or ``None`` where
+    nothing shows it. At temperature 0, each call the sampler made carries
+    ``sampler_consistent``: whether the operation applied to the sampler's
+    own logits of that call gives that actual decision (``None`` where the
+    sampler did not make the call or nothing shows its decision; always
+    ``None`` at a positive temperature)."""
     generator = None
     if setting.temperature > 0:
         generator = torch.Generator(device=device).manual_seed(setting.seed or 0)
@@ -1354,13 +1480,22 @@ def decisions(
             "differs": differs,
             "skipped": index in skip,
         }
+        own = own_logits[index] if index < len(own_logits) else None
+        actual = own_observed[index] if index < len(own_observed) else None
+        entry["sampler_decision"] = None
+        entry["sampler_consistent"] = None
+        if own is not None and actual is not None and setting.temperature == 0:
+            # The decision the sampler's run took, against the operation on
+            # the logits that run computed for this call.
+            mine = decide(own[0].to(device))[: len(actual)]
+            entry["sampler_decision"] = list(actual)
+            entry["sampler_consistent"] = mine.tolist() == list(actual)
         explained: dict[str, Any] | None = None
         if differs and setting.temperature == 0:
             # Every differing decision gets the same record as the first:
             # whether the sampler's own run, where it made this call too,
             # took the decision its teacher-forced logits give (``None``
             # where it did not make the call), and the explanation attempt.
-            own = own_logits[index] if index < len(own_logits) else None
             explained = {
                 "dlmkit_consistent": None
                 if own is None
@@ -1406,6 +1541,25 @@ def decisions(
         # Leave the generator where the routine's draws leave it.
         decide(publisher)
     return records, first
+
+
+def sampler_decision(
+    calls: Sequence[Call], index: int, output: Sequence[int], block: bool
+) -> list[int] | None:
+    """The decision the sampler's run took at its call ``index``, as its
+    next state shows it: for a block call, the block's tokens after it (in
+    the next call, or in the output after the last call, as far as the
+    output reaches); for a causal call, the seed after its end. ``None``
+    where nothing shows it (a seed past the output)."""
+    call = calls[index]
+    following = calls[index + 1] if index + 1 < len(calls) else None
+    tokens = following.tokens if following is not None else tuple(output)
+    if block:
+        shown = list(tokens[call.start : call.end])
+        return shown or None
+    if len(tokens) > call.end:
+        return [tokens[call.end]]
+    return None
 
 
 def _restore(generator: torch.Generator | None, state: Tensor | None) -> None:
@@ -1625,11 +1779,24 @@ def compare_run(
             eos_seed_extra_block=end == "eos_seed" and setting.block_length > 1,
         )
         own: list[Tensor | None] = [None] * len(pub_calls)
+        observed: list[list[int] | None] = [None] * len(pub_calls)
         for i, j in pairing.pairs:
             own[j] = logits[i]
+            observed[j] = sampler_decision(
+                calls, i, dlmkit_tokens, pub_calls[j].kind == "block"
+            )
         skip = skipped_calls(pub_calls, end, setting.block_length)
         records, first = decisions(
-            tensors, forced, pub_calls, setting, mask, operations, skip, device, own
+            tensors,
+            forced,
+            pub_calls,
+            setting,
+            mask,
+            operations,
+            skip,
+            device,
+            own,
+            observed,
         )
         behaviour = classify(
             record["output_ids"],
