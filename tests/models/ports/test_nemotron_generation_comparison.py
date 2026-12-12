@@ -27,6 +27,7 @@ from torch import Tensor
 
 from tests.models.ports import compare_nemotron_generation as compare
 from tests.support.nemotron_routine import (
+    BIG,
     EOS,
     MASK,
     Bias,
@@ -1102,6 +1103,210 @@ def test_the_sampler_checks_hold_on_correct_runs_end_to_end(
             )
 
 
+# --- the producer driven with perturbed logits: near-ties and margins --------------
+
+
+@dataclasses.dataclass(frozen=True)
+class _Overwrite(Bias):
+    """A bias that sets given logits exactly at given positions of the calls
+    of one kind (causal or not), first setting those positions' whole rows to
+    ``fill`` when it is given, and keeps EOS and the mask token out
+    elsewhere."""
+
+    causal: bool = True
+    rows: dict[int, dict[int, float]] = dataclasses.field(default_factory=dict)
+    fill: float | None = None
+
+    def __call__(
+        self, logits: Tensor, first_tokens: Tensor, offset: int, causal: bool
+    ) -> Tensor:
+        out = logits.clone()
+        out[..., list(self.suppressed)] -= BIG
+        if causal != self.causal:
+            return out
+        for position, values in self.rows.items():
+            index = position - offset
+            if not 0 <= index < out.shape[1]:
+                continue
+            if self.fill is not None:
+                out[:, index, :] = self.fill
+            for token, value in values.items():
+                out[:, index, token] = value
+        return out
+
+
+def _perturbed(
+    publisher_bias: _Overwrite,
+    sampler_bias: _Overwrite,
+    block_length: int,
+    max_new: int,
+    dtype: torch.dtype,
+) -> dict[str, Any]:
+    """The routine's specification run under one bias and the sampler
+    under another, compared in both forms; each form's judgement."""
+    composed = model(dtype)
+    network = network_of(composed)
+    prompt = torch.randint(3, MASK, (1, P5), generator=torch.Generator().manual_seed(0))
+    setting = cases.Setting(block_length, None)
+    found = reference(
+        network, prompt, max_new, block_length, eos_token_id=EOS, bias=publisher_bias
+    )
+    record = _record(found, prompt, block_length)
+    calls = compare.publisher_calls(record)
+    handle = install(network, publisher_bias)
+    try:
+        tensors = compare.teacher_forced(
+            composed, calls, P5, max_new, block_length, True
+        )
+    finally:
+        handle.remove()
+    handle = install(network, sampler_bias)
+    try:
+        result = compare.compare_run(
+            composed,
+            "run",
+            setting,
+            max_new,
+            record,
+            tensors,
+            ["cached", "uncached"],
+            True,
+            eos=EOS,
+        )
+    finally:
+        handle.remove()
+    return {
+        form: compare.judge_form(found_form, setting, dtype, result["ending"])
+        for form, found_form in result["forms"].items()
+    }
+
+
+# (routine's margin, sampler's margin) in spacings, and whether accepted.
+MARGINS = {
+    "exact_tie": (0, 40, True),
+    "one_spacing": (1, 40, True),
+    "two_spacings": (2, 2, False),
+    "clear_margin": (40, 40, False),
+}
+A, B = 3, 4  # the two tokens at stake
+
+
+def _assert_judged(judged: dict[str, Any], accepted: bool, kind: str) -> None:
+    for form, result in judged.items():
+        decisions = result["decisions"]
+        assert decisions, form
+        expected = "near_tie" if accepted else "failing"
+        assert decisions[0]["judgement"] == expected, (form, result["reasons"])
+        if accepted:
+            assert result["verdict"] == "accepted", (form, result["reasons"])
+        else:
+            assert result["verdict"] == "not accepted", form
+            assert f"not a near-tie in {kind}" in " ".join(result["reasons"])
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("case", list(MARGINS))
+def test_a_seed_is_accepted_only_as_a_near_tie(case: str, dtype: torch.dtype) -> None:
+    k_routine, k_sampler, accepted = MARGINS[case]
+    base = 30.0
+    step = compare.spacing(base, dtype)
+    # The prompt call's seed: the routine takes A (ahead of B by its margin,
+    # or tied, A coming first), the sampler B (ahead by its margin).
+    routine = _Overwrite(
+        causal=True, rows={P5 - 1: {A: base + k_routine * step, B: base}}
+    )
+    sampler = _Overwrite(
+        causal=True, rows={P5 - 1: {A: base, B: base + k_sampler * step}}
+    )
+    judged = _perturbed(routine, sampler, 2, 4, dtype)
+    _assert_judged(judged, accepted, "seed")
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("case", list(MARGINS))
+def test_a_candidate_is_accepted_only_as_a_near_tie(
+    case: str, dtype: torch.dtype
+) -> None:
+    k_routine, k_sampler, accepted = MARGINS[case]
+    base = 30.0
+    step = compare.spacing(base, dtype)
+    # The first block call of blocks of three: position P5 + 1 is the most
+    # confident on both sides and revealed, A by the routine, B by the
+    # sampler; position P5 + 2 is uniform.
+    routine = _Overwrite(
+        causal=False,
+        rows={P5 + 1: {A: base + k_routine * step, B: base}, P5 + 2: {}},
+        fill=0.0,
+    )
+    sampler = _Overwrite(
+        causal=False,
+        rows={P5 + 1: {A: base, B: base + k_sampler * step}, P5 + 2: {}},
+        fill=0.0,
+    )
+    judged = _perturbed(routine, sampler, 3, 6, dtype)
+    _assert_judged(judged, accepted, "candidate")
+
+
+def _confidences(dtype: torch.dtype, vocabulary: int) -> dict[float, float]:
+    """The confidences that a row of zeros with token A at logit ``L``
+    gives, for 400 consecutive ``L`` of ``dtype`` from 4, and for 8 (a
+    clear margin above them): confidence -> L."""
+    values = [torch.tensor(4.0, dtype=dtype)]
+    for _ in range(399):
+        values.append(torch.nextafter(values[-1], torch.tensor(100.0, dtype=dtype)))
+    values.append(torch.tensor(8.0, dtype=dtype))
+    rows = torch.zeros(len(values), vocabulary, dtype=dtype)
+    rows[:, A] = torch.stack(values)
+    confidences = rows.softmax(-1)[:, A].tolist()
+    found: dict[float, float] = {}
+    for confidence, value in zip(confidences, values, strict=True):
+        found.setdefault(confidence, float(value))
+    return found
+
+
+def _pair(found: dict[float, float], spacings: int, dtype: torch.dtype) -> tuple:
+    """Two achievable confidences ``spacings`` apart (at the larger), with
+    their logits: (higher, lower)."""
+    for high in sorted(found):
+        low = high - spacings * compare.spacing(high, dtype)
+        if low in found:
+            return (found[high], found[low])
+    raise AssertionError(f"no confidences {spacings} spacings apart")
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("case", list(MARGINS))
+def test_a_top_k_order_is_accepted_only_as_a_near_tie(
+    case: str, dtype: torch.dtype, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The judgement reads the unrevealed positions by the mask token; the
+    # small port's is not the published model's.
+    monkeypatch.setattr(cases, "MASK_TOKEN_ID", MASK)
+    k_routine, k_sampler, accepted = MARGINS[case]
+    found = _confidences(dtype, model(dtype).network.config.vocab_size)
+    clear = (found[max(found)], found[min(found)])
+    routine_pair = (
+        clear
+        if k_routine == 40
+        else (_pair(found, k_routine, dtype) if k_routine else (found[min(found)],) * 2)
+    )
+    sampler_pair = clear if k_sampler == 40 else _pair(found, k_sampler, dtype)
+    # Blocks of three, one reveal per call: the routine reveals P5 + 1 (more
+    # confident, or tied and first), the sampler P5 + 2.
+    routine = _Overwrite(
+        causal=False,
+        rows={P5 + 1: {A: routine_pair[0]}, P5 + 2: {A: routine_pair[1]}},
+        fill=0.0,
+    )
+    sampler = _Overwrite(
+        causal=False,
+        rows={P5 + 1: {A: sampler_pair[1]}, P5 + 2: {A: sampler_pair[0]}},
+        fill=0.0,
+    )
+    judged = _perturbed(routine, sampler, 3, 6, dtype)
+    _assert_judged(judged, accepted, "topk_order")
+
+
 def test_a_changed_logit_breaks_the_strict_criterion_and_shows_in_decisions() -> None:
     composed = model(torch.float64)
     prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
@@ -1464,11 +1669,13 @@ def test_the_sampler_checks_must_cover_its_calls_exactly_once_in_order(
     assert any(r.startswith("unevaluable: ") for r in judged["reasons"])
 
 
-def test_a_numerically_explained_difference_is_accepted() -> None:
+def test_a_numerically_explained_clear_margin_is_not_accepted() -> None:
+    # Reproduced by the measured difference, but with a margin above one
+    # spacing on both sides: not a near-tie, so not accepted.
     form = _form("numerically explained", (_same(0), _differing(1, _explanation())), 2)
     judged = _verdict(form)
-    assert judged["verdict"] == "accepted"
-    assert judged["differing_decisions"]["explained"] == 1
+    assert judged["verdict"] == "not accepted"
+    assert "not a near-tie in seed" in _reasons(judged)
 
 
 @pytest.mark.parametrize(
@@ -1487,7 +1694,7 @@ def test_a_tie_decision_flipped_at_the_decision_is_accepted(
     setting = THRESHOLD_SETTING if decision == "threshold" else PRIMARY
     judged = _verdict(_form("unexplained", (_same(0), _differing(1, expl)), 2), setting)
     assert judged["verdict"] == "accepted"
-    assert judged["differing_decisions"]["tie"] == 1
+    assert judged["differing_decisions"]["near_tie"] == 1
     # The class is reported as the existing rules give it.
     assert judged["class"] == "unexplained"
 
@@ -1509,7 +1716,7 @@ def test_a_tie_decision_flipped_at_the_decision_is_accepted(
         ),
         (
             _explanation("threshold", "tie between confidences", "positions"),
-            "not a tie in threshold",
+            "not a near-tie in threshold",
         ),
     ],
 )
@@ -1573,7 +1780,7 @@ def test_every_differing_decision_counts_not_only_the_first() -> None:
     )
     judged = _verdict(form)
     assert judged["verdict"] == "not accepted"
-    assert [d["judgement"] for d in judged["decisions"]] == ["tie", "failing"]
+    assert [d["judgement"] for d in judged["decisions"]] == ["near_tie", "failing"]
 
 
 def test_a_match_with_a_teacher_forced_difference_is_judged_too() -> None:
@@ -1626,14 +1833,18 @@ def test_a_positive_temperature_does_not_decide() -> None:
     assert judged["verdict"] is None
 
 
-def test_the_spacing_is_refused_at_zero() -> None:
-    with pytest.raises(ValueError, match="no spacing"):
-        compare.spacing(0.0, BF16)
+def test_the_spacing_at_zero_is_the_smallest_subnormal_number() -> None:
+    info = torch.finfo(BF16)
+    assert compare.spacing(0.0, BF16) == info.tiny * info.eps
     assert compare.spacing(0.8984375, BF16) == 2.0**-8
-    assert (
-        compare.spacing(compare.threshold_in_dtype(0.9, torch.float32), torch.float32)
-        == 2.0**-24
-    )
+    bound = compare.threshold_in_dtype(0.9, torch.float32)
+    assert compare.spacing(bound, torch.float32) == 2.0**-24
+    # Near-ties: the spacing at the larger magnitude, inclusive.
+    assert compare.near(1.0, 1.0, BF16)
+    assert compare.near(0.99609375, 1.0, BF16)  # adjacent bfloat16 numbers
+    assert compare.near(21.125, 21.25, BF16)  # one spacing at 21.25
+    assert not compare.near(21.0, 21.25, BF16)  # two spacings
+    assert compare.near(0.0, 0.0, BF16)
 
 
 def _reveal(
@@ -1685,7 +1896,7 @@ def test_an_unrelated_candidate_tie_does_not_make_an_order_disagreement_a_tie() 
     assert criterion["respects"][0]["tie"] == {"across": False}
     judged = _judge_reveal(record)
     assert judged["verdict"] == "not accepted"
-    assert "not a tie in topk_order" in _reasons(judged)
+    assert "not a near-tie in topk_order" in _reasons(judged)
     # The mirror: the tie on the sampler's side.
     mirror = _reveal([[2, 0], [1, 1.1], [4, 0]], [[4, 0], [1, 1], [2, 0]])
     assert mirror["criterion"]["positions"] == [0, 2]
@@ -1780,7 +1991,7 @@ def test_probe_thresholds_are_judged_per_position() -> None:
     assert [any(r["tie"].values()) for r in respects] == [True, False]
     judged = _judge_reveal(record, 0.9, BF16)
     assert judged["verdict"] == "not accepted"
-    assert "not a tie in threshold" in _reasons(judged)
+    assert "not a near-tie in threshold" in _reasons(judged)
 
 
 def test_probe_a_tie_on_one_side_of_the_boundary_is_not_a_tie() -> None:
@@ -2306,10 +2517,49 @@ def test_a_mutation_elsewhere_never_hides_a_well_formed_failure() -> None:
     assert checked > 100
 
 
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_a_seed_is_accepted_exactly_when_a_side_is_within_one_spacing(
+    dtype: torch.dtype,
+) -> None:
+    import random
+
+    rng = random.Random(7)
+    for _ in range(300):
+        sides = {}
+        for side in ("publisher", "dlmkit"):
+            magnitude = rng.choice([0.75, 1.0, 3.0, 21.25, 40.0, 900.0])
+            first = float(torch.tensor(magnitude * rng.uniform(0.5, 2), dtype=dtype))
+            steps = rng.choice([0, 1, 2, 3, 50])
+            second = float(
+                torch.tensor(first - steps * compare.spacing(first, dtype), dtype=dtype)
+            )
+            # The side's own token ahead (or tied, the routine's coming first).
+            sides[side] = [first, second] if side == "publisher" else [second, first]
+        explanation = _explanation("seed", None, "values")
+        explanation.update(
+            publisher_values=sides["publisher"], dlmkit_values=sides["dlmkit"]
+        )
+        del explanation["tie"]
+        judged = compare.judge_form(
+            _form("unexplained", (_same(0), _differing(1, explanation)), 2),
+            PRIMARY,
+            dtype,
+            "eos_reveal",
+        )
+        near = [compare.near(*values, dtype) for values in sides.values()]
+        # Within one spacing at the larger magnitude, inclusive, on a side.
+        within = [
+            abs(a - b) <= compare.spacing(max(abs(a), abs(b)), dtype)
+            for a, b in sides.values()
+        ]
+        assert near == within, sides
+        assert (judged["verdict"] == "accepted") == any(within), (sides, judged)
+
+
 def test_a_differing_decision_without_its_own_explanation_is_unevaluable() -> None:
     # A confirmation record: no fallback to the first difference, even one
     # whose call is the boolean True (equal to 1 in Python).
-    tie = _explanation("seed", None, "values")
+    tie = _explanation("seed", None, "values", tie=(True, False))
     entry = _differing(1, tie)
     del entry["explanation"]
     form = _form("unexplained", (_same(0), entry), 2)
@@ -2453,7 +2703,9 @@ def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
         "never taken from a flag",
         "unevaluable form makes",
         "revealed output differs",
-        "every respect is a tie, each on its own",
+        "every respect is within one spacing, each on its own",
+        "max(|x|, |y|)",
+        "every side's margin is above one spacing",
         "across the selection boundary",
         "matched one to one",
         "the two tokens chosen",
