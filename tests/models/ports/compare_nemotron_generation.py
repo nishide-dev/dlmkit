@@ -351,12 +351,17 @@ def explain_seed(
         },
     }
     reason = None
-    record["tie"] = {"publisher": _tied(publisher), "dlmkit": _tied(dlmkit)}
     if not _finite(publisher, dlmkit):
         reason = NON_FINITE
-    elif record["tie"]["publisher"] or record["tie"]["dlmkit"]:
+    elif _tied(publisher) or _tied(dlmkit):
         reason = "tie at the largest logit"
     record["undecidable"] = reason
+    # For the GPU criterion: a tie between the two tokens chosen, on a side
+    # (a tie with a third token does not count).
+    record["tie"] = {
+        "publisher": publisher_values[0] == publisher_values[1],
+        "dlmkit": dlmkit_values[0] == dlmkit_values[1],
+    }
     record.update(
         _reproduce(
             publisher,
@@ -576,42 +581,64 @@ def _output_respects(
     one = differ & (unrevealed_publisher ^ unrevealed_dlmkit)
     positions = differ.nonzero()[:, 0]
     respects: list[dict[str, Any]] = []
-    if bool(both.any()):
-        rows = both.nonzero()[:, 0]
+    # One candidate respect per position: the two candidates' logits there,
+    # on either side.
+    for p in both.nonzero()[:, 0].tolist():
+        a, b = int(pairs[p, 0]), int(pairs[p, 1])
         respects.append(
             {
                 "kind": "candidate",
-                "positions": rows.tolist(),
+                "positions": [p],
                 "tie": {
-                    "publisher": _tied(publisher[rows]),
-                    "dlmkit": _tied(dlmkit[rows]),
+                    "publisher": bool(publisher[p, a] == publisher[p, b]),
+                    "dlmkit": bool(dlmkit[p, a] == dlmkit[p, b]),
                 },
             }
         )
     record: dict[str, Any] = {"positions": positions.tolist(), "respects": respects}
     if bool(one.any()):
-        rows = one.nonzero()[:, 0]
         if threshold is not None and _same_order(
             confidence_publisher, confidence_dlmkit, masked
         ):
+            # One threshold respect per position revealed on one side only.
             bound = threshold_in_dtype(threshold, confidence_publisher.dtype)
             step = spacing(bound, confidence_publisher.dtype)
             record.update(threshold_in_dtype=bound, spacing=step)
-            tie = {
-                side: bool((values[rows].double() - bound).abs().le(step).any())
-                for side, values in (
-                    ("publisher", confidence_publisher),
-                    ("dlmkit", confidence_dlmkit),
+            for p in one.nonzero()[:, 0].tolist():
+                respects.append(
+                    {
+                        "kind": "threshold",
+                        "positions": [p],
+                        "tie": {
+                            side: bool(abs(float(values[p]) - bound) <= step)
+                            for side, values in (
+                                ("publisher", confidence_publisher),
+                                ("dlmkit", confidence_dlmkit),
+                            )
+                        },
+                    }
                 )
-            }
-            kind = "threshold"
         else:
-            tie = {
-                "publisher": _duplicated(confidence_publisher[rows].tolist()),
-                "dlmkit": _duplicated(confidence_dlmkit[rows].tolist()),
-            }
-            kind = "topk_order"
-        respects.append({"kind": kind, "positions": rows.tolist(), "tie": tie})
+            # One order respect: the positions revealed by the routine only
+            # against those revealed by the sampler only, a tie only across
+            # that boundary.
+            only_publisher = (one & unrevealed_dlmkit).nonzero()[:, 0].tolist()
+            only_dlmkit = (one & unrevealed_publisher).nonzero()[:, 0].tolist()
+            matched = _boundary_matching(
+                only_publisher,
+                only_dlmkit,
+                (confidence_publisher.tolist(), confidence_dlmkit.tolist()),
+            )
+            respects.append(
+                {
+                    "kind": "topk_order",
+                    "positions": sorted(only_publisher + only_dlmkit),
+                    "routine_only": only_publisher,
+                    "sampler_only": only_dlmkit,
+                    "matching": matched,
+                    "tie": {"across": matched is not None},
+                }
+            )
     record["non_finite"] = not _finite(
         publisher, dlmkit, confidence_publisher, confidence_dlmkit
     )
@@ -621,6 +648,40 @@ def _output_respects(
     levels += [("positions", (positions,)), ("whole", (Ellipsis,))]
     record.update(_reproduce(publisher, dlmkit, levels, reveal, result_dlmkit))
     return record
+
+
+def _boundary_matching(
+    left: Sequence[int],
+    right: Sequence[int],
+    confidences: tuple[Any, Any],
+) -> list[list[int]] | None:
+    """A one-to-one matching of the positions revealed by the routine only
+    (``left``) with those revealed by the sampler only (``right``) in which
+    each pair has exactly equal confidence on at least one side, or
+    ``None`` if there is none (always ``None`` for groups of unequal
+    size)."""
+    if len(left) != len(right) or not left:
+        return None
+
+    def tied(p: int, q: int) -> bool:
+        return any(side[p] == side[q] for side in confidences)
+
+    partner: dict[int, int] = {}
+
+    def augment(p: int, seen: set[int]) -> bool:
+        for q in right:
+            if q in seen or not tied(p, q):
+                continue
+            seen.add(q)
+            if q not in partner or augment(partner[q], seen):
+                partner[q] = p
+                return True
+        return False
+
+    for p in left:
+        if not augment(p, set()):
+            return None
+    return sorted([p, q] for q, p in partner.items())
 
 
 def threshold_in_dtype(threshold: float, dtype: torch.dtype) -> float:
@@ -866,22 +927,52 @@ def _legacy_respects(
     ]
     if explanation["positions"] != differ or explanation["decision"] == "candidate":
         return None
-    sides = ("publisher_confidences", "dlmkit_confidences")
+    confidence = {
+        side: dict(zip(differ, explanation[f"{side}_confidences"], strict=True))
+        for side in ("publisher", "dlmkit")
+    }
+    respects: list[dict[str, Any]] = []
     if explanation["decision"] == "threshold":
         assert threshold is not None
         bound = threshold_in_dtype(threshold, dtype)
         step = spacing(bound, dtype)
-        tie = {
-            side.split("_")[0]: any(abs(v - bound) <= step for v in explanation[side])
-            for side in sides
-        }
+        for p in differ:
+            respects.append(
+                {
+                    "kind": "threshold",
+                    "positions": [p],
+                    "tie": {
+                        side: abs(confidence[side][p] - bound) <= step
+                        for side in confidence
+                    },
+                }
+            )
     else:
-        tie = {side.split("_")[0]: _duplicated(explanation[side]) for side in sides}
+        unrevealed = cases.MASK_TOKEN_ID
+        only_publisher = [
+            p for p in differ if explanation["dlmkit_result"][p] == unrevealed
+        ]
+        only_dlmkit = [
+            p for p in differ if explanation["publisher_result"][p] == unrevealed
+        ]
+        if sorted(only_publisher + only_dlmkit) != differ:
+            return None
+        matched = _boundary_matching(
+            only_publisher, only_dlmkit, (confidence["publisher"], confidence["dlmkit"])
+        )
+        respects.append(
+            {
+                "kind": "topk_order",
+                "positions": differ,
+                "routine_only": only_publisher,
+                "sampler_only": only_dlmkit,
+                "matching": matched,
+                "tie": {"across": matched is not None},
+            }
+        )
     return {
         "positions": differ,
-        "respects": [
-            {"kind": explanation["decision"], "positions": differ, "tie": tie}
-        ],
+        "respects": respects,
         "non_finite": explanation.get("undecidable") == NON_FINITE,
         "flip_level": explanation.get("flip_level"),
     }
@@ -956,19 +1047,41 @@ def judge_decision(
     )
 
 
+def recorded_skipped(
+    form: Mapping[str, Any], ending: str | None, block_length: int
+) -> set[int]:
+    """The routine's calls whose decisions only reach past the run's end,
+    derived from the record itself (the routine's ending as the comparison
+    recorded it and its calls' kinds and starts), never from a flag: its
+    last call and, when it ended at an EOS seed in blocks of more than one
+    position, the block calls of that last block. With no recorded ending,
+    none (every decision is judged)."""
+    calls = form["teacher_forced"]["per_call"]
+    if ending is None or not calls:
+        return set()
+    skipped = {len(calls) - 1}
+    if ending == "eos_seed" and block_length > 1:
+        last = calls[-1]["start"]
+        skipped |= {
+            i
+            for i, call in enumerate(calls)
+            if call["kind"] == "block" and call["start"] == last
+        }
+    return skipped
+
+
 def judge_form(
     form: Mapping[str, Any],
     setting: cases.Setting,
     dtype: torch.dtype,
-    skipped: set[int] | None = None,
+    ending: str | None = None,
 ) -> dict[str, Any]:
     """One form of one run under the criterion, every check made and every
-    reason kept. ``skipped``: the calls whose decisions reach past the run's
-    end (read from the decisions' records when they carry it)."""
+    reason kept. ``ending``: the routine's ending as the comparison recorded
+    it, from which the calls past the run's end are derived."""
     behaviour = form["behaviour"]
     records = form["decisions"]
-    if skipped is None:
-        skipped = {entry["call"] for entry in records if entry.get("skipped")}
+    skipped = recorded_skipped(form, ending, setting.block_length)
     differing = [e for e in records if e["differs"] and e["call"] not in skipped]
     first = form.get("first_difference")
     judged = []
@@ -1000,17 +1113,23 @@ def judge_form(
         return result
     failing: list[str] = []
     open_: list[str] = []
-    # The sampler's actual decision at every call it made (made before any
-    # other check, for a match as for anything else).
-    if any("sampler_consistent" not in entry for entry in records):
+    # The sampler's actual decision at every call of its own run (checked
+    # for a match as for anything else). Missing checks and failing ones
+    # are reported independently.
+    checks = form.get("sampler_decisions")
+    if checks is None:
         open_.append("the sampler's actual decisions are not recorded")
     else:
-        failing += [
-            f"call {entry['call']}: the sampler's run did not take the decision "
-            "the operation gives on its own logits"
-            for entry in records
-            if entry["sampler_consistent"] is False
-        ]
+        if len(checks) != len(form["dlmkit_calls"]):
+            open_.append("the sampler's actual decisions do not cover its calls")
+        for check in checks:
+            if check.get("consistent") is False:
+                failing.append(
+                    f"sampler call {check['call']}: its run did not take the "
+                    "decision the operation gives on its own logits"
+                )
+            elif check.get("decision") is not None and check.get("consistent") is None:
+                open_.append(f"sampler call {check['call']}: no check is recorded")
     failing += [
         f"call {entry['call']}: the operation on the routine's logits does not "
         "give the routine's decision"
@@ -1076,27 +1195,31 @@ def required_cases(comparison: Mapping[str, Any]) -> dict[str, list[str]]:
     return found
 
 
-def _complete(comparison: Mapping[str, Any]) -> str | None:
-    """Why a comparison does not hold exactly the set's fixed runs, each in
-    both forms (``None`` when it does)."""
+def _complete(comparison: Mapping[str, Any]) -> list[str]:
+    """Every way a comparison does not hold exactly the set's fixed runs,
+    each in both forms (empty when it does)."""
     names = [run.get("name") for run in comparison.get("runs", [])]
     fixed = list(_settings(comparison["set"]))
-    if len(names) != len(set(names)):
-        return "a run is recorded more than once"
-    if set(names) != set(fixed):
-        missing = sorted(set(fixed) - set(names))
-        extra = sorted(str(n) for n in set(names) - set(fixed))
-        return f"the runs are not the set's (missing {missing}, extra {extra})"
-    for run in comparison["runs"]:
-        if set(run.get("forms", {})) != set(FORMS_REPORTED):
-            return f"{run['name']} does not hold both forms"
-    return None
+    defects = []
+    twice = sorted({str(n) for n in names if names.count(n) > 1})
+    if twice:
+        defects.append(f"recorded more than once: {twice}")
+    missing = sorted(set(fixed) - set(names))
+    if missing:
+        defects.append(f"missing runs: {missing}")
+    extra = sorted(str(n) for n in set(names) - set(fixed))
+    if extra:
+        defects.append(f"runs that are not the set's: {extra}")
+    for run in comparison.get("runs", []):
+        forms = set(run.get("forms", {}))
+        if forms != set(FORMS_REPORTED):
+            defects.append(
+                f"{run.get('name')} holds forms {sorted(forms)}, not both forms"
+            )
+    return defects
 
 
-def judge_set(
-    comparison: Mapping[str, Any],
-    skipped: Mapping[str, Mapping[str, set[int]]] | None = None,
-) -> dict[str, Any]:
+def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
     """The criterion's verdict for a set's comparison: ``pass`` only if the
     record holds exactly the set's fixed runs in both forms and every
     primary run (as the fixed cases give it) is accepted in both forms;
@@ -1111,11 +1234,11 @@ def judge_set(
         "reporting": cases.GPU_CONFIRMATION_REPORTING,
     }
     incomplete = _complete(comparison)
-    if incomplete is not None:
+    if incomplete:
         return {
             **base,
             "verdict": "fail" if binding else UNEVALUABLE,
-            "reasons": [f"{UNEVALUABLE}: {incomplete}"],
+            "reasons": [f"{UNEVALUABLE}: {defect}" for defect in incomplete],
             "runs": {},
             "tokens_equal": None,
             "runs_total": len(comparison.get("runs", [])),
@@ -1127,12 +1250,7 @@ def judge_set(
     for run in comparison["runs"]:
         setting = settings[run["name"]]
         runs[run["name"]] = {
-            form: judge_form(
-                run["forms"][form],
-                setting,
-                dtype,
-                None if skipped is None else skipped[run["name"]][form],
-            )
+            form: judge_form(run["forms"][form], setting, dtype, run.get("ending"))
             for form in FORMS_REPORTED
         }
     deciding = [
@@ -1394,7 +1512,6 @@ def decisions(
     skip: set[int],
     device: torch.device | str = "cpu",
     own_logits: Sequence[Tensor | None] = (),
-    own_observed: Sequence[Sequence[int] | None] = (),
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Each call's decision on both sides' logits, from the same generator
     state, with the generator then left where the routine's draws leave it;
@@ -1414,15 +1531,7 @@ def decisions(
     ``dlmkit_consistent`` ``None`` where the sampler's run did not make that
     call. At a positive temperature, the first difference is located but not
     explained.
-
-    ``own_observed`` holds, for the same calls, the decision the sampler's
-    own run actually took there, as its next state shows it (the tokens its
-    next call holds, or its output after its last call), or ``None`` where
-    nothing shows it. At temperature 0, each call the sampler made carries
-    ``sampler_consistent``: whether the operation applied to the sampler's
-    own logits of that call gives that actual decision (``None`` where the
-    sampler did not make the call or nothing shows its decision; always
-    ``None`` at a positive temperature)."""
+    """
     generator = None
     if setting.temperature > 0:
         generator = torch.Generator(device=device).manual_seed(setting.seed or 0)
@@ -1481,15 +1590,6 @@ def decisions(
             "skipped": index in skip,
         }
         own = own_logits[index] if index < len(own_logits) else None
-        actual = own_observed[index] if index < len(own_observed) else None
-        entry["sampler_decision"] = None
-        entry["sampler_consistent"] = None
-        if own is not None and actual is not None and setting.temperature == 0:
-            # The decision the sampler's run took, against the operation on
-            # the logits that run computed for this call.
-            mine = decide(own[0].to(device))[: len(actual)]
-            entry["sampler_decision"] = list(actual)
-            entry["sampler_consistent"] = mine.tolist() == list(actual)
         explained: dict[str, Any] | None = None
         if differs and setting.temperature == 0:
             # Every differing decision gets the same record as the first:
@@ -1560,6 +1660,64 @@ def sampler_decision(
     if len(tokens) > call.end:
         return [tokens[call.end]]
     return None
+
+
+def sampler_checks(
+    calls: Sequence[Call],
+    logits: Sequence[Tensor],
+    output: Sequence[int],
+    setting: cases.Setting,
+    mask: int,
+    operations: Operations,
+    device: torch.device | str = "cpu",
+) -> list[dict[str, Any]]:
+    """For every call of the sampler's own run, in its own order and
+    independently of any pairing with the routine: the decision its next
+    state shows (``decision``, ``None`` where nothing shows it), the
+    operation applied to the logits that run computed for that call, from
+    that call's own state and step (``operation``), and whether they agree
+    (``consistent``; ``None`` where nothing shows the decision, and at a
+    positive temperature, where the operation would need the run's draws)."""
+    checks = []
+    counts = torch.zeros(1, setting.block_length, dtype=torch.long)
+    step = 0
+    for index, call in enumerate(calls):
+        is_block = call.kind == "block"
+        observed = sampler_decision(calls, index, output, is_block)
+        entry: dict[str, Any] = {
+            "call": index,
+            "kind": call.kind,
+            "decision": observed,
+            "operation": None,
+            "consistent": None,
+        }
+        own = logits[index][0].to(device)
+        block = torch.tensor(call.tokens[call.start :], device=device)
+        count = torch.zeros(1, dtype=torch.long, device=device)
+        if is_block:
+            if index == 0 or calls[index - 1].kind != "block":
+                step = 0
+                counts = _block_counts(block, setting.block_length, mask)
+            count = (
+                counts[:, step].to(device)
+                if setting.threshold is None
+                else (block == mask).sum()[None]
+            )
+            step += 1
+        if setting.temperature == 0:
+            if is_block:
+                result = operations.reveal(
+                    own[None], block[None], count, 0.0, setting.threshold, None
+                )[0]
+            else:
+                result = operations.seed(own[-1:], 0.0, None)
+            entry["operation"] = result.tolist()
+            if observed is not None:
+                entry["consistent"] = entry["operation"][: len(observed)] == list(
+                    observed
+                )
+        checks.append(entry)
+    return checks
 
 
 def _restore(generator: torch.Generator | None, state: Tensor | None) -> None:
@@ -1779,24 +1937,14 @@ def compare_run(
             eos_seed_extra_block=end == "eos_seed" and setting.block_length > 1,
         )
         own: list[Tensor | None] = [None] * len(pub_calls)
-        observed: list[list[int] | None] = [None] * len(pub_calls)
         for i, j in pairing.pairs:
             own[j] = logits[i]
-            observed[j] = sampler_decision(
-                calls, i, dlmkit_tokens, pub_calls[j].kind == "block"
-            )
         skip = skipped_calls(pub_calls, end, setting.block_length)
         records, first = decisions(
-            tensors,
-            forced,
-            pub_calls,
-            setting,
-            mask,
-            operations,
-            skip,
-            device,
-            own,
-            observed,
+            tensors, forced, pub_calls, setting, mask, operations, skip, device, own
+        )
+        checks = sampler_checks(
+            calls, logits, dlmkit_tokens, setting, mask, operations, device
         )
         behaviour = classify(
             record["output_ids"],
@@ -1838,6 +1986,7 @@ def compare_run(
                 "per_call": statistics,
             },
             "decisions": records,
+            "sampler_decisions": checks,
             "pairing": {
                 "pairs": len(pairing.pairs),
                 "diverged_at": pairing.diverged_at,

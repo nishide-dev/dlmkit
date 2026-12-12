@@ -942,7 +942,8 @@ def test_a_run_against_the_specification_matches_and_pairs(
         assert pairing["publisher_only_expected"]
         # The sampler's actual decision at every call it made is the one
         # the operation gives on its own logits.
-        checks = [r["sampler_consistent"] for r in found_form["decisions"]]
+        checks = [c["consistent"] for c in found_form["sampler_decisions"]]
+        assert len(checks) == len(found_form["dlmkit_calls"])
         assert set(checks) <= {True, None} and True in checks
         assert len(pairing["publisher_only"]) == (
             2 if end == "eos_seed" and block_length > 1 else 1
@@ -1074,31 +1075,35 @@ def _explanation(
     return record
 
 
-def _differing(call: int, explanation: Any, consistent: bool = True) -> dict:
+def _differing(
+    call: int, explanation: Any, consistent: bool = True, skipped: bool = False
+) -> dict:
     return {
         "call": call,
         "differs": True,
         "consistent": consistent,
-        "skipped": False,
+        "skipped": skipped,
         "explanation": explanation,
-        "sampler_decision": [1],
-        "sampler_consistent": True,
     }
 
 
-def _same(
-    call: int,
-    consistent: bool = True,
-    skipped: bool = False,
-    sampler: bool | None = True,
-) -> dict:
+def _same(call: int, consistent: bool = True, skipped: bool = False) -> dict:
     return {
         "call": call,
         "differs": False,
         "consistent": consistent,
         "skipped": skipped,
-        "sampler_decision": None if sampler is None else [1],
-        "sampler_consistent": sampler,
+    }
+
+
+def _own(call: int, consistent: bool | None = True, shown: bool = True) -> dict:
+    """One entry of the sampler's own decisions."""
+    return {
+        "call": call,
+        "kind": "block",
+        "decision": [1] if shown else None,
+        "operation": [1],
+        "consistent": consistent if shown else None,
     }
 
 
@@ -1107,7 +1112,11 @@ def _form(
     decisions: tuple[dict, ...] = (),
     diverged_at: int | None = None,
     tokens_equal: bool = True,
+    sampler: tuple[dict, ...] | None = None,
 ) -> dict[str, Any]:
+    calls = max([d["call"] for d in decisions] + [3]) + 1
+    if sampler is None:
+        sampler = tuple(_own(i) for i in range(4))
     return {
         "behaviour": {
             "classification": classification,
@@ -1126,15 +1135,19 @@ def _form(
             "bitwise_equal": 0,
         },
         "dlmkit_calls": ["prompt", "block", "commit", "block"],
+        "sampler_decisions": list(sampler),
         "teacher_forced": {
             "max_abs_logit_difference": 0.25,
             "max_abs_confidence_difference": 0.0039,
+            "per_call": [{"kind": "block", "start": 3} for _ in range(calls)],
         },
     }
 
 
-def _verdict(form: dict[str, Any], setting: cases.Setting = PRIMARY) -> dict:
-    return compare.judge_form(form, setting, BF16)
+def _verdict(
+    form: dict[str, Any], setting: cases.Setting = PRIMARY, ending: str = "eos_reveal"
+) -> dict:
+    return compare.judge_form(form, setting, BF16, ending)
 
 
 def _reasons(judged: dict[str, Any]) -> str:
@@ -1142,8 +1155,34 @@ def _reasons(judged: dict[str, Any]) -> str:
 
 
 def test_a_match_with_no_differing_decision_is_accepted() -> None:
-    judged = _verdict(_form("match", (_same(0), _same(1), _same(2, skipped=True))))
+    judged = _verdict(_form("match", (_same(0), _same(1), _same(2))))
     assert (judged["verdict"], judged["reasons"]) == ("accepted", [])
+
+
+def test_the_calls_past_the_end_are_derived_from_the_record_not_a_flag() -> None:
+    form = _form("match", (_same(0), _same(1), _same(2)))
+    per_call = [
+        {"kind": "prompt", "start": 0},
+        {"kind": "block", "start": 3},
+        {"kind": "commit", "start": 3},
+        {"kind": "block", "start": 5},
+        {"kind": "commit", "start": 5},
+    ]
+    form["teacher_forced"]["per_call"] = per_call
+    assert compare.recorded_skipped(form, "eos_reveal", 2) == {4}
+    assert compare.recorded_skipped(form, "eos_seed", 2) == {3, 4}
+    assert compare.recorded_skipped(form, "eos_seed", 1) == {4}
+    assert compare.recorded_skipped(form, None, 2) == set()
+    # A differing decision flagged as past the end, which the record does
+    # not show to be, is judged like any other.
+    failing = _explanation("seed", None, None)
+    flagged = _form("unexplained", (_differing(1, failing, skipped=True),), 2)
+    flagged["teacher_forced"]["per_call"] = per_call
+    assert _verdict(flagged, ending="eos_reveal")["verdict"] == "not accepted"
+    # A recorded ending past which a call lies excuses it.
+    late = _form("match", (_same(0), _differing(4, failing)))
+    late["teacher_forced"]["per_call"] = per_call
+    assert _verdict(late, ending="eos_reveal")["verdict"] == "accepted"
 
 
 def test_a_match_is_not_accepted_before_the_parting_and_sampler_checks() -> None:
@@ -1153,15 +1192,31 @@ def test_a_match_is_not_accepted_before_the_parting_and_sampler_checks() -> None
     # ... or at a call whose decision does not differ.
     later = _form("match", (_same(0), _same(1)), diverged_at=2)
     assert "parted at call 1" in _reasons(_verdict(later))
-    # A match whose sampler took, at a call, a decision other than the one
-    # the operation gives on its own logits.
-    wrong = _form("match", (_same(0), _same(1, sampler=False)))
+    # A match whose sampler took, at a call of its own run, a decision
+    # other than the one the operation gives on its own logits.
+    wrong = _form(
+        "match",
+        (_same(0), _same(1)),
+        sampler=(_own(0), _own(1, False), _own(2), _own(3)),
+    )
     judged = _verdict(wrong)
     assert judged["verdict"] == "not accepted"
-    assert "call 1: the sampler's run did not take" in _reasons(judged)
-    # Calls the sampler never made carry no check.
-    absent = _form("match", (_same(0), _same(1, sampler=None)))
-    assert _verdict(absent)["verdict"] == "accepted"
+    assert "sampler call 1: its run did not take" in _reasons(judged)
+    # A call whose decision nothing shows carries no check.
+    unseen = _form(
+        "match",
+        (_same(0),),
+        sampler=(_own(0), _own(1), _own(2), _own(3, shown=False)),
+    )
+    assert _verdict(unseen)["verdict"] == "accepted"
+    # A check missing where the decision is shown is unevaluable, reported
+    # together with a failing one.
+    both = _form(
+        "match", (_same(0),), sampler=(_own(0, None), _own(1, False), _own(2), _own(3))
+    )
+    text = _reasons(_verdict(both))
+    assert "sampler call 1: its run did not take" in text
+    assert "unevaluable: sampler call 0: no check is recorded" in text
 
 
 def test_a_numerically_explained_difference_is_accepted() -> None:
@@ -1302,7 +1357,8 @@ def test_every_reason_is_kept_unevaluable_included() -> None:
     alone = _verdict(_form("unexplained", (_differing(0, None),), 1))
     assert alone["verdict"] == "unevaluable"
     # A record made before the sampler's actual decisions were recorded.
-    legacy = _form("match", ({"call": 0, "differs": False, "consistent": True},))
+    legacy = _form("match", (_same(0),))
+    del legacy["sampler_decisions"]
     assert "not recorded" in _reasons(_verdict(legacy))
 
 
@@ -1368,7 +1424,7 @@ def test_an_unrelated_candidate_tie_does_not_make_an_order_disagreement_a_tie() 
     criterion = record["criterion"]
     assert criterion["positions"] == [0, 2]
     assert [r["kind"] for r in criterion["respects"]] == ["topk_order"]
-    assert criterion["respects"][0]["tie"] == {"publisher": False, "dlmkit": False}
+    assert criterion["respects"][0]["tie"] == {"across": False}
     judged = _judge_reveal(record)
     assert judged["verdict"] == "not accepted"
     assert "not a tie in topk_order" in _reasons(judged)
@@ -1398,22 +1454,135 @@ def test_a_candidate_tie_counts_where_the_revealed_token_differs() -> None:
     assert _judge_reveal(mirror)["verdict"] == "accepted"
 
 
-def test_a_top_k_tie_counts_only_among_the_positions_whose_reveal_differs() -> None:
-    # Positions 0 and 1 tie on the routine's side; the sampler reveals 1.
+def test_a_top_k_tie_counts_only_across_the_selection_boundary() -> None:
+    # The routine reveals 0, the sampler 1; they tie on the routine's side.
     tied = _reveal([[2.0, 0], [2.0, 0], [0.5, 0]], [[2.0, 0], [2.1, 0], [0.5, 0]])
-    respects = tied["criterion"]["respects"]
-    assert tied["criterion"]["positions"] == [0, 1]
-    assert respects[0]["tie"] == {"publisher": True, "dlmkit": False}
+    respect = tied["criterion"]["respects"][0]
+    assert (respect["routine_only"], respect["sampler_only"]) == ([0], [1])
+    assert respect["matching"] == [[0, 1]]
     assert _judge_reveal(tied)["verdict"] == "accepted"
     # Position 0 ties only with position 2, whose reveal does not differ:
     # undecidable for the classes, but not a tie for the criterion.
     other = _reveal([[2.0, 0], [1.5, 0], [2.0, 0]], [[1.0, 0], [2.5, 0], [1.5, 0]])
     assert other["undecidable"] == "tie between confidences"
-    assert other["criterion"]["respects"][0]["tie"] == {
+    assert other["criterion"]["respects"][0]["tie"] == {"across": False}
+    assert _judge_reveal(other)["verdict"] == "not accepted"
+
+
+# --- probes: a clear-margin disagreement next to a tie must not pass ----------
+
+
+def test_probe_candidates_are_judged_per_position() -> None:
+    # Both reveal positions 0 and 1 with different tokens; position 0 ties
+    # on the routine's side, position 1 has a clear margin on both sides.
+    record = _reveal([[1, 1], [4, 0]], [[0, 2], [0, 4]], count=2)
+    assert (record["publisher_result"], record["dlmkit_result"]) == ([0, 0], [1, 1])
+    respects = record["criterion"]["respects"]
+    assert [(r["kind"], r["positions"]) for r in respects] == [
+        ("candidate", [0]),
+        ("candidate", [1]),
+    ]
+    assert [any(r["tie"].values()) for r in respects] == [True, False]
+    assert _judge_reveal(record)["verdict"] == "not accepted"
+
+
+def test_probe_a_candidate_tie_must_be_between_the_two_candidates() -> None:
+    # The routine's candidate 0 ties with token 1, which neither side
+    # chooses; the sampler chooses token 2 with a clear margin.
+    record = _reveal([[5, 5, 4.5], [0, 0, 0]], [[4, 3, 4.75], [0, 0, 0]])
+    assert (record["publisher_result"][0], record["dlmkit_result"][0]) == (0, 2)
+    assert record["criterion"]["respects"][0]["tie"] == {
         "publisher": False,
         "dlmkit": False,
     }
-    assert _judge_reveal(other)["verdict"] == "not accepted"
+    assert _judge_reveal(record)["verdict"] == "not accepted"
+
+
+def test_probe_thresholds_are_judged_per_position() -> None:
+    # bfloat16, threshold 0.9 (0.8984375): position 0 kept by both; the
+    # routine also keeps 1 (0.90234375, one spacing above) and 2 (0.98046875),
+    # the sampler drops 1 (0.88671875) and 2 (0.890625, two spacings below).
+    # Position 3, revealed by neither, has candidates that differ and tie on
+    # the routine's side, so the decision is undecidable for the classes.
+    record = _reveal(
+        [[5.15625, 0], [2.21875, 0], [3.84375, 0], [-3, -3]],
+        [[5.15625, 0], [2.0625, 0], [2.09375, 0], [-3, -2.875]],
+        count=4,
+        threshold=0.9,
+        dtype=BF16,
+    )
+    assert record["publisher_result"] == [0, 0, 0, 7]
+    assert record["dlmkit_result"] == [0, 7, 7, 7]
+    assert record["undecidable"] == "tie at the largest logit"
+    respects = record["criterion"]["respects"]
+    assert [(r["kind"], r["positions"]) for r in respects] == [
+        ("threshold", [1]),
+        ("threshold", [2]),
+    ]
+    assert [any(r["tie"].values()) for r in respects] == [True, False]
+    judged = _judge_reveal(record, 0.9, BF16)
+    assert judged["verdict"] == "not accepted"
+    assert "not a tie in threshold" in _reasons(judged)
+
+
+def test_probe_a_tie_on_one_side_of_the_boundary_is_not_a_tie() -> None:
+    # The routine reveals 0 and 1 (tied with each other), the sampler 2 and
+    # 3: no tie across the boundary.
+    record = _reveal(
+        [[4, 0], [4, 0], [2, 0], [1, 0]], [[2, 0], [1, 0], [4, 0], [3, 0]], count=2
+    )
+    assert record["publisher_result"] == [0, 0, 7, 7]
+    assert record["dlmkit_result"] == [7, 7, 0, 0]
+    respect = record["criterion"]["respects"][0]
+    assert (respect["routine_only"], respect["sampler_only"]) == ([0, 1], [2, 3])
+    assert respect["matching"] is None
+    assert _judge_reveal(record)["verdict"] == "not accepted"
+
+
+def test_probe_every_position_across_the_boundary_must_be_matched() -> None:
+    # The routine reveals 1 and 0 (0 tied with 2 on its side), the sampler
+    # 2 and 3: 0 matches 2, but 1 matches nothing.
+    record = _reveal(
+        [[4, 0], [4.5, 0], [4, 0], [1, 0]], [[1, 0], [0.5, 0], [4, 0], [3, 0]], count=2
+    )
+    # Which of the tied 0 and 2 the routine's top-k takes is its own; either
+    # way one position across the boundary is left without a tied partner.
+    assert record["dlmkit_result"] == [7, 7, 0, 0]
+    assert record["publisher_result"] in ([0, 0, 7, 7], [7, 0, 0, 7])
+    respect = record["criterion"]["respects"][0]
+    assert len(respect["routine_only"]) == len(respect["sampler_only"])
+    assert respect["matching"] is None
+    assert _judge_reveal(record)["verdict"] == "not accepted"
+
+
+def test_probe_groups_of_unequal_size_are_not_a_tie() -> None:
+    # A threshold, and orders that differ: the routine reveals 0 and 1, the
+    # sampler 1 only; 0 ties with 1 on the routine's side, but 1 is revealed
+    # by both, and nothing is revealed by the sampler alone.
+    record = _reveal(
+        [[2.0, 0], [2.0, 0], [-3, 0]],
+        [[0.1, 0], [3.0, 0], [-3, 0]],
+        count=3,
+        threshold=0.6,
+    )
+    respect = record["criterion"]["respects"][-1]
+    assert respect["kind"] == "topk_order"
+    assert (respect["routine_only"], respect["sampler_only"]) == ([0], [])
+    assert respect["matching"] is None
+    assert _judge_reveal(record, 0.6)["verdict"] == "not accepted"
+
+
+def test_probe_a_seed_tie_must_be_between_the_two_tokens_chosen() -> None:
+    publisher = torch.tensor([5.0, 5.0, 4.5])
+    dlmkit = torch.tensor([4.0, 3.0, 4.75])
+    record = compare.explain_seed(publisher, dlmkit, OPERATIONS)
+    assert (record["publisher_result"], record["dlmkit_result"]) == (0, 2)
+    # Undecidable for the classes (the routine's two largest tie) ...
+    assert record["undecidable"] == "tie at the largest logit"
+    # ... but not a tie between the tokens chosen.
+    assert record["tie"] == {"publisher": False, "dlmkit": False}
+    judged = _verdict(_form("unexplained", (_differing(0, record),), 1))
+    assert judged["verdict"] == "not accepted"
 
 
 @pytest.mark.parametrize(
@@ -1473,7 +1642,7 @@ def test_a_bfloat16_threshold_decision_is_judged_in_the_dtype() -> None:
     assert criterion["respects"][0]["tie"] == {"publisher": True, "dlmkit": False}
 
 
-def test_every_call_records_the_decision_the_sampler_took() -> None:
+def test_every_differing_decision_gets_an_explanation_record() -> None:
     # Two seed calls of blocks of one position, both differing between the
     # routine's and the sampler's teacher-forced logits.
     calls = [Call("prompt", (1, 2, 3), 0), Call("commit", (1, 2, 3, 4), 3)]
@@ -1483,42 +1652,43 @@ def test_every_call_records_the_decision_the_sampler_took() -> None:
     dlmkit = [_logits({4: 1.0, 6: 2.0})[None], _logits({5: 1.0, 6: 1.5})[None]]
     dlmkit.append(_logits({1: 1.0})[None])
     setting = cases.Setting(block_length=1, threshold=None)
-    # The sampler's own run made the first call only: its logits there give
-    # 6, and its next state shows it took 6; nothing shows a second decision.
     records, first = compare.decisions(
-        publisher,
-        dlmkit,
-        calls,
-        setting,
-        MASK,
-        OPERATIONS,
-        {2},
-        own_logits=[dlmkit[0], None, None],
-        own_observed=[[6], None, None],
+        publisher, dlmkit, calls, setting, MASK, OPERATIONS, {2}, own_logits=[dlmkit[0]]
     )
     assert first is not None and first["call"] == 0
-    assert [r["sampler_consistent"] for r in records] == [True, None, None]
     explained = [r for r in records if r["differs"]]
     assert [r["call"] for r in explained] == [0, 1]
+    assert explained[0]["explanation"]["dlmkit_consistent"] is True
     assert explained[1]["explanation"]["dlmkit_consistent"] is None
-    assert [r["skipped"] for r in records] == [False, False, True]
-    form = _form("unexplained", tuple(records), 1)
-    assert compare.judge_form(form, setting, torch.float32)["verdict"] == "accepted"
-    # The same, had the sampler's run shown another seed than its logits give.
-    records, _ = compare.decisions(
-        publisher,
-        dlmkit,
-        calls,
-        setting,
-        MASK,
-        OPERATIONS,
-        {2},
-        own_logits=[dlmkit[0], None, None],
-        own_observed=[[4], None, None],
+
+
+def test_the_sampler_checks_cover_its_whole_run_after_parting_too() -> None:
+    # The sampler's own run: a prompt call, then two causal calls of blocks
+    # of one position; its logits and the seeds its states show.
+    calls = [
+        Call("prompt", (1, 2, 3), 0),
+        Call("commit", (1, 2, 3, 6), 3),
+        Call("commit", (1, 2, 3, 6, 5), 4),
+    ]
+    logits = [
+        _logits({6: 2.0})[None],
+        _logits({5: 2.0})[None],
+        _logits({4: 2.0})[None],
+    ]
+    setting = cases.Setting(block_length=1, threshold=None)
+    output = [1, 2, 3, 6, 5, 4]
+    checks = compare.sampler_checks(calls, logits, output, setting, MASK, OPERATIONS)
+    assert [c["consistent"] for c in checks] == [True, True, True]
+    # At its second call, the state shows a seed its logits do not give
+    # (whether or not that call paired with the routine's).
+    wrong = [*calls[:2], Call("commit", (1, 2, 3, 6, 9), 4)]
+    checks = compare.sampler_checks(wrong, logits, output, setting, MASK, OPERATIONS)
+    assert [c["consistent"] for c in checks] == [True, False, True]
+    # A seed past the output shows nothing.
+    checks = compare.sampler_checks(
+        calls, logits, output[:5], setting, MASK, OPERATIONS
     )
-    assert records[0]["sampler_consistent"] is False
-    judged = compare.judge_form(_form("unexplained", tuple(records), 1), setting, BF16)
-    assert judged["verdict"] == "not accepted"
+    assert [c["consistent"] for c in checks] == [True, True, None]
 
 
 def test_the_sampler_decision_is_read_from_its_next_state() -> None:
@@ -1601,6 +1771,11 @@ def test_a_record_without_exactly_the_fixed_runs_fails() -> None:
         judged = compare.judge_set({**complete, "runs": runs})
         assert judged["verdict"] == "fail", label
         assert judged["reasons"][0].startswith("unevaluable: "), label
+    several = [*complete["runs"][2:], complete["runs"][2], {"name": "x-card-1"}]
+    judged = compare.judge_set({**complete, "runs": several})
+    text = " | ".join(judged["reasons"])
+    for defect in ("more than once", "missing runs", "not the set's", "not both forms"):
+        assert defect in text, defect
 
 
 def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
@@ -1611,15 +1786,22 @@ def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
         "out of scope",
         "at the first call",
         "routine's logits gives the routine's decision",
-        "does not count",
+        "never counts",
         "only by this rule",
         "inclusive",
         "next state",
         "own logits of that call",
+        "independently of any pairing",
         "exactly the set's fixed runs",
-        "unevaluable form makes the set fail",
+        "every defect is reported",
+        "never taken from a flag",
+        "unevaluable form makes",
         "revealed output differs",
-        "every respect",
+        "every respect is a tie, each on its own",
+        "across the selection boundary",
+        "matched one to one",
+        "the two tokens chosen",
+        "not only at the positions that differ",
     ):
         assert phrase in text, phrase
     for phrase in ("does not show", "after seeing", "disjoint", "no third outcome"):
