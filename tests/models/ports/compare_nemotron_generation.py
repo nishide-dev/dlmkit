@@ -576,15 +576,22 @@ def _decision_tie(
     involved: Tensor,
 ) -> bool:
     """Whether, on one side, the values a reveal decision compares are
-    exactly equal: the two largest logits at a position involved (a
-    candidate), or the confidence of a position involved and that of another
-    masked position (an order). A threshold comparison has no tie of this
-    kind (its bound is the spacing at the threshold)."""
+    exactly equal in the criterion's sense: the two largest logits at a
+    position involved (a candidate), or the confidences of two positions
+    involved, those whose reveal differs between the two sides (an order; a
+    confidence equal to that of a masked position not involved does not
+    count, unlike for ``undecidable``). A threshold comparison has no tie of
+    this kind (its bound is the spacing at the threshold)."""
     if decision == "candidate":
         return _tied(logits[involved])
     if decision == "topk_order":
-        return _confidence_tie(confidence, masked, involved)
+        return _duplicated(confidence[involved].tolist())
     return False
+
+
+def _duplicated(values: Sequence[float]) -> bool:
+    """Whether two of ``values`` are exactly equal."""
+    return len(set(values)) < len(values)
 
 
 def _same_order(a: Tensor, b: Tensor, masked: Tensor) -> bool:
@@ -778,7 +785,6 @@ def _unexplained(
 # or a tie decision, the sampler's own decisions being those its
 # teacher-forced logits give. See ``GPU_CONFIRMATION_CRITERION``.
 
-TIE_REASONS = ("tie at the largest logit", "tie between confidences")
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
 
 
@@ -816,6 +822,11 @@ def criterion_tie(
         )
     if "tie" in explanation:
         return any(explanation["tie"].values())
+    if decision == "topk_order":
+        return any(
+            _duplicated(explanation[side])
+            for side in ("publisher_confidences", "dlmkit_confidences")
+        )
     if decision == "seed":
         return any(
             explanation[side][0] == explanation[side][1]
@@ -827,7 +838,7 @@ def criterion_tie(
             for side in ("publisher_logits", "dlmkit_logits")
             for a, b in explanation[side]
         )
-    return explanation.get("undecidable") in TIE_REASONS
+    return False
 
 
 def judge_decision(
@@ -986,9 +997,12 @@ def judge_set(
     skipped: Mapping[str, Mapping[str, set[int]]] | None = None,
 ) -> dict[str, Any]:
     """The criterion's verdict for a set's comparison: ``pass`` only if
-    every primary run is accepted in both forms, ``fail`` if any is not,
-    ``unevaluable`` if the record cannot decide it; with everything reported
-    beside it, deciding nothing."""
+    every primary run is accepted in both forms, ``fail`` otherwise, an
+    unevaluable form included (reason ``unevaluable``); with everything
+    reported beside it, deciding nothing. Only for a set that does not carry
+    the criterion (a record made before every differing decision was
+    explained, which has no verdict) is an unevaluable form reported as
+    ``unevaluable``."""
     dtype = DTYPES[comparison["dtype"]]
     settings = _settings(comparison["set"])
     runs = {}
@@ -1009,16 +1023,24 @@ def judge_set(
         for judged in forms.values()
         if judged["decides"]
     ]
+    reasons = []
     if "not accepted" in verdicts:
         verdict = "fail"
+        reasons.append("a deciding form is not accepted")
     elif "unevaluable" in verdicts:
-        verdict = "unevaluable"
+        # For a set that carries the criterion, an unevaluable form is a
+        # fail; only a record made before every differing decision was
+        # explained (which has no verdict) is left unevaluable.
+        binding = cases.case_set(comparison["set"]).gpu_criterion
+        verdict = "fail" if binding else "unevaluable"
+        reasons.append("unevaluable")
     else:
         verdict = "pass"
     return {
         "criterion": cases.GPU_CONFIRMATION_CRITERION,
         "reporting": cases.GPU_CONFIRMATION_REPORTING,
         "verdict": verdict,
+        "reasons": reasons,
         "runs": runs,
         "tokens_equal": {
             form: sum(

@@ -1285,6 +1285,54 @@ def test_a_bfloat16_threshold_decision_records_its_margins_in_the_dtype() -> Non
 OPERATIONS_MASK7 = compare.sampler_operations(7)
 
 
+def _order(publisher: list[float], dlmkit: list[float]) -> dict[str, Any]:
+    """The explanation of a reveal by count (one position) over three
+    masked positions, each position's candidate 0 with logit ``a`` against
+    0 (confidence ``sigmoid(a)``)."""
+
+    def logits(values: list[float]) -> Tensor:
+        out = torch.zeros(len(values), 2)
+        out[:, 0] = torch.tensor(values)
+        return out
+
+    record = compare.explain_reveal(
+        logits(publisher),
+        logits(dlmkit),
+        torch.tensor([7, 7, 7]),
+        torch.tensor([1]),
+        None,
+        7,
+        OPERATIONS_MASK7,
+    )
+    assert record["decision"] == "topk_order"
+    return record
+
+
+def test_a_top_k_tie_counts_only_among_the_positions_whose_reveal_differs() -> None:
+    # Positions 0 and 1 tie on the routine's side; the sampler's logits
+    # reveal position 1 instead of 0.
+    tied = _order([2.0, 2.0, 0.5], [2.0, 2.1, 0.5])
+    assert tied["positions"] == [0, 1]
+    assert tied["tie"] == {"publisher": True, "dlmkit": False}
+    assert tied["undecidable"] == "tie between confidences"
+    assert tied["flip_level"] == "positions"
+    form = _form("unexplained", (_differing(0, tied),), 1)
+    assert _verdict(form, cases.Setting(3, None))["verdict"] == "accepted"
+    # Position 0 ties only with position 2, whose reveal does not differ:
+    # undecidable for the classes, but not a tie for the criterion.
+    other = _order([2.0, 1.5, 2.0], [1.0, 2.5, 1.5])
+    assert other["positions"] == [0, 1]
+    assert other["tie"] == {"publisher": False, "dlmkit": False}
+    assert other["undecidable"] == "tie between confidences"
+    judged = _verdict(_form("unexplained", (_differing(0, other),), 1))
+    assert judged["verdict"] == "not accepted"
+    assert "not a tie" in judged["reasons"][0]
+    # The same reading from a record that holds only the confidences.
+    for record, tie in ((tied, True), (other, False)):
+        legacy = {k: v for k, v in record.items() if k != "tie"}
+        assert compare.criterion_tie(legacy, None, torch.float32) is tie
+
+
 def test_every_differing_decision_gets_an_explanation_record() -> None:
     # Two seed calls of blocks of one position, both differing.
     calls = [Call("prompt", (1, 2, 3), 0), Call("commit", (1, 2, 3, 4), 3)]
@@ -1348,16 +1396,35 @@ def test_the_set_passes_only_if_every_primary_form_is_accepted() -> None:
     )
     assert compare.judge_set(one)["verdict"] == "fail"
     missing = _form("unexplained", (_differing(0, None),), 1)
-    open_ = _comparison(
-        {primary: {"cached": missing, "uncached": _form("match")}}, "gpu-confirmation"
+    forms = {primary: {"cached": missing, "uncached": _form("match")}}
+    # For the set that carries the criterion, unevaluable is a fail.
+    judged = compare.judge_set(_comparison(forms, "gpu-confirmation"))
+    assert (judged["verdict"], judged["reasons"]) == ("fail", ["unevaluable"])
+    # A record of a set without a verdict is only reported as unevaluable.
+    exploratory = next(
+        r.name for r in cases.SETS["gpu-exploratory"].runs if r.setting == "card"
     )
-    assert compare.judge_set(open_)["verdict"] == "unevaluable"
+    forms = {exploratory: {"cached": missing, "uncached": _form("match")}}
+    judged = compare.judge_set(_comparison(forms, "gpu-exploratory"))
+    assert judged["verdict"] == "unevaluable"
 
 
 def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
     assert [n for n, s in cases.SETS.items() if s.gpu_criterion] == ["gpu-confirmation"]
     assert cases.GPU_CONFIRMATION_CRITERION
     assert "pass only if" in cases.GPU_CONFIRMATION_CRITERION
+    for phrase in (
+        "out of scope",
+        "at the first call",
+        "routine's logits gives the routine's decision",
+        "does not count",
+        "only by this rule",
+        "inclusive",
+        "not available",
+        "unevaluable form makes the set fail",
+    ):
+        assert phrase in cases.GPU_CONFIRMATION_CRITERION, phrase
+    assert "no third outcome" in cases.GPU_CONFIRMATION_REPORTING
     for phrase in ("does not show", "after seeing", "disjoint", "had not been run"):
         assert phrase in cases.GPU_CONFIRMATION_REPORTING
     # The exploratory records exist and the criterion is set: the order the
