@@ -639,6 +639,14 @@ def _output_respects(
                     "tie": {"across": matched is not None},
                 }
             )
+    # What the judgement needs to rederive the kinds and ties: every masked
+    # position and each side's confidence there (their ranking decides
+    # between a threshold and a top-k order respect).
+    record["masked"] = masked.nonzero()[:, 0].tolist()
+    record["confidences"] = {
+        "publisher": confidence_publisher[masked].tolist(),
+        "dlmkit": confidence_dlmkit[masked].tolist(),
+    }
     record["non_finite"] = not _finite(
         publisher, dlmkit, confidence_publisher, confidence_dlmkit
     )
@@ -985,25 +993,161 @@ def _ties(container: Any, kind: str, where: str) -> dict[str, bool]:
     return dict(tie)
 
 
-def _criterion_respects(explanation: Mapping[str, Any]) -> dict[str, Any]:
-    """The outputs-based record of a reveal, checked: its respects cover
-    exactly the positions whose output differs."""
+def _ranking(positions: Sequence[int], values: Sequence[float]) -> list[int]:
+    """The positions by descending value, equal values in position order
+    (as a stable descending sort ranks them)."""
+    order = sorted(range(len(values)), key=lambda i: (-values[i], i))
+    return [positions[i] for i in order]
+
+
+def _derived_respects(
+    explanation: Mapping[str, Any], threshold: float | None, dtype: torch.dtype
+) -> list[dict[str, Any]]:
+    """A reveal's respects, derived by the judgement from the recorded
+    values, not read from the record: the positions whose recorded output
+    differs; for each one revealed on both sides, a candidate respect whose
+    tie compares, on each side, the recorded logits of the two tokens the
+    sides revealed there; for those revealed on one side only, threshold
+    respects (when the fixed setting has a threshold and the recorded
+    confidences of the masked positions rank them alike on both sides),
+    each tied when a side's recorded confidence there is within one
+    spacing of the dtype of the setting's threshold in that dtype, or else
+    one top-k order respect, tied when the routine-only and sampler-only
+    positions match one to one in pairs of equal recorded confidence on a
+    side."""
+    mask = cases.MASK_TOKEN_ID
+    publisher = _list(explanation, "publisher_result", (int,), "explanation")
+    dlmkit = _list(explanation, "dlmkit_result", (int,), "explanation")
+    if len(publisher) != len(dlmkit):
+        raise Malformed("explanation's results differ in length")
+    differ = [
+        i for i, (a, b) in enumerate(zip(publisher, dlmkit, strict=True)) if a != b
+    ]
+    if not differ:
+        raise Malformed("the decision's recorded outputs do not differ")
+    involved = _list(explanation, "positions", (int,), "explanation")
+    at = {p: i for i, p in enumerate(involved)}
+    values: dict[str, dict[str, list]] = {}
+    for side in SIDES:
+        values[side] = {
+            "candidates": _list(
+                explanation, f"{side}_candidates", (int,), "explanation"
+            ),
+            "logits": _list(explanation, f"{side}_logits", (list,), "explanation"),
+        }
+        for name, found in values[side].items():
+            if len(found) != len(involved):
+                raise Malformed(f"explanation's {side} {name} are not one per position")
+    respects: list[dict[str, Any]] = []
+    one = []
+    for p in differ:
+        if publisher[p] == mask or dlmkit[p] == mask:
+            one.append(p)
+            continue
+        if p not in at:
+            raise Malformed(f"no values are recorded at differing position {p}")
+        i = at[p]
+        tie = {}
+        for side in SIDES:
+            if (
+                values[side]["candidates"][i]
+                != (publisher if side == "publisher" else dlmkit)[p]
+            ):
+                raise Malformed(
+                    f"the recorded {side} candidate at {p} is not its output"
+                )
+            pair = values[side]["logits"][i]
+            if len(pair) != 2 or not all(_is(v, (int, float)) for v in pair):
+                raise Malformed(
+                    f"the recorded {side} logits at {p} are not two numbers"
+                )
+            tie[side] = pair[0] == pair[1]
+        respects.append({"kind": "candidate", "positions": [p], "tie": tie})
+    if one:
+        record = _field(explanation, "criterion", (Mapping,), "explanation")
+        masked = _list(record, "masked", (int,), "criterion")
+        recorded = _field(record, "confidences", (Mapping,), "criterion")
+        confidence = {}
+        for side in SIDES:
+            found = _list(recorded, side, (int, float), "criterion.confidences")
+            if len(found) != len(masked):
+                raise Malformed(
+                    f"criterion's {side} confidences are not one per masked position"
+                )
+            confidence[side] = dict(zip(masked, found, strict=True))
+        if not set(one) <= set(masked):
+            raise Malformed("a differing position is not among the masked ones")
+        same = _ranking(
+            masked, [confidence["publisher"][p] for p in masked]
+        ) == _ranking(masked, [confidence["dlmkit"][p] for p in masked])
+        if threshold is not None and same:
+            bound = threshold_in_dtype(threshold, dtype)
+            step = spacing(bound, dtype)
+            for p in one:
+                respects.append(
+                    {
+                        "kind": "threshold",
+                        "positions": [p],
+                        "tie": {
+                            side: abs(confidence[side][p] - bound) <= step
+                            for side in SIDES
+                        },
+                    }
+                )
+        else:
+            only_publisher = [p for p in one if dlmkit[p] == mask]
+            only_dlmkit = [p for p in one if publisher[p] == mask]
+            matched = _boundary_matching(
+                only_publisher,
+                only_dlmkit,
+                (confidence["publisher"], confidence["dlmkit"]),
+            )
+            respects.append(
+                {
+                    "kind": "topk_order",
+                    "positions": sorted(one),
+                    "tie": {"across": matched is not None},
+                }
+            )
+    return respects
+
+
+def _criterion_respects(
+    explanation: Mapping[str, Any], threshold: float | None, dtype: torch.dtype
+) -> dict[str, Any]:
+    """A reveal's respects derived from the recorded values, required to be
+    exactly those the record states (positions, kinds, ties), with the
+    flip level and the non-finite flag the comparison records."""
+    derived = _derived_respects(explanation, threshold, dtype)
     record = _field(explanation, "criterion", (Mapping,), "explanation")
     positions = _list(record, "positions", (int,), "criterion")
-    respects = _list(record, "respects", (Mapping,), "criterion")
-    if not positions or not respects:
-        raise Malformed("criterion has no differing positions or no respects")
-    covered: list[int] = []
-    out = []
-    for index, respect in enumerate(respects):
+    expected = sorted(p for r in derived for p in r["positions"])
+    if sorted(positions) != expected:
+        raise Malformed(
+            f"criterion's positions {sorted(positions)} are not the differing "
+            f"outputs {expected}"
+        )
+    stated = []
+    for index, respect in enumerate(_list(record, "respects", (Mapping,), "criterion")):
         where = f"criterion.respects[{index}]"
         kind = _choice(respect, "kind", RESPECT_KINDS, where)
-        covered += _list(respect, "positions", (int,), where)
-        out.append({"kind": kind, "tie": _ties(respect, kind, where)})
-    if sorted(covered) != sorted(positions) or len(set(covered)) != len(covered):
-        raise Malformed("criterion's respects do not cover its positions exactly")
+        stated.append(
+            (
+                kind,
+                tuple(sorted(_list(respect, "positions", (int,), where))),
+                _ties(respect, kind, where),
+            )
+        )
+    computed = [(r["kind"], tuple(r["positions"]), r["tie"]) for r in derived]
+    key = lambda item: (item[1], item[0])  # noqa: E731
+    if [(k, p) for k, p, _ in sorted(stated, key=key)] != [
+        (k, p) for k, p, _ in sorted(computed, key=key)
+    ]:
+        raise Malformed("criterion's respects are not the kinds the outputs show")
+    if sorted(stated, key=key) != sorted(computed, key=key):
+        raise Malformed("criterion's recorded ties disagree with the recorded values")
     return {
-        "respects": out,
+        "respects": [{"kind": k, "tie": t} for k, _, t in computed],
         "non_finite": _field(record, "non_finite", (bool,), "criterion"),
         "flip_level": _choice(record, "flip_level", FLIP_LEVELS, "criterion"),
     }
@@ -1070,15 +1214,23 @@ def _legacy_respects(
 
 
 def _seed_respects(explanation: Mapping[str, Any]) -> dict[str, Any]:
-    if "tie" in explanation:
-        tie = _ties(explanation, "seed", "explanation")
-    else:
-        tie = {}
-        for side in ("publisher", "dlmkit"):
-            values = _list(explanation, f"{side}_values", (int, float), "explanation")
-            if len(values) != 2:
-                raise Malformed(f"explanation's {side} values are not two")
-            tie[side] = values[0] == values[1]
+    """A seed's one respect, its tie recomputed from the recorded logits of
+    the two tokens chosen; a recorded tie must agree with it."""
+    tokens = _list(explanation, "tokens", (int,), "explanation")
+    chosen = (
+        _field(explanation, "publisher_result", (int,), "explanation"),
+        _field(explanation, "dlmkit_result", (int,), "explanation"),
+    )
+    if len(tokens) != 2 or tuple(tokens) != chosen or chosen[0] == chosen[1]:
+        raise Malformed("the seed's recorded tokens are not two different choices")
+    tie = {}
+    for side in SIDES:
+        values = _list(explanation, f"{side}_values", (int, float), "explanation")
+        if len(values) != 2:
+            raise Malformed(f"explanation's {side} values are not two")
+        tie[side] = values[0] == values[1]
+    if "tie" in explanation and _ties(explanation, "seed", "explanation") != tie:
+        raise Malformed("the seed's recorded tie disagrees with its recorded values")
     return {
         "respects": [{"kind": "seed", "tie": tie}],
         "non_finite": _choice(explanation, "undecidable", UNDECIDABLE, "explanation")
@@ -1114,7 +1266,7 @@ def judge_decision(
         if decision == "seed":
             respects = _seed_respects(explanation)
         elif "criterion" in explanation:
-            respects = _criterion_respects(explanation)
+            respects = _criterion_respects(explanation, threshold, dtype)
         else:
             respects = _legacy_respects(explanation, threshold, dtype)
     except Malformed as malformed:
