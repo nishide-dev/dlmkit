@@ -995,6 +995,112 @@ def test_a_positive_temperature_run_of_one_position_blocks_matches_and_pairs() -
     assert cached["teacher_forced"]["bitwise_equal"] == len(calls)
 
 
+P5 = 5  # prompt length of the end-to-end runs below
+
+
+def _judged_end_to_end(
+    block_length: int,
+    threshold: float | None,
+    rules: tuple[Rule, ...],
+    max_new: int,
+    dtype: torch.dtype = torch.float64,
+) -> tuple[dict[str, Any], cases.Setting]:
+    """A run of the specification (the stand-in for the publisher's
+    routine) and of the sampler on the small random port, compared in both
+    forms as the comparison script compares them."""
+    composed = model(dtype)
+    prompt = torch.randint(3, MASK, (1, P5), generator=torch.Generator().manual_seed(0))
+    setting = cases.Setting(block_length, threshold)
+    bias = Bias(rules)
+    found = reference(
+        network_of(composed),
+        prompt,
+        max_new,
+        block_length,
+        threshold=threshold,
+        eos_token_id=EOS,
+        bias=bias,
+    )
+    record = _record(found, prompt, block_length)
+    calls = compare.publisher_calls(record)
+    handle = install(network_of(composed), bias)
+    try:
+        tensors = compare.teacher_forced(
+            composed, calls, P5, max_new, block_length, True
+        )
+        result = compare.compare_run(
+            composed,
+            "run",
+            setting,
+            max_new,
+            record,
+            tensors,
+            ["cached", "uncached"],
+            True,
+            eos=EOS,
+        )
+    finally:
+        handle.remove()
+    return result, setting
+
+
+END_TO_END = {
+    "mask_seed_1": (1, None, (Rule(True, P5 - 1, MASK), Rule(True, P5, MASK)), 5),
+    "mask_seed_1_eos_later": (
+        1,
+        None,
+        (Rule(True, P5 - 1, MASK), Rule(True, P5, MASK), Rule(True, P5 + 2, EOS)),
+        5,
+    ),
+    "mask_seed_4": (4, None, (Rule(True, P5 - 1, MASK),), 8),
+    "mask_seed_4_eos_later": (
+        4,
+        None,
+        (Rule(True, P5 - 1, MASK), Rule(False, P5 + 5, EOS)),
+        8,
+    ),
+    "eos_revealed_in_block": (4, None, (Rule(False, P5 + 1, EOS),), 8),
+    "eos_revealed_in_block_threshold": (4, 0.5, (Rule(False, P5 + 5, EOS),), 8),
+    "eos_seed_1": (1, None, (Rule(True, P5 + 1, EOS),), 4),
+    "eos_seed_4": (4, None, (Rule(True, P5 + 3, EOS),), 12),
+    "early_block_end": (4, 1e-6, (), 8),
+    "every_call_of_a_block": (4, None, (), 8),
+    "threshold_reveals_only_the_first": (4, 0.999, (), 8),
+    "last_block_without_eos": (2, None, (), 6),
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "dtype"),
+    [(name, dtype) for name in END_TO_END for dtype in (torch.float64, torch.bfloat16)],
+)
+def test_the_sampler_checks_hold_on_correct_runs_end_to_end(
+    name: str, dtype: torch.dtype
+) -> None:
+    block_length, threshold, rules, max_new = END_TO_END[name]
+    result, setting = _judged_end_to_end(block_length, threshold, rules, max_new, dtype)
+    for form, found in result["forms"].items():
+        checks = found["sampler_decisions"]
+        assert [c["call"] for c in checks] == list(range(len(found["dlmkit_calls"])))
+        for check in checks:
+            assert check["consistent"] is True or (
+                check["consistent"] is None and not check["observable"]
+            ), (form, check)
+        judged = compare.judge_form(found, setting, dtype, result["ending"])
+        if found["behaviour"]["classification"] == "out of scope":
+            # A mask before an EOS: the two routines part by design there,
+            # so the form is not accepted by the rule; the sampler's own
+            # checks still hold.
+            assert judged["verdict"] == "not accepted"
+            assert any(r.startswith("out of scope") for r in judged["reasons"])
+            assert not any("sampler call" in r for r in judged["reasons"])
+        else:
+            assert (judged["verdict"], judged["reasons"]) == ("accepted", []), (
+                form,
+                judged,
+            )
+
+
 def test_a_changed_logit_breaks_the_strict_criterion_and_shows_in_decisions() -> None:
     composed = model(torch.float64)
     prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
@@ -1096,11 +1202,21 @@ def _same(call: int, consistent: bool = True, skipped: bool = False) -> dict:
     }
 
 
+SAMPLER_CALLS = ("prompt", "block", "commit", "block")
+SAMPLER_SPANS = ([0, 3], [3, 5], [3, 5], [5, 7])
+
+
 def _own(call: int, consistent: bool | None = True, shown: bool = True) -> dict:
-    """One entry of the sampler's own decisions."""
+    """One entry of the sampler's own decisions, for the four calls of
+    ``_form``'s sampler run."""
+    start, end = SAMPLER_SPANS[call]
     return {
         "call": call,
-        "kind": "block",
+        "kind": SAMPLER_CALLS[call],
+        "start": start,
+        "end": end,
+        "observable": shown,
+        "unobservable": None if shown else "a seed past the sampler's output",
         "decision": [1] if shown else None,
         "operation": [1],
         "consistent": consistent if shown else None,
@@ -1134,7 +1250,9 @@ def _form(
             "publisher_only_expected": diverged_at is None,
             "bitwise_equal": 0,
         },
-        "dlmkit_calls": ["prompt", "block", "commit", "block"],
+        "dlmkit_calls": list(SAMPLER_CALLS),
+        "dlmkit_call_spans": [list(span) for span in SAMPLER_SPANS],
+        "dlmkit_tokens": [1, 2, 3, 4, 5, 6, 7],
         "sampler_decisions": list(sampler),
         "teacher_forced": {
             "max_abs_logit_difference": 0.25,
@@ -1208,6 +1326,8 @@ def test_a_match_is_not_accepted_before_the_parting_and_sampler_checks() -> None
         (_same(0),),
         sampler=(_own(0), _own(1), _own(2), _own(3, shown=False)),
     )
+    # The last call's block starts where the output ends: nothing shows it.
+    unseen["dlmkit_tokens"] = [1, 2, 3, 4, 5]
     assert _verdict(unseen)["verdict"] == "accepted"
     # A check missing where the decision is shown is unevaluable, reported
     # together with a failing one.
@@ -1217,6 +1337,32 @@ def test_a_match_is_not_accepted_before_the_parting_and_sampler_checks() -> None
     text = _reasons(_verdict(both))
     assert "sampler call 1: its run did not take" in text
     assert "unevaluable: sampler call 0: no check is recorded" in text
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["duplicated", "gap", "reordered", "shown_turned_none", "no_spans", "kind"],
+)
+def test_the_sampler_checks_must_cover_its_calls_exactly_once_in_order(
+    defect: str,
+) -> None:
+    checks = [_own(i) for i in range(4)]
+    if defect == "duplicated":
+        checks[2] = _own(1)
+    elif defect == "gap":
+        checks = [_own(0), _own(1), _own(3), _own(3)]
+    elif defect == "reordered":
+        checks[1], checks[2] = checks[2], checks[1]
+    elif defect == "shown_turned_none":
+        checks[3] = _own(3, shown=False)
+    elif defect == "kind":
+        checks[1] = {**checks[1], "kind": "commit"}
+    form = _form("match", (_same(0),), sampler=tuple(checks))
+    if defect == "no_spans":
+        del form["dlmkit_call_spans"]
+    judged = _verdict(form)
+    assert judged["verdict"] == "unevaluable", defect
+    assert any(r.startswith("unevaluable: ") for r in judged["reasons"])
 
 
 def test_a_numerically_explained_difference_is_accepted() -> None:
@@ -1776,6 +1922,30 @@ def test_a_record_without_exactly_the_fixed_runs_fails() -> None:
     text = " | ".join(judged["reasons"])
     for defect in ("more than once", "missing runs", "not the set's", "not both forms"):
         assert defect in text, defect
+
+
+def test_an_incomplete_record_still_reports_the_forms_it_holds() -> None:
+    complete = _comparison({}, "gpu-confirmation")
+    runs = cases.SETS["gpu-confirmation"].runs
+    primary = next(r.name for r in runs if r.setting == "card")
+    secondary = next(r.name for r in runs if r.setting == "card_t05")
+    failing = _form(
+        "unexplained", (_differing(0, _explanation("seed", None, None)),), 1
+    )
+    kept = [
+        {**run, "forms": {"cached": _form("match"), "uncached": failing}}
+        if run["name"] == primary
+        else run
+        for run in complete["runs"]
+        if run["name"] != secondary
+    ]
+    judged = compare.judge_set({**complete, "runs": kept})
+    assert judged["verdict"] == "fail"
+    text = " | ".join(judged["reasons"])
+    assert f"missing runs: ['{secondary}']" in text
+    assert (
+        f"{primary} uncached: call 0: the measured difference does not flip it" in text
+    )
 
 
 def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:

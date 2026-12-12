@@ -1116,20 +1116,9 @@ def judge_form(
     # The sampler's actual decision at every call of its own run (checked
     # for a match as for anything else). Missing checks and failing ones
     # are reported independently.
-    checks = form.get("sampler_decisions")
-    if checks is None:
-        open_.append("the sampler's actual decisions are not recorded")
-    else:
-        if len(checks) != len(form["dlmkit_calls"]):
-            open_.append("the sampler's actual decisions do not cover its calls")
-        for check in checks:
-            if check.get("consistent") is False:
-                failing.append(
-                    f"sampler call {check['call']}: its run did not take the "
-                    "decision the operation gives on its own logits"
-                )
-            elif check.get("decision") is not None and check.get("consistent") is None:
-                open_.append(f"sampler call {check['call']}: no check is recorded")
+    sampler_failing, sampler_open = _sampler_evidence(form)
+    failing += sampler_failing
+    open_ += sampler_open
     failing += [
         f"call {entry['call']}: the operation on the routine's logits does not "
         "give the routine's decision"
@@ -1169,6 +1158,71 @@ def judge_form(
     reasons = failing + [f"{UNEVALUABLE}: {reason}" for reason in open_]
     result.update(verdict=verdict, reasons=reasons)
     return result
+
+
+def _sampler_evidence(form: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """The sampler's actual-decision checks, verified from the record: one
+    entry per call of its run, in order, with that call's index, kind and
+    span as the form records its calls; whether each call's decision is
+    observable is derived again (every call before the last is followed by
+    another, which shows it; the last call's decision shows only if the
+    sampler's output reaches past the start of its block, or past its end
+    for a seed) and must agree with the entry. Returns the failing checks
+    and what is missing or unverifiable."""
+    failing: list[str] = []
+    missing: list[str] = []
+    checks = form.get("sampler_decisions")
+    spans = form.get("dlmkit_call_spans")
+    kinds = form.get("dlmkit_calls")
+    output = form.get("dlmkit_tokens")
+    if checks is None or spans is None or kinds is None or output is None:
+        return [], ["the sampler's actual decisions are not recorded"]
+    if not len(checks) == len(spans) == len(kinds):
+        missing.append(
+            f"{len(checks)} sampler checks for {len(kinds)} calls of its run"
+        )
+    last = len(kinds) - 1
+    for index, check in enumerate(checks):
+        if index >= len(kinds):
+            break
+        start, end = spans[index]
+        if (
+            check.get("call"),
+            check.get("kind"),
+            check.get("start"),
+            check.get("end"),
+        ) != (
+            index,
+            kinds[index],
+            start,
+            end,
+        ):
+            missing.append(
+                f"sampler check {index} is not that of the run's call {index}"
+            )
+            continue
+        if index < last:
+            observable = True
+        elif kinds[index] == "block":
+            observable = len(output) > start
+        else:
+            observable = len(output) > end
+        if check.get("observable") is not observable:
+            missing.append(
+                f"sampler call {index}: its record of whether its decision shows "
+                "does not agree with the run"
+            )
+            continue
+        if not observable:
+            continue
+        if check.get("consistent") is False:
+            failing.append(
+                f"sampler call {index}: its run did not take the decision the "
+                "operation gives on its own logits"
+            )
+        elif check.get("decision") is None or check.get("consistent") is None:
+            missing.append(f"sampler call {index}: no check is recorded")
+    return failing, missing
 
 
 def required_cases(comparison: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -1234,24 +1288,17 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
         "reporting": cases.GPU_CONFIRMATION_REPORTING,
     }
     incomplete = _complete(comparison)
-    if incomplete:
-        return {
-            **base,
-            "verdict": "fail" if binding else UNEVALUABLE,
-            "reasons": [f"{UNEVALUABLE}: {defect}" for defect in incomplete],
-            "runs": {},
-            "tokens_equal": None,
-            "runs_total": len(comparison.get("runs", [])),
-            "required_cases": required_cases(comparison),
-        }
     dtype = DTYPES[comparison["dtype"]]
     settings = _settings(comparison["set"])
-    runs = {}
-    for run in comparison["runs"]:
-        setting = settings[run["name"]]
+    runs: dict[str, dict[str, Any]] = {}
+    for run in comparison.get("runs", []):
+        setting = settings.get(run.get("name", ""))
+        if setting is None or run["name"] in runs:
+            continue
         runs[run["name"]] = {
             form: judge_form(run["forms"][form], setting, dtype, run.get("ending"))
             for form in FORMS_REPORTED
+            if form in run.get("forms", {})
         }
     deciding = [
         (name, form, judged)
@@ -1259,7 +1306,7 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
         for form, judged in forms.items()
         if judged["decides"]
     ]
-    reasons = [
+    reasons = [f"{UNEVALUABLE}: {defect}" for defect in incomplete] + [
         f"{name} {form}: {reason}"
         for name, form, judged in deciding
         if judged["verdict"] != "accepted"
@@ -1267,7 +1314,7 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
     ]
     if any(j["verdict"] == "not accepted" for _, _, j in deciding):
         verdict = "fail"
-    elif any(j["verdict"] == UNEVALUABLE for _, _, j in deciding):
+    elif incomplete or any(j["verdict"] == UNEVALUABLE for _, _, j in deciding):
         verdict = "fail" if binding else UNEVALUABLE
     else:
         verdict = "pass"
@@ -1278,12 +1325,11 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
         "runs": runs,
         "tokens_equal": {
             form: sum(
-                r["forms"][form]["behaviour"]["tokens_equal"]
-                for r in comparison["runs"]
+                forms[form]["tokens_equal"] for forms in runs.values() if form in forms
             )
             for form in FORMS_REPORTED
         },
-        "runs_total": len(comparison["runs"]),
+        "runs_total": len(comparison.get("runs", [])),
         "required_cases": required_cases(comparison),
     }
 
@@ -1687,6 +1733,12 @@ def sampler_checks(
         entry: dict[str, Any] = {
             "call": index,
             "kind": call.kind,
+            "start": call.start,
+            "end": call.end,
+            "observable": observed is not None,
+            "unobservable": None
+            if observed is not None
+            else "a seed past the sampler's output",
             "decision": observed,
             "operation": None,
             "consistent": None,
@@ -1987,6 +2039,7 @@ def compare_run(
             },
             "decisions": records,
             "sampler_decisions": checks,
+            "dlmkit_call_spans": [[call.start, call.end] for call in calls],
             "pairing": {
                 "pairs": len(pairing.pairs),
                 "diverged_at": pairing.diverged_at,
