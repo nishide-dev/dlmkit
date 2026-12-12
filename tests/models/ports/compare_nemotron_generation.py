@@ -639,6 +639,14 @@ def _output_respects(
                     "tie": {"across": matched is not None},
                 }
             )
+    # What the judgement needs to rederive the kinds and ties: every masked
+    # position and each side's confidence there (their ranking decides
+    # between a threshold and a top-k order respect).
+    record["masked"] = masked.nonzero()[:, 0].tolist()
+    record["confidences"] = {
+        "publisher": confidence_publisher[masked].tolist(),
+        "dlmkit": confidence_dlmkit[masked].tolist(),
+    }
     record["non_finite"] = not _finite(
         publisher, dlmkit, confidence_publisher, confidence_dlmkit
     )
@@ -908,6 +916,11 @@ RESPECT_KINDS = DECISIONS
 FLIP_LEVELS = (*EXPLAINING_LEVELS, "whole", None)
 UNDECIDABLE = (None, NON_FINITE, "tie at the largest logit", "tie between confidences")
 NONE = type(None)
+_MASK_REASONS = (
+    "the routine's output holds a mask before its EOS",
+    "the sampler's output holds a mask before its EOS",
+)
+OUT_OF_SCOPE = (*_MASK_REASONS, "; ".join(_MASK_REASONS))
 
 
 class Malformed(Exception):
@@ -975,30 +988,166 @@ def _ties(container: Any, kind: str, where: str) -> dict[str, bool]:
     across the selection boundary."""
     tie = _field(container, "tie", (Mapping,), where)
     keys = ("across",) if kind == "topk_order" else SIDES
-    if sorted(tie) != sorted(keys) or not all(_is(v, (bool,)) for v in tie.values()):
+    if set(tie) != set(keys) or not all(_is(v, (bool,)) for v in tie.values()):
         raise Malformed(f"{where}.tie is not one boolean for each of {list(keys)}")
     return dict(tie)
 
 
-def _criterion_respects(explanation: Mapping[str, Any]) -> dict[str, Any]:
-    """The outputs-based record of a reveal, checked: its respects cover
-    exactly the positions whose output differs."""
+def _ranking(positions: Sequence[int], values: Sequence[float]) -> list[int]:
+    """The positions by descending value, equal values in position order
+    (as a stable descending sort ranks them)."""
+    order = sorted(range(len(values)), key=lambda i: (-values[i], i))
+    return [positions[i] for i in order]
+
+
+def _derived_respects(
+    explanation: Mapping[str, Any], threshold: float | None, dtype: torch.dtype
+) -> list[dict[str, Any]]:
+    """A reveal's respects, derived by the judgement from the recorded
+    values, not read from the record: the positions whose recorded output
+    differs; for each one revealed on both sides, a candidate respect whose
+    tie compares, on each side, the recorded logits of the two tokens the
+    sides revealed there; for those revealed on one side only, threshold
+    respects (when the fixed setting has a threshold and the recorded
+    confidences of the masked positions rank them alike on both sides),
+    each tied when a side's recorded confidence there is within one
+    spacing of the dtype of the setting's threshold in that dtype, or else
+    one top-k order respect, tied when the routine-only and sampler-only
+    positions match one to one in pairs of equal recorded confidence on a
+    side."""
+    mask = cases.MASK_TOKEN_ID
+    publisher = _list(explanation, "publisher_result", (int,), "explanation")
+    dlmkit = _list(explanation, "dlmkit_result", (int,), "explanation")
+    if len(publisher) != len(dlmkit):
+        raise Malformed("explanation's results differ in length")
+    differ = [
+        i for i, (a, b) in enumerate(zip(publisher, dlmkit, strict=True)) if a != b
+    ]
+    if not differ:
+        raise Malformed("the decision's recorded outputs do not differ")
+    involved = _list(explanation, "positions", (int,), "explanation")
+    at = {p: i for i, p in enumerate(involved)}
+    values: dict[str, dict[str, list]] = {}
+    for side in SIDES:
+        values[side] = {
+            "candidates": _list(
+                explanation, f"{side}_candidates", (int,), "explanation"
+            ),
+            "logits": _list(explanation, f"{side}_logits", (list,), "explanation"),
+        }
+        for name, found in values[side].items():
+            if len(found) != len(involved):
+                raise Malformed(f"explanation's {side} {name} are not one per position")
+    respects: list[dict[str, Any]] = []
+    one = []
+    for p in differ:
+        if publisher[p] == mask or dlmkit[p] == mask:
+            one.append(p)
+            continue
+        if p not in at:
+            raise Malformed(f"no values are recorded at differing position {p}")
+        i = at[p]
+        tie = {}
+        for side in SIDES:
+            if (
+                values[side]["candidates"][i]
+                != (publisher if side == "publisher" else dlmkit)[p]
+            ):
+                raise Malformed(
+                    f"the recorded {side} candidate at {p} is not its output"
+                )
+            pair = values[side]["logits"][i]
+            if len(pair) != 2 or not all(_is(v, (int, float)) for v in pair):
+                raise Malformed(
+                    f"the recorded {side} logits at {p} are not two numbers"
+                )
+            tie[side] = pair[0] == pair[1]
+        respects.append({"kind": "candidate", "positions": [p], "tie": tie})
+    if one:
+        record = _field(explanation, "criterion", (Mapping,), "explanation")
+        masked = _list(record, "masked", (int,), "criterion")
+        recorded = _field(record, "confidences", (Mapping,), "criterion")
+        confidence = {}
+        for side in SIDES:
+            found = _list(recorded, side, (int, float), "criterion.confidences")
+            if len(found) != len(masked):
+                raise Malformed(
+                    f"criterion's {side} confidences are not one per masked position"
+                )
+            confidence[side] = dict(zip(masked, found, strict=True))
+        if not set(one) <= set(masked):
+            raise Malformed("a differing position is not among the masked ones")
+        same = _ranking(
+            masked, [confidence["publisher"][p] for p in masked]
+        ) == _ranking(masked, [confidence["dlmkit"][p] for p in masked])
+        if threshold is not None and same:
+            bound = threshold_in_dtype(threshold, dtype)
+            step = spacing(bound, dtype)
+            for p in one:
+                respects.append(
+                    {
+                        "kind": "threshold",
+                        "positions": [p],
+                        "tie": {
+                            side: abs(confidence[side][p] - bound) <= step
+                            for side in SIDES
+                        },
+                    }
+                )
+        else:
+            only_publisher = [p for p in one if dlmkit[p] == mask]
+            only_dlmkit = [p for p in one if publisher[p] == mask]
+            matched = _boundary_matching(
+                only_publisher,
+                only_dlmkit,
+                (confidence["publisher"], confidence["dlmkit"]),
+            )
+            respects.append(
+                {
+                    "kind": "topk_order",
+                    "positions": sorted(one),
+                    "tie": {"across": matched is not None},
+                }
+            )
+    return respects
+
+
+def _criterion_respects(
+    explanation: Mapping[str, Any], threshold: float | None, dtype: torch.dtype
+) -> dict[str, Any]:
+    """A reveal's respects derived from the recorded values, required to be
+    exactly those the record states (positions, kinds, ties), with the
+    flip level and the non-finite flag the comparison records."""
+    derived = _derived_respects(explanation, threshold, dtype)
     record = _field(explanation, "criterion", (Mapping,), "explanation")
     positions = _list(record, "positions", (int,), "criterion")
-    respects = _list(record, "respects", (Mapping,), "criterion")
-    if not positions or not respects:
-        raise Malformed("criterion has no differing positions or no respects")
-    covered: list[int] = []
-    out = []
-    for index, respect in enumerate(respects):
+    expected = sorted(p for r in derived for p in r["positions"])
+    if sorted(positions) != expected:
+        raise Malformed(
+            f"criterion's positions {sorted(positions)} are not the differing "
+            f"outputs {expected}"
+        )
+    stated = []
+    for index, respect in enumerate(_list(record, "respects", (Mapping,), "criterion")):
         where = f"criterion.respects[{index}]"
         kind = _choice(respect, "kind", RESPECT_KINDS, where)
-        covered += _list(respect, "positions", (int,), where)
-        out.append({"kind": kind, "tie": _ties(respect, kind, where)})
-    if sorted(covered) != sorted(positions) or len(set(covered)) != len(covered):
-        raise Malformed("criterion's respects do not cover its positions exactly")
+        stated.append(
+            (
+                kind,
+                tuple(sorted(_list(respect, "positions", (int,), where))),
+                _ties(respect, kind, where),
+            )
+        )
+    computed = [(r["kind"], tuple(r["positions"]), r["tie"]) for r in derived]
+    key = lambda item: (item[1], item[0])  # noqa: E731
+    if [(k, p) for k, p, _ in sorted(stated, key=key)] != [
+        (k, p) for k, p, _ in sorted(computed, key=key)
+    ]:
+        raise Malformed("criterion's respects are not the kinds the outputs show")
+    if sorted(stated, key=key) != sorted(computed, key=key):
+        raise Malformed("criterion's recorded ties disagree with the recorded values")
     return {
-        "respects": out,
+        "respects": [{"kind": k, "tie": t} for k, _, t in computed],
         "non_finite": _field(record, "non_finite", (bool,), "criterion"),
         "flip_level": _choice(record, "flip_level", FLIP_LEVELS, "criterion"),
     }
@@ -1065,15 +1214,23 @@ def _legacy_respects(
 
 
 def _seed_respects(explanation: Mapping[str, Any]) -> dict[str, Any]:
-    if "tie" in explanation:
-        tie = _ties(explanation, "seed", "explanation")
-    else:
-        tie = {}
-        for side in ("publisher", "dlmkit"):
-            values = _list(explanation, f"{side}_values", (int, float), "explanation")
-            if len(values) != 2:
-                raise Malformed(f"explanation's {side} values are not two")
-            tie[side] = values[0] == values[1]
+    """A seed's one respect, its tie recomputed from the recorded logits of
+    the two tokens chosen; a recorded tie must agree with it."""
+    tokens = _list(explanation, "tokens", (int,), "explanation")
+    chosen = (
+        _field(explanation, "publisher_result", (int,), "explanation"),
+        _field(explanation, "dlmkit_result", (int,), "explanation"),
+    )
+    if len(tokens) != 2 or tuple(tokens) != chosen or chosen[0] == chosen[1]:
+        raise Malformed("the seed's recorded tokens are not two different choices")
+    tie = {}
+    for side in SIDES:
+        values = _list(explanation, f"{side}_values", (int, float), "explanation")
+        if len(values) != 2:
+            raise Malformed(f"explanation's {side} values are not two")
+        tie[side] = values[0] == values[1]
+    if "tie" in explanation and _ties(explanation, "seed", "explanation") != tie:
+        raise Malformed("the seed's recorded tie disagrees with its recorded values")
     return {
         "respects": [{"kind": "seed", "tie": tie}],
         "non_finite": _choice(explanation, "undecidable", UNDECIDABLE, "explanation")
@@ -1109,7 +1266,7 @@ def judge_decision(
         if decision == "seed":
             respects = _seed_respects(explanation)
         elif "criterion" in explanation:
-            respects = _criterion_respects(explanation)
+            respects = _criterion_respects(explanation, threshold, dtype)
         else:
             respects = _legacy_respects(explanation, threshold, dtype)
     except Malformed as malformed:
@@ -1176,20 +1333,37 @@ def recorded_skipped(
     return skipped
 
 
-def _decisions(form: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The routine's decisions, one per call of ``per_call``, in order."""
-    records = _list(form, "decisions", (Mapping,), "form")
-    tf = _field(form, "teacher_forced", (Mapping,), "form")
-    calls = _list(tf, "per_call", None, "teacher_forced")
-    if len(records) != len(calls):
-        raise Malformed(f"{len(records)} decisions for {len(calls)} calls")
+def _decisions(form: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]], list[str]]:
+    """The routine's well-formed decisions, and every defect: an entry that
+    is malformed is left out (each reported on its own), and the coverage
+    of ``per_call`` (one entry per call, in order) is checked apart, so
+    that one defect hides nothing else."""
+    problems: list[str] = []
+    try:
+        records = _field(form, "decisions", (list,), "form")
+    except Malformed as problem:
+        return [], [str(problem)]
+    try:
+        tf = _field(form, "teacher_forced", (Mapping,), "form")
+        calls = _field(tf, "per_call", (list,), "teacher_forced")
+        if len(records) != len(calls):
+            problems.append(f"{len(records)} decisions for {len(calls)} calls")
+    except Malformed as problem:
+        problems.append(str(problem))
+    valid = []
     for index, entry in enumerate(records):
         where = f"decisions[{index}]"
-        if _field(entry, "call", (int,), where) != index:
-            raise Malformed(f"{where} is not that of call {index}")
-        _field(entry, "differs", (bool,), where)
-        _field(entry, "consistent", (bool,), where)
-    return records
+        try:
+            call = _field(entry, "call", (int,), where)
+            _field(entry, "differs", (bool,), where)
+            _field(entry, "consistent", (bool,), where)
+        except Malformed as problem:
+            problems.append(str(problem))
+            continue
+        if call != index:
+            problems.append(f"{where} is not that of call {index}")
+        valid.append(entry)
+    return valid, problems
 
 
 def judge_form(
@@ -1197,12 +1371,16 @@ def judge_form(
     setting: cases.Setting,
     dtype: torch.dtype,
     ending: str | None = None,
+    legacy: bool = False,
 ) -> dict[str, Any]:
     """One form of one run under the criterion, every check made and every
     reason kept; a part of the record malformed in shape makes that part
     unevaluable (``malformed`` lists them) and the rest is still judged.
     ``ending``: the routine's ending as the comparison recorded it, from
-    which the calls past the run's end are derived."""
+    which the calls past the run's end are derived. ``legacy``: the record
+    may predate explanations recorded per decision (a record without a
+    verdict); only then is a differing decision without its own explanation
+    read through ``first_difference``, and only one of that exact call."""
     malformed: list[str] = []
 
     def guard(read: Callable[[], Any], default: Any) -> Any:
@@ -1232,7 +1410,8 @@ def judge_form(
         )
         for key in ("max_abs_logit_difference", "max_abs_confidence_difference")
     }
-    records = guard(lambda: _decisions(form), [])
+    records, problems = _decisions(form)
+    malformed += problems
     skipped = guard(lambda: recorded_skipped(form, ending, setting.block_length), set())
     first = guard(
         lambda: _field(form, "first_difference", (Mapping, NONE), "form"), None
@@ -1242,12 +1421,22 @@ def judge_form(
     if setting.primary:
         for entry in differing:
             explanation = entry.get("explanation")
-            if (
-                explanation is None
-                and isinstance(first, Mapping)
-                and first.get("call") == entry["call"]
-            ):
-                explanation = first
+            if explanation is None and legacy and first is not None:
+                found = guard(
+                    lambda: (
+                        _field(first, "call", (int,), "first_difference"),
+                        _field(first, "consistent", (bool,), "first_difference"),
+                    ),
+                    None,
+                )
+                if found is not None and found[0] == entry["call"]:
+                    if found[1] is not entry["consistent"]:
+                        malformed.append(
+                            "first_difference.consistent does not agree with "
+                            f"decisions[{entry['call']}]"
+                        )
+                    else:
+                        explanation = first
             judged.append(judge_decision(entry, explanation, setting.threshold, dtype))
     counts = {
         kind: sum(j["judgement"] == kind for j in judged)
@@ -1276,7 +1465,11 @@ def judge_form(
                 "not differ under teacher forcing"
             )
         if classification == "out of scope":
-            failing.append("out of scope: " + str(behaviour.get("reason")))
+            reason = guard(
+                lambda: _choice(behaviour, "reason", OUT_OF_SCOPE, "behaviour"),
+                None,
+            )
+            failing.append("out of scope" + ("" if reason is None else f": {reason}"))
         if classification not in (None, "match") and not differing:
             failing.append(
                 "the behaviour differs but no decision differs under teacher forcing"
@@ -1336,25 +1529,39 @@ def _sampler_evidence(
     (``deciding`` false), only the record's shape is verified."""
     failing: list[str] = []
     missing: list[str] = []
-    try:
-        checks = _list(form, "sampler_decisions", None, "form")
-        spans = _list(form, "dlmkit_call_spans", (list,), "form")
-        kinds = _list(form, "dlmkit_calls", (str,), "form")
-        output = _list(form, "dlmkit_tokens", (int,), "form")
-    except Malformed as problem:
-        return [], [f"the sampler's actual decisions are not recorded ({problem})"]
-    if not len(checks) == len(spans) == len(kinds):
+
+    def read(key: str, item: tuple[type, ...] | None) -> list | None:
+        try:
+            return _list(form, key, item, "form")
+        except Malformed as problem:
+            missing.append(
+                f"the sampler's actual decisions are not recorded ({problem})"
+            )
+            return None
+
+    checks = read("sampler_decisions", None)
+    kinds = read("dlmkit_calls", (str,))
+    spans = read("dlmkit_call_spans", None)
+    output = read("dlmkit_tokens", (int,))
+    if checks is None or kinds is None:
+        return failing, missing
+    if len(checks) != len(kinds) or (spans is not None and len(spans) != len(kinds)):
         missing.append(
-            f"{len(checks)} sampler checks and {len(spans)} spans "
-            f"for {len(kinds)} calls"
+            f"{len(checks)} sampler checks and "
+            f"{'no' if spans is None else len(spans)} spans for {len(kinds)} calls"
         )
     last = len(kinds) - 1
-    for index in range(min(len(checks), len(spans), len(kinds))):
+    for index in range(min(len(checks), len(kinds))):
         where = f"sampler check {index}"
+        has_span = spans is not None and index < len(spans)
+        span: Any = spans[index] if has_span else None
         try:
             check = checks[index]
-            span = spans[index]
-            if len(span) != 2 or not all(_is(v, (int,)) for v in span):
+            if has_span and (
+                not isinstance(span, list)
+                or len(span) != 2
+                or not all(_is(v, (int,)) for v in span)
+            ):
                 raise Malformed(f"the span of sampler call {index} is not two integers")
             if kinds[index] not in CALL_KINDS:
                 raise Malformed(
@@ -1366,7 +1573,8 @@ def _sampler_evidence(
                 _field(check, "start", (int,), where),
                 _field(check, "end", (int,), where),
             )
-            if found != (index, kinds[index], span[0], span[1]):
+            expected = (index, kinds[index], *(span or found[2:]))
+            if found != expected:
                 raise Malformed(f"{where} is not that of the run's call {index}")
             observed = _field(check, "observable", (bool,), where)
             decision = _field(check, "decision", (list, NONE), where)
@@ -1377,12 +1585,22 @@ def _sampler_evidence(
         except Malformed as problem:
             missing.append(str(problem))
             continue
+        span = [found[2], found[3]]
+        if index == last and (output is None or not has_span):
+            # Nothing to derive observability or the shown decision from
+            # (already reported); a failing check is still reported.
+            if deciding and consistent is False:
+                failing.append(
+                    f"sampler call {index}: its run did not take the decision "
+                    "the operation gives on its own logits"
+                )
+            continue
         if index < last:
             observable = True
         elif kinds[index] == "block":
-            observable = len(output) > span[0]
+            observable = len(cast(list, output)) > span[0]
         else:
-            observable = len(output) > span[1]
+            observable = len(cast(list, output)) > span[1]
         if observed is not observable:
             missing.append(
                 f"sampler call {index}: its record of whether its decision shows "
@@ -1396,10 +1614,11 @@ def _sampler_evidence(
             continue
         if index == last:
             # The last call's decision is what the output shows.
+            tokens = cast(list, output)
             shown = (
-                output[span[0] : span[1]]
+                tokens[span[0] : span[1]]
                 if kinds[index] == "block"
-                else output[span[1] : span[1] + 1]
+                else tokens[span[1] : span[1] + 1]
             )
             if decision != shown:
                 missing.append(
@@ -1476,9 +1695,9 @@ def _complete(comparison: Mapping[str, Any], runs: Sequence[Any]) -> list[str]:
             continue
         names.append(run["name"])
         forms = run.get("forms")
-        held = sorted(forms) if isinstance(forms, Mapping) else []
-        if held != sorted(FORMS_REPORTED):
-            defects.append(f"{run['name']} holds forms {held}, not both forms")
+        held = [repr(k) for k in forms] if isinstance(forms, Mapping) else []
+        if sorted(held) != sorted(repr(f) for f in FORMS_REPORTED):
+            defects.append(f"{run['name']} holds forms {sorted(held)}, not both forms")
     fixed = list(_settings(comparison["set"]))
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
@@ -1508,8 +1727,9 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
         "criterion": cases.GPU_CONFIRMATION_CRITERION,
         "reporting": cases.GPU_CONFIRMATION_REPORTING,
     }
+    runs: dict[str, dict[str, Any]] = {}
     try:
-        return {**base, **_judge_set(comparison)}
+        return {**base, **_judge_set(comparison, runs)}
     except Exception as error:  # the last resort the docstring states
         return {
             **base,
@@ -1517,27 +1737,43 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
             "reasons": [
                 f"{UNEVALUABLE}: the judgement raised {type(error).__name__}: {error}"
             ],
-            "runs": {},
+            "runs": runs,
             "tokens_equal": None,
             "runs_total": None,
             "required_cases": None,
         }
 
 
-def _judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
-    binding = cases.case_set(comparison["set"]).gpu_criterion
+def _judge_set(
+    comparison: Mapping[str, Any], runs: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """``judge_set``'s work, filling ``runs`` as each run is judged (so that
+    the last resort keeps what was judged before an error)."""
+    name = comparison.get("set") if isinstance(comparison, Mapping) else None
+    if not isinstance(name, str) or not (
+        name in cases.SETS or name in cases.DEVELOPMENT_SETS
+    ):
+        return {
+            "verdict": "fail",
+            "reasons": [f"{UNEVALUABLE}: the comparison's set is {name!r}"],
+            "runs": runs,
+            "tokens_equal": None,
+            "runs_total": None,
+            "required_cases": None,
+        }
+    binding = cases.case_set(name).gpu_criterion
     problems: list[str] = []
     raw_runs = comparison.get("runs")
     if not isinstance(raw_runs, list):
         problems.append("the comparison holds no list of runs")
         raw_runs = []
     dtype_name = comparison.get("dtype")
-    if dtype_name not in DTYPES:
+    if not isinstance(dtype_name, str) or dtype_name not in DTYPES:
         problems.append(f"the comparison's dtype is {dtype_name!r}")
-    dtype = DTYPES.get(dtype_name, torch.float32)
+        dtype_name = "float32"
+    dtype = DTYPES[dtype_name]
     problems += _complete(comparison, raw_runs)
-    settings = _settings(comparison["set"])
-    runs: dict[str, dict[str, Any]] = {}
+    settings = _settings(name)
     seen: dict[str, int] = {}
     for run in raw_runs:
         if not isinstance(run, Mapping):
@@ -1554,9 +1790,13 @@ def _judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
             ending = None
         forms = run.get("forms") if isinstance(run.get("forms"), Mapping) else {}
         runs[label] = {
-            form: judge_form(forms[form], setting, dtype, ending)
-            if isinstance(forms[form], Mapping)
-            else judge_form({}, setting, dtype, ending)
+            form: judge_form(
+                forms[form] if isinstance(forms[form], Mapping) else {},
+                setting,
+                dtype,
+                ending,
+                legacy=not binding,
+            )
             for form in FORMS_REPORTED
             if form in forms
         }
