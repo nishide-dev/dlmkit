@@ -908,6 +908,11 @@ RESPECT_KINDS = DECISIONS
 FLIP_LEVELS = (*EXPLAINING_LEVELS, "whole", None)
 UNDECIDABLE = (None, NON_FINITE, "tie at the largest logit", "tie between confidences")
 NONE = type(None)
+_MASK_REASONS = (
+    "the routine's output holds a mask before its EOS",
+    "the sampler's output holds a mask before its EOS",
+)
+OUT_OF_SCOPE = (*_MASK_REASONS, "; ".join(_MASK_REASONS))
 
 
 class Malformed(Exception):
@@ -975,7 +980,7 @@ def _ties(container: Any, kind: str, where: str) -> dict[str, bool]:
     across the selection boundary."""
     tie = _field(container, "tie", (Mapping,), where)
     keys = ("across",) if kind == "topk_order" else SIDES
-    if sorted(tie) != sorted(keys) or not all(_is(v, (bool,)) for v in tie.values()):
+    if set(tie) != set(keys) or not all(_is(v, (bool,)) for v in tie.values()):
         raise Malformed(f"{where}.tie is not one boolean for each of {list(keys)}")
     return dict(tie)
 
@@ -1176,20 +1181,37 @@ def recorded_skipped(
     return skipped
 
 
-def _decisions(form: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The routine's decisions, one per call of ``per_call``, in order."""
-    records = _list(form, "decisions", (Mapping,), "form")
-    tf = _field(form, "teacher_forced", (Mapping,), "form")
-    calls = _list(tf, "per_call", None, "teacher_forced")
-    if len(records) != len(calls):
-        raise Malformed(f"{len(records)} decisions for {len(calls)} calls")
+def _decisions(form: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]], list[str]]:
+    """The routine's well-formed decisions, and every defect: an entry that
+    is malformed is left out (each reported on its own), and the coverage
+    of ``per_call`` (one entry per call, in order) is checked apart, so
+    that one defect hides nothing else."""
+    problems: list[str] = []
+    try:
+        records = _field(form, "decisions", (list,), "form")
+    except Malformed as problem:
+        return [], [str(problem)]
+    try:
+        tf = _field(form, "teacher_forced", (Mapping,), "form")
+        calls = _field(tf, "per_call", (list,), "teacher_forced")
+        if len(records) != len(calls):
+            problems.append(f"{len(records)} decisions for {len(calls)} calls")
+    except Malformed as problem:
+        problems.append(str(problem))
+    valid = []
     for index, entry in enumerate(records):
         where = f"decisions[{index}]"
-        if _field(entry, "call", (int,), where) != index:
-            raise Malformed(f"{where} is not that of call {index}")
-        _field(entry, "differs", (bool,), where)
-        _field(entry, "consistent", (bool,), where)
-    return records
+        try:
+            call = _field(entry, "call", (int,), where)
+            _field(entry, "differs", (bool,), where)
+            _field(entry, "consistent", (bool,), where)
+        except Malformed as problem:
+            problems.append(str(problem))
+            continue
+        if call != index:
+            problems.append(f"{where} is not that of call {index}")
+        valid.append(entry)
+    return valid, problems
 
 
 def judge_form(
@@ -1197,12 +1219,16 @@ def judge_form(
     setting: cases.Setting,
     dtype: torch.dtype,
     ending: str | None = None,
+    legacy: bool = False,
 ) -> dict[str, Any]:
     """One form of one run under the criterion, every check made and every
     reason kept; a part of the record malformed in shape makes that part
     unevaluable (``malformed`` lists them) and the rest is still judged.
     ``ending``: the routine's ending as the comparison recorded it, from
-    which the calls past the run's end are derived."""
+    which the calls past the run's end are derived. ``legacy``: the record
+    may predate explanations recorded per decision (a record without a
+    verdict); only then is a differing decision without its own explanation
+    read through ``first_difference``, and only one of that exact call."""
     malformed: list[str] = []
 
     def guard(read: Callable[[], Any], default: Any) -> Any:
@@ -1232,7 +1258,8 @@ def judge_form(
         )
         for key in ("max_abs_logit_difference", "max_abs_confidence_difference")
     }
-    records = guard(lambda: _decisions(form), [])
+    records, problems = _decisions(form)
+    malformed += problems
     skipped = guard(lambda: recorded_skipped(form, ending, setting.block_length), set())
     first = guard(
         lambda: _field(form, "first_difference", (Mapping, NONE), "form"), None
@@ -1242,12 +1269,22 @@ def judge_form(
     if setting.primary:
         for entry in differing:
             explanation = entry.get("explanation")
-            if (
-                explanation is None
-                and isinstance(first, Mapping)
-                and first.get("call") == entry["call"]
-            ):
-                explanation = first
+            if explanation is None and legacy and first is not None:
+                found = guard(
+                    lambda: (
+                        _field(first, "call", (int,), "first_difference"),
+                        _field(first, "consistent", (bool,), "first_difference"),
+                    ),
+                    None,
+                )
+                if found is not None and found[0] == entry["call"]:
+                    if found[1] is not entry["consistent"]:
+                        malformed.append(
+                            "first_difference.consistent does not agree with "
+                            f"decisions[{entry['call']}]"
+                        )
+                    else:
+                        explanation = first
             judged.append(judge_decision(entry, explanation, setting.threshold, dtype))
     counts = {
         kind: sum(j["judgement"] == kind for j in judged)
@@ -1276,7 +1313,11 @@ def judge_form(
                 "not differ under teacher forcing"
             )
         if classification == "out of scope":
-            failing.append("out of scope: " + str(behaviour.get("reason")))
+            reason = guard(
+                lambda: _choice(behaviour, "reason", OUT_OF_SCOPE, "behaviour"),
+                None,
+            )
+            failing.append("out of scope" + ("" if reason is None else f": {reason}"))
         if classification not in (None, "match") and not differing:
             failing.append(
                 "the behaviour differs but no decision differs under teacher forcing"
@@ -1336,25 +1377,39 @@ def _sampler_evidence(
     (``deciding`` false), only the record's shape is verified."""
     failing: list[str] = []
     missing: list[str] = []
-    try:
-        checks = _list(form, "sampler_decisions", None, "form")
-        spans = _list(form, "dlmkit_call_spans", (list,), "form")
-        kinds = _list(form, "dlmkit_calls", (str,), "form")
-        output = _list(form, "dlmkit_tokens", (int,), "form")
-    except Malformed as problem:
-        return [], [f"the sampler's actual decisions are not recorded ({problem})"]
-    if not len(checks) == len(spans) == len(kinds):
+
+    def read(key: str, item: tuple[type, ...] | None) -> list | None:
+        try:
+            return _list(form, key, item, "form")
+        except Malformed as problem:
+            missing.append(
+                f"the sampler's actual decisions are not recorded ({problem})"
+            )
+            return None
+
+    checks = read("sampler_decisions", None)
+    kinds = read("dlmkit_calls", (str,))
+    spans = read("dlmkit_call_spans", None)
+    output = read("dlmkit_tokens", (int,))
+    if checks is None or kinds is None:
+        return failing, missing
+    if len(checks) != len(kinds) or (spans is not None and len(spans) != len(kinds)):
         missing.append(
-            f"{len(checks)} sampler checks and {len(spans)} spans "
-            f"for {len(kinds)} calls"
+            f"{len(checks)} sampler checks and "
+            f"{'no' if spans is None else len(spans)} spans for {len(kinds)} calls"
         )
     last = len(kinds) - 1
-    for index in range(min(len(checks), len(spans), len(kinds))):
+    for index in range(min(len(checks), len(kinds))):
         where = f"sampler check {index}"
+        has_span = spans is not None and index < len(spans)
+        span: Any = spans[index] if has_span else None
         try:
             check = checks[index]
-            span = spans[index]
-            if len(span) != 2 or not all(_is(v, (int,)) for v in span):
+            if has_span and (
+                not isinstance(span, list)
+                or len(span) != 2
+                or not all(_is(v, (int,)) for v in span)
+            ):
                 raise Malformed(f"the span of sampler call {index} is not two integers")
             if kinds[index] not in CALL_KINDS:
                 raise Malformed(
@@ -1366,7 +1421,8 @@ def _sampler_evidence(
                 _field(check, "start", (int,), where),
                 _field(check, "end", (int,), where),
             )
-            if found != (index, kinds[index], span[0], span[1]):
+            expected = (index, kinds[index], *(span or found[2:]))
+            if found != expected:
                 raise Malformed(f"{where} is not that of the run's call {index}")
             observed = _field(check, "observable", (bool,), where)
             decision = _field(check, "decision", (list, NONE), where)
@@ -1377,12 +1433,22 @@ def _sampler_evidence(
         except Malformed as problem:
             missing.append(str(problem))
             continue
+        span = [found[2], found[3]]
+        if index == last and (output is None or not has_span):
+            # Nothing to derive observability or the shown decision from
+            # (already reported); a failing check is still reported.
+            if deciding and consistent is False:
+                failing.append(
+                    f"sampler call {index}: its run did not take the decision "
+                    "the operation gives on its own logits"
+                )
+            continue
         if index < last:
             observable = True
         elif kinds[index] == "block":
-            observable = len(output) > span[0]
+            observable = len(cast(list, output)) > span[0]
         else:
-            observable = len(output) > span[1]
+            observable = len(cast(list, output)) > span[1]
         if observed is not observable:
             missing.append(
                 f"sampler call {index}: its record of whether its decision shows "
@@ -1396,10 +1462,11 @@ def _sampler_evidence(
             continue
         if index == last:
             # The last call's decision is what the output shows.
+            tokens = cast(list, output)
             shown = (
-                output[span[0] : span[1]]
+                tokens[span[0] : span[1]]
                 if kinds[index] == "block"
-                else output[span[1] : span[1] + 1]
+                else tokens[span[1] : span[1] + 1]
             )
             if decision != shown:
                 missing.append(
@@ -1476,9 +1543,9 @@ def _complete(comparison: Mapping[str, Any], runs: Sequence[Any]) -> list[str]:
             continue
         names.append(run["name"])
         forms = run.get("forms")
-        held = sorted(forms) if isinstance(forms, Mapping) else []
-        if held != sorted(FORMS_REPORTED):
-            defects.append(f"{run['name']} holds forms {held}, not both forms")
+        held = [repr(k) for k in forms] if isinstance(forms, Mapping) else []
+        if sorted(held) != sorted(repr(f) for f in FORMS_REPORTED):
+            defects.append(f"{run['name']} holds forms {sorted(held)}, not both forms")
     fixed = list(_settings(comparison["set"]))
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
@@ -1508,8 +1575,9 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
         "criterion": cases.GPU_CONFIRMATION_CRITERION,
         "reporting": cases.GPU_CONFIRMATION_REPORTING,
     }
+    runs: dict[str, dict[str, Any]] = {}
     try:
-        return {**base, **_judge_set(comparison)}
+        return {**base, **_judge_set(comparison, runs)}
     except Exception as error:  # the last resort the docstring states
         return {
             **base,
@@ -1517,27 +1585,43 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
             "reasons": [
                 f"{UNEVALUABLE}: the judgement raised {type(error).__name__}: {error}"
             ],
-            "runs": {},
+            "runs": runs,
             "tokens_equal": None,
             "runs_total": None,
             "required_cases": None,
         }
 
 
-def _judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
-    binding = cases.case_set(comparison["set"]).gpu_criterion
+def _judge_set(
+    comparison: Mapping[str, Any], runs: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """``judge_set``'s work, filling ``runs`` as each run is judged (so that
+    the last resort keeps what was judged before an error)."""
+    name = comparison.get("set") if isinstance(comparison, Mapping) else None
+    if not isinstance(name, str) or not (
+        name in cases.SETS or name in cases.DEVELOPMENT_SETS
+    ):
+        return {
+            "verdict": "fail",
+            "reasons": [f"{UNEVALUABLE}: the comparison's set is {name!r}"],
+            "runs": runs,
+            "tokens_equal": None,
+            "runs_total": None,
+            "required_cases": None,
+        }
+    binding = cases.case_set(name).gpu_criterion
     problems: list[str] = []
     raw_runs = comparison.get("runs")
     if not isinstance(raw_runs, list):
         problems.append("the comparison holds no list of runs")
         raw_runs = []
     dtype_name = comparison.get("dtype")
-    if dtype_name not in DTYPES:
+    if not isinstance(dtype_name, str) or dtype_name not in DTYPES:
         problems.append(f"the comparison's dtype is {dtype_name!r}")
-    dtype = DTYPES.get(dtype_name, torch.float32)
+        dtype_name = "float32"
+    dtype = DTYPES[dtype_name]
     problems += _complete(comparison, raw_runs)
-    settings = _settings(comparison["set"])
-    runs: dict[str, dict[str, Any]] = {}
+    settings = _settings(name)
     seen: dict[str, int] = {}
     for run in raw_runs:
         if not isinstance(run, Mapping):
@@ -1554,9 +1638,13 @@ def _judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
             ending = None
         forms = run.get("forms") if isinstance(run.get("forms"), Mapping) else {}
         runs[label] = {
-            form: judge_form(forms[form], setting, dtype, ending)
-            if isinstance(forms[form], Mapping)
-            else judge_form({}, setting, dtype, ending)
+            form: judge_form(
+                forms[form] if isinstance(forms[form], Mapping) else {},
+                setting,
+                dtype,
+                ending,
+                legacy=not binding,
+            )
             for form in FORMS_REPORTED
             if form in forms
         }

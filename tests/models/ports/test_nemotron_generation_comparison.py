@@ -2053,42 +2053,85 @@ def _wrong(value: Any) -> Any:
     return "x"
 
 
-def test_a_malformed_record_never_raises_and_never_passes() -> None:
+def _confused(value: Any, rng: Any) -> Any:
+    """A value of a type easily taken for the original's: a boolean for 0
+    or 1, a float or a string of the same number, an integer for a
+    boolean, a list holding a mapping."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        options = [float(value), str(value)]
+        if value in (0, 1):
+            options.append(bool(value))
+        return rng.choice(options)
+    if isinstance(value, float):
+        return str(value)
+    if isinstance(value, dict):
+        return [value]
+    return _wrong(value)
+
+
+def _mutate(original: dict[str, Any], rng: Any) -> tuple[dict, tuple, str]:
     import copy
+
+    paths = [p for p in _paths(original["runs"]) if p]
+    mutated = copy.deepcopy(original)
+    path = rng.choice(paths)
+    parent: Any = mutated["runs"]
+    for key in path[:-1]:
+        parent = parent[key]
+    key = path[-1]
+    value = parent[key]
+    operations = ["none", "wrong", "confused"]
+    if isinstance(parent, dict):
+        operations.append("delete")
+    if isinstance(value, list):
+        operations += ["truncate", "extend"]
+    if isinstance(value, str):
+        operations.append("bogus")
+    operation = rng.choice(operations)
+    if operation == "none":
+        parent[key] = None
+    elif operation == "wrong":
+        parent[key] = _wrong(value)
+    elif operation == "confused":
+        parent[key] = _confused(value, rng)
+    elif operation == "delete":
+        del parent[key]
+    elif operation == "truncate":
+        parent[key] = value[:-1]
+    elif operation == "extend":
+        parent[key] = [*value, None]
+    else:
+        parent[key] = "bogus"
+    return mutated, path, operation
+
+
+def _legacy_comparison() -> dict[str, Any]:
+    """An exploratory-shaped record (no verdict) that the judgement accepts
+    through the first-difference fallback: one primary form whose differing
+    decision carries no explanation of its own, its first difference does."""
+    runs = cases.SETS["gpu-exploratory"].runs
+    primary = next(r.name for r in runs if r.setting == "card")
+    tie = _explanation("seed", "tie at the largest logit", "values", tie=(True, False))
+    entry = _differing(1, tie)
+    del entry["explanation"]
+    tied = _form("unexplained", (_same(0), entry), 2)
+    tied["first_difference"] = {"call": 1, "consistent": True, **tie}
+    comparison = _comparison(
+        {primary: {"cached": tied, "uncached": _form("match")}}, "gpu-exploratory"
+    )
+    assert compare.judge_set(comparison)["verdict"] == "pass"
+    return comparison
+
+
+def _assert_never_passes_malformed(original: dict[str, Any], seed: int) -> None:
     import random
 
-    original = _accepted_comparison()
-    paths = [p for p in _paths(original["runs"]) if p]
-    rng = random.Random(1234)
+    rng = random.Random(seed)
     passed = []
     for _ in range(400):
-        mutated = copy.deepcopy(original)
-        path = rng.choice(paths)
-        parent: Any = mutated["runs"]
-        for key in path[:-1]:
-            parent = parent[key]
-        key = path[-1]
-        value = parent[key]
-        operations = ["none", "wrong"]
-        if isinstance(parent, dict):
-            operations.append("delete")
-        if isinstance(value, list):
-            operations += ["truncate", "extend"]
-        if isinstance(value, str):
-            operations.append("bogus")
-        operation = rng.choice(operations)
-        if operation == "none":
-            parent[key] = None
-        elif operation == "wrong":
-            parent[key] = _wrong(value)
-        elif operation == "delete":
-            del parent[key]
-        elif operation == "truncate":
-            parent[key] = value[:-1]
-        elif operation == "extend":
-            parent[key] = [*value, None]
-        else:
-            parent[key] = "bogus"
+        mutated, path, operation = _mutate(original, rng)
         if mutated == original:
             continue
         judged = compare.judge_set(mutated)
@@ -2107,8 +2150,116 @@ def test_a_malformed_record_never_raises_and_never_passes() -> None:
             passed.append((path, operation))
         else:
             assert judged["reasons"], (path, operation)
-    # Some mutations did touch only what is reported or unread.
     assert passed
+
+
+def test_a_malformed_record_never_raises_and_never_passes() -> None:
+    _assert_never_passes_malformed(_accepted_comparison(), 1234)
+
+
+def test_a_malformed_legacy_record_never_passes_either() -> None:
+    _assert_never_passes_malformed(_legacy_comparison(), 4321)
+
+
+def test_a_mutation_elsewhere_never_hides_a_well_formed_failure() -> None:
+    import random
+
+    runs = cases.SETS["gpu-confirmation"].runs
+    primary = next(r.name for r in runs if r.setting == "card")
+    index = next(i for i, r in enumerate(runs) if r.name == primary)
+    failing = _explanation("seed", None, None)
+    tie = _explanation("seed", "tie at the largest logit", "values", tie=(True, False))
+    form = _form("unexplained", (_differing(1, failing), _differing(2, tie)), 1)
+    original = _comparison(
+        {primary: {"cached": form, "uncached": _form("match")}}, "gpu-confirmation"
+    )
+    where = (index, "forms", "cached", "decisions", 1)
+    reason = f"{primary} cached: call 1: the measured difference does not flip it"
+    assert reason in compare.judge_set(original)["reasons"]
+    rng = random.Random(99)
+    checked = 0
+    for _ in range(400):
+        mutated, path, operation = _mutate(original, rng)
+        # Mutations of the failing entry itself, of what holds it, or of the
+        # run's name (without which the run's setting is unknown) may remove
+        # it; any other must leave its failure reported.
+        if (
+            path[: len(where)] == where
+            or where[: len(path)] == path
+            or path == (index, "name")
+        ):
+            continue
+        judged = compare.judge_set(mutated)
+        assert judged["verdict"] == "fail", (path, operation)
+        assert reason in judged["reasons"], (path, operation, judged["reasons"])
+        checked += 1
+    assert checked > 100
+
+
+def test_a_differing_decision_without_its_own_explanation_is_unevaluable() -> None:
+    # A confirmation record: no fallback to the first difference, even one
+    # whose call is the boolean True (equal to 1 in Python).
+    tie = _explanation("seed", None, "values")
+    entry = _differing(1, tie)
+    del entry["explanation"]
+    form = _form("unexplained", (_same(0), entry), 2)
+    for call in (1, True):
+        form["first_difference"] = {"call": call, "consistent": True, **tie}
+        judged = _verdict(form)
+        assert judged["verdict"] == "unevaluable", call
+        assert "call 1: no explanation of this decision is recorded" in _reasons(judged)
+    # A record without a verdict may still be read through its first
+    # difference, but only one whose call is that integer.
+    form["first_difference"] = {"call": 1, "consistent": True, **tie}
+    legacy = compare.judge_form(form, PRIMARY, BF16, "eos_reveal", legacy=True)
+    assert legacy["verdict"] == "accepted"
+    form["first_difference"] = {"call": True, "consistent": True, **tie}
+    legacy = compare.judge_form(form, PRIMARY, BF16, "eos_reveal", legacy=True)
+    assert legacy["verdict"] == "unevaluable"
+    assert "first_difference.call" in " | ".join(legacy["reasons"])
+
+
+def test_one_malformed_decision_does_not_hide_a_failing_one() -> None:
+    failing = _differing(2, _explanation("seed", None, None))
+    broken = _same(1)
+    broken["consistent"] = "yes"
+    judged = _verdict(_form("unexplained", (_same(0), broken, failing), 2))
+    text = _reasons(judged)
+    assert judged["verdict"] == "not accepted"
+    assert "call 2: the measured difference does not flip it" in text
+    assert "decisions[1].consistent" in text
+
+
+def test_an_out_of_scope_reason_is_read_guarded() -> None:
+    form = _form("out of scope", (_same(0),))
+    del form["behaviour"]["reason"]
+    text = _reasons(_verdict(form))
+    assert "out of scope: None" not in text
+    assert "behaviour lacks 'reason'" in text
+    form["behaviour"]["reason"] = "the sampler's output holds a mask before its EOS"
+    assert "out of scope: the sampler's output" in _reasons(_verdict(form))
+    form["behaviour"]["reason"] = "anything else"
+    assert "behaviour.reason" in _reasons(_verdict(form))
+
+
+def test_the_last_resort_keeps_the_runs_judged_before_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    comparison = _comparison({}, "gpu-confirmation")
+    original = compare.judge_form
+    calls = {"n": 0}
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 5:
+            raise ZeroDivisionError("a bug in the judge")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(compare, "judge_form", flaky)
+    judged = compare.judge_set(comparison)
+    assert judged["verdict"] == "fail"
+    assert "the judgement raised ZeroDivisionError" in " | ".join(judged["reasons"])
+    assert len(judged["runs"]) >= 2
 
 
 def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
