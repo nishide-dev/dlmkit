@@ -1165,7 +1165,9 @@ def _explanation(
         "dlmkit_consistent": dlmkit_consistent,
         **extra,
     }
-    tied = {"publisher": tie[0], "dlmkit": tie[1]}
+    tied: dict[str, bool] = {"publisher": tie[0], "dlmkit": tie[1]}
+    if decision == "topk_order":
+        tied = {"across": tie[0] or tie[1]}
     if decision == "seed":
         record["tie"] = tied
     else:
@@ -1210,6 +1212,9 @@ def _own(call: int, consistent: bool | None = True, shown: bool = True) -> dict:
     """One entry of the sampler's own decisions, for the four calls of
     ``_form``'s sampler run."""
     start, end = SAMPLER_SPANS[call]
+    # The last call's decision is what the output (``_form``'s tokens 1..7)
+    # shows; the others' as their next calls would show them.
+    decision = [6, 7] if call == 3 else [1]
     return {
         "call": call,
         "kind": SAMPLER_CALLS[call],
@@ -1217,8 +1222,8 @@ def _own(call: int, consistent: bool | None = True, shown: bool = True) -> dict:
         "end": end,
         "observable": shown,
         "unobservable": None if shown else "a seed past the sampler's output",
-        "decision": [1] if shown else None,
-        "operation": [1],
+        "decision": decision if shown else None,
+        "operation": [9] if consistent is False else decision,
         "consistent": consistent if shown else None,
     }
 
@@ -1231,6 +1236,8 @@ def _form(
     sampler: tuple[dict, ...] | None = None,
 ) -> dict[str, Any]:
     calls = max([d["call"] for d in decisions] + [3]) + 1
+    given = {d["call"]: d for d in decisions}
+    decisions = tuple(given.get(i, _same(i)) for i in range(calls))
     if sampler is None:
         sampler = tuple(_own(i) for i in range(4))
     return {
@@ -1438,7 +1445,7 @@ def test_a_decision_differing_in_two_respects_needs_both_accepted() -> None:
                     {
                         "kind": "topk_order",
                         "positions": [1, 2],
-                        "tie": {"publisher": False, "dlmkit": order_tie},
+                        "tie": {"across": order_tie},
                     },
                 ],
                 "non_finite": False,
@@ -1510,7 +1517,9 @@ def test_every_reason_is_kept_unevaluable_included() -> None:
 
 def test_a_positive_temperature_does_not_decide() -> None:
     sampled = cases.Setting(block_length=2, threshold=None, temperature=0.5, seed=0)
-    form = _form("unexplained", (_differing(0, "not attempted"),), 1)
+    form = _secondary()
+    form["behaviour"]["classification"] = "unexplained"
+    form["decisions"][0] = _differing(0, "not attempted")
     judged = _verdict(form, sampled)
     assert judged["decides"] is False
     assert judged["verdict"] is None
@@ -1553,7 +1562,9 @@ def _judge_reveal(
     setting = cases.Setting(
         block_length=len(record["publisher_result"]), threshold=threshold
     )
-    form = _form("unexplained", (_differing(0, record),), 1)
+    # As the comparison records it: with the check of the sampler's own run.
+    explained = {"dlmkit_consistent": True, **record}
+    form = _form("unexplained", (_differing(0, explained),), 1)
     return compare.judge_form(form, setting, dtype)
 
 
@@ -1727,7 +1738,8 @@ def test_probe_a_seed_tie_must_be_between_the_two_tokens_chosen() -> None:
     assert record["undecidable"] == "tie at the largest logit"
     # ... but not a tie between the tokens chosen.
     assert record["tie"] == {"publisher": False, "dlmkit": False}
-    judged = _verdict(_form("unexplained", (_differing(0, record),), 1))
+    explained = {"dlmkit_consistent": True, **record}
+    judged = _verdict(_form("unexplained", (_differing(0, explained),), 1))
     assert judged["verdict"] == "not accepted"
 
 
@@ -1847,13 +1859,25 @@ def test_the_sampler_decision_is_read_from_its_next_state() -> None:
     assert compare.sampler_decision(calls, 2, output[:5], False) is None
 
 
+def _secondary() -> dict[str, Any]:
+    """A matching form at a positive temperature: the sampler's checks
+    record its decisions, no replayed operation."""
+    checks = []
+    for i in range(4):
+        check = _own(i)
+        check.update(operation=None, consistent=None)
+        checks.append(check)
+    return _form("match", sampler=tuple(checks))
+
+
 def _comparison(forms: dict[str, dict[str, Any]], set_name: str) -> dict[str, Any]:
     case_set = cases.SETS[set_name]
     runs = []
     for run in case_set.runs:
+        primary = cases.setting_of(run).primary
         found = forms.get(run.name) or {
-            "cached": _form("match"),
-            "uncached": _form("match"),
+            "cached": _form("match") if primary else _secondary(),
+            "uncached": _form("match") if primary else _secondary(),
         }
         runs.append({"name": run.name, "ending": "eos_reveal", "forms": found})
     return {"set": set_name, "dtype": "bfloat16", "runs": runs}
@@ -1872,8 +1896,11 @@ def test_the_set_passes_only_if_every_primary_form_is_accepted() -> None:
     failing = _form(
         "unexplained", (_differing(0, _explanation("seed", None, None)),), 1
     )
+    different = _secondary()
+    different["behaviour"]["classification"] = "unexplained"
+    different["decisions"][0] = _differing(0, _explanation("seed", None, None))
     sampled = _comparison(
-        {secondary: {"cached": failing, "uncached": failing}}, "gpu-confirmation"
+        {secondary: {"cached": different, "uncached": different}}, "gpu-confirmation"
     )
     assert compare.judge_set(sampled)["verdict"] == "pass"
     one = _comparison(
@@ -1948,6 +1975,142 @@ def test_an_incomplete_record_still_reports_the_forms_it_holds() -> None:
     )
 
 
+def test_each_occurrence_of_a_repeated_run_is_judged() -> None:
+    complete = _comparison({}, "gpu-confirmation")
+    first = complete["runs"][0]
+    failing = _form(
+        "unexplained", (_differing(0, _explanation("seed", None, None)),), 1
+    )
+    again = {**first, "forms": {"cached": _form("match"), "uncached": failing}}
+    judged = compare.judge_set({**complete, "runs": [*complete["runs"], again]})
+    assert judged["verdict"] == "fail"
+    text = " | ".join(judged["reasons"])
+    assert "recorded more than once" in text
+    assert f"{first['name']}#2 uncached: call 0: the measured difference" in text
+
+
+def test_a_shortened_span_list_or_no_runs_is_unevaluable_not_an_error() -> None:
+    form = _form("match")
+    form["dlmkit_call_spans"] = form["dlmkit_call_spans"][:2]
+    judged = _verdict(form)
+    assert judged["verdict"] == "unevaluable"
+    assert "2 spans for 4 calls" in _reasons(judged)
+    empty = compare.judge_set({"set": "gpu-confirmation", "dtype": "bfloat16"})
+    assert empty["verdict"] == "fail"
+    text = " | ".join(empty["reasons"])
+    assert "no list of runs" in text and "missing runs" in text
+    assert "the judgement raised" not in text
+
+
+def _accepted_comparison() -> dict[str, Any]:
+    """A well-formed record of the confirmation set that passes: every
+    form a match, but one primary form whose one differing decision is a
+    tie (so the judgement reads an explanation too)."""
+    runs = cases.SETS["gpu-confirmation"].runs
+    primary = next(r.name for r in runs if r.setting == "card")
+    tie = _explanation("seed", "tie at the largest logit", "values", tie=(True, False))
+    tied = _form("unexplained", (_same(0), _differing(1, tie)), 2)
+    comparison = _comparison(
+        {primary: {"cached": tied, "uncached": _form("match")}}, "gpu-confirmation"
+    )
+    assert compare.judge_set(comparison)["verdict"] == "pass"
+    return comparison
+
+
+# Fields under ``runs`` that the judgement reports or does not read, so that
+# changing them may leave the verdict a pass; and fields where ``None`` is a
+# legitimate value that may also leave it one.
+REPORTED_OR_UNREAD = {
+    "reason",  # behaviour's reason: reported (out of scope) only
+    "skipped",  # the producer's flag: never trusted, recomputed
+    "pairs",
+    "publisher_only",
+    "bitwise_equal",  # pairing: reported only
+    "unobservable",  # why a decision does not show: reported only
+    "flip_reproduced",  # derived from flip_level, which is read
+}
+NONE_IS_VALID = {"undecidable", "dlmkit_consistent", "first_difference", "diverged_at"}
+
+
+def _paths(value: Any, path: tuple = ()) -> list[tuple]:
+    found = [path]
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found += _paths(item, (*path, key))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            found += _paths(item, (*path, index))
+    return found
+
+
+def _wrong(value: Any) -> Any:
+    if isinstance(value, dict):
+        return [1]
+    if isinstance(value, list):
+        return {"x": 1}
+    if isinstance(value, str):
+        return 7
+    return "x"
+
+
+def test_a_malformed_record_never_raises_and_never_passes() -> None:
+    import copy
+    import random
+
+    original = _accepted_comparison()
+    paths = [p for p in _paths(original["runs"]) if p]
+    rng = random.Random(1234)
+    passed = []
+    for _ in range(400):
+        mutated = copy.deepcopy(original)
+        path = rng.choice(paths)
+        parent: Any = mutated["runs"]
+        for key in path[:-1]:
+            parent = parent[key]
+        key = path[-1]
+        value = parent[key]
+        operations = ["none", "wrong"]
+        if isinstance(parent, dict):
+            operations.append("delete")
+        if isinstance(value, list):
+            operations += ["truncate", "extend"]
+        if isinstance(value, str):
+            operations.append("bogus")
+        operation = rng.choice(operations)
+        if operation == "none":
+            parent[key] = None
+        elif operation == "wrong":
+            parent[key] = _wrong(value)
+        elif operation == "delete":
+            del parent[key]
+        elif operation == "truncate":
+            parent[key] = value[:-1]
+        elif operation == "extend":
+            parent[key] = [*value, None]
+        else:
+            parent[key] = "bogus"
+        if mutated == original:
+            continue
+        judged = compare.judge_set(mutated)
+        assert isinstance(judged["reasons"], list)
+        assert not any("the judgement raised" in r for r in judged["reasons"]), (
+            path,
+            operation,
+            judged["reasons"],
+        )
+        if judged["verdict"] == "pass":
+            names = [k for k in path if isinstance(k, str)]
+            allowed = any(n in REPORTED_OR_UNREAD for n in names) or (
+                operation == "none" and names and names[-1] in NONE_IS_VALID
+            )
+            assert allowed, (path, operation)
+            passed.append((path, operation))
+        else:
+            assert judged["reasons"], (path, operation)
+    # Some mutations did touch only what is reported or unread.
+    assert passed
+
+
 def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
     assert [n for n, s in cases.SETS.items() if s.gpu_criterion] == ["gpu-confirmation"]
     text = cases.GPU_CONFIRMATION_CRITERION
@@ -1974,7 +2137,14 @@ def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
         "not only at the positions that differ",
     ):
         assert phrase in text, phrase
-    for phrase in ("does not show", "after seeing", "disjoint", "no third outcome"):
+    assert "malformed in shape" in text and "each occurrence" in text
+    for phrase in (
+        "does not show",
+        "after seeing",
+        "disjoint",
+        "no third outcome",
+        "only as far as the run's output shows it",
+    ):
         assert phrase in cases.GPU_CONFIRMATION_REPORTING, phrase
     guard.check_confirmation_order(
         "gpu-confirmation",
