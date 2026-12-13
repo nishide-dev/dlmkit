@@ -2,7 +2,8 @@
 
 Conventions: states ``[B, L, D]`` (any shape with the batch first works);
 per-sequence quantities (``alpha``, ``sigma``) are ``[B]`` and broadcast over
-the remaining dimensions.
+the remaining dimensions. The formulas, their sources and their numerical
+checks are in ``docs/continuous-diffusion.md``.
 """
 
 import math
@@ -615,7 +616,7 @@ def sample_logit_normal(
     """Draw ``sigmoid(mean + std n)`` with ``n`` standard normal, in float32.
 
     ``n`` is ``torch.randn(shape, generator=generator, device=device)``.
-    Unlike :class:`~dlmkit.time.LogitNormalTimeSampler`, the draws are
+    Unlike :class:`~dlmkit.schedules.LogitNormalTimeSampler`, the draws are
     not mapped onto ``[eps, 1]``: this is the logit-normal distribution
     itself, which ELF uses for its times and for the share of the data in
     the input of its decoding branch. ELF's training time ``sigmoid(N(-1.5,
