@@ -144,10 +144,11 @@ Planned directions:
   model) were not accepted: `countdown-card-256` in both forms and
   `countdown-count-256` uncached, each with a decision that differs under
   teacher forcing at a top-k order respect outside the near-tie bounds. An
-  investigation after the verdict, which leaves it unchanged, attributes the
-  failure, for the replayed calls, to bfloat16 rounding of equivalent
-  computations: different attention kernels in the cached form, a
-  differently shaped computation in the uncached form
+  investigation after the verdict, which leaves it unchanged, showed for the
+  replayed calls that the cached form's differences come from the attention
+  kernel, a bfloat16 rounding of equivalent computations; in the uncached
+  form the cause was not isolated, and the differences are consistent with
+  bfloat16 rounding
   ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
   Tokens were equal in 10 cached and 9
   uncached of its 11 runs, and no teacher-forced or paired call's logits were
