@@ -183,7 +183,11 @@ class ELFSampler(Sampler):
       (``elf_velocity``, ``elf_flow_step``).
 
     The last interval is always the deterministic step (``alpha = 1``), and
-    ``gamma = 0`` makes every interval one. The final state at ``t = 0`` is
+    ``gamma = 0`` makes every interval one. This follows the publishers'
+    sampling code; ELF's Algorithm 6 (in the paper) differs on three points:
+    it re-noises with unscaled noise, does not clip the velocity's
+    denominator, and applies the velocity to the state before re-noising
+    (``docs/continuous-diffusion.md``, 8.4). The final state at ``t = 0`` is
     decoded with one more call in the decoding mode, and its output, the input
     of the representation's unembedding, is turned into tokens with
     ``model.representation.unembed``. ``nfe`` is ``num_steps + 1``.

@@ -93,7 +93,12 @@ class GaussianAncestralSampler(Sampler):
     goes to ``s = 0``, where that posterior is the prediction itself, so the
     final state is the last prediction and ``nfe == num_steps``; it is then
     rounded to the nearest token with ``model.representation.decode``. The
-    grid's last time does not enter the computation.
+    grid's last time does not enter the computation: the final state is the
+    prediction at the second-to-last time, so a grid ending at ``1e-3`` (the
+    default of ``LinearTimeGrid``) computes exactly what one ending at ``0``
+    with the same other times does, and on a grid whose second-to-last time
+    does not approach 0 as the steps increase, the final prediction leaves a
+    bias that more steps do not remove.
 
     With exact predictions of ``E[x_0 | x_t]`` the output distribution is not
     exact: each step replaces the true reverse kernel, a mixture of posteriors
@@ -364,7 +369,11 @@ class GaussianODESampler(Sampler):
     (``IncompatibleComponentsError``), the grid on the sampling device, and
     the schedule at every time used: finite values, ``sigma > 0``, ``D > 0``
     and ``alpha >= 0``, and ``|alpha(1)|``, ``|sigma(1) - 1|`` at most 1e-6
-    (``ValueError``).
+    (``ValueError``). The last check refuses ``LinearGaussianSchedule`` with
+    a ``noise_scale`` outside that tolerance of 1, ELF's path
+    (``noise_scale=2``) included, although the ODE itself holds for any
+    scale; ``ELFSampler`` samples that
+    path (``docs/continuous-diffusion.md``, 7.2).
 
     Args:
         time_grid: A ``TimeGrid`` whose times start at ``t = 1``, strictly

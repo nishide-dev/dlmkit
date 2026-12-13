@@ -58,7 +58,10 @@ nav = [
     { "BD3-LMs" = "models/bd3lm.md" },
     { "Adding a port" = "models/adding-a-port.md" },
   ] },
-  { "Mathematics" = "discrete-diffusion.md" },
+  { "Mathematics" = [
+    { "Discrete diffusion" = "discrete-diffusion.md" },
+    { "Continuous diffusion" = "continuous-diffusion.md" },
+  ] },
   { "Validation" = "validation.md" },
   { "Licensing" = "licensing.md" },
   { "Development" = "development.md" },
