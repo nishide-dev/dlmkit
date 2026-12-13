@@ -1,0 +1,263 @@
+{
+ "rule": {
+  "t_min": 0.001,
+  "time_scale": 0.999,
+  "num_replicates": 2,
+  "pilot_rows": 64,
+  "pilot_num_time_samples": [
+   1,
+   2,
+   4,
+   8
+  ],
+  "menu": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32,
+   64,
+   128
+  ],
+  "sizing_target": 0.0035,
+  "budget_seconds": 3600,
+  "gate": 0.005,
+  "consistent": 0.02,
+  "inconclusive": 0.05,
+  "tolerance": 1e-09,
+  "seed_constant": 20261400,
+  "registered_seed_offset": 100,
+  "pilot_seed_offset": 1000,
+  "pilot_seed_stride": 10,
+  "warmup_seed_offset": 999
+ },
+ "targets": {
+  "registered": {
+   "source": "Arriola et al., Block Diffusion (ICLR 2025), arXiv:2503.09573v3, Table 5: zero-shot validation perplexities of models trained for 524B tokens on OWT, row MDLM",
+   "perplexity": {
+    "ptb": 90.96,
+    "wikitext": 33.22,
+    "lm1b": 64.94,
+    "lambada": 48.29,
+    "ag_news": 62.78,
+    "pubmed": 43.13,
+    "arxiv": 37.89
+   }
+  },
+  "descriptive": {
+   "source": "Sahoo et al., Simple and Effective Masked Diffusion Language Models (NeurIPS 2024), arXiv:2406.07524v2, Table 3: zero-shot perplexities of models trained for 524B tokens on OWT, row MDLM (Ours); shown with its distance, without a category",
+   "perplexity": {
+    "ptb": 95.26,
+    "wikitext": 32.83,
+    "lm1b": 67.01,
+    "lambada": 47.52,
+    "ag_news": 61.15,
+    "pubmed": 41.89,
+    "arxiv": 37.37
+   }
+  }
+ },
+ "config_sha256": "38d275a3bcf31496a63ad8276a10715d1dae65f2853d5f25572e636055cf56e3",
+ "pilot_sha256": "e69129f1e6af9527e3dd8abdf3e18d508969790484369db7c724b7e274e8f1f8",
+ "code_digest": "e9933338cc26bcc43f68a39670933a5806beb04321803d9aa1ec1498c62977d8",
+ "enable_ptb": false,
+ "batch_size": 32,
+ "precision": "bf16",
+ "generator_device": "cuda",
+ "checkpoint": {
+  "name": "mdlm-owt",
+  "repository": "kuleshov-group/mdlm-owt",
+  "revision": "d0958fa851335ece6c15260ce0025f030673c0fb",
+  "file": "model.safetensors",
+  "model_sha256": "47149e73f7552f39ea9776dbe74d925d25237bcf2ed2e2ec03cdff9d51c82aa4"
+ },
+ "rows": {
+  "variant": "bd3lms",
+  "descriptive_variant": "mdlm",
+  "sequence_length": 1024,
+  "eos_token_id": 50256,
+  "tokenizer": "openai-community/gpt2",
+  "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e"
+ },
+ "datasets": {
+  "ptb": {
+   "status": "not evaluated",
+   "reason": "not enabled (read only with --enable-ptb)"
+  },
+  "wikitext": {
+   "status": "registered",
+   "seed": 20261501,
+   "num_replicates": 2,
+   "rows": 231,
+   "rows_sha256": "fe572cc2f118c0fbd905addaa12bb09608a39b9e97e7e2862683171f1b2dd254",
+   "target_mask_sha256": "8ef008541cee3c861091865f0242c449cfe24cf08fade87d3a6fcf17bdac8413",
+   "counts": {
+    "documents": 3760,
+    "stream_tokens": 236152,
+    "dropped_tokens": 70,
+    "rows": 231
+   },
+   "scored_tokens": 236313,
+   "scored_tokens_per_row_sha256": "5a39be9415d66604ae936a3590d994f4f89f5d44bf0cb4e47dfe98551dbde0fd",
+   "sigma2": {
+    "1": 2.577209343356305,
+    "2": 0.5151166127324611,
+    "4": 0.08796081036609005,
+    "8": 0.018143411672981783
+   },
+   "k_cap": 128,
+   "k_cap_reason": null,
+   "k_needed": 32,
+   "num_time_samples": 32,
+   "reason": null,
+   "predicted_relative_standard_error": 0.0031364834893931005,
+   "expected_no_verdict": false
+  },
+  "lm1b": {
+   "status": "registered",
+   "seed": 20261502,
+   "num_replicates": 2,
+   "rows": 8444,
+   "rows_sha256": "ead5b72eeebe7136c42d011d200daa7b65fba5fcf45c549f38625be8dd007d4c",
+   "target_mask_sha256": "7e21820bbbca2f0c08381059236806d99e07e0f27e168021b8485595f4c4dd50",
+   "counts": {
+    "documents": 306688,
+    "stream_tokens": 8630412,
+    "dropped_tokens": 644,
+    "rows": 8444
+   },
+   "scored_tokens": 8638212,
+   "scored_tokens_per_row_sha256": "2dd673839da4cda93e5eaed4802f4b04ed90ee0e189530d982356473b0de5c6e",
+   "sigma2": {
+    "1": 3.393997593618748,
+    "2": 0.5816419212895949,
+    "4": 0.08635930483609286,
+    "8": 0.022826308812063642
+   },
+   "k_cap": 128,
+   "k_cap_reason": null,
+   "k_needed": 4,
+   "num_time_samples": 4,
+   "reason": null,
+   "predicted_relative_standard_error": 0.0022636014866850573,
+   "expected_no_verdict": false
+  },
+  "lambada": {
+   "status": "registered",
+   "seed": 20261503,
+   "num_replicates": 2,
+   "rows": 414,
+   "rows_sha256": "4d087588a7a3d47c73b5db17719ea5b8943b25a455573d742bf6b562e2731b4a",
+   "target_mask_sha256": "d56e2ed39952d374234811155747a2cd7ba3d87c7c9c424b010a82c8b9f1a52a",
+   "counts": {
+    "documents": 5153,
+    "stream_tokens": 423590,
+    "dropped_tokens": 482,
+    "rows": 414
+   },
+   "scored_tokens": 423522,
+   "scored_tokens_per_row_sha256": "396aff2f067c0b3e082c42d409e5f617903a585cdbd5a2bfabc3fc9d97f847a2",
+   "sigma2": {
+    "1": 2.212290590418044,
+    "2": 0.49607480787126607,
+    "4": 0.0733569886394042,
+    "8": 0.015499616333134961
+   },
+   "k_cap": 128,
+   "k_cap_reason": null,
+   "k_needed": 16,
+   "num_time_samples": 16,
+   "reason": null,
+   "predicted_relative_standard_error": 0.003062420473849262,
+   "expected_no_verdict": false
+  },
+  "ag_news": {
+   "status": "registered",
+   "seed": 20261504,
+   "num_replicates": 2,
+   "rows": 384,
+   "rows_sha256": "cfe18f49a6876d3b23a5510fb679f88901fd81762fe330781ea8e4b112fb4c2d",
+   "target_mask_sha256": "347b2e58f783d7284dd6a03cf5e779aa5963292946a691a064d21d0cdb112a83",
+   "counts": {
+    "documents": 7600,
+    "stream_tokens": 392508,
+    "dropped_tokens": 60,
+    "rows": 384
+   },
+   "scored_tokens": 392832,
+   "scored_tokens_per_row_sha256": "ce8fe36a6bcbf2514f5b4a7b479215b6b6bc806a5e75f9c360fdc6c9ee6733f2",
+   "sigma2": {
+    "1": 4.712176693525994,
+    "2": 0.5228410021530305,
+    "4": 0.103950856501354,
+    "8": 0.027196293660377815
+   },
+   "k_cap": 128,
+   "k_cap_reason": null,
+   "k_needed": 32,
+   "num_time_samples": 32,
+   "reason": null,
+   "predicted_relative_standard_error": 0.0029783708114660156,
+   "expected_no_verdict": false
+  },
+  "pubmed": {
+   "status": "registered",
+   "seed": 20261505,
+   "num_replicates": 2,
+   "rows": 26182,
+   "rows_sha256": "18aa60f20bad54a0200dbc147a415328b796af1e09ab1477ac85c1732771e6b1",
+   "target_mask_sha256": "36ee346b42f1ade709c35c4ac6999796390a990e72aa38cb56f2c960038179b0",
+   "counts": {
+    "documents": 6633,
+    "stream_tokens": 26758085,
+    "dropped_tokens": 81,
+    "rows": 26182
+   },
+   "scored_tokens": 26784186,
+   "scored_tokens_per_row_sha256": "37393818cd82b9657369b8436a4eca6b8e1a99d9c200333894ed6c51cec9acdf",
+   "sigma2": {
+    "1": 3.5625502872283503,
+    "2": 0.5845848905308413,
+    "4": 0.06743919835264045,
+    "8": 0.018244218557390602
+   },
+   "k_cap": 128,
+   "k_cap_reason": null,
+   "k_needed": 2,
+   "num_time_samples": 2,
+   "reason": null,
+   "predicted_relative_standard_error": 0.003344582382262073,
+   "expected_no_verdict": false
+  },
+  "arxiv": {
+   "status": "registered",
+   "seed": 20261506,
+   "num_replicates": 2,
+   "rows": 52203,
+   "rows_sha256": "22bade8e9fb2594d551eeee3a239ea44c284eff9be4871adb13138034c8411cb",
+   "target_mask_sha256": "073256987550d1d75569bdf02fbc165ec7c39ee8f0e5f255261097fda4e43951",
+   "counts": {
+    "documents": 6436,
+    "stream_tokens": 53352284,
+    "dropped_tokens": 818,
+    "rows": 52203
+   },
+   "scored_tokens": 53403669,
+   "scored_tokens_per_row_sha256": "fb8a706b1e459175118c1e589d84f31511a2a3b386c752824c47a30ef77eda4d",
+   "sigma2": {
+    "1": 3.6106460213947384,
+    "2": 0.42199377809415367,
+    "4": 0.08769821768798938,
+    "8": 0.0226408601441376
+   },
+   "k_cap": 128,
+   "k_cap_reason": null,
+   "k_needed": 2,
+   "num_time_samples": 2,
+   "reason": null,
+   "predicted_relative_standard_error": 0.0020124486467459368,
+   "expected_no_verdict": false
+  }
+ }
+}
