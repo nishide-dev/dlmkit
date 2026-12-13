@@ -13,7 +13,9 @@
       "revision": "6407078f2e6eef147f4a2f2a81ef599f24fc5dfb",
       "revision_note": "the Hub's parquet conversion (refs/convert/parquet) of the repository, whose default branch is a loading script",
       "split": "validation",
-      "options": {"data_dir": "penn_treebank"},
+      "file": "penn_treebank/validation/0000.parquet",
+      "file_sha256": "9787220efe21c65cb730635963e7398933f23889c37cfcb50d728f2e59ac7c8f",
+      "format": "parquet",
       "column": "sentence",
       "rows": 3370,
       "detokenizer": "ptb",
@@ -24,7 +26,9 @@
       "repository": "Salesforce/wikitext",
       "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
       "split": "validation",
-      "options": {"name": "wikitext-103-raw-v1"},
+      "file": "wikitext-103-raw-v1/validation-00000-of-00001.parquet",
+      "file_sha256": "204929b7ff9d6184953f867dedb860e40aa69c078fc1e54b3baaa8fb28511c4c",
+      "format": "parquet",
       "column": "text",
       "rows": 3760,
       "detokenizer": "wikitext",
@@ -35,7 +39,9 @@
       "revision": "8d52bfd3cc2819fc1166dbb8144c328e2690de3e",
       "revision_note": "the Hub's parquet conversion (refs/convert/parquet) of the repository, whose default branch is a loading script",
       "split": "test",
-      "options": {"data_dir": "plain_text"},
+      "file": "plain_text/test/0000.parquet",
+      "file_sha256": "d3c7b4b2a48c24e9ae8353d6316dbac1453b08f2d870da9fa096c941e8f4cc8a",
+      "format": "parquet",
       "column": "text",
       "rows": 306688,
       "detokenizer": "lm1b",
@@ -45,7 +51,9 @@
       "repository": "EleutherAI/lambada_openai",
       "revision": "900124bf3b8235c6daf21033af9948b3f07346c4",
       "split": "test",
-      "options": {"name": "default"},
+      "file": "data/lambada_test.jsonl",
+      "file_sha256": "4aa8d02cd17c719165fc8a7887fddd641f43fcafa4b1c806ca8abc31fabdb226",
+      "format": "jsonl",
       "column": "text",
       "rows": 5153,
       "detokenizer": "lambada",
@@ -55,7 +63,9 @@
       "repository": "fancyzhx/ag_news",
       "revision": "eb185aade064a813bc0b7f42de02595523103ca4",
       "split": "test",
-      "options": {},
+      "file": "data/test-00000-of-00001.parquet",
+      "file_sha256": "71de87ec66bc5737752a2502204dfa6d7fe9856ade3ea444dc6317789a4f13fb",
+      "format": "parquet",
       "column": "text",
       "rows": 7600,
       "detokenizer": null,
@@ -66,7 +76,9 @@
       "revision": "7f5bfeb7a71b609db0e95221fde3a149a227dd11",
       "revision_note": "the Hub's parquet conversion (refs/convert/parquet) of the repository, whose default branch is a loading script",
       "split": "validation",
-      "options": {"data_dir": "pubmed"},
+      "file": "pubmed/validation/0000.parquet",
+      "file_sha256": "670bccf56f105ef70dc1c2c6765a27e890d9b016aada363a39eacbe37633cecf",
+      "format": "parquet",
       "column": "article",
       "rows": 6633,
       "detokenizer": "scientific_papers",
@@ -77,11 +89,77 @@
       "revision": "7f5bfeb7a71b609db0e95221fde3a149a227dd11",
       "revision_note": "the Hub's parquet conversion (refs/convert/parquet); it names the full validation split partial-validation",
       "split": "validation",
-      "options": {"data_files": {"validation": "arxiv/partial-validation/*.parquet"}},
+      "file": "arxiv/partial-validation/0000.parquet",
+      "file_sha256": "5bec8c3b8afc055d08ffa3cd4e6336351538eb3fbeae4077b551c0236d6f70f7",
+      "format": "parquet",
       "column": "article",
       "rows": 6436,
       "detokenizer": "scientific_papers",
       "opt_in": false
+    }
+  },
+  "checkpoint": {
+    "name": "mdlm-owt",
+    "repository": "kuleshov-group/mdlm-owt",
+    "revision": "d0958fa851335ece6c15260ce0025f030673c0fb",
+    "file": "model.safetensors",
+    "model_sha256": "47149e73f7552f39ea9776dbe74d925d25237bcf2ed2e2ec03cdff9d51c82aa4"
+  },
+  "evaluation": {
+    "batch_size": 32,
+    "precision": "bf16",
+    "precision_note": "bfloat16 autocast with float32 parameters and TF32 off, the precision the OpenWebText comparison of the same checkpoint chose by its paired rule (docs/validation.md)",
+    "generator_device": "cuda"
+  },
+  "rule": {
+    "t_min": 0.001,
+    "time_scale": 0.999,
+    "num_replicates": 2,
+    "pilot_rows": 64,
+    "pilot_num_time_samples": 1,
+    "menu": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      64,
+      128
+    ],
+    "sizing_target": 0.0035,
+    "cap_seconds_per_hour": 3600,
+    "cap_datasets": 7,
+    "gate": 0.005,
+    "consistent": 0.02,
+    "inconclusive": 0.05,
+    "seed_constant": 20261213,
+    "registered_seed_offset": 100
+  },
+  "targets": {
+    "registered": {
+      "source": "Arriola et al., Block Diffusion (ICLR 2025), arXiv:2503.09573v3, Table 5: zero-shot validation perplexities of models trained for 524B tokens on OWT, row MDLM",
+      "perplexity": {
+        "ptb": 90.96,
+        "wikitext": 33.22,
+        "lm1b": 64.94,
+        "lambada": 48.29,
+        "ag_news": 62.78,
+        "pubmed": 43.13,
+        "arxiv": 37.89
+      }
+    },
+    "descriptive": {
+      "source": "Sahoo et al., Simple and Effective Masked Diffusion Language Models (NeurIPS 2024), arXiv:2406.07524v2, Table 3: zero-shot perplexities of models trained for 524B tokens on OWT, row MDLM (Ours); shown with its distance, without a category",
+      "perplexity": {
+        "ptb": 95.26,
+        "wikitext": 32.83,
+        "lm1b": 67.01,
+        "lambada": 47.52,
+        "ag_news": 61.15,
+        "pubmed": 41.89,
+        "arxiv": 37.37
+      }
     }
   }
 }
