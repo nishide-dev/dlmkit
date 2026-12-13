@@ -1,0 +1,23 @@
+{
+ "registration_sha256": "c1b15d5334e5b9f4cf73ebe436fd93b7c87ef88b3fd211c45ff521eb4399385f",
+ "temporaries_ignored": [],
+ "attempted": [
+  "wikitext",
+  "lm1b",
+  "lambada",
+  "ag_news",
+  "pubmed",
+  "arxiv"
+ ],
+ "kept": [],
+ "completed": [
+  "wikitext",
+  "lm1b",
+  "lambada",
+  "ag_news",
+  "pubmed",
+  "arxiv"
+ ],
+ "raised": {},
+ "notes": {}
+}
