@@ -101,6 +101,10 @@ class StepScheduler(Protocol):
       output's ``num_masked`` (LLaDA, Dream).
     - ``fixed_by_position = True``: the scheduler never writes a fixed
       position, so padding may hold the mask token.
+    - ``edits_decoded_positions = True``: a step may change a position that
+      was not a mask (``ReMDMScheduler`` remasks decoded tokens). The
+      generic loop needs nothing from it; the Diffusers bridge refuses such
+      a step form.
     - ``model_state(sample, timestep, *, generator=None)``: the state the
       model is called on before the step; by default ``sample`` at
       ``timestep``. A scheduler whose model time depends on the state

@@ -87,7 +87,9 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
       the mask token and are not the prompt's (it reveals them); a step that
       changes any other position (a prompt token, or a token revealed
       earlier) is refused, since the pipeline cannot tell an edit from a
-      reveal.
+      reveal. A step form that declares ``edits_decoded_positions = True``
+      (``ReMDMScheduler`` with ``eta`` above 0) is refused when this
+      scheduler is built (``ValueError``).
     - It stops a block once every step of the step form has run, or once no
       mask is left (the pipeline calls the network once more in that case:
       the pipeline counts the masks before the call).
@@ -153,6 +155,13 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
                 "rule of DLMKit's generic loop), which LLaDA2Pipeline does not "
                 "read: the pipeline owns the loop. Use the step form with "
                 "StepSampler, or one without eos_token_id"
+            )
+        if getattr(scheduler, "edits_decoded_positions", False) is True:
+            raise ValueError(
+                f"{type(scheduler).__name__} declares edits_decoded_positions: its "
+                "steps may remask a decoded token, which LLaDA2Pipeline cannot "
+                "tell from a reveal. Use the step form with DLMKit's generic loop "
+                "(StepSampler), or one that does not remask"
             )
         emitted = getattr(scheduler, "model_state_fields", ())
         if isinstance(emitted, tuple) and (

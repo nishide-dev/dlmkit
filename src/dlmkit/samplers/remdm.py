@@ -37,7 +37,6 @@ from dlmkit.samplers.base import (
     predicted,
 )
 from dlmkit.samplers.masked import (
-    _ancestral_times,
     _check_non_increasing,
     _filtered,
     _final_times,
@@ -117,15 +116,13 @@ def _plan(
     dtype = sampling_dtype(sampler.sampling_dtype)
     name = f"time_grid {type(time_grid).__name__}"
     loop = sampler._loop
+    times = _final_times(time_grid, sampler.final_step, device)
+    exact = times if dtype is None else times.to(dtype)
     if loop is None:
-        times, alphas = _ancestral_times(
-            time_grid, sampler.final_step, schedule, dtype, device
-        )
+        alphas = schedule.alpha(exact)
         model_times = times
         remasking = torch.ones(len(times) - 1, dtype=torch.bool, device=device)
     else:
-        times = _final_times(time_grid, sampler.final_step, device)
-        exact = times if dtype is None else times.to(dtype)
         alpha_one = float(
             schedule.alpha(torch.ones((), dtype=exact.dtype, device=device))
         )
@@ -138,6 +135,19 @@ def _plan(
         )
         remasking = _loop_steps(exact, loop, name)
         model_times = schedule.time_at_masked_fraction(1 - alphas).to(times.dtype)
+    # One rule for the start and every later step: a step starts from a state
+    # with masks, so alpha is below 1 at the start of every step (the last
+    # grid time may have alpha = 1). It also keeps the reveal probability's
+    # denominator 1 - alpha(t) away from 0.
+    full = alphas[:-1] >= 1
+    if bool(full.any()):
+        i = int(full.nonzero()[0])
+        raise ValueError(
+            f"alpha must be below 1 at the start of every step, but it is "
+            f"{alphas[i].item()} at grid time {times[i].item()} (in the sampling "
+            "dtype): a step from alpha = 1 would start with nothing masked, and "
+            "its reveal probability would be 0 / 0"
+        )
     rise = alphas[1:] < alphas[:-1]
     if bool(rise.any()):
         i = int(rise.nonzero()[0])
@@ -155,6 +165,11 @@ def _plan(
         # so no generated position ends masked.
         unmask = torch.cat([unmask[:-1], torch.ones_like(unmask[-1:])])
         sigma = torch.cat([sigma[:-1], torch.zeros_like(sigma[-1:])])
+    if not bool(torch.isfinite(unmask).all() and torch.isfinite(sigma).all()):
+        raise ValueError(
+            "the planned reveal and remasking probabilities are not all finite; "
+            "nothing was drawn"
+        )
     return _Plan(alphas=alphas, model_times=model_times, unmask=unmask, remask=sigma)
 
 
@@ -223,10 +238,14 @@ class ReMDMSampler(Sampler):
 
     - ``"reveal"`` (the default): the last grid step reveals every masked
       position with probability 1 and remasks nothing, so no generated
-      position ends masked. ``nfe == num_steps``.
+      position ends masked when the prediction puts no probability on the
+      mask token (a position that draws the mask stays masked, see below).
+      ``nfe == num_steps``.
     - ``"argmax"``: the last grid step is an ordinary step, which may remask;
-      the model is then called once more, at the time of the grid's last
-      time, and every position still masked (left by the grid or remasked
+      the model is then called once more, on that state, at the model time
+      of the grid's last time (the grid time itself without the loop; with
+      the loop, the schedule's time at ``loop_alpha`` of it), and every
+      position still masked (left by the grid or remasked
       in its last step) takes the argmax of that prediction
       (:func:`~dlmkit.functional.masked.argmax_unmask`). ``nfe == num_steps
       + 1``. It needs a last grid time above 0.
@@ -242,9 +261,11 @@ class ReMDMSampler(Sampler):
     values instead of the schedule's: the steps inside the loop reveal and
     remask nothing, but each still costs a call and draws.
 
-    What is not claimed: with exact predictions and no nucleus filtering
-    (``top_p`` unset or 1) the output distribution is exact when the target
-    factorizes over positions; otherwise no exactness is claimed. Positions
+    What is not claimed: with exact predictions, ``"reveal"`` and no nucleus
+    filtering (``top_p`` unset or 1) the output distribution is exact when
+    the target factorizes over positions; otherwise no exactness is claimed
+    (``"argmax"`` replaces the draw at the positions left masked with the
+    mode, which is not a draw from the model's distribution). Positions
     that change in the same step are drawn independently, and with fixed
     ``eta`` the number of changes per step does not vanish as the grid is
     refined. The sampler has not been compared with the published numbers.
@@ -287,9 +308,11 @@ class ReMDMSampler(Sampler):
             does not start after ``t_on``, end before ``t_off`` or have a
             step inside the loop (checked here on the CPU and again on the
             sampling device). When sampling starts, ``ValueError`` if the
-            model's ``alpha`` decreases along the grid, is 1 at its first
-            time (without the loop), or, with the loop, rises on ``[0, 1]``
-            or has ``alpha(1)`` not below ``alpha_on``.
+            model's ``alpha`` decreases along the grid or is 1 at the start
+            of a step (in the sampling dtype; at the first grid time, or in
+            the loop when ``alpha_on`` rounds to 1), or, with the loop, if
+            the schedule's ``alpha`` rises on ``[0, 1]`` or has ``alpha(1)``
+            not below ``alpha_on``.
     """
 
     requires = (HasMaskingSchedule,)
@@ -440,7 +463,10 @@ class ReMDMScheduler(BoundScheduler):
     (with the loop, the new grid must still satisfy the loop's rules). It
     takes the fixed positions (``fixed_positions``), which are never
     remasked; the generic loop and the Diffusers bridge pass them, and
-    without them every decoded position may be remasked. ``step`` takes
+    without them every decoded position may be remasked. With ``eta`` above
+    0 it declares ``edits_decoded_positions = True`` (a step may remask a
+    decoded token), which the Diffusers bridge refuses when it is built: its
+    pipeline cannot tell an edit from a reveal. ``step`` takes
     ``log_probs`` and counts its calls: the ``k``-th call after
     ``set_timesteps`` is step ``k``.
     """
@@ -452,6 +478,8 @@ class ReMDMScheduler(BoundScheduler):
     def __init__(self, sampler: ReMDMSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
         self._sampler = sampler
+        # A step may change a decoded token (remask it) when eta is above 0.
+        self.edits_decoded_positions = sampler.eta > 0
         self._plan: _Plan | None = None
         self._remaskable: Tensor | None = None
 

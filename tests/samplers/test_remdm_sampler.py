@@ -568,3 +568,115 @@ def test_remasked_tokens_are_drawn_again() -> None:
         decoded = state.x != model.mask
         changed |= decoded & (state.x != out.tokens)
     assert int(changed.sum()) > 0
+
+
+# --- Review fixes -------------------------------------------------------------------
+
+
+def test_a_loop_level_that_rounds_to_one_is_refused_before_any_call() -> None:
+    # 0.99999999 rounds to 1 in float32: the loop's steps would start from
+    # alpha = 1, where the reveal probability is 0 / 0.
+    model = _uniform_marginals(4)
+    sampler = ReMDMSampler(
+        LinearTimeGrid(20), eta=0.5, t_on=0.55, t_off=0.05, alpha_on=0.99999999
+    )
+    with pytest.raises(ValueError, match="below 1"):
+        sampler.sample(model, batch_size=1, seq_len=4)
+    assert not model.states
+    # In float64 the level stays below 1 and every planned probability is
+    # finite.
+    wide = ReMDMSampler(
+        LinearTimeGrid(20),
+        eta=0.5,
+        t_on=0.55,
+        t_off=0.05,
+        alpha_on=0.99999999,
+        sampling_dtype="float64",
+    )
+    plan = _plan(wide, wide.time_grid, model.process.schedule, torch.device("cpu"))
+    assert bool(torch.isfinite(plan.unmask).all() and torch.isfinite(plan.remask).all())
+    out = wide.sample(model, batch_size=2, seq_len=4, generator=torch.Generator())
+    assert not bool((out.tokens == model.mask).any())
+
+
+@pytest.mark.parametrize("final_step", ["reveal", "argmax"])
+def test_only_reveal_follows_a_factorising_target(final_step: str) -> None:
+    # One position, exact predictions, one grid step from t = 1 to 0.8: with
+    # "reveal" the token is a draw from the target; with "argmax" the 80% of
+    # rows still masked take the mode.
+    model = Marginals(torch.tensor([[0.6, 0.3, 0.1]]))
+    sampler = ReMDMSampler(
+        LinearTimeGrid(1, t_end=0.8),
+        eta=0.0,
+        final_step=final_step,  # ty: ignore[invalid-argument-type] - one of the two
+    )
+    n = 20_000
+    out = sampler.sample(
+        model, batch_size=n, seq_len=1, generator=torch.Generator().manual_seed(14)
+    )
+    frequency = float((out.tokens == 0).double().mean())
+    if final_step == "reveal":
+        assert abs(frequency - 0.6) < 5 * math.sqrt(0.24 / n)
+    else:
+        expected = 0.2 * 0.6 + 0.8  # revealed by a draw, or the mode
+        assert abs(frequency - expected) < 5 * math.sqrt(expected * (1 - expected) / n)
+
+
+class _MaskPredicting(Marginals):
+    """A prediction (as a plain softmax would give) with all its mass on the
+    mask token at masked positions."""
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        self.states.append(state)
+        x = state.x
+        probs = torch.zeros(*x.shape, self.mask + 1)
+        probs[..., self.mask] = 1.0
+        decoded = x != self.mask
+        probs[decoded] = torch.nn.functional.one_hot(x[decoded], self.mask + 1).float()
+        return Prediction(log_probs=probs.log())
+
+
+def test_reveal_leaves_masks_where_the_prediction_draws_the_mask() -> None:
+    model = _MaskPredicting(torch.full((4, 3), 1 / 3))
+    out = ReMDMSampler(LinearTimeGrid(4), eta=0.5).sample(
+        model, batch_size=2, seq_len=4, generator=torch.Generator()
+    )
+    assert bool((out.tokens == model.mask).all())
+
+
+def test_padded_fixed_positions_are_never_remasked() -> None:
+    model = _uniform_marginals(8)
+    prompt = torch.tensor([[0, 0, 1], [2, 1, 2]])
+    attention_mask = torch.tensor([[0, 0, 1], [1, 1, 1]])
+    sampler = ReMDMSampler(
+        LinearTimeGrid(30), eta=1.0, sigma_schedule="rescaled", **LOOP
+    )
+    for form in ("loop", "steps"):
+        model.states = []
+        out, _ = _run(
+            sampler,
+            model,
+            form,
+            seed=15,
+            prompt_ids=prompt,
+            attention_mask=attention_mask,
+            seq_len=8,
+        )
+        for state in model.states:
+            assert torch.equal(state.x[:, :3], prompt)
+        assert torch.equal(out.tokens[:, :3], prompt)
+        assert not bool((out.tokens == model.mask).any())
+
+
+def test_the_step_form_declares_whether_it_edits_decoded_positions() -> None:
+    model = _tiny_model()
+    assert (
+        ReMDMSampler(LinearTimeGrid(4), eta=0.5)
+        .scheduler(model)
+        .edits_decoded_positions
+    )
+    assert (
+        not ReMDMSampler(LinearTimeGrid(4), eta=0.0)
+        .scheduler(model)
+        .edits_decoded_positions
+    )
