@@ -39,12 +39,17 @@ class GaussianX0Objective(Objective):
 
     ``mse + rounding_weight * rounding_ce``
 
-    where ``mse`` is the squared error per coordinate, averaged over the valid
-    tokens, and ``rounding_ce`` is the cross-entropy of the clean tokens under
-    ``representation.decode_logits(x0_pred)``, averaged over the valid tokens.
-    The embeddings learn through the rounding loss and through the input of the
-    denoiser; the squared-error target is detached, so the squared error cannot
-    pull the embeddings together.
+    where ``mse`` is each token's squared error averaged over its ``D``
+    coordinates (the mean, not the sum ``|x0_pred - x_0|^2`` that
+    Diffusion-LM writes, so ``rounding_weight`` is relative to the mean),
+    averaged over the valid tokens, and ``rounding_ce`` is the cross-entropy
+    of the clean tokens under ``representation.decode_logits(x0_pred)``,
+    averaged over the valid tokens. The embeddings learn through the rounding
+    loss and through the input of the denoiser; the squared-error target is
+    detached, so the squared error cannot pull the embeddings together
+    (Diffusion-LM lets its target carry gradient). The differences from
+    Diffusion-LM as published are listed in ``docs/continuous-diffusion.md``,
+    6.3.
 
     With ``weighting="velocity"`` each sequence's squared error is weighted by
     ``lambda_t = (D / sigma)^2`` (:func:`~dlmkit.functional.gaussian.
