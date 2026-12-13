@@ -154,8 +154,9 @@ More examples, each on the page that describes it:
   weights and generating as their publishers do.
 - [API reference](api/index.md): the composed model, the samplers and the
   objectives, generated from the docstrings.
-- [Mathematics](discrete-diffusion.md): the formulas the discrete-diffusion
-  components follow, checked against the papers.
+- Mathematics: the formulas the [discrete-diffusion](discrete-diffusion.md)
+  and [continuous-diffusion](continuous-diffusion.md) components follow,
+  checked against the papers.
 - [Validation](validation.md): what was compared with what, how closely it
   agreed, and what is not verified.
 - [Licensing](licensing.md): the licence, the licences of the weights and

@@ -39,12 +39,14 @@ The samplers' formulas call pure functions of `dlmkit.functional`, and the sampl
 | `InterpolatingAncestralSampler` | `interpolating_ancestral` | Absorbing and uniform (`HasInterpolatingMarginal`) | `log_probs` | `time_grid` |
 | `AnalyticScoreSampler` | `analytic_score` | Absorbing and uniform | `log_score` | `time_grid`, `sampling_dtype`, `final_step` (`"to_zero"` / `"denoise"`) |
 | `GaussianAncestralSampler` | `gaussian_ancestral` | Gaussian | `x0` | `time_grid`, `float64_posterior` |
-| `GaussianODESampler` | `gaussian_ode` | Gaussian (a schedule with a derivative) | `x0` | `time_grid`, `method` (`"euler"` / `"heun"`) |
+| `GaussianODESampler` | `gaussian_ode` | Gaussian (a schedule with a derivative, ending at `alpha(1) = 0`, `sigma(1) = 1`: `LinearGaussianSchedule` with another `noise_scale`, ELF's included, is refused when sampling starts) | `x0` | `time_grid`, `method` (`"euler"` / `"heun"`) |
 | `ELFSampler` | `elf` | Gaussian (`LinearGaussianSchedule`) | `x0` | `num_steps`, `gamma`, `guidance_scale` |
 | `LLaDASampler` | `llada` | Absorbing | `logits` | `num_steps`, `block_length`, `temperature`, `remasking`, `cfg_scale` (["Generation"](../models/llada-and-dream.md#generation)) |
 | `BlockDiffusionSampler` | `block_diffusion` | Absorbing; a network with `attention_structure`, `position_ids`, `positionwise_time` | `log_probs` | `block_size`, `reveal` (`"first_hitting"` / `"ancestral"`), `time_grid` (ancestral), `top_p`, `sampling_dtype`, `use_cache` (an exact cache of the clean prefix, off by default; it also needs a network with `prefix_cache` and a parameterization that guarantees `positionwise`) (["Block diffusion (BD3-LMs)"](block-diffusion.md)) |
 | `DreamSampler` | `dream` | Absorbing | `logits` | `num_steps`, `eps`, `algorithm`, `temperature`, `top_p`, `top_k`, `algorithm_temperature` (["Generation"](../models/llada-and-dream.md#generation)) |
 | `NemotronDiffusionSampler` (unreleased) | `nemotron_diffusion` | Absorbing; a network with `attention_structure`, `position_ids` | `logits` | `block_length`, `threshold`, `temperature`, `eos_token_id`, `pad_token_id`, `use_cache` (an exact cache of the clean prefix, off by default; it also needs a network with `prefix_cache` and a parameterization that guarantees `positionwise`) (["Generation" in "Nemotron-Labs-Diffusion"](../models/nemotron-labs-diffusion.md#generation)) |
+
+The two Gaussian samplers end on the prediction of `x_0` at the grid's second-to-last time, so the grid's last time does not enter their computation; their formulas, and those of `ELFSampler`, are in [The mathematics of continuous diffusion](../continuous-diffusion.md#7-samplers-of-gaussian-embedding-diffusion).
 
 `ConfidenceUnmaskingSampler` spreads the reveals as evenly as possible over its `num_steps` steps, and steps that would reveal nothing are skipped, so `nfe == min(num_steps, n)` for `n` positions to generate.
 
