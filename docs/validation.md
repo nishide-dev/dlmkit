@@ -285,7 +285,7 @@ A margin of 0.5 is a pair whose two values straddle a power of two (1.0 and 0.99
   - The three uncached ones still differ with the rewrite variant, which does not change those calls. With both sides on the memory-efficient kernel, only call 1 of `countdown-card-256` agrees. With both on the math kernel all three agree; with logit differences of up to 0.625 remaining in those calls, that is not shown to be systematic.
 - **Conclusion, for the replayed calls.**
 
-  - Cached form: shown to come from the attention kernel. Under a common kernel, every replayed call is bit for bit equal.
+  - Cached form: shown to come from the attention kernel. Under a common forced kernel, every replayed call is bit for bit equal; the kernel chosen by default was recorded in two of them.
   - Uncached form: the cause is not isolated. The differences are consistent with bfloat16 rounding: they remain with the kernels aligned and are of order 1e-4 in float32.
   - No behavioural difference of the port or the sampler was identified in these calls. For the uncached form one is not ruled out.
 - **Not shown.** Each of the following was not shown:
