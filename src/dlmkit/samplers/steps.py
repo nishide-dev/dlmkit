@@ -157,6 +157,14 @@ class StepScheduler(Protocol):
       ``BlockDiffusionScheduler`` has the rule when its sampler has
       ``eos_token_id``.
 
+    Optional, not read by :class:`StepSampler` (read by the Diffusers bridge,
+    :class:`~dlmkit.integrations.diffusers.DLMKitScheduler`):
+
+    - ``edits_decoded_positions = True``: a step may change a position that
+      was not a mask (``ReMDMScheduler`` with ``eta`` above 0 remasks decoded
+      tokens). The bridge refuses such a step form when it is built, since
+      its pipeline cannot tell an edit from a reveal.
+
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which
     ``set_timesteps`` resets entirely, also after a run that raised. One

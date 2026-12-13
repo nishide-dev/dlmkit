@@ -45,6 +45,7 @@ from dlmkit.samplers import (
     ConfidenceUnmaskingScheduler,
     LLaDASampler,
     MaskedAncestralSampler,
+    ReMDMSampler,
     Sampler,
     SamplerOutput,
     SamplingModel,
@@ -673,3 +674,12 @@ def test_a_step_form_with_the_end_of_sequence_rule_is_refused() -> None:
     unset = Ending(MASK, 4, 4)
     unset.eos_token_id = None
     DLMKitScheduler(unset)
+
+
+def test_a_step_form_that_remasks_is_refused_and_one_that_does_not_runs() -> None:
+    # The pipeline cannot tell an edit of a decoded token from a reveal, so a
+    # step form that declares edits_decoded_positions is refused when built.
+    model = _mdlm()
+    with pytest.raises(ValueError, match="remask"):
+        DLMKitScheduler(ReMDMSampler(LinearTimeGrid(4), eta=0.5).scheduler(model))
+    DLMKitScheduler(ReMDMSampler(LinearTimeGrid(4), eta=0.0).scheduler(model))

@@ -10,6 +10,10 @@
 
 ::: dlmkit.samplers.ConfidenceUnmaskingSampler
 
+::: dlmkit.samplers.ReMDMSampler
+
+::: dlmkit.samplers.ReMDMScheduler
+
 ::: dlmkit.samplers.NemotronDiffusionSampler
 
 ::: dlmkit.samplers.StepScheduler

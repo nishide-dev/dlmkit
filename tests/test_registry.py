@@ -66,6 +66,7 @@ from dlmkit.samplers import (
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
+    ReMDMSampler,
     Sampler,
 )
 from dlmkit.schedules import (
@@ -188,6 +189,17 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
             top_p=0.95,
             top_k=None,
             algorithm_temperature=0.5,
+        ),
+        (Sampler, "remdm"): ReMDMSampler(
+            LinearTimeGrid(20),
+            eta=0.02,
+            sigma_schedule="rescaled",
+            t_on=0.55,
+            t_off=0.05,
+            alpha_on=0.9,
+            top_p=0.9,
+            sampling_dtype="float64",
+            final_step="argmax",
         ),
     }
 

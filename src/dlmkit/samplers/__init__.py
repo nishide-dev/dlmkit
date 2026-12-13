@@ -45,6 +45,7 @@ from dlmkit.samplers.masked import (
     MaskedAncestralScheduler,
 )
 from dlmkit.samplers.nemotron_diffusion import NemotronDiffusionSampler
+from dlmkit.samplers.remdm import ReMDMSampler, ReMDMScheduler
 from dlmkit.samplers.steps import StepOutput, StepSampler, StepScheduler
 
 __all__ = [
@@ -70,6 +71,8 @@ __all__ = [
     "MaskedAncestralSampler",
     "MaskedAncestralScheduler",
     "NemotronDiffusionSampler",
+    "ReMDMSampler",
+    "ReMDMScheduler",
     "Sampler",
     "SamplerOutput",
     "SamplingModel",
