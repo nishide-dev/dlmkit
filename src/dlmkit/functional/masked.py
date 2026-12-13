@@ -307,24 +307,42 @@ def ancestral_step(
         function="ancestral_step",
     )
     unmask_prob = read["unmask_prob"]  # 0-dimensional or [B]
+    tokens, u = _ancestral_draws(
+        log_probs, xt, mask_token_id, generator, dtype, "ancestral_step"
+    )
+    if dtype is not None:
+        unmask_prob = unmask_prob.to(dtype)
+    unmask = (xt == mask_token_id) & (u < unmask_prob.unsqueeze(-1))
+    return torch.where(unmask, tokens, xt)
+
+
+def _ancestral_draws(
+    log_probs: Tensor,
+    xt: Tensor,
+    mask_token_id: int,
+    generator: torch.Generator | None,
+    dtype: torch.dtype | None,
+    function: str,
+) -> tuple[Tensor, Tensor]:
+    """The draws of :func:`ancestral_step`, in its order: the candidate
+    tokens ``[B, L]`` (every position for ``dtype`` None, the masked
+    positions otherwise, the others holding their current token), then one
+    uniform per position ``[B, L]`` (float32 for ``dtype`` None, else in
+    ``dtype``)."""
     if dtype is None:
         tokens = _sample_categorical(log_probs, generator=generator)
         u = torch.rand(xt.shape, generator=generator, device=xt.device)
-        unmask = (xt == mask_token_id) & (u < unmask_prob.unsqueeze(-1))
-        return torch.where(unmask, tokens, xt)
+        return tokens, u
     if dtype not in RACE_DTYPES:
-        raise ValueError(
-            f"ancestral_step draws in float32 or float64, got dtype {dtype}"
-        )
+        raise ValueError(f"{function} draws in float32 or float64, got dtype {dtype}")
     masked = xt == mask_token_id
     rows = log_probs[masked].to(dtype)
-    check_race_rows(rows, "ancestral_step: the prediction at a masked position")
+    check_race_rows(rows, f"{function}: the prediction at a masked position")
     tokens = xt.clone()
     if rows.shape[0] > 0:
         tokens[masked] = sample_exponential_race(rows, generator=generator)
     u = torch.rand(xt.shape, generator=generator, device=xt.device, dtype=dtype)
-    unmask = masked & (u < unmask_prob.to(dtype).unsqueeze(-1))
-    return torch.where(unmask, tokens, xt)
+    return tokens, u
 
 
 def argmax_unmask(log_probs: Tensor, xt: Tensor, mask_token_id: int) -> Tensor:
