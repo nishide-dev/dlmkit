@@ -1263,6 +1263,20 @@ def test_a_seed_driven_by_a_large_error_on_one_side_is_not_accepted(
     _assert_judged(judged, False, "seed")
 
 
+def test_the_bounds_do_not_bound_the_difference_between_the_two_sides() -> None:
+    # The routine ties A and B at 30; the sampler has A at 60 and B one
+    # bfloat16 spacing above it. Each side's competing values are within the
+    # bounds (0 and 1 spacing), so the seed is a near-tie, although the two
+    # sides' logits differ by about 30; that difference is reported beside
+    # the verdict, not bounded by it.
+    routine = _Overwrite(causal=True, rows={P5 - 1: {A: 30.0, B: 30.0}})
+    sampler = _Overwrite(causal=True, rows={P5 - 1: {A: 60.0, B: 60.25}})
+    judged = _perturbed(routine, sampler, 2, 4, torch.bfloat16)
+    _assert_judged(judged, True, "seed")
+    for result in judged.values():
+        assert result["max_abs_logit_difference"] >= 29
+
+
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
 @pytest.mark.parametrize("case", list(MARGINS))
 def test_a_candidate_is_accepted_only_as_a_near_tie(
@@ -2834,6 +2848,7 @@ def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
         "within one spacing on neither side",
         "above four on the other",
         "four is that plus one",
+        "do not bound how far the two sides' values are from each other",
         "recorded as a failure",
         "across the selection boundary",
         "matched one to one",
