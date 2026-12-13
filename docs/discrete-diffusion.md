@@ -1,6 +1,6 @@
 # The mathematics of discrete diffusion
 
-This document writes down the formulas that DLMKit's discrete-diffusion components follow (the absorbing and uniform processes, the MDLM loss, D3PM's discrete-time bound, the score entropy loss, and reverse processes from x0 predictions and from scores), checked against the papers. The continuous components are described in [The mathematics of continuous diffusion](continuous-diffusion.md). The formulas are in pure functions of `dlmkit.functional.masked`, `dlmkit.functional.interpolating` and `dlmkit.functional.uniform`, whose docstrings cite the sections of this document.
+This document writes down the formulas that DLMKit's discrete-diffusion components follow (the absorbing and uniform processes, the MDLM loss, D3PM's discrete-time bound, the score entropy loss, reverse processes from x0 predictions and from scores, and the remasking posterior of ReMDM), checked against the papers. The continuous components are described in [The mathematics of continuous diffusion](continuous-diffusion.md). The formulas are in pure functions of `dlmkit.functional.masked`, `dlmkit.functional.interpolating` and `dlmkit.functional.uniform`, whose docstrings cite the sections of this document.
 
 **Scope of this document**: the formulas and guarantees are stated only for the log-linear schedule `α_t = 1 − (1 − ε)t` (`0 ≤ ε < 1`, `LogLinearInterpolatingSchedule(eps=ε)`), which DLMKit uses for both absorbing and uniform diffusion. This schedule has these properties: `α_0 = 1`; it is continuous and strictly decreasing on `[0, 1]` (`α'_t = −(1 − ε) < 0`); `α_t > 0` for `t < 1`; `α_1 = ε` (with `ε = 0`, `α_t = 0` only at `t = 1`); and the weight `−α'_t/(1 − α_t) = 1/t` approaches 1 as `t → 1`. These describe properties of this schedule; they do not mean that the guarantees extend to other schedules with the same properties. Schedules other than log-linear (including other strictly decreasing, differentiable schedules) are listed in section 11, "Out of scope", and no formula or test of this document makes any claim about them.
 
@@ -20,6 +20,7 @@ For each arXiv paper, the latest version was confirmed on its abstract page, and
 | Campbell | Campbell et al. (2022), "A Continuous Time Framework for Discrete Denoising Models", arXiv:2205.14987 | v2 (2022-10-14) | Equations (7)–(16), Propositions 1–3, Appendix B.2, Table 1 |
 | Ou | Ou et al., "Your Absorbing Discrete Diffusion Secretly Models the Conditional Distributions of Clean Data", arXiv:2406.03736 | v4 (2026-03-23). v3 also consulted to check the numbering | Equations (2.1)–(3.8), Theorems 1, 2, Appendices C.1–C.2, D.2–D.4 |
 | MD4 | Shi et al. (2024), "Simplified and Generalized Masked Diffusion for Discrete Data", arXiv:2406.04329 | v4 (2025-01-16) | Sections 2–3 (equations (1)–(4)), Appendices D, E, J.1, Table 2 |
+| ReMDM | Wang, Schiff, Sahoo, Kuleshov, "Remasking Discrete Diffusion Models with Inference-Time Scaling", arXiv:2503.00307 | v4 (2026-02-07), read from the PDF only | Sections 3–4 (equations (2), (4), (6), (7), (10)), Theorem 3.1, Appendices A.1–A.3, C (Algorithms 1–3), D.1 |
 
 UDLM (Schiff et al., 2025) was not opened. The uniform continuous-time loss is obtained as "the score entropy loss with the score derived from x0 predictions" of section 6, so DLMKit does not use UDLM's formulas.
 
@@ -676,6 +677,68 @@ T(y | j) = κ λ_y e^{−M}  (y ≠ j),    T(j | j) = 1 − M e^{−M}
 
 **Checks**: the identities above were checked with exact rational arithmetic and in float64 on 2,000 random positions (uniform and absorbing, `V = 2`–`6`) (largest residual `1.4e-14`). Under absorbing diffusion, `E` with clamping and with the last step that excludes the mask, normalised, agreed with the probabilities of `analytic_score_log_probs` on 500 random inputs, with a largest difference of `3.3e-16`. The `V = 3` example and the negative-diagonal example were computed in rational arithmetic, and the formula for tau-leaping's `T` was checked by Monte Carlo (2 million draws). These are scratch checks not included in Appendix A, not library tests. A comparison of the constants of the bound of Campbell Theorem 3 and of the order of tau-leaping's error in this family is not verified. No check against the PDFs was made (only the arXiv HTML of SEDD and Campbell was read).
 
+### 7.3 The remasking posterior (ReMDM; no sampler yet)
+
+This section follows ReMDM (Wang, Schiff, Sahoo, Kuleshov, "Remasking Discrete Diffusion Models with Inference-Time Scaling", arXiv:2503.00307, v4 of 2026-02-07, read from the PDF; the HTML was not compared): sections 3–4, equations (2), (4), (6), (7) and (10), Theorem 3.1 with its proof (Appendix A.1, equations (12), (13)), Appendix A.3 (equations (19), (20)) and Algorithms 1–3. Its notation is MDLM's (`z_t` the latent, `x` the clean token, `m` the mask, `α_t` decreasing, `t = 0` the data, `s` the time before `t`), so the time direction and `α_t` are this document's. Its experiments use `α_t = 1 − t` (its Appendix D.1); DLMKit takes `α` from the model's schedule, so with `LogLinearInterpolatingSchedule(eps=ε)` the all-mask end has `α_1 = ε`, not 0. **No sampler uses these functions yet.**
+
+**The posterior** (equation (6)), per position, under absorbing diffusion with the clean token `x_0 = v ≠ m`:
+
+```text
+x_t ≠ m (so x_t = v):  q_σ(x_s | x_t, x_0) = (1 − σ_t) δ(x_s, v) + σ_t δ(x_s, m)
+x_t = m:               q_σ(x_s | x_t, x_0) = [α_s − (1 − σ_t) α_t]/(1 − α_t) δ(x_s, v)
+                                           + [1 − α_s − σ_t α_t]/(1 − α_t) δ(x_s, m)
+```
+
+A decoded token is kept with probability `1 − σ_t` and remasked with probability `σ_t`; it is never replaced by another token (equation (4)). A masked position is revealed with probability `u = (α_s − (1 − σ_t) α_t)/(1 − α_t)`. With `σ_t = 0` this is the posterior (P) of section 3.3 with `π = e_m`, revealed with `(α_s − α_t)/(1 − α_t)` (section 3.5). The process is not Markovian (Appendix A.2). Algorithm 1 replaces `x_0` by the prediction, as section 3.4 does with (A): a revealed position draws its token from `p`; at a decoded position the prediction is not read (SUBS's carry-over makes it the current token anyway).
+
+**The marginal is kept** (Theorem 3.1, by induction with equations (12) and (13)). If position `i` is masked at `t` with probability `1 − α_t`, then after the step
+
+```text
+P(x_s = m) = (1 − α_t)(1 − u) + α_t σ_t = (1 − α_t) − (α_s − α_t + σ_t α_t) + α_t σ_t = 1 − α_s.
+```
+
+The identity involves only `u` and `σ_t`, not the token drawn (derived). So in a sampler that draws the tokens from a prediction with `p(m) = 0` at masked positions, each position's masked indicator follows this two-state chain, and its probability of being masked after the step is `1 − α_s` whatever the prediction is, provided `σ_t` does not depend on the state (as with the two schedules below; the step is tested for this). The identity is checked in exact rational arithmetic in check 8 of Appendix A.
+
+**The bound** (equation (7), derived in Appendix A.3). Both branches must be distributions: for `x_t ≠ m`, `0 ≤ σ_t ≤ 1` (equation (19)); for `x_t = m`, `(α_t − α_s)/α_t ≤ σ_t ≤ (1 − α_s)/α_t` (equation (20)), whose lower end is at most 0 since `α_s ≥ α_t`. So
+
+```text
+0 ≤ σ_t ≤ σ_t^max = min{1, (1 − α_s)/α_t}.
+```
+
+- At `α_t = 0` (`t = 1` with `ε = 0`, the first step of the paper's experiments) equation (7) is undefined. The masked branch's coefficients are then `α_s` and `1 − α_s` for every `σ_t`, and no position is decoded under the process, so every `σ_t ∈ [0, 1]` gives a valid step. DLMKit takes `σ^max = 1` there (a convention; it changes nothing under the process, derived).
+- At `σ_t = σ_t^max = (1 − α_s)/α_t ≤ 1`, `u = (α_s − α_t + 1 − α_s)/(1 − α_t) = 1`: every masked position is revealed, and decoded ones are remasked with probability `(1 − α_s)/α_t` (derived).
+- At `s = 0`, `α_0 = 1` (section 2.3) gives `σ^max = 0`: the step to `s = 0` remasks nothing and reveals every masked position, as the last ancestral step of section 3.5 (derived).
+- The paper states the range as a condition, not as a rule to clamp to: `remasking_unmask_probability` refuses a `σ` outside `[0, σ^max]` (`ValueError`). It clamps its result to `[0, 1]` only against rounding at `σ = σ^max`.
+
+**Schedules** (section 4.1), for `η ∈ [0, 1]`, both in `[0, σ^max]` (derived):
+
+| Schedule | `σ_t` | Function |
+|---|---|---|
+| Max-capped ("ReMDM-cap") | `min{η_cap, (1 − α_s)/α_t}`, which is `min{η_cap, σ_t^max}` since `η_cap ≤ 1` | `remask_probability(..., "max_capped")` |
+| Rescaled ("ReMDM-rescale") | `η_rescale · σ_t^max` (`η = 1` is the bound) | `remask_probability(..., "rescaled")` |
+
+The paper's confidence-based schedule ("ReMDM-conf") multiplies `σ_t` per position by a softmax over the positions of the negative probability the prediction gave each decoded token when it was decoded; it needs that probability kept per position from the step that decoded it. It is not implemented. Its `σ` depends on the state, so the argument for the marginal above does not apply to it (derived).
+
+**Turning remasking on and off** (section 4.2, equation (10)). Remasking is applied only for `t` in an interval, `σ̃_t = σ_t` there and 0 elsewhere. The "switch" strategy (on for `t ≤ t_switch`) is not implemented. The **loop** strategy has three phases: steps without remasking until `α` reaches a level `α_on`, steps with remasking at `α_s = α_t = α_on` held constant, and steps without remasking from `α_on` to 1. The paper gives it in two forms:
+
+- Algorithm 3 rescales the schedule's time into `[t_on, 1]` over the first `n_phase1` steps, holds `α_t = α_s = α(t_on)` for `n_phase2` steps, and rescales it into `[0, t_on]` afterwards; here `t_on` is a time of the schedule.
+- Section 5.1.1 gives the OpenWebText setting as "`t_on = 0.55`, `t_off = 0.05`, `α(t_on) = 0.9`": here `t_on` and `t_off` are positions on the grid of steps and 0.9 is the level held (under `α_t = 1 − t`, `α(0.55)` would be 0.45).
+
+`loop_alpha` takes the second form: for a grid time `τ`, the piecewise-linear function through `(1, α_1)`, `(t_on, α_on)`, `(t_off, α_on)` and `(0, 1)`, with `α_1` the schedule's `α(1)` (`ε`). Under the log-linear schedule, `α` is linear in its time, so this is Algorithm 3 with `n_phase1/T = 1 − t_on`, `n_phase2/T = t_on − t_off` and its schedule time `t_on` the one at which `α = α_on` (derived; check 8 of Appendix A). A sampler evaluates it at both ends of each step (`α_t` at `τ_i`, `α_s` at `τ_{i+1}`), so the steps that cross a phase boundary use the continuous function. In the loop, with `α_s = α_t = α`, a masked position is revealed with `u = σ α/(1 − α)` and a decoded one remasked with `σ ≤ min{1, (1 − α)/α}`; the masked fraction `1 − α` is a fixed point, `(1 − α)(1 − u) + α σ = 1 − α`, the case `α_s = α_t` of Theorem 3.1 (derived).
+
+**What is not claimed.** Positions that change in the same step are drawn independently, as in section 3.4, and with remasking the number of changes per step does not vanish as the grid is refined: for a fixed `η`, `σ^max = (1 − α_s)/α_t` does not go to 0 with `t − s`, so a step remasks about `σ α_t L` of `L` positions however small it is (derived). No bound like condition 3 of section 3.4 is derived, and no exactness is claimed for correlated data. If the data factorise over positions and the prediction is the exact per-position marginal, the output follows the data exactly: each position's final token is its last draw from that marginal (derived).
+
+**The draws.** `remasking_step(log_probs, xt, unmask_prob, remask_prob, mask_token_id, *, free, generator, dtype)` makes the draws of `ancestral_step`, in the same order and amount: the candidate tokens, then one uniform `U` per position. A masked position is revealed when `U < u`; a decoded position that is free (not a prompt position) is remasked when `U < σ`. With `σ = 0` it is `ancestral_step` bit for bit, generator state included (tested for each `dtype`).
+
+**Differences from the publishers' released code**, which was read for cross-checking and not copied:
+
+- It uses `α_t = 1 − t` whatever the schedule's `ε`.
+- It decides a step's phase of the loop by the step's grid time `t`, and computes `α_s` with the formula of that phase. So the last step before the loop ends at an `α_s` slightly above `α_on`, and the last step of the loop ends at `α_on` although its `s` is past `t_off`. DLMKit evaluates `loop_alpha` at `s`.
+- In the loop it remasks with `η` itself, without the minimum with `σ^max`. This makes no difference for its setting, since `(1 − 0.9)/0.9 > 0.02`.
+- It draws one categorical per position over the `V` entries with the mask's probability set, instead of a token and one uniform. The distribution is the same (derived); the draws differ.
+
+**Functions** (`dlmkit.functional.masked`): `remask_probability(alpha_s, alpha_t, eta, schedule)`, `remasking_unmask_probability(alpha_s, alpha_t, sigma)`, `remasking_step(...)` and `loop_alpha(times, *, t_on, t_off, alpha_on, alpha_one)`.
+
 ## 8. Numerical caveats
 
 The following are the points to handle in the implementation.
@@ -728,6 +791,7 @@ All numbers were copied from the tables of the versions of section 1. The unit i
 | `unmask_probability`, `ancestral_step`, `MaskedAncestralSampler` | MDLM equations (8), (9), Ou equation (D.8) | Agrees (section 3.5). With predictions that put probability on the mask, the mask token can remain at the last step |
 | `subs_log_probs` | MDLM section 3.2.3 (zero masking, carry-over unmasking) | Agrees. It normalises in float32, so when the identity of section 6.5 is checked numerically, mind the error described in section 8 |
 | `LogLinearInterpolatingSchedule` | SEDD Appendix C.1 (with the typo read as corrected), MDLM equation (92) | Agrees |
+| `remask_probability`, `remasking_unmask_probability`, `remasking_step`, `loop_alpha` | ReMDM equations (6), (7), section 4.1, section 4.2 and Algorithms 1, 3 | Agrees (section 7.3), with DLMKit's convention `σ^max = 1` at `α_t = 0` and `loop_alpha` in the second form of the paper's loop. No sampler uses them yet |
 
 No code was found whose mathematical computation disagrees with the papers.
 
@@ -994,9 +1058,61 @@ assert abs((A - full) - (e * A - integral(0, e))) < 1e-12
 print(
     f"truncated average minus full integral: {A - full:.4f} ({(A - full) / full:.1%})"
 )
+
+# 8. The remasking posterior (section 7.3): exact rational checks of the
+# bound and of the kept marginal, the functions against them in float64,
+# and loop_alpha against Algorithm 3's rescaled time under the log-linear
+# schedule.
+from fractions import Fraction
+
+from dlmkit.functional.masked import (
+    loop_alpha,
+    remask_probability,
+    remasking_unmask_probability,
+)
+
+worst = 0.0
+grid = [Fraction(k, 20) for k in range(21)]
+for alpha_t in grid[:-1]:
+    for alpha_s in (a for a in grid if a >= alpha_t):
+        bound = (
+            Fraction(1) if alpha_t == 0 else min(Fraction(1), (1 - alpha_s) / alpha_t)
+        )
+        a_s = torch.tensor(float(alpha_s), dtype=f64)
+        a_t = torch.tensor(float(alpha_t), dtype=f64)
+        got_bound = remask_probability(a_s, a_t, 1.0, "rescaled").item()
+        worst = max(worst, abs(got_bound - float(bound)))
+        for k in range(5):
+            sigma = bound * Fraction(k, 4)
+            reveal = (alpha_s - (1 - sigma) * alpha_t) / (1 - alpha_t)
+            assert 0 <= reveal <= 1 and 0 <= sigma <= 1
+            assert (1 - alpha_t) * (1 - reveal) + alpha_t * sigma == 1 - alpha_s
+            # sigma as the functions compute it (a float of the exact bound
+            # may exceed the computed one by rounding, and is then refused).
+            got = remasking_unmask_probability(
+                a_s, a_t, torch.tensor(got_bound * k / 4, dtype=f64)
+            ).item()
+            worst = max(worst, abs(got - float(reveal)))
+print(
+    f"remasking posterior: exact identities hold; float64 functions within {worst:.1e}"
+)
+
+eps, t_on, t_off, alpha_on = 1e-3, 0.55, 0.05, 0.9
+tau = torch.linspace(1, 0, 2001, dtype=f64)
+u_on = (1 - alpha_on) / (1 - eps)  # the schedule time at which alpha = alpha_on
+u = torch.where(
+    tau > t_on,
+    1 - (1 - tau) * (1 - u_on) / (1 - t_on),
+    torch.where(tau < t_off, tau * u_on / t_off, torch.full_like(tau, u_on)),
+)
+algorithm_3 = LogLinearInterpolatingSchedule(eps=eps).alpha(u)
+ours = loop_alpha(tau, t_on=t_on, t_off=t_off, alpha_on=alpha_on, alpha_one=eps)
+print(
+    f"loop_alpha vs Algorithm 3's rescaled time: max abs diff {(ours - algorithm_3).abs().max():.1e}"
+)
 ```
 
-Output (CPU, torch 2.15.0, this repository's code; re-run on 6 December 2026 with the same output):
+Output (CPU, torch 2.15.0, this repository's code; re-run on 6 December 2026 with the same output; the last two lines, of check 8, added on 14 December 2026, when the earlier lines were again the same):
 
 ```text
 SUBS (float32 normalisation): max |DWDSE - MDLM| / MDLM = 5.64e-05 over 512 sequences
@@ -1007,4 +1123,6 @@ one reverse step, uniform, exact x0 posterior: mixture 1.1e-16, plug-in 0.166
 Tweedie step with the derived score equals the posterior mixture: ok
 D3PM absorbing schedule vs 1 - i/T: max abs diff 6.1e-16
 truncated average minus full integral: -2.3911 (-26.0%)
+remasking posterior: exact identities hold; float64 functions within 1.1e-15
+loop_alpha vs Algorithm 3's rescaled time: max abs diff 2.2e-16
 ```

@@ -7,7 +7,7 @@ and broadcast over the sequence dimension; :func:`mask_tokens` also takes a
 """
 
 import itertools
-from typing import Literal
+from typing import Literal, cast
 
 import torch
 from torch import Tensor
@@ -30,13 +30,18 @@ from dlmkit.functional._categorical import (
 
 __all__ = [
     "CONFIDENCE_RULES",
+    "REMASKING_SCHEDULES",
     "all_mask_conditioned_mask_probability",
     "ancestral_step",
     "argmax_unmask",
     "confidence_unmask_step",
+    "loop_alpha",
     "mask_tokens",
     "masked_nll",
     "mdlm_weight",
+    "remask_probability",
+    "remasking_step",
+    "remasking_unmask_probability",
     "reveal_counts",
     "subs_log_probs",
     "unmask_probability",
@@ -343,6 +348,259 @@ def _ancestral_draws(
         tokens[masked] = sample_exponential_race(rows, generator=generator)
     u = torch.rand(xt.shape, generator=generator, device=xt.device, dtype=dtype)
     return tokens, u
+
+
+REMASKING_SCHEDULES = ("max_capped", "rescaled")
+"""The remasking schedules of :func:`remask_probability` (ReMDM section 4.1)."""
+
+
+def remask_probability(
+    alpha_s: Tensor,
+    alpha_t: Tensor,
+    eta: float,
+    schedule: Literal["max_capped", "rescaled"],
+) -> Tensor:
+    """The probability ``sigma`` of remasking a decoded position in a step
+    from ``t`` to ``s < t`` of the remasking posterior (Wang et al., 2025,
+    "Remasking Discrete Diffusion Models with Inference-Time Scaling", v4;
+    ``docs/discrete-diffusion.md``, section 7.3).
+
+    The posterior is a valid distribution for ``0 <= sigma <= sigma_max``,
+    ``sigma_max = min(1, (1 - alpha_s) / alpha_t)`` (the paper's eq. 7),
+    taken as 1 where ``alpha_t = 0`` (there eq. 7 is undefined, and every
+    ``sigma`` in ``[0, 1]`` gives a valid distribution, as no position is
+    decoded under the process). The schedules (section 4.1):
+
+    - ``"max_capped"``: ``min(eta, (1 - alpha_s) / alpha_t)``, that is
+      ``min(eta, sigma_max)`` since ``eta <= 1``.
+    - ``"rescaled"``: ``eta * sigma_max``; ``eta = 1`` gives the bound
+      itself.
+
+    Both lie in ``[0, sigma_max]`` also after rounding (a minimum, or a
+    product by a factor in ``[0, 1]``, of a value does not exceed it).
+
+    ``alpha_s`` and ``alpha_t`` are tensors read by the time-shape rule
+    (``docs/concepts/attention-structure.md``, "The shape of a time"; the
+    same kind unless single, else ``ValueError``), and the result has the
+    normalised shape. The caller must ensure ``alpha_t <= alpha_s`` (that
+    ``s`` is the earlier time); it is not checked.
+
+    Args:
+        alpha_s: ``alpha`` at the next time ``s``.
+        alpha_t: ``alpha`` at the current time ``t``.
+        eta: ``eta_cap`` or ``eta_rescale``, a number in ``[0, 1]``.
+        schedule: ``"max_capped"`` or ``"rescaled"``.
+
+    Raises:
+        ValueError: If ``eta`` is not a number in ``[0, 1]`` or ``schedule``
+            is not one of the two names.
+    """
+    if schedule not in REMASKING_SCHEDULES:
+        raise ValueError(
+            f"schedule must be one of {REMASKING_SCHEDULES}, got {schedule!r}"
+        )
+    if not 0 <= float(eta) <= 1:
+        raise ValueError(f"eta must be in [0, 1], got {eta!r}")
+    read = read_elementwise(
+        {"alpha_s": alpha_s, "alpha_t": alpha_t}, function="remask_probability"
+    )
+    sigma_max = _max_remask_probability(
+        cast(Tensor, read["alpha_s"]), cast(Tensor, read["alpha_t"])
+    )
+    if schedule == "max_capped":
+        return sigma_max.clamp(max=float(eta))
+    return float(eta) * sigma_max
+
+
+def _max_remask_probability(alpha_s: Tensor, alpha_t: Tensor) -> Tensor:
+    """``min(1, (1 - alpha_s) / alpha_t)``, and 1 where ``alpha_t = 0``."""
+    alpha_s, alpha_t = torch.broadcast_tensors(alpha_s, alpha_t)
+    decoded = alpha_t > 0
+    # A safe denominator first, so that no 0/0 is formed where alpha_t = 0.
+    ratio = (1 - alpha_s) / torch.where(decoded, alpha_t, torch.ones_like(alpha_t))
+    return torch.where(decoded, ratio.clamp(max=1), torch.ones_like(ratio))
+
+
+def remasking_unmask_probability(
+    alpha_s: Tensor, alpha_t: Tensor, sigma: Tensor
+) -> Tensor:
+    """Probability that a masked position is revealed in a step from ``t`` to
+    ``s < t`` of the remasking posterior with remasking probability
+    ``sigma``.
+
+    Equals ``(alpha_s - (1 - sigma) alpha_t) / (1 - alpha_t)``, the
+    coefficient of ``x`` in the masked branch of the paper's eq. 6
+    (``docs/discrete-diffusion.md``, section 7.3). It is computed in that
+    order, so with ``sigma = 0`` it equals :func:`unmask_probability` bit
+    for bit. With a ``sigma`` in ``[0, sigma_max]`` it is a probability;
+    at ``sigma = sigma_max = (1 - alpha_s) / alpha_t <= 1`` it is 1. The
+    result is clamped to ``[0, 1]`` against rounding there (a value already
+    in the interval is returned as computed).
+
+    The three arguments are tensors read by the time-shape rule (as
+    :func:`remask_probability`). The caller must ensure ``alpha_t < 1`` and
+    ``alpha_t <= alpha_s``; they are not checked.
+
+    Raises:
+        ValueError: If ``sigma`` is outside ``[0, sigma_max]`` (the paper's
+            eq. 7) anywhere; it is refused, not clamped, since the posterior
+            is not a distribution there. ``sigma_max`` is computed here, as
+            :func:`remask_probability` computes it, in the arguments' dtype,
+            so a ``sigma`` from that function always passes, while a value
+            rounded from the exact bound may exceed it by rounding and be
+            refused.
+    """
+    read = read_elementwise(
+        {"alpha_s": alpha_s, "alpha_t": alpha_t, "sigma": sigma},
+        function="remasking_unmask_probability",
+    )
+    a_s, a_t, sig = (
+        cast(Tensor, read["alpha_s"]),
+        cast(Tensor, read["alpha_t"]),
+        cast(Tensor, read["sigma"]),
+    )
+    bound = _max_remask_probability(a_s, a_t)
+    if not bool(((sig >= 0) & (sig <= bound)).all()):
+        raise ValueError(
+            "sigma must be in [0, sigma_max], sigma_max = min(1, (1 - alpha_s) / "
+            f"alpha_t), got sigma {sig!r} with sigma_max {bound!r}"
+        )
+    return ((a_s - (1 - sig) * a_t) / (1 - a_t)).clamp(0, 1)
+
+
+def remasking_step(
+    log_probs: Tensor,
+    xt: Tensor,
+    unmask_prob: Tensor,
+    remask_prob: Tensor,
+    mask_token_id: int,
+    *,
+    free: Tensor | None = None,
+    generator: torch.Generator | None = None,
+    dtype: torch.dtype | None = None,
+) -> Tensor:
+    """One step of the remasking posterior from ``t`` to ``s < t``, with the
+    clean token replaced by the prediction (the paper's Algorithm 1;
+    ``docs/discrete-diffusion.md``, section 7.3).
+
+    A masked position is revealed with probability ``unmask_prob`` (see
+    :func:`remasking_unmask_probability`) and takes a token drawn from its
+    prediction. A free position that is not masked is remasked with
+    probability ``remask_prob`` and otherwise keeps its token: a decoded
+    token is never replaced by another one, and its prediction is not read.
+    A position that is not free never changes. No position is both revealed
+    and remasked in one step. Positions are treated independently.
+
+    The draws are those of :func:`ancestral_step`, in the same order and of
+    the same amount: the candidate tokens, then one uniform ``u`` per
+    position, which decides both a reveal (``u < unmask_prob``) and a
+    remasking (``u < remask_prob``). So with ``remask_prob`` 0 the result,
+    and the generator's state after it, are those of ``ancestral_step``
+    bit for bit, for each ``dtype``.
+
+    Args:
+        log_probs: Predicted log-probabilities over clean tokens, ``[B, L, V]``.
+        xt: Tokens at time ``t``, ``[B, L]``.
+        unmask_prob: Probability of revealing a masked position, a tensor,
+            ``[B]`` (one per row) or a single value.
+        remask_prob: Probability of remasking a decoded free position, a
+            tensor, ``[B]`` or a single value.
+        mask_token_id: Id of the mask token.
+        free: ``[B, L]`` bool, the positions that may be remasked; ``None``
+            for all. Fixed positions (a prompt) must be excluded here, since
+            they are not masked and would otherwise be remasked.
+        generator: Random number generator.
+        dtype: ``None``, ``torch.float32`` or ``torch.float64``: the dtype
+            of the draws, as for :func:`ancestral_step`.
+
+    Returns:
+        Tokens at time ``s``, ``[B, L]``.
+
+    Raises:
+        TypeError: If a probability is not a tensor.
+        ValueError: As :func:`ancestral_step` (the dtype, the predictions at
+            masked positions), or if a probability is not one value per row
+            or a single value.
+    """
+    _, read = read_times(
+        {"unmask_prob": unmask_prob, "remask_prob": remask_prob},
+        *layout_of(xt),
+        accept=PER_ROW_KINDS,
+        function="remasking_step",
+    )
+    unmask_prob, remask_prob = read["unmask_prob"], read["remask_prob"]
+    tokens, u = _ancestral_draws(
+        log_probs, xt, mask_token_id, generator, dtype, "remasking_step"
+    )
+    if dtype is not None:
+        unmask_prob, remask_prob = unmask_prob.to(dtype), remask_prob.to(dtype)
+    masked = xt == mask_token_id
+    decoded = ~masked if free is None else ~masked & free
+    unmask = masked & (u < unmask_prob.unsqueeze(-1))
+    remask = decoded & (u < remask_prob.unsqueeze(-1))
+    out = torch.where(unmask, tokens, xt)
+    return out.masked_fill(remask, mask_token_id)
+
+
+def loop_alpha(
+    times: Tensor,
+    *,
+    t_on: float,
+    t_off: float,
+    alpha_on: float,
+    alpha_one: float,
+) -> Tensor:
+    """``alpha`` at grid times under the loop strategy of the remasking
+    posterior (the paper's section 4.2 and Algorithm 3;
+    ``docs/discrete-diffusion.md``, section 7.3).
+
+    The piecewise-linear function of the grid time ``tau`` through ``(1,
+    alpha_one)``, ``(t_on, alpha_on)``, ``(t_off, alpha_on)`` and ``(0, 1)``:
+
+    - ``tau > t_on`` (before the loop): ``alpha_on + (alpha_one - alpha_on)
+      (tau - t_on) / (1 - t_on)``;
+    - ``t_off <= tau <= t_on`` (the loop): ``alpha_on``, held constant;
+    - ``tau < t_off`` (after the loop): ``1 - (1 - alpha_on) tau / t_off``.
+
+    It is continuous, non-increasing in ``tau``, ``alpha_one`` at ``tau = 1``
+    and 1 at ``tau = 0``. ``alpha_one`` is the schedule's ``alpha(1)`` (the
+    all-mask end; ``eps`` for ``LogLinearInterpolatingSchedule(eps)``).
+    Under a log-linear schedule, ``alpha`` is linear in its time, so this is
+    the paper's Algorithm 3: the schedule's time rescaled linearly before
+    and after the loop, and held during it, with ``1 - t_on`` and ``t_on -
+    t_off`` the fractions of the grid spent before and in the loop (the
+    paper's ``n_phase1 / T`` and ``n_phase2 / T``) and the loop level given
+    as ``alpha_on``.
+
+    Args:
+        times: Grid times in ``[0, 1]``, any shape.
+        t_on: Grid time at which the loop starts, ``t_off < t_on < 1``.
+        t_off: Grid time at which the loop ends, ``0 < t_off``.
+        alpha_on: ``alpha`` held during the loop, ``alpha_one < alpha_on <
+            1``.
+        alpha_one: ``alpha`` at ``tau = 1``, in ``[0, alpha_on)``.
+
+    Returns:
+        ``alpha``, of the shape and dtype of ``times``.
+
+    Raises:
+        ValueError: If the settings break the ranges above.
+    """
+    if not 0 < t_off < t_on < 1:
+        raise ValueError(
+            f"need 0 < t_off < t_on < 1, got t_on={t_on!r}, t_off={t_off!r}"
+        )
+    if not 0 < alpha_on < 1:
+        raise ValueError(f"alpha_on must be in (0, 1), got {alpha_on!r}")
+    if not 0 <= alpha_one < alpha_on:
+        raise ValueError(
+            f"alpha_one must be in [0, alpha_on), got alpha_one={alpha_one!r} with "
+            f"alpha_on={alpha_on!r}"
+        )
+    before = alpha_on + (alpha_one - alpha_on) * (times - t_on) / (1 - t_on)
+    after = 1 - (1 - alpha_on) * times / t_off
+    held = torch.full_like(times, alpha_on)
+    return torch.where(times > t_on, before, torch.where(times < t_off, after, held))
 
 
 def argmax_unmask(log_probs: Tensor, xt: Tensor, mask_token_id: int) -> Tensor:
