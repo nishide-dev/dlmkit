@@ -165,7 +165,7 @@ Fixed before any run:
   - **failed**: the dataset could not be loaded or its run raised, in the pilot or in the registered run, and it has no valid result at the judgement; or its stored evidence does not match the registration (the reason "evidence does not match the registration"); reported with the error classes and no values.
 - No overall verdict and no pooled score. The only summary permitted has the form "Of n evaluated datasets, a are consistent, b inconclusive, c not reproduced and e without a verdict; f failed and m were not evaluated", where the evaluated datasets are those with one of the first four statuses.
 - MDLM's Table 3 row is shown beside it, with its distance and without a category; the rows of MDLM's public-code variant may be evaluated beside it descriptively (the tooling does not evaluate them: it would double the GPU time).
-- "Consistent" means numerical agreement under this protocol. It does not show that the same quantity, rows, code or weights produced the published number.
+- "Consistent" means numerical agreement under this protocol. It does not show that the same quantity, rows, code or weights produced the published number. The verdict depends on the run's tooling having written the per-row values it computed; the judge recomputes everything else from them.
 
 ## LM1B
 
