@@ -143,8 +143,13 @@ Planned directions:
   primary runs (11 single-row runs of 8B Instruct in bfloat16 on one GPU
   model) were not accepted: `countdown-card-256` in both forms and
   `countdown-count-256` uncached, each with a decision that differs under
-  teacher forcing at a top-k order respect outside the near-tie bounds; the
-  cause has not been investigated. Tokens were equal in 10 cached and 9
+  teacher forcing at a top-k order respect outside the near-tie bounds. An
+  investigation after the verdict, which leaves it unchanged, attributes the
+  failure, for the replayed calls, to bfloat16 rounding of equivalent
+  computations: different attention kernels in the cached form, a
+  differently shaped computation in the uncached form
+  ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
+  Tokens were equal in 10 cached and 9
   uncached of its 11 runs, and no teacher-forced or paired call's logits were
   bit for bit equal. Two fixed CPU sets, each of 16 single-row runs of the 8B
   Instruct checkpoint on CPU in float32. First set: fail. Tokens and corrected
