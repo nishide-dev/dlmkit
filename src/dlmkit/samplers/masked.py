@@ -156,13 +156,16 @@ class MaskedAncestralSampler(Sampler):
       they are. The extra call is made even when nothing is left masked.
       ``nfe == num_steps + 1``. It needs ``t_end > 0``.
 
-    With exact predictions and ``"reveal"``, the output distribution is exact
-    when the target factorizes over positions. Otherwise its only error comes
-    from positions revealed in the same step, which are drawn independently;
-    the total variation distance is at most the probability that some step
-    reveals two or more positions, which vanishes as the number of steps
-    grows. ``"argmax"`` replaces the draw at the positions left by the grid
-    with the mode, which is not a draw from the model's distribution.
+    Without nucleus filtering (``top_p`` unset or 1), with exact predictions
+    and ``"reveal"``, the output distribution is exact when the target
+    factorizes over positions. Otherwise its only error comes from positions
+    revealed in the same step, which are drawn independently; the total
+    variation distance is at most the probability that some step reveals two
+    or more positions, which vanishes as the number of steps grows. With
+    ``top_p`` below 1 neither statement holds: the draws come from the
+    nucleus, not from the prediction. ``"argmax"`` replaces the draw at the
+    positions left by the grid with the mode, which is not a draw from the
+    model's distribution.
 
     The grid may start below ``t = 1``, and the start then means: the state
     at the first time is all masks. Every position is masked independently of
@@ -196,10 +199,14 @@ class MaskedAncestralSampler(Sampler):
     prediction's dtype for ``None``), the order of tied tokens is that of
     ``torch.sort``, and a token of probability zero, the mask token under
     SUBS among them, is never drawn. The ``"argmax"`` call is not filtered:
-    its mode is in every nucleus, but among tied modes the argmax takes the
-    lowest id whatever the nucleus keeps. With ``top_p`` below 1 the output
-    no longer follows the model's distribution, on purpose. With ``None`` or
-    1 nothing is filtered and the draws are those without the option.
+    it takes the argmax of the unfiltered prediction over the tokens other
+    than the mask (:func:`~dlmkit.functional.masked.argmax_unmask`). When the
+    prediction gives the mask probability zero, that token is a mode and so
+    in every nucleus, except that among tied modes it is the lowest id, which
+    the nucleus may leave out; when the mask is more probable, it may be a
+    token outside the nucleus. With ``top_p`` below 1 the output no longer
+    follows the model's distribution, on purpose. With ``None`` or 1 nothing
+    is filtered and the draws are those without the option.
 
     ``sampling_dtype``: with ``None`` (the default) the tokens are drawn with
     ``torch.multinomial`` on the probabilities in float32 and the reveals
@@ -217,8 +224,9 @@ class MaskedAncestralSampler(Sampler):
             it does not enter the computation); the first is the time of the
             all-mask start.
         top_p: Nucleus filtering, in ``(0, 1]``; ``None`` or 1 for none. Kept
-            as a float, and written to the sampler's configuration only when
-            set.
+            as a float. The sampler's configuration leaves it out when it is
+            ``None`` and holds it otherwise, ``1.0`` included (which filters
+            nothing, as ``None``).
         sampling_dtype: ``None``, ``"float32"`` or ``"float64"``; kept as the
             name.
         final_step: ``"reveal"`` or ``"argmax"``.
@@ -320,7 +328,8 @@ class MaskedAncestralScheduler(BoundScheduler):
     last with ``"reveal"``, all with ``"argmax"`` (the last call is the
     argmax). ``set_timesteps(n)`` replaces the number of steps of a
     ``LinearTimeGrid``. ``step`` takes ``log_probs`` and counts its calls:
-    the ``k``-th call after ``set_timesteps`` is step ``k``.
+    the ``k``-th call after ``set_timesteps`` is step ``k``. It filters the
+    prediction by the sampler's ``top_p`` as the loop does.
     """
 
     prediction = "log_probs"
