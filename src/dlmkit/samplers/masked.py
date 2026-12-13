@@ -28,8 +28,10 @@ from dlmkit.samplers._options import (
     check_time_grid,
     grid_times,
     grid_with_steps,
+    nucleus,
     sampling_dtype,
     sampling_dtype_option,
+    top_p_option,
 )
 from dlmkit.samplers.base import (
     Canvas,
@@ -107,6 +109,17 @@ def _ancestral_times(
     return times, alphas
 
 
+def _filtered(
+    log_probs: Tensor, top_p: float | None, dtype: torch.dtype | None
+) -> Tensor:
+    """The prediction of a grid step, restricted to its nucleus when ``top_p``
+    is below 1 (in ``dtype``, or the prediction's own dtype for ``None``);
+    unchanged otherwise."""
+    if top_p is None or top_p == 1:
+        return log_probs
+    return nucleus(log_probs if dtype is None else log_probs.to(dtype), top_p)
+
+
 def _ancestral_unmask_probability(
     alphas: Tensor, i: int, num_steps: int, reveal_all: bool, like: Tensor
 ) -> Tensor:
@@ -167,6 +180,27 @@ class MaskedAncestralSampler(Sampler):
     check it. A prediction that does is drawn as given: a position that draws
     the mask stays masked (``docs/discrete-diffusion.md``, 3.5).
 
+    ``top_p`` (``None`` or 1, the default: none) restricts the draws of the
+    grid steps to the nucleus of each prediction, renormalised: the tokens
+    are ordered by decreasing probability, and a token is kept when the
+    probability of the tokens before it is at most ``top_p`` (the first is
+    always kept; :func:`dlmkit.functional.remasking.top_p_filter`, the rule of
+    ``BlockDiffusionSampler``). So the nucleus is the smallest set of
+    leading tokens whose probability reaches ``top_p``; when that set's
+    probability is exactly ``top_p``, the next token is kept too. The
+    released code of ReMDM (Wang et al., 2025), in its masked-diffusion
+    samplers, keeps instead the tokens whose cumulative probability
+    including their own is at most ``top_p`` (at least one), a set that
+    leaves out the token whose cumulative probability first exceeds
+    ``top_p``. The filter is computed in ``sampling_dtype`` (in the
+    prediction's dtype for ``None``), the order of tied tokens is that of
+    ``torch.sort``, and a token of probability zero, the mask token under
+    SUBS among them, is never drawn. The ``"argmax"`` call is not filtered:
+    its mode is in every nucleus, but among tied modes the argmax takes the
+    lowest id whatever the nucleus keeps. With ``top_p`` below 1 the output
+    no longer follows the model's distribution, on purpose. With ``None`` or
+    1 nothing is filtered and the draws are those without the option.
+
     ``sampling_dtype``: with ``None`` (the default) the tokens are drawn with
     ``torch.multinomial`` on the probabilities in float32 and the reveals
     with float32 uniforms. With ``"float32"`` or ``"float64"`` (or the torch
@@ -182,6 +216,9 @@ class MaskedAncestralSampler(Sampler):
             ``(0, 1]``, except that the last may be ``0`` (with ``"reveal"``
             it does not enter the computation); the first is the time of the
             all-mask start.
+        top_p: Nucleus filtering, in ``(0, 1]``; ``None`` or 1 for none. Kept
+            as a float, and written to the sampler's configuration only when
+            set.
         sampling_dtype: ``None``, ``"float32"`` or ``"float64"``; kept as the
             name.
         final_step: ``"reveal"`` or ``"argmax"``.
@@ -191,7 +228,8 @@ class MaskedAncestralSampler(Sampler):
         ValueError: If its times break the rules above (checked here on the
             CPU, and again on the sampling device when sampling starts),
             ``final_step`` is ``"argmax"`` and the last time is not above 0,
-            or an option is not one of the values above; when sampling
+            ``top_p`` is outside ``(0, 1]``, or an option is not one of the
+            values above; when sampling
             starts, if the model's schedule has ``alpha = 1`` at the first
             time.
     """
@@ -200,15 +238,19 @@ class MaskedAncestralSampler(Sampler):
     requires_prediction = ("log_probs",)
     supports_prompt = True
     supports_padding = True
+    # Saved configurations keep their form: top_p is written only when set.
+    _config_omitted_defaults = ("top_p",)
 
     def __init__(
         self,
         time_grid: TimeGrid,
         *,
+        top_p: float | None = None,
         sampling_dtype: str | torch.dtype | None = None,
         final_step: Literal["reveal", "argmax"] = "reveal",
     ) -> None:
         self.time_grid = check_time_grid(time_grid)
+        self.top_p = top_p_option(top_p)
         self.sampling_dtype = sampling_dtype_option(sampling_dtype)
         if final_step not in ("reveal", "argmax"):
             raise ValueError(
@@ -247,7 +289,7 @@ class MaskedAncestralSampler(Sampler):
                 alphas, i, num_steps, reveal_all, x
             )
             x = ancestral_step(
-                log_probs,
+                _filtered(log_probs, self.top_p, dtype),
                 x,
                 unmask_prob,
                 process.mask_token_id,
@@ -288,6 +330,7 @@ class MaskedAncestralScheduler(BoundScheduler):
     def __init__(self, sampler: MaskedAncestralSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
         self.time_grid = sampler.time_grid
+        self.top_p = sampler.top_p
         self.dtype = sampler.sampling_dtype
         self.final_step = sampler.final_step
         self._alphas = torch.empty(0)
@@ -329,7 +372,7 @@ class MaskedAncestralScheduler(BoundScheduler):
             self._alphas, i, self._num_steps, self.final_step == "reveal", sample
         )
         x = ancestral_step(
-            model_output,
+            _filtered(model_output, self.top_p, dtype),
             sample,
             unmask_prob,
             self.mask_token_id,

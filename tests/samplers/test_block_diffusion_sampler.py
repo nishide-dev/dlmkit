@@ -332,9 +332,10 @@ def test_the_nucleus_keeps_only_the_most_probable_tokens() -> None:
 # --- One block is the whole-canvas ancestral sampler ----------------------------------
 
 
+@pytest.mark.parametrize("top_p", [None, 0.7])
 @pytest.mark.parametrize("prompt", [False, True])
 def test_one_block_ancestral_is_the_masked_ancestral_sampler_bit_for_bit(
-    prompt: bool,
+    prompt: bool, top_p: float | None
 ) -> None:
     # An MDLM model: with one block covering the canvas the structure allows
     # every position, so the block sampler may run on it.
@@ -349,10 +350,10 @@ def test_one_block_ancestral_is_the_masked_ancestral_sampler_bit_for_bit(
         if prompt
         else {"batch_size": 3, "seq_len": 8}
     )
-    block = BlockDiffusionSampler(8, reveal="ancestral", time_grid=grid).sample(
-        model, generator=torch.Generator().manual_seed(11), **options
-    )
-    whole = MaskedAncestralSampler(grid, sampling_dtype="float64").sample(
+    block = BlockDiffusionSampler(
+        8, reveal="ancestral", time_grid=grid, top_p=top_p
+    ).sample(model, generator=torch.Generator().manual_seed(11), **options)
+    whole = MaskedAncestralSampler(grid, top_p=top_p, sampling_dtype="float64").sample(
         model, generator=torch.Generator().manual_seed(11), **options
     )
     assert torch.equal(block.tokens, whole.tokens)
