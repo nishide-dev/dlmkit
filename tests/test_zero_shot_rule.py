@@ -39,7 +39,7 @@ def test_the_constants_are_the_documented_rule(rule: ModuleType) -> None:
         "consistent": 0.02,
         "inconclusive": 0.05,
         "tolerance": 1e-9,
-        "seed_constant": 20261214,
+        "seed_constant": 20261400,
         "registered_seed_offset": 100,
         "pilot_seed_offset": 1000,
         "pilot_seed_stride": 10,
@@ -486,7 +486,7 @@ FIRST_CONSTANT = 20261213
 
 
 def test_the_seeds_follow_the_constant(rule: ModuleType) -> None:
-    constant = 20261214
+    constant = 20261400
     assert [rule.registered_seed(n) for n in ORDER] == [
         constant + 100 + j for j in range(7)
     ]
@@ -496,20 +496,32 @@ def test_the_seeds_follow_the_constant(rule: ModuleType) -> None:
     assert rule.warmup_seed() == constant + 999
 
 
-def test_every_seed_is_distinct_and_none_was_drawn_by_the_first_pilot(
+SUPERSEDED = SCRIPT.parent / "registered" / "superseded"
+
+
+def _superseded_seeds(name: str) -> set[int]:
+    record = json.loads((SUPERSEDED / name).read_text())
+    return {e["seed"] for e in record["datasets"].values() if "seed" in e}
+
+
+def test_every_seed_is_distinct_and_none_is_a_seed_of_the_first_pilot(
     rule: ModuleType,
 ) -> None:
     pilot = [rule.pilot_seed(n, k) for n in ORDER for k in (1, 2, 4, 8)]
     registered = [rule.registered_seed(n) for n in ORDER]
     seeds = [*pilot, *registered, rule.warmup_seed()]
     assert len(set(seeds)) == len(seeds) == 36
-    first_pilot = {FIRST_CONSTANT + j for j in range(7)}
-    first_registered = {FIRST_CONSTANT + 100 + j for j in range(7)}
-    assert not set(seeds) & first_pilot
-    # The new pilot uses no seed of the first registration either. The new
-    # registered seeds (C + 100 + j) are those of the first registration
-    # shifted by one dataset; no evaluation was ever made with the latter.
-    assert not {*pilot, rule.warmup_seed()} & first_registered
+    # The seeds the first pilot evaluated with and those its registration
+    # assigned, as committed.
+    first_pilot = _superseded_seeds("pilot.json")
+    first_registered = _superseded_seeds("registration.json")
+    assert len(first_pilot) == len(first_registered) == 6
+    assert not set(seeds) & (first_pilot | first_registered)
+    # Also every seed the earlier rule defined, PTB's included.
+    defined = {FIRST_CONSTANT + j for j in range(7)}
+    defined |= {FIRST_CONSTANT + 100 + j for j in range(7)}
+    assert first_pilot | first_registered <= defined
+    assert not set(seeds) & defined
 
 
 def test_a_pilot_seed_needs_a_pilot_k(rule: ModuleType) -> None:
