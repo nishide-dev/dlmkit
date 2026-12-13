@@ -1,0 +1,87 @@
+{
+  "rows": {
+    "variant": "bd3lms",
+    "descriptive_variant": "mdlm",
+    "sequence_length": 1024,
+    "eos_token_id": 50256,
+    "tokenizer": "openai-community/gpt2",
+    "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e"
+  },
+  "datasets": {
+    "ptb": {
+      "repository": "ptb-text-only/ptb_text_only",
+      "revision": "6407078f2e6eef147f4a2f2a81ef599f24fc5dfb",
+      "revision_note": "the Hub's parquet conversion (refs/convert/parquet) of the repository, whose default branch is a loading script",
+      "split": "validation",
+      "options": {"data_dir": "penn_treebank"},
+      "column": "sentence",
+      "rows": 3370,
+      "detokenizer": "ptb",
+      "opt_in": true,
+      "opt_in_note": "LDC material offered for research purposes only (the dataset card); read only when enabled explicitly"
+    },
+    "wikitext": {
+      "repository": "Salesforce/wikitext",
+      "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+      "split": "validation",
+      "options": {"name": "wikitext-103-raw-v1"},
+      "column": "text",
+      "rows": 3760,
+      "detokenizer": "wikitext",
+      "opt_in": false
+    },
+    "lm1b": {
+      "repository": "billion-word-benchmark/lm1b",
+      "revision": "8d52bfd3cc2819fc1166dbb8144c328e2690de3e",
+      "revision_note": "the Hub's parquet conversion (refs/convert/parquet) of the repository, whose default branch is a loading script",
+      "split": "test",
+      "options": {"data_dir": "plain_text"},
+      "column": "text",
+      "rows": 306688,
+      "detokenizer": "lm1b",
+      "opt_in": false
+    },
+    "lambada": {
+      "repository": "EleutherAI/lambada_openai",
+      "revision": "900124bf3b8235c6daf21033af9948b3f07346c4",
+      "split": "test",
+      "options": {"name": "default"},
+      "column": "text",
+      "rows": 5153,
+      "detokenizer": "lambada",
+      "opt_in": false
+    },
+    "ag_news": {
+      "repository": "fancyzhx/ag_news",
+      "revision": "eb185aade064a813bc0b7f42de02595523103ca4",
+      "split": "test",
+      "options": {},
+      "column": "text",
+      "rows": 7600,
+      "detokenizer": null,
+      "opt_in": false
+    },
+    "pubmed": {
+      "repository": "armanc/scientific_papers",
+      "revision": "7f5bfeb7a71b609db0e95221fde3a149a227dd11",
+      "revision_note": "the Hub's parquet conversion (refs/convert/parquet) of the repository, whose default branch is a loading script",
+      "split": "validation",
+      "options": {"data_dir": "pubmed"},
+      "column": "article",
+      "rows": 6633,
+      "detokenizer": "scientific_papers",
+      "opt_in": false
+    },
+    "arxiv": {
+      "repository": "armanc/scientific_papers",
+      "revision": "7f5bfeb7a71b609db0e95221fde3a149a227dd11",
+      "revision_note": "the Hub's parquet conversion (refs/convert/parquet); it names the full validation split partial-validation",
+      "split": "validation",
+      "options": {"data_files": {"validation": "arxiv/partial-validation/*.parquet"}},
+      "column": "article",
+      "rows": 6436,
+      "detokenizer": "scientific_papers",
+      "opt_in": false
+    }
+  }
+}
