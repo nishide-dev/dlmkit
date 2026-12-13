@@ -101,10 +101,6 @@ class StepScheduler(Protocol):
       output's ``num_masked`` (LLaDA, Dream).
     - ``fixed_by_position = True``: the scheduler never writes a fixed
       position, so padding may hold the mask token.
-    - ``edits_decoded_positions = True``: a step may change a position that
-      was not a mask (``ReMDMScheduler`` remasks decoded tokens). The
-      generic loop needs nothing from it; the Diffusers bridge refuses such
-      a step form.
     - ``model_state(sample, timestep, *, generator=None)``: the state the
       model is called on before the step; by default ``sample`` at
       ``timestep``. A scheduler whose model time depends on the state
@@ -160,6 +156,14 @@ class StepScheduler(Protocol):
       else, and must not draw random numbers. Among the built-in step forms,
       ``BlockDiffusionScheduler`` has the rule when its sampler has
       ``eos_token_id``.
+
+    Optional, not read by :class:`StepSampler` (read by the Diffusers bridge,
+    :class:`~dlmkit.integrations.diffusers.DLMKitScheduler`):
+
+    - ``edits_decoded_positions = True``: a step may change a position that
+      was not a mask (``ReMDMScheduler`` with ``eta`` above 0 remasks decoded
+      tokens). The bridge refuses such a step form when it is built, since
+      its pipeline cannot tell an edit from a reveal.
 
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which
