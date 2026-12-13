@@ -226,16 +226,30 @@ def test_the_pilot_record_and_registration_hold_no_timing(
 ) -> None:
     root = _repository(run, tmp_path)
     pilot_out = root / "outputs" / "zero_shot" / "pilot"
+
+    def keys(value: Any) -> set[str]:
+        if isinstance(value, dict):
+            return set(value) | {k for v in value.values() for k in keys(v)}
+        if isinstance(value, list):
+            return {k for v in value for k in keys(v)}
+        return set()
+
     for name in ("pilot.json", "registration.json"):
         record = json.loads((pilot_out / name).read_text())
-        assert all("second" not in key for key in record)
-        for entry in record["datasets"].values():
-            assert all("second" not in key for key in entry)
+        # The rule's constants (the budget in seconds among them) are
+        # configuration, not timing.
+        found = keys({k: v for k, v in record.items() if k != "rule"})
+        assert not {k for k in found if "second" in k or "throughput" in k}
+        assert not {k for k in found if "clock" in k or "elapsed" in k}
     timing = json.loads((pilot_out / "timing.json").read_text())
-    assert timing["seconds_per_row_evaluation"] > 0
+    per_evaluation = timing["seconds_per_row_evaluation"]
+    assert set(per_evaluation) == set(ORDER[1:])
+    assert all(value > 0 for value in per_evaluation.values())
     pilot = json.loads((pilot_out / "pilot.json").read_text())
     assert pilot["datasets"]["lm1b"]["k_cap"] >= 1
     assert pilot["datasets"]["ptb"]["status"] == "not evaluated"
+    evaluations = pilot["datasets"]["lm1b"]["evaluations"]
+    assert [e["num_time_samples"] for e in evaluations] == [1, 2, 4, 8]
 
 
 @needs_git
@@ -290,6 +304,14 @@ def test_a_dirty_tree_is_refused(
             num_time_samples=r["datasets"]["lm1b"]["num_time_samples"] % 128 + 1
         ),
         lambda r: r["datasets"]["lm1b"].update(seed=1),
+        lambda r: r["datasets"]["lm1b"]["sigma2"].update(
+            {"8": r["datasets"]["lm1b"]["sigma2"]["8"] / 4}
+        ),
+        lambda r: r["datasets"]["lm1b"]["sigma2"].update({"1": 1e-12}),
+        lambda r: r["datasets"]["lm1b"].update(
+            k_cap=r["datasets"]["lm1b"]["k_cap"] // 2
+        ),
+        lambda r: r["datasets"]["lm1b"].update(k_needed=1),
         lambda r: r.update(batch_size=64),
         lambda r: r.update(precision="bf16"),
         lambda r: r["rule"].update(gate=0.5),
@@ -306,6 +328,72 @@ def test_an_edited_registration_is_refused(
     path.write_text(json.dumps(registration))
     _git(root, "commit", "-q", "-am", "edit")
     with pytest.raises(run.RegistrationError, match="recomputed"):
+        run.check_registration(root)
+
+
+def test_the_superseded_pilot_record_and_registration_are_kept() -> None:
+    directory = REPOSITORY / "experiments" / "zero_shot" / "registered" / "superseded"
+    pilot = json.loads((directory / "pilot.json").read_text())
+    registration = json.loads((directory / "registration.json").read_text())
+    # The pilot of the earlier sizing procedure: K = 1, its own seed constant.
+    assert registration["rule"]["seed_constant"] == 20261213
+    assert registration["rule"]["pilot_num_time_samples"] == 1
+    assert pilot["code_digest"] == registration["code_digest"]
+    pilot_sha256 = hashlib.sha256((directory / "pilot.json").read_bytes()).hexdigest()
+    assert pilot_sha256 == registration["pilot_sha256"]
+
+
+def _superseded(run: ModuleType, root: Path) -> None:
+    source = REPOSITORY / run.REGISTERED_DIRECTORY / "superseded"
+    target = root / run.REGISTERED_DIRECTORY / "superseded"
+    target.mkdir(parents=True)
+    for name in ("pilot.json", "registration.json"):
+        shutil.copy(source / name, target / name)
+    _git(root, "add", str(target))
+    _git(root, "commit", "-q", "-m", "superseded")
+
+
+@needs_git
+def test_the_superseded_files_are_not_read_as_the_registration(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path, register=False)
+    before = run.code_digest(root)
+    _superseded(run, root)
+    assert run.code_digest(root) == before
+    with pytest.raises(run.RegistrationError, match="no registration"):
+        run.check_registration(root)
+
+
+@needs_git
+def test_the_superseded_files_beside_a_registration_change_nothing(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    registration, digest, _ = run.check_registration(root)
+    _superseded(run, root)
+    assert run.check_registration(root)[:2] == (registration, digest)
+
+
+@needs_git
+def test_a_pilot_record_with_a_wrong_pilot_seed_is_refused(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    registered = root / run.REGISTERED_DIRECTORY
+    pilot = json.loads((registered / "pilot.json").read_text())
+    evaluation = pilot["datasets"]["lm1b"]["evaluations"][1]
+    assert evaluation["num_time_samples"] == 2
+    evaluation["seed"] = 1
+    content = (json.dumps(pilot, indent=1) + "\n").encode()
+    (registered / "pilot.json").write_bytes(content)
+    # The registration as recomputed from the changed record when the seeds
+    # are not checked: the seeds enter it only through the record's digest.
+    registration = json.loads((registered / "registration.json").read_text())
+    registration["pilot_sha256"] = hashlib.sha256(content).hexdigest()
+    (registered / "registration.json").write_text(json.dumps(registration, indent=1))
+    _git(root, "commit", "-q", "-am", "another pilot seed")
+    with pytest.raises(ValueError, match=r"lm1b.*K = 2.*seed"):
         run.check_registration(root)
 
 
@@ -521,7 +609,7 @@ def test_a_record_for_no_dataset_is_refused(run: ModuleType, tmp_path: Path) -> 
 # The pilot.
 
 
-def test_the_pilot_evaluates_the_first_rows_with_k_one(run: ModuleType) -> None:
+def test_the_pilot_evaluates_the_first_rows_at_each_pilot_k(run: ModuleType) -> None:
     def build(name: str) -> dict[str, Any]:
         if name == "arxiv":
             raise OSError("no file")
@@ -534,13 +622,157 @@ def test_the_pilot_evaluates_the_first_rows_with_k_one(run: ModuleType) -> None:
     assert datasets["arxiv"]["status"] == "failed"
     assert datasets["arxiv"]["error"] == "OSError"
     lm1b = datasets["lm1b"]
-    assert lm1b["seed"] == run.rule.pilot_seed("lm1b")
-    assert (lm1b["num_time_samples"], lm1b["num_replicates"]) == (1, 2)
-    assert lm1b["pilot_rows"] == 5 and lm1b["row_evaluations"] == 10
-    expected = _evaluate(
-        run, _rows(), num_time_samples=1, seed=run.rule.pilot_seed("lm1b")
+    assert lm1b["num_replicates"] == 2
+    # 5 rows, R = 2, K = 1 + 2 + 4 + 8.
+    assert lm1b["pilot_rows"] == 5 and lm1b["row_evaluations"] == 5 * 2 * 15
+    assert [e["num_time_samples"] for e in lm1b["evaluations"]] == [1, 2, 4, 8]
+    for evaluation in lm1b["evaluations"]:
+        k = evaluation["num_time_samples"]
+        assert evaluation["seed"] == run.rule.pilot_seed("lm1b", k)
+        expected = _evaluate(
+            run, _rows(), num_time_samples=k, seed=run.rule.pilot_seed("lm1b", k)
+        )
+        assert evaluation["values"] == expected
+
+
+class _Logged:
+    """The tiny model, logging each prediction."""
+
+    def __init__(self, log: list[str]) -> None:
+        self.inner = _tiny()
+        self.log = log
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def predict(self, state: Any) -> Any:
+        self.log.append("predict")
+        return self.inner.predict(state)
+
+
+def test_the_warm_up_is_not_timed(run: ModuleType) -> None:
+    log: list[str] = []
+    ticks = iter(range(10_000))
+
+    def clock() -> float:
+        log.append("clock")
+        return float(next(ticks))
+
+    datasets = run.pilot_datasets(
+        _Logged(log),
+        _build,
+        enable_ptb=False,
+        batch_size=2,
+        precision="fp32",
+        device=CPU,
+        clock=clock,
     )
-    assert lm1b["values"] == expected
+    # One untimed batch at K = 1 with R = 2 before the clock is first read.
+    first = log.index("clock")
+    assert log[:first] == ["predict"] * 2
+    # Then four timed evaluations per dataset, each read once before and
+    # once after its draws (one tick apart), and no other warm-up: 3 batches
+    # of K R predictions per evaluation.
+    assert log.count("clock") == 6 * 4 * 2
+    assert log.count("predict") == 2 + 6 * 3 * 2 * 15
+    for name in ORDER[1:]:
+        assert datasets[name]["seconds"] == 4.0
+
+
+def test_the_warm_up_precedes_the_first_timed_row_after_an_empty_dataset(
+    run: ModuleType,
+) -> None:
+    log: list[str] = []
+    ticks = iter(range(10_000))
+
+    def clock() -> float:
+        log.append("clock")
+        return float(next(ticks))
+
+    def build(name: str) -> dict[str, Any]:
+        if name == "wikitext":
+            return {**_rows(count=0), "counts": {"rows": 0}}
+        return _build(name)
+
+    datasets = run.pilot_datasets(
+        _Logged(log),
+        build,
+        enable_ptb=False,
+        batch_size=2,
+        precision="fp32",
+        device=CPU,
+        clock=clock,
+    )
+    # The empty dataset's four evaluations read the clock but evaluate no
+    # row; the untimed batch (2 predictions) comes before the first timed
+    # evaluation of a row.
+    first = log.index("predict")
+    assert log[:first] == ["clock"] * 8
+    assert log[first : first + 3] == ["predict", "predict", "clock"]
+    assert all(e["values"] == [] for e in datasets["wikitext"]["evaluations"])
+    assert log.count("predict") == 2 + 5 * 3 * 2 * 15
+
+
+def test_the_warm_up_draws_do_not_change_the_pilot_values(run: ModuleType) -> None:
+    def broken(name: str) -> dict[str, Any]:
+        if name == "wikitext":
+            raise OSError("no file")
+        return _build(name)
+
+    # The warm-up uses its own generator: the values are those of the
+    # registered seeds, whichever dataset the warm-up batch came from.
+    first = run.pilot_datasets(
+        _tiny(), _build, enable_ptb=False, batch_size=2, precision="fp32", device=CPU
+    )
+    second = run.pilot_datasets(
+        _tiny(), broken, enable_ptb=False, batch_size=2, precision="fp32", device=CPU
+    )
+    assert second["lm1b"]["evaluations"] == first["lm1b"]["evaluations"]
+
+
+@needs_git
+def test_each_dataset_is_capped_by_its_own_timing(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path, register=False)
+    datasets = run.pilot_datasets(
+        _tiny(), _build, enable_ptb=False, batch_size=2, precision="fp32", device=CPU
+    )
+    # lm1b is slow, 10 s per row-evaluation; the others take 1 microsecond.
+    for name, entry in datasets.items():
+        if entry["status"] == "completed":
+            per_evaluation = 10.0 if name == "lm1b" else 1e-6
+            entry["seconds"] = per_evaluation * entry["row_evaluations"]
+    registration = run.finish_pilot(
+        root, datasets, enable_ptb=False, checkpoint={}, environment={}
+    )
+    pilot_out = root / "outputs" / "zero_shot" / "pilot"
+    timing = json.loads((pilot_out / "timing.json").read_text())
+    assert timing["seconds_per_row_evaluation"]["lm1b"] == pytest.approx(10.0)
+    pilot = json.loads((pilot_out / "pilot.json").read_text())
+    entries = registration["datasets"]
+    needed = {n: entries[n]["k_needed"] or 1 for n in ORDER[1:]}
+    expected = run.rule.shared_budget(
+        {
+            n: {
+                "rows": 5,
+                "k_needed": needed[n],
+                "seconds_per_evaluation": 10.0 if n == "lm1b" else 1e-6,
+            }
+            for n in ORDER[1:]
+        }
+    )
+    for name in ORDER[1:]:
+        assert pilot["datasets"][name]["k_cap"] == expected[name]["k_cap"]
+        assert entries[name]["num_time_samples"] == min(
+            needed[name], expected[name]["k_cap"]
+        )
+    # The tiny model's rows need more than 32 time samples, and 2 * K * 5 *
+    # 10 s is within 3600 s up to K = 32.
+    assert needed["lm1b"] > 32
+    assert pilot["datasets"]["lm1b"]["k_cap"] == 32
+    assert entries["lm1b"]["num_time_samples"] == 32
+    assert all(pilot["datasets"][n]["k_cap"] == 128 for n in ORDER[1:] if n != "lm1b")
 
 
 def test_the_pilot_reads_ptb_only_when_enabled(run: ModuleType) -> None:
@@ -558,7 +790,8 @@ def test_the_pilot_takes_at_most_64_rows(run: ModuleType) -> None:
         _tiny(), build, enable_ptb=False, batch_size=32, precision="fp32", device=CPU
     )
     assert datasets["wikitext"]["pilot_rows"] == 64
-    assert len(datasets["wikitext"]["values"]) == 64
+    for evaluation in datasets["wikitext"]["evaluations"]:
+        assert len(evaluation["values"]) == 64
     assert datasets["wikitext"]["rows"] == 70
 
 

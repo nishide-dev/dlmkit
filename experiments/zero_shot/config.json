@@ -116,7 +116,12 @@
     "time_scale": 0.999,
     "num_replicates": 2,
     "pilot_rows": 64,
-    "pilot_num_time_samples": 1,
+    "pilot_num_time_samples": [
+      1,
+      2,
+      4,
+      8
+    ],
     "menu": [
       1,
       2,
@@ -128,14 +133,16 @@
       128
     ],
     "sizing_target": 0.0035,
-    "cap_seconds_per_hour": 3600,
-    "cap_datasets": 7,
+    "budget_seconds": 3600,
     "gate": 0.005,
     "consistent": 0.02,
     "inconclusive": 0.05,
     "tolerance": 1e-09,
-    "seed_constant": 20261213,
-    "registered_seed_offset": 100
+    "seed_constant": 20261400,
+    "registered_seed_offset": 100,
+    "pilot_seed_offset": 1000,
+    "pilot_seed_stride": 10,
+    "warmup_seed_offset": 999
   },
   "targets": {
     "registered": {
