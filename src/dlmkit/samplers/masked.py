@@ -161,7 +161,12 @@ class MaskedAncestralSampler(Sampler):
     factorizes over positions. Otherwise its only error comes from positions
     revealed in the same step, which are drawn independently; the total
     variation distance is at most the probability that some step reveals two
-    or more positions, which vanishes as the number of steps grows. With
+    or more positions. That probability vanishes when the largest reveal
+    interval of the grid tends to zero, the last step (which reveals
+    everything, as a step to time zero would) included: for example a grid
+    ending at 0, or one whose ``t_end`` tends to 0. It does not vanish by
+    adding steps alone: with ``t_end = 0.5`` the last step still reveals
+    every position left masked at once. With
     ``top_p`` below 1 neither statement holds: the draws come from the
     nucleus, not from the prediction. ``"argmax"`` replaces the draw at the
     positions left by the grid with the mode, which is not a draw from the
