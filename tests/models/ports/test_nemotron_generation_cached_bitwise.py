@@ -819,9 +819,11 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "with the counts and every pair that differs",
         "one without a complete result is unavailable",
         "negative if any pair is known to differ, otherwise unavailable if any "
-        "pair cannot be read, otherwise positive",
+        "pair or any run cannot be read, otherwise positive",
+        "the first run whose record of that route can be read",
+        "an aggregate gives the counts, its parts carrying the reasons",
+        "unavailable for any other fail",
         "with the reason naming the missing value",
-        "unavailable for a fail on unevaluable evidence",
         "a route without a kernel record is unavailable for that route and side",
     ):
         assert phrase in reporting, phrase
@@ -1642,3 +1644,105 @@ def test_a_run_that_cannot_be_read_keeps_the_other_runs_results(
     others = [p for p in pairs if p["run"] != "small-bitwise_no_eos-6"]
     assert all(p["state"] == "unavailable" for p in first_run)
     assert others and all(p["state"] == "equal" for p in others)
+
+
+# --- runs that cannot be named are set aside, the others kept ------------------
+
+UNUSABLE_NAMES: dict[str, Callable[[dict[str, Any]], None]] = {
+    "a list": lambda run: run.update(name=[]),
+    "None": lambda run: run.update(name=None),
+    "missing": lambda run: run.pop("name"),
+}
+
+
+@pytest.mark.parametrize("unusable", list(UNUSABLE_NAMES))
+def test_a_comparison_run_without_a_usable_name_keeps_the_others(
+    produced: dict[str, Produced], small_set: Any, unusable: str
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        UNUSABLE_NAMES[unusable](comparison["runs"][0])
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"  # the verdict already refuses it
+    reported = judged["reported"]
+    first = "small-bitwise_no_eos-6"
+    check = reported["teacher_forced_cross_check"]
+    assert check["state"] == "unavailable"
+    assert first in check["runs_unread"] and "runs[0]" in check["runs_unread"]
+    others = [p for p in check["pairs"] if p["run"] != first]
+    assert others and all(p["state"] == "equal" for p in others)
+    uncached = reported["uncached"]
+    assert uncached[first]["state"] == "unavailable"
+    assert all(v["state"] == "positive" for n, v in uncached.items() if n != first)
+    nfe = reported["corrected_nfe"]
+    assert all(
+        v["state"] == "positive"
+        for n, forms in nfe.items()
+        if n != first
+        for v in forms.values()
+    )
+
+
+def test_a_duplicated_run_is_unread_for_reporting(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"].append(copy.deepcopy(comparison["runs"][0]))
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"
+    reported = judged["reported"]
+    first = "small-bitwise_no_eos-6"
+    check = reported["teacher_forced_cross_check"]
+    assert "more than once" in check["runs_unread"][first]
+    assert all(p["run"] != first for p in check["pairs"])
+    assert reported["uncached"][first]["state"] == "unavailable"
+    assert "more than once" in reported["uncached"][first]["reason"]
+    others = [v for n, v in reported["uncached"].items() if n != first]
+    assert others and all(v["state"] == "positive" for v in others)
+
+
+@pytest.mark.parametrize("unusable", list(UNUSABLE_NAMES))
+def test_a_routine_run_without_a_usable_name_keeps_the_others(
+    produced: dict[str, Produced], small_set: Any, unusable: str
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        for run in comparison["runs"]:
+            run["kernels"] = {"routes": {"prompt": dict(KERNEL_ENTRY)}}
+        for run in record["runs"]:
+            run["kernels"] = {"routes": {"prompt": dict(KERNEL_ENTRY)}}
+        UNUSABLE_NAMES[unusable](record["runs"][0])
+
+    judged, _, _ = small_set(produced, edit=edit)
+    kernels = judged["reported"]["kernels"]
+    # The first run of the routine's record cannot be named: its record is
+    # set aside and the next run's is read.
+    assert kernels["routine"]["prompt"]["state"] == "positive"
+    assert kernels["routine"]["prompt"]["run"] == "small-bitwise_eos_reveal-9"
+    assert kernels["sampler"]["prompt"]["run"] == "small-bitwise_no_eos-6"
+
+
+def test_an_unreadable_kernel_record_falls_through_to_the_next_run(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["kernels"] = {"routes": {"prompt": {"call": 0}}}
+        comparison["runs"][1]["kernels"] = {"routes": {"prompt": dict(KERNEL_ENTRY)}}
+
+    judged, _, _ = small_set(produced, edit=edit)
+    prompt = judged["reported"]["kernels"]["sampler"]["prompt"]
+    assert prompt["state"] == "positive"
+    assert prompt["run"] == "small-bitwise_eos_reveal-9"
+    assert "kernels" in prompt["unread"]["small-bitwise_no_eos-6"]
+
+
+def test_an_unreadable_run_alone_makes_the_cross_check_unavailable(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        _cached(comparison)["pairing"] = None
+
+    judged, _, _ = small_set(produced, edit=edit)
+    check = judged["reported"]["teacher_forced_cross_check"]
+    assert check["counts"]["unavailable"] == 0 and check["runs_unread"]
+    assert check["state"] == "unavailable"
