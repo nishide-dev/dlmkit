@@ -44,10 +44,13 @@ class GaussianX0Objective(Objective):
     Diffusion-LM writes, so ``rounding_weight`` is relative to the mean),
     averaged over the valid tokens, and ``rounding_ce`` is the cross-entropy
     of the clean tokens under ``representation.decode_logits(x0_pred)``,
-    averaged over the valid tokens. The embeddings learn through the rounding
-    loss and through the input of the denoiser; the squared-error target is
-    detached, so the squared error cannot pull the embeddings together
-    (Diffusion-LM lets its target carry gradient). The differences from
+    averaged over the valid tokens. The squared-error target is detached:
+    no gradient flows through the target branch, so the squared error does
+    not pull the embeddings toward the predictions (Diffusion-LM lets its
+    target carry gradient). ``x_t`` is built from the embeddings without
+    detaching them, so the squared error still reaches the embeddings
+    through the denoiser's input, as the rounding loss does through the
+    prediction. The differences from
     Diffusion-LM as published are listed in ``docs/continuous-diffusion.md``,
     6.3.
 

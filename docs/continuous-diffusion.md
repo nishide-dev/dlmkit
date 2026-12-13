@@ -82,9 +82,16 @@ The two schedules:
 - `α(0) = 1` and `σ(0) = 0` on both schedules: the state at time 0 is the clean state itself, so there is no reconstruction latent between the data and `x_0` (contrast Diffusion-LM, section 6.3).
 - The prior: `GaussianDiffusion.sample_prior` draws `σ(1) N(0, I)`, which is the law of `x_1` exactly when `α(1) = 0` (both schedules, up to the cosine's rounding). The starting distribution of the samplers is therefore the marginal at `t = 1`; VDM's `p(z_1) = N(0, I)` (equation (7)) is an approximation there because VDM keeps `SNR(1) > 0`.
 
-### 3.2 Transition between two times
+### 3.2 Two couplings with the same marginals
 
-For `0 ≤ s < t ≤ 1` with `α(s) > 0`,
+The marginal (M) fixes the law of `x_t` at each time, not the joint law of the states at two times. `GaussianDiffusion.corrupt` draws one time per row or position from (M), so it implements the marginals only, and no joint. Two joints with these marginals appear in this document:
+
+- **The Markov coupling** (this section and section 3.3): `x_t` is drawn from `x_s` with fresh noise by the transition (T) below, so that `Cov(x_s, x_t | x_0) = α_{t|s} σ(s)²` (derived). The posterior (P) and `GaussianAncestralSampler` (section 7.1) use it.
+- **The shared-noise path** (section 4.1): one `ε` for all times, `x_t = α(t) x_0 + σ(t) ε`, a differentiable path with `Cov(x_s, x_t | x_0) = σ(s) σ(t)` (derived). The velocity (V), the probability-flow ODE (section 4.2), the velocity weighting (section 5.2) and ELF's straight path (section 8.2) use it. `GaussianODESampler` integrates the ODE, whose solution has the marginals (M); it does not use either joint.
+
+The two joints differ unless `α_{t|s} σ(s) = σ(t)`, which does not hold for `0 < s < t` on either schedule (derived; check 3 measures both covariances).
+
+For the Markov coupling, for `0 ≤ s < t ≤ 1` with `α(s) > 0`,
 
 ```text
 q(x_t | x_s) = N(α_{t|s} x_s, σ_{t|s}² I),    α_{t|s} = α(t)/α(s),    σ_{t|s}² = σ(t)² − α_{t|s}² σ(s)²     (T)
@@ -99,7 +106,7 @@ q(x_s | x_t, x_0) = N(μ_Q, σ_Q² I),
 μ_Q = (α_{t|s} σ(s)² x_t + α(s) σ_{t|s}² x_0) / σ(t)²,    σ_Q² = σ_{t|s}² σ(s)² / σ(t)²            (P)
 ```
 
-(VDM Appendix A.2, equations (23)–(26); DDPM equations (6), (7) are the same posterior for one discrete step). `gaussian_posterior(x0, xt, alpha_s, sigma_s, alpha_t, sigma_t)` computes (P), clamping `σ_{t|s}²` at 0 against rounding. At `s = 0` (`σ(s) = 0`) the mean is `x_0` and the standard deviation is exactly 0, so the last step of a reverse chain returns the prediction itself (derived). (P) agrees with the conditioning of the joint Gaussian of `(x_s, x_t)` given `x_0` (`Cov(x_s, x_t | x_0) = α_{t|s} σ(s)²`, derived) to float64 rounding on both schedules, `s = 0` and `t = 1` included (check 3).
+This is the posterior under the Markov coupling of section 3.2 (VDM Appendix A.2, equations (23)–(26); DDPM equations (6), (7) are the same posterior for one discrete step). `gaussian_posterior(x0, xt, alpha_s, sigma_s, alpha_t, sigma_t)` computes (P), clamping `σ_{t|s}²` at 0 against rounding. At `s = 0` (`σ(s) = 0`) the mean is `x_0` and the standard deviation is exactly 0, so the last step of a reverse chain returns the prediction itself (derived). `gaussian_posterior` agrees with the conditioning of the joint Gaussian of `(x_s, x_t)` given `x_0` under the Markov covariance `Cov(x_s, x_t | x_0) = α_{t|s} σ(s)²` to float64 rounding on both schedules, `s = 0` and `t = 1` included (check 3). This checks the function against the formula of that coupling; it does not show that `corrupt` implements a coupling, which it does not.
 
 Precision: `σ_{t|s}²` is a difference of nearly equal numbers when `s` is close to `t`; the docstring of `gaussian_posterior` gives the measured effect on fine float32 grids, and `GaussianAncestralSampler(float64_posterior=True)` computes the posterior in float64.
 
@@ -107,7 +114,7 @@ Precision: `σ_{t|s}²` is a difference of nearly equal numbers when `s` is clos
 
 ### 4.1 The velocity of the path
 
-The path `x_t = α x_0 + σ ε` moves with `u = α' x_0 + σ' ε`. Eliminating `ε = (x_t − α x_0)/σ` gives, and solving the pair for `x_0` gives back (derived),
+On the shared-noise path of section 3.2, `x_t = α(t) x_0 + σ(t) ε` with one `ε` for all times, the state moves with `u = α' x_0 + σ' ε`. Eliminating `ε = (x_t − α x_0)/σ` gives, and solving the pair for `x_0` gives back (derived),
 
 ```text
 u = (σ' x_t − D x_0) / σ,                x_0 = (σ' x_t − σ u) / D,         D = α σ' − α' σ           (V)
@@ -119,7 +126,7 @@ u = (σ' x_t − D x_0) / σ,                x_0 = (σ' x_t − σ u) / D,      
 
 ### 4.2 The probability-flow ODE
 
-With `x_0` replaced by `E[x_0 | x_t]`, (V) is the velocity of the probability-flow ODE of the forward process (derived): Song's equation (13), `dx = [f x − ½ g² ∇log p_t(x)] dt`, with `f` and `g²` of section 2.1 and the score from Tweedie's formula, `∇log p_t(x) = (α E[x_0 | x_t = x] − x)/σ²`, simplifies to `(σ' x − D E[x_0 | x_t = x])/σ`. The same field is the marginal velocity of conditional flow matching on the Gaussian path (FM equations (9), (15), in this library's time). This form does not divide by `α`, so it holds at `t = 1` on both schedules, where `f = α'/α` is singular.
+With `x_0` replaced by `E[x_0 | x_t]` (the conditional velocity of the shared-noise path averaged over the `x_0` compatible with `x_t`), (V) is the velocity of the probability-flow ODE of the forward process (derived): Song's equation (13), `dx = [f x − ½ g² ∇log p_t(x)] dt`, with `f` and `g²` of section 2.1 and the score from Tweedie's formula, `∇log p_t(x) = (α E[x_0 | x_t = x] − x)/σ²`, simplifies to `(σ' x − D E[x_0 | x_t = x])/σ`. The same field is the marginal velocity of conditional flow matching on the Gaussian path (FM equations (9), (15), in this library's time). This form does not divide by `α`, so it holds at `t = 1` on both schedules, where `f = α'/α` is singular. The ODE's solution started from the law of `x_1` has the marginals (M) at every time (the property that defines the probability-flow ODE in Song, around equation (13)); it does not reproduce either joint of section 3.2.
 
 ## 5. The loss of Gaussian embedding diffusion
 
@@ -135,7 +142,7 @@ weighting="velocity":  loss = (1/N) Σ_b (D(t_b)/σ(t_b))² Σ_{valid l} (1/D) �
 where `sg` stops the gradient (the target is detached) and `p(w | x)` is the rounding distribution of section 6.1. The squared error is the **mean over the `D` coordinates**, not the sum. Both formulas, the mean over coordinates and the per-row weight, agree with the code on a stand-in model (check 6).
 
 - The mean over `D` makes the squared error `1/D` of the `‖·‖²` of the papers (Diffusion-LM section 4.2, VDM equation (15), FM equation (9)), and so sets the relative weight of `rounding_weight` against it: with the sum over coordinates, the same `rounding_weight` would weigh the rounding term `D` times less.
-- The target `x_0` is detached; `x_t` is not. The embeddings learn through the rounding term and through the denoiser's input, not through the squared error. The reason in the code: a target that carries gradient lets the squared error pull every embedding toward the predictions, and so toward each other, which collapses the embeddings without the rounding loss. Diffusion-LM lets the target carry gradient (section 6.3).
+- The target `x_0` is detached; `x_t` is not (`corrupt` receives the embeddings themselves). So no gradient flows through the target branch, and the squared error does not pull the embeddings toward the predictions; it still reaches the embeddings through `x_t`, the denoiser's input (check 6 measures a nonzero gradient of the squared error alone on the embedding table). The rounding term reaches them through the prediction and through the logits `−‖x̂_0 − e_v‖²/2`. The reason in the code for the detached target: a target that carries gradient lets the squared error pull every embedding toward the predictions, and so toward each other, which collapses the embeddings without the rounding loss. Diffusion-LM lets the target carry gradient (section 6.3).
 - The rounding term is computed on the prediction `x̂_0`, at every drawn time.
 - A target mask (a clean context) is refused.
 
@@ -224,7 +231,7 @@ Heun's step has the structure of EDM's Algorithm 1 (an Euler step and an explici
 
 - **The last interval is not integrated**: the final state is `x̂_0` predicted at the second-to-last grid time `t_last`, and the grid's last time does not enter the computation (`nfe` is the number of intervals with Euler, `2 × intervals − 1` with Heun). EDM's Algorithm 1 integrates the last interval to `σ = 0` with an Euler step (line 6 skips only the correction there). On the linear schedule the Euler step from `t` to 0 is `x − t (x − x̂_0)/t = x̂_0` (derived), so the two coincide; on the cosine schedule they differ. On a grid whose `t_last` does not approach 0 as the steps increase (the default `t_end = 10⁻³` of `LinearTimeGrid`), the final prediction keeps a bias that more steps do not remove.
 - **Arithmetic**: the schedule is evaluated in float64 at the grid times, each step is computed in float64, and the state is rounded to its dtype after every step.
-- **Only schedules that end at `α(1) = 0`, `σ(1) = 1`** (within `10⁻⁶`): checked when sampling starts, with `σ > 0`, `D > 0`, `α ≥ 0` and finite values at the times used, and a violation raises `ValueError` before any model call. `LinearGaussianSchedule(noise_scale=c)` with `c ≠ 1`, ELF's path `c = 2` included, is refused (check 7). The ODE of section 4.2 itself holds for any `c`, and `sample_prior` draws `σ(1) N(0, I)` correctly, so this is a restriction of the sampler, not of the mathematics. The ELF components have their own sampler (section 8.4).
+- **Only schedules that end at `α(1) = 0`, `σ(1) = 1`** (within `10⁻⁶`): checked when sampling starts, with `σ > 0`, `D > 0`, `α ≥ 0` and finite values at the times used, and a violation raises `ValueError` before any model call. `LinearGaussianSchedule(noise_scale=c)` with `|c − 1|` above that tolerance, ELF's path `c = 2` included, is refused (check 7). The ODE of section 4.2 itself holds for any `c`, and `sample_prior` draws `σ(1) N(0, I)` correctly, so this is a restriction of the sampler, not of the mathematics. The ELF components have their own sampler (section 8.4).
 - With the exact `E[x_0 | x_t]` of one-dimensional Gaussian data `N(μ, s²)`, the exact flow is affine: `x_t = α μ + r(t) z` with `r² = α² s² + σ²` and `z = x_1` (derived), so the sampler's output for each draw can be compared with the exact `E[x_0 | x_{t_last}] = μ + α s² z / r` at `t_last`. The largest error over 512 draws decreases with the number of steps for both methods, and Heun's is smaller than Euler's at each step count (check 7: on the cosine schedule, Euler `4.9e-2`, `2.5e-2`, `8.8e-3` and Heun `1.9e-2`, `2.8e-3`, `1.9e-4` at 8, 32, 128 steps). The order of convergence is not claimed.
 
 ## 8. ELF
@@ -288,8 +295,8 @@ x ← z_back + (t_back − t_next) v(x̂_0, z_back, t_back)
 
 The last interval is the deterministic step (`a = 1`, `t_back = t`), and `γ = 0` makes every interval deterministic. The final state at `t = 0` is passed through one more call in the decoding mode, whose output is unembedded to tokens (argmax). `nfe = N + 1`.
 
-- **Relation to the ODE sampler**: with `a = 1` and `t ≥ 0.05` the update is `x + (t_next − t) u(x, t)` with `u` of (V) for the straight path, the Euler step of section 7.2 on `LinearGaussianSchedule(c)` (derived; check 9 for `c = 2`). The differences from `GaussianODESampler` are the random grid, the re-noising, the self-conditioning and guidance inputs, the clip, the decoding call in place of the last interval and of nearest-embedding rounding, and the schedule check of section 7.2, which refuses `c = 2`.
-- **Re-noising is not the path's law**: from a state of the path at `t`, `x = (1 − t) x_0 + c t ε`, the re-noised state has data coefficient `a(1 − t) = 1 − t_back`, as on the path, but noise of standard deviation `c √(a² t² + (1 − a)²)`, below the path's `c t_back = c(a t + 1 − a)` whenever `0 < a < 1` and `t > 0` (derived: the difference of the squares is `2 a t (1 − a) c²`; check 9 measures `0.742` against `0.980` at `t = 0.4`, `t_next = 0.3`, `γ = 1.5`). The docstring of `elf_renoise` states the same.
+- **Relation to the ODE sampler**: with `a = 1` and `t ≥ 0.05` the update is `x + (t_next − t) u(x, t)` with `u` of (V) for the straight path, the Euler step of section 7.2 on `LinearGaussianSchedule(c)` (derived; check 9 for `c = 2`). The differences from `GaussianODESampler` are the random grid, the re-noising, the self-conditioning and guidance inputs, the clip, the final state (`ELFSampler` integrates the last interval to `t = 0` with a deterministic step and then makes one more call in the decoding mode, whose output is unembedded, where `GaussianODESampler` replaces the last interval by the prediction and rounds it to the nearest embedding), and the schedule check of section 7.2, which refuses `c = 2`.
+- **Re-noising is not the path's law**: from a state of the path at `t`, `x = (1 − t) x_0 + c t ε`, the re-noised state has data coefficient `a(1 − t) = 1 − t_back`, as on the path, but noise of standard deviation `c √(a² t² + (1 − a)²)`, below the path's `c t_back = c(a t + 1 − a)` whenever `0 < a < 1` and `t > 0` (derived: the difference of the squares is `2 a t (1 − a) c²`; check 9 measures `0.745` against `0.980` at `t = 0.4`, `t_next = 0.3`, `γ = 1.5`). The docstring of `elf_renoise` states the same.
 - **Difference from ELF's Algorithm 6**: the paper's SDE step re-noises with unscaled noise `e`, computes `v` at `z_back` with the unclipped `1 − τ_back`, and updates the **original** state over the interval, `z ← z + dt · v` (Appendix C.2: "its clean-embedding prediction is used to update the original state"). DLMKit scales the noise by `c`, clips the denominator, and updates **the re-noised state** from `t_back` to `t_next`. The publishers' sampling code does the same as DLMKit on these three points (read for cross-checking). The sampler is checked against recorded reference outputs ([Validation](validation.md#agreement-with-recorded-reference-outputs)), not against the paper's algorithm.
 
 ## 9. Not implemented
@@ -300,7 +307,7 @@ Stated so that the components above are not read as more than they are:
 - Learned or variational schedules (VDM sections 3.2, 5), and any continuous-time likelihood bound for continuous models (VDM equations (11), (15)); see [Likelihood bound](concepts/evaluation/likelihood-bound.md#what-is-not-bounded).
 - Self-conditioning outside ELF; classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
-- `GaussianODESampler` on schedules with `σ(1) ≠ 1` (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
+- `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
 - A context kept clean in the continuous space (both objectives refuse a target mask).
 
 ## 10. Results of checking against the code
@@ -397,7 +404,9 @@ print(f"marginal moments: largest deviation {worst:.2f} standard errors")
 assert worst < 5
 
 # 3. gaussian_posterior against the conditioning of the joint Gaussian of
-# (x_s, x_t) given x_0: Cov(x_s, x_t) = alpha_t|s sigma_s^2, Var(x_t) = sigma_t^2.
+# (x_s, x_t) given x_0 under the Markov coupling: Cov(x_s, x_t) =
+# alpha_t|s sigma_s^2, Var(x_t) = sigma_t^2. This checks the function against
+# the formula; GaussianDiffusion.corrupt draws marginals only.
 worst_mean = worst_std = 0.0
 for name, schedule in SCHEDULES.items():
     for s_value, t_value in ((0.2, 0.7), (0.6, 0.61), (0.0, 0.3), (0.5, 1.0)):
@@ -413,6 +422,31 @@ for name, schedule in SCHEDULES.items():
         worst_std = max(worst_std, (std.flatten() - cond_var.sqrt()).abs().max().item())
 print(f"posterior vs joint conditioning: mean {worst_mean:.1e}, std {worst_std:.1e}")
 assert worst_mean < 1e-12 and worst_std < 1e-12
+
+# The two couplings of section 3.2 share the marginals and differ as joints:
+# shared noise gives Cov(x_s, x_t | x_0) = sigma_s sigma_t, the Markov
+# transition alpha_t|s sigma_s^2 (cosine, s = 0.3, t = 0.6, x_0 = 0).
+schedule = SCHEDULES["cosine"]
+a_s, s_s, _, _ = values(schedule, [0.3])
+a_t, s_t, _, _ = values(schedule, [0.6])
+eps = torch.randn(N, generator=gen, dtype=f64)
+fresh = torch.randn(N, generator=gen, dtype=f64)
+shared_s, shared_t = s_s * eps, s_t * eps
+markov_t = (a_t / a_s) * shared_s + (s_t**2 - (a_t / a_s) ** 2 * s_s**2).sqrt() * fresh
+cov_shared = (shared_s * shared_t).mean().item()
+cov_markov = (shared_s * markov_t).mean().item()
+expected = {"shared": (s_s * s_t).item(), "markov": ((a_t / a_s) * s_s**2).item()}
+print(
+    f"Cov(x_s, x_t): shared noise {cov_shared:.4f} (closed form "
+    f"{expected['shared']:.4f}), Markov {cov_markov:.4f} ({expected['markov']:.4f}); "
+    f"Var(x_t) {shared_t.var().item():.4f} and {markov_t.var().item():.4f}"
+)
+# Each product has variance at most 2 sigma_s^2 sigma_t^2 here, so 5 standard
+# errors are within 5 sqrt(2) sigma_s sigma_t / sqrt(N).
+tol = 5 * math.sqrt(2) * expected["shared"] / math.sqrt(N)
+assert abs(cov_shared - expected["shared"]) < tol
+assert abs(cov_markov - expected["markov"]) < tol
+assert expected["shared"] - expected["markov"] > 10 * tol
 
 # 4. velocity_from_x0 is the time derivative of alpha x0 + sigma noise
 # (central differences, h = 1e-6); x0_from_velocity inverts it.
@@ -504,6 +538,16 @@ for weighting in ("x0", "velocity"):
     gap = ((out.loss - by_hand).abs() / by_hand).item()
     print(f"GaussianX0Objective ({weighting}) vs the formula: relative {gap:.1e}")
     assert gap < 1e-5
+
+# The target is detached, x_t is not: without the rounding term the squared
+# error alone still has a gradient on the embedding table, through x_t.
+model = AffineStandIn(schedule)
+objective = GaussianX0Objective(rounding_weight=0.0)
+loss = objective(model, ids, generator=torch.Generator().manual_seed(1)).loss
+loss.backward()
+grad = model.representation.embedding.weight.grad
+print(f"squared error alone: gradient norm on the embeddings {grad.norm().item():.3f}")
+assert grad.norm().item() > 0
 
 # 7. The probability-flow ODE on one-dimensional data N(MU, S^2), with the exact
 # E[x_0 | x_t] as the prediction. The exact flow is x_t = alpha MU + r(t) z with
@@ -667,16 +711,18 @@ Output (CPU, torch 2.15.0, this repository's code):
 ```text
 marginal moments: largest deviation 2.44 standard errors
 posterior vs joint conditioning: mean 4.4e-16, std 1.1e-16
-velocity vs finite differences: 4.6e-10; round trip: 2.2e-16
-weighted x0 error vs velocity error: 1.8e-14; closed forms: 1.8e-16
-GaussianX0Objective (x0) vs the formula: relative 0.0e+00
-GaussianX0Objective (velocity) vs the formula: relative 1.4e-07
+Cov(x_s, x_t): shared noise 0.3664 (closed form 0.3673), Markov 0.1356 (0.1360); Var(x_t) 0.6530 and 0.6582
+velocity vs finite differences: 3.0e-10; round trip: 4.4e-16
+weighted x0 error vs velocity error: 6.5e-15; closed forms: 1.8e-16
+GaussianX0Objective (x0) vs the formula: relative 8.0e-08
+GaussianX0Objective (velocity) vs the formula: relative 0.0e+00
+squared error alone: gradient norm on the embeddings 0.020
 ODE, cosine: euler 8: 4.9e-02, euler 32: 2.5e-02, euler 128: 8.8e-03, heun 8: 1.9e-02, heun 32: 2.8e-03, heun 128: 1.9e-04
 ODE, linear c=1: euler 8: 1.2e-01, euler 32: 5.3e-02, euler 128: 1.5e-02, heun 8: 2.1e-02, heun 32: 1.4e-03, heun 128: 8.6e-05
 ODE sampler, linear c=2: ValueError (LinearGaussianSchedule: the sampler supports only schedules ...)
 ancestral, 16 steps: variance 0.0559 (recursion), 0.0560 (sample); E[x0 | x_t] at t_last 0.0812; data 0.0900
 ELF velocity + u: 0.0e+00
 ELF deterministic step vs ODE Euler step (c=2): 0.0e+00
-ELF renoise: a 0.850, t_back 0.490; noise std 0.7421 (closed form 0.7432), path 0.9800
-decode_logits - log N(x; e_v, I): spread 1.7e-06, mean 3.6758 ((D/2) log 2 pi = 3.6758)
+ELF renoise: a 0.850, t_back 0.490; noise std 0.7447 (closed form 0.7432), path 0.9800
+decode_logits - log N(x; e_v, I): spread 2.1e-06, mean 3.6758 ((D/2) log 2 pi = 3.6758)
 ```

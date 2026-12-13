@@ -370,8 +370,9 @@ class GaussianODESampler(Sampler):
     the schedule at every time used: finite values, ``sigma > 0``, ``D > 0``
     and ``alpha >= 0``, and ``|alpha(1)|``, ``|sigma(1) - 1|`` at most 1e-6
     (``ValueError``). The last check refuses ``LinearGaussianSchedule`` with
-    a ``noise_scale`` other than 1, ELF's path (``noise_scale=2``) included,
-    although the ODE itself holds for any scale; ``ELFSampler`` samples that
+    a ``noise_scale`` outside that tolerance of 1, ELF's path
+    (``noise_scale=2``) included, although the ODE itself holds for any
+    scale; ``ELFSampler`` samples that
     path (``docs/continuous-diffusion.md``, 7.2).
 
     Args:
