@@ -209,8 +209,15 @@ def _repository(run: ModuleType, tmp_path: Path, register: bool = True) -> Path:
     return root
 
 
+def _setup(model: Any = None, build: Any = _build) -> Any:
+    def setup(registration: dict[str, Any]) -> tuple[Any, Any, Any, dict[str, Any]]:
+        return model or _tiny(), build, CPU, {}
+
+    return setup
+
+
 def _run(run: ModuleType, root: Path, model: Any = None) -> dict[str, Any]:
-    return run.run_all(root, model=model or _tiny(), build=_build, device=CPU)
+    return run.run_all(root, setup=_setup(model))
 
 
 @needs_git
@@ -430,13 +437,13 @@ def test_a_failed_dataset_is_retried_and_otherwise_judged_failed(
             raise RuntimeError("out of memory")
         return _build(name)
 
-    first = run.run_all(root, model=_tiny(), build=broken, device=CPU)
+    first = run.run_all(root, setup=_setup(build=broken))
     assert first["raised"] == {"arxiv": "RuntimeError"}
-    second = run.run_all(root, model=_tiny(), build=broken, device=CPU)
+    second = run.run_all(root, setup=_setup(build=broken))
     assert second["raised"] == {"arxiv": "RuntimeError"}
     directory = root / "outputs" / "zero_shot" / "run"
     assert (directory / "arxiv.failure-2.json").exists()
-    judged = run.judge_all(root)
+    judged = run.judge_all(root, finalize_with_failures=True)
     assert judged["datasets"]["arxiv"] == {
         "status": "failed",
         "reason": "no valid result",
@@ -490,7 +497,8 @@ def test_a_tampered_result_is_judged_failed(run: ModuleType, tmp_path: Path) -> 
     result = json.loads(path.read_text())
     result["values"] = result["values"][:1]
     path.write_text(json.dumps(result))
-    judged = run.judge_all(root)
+    assert run.judge_all(root) == {"finalised": False, "would_be_failed": ["lm1b"]}
+    judged = run.judge_all(root, finalize_with_failures=True)
     assert judged["datasets"]["lm1b"]["status"] == "failed"
     assert judged["datasets"]["lm1b"]["reason"] == (
         "evidence does not match the registration"
@@ -548,3 +556,142 @@ def test_the_pilot_takes_at_most_64_rows(run: ModuleType) -> None:
     assert datasets["wikitext"]["pilot_rows"] == 64
     assert len(datasets["wikitext"]["values"]) == 64
     assert datasets["wikitext"]["rows"] == 70
+
+
+# Bindings of the rows and of the run's settings.
+
+
+@needs_git
+def test_a_swapped_target_mask_is_refused_by_the_run_and_the_judge(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+
+    def swapped(name: str) -> dict[str, Any]:
+        built = _build(name)
+        mask = built["target_mask"].clone()
+        mask[:, [0, 1]] = mask[:, [1, 0]]
+        return {**built, "target_mask": mask}
+
+    invocation = run.run_all(root, setup=_setup(build=swapped))
+    assert set(invocation["raised"].values()) == {"ValueError"}
+    assert invocation["completed"] == []
+    # A result whose mask was swapped after the fact is not judged either.
+    _run(run, root)
+    path = root / "outputs" / "zero_shot" / "run" / "lm1b.json"
+    result = json.loads(path.read_text())
+    result["target_mask_sha256"] = run.target_mask_sha256(
+        swapped("lm1b")["target_mask"]
+    )
+    path.write_text(json.dumps(result))
+    judged = run.judge_all(root, finalize_with_failures=True)
+    assert judged["datasets"]["lm1b"]["reason"] == (
+        "evidence does not match the registration"
+    )
+
+
+@needs_git
+def test_a_result_records_every_binding(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    registration, _, _ = run.check_registration(root)
+    result = json.loads(
+        (root / "outputs" / "zero_shot" / "run" / "lm1b.json").read_text()
+    )
+    entry = registration["datasets"]["lm1b"]
+    assert result["rows_sha256"] == entry["rows_sha256"]
+    assert result["target_mask_sha256"] == entry["target_mask_sha256"]
+    assert result["generator_device"] == registration["generator_device"]
+    assert result["checkpoint"] == registration["checkpoint"]
+    assert result["code_digest"] == registration["code_digest"]
+    assert result["t_min"] == registration["rule"]["t_min"]
+    assert registration["rows"]["tokenizer_revision"] == (
+        "607a30d783dfa663caf39e06633721c8d4cfcd7e"
+    )
+
+
+# Finalising.
+
+
+@needs_git
+def test_the_judge_refuses_before_any_run(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+    with pytest.raises(run.RegistrationError, match=r"never attempted.*`run`"):
+        run.judge_all(root, finalize_with_failures=True)
+    assert not (root / "outputs" / "zero_shot" / "judgement.json").exists()
+
+
+@needs_git
+def test_finalising_with_failures_needs_the_flag(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+
+    def broken(name: str) -> dict[str, Any]:
+        if name == "arxiv":
+            raise RuntimeError("out of memory")
+        return _build(name)
+
+    run.run_all(root, setup=_setup(build=broken))
+    pending = run.judge_all(root)
+    assert pending == {"finalised": False, "would_be_failed": ["arxiv"]}
+    assert not (root / "outputs" / "zero_shot" / "judgement.json").exists()
+    judged = run.judge_all(root, finalize_with_failures=True)
+    assert judged["datasets"]["arxiv"]["status"] == "failed"
+    assert (root / "outputs" / "zero_shot" / "judgement.json").exists()
+
+
+@needs_git
+def test_a_failure_record_without_an_invocation_is_not_an_attempt(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    directory = root / "outputs" / "zero_shot" / "run"
+    (directory / "arxiv.json").unlink()
+    (directory / "arxiv.failure-1.json").write_text(
+        json.dumps({"dataset": "arxiv", "error": "OSError"})
+    )
+    with pytest.raises(run.RegistrationError, match="never attempted"):
+        run.judge_all(root, finalize_with_failures=True)
+
+
+@needs_git
+def test_an_interrupted_dataset_counts_as_attempted(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        _run(run, root, model=_Interrupting(limit=1))
+    directory = root / "outputs" / "zero_shot" / "run"
+    invocation = json.loads((directory / "invocation-1.json").read_text())
+    assert invocation["raised"] == {"wikitext": "KeyboardInterrupt"}
+    with pytest.raises(run.RegistrationError, match="never attempted"):
+        run.judge_all(root, finalize_with_failures=True)
+
+
+# Every invocation past the guard is recorded.
+
+
+@needs_git
+def test_a_setup_failure_is_recorded(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+
+    def setup(registration: dict[str, Any]) -> Any:
+        raise OSError("no checkpoint")
+
+    with pytest.raises(OSError):
+        run.run_all(root, setup=setup)
+    directory = root / "outputs" / "zero_shot" / "run"
+    invocation = json.loads((directory / "invocation-1.json").read_text())
+    assert invocation["setup_failed"] == "OSError"
+    assert invocation["attempted"] == []
+
+
+@needs_git
+def test_a_refused_invocation_writes_nothing(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+    (root / "src" / "new.py").write_text("x = 3\n")
+    with pytest.raises(run.RegistrationError):
+        _run(run, root)
+    assert not (root / "outputs" / "zero_shot" / "run").exists()

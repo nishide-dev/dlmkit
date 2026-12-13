@@ -350,6 +350,7 @@ def pilot(rows: int = 8) -> dict[str, Any]:
         "values": [[1.0, 1.2], [2.0, 2.2]],
         "rows": rows,
         "rows_sha256": "0" * 64,
+        "target_mask_sha256": "m" * 64,
         "scored_tokens": 5 * rows,
         "scored_tokens_per_row_sha256": "t" * 64,
         "k_cap": 128,
@@ -398,6 +399,8 @@ def test_the_registration_from_a_pilot(rule: ModuleType) -> None:
     assert built["targets"] == rule.CONFIG["targets"]
     assert built["rule"] == rule.CONFIG["rule"]
     assert built["code_digest"] == "d" * 64
+    assert built["rows"] == rule.CONFIG["rows"]
+    assert datasets["lm1b"]["target_mask_sha256"] == "m" * 64
 
 
 def test_the_registration_holds_no_timing(rule: ModuleType) -> None:
@@ -427,6 +430,11 @@ def result(
         "batch_size": built["batch_size"],
         "precision": built["precision"],
         "rows_sha256": entry["rows_sha256"],
+        "target_mask_sha256": entry["target_mask_sha256"],
+        "generator_device": built["generator_device"],
+        "checkpoint": built["checkpoint"],
+        "code_digest": built["code_digest"],
+        "t_min": built["rule"]["t_min"],
         "scored_tokens": sum(per_row),
         "scored_tokens_per_row": per_row,
         "counts": {"rows": len(values)},
@@ -544,6 +552,11 @@ def test_the_reviewers_case_is_failed(rule: ModuleType) -> None:
         lambda r: r.update(scored_tokens_per_row=[4, *r["scored_tokens_per_row"][1:]]),
         lambda r: r.update(scored_tokens=1),
         lambda r: r.pop("seed"),
+        lambda r: r.update(target_mask_sha256="a" * 64),
+        lambda r: r.update(generator_device="cpu"),
+        lambda r: r.update(checkpoint={"name": "another"}),
+        lambda r: r.update(code_digest="e" * 64),
+        lambda r: r.update(t_min=0.0),
     ],
 )
 def test_evidence_that_differs_from_the_registration_is_failed(

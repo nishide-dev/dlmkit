@@ -306,6 +306,7 @@ def build_registration(
             "num_replicates": int(rule["num_replicates"]),
             "rows": int(entry["rows"]),
             "rows_sha256": entry["rows_sha256"],
+            "target_mask_sha256": entry["target_mask_sha256"],
             "scored_tokens": int(entry["scored_tokens"]),
             "scored_tokens_per_row_sha256": entry["scored_tokens_per_row_sha256"],
             "sigma2": sigma2,
@@ -325,6 +326,7 @@ def build_registration(
             "precision": pilot["precision"],
             "generator_device": pilot["generator_device"],
             "checkpoint": pilot["checkpoint"],
+            "rows": config["rows"],
             "datasets": entries,
         }
     )
@@ -336,7 +338,18 @@ def result_mismatches(
     registration: Mapping[str, Any],
     registration_sha256: str,
 ) -> list[str]:
-    """Every way a stored result differs from what the registration fixes."""
+    """Every way a stored result differs from what the registration fixes.
+
+    The estimate depends on, and the registration binds: the rows' token
+    ids (``rows_sha256``) and target mask (``target_mask_sha256``), from the
+    pinned files (``config.json``), the tokenizer revision (``rows``) and
+    the code; the seed, ``K`` and ``R``; the batch size and the generator's
+    device (the order of the draws); the precision; ``t_min``; the
+    checkpoint's revision and file hash; and the code that computes it
+    (``code_digest``, which covers config.json). Each is recorded in the
+    result and compared here; the per-row values themselves are the
+    evidence and are not checked beyond their shape.
+    """
     entry = registration["datasets"][name]
     expected = {
         "registration_sha256": registration_sha256,
@@ -347,6 +360,11 @@ def result_mismatches(
         "batch_size": registration["batch_size"],
         "precision": registration["precision"],
         "rows_sha256": entry["rows_sha256"],
+        "target_mask_sha256": entry["target_mask_sha256"],
+        "generator_device": registration["generator_device"],
+        "checkpoint": registration["checkpoint"],
+        "code_digest": registration["code_digest"],
+        "t_min": registration["rule"]["t_min"],
         "scored_tokens": entry["scored_tokens"],
     }
     found = [k for k, v in expected.items() if result.get(k) != v]

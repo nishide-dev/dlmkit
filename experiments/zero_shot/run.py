@@ -10,7 +10,7 @@ Run from the repository root, on one GPU for ``pilot`` and ``run``:
     # commit outputs/zero_shot/pilot/{pilot,registration}.json as
     # experiments/zero_shot/registered/{pilot,registration}.json, alone
     CUDA_VISIBLE_DEVICES=<gpu> $RUN run              # again after a failure
-    CUDA_VISIBLE_DEVICES="" $RUN judge
+    CUDA_VISIBLE_DEVICES="" $RUN judge   # --finalize-with-failures if needed
 
 ``pilot`` (on a clean tree) builds the rows of every enabled dataset (the
 registered variant, one stream per dataset), evaluates the first
@@ -34,7 +34,13 @@ again by a later ``run`` with the same seeds; non-finite values are results,
 not failures. ``judge`` is the single finalising step: it checks every
 stored record against the registration, recomputes every value and status,
 and writes the judgement once; afterwards ``run`` refuses to evaluate and
-``judge`` only verifies.
+``judge`` only verifies. It refuses while a registered dataset was never
+attempted. If a registered dataset has no valid result, it lists the
+datasets that would be judged failed and writes nothing, unless
+``--finalize-with-failures`` is given. An invocation refused by the guard
+writes nothing and is not a run; every other ``run`` invocation writes an
+invocation record, also when loading the checkpoint or the tokenizer
+fails.
 
 Records are written atomically (a temporary file in the same directory,
 fsync, then a link to the final name that fails if it exists). Leftover
@@ -238,6 +244,11 @@ def check_registration(root: Path) -> tuple[dict[str, Any], str, dict[str, Any]]
 def rows_sha256(input_ids: torch.Tensor) -> str:
     """The SHA-256 of the rows as int64 bytes in row-major order."""
     return _sha256_bytes(input_ids.to(torch.int64).contiguous().numpy().tobytes())
+
+
+def target_mask_sha256(target_mask: torch.Tensor) -> str:
+    """The SHA-256 of the target mask as uint8 bytes in row-major order."""
+    return _sha256_bytes(target_mask.to(torch.uint8).contiguous().numpy().tobytes())
 
 
 def build_rows(
@@ -446,6 +457,7 @@ def pilot_datasets(
             "seconds": seconds,
             "rows": int(built["input_ids"].shape[0]),
             "rows_sha256": rows_sha256(built["input_ids"]),
+            "target_mask_sha256": target_mask_sha256(built["target_mask"]),
             "scored_tokens": int(sum(per_row)),
             "scored_tokens_per_row_sha256": rule.sha256_ints(per_row),
             "counts": built["counts"],
@@ -579,10 +591,18 @@ def run_dataset(
         notes["unreadable_result_moved_to"] = aside.name
     attempt = next_number(directory, f"{name}.failure-")
     try:
+        if device.type != registration["generator_device"]:
+            raise ValueError(
+                f"the device is {device.type}, not the registered "
+                f"{registration['generator_device']}"
+            )
         built = build(name)
         digest = rows_sha256(built["input_ids"])
         if digest != entry["rows_sha256"]:
             raise ValueError(f"{name}: the rows are not the registered ones")
+        mask_digest = target_mask_sha256(built["target_mask"])
+        if mask_digest != entry["target_mask_sha256"]:
+            raise ValueError(f"{name}: the target mask is not the registered one")
         values, _ = evaluate_rows(
             model,
             built["input_ids"],
@@ -626,6 +646,11 @@ def run_dataset(
             "batch_size": int(registration["batch_size"]),
             "precision": registration["precision"],
             "rows_sha256": digest,
+            "target_mask_sha256": mask_digest,
+            "generator_device": device.type,
+            "checkpoint": registration["checkpoint"],
+            "code_digest": registration["code_digest"],
+            "t_min": float(registration["rule"]["t_min"]),
             "scored_tokens": int(sum(per_row)),
             "scored_tokens_per_row": per_row,
             "counts": built["counts"],
@@ -684,12 +709,18 @@ def judgement_path(root: Path) -> Path:
 def run_all(
     root: Path,
     *,
-    model: Any,
-    build: Callable[[str], dict[str, Any]],
-    device: torch.device,
-    environment: Mapping[str, Any] | None = None,
+    setup: Callable[
+        [Mapping[str, Any]],
+        tuple[Any, Callable[[str], dict[str, Any]], torch.device, Mapping[str, Any]],
+    ],
 ) -> dict[str, Any]:
-    """One invocation of the registered run; returns its record."""
+    """One invocation of the registered run; returns its record.
+
+    An invocation refused by the guard (or after the judgement) writes
+    nothing and is not a run. Every other invocation writes a numbered
+    invocation record, also when ``setup`` (loading the checkpoint and the
+    tokenizer) fails or the run is interrupted.
+    """
     registration, digest, _ = check_registration(root)
     if judgement_path(root).exists():
         raise RegistrationError("the judgement exists; nothing is evaluated after it")
@@ -704,10 +735,17 @@ def run_all(
         "raised": {},
         "notes": {},
     }
+    current: str | None = None
     try:
+        try:
+            model, build, device, environment = setup(registration)
+        except BaseException as error:
+            invocation["setup_failed"] = type(error).__name__
+            raise
         for name in rule.ORDER:
             if registration["datasets"][name]["status"] != "registered":
                 continue
+            current = name
             invocation["attempted"].append(name)
             outcome, notes = run_dataset(
                 name,
@@ -719,6 +757,7 @@ def run_all(
                 device=device,
                 environment=environment,
             )
+            current = None
             if notes:
                 invocation["notes"][name] = notes
             if outcome == "raised":
@@ -726,6 +765,8 @@ def run_all(
             else:
                 invocation[outcome].append(name)
     except BaseException as error:
+        if current is not None:
+            invocation["raised"][current] = type(error).__name__
         invocation["interrupted"] = type(error).__name__
         raise
     finally:
@@ -734,43 +775,89 @@ def run_all(
     return invocation
 
 
-def judge_all(root: Path) -> dict[str, Any]:
-    """Judge from the stored records, checked against the registration;
-    write the judgement once, or verify a stored one."""
+def _raised(out: Path, registration_sha256: str) -> set[str]:
+    """The datasets that some invocation of this registration attempted and
+    that raised."""
+    raised: set[str] = set()
+    for path in (out / RECORDS.name).glob("invocation-*.json"):
+        record = read_record(path)
+        if record and record.get("registration_sha256") == registration_sha256:
+            raised |= set(record.get("raised", {}))
+    return raised
+
+
+def judge_all(root: Path, *, finalize_with_failures: bool = False) -> dict[str, Any]:
+    """Judge from the stored records, checked against the registration.
+
+    With a stored judgement, only verify it. Otherwise refuse while a
+    registered dataset was never attempted (neither a result nor a failure
+    that an invocation record shows raised). If a registered dataset has no
+    valid result, write nothing and return the datasets that would be
+    failed, unless ``finalize_with_failures``. The judgement is written once.
+    """
     registration, digest, _ = check_registration(root)
-    results, failures, notes = _stored(root / RELATIVE_OUT)
+    out = root / RELATIVE_OUT
+    results, failures, notes = _stored(out)
     judged = {**rule.judge(registration, digest, results, failures), "notes": notes}
     path = judgement_path(root)
     if path.exists():
         if read_record(path) != rule.normalized(judged):
             raise ValueError("the stored judgement differs from the recomputed one")
         return judged
+    registered = [
+        name
+        for name in rule.ORDER
+        if registration["datasets"][name]["status"] == "registered"
+    ]
+    raised = _raised(out, digest)
+    never = [
+        name
+        for name in registered
+        if name not in results and not (failures.get(name) and name in raised)
+    ]
+    if never:
+        raise RegistrationError(
+            f"never attempted: {never}; run the registered run (`run`) first"
+        )
+    pending = [
+        name for name in registered if judged["datasets"][name]["status"] == rule.FAILED
+    ]
+    if pending and not finalize_with_failures:
+        return {"finalised": False, "would_be_failed": pending}
     write_record(path, judged)
     return judged
 
 
 def run_command(args: argparse.Namespace) -> None:
-    registration, _, _ = check_registration(ROOT)
-    if judgement_path(ROOT).exists():
-        raise RegistrationError("the judgement exists; nothing is evaluated after it")
-    torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.allow_tf32 = False
-    device = torch.device(registration["generator_device"])
-    model, _ = _model(registration["checkpoint"], device)
-    tokenizer = _tokenizer()
-    enable_ptb = bool(registration["enable_ptb"])
-    invocation = run_all(
-        ROOT,
-        model=model,
-        build=lambda n: build_rows(n, tokenizer, enable_ptb=enable_ptb),
-        device=device,
-        environment=_environment(device),
-    )
+    def setup(
+        registration: Mapping[str, Any],
+    ) -> tuple[Any, Callable[[str], dict[str, Any]], torch.device, dict[str, Any]]:
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        device = torch.device(registration["generator_device"])
+        model, _ = _model(registration["checkpoint"], device)
+        tokenizer = _tokenizer()
+        enable_ptb = bool(registration["enable_ptb"])
+        return (
+            model,
+            lambda n: build_rows(n, tokenizer, enable_ptb=enable_ptb),
+            device,
+            _environment(device),
+        )
+
+    invocation = run_all(ROOT, setup=setup)
     print(json.dumps(json_value(invocation), indent=1))
 
 
 def judge_command(args: argparse.Namespace) -> None:
-    judged = judge_all(ROOT)
+    judged = judge_all(ROOT, finalize_with_failures=args.finalize_with_failures)
+    if judged.get("finalised") is False:
+        print(
+            "not finalised: these registered datasets have no valid result and "
+            "would be judged failed: " + ", ".join(judged["would_be_failed"])
+        )
+        print("run `run` again, or pass --finalize-with-failures to finalise")
+        return
     print(json.dumps(json_value(judged), indent=1))
 
 
@@ -781,7 +868,9 @@ def main() -> None:
     pilot.add_argument("--enable-ptb", action="store_true")
     pilot.set_defaults(handler=pilot_command)
     commands.add_parser("run").set_defaults(handler=run_command)
-    commands.add_parser("judge").set_defaults(handler=judge_command)
+    judge = commands.add_parser("judge")
+    judge.add_argument("--finalize-with-failures", action="store_true")
+    judge.set_defaults(handler=judge_command)
     args = parser.parse_args()
     args.handler(args)
 
