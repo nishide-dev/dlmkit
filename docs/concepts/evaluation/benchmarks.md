@@ -67,7 +67,7 @@ The tests check, with a stand-in model that knows the solution (it puts all prob
 
 ## Zero-shot perplexity
 
-Status: the convention is documented here. The experiment `experiments/zero_shot/` (not part of the package) holds its data side (the sources at their pinned commits, the detokenizers and the rows of both code variants) and the tooling of the comparison rule below (the pilot, the registration, the registered run and the judgement), tested on the CPU with synthetic data and a tiny random model. One pilot was run under an earlier sizing procedure; it is superseded and not used ([Amendment to the sizing procedure](#amendment-to-the-sizing-procedure)). The pilot under the amended procedure was run with PTB not enabled, and its record and the registration computed from it are committed in `experiments/zero_shot/registered/`: all six enabled datasets are registered with a predicted relative standard error within the sizing target (Wikitext `K = 32`, LM1B 4, Lambada 16, AG News 32, Pubmed 2, Arxiv 2). No registered run and no comparison has been made. The comparison rule below was fixed before any run, except its sizing procedure, which was amended after that first pilot and before any registered run.
+Status: the convention is documented here. The experiment `experiments/zero_shot/` (not part of the package) holds its data side (the sources at their pinned commits, the detokenizers and the rows of both code variants) and the tooling of the comparison rule below (the pilot, the registration, the registered run and the judgement), tested on the CPU with synthetic data and a tiny random model. One pilot was run under an earlier sizing procedure; it is superseded and not used ([Amendment to the sizing procedure](#amendment-to-the-sizing-procedure)). The pilot under the amended procedure was run with PTB not enabled, and its record and the registration computed from it are committed in `experiments/zero_shot/registered/`: all six enabled datasets are registered with a predicted relative standard error within the sizing target (Wikitext `K = 32`, LM1B 4, Lambada 16, AG News 32, Pubmed 2, Arxiv 2). The registered run was then made once from that registration and judged: of the six evaluated datasets, four are consistent and two inconclusive, and PTB was not evaluated ([Result of the registered run](#result-of-the-registered-run)). Its result records, its invocation record and the judgement are committed in `experiments/zero_shot/registered/results/`. The comparison rule below was fixed before any run, except its sizing procedure, which was amended after that first pilot and before the registered run.
 
 Models trained on OpenWebText (GPT-2 tokenizer, length 1,024) are scored, without further training, on seven other corpora. MDLM (Sahoo et al., arXiv:2406.07524v2) introduced this seven-set suite: "the validation splits of Penn Tree Bank (PTB), Wikitext, LM1B, Lambada, AG News, and Scientific Papers (Pubmed and Arxiv subsets)" (section 5.1, p. 7). Its Suppl. D.5 (p. 32) adds: "We detokenize the datasets following Lou et al. For the AG News and Scientific Papers (Pubmed and Arxiv), we apply both the Wikitext and One Billion Words detokenizers. Since the zeroshot datasets have different conventions for sequence segmentation, we wrap sequences to 1024 and do not add eos tokens in between sequences." BD3-LMs (Arriola et al., arXiv:2503.09573v3, Suppl. C.4, p. 25) and Duo (Sahoo et al., arXiv:2506.10892v3, Suppl. C.6, p. 26) state the same rule.
 
@@ -103,7 +103,7 @@ Notes:
 
 ### Tokens, rows and EOS
 
-In the publishers' loaders (MDLM, BD3-LMs and Duo alike), each text is passed through the detokenizer of the table above where its column has one (AG News has none), then encoded with GPT-2's tokenizer without special tokens. The planned comparison follows the loader of the BD3-LMs script, whose rows are the registered target: the detokenizers as in the table above, and none for AG News, although the papers say the WikiText and LM1B rules are applied to it. The papers say that sequences are wrapped to 1,024 with no EOS between them. The code differs from the papers, and the code variants differ from each other:
+In the publishers' loaders (MDLM, BD3-LMs and Duo alike), each text is passed through the detokenizer of the table above where its column has one (AG News has none), then encoded with GPT-2's tokenizer without special tokens. The comparison follows the loader of the BD3-LMs script, whose rows are the registered target: the detokenizers as in the table above, and none for AG News, although the papers say the WikiText and LM1B rules are applied to it. The papers say that sequences are wrapped to 1,024 with no EOS between them. The code differs from the papers, and the code variants differ from each other:
 
 | Variant | Between documents | Each row of 1,024 | Position 0 | The remainder | Written with DLMKit |
 |---|---|---|---|---|---|
@@ -118,7 +118,7 @@ Without EOS, consecutive documents are joined with nothing in between, so the wh
 
 In MDLM's and Duo's code each row gets one diffusion time, the times of an evaluation batch are stratified over the unit interval (the low-discrepancy sampler of MDLM, Suppl. D.1 and D.3, p. 31), the times lie in `[1e-3, 1]` (`training.sampling_eps`), and the per-token negative log-likelihood is averaged over all scored tokens of the split and exponentiated. BD3-LMs describes the same single estimate with low-discrepancy times (Suppl. C.4, p. 24); its code's time range for this evaluation was not checked. The tables mark the diffusion values as upper bounds; with times in `[1e-3, 1]` the estimate leaves out the times below `1e-3`, as explained for the OpenWebText comparison in [Validation](../../validation.md#mdlm-against-the-bd3-lms-papers-table-4-the-whole-openwebtext-validation-split).
 
-DLMKit's planned comparison uses the published MDLM OpenWebText checkpoint as converted by `convert_checkpoint("mdlm-owt", ...)` and reports the same quantity as that OpenWebText comparison: the masked-diffusion estimate of `MaskedLikelihoodBound` (here called as `masked_diffusion_nelbo`, which also returns each row's value in each replicate) with `t_min = 1e-3`, turned into the paper-scale truncated estimate `exp(truncated_nelbo / 0.999)`, which is not an upper bound. How the value and its standard error are computed, and how the numbers of time samples and replicates are fixed, is part of [the comparison rule](#the-comparison-rule). Both the pilot and the registered run disable TF32; the environment (library versions and the GPU model) is recorded but not compared.
+DLMKit's comparison uses the published MDLM OpenWebText checkpoint as converted by `convert_checkpoint("mdlm-owt", ...)` and reports the same quantity as that OpenWebText comparison: the masked-diffusion estimate of `MaskedLikelihoodBound` (here called as `masked_diffusion_nelbo`, which also returns each row's value in each replicate) with `t_min = 1e-3`, turned into the paper-scale truncated estimate `exp(truncated_nelbo / 0.999)`, which is not an upper bound. How the value and its standard error are computed, and how the numbers of time samples and replicates are fixed, is part of [the comparison rule](#the-comparison-rule). Both the pilot and the registered run disable TF32; the environment (library versions and the GPU model) is recorded but not compared.
 
 ### Published numbers
 
@@ -144,7 +144,7 @@ The two tables of the same publishers differ from each other, for rows under the
 | SEDD | −3.8% | +5.0% | −0.1% | −1.9% | +9.2% | +1.9% | +4.0% |
 | MDLM | −4.5% | +1.2% | −3.1% | +1.6% | +2.7% | +3.0% | +1.4% |
 
-Whether the two MDLM rows come from the same weights is not verified; the differences in rows (EOS between documents, position 0), in grouping and in Monte Carlo draws are candidate causes, none of them established. The spread shows that agreement with one table does not establish agreement with the other, and does not identify the reason for their difference. The target below is a numerical reference: the BD3-LMs script names the checkpoint DLMKit converts, but that the script produced Table 5 is not verified. A later "consistent" therefore does not mean that the published rows were reproduced exactly, since the publishers' grouping and the equivalence of the source rows are unresolved.
+Whether the two MDLM rows come from the same weights is not verified; the differences in rows (EOS between documents, position 0), in grouping and in Monte Carlo draws are candidate causes, none of them established. The spread shows that agreement with one table does not establish agreement with the other, and does not identify the reason for their difference. The target below is a numerical reference: the BD3-LMs script names the checkpoint DLMKit converts, but that the script produced Table 5 is not verified. A "consistent" status ([below](#result-of-the-registered-run)) therefore does not mean that the published rows were reproduced exactly, since the publishers' grouping and the equivalence of the source rows are unresolved.
 
 ### The comparison rule
 
@@ -197,6 +197,47 @@ The amendment changes three things:
 Unchanged: the targets; the estimator (`V`, `P`, the standard error and `ν`); `R = 2`; `t_min = 1e-3`; the 0.5% gate and its tolerance; the 2% and 5% categories; the statuses; the checks of the evidence against the registration; the judgement's finalisation; PTB only when enabled; the candidates {1, 2, 4, 8, 16, 32, 64, 128} for `K`; the sizing target of 0.35%; the pilot's rows (the first 64 of each dataset, all if fewer); and the total of 3,600 seconds.
 
 The first pilot's record and registration are kept in the repository, unchanged and unused, in `experiments/zero_shot/registered/superseded/`; the tooling never reads them. The seeds now follow from `C = 20261400` instead of `C = 20261213`, so no seed of the new pilot, of its untimed batch or of the registered run equals a seed of the first pilot (20261214 to 20261219) or a seed its registration assigned (20261314 to 20261319; PTB was not enabled and had neither); the first registration's seeds were never used for an evaluation. The first pilot's estimates (64 rows per dataset at `K = 1`) are not part of any estimate.
+
+### Result of the registered run
+
+The registered run was made once, from the committed registration, by the code of merge commit `2c2edd2`, which is the code the pilot ran (every result record carries the pilot's code digest). It ran on one NVIDIA RTX 6000 Ada Generation GPU with Python 3.11.17, torch 2.15.0 (CUDA 13.2) and transformers 5.26.0, in bfloat16 autocast with float32 parameters, and the script disables TF32. One invocation of `run` attempted all six registered datasets and completed each; none raised, and every value was finite. `judge` then wrote the judgement once, on the CPU. Each dataset was evaluated with one seed (the registered seeds 20261501 to 20261506, Wikitext to Arxiv), `R = 2`, `t_min = 1e-3` and batches of 32 rows. Every evaluated dataset met the 0.5% gate.
+
+The judgement's summary, in the only form the rule permits: "Of 6 evaluated datasets, 4 are consistent, 2 inconclusive, 0 not reproduced and 0 without a verdict; 0 failed and 1 were not evaluated."
+
+| Dataset | `K` | `R` | Rows `N` | Scored tokens | Dropped tokens | `P` | Target (BD3-LMs Table 5, MDLM) | `d` | Relative SE | `ν` | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PTB | — | — | — | — | — | — | 90.96 | — | — | — | **not evaluated** |
+| Wikitext | 32 | 2 | 231 | 236,313 | 70 | 32.230 | 33.22 | −2.981% | 0.245% | 52 | **inconclusive** |
+| LM1B | 4 | 2 | 8,444 | 8,638,212 | 644 | 65.900 | 64.94 | +1.478% | 0.222% | 2,403 | **consistent** |
+| Lambada | 16 | 2 | 414 | 423,522 | 482 | 48.190 | 48.29 | −0.207% | 0.316% | 109 | **consistent** |
+| AG News | 32 | 2 | 384 | 392,832 | 60 | 61.510 | 62.78 | −2.022% | 0.206% | 52 | **inconclusive** |
+| Pubmed | 2 | 2 | 26,182 | 26,784,186 | 81 | 43.564 | 43.13 | +1.007% | 0.314% | 8,981 | **consistent** |
+| Arxiv | 2 | 2 | 52,203 | 53,403,669 | 818 | 38.126 | 37.89 | +0.623% | 0.215% | 18,005 | **consistent** |
+
+`P` is rounded to three decimals, `d` and the relative standard error to three decimals of a percentage point, and `ν` to the nearest integer; the unrounded values are in the judgement. No rounding moves a value across a boundary. The status is decided by the point estimate `d`: AG News's `|d|` of 2.022% lies 0.022 percentage points beyond the 2% boundary, about a tenth of its relative standard error, and is therefore inconclusive by the rule; Wikitext's lies 0.981 percentage points beyond it. The 2% and 5% boundaries are the maintainers' categories, fixed before the run; they are not a statistical test or a confidence bound, and the rule draws no interval.
+
+PTB was not evaluated: it was not enabled, because its terms restrict it to research use and DLMKit does not read it by default ([Licensing](../../licensing.md#datasets)). Its target is not tested.
+
+MDLM's Table 3 row, shown with its distance and without a category, as the rule fixes:
+
+| Dataset | MDLM Table 3, MDLM row | `P / value − 1` |
+|---|---|---|
+| Wikitext | 32.83 | −1.829% |
+| LM1B | 67.01 | −1.657% |
+| Lambada | 47.52 | +1.410% |
+| AG News | 61.15 | +0.589% |
+| Pubmed | 41.89 | +3.997% |
+| Arxiv | 37.37 | +2.023% |
+
+How to read the result:
+
+- `P` is the paper-scale truncated estimate `exp(V / 0.999)`. It leaves out the times below `1e-3` and is not an upper bound, while the tables label their values as upper bounds.
+- "Consistent" and "inconclusive" are the rule's categories: numerical agreement, or a distance the comparison does not resolve, under this protocol. The target is the MDLM row of BD3-LMs Table 5 as a numerical reference: the BD3-LMs script evaluates the checkpoint DLMKit converts, but that the script produced the published row is not verified, and neither is whether the MDLM rows of the two tables come from the same weights ([above](#published-numbers)). The publishers' evaluation code was not run. A consistent status does not show that the same quantity, rows, code or weights produced the published number.
+- The rows are those of the BD3-LMs script's variant, cut as one stream per dataset that drops only its final remainder (the dropped tokens above). The publishers' loaders drop a remainder per batch of their grouping, in a number of processes that is not known, so their rows are not these rows ([Tokens, rows and EOS](#tokens-rows-and-eos)). AG News has no detokenizer, as in the code, although the papers say the WikiText and LM1B rules are applied. MDLM's public-code variant was not evaluated.
+- One run with one seed per dataset. The relative standard error is a Monte Carlo error conditional on these rows; that the estimated value meets the gate does not guarantee that the true one does.
+- The registered `K` were sized by the pilot under the amended procedure ([Amendment to the sizing procedure](#amendment-to-the-sizing-procedure)); the pilot's values are not part of any estimate above.
+
+The six result records (each row's estimate in each replicate), the invocation record and the judgement are committed unchanged in `experiments/zero_shot/registered/results/`. A test checks that each result matches the registration and that the committed judgement equals the one recomputed from the committed results and registration.
 
 ## LM1B
 
