@@ -3,41 +3,44 @@
 ``docs/concepts/evaluation/benchmarks.md`` ("The comparison rule"), whose
 constants are in config.json.
 
-Run from the repository root, on one GPU:
+Run from the repository root, on one GPU for ``pilot`` and ``run``:
 
-    RUN="uv run --extra datasets python experiments/zero_shot/run.py"
+    RUN="uv run --locked --extra datasets python experiments/zero_shot/run.py"
     CUDA_VISIBLE_DEVICES=<gpu> $RUN pilot            # add --enable-ptb for PTB
     # commit outputs/zero_shot/pilot/{pilot,registration}.json as
-    # experiments/zero_shot/registered/{pilot,registration}.json
-    CUDA_VISIBLE_DEVICES=<gpu> $RUN run
+    # experiments/zero_shot/registered/{pilot,registration}.json, alone
+    CUDA_VISIBLE_DEVICES=<gpu> $RUN run              # again after a failure
     CUDA_VISIBLE_DEVICES="" $RUN judge
 
-``pilot`` builds the rows of every enabled dataset (the registered variant,
-one stream per dataset), evaluates the first ``pilot_rows`` of each with
-``K = 1``, ``R = 2`` and the seed ``C + j``, and writes the pilot record and
-the registration computed from it (each dataset's ``K`` by the sizing rule,
-the seeds ``C + 100 + j``, the batch size and the precision of config.json,
-and the datasets registered as failed or not evaluated). Both are copied
-into ``experiments/zero_shot/registered/`` and committed before ``run``.
+``pilot`` (on a clean tree) builds the rows of every enabled dataset (the
+registered variant, one stream per dataset), evaluates the first
+``pilot_rows`` of each with ``K = 1``, ``R = 2`` and the seed ``C + j``, and
+writes the pilot record and the registration computed from it. The record
+holds no timing: each dataset's cap in time samples (``K_cap``) is derived
+from the pilot's timing, which stays in the git-ignored ``timing.json``.
 
-``run`` refuses to start unless that registration and pilot record are
-committed and unchanged, the working tree is clean under ``src/``,
-``experiments/zero_shot/`` and ``uv.lock``, and config.json is the one the
-pilot used. It reads ``K``, the seeds, the batch size, the precision and the
-checkpoint only from the registration. Each dataset is evaluated with one
-generator seeded once with its seed and advanced across the batches in row
-order, so the values depend on the batch size (which is why it is
-registered). Each completed dataset's per-row, per-replicate estimates are
-written at once; a later ``run`` keeps them and evaluates only the datasets
-without a result, with the same seeds, recording the failed attempts before.
-When every registered dataset has a result or a failure, ``run`` judges.
+``run`` and ``judge`` refuse to start unless the registration and the pilot
+record are committed and unchanged, the registration equals the one
+recomputed from them and config.json, the working tree is clean under
+``CLEAN_PATHS``, and those paths are the code the pilot ran (the digest of
+their files at HEAD, without ``registered/``). ``run`` reads ``K``, the
+seeds, the batch size, the precision and the checkpoint only from the
+registration, evaluates each registered dataset without a result (one
+generator per dataset, seeded once and advanced across the batches in row
+order, so the values depend on the batch size), writes its per-row,
+per-replicate estimates, and appends a numbered invocation record. A
+dataset that raises gets a numbered failure record and may be evaluated
+again by a later ``run`` with the same seeds; non-finite values are results,
+not failures. ``judge`` is the single finalising step: it checks every
+stored record against the registration, recomputes every value and status,
+and writes the judgement once; afterwards ``run`` refuses to evaluate and
+``judge`` only verifies.
 
-``judge`` recomputes every value and status from the stored per-row
-estimates (a stored status is never read) and refuses a stored judgement
-that differs.
-
-Everything is written to the git-ignored outputs/zero_shot/; the datasets,
-the tokenizer and the checkpoint are downloaded into the Hugging Face cache.
+Records are written atomically (a temporary file in the same directory,
+fsync, then a link to the final name that fails if it exists). Leftover
+temporaries are ignored and reported. Everything is written under the
+git-ignored outputs/zero_shot/; the datasets, the tokenizer and the
+checkpoint are downloaded into the Hugging Face cache.
 """
 
 import argparse
@@ -45,12 +48,13 @@ import contextlib
 import hashlib
 import importlib.util
 import json
-import math
+import os
 import platform
+import re
 import subprocess
 import time
 import traceback
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -62,8 +66,15 @@ HERE = Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "config.json").read_text())
 OUT = ROOT / "outputs" / "zero_shot"
 RECORDS = OUT / "run"
+RELATIVE_OUT = Path("outputs") / "zero_shot"
 REGISTERED_DIRECTORY = Path("experiments") / "zero_shot" / "registered"
-CLEAN_PATHS = ("src", "experiments/zero_shot", "uv.lock")
+CONFIG_PATH = Path("experiments") / "zero_shot" / "config.json"
+CLEAN_PATHS = (
+    "src",
+    "experiments/zero_shot",
+    "experiments/sedd_zero_shot/detokenize.py",
+    "uv.lock",
+)
 
 
 def _sibling(name: str) -> ModuleType:
@@ -81,40 +92,71 @@ rule = _sibling("rule")
 data = _sibling("data")
 rows_module = _sibling("rows")
 detokenize = _sibling("detokenize")
+json_value = rule.json_value
 
 
 class RegistrationError(RuntimeError):
-    """The registered run may not start."""
+    """The pilot, the registered run or the judgement may not start."""
 
 
-# --- files --------------------------------------------------------------------------
+# --- records ------------------------------------------------------------------------
 
 
 def _sha256_bytes(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def json_value(value: Any) -> Any:
-    """``value`` with each non-finite float written as ``"nan"``, ``"inf"``
-    or ``"-inf"``, so that the record is valid JSON."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return repr(value)
-    if isinstance(value, dict):
-        return {k: json_value(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [json_value(v) for v in value]
-    return value
-
-
-def _write(path: Path, value: Any) -> bytes:
-    """Write a record once; an existing record is never replaced."""
+def write_record(path: Path, value: Any) -> bytes:
+    """Write a record atomically, never replacing one (``FileExistsError``)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         raise FileExistsError(f"{path.name} already exists; records are never replaced")
-    text = json.dumps(json_value(value), indent=1, allow_nan=False) + "\n"
-    with path.open("x") as handle:
-        handle.write(text)
-    return text.encode()
+    content = (json.dumps(json_value(value), indent=1, allow_nan=False) + "\n").encode()
+    temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    with temporary.open("wb") as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        os.link(temporary, path)
+    finally:
+        temporary.unlink()
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return content
+
+
+def read_record(path: Path) -> dict[str, Any] | None:
+    """A record, or ``None`` if it cannot be read as a JSON object."""
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def next_number(directory: Path, prefix: str) -> int:
+    """The next unused number after ``prefix`` (one more than the largest)."""
+    pattern = re.compile(re.escape(prefix) + r"(\d+)\.json")
+    numbers = [
+        int(match[1])
+        for path in directory.glob(f"{prefix}*.json")
+        if (match := pattern.fullmatch(path.name))
+    ]
+    return max(numbers, default=0) + 1
+
+
+def temporaries(directory: Path) -> list[str]:
+    """Leftover temporary files of interrupted writes (ignored)."""
+    return (
+        sorted(p.name for p in directory.glob(".*.tmp-*")) if directory.is_dir() else []
+    )
+
+
+# --- the code and the registration --------------------------------------------------
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -123,55 +165,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _code(root: Path = ROOT) -> dict[str, Any]:
-    status = _git(root, "status", "--porcelain").stdout.strip()
-    return {
-        "commit": _git(root, "rev-parse", "HEAD").stdout.strip(),
-        "dirty": bool(status),
-    }
-
-
-def _versions() -> dict[str, Any]:
-    import importlib.metadata
-
-    versions: dict[str, Any] = {"python": platform.python_version()}
-    for name in ("dlmkit", "torch", "transformers", "huggingface-hub", "pyarrow"):
-        try:
-            versions[name] = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            versions[name] = None
-    return versions
-
-
-def rows_sha256(input_ids: torch.Tensor) -> str:
-    """The SHA-256 of the rows as int64 bytes in row-major order."""
-    return _sha256_bytes(input_ids.to(torch.int64).contiguous().numpy().tobytes())
-
-
-# --- the registration guard --------------------------------------------------------
-
-
-def check_registration(root: Path = ROOT) -> tuple[dict[str, Any], str]:
-    """The committed registration and its SHA-256.
-
-    Raises:
-        RegistrationError: If the registration or the pilot record is
-            missing, not committed at HEAD, or changed; if the working tree is
-            not clean under ``src/``, ``experiments/zero_shot/`` or
-            ``uv.lock``; or if the pilot record or config.json is not the one
-            the registration names.
-    """
-    directory = REGISTERED_DIRECTORY
-    names = {
-        "registration": directory / "registration.json",
-        "pilot": directory / "pilot.json",
-    }
-    for label, relative in names.items():
-        if not (root / relative).is_file():
-            raise RegistrationError(f"no {label} file at {relative}")
-    for label, relative in names.items():
-        if _git(root, "cat-file", "-e", f"HEAD:{relative.as_posix()}").returncode != 0:
-            raise RegistrationError(f"the {label} file is not committed at HEAD")
+def check_clean(root: Path) -> None:
     status = _git(
         root, "status", "--porcelain", "--untracked-files=all", "--", *CLEAN_PATHS
     )
@@ -179,20 +173,71 @@ def check_registration(root: Path = ROOT) -> tuple[dict[str, Any], str]:
         raise RegistrationError(
             "the working tree is not clean under " + ", ".join(CLEAN_PATHS)
         )
-    content = (root / names["registration"]).read_bytes()
-    registration = json.loads(content)
-    pilot = _sha256_bytes((root / names["pilot"]).read_bytes())
-    if registration.get("pilot_sha256") != pilot:
-        raise RegistrationError("the pilot record is not the one registered")
-    config = _sha256_bytes(
-        (root / "experiments" / "zero_shot" / "config.json").read_bytes()
+
+
+def code_digest(root: Path) -> str:
+    """The SHA-256 of the files under ``CLEAN_PATHS`` at HEAD (their modes,
+    blob ids and paths), without the registered directory."""
+    listing = _git(root, "ls-tree", "-r", "HEAD", "--", *CLEAN_PATHS)
+    if listing.returncode != 0:
+        raise RegistrationError("cannot list the code at HEAD")
+    registered = REGISTERED_DIRECTORY.as_posix() + "/"
+    lines = sorted(
+        line
+        for line in listing.stdout.splitlines()
+        if not line.split("\t", 1)[1].startswith(registered)
     )
-    if registration.get("config_sha256") != config:
-        raise RegistrationError("config.json is not the one the pilot used")
-    return registration, _sha256_bytes(content)
+    return _sha256_bytes("\n".join(lines).encode())
 
 
-# --- rows and draws ----------------------------------------------------------------
+def check_registration(root: Path) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    """The committed registration, its SHA-256 and the pilot record.
+
+    Raises:
+        RegistrationError: If the registration or the pilot record is
+            missing, not committed at HEAD, or changed; if the working tree is
+            not clean under ``CLEAN_PATHS``; if the registration is not the one
+            recomputed from the pilot record and config.json; or if the code
+            is not the code the pilot ran.
+    """
+    names = {
+        "registration": REGISTERED_DIRECTORY / "registration.json",
+        "pilot": REGISTERED_DIRECTORY / "pilot.json",
+    }
+    for label, relative in names.items():
+        if not (root / relative).is_file():
+            raise RegistrationError(f"no {label} file at {relative}")
+    for label, relative in names.items():
+        if _git(root, "cat-file", "-e", f"HEAD:{relative.as_posix()}").returncode != 0:
+            raise RegistrationError(f"the {label} file is not committed at HEAD")
+    check_clean(root)
+    content = (root / names["registration"]).read_bytes()
+    pilot_content = (root / names["pilot"]).read_bytes()
+    config_content = (root / CONFIG_PATH).read_bytes()
+    registration = json.loads(content)
+    pilot = json.loads(pilot_content)
+    recomputed = rule.build_registration(
+        pilot,
+        json.loads(config_content),
+        config_sha256=_sha256_bytes(config_content),
+        pilot_sha256=_sha256_bytes(pilot_content),
+    )
+    if recomputed != registration:
+        raise RegistrationError(
+            "the registration is not the one recomputed from the pilot record "
+            "and config.json"
+        )
+    if pilot.get("code_digest") != code_digest(root):
+        raise RegistrationError("the code is not the code the pilot ran")
+    return registration, _sha256_bytes(content), pilot
+
+
+# --- rows and draws -----------------------------------------------------------------
+
+
+def rows_sha256(input_ids: torch.Tensor) -> str:
+    """The SHA-256 of the rows as int64 bytes in row-major order."""
+    return _sha256_bytes(input_ids.to(torch.int64).contiguous().numpy().tobytes())
 
 
 def build_rows(
@@ -306,10 +351,8 @@ def _model(
     if digest != entry["model_sha256"]:
         raise ValueError(f"another {entry['file']}: SHA-256 {digest}")
     model = convert_checkpoint(entry["name"], path).to(device)
-    return model, {
-        **dict(entry),
-        "parameter_dtypes": sorted({str(p.dtype) for p in model.parameters()}),
-    }
+    keys = ("name", "repository", "revision", "file", "model_sha256")
+    return model, {key: entry[key] for key in keys}
 
 
 def _tokenizer() -> Any:
@@ -322,16 +365,23 @@ def _tokenizer() -> Any:
 
 
 def _environment(device: torch.device) -> dict[str, Any]:
-    environment: dict[str, Any] = {"versions": _versions(), "code": _code()}
+    """The GPU model and the library versions (no timing, no paths)."""
+    import importlib.metadata
+
+    versions: dict[str, Any] = {"python": platform.python_version()}
+    for name in ("dlmkit", "torch", "transformers", "huggingface-hub", "pyarrow"):
+        try:
+            versions[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = None
+    environment: dict[str, Any] = {"versions": versions}
     if device.type == "cuda":
         environment["gpu"] = torch.cuda.get_device_name(device)
         environment["cuda"] = torch.version.cuda
-        environment["tf32_matmul"] = torch.backends.cuda.matmul.allow_tf32
-        environment["tf32_cudnn"] = torch.backends.cudnn.allow_tf32
     return environment
 
 
-# --- the pilot ---------------------------------------------------------------------
+# --- the pilot ----------------------------------------------------------------------
 
 
 def pilot_datasets(
@@ -346,7 +396,8 @@ def pilot_datasets(
     """The pilot of every dataset: the first ``pilot_rows`` rows with
     ``K = 1``, ``R = 2`` and the seed ``C + j``; ``"not evaluated"`` for PTB
     unless enabled, ``"failed"`` with the error class if a dataset cannot be
-    loaded or raises."""
+    loaded or raises. Completed entries hold their ``seconds``, which
+    ``finish_pilot`` turns into ``K_cap`` and keeps out of the record."""
     settings = rule.RULE
     datasets: dict[str, Any] = {}
     for name in rule.ORDER:
@@ -383,6 +434,7 @@ def pilot_datasets(
                 "detail": f"{error}\n{traceback.format_exc()}",
             }
             continue
+        per_row = built["target_mask"].sum(dim=1).tolist()
         datasets[name] = {
             "status": "completed",
             "pilot_rows": count,
@@ -390,19 +442,84 @@ def pilot_datasets(
             "num_time_samples": k,
             "num_replicates": r,
             "values": values,
-            "seconds": seconds,
             "row_evaluations": count * k * r,
+            "seconds": seconds,
             "rows": int(built["input_ids"].shape[0]),
             "rows_sha256": rows_sha256(built["input_ids"]),
-            "scored_tokens": int(built["target_mask"].sum()),
+            "scored_tokens": int(sum(per_row)),
+            "scored_tokens_per_row_sha256": rule.sha256_ints(per_row),
             "counts": built["counts"],
         }
     return datasets
 
 
+def finish_pilot(
+    root: Path,
+    datasets: Mapping[str, Any],
+    *,
+    enable_ptb: bool,
+    checkpoint: Mapping[str, Any],
+    environment: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Write the timing (git-ignored), the pilot record and the
+    registration; return the registration.
+
+    The time per row-evaluation is pooled over the datasets whose pilot
+    completed (all rows have the same length) and becomes each dataset's
+    ``K_cap``; no timing enters the pilot record or the registration.
+    """
+    out = root / RELATIVE_OUT / "pilot"
+    config_content = (root / CONFIG_PATH).read_bytes()
+    config = json.loads(config_content)
+    settings = config["evaluation"]
+    completed = {n: d for n, d in datasets.items() if d["status"] == "completed"}
+    evaluations = sum(d["row_evaluations"] for d in completed.values())
+    seconds = sum(d["seconds"] for d in completed.values())
+    per_evaluation = seconds / evaluations if evaluations > 0 else float("nan")
+    record_datasets: dict[str, Any] = {}
+    details: dict[str, str] = {}
+    for name, entry in datasets.items():
+        entry = dict(entry)
+        if "detail" in entry:
+            details[name] = entry.pop("detail")
+        if entry["status"] == "completed":
+            entry.pop("seconds")
+            entry.update(rule.time_cap(entry["rows"], per_evaluation, config["rule"]))
+        record_datasets[name] = entry
+    write_record(
+        out / "timing.json",
+        {
+            "seconds_per_row_evaluation": per_evaluation,
+            "seconds": {n: d["seconds"] for n, d in completed.items()},
+            "failure_details": details,
+        },
+    )
+    record = {
+        "datasets": record_datasets,
+        "enable_ptb": bool(enable_ptb),
+        "batch_size": int(settings["batch_size"]),
+        "precision": settings["precision"],
+        "generator_device": settings["generator_device"],
+        "checkpoint": dict(checkpoint),
+        "rows": config["rows"],
+        "code_digest": code_digest(root),
+        "environment": dict(environment),
+    }
+    content = write_record(out / "pilot.json", record)
+    registration = rule.build_registration(
+        json.loads(content),
+        config,
+        config_sha256=_sha256_bytes(config_content),
+        pilot_sha256=_sha256_bytes(content),
+    )
+    write_record(out / "registration.json", registration)
+    return registration
+
+
 def pilot_command(args: argparse.Namespace) -> None:
-    out = Path(args.output) / "pilot"
-    for name in ("pilot.json", "registration.json"):
+    check_clean(ROOT)
+    out = ROOT / RELATIVE_OUT / "pilot"
+    for name in ("timing.json", "pilot.json", "registration.json"):
         if (out / name).exists():
             raise FileExistsError(f"{name} already exists; records are never replaced")
     settings = CONFIG["evaluation"]
@@ -419,33 +536,17 @@ def pilot_command(args: argparse.Namespace) -> None:
         precision=settings["precision"],
         device=device,
     )
-    for name, entry in datasets.items():
-        detail = entry.pop("detail", None)
-        if detail is not None:
-            path = out / "failures" / f"{name}.txt"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(detail)
-    record = {
-        "datasets": datasets,
-        "enable_ptb": bool(args.enable_ptb),
-        "batch_size": int(settings["batch_size"]),
-        "precision": settings["precision"],
-        "generator_device": settings["generator_device"],
-        "checkpoint": checkpoint,
-        "rows": CONFIG["rows"],
-        "environment": _environment(device),
-    }
-    content = _write(out / "pilot.json", record)
-    registration = rule.build_registration(
-        json.loads(content),
-        config_sha256=_sha256_bytes((HERE / "config.json").read_bytes()),
-        pilot_sha256=_sha256_bytes(content),
+    registration = finish_pilot(
+        ROOT,
+        datasets,
+        enable_ptb=args.enable_ptb,
+        checkpoint=checkpoint,
+        environment=_environment(device),
     )
-    _write(out / "registration.json", registration)
     print(json.dumps(json_value(registration["datasets"]), indent=1))
 
 
-# --- the registered run ------------------------------------------------------------
+# --- the registered run -------------------------------------------------------------
 
 
 def run_dataset(
@@ -457,28 +558,32 @@ def run_dataset(
     model: Any,
     build: Callable[[str], dict[str, Any]],
     device: torch.device,
-) -> str:
-    """Evaluate one registered dataset unless it has a result: ``"kept"``,
-    ``"completed"`` or ``"failed"`` (a failure record is written; an
-    interruption is recorded and raised again)."""
+    environment: Mapping[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Evaluate one registered dataset unless it has a readable result.
+
+    Returns the outcome (``"kept"``, ``"completed"`` or ``"raised"``) and
+    notes (the error class; an unreadable result moved aside). A failure is
+    recorded; an interruption is recorded and raised again.
+    """
     entry = registration["datasets"][name]
     directory = out / RECORDS.name
     result_path = directory / f"{name}.json"
+    notes: dict[str, Any] = {}
     if result_path.exists():
-        stored = json.loads(result_path.read_text())
-        if stored["registration_sha256"] != registration_sha256:
-            raise RegistrationError(
-                f"{result_path.name} belongs to another registration"
-            )
-        return "kept"
-    previous = len(list(directory.glob(f"{name}.failure-*.json")))
-    attempt = previous + 1
+        if read_record(result_path) is not None:
+            return "kept", notes
+        number = next_number(directory, f"{name}.unreadable-")
+        aside = directory / f"{name}.unreadable-{number}.json"
+        result_path.rename(aside)
+        notes["unreadable_result_moved_to"] = aside.name
+    attempt = next_number(directory, f"{name}.failure-")
     try:
         built = build(name)
         digest = rows_sha256(built["input_ids"])
         if digest != entry["rows_sha256"]:
-            raise ValueError(f"{name}: the rows are not the registered ones ({digest})")
-        values, seconds = evaluate_rows(
+            raise ValueError(f"{name}: the rows are not the registered ones")
+        values, _ = evaluate_rows(
             model,
             built["input_ids"],
             built["target_mask"],
@@ -491,142 +596,192 @@ def run_dataset(
             device=device,
         )
     except BaseException as error:
-        _write(
+        write_record(
             directory / f"{name}.failure-{attempt}.json",
             {
                 "dataset": name,
                 "attempt": attempt,
                 "error": type(error).__name__,
-                "message": str(error),
-                "traceback": traceback.format_exc(),
                 "registration_sha256": registration_sha256,
             },
         )
+        # The message and traceback may hold local paths: kept apart.
+        (directory / f"{name}.failure-{attempt}.txt").write_text(
+            f"{error}\n{traceback.format_exc()}"
+        )
         if not isinstance(error, Exception):
             raise
-        return "failed"
-    _write(
+        notes["error"] = type(error).__name__
+        return "raised", notes
+    per_row = built["target_mask"].sum(dim=1).tolist()
+    write_record(
         result_path,
         {
             "dataset": name,
             "registration_sha256": registration_sha256,
             "attempt": attempt,
-            "previous_failures": previous,
             "seed": int(entry["seed"]),
             "num_time_samples": int(entry["num_time_samples"]),
             "num_replicates": int(entry["num_replicates"]),
             "batch_size": int(registration["batch_size"]),
             "precision": registration["precision"],
             "rows_sha256": digest,
-            "scored_tokens": int(built["target_mask"].sum()),
-            "scored_tokens_per_row": built["target_mask"].sum(dim=1).tolist(),
+            "scored_tokens": int(sum(per_row)),
+            "scored_tokens_per_row": per_row,
             "counts": built["counts"],
-            "seconds": seconds,
             "values": values,
-            "environment": _environment(device),
+            "environment": dict(environment or {}),
         },
     )
-    return "completed"
+    return "completed", notes
 
 
-def _float_rows(values: Sequence[Sequence[Any]]) -> list[list[float]]:
-    return [[float(v) for v in row] for row in values]
+def _stored(
+    out: Path,
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]], list[str]]:
+    """The readable results and failure records, and notes on the rest.
 
-
-def _stored(out: Path) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+    Raises:
+        ValueError: For a record whose name is not that of a dataset of
+            the suite.
+    """
     directory = out / RECORDS.name
     results: dict[str, Any] = {}
     failures: dict[str, list[dict[str, Any]]] = {}
-    for name in rule.ORDER:
-        path = directory / f"{name}.json"
-        if path.exists():
-            stored = json.loads(path.read_text())
-            results[name] = {
-                "values": _float_rows(stored["values"]),
-                "scored_tokens": stored["scored_tokens"],
-                "counts": stored["counts"],
-            }
-        attempts = sorted(
-            directory.glob(f"{name}.failure-*.json"),
-            key=lambda p: int(p.stem.rsplit("-", 1)[1]),
-        )
-        if attempts:
-            failures[name] = [json.loads(p.read_text()) for p in attempts]
-    return results, failures
+    notes = [f"temporary file ignored: {name}" for name in temporaries(directory)]
+    if not directory.is_dir():
+        return results, failures, notes
+    pattern = re.compile(
+        r"(?P<name>[a-z_0-9]+?)(?:\.(?P<kind>failure|unreadable)-(?P<n>\d+))?\.json"
+    )
+    for path in sorted(directory.glob("*.json")):
+        if path.name.startswith("invocation-"):
+            continue
+        match = pattern.fullmatch(path.name)
+        if match is None or match["name"] not in rule.ORDER:
+            raise ValueError(f"a record for no dataset of the suite: {path.name}")
+        name = str(match["name"])
+        if match["kind"] == "unreadable":
+            notes.append(f"unreadable result moved aside: {path.name}")
+            continue
+        record = read_record(path)
+        if record is None:
+            notes.append(f"unreadable record ignored: {path.name}")
+            continue
+        if match["kind"] == "failure":
+            failures.setdefault(name, []).append(record)
+        else:
+            results[name] = record
+    for name in failures:
+        failures[name].sort(key=lambda record: int(record.get("attempt", 0)))
+    return results, failures, notes
 
 
-def judge_command(out: Path, registration: Mapping[str, Any]) -> dict[str, Any]:
-    """Judge from the stored per-row estimates; write the judgement, or
-    refuse a stored judgement that differs."""
-    results, failures = _stored(out)
-    judged = rule.judge(registration, results, failures)
-    path = out / "judgement.json"
-    comparable = json.loads(json.dumps(json_value(judged)))
+def judgement_path(root: Path) -> Path:
+    return root / RELATIVE_OUT / "judgement.json"
+
+
+def run_all(
+    root: Path,
+    *,
+    model: Any,
+    build: Callable[[str], dict[str, Any]],
+    device: torch.device,
+    environment: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One invocation of the registered run; returns its record."""
+    registration, digest, _ = check_registration(root)
+    if judgement_path(root).exists():
+        raise RegistrationError("the judgement exists; nothing is evaluated after it")
+    out = root / RELATIVE_OUT
+    directory = out / RECORDS.name
+    invocation: dict[str, Any] = {
+        "registration_sha256": digest,
+        "temporaries_ignored": temporaries(directory),
+        "attempted": [],
+        "kept": [],
+        "completed": [],
+        "raised": {},
+        "notes": {},
+    }
+    try:
+        for name in rule.ORDER:
+            if registration["datasets"][name]["status"] != "registered":
+                continue
+            invocation["attempted"].append(name)
+            outcome, notes = run_dataset(
+                name,
+                registration,
+                registration_sha256=digest,
+                out=out,
+                model=model,
+                build=build,
+                device=device,
+                environment=environment,
+            )
+            if notes:
+                invocation["notes"][name] = notes
+            if outcome == "raised":
+                invocation["raised"][name] = notes["error"]
+            else:
+                invocation[outcome].append(name)
+    except BaseException as error:
+        invocation["interrupted"] = type(error).__name__
+        raise
+    finally:
+        number = next_number(directory, "invocation-")
+        write_record(directory / f"invocation-{number}.json", invocation)
+    return invocation
+
+
+def judge_all(root: Path) -> dict[str, Any]:
+    """Judge from the stored records, checked against the registration;
+    write the judgement once, or verify a stored one."""
+    registration, digest, _ = check_registration(root)
+    results, failures, notes = _stored(root / RELATIVE_OUT)
+    judged = {**rule.judge(registration, digest, results, failures), "notes": notes}
+    path = judgement_path(root)
     if path.exists():
-        if json.loads(path.read_text()) != comparable:
+        if read_record(path) != rule.normalized(judged):
             raise ValueError("the stored judgement differs from the recomputed one")
         return judged
-    _write(path, judged)
+    write_record(path, judged)
     return judged
 
 
-def _complete(out: Path, registration: Mapping[str, Any]) -> bool:
-    results, failures = _stored(out)
-    return all(
-        name in results or name in failures
-        for name, entry in registration["datasets"].items()
-        if entry["status"] == "registered"
-    )
-
-
 def run_command(args: argparse.Namespace) -> None:
-    registration, digest = check_registration(ROOT)
-    out = Path(args.output)
+    registration, _, _ = check_registration(ROOT)
+    if judgement_path(ROOT).exists():
+        raise RegistrationError("the judgement exists; nothing is evaluated after it")
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
     device = torch.device(registration["generator_device"])
     model, _ = _model(registration["checkpoint"], device)
     tokenizer = _tokenizer()
     enable_ptb = bool(registration["enable_ptb"])
-    outcomes: dict[str, str] = {}
-    for name in rule.ORDER:
-        if registration["datasets"][name]["status"] != "registered":
-            continue
-        outcomes[name] = run_dataset(
-            name,
-            registration,
-            registration_sha256=digest,
-            out=out,
-            model=model,
-            build=lambda n: build_rows(n, tokenizer, enable_ptb=enable_ptb),
-            device=device,
-        )
-    invocations = sorted((out / RECORDS.name).glob("invocation-*.json"))
-    _write(
-        out / RECORDS.name / f"invocation-{len(invocations) + 1}.json",
-        {"outcomes": outcomes, "registration_sha256": digest, "code": _code()},
+    invocation = run_all(
+        ROOT,
+        model=model,
+        build=lambda n: build_rows(n, tokenizer, enable_ptb=enable_ptb),
+        device=device,
+        environment=_environment(device),
     )
-    print(json.dumps(outcomes))
-    if _complete(out, registration):
-        judged = judge_command(out, registration)
-        print(judged["summary"])
+    print(json.dumps(json_value(invocation), indent=1))
 
 
-def judge_main(args: argparse.Namespace) -> None:
-    registration, _ = check_registration(ROOT)
-    judged = judge_command(Path(args.output), registration)
+def judge_command(args: argparse.Namespace) -> None:
+    judged = judge_all(ROOT)
     print(json.dumps(json_value(judged), indent=1))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--output", default=str(OUT))
     commands = parser.add_subparsers(dest="command", required=True)
     pilot = commands.add_parser("pilot")
     pilot.add_argument("--enable-ptb", action="store_true")
     pilot.set_defaults(handler=pilot_command)
     commands.add_parser("run").set_defaults(handler=run_command)
-    commands.add_parser("judge").set_defaults(handler=judge_main)
+    commands.add_parser("judge").set_defaults(handler=judge_command)
     args = parser.parse_args()
     args.handler(args)
 

@@ -1,11 +1,11 @@
 """The zero-shot comparison's script: the draws of one generator per dataset,
-the registration guard, resumption per dataset and the judgement of stored
-results. A tiny random model and synthetic rows on the CPU; no network."""
+the pilot and its record, the registration guard, the registered run with
+its resumption and records, and the single judgement. A tiny random model,
+synthetic rows and temporary git repositories on the CPU; no network."""
 
 import hashlib
 import importlib.util
 import json
-import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,8 +17,12 @@ import torch
 
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 
-SCRIPT = Path(__file__).resolve().parents[1] / "experiments" / "zero_shot" / "run.py"
+REPOSITORY = Path(__file__).resolve().parents[1]
+SCRIPT = REPOSITORY / "experiments" / "zero_shot" / "run.py"
 ORDER = ["ptb", "wikitext", "lm1b", "lambada", "ag_news", "pubmed", "arxiv"]
+CPU = torch.device("cpu")
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
 
 @pytest.fixture(scope="module")
@@ -47,6 +51,10 @@ def _rows(count: int = 5, length: int = 6) -> dict[str, Any]:
     return {"input_ids": ids, "target_mask": mask}
 
 
+def _build(name: str) -> dict[str, Any]:
+    return {**_rows(), "counts": {"documents": 9, "dropped_tokens": 2, "rows": 5}}
+
+
 def _evaluate(run: ModuleType, rows: dict[str, Any], **changes: Any) -> list:
     settings = {
         "num_time_samples": 2,
@@ -55,7 +63,7 @@ def _evaluate(run: ModuleType, rows: dict[str, Any], **changes: Any) -> list:
         "batch_size": 2,
         "t_min": 1e-3,
         "precision": "fp32",
-        "device": torch.device("cpu"),
+        "device": CPU,
         **changes,
     }
     values, _ = run.evaluate_rows(
@@ -64,13 +72,24 @@ def _evaluate(run: ModuleType, rows: dict[str, Any], **changes: Any) -> list:
     return values
 
 
+def test_the_checkpoint_is_pinned(run: ModuleType) -> None:
+    assert run.CONFIG["checkpoint"] == {
+        "name": "mdlm-owt",
+        "repository": "kuleshov-group/mdlm-owt",
+        "revision": "d0958fa851335ece6c15260ce0025f030673c0fb",
+        "file": "model.safetensors",
+        "model_sha256": (
+            "47149e73f7552f39ea9776dbe74d925d25237bcf2ed2e2ec03cdff9d51c82aa4"
+        ),
+    }
+
+
 # The draws.
 
 
 def test_the_values_are_per_row_and_per_replicate(run: ModuleType) -> None:
     values = _evaluate(run, _rows())
     assert len(values) == 5 and all(len(row) == 2 for row in values)
-    assert all(math.isfinite(v) for row in values for v in row)
 
 
 def test_the_same_seed_gives_the_same_values(run: ModuleType) -> None:
@@ -91,7 +110,6 @@ def test_the_estimate_of_a_row_is_per_scored_token(run: ModuleType) -> None:
     from dlmkit.evaluation import masked_diffusion_nelbo
 
     rows = _rows(count=2)
-    values = _evaluate(run, rows, batch_size=2)
     bound = masked_diffusion_nelbo(
         _tiny(),
         rows["input_ids"],
@@ -101,11 +119,38 @@ def test_the_estimate_of_a_row_is_per_scored_token(run: ModuleType) -> None:
         generator=torch.Generator().manual_seed(11),
         t_min=1e-3,
     )
-    expected = (bound.sequence_nll / 5).T.tolist()
-    assert values == expected
+    assert _evaluate(run, rows) == (bound.sequence_nll / 5).T.tolist()
 
 
-# The registration guard.
+# Records.
+
+
+def test_a_record_is_written_once_without_leftovers(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    path = tmp_path / "a" / "record.json"
+    content = run.write_record(path, {"x": float("nan")})
+    assert path.read_bytes() == content
+    assert json.loads(content) == {"x": "nan"}
+    assert sorted(p.name for p in path.parent.iterdir()) == ["record.json"]
+    with pytest.raises(FileExistsError):
+        run.write_record(path, {"x": 2})
+    assert sorted(p.name for p in path.parent.iterdir()) == ["record.json"]
+
+
+def test_the_next_number_follows_the_largest(run: ModuleType, tmp_path: Path) -> None:
+    assert run.next_number(tmp_path, "lm1b.failure-") == 1
+    for n in (1, 3):
+        (tmp_path / f"lm1b.failure-{n}.json").write_text("{}")
+    assert run.next_number(tmp_path, "lm1b.failure-") == 4
+
+
+def test_an_unparsable_record_reads_as_none(run: ModuleType, tmp_path: Path) -> None:
+    (tmp_path / "r.json").write_text('{"values": [[1.0')
+    assert run.read_record(tmp_path / "r.json") is None
+
+
+# A repository with a pilot and a registration.
 
 
 def _git(root: Path, *args: str) -> None:
@@ -117,45 +162,87 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
-def _repository(tmp_path: Path) -> Path:
-    root = tmp_path / "repo"
-    registered = root / "experiments" / "zero_shot" / "registered"
+def _config() -> dict[str, Any]:
+    config = json.loads((SCRIPT.parent / "config.json").read_text())
+    config["evaluation"] = {
+        "batch_size": 2,
+        "precision": "fp32",
+        "generator_device": "cpu",
+    }
+    return config
+
+
+def _pilot_files(run: ModuleType, root: Path) -> None:
+    datasets = run.pilot_datasets(
+        _tiny(), _build, enable_ptb=False, batch_size=2, precision="fp32", device=CPU
+    )
+    run.finish_pilot(
+        root,
+        datasets,
+        enable_ptb=False,
+        checkpoint={"name": "tiny"},
+        environment={"versions": {}},
+    )
+    registered = root / run.REGISTERED_DIRECTORY
     registered.mkdir(parents=True)
+    for name in ("pilot.json", "registration.json"):
+        shutil.copy(root / "outputs" / "zero_shot" / "pilot" / name, registered / name)
+
+
+def _repository(run: ModuleType, tmp_path: Path, register: bool = True) -> Path:
+    root = tmp_path / "repo"
+    (root / "experiments" / "zero_shot").mkdir(parents=True)
+    (root / "experiments" / "sedd_zero_shot").mkdir()
     (root / "src").mkdir()
     (root / "src" / "module.py").write_text("x = 1\n")
     (root / "uv.lock").write_text("lock\n")
-    config = root / "experiments" / "zero_shot" / "config.json"
-    config.write_text('{"a": 1}\n')
-    pilot = registered / "pilot.json"
-    pilot.write_text('{"pilot": true}\n')
-    registration = {
-        "config_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
-        "pilot_sha256": hashlib.sha256(pilot.read_bytes()).hexdigest(),
-    }
-    (registered / "registration.json").write_text(json.dumps(registration) + "\n")
+    (root / "experiments" / "sedd_zero_shot" / "detokenize.py").write_text("y = 1\n")
+    (root / ".gitignore").write_text("/outputs/\n")
+    (root / run.CONFIG_PATH).write_text(json.dumps(_config(), indent=2) + "\n")
     _git(root, "init", "-q")
     _git(root, "add", ".")
-    _git(root, "commit", "-q", "-m", "registration")
+    _git(root, "commit", "-q", "-m", "code")
+    if register:
+        _pilot_files(run, root)
+        _git(root, "add", str(run.REGISTERED_DIRECTORY))
+        _git(root, "commit", "-q", "-m", "registration")
     return root
 
 
-needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def _run(run: ModuleType, root: Path, model: Any = None) -> dict[str, Any]:
+    return run.run_all(root, model=model or _tiny(), build=_build, device=CPU)
+
+
+@needs_git
+def test_the_pilot_record_and_registration_hold_no_timing(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    pilot_out = root / "outputs" / "zero_shot" / "pilot"
+    for name in ("pilot.json", "registration.json"):
+        record = json.loads((pilot_out / name).read_text())
+        assert all("second" not in key for key in record)
+        for entry in record["datasets"].values():
+            assert all("second" not in key for key in entry)
+    timing = json.loads((pilot_out / "timing.json").read_text())
+    assert timing["seconds_per_row_evaluation"] > 0
+    pilot = json.loads((pilot_out / "pilot.json").read_text())
+    assert pilot["datasets"]["lm1b"]["k_cap"] >= 1
+    assert pilot["datasets"]["ptb"]["status"] == "not evaluated"
 
 
 @needs_git
 def test_a_committed_registration_is_accepted(run: ModuleType, tmp_path: Path) -> None:
-    root = _repository(tmp_path)
-    registration, digest = run.check_registration(root)
-    path = root / "experiments" / "zero_shot" / "registered" / "registration.json"
+    root = _repository(run, tmp_path)
+    registration, digest, pilot = run.check_registration(root)
+    path = root / run.REGISTERED_DIRECTORY / "registration.json"
     assert digest == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert "pilot_sha256" in registration
+    assert pilot["code_digest"] == registration["code_digest"]
 
 
 @needs_git
 def test_a_missing_registration_is_refused(run: ModuleType, tmp_path: Path) -> None:
-    root = _repository(tmp_path)
-    _git(root, "rm", "-q", "experiments/zero_shot/registered/registration.json")
-    _git(root, "commit", "-q", "-m", "remove")
+    root = _repository(run, tmp_path, register=False)
     with pytest.raises(run.RegistrationError, match="no registration"):
         run.check_registration(root)
 
@@ -164,277 +251,300 @@ def test_a_missing_registration_is_refused(run: ModuleType, tmp_path: Path) -> N
 def test_an_uncommitted_registration_is_refused(
     run: ModuleType, tmp_path: Path
 ) -> None:
-    root = tmp_path / "repo"
-    root.mkdir()
-    _git(root, "init", "-q")
-    registered = root / "experiments" / "zero_shot" / "registered"
-    registered.mkdir(parents=True)
-    (registered / "registration.json").write_text("{}\n")
-    (registered / "pilot.json").write_text("{}\n")
+    root = _repository(run, tmp_path, register=False)
+    _pilot_files(run, root)
     with pytest.raises(run.RegistrationError, match="not committed"):
         run.check_registration(root)
 
 
-@needs_git
-def test_a_modified_registration_is_refused(run: ModuleType, tmp_path: Path) -> None:
-    root = _repository(tmp_path)
-    path = root / "experiments" / "zero_shot" / "registered" / "registration.json"
-    path.write_text(path.read_text().replace("}", ', "x": 1}'))
-    with pytest.raises(run.RegistrationError, match="working tree"):
-        run.check_registration(root)
-
-
 @pytest.mark.parametrize(
-    "relative", ["src/new.py", "uv.lock", "experiments/zero_shot/extra.py"]
+    "relative",
+    [
+        "src/new.py",
+        "uv.lock",
+        "experiments/zero_shot/extra.py",
+        "experiments/sedd_zero_shot/detokenize.py",
+    ],
 )
 @needs_git
 def test_a_dirty_tree_is_refused(
     run: ModuleType, tmp_path: Path, relative: str
 ) -> None:
-    root = _repository(tmp_path)
+    root = _repository(run, tmp_path)
     (root / relative).write_text("changed\n")
     with pytest.raises(run.RegistrationError, match="working tree"):
         run.check_registration(root)
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda r: r["datasets"]["lm1b"].update(
+            num_time_samples=r["datasets"]["lm1b"]["num_time_samples"] % 128 + 1
+        ),
+        lambda r: r["datasets"]["lm1b"].update(seed=1),
+        lambda r: r.update(batch_size=64),
+        lambda r: r.update(precision="bf16"),
+        lambda r: r["rule"].update(gate=0.5),
+    ],
+)
 @needs_git
-def test_another_pilot_record_is_refused(run: ModuleType, tmp_path: Path) -> None:
-    root = _repository(tmp_path)
-    pilot = root / "experiments" / "zero_shot" / "registered" / "pilot.json"
-    pilot.write_text('{"pilot": false}\n')
-    _git(root, "commit", "-q", "-am", "another pilot")
-    with pytest.raises(run.RegistrationError, match="pilot"):
+def test_an_edited_registration_is_refused(
+    run: ModuleType, tmp_path: Path, edit: Any
+) -> None:
+    root = _repository(run, tmp_path)
+    path = root / run.REGISTERED_DIRECTORY / "registration.json"
+    registration = json.loads(path.read_text())
+    edit(registration)
+    path.write_text(json.dumps(registration))
+    _git(root, "commit", "-q", "-am", "edit")
+    with pytest.raises(run.RegistrationError, match="recomputed"):
         run.check_registration(root)
 
 
 @needs_git
 def test_a_changed_configuration_is_refused(run: ModuleType, tmp_path: Path) -> None:
-    root = _repository(tmp_path)
-    config = root / "experiments" / "zero_shot" / "config.json"
-    config.write_text('{"a": 2}\n')
-    _git(root, "commit", "-q", "-am", "another configuration")
-    with pytest.raises(run.RegistrationError, match=r"config\.json"):
+    root = _repository(run, tmp_path)
+    config = _config()
+    config["targets"]["registered"]["perplexity"]["lm1b"] = 1.0
+    (root / run.CONFIG_PATH).write_text(json.dumps(config))
+    _git(root, "commit", "-q", "-am", "another target")
+    with pytest.raises(run.RegistrationError, match="recomputed"):
         run.check_registration(root)
 
 
-# Resumption and the judgement.
+@pytest.mark.parametrize(
+    "relative", ["src/module.py", "experiments/sedd_zero_shot/detokenize.py"]
+)
+@needs_git
+def test_other_code_than_the_pilots_is_refused(
+    run: ModuleType, tmp_path: Path, relative: str
+) -> None:
+    root = _repository(run, tmp_path)
+    (root / relative).write_text("x = 2\n")
+    _git(root, "commit", "-q", "-am", "another code")
+    with pytest.raises(run.RegistrationError, match="code the pilot ran"):
+        run.check_registration(root)
 
 
-def _registration(run: ModuleType) -> dict[str, Any]:
-    entries: dict[str, Any] = {
-        name: {
-            "status": "registered",
-            "seed": run.rule.registered_seed(name),
-            "num_time_samples": 2,
-            "num_replicates": 2,
-            "rows": 5,
-            "rows_sha256": run.rows_sha256(_rows()["input_ids"]),
-        }
-        for name in ORDER
-    }
-    entries["ptb"] = {"status": "not evaluated", "reason": "PTB not enabled"}
-    return {
-        "rule": dict(run.rule.RULE),
-        "batch_size": 2,
-        "precision": "fp32",
-        "generator_device": "cpu",
-        "datasets": entries,
-    }
+# The registered run and the judgement.
 
 
-def _build(name: str) -> dict[str, Any]:
-    rows = _rows()
-    return {
-        **rows,
-        "counts": {"documents": 9, "stream_tokens": 30, "dropped_tokens": 2, "rows": 5},
-    }
-
-
-def _run_one(
-    run: ModuleType, out: Path, name: str, build: Any = _build, model: Any = None
-) -> str:
-    registration = _registration(run)
-    return run.run_dataset(
-        name,
-        registration,
-        registration_sha256="r" * 64,
-        out=out,
-        model=model or _tiny(),
-        build=build,
-        device=torch.device("cpu"),
-    )
-
-
-def test_a_completed_dataset_is_kept_on_resumption(
+@needs_git
+def test_the_run_evaluates_and_the_judge_finalises(
     run: ModuleType, tmp_path: Path
 ) -> None:
-    assert _run_one(run, tmp_path, "lm1b") == "completed"
-    path = tmp_path / "run" / "lm1b.json"
-    first = path.read_bytes()
-    assert _run_one(run, tmp_path, "lm1b") == "kept"
-    assert path.read_bytes() == first
-
-
-def test_a_rerun_after_a_failure_gives_the_same_values(
-    run: ModuleType, tmp_path: Path
-) -> None:
-    def broken(name: str) -> dict[str, Any]:
-        raise OSError("interrupted download")
-
-    assert _run_one(run, tmp_path / "a", "lm1b", build=broken) == "failed"
-    failure = json.loads((tmp_path / "a" / "run" / "lm1b.failure-1.json").read_text())
-    assert failure["error"] == "OSError" and failure["attempt"] == 1
-    assert _run_one(run, tmp_path / "a", "lm1b") == "completed"
-    assert _run_one(run, tmp_path / "b", "lm1b") == "completed"
-    resumed = json.loads((tmp_path / "a" / "run" / "lm1b.json").read_text())
-    fresh = json.loads((tmp_path / "b" / "run" / "lm1b.json").read_text())
-    assert resumed["values"] == fresh["values"]
-    assert resumed["attempt"] == 2 and resumed["previous_failures"] == 1
-    assert fresh["attempt"] == 1
-
-
-def test_other_rows_are_a_failure(run: ModuleType, tmp_path: Path) -> None:
-    def other(name: str) -> dict[str, Any]:
-        built = _build(name)
-        built["input_ids"] = built["input_ids"].flip(0)
-        return built
-
-    assert _run_one(run, tmp_path, "lm1b", build=other) == "failed"
-    failure = json.loads((tmp_path / "run" / "lm1b.failure-1.json").read_text())
-    assert failure["error"] == "ValueError"
-
-
-def test_the_judge_recomputes_from_the_stored_values(
-    run: ModuleType, tmp_path: Path
-) -> None:
-    for name in ORDER[1:]:
-        assert _run_one(run, tmp_path, name) == "completed"
-    registration = _registration(run)
-    judged = run.judge_command(tmp_path, registration)
-    stored = json.loads((tmp_path / "judgement.json").read_text())
-    assert stored == json.loads(json.dumps(run.json_value(judged)))
+    root = _repository(run, tmp_path)
+    invocation = _run(run, root)
+    assert invocation["completed"] == ORDER[1:]
+    assert invocation["raised"] == {}
+    path = root / "outputs" / "zero_shot" / "judgement.json"
+    assert not path.exists()
+    judged = run.judge_all(root)
     assert judged["datasets"]["ptb"]["status"] == "not evaluated"
     statuses = {v["status"] for v in judged["datasets"].values()}
     assert statuses <= set(run.rule.STATUSES)
-    # Judging again agrees with the stored judgement.
-    assert run.judge_command(tmp_path, registration) == judged
-    # A stored judgement that was changed is refused, not trusted.
-    stored["datasets"]["lm1b"]["status"] = "consistent"
+    # Judging again only verifies.
+    assert run.judge_all(root) == judged
+    # After the judgement nothing is evaluated.
+    with pytest.raises(run.RegistrationError, match="judgement exists"):
+        _run(run, root)
+    # A changed stored judgement is refused, not trusted.
+    stored = json.loads(path.read_text())
     stored["summary"] = "changed"
-    (tmp_path / "judgement.json").write_text(json.dumps(stored))
+    path.write_text(json.dumps(stored))
     with pytest.raises(ValueError, match="differs"):
-        run.judge_command(tmp_path, registration)
+        run.judge_all(root)
 
 
-def test_a_failed_dataset_is_judged_failed(run: ModuleType, tmp_path: Path) -> None:
+@needs_git
+def test_a_second_invocation_keeps_the_results(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    result = root / "outputs" / "zero_shot" / "run" / "lm1b.json"
+    first = result.read_bytes()
+    second = _run(run, root)
+    assert second["kept"] == ORDER[1:] and second["completed"] == []
+    assert result.read_bytes() == first
+    names = sorted(p.name for p in result.parent.glob("invocation-*.json"))
+    assert names == ["invocation-1.json", "invocation-2.json"]
+
+
+class _Interrupting:
+    """The tiny model's predictions, interrupted at the ``limit``-th."""
+
+    def __init__(self, limit: int) -> None:
+        self.inner = _tiny()
+        self.calls = 0
+        self.limit = limit
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def predict(self, state: Any) -> Any:
+        self.calls += 1
+        if self.calls == self.limit:
+            raise KeyboardInterrupt
+        return self.inner.predict(state)
+
+
+@needs_git
+def test_a_run_interrupted_after_draws_resumes_with_the_same_values(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    registration, _, _ = run.check_registration(root)
+    entry = registration["datasets"]["wikitext"]
+    calls_per_batch = entry["num_time_samples"] * entry["num_replicates"]
+    model = _Interrupting(limit=calls_per_batch + 1)
+    # Interrupted at the second batch of the first dataset, after the first
+    # batch's draws.
+    with pytest.raises(KeyboardInterrupt):
+        _run(run, root, model=model)
+    assert model.calls == calls_per_batch + 1
+    directory = root / "outputs" / "zero_shot" / "run"
+    failure = json.loads((directory / "wikitext.failure-1.json").read_text())
+    assert failure["error"] == "KeyboardInterrupt"
+    first = json.loads((directory / "invocation-1.json").read_text())
+    assert first["interrupted"] == "KeyboardInterrupt"
+    _run(run, root)
+    resumed = json.loads((directory / "wikitext.json").read_text())
+    expected = _evaluate(
+        run, _rows(), num_time_samples=entry["num_time_samples"], seed=entry["seed"]
+    )
+    assert resumed["values"] == expected
+    assert resumed["attempt"] == 2
+    judged = run.judge_all(root)
+    assert judged["datasets"]["wikitext"]["errors"] == ["KeyboardInterrupt"]
+    assert judged["datasets"]["wikitext"]["status"] in run.rule.EVALUATED
+
+
+@needs_git
+def test_a_failed_dataset_is_retried_and_otherwise_judged_failed(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+
     def broken(name: str) -> dict[str, Any]:
-        raise RuntimeError("out of memory")
+        if name == "arxiv":
+            raise RuntimeError("out of memory")
+        return _build(name)
 
-    for name in ORDER[1:]:
-        _run_one(run, tmp_path, name, build=broken if name == "arxiv" else _build)
-    judged = run.judge_command(tmp_path, _registration(run))
-    assert judged["datasets"]["arxiv"]["status"] == "failed"
-    assert judged["datasets"]["arxiv"]["error"] == "RuntimeError"
+    first = run.run_all(root, model=_tiny(), build=broken, device=CPU)
+    assert first["raised"] == {"arxiv": "RuntimeError"}
+    second = run.run_all(root, model=_tiny(), build=broken, device=CPU)
+    assert second["raised"] == {"arxiv": "RuntimeError"}
+    directory = root / "outputs" / "zero_shot" / "run"
+    assert (directory / "arxiv.failure-2.json").exists()
+    judged = run.judge_all(root)
+    assert judged["datasets"]["arxiv"] == {
+        "status": "failed",
+        "reason": "no valid result",
+        "errors": ["RuntimeError", "RuntimeError"],
+    }
+
+
+@needs_git
+def test_non_finite_values_are_a_result_not_a_failure(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    model = _tiny()
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.fill_(float("nan"))
+    invocation = _run(run, root, model=model)
+    assert invocation["raised"] == {}
+    judged = run.judge_all(root)
+    assert judged["datasets"]["lm1b"]["status"] == "no verdict"
+
+
+@needs_git
+def test_an_unreadable_result_is_moved_aside_and_evaluated_again(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    directory = root / "outputs" / "zero_shot" / "run"
+    good = (directory / "lm1b.json").read_bytes()
+    (directory / "lm1b.json").write_bytes(good[: len(good) // 2])
+    (directory / ".lm1b.json.tmp-123").write_text("partial")
+    invocation = _run(run, root)
+    assert invocation["completed"] == ["lm1b"]
+    assert invocation["notes"]["lm1b"] == {
+        "unreadable_result_moved_to": "lm1b.unreadable-1.json"
+    }
+    assert invocation["temporaries_ignored"] == [".lm1b.json.tmp-123"]
+    redone = json.loads((directory / "lm1b.json").read_text())
+    assert redone["values"] == json.loads(good)["values"]
+    judged = run.judge_all(root)
+    assert "temporary file ignored: .lm1b.json.tmp-123" in judged["notes"]
+    assert "unreadable result moved aside: lm1b.unreadable-1.json" in judged["notes"]
+
+
+@needs_git
+def test_a_tampered_result_is_judged_failed(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    path = root / "outputs" / "zero_shot" / "run" / "lm1b.json"
+    result = json.loads(path.read_text())
+    result["values"] = result["values"][:1]
+    path.write_text(json.dumps(result))
+    judged = run.judge_all(root)
+    assert judged["datasets"]["lm1b"]["status"] == "failed"
+    assert judged["datasets"]["lm1b"]["reason"] == (
+        "evidence does not match the registration"
+    )
+
+
+@needs_git
+def test_a_record_for_no_dataset_is_refused(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    (root / "outputs" / "zero_shot" / "run" / "c4.json").write_text("{}")
+    with pytest.raises(ValueError, match="no dataset"):
+        run.judge_all(root)
 
 
 # The pilot.
 
 
-def test_the_pilot_evaluates_the_first_rows_with_k_one(
-    run: ModuleType, tmp_path: Path
-) -> None:
+def test_the_pilot_evaluates_the_first_rows_with_k_one(run: ModuleType) -> None:
     def build(name: str) -> dict[str, Any]:
         if name == "arxiv":
             raise OSError("no file")
         return _build(name)
 
     datasets = run.pilot_datasets(
-        _tiny(),
-        build,
-        enable_ptb=False,
-        batch_size=2,
-        precision="fp32",
-        device=torch.device("cpu"),
+        _tiny(), build, enable_ptb=False, batch_size=2, precision="fp32", device=CPU
     )
     assert datasets["ptb"]["status"] == "not evaluated"
     assert datasets["arxiv"]["status"] == "failed"
     assert datasets["arxiv"]["error"] == "OSError"
     lm1b = datasets["lm1b"]
-    assert lm1b["status"] == "completed"
     assert lm1b["seed"] == run.rule.pilot_seed("lm1b")
     assert (lm1b["num_time_samples"], lm1b["num_replicates"]) == (1, 2)
-    # Five rows, fewer than the pilot's 64: all of them.
     assert lm1b["pilot_rows"] == 5 and lm1b["row_evaluations"] == 10
-    rows = _rows()
-    expected, _ = run.evaluate_rows(
-        _tiny(),
-        rows["input_ids"],
-        rows["target_mask"],
-        num_time_samples=1,
-        num_replicates=2,
-        seed=run.rule.pilot_seed("lm1b"),
-        batch_size=2,
-        t_min=1e-3,
-        precision="fp32",
-        device=torch.device("cpu"),
+    expected = _evaluate(
+        run, _rows(), num_time_samples=1, seed=run.rule.pilot_seed("lm1b")
     )
     assert lm1b["values"] == expected
 
 
 def test_the_pilot_reads_ptb_only_when_enabled(run: ModuleType) -> None:
     datasets = run.pilot_datasets(
-        _tiny(),
-        _build,
-        enable_ptb=True,
-        batch_size=2,
-        precision="fp32",
-        device=torch.device("cpu"),
+        _tiny(), _build, enable_ptb=True, batch_size=2, precision="fp32", device=CPU
     )
     assert datasets["ptb"]["status"] == "completed"
 
 
 def test_the_pilot_takes_at_most_64_rows(run: ModuleType) -> None:
     def build(name: str) -> dict[str, Any]:
-        rows = _rows(count=70)
-        return {**rows, "counts": {"rows": 70}}
+        return {**_rows(count=70), "counts": {"rows": 70}}
 
     datasets = run.pilot_datasets(
-        _tiny(),
-        build,
-        enable_ptb=False,
-        batch_size=32,
-        precision="fp32",
-        device=torch.device("cpu"),
+        _tiny(), build, enable_ptb=False, batch_size=32, precision="fp32", device=CPU
     )
     assert datasets["wikitext"]["pilot_rows"] == 64
     assert len(datasets["wikitext"]["values"]) == 64
     assert datasets["wikitext"]["rows"] == 70
-
-
-def test_a_registration_is_built_from_the_json_pilot_record(
-    run: ModuleType, tmp_path: Path
-) -> None:
-    pilot = {
-        "datasets": {
-            name: {
-                "status": "completed",
-                "values": [[1.0, "nan"], [2.0, 2.5]],
-                "rows": 5,
-                "rows_sha256": "0" * 64,
-                "seconds": 1.0,
-                "row_evaluations": 4,
-            }
-            for name in ORDER
-        },
-        "enable_ptb": True,
-        "batch_size": 32,
-        "precision": "bf16",
-        "generator_device": "cuda",
-        "checkpoint": {},
-    }
-    registration = run.rule.build_registration(
-        json.loads(json.dumps(pilot)), config_sha256="c", pilot_sha256="p"
-    )
-    entry = registration["datasets"]["lm1b"]
-    assert entry["num_time_samples"] == 1
-    assert entry["reason"] == "unusable pilot variance"

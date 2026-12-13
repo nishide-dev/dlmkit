@@ -133,6 +133,7 @@
     "gate": 0.005,
     "consistent": 0.02,
     "inconclusive": 0.05,
+    "tolerance": 1e-09,
     "seed_constant": 20261213,
     "registered_seed_offset": 100
   },

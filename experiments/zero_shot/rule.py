@@ -2,10 +2,12 @@
 (``docs/concepts/evaluation/benchmarks.md``, "The comparison rule").
 
 Every value is recomputed from the per-row, per-replicate estimates; a
-stored status is never read. The constants are those of config.json
+stored status is never read, and stored evidence is used only after it is
+checked against the registration. The constants are those of config.json
 (``rule`` and ``targets``).
 """
 
+import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -24,6 +26,28 @@ NOT_EVALUATED = "not evaluated"
 FAILED = "failed"
 STATUSES = (CONSISTENT, INCONCLUSIVE, NOT_REPRODUCED, NO_VERDICT, NOT_EVALUATED, FAILED)
 EVALUATED = (CONSISTENT, INCONCLUSIVE, NOT_REPRODUCED, NO_VERDICT)
+MISMATCH = "evidence does not match the registration"
+
+
+def json_value(value: Any) -> Any:
+    """``value`` with each non-finite float written as ``"nan"``, ``"inf"``
+    or ``"-inf"``, so that a record is valid JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {k: json_value(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [json_value(v) for v in value]
+    return value
+
+
+def normalized(value: Any) -> Any:
+    """``value`` as it reads back from its JSON record."""
+    return json.loads(json.dumps(json_value(value), allow_nan=False))
+
+
+def sha256_ints(values: Sequence[int]) -> str:
+    return hashlib.sha256(json.dumps([int(v) for v in values]).encode()).hexdigest()
 
 
 def pilot_seed(name: str, rule: Mapping[str, Any] = RULE) -> int:
@@ -50,8 +74,10 @@ def _exp(value: float) -> float:
 
 
 def _sample_variance(values: Sequence[float]) -> float:
+    """The sample variance; infinite (never an exception) on overflow."""
     mean = sum(values) / len(values)
-    return sum((v - mean) ** 2 for v in values) / (len(values) - 1)
+    deviations = [v - mean for v in values]
+    return sum(d * d for d in deviations) / (len(values) - 1)
 
 
 def estimate(
@@ -96,16 +122,18 @@ def estimate(
     result["standard_error"] = se
     result["relative_standard_error"] = se / scale
     squares = sum(s * s for s in variances)
-    if math.isfinite(total) and squares > 0:
-        result["nu"] = (count - 1) * total * total / squares
+    if math.isfinite(total) and math.isfinite(squares) and squares > 0:
+        result["nu"] = (count - 1) * (total * total) / squares
     return result
 
 
 def category(d: float, rule: Mapping[str, Any] = RULE) -> str:
-    """The category of ``d = P / target - 1``."""
-    if abs(d) <= rule["consistent"]:
+    """The category of ``d = P / target - 1``; the boundaries are inclusive,
+    within the rule's tolerance."""
+    tolerance = float(rule["tolerance"])
+    if abs(d) <= rule["consistent"] + tolerance:
         return CONSISTENT
-    if abs(d) <= rule["inconclusive"]:
+    if abs(d) <= rule["inconclusive"] + tolerance:
         return INCONCLUSIVE
     return NOT_REPRODUCED
 
@@ -129,7 +157,7 @@ def no_verdict_reason(
         return "a non-finite standard error"
     if se == 0:
         return "zero estimated standard error"
-    if found["relative_standard_error"] > rule["gate"]:
+    if found["relative_standard_error"] > rule["gate"] + float(rule["tolerance"]):
         return "estimated relative standard error above the gate"
     return None
 
@@ -162,56 +190,58 @@ def judge_dataset(
     }
 
 
+def time_cap(
+    rows: int, seconds_per_evaluation: float, rule: Mapping[str, Any] = RULE
+) -> dict[str, Any]:
+    """``K_cap``: the largest ``K`` of the menu whose predicted time
+    ``R K N`` row-evaluations is at most one hour over seven (``K = 1`` is
+    always allowed); ``K = 1`` with the reason for an unusable timing."""
+    if not (math.isfinite(seconds_per_evaluation) and seconds_per_evaluation > 0):
+        return {"k_cap": 1, "k_cap_reason": "unusable pilot timing"}
+    replicates = int(rule["num_replicates"])
+    cap = cap_seconds(rule)
+    menu = sorted(int(k) for k in rule["menu"])
+    allowed = [
+        k
+        for k in menu
+        if k == 1 or replicates * k * rows * seconds_per_evaluation <= cap
+    ]
+    return {"k_cap": max(allowed), "k_cap_reason": None}
+
+
 def sizing(
-    sigma2: float,
-    rows: int,
-    seconds_per_evaluation: float,
-    rule: Mapping[str, Any] = RULE,
+    sigma2: float, rows: int, k_cap: int, rule: Mapping[str, Any] = RULE
 ) -> dict[str, Any]:
     """The registered ``K`` of a dataset from its pilot.
 
-    The smallest ``K`` of the menu whose predicted relative standard error
-    ``sqrt(sigma2 / (K R N)) / 0.999`` is at most the sizing target, among
-    those whose predicted time ``R K N`` row-evaluations is at most one hour
-    over seven (``K = 1`` is always allowed). If none reaches the target,
-    the largest allowed ``K``, and the dataset is expected to get no
-    verdict. An unusable pilot (a variance or a timing that is not finite
-    and positive) gives ``K = 1`` and the reason.
+    The smallest ``K`` of the menu, at most ``k_cap``, whose predicted
+    relative standard error ``sqrt(sigma2 / (K R N)) / 0.999`` is at most the
+    sizing target; if none reaches it, ``k_cap``, and the dataset is expected
+    to get no verdict. An unusable pilot variance (not finite and positive)
+    gives ``K = 1`` and the reason.
     """
-    replicates = int(rule["num_replicates"])
-    scale = float(rule["time_scale"])
-    cap = cap_seconds(rule)
-    reasons = []
     if not (math.isfinite(sigma2) and sigma2 > 0):
-        reasons.append("unusable pilot variance")
-    if not (math.isfinite(seconds_per_evaluation) and seconds_per_evaluation > 0):
-        reasons.append("unusable pilot timing")
-    if reasons:
         return {
             "num_time_samples": 1,
-            "reason": "; ".join(reasons),
+            "reason": "unusable pilot variance",
             "predicted_relative_standard_error": None,
-            "predicted_seconds": None,
             "expected_no_verdict": None,
         }
+    replicates = int(rule["num_replicates"])
+    scale = float(rule["time_scale"])
 
     def predicted(k: int) -> float:
         return math.sqrt(sigma2 / (k * replicates * rows)) / scale
 
-    def seconds(k: int) -> float:
-        return replicates * k * rows * seconds_per_evaluation
-
-    menu = sorted(int(k) for k in rule["menu"])
-    allowed = [k for k in menu if k == 1 or seconds(k) <= cap]
-    meeting = [k for k in allowed if predicted(k) <= rule["sizing_target"]]
-    k = min(meeting) if meeting else max(allowed)
+    menu = sorted(int(k) for k in rule["menu"] if int(k) <= k_cap) or [1]
+    meeting = [k for k in menu if predicted(k) <= rule["sizing_target"]]
+    k = min(meeting) if meeting else max(menu)
     return {
         "num_time_samples": k,
         "reason": None
         if meeting
         else "the sizing target is not reached within the cap",
         "predicted_relative_standard_error": predicted(k),
-        "predicted_seconds": seconds(k),
         "expected_no_verdict": not meeting,
     }
 
@@ -231,66 +261,7 @@ def summary(statuses: Mapping[str, str]) -> str:
     )
 
 
-def judge(
-    registration: Mapping[str, Any],
-    results: Mapping[str, Mapping[str, Any]],
-    failures: Mapping[str, Sequence[Mapping[str, Any]]],
-    targets: Mapping[str, Any] = CONFIG["targets"],
-) -> dict[str, Any]:
-    """The status of every dataset of the suite and the summary sentence.
-
-    ``registration["datasets"][name]["status"]`` is ``"registered"``,
-    ``"failed"`` (in the pilot) or ``"not evaluated"``; ``results[name]``
-    holds a completed run's ``values`` and ``scored_tokens``; ``failures``
-    lists each dataset's failed attempts.
-
-    Raises:
-        ValueError: If a registered dataset has neither a result nor a
-            failure (the run is incomplete).
-    """
-    rule = registration["rule"]
-    datasets: dict[str, Any] = {}
-    for name in ORDER:
-        entry = registration["datasets"][name]
-        if entry["status"] == NOT_EVALUATED:
-            datasets[name] = {"status": NOT_EVALUATED, "reason": entry.get("reason")}
-            continue
-        if entry["status"] == FAILED:
-            datasets[name] = {
-                "status": FAILED,
-                "reason": "failed in the pilot",
-                "error": entry.get("error"),
-            }
-            continue
-        if name in results:
-            result = results[name]
-            datasets[name] = {
-                **judge_dataset(
-                    result["values"],
-                    scored_tokens=int(result["scored_tokens"]),
-                    target=float(targets["registered"]["perplexity"][name]),
-                    descriptive_target=float(
-                        targets["descriptive"]["perplexity"][name]
-                    ),
-                    rule=rule,
-                ),
-                "num_time_samples": entry["num_time_samples"],
-                "counts": result["counts"],
-            }
-            continue
-        if failures.get(name):
-            datasets[name] = {
-                "status": FAILED,
-                "reason": "failed in the registered run",
-                "error": failures[name][-1]["error"],
-            }
-            continue
-        raise ValueError(f"{name} has neither a result nor a failure record")
-    statuses = {name: value["status"] for name, value in datasets.items()}
-    return {"datasets": datasets, "summary": summary(statuses)}
-
-
-def pilot_variance(values: Sequence[Sequence[float]]) -> float:
+def pilot_variance(values: Sequence[Sequence[Any]]) -> float:
     """``sigma2``: the mean over the pilot's rows of each row's sample
     variance over its replicates (not finite if it cannot be computed).
     Values may be the strings ``"nan"`` and ``"inf"`` of a JSON record."""
@@ -302,23 +273,19 @@ def pilot_variance(values: Sequence[Sequence[float]]) -> float:
 
 def build_registration(
     pilot: Mapping[str, Any],
+    config: Mapping[str, Any],
     *,
     config_sha256: str,
     pilot_sha256: str,
-    rule: Mapping[str, Any] = RULE,
 ) -> dict[str, Any]:
-    """The registration computed from the pilot record.
+    """The registration, as a function of the pilot record and config.json
+    only (the guard and the judge recompute it and require equality).
 
-    The time per row-evaluation is pooled over the datasets whose pilot
-    completed (all rows have the same length). A dataset whose pilot failed
-    is registered as failed and not run; one that was not enabled is not
-    evaluated.
+    A dataset whose pilot failed is registered as failed and not run; one
+    that was not enabled is not evaluated.
     """
+    rule = config["rule"]
     datasets = pilot["datasets"]
-    completed = {n: d for n, d in datasets.items() if d["status"] == "completed"}
-    evaluations = sum(d["row_evaluations"] for d in completed.values())
-    seconds = sum(d["seconds"] for d in completed.values())
-    per_evaluation = seconds / evaluations if evaluations > 0 else math.nan
     entries: dict[str, Any] = {}
     for name in ORDER:
         entry = datasets[name]
@@ -333,25 +300,162 @@ def build_registration(
             }
             continue
         sigma2 = pilot_variance(entry["values"])
-        sized = sizing(sigma2, int(entry["rows"]), per_evaluation, rule)
         entries[name] = {
             "status": "registered",
             "seed": registered_seed(name, rule),
             "num_replicates": int(rule["num_replicates"]),
-            "rows": entry["rows"],
+            "rows": int(entry["rows"]),
             "rows_sha256": entry["rows_sha256"],
+            "scored_tokens": int(entry["scored_tokens"]),
+            "scored_tokens_per_row_sha256": entry["scored_tokens_per_row_sha256"],
             "sigma2": sigma2,
-            **sized,
+            "k_cap": int(entry["k_cap"]),
+            "k_cap_reason": entry["k_cap_reason"],
+            **sizing(sigma2, int(entry["rows"]), int(entry["k_cap"]), rule),
         }
-    return {
-        "rule": dict(rule),
-        "config_sha256": config_sha256,
-        "pilot_sha256": pilot_sha256,
-        "enable_ptb": bool(pilot["enable_ptb"]),
-        "batch_size": pilot["batch_size"],
-        "precision": pilot["precision"],
-        "generator_device": pilot["generator_device"],
-        "checkpoint": pilot["checkpoint"],
-        "seconds_per_row_evaluation": per_evaluation,
-        "datasets": entries,
+    return normalized(
+        {
+            "rule": dict(rule),
+            "targets": config["targets"],
+            "config_sha256": config_sha256,
+            "pilot_sha256": pilot_sha256,
+            "code_digest": pilot["code_digest"],
+            "enable_ptb": bool(pilot["enable_ptb"]),
+            "batch_size": pilot["batch_size"],
+            "precision": pilot["precision"],
+            "generator_device": pilot["generator_device"],
+            "checkpoint": pilot["checkpoint"],
+            "datasets": entries,
+        }
+    )
+
+
+def result_mismatches(
+    name: str,
+    result: Mapping[str, Any],
+    registration: Mapping[str, Any],
+    registration_sha256: str,
+) -> list[str]:
+    """Every way a stored result differs from what the registration fixes."""
+    entry = registration["datasets"][name]
+    expected = {
+        "registration_sha256": registration_sha256,
+        "dataset": name,
+        "seed": entry["seed"],
+        "num_time_samples": entry["num_time_samples"],
+        "num_replicates": entry["num_replicates"],
+        "batch_size": registration["batch_size"],
+        "precision": registration["precision"],
+        "rows_sha256": entry["rows_sha256"],
+        "scored_tokens": entry["scored_tokens"],
     }
+    found = [k for k, v in expected.items() if result.get(k) != v]
+    values = result.get("values")
+    rows = int(entry["rows"])
+    replicates = int(entry["num_replicates"])
+    if not isinstance(values, list) or len(values) != rows:
+        found.append("values: not one entry per registered row")
+    elif any(not isinstance(row, list) or len(row) != replicates for row in values):
+        found.append("values: not one value per registered replicate")
+    per_row = result.get("scored_tokens_per_row")
+    if (
+        not isinstance(per_row, list)
+        or len(per_row) != rows
+        or sha256_ints(per_row) != entry["scored_tokens_per_row_sha256"]
+        or sum(per_row) != entry["scored_tokens"]
+    ):
+        found.append("scored_tokens_per_row")
+    return found
+
+
+def failure_mismatches(
+    name: str, failure: Mapping[str, Any], registration_sha256: str
+) -> list[str]:
+    expected = {"registration_sha256": registration_sha256, "dataset": name}
+    return [k for k, v in expected.items() if failure.get(k) != v]
+
+
+def judge(
+    registration: Mapping[str, Any],
+    registration_sha256: str,
+    results: Mapping[str, Mapping[str, Any]],
+    failures: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> dict[str, Any]:
+    """The status of every dataset of the suite and the summary sentence.
+
+    Every stored result and failure record is checked against the
+    registration first; evidence that does not match makes the dataset
+    failed, never a verdict. A registered dataset without a valid result is
+    failed, with the error classes of its failure records.
+
+    Raises:
+        ValueError: If there is evidence for a dataset that is not
+            registered.
+    """
+    rule = registration["rule"]
+    targets = registration["targets"]
+    entries = registration["datasets"]
+    stray = sorted(
+        name
+        for name in {*results, *failures}
+        if name not in entries or entries[name]["status"] != "registered"
+    )
+    if stray:
+        raise ValueError(f"evidence for datasets that are not registered: {stray}")
+    datasets: dict[str, Any] = {}
+    for name in ORDER:
+        entry = entries[name]
+        if entry["status"] == NOT_EVALUATED:
+            datasets[name] = {"status": NOT_EVALUATED, "reason": entry.get("reason")}
+            continue
+        if entry["status"] == FAILED:
+            datasets[name] = {
+                "status": FAILED,
+                "reason": "failed in the pilot",
+                "errors": [entry.get("error")],
+            }
+            continue
+        attempts = list(failures.get(name, ()))
+        mismatches = [
+            f"failure {i + 1}: {m}"
+            for i, failure in enumerate(attempts)
+            for m in failure_mismatches(name, failure, registration_sha256)
+        ]
+        errors = [failure.get("error") for failure in attempts]
+        if name in results:
+            mismatches += [
+                f"result: {m}"
+                for m in result_mismatches(
+                    name, results[name], registration, registration_sha256
+                )
+            ]
+        if mismatches:
+            datasets[name] = {
+                "status": FAILED,
+                "reason": MISMATCH,
+                "mismatches": mismatches,
+                "errors": errors,
+            }
+            continue
+        if name not in results:
+            datasets[name] = {
+                "status": FAILED,
+                "reason": "no valid result",
+                "errors": errors,
+            }
+            continue
+        values = [[float(v) for v in row] for row in results[name]["values"]]
+        datasets[name] = {
+            **judge_dataset(
+                values,
+                scored_tokens=int(entry["scored_tokens"]),
+                target=float(targets["registered"]["perplexity"][name]),
+                descriptive_target=float(targets["descriptive"]["perplexity"][name]),
+                rule=rule,
+            ),
+            "num_time_samples": entry["num_time_samples"],
+            "counts": results[name].get("counts"),
+            "errors": errors,
+        }
+    statuses = {name: value["status"] for name, value in datasets.items()}
+    return {"datasets": datasets, "summary": summary(statuses)}

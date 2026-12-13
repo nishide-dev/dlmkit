@@ -4,6 +4,7 @@ of the budget, the seeds, the registration and the summary sentence.
 Hand-computed values, CPU only."""
 
 import importlib.util
+import json
 import math
 from pathlib import Path
 from types import ModuleType
@@ -38,6 +39,7 @@ def test_the_constants_are_the_documented_rule(rule: ModuleType) -> None:
         "gate": 0.005,
         "consistent": 0.02,
         "inconclusive": 0.05,
+        "tolerance": 1e-9,
         "seed_constant": 20261213,
         "registered_seed_offset": 100,
     }
@@ -209,69 +211,126 @@ def test_the_mdlm_table_3_distance_has_no_category(rule: ModuleType) -> None:
     assert judged["status"] == "consistent"
 
 
+# Boundaries computed end to end from row values, and extreme inputs.
+
+
+def _rows_for(p: float, relative_se: float = 0.001) -> list:
+    """One row whose P is ``p`` and whose relative standard error is
+    ``relative_se``: replicates ``v -/+ delta`` give SE_V = delta."""
+    v = 0.999 * math.log(p)
+    delta = relative_se * 0.999
+    return [[v - delta, v + delta]]
+
+
+@pytest.mark.parametrize(
+    ("ratio", "status"), [(1.02, "consistent"), (1.05, "inconclusive")]
+)
+def test_the_inclusive_boundaries_from_row_values(
+    rule: ModuleType, ratio: float, status: str
+) -> None:
+    target = 37.89
+    judged = rule.judge_dataset(
+        _rows_for(target * ratio), scored_tokens=10, target=target
+    )
+    assert judged["status"] == status
+    judged = rule.judge_dataset(
+        _rows_for(target * (2 - ratio)), scored_tokens=10, target=target
+    )
+    assert judged["status"] == status
+
+
+def test_a_relative_standard_error_of_exactly_half_a_percent_meets_the_gate(
+    rule: ModuleType,
+) -> None:
+    judged = rule.judge_dataset(_rows_for(40.0, 0.005), scored_tokens=10, target=40.0)
+    assert judged["relative_standard_error"] == pytest.approx(0.005)
+    assert judged["reason"] is None and judged["status"] == "consistent"
+    judged = rule.judge_dataset(_rows_for(40.0, 0.00501), scored_tokens=10, target=40.0)
+    assert judged["reason"] == "estimated relative standard error above the gate"
+
+
+def test_extreme_finite_values_give_no_verdict_not_an_exception(
+    rule: ModuleType,
+) -> None:
+    judged = rule.judge_dataset([[1e308, -1e308]], scored_tokens=10, target=20.0)
+    assert judged["status"] == "no verdict"
+    assert judged["reason"] == "a non-finite standard error"
+    judged = rule.judge_dataset([[1e308, 1e308]] * 3, scored_tokens=10, target=20.0)
+    assert judged["status"] == "no verdict"
+    assert judged["reason"] == "a non-finite V"
+    assert math.isinf(rule.pilot_variance([[1e308, -1e308]]))
+
+
 # The sizing of the budget.
 
 
 def test_the_smallest_k_reaching_the_target(rule: ModuleType) -> None:
     # sqrt(0.02 / (2 K 100)) / 0.999 <= 0.0035 first holds at K = 16.
-    sized = rule.sizing(0.02, 100, 0.01)
+    sized = rule.sizing(0.02, 100, 128)
     assert sized["num_time_samples"] == 16
     assert sized["expected_no_verdict"] is False
     assert sized["predicted_relative_standard_error"] == pytest.approx(
         math.sqrt(0.02 / (2 * 16 * 100)) / 0.999
     )
-    assert sized["predicted_seconds"] == pytest.approx(2 * 16 * 100 * 0.01)
 
 
 def test_k_one_when_it_reaches_the_target(rule: ModuleType) -> None:
-    assert rule.sizing(1e-6, 100, 0.01)["num_time_samples"] == 1
+    assert rule.sizing(1e-6, 100, 128)["num_time_samples"] == 1
 
 
 def test_the_cap_limits_k(rule: ModuleType) -> None:
-    # 2 K 100 s per K: K = 2 is the largest within 3600 / 7 s.
-    sized = rule.sizing(0.02, 100, 1.0)
+    sized = rule.sizing(0.02, 100, 2)
     assert sized["num_time_samples"] == 2
     assert sized["expected_no_verdict"] is True
     assert sized["reason"] == "the sizing target is not reached within the cap"
 
 
-def test_k_one_is_always_allowed(rule: ModuleType) -> None:
-    sized = rule.sizing(0.02, 100, 10.0)
-    assert sized["num_time_samples"] == 1
-    assert sized["predicted_seconds"] > rule.cap_seconds()
-    assert sized["expected_no_verdict"] is True
-    assert rule.sizing(1e-9, 100, 10.0)["expected_no_verdict"] is False
-
-
 def test_the_largest_menu_k_when_the_target_is_out_of_reach(rule: ModuleType) -> None:
-    sized = rule.sizing(100.0, 10, 1e-6)
+    sized = rule.sizing(100.0, 10, 128)
     assert sized["num_time_samples"] == 128
     assert sized["expected_no_verdict"] is True
 
 
+@pytest.mark.parametrize("sigma2", [0.0, math.nan, math.inf, -1.0])
+def test_an_unusable_pilot_variance_gives_k_one(
+    rule: ModuleType, sigma2: float
+) -> None:
+    sized = rule.sizing(sigma2, 100, 128)
+    assert sized["num_time_samples"] == 1
+    assert sized["reason"] == "unusable pilot variance"
+
+
 @pytest.mark.parametrize(
-    ("sigma2", "seconds", "reason"),
+    ("seconds", "k_cap"),
     [
-        (0.0, 0.01, "unusable pilot variance"),
-        (math.nan, 0.01, "unusable pilot variance"),
-        (math.inf, 0.01, "unusable pilot variance"),
-        (0.02, 0.0, "unusable pilot timing"),
-        (0.02, math.nan, "unusable pilot timing"),
-        (0.0, math.nan, "unusable pilot variance; unusable pilot timing"),
+        # 2 K 100 s per K: K = 2 is the largest within 3600 / 7 s.
+        (1.0, 2),
+        (0.01, 128),
+        # K = 1 is always allowed.
+        (10.0, 1),
     ],
 )
-def test_an_unusable_pilot_gives_k_one(
-    rule: ModuleType, sigma2: float, seconds: float, reason: str
+def test_the_time_cap_in_time_samples(
+    rule: ModuleType, seconds: float, k_cap: int
 ) -> None:
-    sized = rule.sizing(sigma2, 100, seconds)
-    assert sized["num_time_samples"] == 1
-    assert sized["reason"] == reason
+    assert rule.time_cap(100, seconds) == {"k_cap": k_cap, "k_cap_reason": None}
+
+
+@pytest.mark.parametrize("seconds", [0.0, math.nan, math.inf])
+def test_an_unusable_pilot_timing_gives_k_cap_one(
+    rule: ModuleType, seconds: float
+) -> None:
+    assert rule.time_cap(100, seconds) == {
+        "k_cap": 1,
+        "k_cap_reason": "unusable pilot timing",
+    }
 
 
 def test_the_pilot_variance(rule: ModuleType) -> None:
     assert rule.pilot_variance([[1.0, 3.0], [2.0, 2.0]]) == pytest.approx(1.0)
     assert math.isnan(rule.pilot_variance([]))
     assert math.isnan(rule.pilot_variance([[1.0]]))
+    assert math.isnan(rule.pilot_variance([[1.0, "nan"]]))
 
 
 # Seeds.
@@ -282,22 +341,25 @@ def test_the_seeds_follow_the_constant(rule: ModuleType) -> None:
     assert [rule.registered_seed(n) for n in ORDER] == [20261313 + j for j in range(7)]
 
 
-# The registration and the judgement.
+# The registration.
 
 
-def _pilot() -> dict[str, Any]:
+def pilot(rows: int = 8) -> dict[str, Any]:
     completed = {
         "status": "completed",
         "values": [[1.0, 1.2], [2.0, 2.2]],
-        "rows": 50,
+        "rows": rows,
         "rows_sha256": "0" * 64,
-        "seconds": 1.0,
-        "row_evaluations": 4,
+        "scored_tokens": 5 * rows,
+        "scored_tokens_per_row_sha256": "t" * 64,
+        "k_cap": 128,
+        "k_cap_reason": None,
     }
     datasets: dict[str, Any] = {name: dict(completed) for name in ORDER}
     datasets["ptb"] = {"status": "not evaluated", "reason": "PTB not enabled"}
     datasets["arxiv"] = {"status": "failed", "error": "OSError"}
     datasets["pubmed"] = {**completed, "values": [[1.0, 1.0], [2.0, 2.0]]}
+    datasets["lambada"] = {**completed, "k_cap": 2}
     return {
         "datasets": datasets,
         "enable_ptb": False,
@@ -305,67 +367,113 @@ def _pilot() -> dict[str, Any]:
         "precision": "bf16",
         "generator_device": "cuda",
         "checkpoint": {"name": "mdlm-owt"},
+        "code_digest": "d" * 64,
     }
 
 
-def test_the_registration_from_a_pilot(rule: ModuleType) -> None:
-    registration = rule.build_registration(
-        _pilot(), config_sha256="c" * 64, pilot_sha256="p" * 64
+def registration(rule: ModuleType, rows: int = 8) -> dict[str, Any]:
+    return rule.build_registration(
+        pilot(rows), rule.CONFIG, config_sha256="c" * 64, pilot_sha256="p" * 64
     )
-    datasets = registration["datasets"]
+
+
+def test_the_registration_from_a_pilot(rule: ModuleType) -> None:
+    built = registration(rule)
+    datasets = built["datasets"]
     assert datasets["ptb"]["status"] == "not evaluated"
     assert datasets["arxiv"] == {
         "status": "failed",
         "reason": "failed in the pilot",
         "error": "OSError",
     }
-    # Pooled timing: 5 completed pilots of 1 s and 4 row-evaluations.
-    assert registration["seconds_per_row_evaluation"] == pytest.approx(0.25)
     lm1b = datasets["lm1b"]
     assert lm1b["status"] == "registered"
     assert lm1b["seed"] == rule.registered_seed("lm1b")
     assert lm1b["sigma2"] == pytest.approx(0.02)
-    expected = rule.sizing(0.02, 50, 0.25)
-    assert lm1b["num_time_samples"] == expected["num_time_samples"]
-    # A pilot without spread: K = 1 with the reason.
+    assert lm1b["num_time_samples"] == rule.sizing(0.02, 8, 128)["num_time_samples"]
+    assert datasets["lambada"]["num_time_samples"] <= 2
     assert datasets["pubmed"]["num_time_samples"] == 1
     assert datasets["pubmed"]["reason"] == "unusable pilot variance"
-    assert registration["precision"] == "bf16"
-    assert registration["batch_size"] == 32
-    assert registration["enable_ptb"] is False
+    assert built["precision"] == "bf16" and built["batch_size"] == 32
+    assert built["targets"] == rule.CONFIG["targets"]
+    assert built["rule"] == rule.CONFIG["rule"]
+    assert built["code_digest"] == "d" * 64
 
 
-def _registration(rule: ModuleType) -> dict[str, Any]:
-    return rule.build_registration(
-        _pilot(), config_sha256="c" * 64, pilot_sha256="p" * 64
-    )
+def test_the_registration_holds_no_timing(rule: ModuleType) -> None:
+    built = registration(rule)
+    keys = {key for entry in built["datasets"].values() for key in entry}
+    keys |= set(built)
+    assert not {k for k in keys if "second" in k or "throughput" in k}
+    assert "second" not in json.dumps(built["datasets"])
 
 
-def _result(values: list) -> dict[str, Any]:
+# The judgement.
+
+REGISTRATION_SHA = "r" * 64
+
+
+def result(
+    rule: ModuleType, built: dict[str, Any], name: str, values: list
+) -> dict[str, Any]:
+    entry = built["datasets"][name]
+    per_row = [5] * len(values)
     return {
-        "values": values,
-        "scored_tokens": 10 * len(values),
+        "dataset": name,
+        "registration_sha256": REGISTRATION_SHA,
+        "seed": entry["seed"],
+        "num_time_samples": entry["num_time_samples"],
+        "num_replicates": entry["num_replicates"],
+        "batch_size": built["batch_size"],
+        "precision": built["precision"],
+        "rows_sha256": entry["rows_sha256"],
+        "scored_tokens": sum(per_row),
+        "scored_tokens_per_row": per_row,
         "counts": {"rows": len(values)},
+        "values": values,
     }
+
+
+def _registration_with_tokens(rule: ModuleType, rows: int) -> dict[str, Any]:
+    built = registration(rule, rows)
+    for entry in built["datasets"].values():
+        if entry["status"] == "registered":
+            entry["scored_tokens_per_row_sha256"] = rule.sha256_ints([5] * rows)
+    return built
+
+
+def near(name: str, d: float, rows: int = 8) -> list:
+    target = 1.0
+    from_config = {
+        "wikitext": 33.22,
+        "lm1b": 64.94,
+        "lambada": 48.29,
+        "ag_news": 62.78,
+        "pubmed": 43.13,
+    }
+    target = from_config[name]
+    v = 0.999 * math.log(target * (1 + d))
+    return [[v - 1e-4, v + 1e-4]] * rows
 
 
 def test_the_judgement_covers_every_status(rule: ModuleType) -> None:
-    registration = _registration(rule)
-    targets = rule.CONFIG["targets"]["registered"]["perplexity"]
-    p = {name: targets[name] for name in ORDER}
-
-    def near(name: str, d: float) -> list:
-        v = 0.999 * math.log(p[name] * (1 + d))
-        return [[v - 1e-4, v + 1e-4]] * 8
-
+    built = _registration_with_tokens(rule, 8)
     results = {
-        "wikitext": _result(near("wikitext", 0.01)),
-        "lm1b": _result(near("lm1b", 0.03)),
-        "lambada": _result(near("lambada", -0.2)),
-        "ag_news": _result([[3.0, 3.0]] * 8),
+        "wikitext": result(rule, built, "wikitext", near("wikitext", 0.01)),
+        "lm1b": result(rule, built, "lm1b", near("lm1b", 0.03)),
+        "lambada": result(rule, built, "lambada", near("lambada", -0.2)),
+        "ag_news": result(rule, built, "ag_news", [[3.0, 3.0]] * 8),
     }
-    failures = {"pubmed": [{"error": "RuntimeError"}]}
-    judged = rule.judge(registration, results, failures)
+    failures = {
+        "pubmed": [
+            {
+                "dataset": "pubmed",
+                "registration_sha256": REGISTRATION_SHA,
+                "error": "RuntimeError",
+            }
+        ]
+    }
+    judged = rule.judge(built, REGISTRATION_SHA, results, failures)
     statuses = {n: v["status"] for n, v in judged["datasets"].items()}
     assert statuses == {
         "ptb": "not evaluated",
@@ -376,16 +484,94 @@ def test_the_judgement_covers_every_status(rule: ModuleType) -> None:
         "pubmed": "failed",
         "arxiv": "failed",
     }
-    assert judged["datasets"]["pubmed"]["error"] == "RuntimeError"
+    assert judged["datasets"]["pubmed"]["reason"] == "no valid result"
+    assert judged["datasets"]["pubmed"]["errors"] == ["RuntimeError"]
     assert judged["summary"] == (
         "Of 4 evaluated datasets, 1 are consistent, 1 inconclusive, 1 not "
         "reproduced and 1 without a verdict; 2 failed and 1 were not evaluated."
     )
 
 
-def test_an_incomplete_run_is_not_judged(rule: ModuleType) -> None:
-    with pytest.raises(ValueError, match="neither a result nor a failure"):
-        rule.judge(_registration(rule), {}, {})
+def test_a_registered_dataset_without_records_is_failed(rule: ModuleType) -> None:
+    judged = rule.judge(_registration_with_tokens(rule, 8), REGISTRATION_SHA, {}, {})
+    assert judged["datasets"]["lm1b"] == {
+        "status": "failed",
+        "reason": "no valid result",
+        "errors": [],
+    }
+
+
+def _mismatched(rule: ModuleType, change: Any) -> dict[str, Any]:
+    built = _registration_with_tokens(rule, 100)
+    for entry in built["datasets"].values():
+        if entry["status"] == "registered":
+            entry["num_time_samples"] = 8
+    good = result(rule, built, "wikitext", near("wikitext", 0.0, 100))
+    change(good)
+    return rule.judge(built, REGISTRATION_SHA, {"wikitext": good}, {})["datasets"][
+        "wikitext"
+    ]
+
+
+def test_the_reviewers_case_is_failed(rule: ModuleType) -> None:
+    def one_row(r: dict[str, Any]) -> None:
+        r.update(
+            values=r["values"][:1],
+            scored_tokens_per_row=[5],
+            scored_tokens=5,
+            registration_sha256="x" * 64,
+            seed=1,
+            num_time_samples=1,
+            rows_sha256="f" * 64,
+        )
+
+    judged = _mismatched(rule, one_row)
+    assert judged["status"] == "failed"
+    assert judged["reason"] == "evidence does not match the registration"
+    assert "d" not in judged
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: r.update(values=r["values"][:-1]),
+        lambda r: r.update(values=[*r["values"], r["values"][0]]),
+        lambda r: r.update(values=[[*row, row[0]] for row in r["values"]]),
+        lambda r: r.update(num_replicates=3),
+        lambda r: r.update(batch_size=16),
+        lambda r: r.update(precision="fp32"),
+        lambda r: r.update(dataset="lm1b"),
+        lambda r: r.update(scored_tokens_per_row=[4, *r["scored_tokens_per_row"][1:]]),
+        lambda r: r.update(scored_tokens=1),
+        lambda r: r.pop("seed"),
+    ],
+)
+def test_evidence_that_differs_from_the_registration_is_failed(
+    rule: ModuleType, change: Any
+) -> None:
+    judged = _mismatched(rule, change)
+    assert judged["status"] == "failed"
+    assert judged["reason"] == "evidence does not match the registration"
+
+
+def test_a_failure_record_of_another_registration_is_failed(rule: ModuleType) -> None:
+    built = _registration_with_tokens(rule, 8)
+    results = {"lm1b": result(rule, built, "lm1b", near("lm1b", 0.0))}
+    failures = {
+        "lm1b": [{"dataset": "lm1b", "registration_sha256": "y" * 64, "error": "E"}]
+    }
+    judged = rule.judge(built, REGISTRATION_SHA, results, failures)
+    assert judged["datasets"]["lm1b"]["reason"] == (
+        "evidence does not match the registration"
+    )
+
+
+def test_evidence_for_an_unregistered_dataset_is_refused(rule: ModuleType) -> None:
+    built = _registration_with_tokens(rule, 8)
+    with pytest.raises(ValueError, match="not registered"):
+        rule.judge(built, REGISTRATION_SHA, {"ptb": {}}, {})
+    with pytest.raises(ValueError, match="not registered"):
+        rule.judge(built, REGISTRATION_SHA, {}, {"arxiv": [{}]})
 
 
 def test_the_summary_refuses_unknown_statuses(rule: ModuleType) -> None:
