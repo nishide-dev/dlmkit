@@ -1100,7 +1100,8 @@ def test_a_missing_teacher_forced_entry_makes_the_cross_check_unavailable(
     produced: dict[str, Produced], small_set: Any
 ) -> None:
     def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
-        comparison["runs"][0]["forms"]["cached"]["teacher_forced"]["per_call"].pop()
+        # The entries of the paired calls (the last ones are routine-only).
+        comparison["runs"][0]["forms"]["cached"]["teacher_forced"]["per_call"].clear()
 
     judged, _, _ = small_set(produced, edit=edit)
     assert judged["verdict"] == "pass"

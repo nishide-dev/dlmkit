@@ -3263,6 +3263,9 @@ def _reported_beside(
             run.name for run in case_set.runs if not cases.setting_of(run).primary
         ],
         "determinism": lambda: _reported_determinism(comparison, record, case_set),
+        "teacher_forced_cross_check": lambda: _reported_cross_check(
+            comparison, case_set
+        ),
         "kernels": lambda: _reported_kernels(comparison, record, case_set),
     }
     reported: dict[str, Any] = {}
@@ -3305,6 +3308,44 @@ def _reported_nfe(
             for form in FORMS_REPORTED
         }
         for run in case_set.runs
+    }
+
+
+def _reported_cross_check(
+    comparison: Mapping[str, Any], case_set: cases.CaseSet
+) -> dict[str, Any]:
+    """For each paired call of the cached form, whether the SHA-256 of the
+    sampler's own logits equals that of its teacher-forced logits for the
+    same routine call (only the SHA-256 of the teacher-forced logits is
+    stored): the counts over the set, per run, and the first pair that
+    differs, in the set's order."""
+    compared = _by_name(comparison)
+    pairs = equal = 0
+    first: dict[str, Any] | None = None
+    per_run = {}
+    for run in case_set.runs:
+        cached = compared[run.name]["forms"]["cached"]
+        forced = cached["teacher_forced"]["per_call"]
+        run_pairs = run_equal = 0
+        for entry in cached["pairing"]["paired"]:
+            j = entry["publisher_call"]
+            same = entry["sha256"] == forced[j]["dlmkit_sha256"]
+            run_pairs += 1
+            run_equal += same
+            if not same and first is None:
+                first = {
+                    "run": run.name,
+                    "dlmkit_call": entry["dlmkit_call"],
+                    "publisher_call": j,
+                }
+        per_run[run.name] = {"pairs": run_pairs, "equal": run_equal}
+        pairs += run_pairs
+        equal += run_equal
+    return {
+        "pairs": pairs,
+        "equal": equal,
+        "first_difference": first,
+        "runs": per_run,
     }
 
 
