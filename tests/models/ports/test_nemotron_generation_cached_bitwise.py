@@ -210,6 +210,9 @@ def _produce(
         for extra in handles:
             extra.remove()
     compared["publisher_run_sha256"] = guard.digest_of(recorded)
+    compared["publisher_run_evidence_sha256"] = guard.digest_of(
+        compare.routine_evidence(recorded)
+    )
     return Produced(setting, recorded, compared)
 
 
@@ -246,6 +249,9 @@ def small_set(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
             compared = copy.deepcopy(made.compared)
             recorded["name"] = compared["name"] = run.name
             compared["publisher_run_sha256"] = guard.digest_of(recorded)
+            compared["publisher_run_evidence_sha256"] = guard.digest_of(
+                compare.routine_evidence(recorded)
+            )
             record["runs"].append(recorded)
             comparison["runs"].append(compared)
         if edit is not None:
@@ -269,8 +275,10 @@ def _run(comparison: dict[str, Any], record: dict[str, Any], index: int) -> Any:
 
 def _resign(comparison: dict[str, Any], record: dict[str, Any], index: int) -> None:
     """The comparison of run ``index`` made against its edited record."""
-    comparison["runs"][index]["publisher_run_sha256"] = guard.digest_of(
-        record["runs"][index]
+    recorded = record["runs"][index]
+    comparison["runs"][index]["publisher_run_sha256"] = guard.digest_of(recorded)
+    comparison["runs"][index]["publisher_run_evidence_sha256"] = guard.digest_of(
+        compare.routine_evidence(recorded)
     )
 
 
@@ -553,7 +561,7 @@ def test_a_secondary_run_decides_nothing(
             "no dlmkit_call_inputs",
         ),
         (
-            lambda c, r: c["runs"][0].update(publisher_run_sha256="0" * 64),
+            lambda c, r: c["runs"][0].update(publisher_run_evidence_sha256="0" * 64),
             "not of this record",
         ),
         (
@@ -583,9 +591,9 @@ def test_malformed_evidence_fails_a_run(
     reason: str,
 ) -> None:
     def resign_after(comparison: dict[str, Any], record: dict[str, Any]) -> None:
-        stored = comparison["runs"][0].get("publisher_run_sha256")
+        stored = comparison["runs"][0].get("publisher_run_evidence_sha256")
         edit(comparison, record)
-        if comparison["runs"][0].get("publisher_run_sha256") == stored:
+        if comparison["runs"][0].get("publisher_run_evidence_sha256") == stored:
             _resign(comparison, record, 0)
 
     judged, _, _ = small_set({"no_eos": produced["no_eos"]}, edit=resign_after)
@@ -946,6 +954,18 @@ def test_the_recordings_kernel_replay_stops_and_restores_the_directions() -> Non
 # --- reporting never decides -------------------------------------------------------
 
 
+def _unavailable(value: Any, path: tuple[str, ...] = ()) -> dict[tuple[str, ...], str]:
+    """Every reported item or sub-item marked unavailable, by its path, with
+    its reason."""
+    found: dict[tuple[str, ...], str] = {}
+    if isinstance(value, dict):
+        if value.get("state") == "unavailable":
+            found[path] = value["reason"]
+        for key, inner in value.items():
+            found.update(_unavailable(inner, (*path, str(key))))
+    return found
+
+
 def _break_uncached(comparison: dict[str, Any], record: dict[str, Any]) -> None:
     comparison["runs"][0]["forms"]["uncached"]["behaviour"] = None
 
@@ -984,17 +1004,15 @@ def test_a_reporting_problem_leaves_the_verdict_as_computed(
     assert judged["verdict"] == verdict
     for key in ("verdict", "reasons", "runs", "coverage", "out_of_scope", "headline"):
         assert judged[key] == reference_judged[key], key
-    unavailable = {
-        item: value["unavailable"]
-        for item, value in judged["reported"].items()
-        if isinstance(value, dict) and "unavailable" in value
-    }
+    found = _unavailable(judged["reported"])
+    before = _unavailable(reference_judged["reported"])
+    new = {path: reason for path, reason in found.items() if path not in before}
     # The corrected nfe of both forms reads the uncached behaviour too.
     expected = (
         {"uncached", "corrected_nfe"} if broken is _break_uncached else {"kernels"}
     )
-    assert set(unavailable) == expected
-    assert all(unavailable.values())
+    assert {path[0] for path in new} == expected
+    assert all(new.values())
 
 
 # --- the headlines are the prescribed ones ----------------------------------------
@@ -1072,7 +1090,7 @@ def test_the_cross_check_reports_equal_hashes(
     found = judged["reported"]["teacher_forced_cross_check"]
     pairs = sum(r["pairs"] for r in judged["runs"].values())
     assert found["pairs"] == found["equal"] == pairs > 0
-    assert found["first_difference"] is None
+    assert found["differences"] == [] and found["state"] == "positive"
 
 
 def test_a_differing_cross_check_is_reported_and_decides_nothing(
@@ -1089,11 +1107,9 @@ def test_a_differing_cross_check_is_reported_and_decides_nothing(
         assert judged[key] == reference_judged[key], key
     found = judged["reported"]["teacher_forced_cross_check"]
     assert found["equal"] == found["pairs"] - 1
-    assert found["first_difference"] == {
-        "run": "small-bitwise_eos_reveal-9",
-        "dlmkit_call": 2,
-        "publisher_call": 2,
-    }
+    assert found["differences"] == [
+        {"run": "small-bitwise_eos_reveal-9", "dlmkit_call": 2, "publisher_call": 2}
+    ]
 
 
 def test_a_missing_teacher_forced_entry_makes_the_cross_check_unavailable(
@@ -1106,4 +1122,237 @@ def test_a_missing_teacher_forced_entry_makes_the_cross_check_unavailable(
     judged, _, _ = small_set(produced, edit=edit)
     assert judged["verdict"] == "pass"
     found = judged["reported"]["teacher_forced_cross_check"]
-    assert set(found) == {"unavailable"} and found["unavailable"]
+    assert found["state"] == "unavailable" and found["reason"]
+
+
+# --- verdict-bearing and reporting-only evidence, systematically ---------------
+
+# Mutations of fields no branch of the criterion reads, on both sides: each
+# leaves the verdict and all that is computed with it unchanged.
+REPORTING_ONLY: dict[str, Callable[[dict[str, Any], dict[str, Any]], None]] = {
+    "routine kernels": lambda c, r: r["runs"][0].update(kernels={"routes": None}),
+    "routine determinism": lambda c, r: r["runs"][0].update(determinism=[1]),
+    "routine text": lambda c, r: r["runs"][0].update(text=None),
+    "routine tensors": lambda c, r: r["runs"][0].update(tensors=3),
+    "routine setting": lambda c, r: r["runs"][0].update(setting_values=None),
+    "routine unknown key": lambda c, r: r["runs"][0].update(anything="else"),
+    "routine call flags": lambda c, r: r["runs"][0]["calls"][0].update(
+        use_cache=None, use_causal_mask=None, bidirectional=None
+    ),
+    "routine logits argmax": lambda c, r: r["runs"][0]["calls"][0]["logits"].update(
+        argmax=None, samples=None
+    ),
+    "comparison kernels": lambda c, r: c["runs"][0].update(kernels=None),
+    "comparison determinism": lambda c, r: c["runs"][0].update(determinism="x"),
+    "comparison whole-run digest": lambda c, r: c["runs"][0].update(
+        publisher_run_sha256="0" * 64
+    ),
+    "comparison uncached form": lambda c, r: c["runs"][0]["forms"].update(uncached={}),
+    "comparison cached behaviour": lambda c, r: c["runs"][0]["forms"]["cached"].update(
+        behaviour=None, first_difference=None, decisions=None, sampler_decisions=None
+    ),
+    "comparison cached teacher forcing": lambda c, r: c["runs"][0]["forms"][
+        "cached"
+    ].update(teacher_forced=None),
+    "comparison cached bookkeeping": lambda c, r: c["runs"][0]["forms"][
+        "cached"
+    ].update(
+        dlmkit_calls=None,
+        dlmkit_call_spans=None,
+        dlmkit_num_masked=None,
+        counters=None,
+        strict=None,
+    ),
+    "comparison pairing summary": lambda c, r: c["runs"][0]["forms"]["cached"][
+        "pairing"
+    ].update(
+        pairs=None,
+        diverged_at=None,
+        publisher_only=None,
+        publisher_only_expected=None,
+        bitwise_equal=None,
+    ),
+    "comparison pair flag": lambda c, r: c["runs"][0]["forms"]["cached"]["pairing"][
+        "paired"
+    ][0].update(bit_equal=None),
+}
+
+
+def _resign_evidence(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+    for compared, recorded in zip(comparison["runs"], record["runs"], strict=False):
+        compared["publisher_run_evidence_sha256"] = guard.digest_of(
+            compare.routine_evidence(recorded)
+        )
+
+
+@pytest.mark.parametrize("mutation", list(REPORTING_ONLY))
+@pytest.mark.parametrize(
+    ("base", "verdict"),
+    [(None, "pass"), (_out_of_scope, "inconclusive"), (_failing, "fail")],
+)
+def test_reporting_only_fields_never_change_the_verdict(
+    produced: dict[str, Produced],
+    small_set: Any,
+    base: Callable[[dict[str, Any], dict[str, Any]], None] | None,
+    verdict: str,
+    mutation: str,
+) -> None:
+    def prepared(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        if base is not None:
+            base(comparison, record)
+            _resign_evidence(comparison, record)
+
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        prepared(comparison, record)
+        REPORTING_ONLY[mutation](comparison, record)
+
+    judged, _, _ = small_set(produced, edit=edit)
+    reference_judged, _, _ = small_set(produced, edit=prepared)
+    assert reference_judged["verdict"] == verdict
+    for key in ("verdict", "reasons", "runs", "coverage", "out_of_scope", "headline"):
+        assert judged[key] == reference_judged[key], key
+
+
+# Mutations of each field of the routine's run that the criterion reads:
+# each fails the set (the comparison was not made against this evidence).
+VERDICT_BEARING: dict[str, Callable[[dict[str, Any]], None]] = {
+    "input_ids": lambda run: run["input_ids"].__setitem__(0, run["input_ids"][0] + 1),
+    "output_ids": lambda run: run["output_ids"].__setitem__(-1, 1),
+    "nfe": lambda run: run.update(nfe=run["nfe"] + 1),
+    "call kind": lambda run: run["calls"][1].update(kind="commit"),
+    "call cache length": lambda run: run["calls"][1].update(cache_length=0),
+    "call input ids": lambda run: run["calls"][1]["input_ids"].append(3),
+    "call logits sha256": lambda run: run["calls"][1]["logits"].update(sha256="0"),
+    "call logits dtype": lambda run: run["calls"][1]["logits"].update(dtype="x"),
+    "call logits shape": lambda run: run["calls"][1]["logits"].update(shape=[1]),
+    "a call removed": lambda run: run["calls"].pop(),
+}
+
+
+@pytest.mark.parametrize("mutation", list(VERDICT_BEARING))
+def test_each_verdict_bearing_field_of_the_routines_run_is_checked(
+    produced: dict[str, Produced], small_set: Any, mutation: str
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        VERDICT_BEARING[mutation](record["runs"][0])
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"
+    (reason,) = judged["runs"]["small-bitwise_no_eos-6"]["reasons"]
+    assert reason.startswith("malformed")
+
+
+def test_the_enumeration_names_every_field_the_tooling_writes(
+    produced: dict[str, Produced],
+) -> None:
+    """Every field of a produced run is named, as verdict-bearing or as
+    reporting-only, on both sides."""
+    run = _produce("no_eos", probe=True, diagnostics=True)
+    roles = compare.EVIDENCE_ROLES
+    compared = {**run.compared, "publisher_run_sha256": "", "kernels": {}}
+    assert set(compared) <= set(roles["comparison run"]) | set(
+        roles["comparison run reported"]
+    )
+    cached = compared["forms"]["cached"]
+    assert set(cached) <= set(roles["comparison cached"]) | set(
+        roles["comparison cached reported"]
+    )
+    assert set(cached["pairing"]) <= set(roles["comparison pairing"]) | set(
+        roles["comparison pairing reported"]
+    )
+    for entry in cached["pairing"]["paired"]:
+        assert set(entry) <= set(roles["comparison pair"]) | set(
+            roles["comparison pair reported"]
+        )
+    recorded = {**run.recorded, "kernels": {}, "determinism": {}, "text": ""}
+    assert set(recorded) - set(roles["routine run"]) <= {
+        "kernels",
+        "determinism",
+        "text",
+        "prompt",
+        "setting",
+        "setting_values",
+        "max_new_tokens",
+        "tensors",
+    }
+
+
+# --- the three states of a reported item ------------------------------------------
+
+
+def test_an_absent_probe_is_unavailable_not_a_failed_repeat(
+    produced: dict[str, Produced], small_set: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judged, comparison, record = small_set(produced)
+    case_set = dataclasses.replace(
+        cases.CaseSet("cpu", "float64", None, ()), probe=comparison["runs"][0]["name"]
+    )
+    case_set = dataclasses.replace(
+        case_set,
+        runs=tuple(
+            cases.Run("small", r["name"].split("-")[1], int(r["name"].split("-")[2]))
+            for r in comparison["runs"]
+        ),
+    )
+    found = compare._reported_determinism(comparison, record, case_set)
+    assert found["state"] == "unavailable"
+    assert found["routine"]["state"] == found["sampler"]["state"] == "unavailable"
+    comparison["runs"][0]["determinism"] = {"bit_for_bit": False}
+    record["runs"][0]["determinism"] = {"bit_for_bit": True}
+    found = compare._reported_determinism(comparison, record, case_set)
+    assert (found["routine"]["state"], found["sampler"]["state"]) == (
+        "positive",
+        "negative",
+    )
+    assert found["state"] == "negative"
+    comparison["runs"][0]["determinism"]["bit_for_bit"] = True
+    assert compare._reported_determinism(comparison, record, case_set)["state"] == (
+        "positive"
+    )
+
+
+def test_a_route_without_a_kernel_record_is_unavailable(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    judged, _, _ = small_set(produced)
+    kernels = judged["reported"]["kernels"]
+    for side in ("routine", "sampler"):
+        assert set(kernels[side]) == set(compare.ROUTES)
+        for entry in kernels[side].values():
+            assert entry["state"] == "unavailable" and entry["reason"]
+
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["kernels"] = {
+            "routes": {"prompt": {"call": 0, "kind": "prompt", "kernels": ["sdpa"]}}
+        }
+        record["runs"][0]["kernels"] = {
+            "routes": {"prompt": {"call": 0, "kind": "prompt", "kernels": []}}
+        }
+
+    judged, _, _ = small_set(produced, edit=edit)
+    kernels = judged["reported"]["kernels"]
+    assert kernels["sampler"]["prompt"]["state"] == "positive"
+    assert kernels["routine"]["prompt"]["state"] == "negative"
+    assert kernels["sampler"]["single_query"]["state"] == "unavailable"
+
+
+# --- the cross-check lists every differing pair --------------------------------
+
+
+def test_the_cross_check_lists_every_differing_pair(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        for index, call in ((1, 2), (2, 0)):
+            per_call = comparison["runs"][index]["forms"]["cached"]["teacher_forced"]
+            per_call["per_call"][call]["dlmkit_sha256"] = "0" * 64
+
+    judged, _, _ = small_set(produced, edit=edit)
+    found = judged["reported"]["teacher_forced_cross_check"]
+    assert found["state"] == "negative"
+    assert found["equal"] == found["pairs"] - 2
+    assert found["differences"] == [
+        {"run": "small-bitwise_eos_reveal-9", "dlmkit_call": 2, "publisher_call": 2},
+        {"run": "small-bitwise_eos_seed_2-6", "dlmkit_call": 0, "publisher_call": 0},
+    ]
+    assert judged["verdict"] == "pass"
