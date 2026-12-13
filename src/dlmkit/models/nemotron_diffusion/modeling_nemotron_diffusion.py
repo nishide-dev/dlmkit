@@ -16,7 +16,10 @@ transformers' ``Ministral3ForCausalLM``):
   eager attention. Two structures are given with transformers' own
   mechanisms instead, unless a sliding window or chunked attention is
   configured, under which no mask would let the backbone restrict attention
-  by itself (``structured_backbone_arguments``): a structure that allows
+  by itself, or, for more than one query position, the configuration is
+  causal by itself (``config.is_causal`` true; the port defines it as False
+  and does not support another value), under which no mask would attend
+  causally (``structured_backbone_arguments``): a structure that allows
   every key in every row is given as no mask (the bidirectional call), and
   a causal one, over more than one position with consecutive positions, as
   no mask with transformers' per-call ``is_causal=True``. A causal prefix

@@ -52,7 +52,10 @@ shift:
   key) is given to transformers' attention as an additive bias (0 where
   allowed, the most negative value of the parameters' dtype elsewhere), as by
   the Nemotron-Labs-Diffusion port, with the same two exceptions, unless
-  sliding-window layers are configured: no mask for a structure that allows
+  sliding-window layers are configured or, for more than one query
+  position, the configuration is causal by itself (``config.is_causal``
+  true; the port defines it as False and does not support another value):
+  no mask for a structure that allows
   every key in every row, and no mask with transformers' per-call
   ``is_causal=True`` for a causal one over more than one position with
   consecutive positions (``structured_backbone_arguments``); it needs the
