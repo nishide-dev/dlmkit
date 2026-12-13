@@ -152,7 +152,18 @@ Planned directions:
   ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
   Tokens were equal in 10 cached and 9
   uncached of its 11 runs, and no teacher-forced or paired call's logits were
-  bit for bit equal. Two fixed CPU sets, each of 16 single-row runs of the 8B
+  bit for bit equal. GPU, second confirmation set (fixed after the port was
+  changed to pass its attention structure through transformers' own
+  mechanisms): pass in the cached form. In its 12 fixed primary runs
+  (single-row runs of 8B Instruct in bfloat16 on one GPU model, on three
+  prompts not run before), every paired call of the cached form was bit for
+  bit equal to the routine's, and the tokens and corrected call counts were
+  equal. The uncached form was not judged: its tokens were equal, but 4 of
+  its 12 primary runs are not classed as matching, and the earlier two-sided
+  GPU criterion, applied to this set, does not accept the uncached form of
+  one run
+  ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
+  Two fixed CPU sets, each of 16 single-row runs of the 8B
   Instruct checkpoint on CPU in float32. First set: fail. Tokens and corrected
   call counts matched the publisher's outputs in both sampler forms, but the
   strict bitwise criterion set before the runs failed in two runs; the failure

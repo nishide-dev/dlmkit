@@ -6,7 +6,7 @@ generation routine (the records in ``tests/models/ports/references``:
 the fixed cases in ``nemotron_generation_cases.py``).
 
 While a set has not been recorded and compared, its tests are skipped (all
-four sets have been: the two CPU sets and the two GPU sets;
+five sets have been: the two CPU sets and the three GPU sets;
 docs/validation.md). The records' consistency with the fixed cases
 (including the set's own pinned commit and the digest of its definition)
 needs no weights and runs in the normal suite once the records exist. The
@@ -26,19 +26,22 @@ kept as they are). Each test runs per run of the set. The CPU sets run in
 float32 with one thread, the GPU sets in bfloat16 on the first visible CUDA
 device; with an 8B network these runs are long.
 
-The two GPU records (exploratory and confirmation) are each evidence of one
-comparison, not a deterministic regression baseline. Replaying one checks
-repeatability of the sampler's recorded run, not agreement with the
-publisher; a different result is not by itself a sampler failure. So the
-replay of their tokens and ``nfe`` runs only when
+The three GPU records (exploratory, confirmation and second confirmation)
+are each evidence of one comparison, not a deterministic regression
+baseline. Replaying one checks repeatability of the sampler's recorded
+run, not agreement with the publisher; a different result is not by itself
+a sampler failure. So the replay of their tokens and ``nfe`` runs only when
 ``DLMKIT_REPLAY_GPU_RECORDS=1`` is set; the check of their records against
 the fixed cases needs no weights and always runs. For the confirmation set,
 the verdict the comparison stored (``gpu_criterion``) must also be the
-criterion's own result recomputed from the record, which needs no weights.
+criterion's own result recomputed from the record, which needs no weights;
+for the second confirmation set, likewise the verdict and the report it
+stored (``cached_bitwise_criterion``), recomputed from both records.
 """
 
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -52,7 +55,7 @@ from tests.support.published import from_directory
 cases = compare.cases
 SETS = tuple(cases.SETS)
 # Sets whose records are not a regression baseline for the sampler's replay.
-GPU_RECORDS = ("gpu-exploratory", "gpu-confirmation")
+GPU_RECORDS = ("gpu-exploratory", "gpu-confirmation", "gpu-confirmation-2")
 REPLAY_GPU_RECORDS = "DLMKIT_REPLAY_GPU_RECORDS"
 
 
@@ -116,6 +119,41 @@ def test_the_stored_gpu_verdict_is_the_criterions_own_result() -> None:
     assert stored["criterion"] == cases.GPU_CONFIRMATION_CRITERION
     assert stored["reporting"] == cases.GPU_CONFIRMATION_REPORTING
     assert compare.judge_set(comparison) == stored
+
+
+def _as_written(text: str, directory: Path) -> str:
+    """``text`` as the records' writer stores it in a JSON string (it joins
+    the items of a bracketed list without quotes, even inside a string)."""
+    path = directory / "text.json"
+    compare.guard.write_json(path, {"text": text})
+    return json.loads(path.read_text())["text"]
+
+
+def test_the_records_writer_joins_a_bracketed_list_inside_a_string(
+    tmp_path: Path,
+) -> None:
+    assert _as_written("tensor [1, n, V]; ok", tmp_path) == "tensor [1,n,V]; ok"
+    assert _as_written('a ["b", c]', tmp_path) == 'a ["b", c]'
+
+
+def test_the_stored_second_confirmation_verdict_is_the_criterions_own_result(
+    tmp_path: Path,
+) -> None:
+    """The second confirmation set's stored verdict, reasons, per-run
+    results, coverage, headline and report are what the criterion gives on
+    the two records as committed; nothing is re-judged by hand."""
+    record, comparison = _records("gpu-confirmation-2")
+    stored = comparison["cached_bitwise_criterion"]
+    criterion = cases.GPU_CONFIRMATION_2_CRITERION
+    assert criterion is not None
+    assert stored["criterion"] == _as_written(criterion, tmp_path)
+    assert stored["reporting"] == cases.GPU_CONFIRMATION_2_REPORTING
+    judged = compare.judge_cached_bitwise(comparison, record)
+    assert judged["criterion"] == criterion
+    assert {key: value for key, value in judged.items() if key != "criterion"} == {
+        key: value for key, value in stored.items() if key != "criterion"
+    }
+    assert (stored["verdict"], stored["reasons"]) == ("pass", [])
 
 
 @pytest.mark.published_ports
