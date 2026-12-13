@@ -3077,7 +3077,9 @@ def test_adding_a_set_after_a_pin_refuses_the_pinned_set(repository: Path) -> No
         )
     )
     _commit(root, "add the second set")
-    with pytest.raises(guard.Refused, match="CPU_2_COMMIT must be assigned"):
+    # The pin of the later set is assigned at HEAD and not at the pin: the
+    # two trees differ in that assignment.
+    with pytest.raises(guard.Refused, match="cases have changed since the pin"):
         _check(root, pinned, "cpu")
 
 
@@ -3096,6 +3098,7 @@ def test_the_protected_files_are_the_cases_and_the_tooling() -> None:
         "cpu-2": cases.CPU_2_COMMIT,
         "gpu-exploratory": cases.GPU_EXPLORATORY_COMMIT,
         "gpu-confirmation": cases.GPU_CONFIRMATION_COMMIT,
+        "gpu-confirmation-2": cases.GPU_CONFIRMATION_2_COMMIT,
     }
     assert all(hasattr(cases, name) for name in cases.PIN_NAMES)
     assert set(cases.PIN_NAMES) == {
@@ -3103,6 +3106,7 @@ def test_the_protected_files_are_the_cases_and_the_tooling() -> None:
         "CPU_2_COMMIT",
         "GPU_EXPLORATORY_COMMIT",
         "GPU_CONFIRMATION_COMMIT",
+        "GPU_CONFIRMATION_2_COMMIT",
     }
 
 

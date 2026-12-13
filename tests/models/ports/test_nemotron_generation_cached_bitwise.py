@@ -1,0 +1,938 @@
+"""The second GPU confirmation criterion (``GPU_CONFIRMATION_2_CRITERION``)
+and its tooling: bit-pattern equality, the evidence of each paired call, the
+counts, the judgement and what it reports, the determinism probe, the kernel
+diagnostics, the ordering of the pin, and the fixed set itself.
+
+The runs are produced end to end on a small random Nemotron-Labs-Diffusion
+port, with the routine's specification (``tests/support/nemotron_routine.py``)
+standing in for the publisher's routine and the sampler's teacher-forced
+predictions for the routine's logits, as in
+``test_nemotron_generation_comparison.py``; a judgement branch is reached by
+changing what the producer is given (a bias, a logit, a zero's sign) or, for
+the evidence the tooling itself writes, the evidence afterwards.
+"""
+
+import copy
+import dataclasses
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from torch import Tensor
+
+from tests.models.ports import compare_nemotron_generation as compare
+from tests.support.nemotron_routine import (
+    EOS,
+    MASK,
+    Bias,
+    Rule,
+    install,
+    model,
+    network_of,
+    reference,
+)
+
+cases = compare.cases
+guard = compare.guard
+PROMPT_LENGTH = 5
+
+# --- bit-pattern equality ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float64])
+def test_bit_equality_tells_the_signs_of_zero_apart(dtype: torch.dtype) -> None:
+    positive = torch.tensor([0.0, 1.0], dtype=dtype)
+    negative = torch.tensor([-0.0, 1.0], dtype=dtype)
+    assert torch.equal(positive, negative)  # numerically equal
+    assert not compare.bit_equal(positive, negative)
+    assert compare.bit_equal(positive, positive.clone())
+
+
+def test_bit_equality_of_nan_follows_the_bits() -> None:
+    nan = torch.tensor([float("nan"), 1.0])
+    same = nan.clone()
+    assert not torch.equal(nan, same)  # NaN is not numerically equal
+    assert compare.bit_equal(nan, same)
+    other = nan.clone()
+    other.view(torch.int32)[0] += 1  # another NaN payload
+    assert torch.isnan(other[0])
+    assert not compare.bit_equal(nan, other)
+
+
+def test_bit_equality_needs_the_same_dtype_and_shape() -> None:
+    values = torch.arange(6, dtype=torch.float32)
+    assert not compare.bit_equal(values, values.to(torch.float64))
+    assert not compare.bit_equal(values, values.reshape(2, 3))
+    assert not compare.bit_equal(values, values.view(torch.int32))
+    assert compare.bit_equal(values.reshape(2, 3).t(), values.reshape(2, 3).t())
+
+
+def test_the_paired_evidence_reads_bit_equality_from_hashes() -> None:
+    positive = torch.zeros(1, 2, 3)
+    negative = positive.clone()
+    negative[0, 0, 0] = -0.0
+    entry = compare.paired_evidence(4, 5, positive, negative)
+    assert entry["bit_equal"] is False
+    assert entry["sha256"] == compare.sha256(negative) != compare.sha256(positive)
+    assert (entry["dtype"], entry["shape"]) == ("float32", [1, 2, 3])
+    assert entry["publisher_finite"] and entry["dlmkit_finite"]
+    infinite = positive.clone()
+    infinite[0, 1, 1] = float("inf")
+    assert (
+        compare.paired_evidence(0, 0, infinite, positive)["publisher_finite"] is False
+    )
+
+
+# --- producing a set on the small port ---------------------------------------------
+
+# The four primary runs of the small set and what each brings: (block
+# length, threshold, the specification's rules, the ending).
+RUNS = {
+    # Blocks of two to the end: the prompt, blocks of two, commits after
+    # the cache; the last block reached without an EOS.
+    "no_eos": (2, None, (), "no_eos"),
+    # Blocks of three with a threshold: an EOS revealed by a block call.
+    "eos_reveal": (3, 0.5, (Rule(causal=False, position=9, token=EOS),), "eos_reveal"),
+    # Blocks of two: the causal call after the second block seeds the EOS.
+    "eos_seed_2": (2, None, (Rule(causal=True, position=8, token=EOS),), "eos_seed"),
+    # Blocks of one: every call after the prompt is a call of one position.
+    "eos_seed_1": (1, None, (Rule(causal=True, position=6, token=EOS),), "eos_seed"),
+}
+
+
+@dataclasses.dataclass
+class Produced:
+    setting: cases.Setting
+    recorded: dict[str, Any]
+    compared: dict[str, Any]
+
+
+def _summary(logits: Tensor) -> dict[str, Any]:
+    return {
+        "shape": list(logits.shape),
+        "dtype": str(logits.dtype).removeprefix("torch."),
+        "sha256": compare.sha256(logits),
+    }
+
+
+def _produce(
+    name: str,
+    *,
+    sampler_bias: bool = True,
+    change: Callable[[list[Tensor]], None] | None = None,
+    hook: Callable[[Tensor], None] | None = None,
+    probe: bool = False,
+    diagnostics: bool = False,
+    temperature: float = 0.0,
+) -> Produced:
+    """One run of the small set, recorded and compared as the tooling does:
+    the routine's logits are the sampler's teacher-forced predictions on the
+    routine's states (``change`` alters them before they are recorded); the
+    sampler runs under the same bias unless ``sampler_bias`` is off;
+    ``hook`` rewrites every network output on both sides."""
+    block_length, threshold, rules, _ = RUNS[name]
+    composed = model(torch.float64)
+    network = network_of(composed)
+    handles = []
+    if hook is not None:
+
+        def rewrite(module: Any, args: Any, kwargs: Any, output: Any) -> Any:
+            hook(output.logits)
+            return output
+
+        handles.append(network.register_forward_hook(rewrite, with_kwargs=True))
+    prompt = torch.randint(
+        3, MASK, (1, PROMPT_LENGTH), generator=torch.Generator().manual_seed(0)
+    )
+    max_new = block_length * 3
+    setting = cases.Setting(block_length, threshold, temperature)
+    bias = Bias(rules)
+    found = reference(
+        network,
+        prompt,
+        max_new,
+        block_length,
+        threshold=threshold,
+        eos_token_id=EOS,
+        bias=bias,
+    )
+    calls: list[dict[str, Any]] = []
+    for kind, tokens in zip(found.calls, found.inputs, strict=True):
+        start = 0 if kind == "prompt" else tokens.shape[1] - block_length
+        calls.append(
+            {
+                "kind": kind,
+                "cache_length": start,
+                "input_ids": tokens[0, start:].tolist(),
+            }
+        )
+    recorded: dict[str, Any] = {
+        "name": name,
+        "input_ids": prompt[0].tolist(),
+        "output_ids": found.tokens[0].tolist(),
+        "nfe": found.nfe,
+        "calls": calls,
+    }
+    handle = install(network, bias)
+    try:
+        tensors = compare.teacher_forced(
+            composed,
+            compare.publisher_calls(recorded),
+            PROMPT_LENGTH,
+            max_new,
+            block_length,
+            True,
+        )
+        if change is not None:
+            change(tensors)
+        for call, logits in zip(calls, tensors, strict=True):
+            call["logits"] = _summary(logits)
+        if not sampler_bias:
+            handle.remove()
+        compared = compare.compare_run(
+            composed,
+            name,
+            setting,
+            max_new,
+            recorded,
+            tensors,
+            ["cached", "uncached"],
+            False,
+            eos=EOS,
+            probe=probe,
+            diagnostics=diagnostics,
+        )
+    finally:
+        handle.remove()
+        for extra in handles:
+            extra.remove()
+    compared["publisher_run_sha256"] = guard.digest_of(recorded)
+    return Produced(setting, recorded, compared)
+
+
+def _setting_name(name: str, temperature: float = 0.0) -> str:
+    return f"bitwise_{name}" + ("_t" if temperature else "")
+
+
+@pytest.fixture
+def small_set(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
+    """Builds a set of produced runs and judges it: returns the judgement,
+    the comparison and the record."""
+
+    def build(
+        produced: dict[str, Produced],
+        *,
+        edit: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        runs = []
+        for name, run in produced.items():
+            setting = _setting_name(name, run.setting.temperature)
+            monkeypatch.setitem(cases.DEVELOPMENT_SETTINGS, setting, run.setting)
+            runs.append(cases.Run("small", setting, run.setting.block_length * 3))
+        case_set = cases.CaseSet(
+            device="cpu",
+            dtype="float64",
+            threads=None,
+            runs=tuple(runs),
+            cached_bitwise=True,
+        )
+        record = {"set": "small", "runs": []}
+        comparison: dict[str, Any] = {"set": "small", "runs": []}
+        for run, (_, made) in zip(runs, produced.items(), strict=True):
+            recorded = copy.deepcopy(made.recorded)
+            compared = copy.deepcopy(made.compared)
+            recorded["name"] = compared["name"] = run.name
+            compared["publisher_run_sha256"] = guard.digest_of(recorded)
+            record["runs"].append(recorded)
+            comparison["runs"].append(compared)
+        if edit is not None:
+            edit(comparison, record)
+        judged = compare.judge_cached_bitwise(
+            comparison, record, case_set, eos=EOS, mask=MASK
+        )
+        return judged, comparison, record
+
+    return build
+
+
+@pytest.fixture(scope="module")
+def produced() -> dict[str, Produced]:
+    return {name: _produce(name) for name in RUNS}
+
+
+def _run(comparison: dict[str, Any], record: dict[str, Any], index: int) -> Any:
+    return comparison["runs"][index], record["runs"][index]
+
+
+def _resign(comparison: dict[str, Any], record: dict[str, Any], index: int) -> None:
+    """The comparison of run ``index`` made against its edited record."""
+    comparison["runs"][index]["publisher_run_sha256"] = guard.digest_of(
+        record["runs"][index]
+    )
+
+
+# --- the judgement ----------------------------------------------------------------
+
+
+def test_a_set_that_meets_the_criterion_passes(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    judged, _, _ = small_set(produced)
+    assert judged["verdict"] == "pass", judged["reasons"]
+    assert judged["reasons"] == []
+    assert all(r["outcome"] == compare.MEETS for r in judged["runs"].values())
+    coverage = judged["coverage"]
+    assert all(coverage["routes"].values()) and all(coverage["endings"].values())
+    assert coverage["routes"]["single_query"] == ["small-bitwise_eos_seed_1-3"]
+    assert judged["headline"].startswith("GPU, confirmation set: fail")
+    assert "pass in the cached form" in judged["headline"]
+    # The routine-only calls excepted, as the criterion states them.
+    only = {n: r["routine_only"] for n, r in judged["runs"].items()}
+    assert only["small-bitwise_eos_seed_2-6"] == ["block", "commit"]
+    assert only["small-bitwise_no_eos-6"] == ["commit"]
+    reported = judged["reported"]
+    assert set(reported) >= {
+        "uncached",
+        "corrected_nfe",
+        "two_sided_criterion",
+        "secondary_runs",
+        "determinism",
+        "kernels",
+    }
+    assert reported["two_sided_criterion"]["verdict"] in ("pass", "fail")
+
+
+def test_a_stored_verdict_is_never_read(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["cached_bitwise_criterion"] = {"verdict": "fail"}
+        for run in comparison["runs"]:
+            run["forms"]["cached"]["strict"] = {"passed": False}
+            run["forms"]["cached"]["pairing"]["bitwise_equal"] = 0
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "pass"
+
+
+def test_the_sign_of_a_zero_fails_a_run(small_set: Any) -> None:
+    """Both sides' logits hold +0.0 at one coordinate; the routine's record
+    is made with -0.0 there. torch.equal still holds; the bits do not."""
+
+    def zero(logits: Tensor) -> None:
+        logits[..., 7] = 0.0
+
+    def flip(tensors: list[Tensor]) -> None:
+        tensors[1][..., 7] = -0.0
+
+    run = _produce("no_eos", hook=zero, change=flip)
+    cached = run.compared["forms"]["cached"]
+    assert cached["pairing"]["paired"][1]["bit_equal"] is False
+    judged, _, _ = small_set({"no_eos": run})
+    assert judged["verdict"] == "fail"
+    (only,) = judged["runs"].values()
+    assert only["reasons"] == ["the bits differ at routine calls [1]"]
+
+
+def test_a_changed_logit_fails_a_run(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def change(tensors: list[Tensor]) -> None:
+        tensors[0][0, -1, 3] += 1e-12
+
+    run = _produce("no_eos", change=change)
+    judged, _, _ = small_set({**produced, "no_eos": run})
+    assert judged["verdict"] == "fail"
+    assert any("bits differ at routine calls [0]" in r for r in judged["reasons"])
+
+
+def test_a_divergence_fails_a_run(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    # The sampler runs without the bias the routine had: it parts from the
+    # routine's calls and its tokens differ.
+    run = _produce("eos_reveal", sampler_bias=False)
+    judged, _, _ = small_set({**produced, "eos_reveal": run})
+    assert judged["verdict"] == "fail"
+    reasons = judged["runs"]["small-bitwise_eos_reveal-9"]["reasons"]
+    assert any("does not pair" in r or "remaining calls" in r for r in reasons)
+    assert "the tokens differ" in reasons
+
+
+def _drop_last_sampler_call(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+    cached = comparison["runs"][0]["forms"]["cached"]
+    cached["dlmkit_call_inputs"].pop()
+    cached["pairing"]["paired"].pop()
+    cached["dlmkit_nfe"] -= 1
+
+
+def test_routine_calls_left_over_outside_the_exceptions_fail_a_run(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    judged, _, _ = small_set(
+        {"no_eos": produced["no_eos"]}, edit=_drop_last_sampler_call
+    )
+    assert judged["verdict"] == "fail"
+    (only,) = judged["runs"].values()
+    assert only["reasons"] == ["the routine's remaining calls are ['block', 'commit']"]
+
+
+def test_an_extra_sampler_call_fails_a_run(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        cached = comparison["runs"][0]["forms"]["cached"]
+        calls = cached["dlmkit_call_inputs"]
+        last = calls[-1]
+        calls.append(
+            {
+                "kind": "commit",
+                "cache_length": last["cache_length"],
+                "input_ids": last["input_ids"],
+            }
+        )
+        cached["dlmkit_nfe"] += 1
+
+    judged, _, _ = small_set({"no_eos": produced["no_eos"]}, edit=edit)
+    assert judged["verdict"] == "fail"
+    (only,) = judged["runs"].values()
+    assert any("does not pair" in r for r in only["reasons"])
+
+
+def test_no_pair_fails_a_run(produced: dict[str, Produced], small_set: Any) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        cached = comparison["runs"][0]["forms"]["cached"]
+        cached["dlmkit_call_inputs"][0]["input_ids"][0] += 1
+        cached["pairing"]["paired"] = []
+
+    judged, _, _ = small_set({"no_eos": produced["no_eos"]}, edit=edit)
+    assert judged["verdict"] == "fail"
+    (only,) = judged["runs"].values()
+    assert "no pair" in only["reasons"]
+    assert any("call 0 does not pair" in r for r in only["reasons"])
+
+
+def test_different_tokens_fail_a_run(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["forms"]["cached"]["dlmkit_tokens"][-1] += 1
+
+    judged, _, _ = small_set({"no_eos": produced["no_eos"]}, edit=edit)
+    (only,) = judged["runs"].values()
+    assert judged["verdict"] == "fail"
+    assert only["reasons"] == ["the tokens differ"]
+
+
+def test_the_routines_count_must_be_its_calls_less_one(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        record["runs"][0]["nfe"] += 1
+        _resign(comparison, record, 0)
+
+    judged, _, _ = small_set({"no_eos": produced["no_eos"]}, edit=edit)
+    (only,) = judged["runs"].values()
+    assert judged["verdict"] == "fail"
+    assert any("the routine's nfe" in r for r in only["reasons"])
+
+
+def test_the_samplers_count_must_be_its_calls(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["forms"]["cached"]["dlmkit_nfe"] += 1
+
+    judged, _, _ = small_set({"no_eos": produced["no_eos"]}, edit=edit)
+    (only,) = judged["runs"].values()
+    assert judged["verdict"] == "fail"
+    assert any("the sampler's nfe" in r for r in only["reasons"])
+    assert any("the corrected nfe" in r for r in only["reasons"])
+
+
+def _mask_before_eos(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+    """Both outputs of the EOS-reveal run with a mask before their EOS (the
+    same tokens on both sides, so that only the scope differs)."""
+    compared, recorded = _run(comparison, record, 1)
+    output = recorded["output_ids"]
+    position = output.index(EOS, PROMPT_LENGTH) - 1
+    output[position] = MASK
+    compared["forms"]["cached"]["dlmkit_tokens"][position] = MASK
+    _resign(comparison, record, 1)
+
+
+def test_an_out_of_scope_run_makes_the_set_inconclusive(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    judged, _, _ = small_set(produced, edit=_mask_before_eos)
+    assert judged["verdict"] == "inconclusive"
+    assert judged["out_of_scope"] == ["small-bitwise_eos_reveal-9"]
+    assert "out of scope: small-bitwise_eos_reveal-9" in judged["reasons"]
+    assert "inconclusive" in judged["headline"]
+
+
+def test_a_failing_run_outweighs_an_out_of_scope_one(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        _mask_before_eos(comparison, record)
+        comparison["runs"][0]["forms"]["cached"]["dlmkit_tokens"][-1] += 1
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("runs", "unobserved"),
+    [
+        (
+            ("no_eos", "eos_reveal", "eos_seed_2"),
+            ["single_query"],
+        ),
+        (
+            ("no_eos", "eos_seed_1", "eos_seed_2"),
+            ["eos_reveal"],
+        ),
+        (
+            ("eos_reveal", "eos_seed_1", "eos_seed_2"),
+            ["no_eos"],
+        ),
+        (
+            ("no_eos", "eos_reveal", "eos_seed_1"),
+            ["eos_seed_block_length_2"],
+        ),
+        (
+            ("eos_seed_1",),
+            [
+                "all_keys_block",
+                "causal_after_cache",
+                "eos_reveal",
+                "eos_seed_block_length_2",
+                "no_eos",
+            ],
+        ),
+    ],
+)
+def test_a_route_or_ending_not_observed_makes_the_set_inconclusive(
+    produced: dict[str, Produced],
+    small_set: Any,
+    runs: tuple[str, ...],
+    unobserved: list[str],
+) -> None:
+    judged, _, _ = small_set({name: produced[name] for name in runs})
+    assert judged["verdict"] == "inconclusive"
+    assert judged["reasons"] == [f"not observed: {item}" for item in unobserved]
+
+
+def test_a_secondary_run_decides_nothing(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    secondary = dataclasses.replace(
+        produced["no_eos"],
+        setting=dataclasses.replace(produced["no_eos"].setting, temperature=0.5),
+    )
+
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][-1]["forms"]["cached"]["dlmkit_tokens"][-1] += 1
+
+    judged, _, _ = small_set({**produced, "secondary": secondary}, edit=edit)
+    assert judged["verdict"] == "pass"
+    secondary_name = "small-bitwise_secondary_t-6"
+    assert judged["runs"][secondary_name]["outcome"] == compare.FAILS
+    assert judged["reported"]["secondary_runs"] == [secondary_name]
+
+
+@pytest.mark.parametrize(
+    ("edit", "reason"),
+    [
+        (
+            lambda c, r: c["runs"][0]["forms"]["cached"].pop("dlmkit_call_inputs"),
+            "no dlmkit_call_inputs",
+        ),
+        (
+            lambda c, r: c["runs"][0].update(publisher_run_sha256="0" * 64),
+            "not of this record",
+        ),
+        (
+            lambda c, r: c["runs"][0]["forms"]["cached"]["pairing"]["paired"].pop(0),
+            "stored pairs are not those",
+        ),
+        (
+            lambda c, r: c["runs"][0]["forms"]["cached"]["pairing"]["paired"][0].update(
+                dlmkit_finite=False
+            ),
+            "non-finite logits",
+        ),
+        (
+            lambda c, r: c["runs"][0].update(ending="no_eos_at_all"),
+            "is not the record's",
+        ),
+        (
+            lambda c, r: r["runs"][0]["calls"][0].pop("logits"),
+            "no logits",
+        ),
+    ],
+)
+def test_malformed_evidence_fails_a_run(
+    produced: dict[str, Produced],
+    small_set: Any,
+    edit: Callable[[dict[str, Any], dict[str, Any]], Any],
+    reason: str,
+) -> None:
+    def resign_after(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        stored = comparison["runs"][0].get("publisher_run_sha256")
+        edit(comparison, record)
+        if comparison["runs"][0].get("publisher_run_sha256") == stored:
+            _resign(comparison, record, 0)
+
+    judged, _, _ = small_set({"no_eos": produced["no_eos"]}, edit=resign_after)
+    assert judged["verdict"] == "fail"
+    (only,) = judged["runs"].values()
+    assert len(only["reasons"]) == 1 and only["reasons"][0].startswith("malformed")
+    assert reason in only["reasons"][0]
+
+
+@pytest.mark.parametrize(
+    ("edit", "reason"),
+    [
+        (lambda c, r: c["runs"].pop(), "missing runs"),
+        (lambda c, r: c["runs"].append(copy.deepcopy(c["runs"][0])), "more than once"),
+        (lambda c, r: c["runs"][0].update(name="another"), "not the set's"),
+        (lambda c, r: c["runs"][0]["forms"].pop("uncached"), "both forms"),
+        (lambda c, r: r["runs"].pop(0), "not in the routine's record"),
+    ],
+)
+def test_an_incomplete_comparison_fails_the_set(
+    produced: dict[str, Produced],
+    small_set: Any,
+    edit: Callable[[dict[str, Any], dict[str, Any]], Any],
+    reason: str,
+) -> None:
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"
+    assert any(reason in r for r in judged["reasons"])
+
+
+def test_a_judgement_that_raises_fails_the_set(produced: dict[str, Produced]) -> None:
+    judged = compare.judge_cached_bitwise({"set": 3}, {})
+    assert judged["verdict"] == "fail"
+    assert judged["reasons"][0].startswith("malformed")
+    assert judged["headline"].startswith("GPU, confirmation set: fail")
+
+
+# --- the probe and the kernel diagnostics -----------------------------------------
+
+
+def test_the_probe_and_the_diagnostics_are_recorded_and_decide_nothing(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    run = _produce("no_eos", probe=True, diagnostics=True)
+    determinism = run.compared["determinism"]
+    assert determinism["repeated"] and determinism["bit_for_bit"]
+    assert determinism["calls_bit_equal"] == determinism["calls"] > 0
+    kernels = run.compared["kernels"]
+    assert kernels["replay"] == "separate, logits not compared"
+    assert set(kernels["routes"]) == {"prompt", "all_keys_block", "causal_after_cache"}
+    assert all(entry["kernels"] for entry in kernels["routes"].values())
+    # Neither changes the compared evidence.
+    assert run.compared["forms"] == produced["no_eos"].compared["forms"]
+
+    def broken(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["determinism"]["bit_for_bit"] = False
+        comparison["runs"][0]["kernels"] = {"routes": {"prompt": {"kernels": []}}}
+
+    judged, _, _ = small_set({**produced, "no_eos": run}, edit=broken)
+    assert judged["verdict"] == "pass"
+    assert judged["reported"]["kernels"]["sampler"]["prompt"]["kernels"] == []
+
+
+# --- the ordering of the pin ------------------------------------------------------
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def history(tmp_path: Path) -> tuple[Path, list[str]]:
+    """A repository with three commits in a row."""
+    root = tmp_path / "repository"
+    root.mkdir()
+    _git(root, "init", "-q")
+    commits = []
+    for index in range(3):
+        (root / "file").write_text(str(index))
+        _git(root, "add", "file")
+        _git(
+            root,
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            f"commit {index}",
+        )
+        commits.append(_git(root, "rev-parse", "HEAD"))
+    return root, commits
+
+
+def test_the_pin_must_follow_the_ports_change(
+    history: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, commits = history
+    name = "gpu-confirmation-2"
+    monkeypatch.setattr(cases, "GPU_CONFIRMATION_2_AFTER", commits[1])
+    criterion = cases.GPU_CONFIRMATION_2_CRITERION
+    for pin in commits[1:]:
+        guard.check_second_confirmation(name, pin, criterion, root)
+    with pytest.raises(guard.Refused, match="does not have the port's change"):
+        guard.check_second_confirmation(name, commits[0], criterion, root)
+    with pytest.raises(guard.Refused, match="CRITERION is not set"):
+        guard.check_second_confirmation(name, commits[2], None, root)
+    with pytest.raises(guard.Refused, match="pinned commit"):
+        guard.check_second_confirmation(name, None, criterion, root)
+    # The other sets are not concerned.
+    guard.check_second_confirmation("gpu-confirmation", commits[0], None, root)
+
+
+def test_the_criterion_may_not_change_after_the_pin() -> None:
+    """Only the pins and the first confirmation set's criterion are left out
+    of the comparison of the cases file with its version at a pin."""
+    assert "GPU_CONFIRMATION_2_CRITERION" not in cases.PIN_NAMES
+    assert guard.CRITERION == "GPU_CONFIRMATION_CRITERION"
+
+
+# --- the fixed set -----------------------------------------------------------------
+
+SECOND = "gpu-confirmation-2"
+EARLIER = ("cpu", "cpu-2", "gpu-exploratory", "gpu-confirmation")
+
+
+def test_the_second_confirmation_set_is_as_the_criterion_states() -> None:
+    case_set = cases.SETS[SECOND]
+    assert (case_set.device, case_set.dtype, case_set.threads) == (
+        "cuda",
+        "bfloat16",
+        None,
+    )
+    assert case_set.cached_bitwise and case_set.diagnostics
+    assert not case_set.gpu_criterion and not case_set.strict
+    primary = [r for r in case_set.runs if cases.setting_of(r).primary]
+    secondary = [r for r in case_set.runs if not cases.setting_of(r).primary]
+    assert len(primary) == 12 and len(secondary) == 2
+    by_prompt: dict[str, list[str]] = {}
+    for run in primary:
+        by_prompt.setdefault(run.prompt, []).append(run.setting)
+    assert by_prompt == {
+        "planets": ["card", "eval", "count", "seed2", "seed1"],
+        "freezing": ["card", "eval", "count", "seed2"],
+        "triples": ["card", "eval", "count"],
+    }
+    assert {(r.prompt, r.setting) for r in secondary} == {
+        ("planets", "card_t05"),
+        ("planets", "eval_t05"),
+    }
+    for run in case_set.runs:
+        assert run.max_new_tokens == (256 if run.prompt == "triples" else 128)
+    assert case_set.probe == "triples-eval-256"
+    assert case_set.probe in {run.name for run in case_set.runs}
+    assert cases.pinned_commit(SECOND) is cases.GPU_CONFIRMATION_2_COMMIT
+
+
+def test_the_second_sets_prompts_are_new() -> None:
+    new = {"planets", "freezing", "triples"}
+    earlier = {run.prompt for name in EARLIER for run in cases.SETS[name].runs}
+    assert not new & earlier
+    assert not new & set(cases.DEVELOPMENT_PROMPTS)
+    questions = [cases.PROMPTS[name].question for name in new]
+    others = [p.question for n, p in cases.PROMPTS.items() if n not in new]
+    assert not set(questions) & set(others)
+
+
+def test_the_earlier_sets_keep_their_digests() -> None:
+    references = Path(guard.HERE) / "references"
+    for name in EARLIER:
+        path, comparison_path = guard.record_paths(references, name)
+        import json
+
+        for stored in (
+            json.loads(path.read_text()),
+            json.loads(comparison_path.read_text()),
+        ):
+            assert stored["set_digest"] == guard.set_digest(name)
+
+
+def test_the_criterion_text_states_the_decided_rules() -> None:
+    text = cases.GPU_CONFIRMATION_2_CRITERION
+    assert text is not None
+    for phrase in (
+        "+0.0 and -0.0 differ",
+        "exactly a block call then a commit call",
+        "exactly one commit call",
+        "recorded calls less its prompt call",
+        "a mask token before the first generated EOS",
+        "inconclusive",
+        "never rerun or altered after its pin",
+        "A stored verdict is never trusted",
+    ):
+        assert phrase in text, phrase
+    reporting = cases.GPU_CONFIRMATION_2_REPORTING
+    for phrase in (
+        "GPU, confirmation set: fail",
+        "pass in the cached form",
+        "fail in the cached form",
+        "inconclusive, naming",
+        "triples-eval-256",
+        "limited to that run and that process",
+        "never a condition of the verdict",
+        "GPU_CONFIRMATION_CRITERION",
+    ):
+        assert phrase in reporting, phrase
+    assert (
+        tuple(cases.GPU_CONFIRMATION_2_ROUTES)
+        == compare.ROUTES
+        == (
+            "prompt",
+            "all_keys_block",
+            "causal_after_cache",
+            "single_query",
+        )
+    )
+    assert tuple(cases.GPU_CONFIRMATION_2_ENDINGS) == compare.REQUIRED_ENDINGS
+
+
+# --- the recording's side ----------------------------------------------------------
+
+
+def _recorder() -> Any:
+    import importlib
+    import sys
+
+    sys.path.insert(0, str(guard.HERE))
+    return importlib.import_module("generate_nemotron_generation_references")
+
+
+def test_the_recording_reads_the_routes_as_the_comparison_does() -> None:
+    recorder = _recorder()
+    for kind, cache_length, length in [
+        ("prompt", 0, 5),
+        ("block", 5, 2),
+        ("block", 5, 1),
+        ("commit", 5, 2),
+        ("commit", 5, 1),
+        ("commit", 0, 3),
+    ]:
+        call = compare.Call(kind, tuple(range(cache_length + length)), cache_length)
+        assert recorder.route_of(kind, cache_length, length) == compare.route_of(call)
+
+
+def _call(kind: str, start: int, ids: list[int], sha: str) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "cache_length": start,
+        "input_ids": ids,
+        "logits": {"sha256": sha, "dtype": "bfloat16", "shape": [1, len(ids), 8]},
+    }
+
+
+def test_the_recordings_probe_compares_calls_bits_output_and_count() -> None:
+    recorder = _recorder()
+    first = [_call("prompt", 0, [1, 2], "a"), _call("commit", 2, [3, 4], "b")]
+    same = recorder.routine_determinism(
+        first, [1, 2, 3], 1, copy.deepcopy(first), [1, 2, 3], 1
+    )
+    assert same["bit_for_bit"] and same["calls_bit_equal"] == 2
+    changed = copy.deepcopy(first)
+    changed[1]["logits"]["sha256"] = "c"
+    found = recorder.routine_determinism(first, [1, 2, 3], 1, changed, [1, 2, 3], 1)
+    assert not found["bit_for_bit"] and found["calls_bit_equal"] == 1
+    other = recorder.routine_determinism(first, [1, 2, 3], 1, first, [1, 2, 4], 2)
+    assert not other["bit_for_bit"]
+    assert (other["output_equal"], other["nfe_equal"]) == (False, False)
+
+
+class _Attention(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.diffusion_lm = True
+
+
+class _Layer(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.self_attn = _Attention()
+
+
+class _Cache:
+    def __init__(self, length: int) -> None:
+        self.length = length
+
+    def get_seq_length(self) -> int:
+        return self.length
+
+
+class _Encoder(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.layers = torch.nn.ModuleList([_Layer(), _Layer()])
+
+
+class _Routine(torch.nn.Module):
+    """A stand-in with the publisher's model's call signature and its layers'
+    attention direction, which its "routine" switches off around causal
+    calls as the publisher's does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.encoder = _Encoder()
+        self.attentions: list[_Attention] = [
+            layer.self_attn
+            for layer in self.encoder.layers
+            if isinstance(layer, _Layer)
+        ]
+
+    def forward(
+        self, ids: Tensor, past_key_values: Any = None, use_cache: bool = False
+    ) -> Tensor:
+        states = torch.ones(1, 1, ids.shape[1], 4)
+        return torch.nn.functional.scaled_dot_product_attention(states, states, states)
+
+    def routine(self) -> None:
+        for attention in self.attentions:
+            attention.diffusion_lm = False
+        self(torch.zeros(1, 4, dtype=torch.long))  # the prompt call
+        self(torch.zeros(1, 2, dtype=torch.long), past_key_values=_Cache(4))
+        self(
+            torch.zeros(1, 2, dtype=torch.long),
+            past_key_values=_Cache(4),
+            use_cache=True,
+        )
+        for attention in self.attentions:
+            attention.diffusion_lm = True
+
+
+def test_the_recordings_kernel_replay_stops_and_restores_the_directions() -> None:
+    recorder = _recorder()
+    routine = _Routine()
+    calls = [
+        _call("prompt", 0, [0] * 4, "a"),
+        _call("block", 4, [0] * 2, "b"),
+        _call("commit", 4, [0] * 2, "c"),
+    ]
+    found = recorder.routine_kernels(routine, calls, routine.routine)
+    assert found["replay"] == "separate, logits not compared"
+    assert set(found["routes"]) == {"prompt", "all_keys_block", "causal_after_cache"}
+    assert all(entry["kernels"] for entry in found["routes"].values())
+    # The replay stopped inside the routine, at its last call, before the
+    # routine put the directions back: the recording put them back.
+    assert all(attention.diffusion_lm for attention in routine.attentions)
+    only_prompt = recorder.routine_kernels(routine, calls[:1], routine.routine)
+    assert set(only_prompt["routes"]) == {"prompt"}
+    assert all(attention.diffusion_lm for attention in routine.attentions)
