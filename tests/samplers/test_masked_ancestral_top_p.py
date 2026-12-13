@@ -11,7 +11,7 @@ errors, ``Z`` the two-sided normal quantile at a family-wise level of
 """
 
 import math
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -42,20 +42,24 @@ def _z(tests: int) -> float:
 class ConstantPrediction:
     """Predicts the same distribution over the four clean tokens at every
     masked position (the mask token gets probability zero, as under SUBS) and
-    the current token at the other positions."""
+    the current token at the other positions, as log-probabilities in
+    ``dtype``."""
 
-    def __init__(self, probs: list[float]) -> None:
+    def __init__(self, probs: list[float], dtype: torch.dtype = torch.float32) -> None:
         self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK)
         self.representation = None
         self.parameterization = SUBSParameterization()
         self.probs = torch.tensor([*probs, 0.0], dtype=F64)
+        self.dtype = dtype
 
     def predict(self, state: DiffusionState) -> Prediction:
         x = state.x
-        log_probs = self.probs.log().float().expand(*x.shape, MASK + 1).clone()
+        log_probs = self.probs.log().to(self.dtype).expand(*x.shape, MASK + 1).clone()
         unmasked = x != MASK
         one_hot = torch.nn.functional.one_hot(x, MASK + 1).bool()
-        log_probs[unmasked] = torch.where(one_hot[unmasked], 0.0, -math.inf)
+        log_probs[unmasked] = torch.where(one_hot[unmasked], 0.0, -math.inf).to(
+            self.dtype
+        )
         return Prediction(log_probs=log_probs)
 
 
@@ -105,6 +109,16 @@ def test_the_mask_token_never_enters_the_nucleus_with_probability() -> None:
     filtered = nucleus(log_probs, 1 - 1e-7)
     assert filtered[MASK] == -math.inf
     assert filtered[3] == -math.inf
+
+
+def test_a_one_hot_row_and_a_row_with_infinite_entries_keep_their_support() -> None:
+    one_hot = torch.tensor([0.0, -math.inf, -math.inf, -math.inf, -math.inf])
+    filtered = nucleus(one_hot, 0.5)
+    assert torch.equal(filtered, one_hot)
+    partial = torch.tensor([0.5, 0.0, 0.5, 0.0, 0.0]).log()
+    filtered = nucleus(partial, 0.9)
+    assert not bool(filtered.isnan().any())
+    assert _kept(filtered) == [0, 2]
 
 
 def test_the_block_sampler_uses_the_same_nucleus() -> None:
@@ -182,6 +196,56 @@ def test_a_token_at_the_boundary_is_drawn_and_the_next_is_not() -> None:
     assert counts[2:].sum() == 0
 
 
+@pytest.mark.parametrize("sampling_dtype", [None, "float64"])
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+def test_a_half_precision_prediction_is_filtered_without_nan(
+    dtype: torch.dtype, sampling_dtype: str | None
+) -> None:
+    model = ConstantPrediction([0.5, 0.3, 0.15, 0.05], dtype=dtype)
+    sampler = MaskedAncestralSampler(
+        LinearTimeGrid(2), top_p=0.6, sampling_dtype=sampling_dtype
+    )
+    out = sampler.sample(
+        model, batch_size=20, seq_len=50, generator=torch.Generator().manual_seed(3)
+    )
+    counts = torch.bincount(out.tokens.flatten(), minlength=MASK + 1)
+    # In the prediction's dtype the nucleus at 0.6 is still the first two.
+    assert counts[0] > 0 and counts[1] > 0
+    assert counts[2:].sum() == 0
+
+
+def test_a_one_hot_prediction_gives_its_token() -> None:
+    out = MaskedAncestralSampler(LinearTimeGrid(3), top_p=0.3).sample(
+        ConstantPrediction([0.0, 0.0, 1.0, 0.0]),
+        batch_size=4,
+        seq_len=6,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert bool((out.tokens == 2).all())
+
+
+@pytest.mark.parametrize("form", ["prefix", "mask"])
+def test_fixed_positions_are_kept_with_a_nucleus(form: str) -> None:
+    model = _tiny_model()
+    sampler = MaskedAncestralSampler(LinearTimeGrid(4), top_p=0.3)
+    generator = torch.Generator().manual_seed(6)
+    if form == "prefix":
+        prompt = torch.tensor([[3, 4], [5, 6]])
+        out = sampler.sample(model, prompt_ids=prompt, seq_len=8, generator=generator)
+        assert torch.equal(out.tokens[:, :2], prompt)
+    else:
+        ids = torch.zeros(2, 8, dtype=torch.long)
+        fixed = torch.zeros(2, 8, dtype=torch.bool)
+        ids[:, [1, 5]] = torch.tensor([[7, 9], [11, 13]])
+        fixed[:, [1, 5]] = True
+        out = sampler.sample(
+            model, prompt_ids=ids, prompt_mask=fixed, generator=generator
+        )
+        assert torch.equal(out.tokens[fixed], ids[fixed])
+    mask = cast(MaskedDiffusion, model.process).mask_token_id
+    assert not bool(out.tokens.eq(mask).any())
+
+
 # --- Forms, configuration and refusals ----------------------------------------------
 
 
@@ -195,11 +259,16 @@ def test_the_loop_and_the_step_form_agree_bit_for_bit(final_step: str) -> None:
         final_step=final_step,  # ty: ignore[invalid-argument-type] - one of the two
     )
     options: dict[str, Any] = {"batch_size": 2, "seq_len": 8}
-    loop = sampler.sample(model, generator=torch.Generator().manual_seed(2), **options)
+    loop_generator = torch.Generator().manual_seed(2)
+    loop = sampler.sample(model, generator=loop_generator, **options)
+    step_generator = torch.Generator().manual_seed(2)
     steps = StepSampler(sampler.scheduler(model)).sample(
-        model, generator=torch.Generator().manual_seed(2), **options
+        model, generator=step_generator, **options
     )
     assert torch.equal(loop.tokens, steps.tokens)
+    assert loop.nfe == steps.nfe
+    # The same random numbers were consumed.
+    assert torch.equal(loop_generator.get_state(), step_generator.get_state())
 
 
 def test_the_nucleus_changes_the_draws() -> None:
@@ -224,6 +293,22 @@ def test_top_p_is_written_to_the_configuration_only_when_set() -> None:
     rebuilt = from_config(config)
     assert isinstance(rebuilt, MaskedAncestralSampler)
     assert rebuilt.top_p == 0.9
+
+
+def test_a_top_p_of_one_is_written_and_filters_nothing() -> None:
+    config = to_config(MaskedAncestralSampler(LinearTimeGrid(4), top_p=1))
+    assert config["top_p"] == 1.0
+    rebuilt = from_config(config)
+    assert isinstance(rebuilt, MaskedAncestralSampler)
+    assert rebuilt.top_p == 1.0
+    model = _tiny_model()
+    outputs = [
+        sampler.sample(
+            model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(4)
+        ).tokens
+        for sampler in (rebuilt, MaskedAncestralSampler(LinearTimeGrid(4)))
+    ]
+    assert torch.equal(outputs[0], outputs[1])
 
 
 @pytest.mark.parametrize("top_p", [0.0, -0.5, 1.5, math.nan])
