@@ -51,18 +51,20 @@ shift:
 - a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
   key) is given to transformers' attention as an additive bias (0 where
   allowed, the most negative value of the parameters' dtype elsewhere), as by
-  the Nemotron-Labs-Diffusion port (no mask for one query position that
-  may attend to every key in every row, as there, unless sliding-window
-  layers are configured); it needs the SDPA or
-  eager attention. The positions are ``0 .. L - 1`` unless ``position_ids``
+  the Nemotron-Labs-Diffusion port, with the same two exceptions, unless
+  sliding-window layers are configured: no mask for a structure that allows
+  every key in every row, and no mask with transformers' per-call
+  ``is_causal=True`` for a causal one over more than one position with
+  consecutive positions (``structured_backbone_arguments``); it needs the
+  SDPA or eager attention. The positions are ``0 .. L - 1`` unless ``position_ids``
   are given;
 - ``position_ids`` are used as given, also with a padding mask, where they
   replace the count from each row's first valid token;
 - with a transformers ``DynamicCache`` holding the keys and values of ``p``
   earlier positions (``cache``), the call on the next ``q`` positions passes
   it to the backbone, whose attention appends theirs and attends to all
-  ``p + q``: the mask is then ``[B, 1, q, p + q]`` (turned into the additive
-  bias as above) or ``[B, p + q]``, and the positions default to ``p .. p +
+  ``p + q``: the mask is then ``[B, 1, q, p + q]`` (given as above) or
+  ``[B, p + q]``, and the positions default to ``p .. p +
   q - 1``. Taken only under the rotary embeddings ``"default"`` (the
   published one) and ``"yarn"``, whose frequencies the call does not change.
   With the shift the cache is refused: the output at the first position
@@ -73,7 +75,7 @@ The published checkpoint has transformers' Qwen2 names (``model.layers.N...``,
 publishers is copied (``docs/licensing.md``).
 """
 
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import torch
 from torch import Tensor, nn
@@ -84,7 +86,7 @@ from dlmkit.models._layers import (
     checked_position_ids,
     network_mask,
     structured_attention_bias,
-    structured_backbone_mask,
+    structured_backbone_arguments,
 )
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import (
@@ -114,6 +116,12 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     default); the exactness against the published network was established
     with SDPA. The module docstring lists the conventions of the published
     network that the port follows.
+
+    A structure given as transformers' per-call ``is_causal`` sets the
+    configuration's ``is_causal`` for the duration of the call: do not call
+    the network again, from another thread or from inside the call (a hook,
+    a callback), while it runs, and do not share its configuration object
+    with another network that is called meanwhile.
     """
 
     config_class = DreamConfig
@@ -230,8 +238,8 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         if structured:
             hidden = self.model(
                 input_ids=tokens,
-                attention_mask=structured_backbone_mask(self, mask),
                 position_ids=positions,
+                **structured_backbone_arguments(self, mask, positions),
             ).last_hidden_state
             return NetworkOutput(logits=self.lm_head(hidden))
         valid = mask
@@ -291,15 +299,12 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         )
         mask = network_mask(attention_mask, tokens.shape, past)
         positions = checked_position_ids(position_ids, tokens.shape)
+        arguments: dict[str, Any] = {"attention_mask": mask}
         if mask is not None and mask.dim() == 4:
-            mask = structured_backbone_mask(self, mask)
+            arguments = structured_backbone_arguments(self, mask, positions, past)
         elif mask is not None and bool(mask.all()):
-            mask = None
+            arguments = {"attention_mask": None}
         hidden = call_backbone(
-            self.model,
-            cache,
-            input_ids=tokens,
-            attention_mask=mask,
-            position_ids=positions,
+            self.model, cache, input_ids=tokens, position_ids=positions, **arguments
         ).last_hidden_state
         return NetworkOutput(logits=self.lm_head(hidden))

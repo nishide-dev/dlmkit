@@ -9,6 +9,7 @@ initialised, but other writes can overwrite loaded weights.
 """
 
 import math
+from typing import Any
 
 import torch
 from torch import Tensor, nn
@@ -215,39 +216,71 @@ def structured_attention_bias(network: PreTrainedModel, allowed: Tensor) -> Tens
     return bias.masked_fill(~allowed, torch.finfo(dtype).min)
 
 
-def structured_backbone_mask(
-    network: PreTrainedModel, allowed: Tensor
-) -> Tensor | None:
-    """The ``attention_mask`` to give a transformers backbone for a
-    structured mask ``allowed`` (``[B, 1, L, p + L]``, True where the query
-    may attend to the key): ``None`` when the query has one position
-    (``L = 1``) and every row allows every key, otherwise
-    :func:`structured_attention_bias`.
+def structured_backbone_arguments(
+    network: PreTrainedModel,
+    allowed: Tensor,
+    positions: Tensor | None = None,
+    past: int = 0,
+) -> dict[str, Any]:
+    """The keyword arguments that give a transformers backbone, configured
+    as bidirectional (``config.is_causal = False``), the structured mask
+    ``allowed`` (``[B, 1, q, past + q]``, True where the query may attend to
+    the key, padding included) of a call on ``q`` positions after ``past``
+    cached ones, with the call's ``positions`` (``[B, q]``, or ``None`` for
+    the backbone's own ``past .. past + q - 1``).
 
-    In the first case the bias would be all zeros, and no mask is what
-    transformers' own decoding passes for a single query: some transformers
-    releases compute a single-position query with grouped key and value
-    heads in another arrangement when a mask is given, which rounds
-    differently. A batch in which only some rows allow every key keeps the
-    bias for every row.
+    The structure is expressed with transformers' own mechanisms where they
+    describe it, so that the attention receives the arguments transformers'
+    own calls give it:
+
+    - every row allows every key: no mask (``attention_mask=None``), the
+      backbone's bidirectional attention. For one query position this is
+      the call transformers' own decoding makes;
+    - every row is causal (row ``i`` allows keys ``0 .. past + i``), with
+      more than one query position and consecutive positions in every row:
+      no mask and transformers' per-call ``is_causal=True``. With nothing
+      cached the attention then runs causally without a mask; after cached
+      positions transformers builds its own causal mask. Consecutive
+      positions are required because, given neither a mask nor a cache,
+      transformers reads a break in the positions as the start of another
+      packed sequence;
+    - anything else: :func:`structured_attention_bias`. A batch in which only
+      some rows qualify keeps the bias for every row.
 
     The bias is also kept whenever the backbone could build a restrictive
     mask of its own from no mask: under a sliding window (``sliding_window``
     set, or a layer type other than full attention), which would hide the
     keys outside the window, and under chunked attention.
 
+    ``is_causal`` sets the configuration's ``is_causal`` for the duration of
+    the backbone's call (transformers restores it afterwards, also when the
+    call raises), so the network must not be called again, from another
+    thread or from inside the call, while such a call runs.
+
     Raises:
         ValueError: If the network's attention implementation is neither
-            SDPA nor eager (also when no mask is returned).
+            SDPA nor eager, whatever the structure.
     """
-    if (
-        allowed.shape[-2] == 1
-        and _full_attention_without_a_mask(network)
-        and bool(allowed.all())
-    ):
-        _check_structured_attention(network)
-        return None
-    return structured_attention_bias(network, allowed)
+    _check_structured_attention(network)
+    if _full_attention_without_a_mask(network):
+        if bool(allowed.all()):
+            return {"attention_mask": None}
+        queries, keys = allowed.shape[-2], allowed.shape[-1]
+        if queries > 1 and keys == past + queries and _consecutive(positions):
+            causal = torch.ones(
+                queries, keys, dtype=torch.bool, device=allowed.device
+            ).tril(past)
+            if bool((allowed == causal).all()):
+                return {"attention_mask": None, "is_causal": True}
+    return {"attention_mask": structured_attention_bias(network, allowed)}
+
+
+def _consecutive(positions: Tensor | None) -> bool:
+    """Whether each row's positions increase by one from each to the next
+    (``None``: the backbone's own consecutive positions)."""
+    if positions is None:
+        return True
+    return bool((positions.diff(dim=-1) == 1).all())
 
 
 def _full_attention_without_a_mask(network: PreTrainedModel) -> bool:

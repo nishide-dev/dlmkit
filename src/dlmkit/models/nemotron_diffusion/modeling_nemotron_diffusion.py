@@ -13,10 +13,13 @@ transformers' ``Ministral3ForCausalLM``):
 - a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
   key) is given to the attention as an additive bias, with the positions
   ``0 .. L - 1`` unless ``position_ids`` are given; it needs the SDPA or
-  eager attention. A structure of one query position that allows every key
-  in every row is given as no mask, the call transformers' own decoding
-  makes, unless a sliding window is configured, under which no mask would
-  hide the keys outside the window (``structured_backbone_mask``). A causal prefix
+  eager attention. Two structures are given with transformers' own
+  mechanisms instead, unless a sliding window or chunked attention is
+  configured, under which no mask would let the backbone restrict attention
+  by itself (``structured_backbone_arguments``): a structure that allows
+  every key in every row is given as no mask (the bidirectional call), and
+  a causal one, over more than one position with consecutive positions, as
+  no mask with transformers' per-call ``is_causal=True``. A causal prefix
   followed by a block that attends to every position is what the
   publishers' block decoding computes with a cache of the prefix;
 - ``position_ids`` from the caller are used as given;
@@ -27,9 +30,10 @@ transformers' ``Ministral3ForCausalLM``):
 - with a transformers ``DynamicCache`` holding the keys and values of ``p``
   earlier positions (``cache``), the call on the next ``q`` positions passes
   it to the backbone, whose attention appends theirs and attends to all
-  ``p + q``: the mask is then ``[B, 1, q, p + q]`` (turned into the additive
-  bias as above) or ``[B, p + q]``, and the positions default to ``p .. p +
-  q - 1``. Taken only under the rotary embeddings ``"default"`` and
+  ``p + q``: the mask is then ``[B, 1, q, p + q]`` (given as above: no mask
+  when it allows every key, ``is_causal=True`` when its rows are causal,
+  otherwise the additive bias) or ``[B, p + q]``, and the positions default
+  to ``p .. p + q - 1``. Taken only under the rotary embeddings ``"default"`` and
   ``"yarn"`` (the published models use ``"yarn"``), whose frequencies the
   call does not change; the query scaling of Ministral 3 depends on the
   query's own position only, so it leaves the cached keys alone.
@@ -42,7 +46,7 @@ of the published format, ``dlmkit.models.nemotron_diffusion.published``). No
 code of the publishers is copied (``docs/licensing.md``).
 """
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from torch import Tensor, nn
 from transformers import Cache
@@ -54,7 +58,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
 from dlmkit.models._layers import (
     checked_attention_mask,
     checked_position_ids,
-    structured_backbone_mask,
+    structured_backbone_arguments,
 )
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import (
@@ -85,6 +89,12 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     (``attn_implementation``, SDPA by default); the agreement with the
     published network was established with SDPA. The module docstring lists
     the masks the network takes.
+
+    A structure given as transformers' per-call ``is_causal`` sets the
+    configuration's ``is_causal`` for the duration of the call: do not call
+    the network again, from another thread or from inside the call (a hook,
+    a callback), while it runs, and do not share its configuration object
+    with another network that is called meanwhile.
     """
 
     config_class = NemotronDiffusionConfig
@@ -189,19 +199,16 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
             # Ministral 3's query scaling takes the log of the position, which
             # is not defined below 0.
             raise ValueError("position_ids must be at least 0 for this network")
+        arguments: dict[str, Any] = {"attention_mask": mask}
         if mask is not None and mask.dim() == 4:
-            mask = structured_backbone_mask(self, mask)
+            arguments = structured_backbone_arguments(self, mask, positions, past)
         elif mask is not None and bool(mask.all()):
-            mask = None
+            arguments = {"attention_mask": None}
         elif mask is not None and positions is None and cache is None:
             # Valid tokens count 0, 1, ... from the row's first valid token,
             # as if the padding were absent; padding counts 0.
             positions = (mask.long().cumsum(-1) - 1).clamp(min=0)
         hidden = call_backbone(
-            self.model,
-            cache,
-            input_ids=tokens,
-            attention_mask=mask,
-            position_ids=positions,
+            self.model, cache, input_ids=tokens, position_ids=positions, **arguments
         ).last_hidden_state
         return NetworkOutput(logits=self.lm_head(hidden))
