@@ -824,8 +824,9 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "what cannot be read is reported as unavailable rather than as a result",
         "None of it changes the verdict or its reasons",
         "a fail means either that the evidence was incomplete or malformed, or "
-        "that the bitwise prediction did not hold for the tested setup (the "
-        "reasons say which)",
+        "that the prediction (the same calls, bit for bit equal logits, equal "
+        "tokens and equal corrected nfe in the cached form) did not hold for the "
+        "tested setup (the reasons say which)",
         "only in development runs on a short development prompt, which do not "
         "count as a result",
     ):

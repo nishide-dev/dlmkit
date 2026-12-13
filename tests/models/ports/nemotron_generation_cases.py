@@ -873,10 +873,11 @@ GPU_CONFIRMATION_2_REPORTING = (
     "predicted with certainty (before this set, the changed port had been "
     "compared on a GPU only in development runs on a short development prompt, "
     "which do not count as a result); a fail means either that the evidence was "
-    "incomplete or malformed, or that the bitwise prediction did not hold for "
-    "the tested setup (the reasons say which), and it does not by itself "
-    "identify a cause (another kernel, the implementation, the instrumentation, "
-    "determinism or the environment)."
+    "incomplete or malformed, or that the prediction (the same calls, bit for "
+    "bit equal logits, equal tokens and equal corrected nfe in the cached form) "
+    "did not hold for the tested setup (the reasons say which), and it does not "
+    "by itself identify a cause (another kernel, the implementation, the "
+    "instrumentation, determinism or the environment)."
 )
 
 # The headlines GPU_CONFIRMATION_2_REPORTING prescribes, as the judgement
