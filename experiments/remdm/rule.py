@@ -1,6 +1,6 @@
 """The comparison rule of DLMKit's MDLM and ReMDM samplers at T = 128 with
 the published values, as pure functions (``docs/concepts/evaluation/
-benchmarks.md``, "Unconditional generation at T = 128 (ReMDM)").
+benchmarks.md``, "Unconditional generation with 128 steps (ReMDM)").
 
 The estimates, their standard errors, the distances and the statuses are
 recomputed from the per-sample values and the registration; a stored status
@@ -12,6 +12,7 @@ and ``targets``).
 import hashlib
 import json
 import math
+import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,33 @@ def is_int(value: Any) -> bool:
 
 def sha256_json(value: Any) -> str:
     return hashlib.sha256(json.dumps(normalized(value)).encode()).hexdigest()
+
+
+def tokens_sha256(rows: Sequence[Sequence[int]]) -> str:
+    """The SHA-256 of token ids as little-endian int64 bytes, row by row."""
+    digest = hashlib.sha256()
+    for row in rows:
+        digest.update(struct.pack(f"<{len(row)}q", *row))
+    return digest.hexdigest()
+
+
+def tokens_mismatches(
+    tokens: Any, record: Mapping[str, Any], length: int, vocab_size: int
+) -> list[str]:
+    """How a chunk's tokens (as read from its tokens file, ``None`` if there
+    is none) fail to be ``record["samples"]`` rows of ``length`` integer ids
+    in ``[0, vocab_size)`` whose SHA-256 is ``record["tokens_sha256"]``."""
+    if tokens is None:
+        return ["tokens: no tokens file"]
+    if not isinstance(tokens, list) or len(tokens) != record.get("samples"):
+        return ["tokens: not one row per sample"]
+    if any(not isinstance(row, list) or len(row) != length for row in tokens):
+        return [f"tokens: not {length} ids per row"]
+    if any(not is_int(v) or not 0 <= v < vocab_size for row in tokens for v in row):
+        return [f"tokens: an id outside [0, {vocab_size})"]
+    if tokens_sha256(tokens) != record.get("tokens_sha256"):
+        return ["tokens: SHA-256 differs from the record's"]
+    return []
 
 
 # --- seeds --------------------------------------------------------------------------
@@ -405,6 +433,16 @@ def build_registration(
         raise ValueError(
             f"the pilot's batch size {pilot.get('batch_size')!r} is not {batch_size}"
         )
+    fixed = {
+        "checkpoint": config["checkpoint"],
+        "scoring": config["scoring"],
+        "sequence_length": generation["sequence_length"],
+        "precision": generation["precision"],
+        "device": generation["device"],
+    }
+    for key, value in fixed.items():
+        if normalized(pilot.get(key)) != normalized(value):
+            raise ValueError(f"the pilot's {key} is not the configured one")
     entries: dict[str, Any] = {}
     for run in RUNS:
         entry = pilot["runs"][run]
@@ -450,7 +488,7 @@ def build_registration(
             "sequence_length": int(generation["sequence_length"]),
             "precision": generation["precision"],
             "device": generation["device"],
-            "checkpoint": pilot["checkpoint"],
+            "checkpoint": config["checkpoint"],
             "scoring": config["scoring"],
             "runs": entries,
         }
@@ -466,9 +504,10 @@ def chunk_mismatches(
     record: Mapping[str, Any],
     registration: Mapping[str, Any],
     registration_sha256: str,
+    tokens: Any,
 ) -> list[str]:
-    """Every way a stored chunk record differs from what the registration
-    fixes.
+    """Every way a stored chunk record and its tokens differ from what the
+    registration fixes.
 
     The samples of a chunk depend on, and the registration binds: the run's
     seed and the chunk's seed derived from it, the number of samples of the
@@ -478,6 +517,11 @@ def chunk_mismatches(
     also depend on the scorer's pin and the scoring settings. Each of these
     is recorded in the chunk and compared here; the per-sample values
     themselves are the evidence and are checked for their shape and types.
+    The tokens (``None`` without a tokens file) must be the registered
+    number of rows of the registered length, with ids in the scorer's
+    vocabulary, and hash to the record's ``tokens_sha256``. That the stored
+    values are the scorer's output for these tokens is not checked: that
+    would mean scoring them again.
     """
     entry = registration["runs"][run]
     sizes = entry["chunk_sizes"]
@@ -504,6 +548,12 @@ def chunk_mismatches(
         if key not in found and not is_int(record.get(key)):
             found.append(key)
     found += _check_values(record.get("values"), sizes[index], "values")
+    found += tokens_mismatches(
+        tokens,
+        {**record, "samples": sizes[index]},
+        int(registration["sequence_length"]),
+        int(registration["scoring"]["vocab_size"]),
+    )
     return found
 
 
@@ -519,8 +569,12 @@ def judge(
     registration_sha256: str,
     chunks: Mapping[str, Mapping[int, Mapping[str, Any]]],
     failures: Mapping[str, Sequence[Mapping[str, Any]]],
+    tokens: Mapping[str, Mapping[int, Any]],
 ) -> dict[str, Any]:
     """The status of every (run, metric) pair, the contrast and the summary.
+
+    ``tokens`` holds each stored chunk's tokens as read from its tokens
+    file, ``None`` (or absent) where there is none.
 
     Every stored chunk and failure record is checked against the
     registration first; evidence that does not match makes the run failed,
@@ -563,7 +617,12 @@ def judge(
             mismatches += [
                 f"chunk {index}: {m}"
                 for m in chunk_mismatches(
-                    run, index, stored[index], registration, registration_sha256
+                    run,
+                    index,
+                    stored[index],
+                    registration,
+                    registration_sha256,
+                    tokens.get(run, {}).get(index),
                 )
             ]
         if mismatches:

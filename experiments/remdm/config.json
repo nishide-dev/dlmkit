@@ -73,8 +73,10 @@
     "eos_targets": "first",
     "reduction": "tokens",
     "max_length": 1024,
+    "vocab_size": 50257,
     "truncation": "allow",
-    "decoding": "the scorer's pinned tokenizer.json, decode(ids, skip_special_tokens=False)"
+    "decoding": "the scorer's pinned tokenizer.json, decode(ids, skip_special_tokens=False)",
+    "vocab_size_note": "the scorer's vocabulary (GPT-2's 50257 ids): every generated id must lie in [0, vocab_size); the converted checkpoint's mask token, 50257, does not"
   },
   "rule": {
     "num_samples_menu": [
@@ -95,8 +97,7 @@
       "consistent": 0.005,
       "inconclusive": 0.01
     },
-    "provisional": true,
-    "provisional_note": "the gates and the bands are pending the owner's decision; they must be fixed before the pilot runs",
+    "provisional": false,
     "tolerance": 1e-09,
     "seed_constant": 20261700,
     "registered_seed_offset": 100,

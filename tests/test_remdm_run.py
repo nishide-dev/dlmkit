@@ -79,6 +79,7 @@ def _config(run: ModuleType) -> dict[str, Any]:
     pin = _pin()
     config["scoring"].update(
         max_length=16,
+        vocab_size=257,
         scorer={
             "repository": pin.repository,
             "revision": pin.revision,
@@ -260,7 +261,7 @@ def _pilot(
         model or _tiny(), _scorer(), config=config, device=CPU, clock=clock or _Clock()
     )
     return run.finish_pilot(
-        root, runs, checkpoint={"name": "tiny"}, environment={"versions": {}}
+        root, runs, checkpoint=config["checkpoint"], environment={"versions": {}}
     )
 
 
@@ -338,6 +339,7 @@ def test_the_pilot_record_and_registration_hold_no_timing(
         # The pilot's tokens are kept apart, in the git-ignored outputs.
         tokens = json.loads((out / f"{name}.tokens.json").read_text())
         assert entry["tokens_sha256"] == run.tokens_sha256(torch.tensor(tokens))
+        assert entry["tokens_sha256"] == run.rule.tokens_sha256(tokens)
 
 
 def test_the_warm_up_is_not_timed_and_each_run_is_timed(run: ModuleType) -> None:
@@ -386,7 +388,9 @@ def test_the_number_of_samples_follows_each_runs_timing(
     # at 1000 s per sample (not even 6 fit).
     runs["mdlm"]["seconds"] = {"generation": 1200.0, "scoring": 400.0}
     runs["remdm"]["seconds"] = {"generation": 7000.0, "scoring": 1000.0}
-    registration = run.finish_pilot(root, runs, checkpoint={}, environment={})
+    registration = run.finish_pilot(
+        root, runs, checkpoint=config["checkpoint"], environment={}
+    )
     assert registration["runs"]["mdlm"]["num_samples"] == 12
     assert registration["runs"]["mdlm"]["num_samples_reason"] is None
     assert registration["runs"]["mdlm"]["chunk_sizes"] == [4, 4, 4]
@@ -399,6 +403,8 @@ def test_the_number_of_samples_follows_each_runs_timing(
 
 
 def test_the_pilot_refuses_provisional_constants(run: ModuleType) -> None:
+    # The committed constants are fixed; the guard stays for a later change.
+    run.check_not_provisional(run.CONFIG)
     config = _config(run)
     config["rule"]["provisional"] = True
     with pytest.raises(run.RegistrationError, match="provisional"):
@@ -846,6 +852,38 @@ def test_a_setup_failure_is_recorded(run: ModuleType, tmp_path: Path) -> None:
     invocation = json.loads((directory / "invocation-1.json").read_text())
     assert invocation["setup_failed"] == "OSError"
     assert invocation["attempted"] == []
+    # The runs it prevented are recorded, so that they can be finalised.
+    assert invocation["raised"] == {"mdlm": "OSError", "remdm": "OSError"}
+    for name in RUNS:
+        failure = json.loads((directory / name / "failure-1.json").read_text())
+        assert failure["error"] == "OSError" and failure["setup"] is True
+    assert run.judge_all(root) == {
+        "finalised": False,
+        "would_be_failed": RUNS,
+        "no_evaluated_run": True,
+    }
+    judged = run.judge_all(root, finalize_with_failures=True)
+    assert judged["runs"]["mdlm"]["errors"] == ["OSError"]
+    assert judged["statuses"]["remdm/gen_ppl"] == "failed"
+
+
+@needs_git
+def test_a_setup_failure_after_a_complete_run_prevents_nothing(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+
+    def setup(registration: dict[str, Any]) -> Any:
+        raise OSError("no checkpoint")
+
+    with pytest.raises(OSError):
+        run.run_all(root, setup=setup)
+    invocation = json.loads(
+        (root / "outputs" / "remdm" / "run" / "invocation-2.json").read_text()
+    )
+    assert invocation["raised"] == {}
+    assert run.judge_all(root)["runs"]["mdlm"]["status"] == "completed"
 
 
 @needs_git
@@ -870,7 +908,7 @@ def test_a_pilot_failure_is_registered_and_needs_the_flag(
         "error": "ComponentConfigError",
         "detail": runs["remdm"]["detail"],
     }
-    run.finish_pilot(root, runs, checkpoint={}, environment={})
+    run.finish_pilot(root, runs, checkpoint=config["checkpoint"], environment={})
     _commit_registration(run, root)
     registration, _, _ = run.check_registration(root)
     assert registration["runs"]["remdm"]["status"] == "failed"
@@ -883,3 +921,77 @@ def test_a_pilot_failure_is_registered_and_needs_the_flag(
     }
     judged = run.judge_all(root, finalize_with_failures=True)
     assert judged["statuses"]["remdm/entropy"] == "failed"
+
+
+# The tokens of each chunk are evidence.
+
+
+def _tokens_path(root: Path, name: str, index: int) -> Path:
+    return root / "outputs" / "remdm" / "run" / name / f"chunk-{index}.tokens.json"
+
+
+def _missing(path: Path) -> None:
+    path.unlink()
+
+
+def _changed(path: Path) -> None:
+    tokens = json.loads(path.read_text())
+    tokens[0][0] = (tokens[0][0] + 1) % 8
+    path.write_text(json.dumps(tokens))
+
+
+@pytest.mark.parametrize("damage", [_missing, _changed])
+@needs_git
+def test_a_chunk_whose_tokens_do_not_match_is_failed_at_judgement(
+    run: ModuleType, tmp_path: Path, damage: Any
+) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    damage(_tokens_path(root, "remdm", 2))
+    assert run.judge_all(root) == {
+        "finalised": False,
+        "would_be_failed": ["remdm"],
+        "no_evaluated_run": False,
+    }
+    judged = run.judge_all(root, finalize_with_failures=True)
+    assert judged["runs"]["remdm"]["reason"] == run.rule.MISMATCH
+    assert any(
+        m.startswith("chunk 2: tokens") for m in judged["runs"]["remdm"]["mismatches"]
+    )
+
+
+@pytest.mark.parametrize("damage", [_missing, _changed])
+@needs_git
+def test_a_chunk_whose_tokens_do_not_match_is_drawn_again_by_the_run(
+    run: ModuleType, tmp_path: Path, damage: Any
+) -> None:
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    directory = root / "outputs" / "remdm" / "run" / "remdm"
+    record = (directory / "chunk-2.json").read_bytes()
+    tokens = _tokens_path(root, "remdm", 2).read_bytes()
+    damage(_tokens_path(root, "remdm", 2))
+    invocation = _run(run, root)
+    assert invocation["completed"] == ["remdm"] and invocation["kept"] == ["mdlm"]
+    assert invocation["notes"]["remdm"] == {
+        "unverified_chunks_moved": ["chunk-2.unverified-1.json"]
+    }
+    assert (directory / "chunk-2.json").read_bytes() == record
+    assert _tokens_path(root, "remdm", 2).read_bytes() == tokens
+    judged = run.judge_all(root)
+    assert judged["runs"]["remdm"]["status"] == "completed"
+    assert "record set aside: remdm/chunk-2.unverified-1.json" in judged["notes"]
+
+
+@needs_git
+def test_a_pilot_record_with_another_checkpoint_is_refused(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    registered = root / run.REGISTERED_DIRECTORY
+    pilot = json.loads((registered / "pilot.json").read_text())
+    pilot["checkpoint"]["model_sha256"] = "0" * 64
+    (registered / "pilot.json").write_text(json.dumps(pilot, indent=1))
+    _git(root, "commit", "-q", "-am", "another checkpoint")
+    with pytest.raises(ValueError, match=r"checkpoint.*not the configured"):
+        run.check_registration(root)

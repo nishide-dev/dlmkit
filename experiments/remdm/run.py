@@ -1,7 +1,7 @@
 """DLMKit's MDLM and ReMDM samplers at T = 128 against the published values
 of Table 1 of Wang et al. (arXiv:2503.00307v4), by the rule of
-``docs/concepts/evaluation/benchmarks.md`` ("Unconditional generation at
-T = 128 (ReMDM)"), whose constants are in config.json.
+``docs/concepts/evaluation/benchmarks.md`` ("Unconditional generation with
+128 steps (ReMDM)"), whose constants are in config.json.
 
 Run from the repository root, on one GPU for ``pilot`` and ``run``:
 
@@ -12,8 +12,8 @@ Run from the repository root, on one GPU for ``pilot`` and ``run``:
     CUDA_VISIBLE_DEVICES=<gpu> $RUN run              # again after a failure
     CUDA_VISIBLE_DEVICES="" $RUN judge   # --finalize-with-failures if needed
 
-``pilot`` (on a clean tree, with the rule's constants no longer marked
-provisional) loads the checkpoint and the scorer, and for each run (MDLM,
+``pilot`` (on a clean tree, refused while config.json marks the rule's
+constants provisional) loads the checkpoint and the scorer, and for each run (MDLM,
 then ReMDM) generates and scores one untimed warm-up batch with the seed
 ``C + 999``, then generates ``pilot_samples`` samples with the seed ``C +
 1000 + j`` (timed) and scores them (timed apart). From each run's seconds
@@ -37,12 +37,18 @@ recomputed from them and config.json, the working tree is clean under
 every setting from the registration, generates and scores each chunk without
 a record, writes its tokens (``chunk-<b>.tokens.json``) and then its record
 (``chunk-<b>.json``, the per-sample values and the evidence), and appends a
-numbered invocation record. A run that raises gets a numbered failure record
-and continues in a later ``run`` from its first chunk without a record;
-non-finite scores are results, not failures. ``judge`` is the single
-finalising step: it checks every chunk and failure record against the
-registration, recomputes the estimates and statuses, and writes the
-judgement once; afterwards ``run`` refuses to evaluate and ``judge`` only
+numbered invocation record. A chunk with a readable record whose tokens
+file is missing or does not match it (rows, length, ids, SHA-256) is set
+aside and drawn again. A run that raises gets a numbered failure record and
+continues in a later ``run`` from its first chunk without a record; a setup
+that fails (loading the checkpoint or the scorer) writes a failure record
+for each registered run with a chunk still to draw. Non-finite scores are
+results, not failures. ``judge`` is the single finalising step: it checks
+every chunk and failure record, and each chunk's tokens file, against the
+registration (not that the scores are the scorer's output for the tokens,
+which would mean scoring them again), recomputes the estimates and
+statuses, and writes the judgement once (JSON; the reported table is
+prepared from it by hand); afterwards ``run`` refuses to evaluate and ``judge`` only
 verifies. It refuses while a registered run was never attempted; if a run
 would be judged failed, or none would be evaluated, it lists them and writes
 nothing unless ``--finalize-with-failures`` is given. An invocation refused
@@ -321,8 +327,31 @@ def generate_chunk(
 
 
 def tokens_sha256(tokens: torch.Tensor) -> str:
-    """The SHA-256 of the tokens as int64 bytes in row-major order."""
-    return _sha256_bytes(tokens.to(torch.int64).contiguous().numpy().tobytes())
+    """The SHA-256 of the tokens as little-endian int64 bytes, row by row."""
+    return rule.tokens_sha256(tokens.to(torch.int64).tolist())
+
+
+def read_tokens(path: Path) -> Any:
+    """A tokens file as read back, or ``None`` if it cannot be read."""
+    try:
+        return json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def chunk_tokens_mismatches(
+    directory: Path, index: int, record: Mapping[str, Any], registration: Any
+) -> list[str]:
+    """How chunk ``index``'s tokens file fails its record and the
+    registration (its rows, length, ids and SHA-256)."""
+    sizes = registration["runs"][directory.name]["chunk_sizes"]
+    expected = sizes[index] if 0 <= index < len(sizes) else None
+    return rule.tokens_mismatches(
+        read_tokens(directory / f"chunk-{index}.tokens.json"),
+        {**record, "samples": expected},
+        int(registration["sequence_length"]),
+        int(registration["scoring"]["vocab_size"]),
+    )
 
 
 def pin_record(pin: Any) -> dict[str, Any]:
@@ -350,6 +379,11 @@ def score_chunk(
     from dlmkit.evaluation import UnconditionalGeneration
 
     size = scorer.tokenizer.get_vocab_size(with_added_tokens=True)
+    if size != int(scoring["vocab_size"]):
+        raise ValueError(
+            f"the scorer's vocabulary has {size} ids, not the configured "
+            f"{scoring['vocab_size']}"
+        )
     if bool(((tokens < 0) | (tokens >= size)).any()):
         raise ValueError(f"a generated id is outside the scorer's vocabulary of {size}")
     count, length = tokens.shape
@@ -670,12 +704,19 @@ def run_one(
         for index, size in enumerate(entry["chunk_sizes"]):
             path = directory / f"chunk-{index}.json"
             if path.exists():
-                if read_record(path) is not None:
+                record = read_record(path)
+                if record is None:
+                    kind, note = "unreadable", "unreadable_chunks_moved"
+                elif chunk_tokens_mismatches(directory, index, record, registration):
+                    # A record whose tokens are missing or do not match is
+                    # set aside and the chunk drawn again from its seed.
+                    kind, note = "unverified", "unverified_chunks_moved"
+                else:
                     continue
-                number = next_number(directory, f"chunk-{index}.unreadable-")
-                aside = directory / f"chunk-{index}.unreadable-{number}.json"
+                number = next_number(directory, f"chunk-{index}.{kind}-")
+                aside = directory / f"chunk-{index}.{kind}-{number}.json"
                 path.rename(aside)
-                notes.setdefault("unreadable_chunks_moved", []).append(aside.name)
+                notes.setdefault(note, []).append(aside.name)
             chunk = rule.chunk_seed(seed, index, registration["rule"])
             tokens = generate_chunk(
                 model,
@@ -734,6 +775,44 @@ def run_one(
     return ("completed" if drawn else "kept"), notes
 
 
+def _prevented(out: Path, registration: Mapping[str, Any]) -> list[str]:
+    """The registered runs with a chunk that has no readable record: those
+    a failed setup kept from running."""
+    found = []
+    for run in rule.RUNS:
+        entry = registration["runs"][run]
+        if entry["status"] != "registered":
+            continue
+        directory = out / "run" / run
+        if any(
+            read_record(directory / f"chunk-{index}.json") is None
+            for index in range(len(entry["chunk_sizes"]))
+        ):
+            found.append(run)
+    return found
+
+
+def _setup_failure(
+    directory: Path, run: str, error: BaseException, registration_sha256: str
+) -> None:
+    """A failure record of a run that a failed setup kept from running."""
+    attempt = next_number(directory, "failure-")
+    write_record(
+        directory / f"failure-{attempt}.json",
+        {
+            "run": run,
+            "chunk": None,
+            "attempt": attempt,
+            "error": type(error).__name__,
+            "setup": True,
+            "registration_sha256": registration_sha256,
+        },
+    )
+    (directory / f"failure-{attempt}.txt").write_text(
+        f"{error}\n{traceback.format_exc()}"
+    )
+
+
 def judgement_path(root: Path) -> Path:
     return root / RELATIVE_OUT / "judgement.json"
 
@@ -772,6 +851,9 @@ def run_all(
             model, scorer, device, environment = setup(registration)
         except BaseException as error:
             invocation["setup_failed"] = type(error).__name__
+            for run in _prevented(out, registration):
+                _setup_failure(out / "run" / run, run, error, digest)
+                invocation["raised"][run] = type(error).__name__
             raise
         for run in rule.RUNS:
             if registration["runs"][run]["status"] != "registered":
@@ -807,15 +889,23 @@ def run_all(
 
 
 _RECORD = re.compile(
-    r"chunk-(?P<chunk>\d+)\.json|chunk-(?P<aside>\d+)\.unreadable-\d+\.json"
+    r"chunk-(?P<chunk>\d+)\.json"
+    r"|chunk-(?P<aside>\d+)\.(?P<kind>unreadable|unverified)-\d+\.json"
     r"|chunk-\d+\.tokens\.json|failure-(?P<failure>\d+)\.json"
 )
 
 
 def _stored(
     out: Path,
-) -> tuple[dict[str, dict[int, Any]], dict[str, list[dict[str, Any]]], list[str]]:
-    """The readable chunk and failure records, and notes on the rest.
+) -> tuple[
+    dict[str, dict[int, Any]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, dict[int, Any]],
+    list[str],
+]:
+    """The readable chunk and failure records, each chunk's tokens as read
+    from its tokens file (``None`` if it cannot be read), and notes on the
+    rest.
 
     Raises:
         ValueError: For a record of no run of the comparison.
@@ -823,9 +913,10 @@ def _stored(
     directory = out / "run"
     chunks: dict[str, dict[int, Any]] = {}
     failures: dict[str, list[dict[str, Any]]] = {}
+    tokens: dict[str, dict[int, Any]] = {}
     notes = [f"temporary file ignored: {name}" for name in temporaries(directory)]
     if not directory.is_dir():
-        return chunks, failures, notes
+        return chunks, failures, tokens, notes
     for path in sorted(directory.rglob("*.json")):
         relative = path.relative_to(directory).as_posix()
         if path.parent == directory and path.name.startswith("invocation-"):
@@ -835,7 +926,10 @@ def _stored(
         if path.parent.parent != directory or run not in rule.RUNS or match is None:
             raise ValueError(f"a record for no run of the comparison: {relative}")
         if match["aside"] is not None:
-            notes.append(f"unreadable record moved aside: {relative}")
+            if match["kind"] == "unreadable":
+                notes.append(f"unreadable record moved aside: {relative}")
+            else:
+                notes.append(f"record set aside: {relative}")
             continue
         if match["chunk"] is None and match["failure"] is None:
             continue  # a tokens file
@@ -846,10 +940,14 @@ def _stored(
         if match["failure"] is not None:
             failures.setdefault(run, []).append(record)
         else:
-            chunks.setdefault(run, {})[int(match["chunk"])] = record
+            index = int(match["chunk"])
+            chunks.setdefault(run, {})[index] = record
+            tokens.setdefault(run, {})[index] = read_tokens(
+                path.with_name(f"chunk-{index}.tokens.json")
+            )
     for run in failures:
         failures[run].sort(key=lambda record: int(record.get("attempt", 0)))
-    return chunks, failures, notes
+    return chunks, failures, tokens, notes
 
 
 def _raised(out: Path, registration_sha256: str) -> set[str]:
@@ -876,8 +974,8 @@ def judge_all(root: Path, *, finalize_with_failures: bool = False) -> dict[str, 
     """
     registration, digest, _ = check_registration(root)
     out = root / RELATIVE_OUT
-    chunks, failures, notes = _stored(out)
-    found = rule.judge(registration, digest, chunks, failures)
+    chunks, failures, tokens, notes = _stored(out)
+    found = rule.judge(registration, digest, chunks, failures, tokens)
     judged = {**found, "notes": notes}
     path = judgement_path(root)
     if path.exists():

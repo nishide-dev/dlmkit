@@ -78,6 +78,9 @@ def test_the_scorer_and_the_checkpoint_are_pinned(rule: ModuleType) -> None:
         "allow",
     )
     assert scoring["max_length"] == 1024
+    # GPT-2's vocabulary: every generated id must be below it (the mask
+    # token of the converted checkpoint, 50257, is not).
+    assert scoring["vocab_size"] == 50257
     zero_shot = json.loads(
         (EXPERIMENT.parent / "zero_shot" / "config.json").read_text()
     )
@@ -92,8 +95,7 @@ def test_the_constants_are_the_documented_rule(rule: ModuleType) -> None:
         "pilot_samples": 64,
         "gen_ppl": {"gate": 0.01, "consistent": 0.05, "inconclusive": 0.1},
         "entropy": {"gate": 0.001, "consistent": 0.005, "inconclusive": 0.01},
-        "provisional": True,
-        "provisional_note": rule.RULE["provisional_note"],
+        "provisional": False,
         "tolerance": 1e-9,
         "seed_constant": 20261700,
         "registered_seed_offset": 100,
@@ -118,9 +120,9 @@ def test_the_documented_constants_are_those_of_the_configuration(
         / "evaluation"
         / "benchmarks.md"
     ).read_text()
-    section = page.split("### The comparison rule at T = 128", 1)[1].split("\n### ", 1)[
-        0
-    ]
+    section = page.split("### The comparison rule with 128 steps", 1)[1].split(
+        "\n### ", 1
+    )[0]
     rows = {
         line.split("|")[1].strip().strip("`"): line.split("|")[2].strip()
         for line in section.splitlines()
@@ -514,7 +516,11 @@ def _pilot(rule: ModuleType, **changes: Any) -> dict[str, Any]:
     return {
         "runs": runs,
         "batch_size": 8,
-        "checkpoint": {"name": "mdlm-owt"},
+        "sequence_length": 1024,
+        "precision": "fp32",
+        "device": "cuda",
+        "checkpoint": dict(rule.CONFIG["checkpoint"]),
+        "scoring": json.loads(json.dumps(rule.CONFIG["scoring"])),
         "code_digest": "c" * 64,
         **changes,
     }
@@ -567,7 +573,7 @@ def test_a_pilot_failure_is_registered_failed(rule: ModuleType) -> None:
         "reason": "failed in the pilot",
         "error": "OutOfMemoryError",
     }
-    judged = rule.judge(registration, "r" * 64, {}, {})
+    judged = rule.judge(registration, "r" * 64, {}, {}, {})
     assert judged["statuses"]["mdlm/gen_ppl"] == "failed"
     assert judged["statuses"]["mdlm/entropy"] == "failed"
 
@@ -598,16 +604,31 @@ def _chunks(
                 "checkpoint": registration["checkpoint"],
                 "scoring": registration["scoring"],
                 "code_digest": registration["code_digest"],
+                "tokens_sha256": rule.tokens_sha256(_chunk_tokens(index, size)),
                 "values": values,
             }
         )
     return records
 
 
+def _chunk_tokens(index: int, size: int, length: int = 1024) -> list[list[int]]:
+    return [[(index + 3 * i + j) % 50257 for j in range(length)] for i in range(size)]
+
+
+def _tokens(
+    chunks: dict[str, dict[int, dict[str, Any]]],
+) -> dict[str, dict[int, list[list[int]] | None]]:
+    """The token files of the chunks, as the run writes them."""
+    return {
+        run: {i: _chunk_tokens(i, record["samples"]) for i, record in records.items()}
+        for run, records in chunks.items()
+    }
+
+
 def test_matching_chunks_are_judged(rule: ModuleType) -> None:
     registration = _registration(rule, _pilot(rule))
     chunks = {run: _chunks(rule, registration, run, "r" * 64) for run in rule.RUNS}
-    judged = rule.judge(registration, "r" * 64, chunks, {})
+    judged = rule.judge(registration, "r" * 64, chunks, {}, _tokens(chunks))
     for run in rule.RUNS:
         assert judged["runs"][run]["status"] == "completed"
         assert judged["runs"][run]["metrics"]["gen_ppl"]["status"] == "consistent"
@@ -642,7 +663,7 @@ def test_a_chunk_that_does_not_match_fails_its_run(
     registration = _registration(rule, _pilot(rule))
     chunks = {run: _chunks(rule, registration, run, "r" * 64) for run in rule.RUNS}
     chunks["mdlm"][3][key] = value
-    judged = rule.judge(registration, "r" * 64, chunks, {})
+    judged = rule.judge(registration, "r" * 64, chunks, {}, _tokens(chunks))
     assert judged["runs"]["mdlm"]["status"] == "failed"
     assert (
         judged["runs"]["mdlm"]["reason"] == "evidence does not match the registration"
@@ -666,11 +687,10 @@ def test_a_chunk_that_does_not_match_fails_its_run(
     ],
 )
 def test_other_evidence_fails_its_run(rule: ModuleType, edit: Any) -> None:
-    pilot = _pilot(rule, checkpoint={"name": "mdlm-owt", "model_sha256": "f" * 64})
-    registration = _registration(rule, pilot)
+    registration = _registration(rule, _pilot(rule))
     chunks = {run: _chunks(rule, registration, run, "r" * 64) for run in rule.RUNS}
     edit(chunks["remdm"][0])
-    judged = rule.judge(registration, "r" * 64, chunks, {})
+    judged = rule.judge(registration, "r" * 64, chunks, {}, _tokens(chunks))
     assert judged["runs"]["remdm"]["status"] == "failed"
     assert (
         judged["runs"]["remdm"]["reason"] == "evidence does not match the registration"
@@ -682,7 +702,9 @@ def test_a_missing_chunk_fails_its_run(rule: ModuleType) -> None:
     chunks = {run: _chunks(rule, registration, run, "r" * 64) for run in rule.RUNS}
     del chunks["remdm"][10]
     failure = {"run": "remdm", "registration_sha256": "r" * 64, "error": "RuntimeError"}
-    judged = rule.judge(registration, "r" * 64, chunks, {"remdm": [failure]})
+    judged = rule.judge(
+        registration, "r" * 64, chunks, {"remdm": [failure]}, _tokens(chunks)
+    )
     assert judged["runs"]["remdm"] == {
         "status": "failed",
         "reason": "no valid result",
@@ -696,7 +718,7 @@ def test_a_chunk_beyond_the_registered_ones_fails_its_run(rule: ModuleType) -> N
     registration = _registration(rule, _pilot(rule))
     chunks = {run: _chunks(rule, registration, run, "r" * 64) for run in rule.RUNS}
     chunks["mdlm"][79] = dict(chunks["mdlm"][78], chunk=79)
-    judged = rule.judge(registration, "r" * 64, chunks, {})
+    judged = rule.judge(registration, "r" * 64, chunks, {}, _tokens(chunks))
     assert (
         judged["runs"]["mdlm"]["reason"] == "evidence does not match the registration"
     )
@@ -705,4 +727,78 @@ def test_a_chunk_beyond_the_registered_ones_fails_its_run(rule: ModuleType) -> N
 def test_evidence_for_an_unregistered_run_is_refused(rule: ModuleType) -> None:
     registration = _registration(rule, _pilot(rule))
     with pytest.raises(ValueError, match="not registered"):
-        rule.judge(registration, "r" * 64, {"sedd": {}}, {})
+        rule.judge(registration, "r" * 64, {"sedd": {}}, {}, {})
+
+
+# The tokens of each chunk.
+
+
+@pytest.mark.parametrize(
+    ("edit", "found"),
+    [
+        (lambda t: None, "tokens: no tokens file"),
+        (lambda t: t[:-1], "tokens: not one row per sample"),
+        (lambda t: [t[0][:-1], *t[1:]], "tokens: not 1024 ids per row"),
+        (lambda t: [[50257, *t[0][1:]], *t[1:]], "tokens: an id outside [0, 50257)"),
+        (lambda t: [[-1, *t[0][1:]], *t[1:]], "tokens: an id outside [0, 50257)"),
+        (lambda t: [[1.0, *t[0][1:]], *t[1:]], "tokens: an id outside [0, 50257)"),
+        (
+            lambda t: [[t[0][0] + 1, *t[0][1:]], *t[1:]],
+            "tokens: SHA-256 differs from the record's",
+        ),
+        (lambda t: "not a list", "tokens: not one row per sample"),
+    ],
+)
+def test_tokens_that_do_not_match_their_record_fail_the_run(
+    rule: ModuleType, edit: Any, found: str
+) -> None:
+    registration = _registration(rule, _pilot(rule))
+    chunks = {run: _chunks(rule, registration, run, "r" * 64) for run in rule.RUNS}
+    tokens = _tokens(chunks)
+    tokens["mdlm"][5] = edit(tokens["mdlm"][5])
+    judged = rule.judge(registration, "r" * 64, chunks, {}, tokens)
+    assert judged["runs"]["mdlm"]["status"] == "failed"
+    assert judged["runs"]["mdlm"]["reason"] == rule.MISMATCH
+    assert f"chunk 5: {found}" in judged["runs"]["mdlm"]["mismatches"]
+    assert judged["runs"]["remdm"]["status"] == "completed"
+
+
+def test_the_token_mismatches_of_matching_tokens_are_none(rule: ModuleType) -> None:
+    record = {"samples": 2, "tokens_sha256": rule.tokens_sha256(_chunk_tokens(0, 2))}
+    assert rule.tokens_mismatches(_chunk_tokens(0, 2), record, 1024, 50257) == []
+
+
+def test_the_token_hash_is_that_of_int64_bytes(rule: ModuleType) -> None:
+    import hashlib
+
+    import numpy as np
+
+    rows = [[0, 1, 50256], [7, 2**40, 3]]
+    expected = hashlib.sha256(np.asarray(rows, dtype="<i8").tobytes()).hexdigest()
+    assert rule.tokens_sha256(rows) == expected
+
+
+# The registration binds what config.json fixes.
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda p: p["checkpoint"].update(repository="someone/mdlm-owt"),
+        lambda p: p["checkpoint"].update(revision="0" * 40),
+        lambda p: p["checkpoint"].update(file="pytorch_model.bin"),
+        lambda p: p["checkpoint"].update(model_sha256="0" * 64),
+        lambda p: p["scoring"]["scorer"].update(revision="0" * 40),
+        lambda p: p["scoring"].update(eos_targets="exclude"),
+        lambda p: p.update(sequence_length=512),
+        lambda p: p.update(precision="bf16"),
+        lambda p: p.update(device="cpu"),
+    ],
+)
+def test_a_pilot_record_against_the_configuration_is_refused(
+    rule: ModuleType, edit: Any
+) -> None:
+    pilot = json.loads(json.dumps(_pilot(rule)))
+    edit(pilot)
+    with pytest.raises(ValueError, match="not the configured"):
+        _registration(rule, pilot)
