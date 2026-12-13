@@ -2849,6 +2849,8 @@ def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
         "above four on the other",
         "four is that plus one",
         "do not bound how far the two sides' values are from each other",
+        "the token the routine's logits rank first",
+        "not between each side's own decision confidence",
         "recorded as a failure",
         "across the selection boundary",
         "matched one to one",
@@ -2864,6 +2866,9 @@ def test_the_gpu_criterion_is_carried_by_the_confirmation_set_only() -> None:
         "no third outcome",
         "only as far as the run's output shows it",
         "recomputes from the recorded values what the record allows",
+        "a pass is not a statement about their size",
+        "the token the routine's logits rank first",
+        "not between each side's own decision confidence",
     ):
         assert phrase in cases.GPU_CONFIRMATION_REPORTING, phrase
     guard.check_confirmation_order(
