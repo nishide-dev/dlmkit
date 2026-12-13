@@ -398,8 +398,8 @@ def build_registration(
 
     Raises:
         ValueError: If a completed pilot did not evaluate exactly the
-            pilot's numbers of time samples, or a ``k_cap`` is not a
-            candidate ``K``.
+            pilot's numbers of time samples, each with its pilot seed, or a
+            ``k_cap`` is not a candidate ``K``.
     """
     rule = config["rule"]
     menu = [int(k) for k in rule["menu"]]
@@ -418,6 +418,14 @@ def build_registration(
             }
             continue
         sigma2 = pilot_variances(entry["evaluations"], rule)
+        for evaluation in entry["evaluations"]:
+            k = int(evaluation["num_time_samples"])
+            expected = pilot_seed(name, k, rule)
+            if evaluation.get("seed") != expected:
+                raise ValueError(
+                    f"{name}: the pilot evaluation at K = {k} records the seed "
+                    f"{evaluation.get('seed')!r}, not {expected}"
+                )
         if int(entry["k_cap"]) not in menu:
             raise ValueError(f"{name}: k_cap {entry['k_cap']} is not one of {menu}")
         entries[name] = {

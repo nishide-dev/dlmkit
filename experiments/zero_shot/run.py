@@ -14,7 +14,7 @@ Run from the repository root, on one GPU for ``pilot`` and ``run``:
 
 ``pilot`` (on a clean tree) builds the rows of every enabled dataset (the
 registered variant, one stream per dataset), runs one untimed warm-up batch
-before its first timed evaluation, evaluates the first ``pilot_rows`` of
+before its first timed evaluation of any row, evaluates the first ``pilot_rows`` of
 each dataset with ``R = 2`` at each ``K`` of ``pilot_num_time_samples``
 (1, 2, 4, 8) with the seed ``C + 1000 + 10 j + g``, and writes the pilot
 record and the registration computed from it. The record holds no timing:
@@ -447,9 +447,11 @@ def pilot_datasets(
     g``; ``"not evaluated"`` for PTB unless enabled, ``"failed"`` with the
     error class if a dataset cannot be loaded or raises.
 
-    Before the first timed evaluation, one batch of the first dataset that
-    loads is evaluated untimed at the first pilot ``K`` with its own seed and
-    discarded, so that start-up costs are not timed. Completed entries hold
+    Before the first timed evaluation of any row, one batch of the first
+    dataset that loads with rows is evaluated untimed at the first pilot
+    ``K`` with its own seed and discarded, so that the start-up cost of the
+    first evaluation is not timed (the timed evaluations of an empty dataset
+    before it evaluate no row). Completed entries hold
     their ``seconds`` (summed over their timed evaluations), which
     ``finish_pilot`` turns into ``k_cap`` and keeps out of the record."""
     settings = rule.RULE

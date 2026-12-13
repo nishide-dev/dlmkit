@@ -376,6 +376,28 @@ def test_the_superseded_files_beside_a_registration_change_nothing(
 
 
 @needs_git
+def test_a_pilot_record_with_a_wrong_pilot_seed_is_refused(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    registered = root / run.REGISTERED_DIRECTORY
+    pilot = json.loads((registered / "pilot.json").read_text())
+    evaluation = pilot["datasets"]["lm1b"]["evaluations"][1]
+    assert evaluation["num_time_samples"] == 2
+    evaluation["seed"] = 1
+    content = (json.dumps(pilot, indent=1) + "\n").encode()
+    (registered / "pilot.json").write_bytes(content)
+    # The registration as recomputed from the changed record when the seeds
+    # are not checked: the seeds enter it only through the record's digest.
+    registration = json.loads((registered / "registration.json").read_text())
+    registration["pilot_sha256"] = hashlib.sha256(content).hexdigest()
+    (registered / "registration.json").write_text(json.dumps(registration, indent=1))
+    _git(root, "commit", "-q", "-am", "another pilot seed")
+    with pytest.raises(ValueError, match=r"lm1b.*K = 2.*seed"):
+        run.check_registration(root)
+
+
+@needs_git
 def test_a_changed_configuration_is_refused(run: ModuleType, tmp_path: Path) -> None:
     root = _repository(run, tmp_path)
     config = _config()
@@ -655,6 +677,40 @@ def test_the_warm_up_is_not_timed(run: ModuleType) -> None:
     assert log.count("predict") == 2 + 6 * 3 * 2 * 15
     for name in ORDER[1:]:
         assert datasets[name]["seconds"] == 4.0
+
+
+def test_the_warm_up_precedes_the_first_timed_row_after_an_empty_dataset(
+    run: ModuleType,
+) -> None:
+    log: list[str] = []
+    ticks = iter(range(10_000))
+
+    def clock() -> float:
+        log.append("clock")
+        return float(next(ticks))
+
+    def build(name: str) -> dict[str, Any]:
+        if name == "wikitext":
+            return {**_rows(count=0), "counts": {"rows": 0}}
+        return _build(name)
+
+    datasets = run.pilot_datasets(
+        _Logged(log),
+        build,
+        enable_ptb=False,
+        batch_size=2,
+        precision="fp32",
+        device=CPU,
+        clock=clock,
+    )
+    # The empty dataset's four evaluations read the clock but evaluate no
+    # row; the untimed batch (2 predictions) comes before the first timed
+    # evaluation of a row.
+    first = log.index("predict")
+    assert log[:first] == ["clock"] * 8
+    assert log[first : first + 3] == ["predict", "predict", "clock"]
+    assert all(e["values"] == [] for e in datasets["wikitext"]["evaluations"])
+    assert log.count("predict") == 2 + 5 * 3 * 2 * 15
 
 
 def test_the_warm_up_draws_do_not_change_the_pilot_values(run: ModuleType) -> None:

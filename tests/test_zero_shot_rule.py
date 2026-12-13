@@ -532,6 +532,11 @@ def test_a_pilot_seed_needs_a_pilot_k(rule: ModuleType) -> None:
 # The registration.
 
 
+def _pilot_seed(name: str, k: int) -> int:
+    """``C + 1000 + 10 j + g``, written out apart from the rule module."""
+    return 20261400 + 1000 + 10 * ORDER.index(name) + [1, 2, 4, 8].index(k)
+
+
 def pilot(rows: int = 8) -> dict[str, Any]:
     completed = {
         "status": "completed",
@@ -564,6 +569,12 @@ def pilot(rows: int = 8) -> dict[str, Any]:
         "k_cap": 1,
         "k_cap_reason": "unusable pilot timing",
     }
+    for name, entry in datasets.items():
+        if entry["status"] == "completed":
+            entry["evaluations"] = [
+                {**e, "seed": _pilot_seed(name, e["num_time_samples"])}
+                for e in entry["evaluations"]
+            ]
     return {
         "datasets": datasets,
         "enable_ptb": False,
@@ -640,6 +651,23 @@ def test_a_pilot_without_every_pilot_k_is_refused(rule: ModuleType) -> None:
     record = pilot()
     record["datasets"]["lm1b"]["evaluations"] = _evaluations()[:3]
     with pytest.raises(ValueError, match="pilot"):
+        rule.build_registration(
+            record, rule.CONFIG, config_sha256="c" * 64, pilot_sha256="p" * 64
+        )
+
+
+@pytest.mark.parametrize("k", [1, 2, 4, 8])
+@pytest.mark.parametrize("seed", [1, "missing", "another dataset's"])
+def test_a_wrong_pilot_seed_is_refused(rule: ModuleType, k: int, seed: Any) -> None:
+    record = pilot()
+    evaluation = record["datasets"]["lm1b"]["evaluations"][[1, 2, 4, 8].index(k)]
+    if seed == "missing":
+        del evaluation["seed"]
+    elif seed == "another dataset's":
+        evaluation["seed"] = _pilot_seed("wikitext", k)
+    else:
+        evaluation["seed"] = seed
+    with pytest.raises(ValueError, match=f"lm1b.*K = {k}.*seed"):
         rule.build_registration(
             record, rule.CONFIG, config_sha256="c" * 64, pilot_sha256="p" * 64
         )
