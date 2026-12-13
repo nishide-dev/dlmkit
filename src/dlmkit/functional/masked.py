@@ -575,10 +575,14 @@ def loop_alpha(
 
     It is continuous, non-increasing in ``tau``, ``alpha_one`` at ``tau = 1``
     and 1 at ``tau = 0``. In floating point these two ends and the held level
-    are returned as the given values rounded to the dtype of ``times``, and
-    the other values are clamped to ``[alpha_one, 1]`` against cancellation
-    near the ends. ``alpha_one`` is the schedule's ``alpha(1)`` (the
-    all-mask end; ``eps`` for ``LogLinearInterpolatingSchedule(eps)``).
+    are returned as the given values rounded to the dtype of ``times``. The
+    values before the loop are clamped to ``[alpha_one, alpha_on]`` and those
+    after it to ``[alpha_on, 1]`` (``alpha_on`` rounded to that dtype), and
+    each segment is computed with operations that rounding keeps monotone,
+    so the result is non-increasing in ``tau`` also in floating point,
+    across the loop's boundaries included. ``alpha_one`` is the schedule's
+    ``alpha(1)`` (the all-mask end; ``eps`` for
+    ``LogLinearInterpolatingSchedule(eps)``).
     Under a log-linear schedule, ``alpha`` is linear in its time, so this is
     the paper's Algorithm 3: the schedule's time rescaled linearly before
     and after the loop, and held during it, with ``1 - t_on`` and ``t_on -
@@ -587,7 +591,8 @@ def loop_alpha(
     as ``alpha_on``.
 
     Args:
-        times: Grid times in ``[0, 1]``, any shape.
+        times: Grid times, a floating-point tensor of any shape. They must
+            lie in ``[0, 1]``; this is not checked.
         t_on: Grid time at which the loop starts, ``t_off < t_on < 1``.
         t_off: Grid time at which the loop ends, ``0 < t_off``.
         alpha_on: ``alpha`` held during the loop, ``alpha_one < alpha_on <
@@ -598,6 +603,8 @@ def loop_alpha(
         ``alpha``, of the shape and dtype of ``times``.
 
     Raises:
+        TypeError: If ``times`` is not a floating-point tensor (integer
+            times would be truncated).
         ValueError: If the settings break the ranges above.
     """
     if not 0 < t_off < t_on < 1:
@@ -611,11 +618,15 @@ def loop_alpha(
             f"alpha_one must be in [0, alpha_on), got alpha_one={alpha_one!r} with "
             f"alpha_on={alpha_on!r}"
         )
+    if not isinstance(times, Tensor) or not times.is_floating_point():
+        raise TypeError(f"times must be a floating-point tensor, got {times!r}")
+    # Each side is clamped against the held level, so that rounding never
+    # puts a time before the loop above alpha_on or one after it below.
     before = alpha_on + (alpha_one - alpha_on) * (times - t_on) / (1 - t_on)
-    after = 1 - (1 - alpha_on) * times / t_off
+    before = before.clamp(min=alpha_one, max=alpha_on)
+    after = (1 - (1 - alpha_on) * times / t_off).clamp(min=alpha_on, max=1)
     held = torch.full_like(times, alpha_on)
     alpha = torch.where(times > t_on, before, torch.where(times < t_off, after, held))
-    alpha = alpha.clamp(min=alpha_one, max=1)
     alpha = alpha.where(times != 1, torch.full_like(times, alpha_one))
     return alpha.where(times != 0, torch.ones_like(times))
 

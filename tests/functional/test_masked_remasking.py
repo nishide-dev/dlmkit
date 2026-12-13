@@ -425,6 +425,55 @@ def test_the_loop_alpha_ends_and_level_are_exact_and_in_range(
     assert bool(((alpha >= one) & (alpha <= 1)).all())
 
 
+LOOP_SETTINGS = [
+    {"t_on": 0.55, "t_off": 0.05, "alpha_on": 0.9, "alpha_one": 0.0},
+    {"t_on": 0.95, "t_off": 0.01, "alpha_on": 0.15, "alpha_one": 0.0},
+    {"t_on": 0.7, "t_off": 0.3, "alpha_on": 0.5, "alpha_one": 1e-3},
+]
+
+
+@pytest.mark.parametrize("settings", LOOP_SETTINGS)
+@pytest.mark.parametrize("dtype", [torch.float16, F32, F64])
+def test_the_loop_alpha_does_not_increase_across_the_boundaries(
+    dtype: torch.dtype, settings: dict[str, float]
+) -> None:
+    # The representable times next to each boundary, and a dense grid.
+    neighbours = []
+    for boundary in (settings["t_on"], settings["t_off"]):
+        b = torch.tensor([boundary], dtype=dtype)
+        below = torch.nextafter(b, torch.zeros_like(b))
+        above = torch.nextafter(b, torch.ones_like(b))
+        neighbours += [
+            torch.nextafter(below, torch.zeros_like(b)),
+            below,
+            b,
+            above,
+            torch.nextafter(above, torch.ones_like(b)),
+        ]
+    grid = torch.linspace(0, 1, 20_001, dtype=dtype)
+    times = torch.cat([grid, *neighbours]).unique().sort(descending=True).values
+    alpha = loop_alpha(times, **settings)
+    # Times decrease along the tensor, so alpha must not decrease.
+    assert bool((alpha[1:] >= alpha[:-1]).all())
+    level = torch.tensor(settings["alpha_on"], dtype=dtype)
+    assert bool((alpha[times > settings["t_on"]] <= level).all())
+    assert bool((alpha[times < settings["t_off"]] >= level).all())
+
+
+@pytest.mark.parametrize("times", [torch.tensor([0, 1]), torch.tensor([True]), [0.5]])
+def test_the_loop_alpha_refuses_times_that_are_not_floating_point(
+    times: object,
+) -> None:
+    with pytest.raises(TypeError, match="times"):
+        loop_alpha(
+            times,  # ty: ignore[invalid-argument-type] - on purpose
+            t_on=0.55,
+            t_off=0.05,
+            alpha_on=0.9,
+            alpha_one=1e-3,
+        )
+
+
 @pytest.mark.parametrize(
     ("t_on", "t_off", "alpha_on", "alpha_one", "match"),
     [
