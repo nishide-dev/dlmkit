@@ -475,7 +475,7 @@ def remasking_step(
     remask_prob: Tensor,
     mask_token_id: int,
     *,
-    free: Tensor | None = None,
+    remaskable: Tensor | None = None,
     generator: torch.Generator | None = None,
     dtype: torch.dtype | None = None,
 ) -> Tensor:
@@ -483,13 +483,22 @@ def remasking_step(
     clean token replaced by the prediction (the paper's Algorithm 1;
     ``docs/discrete-diffusion.md``, section 7.3).
 
-    A masked position is revealed with probability ``unmask_prob`` (see
+    Every masked position is revealed with probability ``unmask_prob`` (see
     :func:`remasking_unmask_probability`) and takes a token drawn from its
-    prediction. A free position that is not masked is remasked with
-    probability ``remask_prob`` and otherwise keeps its token: a decoded
-    token is never replaced by another one, and its prediction is not read.
-    A position that is not free never changes. No position is both revealed
-    and remasked in one step. Positions are treated independently.
+    prediction, as in :func:`ancestral_step`; ``remaskable`` does not
+    restrict this. A decoded (not masked) position that ``remaskable``
+    marks is remasked with probability ``remask_prob`` and otherwise keeps
+    its token; a decoded position that it does not mark keeps its token. A
+    decoded token is never replaced by another one. No position is both
+    revealed and remasked in one step. Positions are treated independently.
+
+    Whether the prediction of a decoded position is read depends on the
+    draws, which are :func:`ancestral_step`'s. With ``dtype`` None a token is
+    drawn at every position, decoded ones included, and then discarded
+    there, so a decoded position's prediction must be a row that
+    ``torch.multinomial`` accepts (an all ``-inf`` row makes it fail, as in
+    ``ancestral_step``); its value does not change the result. With a
+    ``dtype``, only the masked positions' predictions are read.
 
     The draws are those of :func:`ancestral_step`, in the same order and of
     the same amount: the candidate tokens, then one uniform ``u`` per
@@ -503,12 +512,14 @@ def remasking_step(
         xt: Tokens at time ``t``, ``[B, L]``.
         unmask_prob: Probability of revealing a masked position, a tensor,
             ``[B]`` (one per row) or a single value.
-        remask_prob: Probability of remasking a decoded free position, a
-            tensor, ``[B]`` or a single value.
+        remask_prob: Probability of remasking a decoded position that
+            ``remaskable`` marks, a tensor, ``[B]`` or a single value.
         mask_token_id: Id of the mask token.
-        free: ``[B, L]`` bool, the positions that may be remasked; ``None``
-            for all. Fixed positions (a prompt) must be excluded here, since
-            they are not masked and would otherwise be remasked.
+        remaskable: ``[B, L]`` bool, the decoded positions that may be
+            remasked; ``None`` for every decoded position. Its value at a
+            masked position is not read. A sampler passes the positions it
+            generates, so that the decoded tokens it was given (a prompt)
+            are never remasked.
         generator: Random number generator.
         dtype: ``None``, ``torch.float32`` or ``torch.float64``: the dtype
             of the draws, as for :func:`ancestral_step`.
@@ -535,7 +546,7 @@ def remasking_step(
     if dtype is not None:
         unmask_prob, remask_prob = unmask_prob.to(dtype), remask_prob.to(dtype)
     masked = xt == mask_token_id
-    decoded = ~masked if free is None else ~masked & free
+    decoded = ~masked if remaskable is None else ~masked & remaskable
     unmask = masked & (u < unmask_prob.unsqueeze(-1))
     remask = decoded & (u < remask_prob.unsqueeze(-1))
     out = torch.where(unmask, tokens, xt)
@@ -563,7 +574,10 @@ def loop_alpha(
     - ``tau < t_off`` (after the loop): ``1 - (1 - alpha_on) tau / t_off``.
 
     It is continuous, non-increasing in ``tau``, ``alpha_one`` at ``tau = 1``
-    and 1 at ``tau = 0``. ``alpha_one`` is the schedule's ``alpha(1)`` (the
+    and 1 at ``tau = 0``. In floating point these two ends and the held level
+    are returned as the given values rounded to the dtype of ``times``, and
+    the other values are clamped to ``[alpha_one, 1]`` against cancellation
+    near the ends. ``alpha_one`` is the schedule's ``alpha(1)`` (the
     all-mask end; ``eps`` for ``LogLinearInterpolatingSchedule(eps)``).
     Under a log-linear schedule, ``alpha`` is linear in its time, so this is
     the paper's Algorithm 3: the schedule's time rescaled linearly before
@@ -600,7 +614,10 @@ def loop_alpha(
     before = alpha_on + (alpha_one - alpha_on) * (times - t_on) / (1 - t_on)
     after = 1 - (1 - alpha_on) * times / t_off
     held = torch.full_like(times, alpha_on)
-    return torch.where(times > t_on, before, torch.where(times < t_off, after, held))
+    alpha = torch.where(times > t_on, before, torch.where(times < t_off, after, held))
+    alpha = alpha.clamp(min=alpha_one, max=1)
+    alpha = alpha.where(times != 1, torch.full_like(times, alpha_one))
+    return alpha.where(times != 0, torch.ones_like(times))
 
 
 def argmax_unmask(log_probs: Tensor, xt: Tensor, mask_token_id: int) -> Tensor:

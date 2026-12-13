@@ -222,11 +222,12 @@ def test_a_decoded_token_is_only_kept_or_remasked(dtype: torch.dtype | None) -> 
     assert bool((xs[1][decoded[1]] == MASK_ID).all())
 
 
-def test_frozen_positions_never_change() -> None:
+def test_only_the_marked_decoded_positions_are_remasked() -> None:
     xt = _half_masked(2, 50, seed=7)
-    free = torch.ones_like(xt, dtype=torch.bool)
-    free[:, :10] = False
-    xt[:, :5] = 1  # frozen and decoded
+    remaskable = torch.ones_like(xt, dtype=torch.bool)
+    remaskable[:, :10] = False
+    xt[:, :5] = 1  # decoded and not remaskable
+    xt[:, 5] = MASK_ID  # masked and not remaskable
     log_probs = subs_log_probs(_logits((2, 50), seed=8), xt, MASK_ID)
     xs = remasking_step(
         log_probs,
@@ -234,12 +235,64 @@ def test_frozen_positions_never_change() -> None:
         torch.ones(2),
         torch.ones(2),
         MASK_ID,
-        free=free,
+        remaskable=remaskable,
         generator=torch.Generator().manual_seed(9),
     )
-    assert torch.equal(xs[:, :5], xt[:, :5])
-    decoded_free = free & (xt != MASK_ID)
-    assert bool((xs[decoded_free] == MASK_ID).all())
+    masked = xt == MASK_ID
+    # Decoded positions not marked keep their tokens.
+    kept = ~remaskable & ~masked
+    assert bool(kept[:, :5].all())
+    assert torch.equal(xs[kept], xt[kept])
+    # Marked decoded positions are remasked (probability 1 here).
+    assert bool((xs[remaskable & ~masked] == MASK_ID).all())
+    # Every masked position is revealed (probability 1), marked or not:
+    # the mark does not restrict revealing.
+    assert bool((xs[masked] != MASK_ID).all())
+    assert bool((xs[:, 5] != MASK_ID).all())
+
+
+def test_a_masked_position_that_is_not_remaskable_is_revealed() -> None:
+    xt = torch.tensor([[MASK_ID]])
+    log_probs = subs_log_probs(_logits((1, 1), seed=20), xt, MASK_ID)
+    xs = remasking_step(
+        log_probs,
+        xt,
+        torch.ones(1),
+        torch.zeros(1),
+        MASK_ID,
+        remaskable=torch.tensor([[False]]),
+        generator=torch.Generator().manual_seed(21),
+    )
+    assert xs.item() != MASK_ID
+
+
+@pytest.mark.parametrize("dtype", [F32, F64])
+def test_with_a_dtype_a_decoded_positions_prediction_is_not_read(
+    dtype: torch.dtype,
+) -> None:
+    xt = torch.tensor([[2, MASK_ID]])
+    log_probs = subs_log_probs(_logits((1, 2), seed=22), xt, MASK_ID)
+    log_probs[0, 0] = -math.inf  # an invalid row at the decoded position
+    xs = remasking_step(
+        log_probs,
+        xt,
+        torch.ones(1),
+        torch.zeros(1),
+        MASK_ID,
+        generator=torch.Generator().manual_seed(23),
+        dtype=dtype,
+    )
+    assert xs[0, 0] == 2 and xs[0, 1] != MASK_ID
+
+
+def test_without_a_dtype_a_decoded_positions_prediction_is_drawn_from() -> None:
+    xt = torch.tensor([[2, MASK_ID]])
+    log_probs = subs_log_probs(_logits((1, 2), seed=22), xt, MASK_ID)
+    log_probs[0, 0] = -math.inf
+    with pytest.raises(RuntimeError):
+        remasking_step(log_probs, xt, torch.ones(1), torch.zeros(1), MASK_ID)
+    with pytest.raises(RuntimeError):
+        ancestral_step(log_probs, xt, torch.ones(1), MASK_ID)
 
 
 def test_a_fully_masked_and_a_fully_decoded_row() -> None:
@@ -349,6 +402,27 @@ def test_the_loop_alpha_is_continuous_non_increasing_and_holds_alpha_on() -> Non
     inside = (times <= 0.55) & (times >= 0.05)
     assert bool((alpha[inside] == 0.9).all())
     assert alpha[0] == 0.0 and alpha[-1] == 1.0
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, F32, F64])
+@pytest.mark.parametrize("alpha_one", [0.0, 1e-3])
+def test_the_loop_alpha_ends_and_level_are_exact_and_in_range(
+    dtype: torch.dtype, alpha_one: float
+) -> None:
+    # The times are made in the dtype, where they are compared with the
+    # settings rounded to it.
+    times = torch.cat(
+        [
+            torch.tensor([1.0, 0.55, 0.3, 0.05, 0.0], dtype=dtype),
+            torch.linspace(1, 0, 4097, dtype=dtype),
+        ]
+    )
+    alpha = loop_alpha(times, t_on=0.55, t_off=0.05, alpha_on=0.9, alpha_one=alpha_one)
+    assert alpha.dtype == dtype
+    one = torch.tensor(alpha_one, dtype=dtype)
+    assert alpha[0] == one and alpha[-1] == 1
+    assert bool((alpha[1:4] == torch.tensor(0.9, dtype=dtype)).all())
+    assert bool(((alpha >= one) & (alpha <= 1)).all())
 
 
 @pytest.mark.parametrize(

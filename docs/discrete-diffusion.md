@@ -689,7 +689,7 @@ x_t = m:               q_σ(x_s | x_t, x_0) = [α_s − (1 − σ_t) α_t]/(1 �
                                            + [1 − α_s − σ_t α_t]/(1 − α_t) δ(x_s, m)
 ```
 
-A decoded token is kept with probability `1 − σ_t` and remasked with probability `σ_t`; it is never replaced by another token (equation (4)). A masked position is revealed with probability `u = (α_s − (1 − σ_t) α_t)/(1 − α_t)`. With `σ_t = 0` this is the posterior (P) of section 3.3 with `π = e_m`, revealed with `(α_s − α_t)/(1 − α_t)` (section 3.5). The process is not Markovian (Appendix A.2). Algorithm 1 replaces `x_0` by the prediction, as section 3.4 does with (A): a revealed position draws its token from `p`; at a decoded position the prediction is not read (SUBS's carry-over makes it the current token anyway).
+A decoded token is kept with probability `1 − σ_t` and remasked with probability `σ_t`; it is never replaced by another token (equation (4)). A masked position is revealed with probability `u = (α_s − (1 − σ_t) α_t)/(1 − α_t)`. With `σ_t = 0` this is the posterior (P) of section 3.3 with `π = e_m`, revealed with `(α_s − α_t)/(1 − α_t)` (section 3.5). The process is not Markovian (Appendix A.2). Algorithm 1 replaces `x_0` by the prediction, as section 3.4 does with (A): a revealed position draws its token from `p`; the decoded branch does not depend on the prediction (SUBS's carry-over makes it the current token anyway; on what the draws read, see "The draws" below).
 
 **The marginal is kept** (Theorem 3.1, by induction with equations (12) and (13)). If position `i` is masked at `t` with probability `1 − α_t`, then after the step
 
@@ -724,13 +724,13 @@ The paper's confidence-based schedule ("ReMDM-conf") multiplies `σ_t` per posit
 - Algorithm 3 rescales the schedule's time into `[t_on, 1]` over the first `n_phase1` steps, holds `α_t = α_s = α(t_on)` for `n_phase2` steps, and rescales it into `[0, t_on]` afterwards; here `t_on` is a time of the schedule.
 - Section 5.1.1 gives the OpenWebText setting as "`t_on = 0.55`, `t_off = 0.05`, `α(t_on) = 0.9`": here `t_on` and `t_off` are positions on the grid of steps and 0.9 is the level held (under `α_t = 1 − t`, `α(0.55)` would be 0.45).
 
-`loop_alpha` takes the second form: for a grid time `τ`, the piecewise-linear function through `(1, α_1)`, `(t_on, α_on)`, `(t_off, α_on)` and `(0, 1)`, with `α_1` the schedule's `α(1)` (`ε`). Under the log-linear schedule, `α` is linear in its time, so this is Algorithm 3 with `n_phase1/T = 1 − t_on`, `n_phase2/T = t_on − t_off` and its schedule time `t_on` the one at which `α = α_on` (derived; check 8 of Appendix A). A sampler evaluates it at both ends of each step (`α_t` at `τ_i`, `α_s` at `τ_{i+1}`), so the steps that cross a phase boundary use the continuous function. In the loop, with `α_s = α_t = α`, a masked position is revealed with `u = σ α/(1 − α)` and a decoded one remasked with `σ ≤ min{1, (1 − α)/α}`; the masked fraction `1 − α` is a fixed point, `(1 − α)(1 − u) + α σ = 1 − α`, the case `α_s = α_t` of Theorem 3.1 (derived).
+`loop_alpha` takes the second form: for a grid time `τ`, the piecewise-linear function through `(1, α_1)`, `(t_on, α_on)`, `(t_off, α_on)` and `(0, 1)`, with `α_1` the schedule's `α(1)` (`ε`). Under the log-linear schedule, `α` is linear in its time, so this is Algorithm 3 with `n_phase1/T = 1 − t_on`, `n_phase2/T = t_on − t_off` and its schedule time `t_on` the one at which `α = α_on` (derived; check 8 of Appendix A compares `loop_alpha` with the rescaled-time formula as transcribed here from Algorithm 3, so it checks the transcription's consequence, not the paper itself). A sampler evaluates it at both ends of each step (`α_t` at `τ_i`, `α_s` at `τ_{i+1}`), so the steps that cross a phase boundary use the continuous function. In the loop, with `α_s = α_t = α`, a masked position is revealed with `u = σ α/(1 − α)` and a decoded one remasked with `σ ≤ min{1, (1 − α)/α}`; the masked fraction `1 − α` is a fixed point, `(1 − α)(1 − u) + α σ = 1 − α`, the case `α_s = α_t` of Theorem 3.1 (derived).
 
 **What is not claimed.** Positions that change in the same step are drawn independently, as in section 3.4, and with remasking the number of changes per step does not vanish as the grid is refined: for a fixed `η`, `σ^max = (1 − α_s)/α_t` does not go to 0 with `t − s`, so a step remasks about `σ α_t L` of `L` positions however small it is (derived). No bound like condition 3 of section 3.4 is derived, and no exactness is claimed for correlated data. If the data factorise over positions and the prediction is the exact per-position marginal, the output follows the data exactly: each position's final token is its last draw from that marginal (derived).
 
-**The draws.** `remasking_step(log_probs, xt, unmask_prob, remask_prob, mask_token_id, *, free, generator, dtype)` makes the draws of `ancestral_step`, in the same order and amount: the candidate tokens, then one uniform `U` per position. A masked position is revealed when `U < u`; a decoded position that is free (not a prompt position) is remasked when `U < σ`. With `σ = 0` it is `ancestral_step` bit for bit, generator state included (tested for each `dtype`).
+**The draws.** `remasking_step(log_probs, xt, unmask_prob, remask_prob, mask_token_id, *, remaskable, generator, dtype)` makes the draws of `ancestral_step`, in the same order and amount: the candidate tokens, then one uniform `U` per position. Every masked position is revealed when `U < u`; a decoded position that `remaskable` marks (a sampler marks the positions it generates, not a prompt's) is remasked when `U < σ`, and any other decoded position keeps its token. With `σ = 0` it is `ancestral_step` bit for bit, generator state included (tested for each `dtype`). As in `ancestral_step`, with the default draws (`dtype` None) a token is drawn at every position and discarded at decoded ones, so a decoded position's prediction is read by the draw (an invalid row, all `−inf`, makes it fail) without changing the result; with a `dtype`, only masked positions' predictions are read.
 
-**Differences from the publishers' released code**, which was read for cross-checking and not copied:
+**Differences from the publishers' released code**, as the maintainers read it for cross-checking (it was not copied):
 
 - It uses `α_t = 1 − t` whatever the schedule's `ε`.
 - It decides a step's phase of the loop by the step's grid time `t`, and computes `α_s` with the formula of that phase. So the last step before the loop ends at an `α_s` slightly above `α_on`, and the last step of the loop ends at `α_on` although its `s` is past `t_off`. DLMKit evaluates `loop_alpha` at `s`.
@@ -1061,8 +1061,8 @@ print(
 
 # 8. The remasking posterior (section 7.3): exact rational checks of the
 # bound and of the kept marginal, the functions against them in float64,
-# and loop_alpha against Algorithm 3's rescaled time under the log-linear
-# schedule.
+# and loop_alpha against the rescaled time of Algorithm 3 as transcribed
+# below (not against the paper itself) under the log-linear schedule.
 from fractions import Fraction
 
 from dlmkit.functional.masked import (
