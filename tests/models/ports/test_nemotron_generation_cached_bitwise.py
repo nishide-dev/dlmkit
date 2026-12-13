@@ -1098,7 +1098,7 @@ def test_the_cross_check_reports_equal_hashes(
     judged, _, _ = small_set(produced)
     found = judged["reported"]["teacher_forced_cross_check"]
     pairs = sum(r["pairs"] for r in judged["runs"].values())
-    assert found["pairs"] == found["equal"] == pairs > 0
+    assert len(found["pairs"]) == found["counts"]["equal"] == pairs > 0
     assert found["differences"] == [] and found["state"] == "positive"
 
 
@@ -1115,7 +1115,7 @@ def test_a_differing_cross_check_is_reported_and_decides_nothing(
     for key in ("verdict", "reasons", "runs", "coverage", "headline"):
         assert judged[key] == reference_judged[key], key
     found = judged["reported"]["teacher_forced_cross_check"]
-    assert found["equal"] == found["pairs"] - 1
+    assert found["counts"]["equal"] == len(found["pairs"]) - 1
     assert found["differences"] == [
         {"run": "small-bitwise_eos_reveal-9", "dlmkit_call": 2, "publisher_call": 2}
     ]
@@ -1310,8 +1310,8 @@ def test_an_absent_probe_is_unavailable_not_a_failed_repeat(
     found = compare._reported_determinism(comparison, record, case_set)
     assert found["state"] == "unavailable"
     assert found["routine"]["state"] == found["sampler"]["state"] == "unavailable"
-    comparison["runs"][0]["determinism"] = {"bit_for_bit": False}
-    record["runs"][0]["determinism"] = {"bit_for_bit": True}
+    comparison["runs"][0]["determinism"] = {**SAMPLER_PROBE, "bit_for_bit": False}
+    record["runs"][0]["determinism"] = dict(ROUTINE_PROBE)
     found = compare._reported_determinism(comparison, record, case_set)
     assert (found["routine"]["state"], found["sampler"]["state"]) == (
         "positive",
@@ -1363,9 +1363,270 @@ def test_the_cross_check_lists_every_differing_pair(
     judged, _, _ = small_set(produced, edit=edit)
     found = judged["reported"]["teacher_forced_cross_check"]
     assert found["state"] == "negative"
-    assert found["equal"] == found["pairs"] - 2
+    assert found["counts"]["equal"] == len(found["pairs"]) - 2
     assert found["differences"] == [
         {"run": "small-bitwise_eos_reveal-9", "dlmkit_call": 2, "publisher_call": 2},
         {"run": "small-bitwise_eos_seed_2-6", "dlmkit_call": 0, "publisher_call": 0},
     ]
     assert judged["verdict"] == "pass"
+
+
+# --- every displayed value present, or the item is unavailable ------------------
+
+ROUTINE_PROBE = {
+    "repeated": True,
+    "calls": 4,
+    "calls_again": 4,
+    "same_calls": True,
+    "calls_bit_equal": 4,
+    "output_equal": True,
+    "nfe_equal": True,
+    "bit_for_bit": True,
+}
+SAMPLER_PROBE = {
+    "repeated": True,
+    "calls": 4,
+    "calls_again": 4,
+    "same_calls": True,
+    "calls_bit_equal": 4,
+    "tokens_equal": True,
+    "bit_for_bit": True,
+}
+KERNEL_ENTRY = {"call": 0, "kind": "prompt", "kernels": ["sdpa"]}
+
+
+def _cached(comparison: dict[str, Any]) -> dict[str, Any]:
+    return comparison["runs"][0]["forms"]["cached"]
+
+
+def _uncached(comparison: dict[str, Any]) -> dict[str, Any]:
+    return comparison["runs"][0]["forms"]["uncached"]
+
+
+# (where the value lives, its key, the reported path that must become
+# unavailable), for every value a reported item displays that only the report
+# reads (a paired call's own hash and indices are verdict-bearing).
+DISPLAYED: dict[str, tuple[Callable[[dict[str, Any]], dict[str, Any]], str, tuple]] = {
+    "uncached class": (
+        lambda c: _uncached(c)["behaviour"],
+        "classification",
+        ("uncached", 0),
+    ),
+    "uncached tokens": (
+        lambda c: _uncached(c)["behaviour"],
+        "tokens_equal",
+        ("uncached", 0),
+    ),
+    "uncached logit difference": (
+        lambda c: _uncached(c)["teacher_forced"],
+        "max_abs_logit_difference",
+        ("uncached", 0),
+    ),
+    "uncached confidence difference": (
+        lambda c: _uncached(c)["teacher_forced"],
+        "max_abs_confidence_difference",
+        ("uncached", 0),
+    ),
+    "nfe correspondence": (
+        lambda c: _cached(c)["behaviour"],
+        "nfe_correspondence",
+        ("corrected_nfe", 0, "cached"),
+    ),
+    "nfe available": (
+        lambda c: _cached(c)["behaviour"]["nfe_correspondence"],
+        "available",
+        ("corrected_nfe", 0, "cached"),
+    ),
+    "nfe expected": (
+        lambda c: _cached(c)["behaviour"]["nfe_correspondence"],
+        "expected",
+        ("corrected_nfe", 0, "cached"),
+    ),
+    "nfe equal": (
+        lambda c: _cached(c)["behaviour"]["nfe_correspondence"],
+        "equal",
+        ("corrected_nfe", 0, "cached"),
+    ),
+    "sampler nfe": (
+        lambda c: _cached(c)["behaviour"],
+        "dlmkit_nfe",
+        ("corrected_nfe", 0, "cached"),
+    ),
+    "kernel call": (
+        lambda c: c["runs"][0]["kernels"]["routes"]["prompt"],
+        "call",
+        ("kernels", "sampler", "prompt"),
+    ),
+    "kernel kind": (
+        lambda c: c["runs"][0]["kernels"]["routes"]["prompt"],
+        "kind",
+        ("kernels", "sampler", "prompt"),
+    ),
+    "kernel names": (
+        lambda c: c["runs"][0]["kernels"]["routes"]["prompt"],
+        "kernels",
+        ("kernels", "sampler", "prompt"),
+    ),
+    "teacher-forced hash": (
+        lambda c: _cached(c)["teacher_forced"]["per_call"][0],
+        "dlmkit_sha256",
+        ("teacher_forced_cross_check", "pairs", 0),
+    ),
+}
+
+
+def _at(reported: Any, path: tuple) -> Any:
+    for key in path:
+        if isinstance(key, int) and isinstance(reported, dict):
+            key = list(reported)[key]
+        reported = reported[key]
+    return reported
+
+
+@pytest.mark.parametrize("how", ["null", "removed"])
+@pytest.mark.parametrize("value", list(DISPLAYED))
+def test_a_displayed_value_missing_makes_its_item_unavailable(
+    produced: dict[str, Produced], small_set: Any, value: str, how: str
+) -> None:
+    where, key, path = DISPLAYED[value]
+
+    def prepared(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["kernels"] = {"routes": {"prompt": dict(KERNEL_ENTRY)}}
+
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        prepared(comparison, record)
+        container = where(comparison)
+        if how == "null":
+            container[key] = None
+        else:
+            del container[key]
+
+    judged, _, _ = small_set(produced, edit=edit)
+    reference_judged, _, _ = small_set(produced, edit=prepared)
+    for item in ("verdict", "reasons", "runs", "coverage", "out_of_scope", "headline"):
+        assert judged[item] == reference_judged[item], item
+    assert _at(reference_judged["reported"], path)["state"] != "unavailable"
+    found = _at(judged["reported"], path)
+    assert found["state"] == "unavailable"
+    assert key in found["reason"]
+    # Nothing else becomes unavailable but what reads the same value.
+    shown = {
+        p
+        for p, r in _unavailable(judged["reported"]).items()
+        if _unavailable(reference_judged["reported"]).get(p) != r
+    }
+    assert all(p[0] == path[0] for p in shown), shown
+
+
+@pytest.mark.parametrize("side", ["routine", "sampler"])
+@pytest.mark.parametrize("how", ["null", "removed"])
+def test_a_probe_value_missing_makes_that_side_unavailable(
+    produced: dict[str, Produced], small_set: Any, side: str, how: str
+) -> None:
+    _, comparison, record = small_set(produced)
+    case_set = cases.CaseSet(
+        "cpu",
+        "float64",
+        None,
+        tuple(
+            cases.Run("small", r["name"].split("-")[1], int(r["name"].split("-")[2]))
+            for r in comparison["runs"]
+        ),
+        probe=comparison["runs"][0]["name"],
+    )
+    fields = ROUTINE_PROBE if side == "routine" else SAMPLER_PROBE
+    for key in fields:
+        record["runs"][0]["determinism"] = dict(ROUTINE_PROBE)
+        comparison["runs"][0]["determinism"] = dict(SAMPLER_PROBE)
+        target = (record if side == "routine" else comparison)["runs"][0]["determinism"]
+        if how == "null":
+            target[key] = None
+        else:
+            del target[key]
+        found = compare._reported_determinism(comparison, record, case_set)
+        assert found[side]["state"] == "unavailable" and key in found[side]["reason"]
+        other = "sampler" if side == "routine" else "routine"
+        assert found[other]["state"] == "positive"
+        assert found["state"] == "unavailable"
+
+
+# --- the earlier criterion's result: negative only on evaluated evidence ------
+
+
+def test_the_two_sided_result_tells_a_failure_from_unevaluable_evidence(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def unevaluable(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        _cached(comparison)["decisions"] = None
+
+    judged, _, _ = small_set(produced, edit=unevaluable)
+    found = judged["reported"]["two_sided_criterion"]
+    assert found["state"] == "unavailable" and "unevaluable" in found["reason"]
+    assert judged["verdict"] == "pass"
+    judged, _, _ = small_set(produced)
+    assert judged["reported"]["two_sided_criterion"]["state"] == "positive"
+    assert (
+        compare.two_sided_state(
+            {
+                "verdict": "fail",
+                "reasons": ["r f: x"],
+                "runs": {"r": {"cached": {"decides": True, "verdict": "not accepted"}}},
+            }
+        )
+        == "negative"
+    )
+    assert (
+        compare.two_sided_state(
+            {"verdict": "fail", "reasons": ["unevaluable: y"], "runs": {}}
+        )
+        == "unavailable"
+    )
+    assert (
+        compare.two_sided_state({"verdict": "pass", "reasons": [], "runs": {}})
+        == "positive"
+    )
+
+
+# --- the cross-check keeps every pair it read ----------------------------------
+
+
+def test_the_cross_check_keeps_a_known_difference_beside_an_unreadable_pair(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        per_call = _cached(comparison)["teacher_forced"]["per_call"]
+        per_call[0]["dlmkit_sha256"] = "0" * 64  # a known difference, first
+        per_call[2]["dlmkit_sha256"] = None  # a later pair cannot be read
+
+    judged, _, _ = small_set(produced, edit=edit)
+    found = judged["reported"]["teacher_forced_cross_check"]
+    assert found["state"] == "negative"
+    assert found["differences"] == [
+        {"run": "small-bitwise_no_eos-6", "dlmkit_call": 0, "publisher_call": 0}
+    ]
+    states = [pair["state"] for pair in found["pairs"]]
+    assert states.count("differs") == 1 and states.count("unavailable") == 1
+    assert found["counts"] == {
+        "equal": states.count("equal"),
+        "differs": 1,
+        "unavailable": 1,
+    }
+    assert judged["verdict"] == "pass"
+
+
+def test_a_run_that_cannot_be_read_keeps_the_other_runs_results(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["forms"]["uncached"] = {}
+        _cached(comparison)["teacher_forced"] = None
+
+    judged, _, _ = small_set(produced, edit=edit)
+    reported = judged["reported"]
+    states = [value["state"] for value in reported["uncached"].values()]
+    assert states[0] == "unavailable" and "unavailable" not in states[1:]
+    pairs = reported["teacher_forced_cross_check"]["pairs"]
+    first_run = [p for p in pairs if p["run"] == "small-bitwise_no_eos-6"]
+    others = [p for p in pairs if p["run"] != "small-bitwise_no_eos-6"]
+    assert all(p["state"] == "unavailable" for p in first_run)
+    assert others and all(p["state"] == "equal" for p in others)
