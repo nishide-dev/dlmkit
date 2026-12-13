@@ -3576,6 +3576,57 @@ def test_one_process_and_several_give_the_same_file(tmp_path: Path) -> None:
     assert files[0] == files[1]
 
 
+def _written(record: Any, tmp_path: Path) -> str:
+    out = tmp_path / "written.json"
+    guard.write_json(out, record)
+    return out.read_text()
+
+
+def test_the_writer_keeps_the_contents_of_strings(tmp_path: Path) -> None:
+    texts = [
+        "the whole logits tensor [1, n, V]; done",
+        "[ 1 ,\n 2 ]",
+        'quoted ["a", b] and an escaped quote \\" [3, 4]',
+        "[]",
+    ]
+    record = {"texts": texts, "nested": {"text": "a [b, c] d", "list": texts}}
+    written = _written(record, tmp_path)
+    assert json.loads(written) == record
+    for text in texts:
+        assert json.dumps(text) in written
+
+
+def test_the_writer_puts_arrays_of_scalars_on_one_line(tmp_path: Path) -> None:
+    record = {
+        "ids": [1, 2, 3],
+        "values": [1.5, -0.0, True, None],
+        "empty": [],
+        "matrix": [[1, 2], [3, 4]],
+        "names": ["a", "b"],
+        "runs": [{"calls": [5, 6]}],
+    }
+    assert _written(record, tmp_path) == (
+        "{\n"
+        ' "ids": [1,2,3],\n'
+        ' "values": [1.5,-0.0,true,null],\n'
+        ' "empty": [],\n'
+        ' "matrix": [\n'
+        "  [1,2],\n"
+        "  [3,4]\n"
+        " ],\n"
+        ' "names": [\n'
+        '  "a",\n'
+        '  "b"\n'
+        " ],\n"
+        ' "runs": [\n'
+        "  {\n"
+        '   "calls": [5,6]\n'
+        "  }\n"
+        " ]\n"
+        "}\n"
+    )
+
+
 def test_a_fixed_comparison_needs_both_forms(tmp_path: Path) -> None:
     publisher = {**_record_header(), "runs": [_record_run(run) for run in RUNS]}
     entries = {entry["name"]: entry for entry in publisher["runs"]}
