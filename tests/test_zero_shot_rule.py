@@ -31,19 +31,20 @@ def test_the_constants_are_the_documented_rule(rule: ModuleType) -> None:
         "time_scale": 0.999,
         "num_replicates": 2,
         "pilot_rows": 64,
-        "pilot_num_time_samples": 1,
+        "pilot_num_time_samples": [1, 2, 4, 8],
         "menu": [1, 2, 4, 8, 16, 32, 64, 128],
         "sizing_target": 0.0035,
-        "cap_seconds_per_hour": 3600,
-        "cap_datasets": 7,
+        "budget_seconds": 3600,
         "gate": 0.005,
         "consistent": 0.02,
         "inconclusive": 0.05,
         "tolerance": 1e-9,
-        "seed_constant": 20261213,
+        "seed_constant": 20261214,
         "registered_seed_offset": 100,
+        "pilot_seed_offset": 1000,
+        "pilot_seed_stride": 10,
+        "warmup_seed_offset": 999,
     }
-    assert rule.cap_seconds() == pytest.approx(3600 / 7)
 
 
 def test_the_targets_are_bd3lms_table_5_and_mdlm_table_3(rule: ModuleType) -> None:
@@ -264,66 +265,180 @@ def test_extreme_finite_values_give_no_verdict_not_an_exception(
 # The sizing of the budget.
 
 
-def test_the_smallest_k_reaching_the_target(rule: ModuleType) -> None:
-    # sqrt(0.02 / (2 K 100)) / 0.999 <= 0.0035 first holds at K = 16.
-    sized = rule.sizing(0.02, 100, 128)
-    assert sized["num_time_samples"] == 16
-    assert sized["expected_no_verdict"] is False
-    assert sized["predicted_relative_standard_error"] == pytest.approx(
-        math.sqrt(0.02 / (2 * 16 * 100)) / 0.999
+# The variance of a row's estimate measured at K = 1, 2, 4 and 8; it falls
+# faster than 1 / K, as stratified times make it.
+SIGMA2 = {1: 0.08, 2: 0.03, 4: 0.012, 8: 0.004}
+
+
+def test_the_predicted_variance_is_the_measured_one_up_to_k_eight(
+    rule: ModuleType,
+) -> None:
+    for k, value in SIGMA2.items():
+        assert rule.predicted_variance(SIGMA2, k) == value
+
+
+@pytest.mark.parametrize("k", [16, 32, 64, 128])
+def test_the_predicted_variance_beyond_k_eight_falls_as_one_over_k(
+    rule: ModuleType, k: int
+) -> None:
+    assert rule.predicted_variance(SIGMA2, k) == pytest.approx(0.004 * 8 / k)
+
+
+def test_the_predicted_relative_standard_error(rule: ModuleType) -> None:
+    # v(K) is the variance of a row's K-sample estimate: SE_V^2 = v(K) / (R N).
+    assert rule.predicted_relative_standard_error(SIGMA2, 4, 100) == pytest.approx(
+        math.sqrt(0.012 / (2 * 100)) / 0.999
+    )
+    assert rule.predicted_relative_standard_error(SIGMA2, 32, 100) == pytest.approx(
+        math.sqrt(0.001 / (2 * 100)) / 0.999
     )
 
 
-def test_k_one_when_it_reaches_the_target(rule: ModuleType) -> None:
-    assert rule.sizing(1e-6, 100, 128)["num_time_samples"] == 1
-
-
-def test_the_cap_limits_k(rule: ModuleType) -> None:
-    sized = rule.sizing(0.02, 100, 2)
-    assert sized["num_time_samples"] == 2
-    assert sized["expected_no_verdict"] is True
-    assert sized["reason"] == "the sizing target is not reached within the cap"
-
-
-def test_the_largest_menu_k_when_the_target_is_out_of_reach(rule: ModuleType) -> None:
-    sized = rule.sizing(100.0, 10, 128)
-    assert sized["num_time_samples"] == 128
-    assert sized["expected_no_verdict"] is True
-
-
-@pytest.mark.parametrize("sigma2", [0.0, math.nan, math.inf, -1.0])
-def test_an_unusable_pilot_variance_gives_k_one(
-    rule: ModuleType, sigma2: float
-) -> None:
-    sized = rule.sizing(sigma2, 100, 128)
-    assert sized["num_time_samples"] == 1
-    assert sized["reason"] == "unusable pilot variance"
-
-
 @pytest.mark.parametrize(
-    ("seconds", "k_cap"),
+    ("rows", "k_needed"),
     [
-        # 2 K 100 s per K: K = 2 is the largest within 3600 / 7 s.
-        (1.0, 2),
-        (0.01, 128),
-        # K = 1 is always allowed.
-        (10.0, 1),
+        # The threshold on v(K) is (0.0035 * 0.999)^2 * 2 N.
+        (1000, 4),
+        # Measured: v(4) = 0.012 misses 0.00978 and v(8) = 0.004 meets it
+        # (the K = 1 variance divided by K would need K = 16).
+        (400, 8),
+        # Extrapolated: v(8) = 0.004 misses 0.00245 and v(16) = 0.002 meets it.
+        (100, 16),
+        (1, 128),
     ],
 )
-def test_the_time_cap_in_time_samples(
-    rule: ModuleType, seconds: float, k_cap: int
+def test_the_needed_k_is_the_smallest_reaching_the_target(
+    rule: ModuleType, rows: int, k_needed: int
 ) -> None:
-    assert rule.time_cap(100, seconds) == {"k_cap": k_cap, "k_cap_reason": None}
+    assert rule.needed_time_samples(SIGMA2, rows) == k_needed
 
 
-@pytest.mark.parametrize("seconds", [0.0, math.nan, math.inf])
-def test_an_unusable_pilot_timing_gives_k_cap_one(
+def test_the_needed_k_is_the_smallest_even_if_a_larger_one_measures_worse(
+    rule: ModuleType,
+) -> None:
+    sigma2 = {1: 0.08, 2: 0.001, 4: 0.05, 8: 0.05}
+    assert rule.needed_time_samples(sigma2, 400) == 2
+
+
+def test_the_needed_k_is_128_when_no_k_reaches_the_target(rule: ModuleType) -> None:
+    sigma2 = dict.fromkeys((1, 2, 4, 8), 100.0)
+    assert rule.needed_time_samples(sigma2, 10) == 128
+    assert rule.predicted_relative_standard_error(sigma2, 128, 10) > 0.0035
+
+
+def _budget(rule: ModuleType, **datasets: tuple[int, int, float]) -> dict[str, Any]:
+    """``shared_budget`` of datasets given as (rows, K_needed, seconds per
+    row-evaluation)."""
+    return rule.shared_budget(
+        {
+            name: {"rows": rows, "k_needed": k, "seconds_per_evaluation": seconds}
+            for name, (rows, k, seconds) in datasets.items()
+        }
+    )
+
+
+def _caps(found: dict[str, Any]) -> dict[str, int]:
+    assert all(entry["k_cap_reason"] is None for entry in found.values())
+    return {name: entry["k_cap"] for name, entry in found.items()}
+
+
+def test_nothing_is_lowered_within_the_budget(rule: ModuleType) -> None:
+    # 2 * 16 * 100 * 0.5 + 2 * 8 * 50 * 1.0 = 1600 + 800 <= 3600.
+    found = _budget(rule, wikitext=(100, 16, 0.5), lm1b=(50, 8, 1.0))
+    assert _caps(found) == {"wikitext": 128, "lm1b": 128}
+
+
+def test_exactly_the_budget_is_within_it(rule: ModuleType) -> None:
+    # 2 * 1 * 100 * 18.0 = 3600.
+    found = _budget(rule, wikitext=(100, 1, 18.0))
+    assert _caps(found) == {"wikitext": 128}
+
+
+def test_the_largest_predicted_time_is_halved(rule: ModuleType) -> None:
+    # 3200 + 800 > 3600; wikitext at K = 16 gives 1600 + 800.
+    found = _budget(rule, wikitext=(100, 32, 0.5), lm1b=(50, 8, 1.0))
+    assert _caps(found) == {"wikitext": 16, "lm1b": 128}
+
+
+def test_the_halving_moves_between_datasets(rule: ModuleType) -> None:
+    # 6400 + 3200; wikitext to 32: 3200 + 3200; the tie goes to wikitext,
+    # to 16: 1600 + 3200; lm1b to 16: 1600 + 1600 <= 3600.
+    found = _budget(rule, wikitext=(100, 64, 0.5), lm1b=(100, 32, 0.5))
+    assert _caps(found) == {"wikitext": 16, "lm1b": 16}
+
+
+def test_a_tie_halves_the_earlier_dataset_in_the_fixed_order(rule: ModuleType) -> None:
+    # 1600 (lambada) + 800 (lm1b) + 1600 (wikitext) = 4000; lambada and
+    # wikitext tie, and wikitext comes first in the fixed order, whatever the
+    # order of the mapping.
+    found = _budget(
+        rule, lambada=(100, 8, 1.0), lm1b=(100, 4, 1.0), wikitext=(100, 8, 1.0)
+    )
+    assert _caps(found) == {"lambada": 128, "lm1b": 128, "wikitext": 4}
+
+
+def test_the_halving_stops_when_every_k_is_one(rule: ModuleType) -> None:
+    # 8000 + 2000; wikitext to 2: 6000, to 1: 4000, still above the budget.
+    found = _budget(rule, wikitext=(1000, 4, 1.0), lm1b=(1000, 1, 1.0))
+    assert _caps(found) == {"wikitext": 1, "lm1b": 128}
+
+
+@pytest.mark.parametrize("seconds", [0.0, -1.0, math.nan, math.inf])
+def test_an_unusable_timing_gives_k_cap_one_and_is_not_costed(
     rule: ModuleType, seconds: float
 ) -> None:
-    assert rule.time_cap(100, seconds) == {
-        "k_cap": 1,
-        "k_cap_reason": "unusable pilot timing",
+    found = _budget(rule, wikitext=(100, 16, seconds), lm1b=(100, 16, 1.0))
+    assert found["wikitext"] == {"k_cap": 1, "k_cap_reason": "unusable pilot timing"}
+    # lm1b alone: 2 * 16 * 100 * 1.0 = 3200 <= 3600.
+    assert found["lm1b"] == {"k_cap": 128, "k_cap_reason": None}
+
+
+def test_the_registered_k_is_the_needed_k_within_the_cap(rule: ModuleType) -> None:
+    sized = rule.sizing(SIGMA2, 400, 128)
+    assert sized["k_needed"] == 8
+    assert sized["num_time_samples"] == 8
+    assert sized["expected_no_verdict"] is False
+    assert sized["reason"] is None
+    assert sized["predicted_relative_standard_error"] == pytest.approx(
+        math.sqrt(0.004 / (2 * 400)) / 0.999
+    )
+
+
+def test_a_cap_below_the_needed_k(rule: ModuleType) -> None:
+    sized = rule.sizing(SIGMA2, 400, 4)
+    assert (sized["k_needed"], sized["num_time_samples"]) == (8, 4)
+    assert sized["expected_no_verdict"] is True
+    assert sized["reason"] == "the sizing target is not reached within the cap"
+    assert sized["predicted_relative_standard_error"] == pytest.approx(
+        math.sqrt(0.012 / (2 * 400)) / 0.999
+    )
+
+
+def test_the_target_out_of_reach_at_k_128(rule: ModuleType) -> None:
+    sized = rule.sizing(dict.fromkeys((1, 2, 4, 8), 100.0), 10, 128)
+    assert (sized["k_needed"], sized["num_time_samples"]) == (128, 128)
+    assert sized["expected_no_verdict"] is True
+    assert sized["reason"] == "the sizing target is not reached at K = 128"
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf])
+@pytest.mark.parametrize("k", [1, 2, 4, 8])
+def test_any_unusable_pilot_variance_gives_k_one(
+    rule: ModuleType, value: float, k: int
+) -> None:
+    sized = rule.sizing({**SIGMA2, k: value}, 400, 128)
+    assert sized == {
+        "k_needed": None,
+        "num_time_samples": 1,
+        "reason": "unusable pilot variance",
+        "predicted_relative_standard_error": None,
+        "expected_no_verdict": None,
     }
+
+
+def test_a_missing_pilot_variance_is_unusable(rule: ModuleType) -> None:
+    sigma2 = {k: v for k, v in SIGMA2.items() if k != 8}
+    assert rule.sizing(sigma2, 400, 128)["reason"] == "unusable pilot variance"
 
 
 def test_the_pilot_variance(rule: ModuleType) -> None:
@@ -333,12 +448,73 @@ def test_the_pilot_variance(rule: ModuleType) -> None:
     assert math.isnan(rule.pilot_variance([[1.0, "nan"]]))
 
 
+def _evaluations(spread: float = 0.2) -> list[dict[str, Any]]:
+    """Two rows evaluated at each pilot K; the replicates of a row differ by
+    ``spread / K``, so the variance at K is ``spread^2 / (2 K^2)``."""
+    return [
+        {
+            "num_time_samples": k,
+            "seed": 0,
+            "values": [[1.0, 1.0 + spread / k], [2.0, 2.0 + spread / k]],
+        }
+        for k in (1, 2, 4, 8)
+    ]
+
+
+def test_the_pilot_variances_per_k(rule: ModuleType) -> None:
+    found = rule.pilot_variances(_evaluations())
+    assert list(found) == [1, 2, 4, 8]
+    for k, value in found.items():
+        assert value == pytest.approx(0.02 / k**2)
+
+
+@pytest.mark.parametrize(
+    "ks", [(1, 2, 4), (1, 2, 4, 8, 16), (1, 2, 4, 4), (1, 2, 8, 4, 16)]
+)
+def test_the_pilot_variances_need_exactly_the_pilot_ks(
+    rule: ModuleType, ks: tuple[int, ...]
+) -> None:
+    evaluations = [{"num_time_samples": k, "values": [[1.0, 2.0]]} for k in ks]
+    with pytest.raises(ValueError, match="pilot"):
+        rule.pilot_variances(evaluations)
+
+
 # Seeds.
+
+# The constant of the first pilot, run under the earlier sizing procedure.
+FIRST_CONSTANT = 20261213
 
 
 def test_the_seeds_follow_the_constant(rule: ModuleType) -> None:
-    assert [rule.pilot_seed(n) for n in ORDER] == [20261213 + j for j in range(7)]
-    assert [rule.registered_seed(n) for n in ORDER] == [20261313 + j for j in range(7)]
+    constant = 20261214
+    assert [rule.registered_seed(n) for n in ORDER] == [
+        constant + 100 + j for j in range(7)
+    ]
+    assert [[rule.pilot_seed(n, k) for k in (1, 2, 4, 8)] for n in ORDER] == [
+        [constant + 1000 + 10 * j + g for g in range(4)] for j in range(7)
+    ]
+    assert rule.warmup_seed() == constant + 999
+
+
+def test_every_seed_is_distinct_and_none_was_drawn_by_the_first_pilot(
+    rule: ModuleType,
+) -> None:
+    pilot = [rule.pilot_seed(n, k) for n in ORDER for k in (1, 2, 4, 8)]
+    registered = [rule.registered_seed(n) for n in ORDER]
+    seeds = [*pilot, *registered, rule.warmup_seed()]
+    assert len(set(seeds)) == len(seeds) == 36
+    first_pilot = {FIRST_CONSTANT + j for j in range(7)}
+    first_registered = {FIRST_CONSTANT + 100 + j for j in range(7)}
+    assert not set(seeds) & first_pilot
+    # The new pilot uses no seed of the first registration either. The new
+    # registered seeds (C + 100 + j) are those of the first registration
+    # shifted by one dataset; no evaluation was ever made with the latter.
+    assert not {*pilot, rule.warmup_seed()} & first_registered
+
+
+def test_a_pilot_seed_needs_a_pilot_k(rule: ModuleType) -> None:
+    with pytest.raises(ValueError, match="pilot"):
+        rule.pilot_seed("lm1b", 16)
 
 
 # The registration.
@@ -347,7 +523,9 @@ def test_the_seeds_follow_the_constant(rule: ModuleType) -> None:
 def pilot(rows: int = 8) -> dict[str, Any]:
     completed = {
         "status": "completed",
-        "values": [[1.0, 1.2], [2.0, 2.2]],
+        "pilot_rows": 2,
+        "num_replicates": 2,
+        "evaluations": _evaluations(),
         "rows": rows,
         "rows_sha256": "0" * 64,
         "target_mask_sha256": "m" * 64,
@@ -365,8 +543,15 @@ def pilot(rows: int = 8) -> dict[str, Any]:
     datasets: dict[str, Any] = {name: dict(completed) for name in ORDER}
     datasets["ptb"] = {"status": "not evaluated", "reason": "PTB not enabled"}
     datasets["arxiv"] = {"status": "failed", "error": "OSError"}
-    datasets["pubmed"] = {**completed, "values": [[1.0, 1.0], [2.0, 2.0]]}
+    unusable = _evaluations()
+    unusable[2] = {**unusable[2], "values": [[1.0, 1.0], [2.0, 2.0]]}
+    datasets["pubmed"] = {**completed, "evaluations": unusable}
     datasets["lambada"] = {**completed, "k_cap": 2}
+    datasets["ag_news"] = {
+        **completed,
+        "k_cap": 1,
+        "k_cap_reason": "unusable pilot timing",
+    }
     return {
         "datasets": datasets,
         "enable_ptb": False,
@@ -396,11 +581,22 @@ def test_the_registration_from_a_pilot(rule: ModuleType) -> None:
     lm1b = datasets["lm1b"]
     assert lm1b["status"] == "registered"
     assert lm1b["seed"] == rule.registered_seed("lm1b")
-    assert lm1b["sigma2"] == pytest.approx(0.02)
-    assert lm1b["num_time_samples"] == rule.sizing(0.02, 8, 128)["num_time_samples"]
-    assert datasets["lambada"]["num_time_samples"] <= 2
+    assert list(lm1b["sigma2"]) == ["1", "2", "4", "8"]
+    for k, value in lm1b["sigma2"].items():
+        assert value == pytest.approx(0.02 / int(k) ** 2)
+    # With N = 8 the threshold on v(K) is (0.0035 * 0.999)^2 * 16 = 1.96e-4:
+    # v(8) = 3.1e-4 misses it and v(16) = 1.6e-4 meets it.
+    assert lm1b["k_needed"] == 16
+    assert (lm1b["k_cap"], lm1b["num_time_samples"]) == (128, 16)
+    assert lm1b["expected_no_verdict"] is False
+    lambada = datasets["lambada"]
+    assert (lambada["k_needed"], lambada["num_time_samples"]) == (16, 2)
+    assert lambada["expected_no_verdict"] is True
     assert datasets["pubmed"]["num_time_samples"] == 1
     assert datasets["pubmed"]["reason"] == "unusable pilot variance"
+    ag_news = datasets["ag_news"]
+    assert ag_news["num_time_samples"] == 1
+    assert ag_news["k_cap_reason"] == "unusable pilot timing"
     assert built["precision"] == "bf16" and built["batch_size"] == 32
     assert built["targets"] == rule.CONFIG["targets"]
     assert built["rule"] == rule.CONFIG["rule"]
@@ -408,6 +604,33 @@ def test_the_registration_from_a_pilot(rule: ModuleType) -> None:
     assert built["rows"] == rule.CONFIG["rows"]
     assert datasets["lm1b"]["target_mask_sha256"] == "m" * 64
     assert datasets["lm1b"]["counts"]["dropped_tokens"] == 2
+
+
+def test_the_registered_k_is_the_minimum_of_the_needed_k_and_the_cap(
+    rule: ModuleType,
+) -> None:
+    for entry in registration(rule)["datasets"].values():
+        if entry["status"] == "registered" and entry["k_needed"] is not None:
+            assert entry["num_time_samples"] == min(entry["k_needed"], entry["k_cap"])
+
+
+@pytest.mark.parametrize("k_cap", [0, 3, 256])
+def test_a_cap_outside_the_candidates_is_refused(rule: ModuleType, k_cap: int) -> None:
+    record = pilot()
+    record["datasets"]["lm1b"]["k_cap"] = k_cap
+    with pytest.raises(ValueError, match="k_cap"):
+        rule.build_registration(
+            record, rule.CONFIG, config_sha256="c" * 64, pilot_sha256="p" * 64
+        )
+
+
+def test_a_pilot_without_every_pilot_k_is_refused(rule: ModuleType) -> None:
+    record = pilot()
+    record["datasets"]["lm1b"]["evaluations"] = _evaluations()[:3]
+    with pytest.raises(ValueError, match="pilot"):
+        rule.build_registration(
+            record, rule.CONFIG, config_sha256="c" * 64, pilot_sha256="p" * 64
+        )
 
 
 def test_the_registration_holds_no_timing(rule: ModuleType) -> None:

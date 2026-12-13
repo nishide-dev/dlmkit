@@ -52,19 +52,38 @@ def sha256_ints(values: Sequence[int]) -> str:
     return hashlib.sha256(json.dumps([int(v) for v in values]).encode()).hexdigest()
 
 
-def pilot_seed(name: str, rule: Mapping[str, Any] = RULE) -> int:
-    """``C + j``, with ``j`` the dataset's place in the fixed order."""
-    return int(rule["seed_constant"]) + ORDER.index(name)
+def pilot_ks(rule: Mapping[str, Any] = RULE) -> list[int]:
+    """The numbers of time samples at which the pilot measures the variance."""
+    return [int(k) for k in rule["pilot_num_time_samples"]]
 
 
 def registered_seed(name: str, rule: Mapping[str, Any] = RULE) -> int:
-    """``C + 100 + j``."""
-    return pilot_seed(name, rule) + int(rule["registered_seed_offset"])
+    """``C + 100 + j``, with ``j`` the dataset's place in the fixed order."""
+    return (
+        int(rule["seed_constant"])
+        + int(rule["registered_seed_offset"])
+        + ORDER.index(name)
+    )
 
 
-def cap_seconds(rule: Mapping[str, Any] = RULE) -> float:
-    """The predicted time allowed per dataset: one hour over seven."""
-    return float(rule["cap_seconds_per_hour"]) / float(rule["cap_datasets"])
+def pilot_seed(name: str, num_time_samples: int, rule: Mapping[str, Any] = RULE) -> int:
+    """``C + 1000 + 10 j + g``, with ``g`` the place of ``num_time_samples``
+    among the pilot's numbers of time samples."""
+    ks = pilot_ks(rule)
+    if num_time_samples not in ks:
+        raise ValueError(f"K = {num_time_samples} is not one of the pilot's {ks}")
+    return (
+        int(rule["seed_constant"])
+        + int(rule["pilot_seed_offset"])
+        + int(rule["pilot_seed_stride"]) * ORDER.index(name)
+        + ks.index(num_time_samples)
+    )
+
+
+def warmup_seed(rule: Mapping[str, Any] = RULE) -> int:
+    """``C + 999``: the seed of the pilot's untimed warm-up batch, whose
+    values are discarded."""
+    return int(rule["seed_constant"]) + int(rule["warmup_seed_offset"])
 
 
 def _exp(value: float) -> float:
@@ -192,59 +211,131 @@ def judge_dataset(
     }
 
 
-def time_cap(
-    rows: int, seconds_per_evaluation: float, rule: Mapping[str, Any] = RULE
-) -> dict[str, Any]:
-    """``K_cap``: the largest ``K`` of the menu whose predicted time
-    ``R K N`` row-evaluations is at most one hour over seven (``K = 1`` is
-    always allowed); ``K = 1`` with the reason for an unusable timing."""
-    if not (math.isfinite(seconds_per_evaluation) and seconds_per_evaluation > 0):
-        return {"k_cap": 1, "k_cap_reason": "unusable pilot timing"}
+def usable_variances(
+    sigma2: Mapping[int, float], rule: Mapping[str, Any] = RULE
+) -> bool:
+    """Whether the pilot's variances can size a dataset: one for each of the
+    pilot's numbers of time samples, each finite and positive."""
+    return sorted(sigma2) == sorted(pilot_ks(rule)) and all(
+        math.isfinite(v) and v > 0 for v in sigma2.values()
+    )
+
+
+def predicted_variance(sigma2: Mapping[int, float], k: int) -> float:
+    """``v(K)``, the predicted variance of a row's ``K``-sample estimate:
+    the measured ``sigma2[K]`` where the pilot measured it, and
+    ``sigma2[K_max] K_max / K`` beyond the largest measured ``K_max``."""
+    if k in sigma2:
+        return sigma2[k]
+    largest = max(sigma2)
+    if k < largest:
+        raise ValueError(f"K = {k} is below the largest measured K and not measured")
+    return sigma2[largest] * largest / k
+
+
+def predicted_relative_standard_error(
+    sigma2: Mapping[int, float], k: int, rows: int, rule: Mapping[str, Any] = RULE
+) -> float:
+    """``sqrt(v(K) / (R N)) / 0.999``; ``v(K)`` is already the variance of
+    the ``K``-sample row estimate, so ``K`` does not divide it again."""
     replicates = int(rule["num_replicates"])
-    cap = cap_seconds(rule)
+    scale = float(rule["time_scale"])
+    return math.sqrt(predicted_variance(sigma2, k) / (replicates * rows)) / scale
+
+
+def needed_time_samples(
+    sigma2: Mapping[int, float], rows: int, rule: Mapping[str, Any] = RULE
+) -> int:
+    """``K_needed``: the smallest ``K`` of the menu whose predicted relative
+    standard error is at most the sizing target; the largest if none is."""
     menu = sorted(int(k) for k in rule["menu"])
-    allowed = [
-        k
-        for k in menu
-        if k == 1 or replicates * k * rows * seconds_per_evaluation <= cap
-    ]
-    return {"k_cap": max(allowed), "k_cap_reason": None}
+    target = float(rule["sizing_target"])
+    for k in menu:
+        if predicted_relative_standard_error(sigma2, k, rows, rule) <= target:
+            return k
+    return menu[-1]
+
+
+def shared_budget(
+    datasets: Mapping[str, Mapping[str, Any]], rule: Mapping[str, Any] = RULE
+) -> dict[str, dict[str, Any]]:
+    """Each dataset's cap in time samples, ``k_cap``, from one time budget
+    shared by the datasets.
+
+    ``datasets`` maps a name to its ``rows`` (``N``), ``k_needed`` and
+    ``seconds_per_evaluation``. The predicted time at ``K`` is that of
+    ``R K N`` row-evaluations. Starting from ``K_needed``, while the total
+    predicted time exceeds the budget, the ``K`` of the dataset with the
+    largest predicted time among those with ``K > 1`` is halved (ties: the
+    earlier dataset in the fixed order); it stops when every ``K`` is 1.
+    ``k_cap`` is the ``K`` left for a dataset that was lowered, otherwise the
+    largest ``K`` of the menu. A dataset whose timing is unusable (not finite
+    and positive) gets ``k_cap = 1`` with the reason and is not costed.
+    """
+    replicates = int(rule["num_replicates"])
+    budget = float(rule["budget_seconds"])
+    largest = max(int(k) for k in rule["menu"])
+    names = [name for name in ORDER if name in datasets]
+    caps: dict[str, dict[str, Any]] = {}
+    start: dict[str, int] = {}
+    unit: dict[str, float] = {}
+    for name in names:
+        entry = datasets[name]
+        seconds = float(entry["seconds_per_evaluation"])
+        if not (math.isfinite(seconds) and seconds > 0):
+            caps[name] = {"k_cap": 1, "k_cap_reason": "unusable pilot timing"}
+            continue
+        start[name] = int(entry["k_needed"])
+        unit[name] = replicates * int(entry["rows"]) * seconds
+    k = dict(start)
+
+    def predicted(name: str) -> float:
+        return k[name] * unit[name]
+
+    while sum(predicted(name) for name in k) > budget:
+        lowerable = [name for name in k if k[name] > 1]
+        if not lowerable:
+            break
+        # max keeps the first of equal values: ties go to the earlier name.
+        k[max(lowerable, key=predicted)] //= 2
+    for name in k:
+        lowered = k[name] < start[name]
+        caps[name] = {"k_cap": k[name] if lowered else largest, "k_cap_reason": None}
+    return {name: caps[name] for name in names}
 
 
 def sizing(
-    sigma2: float, rows: int, k_cap: int, rule: Mapping[str, Any] = RULE
+    sigma2: Mapping[int, float], rows: int, k_cap: int, rule: Mapping[str, Any] = RULE
 ) -> dict[str, Any]:
-    """The registered ``K`` of a dataset from its pilot.
-
-    The smallest ``K`` of the menu, at most ``k_cap``, whose predicted
-    relative standard error ``sqrt(sigma2 / (K R N)) / 0.999`` is at most the
-    sizing target; if none reaches it, ``k_cap``, and the dataset is expected
-    to get no verdict. An unusable pilot variance (not finite and positive)
-    gives ``K = 1`` and the reason.
-    """
-    if not (math.isfinite(sigma2) and sigma2 > 0):
+    """The registered ``K`` of a dataset from its pilot, ``min(K_needed,
+    k_cap)``, with the prediction at that ``K``; a dataset whose prediction
+    there does not reach the sizing target is expected to get no verdict.
+    Unusable pilot variances give ``K = 1`` and the reason."""
+    if not usable_variances(sigma2, rule):
         return {
+            "k_needed": None,
             "num_time_samples": 1,
             "reason": "unusable pilot variance",
             "predicted_relative_standard_error": None,
             "expected_no_verdict": None,
         }
-    replicates = int(rule["num_replicates"])
-    scale = float(rule["time_scale"])
-
-    def predicted(k: int) -> float:
-        return math.sqrt(sigma2 / (k * replicates * rows)) / scale
-
-    menu = sorted(int(k) for k in rule["menu"] if int(k) <= k_cap) or [1]
-    meeting = [k for k in menu if predicted(k) <= rule["sizing_target"]]
-    k = min(meeting) if meeting else max(menu)
+    needed = needed_time_samples(sigma2, rows, rule)
+    k = min(needed, int(k_cap))
+    predicted = predicted_relative_standard_error(sigma2, k, rows, rule)
+    reached = predicted <= float(rule["sizing_target"])
+    reason = None
+    if not reached:
+        reason = (
+            "the sizing target is not reached within the cap"
+            if k < needed
+            else f"the sizing target is not reached at K = {k}"
+        )
     return {
+        "k_needed": needed,
         "num_time_samples": k,
-        "reason": None
-        if meeting
-        else "the sizing target is not reached within the cap",
-        "predicted_relative_standard_error": predicted(k),
-        "expected_no_verdict": not meeting,
+        "reason": reason,
+        "predicted_relative_standard_error": predicted,
+        "expected_no_verdict": not reached,
     }
 
 
@@ -273,6 +364,23 @@ def pilot_variance(values: Sequence[Sequence[Any]]) -> float:
     return sum(_sample_variance(row) for row in rows) / len(rows)
 
 
+def pilot_variances(
+    evaluations: Sequence[Mapping[str, Any]], rule: Mapping[str, Any] = RULE
+) -> dict[int, float]:
+    """``sigma2_K`` of each of the pilot's evaluations, by ``K``.
+
+    Raises:
+        ValueError: If the evaluations are not exactly one at each of the
+            pilot's numbers of time samples, in order.
+    """
+    ks = [int(e["num_time_samples"]) for e in evaluations]
+    if ks != pilot_ks(rule):
+        raise ValueError(f"the pilot evaluated K = {ks}, not {pilot_ks(rule)}")
+    return {
+        int(e["num_time_samples"]): pilot_variance(e["values"]) for e in evaluations
+    }
+
+
 def build_registration(
     pilot: Mapping[str, Any],
     config: Mapping[str, Any],
@@ -284,9 +392,17 @@ def build_registration(
     only (the guard and the judge recompute it and require equality).
 
     A dataset whose pilot failed is registered as failed and not run; one
-    that was not enabled is not evaluated.
+    that was not enabled is not evaluated. ``sigma2_K`` is recomputed from
+    the pilot's values at each ``K``, and ``k_cap`` is read from the pilot
+    record (the pilot derives it from its timing, which is not recorded).
+
+    Raises:
+        ValueError: If a completed pilot did not evaluate exactly the
+            pilot's numbers of time samples, or a ``k_cap`` is not a
+            candidate ``K``.
     """
     rule = config["rule"]
+    menu = [int(k) for k in rule["menu"]]
     datasets = pilot["datasets"]
     entries: dict[str, Any] = {}
     for name in ORDER:
@@ -301,7 +417,9 @@ def build_registration(
                 "error": entry["error"],
             }
             continue
-        sigma2 = pilot_variance(entry["values"])
+        sigma2 = pilot_variances(entry["evaluations"], rule)
+        if int(entry["k_cap"]) not in menu:
+            raise ValueError(f"{name}: k_cap {entry['k_cap']} is not one of {menu}")
         entries[name] = {
             "status": "registered",
             "seed": registered_seed(name, rule),

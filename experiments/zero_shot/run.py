@@ -13,11 +13,15 @@ Run from the repository root, on one GPU for ``pilot`` and ``run``:
     CUDA_VISIBLE_DEVICES="" $RUN judge   # --finalize-with-failures if needed
 
 ``pilot`` (on a clean tree) builds the rows of every enabled dataset (the
-registered variant, one stream per dataset), evaluates the first
-``pilot_rows`` of each with ``K = 1``, ``R = 2`` and the seed ``C + j``, and
-writes the pilot record and the registration computed from it. The record
-holds no timing: each dataset's cap in time samples (``K_cap``) is derived
-from the pilot's timing, which stays in the git-ignored ``timing.json``.
+registered variant, one stream per dataset), runs one untimed warm-up batch
+before its first timed evaluation, evaluates the first ``pilot_rows`` of
+each dataset with ``R = 2`` at each ``K`` of ``pilot_num_time_samples``
+(1, 2, 4, 8) with the seed ``C + 1000 + 10 j + g``, and writes the pilot
+record and the registration computed from it. The record holds no timing:
+each dataset's cap in time samples (``k_cap``) is derived from the pilot's
+timing of that dataset through the shared time budget, and the timing stays
+in the git-ignored ``timing.json``. The pilot record of the earlier sizing
+procedure is kept in ``registered/superseded/`` and is never read.
 
 ``run`` and ``judge`` refuse to start unless the registration and the pilot
 record are committed and unchanged, the registration equals the one
@@ -315,21 +319,54 @@ def evaluate_rows(
     t_min: float,
     precision: str,
     device: torch.device,
+    clock: Callable[[], float] = time.perf_counter,
 ) -> tuple[list[list[float]], float]:
     """Each row's truncated estimate in each replicate, in nats per scored
-    token, and the seconds taken.
+    token, and the seconds taken (read from ``clock``, with a CUDA device
+    synchronised before each reading).
 
     One generator on ``device``, seeded once, is advanced across the batches
     in row order; ``masked_diffusion_nelbo`` draws, for each replicate, an
     offset per row and stratum and the masks per position from it.
     """
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+    start = clock()
+    values = _draws(
+        model,
+        input_ids,
+        target_mask,
+        num_time_samples=num_time_samples,
+        num_replicates=num_replicates,
+        seed=seed,
+        batch_size=batch_size,
+        t_min=t_min,
+        precision=precision,
+        device=device,
+    )
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+    return values, clock() - start
+
+
+def _draws(
+    model: Any,
+    input_ids: torch.Tensor,
+    target_mask: torch.Tensor,
+    *,
+    num_time_samples: int,
+    num_replicates: int,
+    seed: int,
+    batch_size: int,
+    t_min: float,
+    precision: str,
+    device: torch.device,
+) -> list[list[float]]:
+    """The values of ``evaluate_rows``, untimed."""
     from dlmkit.evaluation import masked_diffusion_nelbo
 
     generator = torch.Generator(device=device).manual_seed(seed)
     values: list[list[float]] = []
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-    start = time.time()
     for begin in range(0, input_ids.shape[0], batch_size):
         ids = input_ids[begin : begin + batch_size].to(device)
         mask = target_mask[begin : begin + batch_size].to(device)
@@ -345,9 +382,7 @@ def evaluate_rows(
             )
         per_token = bound.sequence_nll / bound.tokens_per_sequence.to(torch.float64)
         values.extend(per_token.T.tolist())
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-    return values, time.time() - start
+    return values
 
 
 def _model(
@@ -405,13 +440,23 @@ def pilot_datasets(
     batch_size: int,
     precision: str,
     device: torch.device,
+    clock: Callable[[], float] = time.perf_counter,
 ) -> dict[str, Any]:
     """The pilot of every dataset: the first ``pilot_rows`` rows with
-    ``K = 1``, ``R = 2`` and the seed ``C + j``; ``"not evaluated"`` for PTB
-    unless enabled, ``"failed"`` with the error class if a dataset cannot be
-    loaded or raises. Completed entries hold their ``seconds``, which
-    ``finish_pilot`` turns into ``K_cap`` and keeps out of the record."""
+    ``R = 2`` at each ``K`` of the pilot, with the seed ``C + 1000 + 10 j +
+    g``; ``"not evaluated"`` for PTB unless enabled, ``"failed"`` with the
+    error class if a dataset cannot be loaded or raises.
+
+    Before the first timed evaluation, one batch of the first dataset that
+    loads is evaluated untimed at the first pilot ``K`` with its own seed and
+    discarded, so that start-up costs are not timed. Completed entries hold
+    their ``seconds`` (summed over their timed evaluations), which
+    ``finish_pilot`` turns into ``k_cap`` and keeps out of the record."""
     settings = rule.RULE
+    ks = rule.pilot_ks(settings)
+    r = int(settings["num_replicates"])
+    t_min = float(settings["t_min"])
+    warmed = False
     datasets: dict[str, Any] = {}
     for name in rule.ORDER:
         if CONFIG["datasets"][name]["opt_in"] and not enable_ptb:
@@ -420,23 +465,49 @@ def pilot_datasets(
                 "reason": "not enabled (read only with --enable-ptb)",
             }
             continue
-        k = int(settings["pilot_num_time_samples"])
-        r = int(settings["num_replicates"])
         try:
             built = build(name)
             count = min(int(settings["pilot_rows"]), built["input_ids"].shape[0])
-            values, seconds = evaluate_rows(
-                model,
-                built["input_ids"][:count],
-                built["target_mask"][:count],
-                num_time_samples=k,
-                num_replicates=r,
-                seed=rule.pilot_seed(name),
-                batch_size=batch_size,
-                t_min=float(settings["t_min"]),
-                precision=precision,
-                device=device,
-            )
+            input_ids = built["input_ids"][:count]
+            target_mask = built["target_mask"][:count]
+            if not warmed and count > 0:
+                _draws(
+                    model,
+                    input_ids[:batch_size],
+                    target_mask[:batch_size],
+                    num_time_samples=ks[0],
+                    num_replicates=r,
+                    seed=rule.warmup_seed(settings),
+                    batch_size=batch_size,
+                    t_min=t_min,
+                    precision=precision,
+                    device=device,
+                )
+                warmed = True
+            evaluations: list[dict[str, Any]] = []
+            seconds = 0.0
+            for k in ks:
+                values, taken = evaluate_rows(
+                    model,
+                    input_ids,
+                    target_mask,
+                    num_time_samples=k,
+                    num_replicates=r,
+                    seed=rule.pilot_seed(name, k, settings),
+                    batch_size=batch_size,
+                    t_min=t_min,
+                    precision=precision,
+                    device=device,
+                    clock=clock,
+                )
+                seconds += taken
+                evaluations.append(
+                    {
+                        "num_time_samples": k,
+                        "seed": rule.pilot_seed(name, k, settings),
+                        "values": values,
+                    }
+                )
         except Exception as error:
             # Only the error class goes into the record, which is committed;
             # the message and traceback (which may hold local paths) are
@@ -451,11 +522,9 @@ def pilot_datasets(
         datasets[name] = {
             "status": "completed",
             "pilot_rows": count,
-            "seed": rule.pilot_seed(name),
-            "num_time_samples": k,
             "num_replicates": r,
-            "values": values,
-            "row_evaluations": count * k * r,
+            "evaluations": evaluations,
+            "row_evaluations": count * r * sum(ks),
             "seconds": seconds,
             "rows": int(built["input_ids"].shape[0]),
             "rows_sha256": rows_sha256(built["input_ids"]),
@@ -478,18 +547,37 @@ def finish_pilot(
     """Write the timing (git-ignored), the pilot record and the
     registration; return the registration.
 
-    The time per row-evaluation is pooled over the datasets whose pilot
-    completed (all rows have the same length) and becomes each dataset's
-    ``K_cap``; no timing enters the pilot record or the registration.
+    The seconds per row-evaluation are measured per dataset, over its timed
+    evaluations. With ``K_needed`` from the variances as they read back from
+    the record, the shared time budget gives each dataset's ``k_cap``; no
+    timing enters the pilot record or the registration.
     """
     out = root / RELATIVE_OUT / "pilot"
     config_content = (root / CONFIG_PATH).read_bytes()
     config = json.loads(config_content)
     settings = config["evaluation"]
     completed = {n: d for n, d in datasets.items() if d["status"] == "completed"}
-    evaluations = sum(d["row_evaluations"] for d in completed.values())
-    seconds = sum(d["seconds"] for d in completed.values())
-    per_evaluation = seconds / evaluations if evaluations > 0 else float("nan")
+    per_evaluation = {
+        name: entry["seconds"] / entry["row_evaluations"]
+        if entry["row_evaluations"] > 0
+        else float("nan")
+        for name, entry in completed.items()
+    }
+    costs: dict[str, dict[str, Any]] = {}
+    for name, entry in completed.items():
+        sigma2 = rule.pilot_variances(
+            rule.normalized(entry["evaluations"]), config["rule"]
+        )
+        usable = rule.usable_variances(sigma2, config["rule"])
+        costs[name] = {
+            "rows": entry["rows"],
+            # A dataset with unusable variances is registered with K = 1.
+            "k_needed": rule.needed_time_samples(sigma2, entry["rows"], config["rule"])
+            if usable
+            else 1,
+            "seconds_per_evaluation": per_evaluation[name],
+        }
+    caps = rule.shared_budget(costs, config["rule"])
     record_datasets: dict[str, Any] = {}
     details: dict[str, str] = {}
     for name, entry in datasets.items():
@@ -498,7 +586,7 @@ def finish_pilot(
             details[name] = entry.pop("detail")
         if entry["status"] == "completed":
             entry.pop("seconds")
-            entry.update(rule.time_cap(entry["rows"], per_evaluation, config["rule"]))
+            entry.update(caps[name])
         record_datasets[name] = entry
     write_record(
         out / "timing.json",
