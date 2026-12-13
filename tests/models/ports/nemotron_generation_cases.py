@@ -809,15 +809,20 @@ GPU_CONFIRMATION_2_CRITERION: str | None = (
     "least one routine ending of each required kind (an EOS revealed by a "
     "block call; an EOS seed with blocks of two positions; the last block "
     "reached without an EOS). The set: fail if any primary run fails, or if "
-    "the comparison does not hold exactly the set's fixed runs (none missing, "
-    "none extra, none twice) each in both forms; otherwise inconclusive if any "
+    "the comparison or the routine's record does not hold exactly the set's "
+    "fixed runs (none missing, none extra, none twice), the comparison each in "
+    "both forms (malformed evidence); otherwise inconclusive if any "
     "primary run is out of scope or any required route or ending was not "
     "observed; otherwise pass. The verdict is recomputed from the routine's "
-    "record and the comparison record: the pairing, the endings, the tokens, "
-    "the counts and the bits (by the SHA-256, dtype and shape of each side's "
-    "logits of every paired call) are read again; only whether the logits are "
-    "finite is taken from the comparison, which alone saw the full tensors. A "
-    "stored verdict is never trusted. The set is never rerun or altered after "
+    "record and the comparison record: the pairing, the endings, the tokens and "
+    "the counts are read again from both, and the bits of each paired call are "
+    "compared again from the SHA-256, dtype and shape of each side's logits. "
+    "The sampler's own logits are not kept, so for each paired call the "
+    "SHA-256, dtype and shape of the sampler's logits, and whether each side's "
+    "logits are finite, are taken from the comparison as its process wrote "
+    "them, and the verdict depends on that tooling being correct in those "
+    "values; the routine's SHA-256, dtype and shape come from its own record. "
+    "A stored verdict is never trusted. The set is never rerun or altered after "
     "its pin, whatever it gives: a fail or an inconclusive result stands, and "
     "trying again needs a new set fixed before it is run."
 )
@@ -832,9 +837,11 @@ GPU_CONFIRMATION_2_REPORTING = (
     "runs, every paired call of the cached form was bit for bit equal, the "
     "tokens and the corrected nfe were equal; the uncached form was not judged "
     "(its results beside). For a fail: GPU, second confirmation set (after the "
-    "change): fail in the cached form, with the reasons. For an inconclusive "
-    "result: GPU, second confirmation set (after the change): inconclusive, "
-    "naming the routes or endings not observed and the runs out of scope. "
+    "change): fail in the cached form: followed by the reasons, separated by "
+    "semicolons, and a full stop. For an inconclusive result: GPU, second "
+    "confirmation set (after the change): inconclusive: followed by the routes "
+    "or endings not observed and the runs out of scope, separated by "
+    "semicolons, and a full stop. "
     "Reported prominently beside the verdict, deciding nothing: the uncached "
     "form's results (the behavioural classes, unexplained ones included, "
     "whether the tokens are equal, the logit statistics); the corrected nfe of "
@@ -847,12 +854,32 @@ GPU_CONFIRMATION_2_REPORTING = (
     "the verdict and does not change it); and the attention kernels recorded "
     "for the first call of each route, on each side, in a separate profiled "
     "replay whose logits are not compared (diagnostics, never a condition of "
-    "the verdict). A pass is not predicted with certainty (the commit calls "
+    "the verdict). An item reported beside the verdict that cannot be built "
+    "from the records is reported as unavailable, with the reason, and changes "
+    "neither the verdict nor its reasons. A pass is not predicted with "
+    "certainty (the commit calls "
     "and the kernels chosen by default had not been replayed on a GPU); a fail "
     "shows that the bitwise prediction did not hold for the tested setup and "
     "does not by itself identify a cause (another kernel, the implementation, "
     "the instrumentation, determinism or the environment)."
 )
+
+# The headlines GPU_CONFIRMATION_2_REPORTING prescribes, as the judgement
+# writes them: the first line, then the second set's line for its outcome
+# (``primary``: the number of primary runs; ``reasons``: the reasons joined
+# by semicolons).
+GPU_CONFIRMATION_2_HEADLINES = {
+    "first": "GPU, confirmation set: fail (before the change of the attention; "
+    "unchanged).",
+    "pass": "GPU, second confirmation set (after the change): pass in the cached "
+    "form; in the {primary} fixed primary runs, every paired call of the cached "
+    "form was bit for bit equal, the tokens and the corrected nfe were equal; "
+    "the uncached form was not judged (its results beside).",
+    "fail": "GPU, second confirmation set (after the change): fail in the cached "
+    "form: {reasons}.",
+    "inconclusive": "GPU, second confirmation set (after the change): "
+    "inconclusive: {reasons}.",
+}
 
 # Development cases: never part of a fixed set, never reported as
 # validation. Used to check that the instrumentation runs end to end.

@@ -3083,31 +3083,17 @@ def _ending_key(end: str | None, setting: cases.Setting) -> str | None:
     return None
 
 
-def headline(verdict: str, reasons: Sequence[str]) -> str:
-    """The second set's line, limited to the cached form on the fixed runs,
-    after the first confirmation set's unchanged line."""
-    first = (
-        "GPU, confirmation set: fail (before the change of the attention; unchanged)."
-    )
+def headline(verdict: str, reasons: Sequence[str], primary: int) -> str:
+    """The headline ``GPU_CONFIRMATION_2_REPORTING`` prescribes for
+    ``verdict`` (``GPU_CONFIRMATION_2_HEADLINES``): the first confirmation
+    set's unchanged line, then the second set's, limited to the cached form
+    on the fixed runs (``primary``: their number)."""
+    texts = cases.GPU_CONFIRMATION_2_HEADLINES
     if verdict == "pass":
-        second = (
-            "GPU, second confirmation set (after the change): pass in the cached "
-            "form; in the fixed primary runs, every paired call of the cached form "
-            "was bit for bit equal, the tokens and the corrected nfe were equal; "
-            "the uncached form was not judged (its results beside)."
-        )
-    elif verdict == "fail":
-        second = (
-            "GPU, second confirmation set (after the change): fail in the cached "
-            "form: " + "; ".join(reasons) + "."
-        )
+        second = texts["pass"].format(primary=primary)
     else:
-        second = (
-            "GPU, second confirmation set (after the change): inconclusive: "
-            + "; ".join(reasons)
-            + "."
-        )
-    return f"{first} {second}"
+        second = texts[verdict].format(reasons="; ".join(reasons))
+    return f"{texts['first']} {second}"
 
 
 def judge_cached_bitwise(
@@ -3130,34 +3116,44 @@ def judge_cached_bitwise(
     }
     runs: dict[str, Any] = {}
     try:
-        return {
-            **base,
-            **_judge_cached_bitwise(comparison, record, case_set, runs, eos, mask),
-        }
+        if case_set is None:
+            name = comparison.get("set")
+            if not isinstance(name, str):
+                raise _Malformed(f"the comparison's set is {name!r}")
+            case_set = cases.case_set(name)
+        judged = _judge_cached_bitwise(comparison, record, case_set, runs, eos, mask)
     except Exception as error:  # the last resort the docstring states
         reasons = [f"malformed: the judgement raised {type(error).__name__}: {error}"]
+        primary = (
+            sum(cases.setting_of(run).primary for run in case_set.runs)
+            if case_set is not None
+            else 0
+        )
         return {
             **base,
             "verdict": "fail",
-            "headline": headline("fail", reasons),
+            "headline": headline("fail", reasons, primary),
             "reasons": reasons,
             "runs": runs,
         }
+    # Reported beside the verdict, built after it: a problem in what is
+    # reported never changes it.
+    return {
+        **base,
+        **judged,
+        "reported": _reported_beside(comparison, record, case_set),
+    }
 
 
 def _judge_cached_bitwise(
     comparison: Mapping[str, Any],
     record: Mapping[str, Any],
-    case_set: cases.CaseSet | None,
+    case_set: cases.CaseSet,
     runs: dict[str, Any],
     eos: int,
     mask: int,
 ) -> dict[str, Any]:
     name = comparison.get("set")
-    if case_set is None:
-        if not isinstance(name, str):
-            raise _Malformed(f"the comparison's set is {name!r}")
-        case_set = cases.case_set(name)
     problems: list[str] = []
     if record.get("set") != name:
         problems.append(f"the record is of {record.get('set')!r}, not {name!r}")
@@ -3175,11 +3171,24 @@ def _judge_cached_bitwise(
     if extra:
         problems.append(f"runs that are not the set's: {extra}")
     recorded_runs = record.get("runs")
-    recorded = {
-        r.get("name"): r
-        for r in (recorded_runs if isinstance(recorded_runs, list) else [])
-        if isinstance(r, Mapping)
-    }
+    recorded_list = recorded_runs if isinstance(recorded_runs, list) else []
+    if not isinstance(recorded_runs, list):
+        problems.append("the routine's record holds no list of runs")
+    record_names = [
+        r.get("name") if isinstance(r, Mapping) else None for r in recorded_list
+    ]
+    twice = sorted({str(n) for n in record_names if record_names.count(n) > 1})
+    if twice:
+        problems.append(f"the routine's record holds runs more than once: {twice}")
+    extra = sorted({str(n) for n in record_names if n not in settings})
+    if extra:
+        problems.append(
+            f"the routine's record holds runs that are not the set's: {extra}"
+        )
+    missing = [n for n in settings if n not in record_names]
+    if missing:
+        problems.append(f"the routine's record has missing runs: {missing}")
+    recorded = {r.get("name"): r for r in recorded_list if isinstance(r, Mapping)}
     for compared in raw:
         if not isinstance(compared, Mapping) or compared.get("name") not in settings:
             continue
@@ -3223,14 +3232,14 @@ def _judge_cached_bitwise(
     else:
         verdict = "pass"
         reasons = []
+    primary_runs = sum(setting.primary for setting in settings.values())
     return {
         "verdict": verdict,
-        "headline": headline(verdict, reasons),
+        "headline": headline(verdict, reasons, primary_runs),
         "reasons": reasons,
         "runs": runs,
         "coverage": {"routes": routes, "endings": endings},
         "out_of_scope": out,
-        "reported": _reported_beside(comparison, record, case_set),
     }
 
 
@@ -3239,65 +3248,103 @@ def _reported_beside(
     record: Mapping[str, Any],
     case_set: cases.CaseSet,
 ) -> dict[str, Any]:
-    """What the criterion reports beside its verdict, deciding nothing."""
-    compared = {
-        r.get("name"): r for r in comparison.get("runs", []) if isinstance(r, Mapping)
-    }
-    recorded = {
-        r.get("name"): r for r in record.get("runs", []) if isinstance(r, Mapping)
-    }
-    uncached = {}
-    nfe = {}
-    for run in case_set.runs:
-        forms = compared.get(run.name, {}).get("forms", {})
-        for form in FORMS_REPORTED:
-            behaviour = forms.get(form, {}).get("behaviour", {})
-            nfe.setdefault(run.name, {})[form] = behaviour.get("nfe_correspondence")
-        found = forms.get("uncached", {})
-        uncached[run.name] = {
-            "class": found.get("behaviour", {}).get("classification"),
-            "tokens_equal": found.get("behaviour", {}).get("tokens_equal"),
-            "max_abs_logit_difference": found.get("teacher_forced", {}).get(
-                "max_abs_logit_difference"
-            ),
-            "max_abs_confidence_difference": found.get("teacher_forced", {}).get(
-                "max_abs_confidence_difference"
-            ),
-        }
-    probe = case_set.probe
-    determinism = {
-        "run": probe,
-        "routine": recorded.get(probe, {}).get("determinism"),
-        "sampler": compared.get(probe, {}).get("determinism"),
-    }
-    determinism["repeated_bit_for_bit"] = all(
-        isinstance(side, Mapping) and side.get("bit_for_bit") is True
-        for side in (determinism["routine"], determinism["sampler"])
-    )
-    kernels: dict[str, dict[str, Any]] = {"routine": {}, "sampler": {}}
-    for run in case_set.runs:
-        sides = (
-            ("routine", recorded.get(run.name, {}).get("kernels")),
-            ("sampler", compared.get(run.name, {}).get("kernels")),
-        )
-        for side, found in sides:
-            routes = found.get("routes", {}) if isinstance(found, Mapping) else {}
-            for route, entry in routes.items():
-                kernels[side].setdefault(route, {"run": run.name, **entry})
-    return {
-        "uncached": uncached,
-        "corrected_nfe": nfe,
-        "two_sided_criterion": {
+    """What the criterion reports beside its verdict, deciding nothing. An
+    item that cannot be built from the records is reported as
+    ``{"unavailable": reason}``, on its own."""
+    items: dict[str, Callable[[], Any]] = {
+        "uncached": lambda: _reported_uncached(comparison, case_set),
+        "corrected_nfe": lambda: _reported_nfe(comparison, case_set),
+        "two_sided_criterion": lambda: {
             key: value
             for key, value in judge_set(comparison, binding=True).items()
             if key in ("verdict", "reasons")
         },
-        "secondary_runs": [
+        "secondary_runs": lambda: [
             run.name for run in case_set.runs if not cases.setting_of(run).primary
         ],
-        "determinism": determinism,
-        "kernels": kernels,
+        "determinism": lambda: _reported_determinism(comparison, record, case_set),
+        "kernels": lambda: _reported_kernels(comparison, record, case_set),
     }
+    reported: dict[str, Any] = {}
+    for item, build in items.items():
+        try:
+            reported[item] = build()
+        except Exception as error:  # reported, never deciding
+            reported[item] = {"unavailable": f"{type(error).__name__}: {error}"}
+    return reported
+
+
+def _by_name(container: Mapping[str, Any]) -> dict[Any, Any]:
+    return {run["name"]: run for run in container["runs"]}
+
+
+def _reported_uncached(
+    comparison: Mapping[str, Any], case_set: cases.CaseSet
+) -> dict[str, Any]:
+    compared = _by_name(comparison)
+    uncached = {}
+    for run in case_set.runs:
+        found = compared[run.name]["forms"]["uncached"]
+        behaviour, forced = found["behaviour"], found["teacher_forced"]
+        uncached[run.name] = {
+            "class": behaviour["classification"],
+            "tokens_equal": behaviour["tokens_equal"],
+            "max_abs_logit_difference": forced["max_abs_logit_difference"],
+            "max_abs_confidence_difference": forced["max_abs_confidence_difference"],
+        }
+    return uncached
+
+
+def _reported_nfe(
+    comparison: Mapping[str, Any], case_set: cases.CaseSet
+) -> dict[str, Any]:
+    compared = _by_name(comparison)
+    return {
+        run.name: {
+            form: compared[run.name]["forms"][form]["behaviour"]["nfe_correspondence"]
+            for form in FORMS_REPORTED
+        }
+        for run in case_set.runs
+    }
+
+
+def _reported_determinism(
+    comparison: Mapping[str, Any],
+    record: Mapping[str, Any],
+    case_set: cases.CaseSet,
+) -> dict[str, Any]:
+    probe = case_set.probe
+    if probe is None:
+        return {"run": None}
+    routine = _by_name(record)[probe].get("determinism")
+    sampler = _by_name(comparison)[probe].get("determinism")
+    return {
+        "run": probe,
+        "routine": routine,
+        "sampler": sampler,
+        "repeated_bit_for_bit": all(
+            isinstance(side, Mapping) and side.get("bit_for_bit") is True
+            for side in (routine, sampler)
+        ),
+    }
+
+
+def _reported_kernels(
+    comparison: Mapping[str, Any],
+    record: Mapping[str, Any],
+    case_set: cases.CaseSet,
+) -> dict[str, dict[str, Any]]:
+    """The first call of each route, on each side, in the set's order."""
+    sides = {"routine": _by_name(record), "sampler": _by_name(comparison)}
+    kernels: dict[str, dict[str, Any]] = {side: {} for side in sides}
+    for run in case_set.runs:
+        for side, runs in sides.items():
+            found = runs[run.name].get("kernels")
+            if found is None:
+                continue
+            for route, entry in found["routes"].items():
+                kernels[side].setdefault(route, {"run": run.name, **entry})
+    return kernels
 
 
 def main() -> None:
