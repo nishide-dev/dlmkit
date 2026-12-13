@@ -1,0 +1,220 @@
+{
+ "rule": {
+  "t_min": 0.001,
+  "time_scale": 0.999,
+  "num_replicates": 2,
+  "pilot_rows": 64,
+  "pilot_num_time_samples": 1,
+  "menu": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32,
+   64,
+   128
+  ],
+  "sizing_target": 0.0035,
+  "cap_seconds_per_hour": 3600,
+  "cap_datasets": 7,
+  "gate": 0.005,
+  "consistent": 0.02,
+  "inconclusive": 0.05,
+  "tolerance": 1e-09,
+  "seed_constant": 20261213,
+  "registered_seed_offset": 100
+ },
+ "targets": {
+  "registered": {
+   "source": "Arriola et al., Block Diffusion (ICLR 2025), arXiv:2503.09573v3, Table 5: zero-shot validation perplexities of models trained for 524B tokens on OWT, row MDLM",
+   "perplexity": {
+    "ptb": 90.96,
+    "wikitext": 33.22,
+    "lm1b": 64.94,
+    "lambada": 48.29,
+    "ag_news": 62.78,
+    "pubmed": 43.13,
+    "arxiv": 37.89
+   }
+  },
+  "descriptive": {
+   "source": "Sahoo et al., Simple and Effective Masked Diffusion Language Models (NeurIPS 2024), arXiv:2406.07524v2, Table 3: zero-shot perplexities of models trained for 524B tokens on OWT, row MDLM (Ours); shown with its distance, without a category",
+   "perplexity": {
+    "ptb": 95.26,
+    "wikitext": 32.83,
+    "lm1b": 67.01,
+    "lambada": 47.52,
+    "ag_news": 61.15,
+    "pubmed": 41.89,
+    "arxiv": 37.37
+   }
+  }
+ },
+ "config_sha256": "b72b82bdef4f96e810ca143707acc54c98229c40d1f5badb642de6a129ceac65",
+ "pilot_sha256": "310f492c3f156f0ec0864476d67b02a0812bd2f4879d9fca8e375adab4867650",
+ "code_digest": "e94b6e15e6265dd35696c9be770cf66cc1a0dd0f60236dd15ef560d3a7e111e2",
+ "enable_ptb": false,
+ "batch_size": 32,
+ "precision": "bf16",
+ "generator_device": "cuda",
+ "checkpoint": {
+  "name": "mdlm-owt",
+  "repository": "kuleshov-group/mdlm-owt",
+  "revision": "d0958fa851335ece6c15260ce0025f030673c0fb",
+  "file": "model.safetensors",
+  "model_sha256": "47149e73f7552f39ea9776dbe74d925d25237bcf2ed2e2ec03cdff9d51c82aa4"
+ },
+ "rows": {
+  "variant": "bd3lms",
+  "descriptive_variant": "mdlm",
+  "sequence_length": 1024,
+  "eos_token_id": 50256,
+  "tokenizer": "openai-community/gpt2",
+  "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e"
+ },
+ "datasets": {
+  "ptb": {
+   "status": "not evaluated",
+   "reason": "not enabled (read only with --enable-ptb)"
+  },
+  "wikitext": {
+   "status": "registered",
+   "seed": 20261314,
+   "num_replicates": 2,
+   "rows": 231,
+   "rows_sha256": "fe572cc2f118c0fbd905addaa12bb09608a39b9e97e7e2862683171f1b2dd254",
+   "target_mask_sha256": "8ef008541cee3c861091865f0242c449cfe24cf08fade87d3a6fcf17bdac8413",
+   "counts": {
+    "documents": 3760,
+    "stream_tokens": 236152,
+    "dropped_tokens": 70,
+    "rows": 231
+   },
+   "scored_tokens": 236313,
+   "scored_tokens_per_row_sha256": "5a39be9415d66604ae936a3590d994f4f89f5d44bf0cb4e47dfe98551dbde0fd",
+   "sigma2": 2.8469476087507384,
+   "k_cap": 64,
+   "k_cap_reason": null,
+   "num_time_samples": 64,
+   "reason": "the sizing target is not reached within the cap",
+   "predicted_relative_standard_error": 0.009822301809244243,
+   "expected_no_verdict": true
+  },
+  "lm1b": {
+   "status": "registered",
+   "seed": 20261315,
+   "num_replicates": 2,
+   "rows": 8444,
+   "rows_sha256": "ead5b72eeebe7136c42d011d200daa7b65fba5fcf45c549f38625be8dd007d4c",
+   "target_mask_sha256": "7e21820bbbca2f0c08381059236806d99e07e0f27e168021b8485595f4c4dd50",
+   "counts": {
+    "documents": 306688,
+    "stream_tokens": 8630412,
+    "dropped_tokens": 644,
+    "rows": 8444
+   },
+   "scored_tokens": 8638212,
+   "scored_tokens_per_row_sha256": "2dd673839da4cda93e5eaed4802f4b04ed90ee0e189530d982356473b0de5c6e",
+   "sigma2": 3.7384754555093194,
+   "k_cap": 1,
+   "k_cap_reason": null,
+   "num_time_samples": 1,
+   "reason": "the sizing target is not reached within the cap",
+   "predicted_relative_standard_error": 0.014893359353071204,
+   "expected_no_verdict": true
+  },
+  "lambada": {
+   "status": "registered",
+   "seed": 20261316,
+   "num_replicates": 2,
+   "rows": 414,
+   "rows_sha256": "4d087588a7a3d47c73b5db17719ea5b8943b25a455573d742bf6b562e2731b4a",
+   "target_mask_sha256": "d56e2ed39952d374234811155747a2cd7ba3d87c7c9c424b010a82c8b9f1a52a",
+   "counts": {
+    "documents": 5153,
+    "stream_tokens": 423590,
+    "dropped_tokens": 482,
+    "rows": 414
+   },
+   "scored_tokens": 423522,
+   "scored_tokens_per_row_sha256": "396aff2f067c0b3e082c42d409e5f617903a585cdbd5a2bfabc3fc9d97f847a2",
+   "sigma2": 2.4171751270899517,
+   "k_cap": 32,
+   "k_cap_reason": null,
+   "num_time_samples": 32,
+   "reason": "the sizing target is not reached within the cap",
+   "predicted_relative_standard_error": 0.00956089200301699,
+   "expected_no_verdict": true
+  },
+  "ag_news": {
+   "status": "registered",
+   "seed": 20261317,
+   "num_replicates": 2,
+   "rows": 384,
+   "rows_sha256": "cfe18f49a6876d3b23a5510fb679f88901fd81762fe330781ea8e4b112fb4c2d",
+   "target_mask_sha256": "347b2e58f783d7284dd6a03cf5e779aa5963292946a691a064d21d0cdb112a83",
+   "counts": {
+    "documents": 7600,
+    "stream_tokens": 392508,
+    "dropped_tokens": 60,
+    "rows": 384
+   },
+   "scored_tokens": 392832,
+   "scored_tokens_per_row_sha256": "ce8fe36a6bcbf2514f5b4a7b479215b6b6bc806a5e75f9c360fdc6c9ee6733f2",
+   "sigma2": 4.306873695740388,
+   "k_cap": 32,
+   "k_cap_reason": null,
+   "num_time_samples": 32,
+   "reason": "the sizing target is not reached within the cap",
+   "predicted_relative_standard_error": 0.013251345593344907,
+   "expected_no_verdict": true
+  },
+  "pubmed": {
+   "status": "registered",
+   "seed": 20261318,
+   "num_replicates": 2,
+   "rows": 26182,
+   "rows_sha256": "18aa60f20bad54a0200dbc147a415328b796af1e09ab1477ac85c1732771e6b1",
+   "target_mask_sha256": "36ee346b42f1ade709c35c4ac6999796390a990e72aa38cb56f2c960038179b0",
+   "counts": {
+    "documents": 6633,
+    "stream_tokens": 26758085,
+    "dropped_tokens": 81,
+    "rows": 26182
+   },
+   "scored_tokens": 26784186,
+   "scored_tokens_per_row_sha256": "37393818cd82b9657369b8436a4eca6b8e1a99d9c200333894ed6c51cec9acdf",
+   "sigma2": 3.2313094671012275,
+   "k_cap": 1,
+   "k_cap_reason": null,
+   "num_time_samples": 1,
+   "reason": "the sizing target is not reached within the cap",
+   "predicted_relative_standard_error": 0.007863345917345627,
+   "expected_no_verdict": true
+  },
+  "arxiv": {
+   "status": "registered",
+   "seed": 20261319,
+   "num_replicates": 2,
+   "rows": 52203,
+   "rows_sha256": "22bade8e9fb2594d551eeee3a239ea44c284eff9be4871adb13138034c8411cb",
+   "target_mask_sha256": "073256987550d1d75569bdf02fbc165ec7c39ee8f0e5f255261097fda4e43951",
+   "counts": {
+    "documents": 6436,
+    "stream_tokens": 53352284,
+    "dropped_tokens": 818,
+    "rows": 52203
+   },
+   "scored_tokens": 53403669,
+   "scored_tokens_per_row_sha256": "fb8a706b1e459175118c1e589d84f31511a2a3b386c752824c47a30ef77eda4d",
+   "sigma2": 4.624834781286634,
+   "k_cap": 1,
+   "k_cap_reason": null,
+   "num_time_samples": 1,
+   "reason": "the sizing target is not reached within the cap",
+   "predicted_relative_standard_error": 0.006662234181430535,
+   "expected_no_verdict": true
+  }
+ }
+}
