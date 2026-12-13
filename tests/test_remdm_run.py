@@ -995,3 +995,66 @@ def test_a_pilot_record_with_another_checkpoint_is_refused(
     _git(root, "commit", "-q", "-am", "another checkpoint")
     with pytest.raises(ValueError, match=r"checkpoint.*not the configured"):
         run.check_registration(root)
+
+
+@needs_git
+def test_a_setup_failure_counts_a_chunk_with_unverified_tokens_as_still_to_draw(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    # A chunk is done exactly when resumption would skip it: a readable
+    # record and a tokens file that matches it.
+    root = _repository(run, tmp_path)
+    _run(run, root)
+    _tokens_path(root, "remdm", 2).unlink()
+
+    def setup(registration: dict[str, Any]) -> Any:
+        raise OSError("no checkpoint")
+
+    with pytest.raises(OSError):
+        run.run_all(root, setup=setup)
+    directory = root / "outputs" / "remdm" / "run"
+    invocation = json.loads((directory / "invocation-2.json").read_text())
+    assert invocation["raised"] == {"remdm": "OSError"}
+    failure = json.loads((directory / "remdm" / "failure-1.json").read_text())
+    assert failure["error"] == "OSError" and failure["setup"] is True
+    assert not (directory / "mdlm" / "failure-1.json").exists()
+    judged = run.judge_all(root, finalize_with_failures=True)
+    assert judged["runs"]["remdm"]["status"] == "failed"
+    assert judged["runs"]["remdm"]["errors"] == ["OSError"]
+    assert judged["runs"]["mdlm"]["status"] == "completed"
+
+
+@needs_git
+def test_a_failed_warm_up_fails_only_its_own_run(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    # The warm-up is per run: the other run's pilot is timed and recorded.
+    root = _repository(run, tmp_path, register=False)
+    config = json.loads((root / run.CONFIG_PATH).read_text())
+    calls = {"n": 0}
+
+    class FailingSecondWarmUp:
+        def __init__(self) -> None:
+            self.inner: Any = _tiny()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.inner, name)
+
+        def predict(self, state: Any) -> Any:
+            calls["n"] += 1
+            # MDLM: 9 warm-up calls and 2 chunks of 9; the next is ReMDM's.
+            if calls["n"] == 9 + 2 * 9 + 1:
+                raise RuntimeError("out of memory")
+            return self.inner.predict(state)
+
+    runs = run.pilot_runs(
+        FailingSecondWarmUp(), _scorer(), config=config, device=CPU, clock=_Clock()
+    )
+    assert runs["mdlm"]["status"] == "completed"
+    assert runs["remdm"]["status"] == "failed"
+    assert runs["remdm"]["error"] == "RuntimeError"
+    registration = run.finish_pilot(
+        root, runs, checkpoint=config["checkpoint"], environment={}
+    )
+    assert registration["runs"]["mdlm"]["status"] == "registered"
+    assert registration["runs"]["remdm"]["status"] == "failed"

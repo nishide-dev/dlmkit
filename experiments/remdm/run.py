@@ -363,6 +363,23 @@ def pin_record(pin: Any) -> dict[str, Any]:
     }
 
 
+def chunk_state(directory: Path, index: int, registration: Any) -> str:
+    """Whether chunk ``index`` of the run in ``directory`` is ``"done"``
+    (a readable record whose tokens file matches it), has no record
+    (``"missing"``), an unreadable one (``"unreadable"``), or a readable one
+    whose tokens file is missing or does not match (``"unverified"``). Only a
+    done chunk is skipped by ``run``; every other is still to draw."""
+    path = directory / f"chunk-{index}.json"
+    if not path.exists():
+        return "missing"
+    record = read_record(path)
+    if record is None:
+        return "unreadable"
+    if chunk_tokens_mismatches(directory, index, record, registration):
+        return "unverified"
+    return "done"
+
+
 def score_chunk(
     scorer: Any, tokens: torch.Tensor, scoring: Mapping[str, Any]
 ) -> dict[str, list[Any]]:
@@ -703,16 +720,13 @@ def run_one(
         seed = int(entry["seed"])
         for index, size in enumerate(entry["chunk_sizes"]):
             path = directory / f"chunk-{index}.json"
-            if path.exists():
-                record = read_record(path)
-                if record is None:
-                    kind, note = "unreadable", "unreadable_chunks_moved"
-                elif chunk_tokens_mismatches(directory, index, record, registration):
-                    # A record whose tokens are missing or do not match is
-                    # set aside and the chunk drawn again from its seed.
-                    kind, note = "unverified", "unverified_chunks_moved"
-                else:
-                    continue
+            state = chunk_state(directory, index, registration)
+            if state == "done":
+                continue
+            if state != "missing":
+                # An unreadable record, or one whose tokens are missing or do
+                # not match, is set aside and the chunk drawn again.
+                kind, note = state, f"{state}_chunks_moved"
                 number = next_number(directory, f"chunk-{index}.{kind}-")
                 aside = directory / f"chunk-{index}.{kind}-{number}.json"
                 path.rename(aside)
@@ -776,8 +790,9 @@ def run_one(
 
 
 def _prevented(out: Path, registration: Mapping[str, Any]) -> list[str]:
-    """The registered runs with a chunk that has no readable record: those
-    a failed setup kept from running."""
+    """The registered runs with a chunk still to draw (one that ``run``
+    would not skip, by ``chunk_state``): those a failed setup kept from
+    running."""
     found = []
     for run in rule.RUNS:
         entry = registration["runs"][run]
@@ -785,7 +800,7 @@ def _prevented(out: Path, registration: Mapping[str, Any]) -> list[str]:
             continue
         directory = out / "run" / run
         if any(
-            read_record(directory / f"chunk-{index}.json") is None
+            chunk_state(directory, index, registration) != "done"
             for index in range(len(entry["chunk_sizes"]))
         ):
             found.append(run)
