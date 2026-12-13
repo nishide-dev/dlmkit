@@ -3184,8 +3184,11 @@ def judge_cached_bitwise(
     recomputed from both; a stored verdict is never read. ``case_set``
     defaults to the comparison's set. As a last resort, an error raised by
     the judgement itself gives ``fail``, naming it. On both paths the verdict
-    is complete before anything is reported beside it, and nothing raised
-    while reporting reaches it (``_safe_report``)."""
+    is complete before anything is reported beside it, and no ``Exception``
+    raised while building the report reaches it (``_safe_report``): a
+    failure in one item makes that item unavailable, a failure of the report
+    as a whole makes it a single unavailable marker. Other exceptions
+    (``KeyboardInterrupt``, ``SystemExit`` and the like) propagate."""
     base: dict[str, Any] = {
         "criterion": cases.GPU_CONFIRMATION_2_CRITERION,
         "reporting": cases.GPU_CONFIRMATION_2_REPORTING,
@@ -3221,8 +3224,9 @@ def judge_cached_bitwise(
 
 
 def _describe(error: BaseException) -> str:
-    """An exception's type and message, for a reason; never raises (a
-    message that cannot be formatted is said to be so)."""
+    """An exception's type and message, for a reason; an ``Exception``
+    raised while formatting them is not passed on (a message that cannot be
+    formatted is said to be so)."""
     try:
         kind = type(error).__name__
     except Exception:
@@ -3237,8 +3241,10 @@ def _describe(error: BaseException) -> str:
 def _safe_report(
     comparison: Any, record: Any, case_set: cases.CaseSet | None
 ) -> dict[str, Any]:
-    """What is reported beside the verdict (``_reported_beside``), or, if
-    building it fails in any way, a single unavailable marker."""
+    """What is reported beside the verdict (``_reported_beside``), in which
+    a failure in one item makes that item unavailable; or, if an
+    ``Exception`` is raised while building the report as a whole, a single
+    unavailable marker."""
     try:
         if case_set is None:
             return {"state": "unavailable", "reason": "the set is not known"}
@@ -3402,7 +3408,8 @@ def _reported_beside(
     cannot be looked up by name (``_Runs``) are set aside and the others
     kept. The list of secondary runs, and the maps of runs, sides and routes,
     carry no state. Built after the verdict by ``_safe_report``, which turns
-    any failure into a single unavailable marker."""
+    an ``Exception`` raised while building it as a whole into a single
+    unavailable marker."""
     return {
         "uncached": _guarded(lambda: _reported_uncached(comparison, case_set)),
         "corrected_nfe": _guarded(lambda: _reported_nfe(comparison, case_set)),
@@ -3633,7 +3640,7 @@ def _reported_cross_check(
     stored): each pair as ``equal``, ``differs`` or ``unavailable`` (with
     the reason), every pair known to differ, and the counts. Negative if any
     pair is known to differ, else unavailable if any pair or any run cannot
-    be read, else positive."""
+    be read or no pair was read at all, else positive."""
     compared = _Runs(comparison, "comparison")
     pairs: list[dict[str, Any]] = []
     # Runs set aside for a name that cannot be used are listed too.
@@ -3710,6 +3717,10 @@ def _reported_cross_check(
             f"{counts['unavailable']} pairs and {len(runs_unread)} runs could not "
             "be read"
         )
+    elif not pairs:
+        # A positive needs at least one pair read and equal.
+        result["state"] = "unavailable"
+        result["reason"] = "no paired call to compare"
     else:
         result["state"] = "positive"
     return result
