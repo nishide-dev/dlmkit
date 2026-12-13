@@ -796,6 +796,8 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "limited to that run and that process",
         "never a condition of the verdict",
         "GPU_CONFIRMATION_CRITERION",
+        "the teacher-forced logits of the same routine call",
+        "does not remove the dependence on that tooling",
     ):
         assert phrase in reporting, phrase
     assert (
@@ -1058,3 +1060,49 @@ def test_the_routines_record_must_hold_exactly_the_sets_runs(
         r.startswith("malformed: the routine's record") and reason in r
         for r in judged["reasons"]
     ), judged["reasons"]
+
+
+# --- the cross-check with the teacher-forced logits ---------------------------
+
+
+def test_the_cross_check_reports_equal_hashes(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    judged, _, _ = small_set(produced)
+    found = judged["reported"]["teacher_forced_cross_check"]
+    pairs = sum(r["pairs"] for r in judged["runs"].values())
+    assert found["pairs"] == found["equal"] == pairs > 0
+    assert found["first_difference"] is None
+
+
+def test_a_differing_cross_check_is_reported_and_decides_nothing(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        per_call = comparison["runs"][1]["forms"]["cached"]["teacher_forced"]
+        per_call["per_call"][2]["dlmkit_sha256"] = "0" * 64
+
+    judged, _, _ = small_set(produced, edit=edit)
+    reference_judged, _, _ = small_set(produced)
+    assert judged["verdict"] == "pass"
+    for key in ("verdict", "reasons", "runs", "coverage", "headline"):
+        assert judged[key] == reference_judged[key], key
+    found = judged["reported"]["teacher_forced_cross_check"]
+    assert found["equal"] == found["pairs"] - 1
+    assert found["first_difference"] == {
+        "run": "small-bitwise_eos_reveal-9",
+        "dlmkit_call": 2,
+        "publisher_call": 2,
+    }
+
+
+def test_a_missing_teacher_forced_entry_makes_the_cross_check_unavailable(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["forms"]["cached"]["teacher_forced"]["per_call"].pop()
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "pass"
+    found = judged["reported"]["teacher_forced_cross_check"]
+    assert set(found) == {"unavailable"} and found["unavailable"]
