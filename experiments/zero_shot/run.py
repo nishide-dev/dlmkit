@@ -32,8 +32,10 @@ per-replicate estimates, and appends a numbered invocation record. A
 dataset that raises gets a numbered failure record and may be evaluated
 again by a later ``run`` with the same seeds; non-finite values are results,
 not failures. ``judge`` is the single finalising step: it checks every
-stored record against the registration, recomputes every value and status,
-and writes the judgement once; afterwards ``run`` refuses to evaluate and
+result and failure record against the registration (invocation records
+are the account of the run and are not checked; unreadable files are set
+aside and noted), recomputes the estimates and statuses, and writes the
+judgement once; afterwards ``run`` refuses to evaluate and
 ``judge`` only verifies. It refuses while a registered dataset was never
 attempted. If any dataset would be judged failed (in the pilot or in the
 registered run) or none would be evaluated, it lists them and writes
@@ -791,7 +793,9 @@ def _raised(out: Path, registration_sha256: str) -> set[str]:
 
 
 def judge_all(root: Path, *, finalize_with_failures: bool = False) -> dict[str, Any]:
-    """Judge from the stored records, checked against the registration.
+    """Judge from the stored result and failure records, each checked
+    against the registration (invocation records only show which datasets
+    were attempted and raised).
 
     With a stored judgement, only verify it. Otherwise refuse while a
     registered dataset was never attempted (neither a result nor a failure

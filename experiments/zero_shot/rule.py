@@ -1,10 +1,12 @@
 """The comparison rule of the zero-shot suite as pure functions
 (``docs/concepts/evaluation/benchmarks.md``, "The comparison rule").
 
-Every value is recomputed from the per-row, per-replicate estimates; a
-stored status is never read, and stored evidence is used only after it is
-checked against the registration. The constants are those of config.json
-(``rule`` and ``targets``).
+The estimate, its standard error, the degrees of freedom, the distance and
+the status are recomputed from the per-row, per-replicate estimates and the
+registration; a stored status is never read, and a stored result is used
+only after it is checked against the registration. The error classes and
+notes reported are diagnostics, as recorded. The constants are those of
+config.json (``rule`` and ``targets``).
 """
 
 import hashlib
@@ -409,7 +411,8 @@ def judge(
     Every stored result and failure record is checked against the
     registration first; evidence that does not match makes the dataset
     failed, never a verdict. A registered dataset without a valid result is
-    failed, with the error classes of its failure records.
+    failed, with the error classes of its failure records as recorded
+    (diagnostics, not checked further).
 
     Raises:
         ValueError: If there is evidence for a dataset that is not
