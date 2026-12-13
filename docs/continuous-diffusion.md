@@ -87,7 +87,7 @@ The two schedules:
 The marginal (M) fixes the law of `x_t` at each time, not the joint law of the states at two times. `GaussianDiffusion.corrupt` draws one time per row or position from (M), so it implements the marginals only, and no joint. Two joints with these marginals appear in this document:
 
 - **The Markov coupling** (this section and section 3.3): `x_t` is drawn from `x_s` with fresh noise by the transition (T) below, so that `Cov(x_s, x_t | x_0) = α_{t|s} σ(s)²` (derived). The posterior (P) and `GaussianAncestralSampler` (section 7.1) use it.
-- **The shared-noise path** (section 4.1): one `ε` for all times, `x_t = α(t) x_0 + σ(t) ε`, a differentiable path with `Cov(x_s, x_t | x_0) = σ(s) σ(t)` (derived). The velocity (V), the probability-flow ODE (section 4.2), the velocity weighting (section 5.2) and ELF's straight path (section 8.2) use it. `GaussianODESampler` integrates the ODE, whose solution has the marginals (M); it does not use either joint.
+- **The shared-noise path** (section 4.1): one `ε` for all times, `x_t = α(t) x_0 + σ(t) ε`, a differentiable path with `Cov(x_s, x_t | x_0) = σ(s) σ(t)` (derived). The velocity (V), the probability-flow ODE (section 4.2), the velocity weighting (section 5.2) and ELF's straight path (section 8.2) use it. `GaussianODESampler` integrates the probability-flow ODE (section 4.2), which preserves the population marginals `p_t(x_t) = ∫ q(x_t | x_0) p_data(x_0) dx_0`, the data-averaged form of (M); in general its trajectories are draws from neither joint (an exception: for data concentrated on one point, the ODE's trajectories are exactly the shared-noise path, derived).
 
 The two joints differ unless `α_{t|s} σ(s) = σ(t)`, which does not hold for `0 < s < t` on either schedule (derived; check 3 measures both covariances).
 
@@ -126,7 +126,7 @@ u = (σ' x_t − D x_0) / σ,                x_0 = (σ' x_t − σ u) / D,      
 
 ### 4.2 The probability-flow ODE
 
-With `x_0` replaced by `E[x_0 | x_t]` (the conditional velocity of the shared-noise path averaged over the `x_0` compatible with `x_t`), (V) is the velocity of the probability-flow ODE of the forward process (derived): Song's equation (13), `dx = [f x − ½ g² ∇log p_t(x)] dt`, with `f` and `g²` of section 2.1 and the score from Tweedie's formula, `∇log p_t(x) = (α E[x_0 | x_t = x] − x)/σ²`, simplifies to `(σ' x − D E[x_0 | x_t = x])/σ`. The same field is the marginal velocity of conditional flow matching on the Gaussian path (FM equations (9), (15), in this library's time). This form does not divide by `α`, so it holds at `t = 1` on both schedules, where `f = α'/α` is singular. The ODE's solution started from the law of `x_1` has the marginals (M) at every time (the property that defines the probability-flow ODE in Song, around equation (13)); it does not reproduce either joint of section 3.2.
+With `x_0` replaced by `E[x_0 | x_t]` (the conditional velocity of the shared-noise path averaged over the `x_0` compatible with `x_t`), (V) is the velocity of the probability-flow ODE of the forward process (derived): Song's equation (13), `dx = [f x − ½ g² ∇log p_t(x)] dt`, with `f` and `g²` of section 2.1 and the score from Tweedie's formula, `∇log p_t(x) = (α E[x_0 | x_t = x] − x)/σ²`, simplifies to `(σ' x − D E[x_0 | x_t = x])/σ`. The same field is the marginal velocity of conditional flow matching on the Gaussian path (FM equations (9), (15), in this library's time). This form does not divide by `α`, so it holds at `t = 1` on both schedules, where `f = α'/α` is singular. Started from the law of `x_1`, the ODE's solution has the population marginal `p_t` (the data average of (M)) at every time, the property that defines the probability-flow ODE in Song, around equation (13). In general its trajectories are draws from neither joint of section 3.2. The exception is data concentrated on one point `x_0 = c`: then `E[x_0 | x_t] = c`, and `α(t) c + σ(t) ε` solves `dx/dt = (σ' x − D c)/σ` (derived from (V)), so each trajectory is the shared-noise path of its own `ε`.
 
 ## 5. The loss of Gaussian embedding diffusion
 
@@ -142,7 +142,7 @@ weighting="velocity":  loss = (1/N) Σ_b (D(t_b)/σ(t_b))² Σ_{valid l} (1/D) �
 where `sg` stops the gradient (the target is detached) and `p(w | x)` is the rounding distribution of section 6.1. The squared error is the **mean over the `D` coordinates**, not the sum. Both formulas, the mean over coordinates and the per-row weight, agree with the code on a stand-in model (check 6).
 
 - The mean over `D` makes the squared error `1/D` of the `‖·‖²` of the papers (Diffusion-LM section 4.2, VDM equation (15), FM equation (9)), and so sets the relative weight of `rounding_weight` against it: with the sum over coordinates, the same `rounding_weight` would weigh the rounding term `D` times less.
-- The target `x_0` is detached; `x_t` is not (`corrupt` receives the embeddings themselves). So no gradient flows through the target branch, and the squared error does not pull the embeddings toward the predictions; it still reaches the embeddings through `x_t`, the denoiser's input (check 6 measures a nonzero gradient of the squared error alone on the embedding table). The rounding term reaches them through the prediction and through the logits `−‖x̂_0 − e_v‖²/2`. The reason in the code for the detached target: a target that carries gradient lets the squared error pull every embedding toward the predictions, and so toward each other, which collapses the embeddings without the rounding loss. Diffusion-LM lets the target carry gradient (section 6.3).
+- The target `x_0` is detached; `x_t` is not (`corrupt` receives the embeddings themselves). So no gradient of the squared error flows through the target branch, which would otherwise pull each embedding met in the batch toward its own prediction; the squared error still reaches the embeddings through `x_t`, the denoiser's input. Check 6 shows both: the squared error's gradient on the embedding table equals the one computed with the target replaced by a constant copy, and differs from the one with a target that carries gradient. The rounding term reaches the embeddings through the prediction and through the logits `−‖x̂_0 − e_v‖²/2`. The code's comment gives the motivation for detaching: with a target that carries gradient, the squared error can move the embeddings toward the predictions and toward each other, and without the rounding loss it collapsed the embeddings (an observation recorded in the code, not derived or checked here). Diffusion-LM lets the target carry gradient (section 6.3).
 - The rounding term is computed on the prediction `x̂_0`, at every drawn time.
 - A target mask (a clean context) is refused.
 
@@ -539,15 +539,44 @@ for weighting in ("x0", "velocity"):
     print(f"GaussianX0Objective ({weighting}) vs the formula: relative {gap:.1e}")
     assert gap < 1e-5
 
-# The target is detached, x_t is not: without the rounding term the squared
-# error alone still has a gradient on the embedding table, through x_t.
-model = AffineStandIn(schedule)
+
+# The target is detached and x_t is not: the gradient of the squared error
+# alone (no rounding term) on the embedding table equals the gradient with the
+# target replaced by a constant copy, which flows through x_t only, and differs
+# from the gradient with a target that carries gradient. The by-hand losses
+# repeat the objective's draws (the times, then the noise) from the same seed.
+def embedding_grad(loss_of):
+    model = AffineStandIn(schedule)
+    model.zero_grad()
+    loss_of(model).backward()
+    return model.representation.embedding.weight.grad.clone()
+
+
+def by_hand(detach):
+    def loss_of(model):
+        draws = torch.Generator().manual_seed(1)
+        x0 = model.representation.encode(ids)
+        t = objective.time_sampler.sample(4, device=x0.device, generator=draws)
+        xt = model.process.corrupt(x0, t, generator=draws).state.x
+        target = x0.detach() if detach else x0
+        return ((0.5 * xt + 0.1 - target) ** 2).mean()
+
+    return loss_of
+
+
 objective = GaussianX0Objective(rounding_weight=0.0)
-loss = objective(model, ids, generator=torch.Generator().manual_seed(1)).loss
-loss.backward()
-grad = model.representation.embedding.weight.grad
-print(f"squared error alone: gradient norm on the embeddings {grad.norm().item():.3f}")
-assert grad.norm().item() > 0
+g_objective = embedding_grad(
+    lambda m: objective(m, ids, generator=torch.Generator().manual_seed(1)).loss
+)
+g_constant = embedding_grad(by_hand(detach=True))
+g_carrying = embedding_grad(by_hand(detach=False))
+gap_constant = (g_objective - g_constant).abs().max().item()
+gap_carrying = (g_objective - g_carrying).abs().max().item()
+print(
+    f"squared error's embedding gradient: vs constant target {gap_constant:.1e}, "
+    f"vs target with gradient {gap_carrying:.1e} (norm {g_objective.norm().item():.3f})"
+)
+assert gap_constant < 1e-6 and gap_carrying > 1e-3 and g_objective.norm().item() > 0
 
 # 7. The probability-flow ODE on one-dimensional data N(MU, S^2), with the exact
 # E[x_0 | x_t] as the prediction. The exact flow is x_t = alpha MU + r(t) z with
@@ -716,7 +745,7 @@ velocity vs finite differences: 3.0e-10; round trip: 4.4e-16
 weighted x0 error vs velocity error: 6.5e-15; closed forms: 1.8e-16
 GaussianX0Objective (x0) vs the formula: relative 8.0e-08
 GaussianX0Objective (velocity) vs the formula: relative 0.0e+00
-squared error alone: gradient norm on the embeddings 0.020
+squared error's embedding gradient: vs constant target 0.0e+00, vs target with gradient 4.7e-02 (norm 0.020)
 ODE, cosine: euler 8: 4.9e-02, euler 32: 2.5e-02, euler 128: 8.8e-03, heun 8: 1.9e-02, heun 32: 2.8e-03, heun 128: 1.9e-04
 ODE, linear c=1: euler 8: 1.2e-01, euler 32: 5.3e-02, euler 128: 1.5e-02, heun 8: 2.1e-02, heun 32: 1.4e-03, heun 128: 8.6e-05
 ODE sampler, linear c=2: ValueError (LinearGaussianSchedule: the sampler supports only schedules ...)
