@@ -304,11 +304,39 @@ def digest_of(value: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _arrays_of_scalars_on_one_line(text: str) -> str:
+    """Indented JSON ``text`` with each array that holds no string, array or
+    object (numbers, booleans and nulls only, or nothing) on one line. The
+    contents of strings are copied unchanged."""
+    out = []
+    i, inside_string = 0, False
+    while i < len(text):
+        char = text[i]
+        if inside_string:
+            if char == "\\":
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            inside_string = char != '"'
+        elif char == '"':
+            inside_string = True
+        elif char == "[":
+            end = i + 1
+            while end < len(text) and text[end] not in '[]{}"':
+                end += 1
+            if end < len(text) and text[end] == "]":
+                out.append(re.sub(r"\s+", "", text[i : end + 1]))
+                i = end + 1
+                continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
 def write_json(path: Path, record: Mapping[str, Any]) -> None:
     """A record as the repository keeps it: indented JSON with the innermost
-    lists of numbers on one line each, to keep the file short."""
-    text = json.dumps(record, indent=1)
-    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
+    arrays of numbers on one line each, to keep the file short."""
+    text = _arrays_of_scalars_on_one_line(json.dumps(record, indent=1))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n")
 

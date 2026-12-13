@@ -41,6 +41,7 @@ stored (``cached_bitwise_criterion``), recomputed from both records.
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -121,24 +122,39 @@ def test_the_stored_gpu_verdict_is_the_criterions_own_result() -> None:
     assert compare.judge_set(comparison) == stored
 
 
-def _as_written(text: str, directory: Path) -> str:
-    """``text`` as the records' writer stores it in a JSON string (it joins
-    the items of a bracketed list without quotes, even inside a string)."""
-    path = directory / "text.json"
-    compare.guard.write_json(path, {"text": text})
-    return json.loads(path.read_text())["text"]
+def _as_the_first_writer_stored_it(text: str) -> str:
+    """``text`` as the records' writer stored a JSON string up to and
+    including the second confirmation set's records: it put every bracketed
+    run of characters without quotes, brackets or braces on one line, inside
+    strings too (the writer now keeps strings unchanged)."""
+    written = json.dumps({"text": text}, indent=1)
+    written = re.sub(
+        r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), written
+    )
+    return json.loads(written)["text"]
 
 
-def test_the_records_writer_joins_a_bracketed_list_inside_a_string(
-    tmp_path: Path,
+def test_the_first_writer_joined_a_bracketed_list_inside_a_string() -> None:
+    assert (
+        _as_the_first_writer_stored_it("tensor [1, n, V]; ok") == "tensor [1,n,V]; ok"
+    )
+    assert _as_the_first_writer_stored_it('a ["b", c]') == 'a ["b", c]'
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted(REFERENCES.glob(f"{cases.NAME}.generation*.json")),
+    ids=lambda path: path.name,
+)
+def test_the_writer_gives_each_committed_record_byte_for_byte(
+    path: Path, tmp_path: Path
 ) -> None:
-    assert _as_written("tensor [1, n, V]; ok", tmp_path) == "tensor [1,n,V]; ok"
-    assert _as_written('a ["b", c]', tmp_path) == 'a ["b", c]'
+    out = tmp_path / path.name
+    compare.guard.write_json(out, json.loads(path.read_text()))
+    assert out.read_bytes() == path.read_bytes()
 
 
-def test_the_stored_second_confirmation_verdict_is_the_criterions_own_result(
-    tmp_path: Path,
-) -> None:
+def test_the_stored_second_confirmation_verdict_is_the_criterions_own_result() -> None:
     """The second confirmation set's stored verdict, reasons, per-run
     results, coverage, headline and report are what the criterion gives on
     the two records as committed; nothing is re-judged by hand."""
@@ -146,7 +162,7 @@ def test_the_stored_second_confirmation_verdict_is_the_criterions_own_result(
     stored = comparison["cached_bitwise_criterion"]
     criterion = cases.GPU_CONFIRMATION_2_CRITERION
     assert criterion is not None
-    assert stored["criterion"] == _as_written(criterion, tmp_path)
+    assert stored["criterion"] == _as_the_first_writer_stored_it(criterion)
     assert stored["reporting"] == cases.GPU_CONFIRMATION_2_REPORTING
     judged = compare.judge_cached_bitwise(comparison, record)
     assert judged["criterion"] == criterion
