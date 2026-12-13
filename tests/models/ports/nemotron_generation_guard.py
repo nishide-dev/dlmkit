@@ -68,13 +68,17 @@ def _assigned_names(node: ast.AST) -> list[str]:
 
 def _without(source: str, names: Sequence[str]) -> str:
     """The module's syntax tree with the values assigned to ``names``
-    blanked (comments and layout are not compared). Each of ``names`` must be
-    assigned exactly once, at module level, to a plain literal: ``None`` or
-    a string constant (implicitly concatenated strings, over several lines
-    in parentheses, parse to one)."""
+    blanked (comments and layout are not compared). Each of ``names`` that
+    the module assigns must be assigned exactly once, at module level, to a
+    plain literal: ``None`` or a string constant (implicitly concatenated
+    strings, over several lines in parentheses, parse to one). A name the
+    module does not assign (a pin added after this version of the module)
+    is left alone: the two trees then differ in that assignment."""
     tree = ast.parse(source)
     for name in names:
         assignments = [node for node in ast.walk(tree) if name in _assigned_names(node)]
+        if not assignments:
+            continue
         if len(assignments) != 1 or assignments[0] not in tree.body:
             raise Refused(f"{name} must be assigned exactly once, at module level")
         node = assignments[0]
@@ -157,6 +161,18 @@ def set_digest(name: str) -> str:
         "eos_token_id": cases.EOS_TOKEN_ID,
         "mask_token_id": cases.MASK_TOKEN_ID,
     }
+    if case_set.cached_bitwise:
+        # The second confirmation set's criterion and everything it fixes;
+        # the earlier sets' definitions are unchanged.
+        definition["cached_bitwise"] = {
+            "criterion": cases.GPU_CONFIRMATION_2_CRITERION,
+            "reporting": cases.GPU_CONFIRMATION_2_REPORTING,
+            "routes": cases.GPU_CONFIRMATION_2_ROUTES,
+            "endings": cases.GPU_CONFIRMATION_2_ENDINGS,
+            "probe": case_set.probe,
+            "diagnostics": case_set.diagnostics,
+            "after": cases.GPU_CONFIRMATION_2_AFTER,
+        }
     text = json.dumps(definition, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -230,6 +246,28 @@ def check_confirmation_order(
     missing = [str(path) for path in exploratory if not path.is_file()]
     if missing:
         raise Refused(f"the exploratory set has no records yet: {missing}")
+
+
+def check_second_confirmation(
+    name: str, pinned: str | None, criterion: str | None, root: Path = ROOT
+) -> None:
+    """A set judged by the second GPU confirmation criterion runs only with
+    that criterion set (as part of the cases file, ``check_pinned`` keeps it
+    as it was at the pin, so it was committed before the run) and at a pin
+    that has the port's change (``GPU_CONFIRMATION_2_AFTER``) among its
+    ancestors."""
+    if not cases.case_set(name).cached_bitwise or not cases.is_fixed(name):
+        return
+    if not criterion:
+        raise Refused("GPU_CONFIRMATION_2_CRITERION is not set")
+    if pinned is None:
+        raise Refused(f"the pinned commit of {name} is not set")
+    after = cases.GPU_CONFIRMATION_2_AFTER
+    if _git(root, "merge-base", "--is-ancestor", after, pinned).returncode != 0:
+        raise Refused(
+            f"the pin {pinned} of {name} does not have the port's change {after} "
+            "among its ancestors"
+        )
 
 
 def record_paths(directory: Path, name: str) -> tuple[Path, Path]:

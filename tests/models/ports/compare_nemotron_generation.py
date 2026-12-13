@@ -64,13 +64,25 @@ For each run of the set and each form of the sampler (``cached``:
   EOS, where the correspondence of the two routines does not hold);
 - the strict criterion, for the cached form (``strict``): the sampler's calls
   paired with the routine's by kind, tokens and cache length, every paired
-  logits tensor equal bit for bit. Whether it applies is the set's
+  logits tensor equal bit for bit (``bit_equal``: the same shape, dtype and
+  bit pattern; so +0.0 and -0.0 differ). Whether it applies is the set's
   (``strict_applies``: the CPU sets, in float32 with one thread); it is
-  reported apart from the class.
+  reported apart from the class. Each paired call keeps the SHA-256, dtype
+  and shape of the sampler's own logits and whether each side's are finite
+  (``paired_evidence``), and each form each side's ``nfe`` against its
+  observed calls (``counters``) and the sampler's calls as the routine's
+  record gives the routine's (``dlmkit_call_inputs``).
 - the GPU criterion, for a set that carries it (``judge_set``, written
   when the set's comparison is assembled): a judgement of every differing
   decision of every primary run and form, on top of the classes (which it
   does not change), and the set's verdict.
+- the second GPU confirmation criterion, for a set that carries it
+  (``judge_cached_bitwise``, written when the set's comparison is
+  assembled, from the comparison and the routine's record): ``pass``,
+  ``fail`` or ``inconclusive``, with what it reports beside the verdict;
+  for such a set, the determinism probe (``dlmkit_determinism``) and the
+  attention kernels of the first call of each route
+  (``dlmkit_kernels``, from a separate replay) are recorded too.
 
 Before loading the model, the script refuses to go on unless: the Python,
 torch and transformers versions are those pinned for this side
@@ -85,8 +97,10 @@ than ``gpu-confirmation``, the GPU criterion may differ), the library
 (``src/``) and the lock file are those of that commit, the record and any
 earlier comparison of the set carry the digest of the set's current
 definition (and the record the set's pin), and, for ``gpu-confirmation``, the
-exploratory set's records exist and ``GPU_CONFIRMATION_CRITERION`` is set. A
-development set runs on any commit. The output is one JSON file per set.
+exploratory set's records exist and ``GPU_CONFIRMATION_CRITERION`` is set,
+and, for ``gpu-confirmation-2``, ``GPU_CONFIRMATION_2_CRITERION`` is set and
+the pin has the port's change (``GPU_CONFIRMATION_2_AFTER``) among its
+ancestors. A development set runs on any commit. The output is one JSON file per set.
 """
 
 import argparse
@@ -95,7 +109,8 @@ import json
 import math
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -118,6 +133,23 @@ def sha256(tensor: Tensor) -> str:
     as the recording computes it."""
     data = tensor.detach().cpu().contiguous().view(torch.uint8).numpy().tobytes()
     return hashlib.sha256(data).hexdigest()
+
+
+# The integer type of each element width, to compare bit patterns.
+_BIT_TYPES = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
+
+
+def bit_equal(a: Tensor, b: Tensor) -> bool:
+    """Whether two tensors have the same shape, dtype and bit pattern: the
+    elements, read as integers of their width, are all equal. Not numerical
+    equality: ``+0.0`` and ``-0.0`` differ, and two NaN are equal only with
+    the same bits."""
+    if a.dtype != b.dtype or a.shape != b.shape:
+        return False
+    bits = _BIT_TYPES[a.element_size()]
+    return torch.equal(
+        a.detach().contiguous().view(bits), b.detach().contiguous().view(bits)
+    )
 
 
 # --- calls ---------------------------------------------------------------------
@@ -1793,7 +1825,9 @@ def _complete(comparison: Mapping[str, Any], runs: Sequence[Any]) -> list[str]:
     return defects
 
 
-def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
+def judge_set(
+    comparison: Mapping[str, Any], binding: bool | None = None
+) -> dict[str, Any]:
     """The criterion's verdict for a set's comparison: ``pass`` only if the
     record holds exactly the set's fixed runs in both forms, well formed
     where the judgement reads it, and every primary run (as the fixed cases
@@ -1804,14 +1838,19 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
     carry the criterion (a record without a verdict) is an unevaluable
     record reported as ``unevaluable`` rather than ``fail``. Everything else
     is reported beside the verdict, deciding nothing. As a last resort, an
-    error raised by the judgement itself gives ``fail``, naming it."""
+    error raised by the judgement itself gives ``fail``, naming it.
+
+    ``binding`` overrides whether the set carries the criterion (by default
+    its ``gpu_criterion``): the second confirmation set reports the
+    criterion's result beside its own verdict, as for a set that carries
+    it."""
     base: dict[str, Any] = {
         "criterion": cases.GPU_CONFIRMATION_CRITERION,
         "reporting": cases.GPU_CONFIRMATION_REPORTING,
     }
     runs: dict[str, dict[str, Any]] = {}
     try:
-        return {**base, **_judge_set(comparison, runs)}
+        return {**base, **_judge_set(comparison, runs, binding)}
     except Exception as error:  # the last resort the docstring states
         return {
             **base,
@@ -1827,7 +1866,9 @@ def judge_set(comparison: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _judge_set(
-    comparison: Mapping[str, Any], runs: dict[str, dict[str, Any]]
+    comparison: Mapping[str, Any],
+    runs: dict[str, dict[str, Any]],
+    binding: bool | None = None,
 ) -> dict[str, Any]:
     """``judge_set``'s work, filling ``runs`` as each run is judged (so that
     the last resort keeps what was judged before an error)."""
@@ -1843,7 +1884,8 @@ def _judge_set(
             "runs_total": None,
             "required_cases": None,
         }
-    binding = cases.case_set(name).gpu_criterion
+    if binding is None:
+        binding = cases.case_set(name).gpu_criterion
     problems: list[str] = []
     raw_runs = comparison.get("runs")
     if not isinstance(raw_runs, list):
@@ -1947,9 +1989,12 @@ def run_sampler(
     setting: cases.Setting,
     cached: bool,
     eos: int = cases.EOS_TOKEN_ID,
+    around: Callable[[Call], AbstractContextManager[Any]] | None = None,
 ) -> tuple[Any, list[Call], list[Tensor]]:
     """The sampler's run (with ``eos`` as the EOS and the padding) and its
-    calls, with the logits at each call's input positions."""
+    calls, with the logits at each call's input positions. ``around`` gives
+    a context entered around each model call (the call's kind, tokens and
+    start known beforehand)."""
     from dlmkit.samplers import NemotronDiffusionSampler
 
     class Observed(NemotronDiffusionSampler):
@@ -1980,7 +2025,6 @@ def run_sampler(
     def predict(state: Any, **options: Any) -> Any:
         cache = options.get("cache")
         before = _cache_length(cache)
-        prediction = original(state, **options)
         tokens = tuple(state.x[0].tolist())
         end = len(tokens)
         if not sampler.causal:
@@ -1989,6 +2033,11 @@ def run_sampler(
             kind, start = "prompt", 0
         else:
             kind, start = "commit", end - setting.block_length
+        if around is None:
+            prediction = original(state, **options)
+        else:
+            with around(Call(kind, tokens, start)):
+                prediction = original(state, **options)
         if cached and before != start:
             raise ValueError(
                 f"a {kind} call starts at {start}, its cache holds {before}"
@@ -2092,8 +2141,7 @@ def call_statistics(
         "start": call.start,
         "end": call.end,
         "dlmkit_sha256": sha256(dlmkit),
-        "bitwise_equal": publisher.dtype == dlmkit.dtype
-        and torch.equal(publisher, dlmkit),
+        "bitwise_equal": bit_equal(publisher, dlmkit),
     }
     a, b = publisher[0].double(), dlmkit[0].double()
     stats["max_abs_logit_difference"] = float((a - b).abs().max())
@@ -2492,6 +2540,43 @@ def _head() -> str:
     ).stdout.strip()
 
 
+def counters(
+    record: Mapping[str, Any], calls: Sequence[Call], dlmkit_nfe: int
+) -> dict[str, Any]:
+    """Each side's ``nfe`` against its own observed calls: the routine does
+    not count its prompt call, so its count is its recorded calls less one;
+    the sampler counts every ``predict`` call."""
+    publisher_calls_made = len(record["calls"])
+    return {
+        "publisher_nfe": record["nfe"],
+        "publisher_calls": publisher_calls_made,
+        "publisher_equal": record["nfe"] == publisher_calls_made - 1,
+        "dlmkit_nfe": dlmkit_nfe,
+        "dlmkit_calls": len(calls),
+        "dlmkit_equal": dlmkit_nfe == len(calls),
+    }
+
+
+def paired_evidence(
+    dlmkit_index: int, publisher_index: int, publisher: Tensor, dlmkit: Tensor
+) -> dict[str, Any]:
+    """What a paired call keeps of the sampler's own logits: their SHA-256
+    (of the bytes, as the routine's record hashes its own), dtype and shape,
+    from which bit-pattern equality with the routine's call can be read
+    again, and whether each side's logits are finite (which only the full
+    tensors show)."""
+    return {
+        "dlmkit_call": dlmkit_index,
+        "publisher_call": publisher_index,
+        "sha256": sha256(dlmkit),
+        "dtype": str(dlmkit.dtype).removeprefix("torch."),
+        "shape": list(dlmkit.shape),
+        "bit_equal": bit_equal(publisher, dlmkit),
+        "publisher_finite": bool(torch.isfinite(publisher).all()),
+        "dlmkit_finite": bool(torch.isfinite(dlmkit).all()),
+    }
+
+
 # The runs parted at their first call, before any decision: no call's
 # decision explains it. Distinct from ``None`` (paired throughout).
 PARTED_AT_FIRST_CALL = -1
@@ -2522,8 +2607,14 @@ def compare_run(
     strict_applies: bool,
     *,
     eos: int = cases.EOS_TOKEN_ID,
+    probe: bool = False,
+    diagnostics: bool = False,
 ) -> dict[str, Any]:
-    """The comparison of one recorded run (see the module), for each form."""
+    """The comparison of one recorded run (see the module), for each form.
+    With ``probe``, the cached run is made a second time in the same process
+    and compared with the first (``determinism``); with ``diagnostics``, the
+    attention kernels of the first call of each route of the cached run are
+    recorded from a separate replay (``kernels``)."""
     prompt_length = len(record["input_ids"])
     mask = model.process.mask_token_id
     pub_calls = publisher_calls(record)
@@ -2548,6 +2639,21 @@ def compare_run(
         assert output.lengths is not None
         length = int(output.lengths[0])
         dlmkit_tokens = output.tokens[0, :length].tolist()
+        if cached and probe:
+            result["determinism"] = dlmkit_determinism(
+                model,
+                prompt,
+                max_new_tokens,
+                setting,
+                eos,
+                calls,
+                logits,
+                dlmkit_tokens,
+            )
+        if cached and diagnostics:
+            result["kernels"] = dlmkit_kernels(
+                model, prompt, max_new_tokens, setting, eos, calls
+            )
         forced = teacher_forced(
             model,
             pub_calls,
@@ -2591,13 +2697,7 @@ def compare_run(
             divergence_call=divergence_call(pairing, len(calls)),
             temperature=setting.temperature,
         )
-        paired_equal = [
-            bool(
-                tensors[j].dtype == logits[i].dtype
-                and torch.equal(tensors[j], logits[i])
-            )
-            for i, j in pairing.pairs
-        ]
+        paired_equal = [bit_equal(tensors[j], logits[i]) for i, j in pairing.pairs]
         form_result: dict[str, Any] = {
             "dlmkit_tokens": dlmkit_tokens,
             "dlmkit_nfe": int(output.nfe),
@@ -2619,12 +2719,25 @@ def compare_run(
             "decisions": records,
             "sampler_decisions": checks,
             "dlmkit_call_spans": [[call.start, call.end] for call in calls],
+            "dlmkit_call_inputs": [
+                {
+                    "kind": call.kind,
+                    "cache_length": call.start,
+                    "input_ids": list(call.tokens[call.start :]),
+                }
+                for call in calls
+            ],
+            "counters": counters(record, calls, int(output.nfe)),
             "pairing": {
                 "pairs": len(pairing.pairs),
                 "diverged_at": pairing.diverged_at,
                 "publisher_only": pairing.publisher_only,
                 "publisher_only_expected": pairing.publisher_only_expected,
                 "bitwise_equal": sum(paired_equal),
+                "paired": [
+                    paired_evidence(i, j, tensors[j], logits[i])
+                    for i, j in pairing.pairs
+                ],
             },
         }
         if cached:
@@ -2653,6 +2766,1037 @@ def compare_run(
             flush=True,
         )
     return result
+
+
+# --- the second GPU confirmation set ---------------------------------------------
+
+ROUTES = tuple(cases.GPU_CONFIRMATION_2_ROUTES)
+REQUIRED_ENDINGS = tuple(cases.GPU_CONFIRMATION_2_ENDINGS)
+OUTCOMES = ("pass", "fail", "inconclusive")
+MEETS, FAILS, OUT = "meets the criterion", "fails", "out of scope"
+# Names of the operators and kernels that compute attention (on the CPU, the
+# operators; on CUDA, the kernels too).
+_ATTENTION_NAMES = ("attention", "attn", "sdpa", "flash", "fmha", "softmax")
+
+
+def route_of(call: Call) -> str | None:
+    """The route of a call (``GPU_CONFIRMATION_2_ROUTES``): the prompt call,
+    a call of one position, a block call of more than one, or a commit call
+    of more than one on a non-empty cache; ``None`` for none of them."""
+    if call.kind == "prompt":
+        return "prompt"
+    if call.end - call.start == 1:
+        return "single_query"
+    if call.kind == "block":
+        return "all_keys_block"
+    if call.kind == "commit" and call.start > 0:
+        return "causal_after_cache"
+    return None
+
+
+class StopReplay(Exception):
+    """Ends a profiled replay once every route it was asked for is seen."""
+
+
+@contextmanager
+def attention_kernels(names: list[str]) -> Generator[None]:
+    """Profiles the block it surrounds and appends to ``names`` the names of
+    the attention operators and kernels that ran (in order, each once)."""
+    from torch.profiler import ProfilerActivity, profile
+
+    activities = [ProfilerActivity.CPU]
+    if torch.cuda.is_available():
+        activities.append(ProfilerActivity.CUDA)
+    with profile(activities=activities) as profiler:
+        yield
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+    for event in profiler.events():
+        name = str(event.name)
+        if any(part in name.lower() for part in _ATTENTION_NAMES) and name not in names:
+            names.append(name)
+
+
+def dlmkit_kernels(
+    model: Any,
+    prompt: Tensor,
+    max_new_tokens: int,
+    setting: cases.Setting,
+    eos: int,
+    calls: Sequence[Call],
+) -> dict[str, Any]:
+    """The attention operators and kernels of the first call of each route
+    of the sampler's cached run, from a separate replay of that run (its
+    logits are not compared, so the profiler cannot touch the compared
+    ones); the replay stops once every route of ``calls`` has been seen."""
+    wanted = {route for route in map(route_of, calls) if route is not None}
+    found: dict[str, Any] = {}
+    replayed: list[Call] = []
+
+    @contextmanager
+    def around(call: Call) -> Generator[None]:
+        index = len(replayed)
+        replayed.append(call)
+        route = route_of(call)
+        if route is None or route in found:
+            yield
+            return
+        names: list[str] = []
+        with attention_kernels(names):
+            yield
+        found[route] = {"call": index, "kind": call.kind, "kernels": names}
+        if set(found) >= wanted:
+            raise StopReplay
+
+    with suppress(StopReplay):
+        run_sampler(model, prompt, max_new_tokens, setting, True, eos, around=around)
+    return {"replay": "separate, logits not compared", "routes": found}
+
+
+def dlmkit_determinism(
+    model: Any,
+    prompt: Tensor,
+    max_new_tokens: int,
+    setting: cases.Setting,
+    eos: int,
+    calls: Sequence[Call],
+    logits: Sequence[Tensor],
+    tokens: Sequence[int],
+) -> dict[str, Any]:
+    """The cached run made again in the same process: its calls, the bits of
+    their logits and its tokens against the first run's."""
+    output, again, again_logits = run_sampler(
+        model, prompt, max_new_tokens, setting, True, eos
+    )
+    assert output.lengths is not None
+    again_tokens = output.tokens[0, : int(output.lengths[0])].tolist()
+    same_calls = list(again) == list(calls)
+    equal = sum(bit_equal(a, b) for a, b in zip(logits, again_logits, strict=False))
+    return {
+        "repeated": True,
+        "calls": len(calls),
+        "calls_again": len(again),
+        "same_calls": same_calls,
+        "calls_bit_equal": equal,
+        "tokens_equal": list(again_tokens) == list(tokens),
+        "bit_for_bit": same_calls
+        and equal == len(calls)
+        and list(again_tokens) == list(tokens),
+    }
+
+
+# The fields of the two records by their role in the judgement of the
+# second GPU confirmation criterion. Verdict-bearing fields are read by the
+# judgement (the routine's are covered by ``routine_evidence``, whose digest
+# the comparison stores); reporting-only fields are read only for what is
+# reported beside the verdict, and every other field of the records is read
+# by neither. The uncached form is verdict-bearing only in that it must be
+# present; its content is reporting-only.
+EVIDENCE_ROLES: dict[str, tuple[str, ...]] = {
+    "routine run": ("name", "input_ids", "output_ids", "nfe", "calls"),
+    "routine call": ("kind", "cache_length", "input_ids", "logits"),
+    "routine logits": ("sha256", "dtype", "shape"),
+    "routine run reported": ("kernels", "determinism"),
+    "comparison run": ("name", "ending", "forms", "publisher_run_evidence_sha256"),
+    "comparison run reported": ("kernels", "determinism", "publisher_run_sha256"),
+    "comparison forms": ("cached", "uncached"),
+    "comparison cached": (
+        "dlmkit_tokens",
+        "dlmkit_nfe",
+        "dlmkit_call_inputs",
+        "pairing",
+    ),
+    "comparison cached reported": (
+        "behaviour",
+        "teacher_forced",
+        "first_difference",
+        "decisions",
+        "sampler_decisions",
+        "dlmkit_calls",
+        "dlmkit_call_spans",
+        "dlmkit_num_masked",
+        "counters",
+        "strict",
+    ),
+    "comparison uncached reported": ("behaviour", "teacher_forced"),
+    "comparison pairing": ("paired",),
+    "comparison pairing reported": (
+        "pairs",
+        "diverged_at",
+        "publisher_only",
+        "publisher_only_expected",
+        "bitwise_equal",
+    ),
+    "comparison pair": (
+        "dlmkit_call",
+        "publisher_call",
+        "sha256",
+        "dtype",
+        "shape",
+        "publisher_finite",
+        "dlmkit_finite",
+    ),
+    "comparison pair reported": ("bit_equal",),
+}
+
+
+def routine_evidence(run: Mapping[str, Any]) -> dict[str, Any]:
+    """The verdict-bearing fields of a run of the routine's record
+    (``EVIDENCE_ROLES``), and nothing else; the comparison stores their
+    digest (``publisher_run_evidence_sha256``)."""
+    roles = EVIDENCE_ROLES
+    return {
+        **{key: run[key] for key in roles["routine run"] if key != "calls"},
+        "calls": [
+            {
+                **{k: call[k] for k in roles["routine call"] if k != "logits"},
+                "logits": {k: call["logits"][k] for k in roles["routine logits"]},
+            }
+            for call in run["calls"]
+        ],
+    }
+
+
+class _Malformed(Exception):
+    """Evidence the judgement cannot read, or that disagrees with itself."""
+
+
+def _need(container: Any, key: str, types: tuple[type, ...], where: str) -> Any:
+    if not isinstance(container, Mapping) or key not in container:
+        raise _Malformed(f"{where}: no {key}")
+    value = container[key]
+    if not _is(value, types):
+        raise _Malformed(f"{where}: {key} is {type(value).__name__}")
+    return value
+
+
+def _ints(container: Any, key: str, where: str) -> list[int]:
+    values = _need(container, key, (list,), where)
+    if not all(_is(v, (int,)) for v in values):
+        raise _Malformed(f"{where}: {key} holds other values than integers")
+    return values
+
+
+def _calls_of(raw: Any, where: str) -> list[Call]:
+    """Calls in the record's format (kind, cache length, input ids), each
+    with the cache's history before it."""
+    if not isinstance(raw, list):
+        raise _Malformed(f"{where}: the calls are not a list")
+    for index, call in enumerate(raw):
+        label = f"{where} call {index}"
+        if _need(call, "kind", (str,), label) not in KINDS:
+            raise _Malformed(f"{label}: kind {call['kind']!r}")
+        _need(call, "cache_length", (int,), label)
+        _ints(call, "input_ids", label)
+    try:
+        return publisher_calls({"calls": raw})
+    except ValueError as error:
+        raise _Malformed(f"{where}: {error}") from None
+
+
+def judge_run_cached_bitwise(
+    recorded: Mapping[str, Any],
+    compared: Mapping[str, Any],
+    setting: cases.Setting,
+    *,
+    eos: int = cases.EOS_TOKEN_ID,
+    mask: int = cases.MASK_TOKEN_ID,
+) -> dict[str, Any]:
+    """One run's outcome under ``GPU_CONFIRMATION_2_CRITERION`` (its cached
+    form), recomputed from the routine's record of the run and the
+    comparison's: ``meets the criterion``, ``fails`` or ``out of scope``,
+    with the reasons, the routes of its paired calls and its ending."""
+    result: dict[str, Any] = {
+        "outcome": FAILS,
+        "reasons": [],
+        "routes": [],
+        "ending": None,
+    }
+    name = recorded.get("name") if isinstance(recorded, Mapping) else None
+    try:
+        prompt = _ints(recorded, "input_ids", f"{name} record")
+        output = _ints(recorded, "output_ids", f"{name} record")
+        nfe = _need(recorded, "nfe", (int,), f"{name} record")
+        raw_calls = _need(recorded, "calls", (list,), f"{name} record")
+        publisher = _calls_of(raw_calls, f"{name} record")
+        if not publisher:
+            raise _Malformed(f"{name} record: no call")
+        summaries = []
+        for index, call in enumerate(raw_calls):
+            logits = _need(call, "logits", (Mapping,), f"{name} record call {index}")
+            summaries.append(
+                (
+                    _need(logits, "sha256", (str,), f"{name} call {index} logits"),
+                    _need(logits, "dtype", (str,), f"{name} call {index} logits"),
+                    _ints(logits, "shape", f"{name} call {index} logits"),
+                )
+            )
+        if compared.get("publisher_run_evidence_sha256") != guard.digest_of(
+            routine_evidence(recorded)
+        ):
+            raise _Malformed(
+                f"{name}: the comparison was not of this record of the run (its "
+                "verdict-bearing evidence differs)"
+            )
+        forms = _need(compared, "forms", (Mapping,), f"{name} comparison")
+        form = _need(forms, "cached", (Mapping,), f"{name} comparison")
+        tokens = _ints(form, "dlmkit_tokens", f"{name} cached")
+        dlmkit_nfe = _need(form, "dlmkit_nfe", (int,), f"{name} cached")
+        dlmkit = _calls_of(
+            _need(form, "dlmkit_call_inputs", (list,), f"{name} cached"),
+            f"{name} cached",
+        )
+        stored = _need(
+            _need(form, "pairing", (Mapping,), f"{name} cached"),
+            "paired",
+            (list,),
+            f"{name} cached pairing",
+        )
+        prompt_length = len(prompt)
+        if output[:prompt_length] != prompt or tokens[:prompt_length] != prompt:
+            raise _Malformed(f"{name}: an output does not start with the prompt")
+        cut = cut_at_eos(output, prompt_length, eos)
+        masked_seeds = masked_seed_blocks(
+            publisher, prompt_length, setting.block_length, mask
+        )
+        end = ending(cut, prompt_length, setting.block_length, eos, masked_seeds)
+        result["ending"] = end
+        if compared.get("ending") != end:
+            raise _Malformed(
+                f"{name}: the comparison's ending {compared.get('ending')!r} is not "
+                f"the record's {end!r}"
+            )
+        pairing = pair_calls(
+            dlmkit,
+            publisher,
+            eos_seed_extra_block=end == "eos_seed" and setting.block_length > 1,
+        )
+        entries = []
+        for index, entry in enumerate(stored):
+            label = f"{name} cached pair {index}"
+            entries.append(
+                (
+                    _need(entry, "dlmkit_call", (int,), label),
+                    _need(entry, "publisher_call", (int,), label),
+                    _need(entry, "sha256", (str,), label),
+                    _need(entry, "dtype", (str,), label),
+                    _ints(entry, "shape", label),
+                    _need(entry, "publisher_finite", (bool,), label),
+                    _need(entry, "dlmkit_finite", (bool,), label),
+                )
+            )
+        if [(e[0], e[1]) for e in entries] != list(pairing.pairs):
+            raise _Malformed(
+                f"{name}: the stored pairs are not those of the record's calls"
+            )
+        infinite = [e[1] for e in entries if not (e[5] and e[6])]
+        if infinite:
+            raise _Malformed(f"{name}: non-finite logits at routine calls {infinite}")
+    except _Malformed as malformed:
+        result["reasons"].append(f"malformed: {malformed}")
+        return result
+    reasons = []
+    if pairing.diverged_at is not None:
+        reasons.append(f"the sampler's call {pairing.diverged_at} does not pair")
+    elif not pairing.publisher_only_expected:
+        kinds = [publisher[j].kind for j in pairing.publisher_only]
+        reasons.append(f"the routine's remaining calls are {kinds}")
+    if not pairing.pairs:
+        reasons.append("no pair")
+    differing = [
+        j
+        for (_, j, sha, dtype, shape, _, _) in entries
+        if (sha, dtype, shape) != summaries[j]
+    ]
+    if differing:
+        reasons.append(f"the bits differ at routine calls {differing}")
+    tokens_equal = cut == tokens
+    if not tokens_equal:
+        reasons.append("the tokens differ")
+    if nfe != len(publisher) - 1:
+        reasons.append(
+            f"the routine's nfe {nfe} is not its {len(publisher)} calls less one"
+        )
+    if dlmkit_nfe != len(dlmkit):
+        reasons.append(f"the sampler's nfe {dlmkit_nfe} is not its {len(dlmkit)} calls")
+    out = mask_before_eos(cut, prompt_length, eos, mask) or mask_before_eos(
+        tokens, prompt_length, eos, mask
+    )
+    corresponds = (
+        pairing.diverged_at is None
+        and pairing.publisher_only_expected
+        and tokens_equal
+        and not out
+    )
+    expected = expected_nfe(nfe, end, setting.block_length)
+    if corresponds and expected != dlmkit_nfe:
+        reasons.append(
+            f"the corrected nfe {expected} is not the sampler's {dlmkit_nfe}"
+        )
+    result["routes"] = sorted(
+        {r for _, j in pairing.pairs if (r := route_of(publisher[j])) is not None}
+    )
+    result["pairs"] = len(pairing.pairs)
+    result["routine_only"] = [publisher[j].kind for j in pairing.publisher_only]
+    result["corrected_nfe"] = expected if corresponds else None
+    result["reasons"] = reasons
+    if reasons:
+        result["outcome"] = FAILS
+    elif out:
+        result["outcome"] = OUT
+        result["reasons"] = ["a mask token before the first generated EOS"]
+    else:
+        result["outcome"] = MEETS
+    return result
+
+
+def _ending_key(end: str | None, setting: cases.Setting) -> str | None:
+    if end == "eos_reveal" or end == "no_eos":
+        return end
+    if end == "eos_seed" and setting.block_length == 2:
+        return "eos_seed_block_length_2"
+    return None
+
+
+def headline(verdict: str, reasons: Sequence[str], primary: int) -> str:
+    """The headline ``GPU_CONFIRMATION_2_REPORTING`` prescribes for
+    ``verdict`` (``GPU_CONFIRMATION_2_HEADLINES``): the first confirmation
+    set's unchanged line, then the second set's, limited to the cached form
+    on the fixed runs (``primary``: their number)."""
+    texts = cases.GPU_CONFIRMATION_2_HEADLINES
+    if verdict == "pass":
+        second = texts["pass"].format(primary=primary)
+    else:
+        second = texts[verdict].format(reasons="; ".join(reasons))
+    return f"{texts['first']} {second}"
+
+
+def judge_cached_bitwise(
+    comparison: Mapping[str, Any],
+    record: Mapping[str, Any],
+    case_set: cases.CaseSet | None = None,
+    *,
+    eos: int = cases.EOS_TOKEN_ID,
+    mask: int = cases.MASK_TOKEN_ID,
+) -> dict[str, Any]:
+    """The verdict of ``GPU_CONFIRMATION_2_CRITERION`` (``pass``, ``fail`` or
+    ``inconclusive``) for a set's comparison and the routine's record,
+    recomputed from both; a stored verdict is never read. ``case_set``
+    defaults to the comparison's set. As a last resort, an error raised by
+    the judgement itself gives ``fail``, naming it. On both paths the verdict
+    is complete before anything is reported beside it, and no ``Exception``
+    raised while building the report reaches it (``_safe_report``): a
+    failure in one item makes that item unavailable, a failure of the report
+    as a whole makes it a single unavailable marker. Other exceptions
+    (``KeyboardInterrupt``, ``SystemExit`` and the like) propagate."""
+    base: dict[str, Any] = {
+        "criterion": cases.GPU_CONFIRMATION_2_CRITERION,
+        "reporting": cases.GPU_CONFIRMATION_2_REPORTING,
+    }
+    runs: dict[str, Any] = {}
+    try:
+        if case_set is None:
+            name = comparison.get("set")
+            if not isinstance(name, str):
+                raise _Malformed(f"the comparison's set is {name!r}")
+            case_set = cases.case_set(name)
+        judged = _judge_cached_bitwise(comparison, record, case_set, runs, eos, mask)
+    except Exception as error:  # the last resort the docstring states
+        reasons = [f"malformed: the judgement raised {_describe(error)}"]
+        primary = (
+            sum(cases.setting_of(run).primary for run in case_set.runs)
+            if case_set is not None
+            else 0
+        )
+        verdict: dict[str, Any] = {
+            **base,
+            "verdict": "fail",
+            "headline": headline("fail", reasons, primary),
+            "reasons": reasons,
+            "runs": runs,
+        }
+    else:
+        verdict = {**base, **judged}
+    # The verdict is complete; what is reported beside it is built after it,
+    # and nothing raised there can reach it.
+    verdict["reported"] = _safe_report(comparison, record, case_set)
+    return verdict
+
+
+def _describe(error: BaseException) -> str:
+    """An exception's type and message, for a reason; an ``Exception``
+    raised while formatting them is not passed on (a message that cannot be
+    formatted is said to be so)."""
+    try:
+        kind = type(error).__name__
+    except Exception:
+        kind = "an exception"
+    try:
+        text = str(error)
+    except Exception:
+        text = "(its message cannot be formatted)"
+    return f"{kind}: {text}"
+
+
+def _safe_report(
+    comparison: Any, record: Any, case_set: cases.CaseSet | None
+) -> dict[str, Any]:
+    """What is reported beside the verdict (``_reported_beside``), in which
+    a failure in one item makes that item unavailable; or, if an
+    ``Exception`` is raised while building the report as a whole, a single
+    unavailable marker."""
+    try:
+        if case_set is None:
+            return {"state": "unavailable", "reason": "the set is not known"}
+        return _reported_beside(comparison, record, case_set)
+    except Exception as error:
+        try:
+            reason = f"the report could not be built: {_describe(error)}"
+        except Exception:
+            reason = "the report could not be built"
+        return {"state": "unavailable", "reason": reason}
+
+
+def _judge_cached_bitwise(
+    comparison: Mapping[str, Any],
+    record: Mapping[str, Any],
+    case_set: cases.CaseSet,
+    runs: dict[str, Any],
+    eos: int,
+    mask: int,
+) -> dict[str, Any]:
+    name = comparison.get("set")
+    problems: list[str] = []
+    if record.get("set") != name:
+        problems.append(f"the record is of {record.get('set')!r}, not {name!r}")
+    raw = comparison.get("runs")
+    raw = raw if isinstance(raw, list) else []
+    settings = {run.name: cases.setting_of(run) for run in case_set.runs}
+    names = [r.get("name") if isinstance(r, Mapping) else None for r in raw]
+    twice = sorted({n for n in names if n is not None and names.count(n) > 1})
+    if twice:
+        problems.append(f"runs recorded more than once: {twice}")
+    missing = [n for n in settings if n not in names]
+    if missing:
+        problems.append(f"missing runs: {missing}")
+    extra = sorted({str(n) for n in names if n not in settings})
+    if extra:
+        problems.append(f"runs that are not the set's: {extra}")
+    recorded_runs = record.get("runs")
+    recorded_list = recorded_runs if isinstance(recorded_runs, list) else []
+    if not isinstance(recorded_runs, list):
+        problems.append("the routine's record holds no list of runs")
+    record_names = [
+        r.get("name") if isinstance(r, Mapping) else None for r in recorded_list
+    ]
+    twice = sorted({str(n) for n in record_names if record_names.count(n) > 1})
+    if twice:
+        problems.append(f"the routine's record holds runs more than once: {twice}")
+    extra = sorted({str(n) for n in record_names if n not in settings})
+    if extra:
+        problems.append(
+            f"the routine's record holds runs that are not the set's: {extra}"
+        )
+    missing = [n for n in settings if n not in record_names]
+    if missing:
+        problems.append(f"the routine's record has missing runs: {missing}")
+    recorded = {r.get("name"): r for r in recorded_list if isinstance(r, Mapping)}
+    for compared in raw:
+        if not isinstance(compared, Mapping) or compared.get("name") not in settings:
+            continue
+        run_name = compared["name"]
+        forms = compared.get("forms")
+        if not (isinstance(forms, Mapping) and set(forms) == set(FORMS_REPORTED)):
+            problems.append(f"{run_name} does not hold both forms")
+        if run_name not in recorded:
+            problems.append(f"{run_name} is not in the routine's record")
+            continue
+        if run_name in runs:
+            continue
+        runs[run_name] = judge_run_cached_bitwise(
+            recorded[run_name], compared, settings[run_name], eos=eos, mask=mask
+        )
+        runs[run_name]["primary"] = settings[run_name].primary
+    primary = {n: r for n, r in runs.items() if r["primary"]}
+    failing = [n for n, r in primary.items() if r["outcome"] == FAILS]
+    out = [n for n, r in primary.items() if r["outcome"] == OUT]
+    routes = {route: [] for route in ROUTES}
+    endings = {key: [] for key in REQUIRED_ENDINGS}
+    for run_name, judged in primary.items():
+        for route in judged["routes"]:
+            routes[route].append(run_name)
+        key = _ending_key(judged["ending"], settings[run_name])
+        if key is not None:
+            endings[key].append(run_name)
+    unobserved = [r for r, found in routes.items() if not found] + [
+        e for e, found in endings.items() if not found
+    ]
+    if problems or failing:
+        verdict = "fail"
+        reasons = [f"malformed: {problem}" for problem in problems] + [
+            f"{n}: {reason}" for n in failing for reason in primary[n]["reasons"]
+        ]
+    elif out or unobserved:
+        verdict = "inconclusive"
+        reasons = [f"not observed: {item}" for item in unobserved] + [
+            f"out of scope: {n}" for n in out
+        ]
+    else:
+        verdict = "pass"
+        reasons = []
+    primary_runs = sum(setting.primary for setting in settings.values())
+    return {
+        "verdict": verdict,
+        "headline": headline(verdict, reasons, primary_runs),
+        "reasons": reasons,
+        "runs": runs,
+        "coverage": {"routes": routes, "endings": endings},
+        "out_of_scope": out,
+    }
+
+
+class _Unread(Exception):
+    """A value a reported item displays is missing or of another type."""
+
+
+def _unavailable(reason: str) -> dict[str, Any]:
+    return {"state": "unavailable", "reason": reason}
+
+
+def _read(container: Any, key: str, types: tuple[type, ...], where: str) -> Any:
+    """A value a reported item displays: present and of ``types``, or the
+    item is unavailable, the reason naming the value."""
+    if not isinstance(container, Mapping):
+        raise _Unread(f"{where} is {type(container).__name__}, not a mapping")
+    if key not in container:
+        raise _Unread(f"{where}: no {key}")
+    value = container[key]
+    if not _is(value, types):
+        raise _Unread(f"{where}: {key} is {type(value).__name__}")
+    return value
+
+
+def _guarded(build: Callable[[], Any]) -> Any:
+    """``build()``, or the item marked unavailable with the reason it could
+    not be built."""
+    try:
+        return build()
+    except _Unread as unread:
+        return _unavailable(_describe(unread).split(": ", 1)[1])
+    except Exception as error:  # reported, never deciding
+        return _unavailable(_describe(error))
+
+
+def _state(positive: bool) -> str:
+    return "positive" if positive else "negative"
+
+
+_NUMBER = (int, float)
+
+
+def _reported_beside(
+    comparison: Mapping[str, Any],
+    record: Mapping[str, Any],
+    case_set: cases.CaseSet,
+) -> dict[str, Any]:
+    """What the criterion reports beside its verdict, deciding nothing,
+    read only from reporting-only fields (``EVIDENCE_ROLES``). Each item and
+    sub-item that carries a ``state`` is ``positive`` or ``negative`` when
+    every value it displays is present and of its type, ``unavailable``
+    (with the ``reason``, naming what is missing at that level) otherwise;
+    aggregates give counts and leave the reasons to their parts. Runs that
+    cannot be looked up by name (``_Runs``) are set aside and the others
+    kept. The list of secondary runs, and the maps of runs, sides and routes,
+    carry no state. Built after the verdict by ``_safe_report``, which turns
+    an ``Exception`` raised while building it as a whole into a single
+    unavailable marker."""
+    return {
+        "uncached": _guarded(lambda: _reported_uncached(comparison, case_set)),
+        "corrected_nfe": _guarded(lambda: _reported_nfe(comparison, case_set)),
+        "two_sided_criterion": _guarded(lambda: _reported_two_sided(comparison)),
+        "secondary_runs": _guarded(
+            lambda: [
+                run.name for run in case_set.runs if not cases.setting_of(run).primary
+            ]
+        ),
+        "determinism": _guarded(
+            lambda: _reported_determinism(comparison, record, case_set)
+        ),
+        "teacher_forced_cross_check": _guarded(
+            lambda: _reported_cross_check(comparison, case_set)
+        ),
+        "kernels": _guarded(lambda: _reported_kernels(comparison, record, case_set)),
+    }
+
+
+class _Runs:
+    """The runs of a record by name, for reporting: a run without a usable
+    name (not a string) and every occurrence of a name recorded more than
+    once are set aside as unread, with the reason; the others are kept."""
+
+    def __init__(self, container: Any, where: str) -> None:
+        self.where = where
+        self.found: dict[str, Mapping[str, Any]] = {}
+        self.unread: dict[str, str] = {}
+        runs = container.get("runs") if isinstance(container, Mapping) else None
+        if not isinstance(runs, list):
+            self.unread["runs"] = f"the {where} holds no list of runs"
+            return
+        seen: dict[str, int] = {}
+        for index, run in enumerate(runs):
+            name = run.get("name") if isinstance(run, Mapping) else None
+            if not isinstance(name, str):
+                self.unread[f"runs[{index}]"] = (
+                    f"run {index} of the {where} has no usable name"
+                )
+                continue
+            seen[name] = seen.get(name, 0) + 1
+            self.found.setdefault(name, run)
+        for name, count in seen.items():
+            if count > 1:
+                del self.found[name]
+                self.unread[name] = f"{name} is recorded more than once in the {where}"
+
+    def get(self, name: str) -> Mapping[str, Any]:
+        """The run of that name, or ``_Unread`` with the reason."""
+        if name in self.found:
+            return self.found[name]
+        raise _Unread(self.unread.get(name, f"the {self.where} has no run {name}"))
+
+
+def two_sided_state(judged: Mapping[str, Any]) -> str:
+    """The state of the earlier two-sided criterion's result: positive for a
+    pass; negative for a fail with at least one primary form judged and not
+    accepted (a failure on evaluated evidence); unavailable for any other
+    fail (unevaluable or malformed evidence, or an error of the judgement)."""
+    if judged["verdict"] == "pass":
+        return "positive"
+    for forms in judged.get("runs", {}).values():
+        for result in forms.values():
+            if result.get("decides") and result.get("verdict") == "not accepted":
+                return "negative"
+    return "unavailable"
+
+
+def _reported_two_sided(comparison: Mapping[str, Any]) -> dict[str, Any]:
+    """The earlier criterion's result, recomputed with ``judge_set`` on the
+    comparison as stored (through its own reading of the runs, not the
+    set-aside lookup of ``_Runs``); its state as ``two_sided_state`` gives
+    it."""
+    judged = judge_set(comparison, binding=True)
+    state = two_sided_state(judged)
+    result = {
+        "state": state,
+        "verdict": judged["verdict"],
+        "reasons": judged["reasons"],
+    }
+    if state == "unavailable":
+        result["reason"] = "; ".join(judged["reasons"]) or "unevaluable"
+    return result
+
+
+def _reported_uncached(
+    comparison: Mapping[str, Any], case_set: cases.CaseSet
+) -> dict[str, Any]:
+    compared = _Runs(comparison, "comparison")
+
+    def one(name: str) -> dict[str, Any]:
+        where = f"{name} uncached"
+        run = compared.get(name)
+        form = _read(
+            _read(run, "forms", (Mapping,), name),
+            "uncached",
+            (Mapping,),
+            name,
+        )
+        behaviour = _read(form, "behaviour", (Mapping,), where)
+        forced = _read(form, "teacher_forced", (Mapping,), where)
+        kind = _read(behaviour, "classification", (str,), f"{where} behaviour")
+        return {
+            "state": _state(kind == "match"),
+            "class": kind,
+            "tokens_equal": _read(
+                behaviour, "tokens_equal", (bool,), f"{where} behaviour"
+            ),
+            "max_abs_logit_difference": _read(
+                forced, "max_abs_logit_difference", _NUMBER, f"{where} teacher_forced"
+            ),
+            "max_abs_confidence_difference": _read(
+                forced,
+                "max_abs_confidence_difference",
+                _NUMBER,
+                f"{where} teacher_forced",
+            ),
+        }
+
+    return {
+        run.name: _guarded(lambda name=run.name: one(name)) for run in case_set.runs
+    }
+
+
+def _reported_nfe(
+    comparison: Mapping[str, Any], case_set: cases.CaseSet
+) -> dict[str, Any]:
+    compared = _Runs(comparison, "comparison")
+
+    def one(name: str, form: str) -> dict[str, Any]:
+        where = f"{name} {form}"
+        forms = _read(compared.get(name), "forms", (Mapping,), name)
+        behaviour = _read(
+            _read(forms, form, (Mapping,), name), "behaviour", (Mapping,), where
+        )
+        found = _read(behaviour, "nfe_correspondence", (Mapping,), f"{where} behaviour")
+        label = f"{where} nfe_correspondence"
+        if not _read(found, "available", (bool,), label):
+            return _unavailable(_read(found, "reason", (str,), label))
+        return {
+            "state": _state(_read(found, "equal", (bool,), label)),
+            "expected": _read(found, "expected", (int,), label),
+            "dlmkit_nfe": _read(behaviour, "dlmkit_nfe", (int,), f"{where} behaviour"),
+        }
+
+    return {
+        run.name: {
+            form: _guarded(lambda name=run.name, form=form: one(name, form))
+            for form in FORMS_REPORTED
+        }
+        for run in case_set.runs
+    }
+
+
+# The values each side's probe result displays, with their types.
+_PROBE_FIELDS = {
+    "routine": {
+        "repeated": (bool,),
+        "calls": (int,),
+        "calls_again": (int,),
+        "same_calls": (bool,),
+        "calls_bit_equal": (int,),
+        "output_equal": (bool,),
+        "nfe_equal": (bool,),
+        "bit_for_bit": (bool,),
+    },
+    "sampler": {
+        "repeated": (bool,),
+        "calls": (int,),
+        "calls_again": (int,),
+        "same_calls": (bool,),
+        "calls_bit_equal": (int,),
+        "tokens_equal": (bool,),
+        "bit_for_bit": (bool,),
+    },
+}
+
+
+def _reported_determinism(
+    comparison: Mapping[str, Any],
+    record: Mapping[str, Any],
+    case_set: cases.CaseSet,
+) -> dict[str, Any]:
+    """Each side's probe: positive or negative as its recorded
+    ``bit_for_bit`` says (not reconciled with its other values), unavailable
+    when any value it shows is missing. Overall: negative if either side is
+    negative (even when the other is unavailable), else unavailable if either
+    side is, else positive; no counts."""
+    probe = case_set.probe
+    if probe is None:
+        return _unavailable("the set has no determinism probe")
+
+    def side(runs: _Runs, name: str, where: str) -> dict[str, Any]:
+        found = _read(
+            runs.get(probe), "determinism", (Mapping,), f"{probe} in the {where}"
+        )
+        shown = {
+            key: _read(found, key, types, f"{probe} determinism in the {where}")
+            for key, types in _PROBE_FIELDS[name].items()
+        }
+        return {"state": _state(shown["bit_for_bit"]), **shown}
+
+    routine = _guarded(
+        lambda: side(_Runs(record, "routine's record"), "routine", "routine's record")
+    )
+    sampler = _guarded(
+        lambda: side(_Runs(comparison, "comparison"), "sampler", "comparison")
+    )
+    states = {routine["state"], sampler["state"]}
+    if "negative" in states:
+        state = "negative"
+    elif "unavailable" in states:
+        state = "unavailable"
+    else:
+        state = "positive"
+    result = {"state": state, "run": probe, "routine": routine, "sampler": sampler}
+    if state == "unavailable":
+        result["reason"] = "the probe's result is missing on a side"
+    return result
+
+
+def _reported_cross_check(
+    comparison: Mapping[str, Any], case_set: cases.CaseSet
+) -> dict[str, Any]:
+    """For each paired call of the cached form, whether the SHA-256 of the
+    sampler's own logits equals that of its teacher-forced logits for the
+    same routine call (only the SHA-256 of the teacher-forced logits is
+    stored): each pair as ``equal``, ``differs`` or ``unavailable`` (with
+    the reason), every pair known to differ, and the counts. Negative if any
+    pair is known to differ, else unavailable if any pair or any run cannot
+    be read or no pair was read at all, else positive."""
+    compared = _Runs(comparison, "comparison")
+    pairs: list[dict[str, Any]] = []
+    # Runs set aside for a name that cannot be used are listed too.
+    runs_unread: dict[str, str] = {
+        label: reason
+        for label, reason in compared.unread.items()
+        if label not in {run.name for run in case_set.runs}
+    }
+    for run in case_set.runs:
+        name = run.name
+        where = f"{name} cached"
+        try:
+            forms = _read(compared.get(name), "forms", (Mapping,), name)
+            cached = _read(forms, "cached", (Mapping,), name)
+            paired = _read(
+                _read(cached, "pairing", (Mapping,), where), "paired", (list,), where
+            )
+        except _Unread as unread:
+            runs_unread[name] = str(unread)
+            continue
+        forced: Any
+        try:
+            forced = _read(
+                _read(cached, "teacher_forced", (Mapping,), where),
+                "per_call",
+                (list,),
+                f"{where} teacher_forced",
+            )
+        except _Unread as unread:
+            forced = unread
+        for index, entry in enumerate(paired):
+            label = f"{where} pair {index}"
+            found: dict[str, Any] = {"run": name}
+            try:
+                found["dlmkit_call"] = _read(entry, "dlmkit_call", (int,), label)
+                j = found["publisher_call"] = _read(
+                    entry, "publisher_call", (int,), label
+                )
+                own = _read(entry, "sha256", (str,), label)
+                if isinstance(forced, _Unread):
+                    raise forced
+                if not 0 <= j < len(forced):
+                    raise _Unread(f"{where}: no teacher-forced call {j}")
+                other = _read(
+                    forced[j],
+                    "dlmkit_sha256",
+                    (str,),
+                    f"{where} teacher-forced call {j}",
+                )
+                found["state"] = "equal" if own == other else "differs"
+            except _Unread as unread:
+                found["state"] = "unavailable"
+                found["reason"] = str(unread)
+            pairs.append(found)
+    counts = {
+        state: sum(p["state"] == state for p in pairs)
+        for state in ("equal", "differs", "unavailable")
+    }
+    result: dict[str, Any] = {
+        "counts": counts,
+        "differences": [
+            {k: p[k] for k in ("run", "dlmkit_call", "publisher_call")}
+            for p in pairs
+            if p["state"] == "differs"
+        ],
+        "pairs": pairs,
+        "runs_unread": runs_unread,
+    }
+    if counts["differs"]:
+        result["state"] = "negative"
+    elif counts["unavailable"] or runs_unread:
+        result["state"] = "unavailable"
+        result["reason"] = (
+            f"{counts['unavailable']} pairs and {len(runs_unread)} runs could not "
+            "be read"
+        )
+    elif not pairs:
+        # A positive needs at least one pair read and equal.
+        result["state"] = "unavailable"
+        result["reason"] = "no paired call to compare"
+    else:
+        result["state"] = "positive"
+    return result
+
+
+def _reported_kernels(
+    comparison: Mapping[str, Any],
+    record: Mapping[str, Any],
+    case_set: cases.CaseSet,
+) -> dict[str, dict[str, Any]]:
+    """For each side and each route, the first call of that route in the
+    first run, in the set's order, whose record of that route can be read:
+    positive when it names attention kernels, negative when it names none.
+    Runs set aside before it (a run that cannot be looked up, a kernel
+    container that is missing or not a mapping, a route record that cannot
+    be read) are listed in ``unread`` with their reasons; a run whose record
+    simply lacks the route is passed over. Unavailable when no run's record
+    of the route can be read, the reason quoting the first set-aside run's."""
+    sides = {
+        "routine": _Runs(record, "routine's record"),
+        "sampler": _Runs(comparison, "comparison"),
+    }
+    kernels: dict[str, dict[str, Any]] = {}
+
+    def entry_of(run: str, found: Any) -> dict[str, Any]:
+        where = f"{run} kernels"
+        names = _read(found, "kernels", (list,), where)
+        if not all(isinstance(n, str) for n in names):
+            raise _Unread(f"{where}: kernels holds other values than names")
+        return {
+            "state": _state(bool(names)),
+            "run": run,
+            "call": _read(found, "call", (int,), where),
+            "kind": _read(found, "kind", (str,), where),
+            "kernels": names,
+        }
+
+    for side, runs in sides.items():
+        kernels[side] = {}
+        for route in ROUTES:
+            unread: dict[str, str] = {}
+            chosen: dict[str, Any] | None = None
+            for run in case_set.runs:
+                try:
+                    found = runs.get(run.name).get("kernels")
+                except _Unread as error:
+                    unread[run.name] = _describe(error).split(": ", 1)[1]
+                    continue
+                routes = found.get("routes") if isinstance(found, Mapping) else None
+                if not isinstance(routes, Mapping):
+                    unread[run.name] = (
+                        f"{run.name} has no kernel record that can be read"
+                    )
+                    continue
+                if route not in routes:
+                    continue
+                try:
+                    chosen = entry_of(run.name, routes[route])
+                except _Unread as error:
+                    unread[run.name] = str(error)
+                    continue
+                break
+            if chosen is None:
+                chosen = _unavailable(
+                    "no kernel record of this route can be read"
+                    + (
+                        f" ({len(unread)} runs set aside; the first: "
+                        f"{next(iter(unread.values()))})"
+                        if unread
+                        else ""
+                    )
+                )
+            if unread:
+                chosen["unread"] = unread
+            kernels[side][route] = chosen
+    return kernels
 
 
 def main() -> None:
@@ -2694,6 +3838,11 @@ def main() -> None:
                 cases.GPU_CONFIRMATION_CRITERION,
                 guard.record_paths(args.record, "gpu-exploratory"),
             )
+            guard.check_second_confirmation(
+                args.set,
+                cases.pinned_commit(args.set),
+                cases.GPU_CONFIRMATION_2_CRITERION,
+            )
             if out_path.is_file():
                 guard.check_digest(json.loads(out_path.read_text()), args.set)
         record = json.loads(record_path.read_text())
@@ -2708,6 +3857,10 @@ def main() -> None:
                 raise guard.Refused("the parts were not made at the set's pin")
             if case_set.gpu_criterion:
                 comparison["gpu_criterion"] = judge_set(comparison)
+            if case_set.cached_bitwise:
+                comparison["cached_bitwise_criterion"] = judge_cached_bitwise(
+                    comparison, record
+                )
             guard.write_json(out_path, comparison)
             print("wrote", out_path)
             return
@@ -2782,8 +3935,13 @@ def main() -> None:
                 tensors[run.name],
                 forms,
                 applies,
+                probe=run.name == case_set.probe,
+                diagnostics=case_set.diagnostics,
             )
             result["publisher_run_sha256"] = guard.digest_of(run_record)
+            result["publisher_run_evidence_sha256"] = guard.digest_of(
+                routine_evidence(run_record)
+            )
             guard.write_part(parts, "comparison", args.set, header, result)
 
 

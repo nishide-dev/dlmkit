@@ -23,8 +23,9 @@ means a new set, compared from scratch):
 - the required cases and how each is expected to arise naturally.
 
 Each fixed set has its own pinned commit, the values set at run time:
-``CPU_COMMIT``, ``CPU_2_COMMIT``, ``GPU_EXPLORATORY_COMMIT`` and
-``GPU_CONFIRMATION_COMMIT`` (``pinned_commit``). Before a set is recorded and
+``CPU_COMMIT``, ``CPU_2_COMMIT``, ``GPU_EXPLORATORY_COMMIT``,
+``GPU_CONFIRMATION_COMMIT`` and ``GPU_CONFIRMATION_2_COMMIT``
+(``pinned_commit``). Before a set is recorded and
 compared, its pin is set to the commit whose library code is compared, in a
 commit of its own. Both scripts then refuse to run that set unless this file
 and the tooling are committed and unchanged since its pin, except for the
@@ -117,6 +118,45 @@ call included. The behavioural classes are reported separately and do not
 decide it. A required case that does not arise naturally is reported as not
 run. The first set's "fail" stays in the report beside it, whatever this
 set gives.
+
+The second GPU confirmation set (``gpu-confirmation-2``)
+--------------------------------------------------------
+
+The first GPU confirmation set failed its criterion; that verdict stands.
+Since then the port passes a structure that allows every key, and a causal
+one, through transformers' own mechanisms rather than as an additive bias, so
+that its cached calls reach the attention with the arguments the routine's
+calls give it. ``gpu-confirmation-2`` is defined after that change (its pin
+must have the change, ``GPU_CONFIRMATION_2_AFTER``, among its ancestors) and
+before any run of it, with its criterion (``GPU_CONFIRMATION_2_CRITERION``)
+and its reporting (``GPU_CONFIRMATION_2_REPORTING``): the cached form decides
+by the strict bitwise rule, as on the CPU; the uncached form is reported
+only.
+
+Choices, and why:
+
+- Three new prompts that no set and no development case has run in any form:
+  two short answers expected to end by EOS (``planets``, ``freezing``) and a
+  long list expected to reach its last block without one (``triples``). When
+  this set was written they were only tokenized, with the tokenizer class
+  and chat template the recording uses (``check_prompts``), in the
+  recording's environment, without loading a model; nothing was generated
+  from them.
+- ``card``, ``eval`` and ``count`` on each prompt; ``seed2`` on the two short
+  answers (an EOS seed with blocks of two positions, the commit calls of two
+  positions); ``seed1`` on ``planets`` (calls of one position): 12 primary
+  runs at temperature 0, with 128 new tokens for the short answers and 256
+  for the list. Every route of the criterion and every required ending is
+  expected to arise, though none is certain: a route or ending not observed
+  makes the set inconclusive, and the set is never enlarged or changed after
+  its pin.
+- Two secondary runs, ``card_t05`` and ``eval_t05`` on ``planets``, reported
+  only.
+- The determinism probe repeats ``triples-eval-256`` (many block and commit
+  calls) once on each side in the same process; it is reported only.
+- The attention kernels of the first call of each route are recorded on each
+  side from a separate profiled replay, so that profiling cannot touch the
+  compared logits; they are diagnostics, never read by the judgement.
 """
 
 from dataclasses import dataclass, field
@@ -157,12 +197,19 @@ CPU_COMMIT: str | None = "a6a4f1790523f2efa9df1168fb3224198af04551"
 CPU_2_COMMIT: str | None = "1b236e0248f3bc1a5d77f1cd4df41513f1377e44"
 GPU_EXPLORATORY_COMMIT: str | None = "2715df8e64294b1415e68c02f9f6cc75d192a812"
 GPU_CONFIRMATION_COMMIT: str | None = "da5539b0061a12311731bc6a2cba488b9f2b1010"
+GPU_CONFIRMATION_2_COMMIT: str | None = None
 PIN_NAMES = (
     "CPU_COMMIT",
     "CPU_2_COMMIT",
     "GPU_EXPLORATORY_COMMIT",
     "GPU_CONFIRMATION_COMMIT",
+    "GPU_CONFIRMATION_2_COMMIT",
 )
+# The second GPU confirmation set tests the port as changed to pass a
+# structure that allows every key, and a causal one, through transformers'
+# own mechanisms: its pin must have this commit (the merge of that change)
+# among its ancestors.
+GPU_CONFIRMATION_2_AFTER = "22e2a5f5878efc0a883baaf4504bf8a02aff1b36"
 
 
 @dataclass(frozen=True)
@@ -273,6 +320,34 @@ PROMPTS = {
             "1063 3450 1294 1925 19286 1046 11 1010 10 1503 19464 1010 12 13"
         ),
     ),
+    # The new prompts of the second GPU confirmation set: never run in any
+    # form before that set (see the module's docstring). Two short answers,
+    # then a long list.
+    "planets": Prompt(
+        "How many planets are in the Solar System? Answer with the number only.",
+        _ids(
+            "10 25708 1010 11 1010 10 3263 1010 7801 3325 68133 1584 1294 1278 "
+            "53170 3439 1063 3450 1454 1278 2782 2342 1046 11 1010 10 1503 "
+            "19464 1010 12 13"
+        ),
+    ),
+    "freezing": Prompt(
+        "At what temperature in degrees Celsius does water freeze? Answer with "
+        "the number only.",
+        _ids(
+            "10 25708 1010 11 1010 10 3263 1010 5629 2549 6138 1294 17633 112399 "
+            "3120 4180 52659 1063 3450 1454 1278 2782 2342 1046 11 1010 10 1503 "
+            "19464 1010 12 13"
+        ),
+    ),
+    "triples": Prompt(
+        "List the multiples of 3 from 3 to 450, separated by commas.",
+        _ids(
+            "10 25708 1010 11 1010 10 3263 1010 2525 1278 60092 1307 1032 1051 "
+            "1562 1032 1051 1317 1032 1052 1053 1048 1044 17205 1536 2009 1288 "
+            "1046 11 1010 10 1503 19464 1010 12 13"
+        ),
+    ),
     # A long answer: expected to reach the last block without an EOS.
     "evens": Prompt(
         "List the even numbers from 2 to 300, separated by commas.",
@@ -347,7 +422,12 @@ class CaseSet:
     strict CPU criterion (``CPU_STRICT_CRITERION``) applies to its cached
     form. ``replayed``: runs whose outcome was known informally before the
     set was fixed, by run name, with how. ``gpu_criterion``: the GPU
-    criterion (``GPU_CONFIRMATION_CRITERION``) decides the set's verdict."""
+    criterion (``GPU_CONFIRMATION_CRITERION``) decides the set's verdict.
+    ``cached_bitwise``: the second GPU confirmation criterion
+    (``GPU_CONFIRMATION_2_CRITERION``) decides it. ``probe``: the run
+    repeated once on each side in the same process (the determinism probe).
+    ``diagnostics``: the attention kernels are recorded for the first call
+    of each kind of a run, in a separate profiled replay."""
 
     device: str
     dtype: str
@@ -358,6 +438,9 @@ class CaseSet:
     strict: bool = False
     replayed: dict[str, str] = field(default_factory=dict)
     gpu_criterion: bool = False
+    cached_bitwise: bool = False
+    probe: str | None = None
+    diagnostics: bool = False
 
 
 def _runs(prompt: str, settings: tuple[str, ...], new_tokens: int) -> list[Run]:
@@ -494,6 +577,26 @@ SETS = {
         "and committed",
         required=REQUIRED,
         gpu_criterion=True,
+    ),
+    # After the port's change for structures that allow every key and causal
+    # structures; new prompts; tried against GPU_CONFIRMATION_2_CRITERION.
+    "gpu-confirmation-2": CaseSet(
+        device="cuda",
+        dtype="bfloat16",
+        threads=None,
+        runs=tuple(
+            _runs("planets", (*_PRIMARY, "seed2", "seed1"), 128)
+            + _runs("freezing", (*_PRIMARY, "seed2"), 128)
+            + _runs("triples", _PRIMARY, 256)
+            + _runs("planets", _SECONDARY, 128)
+        ),
+        note="second confirmation: after the port passes structures that allow "
+        "every key and causal structures through transformers' own mechanisms; "
+        "run only at a pin that has that change among its ancestors",
+        required=REQUIRED,
+        cached_bitwise=True,
+        probe="triples-eval-256",
+        diagnostics=True,
     ),
 }
 
@@ -645,6 +748,155 @@ GPU_CONFIRMATION_REPORTING = (
     "in development; translate and countdown had not been run at all)."
 )
 
+# The routes of the second GPU confirmation set, each required to be
+# observed in at least one paired call of the cached form over its primary
+# runs (a call's kind, its number of query positions q and its cache's
+# length before it).
+GPU_CONFIRMATION_2_ROUTES = {
+    "prompt": "the prompt call: a causal structure with nothing cached",
+    "all_keys_block": "a block call of more than one position (q > 1): a "
+    "structure that allows every key, after the cache",
+    "causal_after_cache": "a commit call of more than one position (q > 1) on a "
+    "non-empty cache: causal rows after cached positions",
+    "single_query": "a call of one position (q = 1): a causal row that allows "
+    "every key",
+}
+# The endings each required in at least one primary run of the set.
+GPU_CONFIRMATION_2_ENDINGS = {
+    "eos_reveal": "an EOS revealed by a block call",
+    "eos_seed_block_length_2": "an EOS seed with blocks of two positions",
+    "no_eos": "the last block reached without an EOS",
+}
+# Fixed before the second GPU confirmation set is pinned, and never changed
+# after that pin.
+GPU_CONFIRMATION_2_CRITERION: str | None = (
+    "GPU, second confirmation set: the cached form of the primary runs "
+    "(temperature 0) decides; the uncached form and the runs at a positive "
+    "temperature are reported and decide nothing. Bit for bit means that two "
+    "logits tensors have the same shape, dtype and bit pattern (the elements "
+    "read as integers of their width are equal): +0.0 and -0.0 differ, and two "
+    "NaN are equal only with the same bits. Pairing: the calls of the sampler's "
+    "own run in the cached form are paired with the routine's calls from the "
+    "first, in order, while their kind, input tokens and start agree (so the "
+    "cache's history agrees too); each pair compares the whole logits tensor "
+    "[1, n, V]; teacher-forced calls are reported and never stand in for a "
+    "missing or diverged call of the sampler's own run. Once every call of the "
+    "sampler has paired, the routine's remaining calls are excepted only when "
+    "they are exactly a block call then a commit call, in that order, for a run "
+    "whose routine ends by an EOS seed with block_length above 1, or exactly one "
+    "commit call for any other ending; anything else (other kinds, another "
+    "number or order, a call of the sampler left over) is a failure. nfe: each "
+    "side's count equals its observed calls (the routine's count is its "
+    "recorded calls less its prompt call; the sampler's is its predict calls), "
+    "and, where the correspondence of the existing classification holds (the "
+    "runs paired to the end, the tokens are equal and no mask is left before an "
+    "EOS), the routine's nfe corrected as the routine's description sets out "
+    "(expected_nfe) equals the sampler's. A primary run is judged in this "
+    "order, the first that applies deciding: (1) an error, or malformed or "
+    "incomplete evidence (a missing or ill-formed field where the judgement "
+    "reads it, evidence that does not agree with itself, or non-finite logits "
+    "on either side of any paired call) fails it; (2) a divergence, a call "
+    "that does not pair or is left over outside the exceptions above, no pair "
+    "at all, a pair whose bits differ, tokens that differ (the routine's output "
+    "cut one past its first EOS against the sampler's) or an nfe mismatch "
+    "(either comparison above) fails it; (3) a mask token before the first "
+    "generated EOS in either side's output puts it out of scope, which is "
+    "reported and never counts as meeting the criterion; (4) otherwise it meets "
+    "the criterion. Coverage, to be observed: over the primary runs' paired "
+    "cached calls, at least one of each route (the prompt call; a block call "
+    "of more than one position; a commit call of more than one position on a "
+    "non-empty cache; a call of one position), and, over the primary runs, at "
+    "least one routine ending of each required kind (an EOS revealed by a "
+    "block call; an EOS seed with blocks of two positions; the last block "
+    "reached without an EOS). The set: fail if any primary run fails, or if "
+    "the comparison or the routine's record does not hold exactly the set's "
+    "fixed runs (none missing, none extra, none twice), the comparison each in "
+    "both forms (malformed evidence); otherwise inconclusive if any "
+    "primary run is out of scope or any required route or ending was not "
+    "observed; otherwise pass. The verdict is recomputed from the routine's "
+    "record and the comparison record: the pairing, the endings, the tokens and "
+    "the counts are read again from both, and the bits of each paired call are "
+    "compared again from the SHA-256, dtype and shape of each side's logits. "
+    "The sampler's own logits are not kept, so for each paired call the "
+    "SHA-256, dtype and shape of the sampler's logits, and whether each side's "
+    "logits are finite, are taken from the comparison as its process wrote "
+    "them, and the verdict depends on that tooling being correct in those "
+    "values; the routine's SHA-256, dtype and shape come from its own record. "
+    "The comparison stores, for each run, a digest of the verdict-bearing "
+    "fields of the routine's record of that run (its prompt, output and nfe, "
+    "and each call's kind, cache length, input and logits' SHA-256, dtype and "
+    "shape), and a run whose digest does not match is malformed evidence; the "
+    "other fields of both records, the kernel diagnostics and the determinism "
+    "probe among them, are read only for what is reported beside the verdict. "
+    "A stored verdict is never trusted. The set is never rerun or altered after "
+    "its pin, whatever it gives: a fail or an inconclusive result stands, and "
+    "trying again needs a new set fixed before it is run."
+)
+# How the second GPU confirmation set's result is reported, fixed with the
+# criterion.
+GPU_CONFIRMATION_2_REPORTING = (
+    "Whatever the result, the first confirmation set's line comes first, "
+    "unchanged: GPU, confirmation set: fail (before the change of the "
+    "attention; unchanged). The second set's headline is limited to the cached "
+    "form on the fixed runs, and reads, for a pass: GPU, second confirmation "
+    "set (after the change): pass in the cached form; in the 12 fixed primary "
+    "runs, every paired call of the cached form was bit for bit equal, the "
+    "tokens and the corrected nfe were equal; the uncached form was not judged "
+    "(its results beside). For a fail: GPU, second confirmation set (after the "
+    "change): fail in the cached form: followed by the reasons, separated by "
+    "semicolons, and a full stop. For an inconclusive result: GPU, second "
+    "confirmation set (after the change): inconclusive: followed by the routes "
+    "or endings not observed and the runs out of scope, separated by "
+    "semicolons, and a full stop. Reported prominently beside the verdict, "
+    "deciding nothing: the uncached form's results (the behavioural classes, "
+    "unexplained ones included, whether the tokens are equal, the logit "
+    "statistics); the corrected nfe of both forms; the result of the earlier "
+    "two-sided GPU criterion (GPU_CONFIRMATION_CRITERION) applied to this set; "
+    "the runs at a positive temperature; the determinism probe, which repeats "
+    "one run (triples-eval-256) once on each side in the same process and "
+    "compares its logits bit for bit and its output, and is limited to that run "
+    "and that process (a probe that does not repeat is reported prominently "
+    "beside the verdict and does not change it); the attention kernels "
+    "recorded, on each side, for a call of each route, in a separate profiled "
+    "replay whose logits are not compared (diagnostics, never a condition of "
+    "the verdict); and, for the paired calls of the cached form, whether the "
+    "SHA-256 of the sampler's own logits equals that of the teacher-forced "
+    "logits of the same routine call, with the pairs found to differ: this "
+    "would expose a mix-up of the two sides' summaries or an error of pairing "
+    "or indexing, but both hashes come from the same comparison process, so it "
+    "does not remove the dependence on that tooling, and the two executions are "
+    "separate and are not required to round identically, which is why it "
+    "decides nothing. Each of these is reported as far as the records allow, "
+    "with a state (positive, negative, or unavailable with a reason) where it "
+    "applies; what cannot be read is reported as unavailable rather than as a "
+    "result. None of it changes the verdict or its reasons. A pass is not "
+    "predicted with certainty (before this set, the changed port had been "
+    "compared on a GPU only in development runs on a short development prompt, "
+    "which do not count as a result); a fail means either that the evidence was "
+    "incomplete or malformed, or that the prediction (the same calls, bit for "
+    "bit equal logits, equal tokens and equal corrected nfe in the cached form) "
+    "did not hold for the tested setup (the reasons say which), and it does not "
+    "by itself identify a cause (another kernel, the implementation, the "
+    "instrumentation, determinism or the environment)."
+)
+
+# The headlines GPU_CONFIRMATION_2_REPORTING prescribes, as the judgement
+# writes them: the first line, then the second set's line for its outcome
+# (``primary``: the number of primary runs; ``reasons``: the reasons joined
+# by semicolons).
+GPU_CONFIRMATION_2_HEADLINES = {
+    "first": "GPU, confirmation set: fail (before the change of the attention; "
+    "unchanged).",
+    "pass": "GPU, second confirmation set (after the change): pass in the cached "
+    "form; in the {primary} fixed primary runs, every paired call of the cached "
+    "form was bit for bit equal, the tokens and the corrected nfe were equal; "
+    "the uncached form was not judged (its results beside).",
+    "fail": "GPU, second confirmation set (after the change): fail in the cached "
+    "form: {reasons}.",
+    "inconclusive": "GPU, second confirmation set (after the change): "
+    "inconclusive: {reasons}.",
+}
+
 # Development cases: never part of a fixed set, never reported as
 # validation. Used to check that the instrumentation runs end to end.
 DEVELOPMENT_PROMPTS = {
@@ -660,6 +912,8 @@ DEVELOPMENT_SETTINGS = {
     "dev4": Setting(block_length=4, threshold=None),
     "dev4_th": Setting(block_length=4, threshold=0.9),
     "dev4_t05": Setting(block_length=4, threshold=None, temperature=0.5, seed=0),
+    "dev2": Setting(block_length=2, threshold=None),
+    "dev1": Setting(block_length=1, threshold=None),
 }
 DEVELOPMENT_SETS = {
     "smoke": CaseSet(
@@ -683,6 +937,39 @@ DEVELOPMENT_SETS = {
         ),
         note="development only: not a fixed case, not a validation result",
     ),
+    # The same tooling end to end on the CPU (development only).
+    "smoke-2": CaseSet(
+        device="cpu",
+        dtype="float32",
+        threads=4,
+        runs=(
+            Run("hello", "dev4", 8),
+            Run("hello", "dev2", 8),
+            Run("hello", "dev1", 8),
+        ),
+        note="development only: not a fixed case, not a validation result",
+        cached_bitwise=True,
+        probe="hello-dev4-8",
+        diagnostics=True,
+    ),
+    # The second GPU confirmation set's tooling, end to end on the GPU sets'
+    # device and dtype before that set is pinned: the paired evidence, the
+    # counts, the judgement, the determinism probe and the kernel
+    # diagnostics, over blocks of four, two and one positions.
+    "smoke-gpu-2": CaseSet(
+        device="cuda",
+        dtype="bfloat16",
+        threads=None,
+        runs=(
+            Run("hello", "dev4", 8),
+            Run("hello", "dev2", 8),
+            Run("hello", "dev1", 8),
+        ),
+        note="development only: not a fixed case, not a validation result",
+        cached_bitwise=True,
+        probe="hello-dev4-8",
+        diagnostics=True,
+    ),
 }
 
 
@@ -700,6 +987,7 @@ def pinned_commit(name: str) -> str | None:
         "cpu-2": CPU_2_COMMIT,
         "gpu-exploratory": GPU_EXPLORATORY_COMMIT,
         "gpu-confirmation": GPU_CONFIRMATION_COMMIT,
+        "gpu-confirmation-2": GPU_CONFIRMATION_2_COMMIT,
     }[name]
 
 

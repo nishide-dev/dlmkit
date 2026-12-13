@@ -46,9 +46,20 @@ ignored by git. For a fixed set, also: that the cases and this tooling are
 committed and unchanged since the set's pinned commit
 (``nemotron_generation_cases.pinned_commit``; the pins and, for sets other
 than ``gpu-confirmation``, the GPU criterion may differ), that a stored
-record of the set is of the same definition (its digest), and, for
+record of the set is of the same definition (its digest), for
 ``gpu-confirmation``, that the exploratory set's records exist and
-``GPU_CONFIRMATION_CRITERION`` is set.
+``GPU_CONFIRMATION_CRITERION`` is set, and, for ``gpu-confirmation-2``, that
+``GPU_CONFIRMATION_2_CRITERION`` is set and the pin has the port's change
+among its ancestors.
+
+For a set with a determinism probe (``probe``), that run is made a second
+time in the same process after its own is kept, and the two are compared
+(``determinism``: the calls, the SHA-256, dtype and shape of each call's
+logits, the output and ``nfe``). For a set with diagnostics, the attention
+operators and kernels of the first call of each route of a run are recorded
+(``kernels``) from a separate replay of the run under the profiler, whose
+logits are not kept; the replay stops once every route of the run has been
+seen, and the layers' attention directions are put back as they were.
 
 What the script does not check and remains the operator's responsibility:
 that the environment is a throwaway one made for this run, that the process
@@ -237,6 +248,158 @@ class Observer:
         self.tensors[f"call_{index:04d}"] = logits.cpu().contiguous()
 
 
+# Names of the operators and kernels that compute attention (as the
+# comparison's ``attention_kernels``).
+ATTENTION_NAMES = ("attention", "attn", "sdpa", "flash", "fmha", "softmax")
+
+
+def route_of(kind: str, cache_length: int, length: int) -> str | None:
+    """The route of a call (``GPU_CONFIRMATION_2_ROUTES``), as the
+    comparison's ``route_of`` reads it."""
+    if kind == "prompt":
+        return "prompt"
+    if length == 1:
+        return "single_query"
+    if kind == "block":
+        return "all_keys_block"
+    if kind == "commit" and cache_length > 0:
+        return "causal_after_cache"
+    return None
+
+
+class StopReplay(Exception):
+    """Ends a profiled replay once every route it was asked for is seen."""
+
+
+class KernelObserver:
+    """Hooks that profile the first call of each route of a replay and stop
+    it once every route in ``wanted`` has been seen."""
+
+    def __init__(self, model: Any, wanted: set[str]) -> None:
+        self.model, self.wanted = model, wanted
+        self.found: dict[str, Any] = {}
+        self.index = 0
+        self._profiler: Any = None
+        self._route: str | None = None
+        self._handles = [
+            model.register_forward_pre_hook(self._before, with_kwargs=True),
+            model.register_forward_hook(self._after, with_kwargs=True),
+        ]
+
+    def remove(self) -> None:
+        for handle in self._handles:
+            handle.remove()
+
+    def _before(self, module: Any, args: Any, kwargs: dict[str, Any]) -> None:
+        ids = args[0] if args else kwargs["input_ids"]
+        cache = kwargs.get("past_key_values")
+        if cache is None:
+            kind, cached = "prompt", 0
+        else:
+            kind = "commit" if kwargs.get("use_cache") else "block"
+            cached = int(cache.get_seq_length())
+        route = route_of(kind, cached, int(ids.shape[1]))
+        self._route = None
+        if route is not None and route not in self.found:
+            from torch.profiler import ProfilerActivity, profile
+
+            activities = [ProfilerActivity.CPU]
+            if torch.cuda.is_available():
+                activities.append(ProfilerActivity.CUDA)
+            self._route = route
+            self._profiler = profile(activities=activities)
+            self._profiler.start()
+            self.found[route] = {"call": self.index, "kind": kind}
+
+    def _after(
+        self, module: Any, args: Any, kwargs: dict[str, Any], output: Any
+    ) -> None:
+        self.index += 1
+        if self._route is None:
+            return
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        self._profiler.stop()
+        names: list[str] = []
+        for event in self._profiler.events():
+            name = str(event.name)
+            if any(part in name.lower() for part in ATTENTION_NAMES) and (
+                name not in names
+            ):
+                names.append(name)
+        self.found[self._route]["kernels"] = names
+        self._route = None
+        if set(self.found) >= self.wanted:
+            raise StopReplay
+
+
+def routine_kernels(
+    model: Any, calls: list[dict[str, Any]], generate: Any
+) -> dict[str, Any]:
+    """The attention operators and kernels of the first call of each route
+    of a run, from a separate replay of the run (``generate``) whose logits
+    are not kept; it stops once every route of the run's ``calls`` has been
+    seen, and the layers' attention directions are put back as they were."""
+    wanted = {
+        route
+        for call in calls
+        if (
+            route := route_of(
+                call["kind"], call["cache_length"], len(call["input_ids"])
+            )
+        )
+        is not None
+    }
+    layers = [layer.self_attn for layer in model.encoder.layers]
+    directions = [attention.diffusion_lm for attention in layers]
+    observer = KernelObserver(model, wanted)
+    try:
+        generate()
+    except StopReplay:
+        pass
+    finally:
+        observer.remove()
+        for attention, direction in zip(layers, directions, strict=True):
+            attention.diffusion_lm = direction
+    return {"replay": "separate, logits not compared", "routes": observer.found}
+
+
+def routine_determinism(
+    first: list[dict[str, Any]],
+    first_output: list[int],
+    first_nfe: int,
+    again: list[dict[str, Any]],
+    again_output: list[int],
+    again_nfe: int,
+) -> dict[str, Any]:
+    """The run made again in the same process against the first: its calls
+    and the bits of their logits (by the SHA-256, dtype and shape of each
+    whole tensor), its output and its nfe."""
+
+    def key(call: dict[str, Any]) -> tuple[Any, ...]:
+        return (call["kind"], call["cache_length"], tuple(call["input_ids"]))
+
+    def bits(call: dict[str, Any]) -> tuple[Any, ...]:
+        logits = call["logits"]
+        return (logits["sha256"], logits["dtype"], tuple(logits["shape"]))
+
+    same_calls = [key(c) for c in first] == [key(c) for c in again]
+    equal = sum(bits(a) == bits(b) for a, b in zip(first, again, strict=False))
+    return {
+        "repeated": True,
+        "calls": len(first),
+        "calls_again": len(again),
+        "same_calls": same_calls,
+        "calls_bit_equal": equal,
+        "output_equal": first_output == again_output,
+        "nfe_equal": first_nfe == again_nfe,
+        "bit_for_bit": same_calls
+        and equal == len(first)
+        and first_output == again_output
+        and first_nfe == again_nfe,
+    }
+
+
 def check_calls(calls: list[dict[str, Any]]) -> None:
     """The calls are of the shapes the comparison assumes: a causal prompt
     call first, then block and commit calls whose inputs continue the
@@ -282,6 +445,11 @@ def main() -> None:
                 args.set,
                 cases.GPU_CONFIRMATION_CRITERION,
                 guard.record_paths(args.output, "gpu-exploratory"),
+            )
+            guard.check_second_confirmation(
+                args.set,
+                cases.pinned_commit(args.set),
+                cases.GPU_CONFIRMATION_2_CRITERION,
             )
             digest = guard.set_digest(args.set)
             if out.is_file():
@@ -349,17 +517,25 @@ def main() -> None:
             continue
         setting = cases.setting_of(run)
         prompt = torch.tensor([cases.prompt_of(run).input_ids], device=case_set.device)
+
+        def generate(
+            setting: cases.Setting = setting,
+            run: cases.Run = run,
+            prompt: torch.Tensor = prompt,
+        ) -> Any:
+            if setting.seed is not None:
+                torch.manual_seed(setting.seed)
+            return model.generate(
+                prompt,
+                max_new_tokens=run.max_new_tokens,
+                block_length=setting.block_length,
+                threshold=setting.threshold,
+                temperature=setting.temperature,
+                eos_token_id=cases.EOS_TOKEN_ID,
+            )
+
         observer.reset()
-        if setting.seed is not None:
-            torch.manual_seed(setting.seed)
-        output, nfe = model.generate(
-            prompt,
-            max_new_tokens=run.max_new_tokens,
-            block_length=setting.block_length,
-            threshold=setting.threshold,
-            temperature=setting.temperature,
-            eos_token_id=cases.EOS_TOKEN_ID,
-        )
+        output, nfe = generate()
         check_calls(observer.calls)
         # A name of its own for each attempt: a published tensor file is
         # never replaced, whatever another process does with the same run.
@@ -368,6 +544,23 @@ def main() -> None:
             lambda temporary: save_file(observer.tensors, str(temporary)),
         )
         output_ids = output[0].tolist()
+        calls = observer.calls
+        extra: dict[str, Any] = {}
+        if run.name == case_set.probe:
+            # The run again, in the same process, after its own is kept.
+            observer.reset()
+            again, again_nfe = generate()
+            extra["determinism"] = routine_determinism(
+                calls,
+                output_ids,
+                int(nfe),
+                observer.calls,
+                again[0].tolist(),
+                int(again_nfe),
+            )
+        if case_set.diagnostics:
+            observer.reset()
+            extra["kernels"] = routine_kernels(model, calls, generate)
         record_run = {
             "name": run.name,
             "prompt": run.prompt,
@@ -379,10 +572,11 @@ def main() -> None:
             "nfe": int(nfe),
             "text": tokenizer.decode(output_ids[prompt.shape[1] :]),
             "tensors": path.name,
-            "calls": observer.calls,
+            "calls": calls,
+            **extra,
         }
         guard.write_part(parts, "record", args.set, header, record_run)
-        print(run.name, "nfe", int(nfe), "calls", len(observer.calls), flush=True)
+        print(run.name, "nfe", int(nfe), "calls", len(calls), flush=True)
     observer.remove()
 
 
