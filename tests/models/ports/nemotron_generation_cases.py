@@ -870,11 +870,12 @@ GPU_CONFIRMATION_2_REPORTING = (
     "with a state (positive, negative, or unavailable with a reason) where it "
     "applies; what cannot be read is reported as unavailable rather than as a "
     "result. None of it changes the verdict or its reasons. A pass is not "
-    "predicted with certainty (the commit calls and the kernels chosen by "
-    "default had not been replayed on a GPU); a fail shows that the bitwise "
-    "prediction did not hold for the tested setup and does not by itself "
-    "identify a cause (another kernel, the implementation, the instrumentation, "
-    "determinism or the environment)."
+    "predicted with certainty (before this set, the changed port had been "
+    "compared on a GPU only in development runs on a short development prompt, "
+    "which do not count as a result); a fail shows that the bitwise prediction "
+    "did not hold for the tested setup and does not by itself identify a cause "
+    "(another kernel, the implementation, the instrumentation, determinism or "
+    "the environment)."
 )
 
 # The headlines GPU_CONFIRMATION_2_REPORTING prescribes, as the judgement

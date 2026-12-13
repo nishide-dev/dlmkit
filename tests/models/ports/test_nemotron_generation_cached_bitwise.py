@@ -805,6 +805,7 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
     ):
         assert phrase in text, phrase
     reporting = cases.GPU_CONFIRMATION_2_REPORTING
+    assert "had not been replayed on a GPU" not in reporting
     for phrase in (
         "GPU, confirmation set: fail",
         "pass in the cached form",
@@ -821,6 +822,8 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "reported as far as the records allow",
         "what cannot be read is reported as unavailable rather than as a result",
         "None of it changes the verdict or its reasons",
+        "only in development runs on a short development prompt, which do not "
+        "count as a result",
     ):
         assert phrase in reporting, phrase
     assert (
