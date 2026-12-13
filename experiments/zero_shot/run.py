@@ -35,12 +35,12 @@ not failures. ``judge`` is the single finalising step: it checks every
 stored record against the registration, recomputes every value and status,
 and writes the judgement once; afterwards ``run`` refuses to evaluate and
 ``judge`` only verifies. It refuses while a registered dataset was never
-attempted. If a registered dataset has no valid result, it lists the
-datasets that would be judged failed and writes nothing, unless
-``--finalize-with-failures`` is given. An invocation refused by the guard
-writes nothing and is not a run; every other ``run`` invocation writes an
-invocation record, also when loading the checkpoint or the tokenizer
-fails.
+attempted. If any dataset would be judged failed (in the pilot or in the
+registered run) or none would be evaluated, it lists them and writes
+nothing, unless ``--finalize-with-failures`` is given. An invocation refused
+by the guard writes nothing and is not a run; every other ``run``
+invocation writes an invocation record, also when loading the checkpoint
+or the tokenizer fails.
 
 Records are written atomically (a temporary file in the same directory,
 fsync, then a link to the final name that fails if it exists). Leftover
@@ -603,6 +603,10 @@ def run_dataset(
         mask_digest = target_mask_sha256(built["target_mask"])
         if mask_digest != entry["target_mask_sha256"]:
             raise ValueError(f"{name}: the target mask is not the registered one")
+        if rule.normalized(built["counts"]) != entry["counts"]:
+            raise ValueError(
+                f"{name}: the counts of the cut are not the registered ones"
+            )
         values, _ = evaluate_rows(
             model,
             built["input_ids"],
@@ -792,13 +796,15 @@ def judge_all(root: Path, *, finalize_with_failures: bool = False) -> dict[str, 
     With a stored judgement, only verify it. Otherwise refuse while a
     registered dataset was never attempted (neither a result nor a failure
     that an invocation record shows raised). If a registered dataset has no
-    valid result, write nothing and return the datasets that would be
-    failed, unless ``finalize_with_failures``. The judgement is written once.
+    valid result, any dataset failed in the pilot, or no dataset would be
+    evaluated, write nothing and return the datasets that would be failed,
+    unless ``finalize_with_failures``. The judgement is written once.
     """
     registration, digest, _ = check_registration(root)
     out = root / RELATIVE_OUT
     results, failures, notes = _stored(out)
-    judged = {**rule.judge(registration, digest, results, failures), "notes": notes}
+    found = rule.judge(registration, digest, results, failures)
+    judged = {**found, "notes": notes}
     path = judgement_path(root)
     if path.exists():
         if read_record(path) != rule.normalized(judged):
@@ -820,10 +826,17 @@ def judge_all(root: Path, *, finalize_with_failures: bool = False) -> dict[str, 
             f"never attempted: {never}; run the registered run (`run`) first"
         )
     pending = [
-        name for name in registered if judged["datasets"][name]["status"] == rule.FAILED
+        name for name in rule.ORDER if judged["datasets"][name]["status"] == rule.FAILED
     ]
-    if pending and not finalize_with_failures:
-        return {"finalised": False, "would_be_failed": pending}
+    no_evaluated = not any(
+        value["status"] in rule.EVALUATED for value in found["datasets"].values()
+    )
+    if (pending or no_evaluated) and not finalize_with_failures:
+        return {
+            "finalised": False,
+            "would_be_failed": pending,
+            "no_evaluated_dataset": no_evaluated,
+        }
     write_record(path, judged)
     return judged
 
@@ -852,10 +865,10 @@ def run_command(args: argparse.Namespace) -> None:
 def judge_command(args: argparse.Namespace) -> None:
     judged = judge_all(ROOT, finalize_with_failures=args.finalize_with_failures)
     if judged.get("finalised") is False:
-        print(
-            "not finalised: these registered datasets have no valid result and "
-            "would be judged failed: " + ", ".join(judged["would_be_failed"])
-        )
+        failed = ", ".join(judged["would_be_failed"]) or "none"
+        print(f"not finalised: these datasets would be judged failed: {failed}")
+        if judged["no_evaluated_dataset"]:
+            print("no dataset would be evaluated")
         print("run `run` again, or pass --finalize-with-failures to finalise")
         return
     print(json.dumps(json_value(judged), indent=1))

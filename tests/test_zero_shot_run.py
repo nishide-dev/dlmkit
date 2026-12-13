@@ -497,7 +497,11 @@ def test_a_tampered_result_is_judged_failed(run: ModuleType, tmp_path: Path) -> 
     result = json.loads(path.read_text())
     result["values"] = result["values"][:1]
     path.write_text(json.dumps(result))
-    assert run.judge_all(root) == {"finalised": False, "would_be_failed": ["lm1b"]}
+    assert run.judge_all(root) == {
+        "finalised": False,
+        "would_be_failed": ["lm1b"],
+        "no_evaluated_dataset": False,
+    }
     judged = run.judge_all(root, finalize_with_failures=True)
     assert judged["datasets"]["lm1b"]["status"] == "failed"
     assert judged["datasets"]["lm1b"]["reason"] == (
@@ -634,7 +638,11 @@ def test_finalising_with_failures_needs_the_flag(
 
     run.run_all(root, setup=_setup(build=broken))
     pending = run.judge_all(root)
-    assert pending == {"finalised": False, "would_be_failed": ["arxiv"]}
+    assert pending == {
+        "finalised": False,
+        "would_be_failed": ["arxiv"],
+        "no_evaluated_dataset": False,
+    }
     assert not (root / "outputs" / "zero_shot" / "judgement.json").exists()
     judged = run.judge_all(root, finalize_with_failures=True)
     assert judged["datasets"]["arxiv"]["status"] == "failed"
@@ -695,3 +703,72 @@ def test_a_refused_invocation_writes_nothing(run: ModuleType, tmp_path: Path) ->
     with pytest.raises(run.RegistrationError):
         _run(run, root)
     assert not (root / "outputs" / "zero_shot" / "run").exists()
+
+
+@needs_git
+def test_other_counts_are_refused_by_the_run(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path)
+
+    def recounted(name: str) -> dict[str, Any]:
+        built = _build(name)
+        return {**built, "counts": {**built["counts"], "dropped_tokens": 7}}
+
+    invocation = run.run_all(root, setup=_setup(build=recounted))
+    assert set(invocation["raised"].values()) == {"ValueError"}
+
+
+@needs_git
+def test_a_judgement_of_pilot_failures_only_needs_the_flag(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path, register=False)
+
+    def broken(name: str) -> dict[str, Any]:
+        raise OSError("no file")
+
+    datasets = run.pilot_datasets(
+        _tiny(), broken, enable_ptb=False, batch_size=2, precision="fp32", device=CPU
+    )
+    run.finish_pilot(root, datasets, enable_ptb=False, checkpoint={}, environment={})
+    registered = root / run.REGISTERED_DIRECTORY
+    registered.mkdir(parents=True)
+    for name in ("pilot.json", "registration.json"):
+        shutil.copy(root / "outputs" / "zero_shot" / "pilot" / name, registered / name)
+    _git(root, "add", str(run.REGISTERED_DIRECTORY))
+    _git(root, "commit", "-q", "-m", "registration")
+    pending = run.judge_all(root)
+    assert pending == {
+        "finalised": False,
+        "would_be_failed": ORDER[1:],
+        "no_evaluated_dataset": True,
+    }
+    assert not (root / "outputs" / "zero_shot" / "judgement.json").exists()
+    judged = run.judge_all(root, finalize_with_failures=True)
+    assert judged["summary"].startswith("Of 0 evaluated datasets")
+
+
+@needs_git
+def test_a_pilot_failure_alone_needs_the_flag(run: ModuleType, tmp_path: Path) -> None:
+    root = _repository(run, tmp_path, register=False)
+
+    def broken(name: str) -> dict[str, Any]:
+        if name == "arxiv":
+            raise OSError("no file")
+        return _build(name)
+
+    datasets = run.pilot_datasets(
+        _tiny(), broken, enable_ptb=False, batch_size=2, precision="fp32", device=CPU
+    )
+    run.finish_pilot(root, datasets, enable_ptb=False, checkpoint={}, environment={})
+    registered = root / run.REGISTERED_DIRECTORY
+    registered.mkdir(parents=True)
+    for name in ("pilot.json", "registration.json"):
+        shutil.copy(root / "outputs" / "zero_shot" / "pilot" / name, registered / name)
+    _git(root, "add", str(run.REGISTERED_DIRECTORY))
+    _git(root, "commit", "-q", "-m", "registration")
+    _run(run, root)
+    assert run.judge_all(root) == {
+        "finalised": False,
+        "would_be_failed": ["arxiv"],
+        "no_evaluated_dataset": False,
+    }

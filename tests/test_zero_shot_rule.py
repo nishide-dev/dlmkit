@@ -351,6 +351,12 @@ def pilot(rows: int = 8) -> dict[str, Any]:
         "rows": rows,
         "rows_sha256": "0" * 64,
         "target_mask_sha256": "m" * 64,
+        "counts": {
+            "documents": 3,
+            "stream_tokens": 6 * rows + 2,
+            "dropped_tokens": 2,
+            "rows": rows,
+        },
         "scored_tokens": 5 * rows,
         "scored_tokens_per_row_sha256": "t" * 64,
         "k_cap": 128,
@@ -401,6 +407,7 @@ def test_the_registration_from_a_pilot(rule: ModuleType) -> None:
     assert built["code_digest"] == "d" * 64
     assert built["rows"] == rule.CONFIG["rows"]
     assert datasets["lm1b"]["target_mask_sha256"] == "m" * 64
+    assert datasets["lm1b"]["counts"]["dropped_tokens"] == 2
 
 
 def test_the_registration_holds_no_timing(rule: ModuleType) -> None:
@@ -437,7 +444,7 @@ def result(
         "t_min": built["rule"]["t_min"],
         "scored_tokens": sum(per_row),
         "scored_tokens_per_row": per_row,
-        "counts": {"rows": len(values)},
+        "counts": entry["counts"],
         "values": values,
     }
 
@@ -493,6 +500,9 @@ def test_the_judgement_covers_every_status(rule: ModuleType) -> None:
         "arxiv": "failed",
     }
     assert judged["datasets"]["pubmed"]["reason"] == "no valid result"
+    wikitext = judged["datasets"]["wikitext"]
+    assert wikitext["scored_tokens"] == 40
+    assert wikitext["counts"] == built["datasets"]["wikitext"]["counts"]
     assert judged["datasets"]["pubmed"]["errors"] == ["RuntimeError"]
     assert judged["summary"] == (
         "Of 4 evaluated datasets, 1 are consistent, 1 inconclusive, 1 not "
@@ -557,6 +567,8 @@ def test_the_reviewers_case_is_failed(rule: ModuleType) -> None:
         lambda r: r.update(checkpoint={"name": "another"}),
         lambda r: r.update(code_digest="e" * 64),
         lambda r: r.update(t_min=0.0),
+        lambda r: r.update(counts={**r["counts"], "dropped_tokens": 0}),
+        lambda r: r.update(counts={**r["counts"], "documents": 4}),
     ],
 )
 def test_evidence_that_differs_from_the_registration_is_failed(

@@ -307,6 +307,7 @@ def build_registration(
             "rows": int(entry["rows"]),
             "rows_sha256": entry["rows_sha256"],
             "target_mask_sha256": entry["target_mask_sha256"],
+            "counts": entry["counts"],
             "scored_tokens": int(entry["scored_tokens"]),
             "scored_tokens_per_row_sha256": entry["scored_tokens_per_row_sha256"],
             "sigma2": sigma2,
@@ -341,14 +342,17 @@ def result_mismatches(
     """Every way a stored result differs from what the registration fixes.
 
     The estimate depends on, and the registration binds: the rows' token
-    ids (``rows_sha256``) and target mask (``target_mask_sha256``), from the
-    pinned files (``config.json``), the tokenizer revision (``rows``) and
-    the code; the seed, ``K`` and ``R``; the batch size and the generator's
-    device (the order of the draws); the precision; ``t_min``; the
-    checkpoint's revision and file hash; and the code that computes it
-    (``code_digest``, which covers config.json). Each is recorded in the
-    result and compared here; the per-row values themselves are the
-    evidence and are not checked beyond their shape.
+    ids (``rows_sha256``) and target mask (``target_mask_sha256``), and the
+    counts of their cut (``counts``, ``scored_tokens``); the seed, ``K`` and
+    ``R``; the batch size and the generator's device (the order of the
+    draws); the precision; ``t_min``; the checkpoint's revision and file
+    hash; and the code that computes it (``code_digest``, which covers
+    config.json). Each of these is recorded in the result and compared
+    here. The pinned files and the tokenizer revision are not recorded in
+    the result: they are bound through config.json (in the code digest and
+    the registration's recomputation) and through the rows' digests. The
+    per-row values themselves are the evidence and are checked only for
+    their shape.
     """
     entry = registration["datasets"][name]
     expected = {
@@ -361,6 +365,7 @@ def result_mismatches(
         "precision": registration["precision"],
         "rows_sha256": entry["rows_sha256"],
         "target_mask_sha256": entry["target_mask_sha256"],
+        "counts": entry["counts"],
         "generator_device": registration["generator_device"],
         "checkpoint": registration["checkpoint"],
         "code_digest": registration["code_digest"],
@@ -472,7 +477,9 @@ def judge(
                 rule=rule,
             ),
             "num_time_samples": entry["num_time_samples"],
-            "counts": results[name].get("counts"),
+            "num_replicates": entry["num_replicates"],
+            "scored_tokens": entry["scored_tokens"],
+            "counts": entry["counts"],
             "errors": errors,
         }
     statuses = {name: value["status"] for name, value in datasets.items()}
