@@ -936,3 +936,119 @@ def test_the_recordings_kernel_replay_stops_and_restores_the_directions() -> Non
     only_prompt = recorder.routine_kernels(routine, calls[:1], routine.routine)
     assert set(only_prompt["routes"]) == {"prompt"}
     assert all(attention.diffusion_lm for attention in routine.attentions)
+
+
+# --- reporting never decides -------------------------------------------------------
+
+
+def _break_uncached(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+    comparison["runs"][0]["forms"]["uncached"]["behaviour"] = None
+
+
+def _break_kernels(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+    comparison["runs"][0]["kernels"] = {"routes": {"prompt": None}}
+
+
+def _out_of_scope(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+    _mask_before_eos(comparison, record)
+
+
+def _failing(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+    comparison["runs"][0]["forms"]["cached"]["dlmkit_tokens"][-1] += 1
+
+
+@pytest.mark.parametrize(
+    ("base", "verdict"),
+    [(None, "pass"), (_out_of_scope, "inconclusive"), (_failing, "fail")],
+)
+@pytest.mark.parametrize("broken", [_break_uncached, _break_kernels])
+def test_a_reporting_problem_leaves_the_verdict_as_computed(
+    produced: dict[str, Produced],
+    small_set: Any,
+    base: Callable[[dict[str, Any], dict[str, Any]], None] | None,
+    verdict: str,
+    broken: Callable[[dict[str, Any], dict[str, Any]], None],
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        if base is not None:
+            base(comparison, record)
+        broken(comparison, record)
+
+    judged, _, _ = small_set(produced, edit=edit)
+    reference_judged, _, _ = small_set(produced, edit=base)
+    assert judged["verdict"] == verdict
+    for key in ("verdict", "reasons", "runs", "coverage", "out_of_scope", "headline"):
+        assert judged[key] == reference_judged[key], key
+    unavailable = {
+        item: value["unavailable"]
+        for item, value in judged["reported"].items()
+        if isinstance(value, dict) and "unavailable" in value
+    }
+    expected = "uncached" if broken is _break_uncached else "kernels"
+    assert set(unavailable) == {expected}
+    assert unavailable[expected]
+
+
+# --- the headlines are the prescribed ones ----------------------------------------
+
+
+def test_the_headlines_are_the_prescribed_wording() -> None:
+    headlines = cases.GPU_CONFIRMATION_2_HEADLINES
+    reporting = cases.GPU_CONFIRMATION_2_REPORTING
+    primary = sum(
+        cases.setting_of(run).primary for run in cases.SETS["gpu-confirmation-2"].runs
+    )
+    first = headlines["first"]
+    passed = headlines["pass"].format(primary=primary)
+    for prescribed in (
+        first,
+        passed,
+        headlines["fail"].split("{reasons}")[0],
+        headlines["inconclusive"].split("{reasons}")[0],
+    ):
+        assert prescribed in reporting, prescribed
+    assert "in the 12 fixed primary runs" in passed
+    assert compare.headline("pass", [], primary) == f"{first} {passed}"
+    reasons = ["a: b", "c"]
+    for verdict in ("fail", "inconclusive"):
+        assert compare.headline(verdict, reasons, primary) == (
+            f"{first} " + headlines[verdict].format(reasons="; ".join(reasons))
+        )
+
+
+def test_the_judgement_uses_the_prescribed_headline(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    judged, _, _ = small_set(produced)
+    headlines = cases.GPU_CONFIRMATION_2_HEADLINES
+    assert judged["headline"] == (
+        headlines["first"] + " " + headlines["pass"].format(primary=len(produced))
+    )
+
+
+# --- the routine's record holds exactly the set's runs ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("edit", "reason"),
+    [
+        (lambda c, r: r["runs"].append(copy.deepcopy(r["runs"][0])), "more than once"),
+        (
+            lambda c, r: r["runs"].append({**copy.deepcopy(r["runs"][0]), "name": "x"}),
+            "not the set's",
+        ),
+        (lambda c, r: r["runs"].pop(), "missing"),
+    ],
+)
+def test_the_routines_record_must_hold_exactly_the_sets_runs(
+    produced: dict[str, Produced],
+    small_set: Any,
+    edit: Callable[[dict[str, Any], dict[str, Any]], Any],
+    reason: str,
+) -> None:
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"
+    assert any(
+        r.startswith("malformed: the routine's record") and reason in r
+        for r in judged["reasons"]
+    ), judged["reasons"]
