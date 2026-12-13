@@ -2,8 +2,9 @@
 two code variants, and the dataset sources with PTB read only on request.
 Fixed strings, synthetic token ids and a stand-in loader, CPU only."""
 
+import hashlib
 import importlib.util
-import re
+import json
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -215,47 +216,168 @@ def test_the_registered_rows_are_gpt2_rows_of_1024(data: ModuleType) -> None:
 # The sources.
 
 
-class _Loader:
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
-        self.rows = rows
-        self.calls: list[tuple[str, dict[str, Any]]] = []
+class _Fetch:
+    """A stand-in for the Hub download: writes the given text as the file
+    and returns its path."""
 
-    def __call__(self, repo_id: str, **kwargs: Any) -> list[dict[str, Any]]:
-        self.calls.append((repo_id, kwargs))
-        return self.rows
+    def __init__(self, directory: Path, content: bytes) -> None:
+        self.directory = directory
+        self.content = content
+        self.calls: list[tuple[str, str, str]] = []
+
+    def __call__(self, repository: str, filename: str, revision: str) -> Path:
+        self.calls.append((repository, filename, revision))
+        path = self.directory / filename.replace("/", "_")
+        path.write_bytes(self.content)
+        return path
+
+
+def _jsonl(texts: list[str], column: str = "text") -> bytes:
+    return "".join(json.dumps({column: t}) + "\n" for t in texts).encode()
+
+
+def _spec(data: ModuleType, name: str, content: bytes, rows: int) -> dict[str, Any]:
+    spec = dict(data.CONFIG["datasets"][name])
+    spec.update(
+        file_sha256=hashlib.sha256(content).hexdigest(), format="jsonl", rows=rows
+    )
+    return spec
 
 
 def test_the_datasets_are_the_seven_of_the_suite_in_order(data: ModuleType) -> None:
     assert list(data.CONFIG["datasets"]) == ORDER
 
 
+# Each source, pinned independently of the configuration: repository,
+# commit, file, its SHA-256, format, column and rows.
+PINNED = {
+    "ptb": (
+        "ptb-text-only/ptb_text_only",
+        "6407078f2e6eef147f4a2f2a81ef599f24fc5dfb",
+        "penn_treebank/validation/0000.parquet",
+        "9787220efe21c65cb730635963e7398933f23889c37cfcb50d728f2e59ac7c8f",
+        "parquet",
+        "sentence",
+        3370,
+    ),
+    "wikitext": (
+        "Salesforce/wikitext",
+        "b08601e04326c79dfdd32d625aee71d232d685c3",
+        "wikitext-103-raw-v1/validation-00000-of-00001.parquet",
+        "204929b7ff9d6184953f867dedb860e40aa69c078fc1e54b3baaa8fb28511c4c",
+        "parquet",
+        "text",
+        3760,
+    ),
+    "lm1b": (
+        "billion-word-benchmark/lm1b",
+        "8d52bfd3cc2819fc1166dbb8144c328e2690de3e",
+        "plain_text/test/0000.parquet",
+        "d3c7b4b2a48c24e9ae8353d6316dbac1453b08f2d870da9fa096c941e8f4cc8a",
+        "parquet",
+        "text",
+        306688,
+    ),
+    "lambada": (
+        "EleutherAI/lambada_openai",
+        "900124bf3b8235c6daf21033af9948b3f07346c4",
+        "data/lambada_test.jsonl",
+        "4aa8d02cd17c719165fc8a7887fddd641f43fcafa4b1c806ca8abc31fabdb226",
+        "jsonl",
+        "text",
+        5153,
+    ),
+    "ag_news": (
+        "fancyzhx/ag_news",
+        "eb185aade064a813bc0b7f42de02595523103ca4",
+        "data/test-00000-of-00001.parquet",
+        "71de87ec66bc5737752a2502204dfa6d7fe9856ade3ea444dc6317789a4f13fb",
+        "parquet",
+        "text",
+        7600,
+    ),
+    "pubmed": (
+        "armanc/scientific_papers",
+        "7f5bfeb7a71b609db0e95221fde3a149a227dd11",
+        "pubmed/validation/0000.parquet",
+        "670bccf56f105ef70dc1c2c6765a27e890d9b016aada363a39eacbe37633cecf",
+        "parquet",
+        "article",
+        6633,
+    ),
+    "arxiv": (
+        "armanc/scientific_papers",
+        "7f5bfeb7a71b609db0e95221fde3a149a227dd11",
+        "arxiv/partial-validation/0000.parquet",
+        "5bec8c3b8afc055d08ffa3cd4e6336351538eb3fbeae4077b551c0236d6f70f7",
+        "parquet",
+        "article",
+        6436,
+    ),
+}
+
+
 @pytest.mark.parametrize("name", ORDER)
-def test_every_source_is_pinned_to_a_commit(data: ModuleType, name: str) -> None:
+def test_every_source_is_pinned(data: ModuleType, name: str) -> None:
     spec = data.CONFIG["datasets"][name]
-    assert re.fullmatch(r"[0-9a-f]{40}", spec["revision"])
-    assert isinstance(spec["rows"], int) and spec["rows"] > 0
+    keys = ("repository", "revision", "file", "file_sha256", "format", "column")
+    assert (*(spec[k] for k in keys), spec["rows"]) == PINNED[name]
 
 
 @pytest.mark.parametrize("name", [n for n in ORDER if n != "ptb"])
-def test_a_source_is_read_at_its_commit(data: ModuleType, name: str) -> None:
+def test_a_source_is_read_at_its_commit(
+    data: ModuleType, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = _jsonl(["x", "y"], data.CONFIG["datasets"][name]["column"])
+    monkeypatch.setitem(data.CONFIG["datasets"], name, _spec(data, name, content, 2))
+    fetch = _Fetch(tmp_path, content)
+    assert data.load_texts(name, fetch=fetch) == ["x", "y"]
     spec = data.CONFIG["datasets"][name]
-    loader = _Loader([{spec["column"]: "x"}, {spec["column"]: "y"}])
-    assert data.load_texts(name, load=loader) == ["x", "y"]
-    assert loader.calls == [
-        (
-            spec["repository"],
-            {"revision": spec["revision"], "split": spec["split"], **spec["options"]},
-        )
-    ]
+    assert fetch.calls == [(spec["repository"], spec["file"], spec["revision"])]
 
 
-def test_ptb_is_refused_unless_enabled(data: ModuleType) -> None:
-    loader = _Loader([{"sentence": "x"}])
+def test_another_file_is_refused(
+    data: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = _jsonl(["x"])
+    monkeypatch.setitem(
+        data.CONFIG["datasets"], "lambada", _spec(data, "lambada", content, 1)
+    )
+    with pytest.raises(ValueError, match="SHA-256"):
+        data.load_texts("lambada", fetch=_Fetch(tmp_path, _jsonl(["z"])))
+
+
+def test_another_number_of_rows_is_refused(
+    data: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = _jsonl(["x", "y"])
+    monkeypatch.setitem(
+        data.CONFIG["datasets"], "lambada", _spec(data, "lambada", content, 3)
+    )
+    with pytest.raises(ValueError, match="rows"):
+        data.load_texts("lambada", fetch=_Fetch(tmp_path, content))
+
+
+def test_a_parquet_source_is_read_by_its_column(
+    data: ModuleType, tmp_path: Path
+) -> None:
+    pyarrow = pytest.importorskip("pyarrow")
+    parquet = pytest.importorskip("pyarrow.parquet")
+    path = tmp_path / "rows.parquet"
+    parquet.write_table(pyarrow.table({"article": ["a", "b"], "other": [1, 2]}), path)
+    assert data.read_texts(path, "parquet", "article") == ["a", "b"]
+
+
+def test_ptb_is_refused_unless_enabled(
+    data: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = _jsonl(["x"], "sentence")
+    monkeypatch.setitem(data.CONFIG["datasets"], "ptb", _spec(data, "ptb", content, 1))
+    fetch = _Fetch(tmp_path, content)
     with pytest.raises(PermissionError, match="enable_ptb"):
-        data.load_texts("ptb", load=loader)
-    assert loader.calls == []
-    assert data.load_texts("ptb", enable_ptb=True, load=loader) == ["x"]
-    assert loader.calls[0][1]["revision"] == data.CONFIG["datasets"]["ptb"]["revision"]
+        data.load_texts("ptb", fetch=fetch)
+    assert fetch.calls == []
+    assert data.load_texts("ptb", enable_ptb=True, fetch=fetch) == ["x"]
 
 
 def test_ptb_is_the_only_source_that_needs_enabling(data: ModuleType) -> None:
@@ -263,6 +385,6 @@ def test_ptb_is_the_only_source_that_needs_enabling(data: ModuleType) -> None:
     assert flags == {name: name == "ptb" for name in ORDER}
 
 
-def test_an_unknown_dataset_is_refused(data: ModuleType) -> None:
+def test_an_unknown_dataset_is_refused(data: ModuleType, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown dataset"):
-        data.load_texts("c4", load=_Loader([]))
+        data.load_texts("c4", fetch=_Fetch(tmp_path, b""))
