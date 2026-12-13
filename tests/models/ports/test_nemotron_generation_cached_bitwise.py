@@ -242,8 +242,11 @@ def small_set(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
             runs=tuple(runs),
             cached_bitwise=True,
         )
+        # Registered as a development set, so that the earlier two-sided
+        # criterion, reported beside the verdict, can read it too.
+        monkeypatch.setitem(cases.DEVELOPMENT_SETS, "small", case_set)
         record = {"set": "small", "runs": []}
-        comparison: dict[str, Any] = {"set": "small", "runs": []}
+        comparison: dict[str, Any] = {"set": "small", "dtype": "float32", "runs": []}
         for run, (_, made) in zip(runs, produced.items(), strict=True):
             recorded = copy.deepcopy(made.recorded)
             compared = copy.deepcopy(made.compared)
@@ -658,7 +661,8 @@ def test_the_probe_and_the_diagnostics_are_recorded_and_decide_nothing(
 
     judged, _, _ = small_set({**produced, "no_eos": run}, edit=broken)
     assert judged["verdict"] == "pass"
-    assert judged["reported"]["kernels"]["sampler"]["prompt"]["kernels"] == []
+    prompt = judged["reported"]["kernels"]["sampler"]["prompt"]
+    assert prompt["state"] == "unavailable" and "call" in prompt["reason"]
 
 
 # --- the ordering of the pin ------------------------------------------------------
@@ -813,7 +817,11 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "the teacher-forced logits of the same routine call",
         "does not remove the dependence on that tooling",
         "with the counts and every pair that differs",
-        "one without a result is unavailable",
+        "one without a complete result is unavailable",
+        "negative if any pair is known to differ, otherwise unavailable if any "
+        "pair cannot be read, otherwise positive",
+        "with the reason naming the missing value",
+        "unavailable for a fail on unevaluable evidence",
         "a route without a kernel record is unavailable for that route and side",
     ):
         assert phrase in reporting, phrase
@@ -1016,9 +1024,12 @@ def test_a_reporting_problem_leaves_the_verdict_as_computed(
     found = _unavailable(judged["reported"])
     before = _unavailable(reference_judged["reported"])
     new = {path: reason for path, reason in found.items() if before.get(path) != reason}
-    # The corrected nfe of both forms reads the uncached behaviour too.
+    # The corrected nfe of both forms and the earlier two-sided criterion
+    # read the uncached behaviour too.
     expected = (
-        {"uncached", "corrected_nfe"} if broken is _break_uncached else {"kernels"}
+        {"uncached", "corrected_nfe", "two_sided_criterion"}
+        if broken is _break_uncached
+        else {"kernels"}
     )
     assert {path[0] for path in new} == expected
     assert all(new.values())
@@ -1509,13 +1520,14 @@ def test_a_displayed_value_missing_makes_its_item_unavailable(
     found = _at(judged["reported"], path)
     assert found["state"] == "unavailable"
     assert key in found["reason"]
-    # Nothing else becomes unavailable but what reads the same value.
+    # Nothing else becomes unavailable but what reads the same value (the
+    # earlier two-sided criterion reads the forms' records too).
     shown = {
         p
         for p, r in _unavailable(judged["reported"]).items()
         if _unavailable(reference_judged["reported"]).get(p) != r
     }
-    assert all(p[0] == path[0] for p in shown), shown
+    assert all(p[0] in (path[0], "two_sided_criterion") for p in shown), shown
 
 
 @pytest.mark.parametrize("side", ["routine", "sampler"])

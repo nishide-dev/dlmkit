@@ -3318,8 +3318,25 @@ def _judge_cached_bitwise(
     }
 
 
+class _Unread(Exception):
+    """A value a reported item displays is missing or of another type."""
+
+
 def _unavailable(reason: str) -> dict[str, Any]:
     return {"state": "unavailable", "reason": reason}
+
+
+def _read(container: Any, key: str, types: tuple[type, ...], where: str) -> Any:
+    """A value a reported item displays: present and of ``types``, or the
+    item is unavailable, the reason naming the value."""
+    if not isinstance(container, Mapping):
+        raise _Unread(f"{where} is {type(container).__name__}, not a mapping")
+    if key not in container:
+        raise _Unread(f"{where}: no {key}")
+    value = container[key]
+    if not _is(value, types):
+        raise _Unread(f"{where}: {key} is {type(value).__name__}")
+    return value
 
 
 def _guarded(build: Callable[[], Any]) -> Any:
@@ -3327,12 +3344,17 @@ def _guarded(build: Callable[[], Any]) -> Any:
     not be built."""
     try:
         return build()
+    except _Unread as unread:
+        return _unavailable(str(unread))
     except Exception as error:  # reported, never deciding
         return _unavailable(f"{type(error).__name__}: {error}")
 
 
 def _state(positive: bool) -> str:
     return "positive" if positive else "negative"
+
+
+_NUMBER = (int, float)
 
 
 def _reported_beside(
@@ -3342,9 +3364,11 @@ def _reported_beside(
 ) -> dict[str, Any]:
     """What the criterion reports beside its verdict, deciding nothing,
     read only from reporting-only fields (``EVIDENCE_ROLES``). Each item and
-    sub-item carries a ``state``: ``positive`` or ``negative`` when its
-    evidence is present, ``unavailable`` (with the ``reason``) when it is
-    absent or cannot be read; the list of secondary runs is a plain list."""
+    sub-item carries a ``state``: ``positive`` or ``negative`` when every
+    value it displays is present and of its type, ``unavailable`` (with the
+    ``reason``, naming what is missing) otherwise; what one run or pair
+    gives is kept when another cannot be read. The list of secondary runs is
+    a plain list."""
     return {
         "uncached": _guarded(lambda: _reported_uncached(comparison, case_set)),
         "corrected_nfe": _guarded(lambda: _reported_nfe(comparison, case_set)),
@@ -3365,16 +3389,38 @@ def _reported_beside(
 
 
 def _by_name(container: Mapping[str, Any]) -> dict[Any, Any]:
-    return {run["name"]: run for run in container["runs"]}
+    return {
+        run["name"]: run
+        for run in container["runs"]
+        if isinstance(run, Mapping) and "name" in run
+    }
+
+
+def two_sided_state(judged: Mapping[str, Any]) -> str:
+    """The state of the earlier two-sided criterion's result: positive for a
+    pass; negative for a fail with at least one primary form judged and not
+    accepted (a failure on evaluated evidence); unavailable for any other
+    fail (unevaluable or malformed evidence, or an error of the judgement)."""
+    if judged["verdict"] == "pass":
+        return "positive"
+    for forms in judged.get("runs", {}).values():
+        for result in forms.values():
+            if result.get("decides") and result.get("verdict") == "not accepted":
+                return "negative"
+    return "unavailable"
 
 
 def _reported_two_sided(comparison: Mapping[str, Any]) -> dict[str, Any]:
     judged = judge_set(comparison, binding=True)
-    return {
-        "state": _state(judged["verdict"] == "pass"),
+    state = two_sided_state(judged)
+    result = {
+        "state": state,
         "verdict": judged["verdict"],
         "reasons": judged["reasons"],
     }
+    if state == "unavailable":
+        result["reason"] = "; ".join(judged["reasons"]) or "unevaluable"
+    return result
 
 
 def _reported_uncached(
@@ -3383,14 +3429,31 @@ def _reported_uncached(
     compared = _by_name(comparison)
 
     def one(name: str) -> dict[str, Any]:
-        found = compared[name]["forms"]["uncached"]
-        behaviour, forced = found["behaviour"], found["teacher_forced"]
+        where = f"{name} uncached"
+        form = _read(
+            _read(compared[name], "forms", (Mapping,), name),
+            "uncached",
+            (Mapping,),
+            name,
+        )
+        behaviour = _read(form, "behaviour", (Mapping,), where)
+        forced = _read(form, "teacher_forced", (Mapping,), where)
+        kind = _read(behaviour, "classification", (str,), f"{where} behaviour")
         return {
-            "state": _state(behaviour["classification"] == "match"),
-            "class": behaviour["classification"],
-            "tokens_equal": behaviour["tokens_equal"],
-            "max_abs_logit_difference": forced["max_abs_logit_difference"],
-            "max_abs_confidence_difference": forced["max_abs_confidence_difference"],
+            "state": _state(kind == "match"),
+            "class": kind,
+            "tokens_equal": _read(
+                behaviour, "tokens_equal", (bool,), f"{where} behaviour"
+            ),
+            "max_abs_logit_difference": _read(
+                forced, "max_abs_logit_difference", _NUMBER, f"{where} teacher_forced"
+            ),
+            "max_abs_confidence_difference": _read(
+                forced,
+                "max_abs_confidence_difference",
+                _NUMBER,
+                f"{where} teacher_forced",
+            ),
         }
 
     return {
@@ -3404,14 +3467,19 @@ def _reported_nfe(
     compared = _by_name(comparison)
 
     def one(name: str, form: str) -> dict[str, Any]:
-        behaviour = compared[name]["forms"][form]["behaviour"]
-        found = behaviour["nfe_correspondence"]
-        if not found["available"]:
-            return _unavailable(found["reason"])
+        where = f"{name} {form}"
+        forms = _read(compared[name], "forms", (Mapping,), name)
+        behaviour = _read(
+            _read(forms, form, (Mapping,), name), "behaviour", (Mapping,), where
+        )
+        found = _read(behaviour, "nfe_correspondence", (Mapping,), f"{where} behaviour")
+        label = f"{where} nfe_correspondence"
+        if not _read(found, "available", (bool,), label):
+            return _unavailable(_read(found, "reason", (str,), label))
         return {
-            "state": _state(found["equal"]),
-            "expected": found["expected"],
-            "dlmkit_nfe": behaviour["dlmkit_nfe"],
+            "state": _state(_read(found, "equal", (bool,), label)),
+            "expected": _read(found, "expected", (int,), label),
+            "dlmkit_nfe": _read(behaviour, "dlmkit_nfe", (int,), f"{where} behaviour"),
         }
 
     return {
@@ -3423,28 +3491,53 @@ def _reported_nfe(
     }
 
 
+# The values each side's probe result displays, with their types.
+_PROBE_FIELDS = {
+    "routine": {
+        "repeated": (bool,),
+        "calls": (int,),
+        "calls_again": (int,),
+        "same_calls": (bool,),
+        "calls_bit_equal": (int,),
+        "output_equal": (bool,),
+        "nfe_equal": (bool,),
+        "bit_for_bit": (bool,),
+    },
+    "sampler": {
+        "repeated": (bool,),
+        "calls": (int,),
+        "calls_again": (int,),
+        "same_calls": (bool,),
+        "calls_bit_equal": (int,),
+        "tokens_equal": (bool,),
+        "bit_for_bit": (bool,),
+    },
+}
+
+
 def _reported_determinism(
     comparison: Mapping[str, Any],
     record: Mapping[str, Any],
     case_set: cases.CaseSet,
 ) -> dict[str, Any]:
     """Each side's probe: positive when it repeated bit for bit, negative
-    when it ran and did not, unavailable when it has no result."""
+    when it ran and did not, unavailable when it has no complete result."""
     probe = case_set.probe
     if probe is None:
         return _unavailable("the set has no determinism probe")
 
-    def side(runs: Mapping[str, Any], where: str) -> dict[str, Any]:
-        found = runs[probe].get("determinism") if probe in runs else None
-        if not isinstance(found, Mapping):
-            return _unavailable(f"no determinism result in the {where}")
-        repeated = found.get("bit_for_bit")
-        if not isinstance(repeated, bool):
-            return _unavailable(f"the {where}'s determinism result has no bit_for_bit")
-        return {"state": _state(repeated), **found}
+    def side(runs: Mapping[str, Any], name: str, where: str) -> dict[str, Any]:
+        if probe not in runs:
+            raise _Unread(f"the {where} has no run {probe}")
+        found = _read(runs[probe], "determinism", (Mapping,), f"{probe} in the {where}")
+        shown = {
+            key: _read(found, key, types, f"{probe} determinism in the {where}")
+            for key, types in _PROBE_FIELDS[name].items()
+        }
+        return {"state": _state(shown["bit_for_bit"]), **shown}
 
-    routine = side(_by_name(record), "routine's record")
-    sampler = side(_by_name(comparison), "comparison")
+    routine = _guarded(lambda: side(_by_name(record), "routine", "routine's record"))
+    sampler = _guarded(lambda: side(_by_name(comparison), "sampler", "comparison"))
     states = {routine["state"], sampler["state"]}
     if "negative" in states:
         state = "negative"
@@ -3464,47 +3557,81 @@ def _reported_cross_check(
     """For each paired call of the cached form, whether the SHA-256 of the
     sampler's own logits equals that of its teacher-forced logits for the
     same routine call (only the SHA-256 of the teacher-forced logits is
-    stored): the counts, every pair that differs, and each run's result."""
+    stored): each pair as ``equal``, ``differs`` or ``unavailable`` (with
+    the reason), every pair known to differ, and the counts. Negative if any
+    pair is known to differ, else unavailable if any pair (or run) cannot be
+    read, else positive."""
     compared = _by_name(comparison)
-    differences: list[dict[str, Any]] = []
-
-    def one(name: str) -> dict[str, Any]:
-        cached = compared[name]["forms"]["cached"]
-        forced = cached["teacher_forced"]["per_call"]
-        pairs = equal = 0
-        found = []
-        for entry in cached["pairing"]["paired"]:
-            j = entry["publisher_call"]
-            pairs += 1
-            if entry["sha256"] == forced[j]["dlmkit_sha256"]:
-                equal += 1
-            else:
-                found.append(
-                    {
-                        "run": name,
-                        "dlmkit_call": entry["dlmkit_call"],
-                        "publisher_call": j,
-                    }
+    pairs: list[dict[str, Any]] = []
+    runs_unread: dict[str, str] = {}
+    for run in case_set.runs:
+        name = run.name
+        where = f"{name} cached"
+        try:
+            forms = _read(compared[name], "forms", (Mapping,), name)
+            cached = _read(forms, "cached", (Mapping,), name)
+            paired = _read(
+                _read(cached, "pairing", (Mapping,), where), "paired", (list,), where
+            )
+        except (_Unread, KeyError) as error:
+            runs_unread[name] = str(error)
+            continue
+        forced: Any
+        try:
+            forced = _read(
+                _read(cached, "teacher_forced", (Mapping,), where),
+                "per_call",
+                (list,),
+                f"{where} teacher_forced",
+            )
+        except _Unread as unread:
+            forced = unread
+        for index, entry in enumerate(paired):
+            label = f"{where} pair {index}"
+            found: dict[str, Any] = {"run": name}
+            try:
+                found["dlmkit_call"] = _read(entry, "dlmkit_call", (int,), label)
+                j = found["publisher_call"] = _read(
+                    entry, "publisher_call", (int,), label
                 )
-        differences.extend(found)
-        return {"state": _state(equal == pairs), "pairs": pairs, "equal": equal}
-
-    runs = {
-        run.name: _guarded(lambda name=run.name: one(name)) for run in case_set.runs
+                own = _read(entry, "sha256", (str,), label)
+                if isinstance(forced, _Unread):
+                    raise forced
+                if not 0 <= j < len(forced):
+                    raise _Unread(f"{where}: no teacher-forced call {j}")
+                other = _read(
+                    forced[j],
+                    "dlmkit_sha256",
+                    (str,),
+                    f"{where} teacher-forced call {j}",
+                )
+                found["state"] = "equal" if own == other else "differs"
+            except _Unread as unread:
+                found["state"] = "unavailable"
+                found["reason"] = str(unread)
+            pairs.append(found)
+    counts = {
+        state: sum(p["state"] == state for p in pairs)
+        for state in ("equal", "differs", "unavailable")
     }
-    available = [r for r in runs.values() if r["state"] != "unavailable"]
-    missing = [n for n, r in runs.items() if r["state"] == "unavailable"]
     result: dict[str, Any] = {
-        "pairs": sum(r["pairs"] for r in available),
-        "equal": sum(r["equal"] for r in available),
-        "differences": differences,
-        "runs": runs,
+        "counts": counts,
+        "differences": [
+            {k: p[k] for k in ("run", "dlmkit_call", "publisher_call")}
+            for p in pairs
+            if p["state"] == "differs"
+        ],
+        "pairs": pairs,
+        "runs_unread": runs_unread,
     }
-    if differences:
+    if counts["differs"]:
         result["state"] = "negative"
-    elif missing:
+    elif counts["unavailable"] or runs_unread:
         result["state"] = "unavailable"
-        result["reason"] = f"no cross-check for runs {missing}"
+        result["reason"] = (
+            f"{counts['unavailable']} pairs and {len(runs_unread)} runs could not "
+            "be read"
+        )
     else:
         result["state"] = "positive"
     return result
@@ -3521,6 +3648,20 @@ def _reported_kernels(
     the route or its record cannot be read."""
     sides = {"routine": _by_name(record), "sampler": _by_name(comparison)}
     kernels: dict[str, dict[str, Any]] = {}
+
+    def entry_of(run: str, found: Any) -> dict[str, Any]:
+        where = f"{run} kernels"
+        names = _read(found, "kernels", (list,), where)
+        if not all(isinstance(n, str) for n in names):
+            raise _Unread(f"{where}: kernels holds other values than names")
+        return {
+            "state": _state(bool(names)),
+            "run": run,
+            "call": _read(found, "call", (int,), where),
+            "kind": _read(found, "kind", (str,), where),
+            "kernels": names,
+        }
+
     for side, runs in sides.items():
         kernels[side] = {}
         for route in ROUTES:
@@ -3530,18 +3671,9 @@ def _reported_kernels(
                 routes = found.get("routes") if isinstance(found, Mapping) else None
                 if not isinstance(routes, Mapping) or route not in routes:
                     continue
-                entry = routes[route]
-                names = entry.get("kernels") if isinstance(entry, Mapping) else None
-                if not isinstance(names, list):
-                    kernels[side][route] = _unavailable(
-                        f"the kernel record of {run.name} for this route cannot be read"
-                    )
-                else:
-                    kernels[side][route] = {
-                        "state": _state(bool(names)),
-                        "run": run.name,
-                        **entry,
-                    }
+                kernels[side][route] = _guarded(
+                    lambda run=run.name, entry=routes[route]: entry_of(run, entry)
+                )
                 break
     return kernels
 
