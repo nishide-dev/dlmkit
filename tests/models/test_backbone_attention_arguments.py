@@ -48,6 +48,7 @@ from dlmkit.models._prefix_cache import backbone_cache_keyword
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache_ports import (
     ATTENTION,
+    MASK,
     PORTS,
     Network,
     _dream_config,
@@ -594,3 +595,61 @@ def test_gradients_agree_with_the_bias_route_with_dropout_disabled(port: str) ->
     assert gradients[0].keys() == gradients[1].keys() and gradients[0]
     for name, gradient in gradients[0].items():
         torch.testing.assert_close(gradient, gradients[1][name], rtol=1e-12, atol=1e-12)
+
+
+# --- a configuration that is causal by itself -----------------------------------
+
+
+@pytest.mark.parametrize("attention", ATTENTION)
+@pytest.mark.parametrize("port", PORTS)
+def test_a_causal_configuration_keeps_the_bias_of_longer_structures(
+    port: str, attention: str
+) -> None:
+    """The ports are configured as bidirectional (``config.is_causal`` is
+    False); the cases without a mask assume it. Under a configuration that
+    is causal by itself, no mask would let transformers attend causally, so
+    every structure of more than one query position keeps the bias: an early
+    query still sees a later token that the structure allows."""
+    network = _network(port, attention=attention, dtype=torch.float64)
+    network.config.is_causal = True
+    for allowed, past in [
+        (_all(2, 6, 6), 0),
+        (_all(2, 3, 8), 5),
+        (_causal(2, 5), 0),
+        (_causal(2, 3, past=5), 5),
+    ]:
+        _keeps_the_bias(
+            network,
+            allowed,
+            structured_backbone_arguments(network, allowed, None, past),
+        )
+    ids = _tokens(2, 6, seed=11)
+    changed = ids.clone()
+    changed[:, -1] = (changed[:, -1] + 1) % MASK
+    with torch.no_grad():
+        before = network(input_ids=ids, attention_mask=_all(2, 6, 6)).logits
+        after = network(input_ids=changed, attention_mask=_all(2, 6, 6)).logits
+        explicit = _call(network, ids, CASES[1], "bias")
+    assert not torch.equal(before[:, 0], after[:, 0])
+    assert torch.equal(before, explicit)
+
+
+@pytest.mark.parametrize("attention", ATTENTION)
+@pytest.mark.parametrize("port", PORTS)
+def test_a_causal_configuration_still_gives_one_query_no_mask(
+    port: str, attention: str
+) -> None:
+    """One query position attends to every key either way: transformers
+    makes a one-position query non-causal, so the call without a mask is
+    right under a causal configuration too, and gives the bias route's
+    output."""
+    network = _network(port, attention=attention, dtype=torch.float64)
+    network.config.is_causal = True
+    case = _Case("one query after the cache", 6, _all(2, 1, 7))
+    arguments = structured_backbone_arguments(network, case.allowed, None, 6)
+    assert arguments == {"attention_mask": None}
+    ids = _tokens(2, 7, seed=12)
+    with torch.no_grad():
+        assert torch.equal(
+            _call(network, ids, case, "port"), _call(network, ids, case, "bias")
+        )
