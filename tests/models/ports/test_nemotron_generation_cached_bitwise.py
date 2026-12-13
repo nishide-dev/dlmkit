@@ -816,7 +816,8 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "GPU_CONFIRMATION_CRITERION",
         "the teacher-forced logits of the same routine call",
         "does not remove the dependence on that tooling",
-        "with the counts and every pair that differs",
+        "with the counts, every pair that differs and the runs that cannot be read",
+        "is set aside for the report",
         "one without a complete result is unavailable",
         "negative if any pair is known to differ, otherwise unavailable if any "
         "pair or any run cannot be read, otherwise positive",
@@ -824,7 +825,7 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "an aggregate gives the counts, its parts carrying the reasons",
         "unavailable for any other fail",
         "with the reason naming the missing value",
-        "a route without a kernel record is unavailable for that route and side",
+        "a route is unavailable for a side when no run's record of it can be read",
     ):
         assert phrase in reporting, phrase
     assert (

@@ -3204,13 +3204,17 @@ def judge_cached_bitwise(
             if case_set is not None
             else 0
         )
-        return {
+        failed: dict[str, Any] = {
             **base,
             "verdict": "fail",
             "headline": headline("fail", reasons, primary),
             "reasons": reasons,
             "runs": runs,
         }
+        if case_set is not None:
+            # Reported beside the verdict as on the other path.
+            failed["reported"] = _reported_beside(comparison, record, case_set)
+        return failed
     # Reported beside the verdict, built after it: a problem in what is
     # reported never changes it.
     return {
@@ -3388,12 +3392,39 @@ def _reported_beside(
     }
 
 
-def _by_name(container: Mapping[str, Any]) -> dict[Any, Any]:
-    return {
-        run["name"]: run
-        for run in container["runs"]
-        if isinstance(run, Mapping) and "name" in run
-    }
+class _Runs:
+    """The runs of a record by name, for reporting: a run without a usable
+    name (not a string) and every occurrence of a name recorded more than
+    once are set aside as unread, with the reason; the others are kept."""
+
+    def __init__(self, container: Any, where: str) -> None:
+        self.where = where
+        self.found: dict[str, Mapping[str, Any]] = {}
+        self.unread: dict[str, str] = {}
+        runs = container.get("runs") if isinstance(container, Mapping) else None
+        if not isinstance(runs, list):
+            self.unread["runs"] = f"the {where} holds no list of runs"
+            return
+        seen: dict[str, int] = {}
+        for index, run in enumerate(runs):
+            name = run.get("name") if isinstance(run, Mapping) else None
+            if not isinstance(name, str):
+                self.unread[f"runs[{index}]"] = (
+                    f"run {index} of the {where} has no usable name"
+                )
+                continue
+            seen[name] = seen.get(name, 0) + 1
+            self.found.setdefault(name, run)
+        for name, count in seen.items():
+            if count > 1:
+                del self.found[name]
+                self.unread[name] = f"{name} is recorded more than once in the {where}"
+
+    def get(self, name: str) -> Mapping[str, Any]:
+        """The run of that name, or ``_Unread`` with the reason."""
+        if name in self.found:
+            return self.found[name]
+        raise _Unread(self.unread.get(name, f"the {self.where} has no run {name}"))
 
 
 def two_sided_state(judged: Mapping[str, Any]) -> str:
@@ -3426,12 +3457,13 @@ def _reported_two_sided(comparison: Mapping[str, Any]) -> dict[str, Any]:
 def _reported_uncached(
     comparison: Mapping[str, Any], case_set: cases.CaseSet
 ) -> dict[str, Any]:
-    compared = _by_name(comparison)
+    compared = _Runs(comparison, "comparison")
 
     def one(name: str) -> dict[str, Any]:
         where = f"{name} uncached"
+        run = compared.get(name)
         form = _read(
-            _read(compared[name], "forms", (Mapping,), name),
+            _read(run, "forms", (Mapping,), name),
             "uncached",
             (Mapping,),
             name,
@@ -3464,11 +3496,11 @@ def _reported_uncached(
 def _reported_nfe(
     comparison: Mapping[str, Any], case_set: cases.CaseSet
 ) -> dict[str, Any]:
-    compared = _by_name(comparison)
+    compared = _Runs(comparison, "comparison")
 
     def one(name: str, form: str) -> dict[str, Any]:
         where = f"{name} {form}"
-        forms = _read(compared[name], "forms", (Mapping,), name)
+        forms = _read(compared.get(name), "forms", (Mapping,), name)
         behaviour = _read(
             _read(forms, form, (Mapping,), name), "behaviour", (Mapping,), where
         )
@@ -3526,18 +3558,22 @@ def _reported_determinism(
     if probe is None:
         return _unavailable("the set has no determinism probe")
 
-    def side(runs: Mapping[str, Any], name: str, where: str) -> dict[str, Any]:
-        if probe not in runs:
-            raise _Unread(f"the {where} has no run {probe}")
-        found = _read(runs[probe], "determinism", (Mapping,), f"{probe} in the {where}")
+    def side(runs: _Runs, name: str, where: str) -> dict[str, Any]:
+        found = _read(
+            runs.get(probe), "determinism", (Mapping,), f"{probe} in the {where}"
+        )
         shown = {
             key: _read(found, key, types, f"{probe} determinism in the {where}")
             for key, types in _PROBE_FIELDS[name].items()
         }
         return {"state": _state(shown["bit_for_bit"]), **shown}
 
-    routine = _guarded(lambda: side(_by_name(record), "routine", "routine's record"))
-    sampler = _guarded(lambda: side(_by_name(comparison), "sampler", "comparison"))
+    routine = _guarded(
+        lambda: side(_Runs(record, "routine's record"), "routine", "routine's record")
+    )
+    sampler = _guarded(
+        lambda: side(_Runs(comparison, "comparison"), "sampler", "comparison")
+    )
     states = {routine["state"], sampler["state"]}
     if "negative" in states:
         state = "negative"
@@ -3559,22 +3595,27 @@ def _reported_cross_check(
     same routine call (only the SHA-256 of the teacher-forced logits is
     stored): each pair as ``equal``, ``differs`` or ``unavailable`` (with
     the reason), every pair known to differ, and the counts. Negative if any
-    pair is known to differ, else unavailable if any pair (or run) cannot be
-    read, else positive."""
-    compared = _by_name(comparison)
+    pair is known to differ, else unavailable if any pair or any run cannot
+    be read, else positive."""
+    compared = _Runs(comparison, "comparison")
     pairs: list[dict[str, Any]] = []
-    runs_unread: dict[str, str] = {}
+    # Runs set aside for a name that cannot be used are listed too.
+    runs_unread: dict[str, str] = {
+        label: reason
+        for label, reason in compared.unread.items()
+        if label not in {run.name for run in case_set.runs}
+    }
     for run in case_set.runs:
         name = run.name
         where = f"{name} cached"
         try:
-            forms = _read(compared[name], "forms", (Mapping,), name)
+            forms = _read(compared.get(name), "forms", (Mapping,), name)
             cached = _read(forms, "cached", (Mapping,), name)
             paired = _read(
                 _read(cached, "pairing", (Mapping,), where), "paired", (list,), where
             )
-        except (_Unread, KeyError) as error:
-            runs_unread[name] = str(error)
+        except _Unread as unread:
+            runs_unread[name] = str(unread)
             continue
         forced: Any
         try:
@@ -3643,10 +3684,14 @@ def _reported_kernels(
     case_set: cases.CaseSet,
 ) -> dict[str, dict[str, Any]]:
     """For each side and each route, the first call of that route in the
-    set's order with a kernel record: positive when it names attention
-    kernels, negative when it names none, unavailable when no run records
-    the route or its record cannot be read."""
-    sides = {"routine": _by_name(record), "sampler": _by_name(comparison)}
+    first run, in the set's order, whose record of that route can be read:
+    positive when it names attention kernels, negative when it names none;
+    the records set aside before it are listed (``unread``). Unavailable
+    when no run's record of the route can be read."""
+    sides = {
+        "routine": _Runs(record, "routine's record"),
+        "sampler": _Runs(comparison, "comparison"),
+    }
     kernels: dict[str, dict[str, Any]] = {}
 
     def entry_of(run: str, found: Any) -> dict[str, Any]:
@@ -3665,16 +3710,36 @@ def _reported_kernels(
     for side, runs in sides.items():
         kernels[side] = {}
         for route in ROUTES:
-            kernels[side][route] = _unavailable("no kernel record for this route")
+            unread: dict[str, str] = {}
+            chosen: dict[str, Any] | None = None
             for run in case_set.runs:
-                found = runs.get(run.name, {}).get("kernels")
+                try:
+                    found = runs.get(run.name).get("kernels")
+                except _Unread as error:
+                    unread[run.name] = str(error)
+                    continue
                 routes = found.get("routes") if isinstance(found, Mapping) else None
                 if not isinstance(routes, Mapping) or route not in routes:
                     continue
-                kernels[side][route] = _guarded(
-                    lambda run=run.name, entry=routes[route]: entry_of(run, entry)
-                )
+                try:
+                    chosen = entry_of(run.name, routes[route])
+                except _Unread as error:
+                    unread[run.name] = str(error)
+                    continue
                 break
+            if chosen is None:
+                chosen = _unavailable(
+                    "no kernel record of this route can be read"
+                    + (
+                        f" ({len(unread)} runs set aside; the first: "
+                        f"{next(iter(unread.values()))})"
+                        if unread
+                        else ""
+                    )
+                )
+            if unread:
+                chosen["unread"] = unread
+            kernels[side][route] = chosen
     return kernels
 
 
