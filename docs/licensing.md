@@ -44,13 +44,13 @@ DLMKit does not contain or distribute datasets. Its functions and experiment scr
 | `EleutherAI/lambada_openai` (`data/lambada_test.jsonl`, the same file as OpenAI's `lambada_test.jsonl`) | The Lambada column of the zero-shot suite (documentation) | MIT on the dataset card, whose text names OpenAI's "Modified MIT" licence of the GPT-2 repository. The licence of the original LAMBADA release (Paperno et al., 2016) was not verified |
 | `fancyzhx/ag_news` | The AG News column of the zero-shot suite (documentation) | "unknown" on the dataset card; the card describes the source corpus as provided "for research purposes" and "any other non-commercial activity" |
 | `armanc/scientific_papers` (parquet conversion of the Hub repository; arXiv and PubMed) | The Pubmed and Arxiv columns of the zero-shot suite (documentation) | "unknown" on the dataset card, whose licensing section is empty. The source repository of the data (`armancohan/long-summarization`) is Apache-2.0, which covers its code; the articles' own licences were not verified |
-
-The corpora of the zero-shot suite and LM1B are named in the documentation; no DLMKit function reads them. Of these, only WikiText states an open licence. PTB is LDC material offered for research purposes only, so DLMKit will not read it by default: the planned zero-shot comparison reads PTB only when it is enabled explicitly, and whoever enables it is responsible for being entitled to use it.
 | `sapientinc/sudoku-extreme` | The Sudoku-Extreme validation | No licence stated on the dataset card; the card says the puzzles were collected from Sudoku community sources |
 | `fhyfhy/diffusion-vs-ar-hard-sudoku` | Named in the Sudoku task's documentation | "other"; the card says the licence differs by source set |
 | Kaggle "1 million Sudoku games" (Park, 2016) | Named as the source of Ye et al.'s Sudoku data | Not checked |
 | `loubnabnl/humaneval_infilling` | `HumanEvalInfilling.from_hub()` | MIT (the card, and the original `openai/human-eval-infilling`) |
 | d1's `dataset/` files (GitHub `dllm-reasoning/d1`) | The prompted 4 x 4 Sudoku and Countdown tasks, and the QLoRA validation | Apache-2.0 (the repository's licence) |
+
+The corpora of the zero-shot suite and LM1B are named in the documentation; no DLMKit function reads them. Of these, WikiText's card states an open licence (CC BY-SA), and the card of the LAMBADA copy `EleutherAI/lambada_openai` is tagged MIT and names OpenAI's modified MIT licence; that card's statement does not by itself establish the rights in the original LAMBADA material, which were not verified. The others state no licence, "unknown", or restrictive terms. PTB is LDC material offered for research purposes only, so DLMKit will not read it by default: the planned zero-shot comparison reads PTB only when it is enabled explicitly, and whoever enables it is responsible for being entitled to use it.
 
 ## Reference implementations
 
