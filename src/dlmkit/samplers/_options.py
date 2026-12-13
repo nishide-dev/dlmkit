@@ -1,8 +1,10 @@
-"""Checks of sampler arguments shared by several samplers (private)."""
+"""Checks of sampler arguments, and the nucleus filter, shared by several
+samplers (private)."""
 
 import torch
 from torch import Tensor
 
+from dlmkit.functional.remasking import top_p_filter
 from dlmkit.schedules.time_grids import LinearTimeGrid, TimeGrid
 
 SAMPLING_DTYPES = {"float32": torch.float32, "float64": torch.float64}
@@ -109,3 +111,27 @@ def grid_with_steps(time_grid: TimeGrid, num_inference_steps: int | None) -> Tim
         f"num_inference_steps changes the number of steps of a LinearTimeGrid only; "
         f"the sampler has {type(time_grid).__name__}"
     )
+
+
+def top_p_option(value: float | None) -> float | None:
+    """A nucleus option: ``None``, or a number in ``(0, 1]`` kept as a float.
+
+    Raises:
+        ValueError: For a number outside ``(0, 1]`` (NaN included).
+    """
+    if value is not None and not 0 < float(value) <= 1:
+        raise ValueError(f"top_p must be in (0, 1], got {value}")
+    return None if value is None else float(value)
+
+
+def nucleus(log_probs: Tensor, top_p: float) -> Tensor:
+    """``log_probs`` with the tokens outside the nucleus at ``-inf``.
+
+    The nucleus is that of :func:`dlmkit.functional.remasking.top_p_filter`
+    over the last dimension: tokens ordered by decreasing probability, each
+    kept when the probability of the tokens before it is at most ``top_p``
+    (the first always). A draw from the result is a draw from the nucleus,
+    renormalised. Computed in the dtype of ``log_probs``.
+    """
+    keep = top_p_filter(log_probs, top_p) > torch.finfo(log_probs.dtype).min
+    return log_probs.where(keep, -torch.inf)

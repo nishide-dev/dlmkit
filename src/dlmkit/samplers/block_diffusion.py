@@ -15,14 +15,15 @@ from dlmkit.functional._categorical import check_race_rows, sample_exponential_r
 from dlmkit.functional._stopping import eos_end, eos_ids
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.functional.masked import ancestral_step
-from dlmkit.functional.remasking import top_p_filter
 from dlmkit.protocols import HasMaskingSchedule, declared_guarantees, requires_structure
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
     check_time_grid,
     grid_with_steps,
+    nucleus,
     sampling_dtype,
     sampling_dtype_option,
+    top_p_option,
 )
 from dlmkit.samplers.base import (
     Canvas,
@@ -316,9 +317,7 @@ class BlockDiffusionSampler(Sampler):
                     "set by the masked positions); use reveal='ancestral'"
                 )
             self.time_grid = None
-        if top_p is not None and not 0 < float(top_p) <= 1:
-            raise ValueError(f"top_p must be in (0, 1], got {top_p}")
-        self.top_p = None if top_p is None else float(top_p)
+        self.top_p = top_p_option(top_p)
         if sampling_dtype is None:
             raise ValueError(
                 "sampling_dtype must be 'float32' or 'float64' (or the torch "
@@ -759,7 +758,7 @@ class _Run:
         if self.times is not None:
             assert self.alphas is not None
             if top_p is not None and top_p < 1:
-                predicted_block = _nucleus(predicted_block.to(dtype), top_p)
+                predicted_block = nucleus(predicted_block.to(dtype), top_p)
             unmask_prob = _ancestral_unmask_probability(
                 self.alphas, call.k, len(self.times) - 1, True, block
             )
@@ -796,7 +795,7 @@ class _Run:
         rows = torch.arange(block.shape[0], device=block.device)
         weights = predicted_block[rows, choice][active].to(dtype)
         if top_p is not None and top_p < 1:
-            weights = _nucleus(weights, top_p)
+            weights = nucleus(weights, top_p)
         check_race_rows(
             weights, "BlockDiffusionSampler: the prediction at a masked position"
         )
@@ -805,12 +804,6 @@ class _Run:
         position = torch.arange(block.shape[1], device=block.device)
         reveal = (position[None] == choice[:, None]) & active[:, None]
         return torch.where(reveal, tokens[:, None], block)
-
-
-def _nucleus(log_probs: Tensor, top_p: float) -> Tensor:
-    """``log_probs`` with the tokens outside the nucleus at ``-inf``."""
-    keep = top_p_filter(log_probs, top_p) > torch.finfo(log_probs.dtype).min
-    return log_probs.where(keep, -torch.inf)
 
 
 class BlockDiffusionScheduler(BoundScheduler):
