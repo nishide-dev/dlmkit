@@ -1833,3 +1833,41 @@ def test_a_kernel_container_that_cannot_be_read_is_listed(
     prompt = judged["reported"]["kernels"]["sampler"]["prompt"]
     assert prompt["state"] == "positive"
     assert "kernel record" in prompt["unread"]["small-bitwise_no_eos-6"]
+
+
+# --- no positive on empty evidence ---------------------------------------------
+
+
+def test_a_cross_check_without_any_pair_is_unavailable(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        for run in comparison["runs"]:
+            run["forms"]["cached"]["pairing"]["paired"] = []
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"  # no pair fails the runs
+    check = judged["reported"]["teacher_forced_cross_check"]
+    assert check["state"] == "unavailable"
+    assert check["reason"] == "no paired call to compare"
+
+
+def test_an_empty_comparison_has_no_positive_item(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"] = []
+        record["runs"] = []
+
+    judged, _, _ = small_set(produced, edit=edit)
+    assert judged["verdict"] == "fail"
+
+    def states(value: Any) -> list[str]:
+        if isinstance(value, dict):
+            own = [value["state"]] if "state" in value else []
+            return own + [s for inner in value.values() for s in states(inner)]
+        if isinstance(value, list):
+            return [s for inner in value for s in states(inner)]
+        return []
+
+    assert "positive" not in states(judged["reported"])
