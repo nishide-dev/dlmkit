@@ -67,7 +67,7 @@ The tests check, with a stand-in model that knows the solution (it puts all prob
 
 ## Zero-shot perplexity
 
-Status: the convention is documented here; DLMKit has no data functions for it, and no comparison under it has been run. The comparison rule below was fixed before any run.
+Status: the convention is documented here; the experiment `experiments/zero_shot/` holds its data side (the sources at their pinned commits, the detokenizers and the rows of both code variants, tested on the CPU on synthetic data), not part of the package. No comparison under it has been run. The comparison rule below was fixed before any run.
 
 Models trained on OpenWebText (GPT-2 tokenizer, length 1,024) are scored, without further training, on seven other corpora. MDLM (Sahoo et al., arXiv:2406.07524v2) introduced this seven-set suite: "the validation splits of Penn Tree Bank (PTB), Wikitext, LM1B, Lambada, AG News, and Scientific Papers (Pubmed and Arxiv subsets)" (section 5.1, p. 7). Its Suppl. D.5 (p. 32) adds: "We detokenize the datasets following Lou et al. For the AG News and Scientific Papers (Pubmed and Arxiv), we apply both the Wikitext and One Billion Words detokenizers. Since the zeroshot datasets have different conventions for sequence segmentation, we wrap sequences to 1024 and do not add eos tokens in between sequences." BD3-LMs (Arriola et al., arXiv:2503.09573v3, Suppl. C.4, p. 25) and Duo (Sahoo et al., arXiv:2506.10892v3, Suppl. C.6, p. 26) state the same rule.
 
@@ -112,7 +112,7 @@ In the publishers' loaders (MDLM, BD3-LMs and Duo alike), each text is passed th
 | The BD3-LMs script (`+data.insert_valid_eos=False`, checkpoint `kuleshov-group/mdlm-owt`) | Nothing | The same framing | Kept clean and not scored (`algo.ignore_bos`, default `True` for MDLM, not overridden by the script) | As MDLM's | `pack_documents(docs, 1024, bos_id=50256, eos_id=50256)`, with `target_mask` False at position 0 (a context position is not masked and not scored) |
 | Duo's scripts (`data.insert_valid_eos=False`) | Nothing | The same framing | Scored | Dropped per batch of a batched `datasets.map` in each process; the loader passes `loader.num_workers` as the number of processes (its configured default is the processor count, and the scripts do not set it) | `pack_documents(docs, 1024, bos_id=50256, eos_id=50256)` |
 
-Without EOS, consecutive documents are joined with nothing in between, so the whitespace between two documents is only what their texts carry. In each variant the remainders are dropped per batch of the grouping, so the rows depend on the number of processes that built them; for MDLM's and BD3-LMs's loaders that is the processor count of the machine, and for Duo's the configured number of workers. The configuration and the machine behind the published results are not known. DLMKit will cut one stream per dataset (dropping only the final remainder) and report the number of dropped tokens.
+Without EOS, consecutive documents are joined with nothing in between, so the whitespace between two documents is only what their texts carry. In each variant the remainders are dropped per batch of the grouping, so the rows depend on the number of processes that built them; for MDLM's and BD3-LMs's loaders that is the processor count of the machine, and for Duo's the configured number of workers. The configuration and the machine behind the published results are not known. DLMKit cuts one stream per dataset (dropping only the final remainder; `zero_shot_rows` in `experiments/zero_shot/rows.py`) and reports the number of dropped tokens.
 
 ### The estimate
 
@@ -169,7 +169,7 @@ Fixed before any run:
 
 ## LM1B
 
-Status: the convention is documented here; DLMKit has no data functions for it and produces no LM1B number. A number will be produced only once a published LM1B checkpoint can be loaded (below).
+Status: the convention is documented here; the experiment `experiments/lm1b/rows.py` holds its two row rules, tested on the CPU on synthetic data, not part of the package. DLMKit produces no LM1B number. A number will be produced only once a published LM1B checkpoint can be loaded (below).
 
 The One Billion Word benchmark (Chelba et al., arXiv:1312.3005v3) as used by small discrete-diffusion papers: the bert-base-uncased tokenizer, length 128, perplexities on the test split (MDLM, arXiv:2406.07524v2, section 5.1, p. 6).
 
