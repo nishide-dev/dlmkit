@@ -1747,3 +1747,87 @@ def test_an_unreadable_run_alone_makes_the_cross_check_unavailable(
     check = judged["reported"]["teacher_forced_cross_check"]
     assert check["counts"]["unavailable"] == 0 and check["runs_unread"]
     assert check["state"] == "unavailable"
+
+
+# --- nothing the report raises can reach the verdict ------------------------------
+
+
+class _Unprintable(Exception):
+    """An exception whose message cannot be formatted."""
+
+    def __str__(self) -> str:
+        raise RuntimeError("no message")
+
+
+class _Hostile(dict):
+    """A mapping whose ``get("runs")`` raises an unprintable exception from
+    its ``after``-th call on (the judgement's own reading comes first)."""
+
+    def __init__(self, data: dict[str, Any], after: int) -> None:
+        super().__init__(data)
+        self.after = after
+        self.calls = 0
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        if key == "runs":
+            self.calls += 1
+            if self.calls > self.after:
+                raise _Unprintable
+        return super().get(key, default)
+
+
+@pytest.mark.parametrize(
+    ("base", "verdict"),
+    [(None, "pass"), (_out_of_scope, "inconclusive"), (_failing, "fail")],
+)
+def test_a_report_that_raises_unprintably_leaves_the_verdict(
+    produced: dict[str, Produced],
+    small_set: Any,
+    base: Callable[[dict[str, Any], dict[str, Any]], None] | None,
+    verdict: str,
+) -> None:
+    reference_judged, comparison, record = small_set(produced, edit=base)
+    case_set = cases.DEVELOPMENT_SETS["small"]
+    judged = compare.judge_cached_bitwise(
+        _Hostile(comparison, after=1),
+        _Hostile(record, after=1),
+        case_set,
+        eos=EOS,
+        mask=MASK,
+    )
+    assert reference_judged["verdict"] == verdict
+    for key in ("verdict", "reasons", "runs", "coverage", "out_of_scope", "headline"):
+        assert judged[key] == reference_judged[key], key
+    assert judged["reported"]["state"] == "unavailable" or all(
+        isinstance(item, dict | list) for item in judged["reported"].values()
+    )
+
+
+def test_the_last_resort_survives_an_unprintable_error(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    _, comparison, record = small_set(produced)
+    case_set = cases.DEVELOPMENT_SETS["small"]
+    judged = compare.judge_cached_bitwise(
+        _Hostile(comparison, after=0),
+        _Hostile(record, after=0),
+        case_set,
+        eos=EOS,
+        mask=MASK,
+    )
+    assert judged["verdict"] == "fail"
+    assert judged["reasons"][0].startswith("malformed: the judgement raised")
+    assert "reported" in judged
+
+
+def test_a_kernel_container_that_cannot_be_read_is_listed(
+    produced: dict[str, Produced], small_set: Any
+) -> None:
+    def edit(comparison: dict[str, Any], record: dict[str, Any]) -> None:
+        comparison["runs"][0]["kernels"] = None
+        comparison["runs"][1]["kernels"] = {"routes": {"prompt": dict(KERNEL_ENTRY)}}
+
+    judged, _, _ = small_set(produced, edit=edit)
+    prompt = judged["reported"]["kernels"]["sampler"]["prompt"]
+    assert prompt["state"] == "positive"
+    assert "kernel record" in prompt["unread"]["small-bitwise_no_eos-6"]
