@@ -356,11 +356,12 @@ def explain_seed(
     elif _tied(publisher) or _tied(dlmkit):
         reason = "tie at the largest logit"
     record["undecidable"] = reason
-    # For the GPU criterion: a tie between the two tokens chosen, on a side
-    # (a tie with a third token does not count).
+    # For the GPU criterion: whether, on each side, the logits of the two
+    # tokens chosen are within one spacing (a third token does not count);
+    # the judgement also reads the values for the bound on the other side.
     record["tie"] = {
-        "publisher": publisher_values[0] == publisher_values[1],
-        "dlmkit": dlmkit_values[0] == dlmkit_values[1],
+        "publisher": near(*publisher_values, publisher.dtype),
+        "dlmkit": near(*dlmkit_values, dlmkit.dtype),
     }
     record.update(
         _reproduce(
@@ -590,8 +591,12 @@ def _output_respects(
                 "kind": "candidate",
                 "positions": [p],
                 "tie": {
-                    "publisher": bool(publisher[p, a] == publisher[p, b]),
-                    "dlmkit": bool(dlmkit[p, a] == dlmkit[p, b]),
+                    "publisher": near(
+                        float(publisher[p, a]), float(publisher[p, b]), publisher.dtype
+                    ),
+                    "dlmkit": near(
+                        float(dlmkit[p, a]), float(dlmkit[p, b]), dlmkit.dtype
+                    ),
                 },
             }
         )
@@ -628,6 +633,7 @@ def _output_respects(
                 only_publisher,
                 only_dlmkit,
                 (confidence_publisher.tolist(), confidence_dlmkit.tolist()),
+                confidence_publisher.dtype,
             )
             respects.append(
                 {
@@ -662,17 +668,25 @@ def _boundary_matching(
     left: Sequence[int],
     right: Sequence[int],
     confidences: tuple[Any, Any],
+    dtype: torch.dtype,
+    bounded: bool = False,
 ) -> list[list[int]] | None:
     """A one-to-one matching of the positions revealed by the routine only
     (``left``) with those revealed by the sampler only (``right``) in which
-    each pair has exactly equal confidence on at least one side, or
+    each pair's confidences are within one spacing of each other on at
+    least one side (``near``), or, with ``bounded``, within one spacing on
+    one side and within ``OTHER`` on the other (``within_bounds``), or
     ``None`` if there is none (always ``None`` for groups of unequal
     size)."""
     if len(left) != len(right) or not left:
         return None
 
     def tied(p: int, q: int) -> bool:
-        return any(side[p] == side[q] for side in confidences)
+        if bounded:
+            return within_bounds(
+                [margin(side[p], side[q], dtype) for side in confidences]
+            )
+        return any(near(side[p], side[q], dtype) for side in confidences)
 
     partner: dict[int, int] = {}
 
@@ -700,11 +714,41 @@ def threshold_in_dtype(threshold: float, dtype: torch.dtype) -> float:
 
 def spacing(value: float, dtype: torch.dtype) -> float:
     """The spacing of ``dtype``'s representable numbers at ``value``: the gap
-    to the next representable number above ``|value|``, for a nonzero normal
-    ``value`` (the fixed thresholds are; zero is refused)."""
-    if value == 0 or abs(value) < torch.finfo(dtype).tiny:
-        raise ValueError(f"no spacing is defined here for {value!r}")
-    return math.ldexp(torch.finfo(dtype).eps, math.frexp(abs(value))[1] - 1)
+    from ``|value|`` to the next representable number above it (below the
+    smallest normal number, and at zero, the smallest subnormal one)."""
+    info = torch.finfo(dtype)
+    if abs(value) < info.tiny:
+        return info.tiny * info.eps
+    return math.ldexp(info.eps, math.frexp(abs(value))[1] - 1)
+
+
+def near(a: float, b: float, dtype: torch.dtype) -> bool:
+    """Whether two values of ``dtype`` are within one spacing of each other
+    (inclusive), the spacing taken at the larger of their magnitudes; equal
+    values are (the exact tie)."""
+    return a == b or abs(a - b) <= spacing(max(abs(a), abs(b)), dtype)
+
+
+# The GPU criterion's bounds on a respect, in spacings: within ``NEAR`` on
+# at least one side and within ``OTHER`` on the other.
+NEAR = 1
+OTHER = 4
+
+
+def margin(a: float, b: float, dtype: torch.dtype) -> float:
+    """How far apart two values of ``dtype`` are, in spacings of ``dtype``
+    at the larger of their magnitudes (0 for equal values). For values of
+    ``dtype`` the quotient is exact: the difference of two such values and
+    a power of two."""
+    if a == b:
+        return 0.0
+    return abs(a - b) / spacing(max(abs(a), abs(b)), dtype)
+
+
+def within_bounds(margins: Sequence[float]) -> bool:
+    """Whether a respect's two sides' margins (in spacings) are within the
+    bounds: one within ``NEAR`` and the other within ``OTHER``."""
+    return min(margins) <= NEAR and max(margins) <= OTHER
 
 
 def _duplicated(values: Sequence[float]) -> bool:
@@ -1048,6 +1092,7 @@ def _derived_respects(
             raise Malformed(f"no values are recorded at differing position {p}")
         i = at[p]
         tie = {}
+        margins = {}
         for side in SIDES:
             if (
                 values[side]["candidates"][i]
@@ -1061,8 +1106,11 @@ def _derived_respects(
                 raise Malformed(
                     f"the recorded {side} logits at {p} are not two numbers"
                 )
-            tie[side] = pair[0] == pair[1]
-        respects.append({"kind": "candidate", "positions": [p], "tie": tie})
+            tie[side] = near(pair[0], pair[1], dtype)
+            margins[side] = margin(pair[0], pair[1], dtype)
+        respects.append(
+            {"kind": "candidate", "positions": [p], "tie": tie, "margins": margins}
+        )
     if one:
         record = _field(explanation, "criterion", (Mapping,), "explanation")
         masked = _list(record, "masked", (int,), "criterion")
@@ -1092,21 +1140,26 @@ def _derived_respects(
                             side: abs(confidence[side][p] - bound) <= step
                             for side in SIDES
                         },
+                        "margins": {
+                            side: abs(confidence[side][p] - bound) / step
+                            for side in SIDES
+                        },
                     }
                 )
         else:
             only_publisher = [p for p in one if dlmkit[p] == mask]
             only_dlmkit = [p for p in one if publisher[p] == mask]
-            matched = _boundary_matching(
-                only_publisher,
-                only_dlmkit,
-                (confidence["publisher"], confidence["dlmkit"]),
+            sides = (confidence["publisher"], confidence["dlmkit"])
+            matched = _boundary_matching(only_publisher, only_dlmkit, sides, dtype)
+            bounded = _boundary_matching(
+                only_publisher, only_dlmkit, sides, dtype, bounded=True
             )
             respects.append(
                 {
                     "kind": "topk_order",
                     "positions": sorted(one),
                     "tie": {"across": matched is not None},
+                    "accepted": bounded is not None,
                 }
             )
     return respects
@@ -1147,7 +1200,7 @@ def _criterion_respects(
     if sorted(stated, key=key) != sorted(computed, key=key):
         raise Malformed("criterion's recorded ties disagree with the recorded values")
     return {
-        "respects": [{"kind": k, "tie": t} for k, _, t in computed],
+        "respects": derived,
         "non_finite": _field(record, "non_finite", (bool,), "criterion"),
         "flip_level": _choice(record, "flip_level", FLIP_LEVELS, "criterion"),
     }
@@ -1193,6 +1246,10 @@ def _legacy_respects(
                         side: abs(confidence[side][p] - bound) <= step
                         for side in confidence
                     },
+                    "margins": {
+                        side: abs(confidence[side][p] - bound) / step
+                        for side in confidence
+                    },
                 }
             )
     else:
@@ -1201,10 +1258,18 @@ def _legacy_respects(
         only_dlmkit = [p for p in differ if publisher[p] == unrevealed]
         if sorted(only_publisher + only_dlmkit) != differ:
             return None
-        matched = _boundary_matching(
-            only_publisher, only_dlmkit, (confidence["publisher"], confidence["dlmkit"])
+        sides = (confidence["publisher"], confidence["dlmkit"])
+        matched = _boundary_matching(only_publisher, only_dlmkit, sides, dtype)
+        bounded = _boundary_matching(
+            only_publisher, only_dlmkit, sides, dtype, bounded=True
         )
-        respects.append({"kind": "topk_order", "tie": {"across": matched is not None}})
+        respects.append(
+            {
+                "kind": "topk_order",
+                "tie": {"across": matched is not None},
+                "accepted": bounded is not None,
+            }
+        )
     return {
         "respects": respects,
         "non_finite": _choice(explanation, "undecidable", UNDECIDABLE, "explanation")
@@ -1213,9 +1278,11 @@ def _legacy_respects(
     }
 
 
-def _seed_respects(explanation: Mapping[str, Any]) -> dict[str, Any]:
-    """A seed's one respect, its tie recomputed from the recorded logits of
-    the two tokens chosen; a recorded tie must agree with it."""
+def _seed_respects(
+    explanation: Mapping[str, Any], dtype: torch.dtype
+) -> dict[str, Any]:
+    """A seed's one respect, its near-tie recomputed from the recorded
+    logits of the two tokens chosen; a recorded tie must agree with it."""
     tokens = _list(explanation, "tokens", (int,), "explanation")
     chosen = (
         _field(explanation, "publisher_result", (int,), "explanation"),
@@ -1224,15 +1291,17 @@ def _seed_respects(explanation: Mapping[str, Any]) -> dict[str, Any]:
     if len(tokens) != 2 or tuple(tokens) != chosen or chosen[0] == chosen[1]:
         raise Malformed("the seed's recorded tokens are not two different choices")
     tie = {}
+    margins = {}
     for side in SIDES:
         values = _list(explanation, f"{side}_values", (int, float), "explanation")
         if len(values) != 2:
             raise Malformed(f"explanation's {side} values are not two")
-        tie[side] = values[0] == values[1]
+        tie[side] = near(values[0], values[1], dtype)
+        margins[side] = margin(values[0], values[1], dtype)
     if "tie" in explanation and _ties(explanation, "seed", "explanation") != tie:
         raise Malformed("the seed's recorded tie disagrees with its recorded values")
     return {
-        "respects": [{"kind": "seed", "tie": tie}],
+        "respects": [{"kind": "seed", "tie": tie, "margins": margins}],
         "non_finite": _choice(explanation, "undecidable", UNDECIDABLE, "explanation")
         == NON_FINITE,
         "flip_level": _choice(explanation, "flip_level", FLIP_LEVELS, "explanation"),
@@ -1245,9 +1314,11 @@ def judge_decision(
     threshold: float | None,
     dtype: torch.dtype,
 ) -> dict[str, Any]:
-    """One decision that differs under teacher forcing: ``explained`` (a),
-    ``tie`` (b), ``failing`` (neither), or ``unevaluable`` (the record holds
-    no explanation the criterion can read, or holds a malformed one)."""
+    """One decision that differs under teacher forcing: ``near_tie`` (every
+    respect within one spacing on one side and within four on the other,
+    with the other conditions), ``failing`` (not), or ``unevaluable`` (the
+    record holds no explanation the criterion can read, or holds a
+    malformed one)."""
     call = entry.get("call") if isinstance(entry, Mapping) else None
 
     def verdict(kind: str, reason: str | None = None) -> dict[str, Any]:
@@ -1264,7 +1335,7 @@ def judge_decision(
         consistent = _field(entry, "consistent", (bool,), "decision")
         respects: Mapping[str, Any] | None
         if decision == "seed":
-            respects = _seed_respects(explanation)
+            respects = _seed_respects(explanation, dtype)
         elif "criterion" in explanation:
             respects = _criterion_respects(explanation, threshold, dtype)
         else:
@@ -1293,17 +1364,28 @@ def judge_decision(
         if respects["flip_level"] == "whole":
             return verdict("failing", "the flip is reproduced only by the whole tensor")
         return verdict("failing", "the measured difference does not flip it")
-    if undecidable is None:
-        return verdict("explained")
-    untied = [
-        str(r["kind"]) for r in respects["respects"] if not any(r["tie"].values())
-    ]
-    if not untied:
-        return verdict("tie")
+    # Every respect must be within the bounds (one side within one spacing,
+    # the other within four), however the existing rule classes the decision
+    # (``undecidable`` is still read and checked, and reported with the
+    # class, but decides nothing here).
+    del undecidable
+    outside = [str(r["kind"]) for r in respects["respects"] if not _within(r)]
+    if not outside:
+        return verdict("near_tie")
     return verdict(
         "failing",
-        f"undecidable ({undecidable}), and not a tie in {', '.join(untied)}",
+        f"not a near-tie in {', '.join(outside)} (not within one spacing on one "
+        "side and four on the other)",
     )
+
+
+def _within(respect: Mapping[str, Any]) -> bool:
+    """Whether a respect is within the criterion's bounds: for a top-k
+    order, a matching across the selection boundary whose every pair is;
+    otherwise its two sides' margins."""
+    if respect["kind"] == "topk_order":
+        return bool(respect["accepted"])
+    return within_bounds(list(respect["margins"].values()))
 
 
 def recorded_skipped(
@@ -1440,7 +1522,7 @@ def judge_form(
             judged.append(judge_decision(entry, explanation, setting.threshold, dtype))
     counts = {
         kind: sum(j["judgement"] == kind for j in judged)
-        for kind in ("explained", "tie", "failing", UNEVALUABLE)
+        for kind in ("near_tie", "failing", UNEVALUABLE)
     }
     failing: list[str] = []
     open_: list[str] = []
