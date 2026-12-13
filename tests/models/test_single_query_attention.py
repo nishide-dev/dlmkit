@@ -5,7 +5,9 @@ For such a call the additive bias of the structure would be all zeros. The
 ports then pass no mask, the call transformers' own decoding makes for one
 new position: some transformers releases compute a one-position query with
 grouped key and value heads in another arrangement when a mask is given,
-which rounds differently. Every other call keeps the bias. The networks of
+which rounds differently. This is the case ``q = 1`` of the rule for every
+query length, tested in ``test_backbone_attention_arguments.py``; a call with
+a disallowed key in any row keeps the bias. The networks of
 ``test_prefix_cache_ports.py`` have grouped heads (4 query heads, 2 key and
 value heads).
 """
@@ -20,7 +22,10 @@ from transformers import DynamicCache, PreTrainedModel
 from transformers.modeling_utils import AttentionInterface
 
 from dlmkit.models import DreamModel, NemotronDiffusionModel
-from dlmkit.models._layers import structured_attention_bias, structured_backbone_mask
+from dlmkit.models._layers import (
+    structured_attention_bias,
+    structured_backbone_arguments,
+)
 from dlmkit.models._prefix_cache import backbone_cache_keyword
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache_ports import (
@@ -46,12 +51,21 @@ def _allowed(batch: int, queries: int, keys: int) -> Tensor:
     return torch.ones(batch, 1, queries, keys, dtype=torch.bool)
 
 
+def _backbone_mask(network: PreTrainedModel, allowed: Tensor) -> Any:
+    """The ``attention_mask`` the port gives its backbone for ``allowed``
+    after ``keys - queries`` cached positions (no positions given)."""
+    past = allowed.shape[-1] - allowed.shape[-2]
+    arguments = structured_backbone_arguments(network, allowed, None, past)
+    assert set(arguments) == {"attention_mask"}
+    return arguments["attention_mask"]
+
+
 @pytest.mark.parametrize("port", PORTS)
 def test_a_single_query_that_allows_every_key_gets_no_mask(port: str) -> None:
     network = _network(port)
-    assert structured_backbone_mask(network, _allowed(2, 1, 7)) is None
+    assert _backbone_mask(network, _allowed(2, 1, 7)) is None
     # Also without cached positions (a one-token sequence).
-    assert structured_backbone_mask(network, _allowed(2, 1, 1)) is None
+    assert _backbone_mask(network, _allowed(2, 1, 1)) is None
 
 
 @pytest.mark.parametrize("port", PORTS)
@@ -59,7 +73,7 @@ def test_a_single_query_with_a_disallowed_key_keeps_its_bias(port: str) -> None:
     network = _network(port)
     allowed = _allowed(2, 1, 7)
     allowed[:, :, :, 3] = False
-    mask = structured_backbone_mask(network, allowed)
+    mask = _backbone_mask(network, allowed)
     assert mask is not None
     assert torch.equal(mask, structured_attention_bias(network, allowed))
 
@@ -71,7 +85,7 @@ def test_a_batch_where_only_some_rows_allow_every_key_keeps_the_bias(
     network = _network(port)
     allowed = _allowed(3, 1, 7)
     allowed[1, :, :, 0] = False
-    mask = structured_backbone_mask(network, allowed)
+    mask = _backbone_mask(network, allowed)
     assert mask is not None
     assert torch.equal(mask, structured_attention_bias(network, allowed))
     # The rows that allow every key keep their zeros.
@@ -80,16 +94,14 @@ def test_a_batch_where_only_some_rows_allow_every_key_keeps_the_bias(
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
 @pytest.mark.parametrize("port", PORTS)
-def test_a_longer_query_that_allows_every_key_keeps_the_bias(
+def test_a_longer_query_that_allows_every_key_gets_no_mask_too(
     port: str, dtype: torch.dtype
 ) -> None:
+    """The one-position condition is the case ``q = 1`` of a rule for every
+    query length (``tests/models/test_backbone_attention_arguments.py``)."""
     network = _network(port, dtype=dtype)
     for queries, keys in [(2, 2), (3, 7)]:
-        allowed = _allowed(2, queries, keys)
-        mask = structured_backbone_mask(network, allowed)
-        assert mask is not None
-        assert torch.equal(mask, structured_attention_bias(network, allowed))
-        assert mask.dtype == dtype
+        assert _backbone_mask(network, _allowed(2, queries, keys)) is None
 
 
 @pytest.mark.parametrize("port", PORTS)
@@ -99,7 +111,7 @@ def test_another_attention_implementation_is_still_refused(port: str) -> None:
     network = _network(port)
     network.set_attn_implementation("flex_attention")
     with pytest.raises(ValueError, match="sdpa or eager"):
-        structured_backbone_mask(network, _allowed(2, 1, 7))
+        _backbone_mask(network, _allowed(2, 1, 7))
 
 
 # --- what reaches transformers' attention ----------------------------------------
@@ -153,7 +165,8 @@ def test_a_single_query_cached_call_reaches_the_attention_without_a_mask(
     """A causal call of one new position over the cache (the last row of a
     causal structure allows every key): no mask in any layer, and the
     prediction agrees with the uncached prediction of the same state. The
-    calls of more than one position keep their bias."""
+    calls of more than one position are causal and take transformers' causal
+    route, also without a mask."""
     model = _model(port, dtype=dtype)
     masks = _Masks(monkeypatch)
     x = _tokens(2, 9, seed=11)
@@ -163,13 +176,13 @@ def test_a_single_query_cached_call_reaches_the_attention_without_a_mask(
             state = _causal_state(x[:, :end])
             if end == 6:
                 model.predict(state, cache=cache, commit_until=6)
-                # The prompt call: six queries, a causal bias.
-                assert all(mask is not None for mask in masks.take())
+                # The prompt call: six queries, causal, nothing cached.
+                assert masks.take() == [None, None]
                 continue
             cached = model.predict(state, cache=cache, commit_until=end)
             assert masks.take() == [None, None]
             uncached = model.predict(state)
-            assert all(mask is not None for mask in masks.take())
+            assert masks.take() == [None, None]
             _close(_log_probs(cached), _log_probs(uncached)[:, end - 1 :], dtype)
 
 
@@ -306,7 +319,7 @@ def test_a_sliding_window_keeps_the_bias_of_a_single_query_that_allows_every_key
     output is that of the backbone called with the explicit bias."""
     network = _sliding_network(port, attention)
     allowed = _allowed(2, 1, 7)
-    assert structured_backbone_mask(network, allowed) is not None
+    assert _backbone_mask(network, allowed) is not None
     ids = _tokens(2, 7, seed=15)
     keyword = backbone_cache_keyword(network.model)
     position = torch.tensor([[6]])
@@ -358,9 +371,9 @@ def test_any_setting_that_restricts_attention_without_a_mask_keeps_the_bias(
     backbone, given no mask, could restrict attention by itself."""
     network = _network(port)
     allowed = _allowed(2, 1, 7)
-    assert structured_backbone_mask(network, allowed) is None
+    assert _backbone_mask(network, allowed) is None
     for name, value in setting.items():
         setattr(network.config, name, value)
-    mask = structured_backbone_mask(network, allowed)
+    mask = _backbone_mask(network, allowed)
     assert mask is not None
     assert torch.equal(mask, structured_attention_bias(network, allowed))
