@@ -815,17 +815,12 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "never a condition of the verdict",
         "GPU_CONFIRMATION_CRITERION",
         "the teacher-forced logits of the same routine call",
+        "with the pairs found to differ",
         "does not remove the dependence on that tooling",
-        "with the counts, every pair that differs and the runs that cannot be read",
-        "is set aside for the report",
-        "one without a complete result is unavailable",
-        "negative if any pair is known to differ, otherwise unavailable if any "
-        "pair or any run cannot be read, otherwise positive",
-        "the first run whose record of that route can be read",
-        "an aggregate gives the counts, its parts carrying the reasons",
-        "unavailable for any other fail",
-        "with the reason naming the missing value",
-        "a route is unavailable for a side when no run's record of it can be read",
+        "for a call of each route, in a separate profiled replay",
+        "reported as far as the records allow",
+        "what cannot be read is reported as unavailable rather than as a result",
+        "None of it changes the verdict or its reasons",
     ):
         assert phrase in reporting, phrase
     assert (
@@ -1798,8 +1793,12 @@ def test_a_report_that_raises_unprintably_leaves_the_verdict(
     assert reference_judged["verdict"] == verdict
     for key in ("verdict", "reasons", "runs", "coverage", "out_of_scope", "headline"):
         assert judged[key] == reference_judged[key], key
-    assert judged["reported"]["state"] == "unavailable" or all(
-        isinstance(item, dict | list) for item in judged["reported"].values()
+    # The report could not read the runs: its items say so, with a reason
+    # that could be formatted.
+    reported = judged["reported"]
+    assert reported.get("state") == "unavailable" or (
+        reported["uncached"]["state"] == "unavailable"
+        and "cannot be formatted" in reported["uncached"]["reason"]
     )
 
 

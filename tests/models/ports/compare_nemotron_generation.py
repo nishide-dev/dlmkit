@@ -3182,9 +3182,10 @@ def judge_cached_bitwise(
     """The verdict of ``GPU_CONFIRMATION_2_CRITERION`` (``pass``, ``fail`` or
     ``inconclusive``) for a set's comparison and the routine's record,
     recomputed from both; a stored verdict is never read. ``case_set``
-    defaults to the comparison's set. Everything the criterion reports
-    beside the verdict is kept with it. As a last resort, an error raised by
-    the judgement itself gives ``fail``, naming it."""
+    defaults to the comparison's set. As a last resort, an error raised by
+    the judgement itself gives ``fail``, naming it. On both paths the verdict
+    is complete before anything is reported beside it, and nothing raised
+    while reporting reaches it (``_safe_report``)."""
     base: dict[str, Any] = {
         "criterion": cases.GPU_CONFIRMATION_2_CRITERION,
         "reporting": cases.GPU_CONFIRMATION_2_REPORTING,
@@ -3198,30 +3199,56 @@ def judge_cached_bitwise(
             case_set = cases.case_set(name)
         judged = _judge_cached_bitwise(comparison, record, case_set, runs, eos, mask)
     except Exception as error:  # the last resort the docstring states
-        reasons = [f"malformed: the judgement raised {type(error).__name__}: {error}"]
+        reasons = [f"malformed: the judgement raised {_describe(error)}"]
         primary = (
             sum(cases.setting_of(run).primary for run in case_set.runs)
             if case_set is not None
             else 0
         )
-        failed: dict[str, Any] = {
+        verdict: dict[str, Any] = {
             **base,
             "verdict": "fail",
             "headline": headline("fail", reasons, primary),
             "reasons": reasons,
             "runs": runs,
         }
-        if case_set is not None:
-            # Reported beside the verdict as on the other path.
-            failed["reported"] = _reported_beside(comparison, record, case_set)
-        return failed
-    # Reported beside the verdict, built after it: a problem in what is
-    # reported never changes it.
-    return {
-        **base,
-        **judged,
-        "reported": _reported_beside(comparison, record, case_set),
-    }
+    else:
+        verdict = {**base, **judged}
+    # The verdict is complete; what is reported beside it is built after it,
+    # and nothing raised there can reach it.
+    verdict["reported"] = _safe_report(comparison, record, case_set)
+    return verdict
+
+
+def _describe(error: BaseException) -> str:
+    """An exception's type and message, for a reason; never raises (a
+    message that cannot be formatted is said to be so)."""
+    try:
+        kind = type(error).__name__
+    except Exception:
+        kind = "an exception"
+    try:
+        text = str(error)
+    except Exception:
+        text = "(its message cannot be formatted)"
+    return f"{kind}: {text}"
+
+
+def _safe_report(
+    comparison: Any, record: Any, case_set: cases.CaseSet | None
+) -> dict[str, Any]:
+    """What is reported beside the verdict (``_reported_beside``), or, if
+    building it fails in any way, a single unavailable marker."""
+    try:
+        if case_set is None:
+            return {"state": "unavailable", "reason": "the set is not known"}
+        return _reported_beside(comparison, record, case_set)
+    except Exception as error:
+        try:
+            reason = f"the report could not be built: {_describe(error)}"
+        except Exception:
+            reason = "the report could not be built"
+        return {"state": "unavailable", "reason": reason}
 
 
 def _judge_cached_bitwise(
@@ -3349,9 +3376,9 @@ def _guarded(build: Callable[[], Any]) -> Any:
     try:
         return build()
     except _Unread as unread:
-        return _unavailable(str(unread))
+        return _unavailable(_describe(unread).split(": ", 1)[1])
     except Exception as error:  # reported, never deciding
-        return _unavailable(f"{type(error).__name__}: {error}")
+        return _unavailable(_describe(error))
 
 
 def _state(positive: bool) -> str:
@@ -3368,11 +3395,14 @@ def _reported_beside(
 ) -> dict[str, Any]:
     """What the criterion reports beside its verdict, deciding nothing,
     read only from reporting-only fields (``EVIDENCE_ROLES``). Each item and
-    sub-item carries a ``state``: ``positive`` or ``negative`` when every
-    value it displays is present and of its type, ``unavailable`` (with the
-    ``reason``, naming what is missing) otherwise; what one run or pair
-    gives is kept when another cannot be read. The list of secondary runs is
-    a plain list."""
+    sub-item that carries a ``state`` is ``positive`` or ``negative`` when
+    every value it displays is present and of its type, ``unavailable``
+    (with the ``reason``, naming what is missing at that level) otherwise;
+    aggregates give counts and leave the reasons to their parts. Runs that
+    cannot be looked up by name (``_Runs``) are set aside and the others
+    kept. The list of secondary runs, and the maps of runs, sides and routes,
+    carry no state. Built after the verdict by ``_safe_report``, which turns
+    any failure into a single unavailable marker."""
     return {
         "uncached": _guarded(lambda: _reported_uncached(comparison, case_set)),
         "corrected_nfe": _guarded(lambda: _reported_nfe(comparison, case_set)),
@@ -3442,6 +3472,10 @@ def two_sided_state(judged: Mapping[str, Any]) -> str:
 
 
 def _reported_two_sided(comparison: Mapping[str, Any]) -> dict[str, Any]:
+    """The earlier criterion's result, recomputed with ``judge_set`` on the
+    comparison as stored (through its own reading of the runs, not the
+    set-aside lookup of ``_Runs``); its state as ``two_sided_state`` gives
+    it."""
     judged = judge_set(comparison, binding=True)
     state = two_sided_state(judged)
     result = {
@@ -3552,8 +3586,11 @@ def _reported_determinism(
     record: Mapping[str, Any],
     case_set: cases.CaseSet,
 ) -> dict[str, Any]:
-    """Each side's probe: positive when it repeated bit for bit, negative
-    when it ran and did not, unavailable when it has no complete result."""
+    """Each side's probe: positive or negative as its recorded
+    ``bit_for_bit`` says (not reconciled with its other values), unavailable
+    when any value it shows is missing. Overall: negative if either side is
+    negative (even when the other is unavailable), else unavailable if either
+    side is, else positive; no counts."""
     probe = case_set.probe
     if probe is None:
         return _unavailable("the set has no determinism probe")
@@ -3685,9 +3722,12 @@ def _reported_kernels(
 ) -> dict[str, dict[str, Any]]:
     """For each side and each route, the first call of that route in the
     first run, in the set's order, whose record of that route can be read:
-    positive when it names attention kernels, negative when it names none;
-    the records set aside before it are listed (``unread``). Unavailable
-    when no run's record of the route can be read."""
+    positive when it names attention kernels, negative when it names none.
+    Runs set aside before it (a run that cannot be looked up, a kernel
+    container that is missing or not a mapping, a route record that cannot
+    be read) are listed in ``unread`` with their reasons; a run whose record
+    simply lacks the route is passed over. Unavailable when no run's record
+    of the route can be read, the reason quoting the first set-aside run's."""
     sides = {
         "routine": _Runs(record, "routine's record"),
         "sampler": _Runs(comparison, "comparison"),
@@ -3716,10 +3756,15 @@ def _reported_kernels(
                 try:
                     found = runs.get(run.name).get("kernels")
                 except _Unread as error:
-                    unread[run.name] = str(error)
+                    unread[run.name] = _describe(error).split(": ", 1)[1]
                     continue
                 routes = found.get("routes") if isinstance(found, Mapping) else None
-                if not isinstance(routes, Mapping) or route not in routes:
+                if not isinstance(routes, Mapping):
+                    unread[run.name] = (
+                        f"{run.name} has no kernel record that can be read"
+                    )
+                    continue
+                if route not in routes:
                     continue
                 try:
                     chosen = entry_of(run.name, routes[route])
