@@ -238,9 +238,11 @@ def structured_backbone_arguments(
       the call transformers' own decoding makes;
     - every row is causal (row ``i`` allows keys ``0 .. past + i``), with
       more than one query position and consecutive positions in every row:
-      no mask and transformers' per-call ``is_causal=True``. With nothing
-      cached the attention then runs causally without a mask; after cached
-      positions transformers builds its own causal mask. Consecutive
+      no mask and transformers' per-call ``is_causal=True``, so that
+      transformers handles the causality: under SDPA, without a mask when
+      nothing is cached and with a boolean causal mask it builds after
+      cached positions; under eager attention, with an additive causal mask
+      it builds. Consecutive
       positions are required because, given neither a mask nor a cache,
       transformers reads a break in the positions as the start of another
       packed sequence;
@@ -250,7 +252,11 @@ def structured_backbone_arguments(
     The bias is also kept whenever the backbone could build a restrictive
     mask of its own from no mask: under a sliding window (``sliding_window``
     set, or a layer type other than full attention), which would hide the
-    keys outside the window, and under chunked attention.
+    keys outside the window, under chunked attention, and, for more than one
+    query position, under a configuration that is causal by itself
+    (``config.is_causal`` true, which the ports do not use), where no mask
+    would attend causally. One query position attends to every key either
+    way.
 
     ``is_causal`` sets the configuration's ``is_causal`` for the duration of
     the backbone's call (transformers restores it afterwards, also when the
@@ -262,10 +268,12 @@ def structured_backbone_arguments(
             SDPA nor eager, whatever the structure.
     """
     _check_structured_attention(network)
-    if _full_attention_without_a_mask(network):
+    queries, keys = allowed.shape[-2], allowed.shape[-1]
+    if _full_attention_without_a_mask(network) and (
+        queries == 1 or not getattr(network.config, "is_causal", False)
+    ):
         if bool(allowed.all()):
             return {"attention_mask": None}
-        queries, keys = allowed.shape[-2], allowed.shape[-1]
         if queries > 1 and keys == past + queries and _consecutive(positions):
             causal = torch.ones(
                 queries, keys, dtype=torch.bool, device=allowed.device
