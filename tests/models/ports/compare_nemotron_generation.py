@@ -2885,6 +2885,78 @@ def dlmkit_determinism(
     }
 
 
+# The fields of the two records by their role in the judgement of the
+# second GPU confirmation criterion. Verdict-bearing fields are read by the
+# judgement (the routine's are covered by ``routine_evidence``, whose digest
+# the comparison stores); reporting-only fields are read only for what is
+# reported beside the verdict, and every other field of the records is read
+# by neither. The uncached form is verdict-bearing only in that it must be
+# present; its content is reporting-only.
+EVIDENCE_ROLES: dict[str, tuple[str, ...]] = {
+    "routine run": ("name", "input_ids", "output_ids", "nfe", "calls"),
+    "routine call": ("kind", "cache_length", "input_ids", "logits"),
+    "routine logits": ("sha256", "dtype", "shape"),
+    "routine run reported": ("kernels", "determinism"),
+    "comparison run": ("name", "ending", "forms", "publisher_run_evidence_sha256"),
+    "comparison run reported": ("kernels", "determinism", "publisher_run_sha256"),
+    "comparison forms": ("cached", "uncached"),
+    "comparison cached": (
+        "dlmkit_tokens",
+        "dlmkit_nfe",
+        "dlmkit_call_inputs",
+        "pairing",
+    ),
+    "comparison cached reported": (
+        "behaviour",
+        "teacher_forced",
+        "first_difference",
+        "decisions",
+        "sampler_decisions",
+        "dlmkit_calls",
+        "dlmkit_call_spans",
+        "dlmkit_num_masked",
+        "counters",
+        "strict",
+    ),
+    "comparison uncached reported": ("behaviour", "teacher_forced"),
+    "comparison pairing": ("paired",),
+    "comparison pairing reported": (
+        "pairs",
+        "diverged_at",
+        "publisher_only",
+        "publisher_only_expected",
+        "bitwise_equal",
+    ),
+    "comparison pair": (
+        "dlmkit_call",
+        "publisher_call",
+        "sha256",
+        "dtype",
+        "shape",
+        "publisher_finite",
+        "dlmkit_finite",
+    ),
+    "comparison pair reported": ("bit_equal",),
+}
+
+
+def routine_evidence(run: Mapping[str, Any]) -> dict[str, Any]:
+    """The verdict-bearing fields of a run of the routine's record
+    (``EVIDENCE_ROLES``), and nothing else; the comparison stores their
+    digest (``publisher_run_evidence_sha256``)."""
+    roles = EVIDENCE_ROLES
+    return {
+        **{key: run[key] for key in roles["routine run"] if key != "calls"},
+        "calls": [
+            {
+                **{k: call[k] for k in roles["routine call"] if k != "logits"},
+                "logits": {k: call["logits"][k] for k in roles["routine logits"]},
+            }
+            for call in run["calls"]
+        ],
+    }
+
+
 class _Malformed(Exception):
     """Evidence the judgement cannot read, or that disagrees with itself."""
 
@@ -2959,9 +3031,12 @@ def judge_run_cached_bitwise(
                     _ints(logits, "shape", f"{name} call {index} logits"),
                 )
             )
-        if compared.get("publisher_run_sha256") != guard.digest_of(recorded):
+        if compared.get("publisher_run_evidence_sha256") != guard.digest_of(
+            routine_evidence(recorded)
+        ):
             raise _Malformed(
-                f"{name}: the comparison was not of this record of the run"
+                f"{name}: the comparison was not of this record of the run (its "
+                "verdict-bearing evidence differs)"
             )
         forms = _need(compared, "forms", (Mapping,), f"{name} comparison")
         form = _need(forms, "cached", (Mapping,), f"{name} comparison")
@@ -3243,109 +3318,108 @@ def _judge_cached_bitwise(
     }
 
 
+def _unavailable(reason: str) -> dict[str, Any]:
+    return {"state": "unavailable", "reason": reason}
+
+
+def _guarded(build: Callable[[], Any]) -> Any:
+    """``build()``, or the item marked unavailable with the reason it could
+    not be built."""
+    try:
+        return build()
+    except Exception as error:  # reported, never deciding
+        return _unavailable(f"{type(error).__name__}: {error}")
+
+
+def _state(positive: bool) -> str:
+    return "positive" if positive else "negative"
+
+
 def _reported_beside(
     comparison: Mapping[str, Any],
     record: Mapping[str, Any],
     case_set: cases.CaseSet,
 ) -> dict[str, Any]:
-    """What the criterion reports beside its verdict, deciding nothing. An
-    item that cannot be built from the records is reported as
-    ``{"unavailable": reason}``, on its own."""
-    items: dict[str, Callable[[], Any]] = {
-        "uncached": lambda: _reported_uncached(comparison, case_set),
-        "corrected_nfe": lambda: _reported_nfe(comparison, case_set),
-        "two_sided_criterion": lambda: {
-            key: value
-            for key, value in judge_set(comparison, binding=True).items()
-            if key in ("verdict", "reasons")
-        },
-        "secondary_runs": lambda: [
-            run.name for run in case_set.runs if not cases.setting_of(run).primary
-        ],
-        "determinism": lambda: _reported_determinism(comparison, record, case_set),
-        "teacher_forced_cross_check": lambda: _reported_cross_check(
-            comparison, case_set
+    """What the criterion reports beside its verdict, deciding nothing,
+    read only from reporting-only fields (``EVIDENCE_ROLES``). Each item and
+    sub-item carries a ``state``: ``positive`` or ``negative`` when its
+    evidence is present, ``unavailable`` (with the ``reason``) when it is
+    absent or cannot be read; the list of secondary runs is a plain list."""
+    return {
+        "uncached": _guarded(lambda: _reported_uncached(comparison, case_set)),
+        "corrected_nfe": _guarded(lambda: _reported_nfe(comparison, case_set)),
+        "two_sided_criterion": _guarded(lambda: _reported_two_sided(comparison)),
+        "secondary_runs": _guarded(
+            lambda: [
+                run.name for run in case_set.runs if not cases.setting_of(run).primary
+            ]
         ),
-        "kernels": lambda: _reported_kernels(comparison, record, case_set),
+        "determinism": _guarded(
+            lambda: _reported_determinism(comparison, record, case_set)
+        ),
+        "teacher_forced_cross_check": _guarded(
+            lambda: _reported_cross_check(comparison, case_set)
+        ),
+        "kernels": _guarded(lambda: _reported_kernels(comparison, record, case_set)),
     }
-    reported: dict[str, Any] = {}
-    for item, build in items.items():
-        try:
-            reported[item] = build()
-        except Exception as error:  # reported, never deciding
-            reported[item] = {"unavailable": f"{type(error).__name__}: {error}"}
-    return reported
 
 
 def _by_name(container: Mapping[str, Any]) -> dict[Any, Any]:
     return {run["name"]: run for run in container["runs"]}
 
 
+def _reported_two_sided(comparison: Mapping[str, Any]) -> dict[str, Any]:
+    judged = judge_set(comparison, binding=True)
+    return {
+        "state": _state(judged["verdict"] == "pass"),
+        "verdict": judged["verdict"],
+        "reasons": judged["reasons"],
+    }
+
+
 def _reported_uncached(
     comparison: Mapping[str, Any], case_set: cases.CaseSet
 ) -> dict[str, Any]:
     compared = _by_name(comparison)
-    uncached = {}
-    for run in case_set.runs:
-        found = compared[run.name]["forms"]["uncached"]
+
+    def one(name: str) -> dict[str, Any]:
+        found = compared[name]["forms"]["uncached"]
         behaviour, forced = found["behaviour"], found["teacher_forced"]
-        uncached[run.name] = {
+        return {
+            "state": _state(behaviour["classification"] == "match"),
             "class": behaviour["classification"],
             "tokens_equal": behaviour["tokens_equal"],
             "max_abs_logit_difference": forced["max_abs_logit_difference"],
             "max_abs_confidence_difference": forced["max_abs_confidence_difference"],
         }
-    return uncached
+
+    return {
+        run.name: _guarded(lambda name=run.name: one(name)) for run in case_set.runs
+    }
 
 
 def _reported_nfe(
     comparison: Mapping[str, Any], case_set: cases.CaseSet
 ) -> dict[str, Any]:
     compared = _by_name(comparison)
+
+    def one(name: str, form: str) -> dict[str, Any]:
+        behaviour = compared[name]["forms"][form]["behaviour"]
+        found = behaviour["nfe_correspondence"]
+        if not found["available"]:
+            return _unavailable(found["reason"])
+        return {
+            "state": _state(found["equal"]),
+            "expected": found["expected"],
+            "dlmkit_nfe": behaviour["dlmkit_nfe"],
+        }
+
     return {
         run.name: {
-            form: compared[run.name]["forms"][form]["behaviour"]["nfe_correspondence"]
+            form: _guarded(lambda name=run.name, form=form: one(name, form))
             for form in FORMS_REPORTED
         }
         for run in case_set.runs
-    }
-
-
-def _reported_cross_check(
-    comparison: Mapping[str, Any], case_set: cases.CaseSet
-) -> dict[str, Any]:
-    """For each paired call of the cached form, whether the SHA-256 of the
-    sampler's own logits equals that of its teacher-forced logits for the
-    same routine call (only the SHA-256 of the teacher-forced logits is
-    stored): the counts over the set, per run, and the first pair that
-    differs, in the set's order."""
-    compared = _by_name(comparison)
-    pairs = equal = 0
-    first: dict[str, Any] | None = None
-    per_run = {}
-    for run in case_set.runs:
-        cached = compared[run.name]["forms"]["cached"]
-        forced = cached["teacher_forced"]["per_call"]
-        run_pairs = run_equal = 0
-        for entry in cached["pairing"]["paired"]:
-            j = entry["publisher_call"]
-            same = entry["sha256"] == forced[j]["dlmkit_sha256"]
-            run_pairs += 1
-            run_equal += same
-            if not same and first is None:
-                first = {
-                    "run": run.name,
-                    "dlmkit_call": entry["dlmkit_call"],
-                    "publisher_call": j,
-                }
-        per_run[run.name] = {"pairs": run_pairs, "equal": run_equal}
-        pairs += run_pairs
-        equal += run_equal
-    return {
-        "pairs": pairs,
-        "equal": equal,
-        "first_difference": first,
-        "runs": per_run,
     }
 
 
@@ -3354,20 +3428,86 @@ def _reported_determinism(
     record: Mapping[str, Any],
     case_set: cases.CaseSet,
 ) -> dict[str, Any]:
+    """Each side's probe: positive when it repeated bit for bit, negative
+    when it ran and did not, unavailable when it has no result."""
     probe = case_set.probe
     if probe is None:
-        return {"run": None}
-    routine = _by_name(record)[probe].get("determinism")
-    sampler = _by_name(comparison)[probe].get("determinism")
-    return {
-        "run": probe,
-        "routine": routine,
-        "sampler": sampler,
-        "repeated_bit_for_bit": all(
-            isinstance(side, Mapping) and side.get("bit_for_bit") is True
-            for side in (routine, sampler)
-        ),
+        return _unavailable("the set has no determinism probe")
+
+    def side(runs: Mapping[str, Any], where: str) -> dict[str, Any]:
+        found = runs[probe].get("determinism") if probe in runs else None
+        if not isinstance(found, Mapping):
+            return _unavailable(f"no determinism result in the {where}")
+        repeated = found.get("bit_for_bit")
+        if not isinstance(repeated, bool):
+            return _unavailable(f"the {where}'s determinism result has no bit_for_bit")
+        return {"state": _state(repeated), **found}
+
+    routine = side(_by_name(record), "routine's record")
+    sampler = side(_by_name(comparison), "comparison")
+    states = {routine["state"], sampler["state"]}
+    if "negative" in states:
+        state = "negative"
+    elif "unavailable" in states:
+        state = "unavailable"
+    else:
+        state = "positive"
+    result = {"state": state, "run": probe, "routine": routine, "sampler": sampler}
+    if state == "unavailable":
+        result["reason"] = "the probe's result is missing on a side"
+    return result
+
+
+def _reported_cross_check(
+    comparison: Mapping[str, Any], case_set: cases.CaseSet
+) -> dict[str, Any]:
+    """For each paired call of the cached form, whether the SHA-256 of the
+    sampler's own logits equals that of its teacher-forced logits for the
+    same routine call (only the SHA-256 of the teacher-forced logits is
+    stored): the counts, every pair that differs, and each run's result."""
+    compared = _by_name(comparison)
+    differences: list[dict[str, Any]] = []
+
+    def one(name: str) -> dict[str, Any]:
+        cached = compared[name]["forms"]["cached"]
+        forced = cached["teacher_forced"]["per_call"]
+        pairs = equal = 0
+        found = []
+        for entry in cached["pairing"]["paired"]:
+            j = entry["publisher_call"]
+            pairs += 1
+            if entry["sha256"] == forced[j]["dlmkit_sha256"]:
+                equal += 1
+            else:
+                found.append(
+                    {
+                        "run": name,
+                        "dlmkit_call": entry["dlmkit_call"],
+                        "publisher_call": j,
+                    }
+                )
+        differences.extend(found)
+        return {"state": _state(equal == pairs), "pairs": pairs, "equal": equal}
+
+    runs = {
+        run.name: _guarded(lambda name=run.name: one(name)) for run in case_set.runs
     }
+    available = [r for r in runs.values() if r["state"] != "unavailable"]
+    missing = [n for n, r in runs.items() if r["state"] == "unavailable"]
+    result: dict[str, Any] = {
+        "pairs": sum(r["pairs"] for r in available),
+        "equal": sum(r["equal"] for r in available),
+        "differences": differences,
+        "runs": runs,
+    }
+    if differences:
+        result["state"] = "negative"
+    elif missing:
+        result["state"] = "unavailable"
+        result["reason"] = f"no cross-check for runs {missing}"
+    else:
+        result["state"] = "positive"
+    return result
 
 
 def _reported_kernels(
@@ -3375,16 +3515,34 @@ def _reported_kernels(
     record: Mapping[str, Any],
     case_set: cases.CaseSet,
 ) -> dict[str, dict[str, Any]]:
-    """The first call of each route, on each side, in the set's order."""
+    """For each side and each route, the first call of that route in the
+    set's order with a kernel record: positive when it names attention
+    kernels, negative when it names none, unavailable when no run records
+    the route or its record cannot be read."""
     sides = {"routine": _by_name(record), "sampler": _by_name(comparison)}
-    kernels: dict[str, dict[str, Any]] = {side: {} for side in sides}
-    for run in case_set.runs:
-        for side, runs in sides.items():
-            found = runs[run.name].get("kernels")
-            if found is None:
-                continue
-            for route, entry in found["routes"].items():
-                kernels[side].setdefault(route, {"run": run.name, **entry})
+    kernels: dict[str, dict[str, Any]] = {}
+    for side, runs in sides.items():
+        kernels[side] = {}
+        for route in ROUTES:
+            kernels[side][route] = _unavailable("no kernel record for this route")
+            for run in case_set.runs:
+                found = runs.get(run.name, {}).get("kernels")
+                routes = found.get("routes") if isinstance(found, Mapping) else None
+                if not isinstance(routes, Mapping) or route not in routes:
+                    continue
+                entry = routes[route]
+                names = entry.get("kernels") if isinstance(entry, Mapping) else None
+                if not isinstance(names, list):
+                    kernels[side][route] = _unavailable(
+                        f"the kernel record of {run.name} for this route cannot be read"
+                    )
+                else:
+                    kernels[side][route] = {
+                        "state": _state(bool(names)),
+                        "run": run.name,
+                        **entry,
+                    }
+                break
     return kernels
 
 
@@ -3528,6 +3686,9 @@ def main() -> None:
                 diagnostics=case_set.diagnostics,
             )
             result["publisher_run_sha256"] = guard.digest_of(run_record)
+            result["publisher_run_evidence_sha256"] = guard.digest_of(
+                routine_evidence(run_record)
+            )
             guard.write_part(parts, "comparison", args.set, header, result)
 
 

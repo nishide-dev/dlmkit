@@ -277,8 +277,12 @@ def _resign(comparison: dict[str, Any], record: dict[str, Any], index: int) -> N
     """The comparison of run ``index`` made against its edited record."""
     recorded = record["runs"][index]
     comparison["runs"][index]["publisher_run_sha256"] = guard.digest_of(recorded)
+    try:
+        evidence = compare.routine_evidence(recorded)
+    except KeyError:
+        return  # evidence the judgement refuses before its digest
     comparison["runs"][index]["publisher_run_evidence_sha256"] = guard.digest_of(
-        compare.routine_evidence(recorded)
+        evidence
     )
 
 
@@ -792,6 +796,8 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "the comparison or the routine's record does not hold exactly",
         "are taken from the comparison as its process wrote them",
         "the verdict depends on that tooling being correct in those values",
+        "a digest of the verdict-bearing fields of the routine's record",
+        "are read only for what is reported beside the verdict",
     ):
         assert phrase in text, phrase
     reporting = cases.GPU_CONFIRMATION_2_REPORTING
@@ -806,6 +812,9 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "GPU_CONFIRMATION_CRITERION",
         "the teacher-forced logits of the same routine call",
         "does not remove the dependence on that tooling",
+        "with the counts and every pair that differs",
+        "one without a result is unavailable",
+        "a route without a kernel record is unavailable for that route and side",
     ):
         assert phrase in reporting, phrase
     assert (
@@ -1006,7 +1015,7 @@ def test_a_reporting_problem_leaves_the_verdict_as_computed(
         assert judged[key] == reference_judged[key], key
     found = _unavailable(judged["reported"])
     before = _unavailable(reference_judged["reported"])
-    new = {path: reason for path, reason in found.items() if path not in before}
+    new = {path: reason for path, reason in found.items() if before.get(path) != reason}
     # The corrected nfe of both forms reads the uncached behaviour too.
     expected = (
         {"uncached", "corrected_nfe"} if broken is _break_uncached else {"kernels"}
@@ -1249,7 +1258,11 @@ def test_the_enumeration_names_every_field_the_tooling_writes(
     reporting-only, on both sides."""
     run = _produce("no_eos", probe=True, diagnostics=True)
     roles = compare.EVIDENCE_ROLES
-    compared = {**run.compared, "publisher_run_sha256": "", "kernels": {}}
+    compared: dict[str, Any] = {
+        **run.compared,
+        "publisher_run_sha256": "",
+        "kernels": {},
+    }
     assert set(compared) <= set(roles["comparison run"]) | set(
         roles["comparison run reported"]
     )
@@ -1283,7 +1296,7 @@ def test_the_enumeration_names_every_field_the_tooling_writes(
 def test_an_absent_probe_is_unavailable_not_a_failed_repeat(
     produced: dict[str, Produced], small_set: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    judged, comparison, record = small_set(produced)
+    _, comparison, record = small_set(produced)
     case_set = dataclasses.replace(
         cases.CaseSet("cpu", "float64", None, ()), probe=comparison["runs"][0]["name"]
     )
