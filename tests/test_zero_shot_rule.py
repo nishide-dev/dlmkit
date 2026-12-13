@@ -657,14 +657,23 @@ def test_a_pilot_without_every_pilot_k_is_refused(rule: ModuleType) -> None:
 
 
 @pytest.mark.parametrize("k", [1, 2, 4, 8])
-@pytest.mark.parametrize("seed", [1, "missing", "another dataset's"])
+@pytest.mark.parametrize(
+    "seed",
+    [1, "missing", "another dataset's", "float", "string", True, False],
+)
 def test_a_wrong_pilot_seed_is_refused(rule: ModuleType, k: int, seed: Any) -> None:
     record = pilot()
     evaluation = record["datasets"]["lm1b"]["evaluations"][[1, 2, 4, 8].index(k)]
+    expected = _pilot_seed("lm1b", k)
     if seed == "missing":
         del evaluation["seed"]
     elif seed == "another dataset's":
         evaluation["seed"] = _pilot_seed("wikitext", k)
+    elif seed == "float":
+        # Equal in value to the pilot seed, but not an integer.
+        evaluation["seed"] = float(expected)
+    elif seed == "string":
+        evaluation["seed"] = str(expected)
     else:
         evaluation["seed"] = seed
     with pytest.raises(ValueError, match=f"lm1b.*K = {k}.*seed"):

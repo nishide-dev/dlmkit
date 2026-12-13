@@ -421,7 +421,9 @@ def build_registration(
         for evaluation in entry["evaluations"]:
             k = int(evaluation["num_time_samples"])
             expected = pilot_seed(name, k, rule)
-            if evaluation.get("seed") != expected:
+            seed = evaluation.get("seed")
+            # An int, not a bool or a float that merely compares equal.
+            if not isinstance(seed, int) or isinstance(seed, bool) or seed != expected:
                 raise ValueError(
                     f"{name}: the pilot evaluation at K = {k} records the seed "
                     f"{evaluation.get('seed')!r}, not {expected}"
