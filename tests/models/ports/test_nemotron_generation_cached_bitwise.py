@@ -781,6 +781,9 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "inconclusive",
         "never rerun or altered after its pin",
         "A stored verdict is never trusted",
+        "the comparison or the routine's record does not hold exactly",
+        "are taken from the comparison as its process wrote them",
+        "the verdict depends on that tooling being correct in those values",
     ):
         assert phrase in text, phrase
     reporting = cases.GPU_CONFIRMATION_2_REPORTING
@@ -788,7 +791,7 @@ def test_the_criterion_text_states_the_decided_rules() -> None:
         "GPU, confirmation set: fail",
         "pass in the cached form",
         "fail in the cached form",
-        "inconclusive, naming",
+        "inconclusive: followed by",
         "triples-eval-256",
         "limited to that run and that process",
         "never a condition of the verdict",
@@ -984,9 +987,12 @@ def test_a_reporting_problem_leaves_the_verdict_as_computed(
         for item, value in judged["reported"].items()
         if isinstance(value, dict) and "unavailable" in value
     }
-    expected = "uncached" if broken is _break_uncached else "kernels"
-    assert set(unavailable) == {expected}
-    assert unavailable[expected]
+    # The corrected nfe of both forms reads the uncached behaviour too.
+    expected = (
+        {"uncached", "corrected_nfe"} if broken is _break_uncached else {"kernels"}
+    )
+    assert set(unavailable) == expected
+    assert all(unavailable.values())
 
 
 # --- the headlines are the prescribed ones ----------------------------------------
