@@ -5,9 +5,9 @@ generation routine (the records in ``tests/models/ports/references``:
 ``*.generation-comparison.<set>.json`` from ``compare_nemotron_generation.py``;
 the fixed cases in ``nemotron_generation_cases.py``).
 
-While a set has not been recorded and compared, its tests are skipped (the
-two CPU sets and the exploratory GPU set have been; the confirmation set has
-not; docs/validation.md). The records' consistency with the fixed cases
+While a set has not been recorded and compared, its tests are skipped (all
+four sets have been: the two CPU sets and the two GPU sets;
+docs/validation.md). The records' consistency with the fixed cases
 (including the set's own pinned commit and the digest of its definition)
 needs no weights and runs in the normal suite once the records exist. The
 tests that need the weights are marked ``published_ports`` and configured as
@@ -26,12 +26,15 @@ kept as they are). Each test runs per run of the set. The CPU sets run in
 float32 with one thread, the GPU sets in bfloat16 on the first visible CUDA
 device; with an 8B network these runs are long.
 
-The exploratory GPU record is evidence of one comparison, not a
-deterministic regression baseline. Replaying it checks repeatability of the
-sampler's recorded run, not agreement with the publisher; a different result
-is not by itself a sampler failure. So the replay of its tokens and ``nfe``
-runs only when ``DLMKIT_REPLAY_EXPLORATORY=1`` is set; the check of its
-records against the fixed cases needs no weights and always runs.
+The two GPU records (exploratory and confirmation) are each evidence of one
+comparison, not a deterministic regression baseline. Replaying one checks
+repeatability of the sampler's recorded run, not agreement with the
+publisher; a different result is not by itself a sampler failure. So the
+replay of their tokens and ``nfe`` runs only when
+``DLMKIT_REPLAY_GPU_RECORDS=1`` is set; the check of their records against
+the fixed cases needs no weights and always runs. For the confirmation set,
+the verdict the comparison stored (``gpu_criterion``) must also be the
+criterion's own result recomputed from the record, which needs no weights.
 """
 
 import json
@@ -49,8 +52,8 @@ from tests.support.published import from_directory
 cases = compare.cases
 SETS = tuple(cases.SETS)
 # Sets whose records are not a regression baseline for the sampler's replay.
-EXPLORATORY = ("gpu-exploratory",)
-REPLAY_EXPLORATORY = "DLMKIT_REPLAY_EXPLORATORY"
+GPU_RECORDS = ("gpu-exploratory", "gpu-confirmation")
+REPLAY_GPU_RECORDS = "DLMKIT_REPLAY_GPU_RECORDS"
 
 
 def _records(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -103,6 +106,16 @@ def test_the_records_are_of_the_fixed_cases(name: str) -> None:
     ]
     for run, recorded in zip(case_set.runs, record["runs"], strict=True):
         assert tuple(recorded["input_ids"]) == cases.PROMPTS[run.prompt].input_ids
+
+
+def test_the_stored_gpu_verdict_is_the_criterions_own_result() -> None:
+    """The confirmation set's stored verdict is what the criterion gives on
+    the comparison as recorded; nothing is re-judged by hand."""
+    _, comparison = _records("gpu-confirmation")
+    stored = comparison.pop("gpu_criterion")
+    assert stored["criterion"] == cases.GPU_CONFIRMATION_CRITERION
+    assert stored["reporting"] == cases.GPU_CONFIRMATION_REPORTING
+    assert compare.judge_set(comparison) == stored
 
 
 @pytest.mark.published_ports
@@ -179,10 +192,10 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
     index: int,
     set_threads: None,
 ) -> None:
-    if name in EXPLORATORY and os.environ.get(REPLAY_EXPLORATORY) != "1":
+    if name in GPU_RECORDS and os.environ.get(REPLAY_GPU_RECORDS) != "1":
         pytest.skip(
-            f"{name} is exploratory: its replay checks repeatability, not agreement "
-            f"with the publisher (set {REPLAY_EXPLORATORY}=1 to run it)"
+            f"{name} is a GPU record: its replay checks repeatability, not agreement "
+            f"with the publisher (set {REPLAY_GPU_RECORDS}=1 to run it)"
         )
     record, comparison = _records(name)
     model = _model(name)
