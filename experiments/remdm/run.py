@@ -243,7 +243,7 @@ def check_registration(root: Path) -> tuple[dict[str, Any], str, dict[str, Any]]
             recomputed from the pilot record and config.json; or if the code
             is not the code the pilot ran.
         ValueError: If the pilot record breaks the rule (its seeds, sampler
-            configuration, values or number of samples).
+            configuration, batch size or values).
     """
     names = {
         "registration": REGISTERED_DIRECTORY / "registration.json",

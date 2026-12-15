@@ -323,9 +323,7 @@ def test_the_pilot_record_and_registration_hold_no_timing(
     out = root / "outputs" / "remdm" / "pilot"
     for name in ("pilot.json", "registration.json"):
         record = json.loads((out / name).read_text())
-        # The rule's constants (the budget in seconds among them) are
-        # configuration, not timing.
-        assert not _timing_keys({k: v for k, v in record.items() if k != "rule"})
+        assert not _timing_keys(record)
     timing = json.loads((out / "timing.json").read_text())
     assert set(timing["seconds_per_sample"]) == set(RUNS)
     assert all(v > 0 for v in timing["seconds_per_sample"].values())
