@@ -187,7 +187,7 @@ def _step(
     """Step ``i`` of the plan on the prediction ``log_probs``."""
     batch_size = x.shape[0]
     return remasking_step(
-        _filtered(log_probs, top_p, dtype),
+        _filtered(log_probs, x, mask_token_id, top_p, dtype),
         x,
         plan.unmask[i].expand(batch_size),
         plan.remask[i].expand(batch_size),
