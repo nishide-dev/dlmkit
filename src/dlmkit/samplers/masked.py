@@ -129,7 +129,9 @@ def _filtered(
     - With ``dtype`` None, ``torch.multinomial`` draws at every position, the
       unmasked rows included; their draws are discarded, but the rows must
       still be acceptable to it, as the prediction's rows are without a
-      nucleus. Its random numbers do not depend on the rows' values.
+      nucleus. In the CPU tests the generator's state after the run, and
+      the tokens drawn at the masked positions, matched those of the
+      filter over every row; this is not claimed for other backends.
     - With ``dtype`` float32 or float64, the race reads and converts the
       masked rows only. A conversion commutes with setting entries to
       ``-inf``, so these rows are those of the whole prediction converted

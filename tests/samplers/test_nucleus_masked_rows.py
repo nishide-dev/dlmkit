@@ -1,8 +1,11 @@
 """The nucleus of the masked ancestral and remasking samplers is computed only
 at the positions a step can reveal.
 
-A grid step draws a token only for the positions that are masked at its start,
-so the samplers cast and filter only those rows of the prediction. The output
+A grid step reveals only positions that are masked at its start, so the
+samplers cast and filter only those rows of the prediction. With
+``sampling_dtype`` None the draw is still made at every position (the draws
+at the other positions are discarded); with an explicit dtype it reads the
+masked rows only. The output
 tokens, the number of model calls and the generator's state after the run are
 the same, bit for bit, as when every row is cast and filtered (the reference
 below), for both samplers, both forms, both final steps, with and without
@@ -293,8 +296,13 @@ EDGE_SAMPLERS: dict[str, Callable[..., Any]] = {
 def test_a_prediction_with_mass_on_the_mask_token(
     monkeypatch: pytest.MonkeyPatch, kind: str, form: str, sampling_dtype: str | None
 ) -> None:
+    model = Scripted(mask_mass=True)
+    # The case is real: the mask token has probability at every masked row,
+    # and it is inside the nucleus at 0.6 of some of them.
+    assert bool((model.table[:, MASK_ID] > -torch.inf).all())
+    assert bool(nucleus(model.table, 0.6)[:, MASK_ID].isfinite().any())
     sampler = EDGE_SAMPLERS[kind](top_p=0.6, sampling_dtype=sampling_dtype)
-    run = _sampled(sampler, Scripted(mask_mass=True), form, batch_size=4, seq_len=10)
+    run = _sampled(sampler, model, form, batch_size=4, seq_len=10)
     found, reference = _against_full_filter(monkeypatch, run)
     assert not isinstance(found[0], type), found
     assert _same(found, reference)
