@@ -119,16 +119,21 @@ def _filtered(
     """The prediction of a grid step from ``xt``, restricted to its nucleus
     when ``top_p`` is below 1; unchanged otherwise.
 
-    A step draws its tokens only for the positions masked in ``xt``, so only
-    their rows are filtered: each is converted to ``dtype`` (the
-    prediction's own for ``None``) and its nucleus taken there, and the
-    tokens outside it get ``-inf``. The result stays in the prediction's
-    dtype, and the other rows keep the prediction: the draw converts the
-    masked rows to ``dtype`` itself, and a conversion commutes with setting
-    entries to ``-inf``, so the masked rows it draws from are those of the
-    whole prediction converted and filtered. The other rows are drawn from
-    and discarded with ``dtype`` None (the draw takes the same random numbers
-    whatever their values) and not read otherwise.
+    A step reveals only positions masked in ``xt``, so only their rows are
+    filtered: each is converted to ``dtype`` (the prediction's own for
+    ``None``) and its nucleus taken there, and the tokens outside it get
+    ``-inf``. The result stays in the prediction's dtype, and the other rows
+    keep the prediction unfiltered. The two draws of
+    :func:`~dlmkit.functional.masked.ancestral_step` use them differently:
+
+    - With ``dtype`` None, ``torch.multinomial`` draws at every position, the
+      unmasked rows included; their draws are discarded, but the rows must
+      still be acceptable to it, as the prediction's rows are without a
+      nucleus. Its random numbers do not depend on the rows' values.
+    - With ``dtype`` float32 or float64, the race reads and converts the
+      masked rows only. A conversion commutes with setting entries to
+      ``-inf``, so these rows are those of the whole prediction converted
+      and then filtered.
     """
     if top_p is None or top_p == 1:
         return log_probs

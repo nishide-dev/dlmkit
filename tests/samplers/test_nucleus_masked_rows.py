@@ -18,6 +18,7 @@ import torch
 from torch import Tensor
 
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.samplers import (
     MaskedAncestralSampler,
@@ -27,7 +28,7 @@ from dlmkit.samplers import (
 from dlmkit.samplers import masked as masked_module
 from dlmkit.samplers import remdm as remdm_module
 from dlmkit.samplers._options import nucleus
-from dlmkit.schedules import LinearTimeGrid
+from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
 
 LOOP: dict[str, Any] = {"t_on": 0.55, "t_off": 0.05, "alpha_on": 0.9}
@@ -194,3 +195,177 @@ def test_only_the_rows_masked_at_the_start_of_a_step_are_filtered(
     assert sum(grid_steps) < len(grid_steps) * 3 * 8
     expected = torch.float32 if sampling_dtype is None else torch.float64
     assert all(dtype == expected for _, dtype in filtered)
+
+
+# --- Edge cases against the full filter ---------------------------------------------
+
+V = 7
+MASK_ID = V - 1
+
+
+class Scripted:
+    """A prediction that is a fixed function of the state: random
+    log-probabilities over the ``V`` tokens at masked positions, the mask token
+    included with ``mask_mass`` (SUBS-like when false), and at the other
+    positions either the current token (``"one_hot"``) or ``-inf`` everywhere
+    (``"neg_inf"``)."""
+
+    def __init__(self, *, mask_mass: bool = False, unmasked: str = "one_hot") -> None:
+        self.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK_ID)
+        self.representation = None
+        self.parameterization = (
+            SoftmaxParameterization() if mask_mass else SUBSParameterization()
+        )
+        self.mask_mass = mask_mass
+        self.unmasked = unmasked
+        table = torch.randn(64, V, generator=torch.Generator().manual_seed(9)) * 2
+        if not mask_mass:
+            table[:, MASK_ID] = -torch.inf
+        self.table = table.log_softmax(-1)
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        return Prediction(log_probs=self.log_probs(state.x))
+
+    def log_probs(self, x: Tensor) -> Tensor:
+        batch, length = x.shape
+        index = (torch.arange(length) + 7 * x.sum(-1, keepdim=True)) % 64
+        out = self.table[index]
+        unmasked = x != MASK_ID
+        if self.unmasked == "one_hot":
+            one_hot = torch.nn.functional.one_hot(x, V).bool()
+            rows = torch.where(one_hot, 0.0, -torch.inf)
+        else:
+            rows = torch.full((batch, length, V), -torch.inf)
+        return torch.where(unmasked.unsqueeze(-1), rows, out)
+
+
+def _outcome(run: Callable[[], Any]) -> Any:
+    """``run()``'s tokens, nfe and generator state, or the error it raised."""
+    try:
+        return run()
+    except Exception as error:
+        return (type(error), str(error))
+
+
+def _against_full_filter(
+    monkeypatch: pytest.MonkeyPatch, run: Callable[[], Any]
+) -> tuple[Any, Any]:
+    found = _outcome(run)
+    with monkeypatch.context() as patch:
+        patch.setattr(masked_module, "_filtered", _full_filter)
+        patch.setattr(remdm_module, "_filtered", _full_filter)
+        reference = _outcome(run)
+    return found, reference
+
+
+def _same(found: Any, reference: Any) -> bool:
+    if isinstance(found, tuple) and len(found) == 2 and isinstance(found[0], type):
+        return found == reference
+    return all(
+        torch.equal(a, b) if isinstance(a, Tensor) else a == b
+        for a, b in zip(found, reference, strict=True)
+    )
+
+
+def _sampled(sampler: Any, model: Any, form: str, **canvas: Any) -> Callable[[], Any]:
+    def run() -> Any:
+        generator = torch.Generator().manual_seed(4)
+        if form == "loop":
+            out = sampler.sample(model, generator=generator, **canvas)
+        else:
+            out = StepSampler(sampler.scheduler(model)).sample(
+                model, generator=generator, **canvas
+            )
+        return out.tokens, out.nfe, generator.get_state()
+
+    return run
+
+
+EDGE_SAMPLERS: dict[str, Callable[..., Any]] = {
+    "masked": lambda **o: MaskedAncestralSampler(LinearTimeGrid(5), **o),
+    "remdm": lambda **o: ReMDMSampler(LinearTimeGrid(8), eta=0.5, **o),
+}
+
+
+@pytest.mark.parametrize("sampling_dtype", [None, "float32", "float64"])
+@pytest.mark.parametrize("form", ["loop", "steps"])
+@pytest.mark.parametrize("kind", list(EDGE_SAMPLERS))
+def test_a_prediction_with_mass_on_the_mask_token(
+    monkeypatch: pytest.MonkeyPatch, kind: str, form: str, sampling_dtype: str | None
+) -> None:
+    sampler = EDGE_SAMPLERS[kind](top_p=0.6, sampling_dtype=sampling_dtype)
+    run = _sampled(sampler, Scripted(mask_mass=True), form, batch_size=4, seq_len=10)
+    found, reference = _against_full_filter(monkeypatch, run)
+    assert not isinstance(found[0], type), found
+    assert _same(found, reference)
+
+
+@pytest.mark.parametrize("sampling_dtype", [None, "float32", "float64"])
+@pytest.mark.parametrize("kind", list(EDGE_SAMPLERS))
+def test_rows_without_a_finite_entry_at_unmasked_positions(
+    monkeypatch: pytest.MonkeyPatch, kind: str, sampling_dtype: str | None
+) -> None:
+    sampler = EDGE_SAMPLERS[kind](top_p=0.6, sampling_dtype=sampling_dtype)
+    prompt = torch.tensor([[1, 2], [3, 4]])
+    run = _sampled(
+        sampler, Scripted(unmasked="neg_inf"), "loop", prompt_ids=prompt, seq_len=8
+    )
+    found, reference = _against_full_filter(monkeypatch, run)
+    assert _same(found, reference)
+    if sampling_dtype is None:
+        # The default draw is made at every position: such a row is refused
+        # by torch.multinomial, with the full filter as without it.
+        assert found[0] is RuntimeError, found
+    else:
+        # A draw in an explicit dtype reads the masked rows only.
+        assert not isinstance(found[0], type), found
+
+
+def _step(kind: str, sampling_dtype: str | None, model: Scripted, x: Tensor) -> Any:
+    sampler = EDGE_SAMPLERS[kind](top_p=0.6, sampling_dtype=sampling_dtype)
+    scheduler = sampler.scheduler(model)
+    scheduler.set_timesteps()
+    for _ in range(2):  # a later step, where unmask probabilities are below 1
+        generator = torch.Generator().manual_seed(8)
+        timestep = scheduler.timesteps[1]
+        out = scheduler.step(model.log_probs(x), timestep, x, generator=generator)
+    return out.prev_sample, generator.get_state()
+
+
+@pytest.mark.parametrize("sampling_dtype", [None, "float32", "float64"])
+@pytest.mark.parametrize("kind", list(EDGE_SAMPLERS))
+@pytest.mark.parametrize("state", ["a row without a mask", "no mask", "all masks"])
+def test_a_step_on_rows_without_masks(
+    monkeypatch: pytest.MonkeyPatch, kind: str, sampling_dtype: str | None, state: str
+) -> None:
+    x = torch.randint(0, MASK_ID, (3, 9), generator=torch.Generator().manual_seed(2))
+    if state == "a row without a mask":
+        x[1:, ::2] = MASK_ID
+    elif state == "all masks":
+        x[:] = MASK_ID
+    model = Scripted()
+    found, reference = _against_full_filter(
+        monkeypatch, lambda: _step(kind, sampling_dtype, model, x)
+    )
+    assert not isinstance(found[0], type), found
+    assert _same(found, reference)
+    if state == "no mask" and kind == "masked":
+        # Nothing to reveal; ReMDM may still remask decoded positions.
+        assert torch.equal(found[0], x)
+
+
+@pytest.mark.parametrize("form", ["loop", "steps"])
+@pytest.mark.parametrize("kind", list(EDGE_SAMPLERS))
+def test_a_fixed_position_holding_the_mask_id(
+    monkeypatch: pytest.MonkeyPatch, kind: str, form: str
+) -> None:
+    sampler = EDGE_SAMPLERS[kind](top_p=0.6)
+    ids = torch.zeros(2, 8, dtype=torch.long)
+    fixed = torch.zeros(2, 8, dtype=torch.bool)
+    ids[:, 3] = MASK_ID
+    fixed[:, 3] = True
+    run = _sampled(sampler, Scripted(), form, prompt_ids=ids, prompt_mask=fixed)
+    found, reference = _against_full_filter(monkeypatch, run)
+    # Refused before any draw, with the full filter as without it.
+    assert found == reference
+    assert found[0] is ValueError and "mask token" in found[1]
