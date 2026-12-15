@@ -16,11 +16,12 @@ Run from the repository root, on one GPU for ``pilot`` and ``run``:
 constants provisional) loads the checkpoint and the scorer, and for each run (MDLM,
 then ReMDM) generates and scores one untimed warm-up batch with the seed
 ``C + 999``, then generates ``pilot_samples`` samples with the seed ``C +
-1000 + j`` (timed) and scores them (timed apart). From each run's seconds
-per sample it takes the largest number of samples of the menu whose
-predicted time is within the budget, and writes the pilot record and the
-registration computed from it. The records hold no timing: it stays in the
-git-ignored ``timing.json``, with the peak memory on a GPU.
+1000 + j`` (timed) and scores them (timed apart). It writes the pilot
+record and the registration computed from it, which registers every run
+that did not fail with the rule's number of samples and the standard errors
+predicted at that number. The records hold no timing: it stays in the
+git-ignored ``timing.json`` (each run's seconds per sample), with the peak
+memory on a GPU; it does not enter the registration.
 
 Every run draws its samples in chunks of ``batch_size`` (the last holds the
 remainder). Chunk ``b`` of a run seeded ``S`` is generated alone, with a new
@@ -242,7 +243,7 @@ def check_registration(root: Path) -> tuple[dict[str, Any], str, dict[str, Any]]
             recomputed from the pilot record and config.json; or if the code
             is not the code the pilot ran.
         ValueError: If the pilot record breaks the rule (its seeds, sampler
-            configuration, values or number of samples).
+            configuration, batch size or values).
     """
     names = {
         "registration": REGISTERED_DIRECTORY / "registration.json",
@@ -592,9 +593,10 @@ def finish_pilot(
     """Write the timing and the pilot's tokens (git-ignored), the pilot
     record and the registration; return the registration.
 
-    Each run's seconds per sample are its timed generation and scoring
-    seconds over its pilot samples; the sizing turns them into the number
-    of samples, and no timing enters the pilot record or the registration.
+    Each run's seconds per sample (its timed generation and scoring seconds
+    over its pilot samples) go into the timing file only: the number of
+    samples is the rule's, and no timing enters the pilot record or the
+    registration.
     """
     out = root / RELATIVE_OUT / "pilot"
     config_content = (root / CONFIG_PATH).read_bytes()
@@ -617,7 +619,6 @@ def finish_pilot(
             per_sample[run] = (
                 total / entry["samples"] if entry["samples"] else float("nan")
             )
-            entry.update(rule.sizing(per_sample[run], config["rule"]))
         record_runs[run] = entry
     write_record(
         out / "timing.json",

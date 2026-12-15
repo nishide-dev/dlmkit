@@ -69,7 +69,7 @@ def _scorer(pin: ScorerPin | None = None) -> Any:
 def _config(run: ModuleType) -> dict[str, Any]:
     """The experiment's configuration, scaled to the tiny model and scorer:
     8 steps, canvases of 12, batches of 4, the tiny scorer (16 positions),
-    a pilot of 8 samples and a menu of 24, 12 and 6 samples."""
+    a pilot of 8 samples and 24 samples per run."""
     config = json.loads((SCRIPT.parent / "config.json").read_text())
     for entry in config["runs"].values():
         entry["sampler"]["time_grid"]["num_steps"] = 8
@@ -86,9 +86,7 @@ def _config(run: ModuleType) -> dict[str, Any]:
             "files": {n: list(e) for n, e in pin.files.items()},
         },
     )
-    config["rule"].update(
-        num_samples_menu=[24, 12, 6], pilot_samples=8, provisional=False
-    )
+    config["rule"].update(num_samples=24, pilot_samples=8, provisional=False)
     return config
 
 
@@ -325,9 +323,7 @@ def test_the_pilot_record_and_registration_hold_no_timing(
     out = root / "outputs" / "remdm" / "pilot"
     for name in ("pilot.json", "registration.json"):
         record = json.loads((out / name).read_text())
-        # The rule's constants (the budget in seconds among them) are
-        # configuration, not timing.
-        assert not _timing_keys({k: v for k, v in record.items() if k != "rule"})
+        assert not _timing_keys(record)
     timing = json.loads((out / "timing.json").read_text())
     assert set(timing["seconds_per_sample"]) == set(RUNS)
     assert all(v > 0 for v in timing["seconds_per_sample"].values())
@@ -378,28 +374,30 @@ def test_the_warm_up_is_not_timed_and_each_run_is_timed(run: ModuleType) -> None
         }
 
 
-def test_the_number_of_samples_follows_each_runs_timing(
-    run: ModuleType, tmp_path: Path
+@pytest.mark.parametrize("seconds", [1.0, 1e6, float("nan")])
+def test_the_number_of_samples_is_the_rules_whatever_the_timing(
+    run: ModuleType, tmp_path: Path, seconds: float
 ) -> None:
     root = _repository(run, tmp_path, register=False)
     config = json.loads((root / run.CONFIG_PATH).read_text())
     runs = run.pilot_runs(_tiny(), _scorer(), config=config, device=CPU, clock=_Clock())
-    # 3600 s over 8 pilot samples: mdlm at 200 s per sample (12 fit), remdm
-    # at 1000 s per sample (not even 6 fit).
-    runs["mdlm"]["seconds"] = {"generation": 1200.0, "scoring": 400.0}
-    runs["remdm"]["seconds"] = {"generation": 7000.0, "scoring": 1000.0}
+    for name in RUNS:
+        runs[name]["seconds"] = {"generation": 8 * seconds, "scoring": 0.0}
     registration = run.finish_pilot(
         root, runs, checkpoint=config["checkpoint"], environment={}
     )
-    assert registration["runs"]["mdlm"]["num_samples"] == 12
-    assert registration["runs"]["mdlm"]["num_samples_reason"] is None
-    assert registration["runs"]["mdlm"]["chunk_sizes"] == [4, 4, 4]
-    assert registration["runs"]["remdm"]["num_samples"] == 6
-    assert registration["runs"]["remdm"]["num_samples_reason"] == (
-        "the predicted time exceeds the budget at the smallest number of samples"
-    )
+    pilot = json.loads((root / "outputs/remdm/pilot/pilot.json").read_text())
+    for name in RUNS:
+        entry = registration["runs"][name]
+        assert entry["num_samples"] == 24
+        assert entry["chunk_sizes"] == [4] * 6
+        assert "num_samples_reason" not in entry
+        assert set(entry["predicted"]) == {"gen_ppl", "entropy"}
+        assert "num_samples" not in pilot["runs"][name]
+        assert "num_samples_reason" not in pilot["runs"][name]
+    # The timing is still measured, and kept apart in the git-ignored file.
     timing = json.loads((root / "outputs/remdm/pilot/timing.json").read_text())
-    assert timing["seconds_per_sample"] == {"mdlm": 200.0, "remdm": 1000.0}
+    assert set(timing["seconds_per_sample"]) == set(RUNS)
 
 
 def test_the_pilot_refuses_provisional_constants(run: ModuleType) -> None:
@@ -411,6 +409,46 @@ def test_the_pilot_refuses_provisional_constants(run: ModuleType) -> None:
         run.check_not_provisional(config)
     config["rule"]["provisional"] = False
     run.check_not_provisional(config)
+
+
+def _superseded(run: ModuleType, root: Path) -> None:
+    """Commit the first pilot's record and registration, as the repository
+    keeps them, in ``registered/superseded/``."""
+    source = REPOSITORY / run.REGISTERED_DIRECTORY / "superseded"
+    target = root / run.REGISTERED_DIRECTORY / "superseded"
+    target.mkdir(parents=True)
+    for name in ("pilot.json", "registration.json"):
+        shutil.copy(source / name, target / name)
+    _git(root, "add", str(target))
+    _git(root, "commit", "-q", "-m", "superseded")
+
+
+@needs_git
+def test_the_superseded_files_are_not_read_as_the_registration(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path, register=False)
+    before = run.code_digest(root)
+    _superseded(run, root)
+    assert run.code_digest(root) == before
+    with pytest.raises(run.RegistrationError, match="no registration"):
+        run.check_registration(root)
+    with pytest.raises(run.RegistrationError, match="no registration"):
+        run.judge_all(root)
+
+
+@needs_git
+def test_the_superseded_files_beside_a_registration_change_nothing(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    root = _repository(run, tmp_path)
+    registration, digest, pilot = run.check_registration(root)
+    _superseded(run, root)
+    assert run.check_registration(root) == (registration, digest, pilot)
+    _run(run, root)
+    judged = run.judge_all(root)
+    assert set(judged["runs"]) == set(RUNS)
+    assert all(r["status"] == "completed" for r in judged["runs"].values())
 
 
 @needs_git
@@ -492,7 +530,7 @@ def test_an_edited_registration_is_refused(
     ("edit", "match"),
     [
         (lambda p: p["runs"]["mdlm"].update(seed=1), r"mdlm.*seed"),
-        (lambda p: p["runs"]["mdlm"].update(num_samples=7), "number of samples"),
+        (lambda p: p["runs"]["mdlm"]["values"]["entropy"].pop(), "entropy"),
         (lambda p: p["runs"]["remdm"]["sampler"].update(top_p=0.95), "sampler"),
     ],
 )
@@ -595,8 +633,8 @@ def test_a_chunk_record_binds_its_evidence(run: ModuleType, tmp_path: Path) -> N
     directory = root / "outputs" / "remdm" / "run" / "remdm"
     record = json.loads((directory / "chunk-2.json").read_text())
     entry = registration["runs"]["remdm"]
-    assert record["seed"] == entry["seed"] == 20261801
-    assert record["chunk_seed"] == run.rule.chunk_seed(20261801, 2)
+    assert record["seed"] == entry["seed"] == 20263101
+    assert record["chunk_seed"] == run.rule.chunk_seed(20263101, 2)
     assert record["sampler"] == entry["sampler"]
     assert record["scoring"]["scorer"]["revision"] == _pin().revision
     assert record["checkpoint"] == registration["checkpoint"]
@@ -610,7 +648,7 @@ def test_a_chunk_record_binds_its_evidence(run: ModuleType, tmp_path: Path) -> N
         run.make_sampler(config["runs"]["remdm"]["sampler"]),
         count=4,
         sequence_length=12,
-        seed=run.rule.chunk_seed(20261801, 2),
+        seed=run.rule.chunk_seed(20263101, 2),
         precision="fp32",
         device=CPU,
     )

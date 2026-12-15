@@ -330,27 +330,7 @@ def contrast(
     return found
 
 
-# --- the sizing ---------------------------------------------------------------------
-
-
-def sizing(seconds_per_sample: float, rule: Mapping[str, Any] = RULE) -> dict[str, Any]:
-    """The registered number of samples of a run from its pilot's seconds
-    per sample (generation and scoring): the largest ``N`` of the menu whose
-    predicted time ``N * seconds`` is within the budget; the smallest, with
-    the reason, if none is or the timing is unusable (not finite and
-    positive)."""
-    menu = sorted((int(n) for n in rule["num_samples_menu"]), reverse=True)
-    budget = float(rule["budget_seconds"])
-    if not (math.isfinite(seconds_per_sample) and seconds_per_sample > 0):
-        return {"num_samples": menu[-1], "num_samples_reason": "unusable pilot timing"}
-    for n in menu:
-        if n * seconds_per_sample <= budget:
-            return {"num_samples": n, "num_samples_reason": None}
-    return {
-        "num_samples": menu[-1],
-        "num_samples_reason": "the predicted time exceeds the budget at the "
-        "smallest number of samples",
-    }
+# --- the predicted standard errors --------------------------------------------------
 
 
 def predicted_relative_standard_errors(
@@ -415,19 +395,18 @@ def build_registration(
     """The registration, as a function of the pilot record and config.json
     only (the guard and the judge recompute it and require equality).
 
-    A run whose pilot failed is registered as failed and not run. The
-    number of samples is read from the pilot record (the pilot derives it
-    from its timing, which is not recorded) and must be one of the menu; the
-    predicted standard errors are recomputed from the pilot's values.
+    A run whose pilot failed is registered as failed and not run. Every
+    other run is registered with the rule's number of samples; the
+    predicted standard errors at that number are recomputed from the
+    pilot's values.
 
     Raises:
         ValueError: If the pilot record's seeds, sampler configuration,
-            batch size, values or number of samples are not those the rule
-            fixes.
+            batch size or values are not those the rule fixes.
     """
     rule = config["rule"]
     generation = config["generation"]
-    menu = [int(n) for n in rule["num_samples_menu"]]
+    n = int(rule["num_samples"])
     batch_size = int(generation["batch_size"])
     if pilot.get("batch_size") != batch_size:
         raise ValueError(
@@ -465,14 +444,10 @@ def build_registration(
         problems = _check_values(entry.get("values"), samples, run)
         if problems:
             raise ValueError("; ".join(problems))
-        n = entry.get("num_samples")
-        if not is_int(n) or n not in menu:
-            raise ValueError(f"{run}: the number of samples {n!r} is not one of {menu}")
         entries[run] = {
             "status": "registered",
             "seed": registered_seed(run, rule),
             "num_samples": n,
-            "num_samples_reason": entry.get("num_samples_reason"),
             "chunk_sizes": chunk_sizes(n, batch_size),
             "sampler": sampler,
             "predicted": predicted_relative_standard_errors(entry["values"], n, rule),
