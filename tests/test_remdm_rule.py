@@ -1,9 +1,10 @@
 """The comparison rule of the ReMDM experiment: the constants and targets,
 the seeds and chunks, the two estimates and their standard errors (checked
 against hand computations, a bootstrap and repeated synthetic draws), the
-statuses and their boundaries, the sizing, the registration and the
-judgement. CPU only."""
+statuses and their boundaries, the number of samples, the registration and
+the judgement. CPU only."""
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -90,14 +91,13 @@ def test_the_scorer_and_the_checkpoint_are_pinned(rule: ModuleType) -> None:
 def test_the_constants_are_the_documented_rule(rule: ModuleType) -> None:
     constants = rule.RULE
     assert constants == {
-        "num_samples_menu": [5000, 2500, 1250, 625],
-        "budget_seconds": 3600,
+        "num_samples": 2500,
         "pilot_samples": 64,
         "gen_ppl": {"gate": 0.01, "consistent": 0.05, "inconclusive": 0.1},
         "entropy": {"gate": 0.001, "consistent": 0.005, "inconclusive": 0.01},
         "provisional": False,
         "tolerance": 1e-9,
-        "seed_constant": 20261700,
+        "seed_constant": 20263000,
         "registered_seed_offset": 100,
         "pilot_seed_offset": 1000,
         "warmup_seed_offset": 999,
@@ -136,8 +136,7 @@ def test_the_documented_constants_are_those_of_the_configuration(
         "rule.entropy.gate": f"{r['entropy']['gate']:.1%}",
         "rule.entropy.consistent": f"{r['entropy']['consistent']:.1%}",
         "rule.entropy.inconclusive": f"{r['entropy']['inconclusive']:.1%}",
-        "rule.num_samples_menu": ", ".join(f"{n:,}" for n in r["num_samples_menu"]),
-        "rule.budget_seconds": f"{r['budget_seconds']:,}",
+        "rule.num_samples": f"{r['num_samples']:,}",
         "rule.pilot_samples": str(r["pilot_samples"]),
         "rule.seed_constant": str(r["seed_constant"]),
     }
@@ -151,17 +150,96 @@ def test_the_seeds_are_distinct_and_apart_from_the_zero_shot_seeds(
 ) -> None:
     registered = [rule.registered_seed(run) for run in rule.RUNS]
     pilot = [rule.pilot_seed(run) for run in rule.RUNS]
-    assert registered == [20261800, 20261801]
-    assert pilot == [20262700, 20262701]
-    assert rule.warmup_seed() == 20262699
+    assert registered == [20263100, 20263101]
+    assert pilot == [20264000, 20264001]
+    assert rule.warmup_seed() == 20263999
     roots = [*registered, *pilot, rule.warmup_seed()]
     assert len(set(roots)) == len(roots)
-    # Every chunk seed of every run, the largest menu size in chunks of one.
-    chunk_seeds = [rule.chunk_seed(seed, i) for seed in roots for i in range(5000)]
+    # Every chunk seed of every run, the number of samples in chunks of one.
+    count = rule.RULE["num_samples"]
+    chunk_seeds = [rule.chunk_seed(seed, i) for seed in roots for i in range(count)]
     assert len(set(chunk_seeds)) == len(chunk_seeds)
     # The zero-shot comparison's seeds lie between 20261213 and 20262463.
     assert min(chunk_seeds) > 20262463
     assert all(isinstance(s, int) for s in chunk_seeds)
+
+
+FIRST_CONSTANT = 20261700
+SUPERSEDED = EXPERIMENT / "registered" / "superseded"
+
+
+def _first_procedure_seeds(rule: ModuleType) -> tuple[set[int], set[int]]:
+    """The run, pilot and warm-up seeds the first procedure defined (seed
+    constant 20261700), and every chunk seed derived from them (its largest
+    number of samples, 5,000, in chunks of one)."""
+    first = {**rule.RULE, "seed_constant": FIRST_CONSTANT}
+    roots = {rule.registered_seed(run, first) for run in rule.RUNS}
+    roots |= {rule.pilot_seed(run, first) for run in rule.RUNS}
+    roots.add(rule.warmup_seed(first))
+    chunks = {rule.chunk_seed(seed, i, first) for seed in roots for i in range(5000)}
+    return roots, chunks
+
+
+def test_no_seed_is_a_seed_of_the_first_pilot_or_registration(
+    rule: ModuleType,
+) -> None:
+    first_roots, first_chunks = _first_procedure_seeds(rule)
+    assert first_roots == {20261800, 20261801, 20262700, 20262701, 20262699}
+    # The seeds the first pilot drew with and those its registration
+    # assigned, as committed, are among them.
+    pilot = json.loads((SUPERSEDED / "pilot.json").read_text())
+    registration = json.loads((SUPERSEDED / "registration.json").read_text())
+    committed = {pilot["runs"][run]["seed"] for run in rule.RUNS}
+    committed |= {registration["runs"][run]["seed"] for run in rule.RUNS}
+    assert committed == {20261800, 20261801, 20262700, 20262701}
+    assert committed <= first_roots
+    roots = [rule.registered_seed(run) for run in rule.RUNS]
+    roots += [rule.pilot_seed(run) for run in rule.RUNS]
+    roots.append(rule.warmup_seed())
+    count = rule.RULE["num_samples"]
+    chunks = {rule.chunk_seed(seed, i) for seed in roots for i in range(count)}
+    assert not set(roots) & (first_roots | first_chunks)
+    assert not chunks & (first_roots | first_chunks)
+
+
+def test_the_superseded_records_are_those_the_amendment_discloses(
+    rule: ModuleType,
+) -> None:
+    pilot_content = (SUPERSEDED / "pilot.json").read_bytes()
+    pilot = json.loads(pilot_content)
+    registration = json.loads((SUPERSEDED / "registration.json").read_text())
+    # The earlier procedure: a menu of numbers of samples and a time budget.
+    assert registration["rule"]["seed_constant"] == FIRST_CONSTANT
+    assert registration["rule"]["num_samples_menu"] == [5000, 2500, 1250, 625]
+    assert registration["rule"]["budget_seconds"] == 3600
+    assert registration["pilot_sha256"] == hashlib.sha256(pilot_content).hexdigest()
+    assert registration["code_digest"] == pilot["code_digest"]
+    reason = "the predicted time exceeds the budget at the smallest number of samples"
+    predicted = {
+        ("mdlm", "gen_ppl"): 0.01176,
+        ("mdlm", "entropy"): 0.00116,
+        ("remdm", "gen_ppl"): 0.01121,
+        ("remdm", "entropy"): 0.00139,
+    }
+    for run in rule.RUNS:
+        entry = registration["runs"][run]
+        assert entry["status"] == "registered"
+        assert (entry["num_samples"], entry["num_samples_reason"]) == (625, reason)
+        assert pilot["runs"][run]["num_samples_reason"] == reason
+        # The pilot record holds each run's per-sample values of 64 samples.
+        assert pilot["runs"][run]["samples"] == 64
+        assert all(len(v) == 64 for v in pilot["runs"][run]["values"].values())
+        for metric in rule.METRICS:
+            found = entry["predicted"][metric]
+            assert found["expected_no_verdict"] is True
+            assert round(found["relative_standard_error"], 5) == predicted[run, metric]
+            assert found["relative_standard_error"] > rule.RULE[metric]["gate"]
+
+
+def test_the_first_pilot_is_refused_by_the_amended_rule(rule: ModuleType) -> None:
+    pilot = json.loads((SUPERSEDED / "pilot.json").read_text())
+    with pytest.raises(ValueError, match="seed"):
+        _registration(rule, pilot)
 
 
 def test_a_chunk_index_beyond_the_stride_is_refused(rule: ModuleType) -> None:
@@ -458,31 +536,7 @@ def test_the_summary_sentence(rule: ModuleType) -> None:
         rule.summary({"x": "fine"})
 
 
-# The sizing.
-
-
-@pytest.mark.parametrize(
-    ("seconds", "n", "reason"),
-    [
-        (0.5, 5000, None),
-        (0.72, 5000, None),
-        (0.7201, 2500, None),
-        (1.44, 2500, None),
-        (2.0, 1250, None),
-        (5.76, 625, None),
-        (
-            6.0,
-            625,
-            "the predicted time exceeds the budget at the smallest number of samples",
-        ),
-        (math.nan, 625, "unusable pilot timing"),
-        (0.0, 625, "unusable pilot timing"),
-    ],
-)
-def test_the_sizing(
-    rule: ModuleType, seconds: float, n: int, reason: str | None
-) -> None:
-    assert rule.sizing(seconds) == {"num_samples": n, "num_samples_reason": reason}
+# The number of samples and the predicted standard errors.
 
 
 def test_the_predicted_standard_error_scales_with_the_number_of_samples(
@@ -508,8 +562,6 @@ def _pilot(rule: ModuleType, **changes: Any) -> dict[str, Any]:
             "seed": rule.pilot_seed(run),
             "sampler": rule.CONFIG["runs"][run]["sampler"],
             "values": rule.normalized(_values(math.log(61.5), 0.3, count)),
-            "num_samples": 625,
-            "num_samples_reason": None,
         }
         for run in rule.RUNS
     }
@@ -535,9 +587,16 @@ def _registration(rule: ModuleType, pilot: dict[str, Any]) -> dict[str, Any]:
 def test_the_registration_of_a_pilot(rule: ModuleType) -> None:
     registration = _registration(rule, _pilot(rule))
     entry = registration["runs"]["remdm"]
-    assert entry["seed"] == 20261801
-    assert entry["num_samples"] == 625
-    assert entry["chunk_sizes"] == [8] * 78 + [1]
+    assert entry["seed"] == 20263101
+    # Fixed by the rule, not by the pilot.
+    assert entry["num_samples"] == 2500
+    assert "num_samples_reason" not in entry
+    assert entry["chunk_sizes"] == [8] * 312 + [4]
+    assert entry["predicted"] == rule.normalized(
+        rule.predicted_relative_standard_errors(
+            _pilot(rule)["runs"]["remdm"]["values"], 2500
+        )
+    )
     assert entry["sampler"] == rule.CONFIG["runs"]["remdm"]["sampler"]
     assert set(entry["predicted"]) == {"gen_ppl", "entropy"}
     assert registration["scoring"] == rule.CONFIG["scoring"]
@@ -547,9 +606,8 @@ def test_the_registration_of_a_pilot(rule: ModuleType) -> None:
     ("edit", "match"),
     [
         (lambda p: p["runs"]["mdlm"].update(seed=1), "seed"),
-        (lambda p: p["runs"]["mdlm"].update(seed=20262700.0), "seed"),
-        (lambda p: p["runs"]["mdlm"].update(num_samples=600), "number of samples"),
-        (lambda p: p["runs"]["mdlm"].update(num_samples=625.0), "number of samples"),
+        (lambda p: p["runs"]["mdlm"].update(seed=20264000.0), "seed"),
+        (lambda p: p["runs"]["mdlm"].update(seed=20262700), "seed"),
         (lambda p: p["runs"]["remdm"]["sampler"].update(eta=0.05), "sampler"),
         (lambda p: p["runs"]["remdm"]["values"]["entropy"].pop(), "entropy"),
         (lambda p: p.update(batch_size=16), "batch size"),
@@ -632,7 +690,7 @@ def test_matching_chunks_are_judged(rule: ModuleType) -> None:
     for run in rule.RUNS:
         assert judged["runs"][run]["status"] == "completed"
         assert judged["runs"][run]["metrics"]["gen_ppl"]["status"] == "consistent"
-        assert judged["runs"][run]["metrics"]["gen_ppl"]["samples"] == 625
+        assert judged["runs"][run]["metrics"]["gen_ppl"]["samples"] == 2500
     assert judged["contrast"]["gen_ppl"]["published_difference"] == pytest.approx(-19.0)
     assert judged["contrast"]["entropy"]["published_difference"] == pytest.approx(
         -0.09, abs=1e-12
