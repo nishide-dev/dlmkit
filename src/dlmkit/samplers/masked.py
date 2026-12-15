@@ -110,14 +110,32 @@ def _ancestral_times(
 
 
 def _filtered(
-    log_probs: Tensor, top_p: float | None, dtype: torch.dtype | None
+    log_probs: Tensor,
+    xt: Tensor,
+    mask_token_id: int,
+    top_p: float | None,
+    dtype: torch.dtype | None,
 ) -> Tensor:
-    """The prediction of a grid step, restricted to its nucleus when ``top_p``
-    is below 1 (in ``dtype``, or the prediction's own dtype for ``None``);
-    unchanged otherwise."""
+    """The prediction of a grid step from ``xt``, restricted to its nucleus
+    when ``top_p`` is below 1; unchanged otherwise.
+
+    A step draws its tokens only for the positions masked in ``xt``, so only
+    their rows are filtered: each is converted to ``dtype`` (the
+    prediction's own for ``None``) and its nucleus taken there, and the
+    tokens outside it get ``-inf``. The result stays in the prediction's
+    dtype, and the other rows keep the prediction: the draw converts the
+    masked rows to ``dtype`` itself, and a conversion commutes with setting
+    entries to ``-inf``, so the masked rows it draws from are those of the
+    whole prediction converted and filtered. The other rows are drawn from
+    and discarded with ``dtype`` None (the draw takes the same random numbers
+    whatever their values) and not read otherwise.
+    """
     if top_p is None or top_p == 1:
         return log_probs
-    return nucleus(log_probs if dtype is None else log_probs.to(dtype), top_p)
+    masked = xt == mask_token_id
+    rows = log_probs[masked]
+    outside = nucleus(rows if dtype is None else rows.to(dtype), top_p).isneginf()
+    return log_probs.index_put((masked,), rows.masked_fill(outside, -torch.inf))
 
 
 def _ancestral_unmask_probability(
@@ -302,7 +320,7 @@ class MaskedAncestralSampler(Sampler):
                 alphas, i, num_steps, reveal_all, x
             )
             x = ancestral_step(
-                _filtered(log_probs, self.top_p, dtype),
+                _filtered(log_probs, x, process.mask_token_id, self.top_p, dtype),
                 x,
                 unmask_prob,
                 process.mask_token_id,
@@ -386,7 +404,7 @@ class MaskedAncestralScheduler(BoundScheduler):
             self._alphas, i, self._num_steps, self.final_step == "reveal", sample
         )
         x = ancestral_step(
-            _filtered(model_output, self.top_p, dtype),
+            _filtered(model_output, sample, self.mask_token_id, self.top_p, dtype),
             sample,
             unmask_prob,
             self.mask_token_id,
