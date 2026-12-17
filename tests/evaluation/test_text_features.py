@@ -217,3 +217,45 @@ def test_texts_must_be_strings(scorer: Scorer, texts: object) -> None:
 
     with pytest.raises(TypeError):
         text_features(scorer, texts, max_length=N_POSITIONS)  # ty: ignore[invalid-argument-type]  # wrong types on purpose
+
+
+def _numerics() -> tuple[bool, ...]:
+    return (
+        torch.are_deterministic_algorithms_enabled(),
+        torch.is_deterministic_algorithms_warn_only_enabled(),
+        torch.backends.cuda.matmul.allow_tf32,
+        torch.backends.cudnn.allow_tf32,
+        torch.is_grad_enabled(),
+    )
+
+
+@pytest.mark.parametrize("batch_size", [1, 2])
+@pytest.mark.parametrize("function", ["score_texts", "text_features"])
+def test_a_failing_forward_pass_restores_modes_and_numerics(
+    scorer: Scorer, function: str, batch_size: int
+) -> None:
+    model = scorer.model
+    model.train()
+    model.transformer.h[1].eval()  # a mixed state, kept as it was
+    modes = {name: module.training for name, module in model.named_modules()}
+    numerics = _numerics()
+
+    def fail(module: torch.nn.Module, args: object) -> None:
+        raise RuntimeError("the forward pass failed")
+
+    handle = model.transformer.h[0].register_forward_pre_hook(fail)
+    try:
+        with pytest.raises(RuntimeError, match="the forward pass failed"):
+            if function == "score_texts":
+                score_texts(
+                    scorer, ["abc", "de"], max_length=N_POSITIONS, eos_targets="first"
+                )
+            else:
+                text_features(
+                    scorer, ["abc", "de"], max_length=N_POSITIONS, batch_size=batch_size
+                )
+    finally:
+        handle.remove()
+
+    assert {name: module.training for name, module in model.named_modules()} == modes
+    assert _numerics() == numerics

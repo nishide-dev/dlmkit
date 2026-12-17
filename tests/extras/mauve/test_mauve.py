@@ -67,7 +67,7 @@ def test_equals_a_direct_call_with_every_parameter_given() -> None:
     )
     assert result.mauve == direct.mauve
     assert result.mauve_star == direct.mauve_star
-    assert dict(result.parameters) == parameters
+    assert dict(result.parameters) == {**parameters, "verbose": False}
     assert (result.reference_points, result.sample_points) == (100, 80)
 
 
@@ -83,7 +83,50 @@ def test_the_default_parameters_are_recorded() -> None:
         "kmeans_max_iter": 500,
         "divergence_curve_discretization_size": 25,
         "mauve_scaling_factor": 5.0,
+        "verbose": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("points", "buckets"),
+    # mauve-text 0.4.0 resolves "auto" to max(2, round(min(N, M) / 10)) with
+    # Python's round, which rounds halves to even: 45 points give 4, 35 give 4.
+    [((45, 60), 4), ((60, 45), 4), ((35, 40), 4), ((25, 30), 2), ((14, 14), 2)],
+)
+def test_auto_buckets(points: tuple[int, int], buckets: int) -> None:
+    reference = _features(0, points=points[0])
+    samples = _features(1, points=points[1])
+
+    result = mauve_score(reference, samples)
+
+    assert result.num_buckets == buckets
+    direct = mauve.compute_mauve(
+        p_features=reference.numpy(), q_features=samples.numpy()
+    )
+    assert direct.num_buckets == buckets
+
+
+def test_one_point_per_set_gives_the_disjoint_value() -> None:
+    # Two points in two clusters: the histograms cannot overlap, whatever
+    # the points are, so the value is the floor of separated sets.
+    result = mauve_score(_features(0, points=1), _features(1, points=1))
+
+    assert result.num_buckets == 2
+    assert 0.0035 < result.mauve < 0.0045
+
+
+def test_more_clusters_than_points_is_the_packages_error() -> None:
+    with pytest.raises(RuntimeError):
+        mauve_score(_features(0, points=3), _features(1, points=3), num_buckets=10)
+
+
+def test_features_that_require_grad_are_accepted() -> None:
+    reference = _features(0).requires_grad_()
+    samples = _features(1, shift=0.3)
+
+    result = mauve_score(reference, samples)
+
+    assert result.mauve == mauve_score(reference.detach(), samples).mauve
 
 
 def test_the_versions_are_recorded() -> None:
@@ -157,7 +200,8 @@ def test_identical_sets_can_fall_below_one_without_smoothing() -> None:
     # Four tight clusters holding 1/4, 3/8, 1/8 and 1/4 of each set: the two
     # histograms are equal, but rounding puts some points of the divergence
     # curve just above 1 and others just below, and the area of the sorted
-    # points comes out 0.75. The smoothed value is 1 here.
+    # points can come out well below 1 (0.75 with mauve-text 0.4.0 on this
+    # machine). The smoothed value is 1 here.
     centres = 10.0 * torch.eye(4, 8)
     features = centres.repeat_interleave(torch.tensor([10, 15, 5, 10]), dim=0)
     generator = torch.Generator().manual_seed(0)
@@ -165,8 +209,53 @@ def test_identical_sets_can_fall_below_one_without_smoothing() -> None:
 
     result = mauve_score(features, features.clone(), num_buckets=4)
 
-    assert result.mauve == pytest.approx(0.75, abs=1e-12)
+    direct = mauve.compute_mauve(
+        p_features=features.numpy(), q_features=features.numpy(), num_buckets=4
+    )
+    assert result.mauve == direct.mauve
+    assert result.mauve < 0.99
     assert result.mauve_star == pytest.approx(1.0, abs=1e-12)
+
+
+class _WithoutCacheArgument(torch.nn.Module):
+    """The base model, called without ``past_key_values``: mauve-text passes
+    ``past_key_values=None``, which transformers deprecates for GPT-2 with a
+    warning; leaving out a ``None`` cache changes nothing in the result."""
+
+    def __init__(self, model: torch.nn.Module) -> None:
+        super().__init__()
+        self.model = model
+
+    def forward(self, past_key_values: object = None, **inputs: object) -> object:
+        assert past_key_values is None
+        return self.model(**inputs)
+
+
+@pytest.mark.parametrize("batch_size", [1, 3])
+def test_text_features_select_what_the_packages_featuriser_selects(
+    batch_size: int,
+) -> None:
+    # mauve-text's own featuriser (an internal function of the package, the
+    # one its text path calls after loading a model by name) run on the tiny
+    # scorer's base model and the scorer's ids: the same hidden state at the
+    # same position. This does not cover the package's tokenisation, its
+    # removal of empty strings or its loading of GPT-2 Large.
+    from mauve.utils import featurize_tokens_from_model
+
+    scorer = _tiny_scorer()
+    texts = ["abc", "hello world", "a", "xyzxyzxyz", "ab" + "<|endoftext|>" + "c"]
+    tokens = [
+        torch.tensor([scorer.tokenizer.encode(t, add_special_tokens=False).ids])
+        for t in texts
+    ]
+    with torch.no_grad():
+        package = featurize_tokens_from_model(
+            _WithoutCacheArgument(scorer.model.transformer), tokens, batch_size
+        )
+
+    ours = text_features(scorer, texts, max_length=16, batch_size=batch_size)
+
+    assert torch.equal(ours.features, package)
 
 
 def test_text_features_of_the_tiny_scorer() -> None:

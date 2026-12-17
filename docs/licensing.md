@@ -14,7 +14,7 @@ The distribution also contains a small amount of third-party material, listed wi
 
 ## Optional dependencies
 
-The extras ([Installation](index.md#installation)) install other packages under their own licences; DLMKit does not include them. One of them is copyleft: the extra `mauve` installs `mauve-text` (the reference implementation of MAUVE, GitHub `krishnap25/mauve`), which is licensed GPL-3.0. DLMKit calls it from `mauve_score` and `mauve_over_seeds` when the extra is installed; DLMKit's own code, including those functions, contains no code of `mauve-text` and stays under Apache-2.0. Without the extra nothing of `mauve-text` is installed. Whoever installs the extra receives `mauve-text` under its licence.
+The extras ([Installation](index.md#installation)) install other packages under their own licences; DLMKit does not include them. One of them is copyleft: the extra `mauve` installs `mauve-text` (the reference implementation of MAUVE, GitHub `krishnap25/mauve`), which is licensed GPL-3.0. DLMKit calls it from `mauve_score` and `mauve_over_seeds` when the extra is installed; DLMKit's own code, including those functions, contains no code of `mauve-text` and stays under Apache-2.0. Installing the extra adds `mauve-text` and its own dependencies; DLMKit itself never installs or imports it otherwise, and when it cannot be imported those two functions raise `ImportError`. Whoever installs `mauve-text`, through the extra or otherwise, receives it under its licence.
 
 ## Weights DLMKit can load
 

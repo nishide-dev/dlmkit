@@ -40,7 +40,8 @@ class MauveScore:
         reference_points: The number of reference features (mauve-text's P).
         sample_points: The number of sample features (mauve-text's Q).
         parameters: Every argument passed to ``mauve.compute_mauve`` besides
-            the features, by its name there.
+            the features, by its name there (``verbose`` included, always
+            false).
         versions: The installed versions of mauve-text, faiss-cpu,
             scikit-learn and numpy, by distribution name.
     """
@@ -50,7 +51,7 @@ class MauveScore:
     num_buckets: int
     reference_points: int
     sample_points: int
-    parameters: Mapping[str, int | float | str]
+    parameters: Mapping[str, bool | int | float | str]
     versions: Mapping[str, str]
 
 
@@ -107,13 +108,12 @@ def _check(reference: Tensor, samples: Tensor) -> None:
 
 
 def _compute(
-    reference: Tensor, samples: Tensor, parameters: dict[str, int | float | str]
+    reference: Tensor, samples: Tensor, parameters: dict[str, bool | int | float | str]
 ) -> MauveScore:
     mauve = import_optional("mauve")
     out = mauve.compute_mauve(
         p_features=reference.detach().to("cpu").numpy(),
         q_features=samples.detach().to("cpu").numpy(),
-        verbose=False,
         **parameters,
     )
     return MauveScore(
@@ -143,17 +143,18 @@ def mauve_score(
     """MAUVE (Pillutla et al., NeurIPS 2021, arXiv:2102.01454) between
     reference features and sample features, computed by mauve-text.
 
-    Needs the extra ``mauve``. The features are passed to
+    Needs mauve-text, which the extra ``mauve`` installs. The features are passed to
     ``mauve.compute_mauve`` as they are (moved to the CPU, as numpy arrays of
     their own dtype): ``reference`` as ``p_features`` and ``samples`` as
     ``q_features``, the order of the ReMDM paper's code. Every keyword
     below is passed with the same name, and its default is mauve-text
-    0.4.0's; ``verbose`` is off. mauve-text then quantises the two sets
-    together (row normalisation, PCA, k-means with faiss) and computes the
-    area under the divergence curve from the two histograms. The value
-    depends on ``seed`` (through the PCA and the k-means) and on the number
-    of points; ``num_buckets="auto"`` is a tenth of the smaller set's size,
-    at least 2.
+    0.4.0's; ``verbose=False`` is passed too. mauve-text then quantises the
+    two sets together (row normalisation, PCA, k-means with faiss) and
+    computes the area under the divergence curve from the two histograms.
+    The value depends on ``seed`` (through the PCA and the k-means) and on
+    the number of points. mauve-text 0.4.0 resolves ``num_buckets="auto"``
+    to ``max(2, round(min(N, M) / 10))`` with Python's ``round`` (halves to
+    even: 45 points give 4 clusters); the resolved number is returned.
 
     Args:
         reference: ``[N, D]`` float32 or float64 features of the reference
@@ -178,12 +179,14 @@ def mauve_score(
         ValueError: If a feature set is not 2-D, not float32 or float64, empty or
             not finite, the two differ in width, or ``seed`` is not an
             integer; checked before mauve-text is imported. mauve-text's own
-            errors (an invalid ``num_buckets``, for example) propagate.
-        ImportError: If mauve-text is not installed, naming the extra.
+            errors propagate (an invalid ``num_buckets``, or faiss's
+            ``RuntimeError`` when there are fewer points than clusters).
+        ImportError: If mauve-text cannot be imported because it is not
+            installed, naming the extra.
     """
     _check(reference, samples)
     _check_seed(seed)
-    parameters: dict[str, int | float | str] = {
+    parameters: dict[str, bool | int | float | str] = {
         "seed": seed,
         "num_buckets": num_buckets,
         "pca_max_data": pca_max_data,
@@ -192,6 +195,7 @@ def mauve_score(
         "kmeans_max_iter": kmeans_max_iter,
         "divergence_curve_discretization_size": divergence_curve_discretization_size,
         "mauve_scaling_factor": mauve_scaling_factor,
+        "verbose": False,
     }
     return _compute(reference, samples, parameters)
 
@@ -221,7 +225,8 @@ def mauve_over_seeds(
         ValueError: If ``seeds`` is not a sequence of at least two distinct
             integers, or as :func:`mauve_score`; checked before mauve-text is
             imported.
-        ImportError: If mauve-text is not installed, naming the extra.
+        ImportError: If mauve-text cannot be imported because it is not
+            installed, naming the extra.
     """
     _check(reference, samples)
     if isinstance(seeds, str | bytes) or not isinstance(seeds, Sequence):
