@@ -163,3 +163,49 @@ def test_capabilities_are_read_from_the_network_peft_leaves_in_place(
     )
     with torch.no_grad():
         assert inner.predict(state).log_probs is not None
+
+
+def test_an_elf_model_with_adapters_takes_its_self_conditioning_input() -> None:
+    # PEFT replaces layers inside the ELF network, not the network, so the
+    # network still declares self-conditioning, and the adapter on the layer
+    # that reads the input sees it.
+    from dlmkit.objectives import ELFState
+    from dlmkit.samplers import ELFSampler
+    from tests.models.test_diffusion_language_model import _elf, _randomized
+
+    torch.manual_seed(0)
+    # Random weights, so that the zero-initialised output head gives an output.
+    model = _randomized(DiffusionLanguageModel(_elf())).eval()
+    width = model.network.config.embedding_dim
+    generator = torch.Generator().manual_seed(5)
+    state = ELFState(
+        x=torch.randn(2, 6, width, generator=generator),
+        t=torch.tensor([0.3, 0.6]),
+        decode=torch.tensor([False, False]),
+        self_condition=torch.randn(2, 6, width, generator=generator),
+        guidance_scale=torch.ones(2),
+    )
+    with torch.no_grad():
+        before = model.predict(state).x0
+    assert before is not None
+    peft_model = get_peft_model(
+        model, LoraConfig(r=2, target_modules=["qkv", "self_cond_proj"])
+    )
+    inner = peft_model.get_base_model()
+    assert isinstance(inner, DiffusionLanguageModel)
+    with torch.no_grad():
+        # The adapters start at zero, so the prediction is unchanged.
+        adapted = inner.predict(state).x0
+        assert adapted is not None and torch.equal(adapted, before)
+        for name, parameter in peft_model.named_parameters():
+            if "self_cond_proj.lora_B" in name:
+                parameter.fill_(0.5)
+        changed = inner.predict(state).x0
+        assert changed is not None and not torch.equal(changed, before)
+        out = peft_model.generate(
+            sampler=ELFSampler(2, gamma=1.0, guidance_scale=1.0),
+            batch_size=2,
+            seq_len=6,
+            generator=torch.Generator().manual_seed(4),
+        )
+    assert out.tokens.shape == (2, 6)

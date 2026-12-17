@@ -59,6 +59,7 @@ def test_the_capability_names() -> None:
         "position_ids",
         "positionwise_time",
         "prefix_cache",
+        "self_condition",
     )
     assert PROCESS_CAPABILITIES == ("positionwise_time",)
 
@@ -338,7 +339,12 @@ def _with(config: Any, objective: Any) -> Any:
 
 def test_the_ddit_without_time_conditioning_declares_all_three() -> None:
     model = DiffusionLanguageModel(_with(_tiny(), NeedsPositionwiseTime()))
-    assert model.network.capabilities == NETWORK_CAPABILITIES
+    assert model.network.capabilities == (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+        "prefix_cache",
+    )
     DiffusionLanguageModel(_with(_tiny(), NeedsStructure()))
 
 
@@ -399,10 +405,10 @@ def test_dream_with_the_published_shift_declares_only_a_time_per_position() -> N
     model.swap(objective=NeedsStructure())
 
 
-def test_elf_reads_the_time_per_row_and_declares_nothing() -> None:
+def test_elf_reads_the_time_per_row_and_declares_only_self_conditioning() -> None:
     from dlmkit.models import ELFModel
 
-    assert not hasattr(ELFModel, "capabilities")
+    assert ELFModel.capabilities == ("self_condition",)
 
 
 # --- the reserved names, on components written before they existed --------------

@@ -331,9 +331,10 @@ class ELFModel(DiffusionNetwork):
     the clean state, the shape of ``latents``; zeros when omitted),
     ``guidance_scale`` (``[B]``) and ``decode`` (``[B]`` bool, the mode of each
     row). Its ``state_type`` is ``ELFState``: the composed model fills these
-    inputs from the fields of that state. The output is ``[B, L, D]`` float32:
-    the clean state in a denoising row, the input of the unembedding in a
-    decoding row.
+    inputs from the fields of that state, ``self_condition`` through the
+    capability of that name and the other two through ``state_inputs``. The
+    output is ``[B, L, D]`` float32: the clean state in a denoising row, the
+    input of the unembedding in a decoding row.
     """
 
     config_class = ELFConfig
@@ -342,8 +343,9 @@ class ELFModel(DiffusionNetwork):
     _no_split_modules = ["ELFBlock"]  # noqa: RUF012 - transformers reads and replaces it
     reads_tokens = False
     state_type = ELFState
+    # Declared on the class that defines forward, as capabilities are read.
+    capabilities: tuple[str, ...] = ("self_condition",)
     state_inputs = {  # noqa: RUF012 - a class constant, never mutated
-        "self_condition": "self_condition",
         "guidance_scale": "guidance_scale",
         "decode": "decode",
     }

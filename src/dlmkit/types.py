@@ -69,6 +69,17 @@ class DiffusionState:
             ``"position_ids"`` receives them. The DLMKit networks encode
             positions with RoPE and take any integer (the
             Nemotron-Labs-Diffusion port requires them to be at least 0).
+        self_condition: Self-conditioning: the network's previous estimate of
+            the clean data, one entry per position, a ``[B, L, ...]`` tensor
+            whose trailing shape and meaning the network defines (a clean
+            state ``[B, L, D]``, a distribution over the vocabulary ``[B, L,
+            V]``). ``None`` means that there is no previous estimate; a
+            network that reads the field then uses its own "none" (zeros).
+            The method that calls the network decides what it feeds back (the
+            sampler carries the previous call's estimate, the objective makes
+            a first pass without gradient). Only a network that declares
+            ``"self_condition"`` receives it, as the keyword
+            ``self_condition``.
 
     What is checked, when the state is built (also by
     ``dataclasses.replace``) and again by the model's ``predict``: ``t`` is a
@@ -79,11 +90,13 @@ class DiffusionState:
     (``ValueError``); the position ids must have
     one of the dtypes ``int8``, ``int16``, ``int32``, ``int64`` and ``uint8``
     (``TypeError`` for any other) and one of the two shapes above
+    (``ValueError``); ``self_condition`` must be a tensor (``TypeError``)
+    whose first two dimensions are the batch and length of ``x``
     (``ValueError``). Only shapes and dtypes are read, no values.
 
-    The two new fields are keyword-only, so the four positional arguments
-    (``x``, ``t``, ``attention_mask``, ``total_noise``) and the positional
-    fields of a subclass keep their places. A subclass that defines its own
+    The fields after ``total_noise`` are keyword-only, so the four positional
+    arguments (``x``, ``t``, ``attention_mask``, ``total_noise``) and the
+    positional fields of a subclass keep their places. A subclass that defines its own
     ``__post_init__`` calls ``super().__post_init__()``; one that does not
     skips the check when it is built, and ``predict`` still makes it.
     """
@@ -96,6 +109,7 @@ class DiffusionState:
     # positional fields of a subclass keep their places.
     attention_structure: Tensor | None = field(default=None, kw_only=True)
     position_ids: Tensor | None = field(default=None, kw_only=True)
+    self_condition: Tensor | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         _check_layout(self)
@@ -159,6 +173,17 @@ def _check_layout(state: DiffusionState) -> None:
             raise ValueError(
                 f"position_ids has shape {tuple(positions.shape)}; it must be "
                 f"[B, L] or [1, L] with B = {batch}, L = {length}"
+            )
+    condition = state.self_condition
+    if condition is not None:
+        if not isinstance(condition, Tensor):
+            raise TypeError(
+                f"self_condition must be a torch.Tensor, got {type(condition).__name__}"
+            )
+        if condition.dim() < 2 or tuple(condition.shape[:2]) != (batch, length):
+            raise ValueError(
+                f"self_condition has shape {tuple(condition.shape)}; it must be "
+                f"[B, L, ...] with B = {batch}, L = {length}"
             )
 
 

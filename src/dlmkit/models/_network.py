@@ -82,11 +82,14 @@ class DiffusionNetwork(PreTrainedModel):
       ``cache``, a transformers ``DynamicCache`` holding the keys and values
       of earlier positions, read and appended to by each attention layer
       (:data:`dlmkit.protocols.NETWORK_CAPABILITIES` gives what it
-      promises). An objective or sampler that needs
+      promises); ``"self_condition"``: a keyword ``self_condition``, the
+      state's previous estimate of the clean data per position
+      (``[B, L, ...]``). An objective or sampler that needs
       one lists it in ``requires_network``, and the model refuses a network
       that does not declare it when it is assembled (or sampling starts).
-      The model passes a structure and position ids only to a network that
-      declares them, and only when the state has them.
+      The model passes a structure, position ids and a self-conditioning
+      input only to a network that declares them, and only when the state
+      has them.
 
     Initialisation: ``_init_weights(module)`` calls the module's
     ``reset_parameters`` when it has a callable one, and does nothing else.

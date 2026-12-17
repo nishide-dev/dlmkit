@@ -650,6 +650,7 @@ NETWORK_CAPABILITIES = (
     "position_ids",
     "positionwise_time",
     "prefix_cache",
+    "self_condition",
 )
 """The capabilities a network may declare in ``capabilities``:
 
@@ -674,7 +675,12 @@ NETWORK_CAPABILITIES = (
   conditioning per row that changes between calls, and takes the output at
   position ``i`` from the hidden state at ``i``. Declared only when this
   holds (``docs/concepts/attention-structure.md``, "The cache of a clean
-  prefix"); a wrong declaration is not detected.
+  prefix"); a wrong declaration is not detected;
+- ``"self_condition"``: its call takes a keyword ``self_condition``, the
+  state's field of that name (``[B, L, ...]``, the previous estimate of the
+  clean data, one entry per position; see
+  :class:`dlmkit.types.DiffusionState`), and computes each position's use of
+  it from that position's entry alone. A wrong declaration is not detected.
 """
 
 PROCESS_CAPABILITIES = ("positionwise_time",)

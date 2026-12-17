@@ -33,7 +33,6 @@ from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model im
 )
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.protocols import (
-    NETWORK_CAPABILITIES,
     _effective_capabilities,
     check_capabilities,
 )
@@ -165,6 +164,13 @@ def _same_bits(first: Tensor, second: Tensor) -> bool:
 
 
 DTYPES = [torch.float32, torch.bfloat16]
+# Every capability but self-conditioning, which only ELF declares.
+LAYOUT_AND_CACHE = (
+    "attention_structure",
+    "position_ids",
+    "positionwise_time",
+    "prefix_cache",
+)
 
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
@@ -542,7 +548,14 @@ def test_a_structured_mask_of_zeros_and_ones_is_read_as_booleans() -> None:
 
 @pytest.mark.parametrize(
     "argument",
-    ["attention_mask", "position_ids", "timestep", "input_ids", "latents"],
+    [
+        "attention_mask",
+        "position_ids",
+        "self_condition",
+        "timestep",
+        "input_ids",
+        "latents",
+    ],
 )
 def test_state_inputs_may_not_fill_an_argument_predict_fills(argument: str) -> None:
     model = _model("ddit")
@@ -563,7 +576,14 @@ def test_state_inputs_may_not_fill_an_argument_predict_fills(argument: str) -> N
 
 
 def test_no_built_in_network_maps_a_field_to_a_reserved_argument() -> None:
-    reserved = {"attention_mask", "position_ids", "timestep", "input_ids", "latents"}
+    reserved = {
+        "attention_mask",
+        "position_ids",
+        "self_condition",
+        "timestep",
+        "input_ids",
+        "latents",
+    }
     for network in (
         DDiTModel,
         TransformerModel,
@@ -901,7 +921,7 @@ def test_a_subclass_that_overrides_the_method_inherits_no_capability() -> None:
     redeclared = _RedeclaredMaskedDiffusion(schedule, MASK)
     assert _capabilities_of(redeclared, "corrupt") == ("positionwise_time",)
     ddit, transformer = _ddit(), _transformer()
-    assert _capabilities_of(ddit, "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(ddit, "forward") == LAYOUT_AND_CACHE
     assert _capabilities_of(_OldDDiT(ddit.config), "forward") == ()
     assert _capabilities_of(_OldTransformer(transformer.config), "forward") == ()
     assert _capabilities_of(_RedeclaredDDiT(ddit.config), "forward") == (
@@ -1088,22 +1108,23 @@ def test_every_built_in_declares_its_intended_set() -> None:
     # Nemotron-Labs-Diffusion and unshifted Dream ports (their small
     # configurations use the rotary embeddings "yarn" and "default"), and
     # LLaDA in every configuration.
-    assert _capabilities_of(_ddit(), "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(_ddit(), "forward") == LAYOUT_AND_CACHE
     structure_and_positions = ("attention_structure", "position_ids")
     assert _capabilities_of(_ddit(True), "forward") == structure_and_positions
     assert _capabilities_of(_transformer(), "forward") == structure_and_positions
-    assert _capabilities_of(_nemotron(), "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(_nemotron(), "forward") == LAYOUT_AND_CACHE
     assert "forward" in vars(NemotronDiffusionModel)
     assert isinstance(vars(NemotronDiffusionModel)["capabilities"], property)
     assert "forward" in vars(LLaDAModel)
-    assert vars(LLaDAModel)["capabilities"] == NETWORK_CAPABILITIES
+    assert vars(LLaDAModel)["capabilities"] == LAYOUT_AND_CACHE
     assert "forward" in vars(DreamModel)
     assert isinstance(vars(DreamModel)["capabilities"], property)
-    assert _capabilities_of(_dream_network(), "forward") == NETWORK_CAPABILITIES
+    assert _capabilities_of(_dream_network(), "forward") == LAYOUT_AND_CACHE
     assert _capabilities_of(_dream_network(shift_logits=True), "forward") == (
         "positionwise_time",
     )
-    assert "forward" in vars(ELFModel) and "capabilities" not in vars(ELFModel)
+    assert "forward" in vars(ELFModel)
+    assert vars(ELFModel)["capabilities"] == ("self_condition",)
 
 
 # --- a time that is not a tensor is refused on the prediction path ---------------

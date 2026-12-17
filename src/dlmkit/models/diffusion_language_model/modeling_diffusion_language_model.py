@@ -107,17 +107,18 @@ def _total_noise(process: object, t: Tensor) -> tuple[Tensor, Tensor]:
 
 # The state fields that reach only a network declaring the capability of the
 # same name.
-_LAYOUT_FIELDS = ("attention_structure", "position_ids")
+_LAYOUT_FIELDS = ("attention_structure", "position_ids", "self_condition")
 
 # The network arguments that predict fills itself; a network's `state_inputs`
 # may not map a state field to one of them, which would replace the checked
-# state, time, mask or positions.
+# state, time, mask, positions or self-conditioning input.
 _RESERVED_NETWORK_ARGUMENTS = (
     "input_ids",
     "latents",
     "timestep",
     "attention_mask",
     "position_ids",
+    "self_condition",
 )
 
 
@@ -137,9 +138,9 @@ def _check_state_inputs(network: nn.Module) -> None:
 
 
 def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
-    """Refuse a state whose structure, position ids or time per position the
-    network does not declare on its class (read only when the state has one
-    of them)."""
+    """Refuse a state whose structure, position ids, self-conditioning input
+    or time per position the network does not declare on its class (read only
+    when the state has one of them)."""
     wanted = [field for field in _LAYOUT_FIELDS if getattr(state, field) is not None]
     if classify_time("t", state.t, *layout_of(state.x))[0] == PER_POSITION:
         wanted.append("positionwise_time")
@@ -201,6 +202,11 @@ def _check_cache_components(
             f"{type(network).__name__} reads further state fields (state_inputs), "
             "which a cached prediction cannot cut to the positions after the "
             "cache (nothing declares which of them are per position)"
+        )
+    if state.self_condition is not None:
+        raise IncompatibleComponentsError(
+            "a cached prediction does not take a state with self_condition: "
+            "cutting it to the positions after the cache is not implemented"
         )
     if type(state) is not DiffusionState:
         raise IncompatibleComponentsError(
@@ -775,6 +781,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
           unspecified). Without padding and with a structure that already
           allows the diagonal, it is a view of the structure.
         - ``state.position_ids``: passed as ``position_ids``, ``[B, L]``.
+        - ``state.self_condition``: passed as ``self_condition``, as it is
+          (``"self_condition"``).
         - A time per position (``state.t`` ``[B, L]``): passed as
           ``timestep`` (or its total noise, of the same shape).
 
@@ -803,8 +811,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         Checked on every cached call: that the network declares
         ``"prefix_cache"`` and the parameterization ``"positionwise"`` (read
         as the capabilities are: a subclass that overrides ``forward`` must
-        declare it again), that the network has no ``state_inputs`` and the
-        state is a ``DiffusionState`` itself (``IncompatibleComponentsError``);
+        declare it again), that the network has no ``state_inputs``, that the
+        state has no ``self_condition`` and is a ``DiffusionState`` itself
+        (``IncompatibleComponentsError``);
         that every layer of the cache is a ``DynamicLayer`` (``TypeError`` if
         the cache is not a ``DynamicCache``), that all layers hold the same
         number of positions (a layer that is not initialised holds none) and
@@ -855,10 +864,11 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 ``state.t``.
             IncompatibleComponentsError: If the parameterization returned a
                 prediction without a field it declares, or the state has a
-                structure, position ids or a time per position that the
-                network does not declare (an objective or sampler that builds
-                such states declares ``requires_network``, and is refused
-                when the model is assembled or sampling starts); with a
+                structure, position ids, a self-conditioning input or a time
+                per position that the network does not declare (an
+                objective or sampler that builds such states declares
+                ``requires_network``, and is refused when the model is
+                assembled or sampling starts); with a
                 cache, as listed above.
             ValueError: With a cache, as listed above; and ``commit_until``
                 without a cache.
@@ -915,6 +925,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             inputs["position_ids"] = state.position_ids.expand(
                 state.x.shape[0], state.x.shape[1]
             )
+        if state.self_condition is not None:
+            inputs["self_condition"] = state.self_condition
         if getattr(network, "reads_tokens", True):
             inputs["input_ids"] = state.x
         else:
