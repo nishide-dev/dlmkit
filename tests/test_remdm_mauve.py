@@ -5,11 +5,13 @@ the check of the registered runs' tokens files, and the report's arithmetic
 without any verdict. Synthetic data and stand-ins on the CPU; the run with
 mauve-text is in tests/extras/mauve/. No network."""
 
+import argparse
 import hashlib
 import importlib.util
 import inspect
 import json
 import math
+import shutil
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -20,7 +22,10 @@ from typing import Any
 import pytest
 import torch
 
+from dlmkit.data import tokenize_documents
 from dlmkit.evaluation import GPT2_LARGE, mauve_score
+from tests import test_remdm_run as remdm_tests
+from tests.evaluation.test_tasks import _tiny_scorer
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 EXPERIMENTS = REPOSITORY / "experiments"
@@ -651,3 +656,226 @@ def test_the_documented_constants_are_those_of_the_configuration(
     assert f"`{digest[:8]}…{digest[-4:]}`" in section
     assert f"{reference['file_rows']:,} rows" in section
     assert f"{reference['file_size']:,} bytes" in section
+
+
+# --- the commands on a judged registered run ----------------------------------------
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+
+
+@dataclass
+class Operator:
+    """The commands' inputs: a registered ReMDM run made and judged by its
+    own tooling (tiny model, tiny scorer, 24 samples per run) in a temporary
+    repository, and the measurement's outputs."""
+
+    run: ModuleType
+    remdm: Path
+    registration: Path
+    digest: str
+    out: Path
+
+    def args(self, **kw: Any) -> argparse.Namespace:
+        return argparse.Namespace(output=str(self.out), **kw)
+
+    def samples(self, which: str = "all") -> None:
+        self.run.samples_command(self.args(remdm_outputs=str(self.remdm), run=which))
+
+
+def operator(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Operator:
+    """The measurement set up as the operator runs it, with the tiny
+    stand-in scorer on the CPU in place of GPT-2 Large on a GPU, a stand-in
+    dataset file and a working tree that counts as clean."""
+    remdm = run.remdm_run
+    root = remdm_tests._repository(remdm, tmp_path)
+    remdm_tests._run(remdm, root)
+    judged = remdm.judge_all(root)
+    assert judged.get("finalised") is not False
+    registration = root / remdm.REGISTERED_DIRECTORY / "registration.json"
+    digest = hashlib.sha256(registration.read_bytes()).hexdigest()
+    scorer = _tiny_scorer()
+    eos = scorer.eos_id
+    generator = torch.Generator().manual_seed(1)
+    documents = [
+        "".join(
+            chr(97 + int(c))
+            for c in torch.randint(0, 8, (int(n),), generator=generator)
+        )
+        for n in torch.randint(2, 20, (60,), generator=generator)
+    ]
+
+    def encode(texts: list[str]) -> list[list[int]]:
+        return tokenize_documents(scorer.tokenizer, texts)
+
+    rows, counts = run.build_rows(
+        documents, encode, eos=eos, block_size=12, documents_per_group=10
+    )
+    config = json.loads(json.dumps(run.CONFIG))
+    config["reference"].update(
+        documents=60,
+        eos_token_id=eos,
+        block_size=12,
+        documents_per_group=10,
+        rows=counts["rows"],
+        rows_sha256=run.rows_sha256(rows),
+        blocks=30,
+    )
+    config["features"].update(max_length=16)
+    config["samples"].update(registration=str(registration), registration_sha256=digest)
+    monkeypatch.setattr(run, "CONFIG", config)
+    monkeypatch.setattr(run, "load_documents", lambda reference: documents)
+    monkeypatch.setattr(run, "_pinned_tokenizer", lambda: scorer.tokenizer)
+    monkeypatch.setattr(run, "_setup", lambda: (scorer, torch.device("cpu")))
+    monkeypatch.setattr(run, "check_clean", lambda: {"commit": "0" * 40, "clean": True})
+    return Operator(
+        run, root / "outputs" / "remdm", registration, digest, tmp_path / "out"
+    )
+
+
+def _registration(op: Operator) -> tuple[dict[str, Any], str]:
+    return json.loads(op.registration.read_text()), op.digest
+
+
+@needs_git
+def test_the_judgement_is_the_recomputed_one(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    registration, digest = _registration(op)
+    path = op.remdm / "judgement.json"
+    genuine = path.read_text()
+    judged = run.check_judgement(op.remdm, registration, digest)
+    assert {judged["runs"][r]["status"] for r in RUNS} == {"completed"}
+
+    def refused(content: str | None, match: str) -> None:
+        if content is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(content)
+        with pytest.raises(run.RefusedError, match=match):
+            run.check_judgement(op.remdm, registration, digest)
+
+    refused(None, "no readable judgement")
+    refused("not json\n", "no readable judgement")
+    refused("[]\n", "no readable judgement")
+    refused("{}\n", "not the one recomputed")
+    fabricated = json.loads(genuine)
+    fabricated["runs"]["mdlm"]["metrics"]["gen_ppl"]["value"] = 1.0
+    refused(json.dumps(fabricated), "not the one recomputed")
+    # Another registration: every chunk record names the pinned one.
+    path.write_text(genuine)
+    with pytest.raises(run.RefusedError, match="not the one recomputed"):
+        run.check_judgement(op.remdm, registration, "0" * 64)
+    # Stale: a tokens file changed after the judgement.
+    tokens = op.remdm / "run" / "remdm" / "chunk-2.tokens.json"
+    rows = json.loads(tokens.read_text())
+    rows[0][0] = (rows[0][0] + 1) % 257
+    tokens.write_text(json.dumps(rows) + "\n")
+    refused(genuine, "not the one recomputed")
+
+
+@needs_git
+def test_samples_refuse_without_a_genuine_judgement(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    (op.remdm / "judgement.json").write_text("{}\n")
+    with pytest.raises(run.RefusedError, match="not the one recomputed"):
+        op.samples()
+    assert not (op.out / "samples").exists()
+
+
+@needs_git
+def test_an_interrupted_step_is_resumed(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    directory = op.out / "samples"
+    write = run.write_record
+
+    def interrupted(path: Path, value: Any) -> bytes:
+        raise KeyboardInterrupt
+
+    # Interrupted between the first run's features and its record.
+    monkeypatch.setattr(run, "write_record", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        op.samples()
+    assert (directory / "mdlm.features.pt").exists()
+    assert not (directory / "mdlm.json").exists()
+    monkeypatch.setattr(run, "write_record", write)
+    # Interrupted after the first run is complete, during the second.
+    featurise = run.featurise
+    calls: list[int] = []
+
+    def second_fails(*args: Any, **kw: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return featurise(*args, **kw)
+
+    monkeypatch.setattr(run, "featurise", second_fails)
+    with pytest.raises(KeyboardInterrupt):
+        op.samples()
+    first = (directory / "mdlm.json").read_bytes()
+    features = (directory / "mdlm.features.pt").read_bytes()
+    assert not (directory / "remdm.json").exists()
+    monkeypatch.setattr(run, "featurise", featurise)
+    # Resumed: the complete run is kept as it is, the other one is made.
+    calls.clear()
+    counted: list[str] = []
+
+    def counting(scorer: Any, texts: Any, settings: Any) -> Any:
+        counted.append("call")
+        return featurise(scorer, texts, settings)
+
+    monkeypatch.setattr(run, "featurise", counting)
+    op.samples()
+    assert counted == ["call"]
+    assert (directory / "mdlm.json").read_bytes() == first
+    assert (directory / "mdlm.features.pt").read_bytes() == features
+    for name in RUNS:
+        _, record = run.load_features(directory, name)
+        assert record["registration_sha256"] == op.digest
+        assert record["points"] == 24
+    # Nothing left to do; and a complete record is never replaced.
+    op.samples()
+    assert counted == ["call"]
+    torch.save(torch.zeros(2, 2), directory / "remdm.features.pt")
+    with pytest.raises(run.RefusedError, match="do not match"):
+        op.samples()
+
+
+@needs_git
+def test_the_reference_is_resumed_and_the_report_needs_both_runs(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    directory = op.out / "reference"
+    write = run.write_record
+    names: list[str] = []
+
+    def interrupted(path: Path, value: Any) -> bytes:
+        names.append(path.name)
+        if path.name == "reference.json":
+            raise KeyboardInterrupt
+        return write(path, value)
+
+    monkeypatch.setattr(run, "write_record", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run.reference_command(op.args())
+    assert names == ["blocks.json", "reference.json"]
+    assert (directory / "reference.features.pt").exists()
+    monkeypatch.setattr(run, "write_record", write)
+    blocks = (directory / "blocks.json").read_bytes()
+    run.reference_command(op.args())
+    assert (directory / "blocks.json").read_bytes() == blocks
+    features, record = run.load_features(directory, "reference")
+    assert record["points"] == 30
+    run.reference_command(op.args())
+    assert torch.equal(run.load_features(directory, "reference")[0], features)
+    op.samples("mdlm")
+    with pytest.raises(run.RefusedError, match="no sample features of remdm"):
+        run.report_command(op.args())
+    assert not (op.out / "report.json").exists()

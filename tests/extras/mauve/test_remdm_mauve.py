@@ -4,7 +4,7 @@ synthetic registered runs checked by hash, both decoded and featurised by
 the tiny stand-in scorer, written, read back and measured over seeds. CPU,
 no network."""
 
-import argparse
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -19,6 +19,8 @@ from tests.evaluation.test_tasks import _tiny_scorer
 from tests.test_remdm_mauve import (
     RUNS,
     VERDICT_WORDS,
+    needs_git,
+    operator,
     synthetic_registration,
     write_run,
 )
@@ -127,82 +129,38 @@ def test_the_measurement_end_to_end(run: ModuleType, tmp_path: Path) -> None:
     assert blocks_record["blocks"] == 40
 
 
+@needs_git
 def test_the_commands_end_to_end(
     run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The commands as the operator runs them, with the tiny stand-in scorer
-    # on the CPU instead of GPT-2 Large on a GPU, a stand-in dataset file
-    # and synthetic registered runs; the working tree counts as clean.
-    scorer = _tiny_scorer()
-    eos = scorer.eos_id
-    generator = torch.Generator().manual_seed(1)
-    documents = [
-        "".join(
-            chr(97 + int(c))
-            for c in torch.randint(0, 8, (int(n),), generator=generator)
-        )
-        for n in torch.randint(2, 20, (60,), generator=generator)
-    ]
+    # The four commands in the operator's order on a registered run made and
+    # judged by the ReMDM tooling itself.
+    op = operator(run, tmp_path, monkeypatch)
+    run.blocks_command(op.args())
+    run.reference_command(op.args())
+    op.samples()
+    run.report_command(op.args())
 
-    def encode(texts: list[str]) -> list[list[int]]:
-        return tokenize_documents(scorer.tokenizer, texts)
-
-    rows, counts = run.build_rows(
-        documents, encode, eos=eos, block_size=12, documents_per_group=10
-    )
-    config = json.loads(json.dumps(run.CONFIG))
-    config["reference"].update(
-        documents=60,
-        eos_token_id=eos,
-        block_size=12,
-        documents_per_group=10,
-        rows=counts["rows"],
-        rows_sha256=run.rows_sha256(rows),
-        blocks=30,
-    )
-    config["features"].update(max_length=16)
-    registration, digest = synthetic_registration(tmp_path)
-    config["samples"].update(
-        registration=str(tmp_path / "registration.json"), registration_sha256=digest
-    )
-    monkeypatch.setattr(run, "CONFIG", config)
-    monkeypatch.setattr(run, "load_documents", lambda reference: documents)
-    monkeypatch.setattr(run, "_pinned_tokenizer", lambda: scorer.tokenizer)
-    monkeypatch.setattr(run, "_setup", lambda: (scorer, torch.device("cpu")))
-    monkeypatch.setattr(run, "check_clean", lambda: {"commit": "0" * 40, "clean": True})
-    remdm_out = tmp_path / "remdm"
-    for j, name in enumerate(RUNS):
-        write_run(run, remdm_out / "run" / name, name, registration, digest, offset=j)
-    out = tmp_path / "out"
-
-    run.blocks_command(argparse.Namespace(output=str(out)))
-    run.reference_command(argparse.Namespace(output=str(out)))
-    samples = argparse.Namespace(
-        output=str(out), remdm_outputs=str(remdm_out), run="all"
-    )
-    with pytest.raises(run.RefusedError, match="not judged"):
-        run.samples_command(samples)
-    (remdm_out / "judgement.json").write_text("{}\n")
-    run.samples_command(samples)
-    run.report_command(argparse.Namespace(output=str(out)))
-
-    report = json.loads((out / "report.json").read_text())
+    report = json.loads((op.out / "report.json").read_text())
     for name in RUNS:
         found = report["runs"][name]
         assert found["available"] is True
-        assert [row["seed"] for row in found["per_seed"]] == config["mauve"]["seeds"]
+        assert found["sample_points"] == 24 and found["reference_points"] == 30
+        assert [row["seed"] for row in found["per_seed"]] == run.CONFIG["mauve"][
+            "seeds"
+        ]
         record = report["inputs"]["samples"][name]
-        assert [c["chunk"] for c in record["chunks"]] == [0, 1, 2]
-        assert record["registration_sha256"] == digest
+        assert [c["chunk"] for c in record["chunks"]] == list(range(6))
+        assert record["registration_sha256"] == op.digest
+        assert (
+            record["judgement_sha256"]
+            == hashlib.sha256((op.remdm / "judgement.json").read_bytes()).hexdigest()
+        )
     assert report["difference"]["available"] is True
     blocks = report["inputs"]["reference"]["blocks"]
-    assert blocks["rows"] == counts["rows"] and blocks["blocks"] == 30
-    assert "indices" not in blocks
-    # Nothing is replaced.
-    for command in (run.reference_command, run.report_command):
-        with pytest.raises(FileExistsError):
-            command(argparse.Namespace(output=str(out)))
+    assert blocks["blocks"] == 30 and "indices" not in blocks
+    # The report is written once.
     with pytest.raises(FileExistsError):
-        run.samples_command(samples)
+        run.report_command(op.args())
     text = json.dumps(report).lower()
     assert not [word for word in VERDICT_WORDS if word in text]

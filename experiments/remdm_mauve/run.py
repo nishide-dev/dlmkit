@@ -23,20 +23,27 @@ rows than config.json's, and draws ``blocks`` rows uniformly without
 replacement from ``draw_seed``. ``reference`` (GPU) builds the blocks if
 they are not there, decodes each block as the registered scoring decodes a
 sample, and computes its feature with ``text_features`` and the pinned
-GPT-2 Large. ``samples`` (GPU) reads each registered run's tokens files,
-checks every chunk's record and tokens file against the committed
-registration (pinned by SHA-256) as the judgement does, decodes and
-featurises the 2,500 samples of each run. ``report`` (CPU, the extra
-``mauve``) checks the feature files against their records and computes, for
-each run, ``mauve_over_seeds`` over config.json's seeds, and the ReMDM -
-MDLM difference at each seed; it writes the report once. Nothing in it
-compares a value with the published one.
+GPT-2 Large. ``samples`` (GPU) refuses unless the registered run's
+judgement is the one the ReMDM tooling recomputes now from the stored
+records and the committed registration (pinned by SHA-256) and judges the
+run completed; it then reads each run's tokens files, checks every chunk's
+record and tokens file against the registration as the judgement does,
+decodes and featurises the 2,500 samples of each run. ``report`` (CPU, the
+extra ``mauve``) needs the features of both runs, checks every feature file
+against its record and computes, for each run, ``mauve_over_seeds`` over
+config.json's seeds, and the ReMDM - MDLM difference at each seed; it
+writes the report once. Nothing in it compares a value with the published
+one.
 
 Every command but ``blocks`` refuses to start unless the working tree is
 clean under ``CLEAN_PATHS``; each record holds the commit, the SHA-256 of
-config.json and the versions. A step that is interrupted writes nothing
-and is started again; a record is never replaced. Everything goes to the
-git-ignored outputs/remdm_mauve/.
+config.json and the versions. Each set of features is written first and
+its record last, each atomically, so a step that is interrupted leaves at
+most a feature file without a record; started again, it removes that file,
+keeps every set whose record exists and matches its features, and computes
+only what is missing. A record is never replaced: one whose features are
+missing or do not match it is refused. Everything goes to the git-ignored
+outputs/remdm_mauve/.
 """
 
 import argparse
@@ -325,6 +332,41 @@ def run_tokens(
     return rows, files
 
 
+def check_judgement(
+    remdm_out: Path, registration: Mapping[str, Any], registration_sha256: str
+) -> dict[str, Any]:
+    """The registered run's judgement, refused unless it is the one the
+    ReMDM tooling recomputes now from the stored chunk and failure records,
+    their tokens files and the pinned registration (``rule.judge`` over the
+    records as its ``judge`` reads them, with their notes): the check its
+    ``judge`` makes of a stored judgement, without its guard on the code
+    digest.
+
+    Raises:
+        RefusedError: If there is no readable judgement, the stored records
+            cannot be judged, or the judgement differs from the recomputed
+            one (made by hand, under another registration, or before the
+            records changed).
+    """
+    path = remdm_out / "judgement.json"
+    stored = read_record(path)
+    if stored is None:
+        raise RefusedError(
+            "no readable judgement of the registered run; run its judge first"
+        )
+    try:
+        chunks, failures, tokens, notes = remdm_run._stored(remdm_out)
+        found = rule.judge(registration, registration_sha256, chunks, failures, tokens)
+    except ValueError as error:
+        raise RefusedError(f"the stored records cannot be judged: {error}") from error
+    if rule.normalized({**found, "notes": notes}) != stored:
+        raise RefusedError(
+            "the judgement is not the one recomputed from the stored records "
+            "and the registration"
+        )
+    return stored
+
+
 # --- the features -------------------------------------------------------------------
 
 
@@ -361,7 +403,8 @@ def featurise(
 
 
 def write_tensor(path: Path, tensor: torch.Tensor) -> None:
-    """Save a tensor atomically, never replacing a file."""
+    """Save a tensor atomically (a temporary file, then a link to the final
+    name), never replacing a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         raise FileExistsError(f"{path.name} already exists; results are never replaced")
@@ -374,14 +417,41 @@ def write_tensor(path: Path, tensor: torch.Tensor) -> None:
 
 
 def load_features(directory: Path, name: str) -> tuple[torch.Tensor, dict[str, Any]]:
-    """A feature file with its record, refused unless the hash matches."""
+    """A feature file with its record, refused unless both are readable and
+    the features' SHA-256 is the record's."""
     record = read_record(directory / f"{name}.json")
     if record is None:
         raise RefusedError(f"no readable record {name}.json")
-    features = torch.load(directory / f"{name}.features.pt")
-    if features_sha256(features) != record["features_sha256"]:
+    try:
+        features = torch.load(directory / f"{name}.features.pt")
+    except Exception as error:
+        raise RefusedError(f"{name}: the features cannot be read") from error
+    if not isinstance(features, torch.Tensor) or features_sha256(
+        features
+    ) != record.get("features_sha256"):
         raise RefusedError(f"{name}: the features do not match their record")
     return features, record
+
+
+def complete_pair(
+    directory: Path, name: str, config_sha256: str
+) -> dict[str, Any] | None:
+    """The record of a complete feature file and record, or ``None`` when
+    there is no record yet.
+
+    The features are written first and the record last, so a feature file
+    without a record is left by an interrupted step: it is removed, and the
+    step computes it again. A record is never replaced: one whose features
+    are missing or do not match it, or that was computed under another
+    config.json, is refused.
+    """
+    if not (directory / f"{name}.json").exists():
+        (directory / f"{name}.features.pt").unlink(missing_ok=True)
+        return None
+    _, record = load_features(directory, name)
+    if record.get("config_sha256") != config_sha256:
+        raise RefusedError(f"{name} was computed under another config.json")
+    return record
 
 
 # --- the report ---------------------------------------------------------------------
@@ -609,9 +679,10 @@ def reference_command(args: argparse.Namespace) -> None:
     code = check_clean()
     out = Path(args.output)
     directory = out / "reference"
-    for name in ("reference.json", "reference.features.pt"):
-        if (directory / name).exists():
-            raise FileExistsError(f"{name} already exists; results are never replaced")
+    config_sha256 = sha256_bytes(CONFIG_BYTES)
+    if complete_pair(directory, "reference", config_sha256) is not None:
+        print("the reference features are complete; nothing to do")
+        return
     blocks, blocks_record = _blocks(out, code)
     scorer, device = _setup()
     texts = decode_rows(scorer, blocks)
@@ -634,25 +705,29 @@ def samples_command(args: argparse.Namespace) -> None:
     code = check_clean()
     out = Path(args.output) / "samples"
     remdm_out = Path(args.remdm_outputs)
-    if not (remdm_out / "judgement.json").is_file():
-        raise RefusedError("the registered run is not judged; run its judge first")
     settings = CONFIG["samples"]
     registration, digest = load_registration(
         ROOT / settings["registration"], settings["registration_sha256"]
     )
+    judgement = check_judgement(remdm_out, registration, digest)
+    config_sha256 = sha256_bytes(CONFIG_BYTES)
     runs = settings["runs"] if args.run == "all" else [args.run]
     for run in runs:
-        for name in (f"{run}.json", f"{run}.features.pt"):
-            if (out / name).exists():
-                raise FileExistsError(
-                    f"{name} already exists; results are never replaced"
-                )
+        status = judgement["runs"][run]["status"]
+        if status != "completed":
+            raise RefusedError(f"{run} is judged {status}, not completed")
+    missing = [run for run in runs if complete_pair(out, run, config_sha256) is None]
+    for run in runs:
+        if run not in missing:
+            print(f"{run}: the sample features are complete; skipped")
+    if not missing:
+        return
     tokens = {
         run: run_tokens(remdm_out / "run" / run, run, registration, digest)
-        for run in runs
+        for run in missing
     }
     scorer, device = _setup()
-    for run in runs:
+    for run in missing:
         rows, files = tokens[run]
         texts = decode_rows(scorer, rows)
         features, account = featurise(scorer, texts, CONFIG["features"])
@@ -661,6 +736,7 @@ def samples_command(args: argparse.Namespace) -> None:
             **_provenance(code),
             "run": run,
             "registration_sha256": digest,
+            "judgement_sha256": sha256_file(remdm_out / "judgement.json"),
             "tokens_sha256": rule.tokens_sha256(rows),
             "chunks": files,
             **account,
@@ -685,8 +761,9 @@ def report_command(args: argparse.Namespace) -> None:
     samples: dict[str, torch.Tensor] = {}
     records: dict[str, Any] = {}
     for run in CONFIG["samples"]["runs"]:
-        if (out / "samples" / f"{run}.json").exists():
-            samples[run], records[run] = load_features(out / "samples", run)
+        if not (out / "samples" / f"{run}.json").exists():
+            raise RefusedError(f"no sample features of {run}; run `samples` first")
+        samples[run], records[run] = load_features(out / "samples", run)
     for name, record in {"reference": reference_record, **records}.items():
         if record["config_sha256"] != config_sha256:
             raise RefusedError(f"{name} was computed under another config.json")
