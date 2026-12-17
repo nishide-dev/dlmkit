@@ -37,6 +37,7 @@ OPTIONAL_LIBRARIES = (
     OptionalLibrary("peft", "peft", "peft"),
     OptionalLibrary("datasets", "datasets", "datasets"),
     OptionalLibrary("lm-eval", "lm_eval", "lm-eval"),
+    OptionalLibrary("mauve-text", "mauve", "mauve"),
 )
 
 EXTRA_ALIASES = {"eval": "lm-eval"}

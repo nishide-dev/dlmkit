@@ -56,6 +56,11 @@ datasets = ["datasets>=5.1.0"]
 # is tested with. The pinned scorer of dlmkit.evaluation (GPT-2 Large) needs
 # no extra.
 lm-eval = ["lm-eval>=0.4.13"]
+# MAUVE (dlmkit.evaluation.mauve_score): mauve-text computes the metric from
+# features that DLMKit computes. mauve-text is licensed GPL-3.0; DLMKit calls
+# it and does not include it (docs/licensing.md). 0.4.0, the current release,
+# is the first with the smoothed variant and the one it is tested with.
+mauve = ["mauve-text>=0.4.0"]
 # The earlier name of the extra lm-eval, kept as an alias: it holds the
 # harness only, while dlmkit.evaluation needs no extra.
 eval = ["dlmkit[lm-eval]"]

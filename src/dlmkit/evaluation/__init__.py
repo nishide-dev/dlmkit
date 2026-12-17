@@ -27,7 +27,7 @@ likelihood bounds and the rules for comparing a metric with a published value.
   (:class:`SamplerSweep`).
 - The pinned scorer: :data:`GPT2_LARGE`, :class:`ScorerPin`,
   :func:`load_scorer` (:class:`Scorer`), :func:`score_texts`
-  (:class:`ScoredTexts`).
+  (:class:`ScoredTexts`), :func:`text_features` (:class:`TextFeatures`).
 - Metrics: :func:`generative_perplexity` (:class:`GenerativePerplexity`),
   :func:`perplexity_from_nll`,
   :func:`unigram_entropy`, :func:`sequence_unigram_entropy`,
@@ -38,6 +38,8 @@ likelihood bounds and the rules for comparing a metric with a published value.
   (:class:`DiscreteTimeBound`, :func:`check_discrete_time_bound`) and
   :func:`score_entropy_nelbo` (:class:`ScoreEntropyBound`,
   :func:`check_score_entropy_bound`).
+- MAUVE through mauve-text (the extra ``mauve``): :func:`mauve_score`
+  (:class:`MauveScore`) and :func:`mauve_over_seeds` (:class:`MauveSeeds`).
 - Comparison: :func:`seed_cluster_interval` and :func:`equivalence_verdict`.
 
 Each name is imported when it is first used, so ``import dlmkit.evaluation``
@@ -94,6 +96,12 @@ if TYPE_CHECKING:
     from dlmkit.evaluation.metrics.likelihood import (
         masked_diffusion_nelbo as masked_diffusion_nelbo,
     )
+    from dlmkit.evaluation.metrics.mauve import MauveScore as MauveScore
+    from dlmkit.evaluation.metrics.mauve import MauveSeeds as MauveSeeds
+    from dlmkit.evaluation.metrics.mauve import (
+        mauve_over_seeds as mauve_over_seeds,
+    )
+    from dlmkit.evaluation.metrics.mauve import mauve_score as mauve_score
     from dlmkit.evaluation.metrics.perplexity import (
         GenerativePerplexity as GenerativePerplexity,
     )
@@ -117,7 +125,9 @@ if TYPE_CHECKING:
     from dlmkit.evaluation.metrics.scorer import Scorer as Scorer
     from dlmkit.evaluation.metrics.scorer import load_scorer as load_scorer
     from dlmkit.evaluation.metrics.scoring import ScoredTexts as ScoredTexts
+    from dlmkit.evaluation.metrics.scoring import TextFeatures as TextFeatures
     from dlmkit.evaluation.metrics.scoring import score_texts as score_texts
+    from dlmkit.evaluation.metrics.scoring import text_features as text_features
     from dlmkit.evaluation.metrics.words import (
         frequent_word_share as frequent_word_share,
     )
@@ -201,6 +211,10 @@ _DEFINED_IN = {
     "Scorer": "dlmkit.evaluation.metrics.scorer",
     "load_scorer": "dlmkit.evaluation.metrics.scorer",
     "generative_perplexity": "dlmkit.evaluation.metrics.perplexity",
+    "MauveScore": "dlmkit.evaluation.metrics.mauve",
+    "MauveSeeds": "dlmkit.evaluation.metrics.mauve",
+    "mauve_over_seeds": "dlmkit.evaluation.metrics.mauve",
+    "mauve_score": "dlmkit.evaluation.metrics.mauve",
     "perplexity_from_nll": "dlmkit.evaluation.metrics.perplexity",
     "GPT2_LARGE": "dlmkit.evaluation.metrics.pins",
     "ScorerPin": "dlmkit.evaluation.metrics.pins",
@@ -208,6 +222,8 @@ _DEFINED_IN = {
     "evaluate": "dlmkit.evaluation._runner",
     "ScoredTexts": "dlmkit.evaluation.metrics.scoring",
     "score_texts": "dlmkit.evaluation.metrics.scoring",
+    "TextFeatures": "dlmkit.evaluation.metrics.scoring",
+    "text_features": "dlmkit.evaluation.metrics.scoring",
     "SudokuInfilling": "dlmkit.evaluation.tasks.sudoku",
     "generate_sudoku": "dlmkit.evaluation.tasks.sudoku",
     "is_solution": "dlmkit.evaluation.tasks.sudoku",

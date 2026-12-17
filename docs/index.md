@@ -35,6 +35,8 @@ missing one is reported with the extra to install:
 - `diffusers`: the Diffusers bridge.
 - `lm-eval`: the lm-evaluation-harness exit (`eval` is an alias of it, kept
   from DLMKit 0.1.0).
+- `mauve`: the MAUVE metric (`dlmkit.evaluation.mauve_score`), computed by
+  `mauve-text`, which is licensed GPL-3.0 ([Licensing](licensing.md#optional-dependencies)).
 
 Quantized loading uses transformers' own integrations; install bitsandbytes
 or torchao separately.
@@ -56,8 +58,8 @@ print(dlmkit.__version__)
   imports the wheel; the model, sampler, training, PEFT, offloading and
   bridge tests were run there by hand.
 - **Extras**: accelerate 1.3.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
-  diffusers 0.43.0 and lm-eval 0.4.13 or later. Diffusers and lm-eval are
-  tested with these releases only.
+  diffusers 0.43.0, lm-eval 0.4.13 and mauve-text 0.4.0 or later. Diffusers,
+  lm-eval and mauve-text are tested with these releases only.
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
   including the comparisons with the recorded reference outputs on tiny
   models, the documentation's examples, and the wheel checks above.
