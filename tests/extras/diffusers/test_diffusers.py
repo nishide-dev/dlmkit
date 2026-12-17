@@ -559,6 +559,10 @@ class _Altered(TopKAncestralScheduler):
         t = timestep.expand(sample.shape[0])
         if self.change == "tokens":
             return DiffusionState(x=sample.roll(1, dims=-1), t=t)
+        if self.change == "self_condition":
+            return DiffusionState(
+                x=sample, t=t, self_condition=torch.zeros(*sample.shape, 4)
+            )
         if self.change == "inputs":
             return ELFState(
                 x=sample,
@@ -588,6 +592,7 @@ class _Altered(TopKAncestralScheduler):
     [
         ("tokens", "token values"),
         ("inputs", "inputs"),
+        ("self_condition", "inputs"),
         ("prompt", "not a mask"),
         ("committed", "not a mask"),
     ],

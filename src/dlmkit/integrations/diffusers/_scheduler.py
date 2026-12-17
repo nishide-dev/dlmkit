@@ -268,13 +268,15 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
                 state.total_noise,
                 state.attention_structure,
                 state.position_ids,
+                state.self_condition,
             )
         )
         if extra:
             raise ValueError(
                 f"{name}.model_state gives the model inputs ({type(state).__name__}"
-                "; an attention mask, total noise, an attention structure or "
-                "position ids) that LLaDA2Pipeline cannot pass: it calls its "
+                "; an attention mask, total noise, an attention structure, "
+                "position ids or a self-conditioning input) that LLaDA2Pipeline "
+                "cannot pass: it calls its "
                 "network with the tokens, the attention mask and the positions only"
             )
 

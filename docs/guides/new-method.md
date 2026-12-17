@@ -745,6 +745,17 @@ the objective through `Trainer` and the Lightning module too.
 example: the four parts, training with a plain loop, `Trainer` and
 Lightning, prediction, a sampler, and saving.
 
+Self-conditioning (the network's previous estimate of the clean data, one
+entry per position) does not need a state subclass: `DiffusionState` has the
+field `self_condition` (`[B, L, ...]`, `None` when there is no previous
+estimate), and `predict` passes it as the keyword `self_condition` to a
+network that declares the capability `"self_condition"` on the class that
+defines `forward`, and refuses it for any other network. The trailing shape
+and meaning are the network's. The objective makes the first pass that gives
+the estimate, and the sampler keeps the previous call's estimate in its own
+run state (within the call of a loop, or in a step form's state that
+`set_timesteps` resets). ELF works this way.
+
 ### Extension points
 
 The names that declarations use are closed sets: the fields of

@@ -51,7 +51,8 @@ network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...
   - LLaDA and Dream convert a 2-dimensional mask to booleans without checking its shape or values; a mask with another number of dimensions is checked as a structured one (other shapes and values raise `ValueError`).
 - `position_ids` (keyword, networks that declare `position_ids`): `[B, L]` or `[1, L]` integers, the positions to encode.
 - `cache` (keyword, networks that declare `prefix_cache`; since 0.2.9): a transformers `DynamicCache` holding the keys and values of `p` earlier positions in every attention layer. Each layer appends those of the `L` positions given and attends to all `p + L`; `attention_mask` is then `[B, p + L]` or `[B, 1, L, p + L]`, and the positions default to `p .. p + L − 1`. The cache keeps what was appended; `predict` cuts it back ([The cache of a clean prefix](attention-structure.md#the-cache-of-a-clean-prefix)).
-- Inputs specific to a network are passed after these, by keyword (ELF: `self_condition`, `guidance_scale`, `decode`).
+- `self_condition` (keyword, networks that declare `self_condition`; unreleased): the previous estimate of the clean data, one entry per position, `[B, L, ...]`; its trailing shape and meaning are the network's (ELF: the previous clean state, `[B, L, D]`). The network uses its own "none" (ELF: zeros) when it is omitted.
+- Inputs specific to a network are passed after these, by keyword (ELF: `guidance_scale`, `decode`).
 - The return value is a `NetworkOutput`, whose `logits` is the raw output: logits over the vocabulary `[B, L, V]` for networks that read tokens, `[B, L, D]` for networks that read continuous states. The parameterization gives it its meaning.
 
 | Network | Configuration | Reads | Notes |
@@ -77,6 +78,7 @@ A network exposes, as attributes, the settings the composed model checks against
 | `position_ids` | `position_ids`, `[B, L]` | The same |
 | `positionwise_time` | A `timestep` of `[B, L]` | DDiT without time conditioning, LLaDA, Dream, Nemotron-Labs-Diffusion |
 | `prefix_cache` (since 0.2.9) | `cache`, a `DynamicCache`, with a `[B, 1, q, p + q]` mask; each position computed from itself alone outside the attention | DDiT without time conditioning; LLaDA; Nemotron-Labs-Diffusion, and Dream without `shift_logits`, under the rotary embeddings `"default"` and `"yarn"` |
+| `self_condition` (unreleased) | `self_condition`, `[B, L, ...]`, the state's field of that name; each position's use of it computed from that position's entry alone | ELF |
 
 The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). Module names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`).
 

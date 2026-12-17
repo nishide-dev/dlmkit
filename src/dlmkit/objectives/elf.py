@@ -1,7 +1,7 @@
 """The training objective of ELF (Embedded Language Flows; Hu et al., 2026)."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, SupportsFloat, cast
 
 import torch
@@ -66,14 +66,17 @@ class ELFState(DiffusionState):
     The ELF network takes, besides the state and the time, the mode of each
     row (denoising or decoding), its previous prediction (self-conditioning)
     and a guidance scale (the guidance is learned in training, so the scale
-    is an input rather than a second call). They are fields of this
-    subclass, not of ``DiffusionState``, so that the other components are
-    unchanged. ``ELFObjective`` builds such states and exposes ``state_type =
-    ELFState``; the network that reads them exposes the same.
+    is an input rather than a second call). The mode and the scale are
+    fields of this subclass, not of ``DiffusionState``, so that the other
+    components are unchanged; the previous prediction is the base's field
+    ``self_condition``, which this subclass makes required. ``ELFObjective``
+    builds such states and exposes ``state_type = ELFState``; the network
+    that reads them exposes the same.
 
     The fields below have no default and are keyword-only:
     ``ELFState(x=..., t=..., decode=..., self_condition=..., guidance_scale=...)``.
-    The class checks nothing; the network that reads the state checks it.
+    The class checks only what the base checks (``self_condition`` is
+    ``[B, L, ...]``); the network that reads the state checks the rest.
 
     Attributes:
         decode: ``[B]`` bool, True for a row in the decoding mode and False
@@ -86,7 +89,8 @@ class ELFState(DiffusionState):
     """
 
     decode: Tensor
-    self_condition: Tensor
+    # The base's optional field, without its default: required here.
+    self_condition: Tensor = field()  # ty: ignore[incompatible-mutable-override] - narrows the base's optional field to a required one
     guidance_scale: Tensor
 
 

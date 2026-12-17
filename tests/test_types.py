@@ -46,12 +46,14 @@ def test_the_optional_fields_come_last_so_positional_construction_is_unchanged()
         "total_noise",
         "attention_structure",
         "position_ids",
+        "self_condition",
     ]
     state = DiffusionState(x, t, mask)
     assert state.total_noise is None
     assert state.attention_structure is None and state.position_ids is None
+    assert state.self_condition is None
     keyword_only = {f.name for f in dataclasses.fields(DiffusionState) if f.kw_only}
-    assert keyword_only == {"attention_structure", "position_ids"}
+    assert keyword_only == {"attention_structure", "position_ids", "self_condition"}
 
 
 def test_elf_state_adds_keyword_only_fields_without_defaults() -> None:
