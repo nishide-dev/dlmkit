@@ -70,6 +70,53 @@ def _pinned_numerics() -> Generator[None]:
         torch.use_deterministic_algorithms(saved[2], warn_only=saved[3])
 
 
+@contextmanager
+def _scoring(model: GPT2LMHeadModel, device: torch.device) -> Generator[None]:
+    # Eval mode, the pinned numerics and autocast off on the model's device;
+    # every module's training mode is restored afterwards, as is the
+    # enclosing autocast state.
+    modes = [(module, module.training) for module in model.modules()]
+    try:
+        model.eval()
+        with _pinned_numerics(), torch.autocast(device.type, enabled=False):
+            yield
+    finally:
+        for module, training in modes:
+            module.train(training)
+
+
+def _check_arguments(
+    scorer: Scorer, texts: Sequence[str], max_length: int
+) -> torch.device:
+    """The model's device once ``max_length``, ``texts`` and the model's
+    precision are valid for scoring."""
+    model = scorer.model
+    limit = model.config.n_positions
+    if (
+        isinstance(max_length, bool)
+        or not isinstance(max_length, int)
+        or not (1 <= max_length <= limit)
+    ):
+        raise ValueError(
+            f"max_length must be an integer in [1, {limit}], got {max_length!r}"
+        )
+    if isinstance(texts, str):
+        raise TypeError("texts must be a sequence of strings, not a string")
+    if any(not isinstance(text, str) for text in texts):
+        raise TypeError("every text must be a string")
+    if any(p.dtype != torch.float32 for p in model.parameters()):
+        raise ValueError("the scorer's model must be float32")
+    return next(model.parameters()).device
+
+
+def _encode(scorer: Scorer, texts: Sequence[str]) -> list[list[int]]:
+    # The scorer's tokenizer without added special tokens: a literal
+    # <|endoftext|> becomes the end-of-text id.
+    return [
+        scorer.tokenizer.encode(text, add_special_tokens=False).ids for text in texts
+    ]
+
+
 def _mask(ids: list[int], eos_id: int, eos_targets: str) -> list[bool]:
     mask = [j >= 1 and token != eos_id for j, token in enumerate(ids)]
     if eos_targets == "first" and eos_id in ids:
@@ -119,25 +166,8 @@ def score_texts(
             f"eos_targets must be 'exclude' or 'first', got {eos_targets!r}"
         )
     model = scorer.model
-    limit = model.config.n_positions
-    if (
-        isinstance(max_length, bool)
-        or not isinstance(max_length, int)
-        or not (1 <= max_length <= limit)
-    ):
-        raise ValueError(
-            f"max_length must be an integer in [1, {limit}], got {max_length!r}"
-        )
-    if isinstance(texts, str):
-        raise TypeError("texts must be a sequence of strings, not a string")
-    if any(not isinstance(text, str) for text in texts):
-        raise TypeError("every text must be a string")
-    if any(p.dtype != torch.float32 for p in model.parameters()):
-        raise ValueError("the scorer's model must be float32")
-    device = next(model.parameters()).device
-    encoded = [
-        scorer.tokenizer.encode(text, add_special_tokens=False).ids for text in texts
-    ]
+    device = _check_arguments(scorer, texts, max_length)
+    encoded = _encode(scorer, texts)
     width = min(max([len(row) for row in encoded], default=0), max_length)
     count = len(encoded)
     ids = torch.full((count, width), PADDING_ID, dtype=torch.int64)
@@ -145,26 +175,20 @@ def score_texts(
     mask = torch.zeros((count, width), dtype=torch.bool)
     lengths = torch.zeros(count, dtype=torch.int64)
     truncated = torch.zeros(count, dtype=torch.bool)
-    modes = [(module, module.training) for module in model.modules()]
-    try:
-        model.eval()
-        with _pinned_numerics(), torch.autocast(device.type, enabled=False):
-            _score_rows(
-                model,
-                encoded,
-                scorer.eos_id,
-                eos_targets,
-                max_length,
-                device,
-                ids,
-                nll,
-                mask,
-                lengths,
-                truncated,
-            )
-    finally:
-        for module, training in modes:
-            module.train(training)
+    with _scoring(model, device):
+        _score_rows(
+            model,
+            encoded,
+            scorer.eos_id,
+            eos_targets,
+            max_length,
+            device,
+            ids,
+            nll,
+            mask,
+            lengths,
+            truncated,
+        )
     scored = torch.where(mask, nll, torch.zeros_like(nll))
     return ScoredTexts(
         ids=ids,
@@ -207,3 +231,113 @@ def _score_rows(
         logits = model(input_ids=inputs, use_cache=False).logits[0]
         losses = F.cross_entropy(logits[:-1], inputs[0, 1:], reduction="none")
         nll[i, 1:length] = losses.to(device="cpu", dtype=torch.float64)
+
+
+@dataclass(frozen=True)
+class TextFeatures:
+    """Features of ``N`` texts: what :func:`text_features` returns.
+
+    Attributes:
+        features: ``[N, D]`` float32 on the CPU, the final hidden state (after
+            the base model's last layer norm, ``D`` its width) at the last
+            scorer id of each text after truncation.
+        lengths: ``[N]`` int64 number of scorer ids after truncation.
+        truncated: ``[N]`` bool, true if the text had more than
+            ``max_length`` ids.
+        encoded_lengths: ``[N]`` int64 number of scorer ids before
+            truncation; ``encoded_lengths - lengths`` ids were dropped.
+    """
+
+    features: Tensor
+    lengths: Tensor
+    truncated: Tensor
+    encoded_lengths: Tensor
+
+
+def text_features(
+    scorer: Scorer,
+    texts: Sequence[str],
+    *,
+    max_length: int = 1024,
+    batch_size: int = 1,
+) -> TextFeatures:
+    """The feature of each text: the scorer's final hidden state at its last
+    token, the features MAUVE compares (:func:`dlmkit.evaluation.mauve_score`).
+
+    Each text is encoded and cut to its first ``max_length`` ids as in
+    :func:`dlmkit.evaluation.score_texts` (no special tokens added, a literal
+    ``<|endoftext|>`` is the end-of-text id), and run through the scorer's
+    base model (``scorer.model.transformer``) under the same pinned numerics:
+    float32, eval mode, no gradients, TF32 off, deterministic algorithms,
+    autocast off on the model's device, every setting and module mode
+    restored afterwards. The feature is the base model's last hidden state
+    (after its final layer norm, the state the scoring head reads) at the
+    text's last id. A truncated text is featurised on its prefix; the counts
+    are returned, nothing is refused.
+
+    ``batch_size`` texts go through the model at once, in order. With 1 each
+    text is run alone, without padding or attention mask, as in scoring.
+    With more, the shorter texts of a batch are padded on the right and
+    masked out of attention, and each row's feature is read at its own last
+    id; the values then agree with those of ``batch_size=1`` up to float32
+    rounding (the shapes of the matrix products differ), not bit for bit.
+
+    Raises:
+        ValueError: If ``max_length`` is not an integer in
+            ``[1, n_positions]``, ``batch_size`` is not a positive integer,
+            the model is not float32, or a text has no scorer id (it has no
+            last token).
+        TypeError: If ``texts`` is a string or holds a non-string.
+    """
+    model = scorer.model
+    device = _check_arguments(scorer, texts, max_length)
+    if (
+        isinstance(batch_size, bool)
+        or not isinstance(batch_size, int)
+        or batch_size < 1
+    ):
+        raise ValueError(f"batch_size must be a positive integer, got {batch_size!r}")
+    encoded = _encode(scorer, texts)
+    empty = [i for i, row in enumerate(encoded) if not row]
+    if empty:
+        raise ValueError(f"text(s) {empty} have no scorer id and so no last token")
+    kept = [row[:max_length] for row in encoded]
+    features = torch.empty((len(kept), model.config.n_embd), dtype=torch.float32)
+    with _scoring(model, device):
+        for start in range(0, len(kept), batch_size):
+            rows = kept[start : start + batch_size]
+            features[start : start + len(rows)] = _final_states(
+                model, rows, scorer.eos_id, device
+            )
+    lengths = torch.tensor([len(row) for row in kept], dtype=torch.int64)
+    encoded_lengths = torch.tensor([len(row) for row in encoded], dtype=torch.int64)
+    return TextFeatures(
+        features=features,
+        lengths=lengths,
+        truncated=encoded_lengths > lengths,
+        encoded_lengths=encoded_lengths,
+    )
+
+
+def _final_states(
+    model: GPT2LMHeadModel, rows: list[list[int]], pad_id: int, device: torch.device
+) -> Tensor:
+    # [len(rows), D] on the CPU: each row's final hidden state at its last id.
+    if len(rows) == 1:
+        inputs = torch.tensor(rows, device=device)
+        states = model.transformer(input_ids=inputs, use_cache=False)
+        return states.last_hidden_state[0, -1:].to("cpu")
+    width = max(len(row) for row in rows)
+    # Right padding: the real ids keep positions 0, 1, ...; the padding id is
+    # masked out of attention and never read.
+    inputs = torch.tensor(
+        [row + [pad_id] * (width - len(row)) for row in rows], device=device
+    )
+    attention = torch.tensor(
+        [[1] * len(row) + [0] * (width - len(row)) for row in rows], device=device
+    )
+    last = torch.tensor([len(row) - 1 for row in rows], device=device)
+    states = model.transformer(
+        input_ids=inputs, attention_mask=attention, use_cache=False
+    ).last_hidden_state
+    return states[torch.arange(len(rows), device=device), last].to("cpu")

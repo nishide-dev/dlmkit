@@ -111,7 +111,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
   - `deploy`: `main` への push でだけ、`check` と `docs` の両方が通ったときに、`docs` の成果物を GitHub Pages に公開する。権限は `contents: read`、`pages: write`、`id-token: write` だけ。デプロイは1つずつ動き、待っているものは置き換えられずに並ぶ(待てるのは100件まで)。実行のコミットが `main` の先頭でなければ、何も公開せずに成功する。
 
   PR の実行は、同じ PR の新しい push で取り消される。`main` の実行は、互いに取り消しも置き換えもしない。先頭のコミットの実行が失敗したときは、それをやり直すまでサイトは古いままになる(手順は `docs/development.md` の「The documentation site」)。
-- `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,peft` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。
+- `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。
 - テストする Python の版を変えるときは、`ci.yml` と `pyproject.toml` の classifiers を合わせる(`tests/test_packaging.py` が検査する)。
 - uv の版は `ci.yml` の `UV_VERSION` で固定し、setup-uv は `require-checksums: true` で動かす。uv を上げるときは、そのチェックサムが固定している setup-uv の `src/download/checksum/known-checksums.json` にあることを確かめ、無ければ setup-uv も上げる。ワークフローのアクションは、完全なコミットの SHA で書き、版(`v10.4.0` のように版まで)をコメントに残す。SHA は `gh api repos/<所有者>/<名前>/git/ref/tags/<版>` で、上流のタグと照らして確かめる。
 

@@ -53,8 +53,9 @@ pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit
 ```
 
 Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,
-`diffusers` and `lm-eval`. [Installation](docs/index.md#installation) says
-what each one enables.
+`diffusers`, `lm-eval` and `mauve`. [Installation](docs/index.md#installation)
+says what each one enables. The extra `mauve` installs `mauve-text`, which is
+licensed GPL-3.0 ([Licensing](docs/licensing.md#optional-dependencies)).
 
 ## Quick start
 

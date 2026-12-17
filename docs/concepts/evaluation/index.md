@@ -285,6 +285,7 @@ Generative perplexity is measured with a fixed scorer. `GPT2_LARGE` pins (`Score
 - `load_scorer(pin=GPT2_LARGE, directory=None, *, download=False, cache_dir=None, local_files_only=False)`: without a directory, reads from the huggingface_hub cache (it calls `hf_hub_download` with the pinned repository and commit; the first use downloads, about 3.2 GB, and later uses read the cache). With a directory, it reads the three files there (with `download=True`, it fetches only the missing ones, anonymously). Either way, it checks the files' sizes and SHA-256 and then interprets only the checked bytes. Loading is strict (every tensor is float32 with the right shape, and the only extra tensor is the causal mask declared in the pin), and uses neither pickle, remote code nor `from_pretrained`. The output projection is tied to the input embedding.
 - `score_texts(scorer, texts, *, max_length=1024, eos_targets)`: encodes each text without adding special tokens (a literal `<|endoftext|>` becomes the EOS id), cuts it to the first `max_length` ids, and computes one text at a time (batch 1, no padding, no attention mask, no BOS) in float32, with TF32 off, with deterministic algorithms and with autocast off. The target at position `j ≥ 1` is scored from the earlier positions (position 0 is never a target). `eos_targets="exclude"` uses the targets that are not EOS; `"first"` adds the sequence's first EOS to them. A text without targets is also returned, with a count of 0 (it is not dropped).
 - `generative_perplexity(scorer, texts, *, eos_targets, reduction, max_length=1024, truncation="error")`: the combination of `score_texts` and `perplexity_from_nll`. The return value `GenerativePerplexity` holds the value, the number of targets scored, the number of truncated texts, the number of dropped ids, and the per-position scores. A text longer than `max_length` raises `ValueError` unless `truncation="allow"` (so that a value that scored only a prefix is not silently reported as the same metric). `ScoredTexts` also holds the number of ids before truncation (`encoded_lengths`).
+- `text_features(scorer, texts, *, max_length=1024, batch_size=1)` (unreleased): the features of MAUVE ([MAUVE (extra `mauve`)](#mauve-extra-mauve)). Each text is encoded and cut to its first `max_length` ids as in `score_texts`, and run through the scorer's base model (`scorer.model.transformer`) under the same pinned numerics. The feature of a text is the base model's last hidden state (after its final layer norm, the state the scoring head reads) at the text's last id. `TextFeatures` holds the `[N, D]` float32 features on the CPU, the number of ids after truncation (`lengths`), whether each text was truncated (`truncated`) and the number of ids before truncation (`encoded_lengths`). A truncated text is featurised on its prefix and counted, not refused. A text with no id raises `ValueError` (it has no last token). With `batch_size=1` each text is run alone, without padding or attention mask, as in scoring; with more, the texts of a batch are padded on the right and masked out of attention, and each row's feature is read at its own last id. The values then agree with those of `batch_size=1` up to float32 rounding, not bit for bit (the test compares at an absolute `1e-5` on a tiny random scorer).
 
 The GPT-2 Large weights are not included in DLMKit and not distributed. The tests download nothing (they use a small random scorer; ["Agreement with the recorded reference outputs"](#agreement-with-the-recorded-reference-outputs) below).
 
@@ -294,6 +295,61 @@ The GPT-2 Large weights are not included in DLMKit and not distributed. The test
 - `unigram_entropy(tokens, vocab_size)`: the entropy (nats) of the empirical distribution over all positions together. `sequence_unigram_entropy(tokens)`: the per-row entropy (float64). They show degenerate generation (repetition).
 - `frequent_word_share(samples, reference_counts, *, min_count=5, drop_edge_words=True)`: the share of the generated words that occur at least `min_count` times in the reference text (`text_words`, `token_words`, `reference_word_counts`).
 - `UnconditionalGeneration` takes `decode`, which turns the generated tokens into text, and its description `decoding` (for example `"gpt2 tokenizer.decode, skip_special_tokens=False"`; required if there is a scorer), and writes `decoding` and the truncation policy `truncation` (default `"error"`) to the record, because the value changes with what was turned into text and scored. It returns `truncated_texts` and `dropped_tokens` as metrics. The `"tokens"` aggregation sums the per-batch row sums before dividing, so it can differ, within float64 rounding, from the value computed with `perplexity_from_nll` on everything as one table (the test compares at relative `1e-12`). A `generative_perplexity` that is not finite is reported, not raised, with either reduction, so that a finished run is not lost at its last step: `inf` where the exponential overflows or a sample's negative log-likelihood is `inf`, `nan` where one is `nan`. The standalone `generative_perplexity()` and `perplexity_from_nll` raise `ValueError` there instead.
+
+## MAUVE (extra `mauve`)
+
+Status: implemented (unreleased). The extra `mauve` installs `mauve-text` and its dependencies (faiss-cpu, scikit-learn, numpy and others). `mauve_score` and `mauve_over_seeds` import `mauve-text` when they are called; if it cannot be imported because it is not installed, they raise `ImportError` naming the extra. The rest of DLMKit does not use it.
+
+MAUVE (Pillutla et al., "MAUVE: Measuring the Gap Between Neural Text and Human Text using Divergence Frontiers", NeurIPS 2021, arXiv:2102.01454; Pillutla et al., JMLR 24 (2023), arXiv:2212.14578) compares a set of generated texts with a set of reference texts. Both sets are represented by features, quantised together into clusters, and compared through the histograms of the two sets over the clusters: MAUVE is the area under the divergence curve of the two histograms (1 for equal histograms, small for disjoint ones). DLMKit does not implement the estimator: it calls the reference package `mauve-text`, which the extra installs. `mauve-text` is licensed GPL-3.0 ([Licensing](../../licensing.md#optional-dependencies)).
+
+What DLMKit computes, and what the package computes:
+
+- DLMKit computes the features: `text_features(scorer, texts)` with the pinned scorer ([Scorer](#scorer)), the last hidden state of GPT-2 Large (after its final layer norm) at each text's last retained token, encoded and truncated to 1,024 ids as in scoring. This is the quantity that `mauve-text`'s own featuriser selects, as its behaviour was read: the test suite runs the package's featuriser on a tiny GPT-2 built in the test with the scorer's ids, at batch sizes 1 and 3, and it selects the same values bit for bit. End-to-end equality with the package's text path on the pinned GPT-2 Large has not been verified: the package tokenises with transformers' tokenizer, truncates in its own way, drops empty strings and loads its own model. DLMKit never lets the package compute features itself (its own path passes transformers an argument that transformers has deprecated).
+- `mauve_score(reference, samples, *, seed=25, num_buckets="auto", pca_max_data=-1, kmeans_explained_var=0.9, kmeans_num_redo=5, kmeans_max_iter=500, divergence_curve_discretization_size=25, mauve_scaling_factor=5.0)` checks the two `[N, D]` and `[M, D]` float32 or float64 feature tensors (2-D, same width, not empty, finite) and the seed, then calls `mauve.compute_mauve(p_features=reference, q_features=samples, ...)` with every keyword given explicitly, `verbose=False` included. The features go to the package as numpy arrays of their own dtype. `reference` is the package's P and `samples` its Q, the order of the ReMDM paper's code. The defaults are those of `mauve-text` 0.4.0, and the tests check that the result equals a direct call of the package on the same features, with its defaults and with every keyword changed.
+- The package does the rest: it normalises each feature row, reduces the dimension with a PCA that keeps `kmeans_explained_var` of the variance, clusters both sets together with faiss's k-means into `num_buckets` clusters (`"auto"`: in `mauve-text` 0.4.0, `max(2, round(min(N, M) / 10))` with Python's `round`, which rounds halves to even, so 45 points give 4 clusters; the tests check this for several sizes; `kmeans_num_redo` runs of at most `kmeans_max_iter` iterations, the best kept), and computes the area under the divergence curve at `divergence_curve_discretization_size` mixture weights with the scaling constant `mauve_scaling_factor` (the `c` of `exp(-c KL)`). `seed` seeds the PCA and the k-means.
+
+`MauveScore` holds `mauve` (the package's value), `mauve_star` (the package's value from histograms smoothed by adding 1/2 to every count, Krichevsky-Trofimov, as the JMLR paper proposes), `num_buckets` (resolved), the numbers of points of each set, `parameters` (every keyword passed besides the features, by its name in the package, `verbose` included) and `versions` (the installed `mauve-text`, `faiss-cpu`, `scikit-learn` and `numpy`, on which the value depends).
+
+`mauve_over_seeds(reference, samples, *, seeds, ...)` calls `mauve_score` once per seed (at least two distinct seeds) with the same other keywords and returns `MauveSeeds`: the seeds, the scores, and the mean and sample standard deviation of `mauve` and of `mauve_star`.
+
+```python extra=mauve
+import torch
+
+from dlmkit.evaluation import mauve_over_seeds, mauve_score
+
+# Random features stand in for text features here: 200 reference points and
+# 200 sample points of width 16, the samples shifted.
+generator = torch.Generator().manual_seed(0)
+reference = torch.randn(200, 16, generator=generator)
+samples = torch.randn(200, 16, generator=generator) + 0.5
+
+score = mauve_score(reference, samples)
+print(score.mauve, score.mauve_star, score.num_buckets, score.versions)
+
+spread = mauve_over_seeds(reference, samples, seeds=range(5))
+print(f"MAUVE {spread.mean:.3f} +- {spread.std:.3f} over {len(spread.seeds)} seeds")
+```
+
+With text, the features come from the pinned scorer (the first use downloads GPT-2 Large):
+
+```python downloads
+from dlmkit.evaluation import load_scorer, mauve_over_seeds, text_features
+
+scorer = load_scorer()
+reference = text_features(scorer, reference_texts, batch_size=8)
+samples = text_features(scorer, sample_texts, batch_size=8)
+result = mauve_over_seeds(reference.features, samples.features, seeds=range(5))
+```
+
+Caveats:
+
+- The value depends on the k-means seed (through the PCA and the k-means); a test shows the value moving with it. Measure the size of that effect for your own features with `mauve_over_seeds`, and report a spread over seeds rather than one value.
+- The value depends on the number of points: the papers describe smaller samples as giving a more optimistic estimate with a larger variance. Compare values computed with the same numbers of points. With very few points the value says nothing: a test with one point per set, the two points distinct, gives the value of separated sets.
+- Disjoint sets give a small positive value, not 0: about 0.004 with the default 25 mixture weights (a test checks a value between 0.0035 and 0.0045 for two separated sets). Values close to it say little more than that the histograms barely overlap.
+- Equal histograms need not give exactly 1 for `mauve`: rounding can place points of the divergence curve just above and below 1, and the area then differs. A test builds two identical sets whose clusters hold 1/4, 3/8, 1/8 and 1/4 of the points; `mauve` comes out below 0.99 there (equal to a direct call of the package), while `mauve_star` is 1.
+- The value depends on the features (the featuriser, the decoding of the generated tokens into text, the truncation), on the reference texts and on the library versions; values computed under different choices are not comparable.
+- faiss prints a line `WARNING clustering N points to K centroids: please provide at least ... training points` to standard error when the two sets together have fewer than 39 points per cluster (checked by calling it with mauve-text 0.4.0 and faiss-cpu 1.16.1: 100 and 100 points with 10 clusters print it; 10 and 1,000 points with 2 clusters do not). With `"auto"` and sets of similar size it is always printed, because the number of clusters is a tenth of the smaller set. It is not a Python warning and does not change the result. With more clusters than points, faiss raises `RuntimeError`, which propagates.
+- No published MAUVE value has been reproduced with DLMKit's features and this function yet.
 
 ## Comparison rules
 
