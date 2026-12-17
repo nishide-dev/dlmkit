@@ -6,6 +6,7 @@ seeded weights and a byte-level tokenizer, written as the three pinned files
 and loaded back; nothing is fetched.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -229,11 +230,9 @@ def _numerics() -> tuple[bool, ...]:
     )
 
 
-@pytest.mark.parametrize("batch_size", [1, 2])
-@pytest.mark.parametrize("function", ["score_texts", "text_features"])
-def test_a_failing_forward_pass_restores_modes_and_numerics(
-    scorer: Scorer, function: str, batch_size: int
-) -> None:
+def _check_a_failing_forward_pass(scorer: Scorer, call: Callable[[], object]) -> None:
+    """Make the first block fail when ``call`` runs the model, and check
+    that module modes and numeric settings come back as they were."""
     model = scorer.model
     model.train()
     model.transformer.h[1].eval()  # a mixed state, kept as it was
@@ -246,16 +245,32 @@ def test_a_failing_forward_pass_restores_modes_and_numerics(
     handle = model.transformer.h[0].register_forward_pre_hook(fail)
     try:
         with pytest.raises(RuntimeError, match="the forward pass failed"):
-            if function == "score_texts":
-                score_texts(
-                    scorer, ["abc", "de"], max_length=N_POSITIONS, eos_targets="first"
-                )
-            else:
-                text_features(
-                    scorer, ["abc", "de"], max_length=N_POSITIONS, batch_size=batch_size
-                )
+            call()
     finally:
         handle.remove()
 
     assert {name: module.training for name, module in model.named_modules()} == modes
     assert _numerics() == numerics
+
+
+def test_a_failing_forward_pass_in_scoring_restores_modes_and_numerics(
+    scorer: Scorer,
+) -> None:
+    _check_a_failing_forward_pass(
+        scorer,
+        lambda: score_texts(
+            scorer, ["abc", "de"], max_length=N_POSITIONS, eos_targets="first"
+        ),
+    )
+
+
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_a_failing_forward_pass_in_features_restores_modes_and_numerics(
+    scorer: Scorer, batch_size: int
+) -> None:
+    _check_a_failing_forward_pass(
+        scorer,
+        lambda: text_features(
+            scorer, ["abc", "de"], max_length=N_POSITIONS, batch_size=batch_size
+        ),
+    )

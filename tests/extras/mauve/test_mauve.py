@@ -107,8 +107,9 @@ def test_auto_buckets(points: tuple[int, int], buckets: int) -> None:
 
 
 def test_one_point_per_set_gives_the_disjoint_value() -> None:
-    # Two points in two clusters: the histograms cannot overlap, whatever
-    # the points are, so the value is the floor of separated sets.
+    # Two distinct points in two clusters: each set's histogram sits in its
+    # own cluster, so the value is the floor of separated sets. (Two equal
+    # points would not be separated; this pins the tested case only.)
     result = mauve_score(_features(0, points=1), _features(1, points=1))
 
     assert result.num_buckets == 2
@@ -239,7 +240,9 @@ def test_text_features_select_what_the_packages_featuriser_selects(
     # one its text path calls after loading a model by name) run on the tiny
     # scorer's base model and the scorer's ids: the same hidden state at the
     # same position. This does not cover the package's tokenisation, its
-    # removal of empty strings or its loading of GPT-2 Large.
+    # removal of empty strings or its loading of GPT-2 Large. The function
+    # is internal to the package, so a new release of it may need this test
+    # updated.
     from mauve.utils import featurize_tokens_from_model
 
     scorer = _tiny_scorer()
