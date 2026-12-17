@@ -233,6 +233,8 @@ class ELFSampler(Sampler):
     requires = (HasGaussianSchedule,)
     requires_representation = (HasUnembedding,)
     requires_prediction = ("x0",)
+    # Every state it predicts on carries a self-conditioning input.
+    requires_network = ("self_condition",)
 
     def __init__(self, num_steps: int, *, gamma: float, guidance_scale: float) -> None:
         self.num_steps = positive_int("num_steps", num_steps)
@@ -325,6 +327,7 @@ class ELFScheduler(BoundScheduler):
     """
 
     prediction = "x0"
+    requires_network = ("self_condition",)
 
     def __init__(self, sampler: ELFSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)

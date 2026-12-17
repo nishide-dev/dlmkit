@@ -220,6 +220,8 @@ class ELFObjective(Objective):
     requires = (HasGaussianSchedule,)
     requires_representation = (HasUnembedding, HasEncodingWithMask)
     requires_prediction = ("x0",)
+    # Every state it builds carries a self-conditioning input.
+    requires_network = ("self_condition",)
     state_type = ELFState
 
     def __init__(

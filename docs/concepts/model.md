@@ -78,7 +78,7 @@ A network exposes, as attributes, the settings the composed model checks against
 | `position_ids` | `position_ids`, `[B, L]` | The same |
 | `positionwise_time` | A `timestep` of `[B, L]` | DDiT without time conditioning, LLaDA, Dream, Nemotron-Labs-Diffusion |
 | `prefix_cache` (since 0.2.9) | `cache`, a `DynamicCache`, with a `[B, 1, q, p + q]` mask; each position computed from itself alone outside the attention | DDiT without time conditioning; LLaDA; Nemotron-Labs-Diffusion, and Dream without `shift_logits`, under the rotary embeddings `"default"` and `"yarn"` |
-| `self_condition` (unreleased) | `self_condition`, `[B, L, ...]`, the state's field of that name; each position's use of it computed from that position's entry alone | ELF |
+| `self_condition` (unreleased) | `self_condition`, `[B, L, ...]`, the state's field of that name; each position's use of it computed from that position's entry alone | ELF (required by `ELFObjective`, `ELFSampler` and `ELFScheduler`) |
 
 The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). Module names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`).
 

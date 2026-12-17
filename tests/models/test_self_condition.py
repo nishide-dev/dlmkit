@@ -20,8 +20,9 @@ from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model im
     check_assembly,
 )
 from dlmkit.models.presets import bd3lm_config, mdlm_config
-from dlmkit.objectives import ELFState
-from dlmkit.protocols import NETWORK_CAPABILITIES
+from dlmkit.objectives import ELFObjective, ELFState
+from dlmkit.protocols import NETWORK_CAPABILITIES, _effective_capabilities
+from dlmkit.samplers import ELFSampler, ELFScheduler, StepSampler
 from dlmkit.types import DiffusionState
 
 V = 32
@@ -235,3 +236,98 @@ def test_elf_states_still_require_the_field() -> None:
             decode=torch.zeros(B, dtype=torch.bool),
             guidance_scale=torch.ones(B),
         )
+
+
+# --- ELF requires the capability ------------------------------------------------
+
+
+class _ELFWithOwnForward(ELFModel):
+    """An ELF network whose subclass overrides ``forward`` without declaring
+    the capability again: capabilities are read on the class that defines
+    ``forward``, so it declares none."""
+
+    def forward(self, *args: Any, **kwargs: Any):
+        return super().forward(*args, **kwargs)
+
+
+def _elf_model(*, declares: bool = True) -> DiffusionLanguageModel:
+    from tests.models.test_diffusion_language_model import _elf
+
+    model = DiffusionLanguageModel(_elf()).eval()
+    if not declares:
+        model.network.__class__ = _ELFWithOwnForward
+    return model
+
+
+def test_the_elf_consumers_require_the_capability() -> None:
+    assert ELFObjective.requires_network == ("self_condition",)
+    assert ELFSampler.requires_network == ("self_condition",)
+    assert ELFScheduler.requires_network == ("self_condition",)
+
+
+def test_a_subclass_overriding_forward_does_not_inherit_the_capability() -> None:
+    model = _elf_model(declares=False)
+    assert _effective_capabilities(model.network, "forward")[0] == ()
+    declaring = _elf_model().network
+    assert _effective_capabilities(declaring, "forward")[0] == ("self_condition",)
+
+
+def test_an_elf_network_without_the_capability_is_refused_at_assembly() -> None:
+    model = _elf_model()
+    with pytest.raises(IncompatibleComponentsError, match="self_condition"):
+        check_assembly(
+            network=_ELFWithOwnForward(cast(ELFModel, model.network).config),
+            representation=model.representation,
+            process=model.process,
+            parameterization=model.parameterization,
+            objective=model.objective,
+            time_input=model.config.time_input,
+        )
+
+
+def _refused_before_any_draw(run: Any) -> None:
+    generator = torch.Generator().manual_seed(3)
+    before, global_before = generator.get_state(), torch.get_rng_state()
+    with pytest.raises(IncompatibleComponentsError, match="self_condition"):
+        run(generator)
+    assert torch.equal(generator.get_state(), before)
+    assert torch.equal(torch.get_rng_state(), global_before)
+
+
+def test_the_elf_sampler_refuses_such_a_network_before_any_draw() -> None:
+    model = _elf_model(declares=False)
+    sampler = ELFSampler(2, gamma=1.0, guidance_scale=1.0)
+    _refused_before_any_draw(
+        lambda generator: sampler.sample(
+            model, batch_size=2, seq_len=6, generator=generator
+        )
+    )
+
+
+def test_the_elf_step_form_refuses_such_a_network_before_any_draw() -> None:
+    sampler = ELFSampler(2, gamma=1.0, guidance_scale=1.0)
+    # Building the step form checks the model.
+    with pytest.raises(IncompatibleComponentsError, match="self_condition"):
+        sampler.scheduler(_elf_model(declares=False))
+    # A step form built before the network changed checks it again when a run
+    # starts, through the generic loop or its own set_timesteps.
+    model = _elf_model()
+    scheduler = sampler.scheduler(model)
+    model.network.__class__ = _ELFWithOwnForward
+    _refused_before_any_draw(
+        lambda generator: StepSampler(scheduler).sample(
+            model, batch_size=2, seq_len=6, generator=generator
+        )
+    )
+    _refused_before_any_draw(
+        lambda generator: scheduler.set_timesteps(generator=generator)
+    )
+
+
+def test_the_elf_sampler_still_runs_with_the_declaring_network() -> None:
+    model = _elf_model()
+    with torch.no_grad():
+        out = ELFSampler(2, gamma=1.0, guidance_scale=1.0).sample(
+            model, batch_size=2, seq_len=6, generator=torch.Generator().manual_seed(0)
+        )
+    assert out.tokens.shape == (2, 6)
