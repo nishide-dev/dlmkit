@@ -39,10 +39,13 @@ Every command but ``blocks`` refuses to start unless the working tree is
 clean under ``CLEAN_PATHS``; each record holds the commit, the SHA-256 of
 config.json and the versions. Each set of features is written first and
 its record last, each atomically, so a step that is interrupted leaves at
-most a feature file without a record; started again, it removes that file,
-keeps every set whose record exists and matches its features, and computes
-only what is missing. A record is never replaced: one whose features are
-missing or do not match it is refused. Everything goes to the git-ignored
+most a feature file without a record (and, after a hard kill, temporary
+files ``.<name>.tmp-<pid>``, never read); started again, it removes that
+file, keeps every set whose record exists and matches its features (for
+the samples, also the judged input the record names), and computes only
+what is missing. A record is never replaced: one that cannot be read, or
+whose features are missing or do not match it, is refused before anything
+is written. Everything goes to the git-ignored
 outputs/remdm_mauve/.
 """
 
@@ -619,6 +622,11 @@ def _blocks(
     record_path = directory / "blocks.json"
     tokens_path = directory / "blocks.tokens.json"
     record = read_record(record_path)
+    if record is None and record_path.exists():
+        raise RefusedError(
+            "blocks.json exists but cannot be read; it is not replaced (move it "
+            "and blocks.tokens.json aside to build the blocks again)"
+        )
     if record is None:
         reference = CONFIG["reference"]
         tokenizer = _pinned_tokenizer()
@@ -712,20 +720,47 @@ def samples_command(args: argparse.Namespace) -> None:
     judgement = check_judgement(remdm_out, registration, digest)
     config_sha256 = sha256_bytes(CONFIG_BYTES)
     runs = settings["runs"] if args.run == "all" else [args.run]
+    judgement_sha256 = sha256_file(remdm_out / "judgement.json")
     for run in runs:
         status = judgement["runs"][run]["status"]
         if status != "completed":
             raise RefusedError(f"{run} is judged {status}, not completed")
-    missing = [run for run in runs if complete_pair(out, run, config_sha256) is None]
-    for run in runs:
-        if run not in missing:
-            print(f"{run}: the sample features are complete; skipped")
-    if not missing:
-        return
+    # Every registered run's tokens are read and checked, also for a single
+    # run, so that each record names the whole judged input it belongs to.
     tokens = {
         run: run_tokens(remdm_out / "run" / run, run, registration, digest)
-        for run in missing
+        for run in settings["runs"]
     }
+    inputs_sha256 = rule.sha256_json(
+        {
+            "registration_sha256": digest,
+            "judgement_sha256": judgement_sha256,
+            "runs": {run: tokens[run][1] for run in settings["runs"]},
+        }
+    )
+    missing = []
+    for run in runs:
+        record = complete_pair(out, run, config_sha256)
+        if record is None:
+            missing.append(run)
+            continue
+        rows, files = tokens[run]
+        inputs = {
+            "inputs_sha256": inputs_sha256,
+            "registration_sha256": digest,
+            "judgement_sha256": judgement_sha256,
+            "tokens_sha256": rule.tokens_sha256(rows),
+            "chunks": files,
+        }
+        if any(record.get(key) != value for key, value in inputs.items()):
+            raise RefusedError(
+                f"{run}: the kept sample features were computed from other inputs "
+                "than the judged run now given (registration, judgement, chunks or "
+                "tokens); they are not replaced"
+            )
+        print(f"{run}: the sample features are complete; skipped")
+    if not missing:
+        return
     scorer, device = _setup()
     for run in missing:
         rows, files = tokens[run]
@@ -736,7 +771,8 @@ def samples_command(args: argparse.Namespace) -> None:
             **_provenance(code),
             "run": run,
             "registration_sha256": digest,
-            "judgement_sha256": sha256_file(remdm_out / "judgement.json"),
+            "judgement_sha256": judgement_sha256,
+            "inputs_sha256": inputs_sha256,
             "tokens_sha256": rule.tokens_sha256(rows),
             "chunks": files,
             **account,
@@ -764,6 +800,12 @@ def report_command(args: argparse.Namespace) -> None:
         if not (out / "samples" / f"{run}.json").exists():
             raise RefusedError(f"no sample features of {run}; run `samples` first")
         samples[run], records[run] = load_features(out / "samples", run)
+    for key in ("judgement_sha256", "inputs_sha256"):
+        if len({record.get(key) for record in records.values()}) != 1:
+            raise RefusedError(
+                "the runs' sample features come from different judgements or "
+                f"judged inputs ({key})"
+            )
     for name, record in {"reference": reference_record, **records}.items():
         if record["config_sha256"] != config_sha256:
             raise RefusedError(f"{name} was computed under another config.json")

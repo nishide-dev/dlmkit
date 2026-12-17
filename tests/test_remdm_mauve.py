@@ -879,3 +879,118 @@ def test_the_reference_is_resumed_and_the_report_needs_both_runs(
     with pytest.raises(run.RefusedError, match="no sample features of remdm"):
         run.report_command(op.args())
     assert not (op.out / "report.json").exists()
+
+
+def _second_judged_run(op: Operator, tmp_path: Path, run: str) -> Path:
+    """Another valid judged directory under the same registration: a copy of
+    the repository whose ``run`` has one chunk of other tokens (its record
+    updated to them), judged again by the ReMDM tooling."""
+    remdm = op.run.remdm_run
+    root = op.remdm.parents[1]
+    other = tmp_path / "other"
+    shutil.copytree(root, other, symlinks=True)
+    directory = other / "outputs" / "remdm" / "run" / run
+    tokens = json.loads((directory / "chunk-0.tokens.json").read_text())
+    tokens[0][0] = (tokens[0][0] + 1) % 257
+    (directory / "chunk-0.tokens.json").write_text(json.dumps(tokens) + "\n")
+    record = json.loads((directory / "chunk-0.json").read_text())
+    record["tokens_sha256"] = remdm.rule.tokens_sha256(tokens)
+    (directory / "chunk-0.json").write_text(json.dumps(record, indent=1) + "\n")
+    (other / "outputs" / "remdm" / "judgement.json").unlink()
+    judged = remdm.judge_all(other)
+    assert {judged["runs"][r]["status"] for r in RUNS} == {"completed"}
+    return other / "outputs" / "remdm"
+
+
+@needs_git
+@pytest.mark.parametrize("changed", RUNS)
+def test_a_resume_from_other_judged_inputs_is_refused(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    other = _second_judged_run(op, tmp_path, changed)
+    directory = op.out / "samples"
+    featurise = run.featurise
+    calls: list[int] = []
+
+    def second_fails(*args: Any, **kw: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return featurise(*args, **kw)
+
+    monkeypatch.setattr(run, "featurise", second_fails)
+    with pytest.raises(KeyboardInterrupt):
+        op.samples()
+    monkeypatch.setattr(run, "featurise", featurise)
+    first = (directory / "mdlm.json").read_bytes()
+    # The same command pointed at the other judged directory: whichever run's
+    # chunks differ, the judged input differs (the judgement itself may be
+    # the same), so the kept MDLM features are refused.
+    op.remdm = other
+    with pytest.raises(run.RefusedError, match="other inputs"):
+        op.samples()
+    assert (directory / "mdlm.json").read_bytes() == first
+    assert not (directory / "remdm.json").exists()
+    assert not (directory / "remdm.features.pt").exists()
+
+
+@needs_git
+@pytest.mark.parametrize("key", ["judgement_sha256", "inputs_sha256"])
+def test_the_report_needs_one_judgement_for_both_runs(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    run.reference_command(op.args())
+    op.samples()
+    path = op.out / "samples" / "remdm.json"
+    record = json.loads(path.read_text())
+    record[key] = "0" * 64
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    with pytest.raises(run.RefusedError, match=key):
+        run.report_command(op.args())
+    assert not (op.out / "report.json").exists()
+
+
+@needs_git
+def test_a_damaged_blocks_record_is_refused_untouched(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    run.blocks_command(op.args())
+    directory = op.out / "reference"
+    tokens = (directory / "blocks.tokens.json").read_bytes()
+    for damaged in (b"{not json", b"[]\n"):
+        (directory / "blocks.json").write_bytes(damaged)
+        for command in (run.blocks_command, run.reference_command):
+            with pytest.raises(run.RefusedError, match=r"blocks\.json exists"):
+                command(op.args())
+            assert (directory / "blocks.json").read_bytes() == damaged
+            assert (directory / "blocks.tokens.json").read_bytes() == tokens
+    assert not (directory / "reference.features.pt").exists()
+
+
+@needs_git
+def test_blocks_interrupted_before_their_record_are_built_again(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    directory = op.out / "reference"
+    write = run.write_record
+
+    def interrupted(path: Path, value: Any) -> bytes:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run, "write_record", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run.blocks_command(op.args())
+    assert (directory / "blocks.tokens.json").exists()
+    assert not (directory / "blocks.json").exists()
+    (directory / "blocks.tokens.json").write_text("[[1, 2]]\n")
+    monkeypatch.setattr(run, "write_record", write)
+    run.reference_command(op.args())
+    record = json.loads((directory / "blocks.json").read_text())
+    blocks = json.loads((directory / "blocks.tokens.json").read_text())
+    assert run.rule.tokens_sha256(blocks) == record["blocks_sha256"]
+    assert len(blocks) == 30
+    assert run.load_features(directory, "reference")[1]["points"] == 30
