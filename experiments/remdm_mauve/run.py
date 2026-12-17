@@ -44,8 +44,9 @@ files ``.<name>.tmp-<pid>``, never read); started again, it removes that
 file, keeps every set whose record exists and matches its features (for
 the samples, also the judged input the record names), and computes only
 what is missing. A record is never replaced: one that cannot be read, or
-whose features are missing or do not match it, is refused before anything
-is written. Everything goes to the git-ignored
+whose features are missing or do not match it, is refused before the step
+writes or removes anything. Leftover temporaries are neither read nor
+removed. Everything goes to the git-ignored
 outputs/remdm_mauve/.
 """
 
@@ -54,6 +55,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import statistics
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -440,21 +442,44 @@ def complete_pair(
     directory: Path, name: str, config_sha256: str
 ) -> dict[str, Any] | None:
     """The record of a complete feature file and record, or ``None`` when
-    there is no record yet.
+    there is no record yet. Nothing is removed or written.
 
     The features are written first and the record last, so a feature file
-    without a record is left by an interrupted step: it is removed, and the
-    step computes it again. A record is never replaced: one whose features
-    are missing or do not match it, or that was computed under another
-    config.json, is refused.
+    without a record is left by an interrupted step; the step removes it
+    (``remove_orphan``) once every record it reads has been checked, and
+    computes it again. A record is never replaced: one that cannot be read,
+    whose features are missing or do not match it, or that was computed
+    under another config.json, is refused.
     """
     if not (directory / f"{name}.json").exists():
-        (directory / f"{name}.features.pt").unlink(missing_ok=True)
         return None
     _, record = load_features(directory, name)
     if record.get("config_sha256") != config_sha256:
         raise RefusedError(f"{name} was computed under another config.json")
     return record
+
+
+def remove_orphan(directory: Path, name: str) -> None:
+    """Remove a feature file left without its record by an interrupted step."""
+    if not (directory / f"{name}.json").exists():
+        (directory / f"{name}.features.pt").unlink(missing_ok=True)
+
+
+def check_identity(record: Mapping[str, Any], key: str, where: str) -> str:
+    """A record's SHA-256 field, refused unless present and well formed (64
+    lowercase hexadecimal digits)."""
+    value = record.get(key)
+    if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+        raise RefusedError(f"{where}: {key} is missing or not a SHA-256")
+    return value
+
+
+IDENTITY_KEYS = (
+    "inputs_sha256",
+    "registration_sha256",
+    "judgement_sha256",
+    "tokens_sha256",
+)
 
 
 # --- the report ---------------------------------------------------------------------
@@ -621,12 +646,8 @@ def _blocks(
     directory = out / "reference"
     record_path = directory / "blocks.json"
     tokens_path = directory / "blocks.tokens.json"
+    check_blocks_record(directory)
     record = read_record(record_path)
-    if record is None and record_path.exists():
-        raise RefusedError(
-            "blocks.json exists but cannot be read; it is not replaced (move it "
-            "and blocks.tokens.json aside to build the blocks again)"
-        )
     if record is None:
         reference = CONFIG["reference"]
         tokenizer = _pinned_tokenizer()
@@ -666,6 +687,16 @@ def _blocks(
     return blocks, record
 
 
+def check_blocks_record(directory: Path) -> None:
+    """Refuse a blocks record that exists but cannot be read."""
+    path = directory / "blocks.json"
+    if path.exists() and read_record(path) is None:
+        raise RefusedError(
+            "blocks.json exists but cannot be read; it is not replaced (move it "
+            "and blocks.tokens.json aside to build the blocks again)"
+        )
+
+
 def blocks_command(args: argparse.Namespace) -> None:
     _, record = _blocks(Path(args.output), _code())
     print(json.dumps({k: v for k, v in record.items() if k != "indices"}, indent=1))
@@ -688,10 +719,12 @@ def reference_command(args: argparse.Namespace) -> None:
     out = Path(args.output)
     directory = out / "reference"
     config_sha256 = sha256_bytes(CONFIG_BYTES)
+    check_blocks_record(directory)
     if complete_pair(directory, "reference", config_sha256) is not None:
         print("the reference features are complete; nothing to do")
         return
     blocks, blocks_record = _blocks(out, code)
+    remove_orphan(directory, "reference")
     scorer, device = _setup()
     texts = decode_rows(scorer, blocks)
     features, account = featurise(scorer, texts, CONFIG["features"])
@@ -744,6 +777,8 @@ def samples_command(args: argparse.Namespace) -> None:
         if record is None:
             missing.append(run)
             continue
+        for key in IDENTITY_KEYS:
+            check_identity(record, key, run)
         rows, files = tokens[run]
         inputs = {
             "inputs_sha256": inputs_sha256,
@@ -761,6 +796,8 @@ def samples_command(args: argparse.Namespace) -> None:
         print(f"{run}: the sample features are complete; skipped")
     if not missing:
         return
+    for run in missing:
+        remove_orphan(out, run)
     scorer, device = _setup()
     for run in missing:
         rows, files = tokens[run]
@@ -801,7 +838,8 @@ def report_command(args: argparse.Namespace) -> None:
             raise RefusedError(f"no sample features of {run}; run `samples` first")
         samples[run], records[run] = load_features(out / "samples", run)
     for key in ("judgement_sha256", "inputs_sha256"):
-        if len({record.get(key) for record in records.values()}) != 1:
+        found = {check_identity(record, key, run) for run, record in records.items()}
+        if len(found) != 1:
             raise RefusedError(
                 "the runs' sample features come from different judgements or "
                 f"judged inputs ({key})"

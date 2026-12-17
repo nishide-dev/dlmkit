@@ -994,3 +994,33 @@ def test_blocks_interrupted_before_their_record_are_built_again(
     assert run.rule.tokens_sha256(blocks) == record["blocks_sha256"]
     assert len(blocks) == 30
     assert run.load_features(directory, "reference")[1]["points"] == 30
+
+
+@needs_git
+@pytest.mark.parametrize("key", ["judgement_sha256", "inputs_sha256"])
+@pytest.mark.parametrize("value", [None, "", "not a hash", 7])
+def test_the_report_needs_well_formed_input_identities(
+    run: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    value: Any,
+) -> None:
+    op = operator(run, tmp_path, monkeypatch)
+    run.reference_command(op.args())
+    op.samples()
+    # The same malformed identity in both records: equal, still refused.
+    for name in RUNS:
+        path = op.out / "samples" / f"{name}.json"
+        record = json.loads(path.read_text())
+        if value is None:
+            del record[key]
+        else:
+            record[key] = value
+        path.write_text(json.dumps(record, indent=1) + "\n")
+    with pytest.raises(run.RefusedError, match=key):
+        run.report_command(op.args())
+    assert not (op.out / "report.json").exists()
+    # A finished run whose record lacks it is not kept by samples either.
+    with pytest.raises(run.RefusedError, match=key):
+        op.samples()
