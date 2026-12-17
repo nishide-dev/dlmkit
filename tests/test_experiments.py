@@ -25,6 +25,7 @@ WRITERS = [
     "experiments/mdlm_owt_bound/run.py",
     "experiments/sedd_zero_shot/run.py",
     "experiments/zero_shot/run.py",
+    "experiments/remdm_mauve/run.py",
     "experiments/llada_qlora/run.py",
     "experiments/sudoku_validation/run.py",
     "experiments/validation_training/summarize.py",
