@@ -1,0 +1,47 @@
+{
+ "targets": {
+  "gen_ppl": 61.5,
+  "entropy": 5.52
+ },
+ "registered_dlmkit": {
+  "gen_ppl": 43.51,
+  "entropy": 5.385
+ },
+ "scoring": {
+  "eos_targets": "first",
+  "reduction": "tokens",
+  "max_length": 1024,
+  "truncation": "allow",
+  "decoding": "the scorer's pinned tokenizer.json, decode(ids, skip_special_tokens=False)"
+ },
+ "published": {
+  "gen_ppl": 60.019115585881494,
+  "relative_se": 0.013827117406602989,
+  "samples": 500,
+  "entropy": {
+   "mean": 5.506835640928071,
+   "se": 0.005810146259894606
+  },
+  "dropped_tokens": 41
+ },
+ "fp64-nucleus": {
+  "gen_ppl": 42.27802293353674,
+  "relative_se": 0.011434305214741935,
+  "samples": 500,
+  "entropy": {
+   "mean": 5.377175144437588,
+   "se": 0.0064837130425810345
+  },
+  "dropped_tokens": 31
+ },
+ "paired": {
+  "common_chunks": 63,
+  "samples": 500,
+  "gen_ppl_ratio_published_over_fp64": 1.4196291931681546,
+  "log_ratio_se": 0.013197356574761173,
+  "entropy_difference_published_minus_fp64": {
+   "mean": 0.12966049649047615,
+   "se": 0.006236381920984505
+  }
+ }
+}

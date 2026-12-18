@@ -1,0 +1,12 @@
+{
+ "shape": [
+  2,
+  128,
+  50258
+ ],
+ "max_abs_logit_difference": 0.0001220703125,
+ "logit_scale_max_abs": 34.95354080200195,
+ "max_abs_log_prob_difference": 0.00016021728515625,
+ "max_prob_difference": 1.6927719116210938e-05,
+ "argmax_agreement": 1.0
+}

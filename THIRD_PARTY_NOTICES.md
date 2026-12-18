@@ -12,6 +12,16 @@ DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The distri
   - `src/dlmkit/evaluation/tasks/countdown.py`: the Countdown instruction text (`SYSTEM_PROMPT`) and question format, copied verbatim from `eval/countdown.py`; the allowed-character, equation and answer patterns, taken from `eval/parse_and_get_acc.py` (without their anchors, and with the expression before `=` matched on its own).
 - **Why copied:** the prompted tasks reproduce d1's evaluation convention, which is defined by these exact strings.
 
+## ReMDM
+
+- **Source:** ReMDM, the code of "Remasking Discrete Diffusion Models with Inference-Time Scaling" (Wang, Schiff, Sahoo and Kuleshov, 2025), https://github.com/kuleshov-group/remdm, commit `f830d659fb98d9b2c79ff71bfa12d578312b688a`.
+- **Licence:** Apache License, Version 2.0. Its text is the same as DLMKit's `LICENSE`, which this distribution includes.
+- **Notice:** The repository's `LICENSE` leaves its copyright line as the licence's unfilled template, and the repository has no `NOTICE` file and no copyright headers in the files used. The material is © the ReMDM authors.
+- **Material and where it is** (experiment scripts, not part of the distribution):
+  - `experiments/publisher_agreement/nucleus/nucleus_bf16.py` (`nucleus`) and `experiments/publisher_agreement/gpu/g2_step.py` (`reference_filter`): the nucleus lines of `Diffusion._ddpm_caching_update` in `diffusion.py` (sort, cumulative sum, the kept set and the renormalisation), adapted to take the cumulative sum as an argument or to run in float64.
+  - `experiments/publisher_agreement/scoring/pub_score.py` (`remdm_decode_and_entropy`) and `experiments/publisher_agreement/gpu/g3_sample.py` (`publisher_entropy`): the per-row decode and entropy lines of `generate_samples` in `main.py`; `pub_score.py` also adapts the lines of `Diffusion.__init__` that give the scorer's tokenizer a padding token.
+- **Why adapted:** the agreement checks run the publisher's sampling and scoring on given states or token ids, and these lines sit inside functions that also sample or build the whole model, so they cannot be called on their own.
+
 ## Score Entropy Discrete Diffusion
 
 - **Source:** Score Entropy Discrete Diffusion, the code of "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution" (Lou, Meng and Ermon, 2024), https://github.com/louaaron/Score-Entropy-Discrete-Diffusion, commit `0605786da5ccb5747545e26d66fdf477187598b6`.

@@ -1,0 +1,24 @@
+{
+ "published": {
+  "samples": 500,
+  "gen_ppl": 60.021663665771484,
+  "entropy_mean": 5.50683573436737
+ },
+ "fp64-nucleus": {
+  "samples": 500,
+  "gen_ppl": 42.27801513671875,
+  "entropy_mean": 5.377175260543823
+ },
+ "environment": {
+  "versions": {
+   "torch": "2.3.1+cu121",
+   "transformers": "4.38.2",
+   "lightning": "2.2.1",
+   "flash-attn": "2.7.4.post1",
+   "triton": "2.3.1"
+  },
+  "device_type": "cuda",
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "12.1"
+ }
+}

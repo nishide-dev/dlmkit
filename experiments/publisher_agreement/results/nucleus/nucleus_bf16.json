@@ -1,0 +1,352 @@
+[
+ {
+  "sample": 0,
+  "t": 1.0,
+  "masked_positions": 1024,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 10931.0,
+   "nucleus_size_median": 10931.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 6.917129792073839,
+   "reference_nll_of_draw_mean": 7.0224952002824335
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.04422437004063795,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 7399.0,
+   "nucleus_size_median": 7399.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 6.715754547303225,
+   "reference_nll_of_draw_mean": 6.861529684899876
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 7.61575581416216,
+   "reference_nll_of_draw_mean": 7.616072273443503
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 7.583855649328246,
+   "reference_nll_of_draw_mean": 7.583855649328246
+  }
+ },
+ {
+  "sample": 0,
+  "t": 0.8,
+  "masked_positions": 822,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 749.1180048661801,
+   "nucleus_size_median": 629.0,
+   "share_with_nucleus_over_1000": 0.34549878345498786,
+   "entropy_mean": 4.2622408473884565,
+   "reference_nll_of_draw_mean": 4.369471043966991
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.07396352230564052,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 863.7189781021898,
+   "nucleus_size_median": 612.0,
+   "share_with_nucleus_over_1000": 0.3442822384428224,
+   "entropy_mean": 4.267624319801544,
+   "reference_nll_of_draw_mean": 4.3749976636676005
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 5701.316301703163,
+   "nucleus_size_median": 658.0,
+   "share_with_nucleus_over_1000": 0.36739659367396593,
+   "entropy_mean": 4.335465104491817,
+   "reference_nll_of_draw_mean": 4.432259141015043
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 4.957326523044141,
+   "reference_nll_of_draw_mean": 4.957326523044141
+  }
+ },
+ {
+  "sample": 0,
+  "t": 0.5,
+  "masked_positions": 516,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 170.87403100775194,
+   "nucleus_size_median": 35.0,
+   "share_with_nucleus_over_1000": 0.025193798449612403,
+   "entropy_mean": 2.2140879701104144,
+   "reference_nll_of_draw_mean": 2.3168794678489655
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.07015068865571161,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 229.89922480620154,
+   "nucleus_size_median": 36.0,
+   "share_with_nucleus_over_1000": 0.0562015503875969,
+   "entropy_mean": 2.2278317555966867,
+   "reference_nll_of_draw_mean": 2.330386252462971
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 1642.9360465116279,
+   "nucleus_size_median": 37.0,
+   "share_with_nucleus_over_1000": 0.07751937984496124,
+   "entropy_mean": 2.2444868101263196,
+   "reference_nll_of_draw_mean": 2.3445736928240297
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 2.8285731648088674,
+   "reference_nll_of_draw_mean": 2.8285731648088674
+  }
+ },
+ {
+  "sample": 0,
+  "t": 0.2,
+  "masked_positions": 220,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 77.14545454545454,
+   "nucleus_size_median": 4.0,
+   "share_with_nucleus_over_1000": 0.00909090909090909,
+   "entropy_mean": 1.4987907257832505,
+   "reference_nll_of_draw_mean": 1.609077961783969
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.07370448376799699,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 94.6590909090909,
+   "nucleus_size_median": 6.0,
+   "share_with_nucleus_over_1000": 0.013636363636363636,
+   "entropy_mean": 1.5216256019493357,
+   "reference_nll_of_draw_mean": 1.6298974906581236
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 104.53181818181818,
+   "nucleus_size_median": 6.0,
+   "share_with_nucleus_over_1000": 0.022727272727272728,
+   "entropy_mean": 1.5242775639770358,
+   "reference_nll_of_draw_mean": 1.6322121890245553
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 2.078820601216023,
+   "reference_nll_of_draw_mean": 2.078820601216023
+  }
+ },
+ {
+  "sample": 0,
+  "t": 0.02,
+  "masked_positions": 29,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 28.17241379310345,
+   "nucleus_size_median": 2.0,
+   "share_with_nucleus_over_1000": 0.0,
+   "entropy_mean": 0.980817183708306,
+   "reference_nll_of_draw_mean": 1.0872418063351121
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.06655994405668664,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 30.24137931034483,
+   "nucleus_size_median": 4.0,
+   "share_with_nucleus_over_1000": 0.0,
+   "entropy_mean": 1.0064976502157859,
+   "reference_nll_of_draw_mean": 1.1053442846169785
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 29.896551724137932,
+   "nucleus_size_median": 4.0,
+   "share_with_nucleus_over_1000": 0.0,
+   "entropy_mean": 1.0069985658967562,
+   "reference_nll_of_draw_mean": 1.1057112014628776
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 1.511944058620051,
+   "reference_nll_of_draw_mean": 1.5119440586200508
+  }
+ },
+ {
+  "sample": 1,
+  "t": 1.0,
+  "masked_positions": 1024,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 10931.0,
+   "nucleus_size_median": 10931.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 6.917129792073839,
+   "reference_nll_of_draw_mean": 7.0224952002824335
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.04422437004063795,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 7399.0,
+   "nucleus_size_median": 7399.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 6.715754547303225,
+   "reference_nll_of_draw_mean": 6.861529684899876
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 7.61575581416216,
+   "reference_nll_of_draw_mean": 7.616072273443503
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 7.583855649328246,
+   "reference_nll_of_draw_mean": 7.583855649328246
+  }
+ },
+ {
+  "sample": 1,
+  "t": 0.8,
+  "masked_positions": 814,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 1396.1547911547912,
+   "nucleus_size_median": 1078.0,
+   "share_with_nucleus_over_1000": 0.5221130221130221,
+   "entropy_mean": 4.266013166304053,
+   "reference_nll_of_draw_mean": 4.370952344829671
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.07542763310123135,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 1643.1867321867321,
+   "nucleus_size_median": 1061.0,
+   "share_with_nucleus_over_1000": 0.5135135135135135,
+   "entropy_mean": 4.274918966543989,
+   "reference_nll_of_draw_mean": 4.379599573243688
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 11894.700245700245,
+   "nucleus_size_median": 1224.0,
+   "share_with_nucleus_over_1000": 0.5393120393120393,
+   "entropy_mean": 4.415847673058175,
+   "reference_nll_of_draw_mean": 4.499351220635412
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 4.97333221639187,
+   "reference_nll_of_draw_mean": 4.97333221639187
+  }
+ },
+ {
+  "sample": 1,
+  "t": 0.5,
+  "masked_positions": 504,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 241.1626984126984,
+   "nucleus_size_median": 39.0,
+   "share_with_nucleus_over_1000": 0.07539682539682539,
+   "entropy_mean": 2.304323413446868,
+   "reference_nll_of_draw_mean": 2.4097903408441925
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.06768818539392818,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 290.3690476190476,
+   "nucleus_size_median": 41.0,
+   "share_with_nucleus_over_1000": 0.0992063492063492,
+   "entropy_mean": 2.320977096615999,
+   "reference_nll_of_draw_mean": 2.424337826114686
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 1557.5357142857142,
+   "nucleus_size_median": 42.0,
+   "share_with_nucleus_over_1000": 0.1111111111111111,
+   "entropy_mean": 2.3407514587547187,
+   "reference_nll_of_draw_mean": 2.4412664572995237
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 2.9408580318477884,
+   "reference_nll_of_draw_mean": 2.9408580318477884
+  }
+ },
+ {
+  "sample": 1,
+  "t": 0.2,
+  "masked_positions": 193,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 45.575129533678755,
+   "nucleus_size_median": 5.0,
+   "share_with_nucleus_over_1000": 0.0,
+   "entropy_mean": 1.2563519658126188,
+   "reference_nll_of_draw_mean": 1.3698647792431728
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.10753829918579738,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 308.3419689119171,
+   "nucleus_size_median": 4.0,
+   "share_with_nucleus_over_1000": 0.010362694300518135,
+   "entropy_mean": 1.2585395818751806,
+   "reference_nll_of_draw_mean": 1.3671034027775653
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 312.86528497409324,
+   "nucleus_size_median": 4.0,
+   "share_with_nucleus_over_1000": 0.010362694300518135,
+   "entropy_mean": 1.258407450585691,
+   "reference_nll_of_draw_mean": 1.3671969448086363
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 1.8186633096884715,
+   "reference_nll_of_draw_mean": 1.818663309688472
+  }
+ },
+ {
+  "sample": 1,
+  "t": 0.02,
+  "masked_positions": 27,
+  "logits_dtype_bf16_run": "torch.bfloat16",
+  "fp64": {
+   "nucleus_size_mean": 27.37037037037037,
+   "nucleus_size_median": 2.0,
+   "share_with_nucleus_over_1000": 0.0,
+   "entropy_mean": 0.9373073781277592,
+   "reference_nll_of_draw_mean": 1.0331993004142206
+  },
+  "bf16_p_sum_minus_one_max_abs": 0.06530162558438168,
+  "bf16_cpu_cumsum": {
+   "nucleus_size_mean": 29.37037037037037,
+   "nucleus_size_median": 2.0,
+   "share_with_nucleus_over_1000": 0.0,
+   "entropy_mean": 0.9470236657109192,
+   "reference_nll_of_draw_mean": 1.042557057584321
+  },
+  "bf16_cuda_cumsum": {
+   "nucleus_size_mean": 28.48148148148148,
+   "nucleus_size_median": 2.0,
+   "share_with_nucleus_over_1000": 0.0,
+   "entropy_mean": 0.9421509257615653,
+   "reference_nll_of_draw_mean": 1.0386554058332134
+  },
+  "no_nucleus_fp64": {
+   "nucleus_size_mean": 50257.0,
+   "nucleus_size_median": 50257.0,
+   "share_with_nucleus_over_1000": 1.0,
+   "entropy_mean": 1.454812881140167,
+   "reference_nll_of_draw_mean": 1.4548128811401673
+  }
+ }
+]

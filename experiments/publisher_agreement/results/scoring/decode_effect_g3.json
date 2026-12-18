@@ -1,0 +1,1588 @@
+{
+ "published": {
+  "samples": 500,
+  "differing": 112,
+  "gen_ppl_raw_decode": 60.019115585881494,
+  "gen_ppl_publisher_decode": 60.03177292615552,
+  "relative_effect": 0.00021088848361849877,
+  "per_sample": [
+   {
+    "chunk": 0,
+    "row": 1,
+    "nll_raw": 3911.229170315455,
+    "tokens_raw": 1019,
+    "nll_publisher": 3904.297368638174,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 0,
+    "row": 2,
+    "nll_raw": 4283.842677459994,
+    "tokens_raw": 1020,
+    "nll_publisher": 4286.928540468776,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 0,
+    "row": 7,
+    "nll_raw": 4724.588314817156,
+    "tokens_raw": 1021,
+    "nll_publisher": 4724.485016922408,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 1,
+    "row": 0,
+    "nll_raw": 4314.650082386128,
+    "tokens_raw": 1020,
+    "nll_publisher": 4329.625110548819,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 2,
+    "row": 7,
+    "nll_raw": 4101.954517228893,
+    "tokens_raw": 1018,
+    "nll_publisher": 4095.953162865975,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 4,
+    "row": 1,
+    "nll_raw": 4430.47228509956,
+    "tokens_raw": 1014,
+    "nll_publisher": 4430.903147076606,
+    "tokens_publisher": 1011
+   },
+   {
+    "chunk": 5,
+    "row": 1,
+    "nll_raw": 3823.129412243041,
+    "tokens_raw": 1020,
+    "nll_publisher": 3824.447729214662,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 5,
+    "row": 3,
+    "nll_raw": 4182.667440106918,
+    "tokens_raw": 1020,
+    "nll_publisher": 4172.731407072708,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 6,
+    "row": 5,
+    "nll_raw": 4394.879274272927,
+    "tokens_raw": 1021,
+    "nll_publisher": 4390.793819111321,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 6,
+    "row": 7,
+    "nll_raw": 3702.311452851867,
+    "tokens_raw": 1021,
+    "nll_publisher": 3696.856727601633,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 7,
+    "row": 2,
+    "nll_raw": 4588.800544181024,
+    "tokens_raw": 1020,
+    "nll_publisher": 4582.53463535897,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 7,
+    "row": 4,
+    "nll_raw": 4857.485383679668,
+    "tokens_raw": 1021,
+    "nll_publisher": 4856.605216087948,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 7,
+    "row": 5,
+    "nll_raw": 4019.3998251672747,
+    "tokens_raw": 1019,
+    "nll_publisher": 4041.5466724210055,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 8,
+    "row": 1,
+    "nll_raw": 4779.486258807454,
+    "tokens_raw": 1022,
+    "nll_publisher": 4772.880304544764,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 8,
+    "row": 5,
+    "nll_raw": 4309.740990321266,
+    "tokens_raw": 1020,
+    "nll_publisher": 4306.359713560868,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 8,
+    "row": 6,
+    "nll_raw": 4773.223672410895,
+    "tokens_raw": 1011,
+    "nll_publisher": 4772.191775927931,
+    "tokens_publisher": 1011
+   },
+   {
+    "chunk": 8,
+    "row": 7,
+    "nll_raw": 4485.203076047241,
+    "tokens_raw": 1016,
+    "nll_publisher": 4481.018969359189,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 9,
+    "row": 0,
+    "nll_raw": 4086.2902769559805,
+    "tokens_raw": 1021,
+    "nll_publisher": 4086.5205796207592,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 9,
+    "row": 5,
+    "nll_raw": 4617.027307232202,
+    "tokens_raw": 1023,
+    "nll_publisher": 4612.614611898043,
+    "tokens_publisher": 1023
+   },
+   {
+    "chunk": 9,
+    "row": 6,
+    "nll_raw": 4195.335685569153,
+    "tokens_raw": 1019,
+    "nll_publisher": 4197.31012877934,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 9,
+    "row": 7,
+    "nll_raw": 4551.303186741949,
+    "tokens_raw": 1018,
+    "nll_publisher": 4548.528641769924,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 11,
+    "row": 0,
+    "nll_raw": 4582.921713264801,
+    "tokens_raw": 1020,
+    "nll_publisher": 4581.756491708333,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 11,
+    "row": 3,
+    "nll_raw": 4077.66782281007,
+    "tokens_raw": 1017,
+    "nll_publisher": 4065.2142392732026,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 11,
+    "row": 4,
+    "nll_raw": 4060.9218911026182,
+    "tokens_raw": 1018,
+    "nll_publisher": 4058.877467939361,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 11,
+    "row": 5,
+    "nll_raw": 3904.9376986433563,
+    "tokens_raw": 1021,
+    "nll_publisher": 3891.9035640407164,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 12,
+    "row": 0,
+    "nll_raw": 3638.8537228514397,
+    "tokens_raw": 1020,
+    "nll_publisher": 3631.505645255711,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 12,
+    "row": 4,
+    "nll_raw": 4274.2696149757685,
+    "tokens_raw": 1021,
+    "nll_publisher": 4270.570696980489,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 13,
+    "row": 2,
+    "nll_raw": 4706.690799927441,
+    "tokens_raw": 1018,
+    "nll_publisher": 4704.520398131164,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 14,
+    "row": 6,
+    "nll_raw": 4563.159916566034,
+    "tokens_raw": 1019,
+    "nll_publisher": 4559.298564231598,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 15,
+    "row": 1,
+    "nll_raw": 4152.894978951459,
+    "tokens_raw": 1020,
+    "nll_publisher": 4147.355493710718,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 15,
+    "row": 2,
+    "nll_raw": 4317.440588514481,
+    "tokens_raw": 1020,
+    "nll_publisher": 4317.274122481627,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 15,
+    "row": 4,
+    "nll_raw": 4345.0244139230745,
+    "tokens_raw": 1016,
+    "nll_publisher": 4341.677557512561,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 16,
+    "row": 0,
+    "nll_raw": 4445.207300596594,
+    "tokens_raw": 1020,
+    "nll_publisher": 4443.308319384392,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 16,
+    "row": 7,
+    "nll_raw": 3959.815829247571,
+    "tokens_raw": 1019,
+    "nll_publisher": 3967.758481365112,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 17,
+    "row": 7,
+    "nll_raw": 4470.314732443005,
+    "tokens_raw": 1016,
+    "nll_publisher": 4471.1011436645085,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 20,
+    "row": 1,
+    "nll_raw": 4219.339404435974,
+    "tokens_raw": 1018,
+    "nll_publisher": 4221.332550818814,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 20,
+    "row": 2,
+    "nll_raw": 4078.810839524638,
+    "tokens_raw": 1019,
+    "nll_publisher": 4072.62447163475,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 20,
+    "row": 4,
+    "nll_raw": 4007.0317912317187,
+    "tokens_raw": 1020,
+    "nll_publisher": 4003.7272326184684,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 21,
+    "row": 0,
+    "nll_raw": 4594.446110686549,
+    "tokens_raw": 1018,
+    "nll_publisher": 4590.0433406586235,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 21,
+    "row": 4,
+    "nll_raw": 4857.431371834144,
+    "tokens_raw": 1021,
+    "nll_publisher": 4877.24776952203,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 21,
+    "row": 7,
+    "nll_raw": 3387.524614356247,
+    "tokens_raw": 1022,
+    "nll_publisher": 3384.776487429437,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 22,
+    "row": 2,
+    "nll_raw": 4313.077586684973,
+    "tokens_raw": 1019,
+    "nll_publisher": 4311.64753271707,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 22,
+    "row": 4,
+    "nll_raw": 4159.160263774305,
+    "tokens_raw": 1019,
+    "nll_publisher": 4171.929275041897,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 23,
+    "row": 0,
+    "nll_raw": 4849.705676123798,
+    "tokens_raw": 1015,
+    "nll_publisher": 4844.965631340456,
+    "tokens_publisher": 1014
+   },
+   {
+    "chunk": 24,
+    "row": 4,
+    "nll_raw": 4376.051400998091,
+    "tokens_raw": 1016,
+    "nll_publisher": 4369.378445300943,
+    "tokens_publisher": 1014
+   },
+   {
+    "chunk": 24,
+    "row": 7,
+    "nll_raw": 4308.019615679776,
+    "tokens_raw": 1020,
+    "nll_publisher": 4305.356199526199,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 25,
+    "row": 0,
+    "nll_raw": 4254.437039061173,
+    "tokens_raw": 1020,
+    "nll_publisher": 4251.40359395901,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 26,
+    "row": 2,
+    "nll_raw": 4237.771349681665,
+    "tokens_raw": 1020,
+    "nll_publisher": 4237.894770827312,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 26,
+    "row": 4,
+    "nll_raw": 3904.9743604444266,
+    "tokens_raw": 1019,
+    "nll_publisher": 3905.7970543232987,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 26,
+    "row": 6,
+    "nll_raw": 3813.6551459706097,
+    "tokens_raw": 1021,
+    "nll_publisher": 3808.7259062247867,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 27,
+    "row": 1,
+    "nll_raw": 3815.611998337772,
+    "tokens_raw": 1009,
+    "nll_publisher": 3808.032458256137,
+    "tokens_publisher": 1009
+   },
+   {
+    "chunk": 27,
+    "row": 6,
+    "nll_raw": 4064.8512698942504,
+    "tokens_raw": 1018,
+    "nll_publisher": 4068.91206267893,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 28,
+    "row": 3,
+    "nll_raw": 4218.056875838578,
+    "tokens_raw": 1020,
+    "nll_publisher": 4227.424666951265,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 29,
+    "row": 2,
+    "nll_raw": 3672.326436500778,
+    "tokens_raw": 1021,
+    "nll_publisher": 3666.0451808995276,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 29,
+    "row": 6,
+    "nll_raw": 4641.042058725085,
+    "tokens_raw": 1015,
+    "nll_publisher": 4641.871823758018,
+    "tokens_publisher": 1015
+   },
+   {
+    "chunk": 30,
+    "row": 1,
+    "nll_raw": 4047.852055156909,
+    "tokens_raw": 1018,
+    "nll_publisher": 4036.6039890094617,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 30,
+    "row": 7,
+    "nll_raw": 4073.433942357595,
+    "tokens_raw": 1018,
+    "nll_publisher": 4066.491295232998,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 32,
+    "row": 6,
+    "nll_raw": 4020.030524767586,
+    "tokens_raw": 1019,
+    "nll_publisher": 4024.630844719488,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 33,
+    "row": 0,
+    "nll_raw": 4228.163884667867,
+    "tokens_raw": 1020,
+    "nll_publisher": 4229.571988375565,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 33,
+    "row": 6,
+    "nll_raw": 4160.554749804767,
+    "tokens_raw": 1019,
+    "nll_publisher": 4162.062578501238,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 33,
+    "row": 7,
+    "nll_raw": 4613.933030929562,
+    "tokens_raw": 1021,
+    "nll_publisher": 4606.0943128566,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 34,
+    "row": 2,
+    "nll_raw": 4100.940376632901,
+    "tokens_raw": 1017,
+    "nll_publisher": 4100.485927689088,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 34,
+    "row": 3,
+    "nll_raw": 4180.803953539988,
+    "tokens_raw": 1020,
+    "nll_publisher": 4172.961684668393,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 35,
+    "row": 0,
+    "nll_raw": 4712.396722445359,
+    "tokens_raw": 1017,
+    "nll_publisher": 4709.03732793183,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 35,
+    "row": 3,
+    "nll_raw": 3747.9816781174522,
+    "tokens_raw": 1022,
+    "nll_publisher": 3748.3423842577613,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 36,
+    "row": 3,
+    "nll_raw": 4844.820093251663,
+    "tokens_raw": 1020,
+    "nll_publisher": 4845.271694803625,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 36,
+    "row": 5,
+    "nll_raw": 4905.6187999034955,
+    "tokens_raw": 1018,
+    "nll_publisher": 4902.651415964814,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 38,
+    "row": 6,
+    "nll_raw": 3622.8895041869473,
+    "tokens_raw": 1020,
+    "nll_publisher": 3618.6492089231324,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 39,
+    "row": 2,
+    "nll_raw": 4462.51016746409,
+    "tokens_raw": 1019,
+    "nll_publisher": 4460.7899751749865,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 39,
+    "row": 6,
+    "nll_raw": 4005.5767798398883,
+    "tokens_raw": 1022,
+    "nll_publisher": 4017.750558345215,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 39,
+    "row": 7,
+    "nll_raw": 4212.094966377874,
+    "tokens_raw": 1020,
+    "nll_publisher": 4222.015424412995,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 40,
+    "row": 7,
+    "nll_raw": 3853.308525028755,
+    "tokens_raw": 1017,
+    "nll_publisher": 3852.5640262570523,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 41,
+    "row": 6,
+    "nll_raw": 4238.258931021792,
+    "tokens_raw": 1021,
+    "nll_publisher": 4235.8838832617985,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 41,
+    "row": 7,
+    "nll_raw": 4764.811914572885,
+    "tokens_raw": 1019,
+    "nll_publisher": 4759.029053411985,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 42,
+    "row": 2,
+    "nll_raw": 5217.456690559964,
+    "tokens_raw": 1018,
+    "nll_publisher": 5211.426806715033,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 43,
+    "row": 0,
+    "nll_raw": 4517.315848726568,
+    "tokens_raw": 1017,
+    "nll_publisher": 4512.746497492335,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 44,
+    "row": 1,
+    "nll_raw": 4401.846188848154,
+    "tokens_raw": 1020,
+    "nll_publisher": 4390.8737824864365,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 45,
+    "row": 0,
+    "nll_raw": 3571.8272039540707,
+    "tokens_raw": 1019,
+    "nll_publisher": 3558.406369490305,
+    "tokens_publisher": 1000
+   },
+   {
+    "chunk": 45,
+    "row": 5,
+    "nll_raw": 4978.254590936354,
+    "tokens_raw": 1016,
+    "nll_publisher": 4980.084326181088,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 45,
+    "row": 7,
+    "nll_raw": 4308.760710718998,
+    "tokens_raw": 1017,
+    "nll_publisher": 4298.082333100479,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 46,
+    "row": 0,
+    "nll_raw": 3958.796032171973,
+    "tokens_raw": 1017,
+    "nll_publisher": 3959.349723391264,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 46,
+    "row": 6,
+    "nll_raw": 4818.135154578515,
+    "tokens_raw": 1015,
+    "nll_publisher": 4803.188512776731,
+    "tokens_publisher": 1014
+   },
+   {
+    "chunk": 46,
+    "row": 7,
+    "nll_raw": 4344.0794767513,
+    "tokens_raw": 1018,
+    "nll_publisher": 4338.795706538513,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 48,
+    "row": 7,
+    "nll_raw": 4035.3571872020693,
+    "tokens_raw": 1016,
+    "nll_publisher": 4051.3861673477622,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 49,
+    "row": 2,
+    "nll_raw": 4353.310429658464,
+    "tokens_raw": 1020,
+    "nll_publisher": 4356.720268012345,
+    "tokens_publisher": 1013
+   },
+   {
+    "chunk": 50,
+    "row": 2,
+    "nll_raw": 3700.581265537534,
+    "tokens_raw": 1021,
+    "nll_publisher": 3701.124480751623,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 50,
+    "row": 6,
+    "nll_raw": 3988.06022232095,
+    "tokens_raw": 1012,
+    "nll_publisher": 3988.541810616476,
+    "tokens_publisher": 1012
+   },
+   {
+    "chunk": 52,
+    "row": 0,
+    "nll_raw": 3777.8800550028827,
+    "tokens_raw": 1021,
+    "nll_publisher": 3770.2067864292912,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 52,
+    "row": 2,
+    "nll_raw": 4026.9151566349865,
+    "tokens_raw": 1019,
+    "nll_publisher": 4024.5451326978546,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 52,
+    "row": 7,
+    "nll_raw": 3851.363562704544,
+    "tokens_raw": 1020,
+    "nll_publisher": 3847.983273011414,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 53,
+    "row": 2,
+    "nll_raw": 3998.526209969363,
+    "tokens_raw": 1020,
+    "nll_publisher": 4014.515337981447,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 53,
+    "row": 5,
+    "nll_raw": 4250.419490683267,
+    "tokens_raw": 1020,
+    "nll_publisher": 4264.7284721547185,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 54,
+    "row": 0,
+    "nll_raw": 4445.315425347231,
+    "tokens_raw": 1019,
+    "nll_publisher": 4436.996276784252,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 54,
+    "row": 2,
+    "nll_raw": 4718.034335110569,
+    "tokens_raw": 1020,
+    "nll_publisher": 4713.833965597092,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 54,
+    "row": 6,
+    "nll_raw": 4791.823235912612,
+    "tokens_raw": 1018,
+    "nll_publisher": 4781.851739633712,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 55,
+    "row": 3,
+    "nll_raw": 4219.9228286920115,
+    "tokens_raw": 1019,
+    "nll_publisher": 4217.592079110065,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 55,
+    "row": 6,
+    "nll_raw": 3771.831341394267,
+    "tokens_raw": 1021,
+    "nll_publisher": 3770.3773100450708,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 55,
+    "row": 7,
+    "nll_raw": 3923.8097039258937,
+    "tokens_raw": 1019,
+    "nll_publisher": 3922.7740075274596,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 56,
+    "row": 0,
+    "nll_raw": 4285.602810592027,
+    "tokens_raw": 1020,
+    "nll_publisher": 4281.700285445433,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 56,
+    "row": 1,
+    "nll_raw": 4442.91198751222,
+    "tokens_raw": 1019,
+    "nll_publisher": 4449.855799507037,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 56,
+    "row": 5,
+    "nll_raw": 4014.102806305251,
+    "tokens_raw": 1020,
+    "nll_publisher": 4011.9112975252065,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 58,
+    "row": 2,
+    "nll_raw": 3857.4212109627406,
+    "tokens_raw": 1017,
+    "nll_publisher": 3860.194412648103,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 59,
+    "row": 0,
+    "nll_raw": 3858.992989624261,
+    "tokens_raw": 1016,
+    "nll_publisher": 3855.5558791793046,
+    "tokens_publisher": 1015
+   },
+   {
+    "chunk": 59,
+    "row": 2,
+    "nll_raw": 4049.9618444209736,
+    "tokens_raw": 1018,
+    "nll_publisher": 4050.840870579981,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 59,
+    "row": 6,
+    "nll_raw": 4235.972014841645,
+    "tokens_raw": 1019,
+    "nll_publisher": 4228.453205927355,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 60,
+    "row": 7,
+    "nll_raw": 4521.95235982514,
+    "tokens_raw": 1017,
+    "nll_publisher": 4541.250055538025,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 61,
+    "row": 0,
+    "nll_raw": 4980.348201379136,
+    "tokens_raw": 1017,
+    "nll_publisher": 4965.16155519629,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 61,
+    "row": 2,
+    "nll_raw": 3799.882462225738,
+    "tokens_raw": 1020,
+    "nll_publisher": 3798.2296823698925,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 61,
+    "row": 4,
+    "nll_raw": 3910.1088628059733,
+    "tokens_raw": 1021,
+    "nll_publisher": 3910.222584360432,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 61,
+    "row": 6,
+    "nll_raw": 4452.84238241057,
+    "tokens_raw": 1021,
+    "nll_publisher": 4448.470656151621,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 61,
+    "row": 7,
+    "nll_raw": 4268.91326854055,
+    "tokens_raw": 1017,
+    "nll_publisher": 4260.208796844724,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 62,
+    "row": 2,
+    "nll_raw": 4094.419909472901,
+    "tokens_raw": 1020,
+    "nll_publisher": 4089.059422567192,
+    "tokens_publisher": 1020
+   }
+  ]
+ },
+ "fp64-nucleus": {
+  "samples": 500,
+  "differing": 84,
+  "gen_ppl_raw_decode": 42.27802293353674,
+  "gen_ppl_publisher_decode": 42.2847406745352,
+  "relative_effect": 0.0001588943979007329,
+  "per_sample": [
+   {
+    "chunk": 0,
+    "row": 0,
+    "nll_raw": 3835.8630440640263,
+    "tokens_raw": 1018,
+    "nll_publisher": 3847.7087479228794,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 0,
+    "row": 3,
+    "nll_raw": 3713.774512289492,
+    "tokens_raw": 1020,
+    "nll_publisher": 3712.6855499646554,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 0,
+    "row": 5,
+    "nll_raw": 3770.8055197899885,
+    "tokens_raw": 1023,
+    "nll_publisher": 3762.9928622245643,
+    "tokens_publisher": 1023
+   },
+   {
+    "chunk": 1,
+    "row": 0,
+    "nll_raw": 3832.130561124941,
+    "tokens_raw": 1022,
+    "nll_publisher": 3843.4783564242825,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 2,
+    "row": 7,
+    "nll_raw": 3687.8175523696555,
+    "tokens_raw": 1018,
+    "nll_publisher": 3680.6547303213883,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 3,
+    "row": 0,
+    "nll_raw": 3928.4689507566145,
+    "tokens_raw": 1021,
+    "nll_publisher": 3946.047850842624,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 3,
+    "row": 1,
+    "nll_raw": 4047.7969203270986,
+    "tokens_raw": 1018,
+    "nll_publisher": 4043.1502245672236,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 3,
+    "row": 5,
+    "nll_raw": 5101.210022620042,
+    "tokens_raw": 1010,
+    "nll_publisher": 5083.777254440298,
+    "tokens_publisher": 1006
+   },
+   {
+    "chunk": 4,
+    "row": 1,
+    "nll_raw": 3882.7891726158487,
+    "tokens_raw": 1018,
+    "nll_publisher": 3880.8748735051486,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 6,
+    "row": 5,
+    "nll_raw": 3968.036990808934,
+    "tokens_raw": 1021,
+    "nll_publisher": 3965.303136496237,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 7,
+    "row": 2,
+    "nll_raw": 3664.0679913706263,
+    "tokens_raw": 1018,
+    "nll_publisher": 3663.512116157872,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 8,
+    "row": 5,
+    "nll_raw": 4168.203217260474,
+    "tokens_raw": 1019,
+    "nll_publisher": 4162.2967012298395,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 8,
+    "row": 6,
+    "nll_raw": 4053.676799074754,
+    "tokens_raw": 1020,
+    "nll_publisher": 4049.927937448505,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 10,
+    "row": 1,
+    "nll_raw": 3883.9776906342595,
+    "tokens_raw": 1020,
+    "nll_publisher": 3882.9105516717536,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 11,
+    "row": 4,
+    "nll_raw": 4159.59346613138,
+    "tokens_raw": 1020,
+    "nll_publisher": 4162.502852903359,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 11,
+    "row": 5,
+    "nll_raw": 3791.9255882127036,
+    "tokens_raw": 1020,
+    "nll_publisher": 3787.677302849741,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 12,
+    "row": 2,
+    "nll_raw": 4192.282678543503,
+    "tokens_raw": 1021,
+    "nll_publisher": 4190.295890571419,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 12,
+    "row": 4,
+    "nll_raw": 4077.2420303936087,
+    "tokens_raw": 1019,
+    "nll_publisher": 4072.336232354668,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 12,
+    "row": 7,
+    "nll_raw": 3812.562275316268,
+    "tokens_raw": 1019,
+    "nll_publisher": 3820.6008126057495,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 13,
+    "row": 2,
+    "nll_raw": 3886.139791147645,
+    "tokens_raw": 1011,
+    "nll_publisher": 3886.160259849712,
+    "tokens_publisher": 1011
+   },
+   {
+    "chunk": 13,
+    "row": 4,
+    "nll_raw": 3996.4042769012594,
+    "tokens_raw": 1014,
+    "nll_publisher": 3996.116227928738,
+    "tokens_publisher": 1013
+   },
+   {
+    "chunk": 14,
+    "row": 2,
+    "nll_raw": 3890.3470373264036,
+    "tokens_raw": 1017,
+    "nll_publisher": 3884.033732980655,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 14,
+    "row": 3,
+    "nll_raw": 3756.9434001610643,
+    "tokens_raw": 1021,
+    "nll_publisher": 3755.548609833815,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 14,
+    "row": 7,
+    "nll_raw": 3655.4494535386,
+    "tokens_raw": 1017,
+    "nll_publisher": 3655.6534258558895,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 15,
+    "row": 1,
+    "nll_raw": 3845.6706344981285,
+    "tokens_raw": 1022,
+    "nll_publisher": 3842.753724925271,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 15,
+    "row": 2,
+    "nll_raw": 3817.9904906301454,
+    "tokens_raw": 1021,
+    "nll_publisher": 3812.7017757581925,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 16,
+    "row": 3,
+    "nll_raw": 3848.8075477582897,
+    "tokens_raw": 1020,
+    "nll_publisher": 3842.766327270565,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 17,
+    "row": 1,
+    "nll_raw": 3889.672424806631,
+    "tokens_raw": 1019,
+    "nll_publisher": 3889.3410617264963,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 20,
+    "row": 4,
+    "nll_raw": 3517.0502915893576,
+    "tokens_raw": 1016,
+    "nll_publisher": 3507.8584522834844,
+    "tokens_publisher": 1016
+   },
+   {
+    "chunk": 20,
+    "row": 5,
+    "nll_raw": 3701.4393348402846,
+    "tokens_raw": 1020,
+    "nll_publisher": 3696.0929964870265,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 21,
+    "row": 2,
+    "nll_raw": 3873.2037086669006,
+    "tokens_raw": 1022,
+    "nll_publisher": 3884.1572208191938,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 21,
+    "row": 7,
+    "nll_raw": 3136.9039194603865,
+    "tokens_raw": 1022,
+    "nll_publisher": 3137.9459876487163,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 23,
+    "row": 4,
+    "nll_raw": 3760.7386013745054,
+    "tokens_raw": 1020,
+    "nll_publisher": 3753.8400106365625,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 23,
+    "row": 6,
+    "nll_raw": 3733.072182253789,
+    "tokens_raw": 1020,
+    "nll_publisher": 3736.9841925550572,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 24,
+    "row": 4,
+    "nll_raw": 3925.750551913763,
+    "tokens_raw": 1021,
+    "nll_publisher": 3914.5135719394602,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 24,
+    "row": 7,
+    "nll_raw": 3621.8902929044198,
+    "tokens_raw": 1021,
+    "nll_publisher": 3615.058016464951,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 25,
+    "row": 5,
+    "nll_raw": 4042.9554421240027,
+    "tokens_raw": 1020,
+    "nll_publisher": 4033.3734870055414,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 27,
+    "row": 1,
+    "nll_raw": 3969.706046399704,
+    "tokens_raw": 1019,
+    "nll_publisher": 3964.308036141316,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 28,
+    "row": 0,
+    "nll_raw": 3844.276738733315,
+    "tokens_raw": 1021,
+    "nll_publisher": 3853.7468540332775,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 29,
+    "row": 3,
+    "nll_raw": 3623.281310862236,
+    "tokens_raw": 1019,
+    "nll_publisher": 3618.4461428723152,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 30,
+    "row": 1,
+    "nll_raw": 3665.2094853604067,
+    "tokens_raw": 1018,
+    "nll_publisher": 3657.069270771579,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 30,
+    "row": 4,
+    "nll_raw": 4142.095916800288,
+    "tokens_raw": 1019,
+    "nll_publisher": 4147.57089903469,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 30,
+    "row": 7,
+    "nll_raw": 3670.279202856418,
+    "tokens_raw": 1020,
+    "nll_publisher": 3666.7465015168273,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 31,
+    "row": 4,
+    "nll_raw": 3876.908927465207,
+    "tokens_raw": 1020,
+    "nll_publisher": 3874.770554282295,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 31,
+    "row": 6,
+    "nll_raw": 3758.5887679641983,
+    "tokens_raw": 1021,
+    "nll_publisher": 3759.0724788503708,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 33,
+    "row": 0,
+    "nll_raw": 3972.7897000218063,
+    "tokens_raw": 1018,
+    "nll_publisher": 3970.119224106499,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 33,
+    "row": 2,
+    "nll_raw": 4090.6460777481916,
+    "tokens_raw": 1018,
+    "nll_publisher": 4085.857456953707,
+    "tokens_publisher": 1017
+   },
+   {
+    "chunk": 33,
+    "row": 6,
+    "nll_raw": 3916.831477292435,
+    "tokens_raw": 1020,
+    "nll_publisher": 3921.7514758877223,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 37,
+    "row": 0,
+    "nll_raw": 4006.9128998828164,
+    "tokens_raw": 1018,
+    "nll_publisher": 4004.8863419509034,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 37,
+    "row": 4,
+    "nll_raw": 4510.738224164948,
+    "tokens_raw": 1013,
+    "nll_publisher": 4495.058245373727,
+    "tokens_publisher": 1012
+   },
+   {
+    "chunk": 37,
+    "row": 5,
+    "nll_raw": 4214.667943898763,
+    "tokens_raw": 1021,
+    "nll_publisher": 4215.935724356474,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 38,
+    "row": 3,
+    "nll_raw": 3792.0060457129366,
+    "tokens_raw": 1022,
+    "nll_publisher": 3792.5526968328268,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 39,
+    "row": 5,
+    "nll_raw": 3799.765658326811,
+    "tokens_raw": 1022,
+    "nll_publisher": 3806.068097256153,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 40,
+    "row": 4,
+    "nll_raw": 3745.6866344676455,
+    "tokens_raw": 1019,
+    "nll_publisher": 3741.10359145487,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 40,
+    "row": 5,
+    "nll_raw": 4158.680496047535,
+    "tokens_raw": 1011,
+    "nll_publisher": 4155.189681580538,
+    "tokens_publisher": 1011
+   },
+   {
+    "chunk": 40,
+    "row": 6,
+    "nll_raw": 4130.344140937152,
+    "tokens_raw": 1020,
+    "nll_publisher": 4128.384096236776,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 41,
+    "row": 4,
+    "nll_raw": 3603.778676414251,
+    "tokens_raw": 1018,
+    "nll_publisher": 3598.6226482128695,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 41,
+    "row": 6,
+    "nll_raw": 3918.477353802591,
+    "tokens_raw": 1017,
+    "nll_publisher": 3920.1068898786907,
+    "tokens_publisher": 1014
+   },
+   {
+    "chunk": 43,
+    "row": 4,
+    "nll_raw": 4023.799416407259,
+    "tokens_raw": 1020,
+    "nll_publisher": 4018.2493680291227,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 44,
+    "row": 3,
+    "nll_raw": 4109.818304975677,
+    "tokens_raw": 1016,
+    "nll_publisher": 4110.227586070221,
+    "tokens_publisher": 1015
+   },
+   {
+    "chunk": 45,
+    "row": 5,
+    "nll_raw": 4367.055635018791,
+    "tokens_raw": 1020,
+    "nll_publisher": 4381.054643944546,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 46,
+    "row": 0,
+    "nll_raw": 3601.8152009140176,
+    "tokens_raw": 1021,
+    "nll_publisher": 3602.3728139478335,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 48,
+    "row": 0,
+    "nll_raw": 3815.8554008860883,
+    "tokens_raw": 1014,
+    "nll_publisher": 3801.2684676738936,
+    "tokens_publisher": 1008
+   },
+   {
+    "chunk": 49,
+    "row": 4,
+    "nll_raw": 2992.624868819781,
+    "tokens_raw": 1022,
+    "nll_publisher": 3001.4653985917466,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 50,
+    "row": 1,
+    "nll_raw": 3658.1601026860662,
+    "tokens_raw": 1021,
+    "nll_publisher": 3689.4170768777403,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 50,
+    "row": 2,
+    "nll_raw": 3906.328041000117,
+    "tokens_raw": 1019,
+    "nll_publisher": 3924.2375166177953,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 51,
+    "row": 0,
+    "nll_raw": 3810.8871717301663,
+    "tokens_raw": 1021,
+    "nll_publisher": 3811.451692651961,
+    "tokens_publisher": 1020
+   },
+   {
+    "chunk": 52,
+    "row": 2,
+    "nll_raw": 4030.600941574521,
+    "tokens_raw": 1019,
+    "nll_publisher": 4024.8072607593494,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 53,
+    "row": 2,
+    "nll_raw": 3884.00045402494,
+    "tokens_raw": 1021,
+    "nll_publisher": 3896.2426994639627,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 54,
+    "row": 0,
+    "nll_raw": 3815.8494203227456,
+    "tokens_raw": 1019,
+    "nll_publisher": 3808.8949172881257,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 54,
+    "row": 2,
+    "nll_raw": 3950.3687947723083,
+    "tokens_raw": 1021,
+    "nll_publisher": 3945.061351473443,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 55,
+    "row": 2,
+    "nll_raw": 4190.465029913925,
+    "tokens_raw": 1021,
+    "nll_publisher": 4189.763524167654,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 55,
+    "row": 3,
+    "nll_raw": 3851.951162049445,
+    "tokens_raw": 1019,
+    "nll_publisher": 3851.784866679751,
+    "tokens_publisher": 1019
+   },
+   {
+    "chunk": 55,
+    "row": 6,
+    "nll_raw": 3581.947348740927,
+    "tokens_raw": 1021,
+    "nll_publisher": 3584.38997534207,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 56,
+    "row": 0,
+    "nll_raw": 4314.620299613918,
+    "tokens_raw": 1018,
+    "nll_publisher": 4304.063544071032,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 56,
+    "row": 5,
+    "nll_raw": 3729.7106815424922,
+    "tokens_raw": 1021,
+    "nll_publisher": 3719.055585047012,
+    "tokens_publisher": 1018
+   },
+   {
+    "chunk": 57,
+    "row": 1,
+    "nll_raw": 3936.468797737747,
+    "tokens_raw": 1016,
+    "nll_publisher": 3939.9966948501824,
+    "tokens_publisher": 1015
+   },
+   {
+    "chunk": 57,
+    "row": 2,
+    "nll_raw": 4391.667766792016,
+    "tokens_raw": 1013,
+    "nll_publisher": 4395.602012036557,
+    "tokens_publisher": 1013
+   },
+   {
+    "chunk": 59,
+    "row": 6,
+    "nll_raw": 4035.8261906136613,
+    "tokens_raw": 1021,
+    "nll_publisher": 4032.4896633366225,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 60,
+    "row": 6,
+    "nll_raw": 3513.429229055335,
+    "tokens_raw": 1021,
+    "nll_publisher": 3511.9192049792546,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 61,
+    "row": 0,
+    "nll_raw": 4166.778590500384,
+    "tokens_raw": 1015,
+    "nll_publisher": 4160.01779612845,
+    "tokens_publisher": 1015
+   },
+   {
+    "chunk": 61,
+    "row": 2,
+    "nll_raw": 3824.7942866720186,
+    "tokens_raw": 1022,
+    "nll_publisher": 3824.792267040204,
+    "tokens_publisher": 1022
+   },
+   {
+    "chunk": 61,
+    "row": 4,
+    "nll_raw": 3605.2837104913633,
+    "tokens_raw": 1021,
+    "nll_publisher": 3606.5746286413632,
+    "tokens_publisher": 1021
+   },
+   {
+    "chunk": 61,
+    "row": 6,
+    "nll_raw": 3912.52437766004,
+    "tokens_raw": 1021,
+    "nll_publisher": 3910.754870810466,
+    "tokens_publisher": 1021
+   }
+  ]
+ }
+}
