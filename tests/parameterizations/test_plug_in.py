@@ -868,7 +868,11 @@ def test_the_discrete_time_bound_is_the_kl_of_udlm_eq14_and_eq15() -> None:
     )
     handle.remove()
     times = bound.times
-    assert len(seen) == 4 and len(times) == 5  # three steps and the last one
+    # The chain's times and the calls, fixed independently of the estimator:
+    # one call per step, at each grid time but the last, in order.
+    assert times == (1.0, 0.75, 0.5, 0.25, 0.0)
+    called = [state.t.tolist() for _, state in seen]
+    assert called == [[1.0] * 3, [0.75] * 3, [0.5] * 3, [0.25] * 3]
 
     one = torch.ones(1, dtype=F64)
     alpha_1 = float(process.schedule.alpha(one)[0])
