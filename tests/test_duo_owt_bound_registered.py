@@ -1,7 +1,8 @@
 """The committed registration of the Duo OpenWebText bound comparison: it is
 the one recomputed from the committed pilot record and config.json, and the
 benchmarks page states the configuration's constants and the registered
-values. CPU only, no git."""
+values. CPU only; the one test that reads the registration commit skips
+without git or without that commit."""
 
 import hashlib
 import importlib.util
@@ -191,9 +192,25 @@ def test_the_cross_check_summaries_are_those_of_its_values() -> None:
             assert entry[side]["mean"] == pytest.approx(mean, rel=1e-12)
             assert entry[side]["standard_error"] == pytest.approx(error, rel=1e-12)
         assert entry["dlmkit"]["count"] == 64
+        difference = entry["dlmkit"]["mean"] - entry["publisher"]["mean"]
+        error = math.hypot(
+            entry["dlmkit"]["standard_error"], entry["publisher"]["standard_error"]
+        )
+        assert entry["difference"] == pytest.approx(difference, rel=1e-12)
+        assert entry["z"] == pytest.approx(difference / error, rel=1e-12)
     assert record["fixed_batch"]["publisher"]["count"] == 256
     assert record["shuffled_batch"]["publisher"]["count"] == 1024
     assert record["environment"]["publisher_revision"].startswith("9604c0b")
+
+
+def test_the_cross_check_names_the_files_it_used() -> None:
+    record = _cross_check()
+    config = json.loads((EXPERIMENT / "config.json").read_text())
+    assert record["checkpoint_sha256"] == config["checkpoint"]["model_sha256"]
+    assert record["rows_sha256"] == config["data"]["rows_sha256"]
+    blobs = record["environment"]["publisher_files"]
+    assert sorted(blobs) == ["algo.py", "trainer_base.py"]
+    assert all(len(blob) == 40 for blob in blobs.values())
 
 
 def _largest_relative_difference(record: dict[str, Any]) -> float:

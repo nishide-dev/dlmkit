@@ -7,12 +7,18 @@ copied: the methods it needs (``LogLinear``, ``TrainerBase._loss`` and
 ``forward``, ``Diffusion._process_model_input``, ``_process_sigma``,
 ``_sample_t``, ``_sigma_from_alphat`` and ``nll``, ``UniformState.q_xt``,
 ``DUO_BASE._process_model_output`` and ``nll_per_token``) are compiled from
-the clone's own source files and called on a stub object. They need only
+``trainer_base.py`` and ``algo.py`` as stored in the pinned revision's git
+tree (read with ``git show``, so edits in the clone's working copy are not
+used; the record keeps their blob ids) and called on a stub object. They need only
 torch, so this script runs in this repository's environment. The network of
 both sides is DLMKit's converted ``duo`` network in float32 (its agreement
 with the publisher's network is ``network/``).
 
-Parts, each recorded with its inputs, seeds and repetitions:
+The record also keeps the SHA-256 of the checkpoint file, and that of all
+the rows and of the first 18 rows (the ones used) as int32 bytes, the form
+in which ``experiments/duo_owt_bound/config.json`` names the rows.
+
+Parts, each recorded with its settings, seeds and repetitions:
 
 - ``time_input``: DLMKit's prediction against the network called directly
   with the publisher's time input ``-log(1 - 0.999 t)`` (2 rows of 64 tokens).
@@ -81,8 +87,34 @@ class Loss:
     num_tokens: Any
 
 
-def _node(code: Path, file: str, cls: str, name: str | None) -> ast.stmt:
-    for node in ast.parse((code / file).read_text()).body:
+FILES = ("trainer_base.py", "algo.py")
+
+
+def _git(code: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(code), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def _sources(code: Path) -> dict[str, dict[str, str]]:
+    """The publisher's files as stored in the pinned revision's tree, not as
+    found in the working copy, with their git blob ids."""
+    return {
+        file: {
+            "blob": _git(code, "rev-parse", f"{REVISION}:{file}").strip(),
+            "text": _git(code, "show", f"{REVISION}:{file}"),
+        }
+        for file in FILES
+    }
+
+
+def _node(
+    sources: dict[str, dict[str, str]], file: str, cls: str, name: str | None
+) -> ast.stmt:
+    for node in ast.parse(sources[file]["text"]).body:
         if isinstance(node, ast.ClassDef) and node.name == cls:
             if name is None:
                 return node
@@ -92,7 +124,9 @@ def _node(code: Path, file: str, cls: str, name: str | None) -> ast.stmt:
     raise KeyError(f"{file}: {cls}.{name}")
 
 
-def _compile(code: Path, file: str, cls: str, name: str | None) -> Any:
+def _compile(
+    sources: dict[str, dict[str, str]], file: str, cls: str, name: str | None
+) -> Any:
     """A class or a method of the publisher's file, compiled from its source."""
     namespace: dict[str, Any] = {
         "torch": torch,
@@ -100,13 +134,13 @@ def _compile(code: Path, file: str, cls: str, name: str | None) -> Any:
         "utils": SimpleNamespace(print_nans=lambda tensor, name: None),
         "Loss": Loss,
     }
-    node = _node(code, file, cls, name)
+    node = _node(sources, file, cls, name)
     module = ast.Module(body=[node], type_ignores=[])
     exec(compile(module, f"{file}:{cls}.{name or ''}", "exec"), namespace)
     return namespace[name or cls]
 
 
-def _publisher(code: Path, network: Any) -> Any:
+def _publisher(sources: dict[str, dict[str, str]], network: Any) -> Any:
     """A stub carrying the publisher's evaluation settings (``duo_base``:
     antithetic draws, ``sampling_eps = 1e-3``, ``T = 0``, ``ignore_bos``
     off, time conditioning on) and its methods."""
@@ -126,7 +160,7 @@ def _publisher(code: Path, network: Any) -> Any:
         "Publisher",
         (),
         {
-            name: _compile(code, file, cls, name)
+            name: _compile(sources, file, cls, name)
             for name, (file, cls) in methods.items()
         },
     )
@@ -140,7 +174,7 @@ def _publisher(code: Path, network: Any) -> Any:
         "T": 0,
         "loss_type": "elbo",
         "device": torch.device("cpu"),
-        "noise": _compile(code, "trainer_base.py", "LogLinear", None)(),
+        "noise": _compile(sources, "trainer_base.py", "LogLinear", None)(),
         "backbone": lambda xt, sigma: network(input_ids=xt, timestep=sigma).logits,
     }
     for key, value in settings.items():
@@ -155,19 +189,26 @@ def _mean_and_error(values: list[float]) -> dict[str, Any]:
     return {"mean": mean, "standard_error": sd / math.sqrt(n), "count": n}
 
 
-def _environment(code: Path) -> dict[str, Any]:
-    head = subprocess.run(
-        ["git", "-C", str(code), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+def _environment(code: Path, sources: dict[str, dict[str, str]]) -> dict[str, Any]:
+    head = _git(code, "rev-parse", "HEAD").strip()
     if head != REVISION:
         raise ValueError(f"the publisher's clone is at {head}, not {REVISION}")
     versions = {"python": platform.python_version()}
     for name in ("dlmkit", "torch"):
         versions[name] = importlib.metadata.version(name)
-    return {"publisher_revision": head, "versions": versions}
+    return {
+        "publisher_revision": head,
+        "publisher_files": {file: entry["blob"] for file, entry in sources.items()},
+        "versions": versions,
+    }
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def time_input(model: Any, rows: torch.Tensor) -> dict[str, Any]:
@@ -383,13 +424,18 @@ def spread(model: Any, rows: torch.Tensor) -> dict[str, Any]:
 def main() -> None:
     weights, rows_path, out = (Path(a) for a in sys.argv[1:4])
     code = Path(os.environ["DUO_CODE"])
-    environment = _environment(code)
+    sources = _sources(code)
+    environment = _environment(code, sources)
     rows = torch.load(rows_path).long()
     model = convert_checkpoint("duo", weights).eval()
-    stub = _publisher(code, model.network)
+    stub = _publisher(sources, model.network)
     fixed, shuffled = batch_comparison(model, rows, stub)
     record = {
         "environment": environment,
+        "checkpoint_sha256": _file_sha256(weights),
+        "rows_sha256": hashlib.sha256(
+            rows.to(torch.int32).numpy().tobytes()
+        ).hexdigest(),
         "rows_head_sha256": hashlib.sha256(
             rows[:18].to(torch.int32).numpy().tobytes()
         ).hexdigest(),
