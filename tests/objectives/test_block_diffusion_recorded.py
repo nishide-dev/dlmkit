@@ -122,7 +122,11 @@ def objective_record(
         # fraction in the range; the refusal is part of the record.
         return {"raises": str(error), "generator": _digest(generator.get_state())}
     output.loss.backward()
-    gradient = torch.cat([p.grad.reshape(-1) for p in model.parameters()])
+    gradients = []
+    for parameter in model.parameters():
+        assert parameter.grad is not None
+        gradients.append(parameter.grad.reshape(-1))
+    gradient = torch.cat(gradients)
     return {
         "loss": float(output.loss.detach()).hex(),
         "metrics": {k: float(v).hex() for k, v in sorted(output.metrics.items())},
