@@ -1,12 +1,15 @@
 """The committed records of the registered ReMDM comparison and of the
 descriptive MAUVE measurement of its runs.
 
-The comparison: the chunk records are those of every registered chunk of one
-invocation, and the committed judgement is the one recomputed from the
-committed chunk records and registration. The tokens files are not
-committed (each chunk record names their SHA-256), so the recomputation
-leaves out the check of the tokens against those hashes, which the
-judgement made when it was written.
+The comparison: the committed registration is the one recomputed from the
+committed pilot record and config.json (and an altered pilot record or
+configuration gives another one, or is refused); the chunk records are those
+of every registered chunk of one invocation; and the committed judgement is
+the one recomputed from the committed chunk records and registration. The
+tokens files are not committed (each chunk record names their SHA-256), so
+the recomputation leaves out every check of them: that each exists, its
+number of rows, the length of each row, the type and range of the ids and
+the SHA-256. The judgement made those checks when it was written.
 
 The MAUVE measurement: its sample records name this judgement, these chunks
 and the pinned registration; the report holds the committed records of its
@@ -71,6 +74,91 @@ def chunks() -> dict[str, dict[int, Any]]:
     }
 
 
+def _recomputed_registration(
+    rule: ModuleType, pilot_content: bytes, config_content: bytes
+) -> dict[str, Any]:
+    """The registration as the guard of ``run`` and ``judge`` recomputes it:
+    from the pilot record and config.json and their SHA-256."""
+    return rule.build_registration(
+        json.loads(pilot_content),
+        json.loads(config_content),
+        config_sha256=hashlib.sha256(config_content).hexdigest(),
+        pilot_sha256=hashlib.sha256(pilot_content).hexdigest(),
+    )
+
+
+def test_the_registration_is_recomputed_from_the_committed_pilot_and_config(
+    rule: ModuleType,
+    registration: tuple[dict[str, Any], str],
+    chunks: dict[str, dict[int, Any]],
+) -> None:
+    registered, _ = registration
+    pilot_content = (REGISTERED / "pilot.json").read_bytes()
+    config_content = (REMDM / "config.json").read_bytes()
+    recomputed = _recomputed_registration(rule, pilot_content, config_content)
+    assert recomputed == registered
+    # The code digest is the pilot's, and every chunk was drawn under it.
+    digest = json.loads(pilot_content)["code_digest"]
+    assert registered["code_digest"] == digest
+    assert {
+        record["code_digest"] for run in RUNS for record in chunks[run].values()
+    } == {digest}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "a pilot value",
+        "a pilot seed",
+        "the pilot's code digest",
+        "a configured target",
+    ],
+)
+def test_an_altered_pilot_or_config_gives_another_registration(
+    rule: ModuleType, registration: tuple[dict[str, Any], str], change: str | None
+) -> None:
+    """The content alone, with the committed digests of the pilot record and
+    config.json held fixed, so that only the altered data can differ; the
+    unaltered content (``None``) gives the committed registration."""
+    registered, _ = registration
+    pilot = _json(REGISTERED / "pilot.json")
+    config = _json(REMDM / "config.json")
+    if change == "a pilot value":
+        pilot["runs"]["remdm"]["values"]["nll_sum"][0] += 1.0
+    elif change == "a pilot seed":
+        pilot["runs"]["mdlm"]["seed"] += 1
+    elif change == "the pilot's code digest":
+        pilot["code_digest"] = "0" * 64
+    elif change == "a configured target":
+        config["targets"]["mdlm"]["gen_ppl"] = 43.5
+    try:
+        recomputed = rule.build_registration(
+            pilot,
+            config,
+            config_sha256=registered["config_sha256"],
+            pilot_sha256=registered["pilot_sha256"],
+        )
+    except ValueError:
+        assert change == "a pilot seed"  # the rule refuses another seed
+        return
+    assert (recomputed == registered) is (change is None)
+
+
+def test_the_registration_binds_the_digests_of_the_pilot_and_config(
+    rule: ModuleType, registration: tuple[dict[str, Any], str]
+) -> None:
+    registered, _ = registration
+    pilot_content = (REGISTERED / "pilot.json").read_bytes()
+    config_content = (REMDM / "config.json").read_bytes()
+    for pilot_bytes, config_bytes in [
+        (pilot_content + b"\n", config_content),
+        (pilot_content, config_content + b"\n"),
+    ]:
+        recomputed = _recomputed_registration(rule, pilot_bytes, config_bytes)
+        assert recomputed != registered
+
+
 def test_the_committed_files_are_the_records_of_one_invocation(
     registration: tuple[dict[str, Any], str],
 ) -> None:
@@ -99,8 +187,8 @@ def test_the_committed_judgement_is_recomputed_from_the_committed_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registered, digest = registration
-    # The tokens files are not committed: their check against each record's
-    # SHA-256 is the one part of the judgement left out here.
+    # The tokens files are not committed: every check of them (existence,
+    # rows, row length, id type and range, SHA-256) is left out here.
     monkeypatch.setattr(rule, "tokens_mismatches", lambda *args: [])
     # No failure records and no notes: the one invocation completed both
     # runs and left no temporary or unreadable file.
