@@ -29,7 +29,23 @@ GPU = RESULTS / "gpu"
 JUDGEMENT = ROOT / "experiments" / "remdm" / "registered" / "results" / "judgement.json"
 BENCHMARKS = ROOT / "docs" / "concepts" / "evaluation" / "benchmarks.md"
 UDLM_DUO = ROOT / "docs" / "models" / "udlm-and-duo.md"
-VARIANTS = ("published", "fp64-nucleus")
+VARIANTS = (
+    "published",
+    "fp64-nucleus",
+    "fp64-nucleus-inclusive",
+    "fp64-nucleus-fp32-network",
+)
+# The variant the others are paired against (same seeds, same uniforms).
+BASELINE = "fp64-nucleus"
+# The variants the publisher's own scoring was run on.
+PUBLISHER_SCORED = ("published", "fp64-nucleus")
+# The labels of the variants in the follow-up table.
+LABELS = {
+    "published": "Publisher's code, as published",
+    "fp64-nucleus": "Publisher's code, nucleus in float64",
+    "fp64-nucleus-inclusive": "Same, with DLMKit's nucleus rule",
+    "fp64-nucleus-fp32-network": "Same, with the network in float32",
+}
 # Per row of ReMDM's Table 1: the directory of its per-sample records, its
 # summary, the publisher's scoring of it and its label in the documents.
 ROWS = {
@@ -79,6 +95,8 @@ def test_the_summary_is_recomputed_from_the_per_sample_records(row: str) -> None
     committed = _json(GPU / ROWS[row][1])
     recomputed = _summary_module().summarise(_per_sample(row))
     assert set(recomputed) == {*VARIANTS, "paired"}
+    assert recomputed["paired"]["baseline"] == BASELINE
+    assert set(recomputed["paired"]) == {"baseline", *VARIANTS} - {BASELINE}
     for key, value in recomputed.items():
         assert committed[key] == value, key
 
@@ -99,7 +117,8 @@ def test_the_per_sample_records_cover_the_hashed_token_records(row: str) -> None
 def test_the_publishers_scoring_agrees_with_the_records(row: str) -> None:
     ours = _json(GPU / ROWS[row][1])
     theirs = _json(GPU / ROWS[row][2])
-    for variant in VARIANTS:
+    assert set(PUBLISHER_SCORED) <= set(theirs)
+    for variant in PUBLISHER_SCORED:
         assert theirs[variant]["samples"] == ours[variant]["samples"]
         # The publisher's decoding and scorer differ from the registered
         # scoring by a few hundredths of a percent.
@@ -117,7 +136,7 @@ def test_the_decoding_effect_is_recomputed_from_its_per_sample_values() -> None:
     effect = _json(RESULTS / "scoring" / "decode_effect_g3.json")
     per_sample = _per_sample("mdlm")
     summary = _json(GPU / ROWS["mdlm"][1])
-    for variant in VARIANTS:
+    for variant in PUBLISHER_SCORED:
         entry = effect[variant]
         values = per_sample[variant]
         nll = sum(x for v in values.values() for x in v["nll_sum"])
@@ -157,27 +176,23 @@ def test_the_follow_up_table_holds_the_records_values() -> None:
     for row, (_, score, _, label) in ROWS.items():
         summary = _json(GPU / score)
         registered = judgement[row]["metrics"]
-        published, fp64 = summary["published"], summary["fp64-nucleus"]
         expected |= {
             (label, "Published (Table 1)"): (
                 f"{summary['targets']['gen_ppl']}",
                 f"{summary['targets']['entropy']}",
                 "5,000",
             ),
-            (label, "Publisher's code, as published"): (
-                f"{published['gen_ppl']:.2f}",
-                f"{published['relative_se']:.1%}",
-                f"{published['entropy']['mean']:.3f}",
-                f"{published['entropy']['se']:.3f}",
-                f"{published['samples']:,}",
-            ),
-            (label, "Publisher's code, nucleus in float64"): (
-                f"{fp64['gen_ppl']:.2f}",
-                f"{fp64['relative_se']:.1%}",
-                f"{fp64['entropy']['mean']:.3f}",
-                f"{fp64['entropy']['se']:.3f}",
-                f"{fp64['samples']:,}",
-            ),
+        }
+        for variant, name in LABELS.items():
+            values = summary[variant]
+            expected[label, name] = (
+                f"{values['gen_ppl']:.2f}",
+                f"{values['relative_se']:.1%}",
+                f"{values['entropy']['mean']:.3f}",
+                f"{values['entropy']['se']:.3f}",
+                f"{values['samples']:,}",
+            )
+        expected |= {
             (label, "DLMKit, registered run"): (
                 f"{registered['gen_ppl']['value']:.2f}",
                 f"{registered['gen_ppl']['relative_standard_error']:.1%}",
@@ -192,6 +207,21 @@ def test_the_follow_up_table_holds_the_records_values() -> None:
         for key, cells in table.items()
     }
     assert shown == expected
+
+
+def test_the_follow_up_quotes_the_paired_comparisons() -> None:
+    section = _section(BENCHMARKS, FOLLOW_UP)
+    for _, score, _, label in ROWS.values():
+        paired = _json(GPU / score)["paired"]
+        for variant in set(VARIANTS) - {BASELINE}:
+            comparison = paired[variant]
+            difference = comparison["entropy_difference"]
+            for figure in (
+                f"{comparison['gen_ppl_ratio']:.3f}",
+                f"({comparison['log_ratio_se']:.3f})",
+                f"{difference['mean']:+.3f} ± {difference['se']:.3f}",
+            ):
+                assert figure in section, (label, variant, figure)
 
 
 def _sci(value: float) -> str:

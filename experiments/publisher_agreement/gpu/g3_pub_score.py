@@ -11,7 +11,8 @@ publisher's per-sample entropies recorded by g3_sample.py.
 
 Environment: the publishers' CUDA environment (README), with gpt2 and
 gpt2-large in the Hugging Face cache (offline). GPU memory: about 5 GB.
-Writes its result in outputs/publisher_agreement/gpu/ (git-ignored).
+Variants without samples are left out. Writes its result in
+outputs/publisher_agreement/gpu/ (git-ignored).
 
 Usage: python g3_pub_score.py [--row mdlm|remdm] [--out DIR]
 (writes g3_pub_score.json for mdlm, g3_pub_score-remdm.json for remdm)
@@ -27,7 +28,12 @@ import torch
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 OUT = ROOT / "outputs" / "publisher_agreement" / "gpu"
 DEVICE = torch.device("cuda")
-VARIANTS = ("published", "fp64-nucleus")
+VARIANTS = (
+    "published",
+    "fp64-nucleus",
+    "fp64-nucleus-inclusive",
+    "fp64-nucleus-fp32-network",
+)
 ROWS = {
     "mdlm": ("g3-samples", "g3_pub_score.json"),
     "remdm": ("g3-samples-remdm", "g3_pub_score-remdm.json"),

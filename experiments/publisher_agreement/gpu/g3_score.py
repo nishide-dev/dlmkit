@@ -9,9 +9,10 @@ per sample over the generated ids), on the GPU with the run's numerics
 
 Per variant: the corpus Gen PPL, its relative standard error (delta method
 on the ratio of sums over samples), the mean entropy and its standard
-error, and the number of samples. When both variants are present, the
-paired comparison on common chunks (same seeds): the ratio of Gen PPLs with
-a paired standard error, and the entropy difference. Also the published
+error, and the number of samples. Each variant present is paired with
+``fp64-nucleus`` on common chunks (same seeds): the ratio of Gen PPLs with a
+paired standard error, and the entropy difference. Variants without samples
+are left out. Also the published
 targets and DLMKit's registered values for reference.
 
 Environment: this repository's environment (as for experiments/remdm) with the
@@ -43,7 +44,12 @@ from g3_summary import summarise
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 OUT = ROOT / "outputs" / "publisher_agreement" / "gpu"
 DEVICE = torch.device("cuda")
-VARIANTS = ("published", "fp64-nucleus")
+VARIANTS = (
+    "published",
+    "fp64-nucleus",
+    "fp64-nucleus-inclusive",
+    "fp64-nucleus-fp32-network",
+)
 
 
 # Per row: ReMDM Table 1 at T = 128 (MDLM-dagger; ReMDM-dagger max-capped,
@@ -100,7 +106,7 @@ def main() -> None:
     run = load_run_module(pathlib.Path(args.dlmkit_checkout).resolve())
     run._numerics()
     scoring = run.CONFIG["scoring"]
-    scorer = run._scorer(scoring, DEVICE)
+    scorer = None  # loaded at the first chunk without per-sample values
     per_variant: dict = {}
     for variant in VARIANTS:
         directory = OUT / out / variant
@@ -113,6 +119,8 @@ def main() -> None:
             if scored_path.exists():
                 scored = json.loads(scored_path.read_text())
             else:
+                if scorer is None:
+                    scorer = run._scorer(scoring, DEVICE)
                 record = json.loads(path.read_text())
                 tokens = torch.tensor(record["tokens"], dtype=torch.int64)
                 scored = run.score_chunk(scorer, tokens, scoring)

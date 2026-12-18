@@ -35,14 +35,57 @@
   },
   "dropped_tokens": 38
  },
- "paired": {
-  "common_chunks": 63,
+ "fp64-nucleus-inclusive": {
+  "gen_ppl": 33.625179538279916,
+  "relative_se": 0.01206789392285725,
   "samples": 500,
-  "gen_ppl_ratio_published_over_fp64": 1.3722247159600174,
-  "log_ratio_se": 0.014784728932204765,
-  "entropy_difference_published_minus_fp64": {
-   "mean": 0.13090865107327138,
-   "se": 0.007997730562312315
+  "entropy": {
+   "mean": 5.325159007486871,
+   "se": 0.007851794595191648
+  },
+  "dropped_tokens": 29
+ },
+ "fp64-nucleus-fp32-network": {
+  "gen_ppl": 30.933159302281446,
+  "relative_se": 0.011907500249829325,
+  "samples": 500,
+  "entropy": {
+   "mean": 5.297170491359666,
+   "se": 0.007896335621507112
+  },
+  "dropped_tokens": 24
+ },
+ "paired": {
+  "baseline": "fp64-nucleus",
+  "published": {
+   "common_chunks": 63,
+   "samples": 500,
+   "gen_ppl_ratio": 1.3722247159600174,
+   "log_ratio_se": 0.014784728932204765,
+   "entropy_difference": {
+    "mean": 0.13090865107327138,
+    "se": 0.007997730562312315
+   }
+  },
+  "fp64-nucleus-inclusive": {
+   "common_chunks": 63,
+   "samples": 500,
+   "gen_ppl_ratio": 1.0742361468368884,
+   "log_ratio_se": 0.007804915472264491,
+   "entropy_difference": {
+    "mean": 0.02042718620654359,
+    "se": 0.0038827967333141923
+   }
+  },
+  "fp64-nucleus-fp32-network": {
+   "common_chunks": 63,
+   "samples": 500,
+   "gen_ppl_ratio": 0.9882331727194197,
+   "log_ratio_se": 0.01052666990792525,
+   "entropy_difference": {
+    "mean": -0.007561329920670195,
+    "se": 0.00619564841223213
+   }
   }
  }
 }

@@ -44,8 +44,8 @@ Environment variables the scripts read: `REMDM_CODE` (the ReMDM clone; `gpu/`), 
 | `gpu/g1_cumsum.py` | `torch.cumsum` of the sorted bfloat16 probabilities on the GPU, against the CPU emulation, float32 and float64 | Publishers' (GPU) |
 | `gpu/g2_step.py` | One step of the publisher's sampler on the GPU, its own code path recorded, against the publisher's filter in float64 | Publishers' (GPU) |
 | `gpu/g3_sample.py` | 500 samples of a row of ReMDM's Table 1 from the publisher's code, `published` or `fp64-nucleus` (the network's output cast to float64 at the start of `_subs_parameterization`), in resumable chunks of 8. Two further variants separate the residual between `fp64-nucleus` and DLMKit's registered run: `fp64-nucleus-fp32-network` (the network in float32 as well) and `fp64-nucleus-inclusive` (DLMKit's nucleus rule, which also keeps the entry that crosses `nucleus_p`) | Publishers' (GPU) |
-| `gpu/g3_score.py`, `gpu/g3_summary.py` | The samples scored by DLMKit's registered scoring (`experiments/remdm/run.py`), and the summary: Gen PPL with its relative standard error, the mean entropy, and the paired comparison of the two variants | DLMKit (GPU) |
-| `gpu/g3_pub_score.py` | The same samples scored by the publisher's own decoding and `compute_generative_perplexity` | Publishers' (GPU) |
+| `gpu/g3_score.py`, `gpu/g3_summary.py` | The samples scored by DLMKit's registered scoring (`experiments/remdm/run.py`), and the summary: Gen PPL with its relative standard error, the mean entropy, and the paired comparison of each variant with `fp64-nucleus` (scored chunks are reused, so the summary is recomputed without a GPU once every chunk is scored) | DLMKit (GPU) |
+| `gpu/g3_pub_score.py` | The same samples scored by the publisher's own decoding and `compute_generative_perplexity` (run on `published` and `fp64-nucleus` only) | Publishers' (GPU) |
 | `scoring/pub_decode_g3.py`, `scoring/decode_effect_g3.py` | Which samples the publisher's decoding changes, and the effect of that on Gen PPL under DLMKit's scorer | Publishers' (CPU) / DLMKit (CPU) |
 
 The GPU scripts write to `outputs/publisher_agreement/gpu/` (git-ignored). The other scripts take their inputs and outputs as arguments (their docstrings give the usage). The runs recorded here were made from a working copy of these scripts that kept its outputs beside the scripts; the committed scripts differ from it only in where they read and write, in their formatting and lint fixes, and in the clone and the flash-attn file being given by environment variables.
@@ -62,6 +62,8 @@ REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA pytho
 REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g2_step.py
 REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant published --num-samples 500 --seed 1
 REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant fp64-nucleus --num-samples 500 --seed 1
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant fp64-nucleus-inclusive --num-samples 500 --seed 1
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant fp64-nucleus-fp32-network --num-samples 500 --seed 1
 # GPU, this repository's environment, then the publishers'
 uv run python g3_score.py --row mdlm
 REMDM_CODE=<remdm clone> <publishers' CUDA python> g3_pub_score.py --row mdlm
@@ -77,6 +79,6 @@ Every script above was run once, as described; the records are committed in `res
 - `results/chain/`: the trace and the end-to-end distribution of each chain.
 - `results/scoring/`: `pub_score_16.json` (with the 16 decoded texts), `dlmkit_score_16.json`, `decode_effect_g3.json` (with the values of each changed sample). `pub_decode_g3.json`, the decoded texts of all G3 samples (about 5 MB), is not committed; `scoring/pub_decode_g3.py` writes it again from the samples.
 - `results/nucleus/nucleus_bf16.json`.
-- `results/gpu/`: `g1_cumsum.json`, `g2_step.json`, `g3_score.json` and `g3_pub_score.json` (the MDLM† row), `g3_score-remdm.json` and `g3_pub_score-remdm.json` (the ReMDM† row), and in `g3-samples/<variant>/` and `g3-samples-remdm/<variant>/` the per-sample values of each chunk of 8 (`chunk-<k>.dlmkit.json`, as `g3_score.py` wrote them) with the SHA-256 of each chunk's token record (`chunk-records-sha256.json`).
+- `results/gpu/`: `g1_cumsum.json`, `g2_step.json`, `g3_score.json` and `g3_pub_score.json` (the MDLM† row), `g3_score-remdm.json` and `g3_pub_score-remdm.json` (the ReMDM† row), and in `g3-samples/<variant>/` and `g3-samples-remdm/<variant>/` the per-sample values of each chunk of 8 (`chunk-<k>.dlmkit.json`, as `g3_score.py` wrote them) with the SHA-256 of each chunk's token record (`chunk-records-sha256.json`). The two summaries were written last by `g3_score.py` from these per-sample values alone, once all four variants had been scored; the publisher's scoring covers `published` and `fp64-nucleus`.
 
 Not committed, as for the registered run: the token records of the G3 samples (each chunk's token ids and the publisher's per-sample entropies; their SHA-256 are committed), the inputs of `gpu/` (about 2 GB, written again by `gpu/make_inputs.py`), the network inputs and outputs and the chain traces (`.pt` files, written again by the scripts), and the registered tokens files the scoring and nucleus checks read.
