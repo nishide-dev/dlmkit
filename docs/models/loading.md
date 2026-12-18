@@ -27,11 +27,11 @@ There are three entry points for weights:
 
 - `DiffusionLanguageModel.from_pretrained(source, ...)` reads DLMKit's own saved models and any publisher's checkpoint of a ported family, from the Hub or a local directory (the next subsection).
 - `load_published(name, **options)` is a table of known checkpoints at pinned revisions: it looks up the repository and the pinned revision and calls `DiffusionLanguageModel.from_pretrained(repository, revision=<pinned revision>, preset=<the checkpoint's preset>, **options)`.
-- `convert_checkpoint` reads the four published checkpoints that are not in transformers' layout ([Loading published weights that need conversion](#loading-published-weights-that-need-conversion)).
+- `convert_checkpoint` reads the seven published checkpoints that are not in transformers' layout ([Loading published weights that need conversion](#loading-published-weights-that-need-conversion)).
 
 `revision` in the `options` of `load_published` replaces the pinned one (the origin is then verified only if the commit read is still the pinned one of an output-validated checkpoint); `preset` in `options` raises `TypeError` (another method is read with `from_pretrained(repository, preset=...)`). Its names are `"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`, `"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`, `"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"` (the repository names in lower case), the six of Nemotron-Labs-Diffusion (`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`, ["Nemotron-Labs-Diffusion (network only)"](nemotron-labs-diffusion.md)) and the four of BD3-LMs (`"bd3lm-owt-block-size{4,8,16,1024-pretrain}"`, ["BD3-LMs"](bd3lm.md)). The outputs of eleven of them were compared with the publishers' (`KnownCheckpoint.validated`; LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO, Nemotron-Labs-Diffusion 8B Instruct and the four BD3-LM checkpoints, `docs/validation.md`); the others are known and pinned, read with the same ports, but not output-validated.
 
-`load_published` takes no local files: a positional argument after the name, `weights=` or `encoder=` raises `TypeError` naming `from_pretrained(path, preset=...)` and `convert_checkpoint`, and the four names of the checkpoints `convert_checkpoint` reads, given alone, raise `ValueError` naming `convert_checkpoint`.
+`load_published` takes no local files: a positional argument after the name, `weights=` or `encoder=` raises `TypeError` naming `from_pretrained(path, preset=...)` and `convert_checkpoint`, and the seven names of the checkpoints `convert_checkpoint` reads, given alone, raise `ValueError` naming `convert_checkpoint`.
 
 A publisher's checkpoint is read in this order (the details are in the next subsection):
 
@@ -168,6 +168,7 @@ LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format
 - `"sedd-small"`: `pytorch_model.bin`.
 - `"sedd-noeos-owt"`: two scalars that nothing reads are dropped.
 - `"elf-b"`: the moving average `ema_params1` of `checkpoint_95085`; two matrices saved as `(in, out)` are transposed on reading; the T5-small encoder is read from `encoder` (a local copy) or from the source in the configuration, with `encoder_options` such as `local_files_only`.
+- `"udlm-lm1b"` (`udlm_config()`), `"duo"` and `"duo-distilled"` (`duo_config()`): `model.safetensors`, renamed as `"mdlm-owt"` (unreleased; their outputs have not been compared with the publishers', ["UDLM and Duo"](udlm-and-duo.md)).
 
 The other names take no options.
 

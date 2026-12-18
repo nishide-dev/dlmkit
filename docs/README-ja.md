@@ -10,7 +10,7 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 ## 特徴
 
 - **モデルの部品を1つずつ差し替えられる。** 手法全体を1つの `config.json` で表す。`model.swap(...)` で部品を1つ差し替えると、保存される設定も追従する。[Model structure](concepts/model.md)
-- **リモートコードなしで公開モデルを読み込める。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、BD3-LMs、MDLM、SEDD、ELF の重みを、配布元のコードを実行せずに DLMKit 独自のネットワークへ読み込む。[Ports of published models](models/index.md)
+- **リモートコードなしで公開モデルを読み込める。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、BD3-LMs、MDLM、SEDD、ELF、UDLM、Duo の重みを、配布元のコードを実行せずに DLMKit 独自のネットワークへ読み込む。[Ports of published models](models/index.md)
 - **サンプラーはモデルの外に置く。** 各サンプラーは自分のループを持ち、乱数はすべて渡された乱数生成器から引く。[Samplers](concepts/samplers.md)
 - **使い慣れたツールで学習できる。** 損失は `forward` の中で計算するので、素の学習ループ、transformers の `Trainer`、Lightning のモジュールのどれでも同じモデルを学習できる。[Data and training](concepts/data-and-training.md)
 - **評価では数値の出どころを記録する。** 評価結果には、サンプラー、シード、ライブラリのバージョンなど、その結果を出したときの条件が残る。評価タスクには尤度のバウンドも含まれる。[Evaluation](concepts/evaluation/index.md)
