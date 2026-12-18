@@ -19,7 +19,11 @@ from dlmkit._family import (
 )
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical, sample_exponential_race
-from dlmkit.functional.interpolating import analytic_score_log_probs, reverse_log_probs
+from dlmkit.functional.interpolating import (
+    _support,
+    analytic_score_log_probs,
+    reverse_log_probs,
+)
 from dlmkit.protocols import HasInterpolatingMarginal, HasMaskingSchedule, satisfies
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
@@ -117,24 +121,40 @@ def _ancestral_draw(
     return sample_exponential_race(reverse, generator=generator)
 
 
-def _in_sampling_dtype(log_probs: Tensor, dtype: torch.dtype | None) -> Tensor:
+def _in_sampling_dtype(
+    log_probs: Tensor,
+    x: Tensor,
+    process: HasInterpolatingMarginal,
+    dtype: torch.dtype | None,
+) -> Tensor:
     """The prediction in the sampling dtype ``dtype`` (unchanged for
     ``None`` or its own dtype).
 
-    The conversion rounds a row to the new dtype but does not normalize it to
-    that dtype's precision, which ``reverse_log_probs`` requires. A row whose
-    ``|logsumexp|`` is within the tolerance of ``reverse_log_probs`` for the
-    prediction's own dtype, ``(V + 8) eps``, is therefore renormalized in
-    ``dtype`` (its ``logsumexp`` subtracted); any other row (NaN, no finite
-    entry, or not normalized at the prediction's own precision) is converted
-    as it is, and ``reverse_log_probs`` refuses it where it is used.
+    Before the conversion, the rows the step reads (every position under
+    uniform diffusion, the masked positions under absorbing diffusion) are
+    checked in the prediction's own dtype by the rules of
+    ``reverse_log_probs`` (no NaN, the mask token's entry ``-inf``,
+    ``|logsumexp| <= (V + 8) eps`` of that dtype), so that rounding to
+    another dtype neither hides nor creates an error. The converted rows are
+    then renormalized in ``dtype`` (their ``logsumexp`` subtracted where it
+    is finite), as ``reverse_log_probs`` requires normalization to the
+    precision of the dtype it computes in. Rows the step does not read are
+    not checked; the step replaces them.
+
+    Raises:
+        ValueError: If a row the step reads breaks those rules.
     """
     if dtype is None or log_probs.dtype == dtype:
         return log_probs
-    tolerance = (log_probs.shape[-1] + 8) * torch.finfo(log_probs.dtype).eps
+    mask_index = None
+    used = torch.ones_like(x, dtype=torch.bool)
+    if satisfies(process, HasMaskingSchedule):
+        mask_index = process.mask_token_id
+        used = x == mask_index
+    _support(log_probs, used, mask_index, x)
     converted = log_probs.to(dtype)
     total = converted.logsumexp(-1, keepdim=True)
-    return torch.where(total.abs() <= tolerance, converted - total, converted)
+    return torch.where(torch.isfinite(total), converted - total, converted)
 
 
 FINAL_STEPS = ("to_zero", "stop", "denoise", "greedy")
@@ -219,18 +239,28 @@ class InterpolatingAncestralSampler(Sampler):
       clean data, ``nfe == T``, and ``t_end`` does not enter the computation.
     - ``"stop"`` (the sampler of UDLM, Schiff et al., 2025): every step goes
       to the next grid time and the output is the state at ``t_end > 0``;
-      ``nfe == T``. Under uniform diffusion that state is a sample of
-      ``x_{t_end}``, close to the data when ``t_end`` is small.
+      ``nfe == T``. The output is the chain's state at ``t_end``, not a
+      state at ``t = 0``: with exact predictions it follows the law of
+      ``x_{t_end}``, which approaches the data's as ``t_end`` goes to 0, but
+      a small ``t_end`` alone says nothing about how close the output is
+      for a given model.
     - ``"denoise"`` (the ancestral sampler of Duo, Sahoo et al., 2025): every
       step goes to the next grid time; the model is then called once more,
-      at ``t_end > 0``, and every position is drawn from the posterior
-      mixture from ``t_end`` to ``s = 0``, which is a draw from the
-      prediction ``p`` itself (``alpha_0 = 1``); ``nfe == T + 1``.
+      at ``t_end > 0`` on the state there, and every position is drawn from
+      the posterior mixture ``sum_v p(v) q(x_s = k | x_t, x_0 = v)`` from
+      ``t = t_end`` to ``s = 0``, as in every other step. With ``alpha_0 = 1`` it
+      reduces, under uniform diffusion, to a draw from the prediction ``p``
+      at every position, and under absorbing diffusion to a draw from ``p``
+      at a masked position, while an unmasked token (the prompt's included)
+      is carried over; ``nfe == T + 1``.
     - ``"greedy"`` (Duo's greedy tail): as ``"denoise"``, but the last call's
       ``logits`` give the output: at every position the token with the
-      largest logit, the lowest id among equal values; ``nfe == T + 1``. The
-      sampler then also requires ``logits`` of the parameterization, and it
-      has no step form.
+      largest logit, the lowest id among equal values (an entry ``-inf`` is
+      never chosen; a NaN, a ``+inf`` or a position without a finite logit
+      raises ``ValueError``); ``nfe == T + 1``. The sampler then also
+      requires ``logits`` of the parameterization, and it has no step form.
+      It never runs with a prompt: a prompt is taken under absorbing
+      diffusion only, where ``"greedy"`` is refused.
 
     ``"stop"`` and ``"greedy"`` are refused under absorbing diffusion when
     sampling starts (``IncompatibleComponentsError``): the first may leave
@@ -239,7 +269,11 @@ class InterpolatingAncestralSampler(Sampler):
     The schedule quantities are computed in float64 from the grid times, with
     ``1 - alpha`` from ``schedule.one_minus_alpha`` and ``alpha_s - alpha_t``
     as ``one_minus_alpha(t) - one_minus_alpha(s)``, then rounded to the dtype
-    the step is computed in. The model is called with the grid times
+    the step is computed in (also with a ``sampling_dtype``: unlike
+    ``MaskedAncestralSampler``, which converts the grid times to its
+    sampling dtype and computes the schedule in it, the values here are
+    always computed in float64 and then rounded). The model is called with
+    the grid times
     themselves. ``log pi`` is computed once per call, at the first step, and
     checked against the process.
 
@@ -248,14 +282,22 @@ class InterpolatingAncestralSampler(Sampler):
     :func:`dlmkit.functional.sample_categorical` (``torch.multinomial`` on
     float32 probabilities). With ``"float32"`` or ``"float64"`` (or
     ``torch.float32`` / ``torch.float64``; kept as the name) the prediction
-    is converted to that dtype as soon as the model returns it (a row
-    normalized to the precision of its own dtype, as ``reverse_log_probs``
-    requires, is renormalized in the new dtype; any other row is refused
-    where it is used), the step is computed in it, and every position is
-    drawn with
+    is converted to that dtype as soon as the model returns it, the step is
+    computed in it, and every position is drawn with
     :func:`~dlmkit.functional.sample_exponential_race` in it (one uniform of
-    that dtype per entry). Precision already lost inside ``model.predict`` is
-    not recovered. ``"greedy"``'s last step draws nothing.
+    that dtype per entry). Before the conversion, the rows the step reads
+    (every position under uniform diffusion, the masked ones under absorbing
+    diffusion) are checked in the prediction's own dtype by the rules of
+    ``reverse_log_probs`` (``ValueError``); after it, the rows are
+    renormalized in the new dtype, whose precision ``reverse_log_probs``
+    requires. Precision already lost inside ``model.predict`` is not
+    recovered. ``"greedy"``'s last step draws nothing.
+
+    Every draw comes from ``generator`` (the device's default generator
+    without one), on the sampling device. On one device, the same generator
+    state and the same predictions give the same tokens and leave the
+    generator in the same state. The random streams, and so the tokens and
+    the generator's state, are not specified to agree between devices.
 
     With exact predictions each step's per-position distribution is exact
     (the note, 3.4); positions that change in the same step are drawn
@@ -375,7 +417,9 @@ class InterpolatingAncestralSampler(Sampler):
             if i == num_steps:
                 x = canvas.place(_greedy(predicted(prediction, "logits")))
                 break
-            log_probs = _in_sampling_dtype(predicted(prediction, "log_probs"), dtype)
+            log_probs = _in_sampling_dtype(
+                predicted(prediction, "log_probs"), x, process, dtype
+            )
             if log_pi is None:
                 log_pi = _prior(self, process, log_probs)
             values = _step_values(alpha, one_minus_alpha, i)
@@ -457,7 +501,7 @@ class InterpolatingAncestralScheduler(BoundScheduler):
         self._index += 1
         process = cast(HasInterpolatingMarginal, self.process)
         dtype = sampling_dtype(self.dtype)
-        log_probs = _in_sampling_dtype(model_output, dtype)
+        log_probs = _in_sampling_dtype(model_output, sample, process, dtype)
         if self._log_pi is None:
             self._log_pi = _prior(self, process, log_probs)
         values = _step_values(self._alpha, self._one_minus_alpha, i)
