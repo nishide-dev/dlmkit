@@ -534,7 +534,7 @@ def check_requirements(
 
     The shapes of all declarations are checked first, in this order: the
     consumer's three, the parameterization's ``provides``, its
-    ``guarantees``. Then a ``PlugInParameterization`` with an absorbing
+    ``guarantees``. Then a ``PlugInParameterization`` (or a subclass) with an absorbing
     process (one that satisfies ``HasMaskingSchedule``): it reads the output
     under the marginal of uniform diffusion. Then the process's protocols,
     the representation's protocols and the prediction fields.

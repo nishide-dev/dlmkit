@@ -69,13 +69,16 @@ class PlugInParameterization(Parameterization):
     ``ValueError``. Ignored positions get ``0`` at ``x_t`` and ``-inf``
     elsewhere in both fields, the filler of
     :func:`~dlmkit.functional.interpolating.log_score_from_x0`, with no
-    gradient to the output.
+    gradient to the output, whatever the output holds there (NaN and
+    infinite values included; ``logits`` is the output as given).
 
     Uniform diffusion only. An absorbing process (one that satisfies
     ``HasMaskingSchedule``) is refused with ``IncompatibleComponentsError``
     when a model is assembled with it or a component is replaced (every
     objective's check), when a sampler starts (every sampler's check), and
-    when a prediction is made. Each prediction also checks that the process's
+    when a prediction is made. The first three apply to subclasses too (the
+    rule tests ``isinstance``); the last is in ``forward``, which a subclass
+    that overrides it replaces. Each prediction also checks that the process's
     prior over the output's ``V`` tokens is uniform (``ValueError``
     otherwise, such as for an output of another vocabulary size).
 
@@ -121,8 +124,15 @@ class PlugInParameterization(Parameterization):
         alpha = marginal.schedule.alpha(t64)
         one_minus_alpha = marginal.schedule.one_minus_alpha(t64)
         with torch.autocast(device_type=raw.device.type, enabled=False):
-            log_p = raw.float().log_softmax(dim=-1)
             mask = state.attention_mask
+            output = raw.float()
+            if mask is not None:
+                # A finite stand-in at ignored positions before the
+                # log-softmax: their fields are the filler, and an output
+                # there that is NaN, infinite or all -inf must not reach the
+                # gradient.
+                output = torch.where(mask[..., None], output, 0.0)
+            log_p = output.log_softmax(dim=-1)
             return Prediction(
                 log_probs=plug_in_log_probs(log_p, xt, alpha, one_minus_alpha, mask),
                 log_score=plug_in_log_score(log_p, xt, alpha, one_minus_alpha, mask),
