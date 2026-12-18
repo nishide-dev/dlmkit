@@ -680,12 +680,15 @@ def nemotron_diffusion_config(
     (``sampler.sample(model, ...)``), but it is not the publishers' routine
     and the quality of its outputs is unverified.
 
-    Not expressed (``docs/models/nemotron-labs-diffusion.md``): the publishers'
-    joint training loss, an autoregressive loss plus a weighted block-diffusion
-    loss computed in one forward pass over the noisy and the clean sequence
-    with a block-structured mask, averaged over the batch's loss tokens; and
-    the normalisation of the diffusion loss by the number of masked tokens
-    (DLMKit divides by the number of scored tokens).
+    The publishers' joint training loss, an autoregressive loss plus a
+    weighted block-diffusion loss computed in one forward pass over the noisy
+    and the clean sequence, is not the default; pass it as ``objective``:
+    ``BlockDiffusionObjective(block_size, UniformTimeSampler(eps=1e-3,
+    low_discrepancy=False), clean_stream="causal", time_per="row",
+    ar_weight=1.0, diffusion_weight=0.3)``. It differs from the publishers'
+    training in its normalisation (each term per its own counted tokens) and
+    in which positions the autoregressive term counts
+    (``docs/models/nemotron-labs-diffusion.md``).
 
     Args:
         network: Another ``NemotronDiffusionConfig``.
