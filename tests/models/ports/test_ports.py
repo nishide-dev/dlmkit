@@ -809,7 +809,15 @@ def test_load_published_takes_names_only(tmp_path: Path) -> None:
             call()
     with pytest.raises(KeyError, match="llada-8b-base"):
         load_published("nothing")
-    for name in ("mdlm-owt", "sedd-small", "sedd-noeos-owt", "elf-b"):
+    for name in (
+        "mdlm-owt",
+        "sedd-small",
+        "sedd-noeos-owt",
+        "elf-b",
+        "udlm-lm1b",
+        "duo",
+        "duo-distilled",
+    ):
         with pytest.raises(ValueError, match="convert_checkpoint"):
             load_published(name)
 

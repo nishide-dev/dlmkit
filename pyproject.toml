@@ -159,6 +159,7 @@ pythonpath = [".", "tests"]
 markers = [
     "ddp: starts processes that train with DDP on the CPU (gloo); deselect with -m 'not ddp' on a platform that cannot start them",
     "golden_published: compares with the published-weight goldens, which are not in the repository; skipped unless DLMKIT_GOLDEN_PUBLISHED names their directory",
+    "published_files: checks the published UDLM and Duo files (size, SHA-256, conversion, a forward call on the CPU) without comparing outputs; the files are not in the repository; skipped unless DLMKIT_PUBLISHED_FILES names their directory",
     "published_ports: compares the ports with the publishers' networks on the published weights, which are not in the repository; skipped unless DLMKIT_PORT_WEIGHTS names their directory",
     "scorer_weights: compares the pinned GPT-2 Large scorer with the earlier implementation's scores; skipped unless DLMKIT_SCORER_WEIGHTS names the directory of its files",
 ]

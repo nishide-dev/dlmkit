@@ -14,6 +14,12 @@ Tests marked ``scorer_weights`` compare the pinned GPT-2 Large scorer with
 the earlier implementation's scores; they are skipped unless
 ``DLMKIT_SCORER_WEIGHTS`` names the directory that holds its files.
 
+Tests marked ``published_files`` check the published UDLM and Duo files
+(sizes, hashes, conversion, a forward call) and compare no outputs; they are
+skipped unless ``DLMKIT_PUBLISHED_FILES`` names the directory that holds the
+files, so that a directory set for the published-weight goldens does not
+select them.
+
 Tests marked ``published_ports`` compare the ports of published networks
 with the publishers' logits on the published weights; they are skipped unless
 ``DLMKIT_PORT_WEIGHTS`` names the directory that holds the weights.
@@ -35,6 +41,8 @@ from torch import nn
 from torch.overrides import _get_current_function_mode_stack
 
 from tests.golden.golden import (
+    FILES_ENVIRONMENT_VARIABLE,
+    FILES_MARKER,
     PUBLISHED_ENVIRONMENT_VARIABLE,
     PUBLISHED_MARKER,
     SCORER_WEIGHTS_MARKER,
@@ -57,6 +65,11 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         skips[PUBLISHED_MARKER] = pytest.mark.skip(
             reason=f"published-weight goldens: set {PUBLISHED_ENVIRONMENT_VARIABLE} "
             "to the directory that holds them (tests/golden/README.md)"
+        )
+    if not os.environ.get(FILES_ENVIRONMENT_VARIABLE, ""):
+        skips[FILES_MARKER] = pytest.mark.skip(
+            reason=f"published UDLM and Duo files: set {FILES_ENVIRONMENT_VARIABLE} "
+            "to the directory that holds them (tests/models/test_udlm_duo.py)"
         )
     if not os.environ.get(PORTS_ENVIRONMENT_VARIABLE, ""):
         skips[PORTS_MARKER] = pytest.mark.skip(

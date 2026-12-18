@@ -47,11 +47,13 @@ from dlmkit.models.presets import (
     bd3lm_config,
     diffucoder_config,
     dream_config,
+    duo_config,
     elf_config,
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
     sedd_config,
+    udlm_config,
 )
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 from dlmkit.models.transformer.modeling_transformer import TransformerModel
@@ -86,6 +88,7 @@ __all__ = [
     "convert_checkpoint",
     "diffucoder_config",
     "dream_config",
+    "duo_config",
     "elf_config",
     "llada_config",
     "load_published",
@@ -93,6 +96,7 @@ __all__ = [
     "mdlm_config",
     "nemotron_diffusion_config",
     "sedd_config",
+    "udlm_config",
 ]
 
 _MODELS = (

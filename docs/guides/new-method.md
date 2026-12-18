@@ -39,10 +39,11 @@ The base classes' docstrings give the methods' signatures; the examples
 below show the objective's, the sampler's and the network's in full.
 
 Everything else comes from a preset. `mdlm_config`, `sedd_config`,
-`bd3lm_config`, `elf_config` and `llada_config` (in `dlmkit.models`) each
-take the network's size as keywords and replace the network, the objective
-or the default sampler as a whole (`network=`, `objective=`, `sampler=`);
-`mdlm_config` and `sedd_config` also take `schedule=`. Start from the preset
+`udlm_config`, `duo_config`, `bd3lm_config`, `elf_config` and `llada_config`
+(in `dlmkit.models`) each take the network's size as keywords and replace
+the network, the objective or the default sampler as a whole (`network=`,
+`objective=`, `sampler=`); `mdlm_config`, `sedd_config`, `udlm_config` and
+`duo_config` also take `schedule=`. Start from the preset
 closest to your method and replace one part.
 
 Every weightless component you write is registered with

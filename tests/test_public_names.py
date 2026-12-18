@@ -253,6 +253,8 @@ PUBLIC = {
         "mdlm_config",
         "nemotron_diffusion_config",
         "sedd_config",
+        "udlm_config",
+        "duo_config",
     },
     "dlmkit.data": {
         "DiffusionLanguageModelCollator",

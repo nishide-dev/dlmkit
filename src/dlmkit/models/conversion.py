@@ -153,14 +153,23 @@ def _convert_ddit(
         assert network is not None
         head_dim = network.hidden_size // network.num_heads
         converted: dict[str, Tensor] = {}
+        rotary = False
         for key, tensor in source.items():
             if key in scalars:
                 continue
             target = rename(key)
             if target is None:
                 _check_rotary(key, tensor, head_dim)
+                rotary = True
                 continue
             converted[target] = tensor
+        if not rotary:
+            # Every published DDiT checkpoint stores its rotary frequencies;
+            # without them the network's own could not be checked.
+            raise ValueError(
+                f"the checkpoint has no {prefix}rotary_emb.inv_freq (the rotary "
+                "frequencies, checked against the network's formula)"
+            )
         return converted
 
     return convert
@@ -194,6 +203,18 @@ def _sedd() -> DiffusionLanguageModelConfig:
     return sedd_config()
 
 
+def _udlm() -> DiffusionLanguageModelConfig:
+    from dlmkit.models.presets import udlm_config
+
+    return udlm_config()
+
+
+def _duo() -> DiffusionLanguageModelConfig:
+    from dlmkit.models.presets import duo_config
+
+    return duo_config()
+
+
 def _elf() -> DiffusionLanguageModelConfig:
     from dlmkit.models.presets import elf_config
 
@@ -209,6 +230,9 @@ _CHECKPOINTS: dict[str, _Published] = {
         _convert_ddit("backbone.", ("sampling_eps_min", "sampling_eps_max")),
     ),
     "elf-b": _Published("checkpoint_95085", _elf, _convert_elf),
+    "udlm-lm1b": _Published("model.safetensors", _udlm, _convert_ddit("backbone.")),
+    "duo": _Published("model.safetensors", _duo, _convert_ddit("backbone.")),
+    "duo-distilled": _Published("model.safetensors", _duo, _convert_ddit("backbone.")),
 }
 """The checkpoints :func:`convert_checkpoint` reads, by name."""
 
@@ -223,8 +247,8 @@ _REMOVED_ARGUMENTS = (
     "load_published reads a known checkpoint from the Hub at its pinned "
     "revision and takes no local files: read a local copy with "
     "DiffusionLanguageModel.from_pretrained(path, preset=...), and the "
-    "checkpoints that are not in transformers' layout (MDLM, SEDD, ELF) with "
-    "convert_checkpoint(name, path)"
+    "checkpoints that are not in transformers' layout (MDLM, SEDD, ELF, UDLM, "
+    "Duo) with convert_checkpoint(name, path)"
 )
 
 
@@ -403,8 +427,8 @@ def load_published(
 
     A local copy of the files is read with
     ``DiffusionLanguageModel.from_pretrained(path, preset=...)``; the
-    checkpoints that are not in transformers' layout (MDLM, SEDD, ELF) with
-    :func:`convert_checkpoint`.
+    checkpoints that are not in transformers' layout (MDLM, SEDD, ELF, UDLM,
+    Duo) with :func:`convert_checkpoint`.
 
     Raises:
         KeyError: If ``name`` is not a known checkpoint.
@@ -451,7 +475,9 @@ def convert_checkpoint(
 ) -> DiffusionLanguageModel:
     """Read a published checkpoint that is not in transformers' layout into a
     DLMKit model: the published checkpoints of MDLM, SEDD and ELF, whose
-    outputs DLMKit reproduces (``docs/validation.md``).
+    outputs DLMKit reproduces (``docs/validation.md``), and those of UDLM and
+    Duo, which are read but whose outputs have not been compared with the
+    publishers'.
 
     - ``"mdlm-owt"``: ``model.safetensors`` of ``kuleshov-group/mdlm-owt``
       (``mdlm_config()``).
@@ -467,13 +493,19 @@ def convert_checkpoint(
       ``torch.load(weights_only=True)``). The T5-small encoder is referenced
       by ``google-t5/t5-small`` at its pinned revision and read from
       ``encoder`` when given (a local copy), otherwise from that source.
+    - ``"udlm-lm1b"``: ``model.safetensors`` of ``kuleshov-group/udlm-lm1b``
+      (``udlm_config()``).
+    - ``"duo"``, ``"duo-distilled"``: ``model.safetensors`` of ``s-sahoo/duo``
+      and of ``s-sahoo/duo-distilled`` (``duo_config()``; the second holds
+      weights after a distillation whose round and algorithm the publisher
+      does not state).
 
     The model is built from the method's preset (:mod:`dlmkit.models.presets`)
     and the checkpoint's tensors are renamed into it: every parameter of the
     model (the referenced encoder aside) receives exactly one tensor of its
     shape, and every tensor of the checkpoint is used or dropped by the rules
-    above; the rotary frequencies the DDiT checkpoints store are checked
-    against their formula and dropped (the network computes them). Nothing
+    above; the rotary frequencies the DDiT checkpoints store are required,
+    checked against their formula and dropped (the network computes them). Nothing
     runs code from the checkpoint. The model is returned in eval mode, on the
     CPU in float32. ``save_pretrained`` then writes DLMKit's names, and the
     saved model is read back with ``DiffusionLanguageModel.from_pretrained``
@@ -494,7 +526,8 @@ def convert_checkpoint(
         KeyError: If ``name`` is not one of these checkpoints.
         TypeError: If options or ``encoder`` are given where none are read.
         ValueError: If the checkpoint's names, shapes or rotary frequencies do
-            not fit the model (missing or unexpected tensors included).
+            not fit the model (missing or unexpected tensors included, and a
+            DDiT checkpoint without its rotary frequencies).
     """
     if name not in _CHECKPOINTS:
         hint = (

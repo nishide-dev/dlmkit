@@ -13,6 +13,10 @@ the published models and the masked-diffusion loss of fine-tuning. One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any
 component.
+
+UDLM and Duo give the structure of their published weights and the settings
+read in the publishers' code; their outputs have not been compared with the
+publishers'.
 """
 
 from collections.abc import Mapping
@@ -46,6 +50,7 @@ from dlmkit.objectives import (
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import (
     LogScoreParameterization,
+    PlugInParameterization,
     SoftmaxParameterization,
     SUBSParameterization,
     X0Parameterization,
@@ -56,6 +61,7 @@ from dlmkit.samplers import (
     BlockDiffusionSampler,
     DreamSampler,
     ELFSampler,
+    InterpolatingAncestralSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     Sampler,
@@ -367,6 +373,180 @@ def sedd_config(
             else sampler
         ),
         time_input="total_noise",
+    )
+
+
+_BERT_UNCASED_VOCAB = 30522
+"""The vocabulary of ``bert-base-uncased``, UDLM's LM1B tokenizer."""
+
+_GPT2_VOCAB_WITH_PAD = 50258
+"""GPT-2's 50,257 tokens and the ``[PAD]`` token Duo's data pipeline adds
+(id 50257). Under uniform diffusion it is an ordinary state, not a mask."""
+
+
+def _uniform_plug_in(
+    default_vocab_size: int,
+    vocab_size: int | None,
+    network: PreTrainedConfig | None,
+    schedule: InterpolatingSchedule | None,
+    objective: Objective | None,
+    sampler: Sampler,
+    network_options: Mapping[str, Any],
+) -> DiffusionLanguageModelConfig:
+    """Uniform diffusion read with the plug-in parameterization, the network
+    conditioned on the total noise: the method shared by UDLM and Duo."""
+    if vocab_size is not None:
+        size = vocab_size
+    elif network is not None and getattr(network, "vocab_size", None) is not None:
+        size = network.vocab_size
+    else:
+        size = default_vocab_size
+    net = _network(
+        network,
+        network_options,
+        lambda **options: _owt_ddit(
+            size, True, {"rotary_frequencies": "reciprocal", **options}
+        ),
+    )
+    schedule = (
+        LogLinearInterpolatingSchedule(eps=1e-3) if schedule is None else schedule
+    )
+    return DiffusionLanguageModelConfig(
+        network=net,
+        process=UniformDiffusion(schedule, size),
+        parameterization=PlugInParameterization(),
+        objective=(
+            ScoreEntropyObjective(
+                UniformTimeSampler(eps=1e-3, low_discrepancy=True),
+                score_from="log_score",
+            )
+            if objective is None
+            else objective
+        ),
+        sampler=sampler,
+        time_input="total_noise",
+    )
+
+
+def udlm_config(
+    *,
+    vocab_size: int | None = None,
+    network: PreTrainedConfig | None = None,
+    schedule: InterpolatingSchedule | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """UDLM (Schiff et al., 2025): uniform diffusion, the network's output read
+    as the plug-in prediction of the clean token, the network conditioned on
+    the total noise.
+
+    With no arguments, the structure of the published LM1B weights
+    (``kuleshov-group/udlm-lm1b``): ``DDiTConfig(vocab_size=30522,
+    hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1,
+    time_conditioning=True, rotary_frequencies="reciprocal")`` on the total
+    noise (``time_input="total_noise"``), ``UniformDiffusion(
+    LogLinearInterpolatingSchedule(eps=1e-3), 30522)`` over the whole
+    vocabulary of ``bert-base-uncased`` (its special tokens are ordinary
+    states; there is no mask), ``PlugInParameterization()`` and
+    ``ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=True),
+    score_from="log_score")`` (one shared uniform draw, stratified over the
+    batch, as the publisher's antithetic sampling). The default sampler
+    (``config.sampler``) is ``InterpolatingAncestralSampler(LinearTimeGrid(128,
+    t_end=1e-5), final_step="stop")``: the publisher's 128 ancestral steps over
+    ``linspace(1, 1e-5, 129)`` in the model's precision, ending at ``1e-5``
+    with no further call (128 model calls). The context of the published
+    weights is 128 tokens.
+
+    Args:
+        vocab_size: Number of token ids; by default the network's (when given)
+            or 30522.
+        network: Another network configuration in place of the DDiT.
+        schedule: Another schedule of the process.
+        objective: Another objective.
+        sampler: Another default sampler.
+        **network_options: Arguments of ``DDiTConfig`` that replace the
+            preset's.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    return _uniform_plug_in(
+        _BERT_UNCASED_VOCAB,
+        vocab_size,
+        network,
+        schedule,
+        objective,
+        InterpolatingAncestralSampler(
+            LinearTimeGrid(128, t_end=1e-5), final_step="stop"
+        )
+        if sampler is None
+        else sampler,
+        network_options,
+    )
+
+
+def duo_config(
+    *,
+    vocab_size: int | None = None,
+    network: PreTrainedConfig | None = None,
+    schedule: InterpolatingSchedule | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """Duo (Sahoo et al., 2025) as published before distillation: the method
+    of :func:`udlm_config` on OpenWebText.
+
+    With no arguments, the structure of the published weights
+    (``s-sahoo/duo``; ``s-sahoo/duo-distilled`` has the same):
+    ``DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12,
+    num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=True,
+    rotary_frequencies="reciprocal")`` on the total noise,
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50258)`` over
+    GPT-2's tokens and the ``[PAD]`` token (id 50257) the publisher's data
+    pipeline adds, which is an ordinary state under uniform diffusion, not a
+    mask; ``PlugInParameterization()`` and the objective of
+    :func:`udlm_config`. The default sampler is
+    ``InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5),
+    sampling_dtype="float64", final_step="denoise")``: ancestral steps over
+    ``linspace(1, 1e-5, 1025)`` in float64, as the publisher's sampling, and
+    a final ancestral step from ``1e-5`` to ``0``, a draw from the prediction
+    at every position (1,025 model calls). 1,024 is the paper's base setting
+    (it reports ``T`` from 8 to 1,024 and speed-ups from 1,024 steps); the
+    publisher's configuration defaults to 1,000. For ``duo-distilled``,
+    the publisher's example uses 8 steps with ``final_step="greedy"``. The
+    context of the published weights is 1,024 tokens.
+
+    Args:
+        vocab_size: Number of token ids; by default the network's (when given)
+            or 50258.
+        network: Another network configuration in place of the DDiT.
+        schedule: Another schedule of the process.
+        objective: Another objective.
+        sampler: Another default sampler.
+        **network_options: Arguments of ``DDiTConfig`` that replace the
+            preset's.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    return _uniform_plug_in(
+        _GPT2_VOCAB_WITH_PAD,
+        vocab_size,
+        network,
+        schedule,
+        objective,
+        InterpolatingAncestralSampler(
+            LinearTimeGrid(1024, t_end=1e-5),
+            sampling_dtype="float64",
+            final_step="denoise",
+        )
+        if sampler is None
+        else sampler,
+        network_options,
     )
 
 

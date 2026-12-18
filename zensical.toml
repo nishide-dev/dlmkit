@@ -56,6 +56,7 @@ nav = [
     { "LLaDA and Dream" = "models/llada-and-dream.md" },
     { "Nemotron-Labs-Diffusion" = "models/nemotron-labs-diffusion.md" },
     { "BD3-LMs" = "models/bd3lm.md" },
+    { "UDLM and Duo" = "models/udlm-and-duo.md" },
     { "Adding a port" = "models/adding-a-port.md" },
   ] },
   { "Mathematics" = [

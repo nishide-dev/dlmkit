@@ -252,11 +252,12 @@ assert reloaded.config.objective == model.config.objective
 
 ## Presets
 
-Four functions of `dlmkit.models` return the configurations of the methods: `mdlm_config()`, `sedd_config()`, `bd3lm_config()` and `elf_config()`. The model is built with `DiffusionLanguageModel(config)` (random weights, no download). The presets of the ports of published models, `llada_config()`, `dream_config()` and `nemotron_diffusion_config()`, are in ["Presets and the training objective"](../models/llada-and-dream.md#presets-and-the-training-objective) and [Nemotron-Labs-Diffusion](../models/nemotron-labs-diffusion.md).
+Six functions of `dlmkit.models` return the configurations of the methods: `mdlm_config()`, `sedd_config()`, `bd3lm_config()`, `elf_config()`, `udlm_config()` and `duo_config()`. The model is built with `DiffusionLanguageModel(config)` (random weights, no download). The presets of the ports of published models, `llada_config()`, `dream_config()` and `nemotron_diffusion_config()`, are in ["Presets and the training objective"](../models/llada-and-dream.md#presets-and-the-training-objective) and [Nemotron-Labs-Diffusion](../models/nemotron-labs-diffusion.md).
 
 - `mdlm_config()`: `DDiTConfig(vocab_size=50258, hidden_size=768, num_layers=12, num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=False)`, `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50257)`, SUBS, `MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))`.
 - `sedd_config(graph="absorbing")`: a DDiT of the same size with time conditioning, called with the total noise (`time_input="total_noise"`), `LogScoreParameterization(scale_by_noise=True)`, `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`. `graph="uniform"` gives uniform diffusion (`eps=1e-3`) and a log-score that is not scaled by the noise.
 - `bd3lm_config()` (since 0.2.0): the DDiT of `mdlm_config` (with the default `rotary_frequencies`; the `bd3lm` published format selects `"reciprocal"`, [BD3-LMs](../models/bd3lm.md)), `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 50257)`, SUBS and `BlockDiffusionObjective(4, UniformTimeSampler(eps=1e-3, independent_strata=True))`, with the default sampler `BlockDiffusionSampler(4)` (["Block diffusion (BD3-LMs)"](block-diffusion.md)).
+- `udlm_config()` and `duo_config()` (unreleased): the DDiT of `sedd_config` with `rotary_frequencies="reciprocal"` (`vocab_size` 30,522 and 50,258), called with the total noise, `UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), vocab_size)`, `PlugInParameterization()` and `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=True), score_from="log_score")`, with the default samplers `InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5), final_step="stop")` and `InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5), sampling_dtype="float64", final_step="denoise")` (["UDLM and Duo"](../models/udlm-and-duo.md), which says where each value comes from).
 - `elf_config()`: an `ELFRepresentationConfig` that references the T5-small encoder at `google-t5/t5-small` (revision `df1b051`), `ELFConfig()` (the size of ELF-B), `GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`, `X0Parameterization`, and an `ELFObjective` with the published training values (`mask_padding_in_denoiser=False`).
 
 Each takes the network's size by keyword, and can replace one of the network, the schedule, the objective and the default sampler as a whole. The default sampler is described in ["Registration and the default sampler"](samplers.md#registration-and-the-default-sampler).
@@ -281,6 +282,18 @@ Every keyword of every preset, with its default and what it selects. All are key
 | `sedd_config` | `objective` | `None` | The objective; `None` is `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")` |
 | `sedd_config` | `sampler` | `None` | The default sampler; `None` is `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")` |
 | `sedd_config` | `**network_options` | | Arguments of `DDiTConfig` |
+| `udlm_config` | `vocab_size` | `None` | Number of token ids; `None` takes the given network's `vocab_size`, else 30522 |
+| `udlm_config` | `network` | `None` | A network configuration in place of the DDiT with time conditioning |
+| `udlm_config` | `schedule` | `None` | The schedule of `UniformDiffusion`; `None` is `LogLinearInterpolatingSchedule(eps=1e-3)` |
+| `udlm_config` | `objective` | `None` | The objective; `None` is `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=True), score_from="log_score")` |
+| `udlm_config` | `sampler` | `None` | The default sampler; `None` is `InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5), final_step="stop")` |
+| `udlm_config` | `**network_options` | | Arguments of `DDiTConfig` |
+| `duo_config` | `vocab_size` | `None` | Number of token ids; `None` takes the given network's `vocab_size`, else 50258 |
+| `duo_config` | `network` | `None` | A network configuration in place of the DDiT with time conditioning |
+| `duo_config` | `schedule` | `None` | The schedule of `UniformDiffusion`; `None` is `LogLinearInterpolatingSchedule(eps=1e-3)` |
+| `duo_config` | `objective` | `None` | The objective; `None` is `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=True), score_from="log_score")` |
+| `duo_config` | `sampler` | `None` | The default sampler; `None` is `InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5), sampling_dtype="float64", final_step="denoise")` |
+| `duo_config` | `**network_options` | | Arguments of `DDiTConfig` |
 | `bd3lm_config` | `block_size` | `4` | Positions per block. Without `objective`: those of the preset's `BlockDiffusionObjective` and of the default `BlockDiffusionSampler`. With `objective`, it does not configure that objective; the default `BlockDiffusionSampler` then takes the given objective's block size when it is a `BlockDiffusionObjective`, and this value otherwise (an explicit `sampler` replaces it) |
 | `bd3lm_config` | `vocab_size` | `None` | Number of token ids, the mask included; `None` takes the given network's `vocab_size`, else 50258 |
 | `bd3lm_config` | `mask_token_id` | `None` | The mask token of `MaskedDiffusion`; `None` is the last id |
