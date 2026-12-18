@@ -1,0 +1,85 @@
+# Agreement with the publishers' code (UDLM, Duo, ReMDM)
+
+Scripts that run the publishers' own code beside DLMKit's on the same inputs, and the records of the runs that were made. They are not part of the package and not part of the test suite: each was run once, by hand. The repository's test `tests/test_publisher_agreement_results.py` checks the committed records (the summaries recomputed from the per-sample values, the hashes covering the chunks, the publisher's scoring against DLMKit's, the decoding effect recomputed) and, against them, the follow-up's two tables on the benchmarks page and the figures of its three checks, of the decoding effect, of the agreement of the publisher's scoring and of its conclusions; the figures of the agreement checks for UDLM and Duo on their page (the differences, the p-values and the numbers of samples). The same figures repeated on other pages (the validation page, the samplers and mathematics pages, the release note, docstrings) are not checked. It runs none of these scripts.
+
+What the records support is written in `docs/models/udlm-and-duo.md` ("Agreement with the publishers' code") and in `docs/concepts/evaluation/benchmarks.md` ("Follow-up: the publisher's code at the pinned revision"). The GPU part is an exploratory follow-up of the registered ReMDM comparison, made after its result had been read; it has no verdict and changes none of its statuses.
+
+## What is needed
+
+The publishers' code is not included. Clone it yourself at these revisions:
+
+| Repository | Revision | Used by |
+|---|---|---|
+| `s-sahoo/duo` | `9604c0bbf4be87d2700f5165df973f4f987e7aca` (branch `ch-1`) | `chain/pub_duo.py`, `network/pub_net_duo.py`, `scoring/pub_score.py` |
+| `kuleshov-group/discrete-diffusion-guidance` (UDLM) | `edb0f8c28b7caeb4ea7a06a2fee8d74ab6da1661` | `chain/pub_udlm.py`, `network/pub_net_udlm.py` |
+| `kuleshov-group/remdm` | `f830d659fb98d9b2c79ff71bfa12d578312b688a` | `nucleus/`, `gpu/`, `scoring/pub_score.py`, `scoring/pub_decode_g3.py` |
+| `Dao-AILab/flash-attention` | tag `v2.7.4.post1` (only `flash_attn/layers/rotary.py`) | `shim/` |
+
+Three environments were used:
+
+- DLMKit's side: this repository's environment (`uv sync --all-extras`). The CPU checks ran at commit `d138b12` with torch 2.15.0 and transformers 5.26.0.
+- The publishers' side on the CPU: Python 3.11 with torch 2.3.1 (CPU build), transformers 4.38.2, lightning 2.2.1, torchmetrics 1.6.1, hydra-core 1.3.2, omegaconf 2.3.0, einops 0.7.0, timm, safetensors, `datasets` 2.15.0, numpy 1.26.4, `pyarrow` below 15 (for that numpy) and `setuptools` below 70 (for `pkg_resources`).
+- The publishers' side on the GPU (`gpu/`): the same with torch 2.3.1 built for CUDA 12.1, triton 2.3.1, the flash-attn 2.7.4.post1 wheel for that torch and CUDA, timm 0.9.16, rich and `huggingface-hub` below 0.25. The publisher's `requirements.yml` pins transformers 4.38.2, lightning 2.2.1 and CUDA 12.1 but not torch. Triton must find the CUDA driver library `libcuda.so`. Where the system has only a versioned file (`libcuda.so.1`), make a directory holding a link named `libcuda.so` to it and set `TRITON_LIBCUDA_PATH` to that directory.
+
+The publishers' scripts run offline (`HF_HUB_OFFLINE=1`) from the Hugging Face cache, which must hold `kuleshov-group/mdlm-owt` at `d0958fa851335ece6c15260ce0025f030673c0fb` (its `model.safetensors` is checked by SHA-256), `openai-community/gpt2`, and `openai-community/gpt2-large` at `32b71b12589c2f8d625668d2335a01cac3249519`. The Duo and UDLM checks read the published `s-sahoo/duo` and `kuleshov-group/udlm-lm1b` files at the revisions in `docs/models/udlm-and-duo.md`.
+
+Environment variables the scripts read: `REMDM_CODE` (the ReMDM clone; `gpu/`), `FLASH_ATTN_ROTARY` (flash-attn's `flash_attn/layers/rotary.py` at `v2.7.4.post1`; `shim/`), and for `scoring/pub_score.py` also `DUO_CODE` and `SCORER_PATH` (a local copy of the pinned `gpt2-large`). Every Python run that is meant for the CPU was made with `CUDA_VISIBLE_DEVICES=""`.
+
+## The scripts
+
+| Script | What it does | Runs in |
+|---|---|---|
+| `shim/flash_attn/`, `shim/kernels.py` | A CPU stand-in for flash-attn: flash-attn's own rotary file is loaded unedited; its Triton rotary kernel and its variable-length attention raise, and `kernels.py` replaces them with flash-attn's pure-PyTorch rotary function and PyTorch's scaled dot-product attention (rows of equal length, no dropout). Put `shim/` first on `PYTHONPATH` | Publishers' (CPU) |
+| `network/make_inputs.py` | Two rows of 128 random token ids (seed 0) and the time inputs 0.25 and 3.0 | Either |
+| `network/pub_net_duo.py`, `network/pub_net_udlm.py` | The publishers' DiT with the published weights, on the CPU in float32, on those inputs | Publishers' (CPU), with the shim |
+| `network/dlmkit_net.py` | The network of `convert_checkpoint` on the same inputs, compared with the publisher's output | DLMKit |
+| `chain/stub_net.py` | A deterministic stand-in network (no weights, no random numbers) that both sides share | Both |
+| `chain/pub_duo.py`, `chain/pub_udlm.py` | The publishers' sampling loops on the stand-in network: a short trace with the distribution of every draw recorded, and 200,000 end-to-end samples of a vocabulary of 5 | Publishers' (CPU) |
+| `chain/dlmkit_net.py`, `chain/dlmkit_duo.py`, `chain/dlmkit_udlm.py` | `InterpolatingAncestralSampler` with the presets' settings on the same network: each step on the publisher's recorded states, and the end-to-end distribution with a two-sample chi-square test | DLMKit |
+| `scoring/decode_probe.py` | Whether the publishers' decoding (transformers 4.38.2) gives the raw decoding's text | Publishers' (CPU) |
+| `scoring/pub_score.py`, `scoring/dlmkit_score.py` | Gen PPL and entropy of 16 registered MDLM† samples by the publishers' scoring code (ReMDM's and Duo's) and by DLMKit's registered scoring, separating the decoding from the rest | Publishers' (CPU) / DLMKit |
+| `nucleus/nucleus_bf16.py` | An exploration that motivated the GPU checks, not a run of the publisher's step: a local reconstruction of the publisher's nucleus rule applied to its network output on ten masked states of two registered samples, in float64, in bfloat16 with the CPU's cumulative sum, and in bfloat16 with a CPU emulation of PyTorch's GPU kernel for it. `gpu/g2_step.py` is the check that calls the publisher's own step | Publishers' (CPU) |
+| `gpu/make_inputs.py` | The ten states of `nucleus_bf16.py` and their float32 probabilities from the float32 network (about 2 GB in `outputs/publisher_agreement/gpu/inputs/`) | Publishers' (CPU) |
+| `gpu/publisher_model.py` | Builds the publisher's sampler from its public script `scripts/mdlm.sh` (or `scripts/remdm-cap.sh`) with Table 1's settings (128 steps) and the stated substitutions (the Hub weights among them), without asserting how the paper's numbers were produced; its docstring lists how this differs from running the script | — |
+| `gpu/g1_cumsum.py` | `torch.cumsum` of the sorted bfloat16 probabilities on the GPU, against the CPU emulation, float32 and float64 | Publishers' (GPU) |
+| `gpu/g2_step.py` | One step of the publisher's sampler on the GPU, its own code path recorded, against the publisher's filter in float64 | Publishers' (GPU) |
+| `gpu/g3_sample.py` | 500 samples of a row of ReMDM's Table 1 from the publisher's code, `published` or `fp64-nucleus` (the network's output cast to float64 at the start of `_subs_parameterization`), in resumable chunks of 8. Two further variants each change one more thing, to look at what remained between `fp64-nucleus` and DLMKit's registered run: `fp64-nucleus-fp32-network` (the network in float32 as well) and `fp64-nucleus-inclusive` (DLMKit's nucleus rule, which also keeps the entry that crosses `nucleus_p`) | Publishers' (GPU) |
+| `gpu/g3_score.py`, `gpu/g3_summary.py` | The samples scored by DLMKit's registered scoring (`experiments/remdm/run.py`), and the summary: Gen PPL with its relative standard error, the mean entropy, and the paired comparison of each variant with `fp64-nucleus` (scored chunks are reused, so the summary is recomputed without a GPU once every chunk is scored; the reuse does not check the token records' digests, so when token records are written again, remove their `chunk-<k>.dlmkit.json` first) | DLMKit (GPU) |
+| `gpu/g3_pub_score.py` | The same samples scored by the publisher's own decoding and `compute_generative_perplexity` (run on `published` and `fp64-nucleus` only) | Publishers' (GPU) |
+| `scoring/pub_decode_g3.py`, `scoring/decode_effect_g3.py` | Which samples the publisher's decoding changes, and the effect of that on Gen PPL under DLMKit's scorer | Publishers' (CPU) / DLMKit (CPU) |
+
+The GPU scripts write to `outputs/publisher_agreement/gpu/` (git-ignored). The other scripts take their inputs and outputs as arguments (their docstrings give the usage). The runs recorded here were made from a working copy of these scripts that kept its outputs beside the scripts; the committed scripts differ from it only in where they read and write, in their formatting and lint fixes, and in the clone and the flash-attn file being given by environment variables.
+
+## Commands
+
+The GPU part, from `experiments/publisher_agreement/gpu/` (one GPU, chosen with `CUDA_VISIBLE_DEVICES`):
+
+```bash
+# CPU, publishers' environment: the inputs of g1 and g2 (needs a registered MDLM chunk's tokens file);
+# the CPU stand-in for flash-attn comes first on PYTHONPATH
+CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 PYTHONPATH=../shim FLASH_ATTN_ROTARY=<flash-attn v2.7.4.post1>/flash_attn/layers/rotary.py <publishers' python> make_inputs.py <remdm clone> <mdlm-owt model.safetensors> <chunk-0 tokens file>
+# GPU, publishers' environment
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g1_cumsum.py
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g2_step.py
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant published --num-samples 500 --seed 1
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant fp64-nucleus --num-samples 500 --seed 1
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant fp64-nucleus-inclusive --num-samples 500 --seed 1
+REMDM_CODE=<remdm clone> TRITON_LIBCUDA_PATH=<directory> <publishers' CUDA python> g3_sample.py --row mdlm --variant fp64-nucleus-fp32-network --num-samples 500 --seed 1
+# GPU, this repository's environment, then the publishers'
+uv run python g3_score.py --row mdlm
+REMDM_CODE=<remdm clone> <publishers' CUDA python> g3_pub_score.py --row mdlm
+```
+
+`--row remdm` does the same for the ReMDM† row (`sampling.sampler=remdm-cap`, `sampling.eta=0.04`), into separate directories and result files.
+
+## What was run, and the records
+
+Every script above was run once, as described; the records are committed in `results/`:
+
+- `results/network/`: `duo_network.json`, `udlm_network.json` (largest differences of logits, log-probabilities and probabilities; argmax agreement).
+- `results/chain/`: the trace and the end-to-end distribution of each chain.
+- `results/scoring/`: `pub_score_16.json` (with the 16 decoded texts), `dlmkit_score_16.json`, `decode_effect_g3.json` (with the values of each changed sample). `pub_decode_g3.json`, the decoded texts of all G3 samples (about 5 MB), is not committed; `scoring/pub_decode_g3.py` writes it again from the samples.
+- `results/nucleus/nucleus_bf16.json`.
+- `results/gpu/`: `g1_cumsum.json`, `g2_step.json`, `g3_score.json` and `g3_pub_score.json` (the MDLM† row), `g3_score-remdm.json` and `g3_pub_score-remdm.json` (the ReMDM† row), and in `g3-samples/<variant>/` and `g3-samples-remdm/<variant>/` the per-sample values of each chunk of 8 (`chunk-<k>.dlmkit.json`, as `g3_score.py` wrote them) with the SHA-256 of each chunk's token record (`chunk-records-sha256.json`). The two summaries were written last by `g3_score.py` from these per-sample values alone, once all four variants had been scored; the publisher's scoring covers `published` and `fp64-nucleus`.
+
+Not committed, as for the registered run: the token records of the G3 samples (each chunk's token ids and the publisher's per-sample entropies; their SHA-256 are committed), the inputs of `gpu/` (about 2 GB, written again by `gpu/make_inputs.py`), the network inputs and outputs and the chain traces (`.pt` files, written again by the scripts), and the registered tokens files the scoring and nucleus checks read.

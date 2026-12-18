@@ -15,8 +15,10 @@ or the objective whole; after building, ``model.swap(...)`` replaces any
 component.
 
 UDLM and Duo give the structure of their published weights and the settings
-read in the publishers' code; their outputs have not been compared with the
-publishers'.
+read in the publishers' code. Their networks, with the published weights,
+were compared with the publishers' on the CPU in float32 (flash-attn's GPU
+kernels replaced), and their sampler with the publishers' sampling loops on a
+stand-in network (``docs/models/udlm-and-duo.md``).
 """
 
 from collections.abc import Mapping
