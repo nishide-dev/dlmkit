@@ -14,7 +14,24 @@ Variants (``--variant``):
   cast to float64 at the start of ``_subs_parameterization``, so the
   normalisation, ``exp``, the nucleus filter and the step's distribution are
   computed in float64 from the same bfloat16 logits (the network itself is
-  unchanged). The final argmax also reads these float64 values.
+  unchanged). The final argmax also reads these float64 values. In the
+  remdm row this already makes the whole step distribution float64 (see
+  below), so a variant with "the rest of the step" in float64 would be this
+  one.
+- ``fp64-nucleus-fp32-network``: ``fp64-nucleus`` with the network in
+  float32 as well: the DiT's ``torch.cuda.amp.autocast(dtype=bfloat16)``
+  is turned into a disabled autocast, flash-attn's variable-length
+  attention (which takes only 16-bit inputs) is replaced by PyTorch's
+  scaled dot-product attention in float32 for the case the DiT uses (rows
+  of equal length, no dropout), and TF32 is off. flash-attn's rotary kernel
+  is kept. This separates the precision of the network.
+- ``fp64-nucleus-inclusive``: ``fp64-nucleus`` with DLMKit's nucleus rule in
+  place of the publisher's: an entry is kept when the mass of the entries
+  ranked before it is at most ``nucleus_p`` (the publisher's set plus the
+  entry that crosses it). The step's cumulative sum is made exclusive (the
+  running total up to the previous entry) while ``_ddpm_caching_update``
+  runs; nothing else in that method sums cumulatively. This separates the
+  nucleus rule.
 
 Precision in the remdm row's step (``_ddpm_caching_update``, branch
 ``remdm-cap``), read from the code: ``p_x0`` goes through the same bfloat16
@@ -30,6 +47,8 @@ Both variants draw with ``_sample_categorical``, which casts the step's
 distribution to float64 before ``torch.rand_like``: with the same seed the
 two variants use the same uniforms at every step (common random numbers),
 so their difference is the filter's precision and what follows from it.
+The same holds for the two further variants, whose changes draw no random
+numbers.
 
 Seeding: the publisher seeds once (``seed=1``) and draws 5000 samples in one
 stream; here each chunk of ``--chunk-size`` samples (batch 1 each, as the
@@ -65,7 +84,12 @@ import torch
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 OUT = ROOT / "outputs" / "publisher_agreement" / "gpu"
 DEVICE = torch.device("cuda")
-VARIANTS = ("published", "fp64-nucleus")
+VARIANTS = (
+    "published",
+    "fp64-nucleus",
+    "fp64-nucleus-fp32-network",
+    "fp64-nucleus-inclusive",
+)
 ROWS = {
     "mdlm": {"out": "g3-samples", "overrides": []},
     "remdm": {
@@ -76,13 +100,69 @@ ROWS = {
 
 
 def apply_variant(diffusion, variant: str) -> None:
-    if variant == "fp64-nucleus":
-        original = diffusion.Diffusion._subs_parameterization
+    if variant == "published":
+        return
+    original_subs = diffusion.Diffusion._subs_parameterization
 
-        def subs_in_float64(self, logits, xt):
-            return original(self, logits.to(torch.float64), xt)
+    def subs_in_float64(self, logits, xt):
+        return original_subs(self, logits.to(torch.float64), xt)
 
-        diffusion.Diffusion._subs_parameterization = subs_in_float64
+    diffusion.Diffusion._subs_parameterization = subs_in_float64
+    if variant == "fp64-nucleus-fp32-network":
+        network_in_float32()
+    elif variant == "fp64-nucleus-inclusive":
+        original_step = diffusion.Diffusion._ddpm_caching_update
+
+        def step_with_exclusive_cumsum(self, *args, **kwargs):
+            inclusive = torch.cumsum
+
+            def exclusive(values, dim=-1, **options):
+                assert dim in (-1, values.ndim - 1)
+                total = inclusive(values, dim=-1, **options)
+                return torch.cat(
+                    [torch.zeros_like(total[..., :1]), total[..., :-1]], -1
+                )
+
+            torch.cumsum = exclusive
+            try:
+                return original_step(self, *args, **kwargs)
+            finally:
+                torch.cumsum = inclusive
+
+        diffusion.Diffusion._ddpm_caching_update = step_with_exclusive_cumsum
+
+
+def network_in_float32() -> None:
+    """The DiT in float32: its bfloat16 autocast disabled, flash-attn's
+    variable-length attention replaced by PyTorch's attention, TF32 off."""
+    import flash_attn.flash_attn_interface as interface
+
+    autocast = torch.cuda.amp.autocast
+
+    def autocast_without_bfloat16(*args, **kwargs):
+        if kwargs.get("dtype") is torch.bfloat16:
+            kwargs["enabled"] = False
+        return autocast(*args, **kwargs)
+
+    def attention(qkv, cu_seqlens, max_seqlen, dropout_p=0.0, **kwargs):
+        total, _, heads, dim = qkv.shape
+        batch = total // max_seqlen
+        expected = torch.arange(
+            0, (batch + 1) * max_seqlen, max_seqlen, dtype=cu_seqlens.dtype
+        ).to(cu_seqlens.device)
+        causal = kwargs.pop("causal", False)
+        if dropout_p != 0.0 or kwargs or not torch.equal(cu_seqlens, expected):
+            raise NotImplementedError("only rows of equal length without dropout")
+        q, k, v = qkv.view(batch, max_seqlen, 3, heads, dim).permute(2, 0, 3, 1, 4)
+        out = torch.nn.functional.scaled_dot_product_attention(
+            q, k, v, is_causal=causal
+        )
+        return out.permute(0, 2, 1, 3).reshape(total, heads, dim)
+
+    torch.cuda.amp.autocast = autocast_without_bfloat16
+    interface.flash_attn_varlen_qkvpacked_func = attention
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
 
 
 def publisher_entropy(row: torch.Tensor) -> float:
