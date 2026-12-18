@@ -99,7 +99,11 @@ PUBLIC = {
         "score_entropy_from_log_score",
         "total_noise",
     },
-    "dlmkit.functional.uniform": {"resample_tokens"},
+    "dlmkit.functional.uniform": {
+        "plug_in_log_probs",
+        "plug_in_log_score",
+        "resample_tokens",
+    },
     "dlmkit.functional.remasking": {
         "ENTROPY_EPSILON",
         "DreamConfidence",

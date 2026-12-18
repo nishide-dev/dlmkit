@@ -433,6 +433,12 @@ def test_the_interpolating_functions(case: str, batch: int, length: int) -> None
         "score_entropy": lambda v: interpolating.score_entropy(
             log_probs, x0, xt, v, 1 - v, -torch.ones_like(v), log_pi
         ),
+        "plug_in_log_probs": lambda v: uniform.plug_in_log_probs(
+            log_probs, xt, v, 1 - v
+        ),
+        "plug_in_log_score": lambda v: uniform.plug_in_log_score(
+            log_probs, xt, v, 1 - v
+        ),
     }
     for name, call in calls.items():
         if kind in (REFUSED, PER_POSITION):
