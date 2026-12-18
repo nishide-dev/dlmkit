@@ -213,10 +213,22 @@ class BlockDiffusionObjective(Objective):
       ``"row"`` draws ``B`` times from ``time_sampler`` (no permutation is
       drawn) and gives each row's time to all of its blocks; the generator
       then draws the ``B`` times and the corruption, nothing else (with
-      ``resample``, also the redraws). Both are unbiased estimates of the sum
-      of the blocks' bounds (the expectation is linear; a shared time only
-      correlates the blocks' terms). With one block per row the two are the
-      same.
+      ``resample``, also the redraws). With one block per row the two are
+      the same. As the times are not permuted, which time a row gets depends
+      on the sampler as for ``MDLMObjective`` (step 1): with
+      ``independent_strata`` and without ``permute_strata`` (the default
+      ``time_sampler``, and ``ClippedUniformTimeSampler``'s default) row
+      ``i`` always takes the ``i``-th stratum, so the estimate is unbiased
+      over batches whose rows are exchangeable (shuffled data) and can be
+      biased for a batch whose row order is related to its content. When
+      each row's time follows the sampler's range uniformly whatever its
+      position (``low_discrepancy=False``, the shared offset of
+      ``low_discrepancy`` without ``independent_strata``, or
+      ``permute_strata=True``), the loss has, for any fixed batch, the
+      expectation it has with ``"block"``: what step 1's cases say it
+      estimates (the expectation is linear in the blocks' terms; a shared
+      time only correlates them). With ``resample`` the corruption is
+      conditioned as described below, for either value.
     - ``ar_weight`` and ``diffusion_weight``: the loss is
       ``diffusion_weight * diffusion_loss + ar_weight * ar_loss``.
       ``diffusion_loss`` is the loss above (per scored token). ``ar_loss``,
@@ -587,8 +599,11 @@ def two_stream_state(
     given; and both halves at the positions ``0 .. L - 1``
     (:func:`~dlmkit.functional.block.two_stream_position_ids`). The
     predictions of the noisy half are the first ``L`` positions of the
-    output. ``BlockDiffusionObjective`` and the block likelihood bound
-    predict on this state with ``block_diffusion_structure``.
+    output. The block likelihood bound, and ``BlockDiffusionObjective``
+    with its default ``clean_stream="block_causal"``, predict on this state
+    with ``block_diffusion_structure``; with ``clean_stream="causal"`` the
+    objective passes ``two_stream_structure(block_ids(L, L')[None],
+    torch.arange(L)[None])``.
 
     Args:
         xt: The noisy tokens, ``[B, L]``.
