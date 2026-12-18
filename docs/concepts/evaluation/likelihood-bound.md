@@ -63,7 +63,8 @@ The three terms are the prior, diffusion and reconstruction terms. `q̂` is the 
 
 What it does not bound:
 
-- The distribution of the sampler's implementation. The sampler draws its categoricals from float32 probabilities (`torch.multinomial`), which differ from the exact transition by rounding; the bound is derived for the exact transition and is not claimed for that finite-precision distribution.
+- The distribution of the sampler's implementation. With `sampling_dtype=None` (the default) the sampler computes each step in the prediction's dtype and draws its categoricals from float32 probabilities (`torch.multinomial`); with `sampling_dtype` `"float32"` or `"float64"` (unreleased) it computes the step in that dtype and draws by an exponential race in it. Both differ from the exact transition by rounding; the bound is derived for the exact transition and is not claimed for either finite-precision distribution. Every `sampling_dtype` is accepted, since it changes only this arithmetic, not the chain's transitions.
+- `InterpolatingAncestralSampler` with `final_step` `"stop"`, `"denoise"` or `"greedy"` (unreleased): `"stop"` ends at `t_end > 0`, `"denoise"` adds a step from `t_end` to 0, and `"greedy"` ends with an argmax, so each is another chain, for which this bound is not derived; `check_discrete_time_bound` refuses them.
 - Another chain: another grid or number of steps, `MaskedAncestralSampler` (with or without an `argmax` final step), `ConfidenceUnmaskingSampler`, `AnalyticScoreSampler`, or a preset's default sampler. The sampler given to the task defines what is estimated; generating with another sampler draws from another model.
 - The continuous-time model of `MaskedLikelihoodBound`. For absorbing diffusion the two bounds approach each other as the grid is refined (to first order in `1/T` for a smooth prediction, in the tests), but at a finite `T` either may be the larger (section 5.4 of discrete-diffusion.md).
 
@@ -97,7 +98,6 @@ The two terms are the prior and diffusion terms; `ℓ_SE` is the score entropy o
 
 What it does not bound:
 
-- `InterpolatingAncestralSampler` with `final_step` `"stop"`, `"denoise"` or `"greedy"` (unreleased), or the distribution of its draws in finite precision.
 - `AnalyticScoreSampler` on a finite grid, with `final_step="denoise"`, or the distribution of its float32 draws; another sampler; a preset's default sampler (the SEDD preset's is `final_step="denoise"` on 1,024 steps to `t_end = 1e-5`).
 - The models of `MaskedLikelihoodBound` and `DiscreteTimeLikelihoodBound`: `nelbo`, `discrete_time_nelbo` and `score_entropy_nelbo` are bounds on different likelihoods (they coincide only for a score derived from a prediction under absorbing diffusion, where this model and that of `MaskedLikelihoodBound` are the same).
 - The training loss. `ScoreEntropyObjective(score_from="log_score")` estimates `(1 − e)^{−1} ∫_e^1 E_q[Σ ℓ_SE] dt` per token (`e = 10⁻³`) with `q` the forward process and no prior term. Under uniform diffusion the bound adds the prior term and `∫_0^e`; under absorbing diffusion with `ε > 0` it draws from the conditioned process, whose expectation differs even on `[e, 1]` (tested).
