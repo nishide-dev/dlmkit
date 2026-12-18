@@ -169,12 +169,17 @@ def plug_in_log_probs(
     Computed in the log domain as ``log_softmax(log_probs + log q(x_t |
     .))``, so a finite log-probability whose ``exp`` underflows keeps a
     finite result. At ``alpha_t = 0`` the reweighting is constant and
-    ``p^B = p``. As ``alpha_t -> 1`` it concentrates on ``x_t`` when
-    ``p(x_t) > 0``; with ``p(x_t) = 0`` the reweighting is the same on every
-    token with mass and ``p^B = p`` for every ``alpha_t < 1``. The logarithms
-    of ``alpha_t`` and ``1 - alpha_t`` are taken in the wider of their dtype
-    and the prediction's, then converted to the prediction's dtype, so a
-    positive float64 value below float32's range does not become zero.
+    ``p^B = p``. The tokens other than ``x_t`` keep at most ``(1 -
+    alpha_t) / (V alpha_t p(x_t))``, so ``p^B`` concentrates on ``x_t`` as
+    ``alpha_t -> 1`` when ``(1 - alpha_t) / (alpha_t p(x_t)) -> 0``: for a
+    fixed prediction with ``p(x_t) > 0``, but not for every prediction that
+    changes with the time (one with ``p(x_t)`` of order ``1 - alpha_t`` or
+    smaller need not concentrate). With ``p(x_t) = 0`` the reweighting is the
+    same on every token with mass and ``p^B = p`` for every ``alpha_t < 1``.
+    The logarithms of ``alpha_t`` and ``1 - alpha_t`` are taken in the wider
+    of their dtype and the prediction's, then converted to the prediction's
+    dtype, so a positive float64 value below float32's range does not become
+    zero.
 
     The prediction is checked where it is used, as in
     :func:`~dlmkit.functional.interpolating.reverse_log_probs` (normalized,
