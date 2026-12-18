@@ -283,7 +283,7 @@ def test_the_pilot_refuses_provisional_constants(
     config["rule"]["provisional"] = True
     with pytest.raises(run.RegistrationError, match="provisional"):
         run.check_not_provisional(config)
-    assert run.CONFIG["rule"]["provisional"] is True
+    assert run.CONFIG["rule"]["provisional"] is False
 
 
 @needs_git

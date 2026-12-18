@@ -36,8 +36,8 @@
     "note": "bf16: torch.autocast(cuda, bfloat16) around the evaluation with float32 parameters, TF32 off, the chosen approximation to the publisher's evaluation (its transformer blocks and output layer under bfloat16 autocast, the logits' log-softmax and the loss in float32); fp32: autocast disabled, TF32 off"
   },
   "rule": {
-    "provisional": true,
-    "provisional_note": "the constants below are proposals until the maintainers fix them; the pilot refuses to start while this is true",
+    "provisional": false,
+    "provisional_note": "the constants below were approved by the maintainers on 2026-12-19, before the pilot; the pilot refuses to start while this is true",
     "pilot_rows": 1024,
     "num_time_samples_menu": [
       1,

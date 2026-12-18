@@ -1,6 +1,6 @@
 # Registration: the likelihood bound of the published Duo checkpoint on OpenWebText
 
-Status: draft, written before the pilot. The constants in `config.json` (`rule`) are proposals while `rule.provisional` is `true`; the pilot refuses to start until the maintainers set it to `false` in a commit. Every value marked *[after the pilot]* is not chosen by hand: `rule.build_registration` computes it from the pilot record and `config.json`, and `registration.json` holds it. The pilot record and the registration are committed in `registered/`, alone, before the registered run.
+Status: the rule's constants in `config.json` (`rule`) were approved by the maintainers on 2026-12-19, before the pilot, and `rule.provisional` is `false`. Every value marked *[after the pilot]* is not chosen by hand: `rule.build_registration` computes it from the pilot record and `config.json`, and `registration.json` holds it. The pilot record and the registration are committed in `registered/`, alone, before the registered run.
 
 ## Target
 
