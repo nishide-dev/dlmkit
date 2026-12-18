@@ -534,8 +534,10 @@ def check_requirements(
 
     The shapes of all declarations are checked first, in this order: the
     consumer's three, the parameterization's ``provides``, its
-    ``guarantees``. Then the process's protocols, the representation's
-    protocols and the prediction fields.
+    ``guarantees``. Then a ``PlugInParameterization`` with an absorbing
+    process (one that satisfies ``HasMaskingSchedule``): it reads the output
+    under the marginal of uniform diffusion. Then the process's protocols,
+    the representation's protocols and the prediction fields.
 
     Raises:
         IncompatibleComponentsError: Naming the consumer, the component, the
@@ -553,6 +555,7 @@ def check_requirements(
     requires_prediction = _fields(consumer, "requires_prediction")
     provides = _fields(parameterization, "provides")
     declared_guarantees(parameterization)
+    _check_reading(name, process=process, parameterization=parameterization)
     for protocol in requires:
         problems = unsatisfied(process, protocol)
         if problems:
@@ -580,6 +583,28 @@ def check_requirements(
             f"{type(parameterization).__name__} provides "
             f"{', '.join(provides) if provides else 'no field'}"
         )
+
+
+def _check_reading(name: str, *, process: object, parameterization: object) -> None:
+    """Refuse a parameterization whose reading of the output holds for one
+    kind of process only, with a process of another kind.
+
+    ``PlugInParameterization`` reads the output under the marginal of uniform
+    diffusion, so it is refused with an absorbing process (one that
+    satisfies ``HasMaskingSchedule``). Every objective's and sampler's check
+    comes here, so the combination is refused when a model is assembled, a
+    component is replaced or a sampler starts, whatever the consumer.
+    """
+    # Imported here: the parameterizations import this module.
+    from dlmkit.parameterizations.plug_in import (
+        PlugInParameterization,
+        _absorbing_refusal,
+    )
+
+    if isinstance(parameterization, PlugInParameterization) and satisfies(
+        process, HasMaskingSchedule
+    ):
+        raise _absorbing_refusal(name, process)
 
 
 _RESERVED = ("requires_representation", "requires_prediction")

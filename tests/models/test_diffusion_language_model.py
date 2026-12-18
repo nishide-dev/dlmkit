@@ -64,6 +64,15 @@ def _gaussian() -> DiffusionLanguageModelConfig:
     )
 
 
+def _plug_in() -> DiffusionLanguageModelConfig:
+    # UDLM's and Duo's reading of a uniform model's output.
+    config = sedd_config(
+        graph="uniform", vocab_size=64, dropout=0.0, cond_dim=16, **SIZES
+    )
+    config.parameterization = {"type": "plug_in"}
+    return config
+
+
 def _elf(source: str | None = None) -> DiffusionLanguageModelConfig:
     return elf_config(
         encoder=TINY_T5,
@@ -84,6 +93,7 @@ CONFIGS: dict[str, Callable[[], DiffusionLanguageModelConfig]] = {
     ),
     "gaussian": _gaussian,
     "elf": _elf,
+    "plug_in": _plug_in,
 }
 
 
@@ -492,12 +502,12 @@ def test_forward_without_a_generator_draws_from_the_default_one() -> None:
     assert torch.equal(first, second)
 
 
-@pytest.mark.parametrize("name", ["mdlm", "sedd", "gaussian", "elf"])
+@pytest.mark.parametrize("name", ["mdlm", "sedd", "plug_in", "gaussian", "elf"])
 def test_forward_with_timestep_is_the_prediction(name: str) -> None:
     model = _randomized(DiffusionLanguageModel(CONFIGS[name]())).eval()
     t = torch.tensor([0.2, 0.5, 0.9])
     generator = torch.Generator().manual_seed(0)
-    if name in ("mdlm", "sedd"):
+    if name in ("mdlm", "sedd", "plug_in"):
         x = torch.randint(0, 64, (3, 12), generator=generator)
         state = DiffusionState(x=x, t=t)
         out = model(input_ids=x, timestep=t)

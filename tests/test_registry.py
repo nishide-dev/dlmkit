@@ -36,6 +36,7 @@ from dlmkit.objectives import (
 from dlmkit.parameterizations import (
     LogScoreParameterization,
     Parameterization,
+    PlugInParameterization,
     SoftmaxParameterization,
     SUBSParameterization,
     VelocityParameterization,
@@ -133,6 +134,7 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         (Parameterization, "subs"): SUBSParameterization(),
         (Parameterization, "softmax"): SoftmaxParameterization(),
         (Parameterization, "log_score"): LogScoreParameterization(scale_by_noise=True),
+        (Parameterization, "plug_in"): PlugInParameterization(),
         (Parameterization, "x0"): X0Parameterization(),
         (Parameterization, "velocity"): VelocityParameterization(),
         (Objective, "mdlm"): MDLMObjective(
@@ -295,6 +297,11 @@ def _parameterization_values(parameterization: Parameterization) -> list[Tensor]
         process: GenerativeProcess = GaussianDiffusion(CosineGaussianSchedule())
         x = torch.randn(2, 3, DIM, generator=generator)
         raw = torch.randn(2, 3, DIM, generator=generator)
+    elif isinstance(parameterization, PlugInParameterization):
+        # It reads the marginal of uniform diffusion only.
+        process = UniformDiffusion(LogLinearInterpolatingSchedule(), VOCAB)
+        x = torch.tensor([[0, 3, 2], [5, 4, 1]])
+        raw = torch.randn(2, 3, VOCAB, generator=generator)
     else:
         process = MaskedDiffusion(LogLinearInterpolatingSchedule(), MASK)
         x = torch.tensor([[0, MASK, 2], [MASK, MASK, 1]])
