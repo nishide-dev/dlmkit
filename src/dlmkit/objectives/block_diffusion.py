@@ -3,7 +3,7 @@
 import math
 import operator
 from collections.abc import Iterable, Sequence
-from typing import cast
+from typing import Literal, cast
 
 import torch
 from torch import Tensor
@@ -14,6 +14,7 @@ from dlmkit.functional.block import (
     block_ids,
     block_masked_nll,
     two_stream_position_ids,
+    two_stream_structure,
 )
 from dlmkit.functional.masked import mdlm_weight
 from dlmkit.objectives.base import (
@@ -31,6 +32,9 @@ from dlmkit.schedules.time_samplers import (
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState, LossOutput
+
+_CLEAN_STREAMS = ("block_causal", "causal")
+_TIMES_PER = ("block", "row")
 
 _MAX_RESAMPLE_ROUNDS = 1000
 """Rounds of rejection resampling before giving up (each round redraws the
@@ -189,6 +193,67 @@ class BlockDiffusionObjective(Objective):
     over the whole block (its training rows have no padding); here both
     bounds always apply.
 
+    Options for a clean stream that is causal token by token, and the
+    autoregressive loss on it (all keyword-only; the defaults are the
+    objective above, unchanged):
+
+    - ``clean_stream``: the structure of the clean half. ``"block_causal"``
+      is Suppl. B.6's (a clean position sees the clean positions of its own
+      and the earlier blocks). ``"causal"`` makes it causal token by token
+      (:func:`dlmkit.functional.block.two_stream_structure` with the
+      positions as clean ranks): each clean position sees the clean
+      positions up to itself, as in a causal call on the clean sequence, and
+      the noisy half still sees the clean positions of the earlier blocks
+      only. The noisy block is then predicted given a prefix computed
+      causally, as by ``NemotronDiffusionSampler`` (its prompt and commit
+      calls are causal); ``BlockDiffusionSampler`` computes its prefix
+      block-causally, which matches ``"block_causal"``. No sampler checks
+      which form a model was trained with.
+    - ``time_per``: ``"block"`` draws one time per block as in step 1.
+      ``"row"`` draws ``B`` times from ``time_sampler`` (no permutation is
+      drawn) and gives each row's time to all of its blocks; the generator
+      then draws the ``B`` times and the corruption, nothing else (with
+      ``resample``, also the redraws). With one block per row the two are
+      the same. As the times are not permuted, which time a row gets depends
+      on the sampler as for ``MDLMObjective`` (step 1): with
+      ``independent_strata`` and without ``permute_strata`` (the default
+      ``time_sampler``, and ``ClippedUniformTimeSampler``'s default) row
+      ``i`` always takes the ``i``-th stratum, so the estimate is unbiased
+      over batches whose rows are exchangeable (shuffled data) and can be
+      biased for a batch whose row order is related to its content. When
+      each row's time follows the sampler's range uniformly whatever its
+      position (``low_discrepancy=False``, the shared offset of
+      ``low_discrepancy`` without ``independent_strata``, or
+      ``permute_strata=True``), the loss has, for any fixed batch, the
+      expectation it has with ``"block"``: what step 1's cases say it
+      estimates (the expectation is linear in the blocks' terms; a shared
+      time only correlates them). With ``resample`` the corruption is
+      conditioned as described below, for either value.
+    - ``ar_weight`` and ``diffusion_weight``: the loss is
+      ``diffusion_weight * diffusion_loss + ar_weight * ar_loss``.
+      ``diffusion_loss`` is the loss above (per scored token). ``ar_loss``,
+      computed only when ``ar_weight > 0``, is the next-token cross-entropy
+      of the clean half's ``logits`` (in float32): the output at
+      clean position ``j - 1`` predicts the token at ``j``, counted at the
+      positions ``j >= 1`` that are scored (valid and not context) and whose
+      previous position ``j - 1`` is valid (context may be conditioned on,
+      padding is not); its mean is over the counted positions. It needs
+      ``clean_stream="causal"`` (under the block-causal clean stream a
+      clean position sees the later positions of its block) and a
+      parameterization that provides ``logits`` (``requires_prediction``
+      is then ``("log_probs", "logits")``, so ``SUBSParameterization`` is
+      refused at assembly). The two terms share the one forward pass.
+
+    Nemotron-Labs-Diffusion's training recipe (its technical report's ``L =
+    L_AR + 0.3 L_diff``) is the combination ``BlockDiffusionObjective(
+    block_size, UniformTimeSampler(eps=1e-3, low_discrepancy=False),
+    clean_stream="causal", time_per="row", ar_weight=1.0,
+    diffusion_weight=0.3)``, with the differences listed in
+    ``docs/concepts/block-diffusion.md``. The block likelihood bound
+    (``masked_diffusion_nelbo`` with ``block_size``) predicts under the
+    block-causal clean stream, so it refuses a model whose objective has
+    ``clean_stream="causal"``.
+
     Args:
         block_size: Positions per block; the training length must be a whole
             number of blocks.
@@ -199,22 +264,44 @@ class BlockDiffusionObjective(Objective):
             clipped range (see above). Needs a ``ClippedUniformTimeSampler``;
             whether a batch can be accepted is decided per batch, from its
             eligible positions.
+        clean_stream: ``"block_causal"`` or ``"causal"`` (see above).
+        time_per: ``"block"`` or ``"row"`` (see above).
+        ar_weight: The weight of the autoregressive term, at least 0; 0
+            leaves it out.
+        diffusion_weight: The weight of the diffusion term, at least 0.
 
     Raises:
-        ValueError: If ``block_size`` is below 1, or ``resample`` is set with
-            another time sampler.
+        ValueError: If ``block_size`` is below 1, ``resample`` is set with
+            another time sampler, ``clean_stream`` or ``time_per`` is not one
+            of its values, a weight is negative or not finite, or
+            ``ar_weight > 0`` with the block-causal clean stream.
+        TypeError: If a weight is not an ``int`` or a ``float`` (``bool``
+            included).
     """
 
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
     requires_network = ("attention_structure", "position_ids", "positionwise_time")
     requires_process = ("positionwise_time",)
+    # Added after configurations were saved; their defaults are the objective
+    # without them, so they are left out while they have them.
+    _config_omitted_defaults = (
+        "clean_stream",
+        "time_per",
+        "ar_weight",
+        "diffusion_weight",
+    )
 
     def __init__(
         self,
         block_size: int,
         time_sampler: TimeSampler | None = None,
         resample: bool = False,
+        *,
+        clean_stream: Literal["block_causal", "causal"] = "block_causal",
+        time_per: Literal["block", "row"] = "block",
+        ar_weight: float = 0,
+        diffusion_weight: float = 1,
     ) -> None:
         super().__init__()
         self.block_size = operator.index(block_size)
@@ -233,6 +320,25 @@ class BlockDiffusionObjective(Objective):
                 "resample redraws blocks outside a clipped range, so it needs "
                 f"a ClippedUniformTimeSampler, got {type(self.time_sampler).__name__}"
             )
+        if clean_stream not in _CLEAN_STREAMS:
+            raise ValueError(
+                f"clean_stream must be one of {_CLEAN_STREAMS}, got {clean_stream!r}"
+            )
+        if time_per not in _TIMES_PER:
+            raise ValueError(f"time_per must be one of {_TIMES_PER}, got {time_per!r}")
+        self.clean_stream = clean_stream
+        self.time_per = time_per
+        self.ar_weight = _weight("ar_weight", ar_weight)
+        self.diffusion_weight = _weight("diffusion_weight", diffusion_weight)
+        if self.ar_weight > 0:
+            if clean_stream != "causal":
+                raise ValueError(
+                    "ar_weight > 0 needs clean_stream='causal': under the "
+                    "block-causal clean stream a clean position sees the later "
+                    "positions of its block, so its output is not a next-token "
+                    "prediction"
+                )
+            self.requires_prediction = ("log_probs", "logits")
 
     def forward(
         self,
@@ -245,27 +351,40 @@ class BlockDiffusionObjective(Objective):
     ) -> LossOutput:
         """Return the loss with metrics ``diffusion_loss`` and
         ``diffusion_loss_bits`` (nats per scored token, and that over
-        ``log 2``).
+        ``log 2``), and with ``ar_weight > 0`` also ``ar_loss`` and
+        ``ar_loss_bits`` (nats per counted position, and that over ``log
+        2``); each is its term before its weight.
 
         Raises:
             ValueError: If the length is not a whole number of blocks, the
                 batch has no scored token, a valid position holds the mask
-                token, the time sampler drew a ``t <= 0``, or, with
-                ``resample``, a block can never be accepted.
+                token, the time sampler drew a ``t <= 0``, with
+                ``resample`` a block can never be accepted, or with
+                ``ar_weight > 0`` the batch has no position the
+                autoregressive term counts.
             RuntimeError: If resampling does not finish within its rounds.
         """
-        weight, block_nll, num_tokens = self._blocks(
+        weight, block_nll, num_tokens, clean_logits = self._blocks(
             model, input_ids, attention_mask, generator, target_mask
         )
-        loss = (weight * block_nll).sum() / num_tokens
-        diffusion_loss = loss.detach()
-        return LossOutput(
-            loss=loss,
-            metrics={
-                "diffusion_loss": diffusion_loss,
-                "diffusion_loss_bits": diffusion_loss / math.log(2),
-            },
-        )
+        diffusion = (weight * block_nll).sum() / num_tokens
+        diffusion_loss = diffusion.detach()
+        metrics = {
+            "diffusion_loss": diffusion_loss,
+            "diffusion_loss_bits": diffusion_loss / math.log(2),
+        }
+        if self.diffusion_weight == 1:
+            loss = diffusion
+        else:
+            loss = self.diffusion_weight * diffusion
+        if self.ar_weight > 0:
+            assert clean_logits is not None
+            ar = _next_token_loss(clean_logits, input_ids, attention_mask, target_mask)
+            ar_loss = ar.detach()
+            metrics["ar_loss"] = ar_loss
+            metrics["ar_loss_bits"] = ar_loss / math.log(2)
+            loss = loss + self.ar_weight * ar
+        return LossOutput(loss=loss, metrics=metrics)
 
     def _blocks(
         self,
@@ -274,9 +393,10 @@ class BlockDiffusionObjective(Objective):
         attention_mask: Tensor | None,
         generator: torch.Generator | None,
         target_mask: Tensor | None,
-    ) -> tuple[Tensor, Tensor, int]:
+    ) -> tuple[Tensor, Tensor, int, Tensor | None]:
         """The weight and the masked NLL of each block, ``[B, num_blocks]``,
-        and the number of scored tokens."""
+        the number of scored tokens, and with ``ar_weight > 0`` the logits
+        of the clean half (``None`` otherwise)."""
         check_target_mask(target_mask, x0)
         masking = cast(HasMaskingSchedule, model.process)
         mask_id = masking.mask_token_id
@@ -295,15 +415,21 @@ class BlockDiffusionObjective(Objective):
         eligible = torch.ones_like(x0, dtype=torch.bool) if scored is None else scored
         if self.resample:
             self._check_resample(eligible)
+        per_row = self.time_per == "row"
         drawn = self.time_sampler.sample(
-            batch * num_blocks, device=x0.device, generator=generator
+            batch if per_row else batch * num_blocks,
+            device=x0.device,
+            generator=generator,
         )
         if (drawn <= 0).any():
             raise ValueError(
                 f"{type(self.time_sampler).__name__} drew t = {drawn.min().item()}; "
                 "BlockDiffusionObjective needs t > 0, where the weight is finite"
             )
-        if num_blocks > 1:
+        if per_row:
+            # One time per row, given to each of its blocks; no permutation.
+            drawn = drawn.view(batch, 1).expand(batch, num_blocks)
+        elif num_blocks > 1:
             # Stratified samplers return their times in stratum order; a
             # permutation of the cells, drawn from the same generator, makes
             # each cell's time uniform over the range whatever its position,
@@ -316,7 +442,7 @@ class BlockDiffusionObjective(Objective):
         # One time per block, read by the time-shape rule against B and the
         # number of blocks, then given to each position of its block.
         _, read = read_times(
-            {"t": drawn.view(batch, num_blocks)},
+            {"t": drawn.reshape(batch, num_blocks)},
             batch,
             num_blocks,
             function="BlockDiffusionObjective",
@@ -331,21 +457,29 @@ class BlockDiffusionObjective(Objective):
             xt = self._resample(
                 model, x0, t, xt, attention_mask, target_mask, eligible, generator
             )
-        two_stream = two_stream_state(
-            xt,
-            x0,
-            t,
-            attention_mask,
-            block_diffusion_structure(length, self.block_size, device=x0.device),
-        )
-        log_probs = model.predict(two_stream).log_probs
+        if self.clean_stream == "causal":
+            structure = two_stream_structure(
+                block_ids(length, self.block_size, device=x0.device)[None],
+                torch.arange(length, device=x0.device)[None],
+            )
+        else:
+            structure = block_diffusion_structure(
+                length, self.block_size, device=x0.device
+            )
+        two_stream = two_stream_state(xt, x0, t, attention_mask, structure)
+        prediction = model.predict(two_stream)
+        log_probs = prediction.log_probs
         assert log_probs is not None  # `requires_prediction`; predict checks it
+        clean_logits = None
+        if self.ar_weight > 0:
+            assert prediction.logits is not None  # required with the term
+            clean_logits = prediction.logits[:, length:]
         block_nll = block_masked_nll(
             log_probs[:, :length], x0, xt, mask_id, self.block_size, scored
         )
         schedule = masking.schedule
         weight = mdlm_weight(schedule.alpha(t_blocks), schedule.alpha_prime(t_blocks))
-        return weight.reshape(batch, num_blocks), block_nll, num_tokens
+        return weight.reshape(batch, num_blocks), block_nll, num_tokens, clean_logits
 
     def _check_resample(self, eligible: Tensor) -> None:
         """Refuse a batch with a block whose number of eligible positions
@@ -408,6 +542,43 @@ class BlockDiffusionObjective(Objective):
         )
 
 
+def _weight(name: str, value: object) -> int | float:
+    """A loss weight: an ``int`` or a ``float``, finite and at least 0, kept
+    as given (so that a default ``int`` is recognised as the default)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{name} must be an int or a float, got {value!r}")
+    if not (math.isfinite(value) and value >= 0):
+        raise ValueError(f"{name} must be finite and at least 0, got {value!r}")
+    return value
+
+
+def _next_token_loss(
+    logits: Tensor,
+    x0: Tensor,
+    attention_mask: Tensor | None,
+    target_mask: Tensor | None,
+) -> Tensor:
+    """The mean next-token cross-entropy of a causal clean stream: the
+    output at position ``j - 1`` predicts the token at ``j``, counted at the
+    scored positions ``j >= 1`` whose previous position is valid."""
+    scored = scored_positions(attention_mask, target_mask)
+    counted = torch.ones_like(x0[:, 1:], dtype=torch.bool)
+    if scored is not None:
+        counted = counted & scored[:, 1:]
+    if attention_mask is not None:
+        counted = counted & attention_mask[:, :-1].bool()
+    if not bool(counted.any()):
+        raise ValueError(
+            "the batch has no position the autoregressive term counts (a scored "
+            "position after the first whose previous position is valid)"
+        )
+    # In float32, as the parameterizations' log-softmax.
+    nll = torch.nn.functional.cross_entropy(
+        logits[:, :-1].float().transpose(1, 2), x0[:, 1:], reduction="none"
+    )
+    return nll[counted].mean()
+
+
 def two_stream_state(
     xt: Tensor,
     x0: Tensor,
@@ -428,8 +599,11 @@ def two_stream_state(
     given; and both halves at the positions ``0 .. L - 1``
     (:func:`~dlmkit.functional.block.two_stream_position_ids`). The
     predictions of the noisy half are the first ``L`` positions of the
-    output. ``BlockDiffusionObjective`` and the block likelihood bound
-    predict on this state with ``block_diffusion_structure``.
+    output. The block likelihood bound, and ``BlockDiffusionObjective``
+    with its default ``clean_stream="block_causal"``, predict on this state
+    with ``block_diffusion_structure``; with ``clean_stream="causal"`` the
+    objective passes ``two_stream_structure(block_ids(L, L')[None],
+    torch.arange(L)[None])``.
 
     Args:
         xt: The noisy tokens, ``[B, L]``.

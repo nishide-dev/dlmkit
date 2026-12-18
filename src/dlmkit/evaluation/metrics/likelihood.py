@@ -243,7 +243,10 @@ def check_masked_bound(
        ``BlockDiffusionObjective`` requires: the estimator predicts on its
        two-stream input, one time per block. (Whether blocks smaller than
        the sequence suit the model's objective depends on the length, and is
-       checked by :func:`masked_diffusion_nelbo`.)
+       checked by :func:`masked_diffusion_nelbo`.) That input's clean half
+       is block-causal, so a model whose current objective is a
+       ``BlockDiffusionObjective`` with ``clean_stream="causal"`` is
+       refused.
 
     Not checked, and assumed: ``alpha`` is differentiable and non-increasing
     on ``[0, 1]`` with ``alpha_prime`` its derivative (it cannot be verified
@@ -340,6 +343,20 @@ def check_masked_bound(
         check_capabilities(
             _BLOCK_BOUND, network=getattr(model, "network", None), process=process
         )
+        from dlmkit.objectives.block_diffusion import BlockDiffusionObjective
+
+        objective = getattr(model, "objective", None)
+        if (
+            isinstance(objective, BlockDiffusionObjective)
+            and objective.clean_stream == "causal"
+        ):
+            raise IncompatibleComponentsError(
+                "the block-diffusion likelihood bound predicts each block given a "
+                "block-causal clean prefix, but the model's BlockDiffusionObjective "
+                "has clean_stream='causal' (a prefix computed causally token by "
+                "token), so the bound would evaluate other conditionals than "
+                "those trained"
+            )
     return process
 
 
