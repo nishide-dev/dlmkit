@@ -17,9 +17,10 @@ from dlmkit._family import (
     check_log_score_components,
     check_prior_log_probs,
 )
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical, sample_exponential_race
 from dlmkit.functional.interpolating import analytic_score_log_probs, reverse_log_probs
-from dlmkit.protocols import HasInterpolatingMarginal
+from dlmkit.protocols import HasInterpolatingMarginal, HasMaskingSchedule, satisfies
 from dlmkit.registry import register
 from dlmkit.samplers._options import (
     check_time_grid,
@@ -95,14 +96,105 @@ def _ancestral_draw(
     x: Tensor,
     values: tuple[Tensor, ...],
     log_pi: Tensor,
+    dtype: torch.dtype | None,
     generator: torch.Generator | None,
 ) -> Tensor:
-    """One step of the ancestral sampler: the posterior mixture, then a draw."""
-    dtype, batch_size = log_probs.dtype, x.shape[0]
+    """One step of the ancestral sampler: the posterior mixture, then a draw.
+
+    With ``dtype`` ``None`` the mixture is computed in the dtype of
+    ``log_probs`` and drawn with ``sample_categorical``; otherwise
+    ``log_probs`` is already in ``dtype`` and the draw is an exponential race
+    in it."""
+    batch_size = x.shape[0]
     reverse = reverse_log_probs(
-        log_probs, x, *(value.to(dtype).expand(batch_size) for value in values), log_pi
+        log_probs,
+        x,
+        *(value.to(log_probs.dtype).expand(batch_size) for value in values),
+        log_pi,
     )
-    return sample_categorical(reverse, generator=generator)
+    if dtype is None:
+        return sample_categorical(reverse, generator=generator)
+    return sample_exponential_race(reverse, generator=generator)
+
+
+def _in_sampling_dtype(log_probs: Tensor, dtype: torch.dtype | None) -> Tensor:
+    """The prediction in the sampling dtype ``dtype`` (unchanged for
+    ``None`` or its own dtype).
+
+    The conversion rounds a row to the new dtype but does not normalize it to
+    that dtype's precision, which ``reverse_log_probs`` requires. A row whose
+    ``|logsumexp|`` is within the tolerance of ``reverse_log_probs`` for the
+    prediction's own dtype, ``(V + 8) eps``, is therefore renormalized in
+    ``dtype`` (its ``logsumexp`` subtracted); any other row (NaN, no finite
+    entry, or not normalized at the prediction's own precision) is converted
+    as it is, and ``reverse_log_probs`` refuses it where it is used.
+    """
+    if dtype is None or log_probs.dtype == dtype:
+        return log_probs
+    tolerance = (log_probs.shape[-1] + 8) * torch.finfo(log_probs.dtype).eps
+    converted = log_probs.to(dtype)
+    total = converted.logsumexp(-1, keepdim=True)
+    return torch.where(total.abs() <= tolerance, converted - total, converted)
+
+
+FINAL_STEPS = ("to_zero", "stop", "denoise", "greedy")
+"""The values of ``InterpolatingAncestralSampler``'s ``final_step``."""
+
+
+def _ancestral_times(
+    time_grid: TimeGrid, final_step: str, device: torch.device
+) -> Tensor:
+    """The grid's times on ``device``, checked; every final step but
+    ``"to_zero"`` needs a last time above 0."""
+    times = grid_times(time_grid, device, start_at_one=True)
+    if final_step != "to_zero" and not bool(times[-1] > 0):
+        raise ValueError(
+            f"final_step {final_step!r} ends the chain at the grid's last time "
+            f"t_end, which must be above 0; time_grid {type(time_grid).__name__} "
+            f"ends at {times[-1].item()}"
+        )
+    return times
+
+
+def _ancestral_schedule(
+    process: HasInterpolatingMarginal, times: Tensor, final_step: str
+) -> tuple[Tensor, Tensor, Tensor]:
+    """The times the model is called at, and ``alpha`` and ``1 - alpha`` in
+    float64 at the times the steps go between."""
+    if final_step == "to_zero":
+        alpha, one_minus_alpha = _schedule_to_zero(process, times, keep_last=False)
+        return times[:-1], alpha, one_minus_alpha
+    if final_step == "denoise":
+        alpha, one_minus_alpha = _schedule_to_zero(process, times, keep_last=True)
+        return times, alpha, one_minus_alpha
+    times64 = times.double()
+    alpha = process.schedule.alpha(times64)
+    one_minus_alpha = process.schedule.one_minus_alpha(times64)
+    # "stop" ends at t_end; "greedy" calls the model once more there.
+    return (times[:-1] if final_step == "stop" else times), alpha, one_minus_alpha
+
+
+def _greedy(logits: Tensor) -> Tensor:
+    """The token with the largest logit at every position, the lowest id
+    among equal values.
+
+    Raises:
+        ValueError: If a position's logits hold a NaN or ``+inf``, or no
+            finite value.
+    """
+    bad = (torch.isnan(logits) | torch.isposinf(logits)).any(-1)
+    empty = torch.isneginf(logits).all(-1)
+    invalid = bad | empty
+    if bool(invalid.any()):
+        position = tuple(int(v) for v in invalid.nonzero()[0].tolist())
+        reason = "hold NaN or +inf" if bool(bad[position]) else "have no finite value"
+        raise ValueError(
+            f"final_step 'greedy': the logits at position {position} {reason}"
+        )
+    best = logits.amax(dim=-1, keepdim=True)
+    size = logits.shape[-1]
+    index = torch.arange(size, device=logits.device)
+    return torch.where(logits == best, index, size).amin(dim=-1)
 
 
 @register("interpolating_ancestral")
@@ -119,17 +211,51 @@ class InterpolatingAncestralSampler(Sampler):
     = v)`` (:func:`dlmkit.functional.interpolating.reverse_log_probs`; (A) of
     ``docs/discrete-diffusion.md``, 3.4).
 
-    The last step goes to ``s = 0``, where ``alpha_0 = 1``: the output is clean
-    data and ``nfe == num_steps``; the grid's last time does not enter the
-    computation.
+    How the chain ends is the ``final_step`` option (``T`` is the number of
+    grid steps, ``t_end`` the grid's last time):
+
+    - ``"to_zero"`` (the default): the last step goes from the grid's
+      second-to-last time to ``s = 0``, where ``alpha_0 = 1``: the output is
+      clean data, ``nfe == T``, and ``t_end`` does not enter the computation.
+    - ``"stop"`` (the sampler of UDLM, Schiff et al., 2025): every step goes
+      to the next grid time and the output is the state at ``t_end > 0``;
+      ``nfe == T``. Under uniform diffusion that state is a sample of
+      ``x_{t_end}``, close to the data when ``t_end`` is small.
+    - ``"denoise"`` (the ancestral sampler of Duo, Sahoo et al., 2025): every
+      step goes to the next grid time; the model is then called once more,
+      at ``t_end > 0``, and every position is drawn from the posterior
+      mixture from ``t_end`` to ``s = 0``, which is a draw from the
+      prediction ``p`` itself (``alpha_0 = 1``); ``nfe == T + 1``.
+    - ``"greedy"`` (Duo's greedy tail): as ``"denoise"``, but the last call's
+      ``logits`` give the output: at every position the token with the
+      largest logit, the lowest id among equal values; ``nfe == T + 1``. The
+      sampler then also requires ``logits`` of the parameterization, and it
+      has no step form.
+
+    ``"stop"`` and ``"greedy"`` are refused under absorbing diffusion when
+    sampling starts (``IncompatibleComponentsError``): the first may leave
+    mask tokens in the output, the second may choose the mask token.
 
     The schedule quantities are computed in float64 from the grid times, with
     ``1 - alpha`` from ``schedule.one_minus_alpha`` and ``alpha_s - alpha_t``
     as ``one_minus_alpha(t) - one_minus_alpha(s)``, then rounded to the dtype
-    of the prediction. The model is called with the grid times themselves.
-    ``log pi`` is computed once per call, at the first step, and checked
-    against the process. The draws use
-    :func:`dlmkit.functional.sample_categorical` (float32 probabilities).
+    the step is computed in. The model is called with the grid times
+    themselves. ``log pi`` is computed once per call, at the first step, and
+    checked against the process.
+
+    ``sampling_dtype``: with ``None`` (the default) each step is computed in
+    the dtype of the prediction and drawn with
+    :func:`dlmkit.functional.sample_categorical` (``torch.multinomial`` on
+    float32 probabilities). With ``"float32"`` or ``"float64"`` (or
+    ``torch.float32`` / ``torch.float64``; kept as the name) the prediction
+    is converted to that dtype as soon as the model returns it (a row
+    normalized to the precision of its own dtype, as ``reverse_log_probs``
+    requires, is renormalized in the new dtype; any other row is refused
+    where it is used), the step is computed in it, and every position is
+    drawn with
+    :func:`~dlmkit.functional.sample_exponential_race` in it (one uniform of
+    that dtype per entry). Precision already lost inside ``model.predict`` is
+    not recovered. ``"greedy"``'s last step draws nothing.
 
     With exact predictions each step's per-position distribution is exact
     (the note, 3.4); positions that change in the same step are drawn
@@ -141,46 +267,82 @@ class InterpolatingAncestralSampler(Sampler):
     overrides ``alpha``, ``alpha_prime`` or ``one_minus_alpha`` of
     ``LogLinearInterpolatingSchedule``, and, for masked diffusion, a
     parameterization that does not list ``"zero_mask_probability"`` in its
-    ``guarantees``.
+    ``guarantees``, and the final steps ``"stop"`` and ``"greedy"``.
 
     Args:
         time_grid: A ``TimeGrid`` whose times start at ``t = 1`` and are
             strictly decreasing and in ``(0, 1]``, except that the last may be
-            ``0``. ``LinearTimeGrid(T, t_end=0)`` gives ``1, (T - 1)/T, ...,
-            1/T, 0``.
+            ``0`` (with ``"to_zero"`` only). ``LinearTimeGrid(T, t_end=0)``
+            gives ``1, (T - 1)/T, ..., 1/T, 0``.
+        sampling_dtype: ``None``, ``"float32"`` or ``"float64"``.
+        final_step: ``"to_zero"``, ``"stop"``, ``"denoise"`` or ``"greedy"``.
 
     Raises:
         TypeError: If ``time_grid`` is not a ``TimeGrid``.
         ValueError: If the grid's times break the rules above (checked here on
-            the CPU, and again on the sampling device when sampling starts);
-            at the first step, if ``prior_log_probs`` does not match the
-            process or the prediction breaks the rules of
-            ``reverse_log_probs``.
+            the CPU, and again on the sampling device when sampling starts),
+            ``final_step`` is not ``"to_zero"`` and the last time is not above
+            0, or an option is not one of the values above; at the first step,
+            if ``prior_log_probs`` does not match the process or the
+            prediction breaks the rules of ``reverse_log_probs``; with
+            ``"greedy"``, if the last call's logits at a position hold a NaN or
+            ``+inf`` or no finite value.
     """
 
     requires = (HasInterpolatingMarginal,)
-    requires_prediction = ("log_probs",)
+    requires_prediction: tuple[str, ...] = ("log_probs",)
     supports_prompt = True
     supports_padding = True
+    _config_omitted_defaults = ("sampling_dtype", "final_step")
 
-    def __init__(self, time_grid: TimeGrid) -> None:
+    def __init__(
+        self,
+        time_grid: TimeGrid,
+        *,
+        sampling_dtype: str | torch.dtype | None = None,
+        final_step: Literal["to_zero", "stop", "denoise", "greedy"] = "to_zero",
+    ) -> None:
         self.time_grid = check_time_grid(time_grid)
-        grid_times(self.time_grid, torch.device("cpu"), start_at_one=True)
+        self.sampling_dtype = sampling_dtype_option(sampling_dtype)
+        if final_step not in FINAL_STEPS:
+            raise ValueError(
+                "final_step must be 'to_zero', 'stop', 'denoise' or 'greedy', "
+                f"got {final_step!r}"
+            )
+        self.final_step: Literal["to_zero", "stop", "denoise", "greedy"] = final_step
+        if final_step == "greedy":
+            self.requires_prediction = ("log_probs", "logits")
+        _ancestral_times(self.time_grid, final_step, torch.device("cpu"))
 
     def check(self, model: SamplingModel) -> None:
-        """Check the declarations, then the family's other conditions.
+        """Check the declarations, then the family's other conditions, then
+        that the final step fits the process.
 
         Raises:
             IncompatibleComponentsError: If the model's components do not
                 provide what this sampler requires, the schedule's class
-                overrides a method of ``LogLinearInterpolatingSchedule``, or the
+                overrides a method of ``LogLinearInterpolatingSchedule``, the
                 process is masked and the parameterization does not guarantee
-                a zero mask probability.
+                a zero mask probability, or the process is masked and
+                ``final_step`` is ``"stop"`` or ``"greedy"``.
         """
         super().check(model)
         check_interpolating_components(
             self, process=model.process, parameterization=model.parameterization
         )
+        if self.final_step in ("stop", "greedy") and satisfies(
+            model.process, HasMaskingSchedule
+        ):
+            effect = (
+                "may leave mask tokens in the output"
+                if self.final_step == "stop"
+                else "may choose the mask token"
+            )
+            raise IncompatibleComponentsError(
+                f"{type(self).__name__} with final_step {self.final_step!r} "
+                f"{effect} under the absorbing process "
+                f"{type(model.process).__name__}; use 'to_zero' or 'denoise'"
+            )
 
     def generate(
         self,
@@ -191,40 +353,65 @@ class InterpolatingAncestralSampler(Sampler):
     ) -> SamplerOutput:
         process = cast(HasInterpolatingMarginal, model.process)
         batch_size, device = canvas.batch_size, canvas.device
-        times = grid_times(self.time_grid, device, start_at_one=True)
-        alpha, one_minus_alpha = _schedule_to_zero(process, times, keep_last=False)
+        times = _ancestral_times(self.time_grid, self.final_step, device)
+        model_times, alpha, one_minus_alpha = _ancestral_schedule(
+            process, times, self.final_step
+        )
         x = model.process.sample_prior(
             (batch_size, canvas.seq_len), device=device, generator=generator
         )
         x = canvas.place(x)
+        dtype = sampling_dtype(self.sampling_dtype)
+        greedy = self.final_step == "greedy"
         log_pi: Tensor | None = None
-        num_steps = len(times) - 1
-        for i in range(num_steps):
+        num_steps = len(model_times) - 1 if greedy else len(model_times)
+        for i in range(len(model_times)):
             state = DiffusionState(
                 x=x,
-                t=times[i].expand(batch_size),
+                t=model_times[i].expand(batch_size),
                 attention_mask=canvas.attention_mask,
             )
-            log_probs = predicted(model.predict(state), "log_probs")
+            prediction = model.predict(state)
+            if i == num_steps:
+                x = canvas.place(_greedy(predicted(prediction, "logits")))
+                break
+            log_probs = _in_sampling_dtype(predicted(prediction, "log_probs"), dtype)
             if log_pi is None:
                 log_pi = _prior(self, process, log_probs)
             values = _step_values(alpha, one_minus_alpha, i)
-            x = _ancestral_draw(log_probs, x, values, log_pi, generator)
-        return SamplerOutput(tokens=x, nfe=num_steps)
+            x = _ancestral_draw(log_probs, x, values, log_pi, dtype, generator)
+        return SamplerOutput(tokens=x, nfe=len(model_times))
 
     def scheduler(self, model: SamplingModel) -> "InterpolatingAncestralScheduler":
         """The step form for ``model`` (an
-        :class:`InterpolatingAncestralScheduler`)."""
+        :class:`InterpolatingAncestralScheduler`).
+
+        Raises:
+            IncompatibleComponentsError: As :meth:`check`.
+            ValueError: With ``final_step="greedy"``, which has no step form:
+                its last call reads ``logits`` and the others ``log_probs``,
+                but a step form steps on one prediction field.
+        """
         self.check(model)
+        if self.final_step == "greedy":
+            raise ValueError(
+                "InterpolatingAncestralSampler with final_step 'greedy' has no "
+                "step form: its last call reads the prediction's logits and the "
+                "others its log_probs, but a step form steps on one field; use "
+                "sampler.sample(...)"
+            )
         return InterpolatingAncestralScheduler(self, model)
 
 
 class InterpolatingAncestralScheduler(BoundScheduler):
-    """The step form of :class:`InterpolatingAncestralSampler`.
+    """The step form of :class:`InterpolatingAncestralSampler`, with its
+    ``sampling_dtype`` and ``final_step`` (``"to_zero"``, ``"stop"`` or
+    ``"denoise"``).
 
-    ``timesteps`` are the grid's times but the last; ``set_timesteps(n)``
-    replaces the number of steps of a ``LinearTimeGrid``. ``step`` takes
-    ``log_probs`` and counts its calls.
+    ``timesteps`` are the grid times the model is called at: all but the last
+    for ``"to_zero"`` and ``"stop"``, all for ``"denoise"``;
+    ``set_timesteps(n)`` replaces the number of steps of a
+    ``LinearTimeGrid``. ``step`` takes ``log_probs`` and counts its calls.
     """
 
     prediction = "log_probs"
@@ -236,6 +423,8 @@ class InterpolatingAncestralScheduler(BoundScheduler):
     ) -> None:
         super().__init__(sampler, model)
         self.time_grid = sampler.time_grid
+        self.dtype = sampler.sampling_dtype
+        self.final_step = sampler.final_step
         self._alpha = self._one_minus_alpha = torch.empty(0)
         self._log_pi: Tensor | None = None
 
@@ -247,12 +436,11 @@ class InterpolatingAncestralScheduler(BoundScheduler):
         self.process = self.begin().process
         grid = grid_with_steps(self.time_grid, num_inference_steps)
         device = torch.device("cpu" if device is None else device)
-        times = grid_times(grid, device, start_at_one=True)
+        times = _ancestral_times(grid, self.final_step, device)
         process = cast(HasInterpolatingMarginal, self.process)
-        self._alpha, self._one_minus_alpha = _schedule_to_zero(
-            process, times, keep_last=False
+        self.timesteps, self._alpha, self._one_minus_alpha = _ancestral_schedule(
+            process, times, self.final_step
         )
-        self.timesteps = times[:-1]
         self._log_pi = None
         self._index = 0
 
@@ -268,10 +456,12 @@ class InterpolatingAncestralScheduler(BoundScheduler):
         i = self._index
         self._index += 1
         process = cast(HasInterpolatingMarginal, self.process)
+        dtype = sampling_dtype(self.dtype)
+        log_probs = _in_sampling_dtype(model_output, dtype)
         if self._log_pi is None:
-            self._log_pi = _prior(self, process, model_output)
+            self._log_pi = _prior(self, process, log_probs)
         values = _step_values(self._alpha, self._one_minus_alpha, i)
-        x = _ancestral_draw(model_output, sample, values, self._log_pi, generator)
+        x = _ancestral_draw(log_probs, sample, values, self._log_pi, dtype, generator)
         return step_output(x, return_dict)
 
 

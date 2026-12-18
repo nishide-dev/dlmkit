@@ -224,10 +224,15 @@ def check_discrete_time_bound(model: object, sampler: object) -> GenerativeProce
     ``IncompatibleComponentsError`` naming the first violation:
 
     1. The sampler is an ``InterpolatingAncestralSampler`` (that class, not a
-       subclass, which could change the transition or the last step). Its
-       only option is the grid: it has no temperature, no ``argmax`` final
-       step and no other modification of the transition, and its last step
-       is always the sampled transition to ``s = 0``.
+       subclass, which could change the transition or the last step), with
+       ``final_step="to_zero"``: its last step is then the sampled transition
+       to ``s = 0`` from the grid's second-to-last time, and it has no
+       temperature and no other modification of the transition. The other
+       final steps draw another chain (``"stop"`` ends at ``t_end > 0``,
+       ``"denoise"`` adds a step from ``t_end`` to 0, ``"greedy"`` replaces it
+       with an argmax), for which this bound is not derived.
+       ``sampling_dtype`` is accepted with every value: it changes the
+       arithmetic of the draws, not the chain's transitions.
     2. The process is the library's ``MaskedDiffusion`` or
        ``UniformDiffusion`` (or a subclass that keeps their forward process,
        ``corrupt`` and ``sample_prior``, which are not inspected):
@@ -274,6 +279,13 @@ def check_discrete_time_bound(model: object, sampler: object) -> GenerativeProce
             "InterpolatingAncestralSampler (that class itself, whose last step is "
             f"the sampled transition to t = 0), got {type(sampler).__name__}; "
             "another sampler, or a subclass, may draw another chain"
+        )
+    if sampler.final_step != "to_zero":
+        raise IncompatibleComponentsError(
+            "the discrete-time likelihood bound is derived for the chain of "
+            "InterpolatingAncestralSampler with final_step 'to_zero' (its last "
+            "step the sampled transition to t = 0), got final_step "
+            f"{sampler.final_step!r}, which draws another chain"
         )
     process = getattr(model, "process", None)
     if not isinstance(process, MaskedDiffusion | UniformDiffusion):
