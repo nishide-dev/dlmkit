@@ -22,6 +22,8 @@ import dataclasses
 import hashlib
 import math
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -54,6 +56,8 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
+from tests.golden.golden import FILES_ENVIRONMENT_VARIABLE as FILES_VARIABLE
+from tests.golden.golden import FILES_MARKER
 from tests.support.golden_models import WEIGHTS_VARIABLE
 
 PRESETS: dict[str, Callable[..., DiffusionLanguageModelConfig]] = {
@@ -437,6 +441,17 @@ def test_a_checkpoint_without_time_conditioning_is_refused(
 
 
 @pytest.mark.parametrize("name", sorted(CHECKPOINTS))
+def test_a_checkpoint_without_the_rotary_buffer_is_refused(
+    name: str, tmp_path: Path, tiny_checkpoints: None
+) -> None:
+    _, source = _source(CHECKPOINTS[name][4])
+    del source["backbone.rotary_emb.inv_freq"]
+    save_file(source, str(tmp_path / "model.safetensors"))
+    with pytest.raises(ValueError, match=r"rotary_emb\.inv_freq"):
+        convert_checkpoint(name, tmp_path)
+
+
+@pytest.mark.parametrize("name", sorted(CHECKPOINTS))
 def test_the_rotary_buffer_is_checked_and_dropped(
     name: str, tmp_path: Path, tiny_checkpoints: None
 ) -> None:
@@ -517,3 +532,49 @@ def test_the_distilled_example_runs_with_the_greedy_tail() -> None:
     )
     assert out.tokens.shape == (2, 4)
     assert out.nfe == 9
+
+
+# --- How the published-file test is selected -----------------------------------
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _run_published_file_test(
+    tmp_path: Path, environment: dict[str, str], *options: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the published-file test in a new pytest process, with the weight
+    variables of the published tests replaced by ``environment``."""
+    variables = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {FILES_VARIABLE, WEIGHTS_VARIABLE}
+    } | environment
+    command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-n", "0"]
+    command += ["--basetemp", str(tmp_path / "base"), "-ra", *options]
+    command += [str(Path(__file__)), "-k", "the_published_file_converts"]
+    return subprocess.run(
+        command, cwd=ROOT, env=variables, capture_output=True, text=True, check=False
+    )
+
+
+def test_the_published_file_test_is_skipped_without_its_variable(
+    tmp_path: Path,
+) -> None:
+    # A directory set for the published-weight goldens holds none of these
+    # files; it does not select this test.
+    empty = tmp_path / "weights"
+    empty.mkdir()
+    result = _run_published_file_test(tmp_path, {WEIGHTS_VARIABLE: str(empty)})
+    assert result.returncode == 0, result.stdout
+    assert "3 skipped" in result.stdout, result.stdout
+    assert FILES_VARIABLE in result.stdout
+
+
+def test_the_published_file_test_fails_without_the_files(tmp_path: Path) -> None:
+    empty = tmp_path / "files"
+    empty.mkdir()
+    result = _run_published_file_test(
+        tmp_path, {FILES_VARIABLE: str(empty)}, "-m", FILES_MARKER
+    )
+    assert result.returncode == 1, result.stdout
+    assert "3 failed" in result.stdout, result.stdout

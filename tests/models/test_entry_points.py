@@ -124,7 +124,9 @@ def test_convert_checkpoint_reads_a_checkpoint_into_its_preset(
     assert model.checkpoint_origin is None
 
 
-@pytest.mark.parametrize("change", ["missing", "unexpected", "misshapen", "rotary"])
+@pytest.mark.parametrize(
+    "change", ["missing", "unexpected", "misshapen", "rotary", "no rotary"]
+)
 def test_convert_checkpoint_refuses_what_does_not_fit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -135,16 +137,21 @@ def test_convert_checkpoint_refuses_what_does_not_fit(
         state["backbone.extra"] = torch.zeros(2)
     elif change == "misshapen":
         state["backbone.output_layer.linear.bias"] = torch.zeros(3)
-    else:
+    elif change == "rotary":
         state["backbone.rotary_emb.inv_freq"] = (
             state["backbone.rotary_emb.inv_freq"] * 2
         )
+    else:
+        # The published DDiT files all store the buffer; without it the
+        # frequencies would go unchecked.
+        del state["backbone.rotary_emb.inv_freq"]
     save_file(state, tmp_path / "model.safetensors")
     match = {
         "missing": "missing",
         "unexpected": "unexpected",
         "misshapen": "shape",
         "rotary": "deviates",
+        "no rotary": r"rotary_emb\.inv_freq",
     }[change]
     with pytest.raises(ValueError, match=match):
         convert_checkpoint("mdlm-owt", tmp_path)
