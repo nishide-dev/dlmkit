@@ -50,7 +50,7 @@ The sources are marked as follows: "paper" (the arXiv versions above), "code" (t
 | Sampling grid `LinearTimeGrid(T, t_end=1e-5)` | `T` = 128 | `T` = 1,024 | `t_end`: code (`linspace(1, 1e-5, T + 1)` in both). `T`: see below |
 | `final_step` | `"stop"` | `"denoise"` | code: UDLM's sampler stops at `t_end`; Duo's makes one more call there and draws (its default `noise_removal: ancestral`) |
 | `sampling_dtype` | `None` (the model's dtype) | `"float64"` | code: `use_float64: False` (UDLM's configuration and LM1B evaluation script), `use_float64: True` (Duo's configuration) |
-| Context length | 128 | 1,024 | config (`model_length`) and card; DDiT takes any length, so the presets do not store it |
+| Context length | 128 | 1,024 | config (`model_length`) and card. Not set by the presets, as in `mdlm_config` and `sedd_config`: samplers do not bound the length unless `max_position_embeddings` is given as a network option |
 
 The default number of steps `T` is a choice of these presets, not a value the publishers fix for every use. For UDLM, 128 is the default of the code's configuration and of its LM1B generation script. For Duo, 1,024 is the paper's base setting: it reports `T` from 8 to 1,024 and its speed-ups relative to 1,024 steps; Duo's code defaults to 1,000 steps. Give another sampler with `sampler=` or by setting `model.config.sampler`.
 
