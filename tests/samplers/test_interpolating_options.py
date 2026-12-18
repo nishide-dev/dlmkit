@@ -20,6 +20,7 @@
 """
 
 import math
+import re
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -541,6 +542,44 @@ class _SUBSFloat64OffWhereUnmasked(SUBSParameterization):
         log_probs = log_probs.double()
         log_probs = log_probs - log_probs.logsumexp(-1, keepdim=True)
         return Prediction(log_probs=torch.where(unmasked, log_probs + 1e-7, log_probs))
+
+
+class _InDtype(Parameterization):
+    """Log-probabilities of uniform diffusion in ``dtype``, off by 0.5 from
+    normalized (within bfloat16's ``(V + 8) eps``, far from float32's)."""
+
+    provides = ("log_probs",)
+
+    def __init__(self, dtype: torch.dtype) -> None:
+        super().__init__()
+        self.dtype = dtype
+
+    def forward(
+        self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
+    ) -> Prediction:
+        return Prediction(log_probs=(raw.float().log_softmax(-1) + 0.5).to(self.dtype))
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.long])
+@pytest.mark.parametrize("sampling_dtype", ["float32", "float64"])
+def test_a_prediction_outside_float32_and_float64_is_refused(
+    dtype: torch.dtype, sampling_dtype: str
+) -> None:
+    # The reverse step's contract: float32 or float64 log-probabilities,
+    # whatever the dtype the step is then computed in.
+    model = ComposedModel(
+        process=_uniform(),
+        denoiser=_Ties(),
+        parameterization=_InDtype(dtype),
+        objective=D3PMObjective(),
+    )
+    sampler = InterpolatingAncestralSampler(DYADIC, sampling_dtype=sampling_dtype)
+    match = (
+        "log_probs must be torch.float32 or torch.float64 log-probabilities, "
+        f"got {dtype}"
+    )
+    with pytest.raises(ValueError, match=re.escape(match)):
+        sampler.sample(model, batch_size=1, seq_len=3)
 
 
 def test_a_float64_row_off_its_own_precision_is_refused_in_float32() -> None:
