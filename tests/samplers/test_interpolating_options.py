@@ -225,23 +225,27 @@ def test_the_defaults_with_a_prompt_and_padding(form: str) -> None:
 # --- final_step: calls, times and the steps ----------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("kind", "final_step", "times"),
-    [
+# Every valid combination: "greedy" has no step form, and "stop" and
+# "greedy" are refused under absorbing diffusion (both tested below).
+CALLS = [
+    (kind, final_step, form, times)
+    for kind, final_step, times in [
         ("plug_in", "to_zero", MODEL_TIMES),
         ("plug_in", "stop", MODEL_TIMES),
         ("plug_in", "denoise", [*MODEL_TIMES, 0.25]),
         ("plug_in", "greedy", [*MODEL_TIMES, 0.25]),
         ("subs", "to_zero", MODEL_TIMES),
         ("subs", "denoise", [*MODEL_TIMES, 0.25]),
-    ],
-)
-@pytest.mark.parametrize("form", ["sampler", "step"])
+    ]
+    for form in ("sampler", "step")
+    if not (form == "step" and final_step == "greedy")
+]
+
+
+@pytest.mark.parametrize(("kind", "final_step", "form", "times"), CALLS)
 def test_the_calls_and_their_times(
-    kind: str, final_step: FinalStep, times: list[float], form: str
+    kind: str, final_step: FinalStep, form: str, times: list[float]
 ) -> None:
-    if form == "step" and final_step == "greedy":
-        pytest.skip("greedy has no step form (tested below)")
     model = _model(kind)
     sampler = InterpolatingAncestralSampler(DYADIC, final_step=final_step)
     run = _runner(form, sampler, model)
@@ -440,15 +444,21 @@ def _with_dtype(
     return x
 
 
+# "stop" is refused under absorbing diffusion (tested below).
+DTYPE_CASES = [
+    (kind, final_step)
+    for kind in ("plug_in", "subs")
+    for final_step in ("to_zero", "stop", "denoise")
+    if not (kind == "subs" and final_step == "stop")
+]
+
+
 @pytest.mark.parametrize("dtype", ["float32", "float64", torch.float64])
-@pytest.mark.parametrize("final_step", ["to_zero", "stop", "denoise"])
-@pytest.mark.parametrize("kind", ["plug_in", "subs"])
+@pytest.mark.parametrize(("kind", "final_step"), DTYPE_CASES)
 @pytest.mark.parametrize("form", ["sampler", "step"])
 def test_a_sampling_dtype_computes_and_draws_in_it(
-    dtype: str | torch.dtype, final_step: FinalStep, kind: str, form: str
+    dtype: str | torch.dtype, kind: str, final_step: FinalStep, form: str
 ) -> None:
-    if kind == "subs" and final_step == "stop":
-        pytest.skip("refused with absorbing diffusion (tested below)")
     model = _model(kind)
     sampler = InterpolatingAncestralSampler(
         DYADIC, sampling_dtype=dtype, final_step=final_step
@@ -502,6 +512,66 @@ def test_a_prediction_off_its_own_precision_is_refused_in_every_dtype(
         sampler.sample(_off_model(1e-4), batch_size=1, seq_len=3)
 
 
+class _Float64Off(Parameterization):
+    """Float64 log-probabilities of uniform diffusion off by ``shift`` from
+    normalized."""
+
+    provides = ("log_probs",)
+
+    def __init__(self, shift: float) -> None:
+        super().__init__()
+        self.shift = shift
+
+    def forward(
+        self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
+    ) -> Prediction:
+        return Prediction(log_probs=raw.double().log_softmax(-1) + self.shift)
+
+
+class _SUBSFloat64OffWhereUnmasked(SUBSParameterization):
+    """SUBS in float64, off by 1e-7 from normalized at the unmasked
+    positions, where the step does not read the prediction."""
+
+    def forward(
+        self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
+    ) -> Prediction:
+        log_probs = super().forward(raw, state, process=process).log_probs
+        assert log_probs is not None
+        unmasked = (state.x != MASK_ID)[..., None]
+        log_probs = log_probs.double()
+        log_probs = log_probs - log_probs.logsumexp(-1, keepdim=True)
+        return Prediction(log_probs=torch.where(unmasked, log_probs + 1e-7, log_probs))
+
+
+def test_a_float64_row_off_its_own_precision_is_refused_in_float32() -> None:
+    # 1e-7 lies between the float64 tolerance (V + 8) 2^-52 ~ 3e-15 and the
+    # float32 one (V + 8) 2^-23 ~ 1.7e-6: the row is checked in float64,
+    # before the conversion could hide the error.
+    model = ComposedModel(
+        process=_uniform(),
+        denoiser=_Ties(),
+        parameterization=_Float64Off(1e-7),
+        objective=D3PMObjective(),
+    )
+    assert (VOCAB_SIZE + 8) * 2.0**-52 < 1e-7 < (VOCAB_SIZE + 8) * 2.0**-23
+    sampler = InterpolatingAncestralSampler(DYADIC, sampling_dtype="float32")
+    with pytest.raises(ValueError, match="normalized"):
+        sampler.sample(model, batch_size=1, seq_len=3)
+    model.parameterization = _Float64Off(0.0)
+    out = sampler.sample(model, batch_size=1, seq_len=3)
+    assert out.nfe == 4
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_rows_the_step_does_not_read_are_not_checked(dtype: str) -> None:
+    model = _model("subs")
+    model.parameterization = _SUBSFloat64OffWhereUnmasked()
+    out = InterpolatingAncestralSampler(DYADIC, sampling_dtype=dtype).sample(
+        model, batch_size=2, seq_len=5, generator=torch.Generator().manual_seed(0)
+    )
+    assert not bool((out.tokens == MASK_ID).any())
+
+
 def test_a_float32_row_within_its_precision_is_renormalized_in_float64(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -518,27 +588,161 @@ def test_a_float32_row_within_its_precision_is_renormalized_in_float64(
         assert float(step.logsumexp(-1).abs().max()) <= (VOCAB_SIZE + 8) * 2.0**-52
 
 
-def test_greedy_refuses_logits_with_a_nan() -> None:
-    sampler = InterpolatingAncestralSampler(DYADIC, final_step="greedy")
+class _LastLogits(_Off):
+    """Normalized log-probabilities; the logits of the fifth call (the extra
+    call of ``"greedy"`` on ``DYADIC``) edited by ``edit``."""
+
+    def __init__(self, edit: Callable[[Tensor], None]) -> None:
+        super().__init__(0.0)
+        self.edit = edit
+        self.calls = 0
+
+    def forward(
+        self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
+    ) -> Prediction:
+        self.calls += 1
+        prediction = super().forward(raw, state, process=process)
+        if self.calls < 5:
+            return prediction
+        logits = raw.clone()
+        self.edit(logits)
+        return Prediction(log_probs=prediction.log_probs, logits=logits)
+
+
+def _set(*items: tuple[tuple[int, ...], float]) -> Callable[[Tensor], None]:
+    def edit(logits: Tensor) -> None:
+        for index, value in items:
+            logits[index] = value
+
+    return edit
+
+
+def _whole_row(value: float) -> Callable[[Tensor], None]:
+    def edit(logits: Tensor) -> None:
+        logits[0, 1] = value
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (_set(((0, 1, 2), math.nan)), r"position \(0, 1\) hold NaN or \+inf"),
+        (_set(((0, 1, 2), math.inf)), r"position \(0, 1\) hold NaN or \+inf"),
+        (_whole_row(-math.inf), r"position \(0, 1\) have no finite value"),
+    ],
+)
+def test_greedy_refuses_logits_without_a_finite_largest_value(
+    edit: Callable[[Tensor], None], match: str
+) -> None:
     model = _off_model(0.0)
-
-    class _NaNAtTheLastCall(_Off):
-        calls = 0
-
-        def forward(
-            self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
-        ) -> Prediction:
-            self.calls += 1
-            prediction = super().forward(raw, state, process=process)
-            if self.calls < 5:
-                return prediction
-            logits = raw.clone()
-            logits[0, 1, 2] = torch.nan
-            return Prediction(log_probs=prediction.log_probs, logits=logits)
-
-    model.parameterization = _NaNAtTheLastCall(0.0)
-    with pytest.raises(ValueError, match=r"position \(0, 1\) hold NaN"):
+    model.parameterization = _LastLogits(edit)
+    sampler = InterpolatingAncestralSampler(DYADIC, final_step="greedy")
+    with pytest.raises(ValueError, match=match):
         sampler.sample(model, batch_size=1, seq_len=3)
+
+
+def test_greedy_never_takes_a_token_at_minus_infinity() -> None:
+    # _Ties gives tokens 1 and 3 the largest logit 2; with token 1 at -inf
+    # the argmax is 3, and a row of -inf but one entry takes that entry.
+    def edit(logits: Tensor) -> None:
+        logits[..., 1] = -math.inf
+        logits[0, 2] = -math.inf
+        logits[0, 2, 4] = -5.0
+
+    model = _off_model(0.0)
+    model.parameterization = _LastLogits(edit)
+    out = InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample(
+        model, batch_size=2, seq_len=3, generator=torch.Generator().manual_seed(0)
+    )
+    expected = torch.full((2, 3), 3)
+    expected[0, 2] = 4
+    assert torch.equal(out.tokens, expected)
+
+
+def test_greedy_takes_no_prompt_under_uniform_diffusion() -> None:
+    # A prompt is taken under absorbing diffusion only, and "greedy" is
+    # refused there: "greedy" never runs with a prompt.
+    model = _model("plug_in")
+    seen, handle = _record(model)
+    with pytest.raises(IncompatibleComponentsError):
+        InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample(
+            model,
+            prompt_ids=torch.zeros(1, 4, dtype=torch.long),
+            prompt_mask=torch.tensor([[True, False, False, False]]),
+        )
+    handle.remove()
+    assert not seen
+
+
+# --- The final state ---------------------------------------------------------------
+
+
+def test_stop_returns_the_last_drawn_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = _model("plug_in")
+    steps = _capture(monkeypatch)
+    seen, handle = _record(model)
+    out = InterpolatingAncestralSampler(DYADIC, final_step="stop").sample(
+        model, batch_size=2, seq_len=5
+    )
+    handle.remove()
+    assert len(steps) == len(seen) == 4
+    assert torch.equal(out.tokens, steps[-1].argmax(-1))
+
+
+@pytest.mark.parametrize("final_step", ["denoise", "greedy"])
+def test_the_extra_call_sees_the_state_at_t_end(
+    monkeypatch: pytest.MonkeyPatch, final_step: FinalStep
+) -> None:
+    model = _model("plug_in")
+    steps = _capture(monkeypatch)
+    seen, handle = _record(model)
+    InterpolatingAncestralSampler(DYADIC, final_step=final_step).sample(
+        model, batch_size=2, seq_len=5
+    )
+    handle.remove()
+    assert len(seen) == 5
+    assert len(steps) == (5 if final_step == "denoise" else 4)
+    _, last = seen[-1]
+    assert last.t.tolist() == [0.25, 0.25]
+    assert torch.equal(last.x, steps[3].argmax(-1))
+
+
+@pytest.mark.parametrize("form", ["sampler", "step"])
+def test_denoise_keeps_the_prompt_and_padding_and_the_unmasked_tokens(
+    form: str,
+) -> None:
+    model = _model("subs")
+    ids = torch.zeros(2, 6, dtype=torch.long)
+    ids[:, :2] = torch.tensor([[1, 2], [3, 4]])
+    mask = torch.zeros(2, 6, dtype=torch.bool)
+    mask[:, :2] = True
+    mask[1, 5] = True  # padding, fixed with token 0
+    attention_mask = torch.ones(2, 6, dtype=torch.bool)
+    attention_mask[1, 5] = False
+    seen, handle = _record(model)
+    sampler = InterpolatingAncestralSampler(DYADIC, final_step="denoise")
+    out = _runner(form, sampler, model)(
+        model,
+        prompt_ids=ids,
+        prompt_mask=mask,
+        attention_mask=attention_mask,
+        generator=torch.Generator().manual_seed(1),
+    )
+    handle.remove()
+    assert len(seen) == 5
+    _, last = seen[-1]
+    assert last.t.tolist() == [0.25, 0.25]
+    assert bool((last.x == MASK_ID).any())  # the extra step has work to do
+    assert last.attention_mask is not None
+    assert torch.equal(last.attention_mask, attention_mask)
+    assert torch.equal(last.x[mask], ids[mask])
+    assert torch.equal(out.tokens[mask], ids[mask])
+    # Every token unmasked at t_end, the prompt's included, is carried over.
+    unmasked = last.x != MASK_ID
+    assert bool((unmasked & ~mask).any())  # generated tokens among them
+    assert torch.equal(out.tokens[unmasked], last.x[unmasked])
+    assert not bool((out.tokens == MASK_ID).any())
 
 
 # --- Refusals ----------------------------------------------------------------------
