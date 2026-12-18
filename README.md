@@ -182,9 +182,9 @@ Planned directions:
   cached run was numerically explained, 3 cached and 2 uncached runs were
   unexplained, tokens differed in one run, and no teacher-forced or paired
   call's logits were bit for bit equal.
-- Exploring public building blocks for user-written structured methods,
-  including how to represent two-stream states and methods without a
-  diffusion time.
+- Exploring further public building blocks for user-written structured
+  methods, such as methods without a diffusion time (the general two-stream
+  structure and state are public, unreleased).
 - An option to weight the training loss by tokens across batches, under
   consideration.
 - Opening the repository to the public.

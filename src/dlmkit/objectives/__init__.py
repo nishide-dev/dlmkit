@@ -11,6 +11,7 @@ from dlmkit.objectives.base import (
 from dlmkit.objectives.block_diffusion import (
     BlockDiffusionObjective,
     clipped_range_variance,
+    two_stream_state,
 )
 from dlmkit.objectives.d3pm import D3PMObjective
 from dlmkit.objectives.elf import ELFObjective, ELFState
@@ -33,4 +34,5 @@ __all__ = [
     "keep_context",
     "reject_target_mask",
     "scored_positions",
+    "two_stream_state",
 ]
