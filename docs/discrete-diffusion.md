@@ -1,6 +1,6 @@
 # The mathematics of discrete diffusion
 
-This document writes down the formulas that DLMKit's discrete-diffusion components follow (the absorbing and uniform processes, the MDLM loss, D3PM's discrete-time bound, the score entropy loss, reverse processes from x0 predictions and from scores, and the remasking posterior of ReMDM), checked against the papers. The continuous components are described in [The mathematics of continuous diffusion](continuous-diffusion.md). The formulas are in pure functions of `dlmkit.functional.masked`, `dlmkit.functional.interpolating` and `dlmkit.functional.uniform`, whose docstrings cite the sections of this document.
+This document writes down the formulas that DLMKit's discrete-diffusion components follow (the absorbing and uniform processes, the MDLM loss, D3PM's discrete-time bound, the score entropy loss, reverse processes from x0 predictions and from scores, the plug-in reading of UDLM and Duo under uniform diffusion, and the remasking posterior of ReMDM), checked against the papers. The continuous components are described in [The mathematics of continuous diffusion](continuous-diffusion.md). The formulas are in pure functions of `dlmkit.functional.masked`, `dlmkit.functional.interpolating` and `dlmkit.functional.uniform`, whose docstrings cite the sections of this document.
 
 **Scope of this document**: the formulas and guarantees are stated only for the log-linear schedule `α_t = 1 − (1 − ε)t` (`0 ≤ ε < 1`, `LogLinearInterpolatingSchedule(eps=ε)`), which DLMKit uses for both absorbing and uniform diffusion. This schedule has these properties: `α_0 = 1`; it is continuous and strictly decreasing on `[0, 1]` (`α'_t = −(1 − ε) < 0`); `α_t > 0` for `t < 1`; `α_1 = ε` (with `ε = 0`, `α_t = 0` only at `t = 1`); and the weight `−α'_t/(1 − α_t) = 1/t` approaches 1 as `t → 1`. These describe properties of this schedule; they do not mean that the guarantees extend to other schedules with the same properties. Schedules other than log-linear (including other strictly decreasing, differentiable schedules) are listed in section 11, "Out of scope", and no formula or test of this document makes any claim about them.
 
@@ -21,8 +21,10 @@ For each arXiv paper, the latest version was confirmed on its abstract page, and
 | Ou | Ou et al., "Your Absorbing Discrete Diffusion Secretly Models the Conditional Distributions of Clean Data", arXiv:2406.03736 | v4 (2026-03-23). v3 also consulted to check the numbering | Equations (2.1)–(3.8), Theorems 1, 2, Appendices C.1–C.2, D.2–D.4 |
 | MD4 | Shi et al. (2024), "Simplified and Generalized Masked Diffusion for Discrete Data", arXiv:2406.04329 | v4 (2025-01-16) | Sections 2–3 (equations (1)–(4)), Appendices D, E, J.1, Table 2 |
 | ReMDM | Wang, Schiff, Sahoo, Kuleshov, "Remasking Discrete Diffusion Models with Inference-Time Scaling", arXiv:2503.00307 | v4 (2026-02-07), read from the PDF only | Sections 3–4 (equations (2), (4), (6), (7), (10)), Theorem 3.1, Appendices A.1–A.3, C (Algorithms 1–3), D.1 |
+| UDLM | Schiff et al., "Simple Guidance Mechanisms for Discrete Diffusion Models", arXiv:2412.10193 | v3 (2025-05-27), read from the PDF only | Equations (1), (13)–(18), Appendix A, Appendix C.1 (equations (51)–(56)) |
+| Duo | Sahoo et al., "The Diffusion Duality", arXiv:2506.10892 | v3 (2025-12-19), read from the PDF only | Equations (1), (3)–(6), (17), (49), section 3.3, Appendix A.6 |
 
-UDLM (Schiff et al., 2025) was not opened. The uniform continuous-time loss is obtained as "the score entropy loss with the score derived from x0 predictions" of section 6, so DLMKit does not use UDLM's formulas.
+DLMKit's own uniform continuous-time loss is "the score entropy loss with the score derived from x0 predictions" of section 6. UDLM and Duo read the network's output differently (they substitute it into the posterior); that reading, and how DLMKit's functions compute it, are in sections 3.7 and 6.12.
 
 ## 2. Notation and conventions
 
@@ -151,7 +153,7 @@ DLMKit uses (A), for three reasons.
 2. As shown in section 7, SEDD's Tweedie τ-leaping with the score derived from x0 agrees with (A).
 3. D3PM section 3.4 says "the auxiliary loss coincides with `L_0` at `t = 1`". With `α_0 = 1`, in (A) `p(x_0 | x_{t_1})` is the prediction `p(x_0)` itself, which fits this statement. In (B) it becomes `p^B(x_0) ∝ q(x_{t_1} | x_0) p(x_0)`, which does not.
 
-However, if one wants to reproduce D3PM equation (4) literally, a model that uses (A) for uniform diffusion is not the same parameterization as D3PM uniform.
+However, if one wants to reproduce D3PM equation (4) literally, a model that uses (A) for uniform diffusion is not the same parameterization as D3PM uniform. UDLM and Duo use (B) under uniform diffusion; section 3.7 gives the reweighting under which DLMKit's (A) computes their step.
 
 ### 3.5 Checking against the code for absorbing diffusion
 
@@ -173,6 +175,30 @@ When the prediction puts a probability `p(m) > 0` on the mask (a Parameterizatio
 2. **Under absorbing diffusion, the prediction at mask positions is required to put probability 0 on the mask** (SUBS's zero masking satisfies this). It is not silently renormalised. Renormalising would turn the loss's value into a value for a different prediction, and the assumption of the identity of section 6.5 (`Σ_{v≠m} p(v) = 1`) would also be created inside the function rather than by the input. A prediction that does not satisfy it is rejected either by a declaration (a property the Parameterization provides) or by a check at the function's entry. The check has two parts: (a) at mask positions, `log_probs[..., m]` is exactly `−inf`; (b) each position's distribution contains no `NaN`, is normalised (`logsumexp` is 0 within rounding), and has at least one finite non-mask token. (a) alone misses inputs in which every non-mask token is `−inf`, so (b) is needed. For a normalised distribution the last condition of (b) holds automatically, but `NaN` and normalisation are checked separately. `subs_log_probs` fills the mask logit with `−inf` before `log_softmax`, so it returns exactly `−inf` as the log-probability of the mask at mask positions (`dlmkit.functional.masked.subs_log_probs`), and the library's own output passes this check. A finite log-probability whose `exp` merely underflows to 0 is not treated as probability 0 (section 8).
 3. **Under uniform diffusion, the prediction only needs to be a distribution over the `V` tokens** (the plain `log_softmax` of `SoftmaxParameterization`). With the log-linear schedule `α_t < 1` for `t > 0`, so every token is compatible (including when `α_t = 0`).
 4. What a generic `log_probs` Parameterization must satisfy: at each position, a normalised distribution over the `V` states (within floating-point rounding). If it is used for absorbing diffusion, rule 2 above in addition. Under these rules, that (A) sums to 1 and that the score's diagonal is `Σ_v p(v)` are guaranteed within rounding. The treatment of rounding is in section 8.
+
+### 3.7 The plug-in reading of UDLM and Duo
+
+UDLM (UDLM equation (15)) and Duo (Duo equation (5), the same formula) build the reverse step of uniform diffusion by substituting the network's output `x_θ`, a distribution over the `V` tokens, for the clean data in the posterior: `p_θ(x_s | x_t) = q(x_s | x_t, x_0 = x_θ)`. UDLM writes it as
+
+```text
+p_θ(x_s | x_t = j) = [V α_t e_j ⊙ x_θ + (α_{t|s} − α_t) e_j + (α_s − α_t) x_θ + (α_s − α_t)(1 − α_s)/(V α_s) 1] / (V α_t x_θ(j) + 1 − α_t)
+```
+
+with `α_{t|s} = α_t/α_s` (UDLM equation (15); equation (14) is the same with the one-hot `x_0` in place of `x_θ`). This is (B) of section 3.4 with `p = x_θ`.
+
+**The reweighted prediction** (derived; tested in `tests/functional/test_uniform_plug_in.py`). By the relation of section 3.4, (B) with `x_θ` is (A) with
+
+```text
+p^B(v) = x_θ(v) q(x_t = j | x_0 = v) / Σ_u x_θ(u) q(x_t = j | x_0 = u),        q(j | v) = α_t δ(j, v) + (1 − α_t)/V
+```
+
+`dlmkit.functional.uniform.plug_in_log_probs` computes `log p^B` (in the log domain, so a finite log-probability whose `exp` underflows keeps a finite result), and `reverse_log_probs` of it is UDLM's equation (15). The test compares the two with equation (15) evaluated at 60 digits, on random predictions with entries far below the smallest float64, with `x_t` at the prediction's argmax and away from it, and at `α_t = 0`, `α_t` near 0 and near 1 and `α_s = 1`. Without the reweighting, (A) of the raw `x_θ` is a different step (the test's negative control).
+
+- At `α_t = 0` the reweighting is constant and `p^B = x_θ`. The tokens other than `x_t` keep at most `(1 − α_t)/(V α_t x_θ(x_t))` (derived), so `p^B` concentrates on `x_t` as `α_t → 1` when `(1 − α_t)/(α_t x_θ(x_t)) → 0`. This holds for a fixed prediction with `x_θ(x_t) > 0`, but positivity at each time is not enough for a prediction that changes with time: with `V = 2`, `α_t = 1 − t`, `x_t = 0` and `x_θ(0) = t²`, `p^B(0) = t(2 − t)/(t(2 − t) + 1 − t²) ≈ 2t → 0`, and the bound `(1 − α_t)/(V α_t x_θ(x_t)) = 1/(2t(1 − t))` does not tend to zero (derived). When `x_θ(x_t) = 0` nothing concentrates: every token with mass gets the same weight `(1 − α_t)/V`, so `p^B = x_θ` for every `α_t < 1` (derived; tested with `V = 2`, `x_t = 0`, `x_θ = (0, 1)`).
+- **What `x_θ` estimates** (derived; tested by enumeration on two positions and three tokens with correlated data). Section 3.4 says that (B) is exact when the output is `∝ q(x_0^i = v | x_t)/q(x_t^i | v)`. That is the posterior of position `i` given the other positions, `q(x_0^i | x_t^{−i})`: by the forward process's independence over positions, `q(x_0^i = v | x_t) ∝ q(x_0^i = v | x_t^{−i}) q(x_t^i | v)`. So the plug-in reading asks the network for `q(x_0^i | x_t^{−i})`, and `p^B` of it is `q(x_0^i | x_t)`, the target of (A). The map from `x_θ` to `p^B` is one to one for `α_t > 0` (derived: `x_θ ∝ p^B / q(x_t | ·)`), so the two readings describe the same family of reverse steps; they differ in what the network's output means.
+- A model trained with the plug-in reading and sampled with (A) of its raw output, or the reverse, is sampled from a different step than the one it was trained for.
+
+**The publishers' code** (read, not run by DLMKit's tests; not copied): `kuleshov-group/discrete-diffusion-guidance` at commit `edb0f8c28b7caeb4ea7a06a2fee8d74ab6da1661` and `s-sahoo/duo` at commit `9604c0bbf4be87d2700f5165df973f4f987e7aca` (branch `ch-1`) compute the reverse step in the form of UDLM equation (15) from the softmax of the network's output over all the `V` tokens. Read in the code at the same revisions, and not stated in this form in the papers: the schedule is log-linear with `ε = 10⁻³`; the network is conditioned on `−log α_t`; the sampling grid runs from `t = 1` to `t = 10⁻⁵`; UDLM's sampler stops at `t = 10⁻⁵` without a further step; Duo's sampler makes one more call at `t = 10⁻⁵` and either draws from `p^B` there or takes the argmax of `x_θ` (its "Greedy-Tail", Duo section 3.3).
 
 ## 4. Schedule correspondence
 
@@ -592,6 +618,39 @@ with the model's own schedule and score; only the masks are drawn from `q̃`. Th
 - **Heavy tail**: under absorbing diffusion with the log-linear schedule a target is masked with probability about `t` under `q̃` and its integrand is about `c/t` (the tail of section 6.9). Under uniform diffusion a position with `x_t ≠ x_0` (probability about `t`) has `r_{x_0} ≈ V/((1 − ε)t)` and, if `log s` is bounded there, contributes about `log(1/t)/t`. In both cases the mean can be finite while a single draw's second moment is infinite.
 - **An example in the tests** (two positions, three clean tokens, a score that reads the time and the tokens, `x_0 = (0, 1)`): under absorbing diffusion (`ε = 10⁻³` or `0.3`; this score's rates `σ s` do not depend on `ε`) the bound is `2.155065`, the chain's negative log-likelihood (its forward equation integrated in `log t`) `2.033238`, and that of the analytic sampler's chain on `T = 16, 64, 256` uniform steps `2.022793`, `2.030534`, `2.032556`; under uniform diffusion (`ε = 0.25`) the bound is `2.962863` (prior term `0.117783`), the chain's negative log-likelihood `2.278308`, and the sampler's chains `2.327651`, `2.288790`, `2.280812`. The distance from the sampler's chain to the limiting chain falls by about four with each fourfold `T`.
 
+### 6.12 UDLM's continuous-time bound as a score entropy
+
+UDLM's continuous-time bound is the integral over `t` of (UDLM equation (18), sign as printed; `i` the current token `x_t`, `x̄ = V α_t e_{x_0} + (1 − α_t) 1`, `x̄_θ = V α_t x_θ + (1 − α_t) 1`)
+
+```text
+(α'_t/(V α_t)) [ V/x̄_i − V/x̄_θ,i − Σ_{y ≠ i} (x̄_y/x̄_i) log( x̄_θ,i x̄_y / (x̄_θ,y x̄_i) ) ]
+```
+
+summed over the positions (UDLM equation (19)). UDLM obtains it as the limit `T → ∞` of `T` times the KL between the posterior (equation (14)) and the plug-in step (equation (15)) at `s = t − 1/T` (UDLM equations (16), (17) and Appendix A), and shows in Appendix C.1 (equations (51)–(56)) that it equals SEDD's bound with the score `x̄_θ,y/x̄_θ,i`.
+
+**In DLMKit's terms** (derived; tested in `tests/functional/test_uniform_plug_in.py`). The score derived from `p^B` of section 3.7 by the identity (S) of section 6.4 is `s_y = Σ_v x_θ(v) q(y | v) / Σ_v x_θ(v) q(i | v) = x̄_θ,y / x̄_θ,i` (multiply the numerator and the denominator by `V`). `dlmkit.functional.uniform.plug_in_log_score` computes `log s_y = log x̄_θ,y − log x̄_θ,i`, finite whenever `α_t < 1`.
+
+With `r_y = x̄_y/x̄_i` (the ratio of section 6.3 under uniform diffusion) and the weight `σ(t)/V = −α'_t/(V α_t)`, the score entropy `ℓ_SE` of section 6.3 with this score is the expression above. Each bracket of section 6.3 is `s_y − r_y + r_y log(r_y/s_y)`. Since `Σ_y x̄_θ,y = Σ_y x̄_y = V`, `Σ_{y ≠ i} s_y = V/x̄_θ,i − 1` and `Σ_{y ≠ i} r_y = V/x̄_i − 1`, so
+
+```text
+ℓ_SE = (−α'_t/(V α_t)) [ V/x̄_θ,i − V/x̄_i + Σ_{y ≠ i} (x̄_y/x̄_i) log( x̄_y x̄_θ,i / (x̄_i x̄_θ,y) ) ]
+```
+
+which is the expression above.
+
+- `score_entropy_from_log_score` of `plug_in_log_score`, and `score_entropy` of `plug_in_log_probs`, compute UDLM's integrand. The test compares both with equation (18) evaluated at 60 digits, and checks at 60 digits that equation (18) is the limit of the scaled KL from equations (14) and (15). The score entropy of the raw `x_θ` (the score `log_score_from_x0` derives from `x_θ` itself) is a different value (the test's negative control).
+- So the bound of section 6.11 (`score_entropy_nelbo`, `ScoreEntropyLikelihoodBound`) with this score is UDLM's continuous-time bound plus the prior term `KL(q(x_1 | x_0) ‖ π)` of section 5.1, which is positive when `α_1 = ε > 0`. UDLM's equation (18) has no prior term (UDLM section 3.2, "Prior Loss", sets it to zero for schedules with `α = 0` at the last time).
+- Finiteness near `t = 0` (derived; not tested). A sufficient condition is the one of section 6.11: the plug-in log-score `log(x̄_θ,y/x̄_θ,i)` is uniformly bounded near `t = 0` at the entries read; then the integral is finite. It holds, for example, for a prediction that does not depend on `t` and puts positive mass on every token, since the score then tends to `x_θ(y)/x_θ(i)`. Positivity at each `t` is not enough: with `V = 2`, `α_t = 1 − t`, `x_0 = x_t = 0` and `x_θ(0) = t²`, the off-diagonal score is about `2/t`, the integrand about `1/t`, and the integral diverges, as in section 6.10. So the plug-in reading does not by itself remove the divergence of section 6.10; it removes it for predictions whose log-score stays bounded.
+
+**The sign of Duo's equation (17).** Duo rewrites the same integrand without forming `x̄` (Duo equation (17), derived in its Appendix A.6; Duo writes `K` for `V`; `κ_t = (1 − α_t)/(V α_t + 1 − α_t)` and `m` the index of `x_0`):
+
+```text
+−(α'_t/(V α_t)) [ V/x̄_i − V/x̄_θ,i − (κ_t 1[i = x_0] + 1[i ≠ x_0]) Σ_y log(x̄_θ,i/x̄_θ,y)
+                  − (V α_t/(1 − α_t)) log(x̄_θ,i/x̄_θ,m) 1[i ≠ x_0] − ((V − 1) κ_t 1[i = x_0] − 1[i ≠ x_0]/κ_t) log κ_t ]
+```
+
+As printed in v3, it carries a leading minus sign that UDLM equation (18) does not, and so does Duo's restatement of UDLM's integrand (Duo equation (49)). Duo defines `α'_t` as the time derivative of `α_t` (below its equation (3)), which is negative for a decreasing schedule. With that definition the expression as printed is the negative of UDLM's integrand, and so is never positive, while the limit of the scaled KL is non-negative (tested at 60 digits on random inputs: the printed expression plus equation (18) is below `10⁻⁵⁰`; the limit of the KL agrees with equation (18)). Read with the opposite leading sign, Duo's equation (17) equals UDLM's integrand for every input, not only in expectation. Read in the code (`s-sahoo/duo` at commit `9604c0bbf4be87d2700f5165df973f4f987e7aca`, the loss of its uniform model): the loss the code computes is the non-negative form. Whether the sign is a typesetting error or a different convention for `α'_t` stated elsewhere is not verified.
+
 ## 7. Relation to the samplers
 
 - **Absorbing**: putting the score of Ou Theorem 1 into SEDD's Tweedie τ-leaping (SEDD equation (19), Algorithm 2), a mask position is unmasked with probability `(α_s − α_t)/(1 − α_t)`, and when it is unmasked it is drawn from `p_0(· | x^UM)`. Non-mask positions are not changed (Ou Appendix D.2, equation (D.8)). This is the same as one step of `MaskedAncestralSampler` (section 3.5). The Euler method (Ou equation (D.13)) differs in general, but is the same for log-linear (Ou Appendix D.4; for log-linear as read in section 4, both probabilities become `(1 − ε)(t − s)/((1 − ε)t) = (t − s)/t`; derived).
@@ -794,6 +853,7 @@ All numbers were copied from the tables of the versions of section 1. The unit i
 | `subs_log_probs` | MDLM section 3.2.3 (zero masking, carry-over unmasking) | Agrees. It normalises in float32, so when the identity of section 6.5 is checked numerically, mind the error described in section 8 |
 | `LogLinearInterpolatingSchedule` | SEDD Appendix C.1 (with the typo read as corrected), MDLM equation (92) | Agrees |
 | `remask_probability`, `remasking_unmask_probability`, `remasking_step`, `loop_alpha`, `ReMDMSampler` | ReMDM equations (6), (7), section 4.1, section 4.2 and Algorithms 1, 3 | Agrees (section 7.3), with DLMKit's convention `σ^max = 1` at `α_t = 0` and `loop_alpha` in the second form of the paper's loop. One registered comparison with the paper's published numbers has been run, at `T = 128` with `eta = 0.04` (max-capped) and `top_p = 0.9` on the converted `mdlm-owt` checkpoint: all four (row, metric) pairs of Gen PPL and entropy, for this sampler and `MaskedAncestralSampler`, are not reproduced, the cause not established ([Result of the registered run with 128 steps](concepts/evaluation/benchmarks.md#result-of-the-registered-run-with-128-steps)). It concerns these settings only and does not show that the sampler equals or differs from the publisher's code |
+| `plug_in_log_probs`, `plug_in_log_score` | UDLM equations (15), (18), Appendix C.1; Duo equations (5), (17) | Agrees (sections 3.7 and 6.12), within the bounds of the tests, with the opposite sign for Duo equation (17) as printed |
 
 No code was found whose mathematical computation disagrees with the papers.
 
