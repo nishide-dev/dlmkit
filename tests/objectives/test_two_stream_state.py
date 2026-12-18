@@ -84,3 +84,16 @@ def test_a_structure_of_another_length_is_refused() -> None:
     xt, x0, t = _inputs()
     with pytest.raises(ValueError, match="attention_structure"):
         two_stream_state(xt, x0, t, None, block_diffusion_structure(L - 2, 2))
+
+
+@pytest.mark.parametrize("mask_shape", [(1, L), (B, L - 1), (B, L, 1)])
+def test_a_mask_of_another_shape_is_refused(mask_shape: tuple[int, ...]) -> None:
+    xt, x0, t = _inputs()
+    with pytest.raises(ValueError, match="attention_mask"):
+        two_stream_state(
+            xt,
+            x0,
+            t,
+            torch.ones(mask_shape, dtype=torch.bool),
+            block_diffusion_structure(L, 2),
+        )
