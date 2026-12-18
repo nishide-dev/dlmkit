@@ -1,0 +1,88 @@
+{
+ "runs": {
+  "mdlm": {
+   "status": "completed",
+   "num_samples": 2500,
+   "truncated_texts": 81,
+   "dropped_tokens": 112,
+   "metrics": {
+    "gen_ppl": {
+     "status": "not reproduced",
+     "reason": null,
+     "d": -0.2924709559341584,
+     "published": 61.5,
+     "samples": 2500,
+     "scored_tokens": 2549435,
+     "finite_values": true,
+     "log_value": 3.773060576188299,
+     "value": 43.51303621004926,
+     "standard_error": 0.005302709340105547,
+     "relative_standard_error": 0.005302709340105547
+    },
+    "entropy": {
+     "status": "not reproduced",
+     "reason": null,
+     "d": -0.024489129283380096,
+     "published": 5.52,
+     "samples": 2500,
+     "finite_values": true,
+     "value": 5.384820006355741,
+     "standard_error": 0.0029446584833958374,
+     "relative_standard_error": 0.000546844366184986
+    }
+   },
+   "errors": []
+  },
+  "remdm": {
+   "status": "completed",
+   "num_samples": 2500,
+   "truncated_texts": 98,
+   "dropped_tokens": 162,
+   "metrics": {
+    "gen_ppl": {
+     "status": "not reproduced",
+     "reason": null,
+     "d": -0.22292981636337794,
+     "published": 42.5,
+     "samples": 2500,
+     "scored_tokens": 2550758,
+     "finite_values": true,
+     "log_value": 3.497279469667354,
+     "value": 33.02548280455644,
+     "standard_error": 0.005328786355438129,
+     "relative_standard_error": 0.005328786355438129
+    },
+    "entropy": {
+     "status": "not reproduced",
+     "reason": null,
+     "d": -0.02217422311113504,
+     "published": 5.43,
+     "samples": 2500,
+     "finite_values": true,
+     "value": 5.309593968506537,
+     "standard_error": 0.0035106207378045166,
+     "relative_standard_error": 0.000661184406684862
+    }
+   },
+   "errors": []
+  }
+ },
+ "statuses": {
+  "mdlm/gen_ppl": "not reproduced",
+  "mdlm/entropy": "not reproduced",
+  "remdm/gen_ppl": "not reproduced",
+  "remdm/entropy": "not reproduced"
+ },
+ "contrast": {
+  "gen_ppl": {
+   "difference": -10.487553405492818,
+   "published_difference": -19.0
+  },
+  "entropy": {
+   "difference": -0.07522603784920445,
+   "published_difference": -0.08999999999999986
+  }
+ },
+ "summary": "Of 4 evaluated (row, metric) pairs, 0 are consistent, 0 inconclusive, 4 not reproduced and 0 without a verdict; 0 failed.",
+ "notes": []
+}

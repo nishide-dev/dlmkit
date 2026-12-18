@@ -281,9 +281,9 @@ MDLM's packed value 31.78 is BD3-LMs's retraining ("we retrain our autoregressiv
 
 ## Unconditional generation with 128 steps (ReMDM)
 
-Status: the comparison rule below is written, and the experiment `experiments/remdm/` (not part of the package) holds its tooling (the pilot, the registration, the registered run and the judgement), tested on the CPU with a tiny random model and a tiny stand-in scorer. One pilot was run under an earlier sizing procedure; the number of samples and the seeds were then amended, and that pilot is superseded and not used ([Amendment to the number of samples](#amendment-to-the-number-of-samples)). **No registered run has been started**: there is no registration in use, no registered sample and no number. The constants of the rule, the gates and bands of the statuses among them, were fixed by the maintainers before any run (`experiments/remdm/config.json`; the pilot refuses to start while `rule.provisional` is true, and it is false); the amendment changed none of the gates, bands or targets.
+Status: the comparison rule below is written, and the experiment `experiments/remdm/` (not part of the package) holds its tooling (the pilot, the registration, the registered run and the judgement), tested on the CPU with a tiny random model and a tiny stand-in scorer. One pilot was run under an earlier sizing procedure; the number of samples and the seeds were then amended, and that pilot is superseded and not used ([Amendment to the number of samples](#amendment-to-the-number-of-samples)). The pilot under the amended rule was run, its record and registration are committed in `experiments/remdm/registered/`, and the registered run was made from them and judged: all four (row, metric) pairs are **not reproduced** ([Result of the registered run](#result-of-the-registered-run-with-128-steps)). The constants of the rule, the gates and bands of the statuses among them, were fixed by the maintainers before any run (`experiments/remdm/config.json`; the pilot refuses to start while `rule.provisional` is true, and it is false); the amendment changed none of the gates, bands or targets.
 
-Table 1 of ReMDM (Wang, Schiff, Sahoo and Kuleshov, "Remasking Discrete Diffusion Models with Inference-Time Scaling", arXiv:2503.00307v4, section 5.1.1) reports MAUVE, generative perplexity (Gen PPL, under GPT-2 Large) and entropy of 5,000 unconditional samples of 1,024 tokens from the MDLM OpenWebText checkpoint, for samplers at several numbers of steps `T`. The comparison covers the two rows of its faster-sampling block at `T = 128` that DLMKit's samplers implement: **MDLM†** (Gen PPL 61.5, entropy 5.52) and **ReMDM†** with the max-capped schedule, `η_cap = 0.04`, without the loop (Gen PPL 42.5, entropy 5.43); † marks nucleus sampling with top-p 0.9. MAUVE is not computed, and its published values (0.015 and 0.057) are not compared.
+Table 1 of ReMDM (Wang, Schiff, Sahoo and Kuleshov, "Remasking Discrete Diffusion Models with Inference-Time Scaling", arXiv:2503.00307v4, section 5.1.1) reports MAUVE, generative perplexity (Gen PPL, under GPT-2 Large) and entropy of 5,000 unconditional samples of 1,024 tokens from the MDLM OpenWebText checkpoint, for samplers at several numbers of steps `T`. The comparison covers the two rows of its faster-sampling block at `T = 128` that DLMKit's samplers implement: **MDLM†** (Gen PPL 61.5, entropy 5.52) and **ReMDM†** with the max-capped schedule, `η_cap = 0.04`, without the loop (Gen PPL 42.5, entropy 5.43); † marks nucleus sampling with top-p 0.9. MAUVE is not computed, and its published values (0.015 and 0.057) are not compared. (A descriptive MAUVE measurement of the registered runs, outside this rule and without a verdict, was made afterwards: [MAUVE of the registered runs (descriptive)](#mauve-of-the-registered-runs-descriptive).)
 
 ### The published protocol
 
@@ -381,11 +381,42 @@ Unchanged: the targets; the gates, the bands of the statuses and the tolerance; 
 
 The first pilot's record and registration are kept in the repository, unchanged and unused, in `experiments/remdm/registered/superseded/`; the commands never read them, and the amended rule refuses that pilot record (its seeds are not the amended ones). The first pilot's samples are not part of any estimate.
 
+### Result of the registered run with 128 steps
+
+The committed pilot record and registration (`experiments/remdm/registered/`) come from one completed pilot run under the amended rule. Both runs were registered with 2,500 samples and the seeds 20263100 (MDLM†) and 20263101 (ReMDM†); the relative standard errors predicted at 2,500 samples were within the gates for all four pairs. The registered run was made from that registration with the code the pilot ran: every chunk record carries the pilot's code digest, which is that of the code at merge commit `c436cec` (unchanged under the digested paths at `d3fdbd4`, which committed the registration). That code contains the change of the samplers that computes the nucleus filter only at the positions a step can reveal ([Amendment to the number of samples](#amendment-to-the-number-of-samples)); the first pilot's code, at merge commit `a807cef`, did not. It ran on one NVIDIA RTX 6000 Ada Generation GPU with Python 3.11.17, torch 2.15.0 (CUDA 13.2) and transformers 5.26.0, with the registered settings: float32 parameters without autocast, the nucleus filter and the draws in float64, 313 chunks per run of 8 samples (the last of 4). There is one invocation record: that invocation of `run` attempted both runs and completed each, none raised, and it set no chunk aside. `judge` then wrote the judgement; every chunk record and its tokens file matched the registration, every value is finite, and there is no failure record and no note.
+
+The judgement's summary, in the only form the rule permits: "Of 4 evaluated (row, metric) pairs, 0 are consistent, 0 inconclusive, 4 not reproduced and 0 without a verdict; 0 failed."
+
+| Run | Metric | `N` | Value | Standard error | Relative SE (gate) | Published (Table 1, `T = 128`) | `d` | Status |
+|---|---|---|---|---|---|---|---|---|
+| MDLM† | Gen PPL | 2,500 | 43.51 | — | 0.530% (1%) | 61.5 | −29.247% | **not reproduced** |
+| MDLM† | Entropy | 2,500 | 5.3848 | 0.0029 | 0.055% (0.1%) | 5.52 | −2.449% | **not reproduced** |
+| ReMDM† | Gen PPL | 2,500 | 33.03 | — | 0.533% (1%) | 42.5 | −22.293% | **not reproduced** |
+| ReMDM† | Entropy | 2,500 | 5.3096 | 0.0035 | 0.066% (0.1%) | 5.43 | −2.217% | **not reproduced** |
+
+The standard error of Gen PPL is the delta-method `SE_R` of its logarithm, which is its relative standard error (to first order, about 0.23 and 0.18 in Gen PPL). Gen PPL was computed over 2,549,435 scored tokens for MDLM† and 2,550,758 for ReMDM†; 81 and 98 texts were truncated at 1,024 scorer ids, dropping 112 and 162 ids. Values are rounded for display only (`d` to three decimals of a percentage point, the relative standard error to three decimals of a percentage point); the unrounded values are in the judgement, and no rounding moves a value across a boundary. Every `|d|` is well beyond its metric's inconclusive band (10% for Gen PPL, 1.0% for entropy), and every relative standard error is within its gate.
+
+The contrast (ReMDM† − MDLM†), without a category or a standard error, as the rule fixes:
+
+| Metric | Ours | Published |
+|---|---|---|
+| Gen PPL | −10.49 | −19.0 |
+| Entropy | −0.075 | −0.09 |
+
+How to read the result:
+
+- Under the registered rule, all four pairs are not reproduced. Both of our runs are below their published values in Gen PPL (by 29% and 22%) and in entropy (by 2.4% and 2.2%).
+- Remasking lowered both metrics, as in the paper, but by a different amount: about 55% of the published difference in Gen PPL and about 84% in entropy. The rule gives the contrast no category.
+- The cause of the deviations is not established. None of the known differences from the published protocol ([above](#known-differences-from-the-published-protocol)) has had its effect measured, and the checkpoint behind the published numbers is not known to be `kuleshov-group/mdlm-owt`.
+- The standard errors cover only the sampling variation of our 2,500 samples per run, given the checkpoint, the samplers and the scorer; they do not cover the published values' own error, their rounding or the differences in protocol. One run with one seed per sampler.
+
+The result records are committed unchanged in `experiments/remdm/registered/results/` (inside `registered/`, which the code digest leaves out): the judgement, the invocation record and the 313 chunk records of each run (each sample's `nll_sum`, `scored_tokens`, `entropy` and `dropped_tokens`, the evidence of the registered settings, the SHA-256 of the chunk's tokens and the environment). The tokens files are not committed. A test checks that the registration is the one recomputed from the committed pilot record and `config.json`, that the chunk records are those of every registered chunk, and that the committed judgement equals the one recomputed from the committed chunk records and registration without any check of the tokens files: their existence, their number of rows, the length of each row, the type and range of the ids and their SHA-256 are not checked by the test, since the tokens are not committed (the judgement checked them when it was written).
+
 ### MAUVE of the registered runs (descriptive)
 
 A MAUVE measurement of the two registered runs was added after the registration was committed and before any registered result was read; this is the maintainers' account, which the committed records cannot prove. It is descriptive only: it has no verdict, no band and no status, and it changes none of the statuses of the rule above, whose constants, targets and claims stay as they are. Its constants were fixed in `experiments/remdm_mauve/config.json` before any MAUVE value of these runs existed. The tooling is `experiments/remdm_mauve/` (`config.json`, `run.py`; not part of the package). It uses the MAUVE functions of the extra `mauve` ([MAUVE](index.md#mauve-extra-mauve)).
 
-Status: tooling written and tested on the CPU with a tiny stand-in scorer and synthetic data; the reference rows were built on the CPU and match those of the MDLM validation rows below; no feature and no MAUVE value has been computed.
+Status: tooling written and tested on the CPU with a tiny stand-in scorer and synthetic data; computed on the registered runs after their judgement ([Measured values](#measured-values)). The reference rows are those of the MDLM validation rows below (the same count and SHA-256).
 
 | Constant (`config.json`) | Value | Meaning |
 |---|---|---|
@@ -428,13 +459,29 @@ Cost: 10,000 forward passes of GPT-2 Large on texts of at most 1,024 ids, one te
 
 Commands (`experiments/remdm_mauve/run.py`; the docstring has them in order): `blocks` (CPU; optional, `reference` runs it if needed) builds and writes the reference blocks; `reference` (one GPU) computes the reference features; `samples --remdm-outputs <dir>` (one GPU) checks and featurises each registered run; `report` (CPU, the extra `mauve`) computes and writes the report. Every command but `blocks` refuses to start on a working tree that is not clean under `src`, `experiments/remdm`, `experiments/remdm_mauve` and `uv.lock`; each set of features (and the reference blocks) is written before its record, so an interrupted step leaves at most features or blocks without a record, and, after a hard kill, temporary files named `.<name>.tmp-<process id>`, which no step reads or removes (they may be deleted by hand). Started again, a step first checks every record it reads; then it keeps every set whose record matches its features, removes features left without a record, builds blocks left without a record again, and computes only what is missing. A record is never replaced: one that exists but cannot be read, or whose features or blocks are missing or do not match it, is refused before the step writes or removes anything. When the reference features are complete, `reference` checks only that the blocks record is readable, not the blocks themselves; `report` checks the reference features against the blocks record. `samples` also refuses until the registered run's judgement checks out (above), and `report` until both runs have features. The outputs are in the git-ignored `outputs/remdm_mauve/`.
 
+#### Measured values
+
+Computed after the registered run was judged, by the code of merge commit `9d1d5a8` on a tree clean under the paths above, with the committed `config.json` (every record holds its SHA-256). Each run's sample record names the SHA-256 of the committed registration and of the committed judgement, and every chunk's tokens hash, which equals that of the committed chunk record. Features on one NVIDIA RTX 6000 Ada Generation GPU with Python 3.11.17, torch 2.15.0 (CUDA 13.2), transformers 5.26.0 and tokenizers 0.23.3; MAUVE with mauve-text 0.4.0, faiss-cpu 1.16.1, scikit-learn 1.9.1 and numpy 2.4.6. Every computation used 5,000 reference and 2,500 sample features and 250 clusters. No reference block was truncated; 81 MDLM† and 98 ReMDM† samples were (112 and 162 ids dropped), as in the registered scoring.
+
+| | MAUVE, seed 25 | MAUVE, mean ± sd over 5 seeds | Range over the seeds | MAUVE\*, seed 25 | MAUVE\*, mean ± sd | Published MAUVE (Table 1, `T = 128`) |
+|---|---|---|---|---|---|---|
+| MDLM† | 0.0297 | 0.0276 ± 0.0012 | 0.0266 to 0.0297 | 0.0492 | 0.0458 ± 0.0019 | 0.015 |
+| ReMDM† | 0.1331 | 0.1327 ± 0.0063 | 0.1230 to 0.1405 | 0.1756 | 0.1750 ± 0.0065 | 0.057 |
+| ReMDM† − MDLM† | 0.1034 | 0.1051 ± 0.0066 | 0.0958 to 0.1139 | 0.1264 | 0.1292 ± 0.0069 | 0.042 |
+
+MAUVE\* is `mauve_star` (smoothed histograms); the paper reports MAUVE only. The standard deviation is the sample standard deviation over the five k-means seeds: it shows the variation of the clustering only, not that of the 2,500 samples or of the reference set. Values are rounded to four decimals for display; every seed's values are in the report.
+
+This is a description, not a comparison: it has no verdict and changes no status of the registered comparison. The values are not a reproduction or a non-reproduction of the published ones. The setup differs from the paper's in the ways listed above, among them 2,500 samples per run against 5,000 (and so 250 clusters against 500), reference blocks that are not the publisher's, the featurisation path and the decoding, and every known difference of the samples themselves.
+
+The report and the records of its inputs are committed unchanged in `experiments/remdm_mauve/results/`: `report.json`, the two sample records (`samples/<run>.json`), the reference blocks' record with the drawn indices (`reference/blocks.json`) and the reference features' record (`reference/reference.json`). The features and the tokens of the blocks are not committed. A test checks that the sample records name the committed judgement, registration and chunks, that the report holds the committed input records, that the drawn indices are the seeded draw, and that the report's means, standard deviations and differences follow from its values per seed.
+
 ### What the result may and may not claim
 
 At most: with the converted `mdlm-owt` checkpoint and the protocol above, DLMKit's two samplers give Gen PPL `X` and entropy `Y` at `T = 128`, which are within, or outside, the registered bands of the published 61.5 / 5.52 and 42.5 / 5.43; and remasking moves both metrics in the published direction, or not, by the differences reported.
 
 Not to be claimed:
 
-- anything about MAUVE (not computed) or about the quality of the samples;
+- anything about MAUVE (outside this rule; the descriptive measurement above has no verdict) or about the quality of the samples;
 - that the samplers equal the publisher's code: the draws, the nucleus rule, the schedule's `ε`, the precision and the decoding differ, and EMA is not known;
 - that the loop strategy, `T ≥ L` or the other rows of Table 1 behave as published (not run);
 - that the published numbers came from the public scripts or from the Hub checkpoint: the checkpoint behind them is not known to be `kuleshov-group/mdlm-owt`;
