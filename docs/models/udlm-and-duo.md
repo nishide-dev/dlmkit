@@ -4,6 +4,12 @@ This page covers the presets `udlm_config` and `duo_config` and the published UD
 
 Status: implemented, unreleased. The checkpoints are read and their tensors are renamed into the presets' models. Their outputs have not been compared with the publishers' code, and no number published for UDLM or Duo has been compared with DLMKit's. Nothing here says that DLMKit reproduces the papers' results.
 
+What was run on the published files: the three files were downloaded at the pinned revisions, and on the CPU each was checked for its size and SHA-256, converted with `convert_checkpoint`, and run forward once (finite log-probabilities that sum to one). No output was compared with anything. The test is marked `published_files` and is skipped unless `DLMKIT_PUBLISHED_FILES` names a directory that holds the files in the Hugging Face cache layout (`pretrained/models--<owner>--<name>/snapshots/<revision>/model.safetensors`); with it set, a missing file fails:
+
+```bash
+DLMKIT_PUBLISHED_FILES=<directory> uv run pytest -m published_files
+```
+
 The two methods are UDLM (Schiff et al., "Simple Guidance Mechanisms for Discrete Diffusion Models", arXiv:2412.10193) and Duo (Sahoo et al., "The Diffusion Duality", arXiv:2506.10892). Both use uniform diffusion and read the network's output with the plug-in reverse step (["The plug-in reading of UDLM and Duo"](../discrete-diffusion.md#37-the-plug-in-reading-of-udlm-and-duo)).
 
 ## The checkpoints
@@ -31,7 +37,7 @@ model = convert_checkpoint("duo", path)
 
 What the files hold, read from their safetensors headers at the pinned revisions: 131 float32 tensors each. `duo` and `duo-distilled` have the same names, shapes and dtypes. `udlm-lm1b` differs from them only in the vocabulary dimension of `backbone.vocab_embed.embedding`, `backbone.output_layer.linear.weight` and `backbone.output_layer.linear.bias` (30,522 against 50,258). All three hold the time-conditioning tensors (`backbone.sigma_map.*`, and `adaLN_modulation` in every block and in the output layer) and the rotary buffer `backbone.rotary_emb.inv_freq`.
 
-The conversion is that of `mdlm-owt` (the `backbone.` prefix; `vocab_embed.embedding` becomes the DDiT's `embedding.weight`, `output_layer.linear.*` its `head.*`, the other names keep theirs under `backbone`). 130 tensors are loaded. The rotary buffer is compared with `1 / 10000^(2j / d)` and dropped, as for the other DDiT checkpoints. The stored buffers of the three files are equal bit for bit to that expression computed in float32 on the CPU (read with a range request on each file's bytes), and the presets select it with `rotary_frequencies="reciprocal"` (["BD3-LMs"](bd3lm.md) explains why the expression matters).
+The conversion is that of `mdlm-owt` (the `backbone.` prefix; `vocab_embed.embedding` becomes the DDiT's `embedding.weight`, `output_layer.linear.*` its `head.*`, the other names keep theirs under `backbone`). 130 tensors are loaded. The rotary buffer is required, compared with `1 / 10000^(2j / d)` and dropped, as for the other DDiT checkpoints. The stored buffers of the three files are equal bit for bit to that expression computed in float32 on the CPU (read with a range request on each file's bytes), and the presets select it with `rotary_frequencies="reciprocal"` (["BD3-LMs"](bd3lm.md) explains why the expression matters).
 
 ## What the presets fix, and where each value comes from
 
@@ -56,7 +62,7 @@ The default number of steps `T` is a choice of these presets, not a value the pu
 
 For `duo-distilled`, the paper's few-step setting is 8 steps with Greedy-Tail (Section 5.2, Fig. 4): `InterpolatingAncestralSampler(LinearTimeGrid(8, t_end=1e-5), sampling_dtype="float64", final_step="greedy")`, 9 model calls.
 
-Not represented: Duo's training starts with a curriculum (paper, Section 4 and Appendix C.7) that the preset's objective does not include. The preset gives the loss without it.
+Not represented: the Duo paper describes a curriculum for training (Section 4 and Appendix C.7). The preset's objective omits it, and whether the released weights were trained with it is not verified.
 
 ## The tokenizers
 
