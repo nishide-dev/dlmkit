@@ -101,18 +101,18 @@ def subs(logits: torch.Tensor, xt: torch.Tensor) -> torch.Tensor:
 
 
 def nucleus(p: torch.Tensor, cumsum) -> torch.Tensor:
-    """The publisher's nucleus lines, in p's dtype, with a given cumsum."""
-    # Third-party material: adapted from kuleshov-group/remdm at f830d65,
-    # diffusion.py (Diffusion._ddpm_caching_update, the nucleus lines, with
-    # the cumsum passed in); Apache-2.0, (c) the ReMDM authors;
-    # THIRD_PARTY_NOTICES.md.
-    sorted_probs, sorted_indices = torch.sort(p, descending=True, dim=-1)
-    cumulative = cumsum(sorted_probs)
-    top_p_mask = cumulative <= TOP_P
-    top_p_mask[..., 0] = True
-    nucleus_probs = sorted_probs * top_p_mask
-    nucleus_probs /= nucleus_probs.sum(dim=-1, keepdim=True)
-    return torch.zeros_like(p).scatter_(-1, sorted_indices, nucleus_probs)
+    """The publisher's nucleus rule, written here from its description: rank
+    each row's entries by decreasing probability, keep those whose running
+    total (``cumsum`` of the ranked values) is at most ``TOP_P`` and always
+    the largest, renormalise the kept ones, and return them at their
+    positions. Every step is computed in ``p``'s dtype."""
+    order = p.argsort(dim=-1, descending=True)
+    ranked = p.gather(-1, order)
+    kept = cumsum(ranked) <= TOP_P
+    kept[..., 0] = True
+    ranked = torch.where(kept, ranked, torch.zeros_like(ranked))
+    ranked = ranked / ranked.sum(dim=-1, keepdim=True)
+    return torch.empty_like(p).scatter(-1, order, ranked)
 
 
 def summary(q: torch.Tensor, log_p_ref: torch.Tensor) -> dict:

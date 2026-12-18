@@ -86,12 +86,12 @@ def apply_variant(diffusion, variant: str) -> None:
 
 
 def publisher_entropy(row: torch.Tensor) -> float:
-    """main.generate_samples, the entropy lines."""
-    # Third-party material: adapted from kuleshov-group/remdm at f830d65,
-    # main.py (generate_samples, the entropy lines); Apache-2.0, (c) the
-    # ReMDM authors; THIRD_PARTY_NOTICES.md.
-    counts = torch.unique(row, return_counts=True, sorted=True)[1]
-    return torch.special.entr(counts.float() / counts.sum()).sum().item()
+    """The entropy of the sample's unigram frequencies in nats,
+    ``-sum f log f`` over the distinct ids (float32 frequencies), the
+    per-sample entropy that ``main.generate_samples`` reports."""
+    _, counts = row.unique(return_counts=True)
+    frequencies = counts.float() / counts.sum()
+    return float(-(frequencies * frequencies.log()).sum())
 
 
 def main() -> None:

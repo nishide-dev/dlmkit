@@ -79,8 +79,9 @@ def main() -> None:
         self.eval_model_tokenizer = transformers.AutoTokenizer.from_pretrained(
             self.gen_ppl_eval_model_name_or_path
         )
-        if self.eval_model_tokenizer.pad_token is None:  # Diffusion.__init__
-            self.eval_model_tokenizer.pad_token = self.eval_model_tokenizer.eos_token
+        # As Diffusion.__init__ sets up the scorer's tokenizer: GPT-2 has no
+        # padding token, so its end-of-text token pads.
+        if self.eval_model_tokenizer.pad_token_id is None:
             self.eval_model_tokenizer.pad_token_id = (
                 self.eval_model_tokenizer.eos_token_id
             )

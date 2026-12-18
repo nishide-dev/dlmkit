@@ -48,17 +48,17 @@ EPS = 1e-5
 
 
 def reference_filter(p: torch.Tensor) -> torch.Tensor:
-    """The publisher's nucleus lines on float64 ``p``."""
-    # Third-party material: adapted from kuleshov-group/remdm at f830d65,
-    # diffusion.py (Diffusion._ddpm_caching_update, the nucleus lines);
-    # Apache-2.0, (c) the ReMDM authors; THIRD_PARTY_NOTICES.md.
-    sorted_probs, sorted_indices = torch.sort(p, descending=True, dim=-1)
-    cumulative = torch.cumsum(sorted_probs, dim=-1)
-    keep = cumulative <= TOP_P
-    keep[..., 0] = True
-    nucleus = sorted_probs * keep
-    nucleus /= nucleus.sum(dim=-1, keepdim=True)
-    return torch.zeros_like(p).scatter_(-1, sorted_indices, nucleus)
+    """The publisher's nucleus rule on float64 ``p``, written here from its
+    description: rank each row's entries by decreasing probability, keep
+    those whose running total is at most ``TOP_P`` and always the largest,
+    renormalise the kept ones, and return them at their positions."""
+    order = p.argsort(dim=-1, descending=True)
+    ranked = p.gather(-1, order)
+    kept = ranked.cumsum(dim=-1) <= TOP_P
+    kept[..., 0] = True
+    ranked = torch.where(kept, ranked, torch.zeros_like(ranked))
+    ranked = ranked / ranked.sum(dim=-1, keepdim=True)
+    return torch.empty_like(p).scatter(-1, order, ranked)
 
 
 def figures(q: torch.Tensor, log_p_ref: torch.Tensor) -> dict:

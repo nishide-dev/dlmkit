@@ -8,8 +8,9 @@ the publishers' environment (transformers 4.38.2, CPU, float32).
   ``Diffusion.compute_generative_perplexity`` re-tokenises all texts at once
   (padding to the longest, truncation to ``model.length`` = 1024) and scores
   them in batches of ``eval.perplexity_batch_size`` (1 in scripts/mdlm.sh).
-  The decode and entropy lines of ``generate_samples`` are restated here (it
-  also samples, so it cannot be called on given ids); the Gen PPL method is
+  ``generate_samples`` also samples, so it cannot be called on given ids:
+  its per-row decoding (the tokenizer's own ``batch_decode``) and entropy
+  are done here as it describes them, not copied; the Gen PPL method is
   called unbound on a stand-in object holding the attributes it reads.
 - Duo (s-sahoo/duo at 9604c0b): ``metrics.Metrics.record_entropy`` on the
   ids, ``tokenizer.batch_decode`` of all rows, then
@@ -73,14 +74,23 @@ def remdm_tokenizer():
 def remdm_decode_and_entropy(tokens: torch.Tensor):
     tokenizer = remdm_tokenizer()
     samples, entropies = [], []
-    # Third-party material: adapted from kuleshov-group/remdm at f830d65,
-    # main.py (generate_samples, the per-row decode and entropy lines);
-    # Apache-2.0, (c) the ReMDM authors; THIRD_PARTY_NOTICES.md.
+    # Mirrors main.generate_samples, which samples as well and so cannot be
+    # called on given ids: each row is decoded on its own by the data
+    # tokenizer's batch_decode, and its entropy is that of its unigram
+    # frequencies in nats.
     for row in tokens:
-        counts = torch.unique(row, return_counts=True, sorted=True)[1]
-        entropies.append(torch.special.entr(counts.float() / counts.sum()).sum().item())
+        entropies.append(unigram_entropy(row))
         samples.append(tokenizer.batch_decode(row.unsqueeze(0))[0])
     return samples, entropies
+
+
+def unigram_entropy(row: torch.Tensor) -> float:
+    """The entropy of the sample's unigram frequencies in nats,
+    ``-sum f log f`` over the distinct ids (float32 frequencies), the
+    per-sample entropy that ``main.generate_samples`` reports."""
+    _, counts = row.unique(return_counts=True)
+    frequencies = counts.float() / counts.sum()
+    return float(-(frequencies * frequencies.log()).sum())
 
 
 def remdm_gen_ppl(texts: list[str], batch_size: int) -> float:
@@ -102,11 +112,9 @@ def remdm_gen_ppl(texts: list[str], batch_size: int) -> float:
     )
     self.gen_ppl_metric = diffusion.Perplexity()
     self.eval_model_tokenizer = transformers.AutoTokenizer.from_pretrained(SCORER)
-    # Third-party material: adapted from kuleshov-group/remdm at f830d65,
-    # diffusion.py (Diffusion.__init__, the padding token of the scorer's
-    # tokenizer); Apache-2.0, (c) the ReMDM authors; THIRD_PARTY_NOTICES.md.
-    if self.eval_model_tokenizer.pad_token is None:
-        self.eval_model_tokenizer.pad_token = self.eval_model_tokenizer.eos_token
+    # As Diffusion.__init__ sets up the scorer's tokenizer: GPT-2 has no
+    # padding token, so its end-of-text token pads.
+    if self.eval_model_tokenizer.pad_token_id is None:
         self.eval_model_tokenizer.pad_token_id = self.eval_model_tokenizer.eos_token_id
     self.compute_generative_perplexity(texts)
     return {

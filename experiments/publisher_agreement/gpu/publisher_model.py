@@ -148,7 +148,9 @@ def build(device: torch.device, weights: str = "hf", extra_overrides=()):
             config.eval.checkpoint_path, tokenizer=tokenizer, config=config
         )
     model.gen_ppl_metric.reset()
-    if config.eval.disable_ema:  # main.generate_samples
+    # The moving average is switched off when the configuration asks for it,
+    # as main.generate_samples does before sampling.
+    if config.eval.disable_ema:
         model.ema = None
     model = model.to(device)
     return model, tokenizer, config, diffusion
