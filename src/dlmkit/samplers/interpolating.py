@@ -20,6 +20,7 @@ from dlmkit._family import (
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical, sample_exponential_race
 from dlmkit.functional.interpolating import (
+    _check_prediction_dtype,
     _support,
     analytic_score_log_probs,
     reverse_log_probs,
@@ -142,7 +143,9 @@ def _in_sampling_dtype(
     not checked; the step replaces them.
 
     Raises:
-        ValueError: If a row the step reads breaks those rules.
+        ValueError: If the prediction is not float32 or float64 (the
+            contract of ``reverse_log_probs``), or a row the step reads
+            breaks those rules.
     """
     if dtype is None or log_probs.dtype == dtype:
         return log_probs
@@ -151,6 +154,7 @@ def _in_sampling_dtype(
     if satisfies(process, HasMaskingSchedule):
         mask_index = process.mask_token_id
         used = x == mask_index
+    _check_prediction_dtype("log_probs", log_probs)
     _support(log_probs, used, mask_index, x)
     converted = log_probs.to(dtype)
     total = converted.logsumexp(-1, keepdim=True)
@@ -239,11 +243,13 @@ class InterpolatingAncestralSampler(Sampler):
       clean data, ``nfe == T``, and ``t_end`` does not enter the computation.
     - ``"stop"`` (the sampler of UDLM, Schiff et al., 2025): every step goes
       to the next grid time and the output is the state at ``t_end > 0``;
-      ``nfe == T``. The output is the chain's state at ``t_end``, not a
-      state at ``t = 0``: with exact predictions it follows the law of
-      ``x_{t_end}``, which approaches the data's as ``t_end`` goes to 0, but
-      a small ``t_end`` alone says nothing about how close the output is
-      for a given model.
+      ``nfe == T``. The output is this sampler's chain state at ``t_end``,
+      not a state at ``t = 0``, and it is not claimed to follow the forward
+      process's marginal at ``t_end``: the chain starts from
+      ``process.sample_prior``, which need not be that marginal at ``t = 1``
+      when ``alpha(1) > 0``, and draws the positions of a step
+      independently. A small ``t_end`` alone says nothing about how close
+      the output is to the data for a given model.
     - ``"denoise"`` (the ancestral sampler of Duo, Sahoo et al., 2025): every
       step goes to the next grid time; the model is then called once more,
       at ``t_end > 0`` on the state there, and every position is drawn from
