@@ -8,19 +8,31 @@ current one exactly, in the same process: the structure over a grid of
 lengths and block sizes, every field of the state over layouts and dtypes,
 and, end to end, the objective and the block likelihood bound run once with
 the current builder and once with the previous one, from the same weights
-and generator state.
+and generator state. The objective with its default options (and with
+those options given explicitly) is also compared with the previous loss
+written out below, draw by draw.
 """
+
+import math
+from typing import Any
 
 import pytest
 import torch
 from torch import Tensor
 
+from dlmkit._time_shapes import read_times
 from dlmkit.evaluation import masked_diffusion_nelbo
-from dlmkit.functional.block import block_diffusion_structure
+from dlmkit.functional.block import block_diffusion_structure, block_masked_nll
+from dlmkit.functional.masked import mdlm_weight
 from dlmkit.models import DiffusionLanguageModel, bd3lm_config
-from dlmkit.objectives import BlockDiffusionObjective, two_stream_state
+from dlmkit.objectives import (
+    BlockDiffusionObjective,
+    keep_context,
+    scored_positions,
+    two_stream_state,
+)
 from dlmkit.objectives import block_diffusion as block_diffusion_module
-from dlmkit.schedules import ClippedUniformTimeSampler
+from dlmkit.schedules import ClippedUniformTimeSampler, UniformTimeSampler
 from dlmkit.types import DiffusionState
 
 V, MASK = 32, 31
@@ -226,3 +238,108 @@ def test_the_block_bound_equals_the_previous_one(
     assert current[1] == previous[1]
     assert torch.equal(current[2], previous[2])
     assert torch.equal(current[3], previous[3])
+
+
+def previous_loss(
+    model: DiffusionLanguageModel,
+    x0: Tensor,
+    attention_mask: Tensor | None,
+    target_mask: Tensor | None,
+    block_size: int,
+    sampler: Any,
+    generator: torch.Generator,
+) -> tuple[Tensor, dict[str, Tensor]]:
+    """The previous objective without resampling: one time per block from
+    the sampler, a permutation of the cells (with more than one block per
+    row), the corruption at each block's time with the context restored, one
+    prediction on the two-stream input, each block's masked NLL weighted by
+    the schedule, divided by the number of scored tokens."""
+    process: Any = model.process
+    batch, length = x0.shape
+    num_blocks = length // block_size
+    scored = scored_positions(attention_mask, target_mask)
+    num_tokens = x0.numel() if scored is None else int(scored.sum())
+    drawn = sampler.sample(batch * num_blocks, device=x0.device, generator=generator)
+    if num_blocks > 1:
+        order = torch.randperm(batch * num_blocks, generator=generator)
+        drawn = drawn[order]
+    _, read = read_times({"t": drawn.view(batch, num_blocks)}, batch, num_blocks)
+    t_blocks = read["t"].reshape(batch, num_blocks)
+    t = t_blocks.repeat_interleave(block_size, dim=1)
+    xt = process.corrupt(x0, t, attention_mask=attention_mask, generator=generator)
+    xt = keep_context(DiffusionState(x=xt.state.x, t=t), x0, target_mask).x
+    log_probs = model.predict(
+        previous_state(xt, x0, t, attention_mask, block_size)
+    ).log_probs
+    assert log_probs is not None
+    block_nll = block_masked_nll(
+        log_probs[:, :length], x0, xt, process.mask_token_id, block_size, scored
+    )
+    schedule = process.schedule
+    weight = mdlm_weight(schedule.alpha(t_blocks), schedule.alpha_prime(t_blocks))
+    loss = (weight.reshape(batch, num_blocks) * block_nll).sum() / num_tokens
+    diffusion_loss = loss.detach()
+    return loss, {
+        "diffusion_loss": diffusion_loss,
+        "diffusion_loss_bits": diffusion_loss / math.log(2),
+    }
+
+
+DEFAULTS = {
+    "clean_stream": "block_causal",
+    "time_per": "block",
+    "ar_weight": 0,
+    "diffusion_weight": 1,
+}
+
+
+@pytest.mark.parametrize(
+    "explicit", [{}, DEFAULTS, {"ar_weight": 0.0, "diffusion_weight": 1.0}]
+)
+@pytest.mark.parametrize(
+    ("length", "block_size", "sampler"),
+    [
+        (16, 4, UniformTimeSampler(eps=1e-3, independent_strata=True)),
+        (12, 6, ClippedUniformTimeSampler(0.3, 0.8)),
+        (16, 16, UniformTimeSampler(eps=1e-3, independent_strata=True)),
+    ],
+)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_the_default_options_are_the_previous_objective(
+    explicit: dict[str, Any],
+    length: int,
+    block_size: int,
+    sampler: Any,
+    dtype: torch.dtype,
+) -> None:
+    model = _model(block_size).to(dtype)
+    batch = _batch(length)
+    target_mask = batch["labels"] != -100
+    model.swap(objective=BlockDiffusionObjective(block_size, sampler, **explicit))
+    current_generator = torch.Generator().manual_seed(2)
+    current = model(**batch, generator=current_generator)
+    current.loss.backward()
+    current_gradient = [
+        p.grad.clone() for p in model.parameters() if p.grad is not None
+    ]
+    model.zero_grad()
+    previous_generator = torch.Generator().manual_seed(2)
+    loss, metrics = previous_loss(
+        model,
+        batch["input_ids"],
+        batch["attention_mask"],
+        target_mask,
+        block_size,
+        sampler,
+        previous_generator,
+    )
+    loss.backward()
+    previous_gradient = [p.grad for p in model.parameters() if p.grad is not None]
+    assert torch.equal(current.loss, loss)
+    assert current.metrics.keys() == metrics.keys()
+    for name, value in metrics.items():
+        assert torch.equal(current.metrics[name], value), name
+    assert torch.equal(current_generator.get_state(), previous_generator.get_state())
+    assert len(current_gradient) == len(previous_gradient)
+    for first, second in zip(current_gradient, previous_gradient, strict=True):
+        assert torch.equal(first, second)
