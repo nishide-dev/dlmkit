@@ -439,9 +439,14 @@ def two_stream_state(
         structure: The structure of the two-stream input.
 
     Raises:
-        ValueError: If ``xt``, ``x0`` and ``t`` do not have the same shape
-            ``[B, L]``; the state's own checks raise for a structure or mask
-            of another shape.
+        ValueError: If ``xt``, ``x0``, ``t`` and ``attention_mask`` (when
+            given) do not all have the same shape ``[B, L]``.
+        TypeError, ValueError: From ``DiffusionState``'s own checks, for a
+            structure that is not ``torch.bool`` or not ``[B or 1, 1, 2L, 2L]``.
+
+    Padded keys are not removed from the structure here: the model hides
+    them when it combines the structure with ``attention_mask``
+    (:meth:`dlmkit.models.DiffusionLanguageModel.predict`).
     """
     if xt.dim() != 2 or xt.shape != x0.shape:
         raise ValueError(
@@ -452,6 +457,11 @@ def two_stream_state(
         raise ValueError(
             f"t has shape {tuple(t.shape)}; it must be one time per position, "
             f"{tuple(x0.shape)}"
+        )
+    if attention_mask is not None and attention_mask.shape != x0.shape:
+        raise ValueError(
+            f"attention_mask has shape {tuple(attention_mask.shape)}; it must be "
+            f"{tuple(x0.shape)}, the shape of x0"
         )
     return DiffusionState(
         x=torch.cat([xt, x0], dim=1),
