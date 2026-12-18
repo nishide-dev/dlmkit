@@ -444,9 +444,11 @@ def two_stream_state(
         TypeError, ValueError: From ``DiffusionState``'s own checks, for a
             structure that is not ``torch.bool`` or not ``[B or 1, 1, 2L, 2L]``.
 
-    Padded keys are not removed from the structure here: the model hides
-    them when it combines the structure with ``attention_mask``
-    (:meth:`dlmkit.models.DiffusionLanguageModel.predict`).
+    The structure is not changed for padding here. When the model combines
+    it with ``attention_mask``
+    (:meth:`dlmkit.models.DiffusionLanguageModel.predict`), no valid query
+    attends to a padded key, while a padded query still attends to its own
+    key, so that no attention row is empty.
     """
     if xt.dim() != 2 or xt.shape != x0.shape:
         raise ValueError(
