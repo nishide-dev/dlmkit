@@ -542,12 +542,16 @@ ROOT = Path(__file__).resolve().parents[2]
 def _run_published_file_test(
     tmp_path: Path, environment: dict[str, str], *options: str
 ) -> subprocess.CompletedProcess[str]:
-    """Run the published-file test in a new pytest process, with the weight
-    variables of the published tests replaced by ``environment``."""
+    """Run the published-file test in a new pytest process, without the
+    parent's ``PYTEST_*`` variables and with the weight variables of the
+    published tests replaced by ``environment``."""
     variables = {
         key: value
         for key, value in os.environ.items()
-        if key not in {FILES_VARIABLE, WEIGHTS_VARIABLE}
+        # The parent's PYTEST_* (PYTEST_ADDOPTS, xdist's worker variables)
+        # would change what the child selects.
+        if not key.startswith("PYTEST_")
+        and key not in {FILES_VARIABLE, WEIGHTS_VARIABLE}
     } | environment
     command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-n", "0"]
     command += ["--basetemp", str(tmp_path / "base"), "-ra", *options]
@@ -565,9 +569,10 @@ def test_the_published_file_test_is_skipped_without_its_variable(
     empty = tmp_path / "weights"
     empty.mkdir()
     result = _run_published_file_test(tmp_path, {WEIGHTS_VARIABLE: str(empty)})
-    assert result.returncode == 0, result.stdout
-    assert "3 skipped" in result.stdout, result.stdout
-    assert FILES_VARIABLE in result.stdout
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "3 skipped" in result.stdout, output
+    assert FILES_VARIABLE in result.stdout, output
 
 
 def test_the_published_file_test_fails_without_the_files(tmp_path: Path) -> None:
@@ -576,5 +581,6 @@ def test_the_published_file_test_fails_without_the_files(tmp_path: Path) -> None
     result = _run_published_file_test(
         tmp_path, {FILES_VARIABLE: str(empty)}, "-m", FILES_MARKER
     )
-    assert result.returncode == 1, result.stdout
-    assert "3 failed" in result.stdout, result.stdout
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "3 failed" in result.stdout, output
