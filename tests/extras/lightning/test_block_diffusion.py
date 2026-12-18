@@ -65,6 +65,7 @@ def test_a_causal_clean_stream_with_the_autoregressive_term_trains(
         trainer.fit(
             DiffusionLanguageModule(model, learning_rate=1e-3),
             make_loader([{"input_ids": ids}]),
+            make_loader([{"input_ids": ids}]),
         )
     assert [str(w.message) for w in caught] == []
     assert trainer.global_step == 1

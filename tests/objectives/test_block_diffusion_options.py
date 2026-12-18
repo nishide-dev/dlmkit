@@ -130,7 +130,8 @@ def test_an_unknown_option_value_is_refused(
 def test_a_weight_that_is_not_a_number_is_refused(value: object) -> None:
     for name in ("ar_weight", "diffusion_weight"):
         with pytest.raises(TypeError, match=name):
-            BlockDiffusionObjective(4, clean_stream="causal", **{name: value})
+            options: dict[str, Any] = {name: value}
+            BlockDiffusionObjective(4, clean_stream="causal", **options)
 
 
 def test_the_autoregressive_term_needs_a_causal_clean_stream() -> None:
@@ -349,7 +350,12 @@ def test_the_loss_is_the_weighted_sum_of_the_two_means(
 
 
 def test_without_the_term_the_metrics_are_those_of_block_diffusion() -> None:
-    for options in ({}, {"clean_stream": "causal"}, {"diffusion_weight": 0.5}):
+    cases: list[dict[str, Any]] = [
+        {},
+        {"clean_stream": "causal"},
+        {"diffusion_weight": 0.5},
+    ]
+    for options in cases:
         out = _run(_model(**options), _tokens())
         assert set(out.metrics) == {"diffusion_loss", "diffusion_loss_bits"}
     out = _run(_model(diffusion_weight=0.5), _tokens())

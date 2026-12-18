@@ -11,7 +11,7 @@ one block with a time per row against ``MDLMObjective``, and the
 autoregressive term alone against the shifted cross-entropy of a causal call.
 """
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -24,6 +24,7 @@ from dlmkit.models.nemotron_diffusion.published import (
     nemotron_diffusion_causal_lm_config,
 )
 from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
+from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.samplers.nemotron_diffusion import _block_structure
 from dlmkit.schedules import UniformTimeSampler
 from dlmkit.types import DiffusionState, Prediction
@@ -224,12 +225,13 @@ def test_the_autoregressive_term_alone_is_the_shifted_cross_entropy() -> None:
         )
         logits = _logits(model.predict(_causal_state(ids)))
     counted = (labels[:, 1:] != -100) & mask[:, :-1]
+    # In float32, as the term (and the parameterization's log-softmax).
     nll = torch.nn.functional.cross_entropy(
-        logits[:, :-1].transpose(1, 2), ids[:, 1:], reduction="none"
+        logits[:, :-1].float().transpose(1, 2), ids[:, 1:], reduction="none"
     )
     # Row 1's padding is at the end, so its valid prefix is the causal call
     # on the whole row: the clean half equals the causal call there too.
-    torch.testing.assert_close(out.loss, nll[counted].mean(), rtol=1e-12, atol=0.0)
+    torch.testing.assert_close(out.loss, nll[counted].mean(), rtol=1e-6, atol=0.0)
 
 
 def test_the_loss_and_gradient_are_those_of_the_separate_calls(
@@ -247,8 +249,10 @@ def test_the_loss_and_gradient_are_those_of_the_separate_calls(
     state = seen[0][0]
     xt, t = state.x[:, :L], state.t[:, :L]
 
-    schedule = model.process.schedule
-    diffusion = torch.zeros((), dtype=torch.float64)
+    schedule = cast(HasMaskingSchedule, model.process).schedule
+    # The log-probabilities, and so both terms, are float32 (the
+    # parameterization's log-softmax); the comparison is to float32 rounding.
+    diffusion = torch.zeros(())
     for lo in range(0, L, S):
         hi = lo + S
         log_probs = model.predict(_block_call(ids, xt, lo, hi)).log_probs
@@ -260,19 +264,17 @@ def test_the_loss_and_gradient_are_those_of_the_separate_calls(
     diffusion = diffusion / ids.numel()
     logits = _logits(model.predict(_causal_state(ids)))
     ar = torch.nn.functional.cross_entropy(
-        logits[:, :-1].reshape(-1, logits.shape[-1]), ids[:, 1:].reshape(-1)
+        logits[:, :-1].float().reshape(-1, logits.shape[-1]), ids[:, 1:].reshape(-1)
     )
     separate = 0.3 * diffusion + 1.0 * ar
     separate.backward()
-    torch.testing.assert_close(out.loss, separate, rtol=1e-12, atol=0.0)
-    torch.testing.assert_close(
-        out.metrics["ar_loss"], ar.detach(), rtol=1e-12, atol=0.0
-    )
+    torch.testing.assert_close(out.loss, separate, rtol=1e-6, atol=0.0)
+    torch.testing.assert_close(out.metrics["ar_loss"], ar.detach(), rtol=1e-6, atol=0.0)
     for name, parameter in model.named_parameters():
         if name in one_pass:
             assert parameter.grad is not None, name
             torch.testing.assert_close(
-                one_pass[name], parameter.grad, rtol=1e-9, atol=1e-12, msg=name
+                one_pass[name], parameter.grad, rtol=1e-5, atol=1e-7, msg=name
             )
     assert one_pass.keys() == {
         n for n, p in model.named_parameters() if p.grad is not None
