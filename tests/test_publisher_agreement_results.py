@@ -166,6 +166,10 @@ def test_the_decoding_effect_is_recomputed_from_its_per_sample_values() -> None:
         assert entry["gen_ppl_publisher_decode"] == pytest.approx(
             math.exp(nll / count), rel=1e-12
         )
+        assert entry["relative_effect"] == pytest.approx(
+            entry["gen_ppl_publisher_decode"] / entry["gen_ppl_raw_decode"] - 1,
+            rel=1e-9,
+        )
 
 
 def _section(page: Path, heading: str) -> str:
@@ -184,16 +188,22 @@ def _table(section: str) -> dict[tuple[str, str], tuple[str, ...]]:
 
 
 def test_the_follow_up_table_holds_the_records_values() -> None:
-    table = _table(_section(BENCHMARKS, FOLLOW_UP))
+    section = _section(BENCHMARKS, FOLLOW_UP)
+    header = "| Row | Values from | Gen PPL | Relative SE | Entropy | SE | Samples |"
+    assert section.count(header) == 1
+    table = _table(section)
     judgement = _json(JUDGEMENT)["runs"]
     expected = {}
     for row, (_, score, _, label) in ROWS.items():
         summary = _json(GPU / score)
         registered = judgement[row]["metrics"]
         expected |= {
+            # The published row has no standard errors.
             (label, "Published (Table 1)"): (
                 f"{summary['targets']['gen_ppl']}",
+                "—",
                 f"{summary['targets']['entropy']}",
+                "—",
                 "5,000",
             ),
         }
@@ -215,12 +225,7 @@ def test_the_follow_up_table_holds_the_records_values() -> None:
                 f"{registered['gen_ppl']['samples']:,}",
             ),
         }
-    # The published row has no standard errors.
-    shown = {
-        key: tuple(cell for cell in cells if cell not in {"", "—"})
-        for key, cells in table.items()
-    }
-    assert shown == expected
+    assert table == expected
 
 
 def _paired_table(section: str) -> dict[str, tuple[str, ...]]:
