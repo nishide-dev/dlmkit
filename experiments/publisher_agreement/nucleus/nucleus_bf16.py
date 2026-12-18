@@ -1,7 +1,14 @@
-"""How the precision of ReMDM's MDLM sampling step changes the nucleus, on
-real mdlm-owt states, on the CPU. Runs in the publishers' environment.
+"""How the precision of ReMDM's MDLM sampling step could change the nucleus,
+on real mdlm-owt states, on the CPU: an exploration that motivated the GPU
+checks. Runs in the publishers' environment.
 
-The publisher's step (kuleshov-group/remdm at f830d65,
+It does not run the publisher's step. It applies a local reconstruction of
+the publisher's nucleus rule (``nucleus`` below, written from the rule's
+description) to the publisher's network output and ``_subs_parameterization``,
+with the GPU's cumulative sum emulated on the CPU. The check that calls the
+publisher's own step on the GPU is gpu/g2_step.py.
+
+The publisher's step, as read in its code (kuleshov-group/remdm at f830d65,
 ``Diffusion._ddpm_caching_update`` with ``sampler='mdlm'``, ``nucleus_p``
 0.9): ``p_x0 = forward(x, sigma).exp()``, sort, cumsum, keep
 ``cumulative <= p`` (and the first), renormalise, scatter. ``forward`` runs
@@ -15,8 +22,8 @@ Three versions of the step at the masked positions of the same states:
   (the precision DLMKit's registered run used, with the publisher's
   nucleus rule).
 - ``bf16_cpu_cumsum``: the network under CPU bfloat16 autocast (standing in
-  for CUDA's), the step's code run as written on the resulting bfloat16
-  tensors, with the CPU's cumsum (which accumulates in float32 and rounds
+  for CUDA's), the reconstructed rule applied in bfloat16 to the resulting
+  bfloat16 tensors, with the CPU's cumsum (which accumulates in float32 and rounds
   each output once).
 - ``bf16_cuda_cumsum``: the same, with the cumsum replaced by an emulation
   of the CUDA kernel PyTorch 2.3.1-2.6.0 runs for a bfloat16 cumsum over

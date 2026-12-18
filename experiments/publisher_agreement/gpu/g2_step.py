@@ -1,8 +1,8 @@
-"""G2: one step of ReMDM's MDLM sampler as the publisher's code runs it on
+"""G2: one step of ReMDM's MDLM sampler, the publisher's own step code, on
 the GPU, on the saved masked states, against the same step in float64.
 
 The publisher's side is its own code path, observed and not changed
-(publisher_model.py builds it as scripts/mdlm.sh does): for each state,
+(publisher_model.py builds it from scripts/mdlm.sh): for each state,
 ``Diffusion._ddpm_caching_update(x, t, dt)`` with ``sampling.sampler=mdlm``
 and ``nucleus_p=0.9`` runs ``forward`` (the DiT under its own
 ``torch.cuda.amp.autocast``, then ``_subs_parameterization``), ``exp``, the

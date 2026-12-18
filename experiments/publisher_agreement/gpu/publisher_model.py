@@ -1,6 +1,8 @@
-"""Builds the publisher's MDLM sampler as ReMDM's Table 1 ran it
+"""Builds the publisher's MDLM sampler from its public script with the
+settings of ReMDM's Table 1 and the substitutions listed below
 (kuleshov-group/remdm at f830d65, scripts/mdlm.sh), for g2_step.py and
-g3_sample.py. Shared so that both use one construction.
+g3_sample.py. Nothing here asserts how the paper's numbers were produced.
+Shared so that both use one construction.
 
 What is the publisher's, unchanged: the Hydra configuration (configs/ of the
 clone, composed with the overrides of scripts/mdlm.sh), the tokenizer

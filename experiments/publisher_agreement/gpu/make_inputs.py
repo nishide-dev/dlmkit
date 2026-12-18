@@ -9,9 +9,10 @@ logits, the publisher's ``_subs_parameterization`` (in float64) gives the
 log-probabilities, and their ``exp`` in float32 is saved: one
 ``[1024, 50258]`` float32 tensor per state.
 
-Usage: make_inputs.py REMDM_CODE WEIGHTS TOKENS.json
+Usage: make_inputs.py REMDM_CODE WEIGHTS TOKENS.json [OUT_DIR]
 Writes inputs/states.pt and inputs/probs-<k>.safetensors (about 2 GB) in
-outputs/publisher_agreement/gpu/ (git-ignored).
+OUT_DIR, by default outputs/publisher_agreement/gpu/ (git-ignored), where
+g1_cumsum.py and g2_step.py read them.
 """
 
 import json
@@ -30,7 +31,8 @@ import nucleus_bf16 as nb  # noqa: E402
 
 def main() -> None:
     code, weights, tokens_path = sys.argv[1:4]
-    (OUT / "inputs").mkdir(parents=True, exist_ok=True)
+    out = pathlib.Path(sys.argv[4]) if len(sys.argv) > 4 else OUT
+    (out / "inputs").mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, code)
     import types
 
@@ -51,7 +53,7 @@ def main() -> None:
             k = len(states)
             safetensors.torch.save_file(
                 {"probs": log_p.exp().float().contiguous()},
-                str(OUT / "inputs" / f"probs-{k}.safetensors"),
+                str(out / "inputs" / f"probs-{k}.safetensors"),
             )
             states.append(
                 {
@@ -63,7 +65,7 @@ def main() -> None:
                 }
             )
             print(k, r, t, int(masked.sum()), flush=True)
-    torch.save(states, OUT / "inputs" / "states.pt")
+    torch.save(states, out / "inputs" / "states.pt")
 
 
 if __name__ == "__main__":

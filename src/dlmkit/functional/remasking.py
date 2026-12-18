@@ -259,15 +259,16 @@ def top_p_filter(logits: Tensor, top_p: float) -> Tensor:
     The other tokens get the dtype's lowest finite value.
 
     The nucleus therefore includes the token whose cumulative probability
-    first exceeds ``top_p``, as transformers' ``TopPLogitsWarper`` does (it
-    keeps a token when the probability before it is below ``top_p``, so the
-    two differ only at exact equality). The released code of ReMDM keeps
-    instead the tokens whose cumulative probability including their own is
-    at most ``top_p`` (at least one), which leaves that token out; with
-    ReMDM's samplers at 128 steps and ``top_p = 0.9`` this was measured to
-    raise generative perplexity by a few percent (see "Unconditional
-    generation with 128 steps (ReMDM)" in
-    ``docs/concepts/evaluation/benchmarks.md``).
+    first exceeds ``top_p``. This is the convention of transformers'
+    ``TopPLogitsWarper`` too; implementations of it can still differ at the
+    boundary through the order of tied tokens and rounding. The released
+    code of ReMDM keeps instead the tokens whose cumulative probability
+    including their own is at most ``top_p`` (at least one), which leaves
+    that token out. In that code, with its samplers at 128 steps,
+    ``top_p = 0.9`` and its filter in float64, replacing its rule by this
+    one raised generative perplexity by about 3.5% (MDLM) and 7.4% (ReMDM)
+    in the runs reported under "Unconditional generation with 128 steps
+    (ReMDM)" in ``docs/concepts/evaluation/benchmarks.md``.
     """
     ordered, order = logits.sort(dim=-1, descending=True)
     # Fixed by bitwise agreement with Dream's routine: the mass before a

@@ -8,7 +8,7 @@ Rows (``--row``):
   of the paper's T = 128 row (the file says 0.008, for T = 1024).
 
 Variants (``--variant``):
-- ``published``: the publisher's code as scripts/mdlm.sh runs it (see
+- ``published``: the publisher's code built from its public script (see
   publisher_model.py for the construction and its stated differences).
 - ``fp64-nucleus``: the same, with one change: the backbone's logits are
   cast to float64 at the start of ``_subs_parameterization``, so the

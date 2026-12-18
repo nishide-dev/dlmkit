@@ -132,6 +132,20 @@ def test_the_publishers_scoring_agrees_with_the_records(row: str) -> None:
         )
 
 
+def test_the_follow_up_quotes_the_agreement_of_the_publishers_scoring() -> None:
+    section = _section(BENCHMARKS, FOLLOW_UP)
+    largest = max(
+        abs(
+            _json(GPU / pub)[variant]["gen_ppl"] / _json(GPU / ours)[variant]["gen_ppl"]
+            - 1
+        )
+        for _, ours, pub, _ in ROWS.values()
+        for variant in PUBLISHER_SCORED
+    )
+    shown = math.ceil(largest * 1e4) / 1e4
+    assert f"the same Gen PPL within {shown:.2%} for" in section
+
+
 def test_the_decoding_effect_is_recomputed_from_its_per_sample_values() -> None:
     effect = _json(RESULTS / "scoring" / "decode_effect_g3.json")
     per_sample = _per_sample("mdlm")
@@ -209,19 +223,190 @@ def test_the_follow_up_table_holds_the_records_values() -> None:
     assert shown == expected
 
 
-def test_the_follow_up_quotes_the_paired_comparisons() -> None:
+def _paired_table(section: str) -> dict[str, tuple[str, ...]]:
+    """The rows of the paired-comparison table, keyed by the variant."""
+    rows = {}
+    for line in section.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("| `") and cells[0].strip("`") in VARIANTS:
+            rows[cells[0].strip("`")] = tuple(cells[1:])
+    return rows
+
+
+def test_the_follow_up_table_of_paired_comparisons_holds_the_records() -> None:
     section = _section(BENCHMARKS, FOLLOW_UP)
-    for _, score, _, label in ROWS.values():
-        paired = _json(GPU / score)["paired"]
-        for variant in set(VARIANTS) - {BASELINE}:
-            comparison = paired[variant]
+    header = (
+        f"| Variant over `{BASELINE}` | MDLM† Gen PPL ratio | MDLM† entropy "
+        "difference | ReMDM† Gen PPL ratio | ReMDM† entropy difference |"
+    )
+    assert header in section
+    expected: dict[str, tuple[str, ...]] = {}
+    for variant in set(VARIANTS) - {BASELINE}:
+        cells: list[str] = []
+        for row in ("mdlm", "remdm"):
+            comparison = _json(GPU / ROWS[row][1])["paired"][variant]
             difference = comparison["entropy_difference"]
-            for figure in (
-                f"{comparison['gen_ppl_ratio']:.3f}",
-                f"({comparison['log_ratio_se']:.3f})",
+            cells += [
+                f"{comparison['gen_ppl_ratio']:.3f} ({comparison['log_ratio_se']:.3f})",
                 f"{difference['mean']:+.3f} ± {difference['se']:.3f}",
-            ):
-                assert figure in section, (label, variant, figure)
+            ]
+        expected[variant] = tuple(cells)
+    assert _paired_table(section) == expected
+
+
+def _bullet(section: str, start: str) -> str:
+    """The bullet of ``section`` that starts with ``start`` (one line)."""
+    lines = [line for line in section.splitlines() if line.startswith(f"- {start}")]
+    assert len(lines) == 1, start
+    return lines[0]
+
+
+def _percent(value: float) -> str:
+    return f"{abs(value):.1%}"
+
+
+def test_the_follow_up_conclusions_quote_the_records() -> None:
+    """The figures of the bullets after the tables, in their order (MDLM†,
+    then ReMDM†): the paired ratios, the values close to the paper's rows
+    and to the registered runs, and the distances of the variants from the
+    registered runs with their multiples of the combined standard error."""
+    section = _section(BENCHMARKS, FOLLOW_UP)
+    judgement = _json(JUDGEMENT)["runs"]
+    rows = ("mdlm", "remdm")
+    summaries = {row: _json(GPU / ROWS[row][1]) for row in rows}
+    registered = {row: judgement[row]["metrics"] for row in rows}
+
+    def both(figure) -> tuple[str, str]:
+        first, second = (figure(row) for row in rows)
+        return first, second
+
+    def pair(values: dict[str, Any]) -> tuple[str, str]:
+        return f"{values['gen_ppl']:.2f}", f"{values['entropy']['mean']:.3f}"
+
+    def distance(row: str, variant: str) -> tuple[str, str]:
+        values = summaries[row][variant]
+        reference = registered[row]["gen_ppl"]
+        ratio = values["gen_ppl"] / reference["value"]
+        combined = math.hypot(
+            values["relative_se"], reference["relative_standard_error"]
+        )
+        return _percent(ratio - 1), f"{abs(math.log(ratio)) / combined:.1f}"
+
+    ratios = both(
+        lambda r: f"{summaries[r]['paired']['published']['gen_ppl_ratio']:.3f}"
+    )
+    assert f"paired ratios {ratios[0]} (MDLM†) and {ratios[1]} (ReMDM†)" in _bullet(
+        section, "What was measured"
+    )
+    close = _bullet(section, "What lies close to what")
+    published = both(
+        lambda r: "{} and entropy {}".format(*pair(summaries[r]["published"]))
+    )
+    fp64 = both(lambda r: "{} and {}".format(*pair(summaries[r][BASELINE])))
+    paper = both(
+        lambda r: (
+            f"{summaries[r]['targets']['gen_ppl']} and "
+            f"{summaries[r]['targets']['entropy']}"
+        )
+    )
+    runs = both(
+        lambda r: (
+            f"{registered[r]['gen_ppl']['value']:.2f} and "
+            f"{registered[r]['entropy']['value']:.3f}"
+        )
+    )
+    published_short = (published[0], published[1].replace("entropy ", ""))
+    assert (
+        f"gives Gen PPL {published[0]} for MDLM† and {published_short[1]} for ReMDM†"
+        in close
+    )
+    assert f"({paper[0]}, {paper[1]})" in close
+    assert f"gives {fp64[0]}, and {fp64[1]}" in close
+    assert f"({runs[0]}, {runs[1]})" in close
+    rule = _bullet(section, "The nucleus rule")
+    (p0, z0), (p1, z1) = (distance(r, BASELINE) for r in rows)
+    assert (
+        f"{p0} below the registered run for MDLM† (about {z0} combined standard "
+        f"errors) and {p1} below for ReMDM† (about {z1})" in rule
+    )
+    inclusive = both(
+        lambda r: f"{summaries[r]['fp64-nucleus-inclusive']['gen_ppl']:.2f}"
+    )
+    assert f"gives {inclusive[0]} and {inclusive[1]}, slightly above" in rule
+    (q0, y0), (q1, y1) = (distance(r, "fp64-nucleus-inclusive") for r in rows)
+    assert f"(by {q0} and {q1}, about {y0} and {y1} combined standard errors)" in rule
+    entropies = both(
+        lambda r: f"{summaries[r]['fp64-nucleus-inclusive']['entropy']['mean']:.3f}"
+    )
+    reference = both(lambda r: f"{registered[r]['entropy']['value']:.3f}")
+    assert (
+        f"entropies {entropies[0]} and {entropies[1]} against the registered "
+        f"{reference[0]} and {reference[1]}" in rule
+    )
+    remdm = summaries["remdm"]["fp64-nucleus-inclusive"]["entropy"]
+    entropy = registered["remdm"]["entropy"]
+    gap = remdm["mean"] - entropy["value"]
+    combined = math.hypot(remdm["se"], entropy["standard_error"])
+    assert f"{gap:.3f} higher, about {gap / combined:.1f} combined" in rule
+    fp32 = "fp64-nucleus-fp32-network"
+    changes = both(
+        lambda r: f"{summaries[r]['paired'][fp32]['gen_ppl_ratio'] - 1:+.1%}"
+    )
+    network = _bullet(section, "The network's precision")
+    # The documents write a negative change with the minus sign.
+    shown = [change.replace("-", "\u2212") for change in changes]
+    assert f"by {shown[0]} and {shown[1]}" in network
+    largest = max(
+        abs(math.log(summaries[r]["paired"][fp32]["gen_ppl_ratio"]))
+        / summaries[r]["paired"][fp32]["log_ratio_se"]
+        for r in rows
+    )
+    assert f"within about {largest:.1f} standard errors" in network
+
+
+def test_the_follow_up_checks_quote_the_records() -> None:
+    """The figures of the cumulative-sum check, the one-step check and the
+    effect of the publisher's decoding."""
+    section = _section(BENCHMARKS, FOLLOW_UP)
+    cumsum = _bullet(section, "The cumulative sum")
+    step = _bullet(section, "One step of the publisher's sampler")
+    g1 = _json(GPU / "g1_cumsum.json")["states"]
+    assert len(g1) == 10 and all(s["gpu_bf16_equals_emulation"] for s in g1)
+    first = [s for s in g1 if s["t"] == 1.0]
+    for state in first:
+        assert f"{state['gpu_bf16']['row_final_sum']['max']}" in cumsum
+        sizes = state["gpu_bf16"]["nucleus_size_masked_rows"]["mean"]
+        assert f"{sizes:,.0f}" in cumsum
+        assert f"{state['gpu_fp64']['nucleus_size_masked_rows']['mean']:,.0f}" in cumsum
+    g2 = _json(GPU / "g2_step.json")["states"]
+    largest = max(s["publisher_prob_sum_minus_one_max_abs"] for s in g2)
+    assert f"within {math.ceil(largest * 1000) / 1000}" in step
+    by_t: dict[float, list[dict[str, Any]]] = {}
+    for state in g2:
+        by_t.setdefault(state["t"], []).append(state)
+    start = by_t[1.0][0]
+    assert f"({start['publisher']['nucleus_size_mean']:,.0f})" in step
+    assert f"{start['publisher']['entropy_mean']:.3f} nats" in step
+    assert f"against {start['reference_fp64']['entropy_mean']:.3f}" in step
+    for t in (0.8, 0.2):
+        ours = " and ".join(
+            f"{s['publisher']['nucleus_size_mean']:,.0f}" for s in by_t[t]
+        )
+        theirs = " and ".join(
+            f"{s['reference_fp64']['nucleus_size_mean']:,.0f}" for s in by_t[t]
+        )
+        joined = {0.8: f"{ours} tokens (the two samples) against {theirs}"}
+        assert joined.get(t, f"means of {ours} against {theirs}") in step, t
+    effect = _json(RESULTS / "scoring" / "decode_effect_g3.json")
+    decode = section.split("The publisher's own scoring", 1)[1].split("\n\n", 1)[0]
+    published, fp64 = effect["published"], effect[BASELINE]
+    assert (
+        f"changes {published['differing']} and {fp64['differing']} of the 500" in decode
+    )
+    assert (
+        f"by {published['relative_effect']:.3%} and {fp64['relative_effect']:.3%}"
+        in decode
+    )
 
 
 def _sci(value: float) -> str:
@@ -233,17 +418,22 @@ def _sci(value: float) -> str:
 
 
 def test_the_udlm_and_duo_page_quotes_the_agreement_records() -> None:
-    page = UDLM_DUO.read_text(encoding="utf-8")
-    for name in ("duo", "udlm"):
+    section = _section(UDLM_DUO, "## Agreement with the publishers' code")
+    networks = _bullet(section, "**Networks.**")
+    chains = _bullet(section, "**Sampling chains.**")
+    labels = {"duo": "Duo", "udlm": "UDLM"}
+    for name, label in labels.items():
         network = _json(RESULTS / "network" / f"{name}_network.json")
         trace = _json(RESULTS / "chain" / f"{name}_chain_trace.json")
         dist = _json(RESULTS / "chain" / f"{name}_chain_dist.json")
         assert network["argmax_agreement"] == 1.0
         steps = trace["ancestral"] if name == "duo" else trace
-        for figure in (
-            _sci(network["max_abs_logit_difference"]),
-            _sci(steps["max_abs_step_probability_difference"]),
-            f"p = {dist['p_value']:.2f}",
-            f"{dist['samples_each']:,}",
-        ):
-            assert figure in page, (name, figure)
+        assert f"{_sci(network['max_abs_logit_difference'])} for {label}" in networks
+        step = _sci(steps["max_abs_step_probability_difference"])
+        assert f"{step} ({label}" in chains, name
+        assert f"within {_sci(steps['max_abs_time_input_difference'])}" in chains
+        assert f"p = {dist['p_value']:.2f} ({label})" in chains
+        assert f"{dist['samples_each']:,} samples on each side" in chains
+    assert _json(RESULTS / "chain" / "duo_chain_trace.json")["greedy"][
+        "greedy_tokens_equal_on_publisher_state"
+    ]
