@@ -248,10 +248,13 @@ def previous_loss(
     block_size: int,
     sampler: Any,
     generator: torch.Generator,
+    resample: bool = False,
 ) -> tuple[Tensor, dict[str, Tensor]]:
-    """The previous objective without resampling: one time per block from
-    the sampler, a permutation of the cells (with more than one block per
-    row), the corruption at each block's time with the context restored, one
+    """The previous objective: one time per block from the sampler, a
+    permutation of the cells (with more than one block per row), the
+    corruption at each block's time with the context restored, with
+    ``resample`` the redraws of every block whose masked fraction of its
+    eligible positions is outside the sampler's range (until none is), one
     prediction on the two-stream input, each block's masked NLL weighted by
     the schedule, divided by the number of scored tokens."""
     process: Any = model.process
@@ -268,6 +271,23 @@ def previous_loss(
     t = t_blocks.repeat_interleave(block_size, dim=1)
     xt = process.corrupt(x0, t, attention_mask=attention_mask, generator=generator)
     xt = keep_context(DiffusionState(x=xt.state.x, t=t), x0, target_mask).x
+    if resample:
+        eligible = torch.ones_like(x0, dtype=torch.bool) if scored is None else scored
+        counts = eligible.view(batch, -1, block_size).sum(-1).double()
+        while True:
+            masked = (xt == process.mask_token_id) & eligible
+            fraction = masked.view(batch, -1, block_size).sum(-1).double()
+            fraction = fraction / counts.clamp(min=1)
+            outside = (counts > 0) & (
+                (fraction < sampler.low) | (fraction > sampler.high)
+            )
+            if not bool(outside.any()):
+                break
+            fresh = process.corrupt(
+                x0, t, attention_mask=attention_mask, generator=generator
+            ).state.x
+            fresh = keep_context(DiffusionState(x=fresh, t=t), x0, target_mask).x
+            xt = torch.where(outside.repeat_interleave(block_size, dim=1), fresh, xt)
     log_probs = model.predict(
         previous_state(xt, x0, t, attention_mask, block_size)
     ).log_probs
@@ -297,11 +317,13 @@ DEFAULTS = {
     "explicit", [{}, DEFAULTS, {"ar_weight": 0.0, "diffusion_weight": 1.0}]
 )
 @pytest.mark.parametrize(
-    ("length", "block_size", "sampler"),
+    ("length", "block_size", "sampler", "resample"),
     [
-        (16, 4, UniformTimeSampler(eps=1e-3, independent_strata=True)),
-        (12, 6, ClippedUniformTimeSampler(0.3, 0.8)),
-        (16, 16, UniformTimeSampler(eps=1e-3, independent_strata=True)),
+        (16, 4, UniformTimeSampler(eps=1e-3, independent_strata=True), False),
+        (12, 6, ClippedUniformTimeSampler(0.3, 0.8), False),
+        (16, 16, UniformTimeSampler(eps=1e-3, independent_strata=True), False),
+        (16, 4, ClippedUniformTimeSampler(0.2, 1.0), True),
+        (12, 6, ClippedUniformTimeSampler(0.3, 0.8), True),
     ],
 )
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
@@ -310,12 +332,15 @@ def test_the_default_options_are_the_previous_objective(
     length: int,
     block_size: int,
     sampler: Any,
+    resample: bool,
     dtype: torch.dtype,
 ) -> None:
     model = _model(block_size).to(dtype)
     batch = _batch(length)
     target_mask = batch["labels"] != -100
-    model.swap(objective=BlockDiffusionObjective(block_size, sampler, **explicit))
+    model.swap(
+        objective=BlockDiffusionObjective(block_size, sampler, resample, **explicit)
+    )
     current_generator = torch.Generator().manual_seed(2)
     current = model(**batch, generator=current_generator)
     current.loss.backward()
@@ -332,6 +357,7 @@ def test_the_default_options_are_the_previous_objective(
         block_size,
         sampler,
         previous_generator,
+        resample,
     )
     loss.backward()
     previous_gradient = [p.grad for p in model.parameters() if p.grad is not None]

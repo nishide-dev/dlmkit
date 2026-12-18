@@ -469,13 +469,15 @@ def test_a_configuration_without_the_options_is_block_diffusion() -> None:
 
 
 def test_a_time_per_row_and_per_block_estimate_the_same_expectation() -> None:
-    # Both are unbiased estimators of the sum of the blocks' bounds (the
-    # expectation is linear; sharing a time only correlates the terms).
-    # Seeded; the tolerance is four standard errors of the difference of the
-    # two sample means.
+    # For a fixed batch both are unbiased estimators of the sum of the
+    # blocks' terms when each row's time is uniform over the range whatever
+    # its position (here permute_strata; a time per row is not permuted
+    # otherwise): the expectation is linear, and sharing a time only
+    # correlates the terms. Seeded; the tolerance is four standard errors of
+    # the difference of the two sample means.
     samples = 400
     ids = _tokens()
-    sampler = ClippedUniformTimeSampler(0.2, 1.0)
+    sampler = ClippedUniformTimeSampler(0.2, 1.0, permute_strata=True)
     means, variances = [], []
     for time_per in ("block", "row"):
         model = _model(time_sampler=sampler, time_per=time_per)
@@ -491,3 +493,68 @@ def test_a_time_per_row_and_per_block_estimate_the_same_expectation() -> None:
         variances.append(losses.var() / samples)
     difference = abs(float(means[0] - means[1]))
     assert difference <= 4.0 * math.sqrt(float(variances[0] + variances[1]))
+
+
+def _stratum(t: Tensor, low: float, high: float, rows: int) -> Tensor:
+    """The stratum of each time among ``rows`` equal strata of ``[low, high]``
+    (a time within float32 rounding of a boundary may land on either side;
+    the draws below are far from the boundaries in practice)."""
+    unit = (t.double() - low) / (high - low)
+    return (unit * rows).floor().clamp(0, rows - 1).long()
+
+
+def _row_strata(
+    monkeypatch: pytest.MonkeyPatch, sampler: Any, low: float, high: float
+) -> Tensor:
+    """The stratum of each row's time over 30 calls of a time per row on a
+    fixed, non-exchangeable batch (row i repeats token i), ``[30, B]``."""
+    model = _model(time_sampler=sampler, time_per="row")
+    seen = _capture(monkeypatch, model)
+    ids = torch.arange(B)[:, None].expand(B, L).contiguous()
+    g = torch.Generator().manual_seed(0)
+    with torch.no_grad():
+        for _ in range(30):
+            model(input_ids=ids, generator=g)
+    return torch.stack([_stratum(state.t[:, 0], low, high, B) for state, _ in seen])
+
+
+@pytest.mark.parametrize(
+    ("sampler", "low", "high"),
+    [
+        (UniformTimeSampler(eps=1e-3, independent_strata=True), 1e-3, 1.0),
+        (ClippedUniformTimeSampler(0.3, 0.8), 0.3, 0.8),
+    ],
+)
+def test_a_time_per_row_keeps_independent_strata_in_row_order(
+    monkeypatch: pytest.MonkeyPatch, sampler: Any, low: float, high: float
+) -> None:
+    # With independent strata and without permute_strata (the objective's
+    # default distribution, and ClippedUniformTimeSampler's default) the
+    # times come in stratum order and a time per row is not permuted: row i
+    # always takes stratum i, as in MDLMObjective. For a fixed batch whose
+    # rows are ordered by their content the expected loss then depends on
+    # that order.
+    strata = _row_strata(monkeypatch, sampler, low, high)
+    assert bool((strata == torch.arange(B)).all())
+
+
+def test_a_time_per_row_with_a_shared_offset_rotates_the_strata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The shared offset (low_discrepancy without independent_strata) gives
+    # row i the stratum (k + i) mod B for a k drawn at each call, so each
+    # row's time is uniform over the range whatever its position.
+    strata = _row_strata(monkeypatch, UniformTimeSampler(eps=1e-3), 1e-3, 1.0)
+    shift = (strata - torch.arange(B)) % B
+    assert bool((shift == shift[:, :1]).all())
+    for row in range(B):
+        assert set(strata[:, row].tolist()) == set(range(B)), row
+
+
+def test_a_time_per_row_with_permuted_strata_moves_every_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sampler = UniformTimeSampler(eps=1e-3, independent_strata=True, permute_strata=True)
+    strata = _row_strata(monkeypatch, sampler, 1e-3, 1.0)
+    for row in range(B):
+        assert set(strata[:, row].tolist()) == set(range(B)), row
