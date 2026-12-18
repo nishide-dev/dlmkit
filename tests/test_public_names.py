@@ -159,6 +159,7 @@ PUBLIC = {
     "dlmkit.parameterizations": {
         "LogScoreParameterization",
         "Parameterization",
+        "PlugInParameterization",
         "SUBSParameterization",
         "SoftmaxParameterization",
         "VelocityParameterization",

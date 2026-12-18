@@ -171,6 +171,7 @@ _BUILTIN_NAMES = {
     (_PARAMETERIZATION, "subs"): "dlmkit.parameterizations",
     (_PARAMETERIZATION, "softmax"): "dlmkit.parameterizations",
     (_PARAMETERIZATION, "log_score"): "dlmkit.parameterizations",
+    (_PARAMETERIZATION, "plug_in"): "dlmkit.parameterizations",
     (_PARAMETERIZATION, "x0"): "dlmkit.parameterizations",
     (_PARAMETERIZATION, "velocity"): "dlmkit.parameterizations",
     (_OBJECTIVE, "mdlm"): "dlmkit.objectives",

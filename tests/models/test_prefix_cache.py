@@ -47,6 +47,7 @@ from dlmkit.objectives import D3PMObjective, GaussianX0Objective
 from dlmkit.parameterizations import (
     LogScoreParameterization,
     Parameterization,
+    PlugInParameterization,
     SoftmaxParameterization,
     SUBSParameterization,
     VelocityParameterization,
@@ -941,6 +942,40 @@ def test_every_built_in_parameterization_agrees_with_times_per_position(
                 model.predict(state)
         uncached = getattr(model.predict(reference), field)
     _close(cached, uncached[:, 3:], dtype)
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+def test_the_plug_in_parameterization_agrees_with_a_time_per_row(
+    dtype: torch.dtype,
+) -> None:
+    # PlugInParameterization takes a single time or one per row (its pure
+    # functions do not take one per position), so it is compared on a time per
+    # row; both of its fields read the time.
+    model = _ready(
+        _with(
+            sedd_config(
+                graph="uniform", vocab_size=V, time_conditioning=False, **SMALL
+            ),
+            PlugInParameterization(),
+        ),
+        dtype,
+    )
+    assert "positionwise" in declared_guarantees(model.parameterization)
+    generator = torch.Generator().manual_seed(4)
+    length = 9
+    state = DiffusionState(
+        x=torch.randint(0, V, (2, length), generator=generator),
+        t=torch.tensor([0.3, 0.8]),
+        attention_structure=block_causal_structure(length, 3),
+        position_ids=torch.arange(length)[None],
+    )
+    cache = DynamicCache()
+    with torch.no_grad():
+        model.predict(state, cache=cache, commit_until=3)
+        cached = model.predict(state, cache=cache, commit_until=6)
+        uncached = model.predict(state)
+    for field in ("log_probs", "log_score", "logits"):
+        _close(getattr(cached, field), getattr(uncached, field)[:, 3:], dtype)
 
 
 # --- reading the guarantee "positionwise" -----------------------------------------
