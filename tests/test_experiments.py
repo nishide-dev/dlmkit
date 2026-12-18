@@ -22,6 +22,7 @@ LOCATION_NAMES = {"OUT", "RECORDS", "RESULT"}
 WRITERS = [
     "experiments/bd3lm_finetune/run.py",
     "experiments/bd3lm_table4/run.py",
+    "experiments/duo_owt_bound/run.py",
     "experiments/mdlm_owt_bound/run.py",
     "experiments/sedd_zero_shot/run.py",
     "experiments/zero_shot/run.py",

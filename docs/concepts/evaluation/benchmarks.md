@@ -1,6 +1,6 @@
 # Benchmarks
 
-This page sets out the conventions behind DLMKit's Sudoku, Countdown and code-infilling tasks, the two perplexity protocols of small discrete-diffusion papers (["Zero-shot perplexity"](#zero-shot-perplexity) of models trained on OpenWebText, and ["LM1B"](#lm1b)), and the generative perplexity and entropy of unconditional samples compared with ReMDM's Table 1 (["Unconditional generation with 128 steps (ReMDM)"](#unconditional-generation-with-128-steps-remdm)), and how they relate to those in the literature, so that numbers are compared only with numbers of the same convention.
+This page sets out the conventions behind DLMKit's Sudoku, Countdown and code-infilling tasks, the two perplexity protocols of small discrete-diffusion papers (["Zero-shot perplexity"](#zero-shot-perplexity) of models trained on OpenWebText, and ["LM1B"](#lm1b)), and the generative perplexity and entropy of unconditional samples compared with ReMDM's Table 1 (["Unconditional generation with 128 steps (ReMDM)"](#unconditional-generation-with-128-steps-remdm)), the registered comparison of the published Duo checkpoint's likelihood bound on OpenWebText with Duo's Table 1 (["OpenWebText likelihood bound of Duo"](#openwebtext-likelihood-bound-of-duo)), and how they relate to those in the literature, so that numbers are compared only with numbers of the same convention.
 
 ## Sudoku
 
@@ -537,3 +537,92 @@ What this does and does not establish:
 - It does not establish how the published numbers were produced. The weights are the Hub's, not the `mdlm.ckpt` the scripts load from the MDLM authors' file-sharing folder, and whether the two hold the same weights is not known. The GPU, the torch release and the CUDA build behind the paper are not known; the kernel differs on the CPU (where the cumulative sum accumulates in float32) and may differ on other devices or releases. Each chunk of 8 samples starts from its own seed, where the publisher draws its 5,000 samples from one seed. There are 500 samples per variant and one seed.
 - The other differences between the publisher's code and the registered run were not isolated: the schedule's `ε`, the draws, the batch size and the seeds. Each variant was run once, on 500 samples.
 - No status above changes. DLMKit has no option that reproduces the bfloat16 filter or the publisher's nucleus rule.
+
+## OpenWebText likelihood bound of Duo
+
+Status: registered before the run; **no result exists yet**. The rule below, its constants included, was approved by the maintainers on 2026-12-19, before the pilot. The pilot was then run once, and its record and the registration computed from it are committed in `experiments/duo_owt_bound/registered/` before any registered value exists, alone in commit `d7f532c`, with these SHA-256: `registration.json`: `c7fa5f1327b0f7f8c7a33f496fb92eb658c2b827f4443e0ae3c2dc8f3a227164`, `pilot.json`: `426f5afea46a987f7ebb90cf4e3cef05cf3f1373b7d83a87b9827a3e2d22b7a7`. A later replacement of either file would show in the repository's history and in these hashes; a test checks them. The experiment `experiments/duo_owt_bound/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model. Its `registration.md` is the draft written before the pilot (it is covered by the code digest, so it is not edited); this section is the registration text.
+
+### Target and conditions
+
+Table 1 of Duo (Sahoo, Deschenaux, Gokaslan, Wang, Chiu and Kuleshov, "The Diffusion Duality", ICML 2025, arXiv:2506.10892v3), row "Duo (Ours)", column OWT: a test perplexity of **25.2**. For diffusion models the table reports the bound on the likelihood. The value is rounded to 0.1, so the unrounded value lies within 0.05 of it (0.2%).
+
+The paper computes the perplexity of Duo with its Eq. 18 and `α_t = 1 − t` (section 5.1), from a single draw of `t` per sequence with a low-discrepancy sampler, the true ELBO rather than the curriculum objective (Appendix C.4); OpenWebText is wrapped to 1,024 tokens with `<|endoftext|>` between documents, and the last 100,000 documents of the training split are the validation set (Appendix C.5).
+
+The publisher's code (`s-sahoo/duo`, branch `ch-1` at `9604c0bbf4be87d2700f5165df973f4f987e7aca`, Apache-2.0; read, not copied; its loss functions were also called on the CPU for the cross-check below) evaluates a Lightning checkpoint with its EMA weights, batches of 8 rows shuffled with seed 1, `α = 1 − 0.999 t` with `t` uniform on `[1e-3, 1]` and stratified over the batch, the integrand in float32 with the transformer blocks and the output layer under bfloat16 autocast, and no prior term. Over the shuffle and its draws, its log-loss estimate (the mean negative log-likelihood per token, before the exponential) targets `(1/0.999) ∫_{1e-3}^{1} f̄(t) dt`, with `f̄` the token-mean integrand over the split.
+
+### What DLMKit runs
+
+- Checkpoint: `s-sahoo/duo` at `ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd`, `model.safetensors` checked by SHA-256, read by `convert_checkpoint("duo", ...)` (`duo_config()`: `UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 50258)`, the network conditioned on the total noise, `PlugInParameterization()`).
+- Rows: the OpenWebText validation rows of the MDLM comparison in [Validation](../../validation.md) (built by `experiments/mdlm_owt_bound`), 110,473 rows of 1,024 tokens, checked by SHA-256 (`994f8bdc7bb6ec5119eeffd9ffddbf07ee25af6b7b9dfe53edf660166d1f2f12`). Every position is scored, the framing `<|endoftext|>` tokens included.
+- Compared quantity: with `D` the mean over the rows of each row's diffusion term of `score_entropy_nelbo` at `t_min = 1e-3` (the truncated score-entropy bound without its exact prior term), in nats per token, `P = exp(D / (1 − t_min))`. `D / (1 − t_min)` and the publisher's log-loss estimate target the same mean integrand, given the correspondence of the integrand and of the data stated here (and supported, not proved, by the checks below); `P` is the exponential of DLMKit's estimate of it. The exponential is not linear, so `P` is not claimed to equal the expectation of the publisher's perplexity estimate, and the numerical and data differences listed below remain. Where a note in the experiment's files (`config.json`, `rule.py`) describes the compared quantity more loosely, the wording here is the precise one. `P` is not an upper bound on the perplexity of DLMKit's chain: it leaves out the times below `1e-3` and the prior term, as the publisher's evaluation does.
+- Estimator: `K` stratified time samples per row, one replicate, batches of 4 rows, chunks of 512 rows (the last with the remainder), each chunk from its own generator seeded `(C + 100) · 1,000,000 + b`.
+- Precision: the main run under bfloat16 autocast with float32 parameters and TF32 off (the chosen approximation to the publisher's evaluation); 16 chunks are run again in float32 with the same seeds, and both record the SHA-256 of every network input, which must agree.
+
+### Known differences from the publisher's evaluation
+
+| Aspect | Publisher | DLMKit | Measured |
+|---|---|---|---|
+| Checkpoint | A local Lightning checkpoint with EMA weights; the README says the reported results come from a checkpoint saved before the end of training | The Hub file | That the Hub file holds the weights behind Table 1 is not established |
+| Integrand arithmetic | float32 | float64 | On identical inputs (2 rows, 4 times, CPU): differences of at most `3.1·10^-6` of a row's sum (exploratory, [below](#cpu-checks-against-the-publishers-loss-code)) |
+| Network precision | Blocks and output layer under bfloat16 autocast; time embedding in float32; flash-attn | The whole network under bfloat16 autocast (the time embedding included); SDPA | Jointly by the float32 pair (below) |
+| Time draws | One `t` per row, stratified over a batch of 8 shuffled rows | `K` stratified draws per row | The same mean integrand: on 8 rows of 128 tokens on the CPU, the publisher's loss path with the rows shuffled at every pass gave 4.3050 ± 0.0125 nats per token and DLMKit's estimator 4.2889 ± 0.0255 (difference over its standard error z = -0.57). On a fixed batch the publisher's draw ties each row to one stratum and gave 4.1547 ± 0.0198 (exploratory, [below](#cpu-checks-against-the-publishers-loss-code)) |
+| Rows | Grouping by a batched `datasets.map` (default batch of 1,000 documents) | The MDLM comparison's reconstruction with groups of 1,000 documents | Not verified against the publisher's rows |
+| Last batch, row order | `drop_last=False`; order from the shuffle | Every row once | No effect on the expectation |
+
+### CPU checks against the publisher's loss code
+
+Exploratory checks on the CPU, not part of the rule. They were first made from a working copy before the pilot; the figures here are from a run of the committed script after the pilot (the working copy was restructured), which uses no value of the pilot and changes nothing registered. The script is `experiments/publisher_agreement/duo_bound/cross_check.py`: it compiles the publisher's loss methods from the pinned revision's git tree in a clone of its code (not included, not copied; edits in the clone's working copy are not used) and calls them beside DLMKit's estimator, with DLMKit's converted network on both sides. Its record is `experiments/publisher_agreement/results/duo_bound/cross_check.json`. It holds the settings, seeds and times of each part, the git blob ids of the two publisher files used, the SHA-256 of the checkpoint file, of all the rows and of the rows used, every per-pass and per-replicate value, and the summaries. It does not hold the rows or the checkpoint: a rerun needs both, identified by those hashes, and the clone. A test recomputes the summaries, the differences and the `z` values from the recorded values and checks the figures on this page. The rows are the first rows of the validation rows above.
+
+- Identical inputs: on 2 rows of 1,024 tokens and the 4 times of `K = 2`, the publisher's `nll_per_token` on DLMKit's `x_t`, `t` and logits differs from DLMKit's integrand by at most `3.1·10^-6` of a row's sum (float32 against float64).
+- The whole loss path: on 8 rows of 128 tokens, the publisher's validation loss (its antithetic draws over the batch, its corruption and its time input), 1,024 passes with the rows permuted at every pass, gave 4.3050 ± 0.0125 nats per token; DLMKit's estimator (`K = 4`, 64 replicates) gave 4.2889 ± 0.0255 (difference over its standard error z = -0.57). Each figure is the mean over passes or replicates and its standard error. On a fixed batch (256 passes) the publisher's draw ties each row to one stratum and gave 4.1547 ± 0.0198: its estimate is unbiased for the rows' mean only over the shuffle of its loader.
+
+These checks support, and do not prove, the correspondence for the full run: they cover a few rows, short rows for the loss path, the CPU and float32, and not the bfloat16 network, the GPU kernels or the checkpoint.
+
+### The comparison rule
+
+Fixed before the pilot. The constants below are read from `experiments/duo_owt_bound/config.json`; a test checks that this table equals the configuration.
+
+| Constant (`config.json`) | Value | Meaning |
+|---|---|---|
+| `rule.gate` | 0.5% | The largest estimated relative standard error of `P` that allows a verdict |
+| `rule.target_relative_standard_error` | 0.25% | The predicted relative standard error the pilot's choice of `K` must meet |
+| `rule.consistent_floor` | 1% | The smallest consistent band |
+| `rule.interval_multiplier` | 2 | The multiplier of the combined standard error in the consistent band |
+| `rule.inconclusive_margin` | 2% | The inconclusive band's width beyond the consistent band |
+| `rule.pilot_rows` | 1,024 | The pilot's rows |
+| `rule.pair_chunks` | 16 | The chunks run again in float32 |
+| `rule.seed_constant` | 20267000 | `C`, from which every seed follows |
+
+- Standard error: `SE(D) = s / √N` with `s` the sample standard deviation of the per-row values and `N = 110,473`; the relative standard error of `P` is `SE(D) / (1 − t_min)`. It holds the spread of the rows themselves, so it is conservative in expectation for the Monte Carlo error of the bound of these fixed rows; it is an estimate, not a guaranteed upper bound.
+- Pilot: 1,024 rows drawn with the seed `C + 400`; a discarded warm-up batch; two independent passes at each `K` in {1, 2, 4} under bfloat16 autocast, and one float32 pass with the draws of the first pass at `K = 1`. From the two passes at each `K`: the total variance `v_K` of a row's value and the Monte Carlo variance `m_K` (half the variance of the per-row differences). The predicted relative standard error is `s_K = √(v_K / N) / (1 − t_min)`, and `K` is the smallest with `s_K` at most 0.25%.
+- The publisher's Monte Carlo error is estimated from the pilot as that of one draw per row, `s_pub = √(m_1 / N) / (1 − t_min)`. The publisher's stratification over each batch is expected to lower its error, so `s_pub` is meant to err on the large side; it is itself an estimate from 1,024 rows, not a known bound.
+- Distance and categories: `d = P / 25.2 − 1`. **Consistent** if `|d| ≤ c` with `c = max(1%, 0.2% + 2 √(s_K² + s_pub²))` (0.2% is the rounding of the published value); **inconclusive** if `c < |d| ≤ c + 2%`; **not reproduced** beyond. The boundaries are inclusive, with a tolerance of `1e-9`. `c` uses the predicted, not the realised, standard error, so the bands were fixed before any registered value.
+- Precision: the category is computed for `P` and for the value adjusted to float32, `exp((D − δ) / (1 − t_min))` with `δ` the mean paired difference (bfloat16 minus float32) over the pair chunks. If the two categories differ, the status is **inconclusive**.
+- Statuses: **consistent**, **inconclusive**, **not reproduced**; **no verdict** if the relative standard error of `P` is above the gate, a value is not finite, or the float32 pair is missing or not paired with the main run (rows and network inputs); **failed** if a chunk of the main run has no valid record or a record does not match the registration. The only summary is the sentence of `rule.summary`.
+- Runs: one pilot and one registered run. No change of constants, `K` or bands after any registered value is seen. The registered run may be invoked again after an interruption; it computes only the chunks without a record, from their own seeds. That there is exactly one pilot and one registered run is a procedure the operator follows and the committed records document; the tooling does not prevent a run made elsewhere.
+- What the tooling checks: `run` and `judge` refuse unless the registration and the pilot record are committed at HEAD and the working tree has no change to them or to the code; the registration equals the one recomputed from the committed pilot record and `config.json`; and the code at HEAD (`src/`, `experiments/duo_owt_bound/` outside `registered/`, `experiments/mdlm_owt_bound/`, `uv.lock`) has the digest the pilot recorded. `run` refuses rows whose number or SHA-256 differs from the configuration, and a checkpoint file whose SHA-256 differs. The judge compares every chunk record's recorded fields with the registration (the registration's digest, the run and chunk, the seeds, the rows, `K`, `t_min`, the precision, the device, the batch size, the length, the checkpoint and the code digest), checks that its values and prior are one number per row, and requires each float32 pair chunk to name the same row and input hashes as the main run's chunk.
+- What it does not check: the values in a record are not recomputed (that would mean running the network again), and the recorded fields and hashes are compared as recorded, not authenticated. A pilot record replaced and a registration recomputed from it, both committed at HEAD, would be accepted by the guard. The guards are there to catch mistakes (wrong code, rows, checkpoint or seed, an edited record), not deliberate substitution; the control for the registration is the repository's reviewed history, in which it is identified by commit `d7f532c` and the hashes above.
+
+### Registered values
+
+Computed by `rule.build_registration` from the pilot record and `config.json`, and committed in `experiments/duo_owt_bound/registered/registration.json`; a test checks that this table equals that file.
+
+| Field | Value |
+|---|---|
+| Time samples per row `K` | 2 |
+| Predicted relative standard error at `K` | 0.207% |
+| Publisher's Monte Carlo error `s_pub` | 0.477% |
+| Consistent band `c` | 1.238% |
+| Inconclusive band | 3.238% |
+| Pair chunks | 16 of 216 |
+| Pilot's float32 pair: relative effect of bfloat16 on `P` | +0.027% (standard error 0.006%) |
+
+### What the result may and may not claim
+
+- *Consistent* would mean that `P` falls within the registered band around the published 25.2 (`c`, which allows for the rounding and the estimated Monte Carlo errors of both sides, or 1%, whichever is larger). It is not proof that the true difference is within those errors, whose sizes are estimates. It would not show that the Hub file is the checkpoint behind Table 1, nor that every detail of the publisher's evaluation is reproduced.
+- *Not reproduced* would mean a difference larger than the band by more than 2%. The causes it would not separate include another checkpoint behind the table, another evaluation setting, and an error on either side.
+- *Inconclusive* lies between the two, or depends on the precision.
+
+### Cost
+
+One network call on one row of 1,024 tokens is the unit. The pilot made 15,364 such calls; the registered run at `K = 2` makes 237,330 (220,946 for the main run and 16,384 for the float32 pair).

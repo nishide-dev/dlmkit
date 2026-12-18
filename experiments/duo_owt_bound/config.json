@@ -1,0 +1,62 @@
+{
+  "target": {
+    "source": "Sahoo, Deschenaux, Gokaslan, Wang, Chiu and Kuleshov, The Diffusion Duality (ICML 2025), arXiv:2506.10892v3, Table 1 (test perplexities; for diffusion models the bound on the likelihood), column OWT, row Duo (Ours)",
+    "perplexity": 25.2,
+    "rounding": 0.05,
+    "rounding_note": "the published value is rounded to 0.1, so the unrounded value lies within 0.05 of it"
+  },
+  "checkpoint": {
+    "name": "duo",
+    "repository": "s-sahoo/duo",
+    "revision": "ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd",
+    "file": "model.safetensors",
+    "model_sha256": "c9e98629579f5dc7c7fcf15cd10c66f585fd6cfa31a9ce4ac09255bc84ec9ad3"
+  },
+  "data": {
+    "builder": "experiments/mdlm_owt_bound",
+    "builder_note": "the rows are built by the data functions of the MDLM bound experiment (the last 100,000 documents of the training split of Skylion007/openwebtext at its pinned revision, GPT-2's tokenizer without special tokens, each document followed by <|endoftext|>, groups of 1,000 documents cut into pieces of 1,022 tokens framed by <|endoftext|>, each group's remainder dropped), and must be those rows, by count and SHA-256",
+    "rows": 110473,
+    "sequence_length": 1024,
+    "rows_sha256": "994f8bdc7bb6ec5119eeffd9ffddbf07ee25af6b7b9dfe53edf660166d1f2f12"
+  },
+  "estimator": {
+    "task": "ScoreEntropyLikelihoodBound",
+    "t_min": 0.001,
+    "num_replicates": 1,
+    "batch_size": 4,
+    "batch_size_note": "fixed, not sized by the pilot: on the CPU in float32 one row of 1,024 positions held about 6.5 GB at the peak of the bound's call (the plug-in log-score and the float64 score entropy over 50,258 ids per position), so about 26 GB is expected for 4 rows (not measured on a GPU); the pilot's warm-up batch has this size, so running out of memory shows there first",
+    "chunk_rows": 512,
+    "every_position_scored": true,
+    "compared_quantity": "exp(D / (1 - t_min)) with D the mean over the rows of each row's diffusion term at t_min (the truncated bound without its exact prior term), in nats per token: the expectation of the publisher's evaluation, which averages the integrand over t uniform on [t_min, 1] and has no prior term",
+    "device": "cuda"
+  },
+  "precision": {
+    "main": "bf16",
+    "pair": "fp32",
+    "note": "bf16: torch.autocast(cuda, bfloat16) around the evaluation with float32 parameters, TF32 off, the chosen approximation to the publisher's evaluation (its transformer blocks and output layer under bfloat16 autocast, the logits' log-softmax and the loss in float32); fp32: autocast disabled, TF32 off"
+  },
+  "rule": {
+    "provisional": false,
+    "provisional_note": "the constants below were approved by the maintainers on 2026-12-19, before the pilot; the pilot refuses to start while this is true",
+    "pilot_rows": 1024,
+    "num_time_samples_menu": [
+      1,
+      2,
+      4
+    ],
+    "target_relative_standard_error": 0.0025,
+    "gate": 0.005,
+    "consistent_floor": 0.01,
+    "interval_multiplier": 2.0,
+    "inconclusive_margin": 0.02,
+    "pair_chunks": 16,
+    "tolerance": 1e-09,
+    "seed_constant": 20267000,
+    "main_seed_offset": 100,
+    "pair_selection_offset": 200,
+    "pilot_rows_offset": 400,
+    "warmup_seed_offset": 999,
+    "pilot_seed_offset": 1000,
+    "chunk_seed_stride": 1000000
+  }
+}
