@@ -131,6 +131,19 @@ exclude = [
     "tests/golden/generate_v0_5_0.py",
     "tests/models/ports/generate_references.py",
     "tests/models/ports/generate_generation_references.py",
+    # The publisher side of the agreement checks: run in the publishers'
+    # environments (their pinned releases, their code on the path, a CPU
+    # stand-in for flash-attn); experiments/publisher_agreement/README.md.
+    "experiments/publisher_agreement/shim/",
+    "experiments/publisher_agreement/nucleus/",
+    "experiments/publisher_agreement/**/pub_*.py",
+    "experiments/publisher_agreement/scoring/decode_probe.py",
+    "experiments/publisher_agreement/gpu/publisher_model.py",
+    "experiments/publisher_agreement/gpu/make_inputs.py",
+    "experiments/publisher_agreement/gpu/g1_cumsum.py",
+    "experiments/publisher_agreement/gpu/g2_step.py",
+    "experiments/publisher_agreement/gpu/g3_sample.py",
+    "experiments/publisher_agreement/gpu/g3_pub_score.py",
 ]
 
 [tool.ty.rules]

@@ -1,0 +1,28 @@
+{
+ "publisher_calls": 8,
+ "dlmkit_calls": 8,
+ "dlmkit_nfe": 8,
+ "publisher_draws": 8,
+ "max_abs_time_input_difference": 1.2874603271484375e-05,
+ "max_rel_time_input_difference": 1.8637862195788671e-06,
+ "publisher_time_inputs_first_last": [
+  6.907768249511719,
+  0.13339853286743164
+ ],
+ "dlmkit_time_inputs_first_last": [
+  6.907755374908447,
+  0.13339853286743164
+ ],
+ "max_abs_step_probability_difference": 4.980497558260133e-07,
+ "max_rel_step_probability_difference": 0.00017300452171029238,
+ "per_step_max_abs": [
+  1.7234234231389145e-07,
+  2.6691519494637106e-07,
+  1.318362189417499e-07,
+  1.8904586229773201e-07,
+  2.544472982313195e-07,
+  2.3395449277874292e-07,
+  4.980497558260133e-07,
+  2.0877332640445445e-07
+ ]
+}

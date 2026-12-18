@@ -1,0 +1,284 @@
+{
+ "environment": {
+  "versions": {
+   "torch": "2.3.1+cu121",
+   "transformers": "4.38.2",
+   "lightning": "2.2.1",
+   "flash-attn": "2.7.4.post1",
+   "triton": "2.3.1"
+  },
+  "device_type": "cuda",
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "12.1"
+ },
+ "overrides": [
+  "mode=sample_eval",
+  "loader.batch_size=1",
+  "loader.eval_batch_size=1",
+  "eval.perplexity_batch_size=1",
+  "data=openwebtext-split",
+  "model=small",
+  "parameterization=subs",
+  "backbone=dit",
+  "model.length=1024",
+  "time_conditioning=false",
+  "T=0",
+  "sampling.steps=128",
+  "seed=1",
+  "sampling.num_sample_batches=5000",
+  "sampling.nucleus_p=0.9",
+  "sampling.sampler=mdlm"
+ ],
+ "states": [
+  {
+   "index": 0,
+   "sample": 0,
+   "t": 1.0,
+   "masked_positions": 1024,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.048320496144355296,
+   "publisher": {
+    "nucleus_size_mean": 50257.0,
+    "nucleus_size_median": 50257.0,
+    "nucleus_size_max": 50257.0,
+    "share_of_rows_with_whole_vocabulary": 1.0,
+    "entropy_mean": 7.6047426828866245,
+    "reference_nll_of_draw_mean": 7.605005031058418
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 10931.0,
+    "nucleus_size_median": 10931.0,
+    "nucleus_size_max": 10931.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 6.917129792340845,
+    "reference_nll_of_draw_mean": 7.0224952006362535
+   }
+  },
+  {
+   "index": 1,
+   "sample": 0,
+   "t": 0.8,
+   "masked_positions": 822,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.07421946027700677,
+   "publisher": {
+    "nucleus_size_mean": 5745.081508515815,
+    "nucleus_size_median": 624.0,
+    "nucleus_size_max": 50257.0,
+    "share_of_rows_with_whole_vocabulary": 0.10097323600973236,
+    "entropy_mean": 4.32831656305875,
+    "reference_nll_of_draw_mean": 4.427207466430721
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 749.1180048661801,
+    "nucleus_size_median": 629.0,
+    "nucleus_size_max": 3765.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 4.262240847367108,
+    "reference_nll_of_draw_mean": 4.369471043946664
+   }
+  },
+  {
+   "index": 2,
+   "sample": 0,
+   "t": 0.5,
+   "masked_positions": 516,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.06987793093254924,
+   "publisher": {
+    "nucleus_size_mean": 1179.4127906976744,
+    "nucleus_size_median": 33.0,
+    "nucleus_size_max": 50257.0,
+    "share_of_rows_with_whole_vocabulary": 0.01937984496124031,
+    "entropy_mean": 2.240359931797865,
+    "reference_nll_of_draw_mean": 2.341631335726649
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 170.87403100775194,
+    "nucleus_size_median": 35.0,
+    "nucleus_size_max": 2304.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 2.214087969002516,
+    "reference_nll_of_draw_mean": 2.3168794662073395
+   }
+  },
+  {
+   "index": 3,
+   "sample": 0,
+   "t": 0.2,
+   "masked_positions": 220,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.06859106277967575,
+   "publisher": {
+    "nucleus_size_mean": 101.78636363636363,
+    "nucleus_size_median": 7.0,
+    "nucleus_size_max": 1525.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 1.5245855721177661,
+    "reference_nll_of_draw_mean": 1.6348063008542986
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 77.14545454545454,
+    "nucleus_size_median": 4.0,
+    "nucleus_size_max": 1129.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 1.4987907258009074,
+    "reference_nll_of_draw_mean": 1.6090779613016195
+   }
+  },
+  {
+   "index": 4,
+   "sample": 0,
+   "t": 0.02,
+   "masked_positions": 29,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.06354233280957566,
+   "publisher": {
+    "nucleus_size_mean": 47.62068965517241,
+    "nucleus_size_median": 4.0,
+    "nucleus_size_max": 871.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 1.0353354047572232,
+    "reference_nll_of_draw_mean": 1.1295858751150172
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 28.17241379310345,
+    "nucleus_size_median": 2.0,
+    "nucleus_size_max": 331.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 0.9808171843780591,
+    "reference_nll_of_draw_mean": 1.0872418039122045
+   }
+  },
+  {
+   "index": 5,
+   "sample": 1,
+   "t": 1.0,
+   "masked_positions": 1024,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.048320496144355296,
+   "publisher": {
+    "nucleus_size_mean": 50257.0,
+    "nucleus_size_median": 50257.0,
+    "nucleus_size_max": 50257.0,
+    "share_of_rows_with_whole_vocabulary": 1.0,
+    "entropy_mean": 7.6047426828866245,
+    "reference_nll_of_draw_mean": 7.605005031058418
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 10931.0,
+    "nucleus_size_median": 10931.0,
+    "nucleus_size_max": 10931.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 6.917129792340845,
+    "reference_nll_of_draw_mean": 7.0224952006362535
+   }
+  },
+  {
+   "index": 6,
+   "sample": 1,
+   "t": 0.8,
+   "masked_positions": 814,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.07346923315083953,
+   "publisher": {
+    "nucleus_size_mean": 12770.902948402949,
+    "nucleus_size_median": 1185.0,
+    "nucleus_size_max": 50257.0,
+    "share_of_rows_with_whole_vocabulary": 0.23832923832923833,
+    "entropy_mean": 4.427134604507423,
+    "reference_nll_of_draw_mean": 4.509577945779181
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 1396.1547911547912,
+    "nucleus_size_median": 1078.0,
+    "nucleus_size_max": 6292.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 4.266013166422913,
+    "reference_nll_of_draw_mean": 4.370952345001234
+   }
+  },
+  {
+   "index": 7,
+   "sample": 1,
+   "t": 0.5,
+   "masked_positions": 504,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.07035541154281244,
+   "publisher": {
+    "nucleus_size_mean": 1535.0436507936508,
+    "nucleus_size_median": 40.0,
+    "nucleus_size_max": 50257.0,
+    "share_of_rows_with_whole_vocabulary": 0.025793650793650792,
+    "entropy_mean": 2.328934615580665,
+    "reference_nll_of_draw_mean": 2.4313366481962424
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 241.1626984126984,
+    "nucleus_size_median": 39.0,
+    "nucleus_size_max": 2520.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 2.3043234141756423,
+    "reference_nll_of_draw_mean": 2.4097903423451577
+   }
+  },
+  {
+   "index": 8,
+   "sample": 1,
+   "t": 0.2,
+   "masked_positions": 193,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.06717276713316656,
+   "publisher": {
+    "nucleus_size_mean": 53.35751295336787,
+    "nucleus_size_median": 4.0,
+    "nucleus_size_max": 1765.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 1.2743230192902457,
+    "reference_nll_of_draw_mean": 1.3793662534341609
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 45.575129533678755,
+    "nucleus_size_median": 5.0,
+    "nucleus_size_max": 729.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 1.2563519662495404,
+    "reference_nll_of_draw_mean": 1.3698647832554498
+   }
+  },
+  {
+   "index": 9,
+   "sample": 1,
+   "t": 0.02,
+   "masked_positions": 27,
+   "publisher_log_probs_dtype": "torch.bfloat16",
+   "publisher_draw_input_dtype": "torch.float32",
+   "publisher_prob_sum_minus_one_max_abs": 0.06382976126921269,
+   "publisher": {
+    "nucleus_size_mean": 36.44444444444444,
+    "nucleus_size_median": 2.0,
+    "nucleus_size_max": 595.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 0.9712135147644522,
+    "reference_nll_of_draw_mean": 1.059791031451879
+   },
+   "reference_fp64": {
+    "nucleus_size_mean": 27.37037037037037,
+    "nucleus_size_median": 2.0,
+    "nucleus_size_max": 396.0,
+    "share_of_rows_with_whole_vocabulary": 0.0,
+    "entropy_mean": 0.937307377209796,
+    "reference_nll_of_draw_mean": 1.0331992944734807
+   }
+  }
+ ]
+}

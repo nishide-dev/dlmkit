@@ -268,7 +268,10 @@ class ReMDMSampler(Sampler):
     mode, which is not a draw from the model's distribution). Positions
     that change in the same step are drawn independently, and with fixed
     ``eta`` the number of changes per step does not vanish as the grid is
-    refined. The sampler has not been compared with the published numbers.
+    refined. One comparison with published numbers (ReMDM's Table 1 at
+    ``T = 128``, ``eta = 0.04``, ``top_p = 0.9``) was registered and gave
+    "not reproduced"; an exploratory follow-up of it is on the benchmarks
+    page (``docs/concepts/evaluation/benchmarks.md``).
 
     A prompt is kept as in ``MaskedAncestralSampler``: its positions are
     decoded from the start and are never remasked, so no step changes them.

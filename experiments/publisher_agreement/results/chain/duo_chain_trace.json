@@ -1,0 +1,60 @@
+{
+ "ancestral": {
+  "publisher_calls": 9,
+  "dlmkit_nfe": 9,
+  "dlmkit_calls": 9,
+  "publisher_draws": 9,
+  "max_abs_time_input_difference": 1.2874603271484375e-05,
+  "max_rel_time_input_difference": 0.0023548371890798844,
+  "publisher_time_inputs_first_last": [
+   6.907768249511719,
+   1.0013630344474223e-05
+  ],
+  "dlmkit_time_inputs_first_last": [
+   6.907755374908447,
+   9.990049875341356e-06
+  ],
+  "max_abs_step_probability_difference": 3.1100643516079884e-07,
+  "max_rel_step_probability_difference": 0.0023578140403125183,
+  "per_step_max_abs": [
+   1.3911891658113795e-07,
+   3.632076650550431e-08,
+   1.7115058814631823e-08,
+   1.374664763131861e-07,
+   2.166047985419084e-08,
+   6.31094683178901e-08,
+   5.0720858513209066e-08,
+   2.1850607090367902e-07,
+   3.1100643516079884e-07
+  ]
+ },
+ "greedy": {
+  "publisher_calls": 9,
+  "dlmkit_nfe": 9,
+  "dlmkit_calls": 9,
+  "publisher_draws": 8,
+  "max_abs_time_input_difference": 1.2874603271484375e-05,
+  "max_rel_time_input_difference": 0.0023548371890798844,
+  "publisher_time_inputs_first_last": [
+   6.907768249511719,
+   1.0013630344474223e-05
+  ],
+  "dlmkit_time_inputs_first_last": [
+   6.907755374908447,
+   9.990049875341356e-06
+  ],
+  "max_abs_step_probability_difference": 1.4916666679631874e-07,
+  "max_rel_step_probability_difference": 1.197134658790673e-05,
+  "per_step_max_abs": [
+   1.4916666679631874e-07,
+   3.9933335083119914e-08,
+   2.3996520215341377e-08,
+   1.405585394742559e-07,
+   3.0252110261308474e-08,
+   2.537978815997377e-08,
+   5.6571268530758445e-08,
+   1.3315010838343966e-07
+  ],
+  "greedy_tokens_equal_on_publisher_state": true
+ }
+}
