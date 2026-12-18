@@ -194,6 +194,18 @@ def _sedd() -> DiffusionLanguageModelConfig:
     return sedd_config()
 
 
+def _udlm() -> DiffusionLanguageModelConfig:
+    from dlmkit.models.presets import udlm_config
+
+    return udlm_config()
+
+
+def _duo() -> DiffusionLanguageModelConfig:
+    from dlmkit.models.presets import duo_config
+
+    return duo_config()
+
+
 def _elf() -> DiffusionLanguageModelConfig:
     from dlmkit.models.presets import elf_config
 
@@ -209,6 +221,9 @@ _CHECKPOINTS: dict[str, _Published] = {
         _convert_ddit("backbone.", ("sampling_eps_min", "sampling_eps_max")),
     ),
     "elf-b": _Published("checkpoint_95085", _elf, _convert_elf),
+    "udlm-lm1b": _Published("model.safetensors", _udlm, _convert_ddit("backbone.")),
+    "duo": _Published("model.safetensors", _duo, _convert_ddit("backbone.")),
+    "duo-distilled": _Published("model.safetensors", _duo, _convert_ddit("backbone.")),
 }
 """The checkpoints :func:`convert_checkpoint` reads, by name."""
 
@@ -223,8 +238,8 @@ _REMOVED_ARGUMENTS = (
     "load_published reads a known checkpoint from the Hub at its pinned "
     "revision and takes no local files: read a local copy with "
     "DiffusionLanguageModel.from_pretrained(path, preset=...), and the "
-    "checkpoints that are not in transformers' layout (MDLM, SEDD, ELF) with "
-    "convert_checkpoint(name, path)"
+    "checkpoints that are not in transformers' layout (MDLM, SEDD, ELF, UDLM, "
+    "Duo) with convert_checkpoint(name, path)"
 )
 
 
@@ -403,8 +418,8 @@ def load_published(
 
     A local copy of the files is read with
     ``DiffusionLanguageModel.from_pretrained(path, preset=...)``; the
-    checkpoints that are not in transformers' layout (MDLM, SEDD, ELF) with
-    :func:`convert_checkpoint`.
+    checkpoints that are not in transformers' layout (MDLM, SEDD, ELF, UDLM,
+    Duo) with :func:`convert_checkpoint`.
 
     Raises:
         KeyError: If ``name`` is not a known checkpoint.
@@ -451,7 +466,9 @@ def convert_checkpoint(
 ) -> DiffusionLanguageModel:
     """Read a published checkpoint that is not in transformers' layout into a
     DLMKit model: the published checkpoints of MDLM, SEDD and ELF, whose
-    outputs DLMKit reproduces (``docs/validation.md``).
+    outputs DLMKit reproduces (``docs/validation.md``), and those of UDLM and
+    Duo, which are read but whose outputs have not been compared with the
+    publishers'.
 
     - ``"mdlm-owt"``: ``model.safetensors`` of ``kuleshov-group/mdlm-owt``
       (``mdlm_config()``).
@@ -467,6 +484,12 @@ def convert_checkpoint(
       ``torch.load(weights_only=True)``). The T5-small encoder is referenced
       by ``google-t5/t5-small`` at its pinned revision and read from
       ``encoder`` when given (a local copy), otherwise from that source.
+    - ``"udlm-lm1b"``: ``model.safetensors`` of ``kuleshov-group/udlm-lm1b``
+      (``udlm_config()``).
+    - ``"duo"``, ``"duo-distilled"``: ``model.safetensors`` of ``s-sahoo/duo``
+      and of ``s-sahoo/duo-distilled`` (``duo_config()``; the second holds
+      weights after a distillation whose round and algorithm the publisher
+      does not state).
 
     The model is built from the method's preset (:mod:`dlmkit.models.presets`)
     and the checkpoint's tensors are renamed into it: every parameter of the
