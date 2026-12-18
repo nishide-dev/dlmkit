@@ -67,6 +67,7 @@ PUBLIC = {
         "block_ids",
         "block_masked_nll",
         "two_stream_position_ids",
+        "two_stream_structure",
     },
     "dlmkit.functional.masked": {
         "CONFIDENCE_RULES",
@@ -174,6 +175,7 @@ PUBLIC = {
         "keep_context",
         "reject_target_mask",
         "scored_positions",
+        "two_stream_state",
     },
     "dlmkit.samplers": {
         "AnalyticScoreSampler",

@@ -17,3 +17,5 @@
 ::: dlmkit.objectives.ScoreEntropyObjective
 
 ::: dlmkit.objectives.BlockDiffusionObjective
+
+::: dlmkit.objectives.two_stream_state

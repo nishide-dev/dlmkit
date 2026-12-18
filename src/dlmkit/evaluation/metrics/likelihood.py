@@ -10,7 +10,11 @@ from torch import Tensor, nn
 
 from dlmkit.evaluation.metrics.perplexity import perplexity
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.functional.block import block_ids, block_masked_nll
+from dlmkit.functional.block import (
+    block_diffusion_structure,
+    block_ids,
+    block_masked_nll,
+)
 from dlmkit.functional.masked import (
     all_mask_conditioned_mask_probability,
     mask_tokens,
@@ -812,7 +816,7 @@ def _block_contribution(
     row, ``[B]`` float64 on the CPU. With ``rest_one`` (``1 - alpha(1)``, for
     ``alpha(1) > 0``) the masks are drawn from the process conditioned on the
     all-mask end, as in the bound over whole sequences."""
-    from dlmkit.objectives.block_diffusion import _two_stream_state
+    from dlmkit.objectives.block_diffusion import two_stream_state
 
     process = cast(HasMaskingSchedule, model.process)
     schedule = process.schedule
@@ -830,7 +834,10 @@ def _block_contribution(
         weight = _conditioned_weight(schedule, t_blocks)
     if bool(context.any()):
         xt = torch.where(context, input_ids, xt)
-    state = _two_stream_state(xt, input_ids, t, attention_mask, block_size)
+    structure = block_diffusion_structure(
+        input_ids.shape[1], block_size, device=input_ids.device
+    )
+    state = two_stream_state(xt, input_ids, t, attention_mask, structure)
     log_probs = model.predict(state).log_probs
     if log_probs is None:
         raise IncompatibleComponentsError("the prediction has no log_probs")

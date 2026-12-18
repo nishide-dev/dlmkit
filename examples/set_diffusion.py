@@ -86,7 +86,7 @@ from torch import Tensor
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical
-from dlmkit.functional.block import two_stream_position_ids
+from dlmkit.functional.block import two_stream_position_ids, two_stream_structure
 from dlmkit.models import DiffusionLanguageModel, bd3lm_config
 from dlmkit.objectives import (
     BlockDiffusionObjective,
@@ -238,29 +238,15 @@ def set_causal_structure(ranks: Tensor) -> Tensor:
     return (ranks[:, None, :] <= ranks[:, :, None])[:, None]
 
 
-def set_diffusion_structure(ranks: Tensor) -> Tensor:
-    """``[B, 1, 2L, 2L]``: the structure of the input ``z (+) x`` (noisy copy
-    first) for ranks ``[B, L]`` (Suppl. K): ``M_SD`` (noisy to noisy, same
-    set), ``M_OSC`` (noisy to clean, earlier sets), ``M_SC`` (clean to clean,
-    same or earlier sets), and no attention from clean to noisy. Every query
-    may attend to its own key."""
-    query, key = ranks[:, :, None], ranks[:, None, :]
-    noisy_noisy = key == query
-    noisy_clean = key < query
-    clean_clean = key <= query
-    top = torch.cat([noisy_noisy, noisy_clean], dim=2)
-    bottom = torch.cat([torch.zeros_like(clean_clean), clean_clean], dim=2)
-    return torch.cat([top, bottom], dim=1)[:, None]
-
-
 def training_state(
     x0: Tensor, ranks: Tensor, mask_token_id: int, attention_mask: Tensor | None
 ) -> DiffusionState:
     """The state that predicts every set in one forward pass: ``[B, 2L]``
     tokens, the noisy copy (the mask at every position of rank 1 or more, the
     clean token at the given ones) followed by the clean copy, both at the
-    positions ``0 .. L - 1``, under :func:`set_diffusion_structure`, at time
-    1, the padding mask repeated for both copies."""
+    positions ``0 .. L - 1``, under the two-stream structure with the ranks
+    as groups (Suppl. K: ``M_SD``, ``M_OSC``, ``M_SC``), at time 1, the
+    padding mask repeated for both copies."""
     noisy = torch.where(ranks > 0, mask_token_id, x0)
     return DiffusionState(
         x=torch.cat([noisy, x0], dim=1),
@@ -270,7 +256,7 @@ def training_state(
             if attention_mask is None
             else torch.cat([attention_mask, attention_mask], dim=1)
         ),
-        attention_structure=set_diffusion_structure(ranks),
+        attention_structure=two_stream_structure(ranks),
         position_ids=two_stream_position_ids(x0.shape[1], device=x0.device),
     )
 

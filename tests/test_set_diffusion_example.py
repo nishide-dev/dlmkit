@@ -29,7 +29,11 @@ import torch
 from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.functional.block import block_diffusion_structure, two_stream_position_ids
+from dlmkit.functional.block import (
+    block_diffusion_structure,
+    two_stream_position_ids,
+    two_stream_structure,
+)
 from dlmkit.models import (
     DiffusionLanguageModel,
     bd3lm_config,
@@ -52,7 +56,6 @@ from examples.set_diffusion import (
     query_state,
     reveal_times,
     set_causal_structure,
-    set_diffusion_structure,
     set_ranks,
     training_state,
 )
@@ -749,7 +752,10 @@ def test_structures_follow_the_ranks() -> None:
         [True, False, True, False],
         [True, True, True, True],
     ]
-    two = set_diffusion_structure(ranks)[0, 0]
+    state = training_state(torch.zeros(1, 4, dtype=torch.long), ranks, LETTERS, None)
+    assert state.attention_structure is not None
+    assert torch.equal(state.attention_structure, two_stream_structure(ranks))
+    two = state.attention_structure[0, 0]
     noisy_noisy, noisy_clean = two[:4, :4], two[:4, 4:]
     clean_noisy, clean_clean = two[4:, :4], two[4:, 4:]
     assert torch.equal(noisy_noisy, ranks[0][None, :] == ranks[0][:, None])
