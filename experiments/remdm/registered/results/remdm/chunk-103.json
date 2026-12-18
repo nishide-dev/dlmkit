@@ -1,0 +1,119 @@
+{
+ "registration_sha256": "d6f74bebeaf11a42a1d24fc89e43af38b930d5186412964ff8824db9aafb4767",
+ "run": "remdm",
+ "chunk": 103,
+ "seed": 20263101,
+ "chunk_seed": 20263101000103,
+ "samples": 8,
+ "batch_size": 8,
+ "sequence_length": 1024,
+ "sampler": {
+  "type": "remdm",
+  "time_grid": {
+   "type": "linear_time_grid",
+   "num_steps": 128,
+   "t_start": 1.0,
+   "t_end": 1e-05
+  },
+  "eta": 0.04,
+  "sigma_schedule": "max_capped",
+  "t_on": null,
+  "t_off": null,
+  "alpha_on": null,
+  "top_p": 0.9,
+  "sampling_dtype": "float64",
+  "final_step": "argmax"
+ },
+ "precision": "fp32",
+ "device": "cuda",
+ "checkpoint": {
+  "name": "mdlm-owt",
+  "repository": "kuleshov-group/mdlm-owt",
+  "revision": "d0958fa851335ece6c15260ce0025f030673c0fb",
+  "file": "model.safetensors",
+  "model_sha256": "47149e73f7552f39ea9776dbe74d925d25237bcf2ed2e2ec03cdff9d51c82aa4"
+ },
+ "scoring": {
+  "scorer": {
+   "repository": "openai-community/gpt2-large",
+   "revision": "32b71b12589c2f8d625668d2335a01cac3249519",
+   "files": {
+    "config.json": [
+     666,
+     "7fccdcfd6622055342a734c663ee0b61ff4fd697f42467595df0bf4448c8c170"
+    ],
+    "model.safetensors": [
+     3247159078,
+     "5f47f3e12f91cd33b662ce7e433b6150ad5512b5884a2cee961b50e9c3bbebce"
+    ],
+    "tokenizer.json": [
+     1355256,
+     "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+    ]
+   }
+  },
+  "eos_targets": "first",
+  "reduction": "tokens",
+  "max_length": 1024,
+  "vocab_size": 50257,
+  "truncation": "allow",
+  "decoding": "the scorer's pinned tokenizer.json, decode(ids, skip_special_tokens=False)",
+  "vocab_size_note": "the scorer's vocabulary (GPT-2's 50257 ids): every generated id must lie in [0, vocab_size); the converted checkpoint's mask token, 50257, does not"
+ },
+ "code_digest": "88de7237465f01696b210569cb7d1790cdda121421ab69b23a24479351d55631",
+ "tokens_sha256": "db03a0da3a520e28314c9da2673375b5de55262af67b55db25deae0ad63b7e5f",
+ "values": {
+  "nll_sum": [
+   3745.2153250853007,
+   3630.6271240887763,
+   3268.5810829212423,
+   3367.6877170499056,
+   3804.697207419711,
+   3489.7439711030893,
+   3005.6097891727986,
+   3468.4478293384527
+  ],
+  "scored_tokens": [
+   1019,
+   1020,
+   1022,
+   1021,
+   1020,
+   1020,
+   1022,
+   1022
+  ],
+  "entropy": [
+   5.283892039682556,
+   5.433970682818325,
+   5.1678045499244725,
+   5.280756996041348,
+   5.475156615005142,
+   5.340231256617537,
+   5.2150908033664,
+   5.216907036496286
+  ],
+  "dropped_tokens": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "environment": {
+  "versions": {
+   "python": "3.11.17",
+   "dlmkit": "0.2.9",
+   "torch": "2.15.0",
+   "transformers": "5.26.0",
+   "tokenizers": "0.23.3",
+   "huggingface-hub": "2.5.0"
+  },
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "13.2"
+ }
+}
