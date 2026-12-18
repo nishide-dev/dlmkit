@@ -153,14 +153,23 @@ def _convert_ddit(
         assert network is not None
         head_dim = network.hidden_size // network.num_heads
         converted: dict[str, Tensor] = {}
+        rotary = False
         for key, tensor in source.items():
             if key in scalars:
                 continue
             target = rename(key)
             if target is None:
                 _check_rotary(key, tensor, head_dim)
+                rotary = True
                 continue
             converted[target] = tensor
+        if not rotary:
+            # Every published DDiT checkpoint stores its rotary frequencies;
+            # without them the network's own could not be checked.
+            raise ValueError(
+                f"the checkpoint has no {prefix}rotary_emb.inv_freq (the rotary "
+                "frequencies, checked against the network's formula)"
+            )
         return converted
 
     return convert
@@ -495,8 +504,8 @@ def convert_checkpoint(
     and the checkpoint's tensors are renamed into it: every parameter of the
     model (the referenced encoder aside) receives exactly one tensor of its
     shape, and every tensor of the checkpoint is used or dropped by the rules
-    above; the rotary frequencies the DDiT checkpoints store are checked
-    against their formula and dropped (the network computes them). Nothing
+    above; the rotary frequencies the DDiT checkpoints store are required,
+    checked against their formula and dropped (the network computes them). Nothing
     runs code from the checkpoint. The model is returned in eval mode, on the
     CPU in float32. ``save_pretrained`` then writes DLMKit's names, and the
     saved model is read back with ``DiffusionLanguageModel.from_pretrained``
@@ -517,7 +526,8 @@ def convert_checkpoint(
         KeyError: If ``name`` is not one of these checkpoints.
         TypeError: If options or ``encoder`` are given where none are read.
         ValueError: If the checkpoint's names, shapes or rotary frequencies do
-            not fit the model (missing or unexpected tensors included).
+            not fit the model (missing or unexpected tensors included, and a
+            DDiT checkpoint without its rotary frequencies).
     """
     if name not in _CHECKPOINTS:
         hint = (

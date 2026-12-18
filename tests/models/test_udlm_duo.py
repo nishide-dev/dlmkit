@@ -10,12 +10,14 @@ likelihood bounds. The conversion is checked on synthetic checkpoints in the
 publishers' key layout, one per difference from ``mdlm-owt``'s (the
 vocabulary, the time-conditioning tensors) and for the rotary buffer.
 
-The last test reads the published files, which are not distributed:
-``DLMKIT_PUBLISHED_WEIGHTS`` names the directory that holds them in the
-Hugging Face cache layout (``pretrained/models--<owner>--<name>/snapshots/
-<revision>``), as for the MDLM and SEDD weights; without it the test is
-skipped. It checks each file's size and SHA-256, converts it and runs one
-forward call on the CPU; it compares nothing with the publishers' outputs.
+The test marked ``published_files`` reads the published files, which are
+not distributed: ``DLMKIT_PUBLISHED_FILES`` names the directory that holds
+them in the Hugging Face cache layout (``pretrained/models--<owner>--<name>/
+snapshots/<revision>``); without it the test is skipped, and with it a
+missing file fails. Select it with ``DLMKIT_PUBLISHED_FILES=<directory> uv
+run pytest -m published_files``. It checks each file's size and SHA-256,
+converts it and runs one forward call on the CPU; it compares no output with
+anything.
 """
 
 import dataclasses
@@ -483,21 +485,19 @@ def test_convert_checkpoint_names_the_new_checkpoints(tmp_path: Path) -> None:
 
 def _published_file(name: str) -> Path:
     """``model.safetensors`` of ``name`` at its pinned revision, read from
-    ``DLMKIT_PUBLISHED_WEIGHTS`` in the Hugging Face cache layout, as the
-    MDLM and SEDD weights are (the test is skipped without the variable, and
-    fails when it is set and the file is missing)."""
-    directory = os.environ.get(WEIGHTS_VARIABLE, "")
-    if not directory:
-        pytest.skip(f"{WEIGHTS_VARIABLE} is not set (the published weights)")
+    ``DLMKIT_PUBLISHED_FILES`` in the Hugging Face cache layout (a missing
+    file fails: the test runs only when the variable is set)."""
+    directory = Path(os.environ[FILES_VARIABLE]).expanduser()
     repository, revision, *_ = CHECKPOINTS[name]
     owner, repo = repository.split("/")
     snapshot = f"pretrained/models--{owner}--{repo}/snapshots/{revision}"
-    path = Path(directory).expanduser() / snapshot / "model.safetensors"
+    path = directory / snapshot / "model.safetensors"
     if not path.is_file():
-        pytest.fail(f"{snapshot}/model.safetensors is not in {WEIGHTS_VARIABLE}")
+        pytest.fail(f"{snapshot}/model.safetensors is not in {FILES_VARIABLE}")
     return path
 
 
+@pytest.mark.published_files
 @pytest.mark.parametrize("name", sorted(CHECKPOINTS))
 def test_the_published_file_converts_and_runs_on_the_cpu(name: str) -> None:
     _, _, size, sha256, preset = CHECKPOINTS[name]
