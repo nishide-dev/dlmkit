@@ -44,6 +44,7 @@ In DLMKit this is the component called the parameterization, on the model's side
 | (none) | `"epsilon"` | There is no parameterization that predicts the noise yet |
 | `SUBSParameterization` (`log_probs`), `SoftmaxParameterization` (`log_probs` and `logits`) | (none) | Diffusers' text schedulers take raw logits as `model_output` of `step`, and have no choice of parameterization |
 | `LogScoreParameterization` (`log_score`) | (none) | SEDD's score |
+| `PlugInParameterization` (`log_probs`, `log_score` and `logits`) | (none) | UDLM's and Duo's reading of the output under uniform diffusion: `log_probs` is the softmax reweighted by the marginal at `x_t` (`p^B`), not the softmax itself ([discrete diffusion, 3.7](../discrete-diffusion.md#37-the-plug-in-reading-of-udlm-and-duo)) |
 
 ## Objectives, and transformers' `loss/`
 
