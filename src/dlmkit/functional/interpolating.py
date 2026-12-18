@@ -207,13 +207,18 @@ def _in_range(name: str, tokens: Tensor, size: int, where: Tensor | None) -> Non
         )
 
 
-def _prediction(name: str, value: object, xt: Tensor, log_pi: Tensor) -> Tensor:
-    log_probs = _tensor(name, value)
+def _check_prediction_dtype(name: str, log_probs: Tensor) -> None:
+    """The dtype contract of a prediction: float32 or float64."""
     if log_probs.dtype not in _FLOATS:
         raise ValueError(
             f"{name} must be torch.float32 or torch.float64 log-probabilities, "
             f"got {log_probs.dtype}"
         )
+
+
+def _prediction(name: str, value: object, xt: Tensor, log_pi: Tensor) -> Tensor:
+    log_probs = _tensor(name, value)
+    _check_prediction_dtype(name, log_probs)
     if log_probs.dtype != log_pi.dtype:
         raise ValueError(
             f"{name} and log_pi must have the same dtype, got {log_probs.dtype} "

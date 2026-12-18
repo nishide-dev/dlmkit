@@ -769,7 +769,8 @@ class Sampler(Component, ABC):
         Raises:
             NotImplementedError: If the sampler has no step form (every
                 built-in sampler but ``NemotronDiffusionSampler``, which
-                raises ``ValueError`` with its reason, has one).
+                raises ``ValueError`` with its reason, has one; some options
+                refuse it with ``ValueError`` too).
         """
         raise NotImplementedError(f"{type(self).__name__} has no step form")
 

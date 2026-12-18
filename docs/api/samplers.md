@@ -10,6 +10,8 @@
 
 ::: dlmkit.samplers.ConfidenceUnmaskingSampler
 
+::: dlmkit.samplers.InterpolatingAncestralSampler
+
 ::: dlmkit.samplers.ReMDMSampler
 
 ::: dlmkit.samplers.ReMDMScheduler
