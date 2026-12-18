@@ -20,7 +20,6 @@ from dlmkit._time_shapes import against, layout_of, read_times
 from dlmkit._validation import check_vocab_size
 from dlmkit.functional.interpolating import (
     _in_range,
-    _log,
     _no_autocast,
     _point_mass,
     _positive,
@@ -124,15 +123,28 @@ def _plug_in_inputs(
     return log_probs, xt, alpha, one_minus_alpha, valid
 
 
+def _log_time(value: Tensor, dtype: torch.dtype) -> Tensor:
+    """``log`` of a ``[B]`` quantity of the time, as ``[B, 1, 1]`` in ``dtype``.
+
+    The logarithm is taken in the wider of the value's dtype and ``dtype``,
+    then converted: a positive float64 value below the range of float32 keeps
+    a finite logarithm instead of becoming ``log 0``.
+    """
+    wide = torch.promote_types(value.dtype, dtype)
+    return value.to(wide).log().to(dtype)[:, None, None]
+
+
 def _log_marginal_at_xt(
     xt: Tensor, size: int, alpha: Tensor, one_minus_alpha: Tensor, dtype: torch.dtype
 ) -> Tensor:
     """``log q(x_t | v) = log(alpha delta(x_t, v) + (1 - alpha) / V)``, ``[B, L,
     V]``."""
-    log_rest = _log(one_minus_alpha, dtype) - math.log(size)
+    log_rest = _log_time(one_minus_alpha, dtype) - math.log(size)
     same = xt[..., None] == torch.arange(size, device=xt.device)
     log_rest = log_rest.expand(*xt.shape, size)
-    return torch.where(same, torch.logaddexp(_log(alpha, dtype), log_rest), log_rest)
+    return torch.where(
+        same, torch.logaddexp(_log_time(alpha, dtype), log_rest), log_rest
+    )
 
 
 def plug_in_log_probs(
@@ -157,7 +169,12 @@ def plug_in_log_probs(
     Computed in the log domain as ``log_softmax(log_probs + log q(x_t |
     .))``, so a finite log-probability whose ``exp`` underflows keeps a
     finite result. At ``alpha_t = 0`` the reweighting is constant and
-    ``p^B = p``; as ``alpha_t -> 1`` it concentrates on ``x_t``.
+    ``p^B = p``. As ``alpha_t -> 1`` it concentrates on ``x_t`` when
+    ``p(x_t) > 0``; with ``p(x_t) = 0`` the reweighting is the same on every
+    token with mass and ``p^B = p`` for every ``alpha_t < 1``. The logarithms
+    of ``alpha_t`` and ``1 - alpha_t`` are taken in the wider of their dtype
+    and the prediction's, then converted to the prediction's dtype, so a
+    positive float64 value below float32's range does not become zero.
 
     The prediction is checked where it is used, as in
     :func:`~dlmkit.functional.interpolating.reverse_log_probs` (normalized,
@@ -187,8 +204,12 @@ def plug_in_log_probs(
     )
     size, dtype = log_probs.shape[-1], log_probs.dtype
     with _no_autocast(xt.device):
+        # Safe finite inputs at ignored positions, as the functions of
+        # interpolating do: their results are replaced at the end, and an
+        # invalid row there must not make the gradient NaN.
+        log_p = torch.where(valid[..., None], log_probs, 0.0)
         log_q = _log_marginal_at_xt(xt, size, alpha, one_minus_alpha, dtype)
-        out = (log_probs + log_q).log_softmax(-1)
+        out = (log_p + log_q).log_softmax(-1)
         return torch.where(valid[..., None], out, _point_mass(xt, size, dtype))
 
 
@@ -211,7 +232,10 @@ def plug_in_log_score(
 
     ``log xbar`` is formed as ``logaddexp(log(V alpha_t) + log_probs, log(1
     - alpha_t))``, so every entry is finite for ``1 - alpha_t > 0``, also
-    where ``exp(log_probs)`` underflows. The entry ``x_t`` is ``0``. Ignored
+    where ``exp(log_probs)`` underflows, and also when ``1 - alpha_t`` is
+    below the range of the prediction's dtype (the logarithms of the time
+    quantities are taken as in :func:`plug_in_log_probs`). The entry ``x_t``
+    is ``0``. Ignored
     positions get the filler of ``log_score_from_x0``, ``0`` at ``x_t`` and
     ``-inf`` elsewhere. The checks are those of :func:`plug_in_log_probs`.
     Gradients flow to ``log_probs``.
@@ -239,8 +263,10 @@ def plug_in_log_score(
     )
     size, dtype = log_probs.shape[-1], log_probs.dtype
     with _no_autocast(xt.device):
-        log_scaled = _log(alpha, dtype) + math.log(size) + log_probs
-        log_rest = _log(one_minus_alpha, dtype).expand_as(log_probs)
+        # Safe finite inputs at ignored positions (as in plug_in_log_probs).
+        log_p = torch.where(valid[..., None], log_probs, 0.0)
+        log_scaled = _log_time(alpha, dtype) + math.log(size) + log_p
+        log_rest = _log_time(one_minus_alpha, dtype).expand_as(log_p)
         log_xbar = torch.logaddexp(log_scaled, log_rest)
         at_xt = log_xbar.gather(-1, xt[..., None])
         out = log_xbar - at_xt

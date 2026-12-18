@@ -22,18 +22,26 @@ Python's ``decimal`` at 60 digits, independently of the library:
   opposite sign.
 
 Tolerances. The references are exact to far below float64; the comparisons
-bound the error of the float64 computation. A result formed by a chain of at
-most ``n`` operations, each rounding once with an error of at most ``2 u``
-times the magnitude ``M`` of its operands (``u = 2^-53``; ``2 u`` covers the
-elementary functions torch uses, which are within 2 ulp), has an absolute error
-of at most ``2 n u (1 + M)``. ``n`` is ``V + 8`` for the functions of this
+bound the error of the float64 computation. The budgets rest on an
+assumption, not a proven property of torch: that each operation, the
+elementary functions (``log``, ``exp``, ``logaddexp``, ``log_softmax``)
+included, rounds once with an error of at most ``2 u`` times the magnitude
+``M`` of its operands (``u = 2^-53``). Under it, a result formed by a chain
+of at most ``n`` operations has an absolute error of at most ``2 n u (1 +
+M)``. ``n`` is ``V + 8`` for the functions of this
 module (a log-sum-exp over the ``V`` tokens and at most eight operations
 before and after it), and ``M`` is the largest magnitude of a logarithm that
 enters: of the prediction, of ``alpha``, of ``1 - alpha`` and of ``V``. The
 score entropy sums at most ``V L`` terms, each formed by at most eight
 operations from the score; its budget is ``2 (V L + 8) u E`` with ``E`` the sum
 of the terms' magnitudes, plus the error of the score passed in times the
-derivative of each term with respect to the log-score, ``|s - r|``.
+derivative of each term with respect to the log-score, ``|s - r|``. The
+float32 cases use the same budgets with ``u = 2^-24``.
+
+Margin. On the CPU with torch 2.15, every comparison of this file still
+passed with all budgets multiplied by 0.15, and one failed at 0.1: the
+observed errors use at most about 15% of the budgets, a factor of about six
+below them for platforms whose elementary functions are less accurate.
 """
 
 import math
@@ -307,9 +315,10 @@ def test_plug_in_log_probs_at_alpha_zero_is_the_prediction() -> None:
 def test_plug_in_log_probs_concentrates_on_the_current_token_as_alpha_nears_one() -> (
     None
 ):
-    # The other tokens keep sum_{v != x_t} p(v) (rest / V) / (p(x_t)(alpha +
-    # rest / V) + (1 - p(x_t)) rest / V) <= rest / (V alpha p(x_t)); one minus
-    # a probability near 1 is formed with an error of a few units of u.
+    # With p(x_t) > 0 (here every entry is positive) the other tokens keep
+    # sum_{v != x_t} p(v) (rest / V) / (p(x_t)(alpha + rest / V) + (1 -
+    # p(x_t)) rest / V) <= rest / (V alpha p(x_t)); one minus a probability
+    # near 1 is formed with an error of a few units of u.
     log_probs = _log_probs(2, 1, tiny=False)
     xt = _tokens(log_probs)
     a, r = TIMES[-1]
@@ -744,3 +753,117 @@ def test_inputs_outside_the_contract_are_refused(
 
     with pytest.raises(error, match=match):
         function(*args)
+
+
+def test_a_prediction_without_mass_on_the_current_token_is_left_unchanged() -> None:
+    # With p(x_t) = 0 the reweighting is the same, (1 - alpha) / V, on every
+    # token that has mass, so p^B = p for every alpha < 1: nothing
+    # concentrates on x_t, however close alpha is to 1.
+    log_probs = torch.tensor([[[-torch.inf, 0.0]]], dtype=F64)
+    xt = torch.tensor([[0]])
+    for a, r in [(0.0, 1.0), (0.5, 0.5), (1.0 - 2.0**-40, 2.0**-40)]:
+        alpha, rest = _times([(a, r)])
+
+        out = plug_in_log_probs(log_probs, xt, alpha, rest)
+
+        assert torch.equal(out, log_probs), a
+
+
+# --- schedule values below the range of the prediction's dtype ------------------------
+
+# Positive values of 1 - alpha that float32 cannot hold as normal numbers: one
+# subnormal, one that rounds to zero.
+SMALL_RESTS = [1e-40, 1e-50]
+
+
+def _float32_reference(
+    p: list[Decimal], j: int, rest: Decimal
+) -> tuple[list[Decimal], list[Decimal]]:
+    """``log p^B`` and the plug-in log-score at ``alpha = 1``, ``1 - alpha =
+    rest`` (the function takes both as given), at 60 digits."""
+    plug_in = _ref_plug_in(p, j, Decimal(1), rest)
+    xbar = _xbar(p, Decimal(1), rest)
+    log_plug_in = [w.ln() if w > 0 else Decimal("-Infinity") for w in plug_in]
+    return log_plug_in, [(xbar[y] / xbar[j]).ln() for y in range(len(p))]
+
+
+@pytest.mark.parametrize("rest", SMALL_RESTS)
+@pytest.mark.parametrize(
+    "probs", [(0.0, 1.0), (0.3, 0.7)], ids=["zero_at_xt", "positive"]
+)
+def test_float64_schedule_values_below_float32_are_not_flushed_to_zero(
+    rest: float, probs: tuple[float, float]
+) -> None:
+    # The logarithm of a schedule value is taken before it is converted to
+    # the prediction's dtype: log(1e-50) is representable in float32, 1e-50
+    # is not.
+    log_probs = torch.tensor([[list(probs)]], dtype=F64).log().float()
+    xt = torch.tensor([[0]])
+    alpha = torch.tensor([1.0], dtype=F64)
+    one_minus_alpha = torch.tensor([rest], dtype=F64)
+
+    plug_in = plug_in_log_probs(log_probs, xt, alpha, one_minus_alpha)
+    score = plug_in_log_score(log_probs, xt, alpha, one_minus_alpha)
+
+    assert plug_in.dtype == score.dtype == torch.float32
+    with localcontext() as ctx:
+        ctx.prec = PRECISION
+        p = [Decimal(x) for x in probs]
+        want_plug_in, want_score = _float32_reference(p, 0, _d(rest))
+    # The prediction is float32 (its rounding included), the logarithms of
+    # the schedule enter with magnitude |log rest|.
+    tolerance = _budget(log_probs.double(), rest, unit=2.0**-24)
+    for v in range(2):
+        if want_plug_in[v].is_infinite():
+            assert plug_in[0, 0, v].item() == -math.inf, v
+        else:
+            assert abs(plug_in[0, 0, v].item() - float(want_plug_in[v])) <= tolerance
+        assert math.isfinite(score[0, 0, v].item()), v
+        assert abs(score[0, 0, v].item() - float(want_score[v])) <= tolerance, v
+
+
+def test_float32_schedule_values_with_a_float64_prediction() -> None:
+    # The other direction: the logarithm is taken in float64 of the float32
+    # value (exactly representable there), so only the input's own rounding
+    # remains.
+    log_probs = _log_probs(15, 2, tiny=False)
+    xt = _tokens(log_probs)
+    alpha = torch.tensor([0.25, 2.0**-100], dtype=torch.float32)
+    one_minus_alpha = torch.tensor([0.75, 1.0 - 2.0**-100], dtype=torch.float32)
+
+    out = plug_in_log_probs(log_probs, xt, alpha, one_minus_alpha)
+    want = plug_in_log_probs(log_probs, xt, alpha.double(), one_minus_alpha.double())
+
+    assert out.dtype == F64
+    assert torch.equal(out, want)
+
+
+# --- ignored positions with invalid predictions --------------------------------------
+
+
+@pytest.mark.parametrize("function", [plug_in_log_probs, plug_in_log_score])
+def test_ignored_positions_with_invalid_predictions_do_not_reach_the_gradient(
+    function,
+) -> None:
+    # A row of all -inf and a row of NaN at ignored positions, next to valid
+    # ones: the values at valid positions are those of the valid rows alone,
+    # and the gradient is finite everywhere and zero at the ignored rows.
+    log_probs = _log_probs(16, 2, tiny=False)
+    xt = _tokens(log_probs)
+    alpha, rest = _times(TIMES[2:4])
+    mask = torch.ones(2, L, dtype=torch.bool)
+    mask[0, 1] = mask[1, 2] = False
+    corrupted = log_probs.clone()
+    corrupted[0, 1] = -torch.inf
+    corrupted[1, 2] = torch.nan
+    corrupted.requires_grad_()
+
+    out = function(corrupted, xt, alpha, rest, attention_mask=mask)
+    out.masked_fill(torch.isinf(out), 0.0).sum().backward()
+
+    clean = function(log_probs, xt, alpha, rest, attention_mask=mask)
+    assert torch.equal(out.detach(), clean)
+    assert corrupted.grad is not None
+    assert bool(torch.isfinite(corrupted.grad).all())
+    assert bool((corrupted.grad[0, 1] == 0).all())
+    assert bool((corrupted.grad[1, 2] == 0).all())
