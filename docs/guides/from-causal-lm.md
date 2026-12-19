@@ -84,11 +84,12 @@ model, info = DiffusionLanguageModel.from_pretrained(
 model.eval()
 assert not info["missing_keys"] and not info["unexpected_keys"]
 assert not info["mismatched_keys"]
-# Tied in the checkpoint, tied in the port.
-assert (
+# The port ties its embeddings exactly when the causal model does.
+tied = (
     model.network.get_output_embeddings().weight
     is model.network.get_input_embeddings().weight
 )
+assert tied == qwen.config.tie_word_embeddings
 ```
 
 Called under a causal structure, the port computes what the causal model
@@ -112,18 +113,25 @@ with torch.no_grad():
 torch.testing.assert_close(causal_logits(model, ids), expected)
 ```
 
+These checks run on the CPU in float32. With a real checkpoint, load the
+causal model and the DLMKit model in the same dtype, chosen on purpose, put
+the tokens and the structure on the model's device, and choose a tolerance
+that suits the dtype.
+
 > **Warning: without `key_mapping` the weights are random.** Given `config`
 > and no `key_mapping`, every tensor of the checkpoint is unexpected and every
 > weight of the model is missing, so transformers initialises them at random.
-> Only its loading report says so, in the log. Always read with
-> `output_loading_info=True` and check that both lists are empty, as above.
+> Nothing raises: transformers logs its loading report by default and
+> returns it with `output_loading_info=True`. Always read with
+> `output_loading_info=True` and check that the lists are empty, as above.
 
 > **Warning: tied and untied embeddings.** The mapping above carries
-> `tie_word_embeddings` over from the causal model, and the port then ties its
-> output layer to the input embedding ([Ports of published models](../models/index.md)).
-> A tied checkpoint stores no `lm_head.weight`. If you set
-> `tie_word_embeddings=False` for such a checkpoint, the output layer is
-> missing and is initialised at random.
+> `tie_word_embeddings` over from the causal model, and a port with the flag
+> set ties its output layer to the input embedding. A tied model saved with
+> transformers' `save_pretrained`, as here, stores no `lm_head.weight`. If you
+> set `tie_word_embeddings=False` for such a checkpoint, the output layer is
+> reported missing and initialised at random. The caveats of the flag are
+> under "Tied embeddings" in [Ports of published models](../models/index.md#what-a-port-is).
 
 **`shift_logits`.** A causal model's output at position `i` predicts the token
 at `i + 1`. With `shift_logits=True` (`DreamConfig`'s default, as published),
@@ -132,9 +140,10 @@ convention and attends bidirectionally. Dream was trained this way
 ([LLaDA and Dream](../models/llada-and-dream.md)). With the shift on, the port
 takes no structured mask, so neither the check above nor the objective with a
 causal clean stream (below) can run on it. With `shift_logits=False`, the
-output at `i` predicts the token at `i`. The output at `i` then has to be
-trained to predict that position. The LLaDA and Nemotron-Labs-Diffusion ports
-have no shift.
+output at `i` is read, and trained, as the prediction for position `i`. The
+inherited weights still have the causal alignment at first (the output at `i`
+predicts `i + 1`), so training has to move it. The LLaDA and
+Nemotron-Labs-Diffusion ports have no shift, and the same holds for them.
 
 ## Nemotron-Labs-Diffusion from a Ministral 3 causal language model
 
@@ -204,9 +213,11 @@ llama_dir = Path(workdir.name, "llama")
 llama.save_pretrained(llama_dir)
 
 source = llama.config
-# What LLaDA's network implements: plain rotary embeddings, no biases, SiLU.
+# What LLaDA's network implements: plain rotary embeddings, no biases, SiLU,
+# no dropout.
 assert source.rope_parameters["rope_type"] == "default"
 assert not source.attention_bias and not source.mlp_bias
+assert source.attention_dropout == 0.0
 assert source.hidden_act == "silu"
 assert source.head_dim == source.hidden_size // source.num_attention_heads
 network = LLaDAConfig(
@@ -238,19 +249,21 @@ with torch.no_grad():
 torch.testing.assert_close(causal_logits(llada, ids), expected)
 ```
 
-> **Warning: LLaDA's rotary fields.** Do not write `LLaDAConfig(**llama.config.to_dict())`.
+> **Warning: LLaDA's rotary and other fields.** Do not write `LLaDAConfig(**llama.config.to_dict())`.
 > transformers keeps Llama's base frequency inside `rope_parameters`, which
 > `LLaDAConfig` does not read. The configuration then keeps its own
 > `rope_theta` (LLaDA's 500000) without an error. The LLaDA network implements
 > only plain rotary embeddings, so a Llama 3 style scaling (`rope_type`
 > `"llama3"`) is ignored. The network has no biases, so a checkpoint with
 > attention biases loads with those tensors unexpected (and unused). The
-> assertions above refuse all three cases.
+> network has no dropout either, so Llama's `attention_dropout` is not
+> reproduced. The assertions above refuse these cases.
 
 ## The mask token
 
 Masked diffusion needs a mask token id below the network's `vocab_size`. A
-mask id outside the vocabulary is refused when the model is built
+mask id outside the vocabulary is refused, either by the network's
+configuration (`LLaDAConfig` raises `ValueError`) or when the model is built
 (`IncompatibleComponentsError`). The examples above take the last id of the
 tiny vocabulary. With a real model:
 
@@ -274,8 +287,13 @@ and adds the next-token loss of the clean sequence in the same forward pass
 ([A causal clean stream and the autoregressive term](../concepts/block-diffusion.md#a-causal-clean-stream-and-the-autoregressive-term)).
 It needs structured masks and position ids, so it runs on the LLaDA and
 Nemotron-Labs-Diffusion ports, and on the Dream port only with
-`shift_logits=False`. Its clean sequence is the causal model's call, so before
-any training its `ar_loss` is the causal model's own next-token loss:
+`shift_logits=False`. Its clean sequence is the causal model's call. In the
+example below, before any training, its `ar_loss` equals the causal model's
+next-token loss within `assert_close`'s tolerance. This holds for this
+construction only: no padding, every position scored, eval mode. With padding
+or context positions, the two losses count different positions; the concept
+page linked above gives which positions the term counts and how it is
+averaged.
 
 ```python
 from dlmkit.objectives import BlockDiffusionObjective
