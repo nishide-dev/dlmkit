@@ -53,15 +53,16 @@ pytestmark = pytest.mark.published_ports
 NAME = "nemotron-labs-diffusion-8b-instruct"
 # The largest difference at the sampled coordinates that the block cases
 # computed in one pass with a structured mask may show in float32 on the CPU,
-# about 200 times the observed one (docs/validation.md). No bound is set for
-# bfloat16 on a GPU, where none has been measured.
+# about 200 times the observed one (docs/validation/published-ports.md). No
+# bound is set for bfloat16 on a GPU, where none has been measured.
 CPU_STRUCTURED_TOLERANCE = 1e-3
 
 
 def _reference(mode: str) -> dict[str, Any]:
     path = REFERENCES / f"{NAME}.{mode}.json"
     if mode == "gpu" and not path.is_file():
-        # Not recorded yet (docs/validation.md); the CPU reference must exist.
+        # Not recorded yet (docs/validation/published-ports.md); the CPU
+        # reference must exist.
         pytest.skip(f"no GPU reference recorded for {NAME}")
     return json.loads(path.read_text())
 

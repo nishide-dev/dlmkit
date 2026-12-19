@@ -260,11 +260,11 @@ def convert_checkpoint(
 ) -> DiffusionLanguageModel:
     """Read a published checkpoint that is not in transformers' layout into a
     DLMKit model: the published checkpoints of MDLM, SEDD and ELF, whose
-    outputs DLMKit reproduces (``docs/validation.md``), and those of UDLM and
-    Duo. Of these, the ``udlm-lm1b`` and ``duo`` networks were compared with
-    the publishers' networks on the CPU in float32, with flash-attn's GPU
-    kernels replaced by PyTorch computations, and ``duo-distilled`` was not
-    (``docs/models/udlm-and-duo.md``).
+    outputs DLMKit reproduces (``docs/validation/reference-outputs.md``), and
+    those of UDLM and Duo. Of these, the ``udlm-lm1b`` and ``duo`` networks
+    were compared with the publishers' networks on the CPU in float32, with
+    flash-attn's GPU kernels replaced by PyTorch computations, and
+    ``duo-distilled`` was not (``docs/models/udlm-and-duo.md``).
 
     - ``"mdlm-owt"``: ``model.safetensors`` of ``kuleshov-group/mdlm-owt``
       (``mdlm_config()``).

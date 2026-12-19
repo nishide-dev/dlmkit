@@ -3,7 +3,7 @@ block-diffusion NELBO truncated at t_min (not an upper bound for t_min > 0),
 on a subset of the OpenWebText validation split, compared with Table 4 of
 the paper (Arriola et al., 2025, arXiv:2503.09573v3). The subset rule, seeds,
 estimator settings, targets and verdict thresholds are those of
-config.json; the outcome is summarised in docs/validation.md.
+config.json; the outcome is summarised in docs/validation/bd3lm.md.
 
 Run from the repository root, one GPU visible:
 

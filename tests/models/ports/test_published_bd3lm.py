@@ -3,7 +3,7 @@
 (the references in ``tests/models/ports/references``, recorded with
 ``generate_bd3lm_references.py`` from the publishers' code). The
 pre-registered criterion of that comparison is met on every case of the four
-checkpoints, which are output-validated (``docs/validation.md``).
+checkpoints, which are output-validated (``docs/validation/bd3lm.md``).
 
 Marked ``published_ports`` and configured as ``test_published_ports.py``:
 ``DLMKIT_PORT_WEIGHTS`` names a directory with one subdirectory per known
@@ -162,7 +162,7 @@ def test_the_preregistered_criterion_over_the_full_tensors(
     for case, (logits, _) in _compare(name).items():
         theirs = full[case]
         assert torch.equal(logits.argmax(-1), theirs.argmax(-1)), case
-        # Bit for bit, as docs/validation.md states: the bit patterns, so that
+        # Bit for bit, as docs/validation/bd3lm.md states: the bit patterns, so that
         # -0.0 and 0.0 differ.
         assert torch.equal(logits.view(torch.int32), theirs.view(torch.int32)), case
         largest[case] = float((logits - theirs).abs().max())

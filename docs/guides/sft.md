@@ -526,13 +526,13 @@ tests run the plain loop above.
   parallelism, take another path.) This comes from reading that version's
   source, not from a run. Use `Trainer` as above.
 - **Published weights.** The steps above were run on a tiny random model
-  only. What [Validation](../validation.md) records for fine-tuning
+  only. What [Validation](../validation/overview.md) records for fine-tuning
   published weights is one 4-bit LoRA training step on LLaDA-8B-Instruct and
   on Dream-v0-Instruct-7B, and one QLoRA fine-tuning of LLaDA-8B-Instruct on
   4 x 4 Sudoku pairs, whose adapter, saved and loaded back, reproduced the
   logits and the generated tokens bit for bit; that run shows the
   fine-tuning path works at real size, not reasoning ability
-  ([QLoRA fine-tuning of LLaDA-8B-Instruct](../validation.md#qlora-fine-tuning-of-llada-8b-instruct)).
+  ([QLoRA fine-tuning of LLaDA-8B-Instruct](../validation/by-use.md#qlora-fine-tuning-of-llada-8b-instruct)).
   Real-size LoRA training on Dream and on the ports other than
   LLaDA-8B-Instruct is listed as not verified there. Fine-tuning a published
   model on chat data or on conversations of several turns, and the quality

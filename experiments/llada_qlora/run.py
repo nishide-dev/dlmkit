@@ -1,7 +1,7 @@
 """QLoRA fine-tuning of LLaDA-8B-Instruct on the 4 x 4 Sudoku of the d1
 convention, evaluated as the recorded zero-shot baseline was. The protocol,
 the step rule and the success criterion were fixed before the main training
-and evaluation; the outcome is summarised in docs/validation.md.
+and evaluation; the outcome is summarised in docs/validation/by-use.md.
 
 Run from the repository root, one GPU visible, with bitsandbytes added:
 

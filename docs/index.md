@@ -9,7 +9,7 @@ ecosystem: every part that holds weights is a transformers `PreTrainedModel`,
 and published diffusion language models load through the same entry point.
 The composed model is a transformers `PreTrainedModel` and uses its saving
 and loading APIs and integrations, including PEFT, quantization and
-`device_map` where supported. See [Validation](validation.md) for what has
+`device_map` where supported. See [Validation](validation/overview.md) for what has
 been tested. DLMKit is in alpha: the API may still change in later 0.x
 releases.
 
@@ -57,7 +57,7 @@ print(dlmkit.__version__)
   5.26.0). At the lower bounds (torch 2.7.0, transformers 5.24.0), CI only
   imports the wheel; the whole test suite was run there by hand, with every
   extra at its lower bound: 9,831 passed, 206 were skipped and 8 failed
-  ([Validation](validation.md#training-fine-tuning-and-integrations)).
+  ([Validation](validation/training.md)).
 - **Extras**: accelerate 1.7.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
   diffusers 0.43.0, lm-eval 0.4.13 and mauve-text 0.4.0 or later. Diffusers,
   lm-eval and mauve-text are tested with these releases only.
@@ -76,7 +76,7 @@ print(dlmkit.__version__)
   Instruct ports, and QLoRA training and adapter reloading of
   LLaDA-8B-Instruct.
 
-[Validation](validation.md) summarises each comparison (what was compared
+[Validation](validation/overview.md) summarises each comparison (what was compared
 with what, hardware, precision and agreement), the results of the training
 and fine-tuning runs, and what is not verified.
 
@@ -163,7 +163,7 @@ More examples, each on the page that describes it:
 - Mathematics: the formulas the [discrete-diffusion](discrete-diffusion.md)
   and [continuous-diffusion](continuous-diffusion.md) components follow,
   checked against the papers.
-- [Validation](validation.md): what was compared with what, how closely it
+- [Validation](validation/overview.md): what was compared with what, how closely it
   agreed, and what is not verified.
 - [Licensing](licensing.md): the licence, the licences of the weights and
   datasets DLMKit can load, and the handling of reference implementations.

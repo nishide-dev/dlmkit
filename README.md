@@ -10,7 +10,7 @@ composition of components, such as a forward process, a network and an
 objective, and one component can be swapped in one line while the rest stays
 fixed. The composed model is a transformers `PreTrainedModel` and uses its
 saving and loading APIs and integrations, including PEFT, quantization and
-`device_map` where supported. See [Validation](docs/validation.md) for what
+`device_map` where supported. See [Validation](docs/validation/overview.md) for what
 has been tested.
 DLMKit is for researchers who want to try a new method from training, and
 for anyone who wants to run, fine-tune or evaluate a published diffusion
@@ -129,7 +129,7 @@ and the same pages are under [docs/](docs/index.md).
 | The design and its reasons | [Concepts](docs/concepts/index.md) |
 | Published models and loading their weights | [Models](docs/models/index.md), [Loading weights](docs/models/loading.md) |
 | Tasks, likelihood bounds and records | [Evaluation](docs/concepts/evaluation/index.md) |
-| What was compared with what, and what is not verified | [Validation](docs/validation.md) |
+| What was compared with what, and what is not verified | [Validation](docs/validation/overview.md) |
 | Licences of DLMKit and of the weights and data it reads | [Licensing](docs/licensing.md) |
 | What each version contains | [Release notes](docs/releases/README.md) |
 
@@ -137,7 +137,7 @@ and the same pages are under [docs/](docs/index.md).
 
 DLMKit is alpha software: the current release is 0.2.9
 ([release notes](docs/releases/v0.2.9.md)), and the API may still change in
-later 0.x releases. [Validation](docs/validation.md) states what was compared
+later 0.x releases. [Validation](docs/validation/overview.md) states what was compared
 with what and what is not verified.
 
 Planned directions:
@@ -155,7 +155,7 @@ Planned directions:
   kernel, a bfloat16 rounding of equivalent computations; in the uncached
   form the cause was not isolated, and the differences are consistent with
   bfloat16 rounding
-  ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
+  ([Validation](docs/validation/published-ports.md)).
   Tokens were equal in 10 cached and 9
   uncached of its 11 runs, and no teacher-forced or paired call's logits were
   bit for bit equal. GPU, second confirmation set (fixed after the port was
@@ -168,7 +168,7 @@ Planned directions:
   its 12 primary runs are not classed as matching, and the earlier two-sided
   GPU criterion, applied to this set, does not accept the uncached form of
   one run
-  ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
+  ([Validation](docs/validation/published-ports.md)).
   Two fixed CPU sets, each of 16 single-row runs of the 8B
   Instruct checkpoint on CPU in float32. First set: fail. Tokens and corrected
   call counts matched the publisher's outputs in both sampler forms, but the
@@ -181,7 +181,7 @@ Planned directions:
   matched in both sampler forms. Two of the 16 runs had been replayed in
   development before the set was fixed and are not independent evidence; the
   other 14 runs use four prompts not previously run
-  ([Validation](docs/validation.md#agreement-with-the-publishers-networks-and-routines)).
+  ([Validation](docs/validation/published-ports.md)).
   GPU, exploratory set (run before the criterion, no verdict): in 11
   single-row runs, behaviour matched in 7 cached and 9 uncached runs; one
   cached run was numerically explained, 3 cached and 2 uncached runs were

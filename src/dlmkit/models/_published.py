@@ -55,10 +55,11 @@ class KnownCheckpoint:
         validated: Whether this checkpoint's files, at ``revision``, are
             output-validated: their outputs were compared with the
             publisher's and met the comparison's criterion
-            (``docs/validation.md``). A checkpoint whose outputs were not
-            compared, whose comparison did not meet its criterion, or whose
-            files were only compared with a validated sibling's (the same
-            network code and configuration) is not validated.
+            (``docs/validation/published-ports.md``). A checkpoint whose
+            outputs were not compared, whose comparison did not meet its
+            criterion, or whose files were only compared with a validated
+            sibling's (the same network code and configuration) is not
+            validated.
     """
 
     name: str
@@ -776,7 +777,7 @@ def log_origin(origin: CheckpointOrigin) -> None:
     elif origin.checkpoint is not None:
         files = (
             f"the known checkpoint {origin.checkpoint} at its pinned revision, "
-            "not output-validated (docs/validation.md)"
+            "not output-validated (docs/validation/published-ports.md)"
         )
     else:
         files = "not a known checkpoint at its pinned revision"
