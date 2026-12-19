@@ -96,11 +96,15 @@ import torch
 from transformers import PreTrainedTokenizerFast
 
 from dlmkit.integrations.lm_eval import HarnessLM
-from dlmkit.models import load_published
+from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import LLaDASampler
 
 # LLaDA-8B-Base at its pinned revision, whose outputs were validated.
-model = load_published("llada-8b-base", dtype=torch.bfloat16).to("cuda")
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Base",
+    revision="0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+    dtype=torch.bfloat16,
+).to("cuda")
 tokenizer = PreTrainedTokenizerFast.from_pretrained(
     "GSAI-ML/LLaDA-8B-Base", revision=model.checkpoint_origin.commit
 )

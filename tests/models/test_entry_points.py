@@ -1,5 +1,5 @@
-"""The entry points by name: ``load_published`` (a known checkpoint at its
-pinned revision, through ``from_pretrained``) and ``convert_checkpoint`` (the
+"""The entry points: a known published checkpoint read with
+``from_pretrained`` at its pinned revision, and ``convert_checkpoint`` (the
 checkpoints that are not in transformers' layout)."""
 
 from pathlib import Path
@@ -8,12 +8,12 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+import dlmkit.models
 from dlmkit.models import (
     CheckpointOrigin,
     DiffusionLanguageModel,
     conversion,
     convert_checkpoint,
-    load_published,
     mdlm_config,
 )
 from dlmkit.models.conversion import _CHECKPOINTS, _convert_ddit, _Published
@@ -30,17 +30,19 @@ def _hub(cache: Path, repository: str, commit: str) -> None:
     (folder / "refs" / "main").write_text(commit)
 
 
-def test_load_published_reads_the_checked_revision_with_the_checkpoint_s_preset(
+def test_a_known_repository_at_its_pinned_revision_is_verified_with_its_preset(
     tmp_path: Path,
 ) -> None:
     _hub(tmp_path, DIFFUCODER.repository, DIFFUCODER.revision)
-    model, info = load_published(
-        "diffucoder-7b-cpgrpo",
+    model, info = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER.repository,
+        revision=DIFFUCODER.revision,
         cache_dir=tmp_path,
         local_files_only=True,
         output_loading_info=True,
     )
     assert isinstance(model, DiffusionLanguageModel)
+    assert not model.training
     assert info["checkpoint_origin"] == CheckpointOrigin(
         format="dream",
         source=DIFFUCODER.repository,
@@ -48,27 +50,38 @@ def test_load_published_reads_the_checked_revision_with_the_checkpoint_s_preset(
         commit=DIFFUCODER.revision,
         verified=True,
         checkpoint="diffucoder-7b-cpgrpo",
-        method="preset",
+        method="repository",
         preset="diffucoder",
     )
-    alone = load_published(
-        "diffucoder-7b-cpgrpo", cache_dir=tmp_path, local_files_only=True
-    )
-    assert alone.checkpoint_origin == model.checkpoint_origin
 
 
-def test_a_revision_replaces_the_checked_one(tmp_path: Path) -> None:
+def test_another_revision_of_a_known_repository_is_not_verified(
+    tmp_path: Path,
+) -> None:
     other = "0123456789abcdef0123456789abcdef01234567"
     _hub(tmp_path, DIFFUCODER.repository, other)
-    model = load_published(
-        "diffucoder-7b-cpgrpo",
+    model = DiffusionLanguageModel.from_pretrained(
+        DIFFUCODER.repository,
         revision=other,
         cache_dir=tmp_path,
         local_files_only=True,
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert (origin.revision, origin.commit, origin.verified) == (other, other, False)
+    assert (origin.revision, origin.commit, origin.verified, origin.checkpoint) == (
+        other,
+        other,
+        False,
+        None,
+    )
+    # The repository still gives the method.
+    assert (origin.method, origin.preset) == ("repository", "diffucoder")
+
+
+def test_no_function_reads_a_checkpoint_by_a_short_name() -> None:
+    # A repository id is the name of the weights, as in transformers.
+    assert not hasattr(dlmkit.models, "load_published")
+    assert not hasattr(conversion, "load_published")
 
 
 def test_the_flattened_tables_are_gone() -> None:
@@ -175,8 +188,11 @@ def test_a_known_but_unvalidated_checkpoint_is_not_verified(tmp_path: Path) -> N
     base = checkpoints()["diffucoder-7b-base"]
     assert not base.validated
     _hub(tmp_path, base.repository, base.revision)
-    model = load_published(
-        "diffucoder-7b-base", cache_dir=tmp_path, local_files_only=True
+    model = DiffusionLanguageModel.from_pretrained(
+        base.repository,
+        revision=base.revision,
+        cache_dir=tmp_path,
+        local_files_only=True,
     )
     origin = model.checkpoint_origin
     assert origin is not None
@@ -188,15 +204,3 @@ def test_a_known_but_unvalidated_checkpoint_is_not_verified(tmp_path: Path) -> N
         "diffucoder",
         False,
     )
-
-
-def test_load_published_refuses_a_preset() -> None:
-    with pytest.raises(TypeError, match=r"from_pretrained\(repository, preset="):
-        load_published("llada-8b-instruct", preset="llada")
-
-
-def test_a_name_of_convert_checkpoint_points_to_it(tmp_path: Path) -> None:
-    with pytest.raises(TypeError, match="convert_checkpoint"):
-        load_published("mdlm-owt", tmp_path)
-    with pytest.raises(ValueError, match="convert_checkpoint"):
-        load_published("mdlm-owt")

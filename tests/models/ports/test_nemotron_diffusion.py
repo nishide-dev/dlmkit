@@ -36,6 +36,7 @@ from dlmkit.schedules import (
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
+from tests.models.ports import test_ports as port_case
 from tests.support.published import checkpoints, from_directory
 
 PORTS = checkpoints()
@@ -488,7 +489,7 @@ def test_the_causal_configuration_is_transformers_ministral3() -> None:
 # --- reading, saving, and the causal model from the published files ---------
 
 
-def test_load_published_reads_the_published_layout(tmp_path: Path) -> None:
+def test_from_pretrained_reads_the_published_layout(tmp_path: Path) -> None:
     _, reference = _write_published(tmp_path / "published")
     model = from_directory(NAME, tmp_path / "published")
     assert not model.training
@@ -539,7 +540,7 @@ def test_a_checkpoint_missing_or_adding_a_tensor_is_refused(tmp_path: Path) -> N
 
 def test_the_causal_model_reads_the_published_files(tmp_path: Path) -> None:
     _, reference = _write_published(tmp_path / "published")
-    causal = load_published_causal_lm(NAME, tmp_path / "published")
+    causal = load_published_causal_lm(tmp_path / "published")
     assert type(causal) is Ministral3ForCausalLM
     assert not causal.training
     tokens = _tokens()
@@ -549,11 +550,42 @@ def test_the_causal_model_reads_the_published_files(tmp_path: Path) -> None:
         )
         assert torch.equal(causal(input_ids=tokens).logits, expected)
     _, info = load_published_causal_lm(
-        NAME, tmp_path / "published", output_loading_info=True
+        str(tmp_path / "published"), output_loading_info=True
     )
     assert not info["missing_keys"] and not info["unexpected_keys"]
-    with pytest.raises(KeyError, match="causal"):
-        load_published_causal_lm("llada-8b-instruct", tmp_path / "published")
+
+
+def test_the_causal_model_reads_a_hub_repository_at_the_revision_given(
+    tmp_path: Path,
+) -> None:
+    checkpoint = PORTS[NAME]
+    folder = tmp_path / f"models--{checkpoint.repository.replace('/', '--')}"
+    _, reference = _write_published(folder / "snapshots" / checkpoint.revision)
+    (folder / "refs").mkdir(parents=True)
+    (folder / "refs" / "main").write_text(checkpoint.revision)
+    causal = load_published_causal_lm(
+        checkpoint.repository,
+        revision=checkpoint.revision,
+        cache_dir=tmp_path,
+        local_files_only=True,
+    )
+    tokens = _tokens()
+    with torch.no_grad():
+        expected = reference.lm_head(
+            reference.model(input_ids=tokens, is_causal=True).last_hidden_state
+        )
+        assert torch.equal(causal(input_ids=tokens).logits, expected)
+
+
+def test_the_causal_model_takes_no_short_name_and_no_other_family(
+    tmp_path: Path,
+) -> None:
+    # Only a repository or a directory names the files, as in transformers.
+    with pytest.raises(OSError):
+        load_published_causal_lm(NAME, local_files_only=True, cache_dir=tmp_path)
+    port_case._write_published(tmp_path / "llada", "llada")
+    with pytest.raises(ValueError, match="Nemotron-Labs-Diffusion"):
+        load_published_causal_lm(tmp_path / "llada")
 
 
 def test_the_causal_model_refuses_a_checkpoint_that_does_not_fit(
@@ -563,7 +595,7 @@ def test_the_causal_model_refuses_a_checkpoint_that_does_not_fit(
     del state["encoder.norm.weight"]
     save_file(state, tmp_path / "model.safetensors")
     with pytest.raises(ValueError, match="missing_keys"):
-        load_published_causal_lm(NAME, tmp_path)
+        load_published_causal_lm(tmp_path)
 
 
 def test_every_size_is_a_port_name() -> None:

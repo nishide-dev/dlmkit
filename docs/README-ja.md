@@ -66,16 +66,20 @@ out = model.generate(
 print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 ```
 
-公開モデルは名前で指定し、固定したリビジョンから読み込む。次の例は、bfloat16 の LLaDA-8B-Instruct の重みを約 16 GB ダウンロードする。
+公開モデルは Hub のリポジトリから読み込む。この例では、出力を公開元と比べたリビジョンを指定する。次の例は、bfloat16 の LLaDA-8B-Instruct の重みを約 16 GB ダウンロードする。
 
 ```python downloads
 import torch
 
-from dlmkit.models import load_published
+from dlmkit.models import DiffusionLanguageModel
 
 # DLMKit's port of LLaDA's network reads the published safetensors; the
 # publisher's code is not run.
-model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct",
+    revision="08b83a6feb34df1a6011b80c3c00c7563e963b07",
+    dtype=torch.bfloat16,
+)
 print(model.checkpoint_origin)  # the commit read, and whether it is verified
 ```
 

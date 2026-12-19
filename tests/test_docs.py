@@ -444,3 +444,38 @@ def test_detailed_records_are_not_cited_as_repository_files() -> None:
         and removed in PINNED_URL.sub("", (ROOT / path).read_text(encoding="utf-8"))
     ]
     assert not citing, f"files citing {removed}: {citing}"
+
+
+LOADING_PAGE = ROOT / "docs" / "models" / "loading.md"
+
+
+def _known_checkpoint_rows() -> list[tuple[str, ...]]:
+    """The rows of the table under "Known checkpoints" in the loading page,
+    with the code quotes removed."""
+    text = LOADING_PAGE.read_text(encoding="utf-8")
+    section = text.split("### Known checkpoints", 1)[1].split("\n#", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("|")]
+    assert lines[0] == (
+        "| Name | Repository | Pinned revision | Preset | Output-validated |"
+    )
+    return [
+        tuple(cell.strip().strip("`") for cell in line.strip("|").split("|"))
+        for line in lines[2:]
+    ]
+
+
+def test_the_table_of_known_checkpoints_is_the_data() -> None:
+    from dlmkit.models._published import published_formats
+
+    expected = [
+        (
+            checkpoint.name,
+            checkpoint.repository,
+            checkpoint.revision,
+            checkpoint.preset,
+            "yes" if checkpoint.validated else "no",
+        )
+        for fmt in published_formats()
+        for checkpoint in fmt.checkpoints
+    ]
+    assert _known_checkpoint_rows() == expected

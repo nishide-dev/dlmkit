@@ -46,7 +46,7 @@ class KnownCheckpoint:
     of its method.
 
     Attributes:
-        name: Its name for :func:`dlmkit.models.load_published`.
+        name: Its name, recorded in ``CheckpointOrigin.checkpoint``.
         repository: The Hub repository.
         revision: The pinned full commit hash (the files that were read when
             the port was written or checked).

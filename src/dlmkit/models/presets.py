@@ -3,8 +3,8 @@ of published models (LLaDA, Dream, Nemotron-Labs-Diffusion).
 
 Each function returns a :class:`~dlmkit.models.DiffusionLanguageModelConfig`; build the
 model with ``DiffusionLanguageModel(config)`` (random weights, nothing downloaded)
-or load published weights with ``DiffusionLanguageModel.from_pretrained``,
-:func:`dlmkit.models.load_published` or :func:`dlmkit.models.convert_checkpoint`.
+or load published weights with ``DiffusionLanguageModel.from_pretrained`` or
+:func:`dlmkit.models.convert_checkpoint`.
 With no arguments, MDLM, SEDD and ELF give the structure of the method's
 published OpenWebText weights and the training configuration of the recorded
 reference outputs (which approximates the papers' setups, checked against
@@ -723,8 +723,7 @@ def llada_config(
     have equal lengths.
 
     Build with random weights: ``DiffusionLanguageModel(llada_config(...))``; load
-    the published weights with ``DiffusionLanguageModel.from_pretrained`` or
-    :func:`dlmkit.models.load_published`.
+    the published weights with ``DiffusionLanguageModel.from_pretrained``.
 
     Args:
         network: Another ``LLaDAConfig``.

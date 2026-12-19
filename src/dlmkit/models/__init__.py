@@ -15,11 +15,7 @@ from transformers import AutoConfig, AutoModel
 
 from dlmkit.models._network import BackboneNetwork, DiffusionNetwork, NetworkOutput
 from dlmkit.models._published import CheckpointOrigin, KnownCheckpoint, PublishedFormat
-from dlmkit.models.conversion import (
-    convert_checkpoint,
-    load_published,
-    load_published_causal_lm,
-)
+from dlmkit.models.conversion import convert_checkpoint, load_published_causal_lm
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.ddit.modeling_ddit import DDiTModel
 from dlmkit.models.diffusion_language_model import (
@@ -91,7 +87,6 @@ __all__ = [
     "duo_config",
     "elf_config",
     "llada_config",
-    "load_published",
     "load_published_causal_lm",
     "mdlm_config",
     "nemotron_diffusion_config",

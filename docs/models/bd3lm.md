@@ -6,7 +6,7 @@ Status: implemented (0.2.0): reading the four published OWT checkpoints. Compare
 
 The publishers' repositories `kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16` and `_size1024-pretrain` hold a `config.json` with `model_type` `"bd3lm"` and `architectures` `["BD3LM"]`, the network code (not run by DLMKit) and one `model.safetensors` in float32 (about 170 million parameters). Their network is the DiT of MDLM without time conditioning, so the format lives with DDiT (`dlmkit/models/ddit/published.py`) and reads it into `DDiTModel`; the method is `bd3lm_config` (["Block diffusion (BD3-LMs)"](../concepts/block-diffusion.md)).
 
-| Name for `load_published` | Repository | Pinned revision | Block size | Stored time range |
+| Name (`checkpoint_origin.checkpoint`) | Repository | Pinned revision | Block size | Stored time range |
 |---|---|---|---|---|
 | `bd3lm-owt-block-size4` | `kuleshov-group/bd3lm-owt-block_size4` | `6c644588fb54b81052e5bb9f059408a16d6d63ec` | 4 | `[0.45, 0.95]` |
 | `bd3lm-owt-block-size8` | `kuleshov-group/bd3lm-owt-block_size8` | `a3a72f0c67993b60a53fd09e85374b777b409f98` | 8 | `[0.35, 0.85]` |

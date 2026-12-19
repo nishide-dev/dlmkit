@@ -18,7 +18,7 @@ One call of the publisher's block decoding (the prefix is run with causal attent
 
 **The cache of a clean prefix** (since 0.2.9). The port declares `"prefix_cache"` under the rotary embeddings `"default"` and `"yarn"` (the six published models use `"yarn"`, with the factor fixed by the configuration), so `model.predict(state, cache=..., commit_until=...)` and `BlockDiffusionSampler(use_cache=True)` take it ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Its call takes `cache`, a `DynamicCache` holding `p` positions, with a `[B, 1, q, p + q]` boolean mask (made the same additive bias as a square one) or a `[B, p + q]` padding mask; the positions default to `p .. p + q − 1`. The port passes the cache to `Ministral3Model` as `cache`. The query scaling of Ministral 3 depends only on each query's own position, so it does not change cached keys. Under another rotary embedding the port does not declare it and a call with a `cache` raises `ValueError`, as does a cache with `p > 0` whose number of layers is not `num_hidden_layers`. On small random networks on the CPU, the publisher's form (a causal prefix, then a block that attends to it and to itself) through `predict` agrees with the uncached prediction of the same state, and the port's two calls with the rectangular mask give the bits of the `is_causal` form above ([Validation](../validation.md#the-cache-of-a-clean-prefix)). The cached path was subsequently compared with the publisher's generation calls on the 8B Instruct checkpoint in CPU float32; the strict CPU criterion failed in two of 16 runs ([Validation](../validation.md#agreement-with-the-publishers-networks-and-routines)). The sampler that follows the publisher's decoding ([below](#generation)) takes it with `use_cache=True` (unreleased).
 
-**Autoregressive mode.** `load_published_causal_lm(name, weights=None, **options)` (a function of `dlmkit.models`) reads the same published files (the repository at the pinned revision, or `weights`, a local directory or another repository with the published layout), with the same renaming, into transformers' `Ministral3ForCausalLM` (the configuration is the `Ministral3Config` of the network, with causal attention). It is a transformers model itself, so `generate` and the cache can be used as they are; DLMKit does not treat AR models as components.
+**Autoregressive mode.** `load_published_causal_lm(pretrained_model_name_or_path, **options)` (a function of `dlmkit.models`) reads the same published files (a Hub repository or a local directory, as transformers' `from_pretrained` takes them; the latest files unless `revision` is given, so pass the pinned revision of [Known checkpoints](loading.md#known-checkpoints) to read the files that were compared), with the same renaming, into transformers' `Ministral3ForCausalLM` (the configuration is the `Ministral3Config` of the network, with causal attention). It is a transformers model itself, so `generate` and the cache can be used as they are; DLMKit does not treat AR models as components.
 
 transformers remembers the renaming used at loading, and `save_pretrained` by default saves with the publisher's names; to save with the names of `Ministral3ForCausalLM`, pass `save_original_format=False`. A saved port `NemotronDiffusionModel` (`model.*`, `lm_head.*`) has the same names as `Ministral3ForCausalLM`, so it can also be read with that configuration.
 
@@ -26,13 +26,15 @@ transformers remembers the renaming used at loading, and `save_pretrained` by de
 import torch
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit.models import load_published, load_published_causal_lm
+from dlmkit.models import DiffusionLanguageModel, load_published_causal_lm
 
-name = "nemotron-labs-diffusion-8b-instruct"
-model = load_published(name, dtype=torch.bfloat16).to("cuda")
-tokenizer = PreTrainedTokenizerFast.from_pretrained(
-    "nvidia/Nemotron-Labs-Diffusion-8B", revision=model.checkpoint_origin.commit
-)
+repository = "nvidia/Nemotron-Labs-Diffusion-8B"
+# The pinned revision: the files that were compared with the publisher's.
+revision = "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc"
+model = DiffusionLanguageModel.from_pretrained(
+    repository, revision=revision, dtype=torch.bfloat16
+).to("cuda")
+tokenizer = PreTrainedTokenizerFast.from_pretrained(repository, revision=revision)
 text = tokenizer.apply_chat_template(
     [{"role": "user", "content": "What is the capital of France?"}],
     add_generation_prompt=True,
@@ -57,14 +59,16 @@ with torch.no_grad():
 del model
 
 # The autoregressive mode of the same weights: transformers' own causal model.
-causal = load_published_causal_lm(name, dtype=torch.bfloat16).to("cuda")
+causal = load_published_causal_lm(
+    repository, revision=revision, dtype=torch.bfloat16
+).to("cuda")
 out = causal.generate(prompt.to("cuda"), max_new_tokens=32, do_sample=False)
 print(tokenizer.decode(out[0, prompt.shape[1] :], skip_special_tokens=True))
 ```
 
 **Configuration.** The format's conversion function (`dlmkit/models/nemotron_diffusion/published.py`) sorts every field of the published `config.json` into fields that are read, fields that are rejected unless they hold the publisher's value (`dlm_paradigm` other than `"bidirectional"`, `attention_bias`, `mlp_bias`, `tie_word_embeddings`, `sliding_window`), and fields that are ignored because they do not concern the network (the training loss weights, the training block length, `attn_implementation`, `use_cache`, `torch_dtype` and so on). `"block_diff"` of `dlm_paradigm` attends, in the publisher's code, with FlexAttention's two-stream training mask, so it is rejected. `pad_token_id` is set to None because the published configuration does not have it (the default 11 of `Ministral3Config` is Instruct's end-of-turn token, and it would become the embedding's `padding_idx` and receive no gradient).
 
-**Names and sizes.** The names of `load_published` are the six `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`, and the Instruct repositories on the Hub have no suffix (`nvidia/Nemotron-Labs-Diffusion-8B`). Each is pinned to the revision that was read. The publisher's code in the six repositories has the same MD5, and the `config.json` files differ only in:
+**Names and sizes.** The six known checkpoints are `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"` ([Known checkpoints](loading.md#known-checkpoints)), and the Instruct repositories on the Hub have no suffix (`nvidia/Nemotron-Labs-Diffusion-8B`). Each is pinned to the revision that was read. The publisher's code in the six repositories has the same MD5, and the `config.json` files differ only in:
 
 - shape (3B: width 3072, 26 layers; 8B: 4096, 34 layers; 14B: 5120, 40 layers, `rope_theta` 1e9);
 - the Base lengths (3B-Base and 8B-Base have `max_position_embeddings` 4096 and a YaRN `factor` of 0.25; 14B-Base is the same as Instruct);
