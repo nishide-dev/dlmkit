@@ -6,7 +6,7 @@ from typing import Literal, cast
 import torch
 from torch import Tensor
 
-from dlmkit.functional.masked import masked_nll, mdlm_weight
+from dlmkit.functional.masked import cart_weight, masked_nll, mdlm_weight
 from dlmkit.objectives.base import (
     DenoisingModel,
     Objective,
@@ -72,33 +72,72 @@ class MDLMObjective(Objective):
       value; otherwise the sequence normalisation gives each sequence the
       same weight whatever its length. ``diffusion_loss`` is then this
       value.
+    - ``"masked"``: the weighted NLL summed over the batch, divided by the
+      number of masked scored tokens of the batch (those whose NLL enters
+      the sum), as Dream's published training code divides each forward
+      call's sum. A batch in which no scored token is masked has a loss of
+      ``0`` (the sum is ``0`` and is divided by ``1``), with a zero
+      gradient. The denominator is random (it depends on the corruption),
+      so the loss is not an unbiased estimate of the per-token average of
+      the bound's integrand described above, also with ``cart_p=None``.
+
+    Token weight (``cart_p``): with ``None`` (the default), every masked
+    token of a sequence carries the time weight ``-alpha'(t) / (1 -
+    alpha(t))``, as above. With a number ``p``, each masked token ``n``
+    carries instead Dream's context-adaptive weight (CART; Ye et al., 2025,
+    "Dream 7B: Diffusion Large Language Models", arXiv:2508.15487, section
+    4.2, equations 4 and 5), ``w(n) = 1/2 sum_i 1[x_t^i is clean] p (1 -
+    p)^(|n - i| - 1)`` over the valid positions ``i`` that are not masked in
+    ``x_t`` (context included, padding excluded): the time weight is not
+    applied, and ``t`` only sets how many tokens are masked
+    (:func:`dlmkit.functional.masked.cart_weight`, ``O(L^2)`` time and
+    memory per call). The loss is then no longer the estimate of the bound
+    described above, whatever the normalisation. Dream's SFT is
+    ``cart_p=0.1`` with ``normalization="masked"``
+    (``docs/models/llada-and-dream.md``).
 
     Args:
         time_sampler: Distribution of ``t``; defaults to
             ``UniformTimeSampler()``.
-        normalization: ``"token"`` or ``"sequence"`` (see above).
+        normalization: ``"token"``, ``"sequence"`` or ``"masked"`` (see
+            above).
+        cart_p: ``None`` for the time weight, or the ``p`` of the CART weight,
+            in ``(0, 1]`` (see above). Left out of the configuration when it
+            is ``None``, so a configuration without it reads as ``None``.
 
     Raises:
-        ValueError: For another ``normalization``.
+        ValueError: For another ``normalization``, or a ``cart_p`` outside
+            ``(0, 1]``.
+        TypeError: If ``cart_p`` is not ``None`` or a real number.
     """
 
     requires = (HasMaskingSchedule,)
     requires_prediction = ("log_probs",)
+    _config_omitted_defaults = ("cart_p",)
 
     def __init__(
         self,
         time_sampler: TimeSampler | None = None,
-        normalization: Literal["token", "sequence"] = "token",
+        normalization: Literal["token", "sequence", "masked"] = "token",
+        cart_p: float | None = None,
     ) -> None:
         super().__init__()
-        if normalization not in ("token", "sequence"):
+        if normalization not in ("token", "sequence", "masked"):
             raise ValueError(
-                f"normalization must be 'token' or 'sequence', got {normalization!r}"
+                "normalization must be 'token', 'sequence' or 'masked', got "
+                f"{normalization!r}"
             )
+        if cart_p is not None:
+            if isinstance(cart_p, bool) or not isinstance(cart_p, (int, float)):
+                raise TypeError(f"cart_p must be None or a real number, got {cart_p!r}")
+            cart_p = float(cart_p)
+            if not 0 < cart_p <= 1:
+                raise ValueError(f"cart_p must be in (0, 1], got {cart_p}")
         self.time_sampler: TimeSampler = (
             UniformTimeSampler() if time_sampler is None else time_sampler
         )
-        self.normalization: Literal["token", "sequence"] = normalization
+        self.normalization: Literal["token", "sequence", "masked"] = normalization
+        self.cart_p: float | None = cart_p
 
     def forward(
         self,
@@ -114,7 +153,8 @@ class MDLMObjective(Objective):
 
         ``diffusion_loss`` is the loss's value in nats per token (see the
         class; with ``normalization="sequence"``, the average over the
-        sequences of nats per scored token); ``diffusion_loss_bits`` is
+        sequences of nats per scored token; with ``"masked"``, nats per
+        masked scored token); ``diffusion_loss_bits`` is
         ``diffusion_loss / log 2``.
 
         Args:
@@ -159,18 +199,38 @@ class MDLMObjective(Objective):
         state = keep_context(state, x0, target_mask)
         log_probs = model.predict(state).log_probs
         assert log_probs is not None  # `requires_prediction`; predict checks it
-        weight = mdlm_weight(masking.schedule.alpha(t), masking.schedule.alpha_prime(t))
-        nll = masked_nll(log_probs, x0, state.x, masking.mask_token_id, scored)
+        is_masked = state.x == masking.mask_token_id
+        if self.cart_p is None:
+            weight = mdlm_weight(
+                masking.schedule.alpha(t), masking.schedule.alpha_prime(t)
+            )
+            nll = masked_nll(log_probs, x0, state.x, masking.mask_token_id, scored)
+            weighted = weight * nll
+        else:
+            clean = ~is_masked
+            if attention_mask is not None:
+                clean = clean & attention_mask
+            weighted = masked_nll(
+                log_probs,
+                x0,
+                state.x,
+                masking.mask_token_id,
+                scored,
+                weight=cart_weight(clean, self.cart_p),
+            )
         if self.normalization == "token":
-            loss = (weight * nll).sum() / num_tokens
+            loss = weighted.sum() / num_tokens
+        elif self.normalization == "masked":
+            counted = is_masked if scored is None else is_masked & scored
+            loss = weighted.sum() / max(int(counted.sum()), 1)
         else:
             lengths = (
-                torch.full_like(nll, x0.shape[1])
+                torch.full_like(weighted, x0.shape[1], dtype=log_probs.dtype)
                 if scored is None
-                else scored.sum(dim=-1).to(nll.dtype)
+                else scored.sum(dim=-1).to(log_probs.dtype)
             )
             has_response = lengths > 0
-            loss = (weight * nll)[has_response].div(lengths[has_response]).mean()
+            loss = weighted[has_response].div(lengths[has_response]).mean()
         diffusion_loss = loss.detach()
         return LossOutput(
             loss=loss,
