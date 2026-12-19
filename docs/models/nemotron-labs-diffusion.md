@@ -18,15 +18,66 @@ One call of the publisher's block decoding (the prefix is run with causal attent
 
 **The cache of a clean prefix** (since 0.2.9). The port declares `"prefix_cache"` under the rotary embeddings `"default"` and `"yarn"` (the six published models use `"yarn"`, with the factor fixed by the configuration), so `model.predict(state, cache=..., commit_until=...)` and `BlockDiffusionSampler(use_cache=True)` take it ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Its call takes `cache`, a `DynamicCache` holding `p` positions, with a `[B, 1, q, p + q]` boolean mask (made the same additive bias as a square one) or a `[B, p + q]` padding mask; the positions default to `p .. p + q − 1`. The port passes the cache to `Ministral3Model` as `cache`. The query scaling of Ministral 3 depends only on each query's own position, so it does not change cached keys. Under another rotary embedding the port does not declare it and a call with a `cache` raises `ValueError`, as does a cache with `p > 0` whose number of layers is not `num_hidden_layers`. On small random networks on the CPU, the publisher's form (a causal prefix, then a block that attends to it and to itself) through `predict` agrees with the uncached prediction of the same state, and the port's two calls with the rectangular mask give the bits of the `is_causal` form above ([Validation](../validation.md#the-cache-of-a-clean-prefix)). The cached path was subsequently compared with the publisher's generation calls on the 8B Instruct checkpoint in CPU float32; the strict CPU criterion failed in two of 16 runs ([Validation](../validation.md#agreement-with-the-publishers-networks-and-routines)). The sampler that follows the publisher's decoding ([below](#generation)) takes it with `use_cache=True` (unreleased).
 
-**Autoregressive mode.** `load_published_causal_lm(pretrained_model_name_or_path, **options)` (a function of `dlmkit.models`) reads the same published files (a Hub repository or a local directory, as transformers' `from_pretrained` takes them; the latest files unless `revision` is given, with the configuration and the weights read at one resolved commit; pass the pinned revision of [Known checkpoints](loading.md#known-checkpoints) to read the files that were compared), with the same renaming, into transformers' `Ministral3ForCausalLM` (the configuration is the `Ministral3Config` of the network, with causal attention). It is a transformers model itself, so `generate` and the cache can be used as they are; DLMKit does not treat AR models as components.
+**Autoregressive mode.** The publisher's code keeps one model and switches the direction of its attention for the autoregressive mode (a per-layer attribute, with its own generation loop); it has no causal-language-model entry. The port does the same: the autoregressive mode of the same weights is the port's network under a causal attention structure, a `[B, 1, L, L]` mask where row `i` allows the positions up to `i` (or `DiffusionState.attention_structure` through `predict`). The port gives such a structure to transformers as its own causal call (`is_causal=True` without a mask). On the 8B Instruct checkpoint in float32 on the CPU, this call gives the publisher's AR-mode logits bit for bit on the recorded input ([Validation](../validation.md#agreement-with-the-publishers-networks-and-routines)).
 
-transformers remembers the renaming used at loading, and `save_pretrained` by default saves with the publisher's names; to save with the names of `Ministral3ForCausalLM`, pass `save_original_format=False`. A saved port `NemotronDiffusionModel` (`model.*`, `lm_head.*`) has the same names as `Ministral3ForCausalLM`, so it can also be read with that configuration.
+For transformers' `generate` (with its cache) or a model shaped like `AutoModelForCausalLM`, build transformers' `Ministral3ForCausalLM` from the network's configuration and load the network's weights into it: the names of a `NemotronDiffusionModel` (`model.*`, `lm_head.*`) are those of `Ministral3ForCausalLM`. The configuration drops `model_type` and `architectures` (the port's), `is_causal` (False in the port, which would make the causal model attend bidirectionally) and `mask_token_id` (not a field of Ministral 3), and `use_cache` (False in the port, so that `generate` uses the cache by default). The example runs on a tiny random network, and its logits are those of the port's causal call; it has not been run on the published weights.
+
+```python
+import torch
+from transformers import Ministral3Config, Ministral3ForCausalLM
+
+from dlmkit.models import (
+    DiffusionLanguageModel,
+    NemotronDiffusionConfig,
+    nemotron_diffusion_config,
+)
+
+# A tiny random network stands in for a published one.
+network_config = NemotronDiffusionConfig(
+    vocab_size=128,
+    hidden_size=32,
+    intermediate_size=64,
+    num_hidden_layers=2,
+    num_attention_heads=4,
+    num_key_value_heads=2,
+    head_dim=8,
+)
+torch.manual_seed(0)
+model = DiffusionLanguageModel(nemotron_diffusion_config(network=network_config))
+network = model.network.eval()
+ids = torch.randint(0, 100, (2, 12))
+batch, length = ids.shape
+
+# The autoregressive mode: the port's network under a causal attention
+# structure (row i attends to the positions up to i).
+causal_structure = torch.ones(length, length, dtype=torch.bool).tril()
+with torch.no_grad():
+    logits = network(
+        input_ids=ids,
+        attention_mask=causal_structure.expand(batch, 1, length, length),
+    ).logits
+
+# transformers' causal language model on the same weights, for its generate:
+# the network's configuration without the fields Ministral3Config does not
+# have or that would make it bidirectional, and the weights (the same names).
+fields = network.config.to_dict()
+for key in ("model_type", "architectures", "is_causal", "mask_token_id", "use_cache"):
+    del fields[key]
+causal = Ministral3ForCausalLM(Ministral3Config(**fields))
+causal.load_state_dict(network.state_dict(), strict=True)
+causal.eval()
+with torch.no_grad():
+    assert torch.equal(causal(input_ids=ids).logits, logits)
+out = causal.generate(ids[:1, :4], max_new_tokens=4, do_sample=False)
+```
+
+The diffusion mode, the block decoding and the autoregressive mode on the published 8B Instruct weights (downloads about 16 GB in bfloat16):
 
 ```python downloads
 import torch
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit.models import DiffusionLanguageModel, load_published_causal_lm
+from dlmkit.models import DiffusionLanguageModel
 
 repository = "nvidia/Nemotron-Labs-Diffusion-8B"
 # The pinned revision: the files that were compared with the publisher's.
@@ -56,14 +107,16 @@ allowed = torch.ones(length, length, dtype=torch.bool, device="cuda").tril()
 allowed[prefix:] = True
 with torch.no_grad():
     block = model.network(input_ids=canvas, attention_mask=allowed[None, None])
-del model
 
-# The autoregressive mode of the same weights: transformers' own causal model.
-causal = load_published_causal_lm(
-    repository, revision=revision, dtype=torch.bfloat16
-).to("cuda")
-out = causal.generate(prompt.to("cuda"), max_new_tokens=32, do_sample=False)
-print(tokenizer.decode(out[0, prompt.shape[1] :], skip_special_tokens=True))
+# The autoregressive mode of the same weights: the network under a causal
+# attention structure; the output at a position predicts the next token.
+length = prompt.shape[1]
+causal = torch.ones(length, length, dtype=torch.bool, device="cuda").tril()
+with torch.no_grad():
+    next_logits = model.network(
+        input_ids=prompt.to("cuda"), attention_mask=causal[None, None]
+    ).logits[:, -1]
+print(tokenizer.decode(next_logits.argmax(-1)))
 ```
 
 **Configuration.** The format's conversion function (`dlmkit/models/nemotron_diffusion/published.py`) sorts every field of the published `config.json` into fields that are read, fields that are rejected unless they hold the publisher's value (`dlm_paradigm` other than `"bidirectional"`, `attention_bias`, `mlp_bias`, `tie_word_embeddings`, `sliding_window`), and fields that are ignored because they do not concern the network (the training loss weights, the training block length, `attn_implementation`, `use_cache`, `torch_dtype` and so on). `"block_diff"` of `dlm_paradigm` attends, in the publisher's code, with FlexAttention's two-stream training mask, so it is rejected. `pad_token_id` is set to None because the published configuration does not have it (the default 11 of `Ministral3Config` is Instruct's end-of-turn token, and it would become the embedding's `padding_idx` and receive no gradient).

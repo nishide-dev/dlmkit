@@ -40,9 +40,8 @@ class NemotronDiffusionConfig(Ministral3Config):
       in the published tokenizer).
     - ``is_causal`` is False: transformers' attention masks, and the flag its
       SDPA attention reads, are then bidirectional. The same weights run as
-      the publishers' autoregressive mode with transformers'
-      ``Ministral3ForCausalLM``
-      (:func:`dlmkit.models.load_published_causal_lm`). True is refused
+      the publishers' autoregressive mode under a causal attention
+      structure. True is refused
       (``ValueError``); causal attention is asked for per call, through the
       attention structure. Only the value given at construction is checked:
       one set afterwards, by assignment or by a keyword of

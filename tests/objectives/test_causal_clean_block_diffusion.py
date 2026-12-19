@@ -16,19 +16,16 @@ from typing import Any, cast
 import pytest
 import torch
 from torch import Tensor, nn
-from transformers import Ministral3ForCausalLM
 
 from dlmkit.functional.masked import mdlm_weight
 from dlmkit.models import DiffusionLanguageModel, nemotron_diffusion_config
-from dlmkit.models.nemotron_diffusion.published import (
-    nemotron_diffusion_causal_lm_config,
-)
 from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.samplers.nemotron_diffusion import _block_structure
 from dlmkit.schedules import UniformTimeSampler
 from dlmkit.types import DiffusionState, Prediction
 from tests.models.ports.test_nemotron_diffusion import MASK, _config
+from tests.support.causal_lm import ministral3_causal_lm
 
 B, L, S = 2, 12, 4
 SAMPLER = UniformTimeSampler(eps=1e-3, low_discrepancy=False)
@@ -100,9 +97,7 @@ def test_the_clean_half_is_the_causal_call_and_transformers_causal_model(
         model(input_ids=ids, generator=torch.Generator().manual_seed(2))
         clean = _logits(seen[0][1])[:, L:]
         alone = _logits(model.predict(_causal_state(ids)))
-    causal = Ministral3ForCausalLM(nemotron_diffusion_causal_lm_config(_config()))
-    causal.load_state_dict(model.network.state_dict())
-    causal = causal.double().eval()
+    causal = ministral3_causal_lm(model.network).double()
     with torch.no_grad():
         theirs = causal(input_ids=ids).logits
     assert torch.equal(clean, alone)

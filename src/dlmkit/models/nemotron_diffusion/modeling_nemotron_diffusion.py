@@ -41,8 +41,9 @@ transformers' ``Ministral3ForCausalLM``):
   call does not change; the query scaling of Ministral 3 depends on the
   query's own position only, so it leaves the cached keys alone.
 
-The autoregressive mode of the same weights is transformers'
-``Ministral3ForCausalLM`` (:func:`dlmkit.models.load_published_causal_lm`).
+The autoregressive mode of the same weights is this network under a causal
+attention structure (a causal ``attention_mask``), as the publishers switch the
+attention of their one model.
 The published checkpoint names the backbone ``encoder`` and the output layer
 ``diffusion_head``; they are renamed on loading (``NEMOTRON_DIFFUSION_KEY_MAPPING``
 of the published format, ``dlmkit.models.nemotron_diffusion.published``). No

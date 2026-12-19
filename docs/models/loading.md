@@ -29,11 +29,10 @@ messages = [{"role": "user", "content": "What is the capital of France?"}]
 prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 ```
 
-There are two entry points for weights, and a third for one causal mode:
+There are two entry points for weights:
 
 - `DiffusionLanguageModel.from_pretrained(source, ...)` reads DLMKit's own saved models and any publisher's checkpoint of a ported family, from the Hub or a local directory (the next subsection). As in transformers, a repository id is the name of the weights; no function takes a shorter name.
 - `convert_checkpoint` reads the seven published checkpoints that are not in transformers' layout ([Loading published weights that need conversion](#loading-published-weights-that-need-conversion)).
-- `load_published_causal_lm(pretrained_model_name_or_path, **options)` reads a Nemotron-Labs-Diffusion checkpoint (a Hub repository or a local directory) as transformers' `Ministral3ForCausalLM`, its autoregressive mode (["Nemotron-Labs-Diffusion (network only)"](nemotron-labs-diffusion.md)).
 
 ### Known checkpoints
 
@@ -191,7 +190,7 @@ The formats live in the model subpackages and are listed in `dlmkit/models/__ini
 | `ignored_keys` | Optional, empty by default: the publisher's tensors that are not part of the network, by their exact names in the checkpoint (untouched by `key_mapping`); they are removed from the unexpected tensors before the strict check, and any other unexpected tensor is still refused |
 | `checkpoint_tensors`, `check_checkpoint`, `method_options` | Optional, empty and None by default. `checkpoint_tensors`: tensors of the checkpoint that are not weights, read from `model.safetensors` before loading (only those tensors; a load with a `variant`, `use_safetensors=False` or `gguf_file`, or of a checkpoint without `model.safetensors`, is then refused before anything is loaded, so that the file read is the file transformers loads). `check_checkpoint`: refuses a checkpoint whose such tensors the network does not reproduce; it runs on every load of the format, whatever chooses the method (`config=`, a preset's name or function, the repository, the default). `method_options`: turns them and the `config.json` into keyword arguments of the format's presets (by name, by repository or as the default; not a preset function of the caller's, and not when `config=` is given). With the defaults nothing is read or checked and the presets are called without extra arguments |
 
-LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format has one preset (`bd3lm`) and four checkpoints (["BD3-LMs"](bd3lm.md)). Dream and DiffuCoder are one format, because their `config.json` differ only in fields that do not concern the network: its presets are `dream` (the default) and `diffucoder`, and its five checkpoints name theirs. Nemotron-Labs-Diffusion's format has one preset and six checkpoints; its causal mode is read with `load_published_causal_lm`. The tables and conversion functions inside the `published.py` modules are not public names; `PublishedFormat`, `KnownCheckpoint` and `CheckpointOrigin` are (`dlmkit.models`).
+LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format has one preset (`bd3lm`) and four checkpoints (["BD3-LMs"](bd3lm.md)). Dream and DiffuCoder are one format, because their `config.json` differ only in fields that do not concern the network: its presets are `dream` (the default) and `diffucoder`, and its five checkpoints name theirs. Nemotron-Labs-Diffusion's format has one preset and six checkpoints; its autoregressive mode is the port under a causal attention structure (["Nemotron-Labs-Diffusion (network only)"](nemotron-labs-diffusion.md)). The tables and conversion functions inside the `published.py` modules are not public names; `PublishedFormat`, `KnownCheckpoint` and `CheckpointOrigin` are (`dlmkit.models`).
 
 ## Loading published weights that need conversion
 

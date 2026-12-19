@@ -1,10 +1,7 @@
 """Reading weights saved under other names: the published checkpoints of
 MDLM, SEDD, ELF, UDLM and Duo, which are not in transformers' layout
-(:func:`convert_checkpoint`), and the autoregressive mode of the
-Nemotron-Labs-Diffusion checkpoints as transformers' causal language model
-(:func:`load_published_causal_lm`). A publisher's checkpoint of the ported
-families is read with ``DiffusionLanguageModel.from_pretrained`` from its
-repository.
+(:func:`convert_checkpoint`). A publisher's checkpoint of the ported families
+is read with ``DiffusionLanguageModel.from_pretrained`` from its repository.
 
 All are converted on load into DLMKit's names, so a model saved afterwards
 with ``save_pretrained`` holds DLMKit's names and is read back with
@@ -15,24 +12,19 @@ containers, and a published ``config.json`` is read as JSON (its ``auto_map``
 is never followed).
 """
 
-import contextlib
 import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast, overload
+from typing import Any
 
 import torch
 from safetensors.torch import load_file
 from torch import Tensor
-from transformers import Ministral3ForCausalLM, PreTrainedConfig
 
 from dlmkit.models._published import (
-    FILE_OPTIONS,
-    check_loading_info,
     published_formats,
-    resolve_revision,
 )
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModel,
@@ -257,92 +249,6 @@ def _known_hint(name: str) -> str:
                     f"{checkpoint.repository!r}, revision={checkpoint.revision!r}))"
                 )
     return ""
-
-
-@overload
-def load_published_causal_lm(
-    pretrained_model_name_or_path: str | os.PathLike[str],
-    *,
-    output_loading_info: Literal[False] = False,
-    **options: Any,
-) -> Ministral3ForCausalLM: ...
-
-
-@overload
-def load_published_causal_lm(
-    pretrained_model_name_or_path: str | os.PathLike[str],
-    *,
-    output_loading_info: Literal[True],
-    **options: Any,
-) -> tuple[Ministral3ForCausalLM, dict[str, Any]]: ...
-
-
-def load_published_causal_lm(
-    pretrained_model_name_or_path: str | os.PathLike[str],
-    *,
-    output_loading_info: bool = False,
-    **options: Any,
-) -> Ministral3ForCausalLM | tuple[Ministral3ForCausalLM, dict[str, Any]]:
-    """Read the weights of a published model that also runs causally into
-    transformers' causal language model: the autoregressive mode of the
-    Nemotron-Labs-Diffusion checkpoints, transformers' ``Ministral3ForCausalLM``.
-
-    ``pretrained_model_name_or_path`` is what transformers' ``from_pretrained``
-    takes: a Hub repository of a Nemotron-Labs-Diffusion checkpoint (such as
-    ``nvidia/Nemotron-Labs-Diffusion-8B``) or a local directory with its files.
-    As in transformers, the latest files are read unless ``revision`` is given;
-    a Hub revision is resolved to its commit once, and the configuration and the
-    weights are read at that commit. The pinned revisions of the known
-    checkpoints are listed in ``docs/models/loading.md``. Calling this function
-    chooses the conversion: the ``model_type`` and ``architectures`` of the
-    checkpoint are not checked, but its configuration and tensors are. The files
-    are read with the published format's renaming; the configuration is
-    transformers' ``Ministral3Config`` of the network, with causal attention.
-    The model is transformers' own, so its ``generate`` (with its cache) works
-    as for any causal language model; DLMKit adds nothing to it. ``options`` go
-    to ``from_pretrained`` (``dtype``, ``device_map``, ``revision``, ...); the
-    model is returned in eval mode. Every parameter receives exactly one tensor.
-
-    transformers records the renaming, and its ``save_pretrained`` writes the
-    published names by default; pass ``save_original_format=False`` to save
-    under ``Ministral3ForCausalLM``'s names.
-
-    Raises:
-        OSError: If the files cannot be found, as in transformers.
-        ValueError: If the checkpoint does not fit (missing, unexpected or
-            misshapen tensors) or its configuration is refused (a field the
-            port does not implement or does not know).
-    """
-    from dlmkit.models.nemotron_diffusion import published as nemotron
-
-    source = os.fspath(pretrained_model_name_or_path)
-    if not os.path.exists(source):
-        # The configuration and the weights are read at one commit, as
-        # from_pretrained reads a publisher's checkpoint; a revision that
-        # cannot be resolved is passed on as given.
-        with contextlib.suppress(Exception):
-            options["revision"] = resolve_revision(source, options)
-    file_options = {key: options[key] for key in FILE_OPTIONS if key in options}
-    published, _ = PreTrainedConfig.get_config_dict(source, **file_options)
-    options.setdefault("use_safetensors", True)
-    config = nemotron.nemotron_diffusion_causal_lm_config(
-        nemotron.nemotron_diffusion_config_from_published(published)
-    )
-    # With output_loading_info, transformers returns (model, info); its
-    # annotation names the model alone.
-    model, info = cast(
-        tuple[Ministral3ForCausalLM, dict[str, Any]],
-        Ministral3ForCausalLM.from_pretrained(
-            source,
-            config=config,
-            key_mapping=dict(nemotron.FORMAT.key_mapping),
-            output_loading_info=True,
-            **options,
-        ),
-    )
-    check_loading_info(source, nemotron.FORMAT.name, info)
-    model.eval()
-    return (model, info) if output_loading_info else model
 
 
 def convert_checkpoint(

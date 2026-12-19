@@ -2,14 +2,10 @@
 ``nvidia/Nemotron-Labs-Diffusion-{3B,8B,14B}`` (Instruct) and their ``-Base``
 models, read into :class:`~dlmkit.models.NemotronDiffusionModel` (the
 diffusion mode's bidirectional network). The autoregressive mode of the same
-weights is transformers' ``Ministral3ForCausalLM``
-(:func:`dlmkit.models.load_published_causal_lm`), whose
-configuration :func:`nemotron_diffusion_causal_lm_config` gives."""
+weights is the network under a causal attention structure."""
 
 from collections.abc import Mapping
 from typing import Any
-
-from transformers import Ministral3Config
 
 from dlmkit.models._published import KnownCheckpoint, PublishedFormat, check_published
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
@@ -143,45 +139,6 @@ def nemotron_diffusion_config_from_published(
         pad_token_id=config.get("pad_token_id"),
         bos_token_id=config.get("bos_token_id"),
         eos_token_id=config.get("eos_token_id"),
-    )
-
-
-# The fields of the port's configuration that transformers' Ministral3Config
-# has; everything else (is_causal, mask_token_id) stays with the port.
-_MINISTRAL3_FIELDS = (
-    "vocab_size",
-    "hidden_size",
-    "intermediate_size",
-    "num_hidden_layers",
-    "num_attention_heads",
-    "num_key_value_heads",
-    "head_dim",
-    "hidden_act",
-    "max_position_embeddings",
-    "initializer_range",
-    "rms_norm_eps",
-    "pad_token_id",
-    "bos_token_id",
-    "eos_token_id",
-    "tie_word_embeddings",
-    "sliding_window",
-    "attention_dropout",
-)
-
-
-def nemotron_diffusion_causal_lm_config(
-    network: NemotronDiffusionConfig,
-) -> Ministral3Config:
-    """transformers' ``Ministral3Config`` of the same network with causal
-    attention: the publishers' autoregressive mode, run by
-    ``Ministral3ForCausalLM`` on the same weights.
-
-    The fields are the port's, but for ``is_causal`` (transformers' default,
-    causal) and ``mask_token_id`` (not a field of Ministral3).
-    """
-    return Ministral3Config(
-        **{key: getattr(network, key) for key in _MINISTRAL3_FIELDS},
-        rope_parameters=dict(network.rope_parameters or {}),
     )
 
 
