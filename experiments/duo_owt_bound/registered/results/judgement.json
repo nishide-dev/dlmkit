@@ -1,0 +1,45 @@
+{
+ "status": "consistent",
+ "comparison": {
+  "status": "consistent",
+  "reason": null,
+  "published": 25.2,
+  "bands": {
+   "gate": 0.005,
+   "consistent": 0.01237714349142405,
+   "inconclusive": 0.03237714349142405
+  },
+  "rows": 110473,
+  "finite_values": true,
+  "diffusion": 3.2251456109234655,
+  "standard_error": 0.0020772530266758736,
+  "log_value": 3.228373984908374,
+  "value": 25.238585267870718,
+  "relative_standard_error": 0.0020793323590349083,
+  "d": 0.0015311614234412296,
+  "precision": {
+   "rows": 8192,
+   "mean": 0.0002989655325520924,
+   "standard_error": 1.8887655803228756e-05,
+   "relative_effect": 0.00029930958152624143
+  },
+  "value_pair_adjusted": 25.231033377828926,
+  "d_pair_adjusted": 0.0012314832471795878,
+  "category_main": "consistent",
+  "category_pair_adjusted": "consistent"
+ },
+ "runs": {
+  "main": {
+   "status": "completed",
+   "chunks": 216,
+   "errors": []
+  },
+  "pair": {
+   "status": "completed",
+   "chunks": 16,
+   "errors": []
+  }
+ },
+ "summary": "The likelihood bound of the published Duo checkpoint on OpenWebText, against Table 1 of arXiv:2506.10892v3: consistent.",
+ "notes": []
+}
