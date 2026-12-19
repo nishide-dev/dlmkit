@@ -222,7 +222,7 @@ assert out.tokens.shape == (2, 8) and out.nfe == 4
 - The arguments are those of `Sampler.sample`, keywords only. They are not those of transformers' `GenerationMixin.generate`: `max_new_tokens`, `do_sample`, streaming and the like are not taken, and an unknown keyword is Python's `TypeError`. The length is `seq_len`, the full length prompt included.
 - A model whose configuration names no sampler raises `default_sampler`'s `ValueError`, unless `sampler=` is given.
 
-For transformers the model stays non-generative (checked with transformers 5.26.0 and in the source of 5.18.0; `can_generate()` is False, it has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`); how transformers treats the method is in [Design notes](internals.md#modelgenerate-and-transformers).
+For transformers the model stays non-generative (checked with transformers 5.26.0 and in the source of 5.24.0; `can_generate()` is False, it has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`); how transformers treats the method is in [Design notes](internals.md#modelgenerate-and-transformers).
 
 A sampler with a prompt, the same sampler in its step form under the generic loop ([below](#the-step-form-protocol)), the preset's default sampler, and `model.generate`, on a small MDLM model with random weights:
 

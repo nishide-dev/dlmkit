@@ -191,7 +191,7 @@ Planned directions:
 
 ## Supported versions
 
-Python 3.11+, torch 2.7+ and transformers 5.18.0+. The extras' lower bounds
+Python 3.11+, torch 2.7+ and transformers 5.24.0+. The extras' lower bounds
 and what CI checks are in [Supported versions](docs/index.md#supported-versions).
 
 ## Development

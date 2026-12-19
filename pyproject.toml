@@ -22,13 +22,17 @@ dependencies = [
     # T5) with torch 2.5, and with torch 2.6 on a machine without an
     # accelerator; 2.7 is the lowest release known to work with them.
     "torch>=2.7",
-    # The lowest 5.x release with everything the design relies on: models
-    # built on the meta device by from_pretrained, `key_mapping` for reading
-    # published checkpoints under other parameter names, and `config.is_causal`
-    # read by the attention masks (bidirectional attention in the stock
-    # architectures).
-    "transformers>=5.18.0",
-    # The lower bounds that transformers 5.18.0 itself declares.
+    # Models built on the meta device by from_pretrained, `key_mapping` for
+    # reading published checkpoints under other parameter names and
+    # `config.is_causal` read by the attention masks (bidirectional attention
+    # in the stock architectures) are in 5.18.0. 5.24.0 is the first release
+    # whose chat templates mark only the assistant's turns in
+    # `return_assistant_tokens_mask` (earlier ones mark everything up to the
+    # end when a marked span ends in text no token covers, such as a space),
+    # and whose
+    # backbones take their cache as `cache`, the keyword the ports pass.
+    "transformers>=5.24.0",
+    # The lower bounds that transformers 5.24.0 itself declares.
     "safetensors>=0.8.0",
     "huggingface-hub>=1.31.0",
 ]
@@ -37,7 +41,7 @@ dependencies = [
 # extra in the error when one is missing).
 [project.optional-dependencies]
 # transformers needs it for Trainer and for loading with device_map.
-# transformers 5.18.0 declares 1.1.0, but its Trainer calls
+# transformers 5.24.0 declares 1.1.0, but its Trainer calls
 # `unwrap_model(keep_torch_compile=...)`, which 1.3.0 is the first to take.
 accelerate = ["accelerate>=1.3.0"]
 lightning = ["lightning>=2.5"]
