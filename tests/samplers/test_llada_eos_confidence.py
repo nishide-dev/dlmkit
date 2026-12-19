@@ -7,6 +7,7 @@ the option sets the logits of the given tokens to ``-inf`` in the softmax
 that gives the confidence, after the candidates are chosen.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -42,7 +43,9 @@ X = torch.tensor([[MASK, MASK]])
 BEYOND = torch.zeros(1, 2, dtype=torch.bool)
 
 
-def _step(logits: torch.Tensor, count: int, ids: tuple[int, ...] | None) -> list[int]:
+def _step(
+    logits: torch.Tensor, count: int, ids: int | Sequence[int] | None
+) -> list[int]:
     out = llada_step(
         logits, X, torch.tensor([count]), BEYOND, MASK, confidence_eos_token_id=ids
     )
@@ -84,7 +87,7 @@ def test_without_ids_the_step_is_unchanged() -> None:
             )
         ]
         states = [g.get_state()]
-        for ids in (None, ()):
+        for ids in (None,):
             g = torch.Generator().manual_seed(1)
             outputs.append(
                 llada_step(
@@ -181,3 +184,14 @@ def test_the_option_round_trips_through_the_registry(ids: int | list[int]) -> No
 def test_an_invalid_id_is_rejected(ids: object, error: type[Exception]) -> None:
     with pytest.raises(error, match="confidence_eos_token_id"):
         LLaDASampler(confidence_eos_token_id=ids)  # ty: ignore[invalid-argument-type]
+
+
+def test_the_step_takes_one_id_or_a_sequence_and_refuses_an_empty_one() -> None:
+    # The same contract as the sampler (transformers' eos_token_id form).
+    logits = _logits([_row(EOT, 0.9, 0.0), _row(0, 0.3, 0.0)])
+    assert _step(logits, 1, EOT) == _step(logits, 1, (EOT,)) == [MASK, 0]
+    assert _step(logits, 1, [EOT]) == [MASK, 0]
+    with pytest.raises(ValueError, match="confidence_eos_token_id"):
+        _step(logits, 1, ())
+    with pytest.raises(TypeError, match="confidence_eos_token_id"):
+        _step(logits, 1, (1.5,))  # ty: ignore[invalid-argument-type]

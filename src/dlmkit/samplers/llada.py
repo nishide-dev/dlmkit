@@ -126,11 +126,6 @@ def _llada_logits(logits: Tensor, cfg_scale: float) -> Tensor:
     return guided_logits(conditional, unconditional, cfg_scale)
 
 
-def _confidence_ids(sampler: "LLaDASampler") -> tuple[int, ...] | None:
-    ids = sampler.confidence_eos_token_id
-    return None if ids is None else eos_ids(ids, "confidence_eos_token_id")
-
-
 @register("llada")
 class LLaDASampler(Sampler):
     """LLaDA's generation (Nie et al., 2025), as its published routine
@@ -164,8 +159,11 @@ class LLaDASampler(Sampler):
     With ``confidence_eos_token_id``, the low-confidence ranking takes the
     softmax with the logits of those tokens set to ``-inf``, after the
     candidates are chosen: a position whose candidate is one of them gets
-    confidence 0 and is revealed last, and the other confidences are taken
-    without those tokens (:func:`~dlmkit.functional.remasking.llada_step`).
+    confidence 0, after every position of positive confidence (a tie with
+    another confidence of exactly 0 is broken as any tie), and the other
+    confidences are taken without those tokens
+    (:func:`~dlmkit.functional.remasking.llada_step`). The ids must leave at
+    least one token of the vocabulary.
     LLaDA sets the confidence of EOS to zero this way when sampling LLaDA 8B
     Instruct (Nie et al., 2025, arXiv:2502.09992, Appendix B.4). The
     routine's option ``confidence_eos_eot_inf`` corresponds to
@@ -304,7 +302,7 @@ class LLaDASampler(Sampler):
                     temperature=self.temperature,
                     remasking=self.remasking,
                     generator=generator,
-                    confidence_eos_token_id=_confidence_ids(self),
+                    confidence_eos_token_id=self.confidence_eos_token_id,
                 )
         return SamplerOutput(
             tokens=x,
@@ -461,7 +459,7 @@ class LLaDAScheduler(BoundScheduler):
             temperature=self.settings.temperature,
             remasking=self.settings.remasking,
             generator=generator,
-            confidence_eos_token_id=_confidence_ids(self.settings),
+            confidence_eos_token_id=self.settings.confidence_eos_token_id,
         )
         return step_output(x, return_dict)
 
