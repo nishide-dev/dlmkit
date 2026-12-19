@@ -640,3 +640,41 @@ The registered run was invoked once (one invocation record). Every chunk record 
 - The judgement's summary: "The likelihood bound of the published Duo checkpoint on OpenWebText, against Table 1 of arXiv:2506.10892v3: consistent."
 
 What this shows: under the registered rule, `P` falls within the registered band around the published 25.2 (`|d|` of 0.153% against `c` = 1.238%), in bfloat16 and adjusted to float32. It is not proof that the true difference is within those errors, whose sizes are estimates. It does not show that the Hub file is the checkpoint behind Table 1, nor that every detail of the publisher's evaluation is reproduced: the differences listed above remain, the rows were not verified against the publisher's, and the publisher's evaluation was not run on the split. One run, with one seed, on one GPU type.
+
+## Unconditional generation of Duo with 128 steps
+
+Status: **draft, not registered.** The rule below is a proposal: its constants are marked provisional in `experiments/duo_gen_ppl/config.json`, and the pilot refuses to start until the maintainers approve them and the mark is removed. No pilot has been run and no registered value exists. The experiment `experiments/duo_gen_ppl/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model and a tiny stand-in scorer.
+
+### Target
+
+Table 5 of Duo (Sahoo, Deschenaux, Gokaslan, Wang, Chiu and Kuleshov, "The Diffusion Duality", ICML 2025, arXiv:2506.10892v3), row Duo, column `T = 128`: generative perplexity **80.02** and entropy **5.55**, from unconditional samples of 1,024 tokens drawn by ancestral sampling and scored by GPT-2 Large. Both values are rounded to 0.01.
+
+The publisher's code (`s-sahoo/duo`, branch `ch-1` at `9604c0bbf4be87d2700f5165df973f4f987e7aca`; read, not copied) draws 800 samples (100 batches of 8; inferred from its evaluation script, not stated in the paper) with 128 ancestral steps on `linspace(1, 1e-5, 129)` and a final noise-removal call, the reverse step and the draws in float64. The network runs under bfloat16 autocast, and the log-softmax of its bfloat16 output is taken in bfloat16 before the step. Each sample is decoded with the tokenizer's extra id 50257 rendered as `[PAD]` and the clean-up of tokenization spaces, re-tokenised by GPT-2 Large and scored token-weighted up to and including the first `<|endoftext|>`; the entropy is the mean over samples of the unigram entropy of the generated ids.
+
+### What DLMKit runs
+
+- Checkpoint: `s-sahoo/duo` at `ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd`, `model.safetensors` checked by SHA-256, read by `convert_checkpoint("duo", ...)`.
+- Sampler: `InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5), sampling_dtype="float64", final_step="denoise")`, samples of 1,024 tokens in chunks of 8, each chunk from its own generator.
+- Two runs of this sampler:
+  - main: the publisher's precision path, the network under bfloat16 autocast with float32 parameters and TF32 off, its output replaced by its log-softmax rounded to bfloat16 (a forward hook in the experiment, not a change to the library);
+  - pair: float32, without autocast.
+- Scoring: the pinned GPT-2 Large of the ReMDM comparison, `eos_targets="first"`, `reduction="tokens"`, `max_length=1024`, `truncation="allow"`. Decoding: a copy of the scorer's tokenizer with `[PAD]` added as id 50257, `decode(ids, skip_special_tokens=False)`, then the clean-up of tokenization spaces; the scorer's own tokenizer reads `[PAD]` as plain text, as the publisher's does. The entropy counts the generated ids, 50257 included.
+
+### Known differences from the published protocol
+
+- The publisher uses the exponentials of the bfloat16 log-probabilities without renormalizing them (their sum differs from 1 by up to about 1.5% per position); DLMKit's plug-in parameterization renormalizes them in float32.
+- The bfloat16 kernels of the publisher's GPU and software are not reproduced, and the sample stream is DLMKit's, not the publisher's.
+- The number of samples behind the published values (800) is inferred from the publisher's script.
+
+### The proposed comparison rule
+
+- Main run 512 samples (seed `C + 100`), pair 256 samples (seed `C + 200`), with `C = 20268000`; chunk `b` of a run seeded `S` has the seed `S · 1,000,000 + b`.
+- Pilot: per run one untimed warm-up batch (seed `C + 999`) and 64 samples (seeds `C + 1000` and `C + 1001`). It predicts the standard errors and fixes the bands; the numbers of samples are fixed before it.
+- Estimates: the generative perplexity `exp(Σ a_i / Σ n_i)` with its delta-method standard error, and the mean entropy with `s / √N`, as in the ReMDM comparison.
+- Gates on the main run's relative standard error: 1.5% (Gen PPL) and 0.2% (entropy).
+- Bands: the consistent band is `max(floor, r + 2 √(s_ours² + s_pub²))`, with floors 5% (Gen PPL) and 0.5% (entropy), `r` the rounding relative to the published value, `s_ours` the pilot's relative standard error scaled to 512 samples and `s_pub` scaled to 800; the inconclusive band adds 5% and 0.5%.
+- Verdict per metric: the category of `d = value / published − 1` for the main run and for the pair (which has no gate); if they differ, the status is inconclusive. Without a finite pair value, no verdict; a failed main run fails both metrics.
+
+### What the result may and may not claim
+
+To be written with the registration. A consistent result would mean that DLMKit's chain and scoring on the Hub weights give values within the registered bands of the paper's, in both precisions; it would not show that the Hub file is the paper's checkpoint, nor reproduce the publisher's numerics or sample stream.
