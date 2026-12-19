@@ -1,0 +1,122 @@
+{
+  "checkpoint": {
+    "name": "duo",
+    "repository": "s-sahoo/duo",
+    "revision": "ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd",
+    "file": "model.safetensors",
+    "model_sha256": "c9e98629579f5dc7c7fcf15cd10c66f585fd6cfa31a9ce4ac09255bc84ec9ad3"
+  },
+  "generation": {
+    "sequence_length": 1024,
+    "batch_size": 8,
+    "batch_size_note": "fixed, not sized by the pilot: the publisher's batch size; each run's untimed warm-up batch in the pilot has this size, so running out of memory shows there first; a run whose warm-up or pilot raises is registered failed with the error class and is not run",
+    "device": "cuda"
+  },
+  "runs": {
+    "main": {
+      "row": "Duo, T = 128, ancestral, in the publisher's precision path",
+      "precision": "publisher_bf16",
+      "precision_note": "float32 parameters; the network under bfloat16 autocast; the log-softmax of its output rounded to bfloat16 and renormalized in float32 before the plug-in reweighting; the reverse step and the draws in float64 (sampling_dtype); TF32 off",
+      "sampler": {
+        "type": "interpolating_ancestral",
+        "time_grid": {
+          "type": "linear_time_grid",
+          "num_steps": 128,
+          "t_start": 1.0,
+          "t_end": 1e-05
+        },
+        "sampling_dtype": "float64",
+        "final_step": "denoise"
+      }
+    },
+    "pair": {
+      "row": "Duo, T = 128, ancestral, in float32",
+      "precision": "fp32",
+      "precision_note": "float32 parameters, no autocast, TF32 off; the reverse step and the draws in float64 (sampling_dtype)",
+      "sampler": {
+        "type": "interpolating_ancestral",
+        "time_grid": {
+          "type": "linear_time_grid",
+          "num_steps": 128,
+          "t_start": 1.0,
+          "t_end": 1e-05
+        },
+        "sampling_dtype": "float64",
+        "final_step": "denoise"
+      }
+    }
+  },
+  "scoring": {
+    "scorer": {
+      "repository": "openai-community/gpt2-large",
+      "revision": "32b71b12589c2f8d625668d2335a01cac3249519",
+      "files": {
+        "config.json": [
+          666,
+          "7fccdcfd6622055342a734c663ee0b61ff4fd697f42467595df0bf4448c8c170"
+        ],
+        "model.safetensors": [
+          3247159078,
+          "5f47f3e12f91cd33b662ce7e433b6150ad5512b5884a2cee961b50e9c3bbebce"
+        ],
+        "tokenizer.json": [
+          1355256,
+          "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+        ]
+      }
+    },
+    "eos_targets": "first",
+    "reduction": "tokens",
+    "max_length": 1024,
+    "truncation": "allow",
+    "vocab_size": 50257,
+    "generated_vocab_size": 50258,
+    "vocab_size_note": "vocab_size is the scorer's vocabulary (GPT-2's 50257 ids); the Duo checkpoint generates ids in [0, generated_vocab_size), and its extra id is rendered as special_text when decoding",
+    "special_id": 50257,
+    "special_text": "[PAD]",
+    "clean_up_tokenization_spaces": true,
+    "decoding": "a copy of the scorer's pinned tokenizer.json with special_text added as a special token (it must receive special_id), decode(ids, skip_special_tokens=False), then the clean-up of tokenization spaces (' .', ' ?', ' !', ' ,', \" ' \", \" n't\", \" 'm\", \" 's\", \" 've\", \" 're\" lose their leading space); the scorer re-tokenises the text with its own tokenizer, in which special_text is plain text"
+  },
+  "rule": {
+    "provisional": false,
+    "provisional_note": "the constants below were approved by the maintainers on 2026-12-19, before the pilot; the pilot refuses to start while this is true",
+    "num_samples": {
+      "main": 512,
+      "pair": 256
+    },
+    "pilot_samples": 64,
+    "gen_ppl": {
+      "gate": 0.015,
+      "consistent_floor": 0.05,
+      "inconclusive_margin": 0.05,
+      "rounding": 0.005
+    },
+    "entropy": {
+      "gate": 0.002,
+      "consistent_floor": 0.005,
+      "inconclusive_margin": 0.005,
+      "rounding": 0.005
+    },
+    "rounding_note": "the published values are rounded to 0.01, so the unrounded values lie within 0.005 of them",
+    "published_samples": 800,
+    "published_samples_note": "the number of samples behind the published values, inferred from the publisher's evaluation script (100 batches of 8), not stated in the paper",
+    "interval_multiplier": 2.0,
+    "tolerance": 1e-09,
+    "seed_constant": 20268000,
+    "registered_seed_offsets": {
+      "main": 100,
+      "pair": 200
+    },
+    "pilot_seed_offsets": {
+      "main": 1000,
+      "pair": 1001
+    },
+    "warmup_seed_offset": 999,
+    "chunk_seed_stride": 1000000
+  },
+  "targets": {
+    "source": "Sahoo, Deschenaux, Gokaslan, Wang, Chiu and Kuleshov, The Diffusion Duality (ICML 2025), arXiv:2506.10892v3, Table 5, row Duo, column T = 128 (Gen PPL and entropy of unconditional samples of 1,024 tokens by ancestral sampling, scored by GPT-2 Large)",
+    "gen_ppl": 80.02,
+    "entropy": 5.55
+  }
+}
