@@ -47,18 +47,23 @@ class SamplingModel(Protocol):
     ``network.state_type`` (the ELF sampler) and the training mode of the
     model's modules (restored after sampling).
 
-    The checks when sampling starts (:meth:`Sampler.check`) read two more
-    attributes, when the model has them. ``network``: when the sampler lists
-    capabilities in ``requires_network``, they must be declared as a class
-    attribute ``capabilities`` on the network's class (instance attributes
-    declare nothing), and a model without a ``network`` is refused
-    (:func:`dlmkit.protocols.check_capabilities`). ``objective``: an
-    objective that lists ``"attention_structure"`` in its
-    ``requires_network`` makes the samplers that do not build a structure
-    refuse the model (:func:`dlmkit.protocols.check_required_structure`). So
-    a stand-in model for tests needs the four members above, and a
-    ``network`` of such a class only for a sampler with
-    ``requires_network``.
+    The base check when sampling starts (:meth:`Sampler.check`) reads two
+    more attributes, when the model has them. ``network``: when the sampler
+    lists capabilities in ``requires_network``, the network must declare
+    them in ``capabilities`` on its class (a class attribute or a property;
+    an instance attribute declares nothing), and a class that overrides
+    ``forward`` after the declaring class must declare them again; a model
+    without a ``network`` is then refused
+    (:func:`dlmkit.protocols.check_capabilities`). ``objective``: one that
+    lists ``"attention_structure"`` in its ``requires_network`` makes a
+    sampler that does not build a structure refuse the model
+    (:func:`dlmkit.protocols.check_required_structure`).
+
+    These are what this interface and the base check read. A particular
+    sampler or configuration can need more (such as an objective that
+    requires a structure, or ``predict`` taking ``cache`` and
+    ``commit_until`` when a cache is used); see that sampler's
+    documentation.
     """
 
     @property
