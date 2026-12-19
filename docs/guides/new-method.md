@@ -732,6 +732,19 @@ that cannot take them is refused at assembly. See
 example `examples/set_diffusion.py` in the repository, a published method
 written outside the library as a user objective and a user sampler.
 
+### A method without a time
+
+A state always carries a time: `DiffusionState.t` is a tensor, and anything
+else raises `TypeError`. A method that draws no time (every scored position
+fully masked, as in set diffusion) passes 1 for each row by convention and
+is meant for a network that does not read the time, one whose `reads_time`
+is False (the LLaDA, Dream and Nemotron-Labs-Diffusion ports, and a DDiT
+without time conditioning). A time-conditioned network sees that fixed time,
+which makes it a model at `t = 1`, not a network without time conditioning.
+A method that needs the time ignored can refuse such a network in its own
+`check` with `IncompatibleComponentsError`. `examples/set_diffusion.py`
+follows the convention and states what it assumes about the time.
+
 ### An input besides the tokens
 
 A method conditioned on something per row (a class label, a guidance
