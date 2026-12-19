@@ -643,7 +643,7 @@ What this shows: under the registered rule, `P` falls within the registered band
 
 ## Unconditional generation of Duo with 128 steps
 
-Status: **registered rule, pilot not yet run.** The rule below, its constants included, was approved by the maintainers on 2026-12-19, before the pilot; `experiments/duo_gen_ppl/config.json` no longer marks it provisional. No pilot has been run and no registered value exists: the pilot record and the registration computed from it will be committed in `experiments/duo_gen_ppl/registered/` before any registered sample is drawn. The experiment `experiments/duo_gen_ppl/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model and a tiny stand-in scorer.
+Status: **registered; the registered run has not been executed.** The rule below, its constants included, was approved by the maintainers on 2026-12-19, before the pilot. The pilot was then run once, and its record and the registration computed from it were committed in `experiments/duo_gen_ppl/registered/` before any registered sample was drawn, alone in commit `ca17630`, with these SHA-256: `registration.json`: `aac8b0990f4c65634a652b48a4a2882a25310236b9ddc438a89a3eda47a7992a`, `pilot.json`: `2a46ae84e6fba237177642e4a90e20c5f0910b6a61d8778cab87d6dda4680afc`. A later replacement of either file would show in the repository's history and in these hashes; a test checks them. No result exists yet. The experiment `experiments/duo_gen_ppl/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model and a tiny stand-in scorer.
 
 ### Target
 
@@ -662,20 +662,57 @@ The publisher's code (`s-sahoo/duo`, branch `ch-1` at `9604c0bbf4be87d2700f5165d
 
 ### Known differences from the published protocol
 
-- The publisher uses the exponentials of the bfloat16 log-probabilities without renormalizing them (their sum differs from 1 by up to about 1.5% per position); DLMKit's plug-in parameterization renormalizes them in float32.
+- The publisher uses the exponentials of the bfloat16 log-probabilities without renormalizing them (their sum differs from 1 by up to about 1.5% per position); DLMKit's plug-in parameterization renormalizes them in float32. This is kept as a stated difference: following the publisher exactly would need a change to the library, which was not made.
 - The bfloat16 kernels of the publisher's GPU and software are not reproduced, and the sample stream is DLMKit's, not the publisher's.
 - The number of samples behind the published values (800) is inferred from the publisher's script.
-- The renormalization in float32 is kept as a stated difference: following the publisher exactly would need a change to the library, which was not made.
 
 ### The comparison rule
 
-- Main run 512 samples (seed `C + 100`), pair 256 samples (seed `C + 200`), with `C = 20268000`; chunk `b` of a run seeded `S` has the seed `S · 1,000,000 + b`.
-- Pilot: per run one untimed warm-up batch (seed `C + 999`) and 64 samples (seeds `C + 1000` and `C + 1001`). It predicts the standard errors and fixes the bands; the numbers of samples are fixed before it.
+Fixed before the pilot. The constants below are read from `experiments/duo_gen_ppl/config.json`; a test checks that this table equals the configuration.
+
+| Constant (`config.json`) | Value | Meaning |
+|---|---|---|
+| `rule.num_samples.main` | 512 | The main run's samples |
+| `rule.num_samples.pair` | 256 | The float32 pair's samples |
+| `rule.pilot_samples` | 64 | The pilot's samples per run |
+| `rule.gen_ppl.gate` | 1.5% | The largest relative standard error of the main run's Gen PPL that allows a verdict |
+| `rule.entropy.gate` | 0.2% | The same for the entropy |
+| `rule.gen_ppl.consistent_floor` | 5% | The smallest consistent band of the Gen PPL |
+| `rule.entropy.consistent_floor` | 0.5% | The smallest consistent band of the entropy |
+| `rule.gen_ppl.inconclusive_margin` | 5% | The Gen PPL's inconclusive band beyond the consistent band |
+| `rule.entropy.inconclusive_margin` | 0.5% | The entropy's inconclusive band beyond the consistent band |
+| `rule.published_samples` | 800 | The samples behind the published values (inferred) |
+| `rule.interval_multiplier` | 2 | The multiplier of the combined standard error in the consistent band |
+| `rule.seed_constant` | 20268000 | `C`, from which every seed follows |
+
+- Seeds: main `C + 100`, pair `C + 200`; chunk `b` of a run seeded `S` has the seed `S · 1,000,000 + b`.
+- Pilot: per run one untimed warm-up batch (seed `C + 999`, discarded) and 64 samples (seeds `C + 1000` main, `C + 1001` pair). It predicts the standard errors and fixes the bands; the numbers of samples were fixed before it.
 - Estimates: the generative perplexity `exp(Σ a_i / Σ n_i)` with its delta-method standard error, and the mean entropy with `s / √N`, as in the ReMDM comparison.
-- Gates on the main run's relative standard error: 1.5% (Gen PPL) and 0.2% (entropy).
-- Bands: the consistent band is `max(floor, r + 2 √(s_ours² + s_pub²))`, with floors 5% (Gen PPL) and 0.5% (entropy), `r` the rounding relative to the published value, `s_ours` the pilot's relative standard error scaled to 512 samples and `s_pub` scaled to 800; the inconclusive band adds 5% and 0.5%.
-- Verdict per metric: the category of `d = value / published − 1` for the main run and for the pair (which has no gate); if they differ, the status is inconclusive. Without a finite pair value, no verdict; a failed main run fails both metrics.
+- Bands: the consistent band is `max(floor, r + 2 √(s_ours² + s_pub²))`, with `r` the rounding (0.005) relative to the published value, `s_ours` the main run's pilot relative standard error scaled to 512 samples and `s_pub` scaled to 800; the inconclusive band adds the margin. The boundaries are inclusive, with a tolerance of `1e-9`.
+- Verdict per metric: the main run's relative standard error must meet the gate and its value be finite, or there is **no verdict**. The pair has no gate (it only tests whether the category depends on the precision) but needs a finite value, or there is no verdict. The category of `d = value / published − 1` is computed for both runs; if they differ, the status is **inconclusive**. Otherwise the status is that category: **consistent**, **inconclusive** or **not reproduced**. A main run without a valid record for every chunk, or with a record that does not match the registration, fails both metrics (**failed**). The only summary is the sentence of the ReMDM rule's `summary`.
+- What the tooling checks: `run` and `judge` refuse unless the registration and the pilot record are committed at HEAD and the working tree has no change to them or to the code; the registration equals the one recomputed from the committed pilot record and `config.json`; and the code at HEAD (`src/`, `experiments/duo_gen_ppl/` outside `registered/`, `experiments/remdm/`, `uv.lock`) has the digest the pilot recorded. The judge compares every chunk record's recorded fields with the registration and checks each chunk's tokens file against its record's SHA-256. It does not rescore the tokens, and it does not authenticate the records: the guards catch mistakes, not deliberate substitution.
+
+### Registered values
+
+Computed by `rule.build_registration` from the pilot record and `config.json`, and committed in `experiments/duo_gen_ppl/registered/registration.json`; a test checks that this table equals that file.
+
+| Field | Value |
+|---|---|
+| Main run: samples, seed, precision | 512, 20268100, `publisher_bf16` |
+| Pair: samples, seed, precision | 256, 20268200, `fp32` |
+| Main run: predicted relative standard error of the Gen PPL | 1.186% |
+| Main run: predicted relative standard error of the entropy | 0.084% |
+| Pair: predicted relative standard error of the Gen PPL | 2.050% |
+| Pair: predicted relative standard error of the entropy | 0.128% |
+| Publisher's sampling error `s_pub`, Gen PPL | 0.949% |
+| Publisher's sampling error `s_pub`, entropy | 0.067% |
+| Gen PPL bands (consistent, inconclusive) | 5.000%, 10.000% (not widened) |
+| Entropy bands (consistent, inconclusive) | 0.500%, 1.000% (not widened) |
+| Pilot: generated ids equal to 50257, main and pair | 0, 0 |
+| Pilot: truncated texts, main and pair | 10, 1 |
+
+Neither band was widened: `r + 2 √(s_ours² + s_pub²)` is below the floor for both metrics. The main run's predicted standard errors meet both gates. The pair's predicted Gen PPL standard error is above 1.5%, and the registration flags it as expected to miss that gate; the pair has no gate, so the flag does not affect its verdict.
 
 ### What the result may and may not claim
 
-To be written with the registration. A consistent result would mean that DLMKit's chain and scoring on the Hub weights give values within the registered bands of the paper's, in both precisions; it would not show that the Hub file is the paper's checkpoint, nor reproduce the publisher's numerics or sample stream.
+A consistent result would mean that DLMKit's chain and scoring on the Hub weights give values within the registered bands of the paper's, in both precisions; it would not show that the Hub file is the paper's checkpoint, nor reproduce the publisher's numerics or sample stream.
