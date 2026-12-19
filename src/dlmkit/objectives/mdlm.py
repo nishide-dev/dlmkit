@@ -77,7 +77,9 @@ class MDLMObjective(Objective):
       the sum), as Dream's published training code divides each forward
       call's sum. A batch in which no scored token is masked has a loss of
       ``0`` (the sum is ``0`` and is divided by ``1``), with a zero
-      gradient.
+      gradient. The denominator is random (it depends on the corruption),
+      so the loss is not an unbiased estimate of the per-token average of
+      the bound's integrand described above, also with ``cart_p=None``.
 
     Token weight (``cart_p``): with ``None`` (the default), every masked
     token of a sequence carries the time weight ``-alpha'(t) / (1 -
@@ -88,8 +90,9 @@ class MDLMObjective(Objective):
     p)^(|n - i| - 1)`` over the valid positions ``i`` that are not masked in
     ``x_t`` (context included, padding excluded): the time weight is not
     applied, and ``t`` only sets how many tokens are masked
-    (:func:`dlmkit.functional.masked.cart_weight`). The loss is then no
-    longer the estimate of the bound described above. Dream's SFT is
+    (:func:`dlmkit.functional.masked.cart_weight`, ``O(L^2)`` time and
+    memory per call). The loss is then no longer the estimate of the bound
+    described above, whatever the normalisation. Dream's SFT is
     ``cart_p=0.1`` with ``normalization="masked"``
     (``docs/models/llada-and-dream.md``).
 

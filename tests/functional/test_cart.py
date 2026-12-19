@@ -12,7 +12,7 @@ import math
 import pytest
 import torch
 
-from dlmkit.functional.masked import cart_weight
+from dlmkit.functional.masked import cart_weight, masked_nll
 
 
 def test_the_weight_matches_a_hand_computation() -> None:
@@ -92,3 +92,55 @@ def test_the_weight_is_linear_in_the_clean_tokens() -> None:
 def test_p_outside_the_range_is_rejected(p: float) -> None:
     with pytest.raises(ValueError, match="p"):
         cart_weight(torch.ones(1, 3, dtype=torch.bool), p)
+
+
+def test_the_weight_stays_float32_under_autocast() -> None:
+    # An enclosing bfloat16 autocast must not lower the product's precision.
+    clean = torch.tensor([[True, False, True, False, False]])
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        weight = cart_weight(clean, 0.1)
+    assert weight.dtype == torch.float32
+    assert torch.equal(weight, cart_weight(clean, 0.1))
+
+
+def test_the_kernel_is_the_float64_formula_rounded_once() -> None:
+    length, p = 64, 0.1
+    clean = torch.zeros(length, length, dtype=torch.bool)
+    clean[range(length), range(length)] = True  # row i: only i is clean
+    kernel = cart_weight(clean, p)
+    expected = torch.tensor(
+        [
+            [
+                0.0 if i == n else 0.5 * p * (1 - p) ** (abs(i - n) - 1)
+                for n in range(length)
+            ]
+            for i in range(length)
+        ],
+        dtype=torch.float64,
+    ).float()
+    assert torch.equal(kernel, expected)
+
+
+def test_zero_weights_and_excluded_positions_keep_an_infinite_nll_out() -> None:
+    # A masked position whose weight is 0 (no clean token) or that is not
+    # valid contributes nothing, even when its NLL is infinite: the sum and
+    # its gradient stay finite, as for the unweighted sum at excluded
+    # positions.
+    x0 = torch.tensor([[1, 2, 3]])
+    xt = torch.full_like(x0, 7)
+    log_probs = torch.full((1, 3, 8), -2.0)
+    log_probs[0, 0, 1] = -torch.inf  # weight 0 below
+    log_probs[0, 2, 3] = -torch.inf  # padding below
+    log_probs.requires_grad_()
+    attention = torch.tensor([[True, True, False]])
+    weight = torch.tensor([[0.0, 0.5, 0.5]])
+
+    total = masked_nll(log_probs, x0, xt, 7, attention, weight=weight)
+    total.sum().backward()
+
+    assert torch.equal(total, torch.tensor([1.0]))
+    assert log_probs.grad is not None
+    assert not bool(log_probs.grad.isnan().any())
+    expected = torch.zeros(1, 3, 8)
+    expected[0, 1, 2] = -0.5
+    assert torch.equal(log_probs.grad, expected)

@@ -229,20 +229,25 @@ def masked_nll(
         attention_mask: ``[B, L]`` bool; positions where it is False are ignored.
         weight: ``[B, L]`` weight of each position, multiplied into its
             negative log-likelihood before the sum (such as
-            :func:`cart_weight`); ``None`` sums them unweighted.
+            :func:`cart_weight`); a position of weight 0 contributes 0, even
+            with an infinite NLL. ``None`` sums them unweighted.
 
     Returns:
         ``-sum log p(x0)`` (times ``weight``) over masked, valid positions,
         ``[B]``. Zero for a sequence with no such position.
     """
     nll = -log_probs.gather(-1, x0.unsqueeze(-1)).squeeze(-1)
-    if weight is not None:
-        nll = nll * weight
     counted = xt == mask_token_id
     if attention_mask is not None:
         counted = counted & attention_mask
-    # where (not multiplication) keeps inf at ignored positions out of the sum.
-    return torch.where(counted, nll, 0.0).sum(dim=-1)
+    if weight is None:
+        # where (not multiplication) keeps inf at ignored positions out of the sum.
+        return torch.where(counted, nll, 0.0).sum(dim=-1)
+    # Positions are selected before the weight is applied, and positions of
+    # weight 0 are left out, so that an infinite NLL there gives neither a
+    # NaN (0 * inf) in the sum nor in its gradient.
+    counted = counted & (weight != 0)
+    return (torch.where(counted, nll, 0.0) * weight).sum(dim=-1)
 
 
 def cart_weight(clean: Tensor, p: float) -> Tensor:
@@ -260,7 +265,12 @@ def cart_weight(clean: Tensor, p: float) -> Tensor:
     positions in place of the time weight.
 
     The weights by distance form an ``[L, L]`` matrix, computed in float64
-    and rounded to float32; the sum over ``i`` is a float32 product with it.
+    and rounded once to float32; the sum over ``i`` is a float32 product with
+    it, with autocast disabled (an enclosing lower-precision autocast does not
+    apply). Each call builds the matrix once: ``O(L^2)`` memory (a few
+    float64 ``[L, L]`` temporaries and the float32 matrix, about 32 MB per
+    float64 matrix at ``L = 2048``, the length of Dream's SFT example, and
+    four times that at ``L = 4096``) and ``O(B L^2)`` time for the product.
 
     Args:
         clean: ``[B, L]`` bool, True at the clean positions that count as
@@ -276,12 +286,14 @@ def cart_weight(clean: Tensor, p: float) -> Tensor:
     """
     if not 0 < p <= 1:
         raise ValueError(f"p must be in (0, 1], got {p!r}")
-    positions = torch.arange(clean.shape[-1], device=clean.device)
+    # Distances are integers, exact in float64.
+    positions = torch.arange(clean.shape[-1], dtype=torch.float64, device=clean.device)
     distance = (positions[:, None] - positions[None, :]).abs()
     # The clamp keeps the unused diagonal finite (0^-1 at p = 1).
-    by_distance = 0.5 * p * (1 - p) ** (distance - 1).clamp(min=0).double()
+    by_distance = 0.5 * p * (1 - p) ** (distance - 1).clamp(min=0)
     kernel = torch.where(distance > 0, by_distance, 0.0).float()
-    return clean.float() @ kernel
+    with torch.autocast(device_type=clean.device.type, enabled=False):
+        return clean.float() @ kernel
 
 
 def unmask_probability(alpha_s: Tensor, alpha_t: Tensor) -> Tensor:

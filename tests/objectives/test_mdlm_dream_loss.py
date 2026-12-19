@@ -226,3 +226,14 @@ def test_cart_p_must_be_a_number() -> None:
     with pytest.raises(TypeError, match="cart_p"):
         # A string on purpose.
         MDLMObjective(cart_p="0.1")  # ty: ignore[invalid-argument-type]
+
+
+def test_an_infinite_nll_where_the_cart_weight_is_zero_stays_out() -> None:
+    # Row 2 has no clean token, so its weights are 0; an infinite NLL there
+    # contributes nothing.
+    nll = NLL.clone()
+    nll[2] = torch.inf
+    model = _FixedModel(_FixedMasking(MASKED.bool()), X0, nll)
+    objective = MDLMObjective(_Times(TIMES), normalization="masked", cart_p=P)
+    loss = objective(model, X0, ATTENTION.bool(), target_mask=TARGETS.bool()).loss
+    torch.testing.assert_close(loss, torch.tensor(CART_SUM / NUM_MASKED))
