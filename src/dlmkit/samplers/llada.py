@@ -15,12 +15,14 @@ attended to and not generated, as the routine treats a left-padded batch of
 prompts.
 """
 
+from collections.abc import Sequence
 from typing import Literal, cast
 
 import torch
 from torch import Tensor
 
 from dlmkit._validation import positive_int
+from dlmkit.functional._stopping import eos_ids
 from dlmkit.functional.remasking import (
     guided_logits,
     llada_step,
@@ -124,6 +126,11 @@ def _llada_logits(logits: Tensor, cfg_scale: float) -> Tensor:
     return guided_logits(conditional, unconditional, cfg_scale)
 
 
+def _confidence_ids(sampler: "LLaDASampler") -> tuple[int, ...] | None:
+    ids = sampler.confidence_eos_token_id
+    return None if ids is None else eos_ids(ids, "confidence_eos_token_id")
+
+
 @register("llada")
 class LLaDASampler(Sampler):
     """LLaDA's generation (Nie et al., 2025), as its published routine
@@ -154,9 +161,21 @@ class LLaDASampler(Sampler):
     positions to generate in every sequence (a left-padded batch of prompts
     does).
 
-    The routine's options that change the logits of particular tokens
-    (``logits_eos_inf``, ``confidence_eos_eot_inf``, the end-of-thinking
-    boost) are not reproduced.
+    With ``confidence_eos_token_id``, the low-confidence ranking takes the
+    softmax with the logits of those tokens set to ``-inf``, after the
+    candidates are chosen: a position whose candidate is one of them gets
+    confidence 0 and is revealed last, and the other confidences are taken
+    without those tokens (:func:`~dlmkit.functional.remasking.llada_step`).
+    LLaDA sets the confidence of EOS to zero this way when sampling LLaDA 8B
+    Instruct (Nie et al., 2025, arXiv:2502.09992, Appendix B.4). The
+    routine's option ``confidence_eos_eot_inf`` corresponds to
+    ``confidence_eos_token_id=[126081, 126348]`` (EOS and EoT) at
+    temperature 0 and to ``[126348]`` (EoT only) at a positive temperature,
+    where the routine sets EOS's logit in the noisy copy used only for the
+    candidates (``docs/models/llada-and-dream.md``).
+
+    The routine's other options that change the logits of particular tokens
+    (``logits_eos_inf``, the end-of-thinking boost) are not reproduced.
 
     Mask tokens can remain in the output, as in the routine: a position
     whose chosen token is the mask token stays masked. The output's
@@ -181,6 +200,10 @@ class LLaDASampler(Sampler):
             unconditional ``u`` logits. Not interchangeable with
             ``ELFSampler``'s ``guidance_scale``, a learned input of ELF's
             network.
+        confidence_eos_token_id: A token id, or ids, whose confidence is set
+            to zero (see above); ``None`` (the default) for none, the
+            routine's default. Left out of the configuration when it is
+            ``None``.
 
     Raises:
         TypeError, ValueError: For an option out of range; when sampling
@@ -192,6 +215,7 @@ class LLaDASampler(Sampler):
     supports_prompt = True
     supports_padding = True
     fixed_by_position = True
+    _config_omitted_defaults = ("confidence_eos_token_id",)
 
     def __init__(
         self,
@@ -201,6 +225,7 @@ class LLaDASampler(Sampler):
         temperature: float = 0.0,
         remasking: Literal["low_confidence", "random"] = "low_confidence",
         cfg_scale: float = 0.0,
+        confidence_eos_token_id: int | Sequence[int] | None = None,
     ) -> None:
         self.num_steps = positive_int("num_steps", num_steps)
         self.block_length = (
@@ -213,6 +238,12 @@ class LLaDASampler(Sampler):
             )
         self.remasking: Literal["low_confidence", "random"] = remasking
         self.cfg_scale = nonnegative("cfg_scale", cfg_scale)
+        self.confidence_eos_token_id: int | list[int] | None = None
+        if confidence_eos_token_id is not None:
+            ids = eos_ids(confidence_eos_token_id, "confidence_eos_token_id")
+            self.confidence_eos_token_id = (
+                list(ids) if isinstance(confidence_eos_token_id, Sequence) else ids[0]
+            )
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
         """The base checks, then LLaDA's layout: the same number of positions
@@ -273,6 +304,7 @@ class LLaDASampler(Sampler):
                     temperature=self.temperature,
                     remasking=self.remasking,
                     generator=generator,
+                    confidence_eos_token_id=_confidence_ids(self),
                 )
         return SamplerOutput(
             tokens=x,
@@ -429,6 +461,7 @@ class LLaDAScheduler(BoundScheduler):
             temperature=self.settings.temperature,
             remasking=self.settings.remasking,
             generator=generator,
+            confidence_eos_token_id=_confidence_ids(self.settings),
         )
         return step_output(x, return_dict)
 

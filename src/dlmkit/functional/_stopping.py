@@ -8,10 +8,10 @@ import torch
 from torch import Tensor
 
 
-def eos_ids(eos_token_id: object) -> tuple[int, ...]:
+def eos_ids(eos_token_id: object, name: str = "eos_token_id") -> tuple[int, ...]:
     """``eos_token_id`` (one id, or a sequence of ids, as transformers'
     ``generation_config.eos_token_id``) as a non-empty tuple of
-    non-negative ids.
+    non-negative ids. ``name`` is the argument's name in the error messages.
 
     Raises:
         TypeError: If it is not an integer or a sequence of integers (a
@@ -24,16 +24,16 @@ def eos_ids(eos_token_id: object) -> tuple[int, ...]:
         else [eos_token_id]
     )
     if not values:
-        raise ValueError("eos_token_id must name at least one token")
+        raise ValueError(f"{name} must name at least one token")
     ids = []
     for value in values:
         if isinstance(value, bool) or not isinstance(value, SupportsIndex):
             raise TypeError(
-                f"eos_token_id must be a token id or a sequence of them, got {value!r}"
+                f"{name} must be a token id or a sequence of them, got {value!r}"
             )
         index = operator.index(value)
         if index < 0:
-            raise ValueError(f"eos_token_id must be non-negative, got {index}")
+            raise ValueError(f"{name} must be non-negative, got {index}")
         ids.append(index)
     return tuple(ids)
 

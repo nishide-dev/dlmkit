@@ -31,6 +31,7 @@ Ye et al. (2025), "Dream 7B: Diffusion Large Language Models"; Chang et al.
 """
 
 import math
+from collections.abc import Sequence
 from typing import Literal
 
 import torch
@@ -157,6 +158,7 @@ def llada_step(
     remasking: Literal["low_confidence", "random"] = "low_confidence",
     threshold: float | None = None,
     generator: torch.Generator | None = None,
+    confidence_eos_token_id: Sequence[int] | None = None,
 ) -> Tensor:
     """One step of LLaDA's generation.
 
@@ -193,6 +195,17 @@ def llada_step(
     (a uniform draw compared with a threshold has no meaning); both are
     checked before any draw. ``None`` reveals by count alone.
 
+    End-of-sequence tokens (``confidence_eos_token_id``): with ids given,
+    the low-confidence softmax is taken with the logits of those tokens set to
+    ``-inf`` (in the logits' dtype), after the candidates are chosen. A
+    position whose candidate is one of them gets confidence 0 and ranks after
+    every other eligible position (it is still revealed, with that
+    candidate, when the count reaches it), and the other confidences are the
+    candidates' probabilities under the softmax without those tokens. LLaDA
+    sets the confidence of EOS to zero this way when sampling LLaDA 8B
+    Instruct (Nie et al., 2025, Appendix B.4). The candidates, the draws and
+    ``"random"`` remasking are unaffected.
+
     Draws: the Gumbel uniforms (temperature above 0), then the random
     confidences (``"random"``). The threshold draws nothing.
 
@@ -209,6 +222,8 @@ def llada_step(
         threshold: A finite confidence below which revealed positions after
             the first are dropped; ``None`` for none.
         generator: The random number generator.
+        confidence_eos_token_id: Token ids whose confidence is set to zero
+            (see above); ``None`` for none.
 
     Returns:
         The tokens after the step, ``[B, L]``.
@@ -231,6 +246,9 @@ def llada_step(
     else:
         # Fixed by bitwise agreement: the softmax is taken in the logits'
         # dtype (bfloat16 for the published network), whose ties decide.
+        if confidence_eos_token_id:
+            logits = logits.clone()
+            logits[..., list(confidence_eos_token_id)] = -torch.inf
         probabilities = logits.softmax(dim=-1)
         confidence = probabilities.gather(-1, candidates.unsqueeze(-1)).squeeze(-1)
     confidence = confidence.masked_fill(~eligible, -torch.inf)
