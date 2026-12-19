@@ -15,6 +15,7 @@ containers, and a published ``config.json`` is read as JSON (its ``auto_map``
 is never followed).
 """
 
+import contextlib
 import os
 import re
 from collections.abc import Callable, Mapping
@@ -31,6 +32,7 @@ from dlmkit.models._published import (
     FILE_OPTIONS,
     check_loading_info,
     published_formats,
+    resolve_revision,
 )
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModel,
@@ -287,16 +289,19 @@ def load_published_causal_lm(
 
     ``pretrained_model_name_or_path`` is what transformers' ``from_pretrained``
     takes: a Hub repository of a Nemotron-Labs-Diffusion checkpoint (such as
-    ``nvidia/Nemotron-Labs-Diffusion-8B``) or a local directory with its
-    files. As in transformers, the latest files are read unless ``revision``
-    is given; the pinned revisions of the known checkpoints are listed in
-    ``docs/models/loading.md``. The files are read with the published
-    format's renaming; the configuration is transformers' ``Ministral3Config``
-    of the network, with causal attention. The model is transformers' own, so
-    its ``generate`` (with its cache) works as for any causal language model;
-    DLMKit adds nothing to it. ``options`` go to ``from_pretrained``
-    (``dtype``, ``device_map``, ``revision``, ...); the model is returned in
-    eval mode. Every parameter receives exactly one tensor.
+    ``nvidia/Nemotron-Labs-Diffusion-8B``) or a local directory with its files.
+    As in transformers, the latest files are read unless ``revision`` is given;
+    a Hub revision is resolved to its commit once, and the configuration and the
+    weights are read at that commit. The pinned revisions of the known
+    checkpoints are listed in ``docs/models/loading.md``. Calling this function
+    chooses the conversion: the ``model_type`` and ``architectures`` of the
+    checkpoint are not checked, but its configuration and tensors are. The files
+    are read with the published format's renaming; the configuration is
+    transformers' ``Ministral3Config`` of the network, with causal attention.
+    The model is transformers' own, so its ``generate`` (with its cache) works
+    as for any causal language model; DLMKit adds nothing to it. ``options`` go
+    to ``from_pretrained`` (``dtype``, ``device_map``, ``revision``, ...); the
+    model is returned in eval mode. Every parameter receives exactly one tensor.
 
     transformers records the renaming, and its ``save_pretrained`` writes the
     published names by default; pass ``save_original_format=False`` to save
@@ -304,22 +309,21 @@ def load_published_causal_lm(
 
     Raises:
         OSError: If the files cannot be found, as in transformers.
-        ValueError: If the checkpoint is not a Nemotron-Labs-Diffusion one,
-            does not fit (missing, unexpected or misshapen tensors) or its
-            configuration is refused.
+        ValueError: If the checkpoint does not fit (missing, unexpected or
+            misshapen tensors) or its configuration is refused (a field the
+            port does not implement or does not know).
     """
     from dlmkit.models.nemotron_diffusion import published as nemotron
 
     source = os.fspath(pretrained_model_name_or_path)
+    if not os.path.exists(source):
+        # The configuration and the weights are read at one commit, as
+        # from_pretrained reads a publisher's checkpoint; a revision that
+        # cannot be resolved is passed on as given.
+        with contextlib.suppress(Exception):
+            options["revision"] = resolve_revision(source, options)
     file_options = {key: options[key] for key in FILE_OPTIONS if key in options}
     published, _ = PreTrainedConfig.get_config_dict(source, **file_options)
-    if not nemotron.FORMAT.matches(published):
-        raise ValueError(
-            f"{source} is not a Nemotron-Labs-Diffusion checkpoint (config.json has "
-            f"model_type {published.get('model_type')!r} and architectures "
-            f"{published.get('architectures')!r}); it is the one published "
-            "family read with a causal mode"
-        )
     options.setdefault("use_safetensors", True)
     config = nemotron.nemotron_diffusion_causal_lm_config(
         nemotron.nemotron_diffusion_config_from_published(published)

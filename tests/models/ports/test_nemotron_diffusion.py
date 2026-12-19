@@ -13,7 +13,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
-from transformers import Ministral3Config, Ministral3ForCausalLM
+from transformers import Ministral3Config, Ministral3ForCausalLM, PreTrainedConfig
 
 from dlmkit.models import (
     DiffusionLanguageModel,
@@ -577,6 +577,59 @@ def test_the_causal_model_reads_a_hub_repository_at_the_revision_given(
         assert torch.equal(causal(input_ids=tokens).logits, expected)
 
 
+def test_the_causal_model_reads_the_config_and_the_weights_at_one_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkpoint = PORTS[NAME]
+    folder = tmp_path / f"models--{checkpoint.repository.replace('/', '--')}"
+    _write_published(folder / "snapshots" / checkpoint.revision)
+    (folder / "refs").mkdir(parents=True)
+    (folder / "refs" / "main").write_text(checkpoint.revision)
+    revisions: list[tuple[str, Any]] = []
+    read_config = PreTrainedConfig.get_config_dict.__func__
+    read_weights = Ministral3ForCausalLM.from_pretrained.__func__
+
+    def config_dict(cls: Any, source: Any, **options: Any) -> Any:
+        revisions.append(("config", options.get("revision")))
+        return read_config(cls, source, **options)
+
+    def weights(cls: Any, source: Any, *args: Any, **options: Any) -> Any:
+        revisions.append(("weights", options.get("revision")))
+        return read_weights(cls, source, *args, **options)
+
+    monkeypatch.setattr(PreTrainedConfig, "get_config_dict", classmethod(config_dict))
+    monkeypatch.setattr(Ministral3ForCausalLM, "from_pretrained", classmethod(weights))
+    # A branch, as the caller names it: both reads receive the commit it
+    # resolves to, so the branch cannot move between them.
+    load_published_causal_lm(
+        checkpoint.repository, cache_dir=tmp_path, local_files_only=True
+    )
+    # huggingface_hub's resolved revision records the commit in ``resolved``.
+    commits = [
+        (read, getattr(revision, "resolved", None)) for read, revision in revisions
+    ]
+    assert ("config", checkpoint.revision) in commits
+    assert ("weights", checkpoint.revision) in commits
+    assert all(commit == checkpoint.revision for _, commit in commits)
+
+
+def test_the_causal_model_reads_a_compatible_checkpoint_whatever_its_metadata(
+    tmp_path: Path,
+) -> None:
+    _, reference = _write_published(tmp_path)
+    config = json.loads((tmp_path / "config.json").read_text())
+    config["model_type"] = "my_fine_tune"
+    config["architectures"] = ["MyFineTune"]
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    causal = load_published_causal_lm(tmp_path)
+    tokens = _tokens()
+    with torch.no_grad():
+        expected = reference.lm_head(
+            reference.model(input_ids=tokens, is_causal=True).last_hidden_state
+        )
+        assert torch.equal(causal(input_ids=tokens).logits, expected)
+
+
 def test_the_causal_model_takes_no_short_name_and_no_other_family(
     tmp_path: Path,
 ) -> None:
@@ -584,7 +637,8 @@ def test_the_causal_model_takes_no_short_name_and_no_other_family(
     with pytest.raises(OSError):
         load_published_causal_lm(NAME, local_files_only=True, cache_dir=tmp_path)
     port_case._write_published(tmp_path / "llada", "llada")
-    with pytest.raises(ValueError, match="Nemotron-Labs-Diffusion"):
+    # Another family's configuration is refused by the conversion.
+    with pytest.raises(ValueError, match="fields the port does not know"):
         load_published_causal_lm(tmp_path / "llada")
 
 

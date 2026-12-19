@@ -362,7 +362,7 @@ class Unresolved:
     error: Exception
 
 
-def _resolve_revision(source: str, options: Mapping[str, Any]) -> str:
+def resolve_revision(source: str, options: Mapping[str, Any]) -> str:
     """The revision of a Hub repository resolved to its commit
     (``huggingface_hub.resolve_revision``: the Hub, or the local cache when the
     Hub cannot be reached or ``local_files_only`` is set). Its errors are
@@ -457,7 +457,7 @@ def plan(
     revision: str | None = requested
     if not local:
         try:
-            revision = _resolve_revision(path, file_options)
+            revision = resolve_revision(path, file_options)
         except Exception as error:
             if preset is not None:
                 raise
