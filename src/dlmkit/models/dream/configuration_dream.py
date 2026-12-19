@@ -33,7 +33,11 @@ class DreamConfig(Qwen2Config):
       token after left padding, rather than the output of a padded query).
     - ``is_causal`` is False: transformers' attention masks are then
       bidirectional. True is refused (``ValueError``); causal attention is
-      asked for per call, through the attention structure.
+      asked for per call, through the attention structure (with
+      ``shift_logits`` off). Only the value given at construction is
+      checked: one set afterwards, by assignment or by a keyword of
+      ``from_pretrained`` or ``from_dict`` (which transformers sets after
+      construction), is not.
     """
 
     model_type = "dlmkit_dream"

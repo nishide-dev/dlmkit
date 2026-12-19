@@ -25,6 +25,7 @@ from dlmkit.models import (
     DreamModel,
     LLaDAConfig,
     LLaDAModel,
+    NemotronDiffusionConfig,
     _published,
     diffucoder_config,
     dream_config,
@@ -236,19 +237,25 @@ def test_attention_is_bidirectional(name: str) -> None:
     assert not torch.equal(before[:, 0], after[:, 0])
 
 
-def test_a_causal_dream_configuration_is_refused(tmp_path: Path) -> None:
+def test_a_causal_dream_configuration_is_refused() -> None:
     # The port is bidirectional; causal attention is asked for per call,
     # through the attention structure.
     with pytest.raises(ValueError, match=r"is_causal=True is not supported"):
         DreamConfig(is_causal=True)
-    saved = tmp_path / "causal"
-    _dream().save_pretrained(saved)
-    contents = json.loads((saved / "config.json").read_text())
-    assert contents["is_causal"] is False
-    (saved / "config.json").write_text(json.dumps({**contents, "is_causal": True}))
-    with pytest.raises(ValueError, match=r"is_causal=True is not supported"):
-        DreamConfig.from_pretrained(saved)
     assert DreamConfig(is_causal=False).is_causal is False
+
+
+@pytest.mark.parametrize("config_class", [DreamConfig, NemotronDiffusionConfig])
+def test_a_saved_configuration_loads_and_a_causal_one_is_refused(
+    config_class: type[DreamConfig] | type[NemotronDiffusionConfig], tmp_path: Path
+) -> None:
+    config_class().save_pretrained(tmp_path)
+    contents = json.loads((tmp_path / "config.json").read_text())
+    assert contents["is_causal"] is False
+    assert config_class.from_pretrained(tmp_path).is_causal is False
+    (tmp_path / "config.json").write_text(json.dumps({**contents, "is_causal": True}))
+    with pytest.raises(ValueError, match=r"is_causal=True is not supported"):
+        config_class.from_pretrained(tmp_path)
 
 
 def test_the_dream_check_detects_causal_attention() -> None:

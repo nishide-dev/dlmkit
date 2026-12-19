@@ -44,7 +44,10 @@ class NemotronDiffusionConfig(Ministral3Config):
       ``Ministral3ForCausalLM``
       (:func:`dlmkit.models.load_published_causal_lm`). True is refused
       (``ValueError``); causal attention is asked for per call, through the
-      attention structure.
+      attention structure. Only the value given at construction is checked:
+      one set afterwards, by assignment or by a keyword of
+      ``from_pretrained`` or ``from_dict`` (which transformers sets after
+      construction), is not.
 
     ``pad_token_id`` defaults to None, as in the published configuration:
     ``Ministral3Config``'s default (11, the end-of-turn token) would make the
