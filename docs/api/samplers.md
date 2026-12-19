@@ -2,6 +2,8 @@
 
 ::: dlmkit.samplers.Sampler
 
+::: dlmkit.samplers.SamplingModel
+
 ::: dlmkit.samplers.SamplerOutput
 
 ::: dlmkit.samplers.default_sampler
