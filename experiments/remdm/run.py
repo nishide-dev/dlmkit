@@ -560,9 +560,9 @@ def pilot_runs(
                 clock,
             )
         except Exception as error:
-            # Only the error class goes into the record, which is committed;
-            # the message and traceback (which may hold local paths) are
-            # kept apart, in the git-ignored outputs.
+            # Only the error class goes into the record, which is kept with
+            # the results; the message and traceback (which may hold local
+            # paths) are kept apart, in the git-ignored outputs.
             runs[run] = {
                 "status": rule.FAILED,
                 "error": type(error).__name__,

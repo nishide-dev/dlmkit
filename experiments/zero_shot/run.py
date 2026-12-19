@@ -511,9 +511,9 @@ def pilot_datasets(
                     }
                 )
         except Exception as error:
-            # Only the error class goes into the record, which is committed;
-            # the message and traceback (which may hold local paths) are
-            # returned apart, for the git-ignored outputs.
+            # Only the error class goes into the record, which is kept with
+            # the results; the message and traceback (which may hold local
+            # paths) are returned apart, for the git-ignored outputs.
             datasets[name] = {
                 "status": rule.FAILED,
                 "error": type(error).__name__,

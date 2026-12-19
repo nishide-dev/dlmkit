@@ -1,0 +1,26 @@
+{
+ "source_commit": "6b5c371466f125a1dbd683f94b1f130e7078fc2e",
+ "description": "The records moved out of the repository: each file's path relative to this comparison's directory, its SHA-256 and its size in bytes, as committed at source_commit. The files are kept in the maintainers' records outside the repository.",
+ "files": [
+  {
+   "path": "results/reference/blocks.json",
+   "sha256": "97b0ed6259a820f81e01d577b0ff0aed36bb6ca4d5d91fdedee91f1d6b5122db",
+   "size": 46165
+  },
+  {
+   "path": "results/reference/reference.json",
+   "sha256": "c1f2a6c3dcc75e0152660a0dc870725159e4b7ca9c8e1d283efb4e255ed4ea14",
+   "size": 1466
+  },
+  {
+   "path": "results/samples/mdlm.json",
+   "sha256": "df6cd460672b03d3ba8bd91c2cf54839430277ee7b862f5b8fa4e82c2a420b8c",
+   "size": 69173
+  },
+  {
+   "path": "results/samples/remdm.json",
+   "sha256": "ac8ccd7a16df0063634931ba92de15004a09e1065be51c1fe0e33ce608151007",
+   "size": 69174
+  }
+ ]
+}
