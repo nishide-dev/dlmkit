@@ -17,6 +17,8 @@ def ministral3_causal_lm(network: PreTrainedModel) -> Ministral3ForCausalLM:
         "use_cache",
     ):
         del fields[key]
+    parameter = next(network.parameters())
     causal = Ministral3ForCausalLM(Ministral3Config(**fields))
+    causal = causal.to(device=parameter.device, dtype=parameter.dtype)
     causal.load_state_dict(network.state_dict(), strict=True)
     return causal.eval()
