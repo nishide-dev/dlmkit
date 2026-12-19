@@ -549,7 +549,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         anything else, and it is not saved by ``save_pretrained``. One INFO
         line is logged (logger ``"dlmkit.models"``) when the files are not
         verified or the method is the format's default. Without ``revision``
-        the latest files are read, as transformers does.
+        the latest files are read, as transformers does; the known
+        repositories, their pinned revisions and whether they are
+        output-validated are listed in ``docs/models/loading.md``.
 
         transformers builds the nested models with their ``__init__``, not
         their ``from_pretrained``, and loading resets ``requires_grad``; both

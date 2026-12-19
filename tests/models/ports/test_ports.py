@@ -26,11 +26,9 @@ from dlmkit.models import (
     LLaDAConfig,
     LLaDAModel,
     NemotronDiffusionConfig,
-    _published,
     diffucoder_config,
     dream_config,
     llada_config,
-    load_published,
 )
 from dlmkit.models.dream.published import dream_config_from_published
 from dlmkit.models.llada.published import (
@@ -792,56 +790,6 @@ def test_the_real_weight_tests_fail_for_a_missing_model_once_configured(
     (tmp_path / "llada-8b-instruct").mkdir()
     (tmp_path / "llada-8b-instruct" / "config.json").write_text("{}")
     assert _weights("llada-8b-instruct") == tmp_path / "llada-8b-instruct"
-
-
-def test_without_weights_the_checked_revision_is_downloaded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    class Stop(Exception):
-        pass
-
-    def get_config_dict(source: str, **options: Any) -> Any:
-        calls.append((source, options))
-        raise Stop
-
-    monkeypatch.setattr(PreTrainedConfig, "get_config_dict", get_config_dict)
-    # No network: the revision is passed on as requested.
-    monkeypatch.setattr(
-        _published, "_resolve_revision", lambda source, options: options.get("revision")
-    )
-    monkeypatch.setattr(_published, "_is_adapter", lambda source, options: False)
-    for name, spec in PORTS.items():
-        with pytest.raises(Stop):
-            load_published(name, token="x")
-        assert calls[-1] == (spec.repository, {"revision": spec.revision, "token": "x"})
-    with pytest.raises(Stop):
-        load_published("dream-v0-instruct-7b", revision="main")
-    assert calls[-1][1] == {"revision": "main"}
-
-
-def test_load_published_takes_names_only(tmp_path: Path) -> None:
-    for call in (
-        lambda: load_published("llada-8b-instruct", tmp_path),
-        lambda: load_published("llada-8b-instruct", weights=tmp_path),
-        lambda: load_published("llada-8b-instruct", encoder=tmp_path),
-    ):
-        with pytest.raises(TypeError, match=r"from_pretrained\(path, preset="):
-            call()
-    with pytest.raises(KeyError, match="llada-8b-base"):
-        load_published("nothing")
-    for name in (
-        "mdlm-owt",
-        "sedd-small",
-        "sedd-noeos-owt",
-        "elf-b",
-        "udlm-lm1b",
-        "duo",
-        "duo-distilled",
-    ):
-        with pytest.raises(ValueError, match="convert_checkpoint"):
-            load_published(name)
 
 
 # --- published models that share a port's network ---------------------------

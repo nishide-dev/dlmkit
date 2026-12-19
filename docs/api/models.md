@@ -8,4 +8,4 @@
 
 ::: dlmkit.models.mdlm_config
 
-::: dlmkit.models.load_published
+::: dlmkit.models.load_published_causal_lm

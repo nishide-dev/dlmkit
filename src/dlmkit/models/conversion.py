@@ -1,9 +1,10 @@
 """Reading weights saved under other names: the published checkpoints of
-MDLM, SEDD and ELF, which are not in transformers' layout
-(:func:`convert_checkpoint`), and the known published checkpoints of the
-ported families by name (:func:`load_published`, :func:`load_published_causal_lm`;
-any publisher's checkpoint of these families is read with
-``DiffusionLanguageModel.from_pretrained``).
+MDLM, SEDD, ELF, UDLM and Duo, which are not in transformers' layout
+(:func:`convert_checkpoint`), and the autoregressive mode of the
+Nemotron-Labs-Diffusion checkpoints as transformers' causal language model
+(:func:`load_published_causal_lm`). A publisher's checkpoint of the ported
+families is read with ``DiffusionLanguageModel.from_pretrained`` from its
+repository.
 
 All are converted on load into DLMKit's names, so a model saved afterwards
 with ``save_pretrained`` holds DLMKit's names and is read back with
@@ -14,6 +15,7 @@ containers, and a published ``config.json`` is read as JSON (its ``auto_map``
 is never followed).
 """
 
+import contextlib
 import os
 import re
 from collections.abc import Callable, Mapping
@@ -29,8 +31,8 @@ from transformers import Ministral3ForCausalLM, PreTrainedConfig
 from dlmkit.models._published import (
     FILE_OPTIONS,
     check_loading_info,
-    known_checkpoint,
     published_formats,
+    resolve_revision,
 )
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModel,
@@ -243,23 +245,23 @@ _CHECKPOINTS: dict[str, _Published] = {
 # presets, known repositories) lives in its model subpackage's
 # ``published.py`` and is listed in ``dlmkit.models._PUBLISHED_FORMATS``.
 
-_REMOVED_ARGUMENTS = (
-    "load_published reads a known checkpoint from the Hub at its pinned "
-    "revision and takes no local files: read a local copy with "
-    "DiffusionLanguageModel.from_pretrained(path, preset=...), and the "
-    "checkpoints that are not in transformers' layout (MDLM, SEDD, ELF, UDLM, "
-    "Duo) with convert_checkpoint(name, path)"
-)
 
-
-def _known_names() -> list[str]:
-    return [c.name for fmt in published_formats() for c in fmt.checkpoints]
+def _known_hint(name: str) -> str:
+    """For a name of a known checkpoint of a ported family, how to read it."""
+    for fmt in published_formats():
+        for checkpoint in fmt.checkpoints:
+            if checkpoint.name == name:
+                return (
+                    " (a known published checkpoint: read it with "
+                    "DiffusionLanguageModel.from_pretrained("
+                    f"{checkpoint.repository!r}, revision={checkpoint.revision!r}))"
+                )
+    return ""
 
 
 @overload
 def load_published_causal_lm(
-    name: str,
-    weights: str | os.PathLike[str] | None = None,
+    pretrained_model_name_or_path: str | os.PathLike[str],
     *,
     output_loading_info: Literal[False] = False,
     **options: Any,
@@ -268,8 +270,7 @@ def load_published_causal_lm(
 
 @overload
 def load_published_causal_lm(
-    name: str,
-    weights: str | os.PathLike[str] | None = None,
+    pretrained_model_name_or_path: str | os.PathLike[str],
     *,
     output_loading_info: Literal[True],
     **options: Any,
@@ -277,8 +278,7 @@ def load_published_causal_lm(
 
 
 def load_published_causal_lm(
-    name: str,
-    weights: str | os.PathLike[str] | None = None,
+    pretrained_model_name_or_path: str | os.PathLike[str],
     *,
     output_loading_info: bool = False,
     **options: Any,
@@ -287,40 +287,41 @@ def load_published_causal_lm(
     transformers' causal language model: the autoregressive mode of the
     Nemotron-Labs-Diffusion checkpoints, transformers' ``Ministral3ForCausalLM``.
 
-    ``name`` is one of the Nemotron-Labs-Diffusion names of
-    :func:`load_published`. The files are its repository's at the pinned
-    revision (unless ``revision`` is given), or those of ``weights`` (a local
-    directory or another Hub repository with the published layout), read with
-    the same renaming; the configuration is transformers' ``Ministral3Config``
-    of the network, with causal attention. The model is transformers' own, so
-    its ``generate`` (with its cache) works as for any causal language model;
-    DLMKit adds nothing to it. ``options`` go to ``from_pretrained``
-    (``dtype``, ``device_map``, ``revision``, ...); the model is returned in
-    eval mode. Every parameter receives exactly one tensor.
+    ``pretrained_model_name_or_path`` is what transformers' ``from_pretrained``
+    takes: a Hub repository of a Nemotron-Labs-Diffusion checkpoint (such as
+    ``nvidia/Nemotron-Labs-Diffusion-8B``) or a local directory with its files.
+    As in transformers, the latest files are read unless ``revision`` is given;
+    a Hub revision is resolved to its commit once, and the configuration and the
+    weights are read at that commit. The pinned revisions of the known
+    checkpoints are listed in ``docs/models/loading.md``. Calling this function
+    chooses the conversion: the ``model_type`` and ``architectures`` of the
+    checkpoint are not checked, but its configuration and tensors are. The files
+    are read with the published format's renaming; the configuration is
+    transformers' ``Ministral3Config`` of the network, with causal attention.
+    The model is transformers' own, so its ``generate`` (with its cache) works
+    as for any causal language model; DLMKit adds nothing to it. ``options`` go
+    to ``from_pretrained`` (``dtype``, ``device_map``, ``revision``, ...); the
+    model is returned in eval mode. Every parameter receives exactly one tensor.
 
     transformers records the renaming, and its ``save_pretrained`` writes the
     published names by default; pass ``save_original_format=False`` to save
     under ``Ministral3ForCausalLM``'s names.
 
     Raises:
-        KeyError: If ``name`` is not a checkpoint with a causal mode.
+        OSError: If the files cannot be found, as in transformers.
         ValueError: If the checkpoint does not fit (missing, unexpected or
-            misshapen tensors) or its configuration is refused.
+            misshapen tensors) or its configuration is refused (a field the
+            port does not implement or does not know).
     """
     from dlmkit.models.nemotron_diffusion import published as nemotron
 
-    causal = [c.name for c in nemotron.FORMAT.checkpoints]
-    if name not in causal:
-        raise KeyError(
-            f"{name!r} is not a checkpoint with a causal mode; known: "
-            f"{', '.join(causal)}"
-        )
-    _, checkpoint = known_checkpoint(name)
-    if weights is None:
-        source = checkpoint.repository
-        options.setdefault("revision", checkpoint.revision)
-    else:
-        source = os.fspath(weights)
+    source = os.fspath(pretrained_model_name_or_path)
+    if not os.path.exists(source):
+        # The configuration and the weights are read at one commit, as
+        # from_pretrained reads a publisher's checkpoint; a revision that
+        # cannot be resolved is passed on as given.
+        with contextlib.suppress(Exception):
+            options["revision"] = resolve_revision(source, options)
     file_options = {key: options[key] for key in FILE_OPTIONS if key in options}
     published, _ = PreTrainedConfig.get_config_dict(source, **file_options)
     options.setdefault("use_safetensors", True)
@@ -339,130 +340,8 @@ def load_published_causal_lm(
             **options,
         ),
     )
-    check_loading_info(source, name, info)
+    check_loading_info(source, nemotron.FORMAT.name, info)
     model.eval()
-    return (model, info) if output_loading_info else model
-
-
-@overload
-def load_published(
-    name: str,
-    *args: Any,
-    output_loading_info: Literal[False] = False,
-    **options: Any,
-) -> DiffusionLanguageModel: ...
-
-
-@overload
-def load_published(
-    name: str,
-    *args: Any,
-    output_loading_info: Literal[True],
-    **options: Any,
-) -> tuple[DiffusionLanguageModel, dict[str, Any]]: ...
-
-
-def load_published(
-    name: str,
-    *args: Any,
-    output_loading_info: bool = False,
-    **options: Any,
-) -> DiffusionLanguageModel | tuple[DiffusionLanguageModel, dict[str, Any]]:
-    """Read a known published checkpoint by name: its Hub repository at its
-    pinned revision, with its preset.
-
-    ``load_published(name, **options)`` is
-    ``DiffusionLanguageModel.from_pretrained(repository, revision=<pinned
-    revision>, preset=<the checkpoint's preset>, **options)``. ``revision`` in
-    ``options`` replaces the pinned one (``checkpoint_origin.verified`` is then
-    true only if the commit read is still the pinned one); ``preset`` may not
-    be given (use ``from_pretrained(repository, preset=...)`` for another
-    method). The outputs of LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5,
-    Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO,
-    Nemotron-Labs-Diffusion 8B Instruct and the four BD3-LM checkpoints at
-    their pinned revisions were compared with the publishers'
-    (``KnownCheckpoint.validated``; ``docs/validation.md``); the others are
-    known, pinned and read with the same ports, but they are not
-    output-validated (their outputs were not compared), so their
-    ``checkpoint_origin.verified`` is False. The names
-    and their repositories:
-
-    - ``"llada-8b-base"``, ``"llada-8b-instruct"``, ``"llada-1.5"``:
-      ``GSAI-ML/LLaDA-8B-Base``, ``GSAI-ML/LLaDA-8B-Instruct`` and
-      ``GSAI-ML/LLaDA-1.5`` (:class:`~dlmkit.models.LLaDAModel`,
-      :func:`~dlmkit.models.llada_config`).
-    - ``"dream-v0-base-7b"``, ``"dream-v0-instruct-7b"``:
-      ``Dream-org/Dream-v0-Base-7B`` and ``Dream-org/Dream-v0-Instruct-7B``
-      (:class:`~dlmkit.models.DreamModel`, :func:`~dlmkit.models.dream_config`).
-    - ``"diffucoder-7b-base"``, ``"diffucoder-7b-instruct"``,
-      ``"diffucoder-7b-cpgrpo"``: ``apple/DiffuCoder-7B-Base``, ``-Instruct``
-      and ``-cpGRPO`` (:class:`~dlmkit.models.DreamModel`,
-      :func:`~dlmkit.models.diffucoder_config`, whose default sampler is that
-      of DiffuCoder's routine). Their weights are licensed for non-commercial
-      research only.
-    - ``"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"``:
-      ``nvidia/Nemotron-Labs-Diffusion-{3B,8B,14B}`` (Instruct) and
-      ``nvidia/Nemotron-Labs-Diffusion-{3B,8B,14B}-Base``
-      (:class:`~dlmkit.models.NemotronDiffusionModel`, the diffusion mode's
-      bidirectional network, :func:`~dlmkit.models.nemotron_diffusion_config`;
-      :func:`load_published_causal_lm` reads the autoregressive mode).
-    - ``"bd3lm-owt-block-size4"``, ``"bd3lm-owt-block-size8"``,
-      ``"bd3lm-owt-block-size16"``, ``"bd3lm-owt-block-size1024-pretrain"``:
-      ``kuleshov-group/bd3lm-owt-block_size4``, ``_size8``, ``_size16`` and
-      ``_size1024-pretrain`` (:class:`~dlmkit.models.DDiTModel`,
-      :func:`~dlmkit.models.bd3lm_config` at the block size and time range
-      each stores).
-
-    ``options`` go to ``from_pretrained`` (``dtype``, ``device_map``,
-    ``quantization_config``, ``revision``, ``token``, ``cache_dir``,
-    ``local_files_only``, ...); without ``dtype``, transformers' default
-    ``"auto"`` reads each checkpoint in its stored precision. The model is
-    returned in eval mode, with ``checkpoint_origin`` set
-    (:class:`~dlmkit.models.CheckpointOrigin`). Read the tokenizer with the
-    transformers class that reads the publisher's files without their code
-    (``PreTrainedTokenizerFast`` for LLaDA and Nemotron-Labs-Diffusion,
-    ``Qwen2Tokenizer`` for Dream and DiffuCoder; ``AutoTokenizer`` would ask
-    to run the publishers' code). The BD3-LM checkpoints ship no tokenizer:
-    read GPT-2's (``GPT2TokenizerFast``, ``openai-community/gpt2``).
-
-    A local copy of the files is read with
-    ``DiffusionLanguageModel.from_pretrained(path, preset=...)``; the
-    checkpoints that are not in transformers' layout (MDLM, SEDD, ELF, UDLM,
-    Duo) with :func:`convert_checkpoint`.
-
-    Raises:
-        KeyError: If ``name`` is not a known checkpoint.
-        ValueError: If ``name`` is one of the checkpoints that are not in
-            transformers' layout (read with :func:`convert_checkpoint`).
-        TypeError: For a positional argument after ``name``, ``weights`` or
-            ``encoder`` (removed: see above), or ``preset``.
-    """
-    if args or "weights" in options or "encoder" in options:
-        raise TypeError(_REMOVED_ARGUMENTS)
-    if "preset" in options:
-        raise TypeError(
-            "load_published reads a known checkpoint with its own preset; for "
-            "another method, use DiffusionLanguageModel.from_pretrained("
-            "repository, preset=...)"
-        )
-    if name in _CHECKPOINTS:
-        raise ValueError(
-            f"{name} is a checkpoint that is not in transformers' layout: "
-            "read it with convert_checkpoint(name, path)"
-        )
-    try:
-        _, checkpoint = known_checkpoint(name)
-    except KeyError:
-        raise KeyError(
-            f"no known checkpoint {name!r}; known: {', '.join(_known_names())}"
-        ) from None
-    options.setdefault("revision", checkpoint.revision)
-    model, info = DiffusionLanguageModel.from_pretrained(
-        checkpoint.repository,
-        preset=checkpoint.preset,
-        output_loading_info=True,
-        **options,
-    )
     return (model, info) if output_loading_info else model
 
 
@@ -532,14 +411,9 @@ def convert_checkpoint(
             DDiT checkpoint without its rotary frequencies).
     """
     if name not in _CHECKPOINTS:
-        hint = (
-            " (a known published checkpoint: read it with load_published or "
-            "DiffusionLanguageModel.from_pretrained)"
-            if name in _known_names()
-            else ""
-        )
         raise KeyError(
-            f"no checkpoint {name!r} to convert{hint}; known: {', '.join(_CHECKPOINTS)}"
+            f"no checkpoint {name!r} to convert{_known_hint(name)}; known: "
+            f"{', '.join(_CHECKPOINTS)}"
         )
     if name != "elf-b" and (encoder is not None or encoder_options):
         given = sorted([*encoder_options, *(["encoder"] if encoder else [])])

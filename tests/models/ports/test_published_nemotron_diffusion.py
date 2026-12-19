@@ -138,7 +138,7 @@ def _compare_port(
 
 
 def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
-    model = load_published_causal_lm(NAME, _weights(NAME), dtype=dtype).to(device)
+    model = load_published_causal_lm(_weights(NAME), dtype=dtype).to(device)
     failures = []
     try:
         with torch.no_grad():

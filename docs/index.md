@@ -119,8 +119,8 @@ assert torch.equal(out.tokens[:, :4], batch[:2, :4]) and out.nfe == 8
 
 More examples, each on the page that describes it:
 
-- [Loading weights](models/loading.md): published models by name or
-  repository, local copies, and the converted MDLM, SEDD and ELF checkpoints;
+- [Loading weights](models/loading.md): published models from their
+  repository, the known checkpoints at pinned revisions, local copies, and the converted MDLM, SEDD and ELF checkpoints;
   [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
   publishers' routines, and LoRA on 4-bit weights.
 - [Samplers](concepts/samplers.md#modelgenerate): prompts, the step form under

@@ -8,14 +8,20 @@ This page describes the entry points that read weights (DLMKit's own saved model
 import torch
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit.models import DiffusionLanguageModel, load_published
+from dlmkit.models import DiffusionLanguageModel
 
 # A publisher's repository, recognised from its config.json; the latest files.
 model = DiffusionLanguageModel.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct", dtype=torch.bfloat16
 )
-# The same checkpoint by name, at its pinned revision (output-validated).
-pinned = load_published("llada-8b-instruct", dtype=torch.bfloat16)
+# The same repository at its pinned revision (the table below): the files whose
+# outputs were compared with the publisher's.
+pinned = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct",
+    revision="08b83a6feb34df1a6011b80c3c00c7563e963b07",
+    dtype=torch.bfloat16,
+)
+assert pinned.checkpoint_origin.verified
 tokenizer = PreTrainedTokenizerFast.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct", revision=pinned.checkpoint_origin.commit
 )
@@ -23,15 +29,38 @@ messages = [{"role": "user", "content": "What is the capital of France?"}]
 prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 ```
 
-There are three entry points for weights:
+There are two entry points for weights, and a third for one causal mode:
 
-- `DiffusionLanguageModel.from_pretrained(source, ...)` reads DLMKit's own saved models and any publisher's checkpoint of a ported family, from the Hub or a local directory (the next subsection).
-- `load_published(name, **options)` is a table of known checkpoints at pinned revisions: it looks up the repository and the pinned revision and calls `DiffusionLanguageModel.from_pretrained(repository, revision=<pinned revision>, preset=<the checkpoint's preset>, **options)`.
+- `DiffusionLanguageModel.from_pretrained(source, ...)` reads DLMKit's own saved models and any publisher's checkpoint of a ported family, from the Hub or a local directory (the next subsection). As in transformers, a repository id is the name of the weights; no function takes a shorter name.
 - `convert_checkpoint` reads the seven published checkpoints that are not in transformers' layout ([Loading published weights that need conversion](#loading-published-weights-that-need-conversion)).
+- `load_published_causal_lm(pretrained_model_name_or_path, **options)` reads a Nemotron-Labs-Diffusion checkpoint (a Hub repository or a local directory) as transformers' `Ministral3ForCausalLM`, its autoregressive mode (["Nemotron-Labs-Diffusion (network only)"](nemotron-labs-diffusion.md)).
 
-`revision` in the `options` of `load_published` replaces the pinned one (the origin is then verified only if the commit read is still the pinned one of an output-validated checkpoint); `preset` in `options` raises `TypeError` (another method is read with `from_pretrained(repository, preset=...)`). Its names are `"llada-8b-base"`, `"llada-8b-instruct"`, `"llada-1.5"`, `"dream-v0-base-7b"`, `"dream-v0-instruct-7b"`, `"diffucoder-7b-base"`, `"diffucoder-7b-instruct"`, `"diffucoder-7b-cpgrpo"` (the repository names in lower case), the six of Nemotron-Labs-Diffusion (`"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"`, ["Nemotron-Labs-Diffusion (network only)"](nemotron-labs-diffusion.md)) and the four of BD3-LMs (`"bd3lm-owt-block-size{4,8,16,1024-pretrain}"`, ["BD3-LMs"](bd3lm.md)). The outputs of eleven of them were compared with the publishers' (`KnownCheckpoint.validated`; LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO, Nemotron-Labs-Diffusion 8B Instruct and the four BD3-LM checkpoints, `docs/validation.md`); the others are known and pinned, read with the same ports, but not output-validated.
+### Known checkpoints
 
-`load_published` takes no local files: a positional argument after the name, `weights=` or `encoder=` raises `TypeError` naming `from_pretrained(path, preset=...)` and `convert_checkpoint`, and the seven names of the checkpoints `convert_checkpoint` reads, given alone, raise `ValueError` naming `convert_checkpoint`.
+DLMKit knows the repositories below, each pinned to a full commit. Without `revision`, `from_pretrained` reads the latest files, as transformers does; pass the pinned revision to read the files listed here. When the repository is read at its pinned revision (from its root safetensors, without `subfolder` or `variant`), `checkpoint_origin.checkpoint` holds the name in the first column, and `checkpoint_origin.verified` is true when the last column says yes: the outputs of exactly these files were compared with the publisher's and met the comparison's criterion ([Validation](../validation.md)). The others are read with the same ports, but their outputs were not compared. Unless `config=` or `preset=` is given, a known repository read at any revision gets the preset of the fourth column when that revision's `config.json` is recognised as the corresponding published format (`checkpoint_origin.method` is then `"repository"`). The table is the data that `from_pretrained` reads (`PublishedFormat.checkpoints`), and a test compares the two row by row.
+
+| Name | Repository | Pinned revision | Preset | Output-validated |
+|---|---|---|---|---|
+| `llada-8b-base` | `GSAI-ML/LLaDA-8B-Base` | `0f2787f2d87eac5eed8a087d5ecd24277e6255b2` | `llada` | yes |
+| `llada-8b-instruct` | `GSAI-ML/LLaDA-8B-Instruct` | `08b83a6feb34df1a6011b80c3c00c7563e963b07` | `llada` | yes |
+| `llada-1.5` | `GSAI-ML/LLaDA-1.5` | `84346fd91ba60252d260022201ad6fc5a3468fb2` | `llada` | yes |
+| `dream-v0-base-7b` | `Dream-org/Dream-v0-Base-7B` | `6572adb5535263e4d1a337b56942ba48b6dee2a9` | `dream` | yes |
+| `dream-v0-instruct-7b` | `Dream-org/Dream-v0-Instruct-7B` | `05334cb9faaf763692dcf9d8737c642be2b2a6ae` | `dream` | yes |
+| `diffucoder-7b-base` | `apple/DiffuCoder-7B-Base` | `a2c33054cbe99b9ab7af074f09b1d13943157ff1` | `diffucoder` | no |
+| `diffucoder-7b-instruct` | `apple/DiffuCoder-7B-Instruct` | `4fdd4580064ca5d11808069ce78f88d068753c96` | `diffucoder` | no |
+| `diffucoder-7b-cpgrpo` | `apple/DiffuCoder-7B-cpGRPO` | `98bc42bfd871eeec92fd0a8439ab34f75b405204` | `diffucoder` | yes |
+| `nemotron-labs-diffusion-3b-base` | `nvidia/Nemotron-Labs-Diffusion-3B-Base` | `4bd78816ba988ca8b71b8f432b00b682572b236c` | `nemotron_diffusion` | no |
+| `nemotron-labs-diffusion-3b-instruct` | `nvidia/Nemotron-Labs-Diffusion-3B` | `0d51902da1f8869f83413ce642fab402fa5641e0` | `nemotron_diffusion` | no |
+| `nemotron-labs-diffusion-8b-base` | `nvidia/Nemotron-Labs-Diffusion-8B-Base` | `59ff0ffee284112fc6ccf37493ced41a11031434` | `nemotron_diffusion` | no |
+| `nemotron-labs-diffusion-8b-instruct` | `nvidia/Nemotron-Labs-Diffusion-8B` | `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc` | `nemotron_diffusion` | yes |
+| `nemotron-labs-diffusion-14b-base` | `nvidia/Nemotron-Labs-Diffusion-14B-Base` | `ca30a6db6274c0b01d4eb21e6f1cb28222ea0c63` | `nemotron_diffusion` | no |
+| `nemotron-labs-diffusion-14b-instruct` | `nvidia/Nemotron-Labs-Diffusion-14B` | `f8c3e2c078e193599b8882d965b1001c456ba738` | `nemotron_diffusion` | no |
+| `bd3lm-owt-block-size4` | `kuleshov-group/bd3lm-owt-block_size4` | `6c644588fb54b81052e5bb9f059408a16d6d63ec` | `bd3lm` | yes |
+| `bd3lm-owt-block-size8` | `kuleshov-group/bd3lm-owt-block_size8` | `a3a72f0c67993b60a53fd09e85374b777b409f98` | `bd3lm` | yes |
+| `bd3lm-owt-block-size16` | `kuleshov-group/bd3lm-owt-block_size16` | `70129eacd09fe73158c81e46e9f4041d1c521ef6` | `bd3lm` | yes |
+| `bd3lm-owt-block-size1024-pretrain` | `kuleshov-group/bd3lm-owt-block_size1024-pretrain` | `745abdce30b29e338dc50467422cf70a4e69cfd0` | `bd3lm` | yes |
+
+The weights of the DiffuCoder checkpoints are licensed for non-commercial research only. The BD3-LM checkpoints ship no tokenizer: read GPT-2's (`GPT2TokenizerFast`, `openai-community/gpt2`) (["BD3-LMs"](bd3lm.md)).
 
 A publisher's checkpoint is read in this order (the details are in the next subsection):
 
@@ -52,17 +81,21 @@ Tokenizers and chat templates are transformers' own, used as they are; DLMKit ad
 - The `pad_token` of the DiffuCoder Instruct and cpGRPO tokenizers is `<|dlm_pad|>` (151667), and left-padded batches are padded with it (the attention mask is passed, so the value of the padding token does not affect the output). These two tokenizers also make `<|im_end|>` a special token.
 - LLaDA-8B-Base's tokenizer has the Instruct template, but does not register `<|start_header_id|>`, `<|end_header_id|>` and `<|eot_id|>`, which the template uses, as special tokens (Base is not trained to follow instructions, so it is usually given text as it is).
 
-The three entry points side by side (the first downloads LLaDA-8B-Base, about 16 GB in bf16; the others read local files):
+The entry points side by side (the first downloads LLaDA-8B-Base, about 16 GB in bf16; the others read local files):
 
 ```python downloads
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, convert_checkpoint, load_published
+from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
 
-# A known checkpoint by name: its repository at its pinned revision, with its
-# preset. LLaDA-8B-Base's outputs at that revision were compared with the
-# publisher's, so the files read are verified.
-base = load_published("llada-8b-base", dtype=torch.bfloat16)
+# A known repository at its pinned revision, read with its preset.
+# LLaDA-8B-Base's outputs at that revision were compared with the publisher's,
+# so the files read are verified.
+base = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Base",
+    revision="0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+    dtype=torch.bfloat16,
+)
 assert base.checkpoint_origin.verified
 
 # A local copy of a publisher's files, or a fine-tune saved in a publisher's
@@ -84,7 +117,7 @@ again = DiffusionLanguageModel.from_pretrained("mdlm-owt-dlmkit")
 
 ## Reading a publisher's checkpoint with `from_pretrained`
 
-Status: implemented (since 0.1.4: the formats, their recognition, the method's precedence and the recorded origin). `load_published` reads its names through this path.
+Status: implemented (since 0.1.4: the formats, their recognition, the method's precedence and the recorded origin).
 
 ```python downloads
 import torch
@@ -136,7 +169,7 @@ For a publisher's checkpoint without `config=`, or with a configuration object, 
 | `commit` | The commit read, for a Hub repository (the resolved revision); None for a local directory |
 | `verified` | True only when `checkpoint` is set and that known checkpoint is output-validated (`KnownCheckpoint.validated`): the outputs of exactly these files were compared with the publisher's and met the comparison's criterion. It is about the files, not the method. A local directory is never verified, even a copy of a checked snapshot; `local_files_only=True` with the repository's name reads the Hub cache and can be verified. A known checkpoint that is not output-validated gets its name in `checkpoint`, its pinned revision and its preset, with `verified` false |
 | `subfolder`, `variant` | The `subfolder` and `variant` passed (`""` and None by default) |
-| `checkpoint` | The name of the known checkpoint whose files were read (the name `load_published` takes): the source is its Hub repository, the commit read is its pinned revision, and the files are the repository's root safetensors without a variant; None otherwise |
+| `checkpoint` | The name of the known checkpoint whose files were read ([Known checkpoints](#known-checkpoints)): the source is its Hub repository, the commit read is its pinned revision, and the files are the repository's root safetensors without a variant; None otherwise |
 | `method` | `"config"`, `"preset"`, `"repository"` or `"format_default"` |
 | `preset` | The preset's name; None for `"config"` and for a preset function that is none of the format's presets |
 
@@ -158,11 +191,11 @@ The formats live in the model subpackages and are listed in `dlmkit/models/__ini
 | `ignored_keys` | Optional, empty by default: the publisher's tensors that are not part of the network, by their exact names in the checkpoint (untouched by `key_mapping`); they are removed from the unexpected tensors before the strict check, and any other unexpected tensor is still refused |
 | `checkpoint_tensors`, `check_checkpoint`, `method_options` | Optional, empty and None by default. `checkpoint_tensors`: tensors of the checkpoint that are not weights, read from `model.safetensors` before loading (only those tensors; a load with a `variant`, `use_safetensors=False` or `gguf_file`, or of a checkpoint without `model.safetensors`, is then refused before anything is loaded, so that the file read is the file transformers loads). `check_checkpoint`: refuses a checkpoint whose such tensors the network does not reproduce; it runs on every load of the format, whatever chooses the method (`config=`, a preset's name or function, the repository, the default). `method_options`: turns them and the `config.json` into keyword arguments of the format's presets (by name, by repository or as the default; not a preset function of the caller's, and not when `config=` is given). With the defaults nothing is read or checked and the presets are called without extra arguments |
 
-LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format has one preset (`bd3lm`) and four checkpoints (["BD3-LMs"](bd3lm.md)). Dream and DiffuCoder are one format, because their `config.json` differ only in fields that do not concern the network: its presets are `dream` (the default) and `diffucoder`, and its five checkpoints name theirs. Nemotron-Labs-Diffusion's format has one preset and six checkpoints; its causal mode stays `load_published_causal_lm`. The tables and conversion functions inside the `published.py` modules are not public names; `PublishedFormat`, `KnownCheckpoint` and `CheckpointOrigin` are (`dlmkit.models`).
+LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format has one preset (`bd3lm`) and four checkpoints (["BD3-LMs"](bd3lm.md)). Dream and DiffuCoder are one format, because their `config.json` differ only in fields that do not concern the network: its presets are `dream` (the default) and `diffucoder`, and its five checkpoints name theirs. Nemotron-Labs-Diffusion's format has one preset and six checkpoints; its causal mode is read with `load_published_causal_lm`. The tables and conversion functions inside the `published.py` modules are not public names; `PublishedFormat`, `KnownCheckpoint` and `CheckpointOrigin` are (`dlmkit.models`).
 
 ## Loading published weights that need conversion
 
-`convert_checkpoint(name, path, *, encoder=None, **encoder_options)` reads a published checkpoint that is not in transformers' layout into the preset's model, renaming it, and returns it in eval mode on the CPU in float32 (the publishers' checkpoints of the ported families are read with `from_pretrained` and `load_published`, ["Loading"](#loading)). Its names:
+`convert_checkpoint(name, path, *, encoder=None, **encoder_options)` reads a published checkpoint that is not in transformers' layout into the preset's model, renaming it, and returns it in eval mode on the CPU in float32 (the publishers' checkpoints of the ported families are read with `from_pretrained`, ["Loading"](#loading)). Its names:
 
 - `"mdlm-owt"`: `model.safetensors`.
 - `"sedd-small"`: `pytorch_model.bin`.

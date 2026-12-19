@@ -96,17 +96,22 @@ out = model.generate(
 print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 ```
 
-A published model is read by name at a pinned revision, which downloads
-about 16 GB of weights for LLaDA-8B-Instruct in bfloat16:
+A published model is read from its Hub repository, here at the revision whose
+outputs were compared with the publisher's; this downloads about 16 GB of
+weights for LLaDA-8B-Instruct in bfloat16:
 
 ```python downloads
 import torch
 
-from dlmkit.models import load_published
+from dlmkit.models import DiffusionLanguageModel
 
 # DLMKit's port of LLaDA's network reads the published safetensors; the
 # publisher's code is not run.
-model = load_published("llada-8b-instruct", dtype=torch.bfloat16)
+model = DiffusionLanguageModel.from_pretrained(
+    "GSAI-ML/LLaDA-8B-Instruct",
+    revision="08b83a6feb34df1a6011b80c3c00c7563e963b07",
+    dtype=torch.bfloat16,
+)
 print(model.checkpoint_origin)  # the commit read, and whether it is verified
 ```
 

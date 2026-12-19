@@ -18,7 +18,6 @@ from dlmkit.models import (
     ELFRepresentationConfig,
     convert_checkpoint,
     elf_config,
-    load_published,
     mdlm_config,
     sedd_config,
 )
@@ -208,15 +207,11 @@ def test_elf_checkpoint_is_renamed_and_transposed() -> None:
         _convert_elf({"params": {}}, elf_config())
 
 
-def test_load_published_names_the_verified_checkpoints() -> None:
-    with pytest.raises(KeyError, match="llada-8b-instruct"):
-        load_published("llada")
-
-
 def test_convert_checkpoint_names_its_checkpoints(tmp_path: Path) -> None:
     with pytest.raises(KeyError, match="mdlm-owt"):
         convert_checkpoint("llada", tmp_path)
-    with pytest.raises(KeyError, match="load_published"):
+    hint = r"from_pretrained\('GSAI-ML/LLaDA-8B-Instruct', revision='[0-9a-f]{40}'\)"
+    with pytest.raises(KeyError, match=hint):
         convert_checkpoint("llada-8b-instruct", tmp_path)
     with pytest.raises(TypeError, match="takes no options"):
         convert_checkpoint("mdlm-owt", tmp_path, local_files_only=True)

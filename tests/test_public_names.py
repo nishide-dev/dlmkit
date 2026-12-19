@@ -248,7 +248,6 @@ PUBLIC = {
         "dream_config",
         "elf_config",
         "llada_config",
-        "load_published",
         "load_published_causal_lm",
         "bd3lm_config",
         "mdlm_config",
