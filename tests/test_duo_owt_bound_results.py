@@ -3,8 +3,9 @@
 The chunk records are those of every registered chunk of the main run and of
 the float32 pair, made under the committed registration and the pilot's code
 digest; the committed judgement is the one recomputed from them; and every
-figure of the result on the documentation pages is the one these records
-give. The values in the records are not recomputed (that would mean running
+figure of the result on the documentation pages, and the environment they
+state, is the one these records give (the environment is the same in every
+chunk record). The values in the records are not recomputed (that would mean running
 the network again). CPU only; no network, no git."""
 
 import hashlib
@@ -25,7 +26,7 @@ BENCHMARKS = DOCS / "concepts" / "evaluation" / "benchmarks.md"
 VALIDATION = DOCS / "validation.md"
 MODEL_PAGE = DOCS / "models" / "udlm-and-duo.md"
 RELEASE_NOTE = DOCS / "releases" / "unreleased.md"
-BENCHMARKS_SECTION = "## OpenWebText likelihood bound of Duo"
+BENCHMARKS_RESULT = "### Result of the registered run (Duo)"
 VALIDATION_SECTION = (
     "## Duo against its paper's Table 1 (the OpenWebText likelihood bound)"
 )
@@ -124,18 +125,28 @@ def _percent(value: float, *, sign: bool = False) -> str:
     return f"{value * 100:+.3f}%" if sign else f"{value * 100:.3f}%"
 
 
-def _figures(judgement: dict[str, Any]) -> dict[str, str]:
+def _figures(
+    judgement: dict[str, Any], registration: tuple[dict[str, Any], str]
+) -> dict[str, str]:
+    registered, _ = registration
     comparison = judgement["comparison"]
     precision = comparison["precision"]
+    k = registered["num_time_samples"]
+    predicted = registered["predicted"][str(k)]["relative_standard_error"]
     return {
         "status": f"**{judgement['status']}**",
         "value": f"{comparison['value']:.3f}",
         "diffusion": f"{comparison['diffusion']:.6f}",
         "standard_error": f"{comparison['standard_error']:.6f}",
         "relative_standard_error": _percent(comparison["relative_standard_error"]),
+        "published": f"{registered['target']['perplexity']:g}",
         "d": _percent(comparison["d"], sign=True),
         "band": _percent(comparison["bands"]["consistent"]),
-        "pair_rows": f"{precision['rows']:,}",
+        "gate": f"gate of {registered['bands']['gate'] * 100:g}%",
+        "predicted": f"predicted {_percent(predicted)} at `K = {k}`",
+        "main_chunks": f"{len(registered['chunks'])} chunks of the main run",
+        "pair_chunks": f"{len(registered['pair_chunks'])} pair chunks",
+        "pair_rows": f"{precision['rows']:,} rows",
         "pair_mean": f"{precision['mean']:.6f}",
         "pair_standard_error": f"{precision['standard_error']:.6f}",
         "pair_effect": _percent(precision["relative_effect"], sign=True),
@@ -146,11 +157,18 @@ def _figures(judgement: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _row(figures: dict[str, str], keys: list[str]) -> str:
+    return "| " + " | ".join(figures[key] for key in keys) + " |"
+
+
 def _section(path: Path, heading: str) -> str:
     text = path.read_text()
     assert heading in text, f"{path.name}: no {heading!r}"
-    level = heading.split(" ", 1)[0]
-    return text.split(heading, 1)[1].split(f"\n{level} ", 1)[0]
+    level = len(heading.split(" ", 1)[0])
+    body = text.split(heading, 1)[1]
+    for depth in range(2, level + 1):
+        body = body.split(f"\n{'#' * depth} ", 1)[0]
+    return body
 
 
 def _item(path: Path, start: str) -> str:
@@ -159,59 +177,115 @@ def _item(path: Path, start: str) -> str:
     return text.split(start, 1)[1].split("\n- **", 1)[0]
 
 
-PAGES = {
+def _benchmarks() -> str:
+    return _section(BENCHMARKS, BENCHMARKS_RESULT)
+
+
+def _validation() -> str:
+    return _section(VALIDATION, VALIDATION_SECTION)
+
+
+TABLE_ROWS = {
     "benchmarks": (
-        lambda: _section(BENCHMARKS, BENCHMARKS_SECTION),
+        _benchmarks,
         [
-            "status",
-            "value",
+            "rows",
             "diffusion",
             "standard_error",
+            "value",
             "relative_standard_error",
+            "published",
             "d",
             "band",
+            "status",
+        ],
+    ),
+    "validation": (
+        _validation,
+        ["value", "relative_standard_error", "published", "d", "band", "status"],
+    ),
+}
+
+PAGES = {
+    "benchmarks": (
+        _benchmarks,
+        [
+            "gate",
+            "predicted",
+            "main_chunks",
+            "pair_chunks",
             "pair_rows",
             "pair_mean",
             "pair_standard_error",
             "pair_effect",
             "adjusted",
             "d_adjusted",
-            "rows",
             "summary",
         ],
     ),
     "validation": (
-        lambda: _section(VALIDATION, VALIDATION_SECTION),
-        [
-            "status",
-            "value",
-            "relative_standard_error",
-            "d",
-            "band",
-            "pair_rows",
-            "pair_effect",
-            "adjusted",
-            "d_adjusted",
-            "summary",
-        ],
+        _validation,
+        ["pair_rows", "pair_effect", "adjusted", "d_adjusted", "summary"],
     ),
     "model page": (
         lambda: MODEL_PAGE.read_text().split("\n## ", 1)[0],
-        ["status", "value", "d", "band"],
+        ["status", "published", "value", "d", "band"],
     ),
     "release note": (
         lambda: _item(RELEASE_NOTE, RELEASE_ITEM),
-        ["status", "value", "d", "band", "pair_effect"],
+        ["status", "published", "value", "d", "band", "pair_effect"],
     ),
 }
 
 
+@pytest.mark.parametrize("page", sorted(TABLE_ROWS))
+def test_the_result_tables_hold_the_judged_row(
+    page: str, judgement: dict[str, Any], registration: tuple[dict[str, Any], str]
+) -> None:
+    read, keys = TABLE_ROWS[page]
+    row = _row(_figures(judgement, registration), keys)
+    assert row in read().splitlines(), f"{page}: no row {row!r}"
+
+
 @pytest.mark.parametrize("page", sorted(PAGES))
 def test_the_pages_state_the_judged_figures(
-    page: str, judgement: dict[str, Any]
+    page: str, judgement: dict[str, Any], registration: tuple[dict[str, Any], str]
 ) -> None:
     read, keys = PAGES[page]
     text = read()
-    figures = _figures(judgement)
+    figures = _figures(judgement, registration)
     missing = [f"{key}: {figures[key]}" for key in keys if figures[key] not in text]
     assert not missing, f"{page}: {missing}"
+
+
+def _environment(chunks: dict[str, dict[int, Any]]) -> dict[str, Any]:
+    environments = [
+        json.dumps(record["environment"], sort_keys=True)
+        for run in chunks.values()
+        for record in run.values()
+    ]
+    assert len(environments) == 232
+    assert len(set(environments)) == 1
+    return json.loads(environments[0])
+
+
+@pytest.mark.parametrize("page", ["benchmarks", "validation"])
+def test_the_pages_state_the_recorded_environment(
+    page: str, chunks: dict[str, dict[int, Any]]
+) -> None:
+    environment = _environment(chunks)
+    versions = environment["versions"]
+    text = _benchmarks() if page == "benchmarks" else _validation()
+    expected = [
+        f"one {environment['gpu']} GPU",
+        f"Python {versions['python']}",
+        f"torch {versions['torch']} (CUDA {environment['cuda']})",
+        f"transformers {versions['transformers']}",
+        f"DLMKit at {versions['dlmkit']} plus later development code",
+    ]
+    missing = [item for item in expected if item not in text]
+    assert not missing, f"{page}: {missing}"
+    if page == "benchmarks":
+        assert environment["tf32_matmul"] is False
+        assert environment["tf32_cudnn"] is False
+        assert "TF32 off" in text
