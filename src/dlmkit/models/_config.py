@@ -23,6 +23,26 @@ def refuse_tied_embeddings(name: str, kwargs: dict[str, Any]) -> None:
         )
 
 
+def refuse_causal(name: str, is_causal: object) -> None:
+    """Refuse a configuration that makes a bidirectional port causal by
+    itself: causal attention is asked for per call, through the attention
+    structure. Only the value given at construction is checked; one set
+    afterwards (by assignment, or by a keyword of ``from_pretrained`` or
+    ``from_dict``, which transformers sets after construction) is not.
+
+    Raises:
+        ValueError: If ``is_causal`` is true.
+    """
+    if is_causal:
+        raise ValueError(
+            f"is_causal=True is not supported for {name}: the network attends "
+            "bidirectionally; to attend causally, give a causal attention "
+            "structure (DiffusionState.attention_structure, or a causal "
+            "attention_mask in a direct call; for Dream, with "
+            "shift_logits=False)"
+        )
+
+
 class Widths(NamedTuple):
     """The checked sizes of a transformer network."""
 
