@@ -241,7 +241,7 @@ The judgement is committed unchanged in `experiments/zero_shot/registered/result
 
 ## LM1B
 
-Status: the convention is documented here; the experiment `experiments/lm1b/rows.py` holds its two row rules, tested on the CPU on synthetic data, not part of the package. DLMKit produces no LM1B number. A number will be produced only once a published LM1B checkpoint can be loaded (below).
+Status: the convention is documented here; the experiment `experiments/lm1b/rows.py` holds its two row rules, tested on the CPU on synthetic data, not part of the package. DLMKit has produced no LM1B number. The one LM1B checkpoint a publisher has put on the Hub, UDLM's, is the subject of a comparison that is prepared and has not been run ([LM1B likelihood bound of UDLM](#lm1b-likelihood-bound-of-udlm)).
 
 The One Billion Word benchmark (Chelba et al., arXiv:1312.3005v3) as used by small discrete-diffusion papers: the bert-base-uncased tokenizer, length 128, perplexities on the test split (MDLM, arXiv:2406.07524v2, section 5.1, p. 6).
 
@@ -257,7 +257,7 @@ The One Billion Word benchmark (Chelba et al., arXiv:1312.3005v3) as used by sma
 | Padded, one sentence per row (MDLM, Suppl. D.4, p. 31: "We pad and truncate sequences to a length of 128") | In the MDLM code (`data=lm1b`, `wrap: False`): each sentence encoded with `[CLS]` and `[SEP]`, cut to 128 and right-padded with `[PAD]` | `[CLS]`, the sentence and `[SEP]`; `[PAD]` is not scored. In the MDLM code the padding positions are noised like the others and the network sees them (it gets no attention mask) | The rows: `tokenizer(texts, max_length=128, padding="max_length", truncation=True)`. DLMKit's `MaskedLikelihoodBound` neither attends to nor scores padding and has no mode for positions that are noised, attended and not scored, so its padded value is a different quantity from the publishers' |
 | Packed ("wrapped", "sentence packing"; BD3-LMs, arXiv:2503.09573v3, Suppl. C.1, p. 24) | In the MDLM code's wrapping (`_group_texts`): `[SEP]` after every sentence, the stream cut into 126-token pieces framed by `[CLS]` and `[SEP]`, the remainder dropped per batch of a batched `datasets.map` in each process | Every position; in BD3-LMs's evaluation of its MDLM (`scripts/ppl/ppl_lm1b_mdlm.sh`), position 0 is kept clean and not scored (`algo.ignore_bos`, default `True`, not overridden) | `pack_documents(docs, 128, separator_id=102, bos_id=101, eos_id=102)` |
 
-The sentence order of LM1B was randomised (Chelba et al., p. 2), so packed rows join unrelated sentences. Numbers of the two conventions are never compared with each other. Any LM1B number DLMKit produces later uses the packed convention and is labelled with it.
+The sentence order of LM1B was randomised (Chelba et al., p. 2), so packed rows join unrelated sentences. Numbers of the two conventions are never compared with each other. Any LM1B number DLMKit produces later is labelled with its convention: the packed one, except where a comparison follows a publisher's own evaluation, as the UDLM comparison follows the padded rows of UDLM's evaluation script ([LM1B likelihood bound of UDLM](#lm1b-likelihood-bound-of-udlm)).
 
 ### Published numbers by convention
 
@@ -274,6 +274,8 @@ The sentence order of LM1B was randomised (Chelba et al., p. 2), so packed rows 
 MDLM's packed value 31.78 is BD3-LMs's retraining ("we retrain our autoregressive baseline, SEDD, and MDLM on LM1B with wrapping", Suppl. C.1); MDLM's own paper reports only the padded convention. The token budgets are counted differently: MDLM counts the expected masked tokens, half of 1M steps × 512 × 128 ("≈ 33B", Suppl. D.2), while BD3-LMs's "65B tokens" for 850K + 150K steps counts all of them (Suppl. C.3).
 
 ### Why no LM1B number is produced now
+
+These reasons concern MDLM, SEDD and the autoregressive baseline. UDLM's LM1B checkpoint is published, and its comparison is prepared ([LM1B likelihood bound of UDLM](#lm1b-likelihood-bound-of-udlm)).
 
 - No LM1B checkpoint of MDLM, SEDD or the autoregressive baseline was found among the publishers' models on the Hub (the `kuleshov-group` organisation); third-party retrainings exist, whose provenance is not the publishers'.
 - Training to the papers' length is far beyond DLMKit's validation budget (one GPU for about an hour): MDLM says its LM1B models "take 2 days to train on [8 A100s]" (p. 46). A shorter run could be compared with the papers' numbers only as a trend.
@@ -640,6 +642,62 @@ The registered run was invoked once (one invocation record). Every chunk record 
 - The judgement's summary: "The likelihood bound of the published Duo checkpoint on OpenWebText, against Table 1 of arXiv:2506.10892v3: consistent."
 
 What this shows: under the registered rule, `P` falls within the registered band around the published 25.2 (`|d|` of 0.153% against `c` = 1.238%), in bfloat16 and adjusted to float32. It is not proof that the true difference is within those errors, whose sizes are estimates. It does not show that the Hub file is the checkpoint behind Table 1, nor that every detail of the publisher's evaluation is reproduced: the differences listed above remain, the rows were not verified against the publisher's, and the publisher's evaluation was not run on the split. One run, with one seed, on one GPU type.
+
+## LM1B likelihood bound of UDLM
+
+Status: prepared, not run. No pilot and no registered run has been made, and nothing is registered. The rule below, its constants included, was approved by the maintainers on 2026-12-20, before the pilot. The experiment `experiments/udlm_lm1b_bound/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model. Its pilot, registration, registered run, records and judgement are those of the [Duo bound](#openwebtext-likelihood-bound-of-duo), run with this comparison's constants, rows and per-row values; its detailed records are to be kept outside the repository, as that comparison's are (`experiments/README.md`, "Records kept outside the repository").
+
+### Target and conditions (UDLM, LM1B)
+
+Table 1 of UDLM (Schiff et al., "Simple Guidance Mechanisms for Discrete Diffusion Models", ICLR 2025, arXiv:2412.10193v3, p. 7), row UDLM: a test perplexity of **≤31.28** on LM1B. The value is rounded to 0.01, so the unrounded value lies within 0.005 of it.
+
+The publisher's code (`kuleshov-group/udlm`, commit `edb0f8c`, Apache-2.0; read, not copied), `scripts/eval_lm1b_ppl.sh` with `data=lm1b data.wrap=False model.length=128`, evaluates the test split as the validation split: each sentence detokenized by its `lm1b_detokenizer`, encoded with `[CLS]` and `[SEP]`, cut to 128 and right-padded with `[PAD]`. Every position, `[PAD]` included, is corrupted and seen by the network, which receives no attention mask; the loss is summed over the positions of the attention mask (`[CLS]`, the sentence and `[SEP]`) and divided by their number over the split. It uses the continuous-time bound (`T = 0`) without the reconstruction term, `t` drawn antithetically over the batch on `[1e-3, 1]`, and no prior term.
+
+### What DLMKit runs (UDLM, LM1B)
+
+- Checkpoint: `kuleshov-group/udlm-lm1b` at `00dfee2a0578719ea93739884173d4393906a8fd`, `model.safetensors` checked by SHA-256, read by `convert_checkpoint("udlm-lm1b", ...)` (`udlm_config()`: `UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), 30522)`, the network conditioned on the total noise, `PlugInParameterization()`).
+- Rows: the 306,688 sentences of the LM1B test file pinned by the zero-shot suite, with its LM1B detokenizer (SEDD's rules, the same rules in the same order as UDLM's `lm1b_detokenizer`, compared by reading), encoded by the pinned `bert-base-uncased` without special tokens, and one padded row per sentence from `experiments/lm1b/rows.py` (`[CLS]`, the ids cut to 126, `[SEP]`, `[PAD]` to 128). 9,347,338 positions are scored and 481 sentences are cut. The rows are checked by count, by the number of scored positions and by SHA-256 (`f6289c36f240b8b68c4a3a2d20485d31d0071fa54d256f0d2ad3ae331a2142b9`).
+- Per-row values: `score_entropy_nelbo` keeps clean the positions it does not score, so it cannot follow the publisher's padding. `run.py` computes each row's diffusion term from the library's public pieces instead (`stratified_times`, the schedule, `score_entropy_from_log_score`, `prior_kl`, `model.predict`), with the same random draws in the same order: every position is corrupted and passed to the network without an attention mask, and only the positions that are not `[PAD]` are summed. A CPU test checks that with every position scored the result equals `score_entropy_nelbo`'s bit for bit; others check that the scored and unscored sums add up to the whole and that padding positions are changed and seen.
+- Compared quantity: with `D` the diffusion term summed over the scored positions of every row and divided by their number (the publisher's token-weighted mean), in nats per scored token, `P = exp(D / (1 − t_min))` at `t_min = 1e-3`. Each row's value is its sum times `N / T` (`N` rows and `T` scored positions), so that the mean of the values is `D` and the Duo bound's estimate and standard error apply unchanged.
+- Estimator: `K` stratified time samples per row, one replicate, batches of 32 rows, chunks of 1,024 rows (the last with the remainder), each chunk from its own generator.
+- Precision: the main run under bfloat16 autocast with float32 parameters and TF32 off; 16 chunks are run again in float32 with the same draws, and both record the SHA-256 of every network input, which must agree.
+
+### Accepted differences from the publisher's evaluation (UDLM, LM1B)
+
+| Aspect | Publisher | DLMKit |
+|---|---|---|
+| Time draws | One `t` per row, antithetic over the batch | `K` stratified draws per row; the same mean integrand |
+| Network precision | Blocks and output layer under bfloat16 autocast; time embedding in float32 | The whole network under bfloat16 autocast; its effect is measured by the float32 pair |
+| Integrand arithmetic | float32 | float64 |
+| Row order, last batch | The loader's | Every row once; no effect on the expectation |
+
+The rows were compared with the publisher's encoding (the tokenizer called with `max_length=128`, `padding="max_length"`, `truncation=True` and the special tokens) on 20,453 sentences, 20,000 drawn at random and the 500 longest: the ids and the attention masks were equal. This is a check on a sample, not on the whole split.
+
+### Unverified points (UDLM, LM1B)
+
+- The convention behind 31.28: UDLM's Table 8 (p. 26) says "Padding? Yes" for LM1B, and its evaluation script evaluates padded rows, but its appendix D.1 (p. 27) reports, "after chunking the data", 7M training and 72k validation sequences, counts that look like packed rows. Which rows produced 31.28 is not verified.
+- The checkpoint behind 31.28: that the Hub file holds the weights behind Table 1 is not established.
+
+### The comparison rule (UDLM, LM1B)
+
+The Duo bound's rule ([OpenWebText likelihood bound of Duo](#openwebtext-likelihood-bound-of-duo)), whose functions `rule.py` uses unchanged, with the target 31.28 and its rounding of 0.005 and the constants below, read from `experiments/udlm_lm1b_bound/config.json`; a test checks that this table equals the configuration. In short: a pilot of 1,024 rows chooses `K` from {1, 2, 4} as the smallest whose predicted relative standard error is at most the target; the consistent band is `max(1%, r + 2 √(s_K² + s_pub²))` with `r` the published value's rounding; the inconclusive band adds 2%; no verdict if the realised relative standard error is above the gate; inconclusive if the category of the value adjusted to float32 differs. Its summary sentence names UDLM, LM1B and arXiv:2412.10193v3.
+
+| Constant (`config.json`) | Value | Meaning |
+|---|---|---|
+| `rule.gate` | 0.5% | The largest estimated relative standard error of `P` that allows a verdict |
+| `rule.target_relative_standard_error` | 0.25% | The predicted relative standard error the pilot's choice of `K` must meet |
+| `rule.consistent_floor` | 1% | The smallest consistent band |
+| `rule.interval_multiplier` | 2 | The multiplier of the combined standard error in the consistent band |
+| `rule.inconclusive_margin` | 2% | The inconclusive band's width beyond the consistent band |
+| `rule.pilot_rows` | 1,024 | The pilot's rows |
+| `rule.pair_chunks` | 16 | The chunks run again in float32 |
+| `rule.seed_constant` | 20268000 | `C`, from which every seed follows |
+
+The code digest the guard checks covers `src/`, `experiments/udlm_lm1b_bound/` outside `registered/`, the experiments whose code it loads (`duo_owt_bound/`, `zero_shot/`, `sedd_zero_shot/`, `lm1b/`) and `uv.lock`.
+
+### Cost (UDLM, LM1B)
+
+One network call on one row of 128 positions is the unit. The pilot makes 15,392 such calls (a warm-up batch of 32, two passes at each `K` of the menu over 1,024 rows, and one float32 pass); the registered run makes `K` × (306,688 + at most 16,384), the second term for the float32 pair (16 chunks of at most 1,024 rows).
 
 ## Unconditional generation of Duo with 128 steps
 

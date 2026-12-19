@@ -16,8 +16,9 @@ on the token ids of each sentence without special tokens.
   wrapping with BERT's ``[CLS]`` and ``[SEP]`` as its BOS and EOS), and only
   the tokens after the last full piece dropped.
 
-DLMKit produces no LM1B number yet; these rules are the data side of the
-convention (``docs/concepts/evaluation/benchmarks.md``, "LM1B").
+These rules are the data side of the convention
+(``docs/concepts/evaluation/benchmarks.md``, "LM1B"); the padded rule builds
+the rows of ``experiments/udlm_lm1b_bound``.
 """
 
 from collections.abc import Sequence

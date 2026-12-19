@@ -1,0 +1,64 @@
+{
+  "target": {
+    "source": "Schiff et al., Simple Guidance Mechanisms for Discrete Diffusion Models (ICLR 2025), arXiv:2412.10193v3, Table 1 (test perplexities on LM1B; for diffusion models the bound on the likelihood), row UDLM",
+    "perplexity": 31.28,
+    "rounding": 0.005,
+    "rounding_note": "the published value is rounded to 0.01, so the unrounded value lies within 0.005 of it"
+  },
+  "checkpoint": {
+    "name": "udlm-lm1b",
+    "repository": "kuleshov-group/udlm-lm1b",
+    "revision": "00dfee2a0578719ea93739884173d4393906a8fd",
+    "file": "model.safetensors",
+    "model_sha256": "066245589f1e513300f3b0a6dcb253fdefbf6db3058c6b1e52918dec177dc189"
+  },
+  "data": {
+    "dataset": "lm1b",
+    "dataset_note": "the LM1B test file of experiments/zero_shot/config.json (its pinned revision, SHA-256 and row count), with its LM1B detokenizer",
+    "detokenizer": "lm1b",
+    "tokenizer": "bert-base-uncased",
+    "tokenizer_revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+    "rows_note": "one row per sentence: [CLS], the sentence's ids without special tokens cut to 126, [SEP], right-padded with [PAD] (id 0) to 128; [CLS], the sentence and [SEP] are scored, [PAD] is not",
+    "rows": 306688,
+    "sequence_length": 128,
+    "scored_tokens": 9347338,
+    "truncated": 481,
+    "rows_sha256": "f6289c36f240b8b68c4a3a2d20485d31d0071fa54d256f0d2ad3ae331a2142b9"
+  },
+  "estimator": {
+    "task": "the score-entropy bound of the uniform-diffusion model with every position corrupted and seen by the network and only the positions that are not [PAD] scored (run.py, scored_sums)",
+    "t_min": 0.001,
+    "num_replicates": 1,
+    "batch_size": 32,
+    "batch_size_note": "fixed, not sized by the pilot: about 0.5 GB per row of 128 positions is expected at the peak (the plug-in log-score and the float64 score entropy over 30,522 ids per position, scaled from about 6.5 GB for 1,024 positions over 50,258 ids measured on the CPU for the Duo bound), so about 16 GB for 32 rows (an estimate, not measured); the pilot's warm-up batch has this size, so running out of memory shows there first",
+    "chunk_rows": 1024,
+    "every_position_scored": false,
+    "compared_quantity": "exp(D / (1 - t_min)) with D the token-weighted mean over the split of the diffusion term at t_min over the scored positions (the truncated bound without its prior term), in nats per scored token, computed as the mean over the rows of each row's sum times rows / scored_tokens",
+    "device": "cuda"
+  },
+  "precision": {
+    "main": "bf16",
+    "pair": "fp32",
+    "note": "bf16: torch.autocast(cuda, bfloat16) around the evaluation with float32 parameters, TF32 off, the chosen approximation to the publisher's evaluation (its transformer blocks and output layer under bfloat16 autocast, the logits' log-softmax and the loss in float32); fp32: autocast disabled, TF32 off"
+  },
+  "rule": {
+    "provisional": false,
+    "provisional_note": "the constants below were approved by the maintainers on 2026-12-20, before the pilot; the pilot refuses to start while this is true",
+    "pilot_rows": 1024,
+    "num_time_samples_menu": [1, 2, 4],
+    "target_relative_standard_error": 0.0025,
+    "gate": 0.005,
+    "consistent_floor": 0.01,
+    "interval_multiplier": 2.0,
+    "inconclusive_margin": 0.02,
+    "pair_chunks": 16,
+    "tolerance": 1e-09,
+    "seed_constant": 20268000,
+    "main_seed_offset": 100,
+    "pair_selection_offset": 200,
+    "pilot_rows_offset": 400,
+    "warmup_seed_offset": 999,
+    "pilot_seed_offset": 1000,
+    "chunk_seed_stride": 1000000
+  }
+}
