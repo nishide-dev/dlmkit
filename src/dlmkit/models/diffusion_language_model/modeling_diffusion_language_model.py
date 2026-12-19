@@ -24,6 +24,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
+from dlmkit.models._network import refuse_resizing
 from dlmkit.models._prefix_cache import check_cache, layer_lengths, restore
 from dlmkit.models._published import CheckpointOrigin
 from dlmkit.models._saving import OwnNamesOnSave
@@ -681,6 +682,12 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         """The network's first layer (its token embedding, or the projection of
         a continuous state)."""
         return self.network.get_input_embeddings()
+
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused: the network's vocabulary, the process's ``vocab_size`` and
+        its mask token change together
+        (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def save_pretrained(self, *args: Any, **kwargs: Any) -> Any:
         """Save as ``PreTrainedModel.save_pretrained`` does, with

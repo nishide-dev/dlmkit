@@ -12,18 +12,22 @@ from typing import Any
 import pytest
 import torch
 from safetensors.torch import load_file, save_file
+from torch import nn
 from transformers import AutoModel, PreTrainedConfig, PreTrainedModel
 
 from dlmkit.models import (
     DDiTConfig,
     DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     ELFConfig,
     ELFRepresentationConfig,
     EmbeddingRepresentationConfig,
     LLaDAConfig,
     TransformerConfig,
+    llada_config,
     mdlm_config,
 )
+from dlmkit.registry import to_config
 from tests.support.golden_models import TINY_T5
 
 VOCAB = 64
@@ -217,9 +221,61 @@ REFUSES_RESIZING = sorted(name for name in MODELS if name != "llada")
 def test_resizing_a_model_dlmkit_writes_is_refused(name: str) -> None:
     model = _build(MODELS[name]())
     before = model.config.to_dict()
-    with pytest.raises(NotImplementedError, match="build it from a configuration"):
+    with pytest.raises(NotImplementedError, match="does not resize its vocabulary"):
         model.resize_token_embeddings(VOCAB + 8)
     assert model.config.to_dict() == before
+
+
+@pytest.mark.parametrize("name", ["ddit", "transformer"])
+def test_replacing_a_token_networks_output_layer_is_refused(name: str) -> None:
+    network = _build(MODELS[name]())
+    head = network.get_output_embeddings()
+    with pytest.raises(NotImplementedError, match="does not replace its output layer"):
+        network.set_output_embeddings(nn.Linear(32, VOCAB))
+    assert network.get_output_embeddings() is head
+
+
+def _composed_state(model: DiffusionLanguageModel) -> dict[str, Any]:
+    network = model.network
+    embedding = network.get_input_embeddings()
+    assert isinstance(embedding, nn.Embedding)
+    return {
+        "input": embedding.weight.detach().clone(),
+        "output": {
+            name: tensor.clone()
+            for name, tensor in network.get_output_embeddings().state_dict().items()
+        },
+        "head": network.get_output_embeddings(),
+        "network": network.config.to_dict(),
+        "model": model.config.to_dict(),
+        "process": to_config(model.process),
+    }
+
+
+COMPOSED: dict[str, Callable[[], DiffusionLanguageModelConfig]] = {
+    "ddit": lambda: mdlm_config(
+        vocab_size=VOCAB, mask_token_id=VOCAB - 1, cond_dim=16, **SIZES
+    ),
+    "llada": lambda: llada_config(network=_llada()),
+}
+
+
+@pytest.mark.parametrize("name", sorted(COMPOSED))
+def test_resizing_the_composed_model_is_refused_and_changes_nothing(
+    name: str,
+) -> None:
+    torch.manual_seed(0)
+    model = DiffusionLanguageModel(COMPOSED[name]())
+    before = _composed_state(model)
+    with pytest.raises(NotImplementedError, match="mask_token_id must change"):
+        model.resize_token_embeddings(VOCAB + 8)
+    after = _composed_state(model)
+    assert after["head"] is before["head"]
+    torch.testing.assert_close(after["input"], before["input"], rtol=0, atol=0)
+    torch.testing.assert_close(after["output"], before["output"], rtol=0, atol=0)
+    assert after["network"] == before["network"]
+    assert after["model"] == before["model"]
+    assert after["process"] == before["process"]
 
 
 def test_only_a_token_network_has_an_output_embedding() -> None:

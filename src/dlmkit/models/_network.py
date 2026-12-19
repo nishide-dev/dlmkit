@@ -252,6 +252,17 @@ class BackboneNetwork(DiffusionNetwork):
         that reads continuous states."""
         return self.head if self.reads_tokens else None
 
+    def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
+        """Refused: the output layer is not replaced.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not replace its output layer: "
+            f"{RESIZING_GUIDANCE}"
+        )
+
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
         """Refused (:func:`refuse_resizing`)."""
         refuse_resizing(self)
@@ -284,6 +295,14 @@ class BackboneNetwork(DiffusionNetwork):
         return self.out_proj(self.backbone(h, time, mask, *extra, **options))
 
 
+RESIZING_GUIDANCE = (
+    "resize the network where it supports it (the ports), or build it from a "
+    "configuration with the new vocabulary size and load the weights that "
+    "carry over; then rebuild the composed model, since the process's "
+    "vocab_size and mask_token_id must change together with the network"
+)
+
+
 def refuse_resizing(model: nn.Module) -> NoReturn:
     """Refuse ``resize_token_embeddings`` for a model DLMKit writes.
 
@@ -291,8 +310,5 @@ def refuse_resizing(model: nn.Module) -> NoReturn:
         NotImplementedError: Always.
     """
     raise NotImplementedError(
-        f"{type(model).__name__} does not resize its vocabulary: build it from "
-        "a configuration with the new vocabulary size and load the weights "
-        "that carry over; in a composed model, the process's vocab_size and "
-        "mask_token_id must change with it"
+        f"{type(model).__name__} does not resize its vocabulary: {RESIZING_GUIDANCE}"
     )
