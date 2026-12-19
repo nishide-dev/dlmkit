@@ -1,0 +1,117 @@
+{
+ "registration_sha256": "aac8b0990f4c65634a652b48a4a2882a25310236b9ddc438a89a3eda47a7992a",
+ "run": "pair",
+ "chunk": 3,
+ "seed": 20268200,
+ "chunk_seed": 20268200000003,
+ "samples": 8,
+ "batch_size": 8,
+ "sequence_length": 1024,
+ "sampler": {
+  "type": "interpolating_ancestral",
+  "time_grid": {
+   "type": "linear_time_grid",
+   "num_steps": 128,
+   "t_start": 1.0,
+   "t_end": 1e-05
+  },
+  "sampling_dtype": "float64",
+  "final_step": "denoise"
+ },
+ "precision": "fp32",
+ "device": "cuda",
+ "checkpoint": {
+  "name": "duo",
+  "repository": "s-sahoo/duo",
+  "revision": "ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd",
+  "file": "model.safetensors",
+  "model_sha256": "c9e98629579f5dc7c7fcf15cd10c66f585fd6cfa31a9ce4ac09255bc84ec9ad3"
+ },
+ "scoring": {
+  "scorer": {
+   "repository": "openai-community/gpt2-large",
+   "revision": "32b71b12589c2f8d625668d2335a01cac3249519",
+   "files": {
+    "config.json": [
+     666,
+     "7fccdcfd6622055342a734c663ee0b61ff4fd697f42467595df0bf4448c8c170"
+    ],
+    "model.safetensors": [
+     3247159078,
+     "5f47f3e12f91cd33b662ce7e433b6150ad5512b5884a2cee961b50e9c3bbebce"
+    ],
+    "tokenizer.json": [
+     1355256,
+     "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+    ]
+   }
+  },
+  "eos_targets": "first",
+  "reduction": "tokens",
+  "max_length": 1024,
+  "truncation": "allow",
+  "vocab_size": 50257,
+  "generated_vocab_size": 50258,
+  "vocab_size_note": "vocab_size is the scorer's vocabulary (GPT-2's 50257 ids); the Duo checkpoint generates ids in [0, generated_vocab_size), and its extra id is rendered as special_text when decoding",
+  "special_id": 50257,
+  "special_text": "[PAD]",
+  "clean_up_tokenization_spaces": true,
+  "decoding": "a copy of the scorer's pinned tokenizer.json with special_text added as a special token (it must receive special_id), decode(ids, skip_special_tokens=False), then the clean-up of tokenization spaces (' .', ' ?', ' !', ' ,', \" ' \", \" n't\", \" 'm\", \" 's\", \" 've\", \" 're\" lose their leading space); the scorer re-tokenises the text with its own tokenizer, in which special_text is plain text"
+ },
+ "code_digest": "78b6195dc1cad65c9949c43ee77cb31e517ed9074dfeb878cea4b5a33d738eaa",
+ "tokens_sha256": "12052e0583c7e7b23526928f194f9e9556b9c86895f1207c8e2c6ca587d08f22",
+ "values": {
+  "nll_sum": [
+   4414.072881147207,
+   3990.287766888112,
+   4326.024587778404,
+   4410.962710000706,
+   4250.351588586735,
+   4379.62659033377,
+   4382.847898461812,
+   4487.967940891518
+  ],
+  "scored_tokens": [
+   1022,
+   1020,
+   1020,
+   1019,
+   1021,
+   1021,
+   1018,
+   1022
+  ],
+  "entropy": [
+   5.438279399429382,
+   5.469490849580884,
+   5.461937443052821,
+   5.612405322806113,
+   5.476090799765654,
+   5.568435427357214,
+   5.580493074864866,
+   5.606154202512196
+  ],
+  "dropped_tokens": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3
+  ]
+ },
+ "environment": {
+  "versions": {
+   "python": "3.11.17",
+   "dlmkit": "0.2.9",
+   "torch": "2.15.0",
+   "transformers": "5.26.0",
+   "tokenizers": "0.23.3",
+   "huggingface-hub": "2.5.0"
+  },
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "13.2"
+ }
+}

@@ -277,7 +277,10 @@ def test_the_pages_state_the_recorded_environment(
     versions = environment["versions"]
     text = _benchmarks() if page == "benchmarks" else _validation()
     expected = [
-        f"one {environment['gpu']} GPU",
+        # The records hold the model and the device type, not a number of
+        # GPUs: the count is the maintainers' statement.
+        f"an {environment['gpu']} GPU",
+        "the maintainers state that one GPU was used",
         f"Python {versions['python']}",
         f"torch {versions['torch']} (CUDA {environment['cuda']})",
         f"transformers {versions['transformers']}",
