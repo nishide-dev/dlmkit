@@ -682,10 +682,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         a continuous state)."""
         return self.network.get_input_embeddings()
 
-    def save_pretrained(
-        self, *args: Any, save_original_format: bool = False, **kwargs: Any
-    ) -> Any:
-        """Save as ``PreTrainedModel.save_pretrained`` does, after checking
+    def save_pretrained(self, *args: Any, **kwargs: Any) -> Any:
+        """Save as ``PreTrainedModel.save_pretrained`` does, with
+        ``save_original_format`` False by default, after checking
         that every component can be written to a configuration.
 
         Each component is written with :func:`dlmkit.registry.to_config`,
@@ -706,9 +705,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         """
         for name in COMPONENTS:
             to_config(getattr(self, name))
-        return super().save_pretrained(
-            *args, save_original_format=save_original_format, **kwargs
-        )
+        return super().save_pretrained(*args, **kwargs)
 
     def swap(self, **components: Any) -> Self:
         """Replace components, check the result and record it in the

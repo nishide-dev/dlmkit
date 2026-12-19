@@ -221,10 +221,8 @@ class BackboneNetwork(DiffusionNetwork):
     """
 
     backbone: nn.Module
-    # Typed as the torch classes: resizing replaces the head with a plain
-    # nn.Linear.
-    embedding: nn.Embedding
-    head: nn.Linear
+    embedding: TokenEmbedding
+    head: ZeroLinear
     in_proj: nn.Linear
     out_proj: nn.Linear
 
@@ -249,12 +247,15 @@ class BackboneNetwork(DiffusionNetwork):
         return self.embedding if self.reads_tokens else self.in_proj
 
     def set_input_embeddings(self, value: nn.Module) -> None:
-        """Replace the token embedding (a network that reads tokens)."""
+        """Replace the token embedding (a network that reads tokens).
+
+        A plain ``nn.Embedding`` (as transformers' resizing may give) becomes
+        a :class:`TokenEmbedding` holding the same weight, so that the layer
+        keeps its initialisation rule.
+        """
         if not self.reads_tokens:
             raise NotImplementedError(no_vocabulary_message(self))
-        if not isinstance(value, nn.Embedding):
-            raise TypeError(f"expected an nn.Embedding, got {type(value).__name__}")
-        self.embedding = value
+        self.embedding = _as_token_embedding(value)
 
     def get_output_embeddings(self) -> nn.Module | None:
         """The projection to the vocabulary (``head``) of a network that reads
@@ -262,14 +263,15 @@ class BackboneNetwork(DiffusionNetwork):
         return self.head if self.reads_tokens else None
 
     def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
-        """Replace the projection to the vocabulary."""
+        """Replace the projection to the vocabulary.
+
+        A plain ``nn.Linear`` (as transformers' resizing gives) becomes a
+        :class:`ZeroLinear` holding the same parameters, so that the layer
+        keeps its initialisation rule.
+        """
         if not self.reads_tokens:
             raise NotImplementedError(no_vocabulary_message(self))
-        if not isinstance(new_embeddings, nn.Linear):
-            raise TypeError(
-                f"expected an nn.Linear, got {type(new_embeddings).__name__}"
-            )
-        self.head = new_embeddings
+        self.head = _as_zero_linear(new_embeddings)
 
     def resize_token_embeddings(
         self,
@@ -279,7 +281,9 @@ class BackboneNetwork(DiffusionNetwork):
     ) -> nn.Embedding:
         """``PreTrainedModel.resize_token_embeddings``: the token embedding,
         the projection to the vocabulary and ``vocab_size`` (of the network
-        and its configuration) change together.
+        and its configuration) change together. Both layers keep their classes
+        and so their rules (``reset_parameters`` and ``_init_weights``), as in
+        a network built or read at the new size.
 
         Rows added with ``mean_resizing`` (the default) are transformers':
         drawn around the mean of the existing rows. Without it, they follow
@@ -337,6 +341,60 @@ class BackboneNetwork(DiffusionNetwork):
             return self.head(self.backbone(h, time, mask, *extra, **options))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
         return self.out_proj(self.backbone(h, time, mask, *extra, **options))
+
+
+def _as_token_embedding(module: nn.Module) -> TokenEmbedding:
+    """``module`` if it is a :class:`TokenEmbedding`; a plain ``nn.Embedding``
+    as one, holding the same weight."""
+    if isinstance(module, TokenEmbedding):
+        return module
+    if type(module) is not nn.Embedding:
+        raise TypeError(
+            f"expected a TokenEmbedding or an nn.Embedding, got {type(module).__name__}"
+        )
+    assert isinstance(module, nn.Embedding)
+    layer = TokenEmbedding(
+        module.num_embeddings,
+        module.embedding_dim,
+        padding_idx=module.padding_idx,
+        max_norm=module.max_norm,
+        norm_type=module.norm_type,
+        scale_grad_by_freq=module.scale_grad_by_freq,
+        sparse=module.sparse,
+        device="meta",
+    )
+    layer.weight = module.weight
+    _keep_initialised_mark(module, layer)
+    return layer
+
+
+def _as_zero_linear(module: nn.Module) -> ZeroLinear:
+    """``module`` if it is a :class:`ZeroLinear`; a plain ``nn.Linear`` as one,
+    holding the same parameters."""
+    if isinstance(module, ZeroLinear):
+        return module
+    if type(module) is not nn.Linear:
+        raise TypeError(
+            f"expected a ZeroLinear or an nn.Linear, got {type(module).__name__}"
+        )
+    assert isinstance(module, nn.Linear)
+    layer = ZeroLinear(
+        module.in_features,
+        module.out_features,
+        bias=module.bias is not None,
+        device="meta",
+    )
+    layer.weight = module.weight
+    layer.bias = module.bias
+    _keep_initialised_mark(module, layer)
+    return layer
+
+
+def _keep_initialised_mark(source: nn.Module, target: nn.Module) -> None:
+    # transformers marks a module it has initialised so that it does not
+    # initialise it again; the replacement holds the same tensors.
+    if hasattr(source, "_is_hf_initialized"):
+        target._is_hf_initialized = source._is_hf_initialized
 
 
 def no_vocabulary_message(network: nn.Module) -> str:

@@ -2,8 +2,10 @@
 representation keeps: the attention implementation it declares, the names
 ``save_pretrained`` writes, and resizing the vocabulary."""
 
+import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +17,15 @@ from transformers import AutoModel, PreTrainedConfig, PreTrainedModel
 
 from dlmkit.models import (
     DDiTConfig,
+    DiffusionLanguageModel,
     ELFConfig,
     ELFRepresentationConfig,
     EmbeddingRepresentationConfig,
     LLaDAConfig,
     TransformerConfig,
+    mdlm_config,
 )
+from dlmkit.models._layers import TokenEmbedding, ZeroLinear
 from tests.support.golden_models import TINY_T5
 
 VOCAB = 64
@@ -94,18 +99,97 @@ def test_a_network_calling_sdpa_refuses_another_implementation(
         _build(SDPA_NETWORKS[name](), attn_implementation=implementation)
 
 
+@pytest.mark.parametrize("implementation", ["eager", "flex_attention"])
 @pytest.mark.parametrize("name", sorted(SDPA_NETWORKS))
-def test_setting_another_implementation_never_records_it(name: str) -> None:
-    # transformers either refuses the change or leaves a model whose
-    # attention layers do not use its attention interface as it is (and logs
-    # that); in neither case may the configuration name a kernel the network
-    # does not run.
+def test_loading_a_network_calling_sdpa_refuses_another_implementation(
+    name: str, implementation: str, tmp_path: Path
+) -> None:
     network = _build(SDPA_NETWORKS[name]())
-    try:
-        network.set_attn_implementation("eager")
-    except ValueError as error:
-        assert "scaled_dot_product_attention" in str(error)
+    network.save_pretrained(tmp_path)
+    with pytest.raises(ValueError, match="scaled_dot_product_attention"):
+        AutoModel.from_pretrained(tmp_path, attn_implementation=implementation)
+
+
+@contextmanager
+def _transformers_warnings(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> Generator[list[logging.LogRecord]]:
+    """The warnings transformers logs inside the block. transformers logs to
+    its own handler and does not propagate to the root logger, where caplog
+    listens: within the block, its records go to caplog only."""
+    root = logging.getLogger("transformers")
+    records: list[logging.LogRecord] = []
+    with (
+        monkeypatch.context() as patch,
+        caplog.at_level(logging.WARNING, logger="transformers"),
+    ):
+        patch.setattr(root, "handlers", [])
+        patch.setattr(root, "propagate", True)
+        caplog.clear()
+        yield records
+        records.extend(
+            r
+            for r in caplog.records
+            if r.name.startswith("transformers") and r.levelno >= logging.WARNING
+        )
+
+
+# The setter's path depends on transformers' own check of whether a model can
+# change its implementation: a module that defines an attention class without
+# transformers' attention interface (LLaDA's and ELF's) cannot, and transformers
+# logs that and changes nothing before the network's refusal is reached.
+SETTER_REFUSES = ["ddit", "transformer"]
+SETTER_LOGS = ["elf", "llada"]
+
+
+def test_every_network_calling_sdpa_has_a_setter_path() -> None:
+    assert sorted(SETTER_REFUSES + SETTER_LOGS) == sorted(SDPA_NETWORKS)
+
+
+@pytest.mark.parametrize("implementation", ["eager", "flex_attention"])
+@pytest.mark.parametrize("name", SETTER_REFUSES)
+def test_setting_another_implementation_is_refused(
+    name: str, implementation: str
+) -> None:
+    network = _build(SDPA_NETWORKS[name]())
+    assert type(network)._can_set_attn_implementation()
+    with pytest.raises(ValueError, match="scaled_dot_product_attention"):
+        network.set_attn_implementation(implementation)
     assert network.config._attn_implementation == "sdpa"
+
+
+@pytest.mark.parametrize("implementation", ["eager", "flex_attention"])
+@pytest.mark.parametrize("name", SETTER_LOGS)
+def test_setting_another_implementation_is_logged_and_not_recorded(
+    name: str,
+    implementation: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    network = _build(SDPA_NETWORKS[name]())
+    assert not type(network)._can_set_attn_implementation()
+    with _transformers_warnings(caplog, monkeypatch) as records:
+        network.set_attn_implementation(implementation)
+    assert [
+        "does not support setting its attention implementation" in r.getMessage()
+        for r in records
+    ] == [True]
+    assert network.config._attn_implementation == "sdpa"
+
+
+@pytest.mark.parametrize("name", sorted(MODELS))
+def test_save_pretrained_takes_transformers_positional_arguments(
+    name: str, tmp_path: Path
+) -> None:
+    model = _build(MODELS[name]())
+    # transformers' order: save_directory, is_main_process, state_dict,
+    # push_to_hub, max_shard_size, variant, token, save_peft_format,
+    # save_original_format, distributed_checkpoint.
+    model.save_pretrained(
+        tmp_path, True, None, False, "50GB", None, None, True, True, False
+    )
+    loaded = type(model).from_pretrained(tmp_path)
+    assert set(loaded.state_dict()) == set(model.state_dict())
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
@@ -132,11 +216,21 @@ RESIZABLE: dict[str, Callable[[], PreTrainedConfig]] = {
     "transformer": lambda: TransformerConfig(vocab_size=VOCAB, **SIZES),
 }
 NEW_VOCAB = VOCAB + 8
+# (new_num_tokens, pad_to_multiple_of, the resulting size): growing, the same
+# size, shrinking, and growing to a multiple.
+RESIZES = [
+    (NEW_VOCAB, None, NEW_VOCAB),
+    (VOCAB, None, VOCAB),
+    (VOCAB - 8, None, VOCAB - 8),
+    (VOCAB + 1, 16, 80),
+]
+# Tokens every resized vocabulary holds.
+KEPT = VOCAB - 8
 
 
 def _logits(network: PreTrainedModel) -> torch.Tensor:
     generator = torch.Generator().manual_seed(1)
-    tokens = torch.randint(0, VOCAB, (2, 6), generator=generator)
+    tokens = torch.randint(0, KEPT, (2, 6), generator=generator)
     with torch.no_grad():
         return network(input_ids=tokens, timestep=torch.tensor([0.3, 0.7])).logits
 
@@ -152,23 +246,85 @@ def _trained(config: PreTrainedConfig) -> PreTrainedModel:
     return network
 
 
+@pytest.mark.parametrize(("size", "multiple", "result"), RESIZES)
 @pytest.mark.parametrize("name", sorted(RESIZABLE))
 def test_resizing_a_token_network_resizes_both_ends_and_the_configuration(
-    name: str,
+    name: str, size: int, multiple: int | None, result: int
 ) -> None:
     network = _trained(RESIZABLE[name]())
     before = _logits(network)
-    embedding = network.resize_token_embeddings(NEW_VOCAB)
+    embedding = network.resize_token_embeddings(size, pad_to_multiple_of=multiple)
     assert embedding is network.get_input_embeddings()
-    assert embedding.weight.shape == (NEW_VOCAB, 32)
+    assert embedding.weight.shape == (result, 32)
     head = network.get_output_embeddings()
-    assert head.weight.shape == (NEW_VOCAB, 32)
-    assert head.bias.shape == (NEW_VOCAB,)
-    assert network.config.vocab_size == NEW_VOCAB
-    assert network.vocab_size == NEW_VOCAB
+    assert head.weight.shape == (result, 32)
+    assert head.bias.shape == (result,)
+    assert network.config.vocab_size == result
+    assert network.vocab_size == result
     after = _logits(network)
-    assert after.shape[-1] == NEW_VOCAB
-    torch.testing.assert_close(after[..., :VOCAB], before, rtol=0, atol=0)
+    assert after.shape[-1] == result
+    kept = min(result, VOCAB)
+    torch.testing.assert_close(after[..., :kept], before[..., :kept], rtol=0, atol=0)
+
+
+def _assert_rules(network: PreTrainedModel, size: int) -> None:
+    """The ends are DLMKit's layers, and resetting them, by their own method
+    or through the network's ``_init_weights``, applies their rules."""
+    embedding = network.get_input_embeddings()
+    head = network.get_output_embeddings()
+    assert type(embedding) is TokenEmbedding
+    assert type(head) is ZeroLinear
+    bound = 1 / math.sqrt(32)
+    for reset in (lambda m: m.reset_parameters(), network._init_weights):
+        with torch.no_grad():
+            embedding.weight.fill_(5.0)
+            for parameter in head.parameters():
+                parameter.fill_(5.0)
+        reset(embedding)
+        reset(head)
+        assert embedding.weight.shape == (size, 32)
+        assert bool((embedding.weight.abs() <= bound).all())
+        assert bool((head.weight == 0).all()) and bool((head.bias == 0).all())
+
+
+@pytest.mark.parametrize("mean_resizing", [True, False])
+@pytest.mark.parametrize(("size", "multiple", "result"), RESIZES)
+@pytest.mark.parametrize("name", sorted(RESIZABLE))
+def test_resizing_keeps_the_layers_and_their_rules(
+    name: str, size: int, multiple: int | None, result: int, mean_resizing: bool
+) -> None:
+    network = _trained(RESIZABLE[name]())
+    _assert_rules(_trained(RESIZABLE[name]()), VOCAB)
+    network.resize_token_embeddings(
+        size, pad_to_multiple_of=multiple, mean_resizing=mean_resizing
+    )
+    assert network.get_output_embeddings() is network.get_submodule("head")
+    _assert_rules(network, result)
+
+
+@pytest.mark.parametrize("name", sorted(RESIZABLE))
+def test_a_resized_network_and_its_reloaded_copy_have_the_same_layers(
+    name: str, tmp_path: Path
+) -> None:
+    network = _trained(RESIZABLE[name]())
+    network.resize_token_embeddings(NEW_VOCAB)
+    network.save_pretrained(tmp_path)
+    loaded = AutoModel.from_pretrained(tmp_path)
+    for end in ("get_input_embeddings", "get_output_embeddings"):
+        assert type(getattr(loaded, end)()) is type(getattr(network, end)())
+    assert type(loaded.get_output_embeddings()) is ZeroLinear
+
+
+def test_a_resized_head_keeps_its_parameters_trainable() -> None:
+    network = _trained(RESIZABLE["ddit"]())
+    network.resize_token_embeddings(NEW_VOCAB)
+    head = network.get_output_embeddings()
+    assert all(parameter.requires_grad for parameter in head.parameters())
+    assert {name for name, _ in network.named_parameters()} >= {
+        "head.weight",
+        "head.bias",
+        "embedding.weight",
+    }
 
 
 @pytest.mark.parametrize("name", sorted(RESIZABLE))
@@ -220,3 +376,24 @@ def test_resizing_a_model_without_a_token_vocabulary_end_to_end_is_refused(
 def test_only_a_token_network_has_an_output_embedding() -> None:
     assert _build(_ddit(vocab_size=VOCAB)).get_output_embeddings() is not None
     assert _build(_ddit(embedding_dim=8)).get_output_embeddings() is None
+
+
+def test_the_ends_refuse_a_layer_of_another_kind() -> None:
+    network = _build(_ddit(vocab_size=VOCAB))
+    with pytest.raises(TypeError, match=r"ZeroLinear or an nn\.Linear"):
+        network.set_output_embeddings(nn.Identity())
+    with pytest.raises(TypeError, match=r"TokenEmbedding or an nn\.Embedding"):
+        network.set_input_embeddings(nn.Linear(32, VOCAB))
+
+
+def test_the_composed_model_takes_transformers_positional_arguments(
+    tmp_path: Path,
+) -> None:
+    model = DiffusionLanguageModel(
+        mdlm_config(vocab_size=VOCAB, mask_token_id=VOCAB - 1, cond_dim=16, **SIZES)
+    )
+    model.save_pretrained(
+        tmp_path, True, None, False, "50GB", None, None, True, True, False
+    )
+    loaded = DiffusionLanguageModel.from_pretrained(tmp_path)
+    assert set(loaded.state_dict()) == set(model.state_dict())

@@ -238,9 +238,9 @@ class LLaDAModel(SDPAAttention, OwnNamesOnSave):
     The network is not conditioned on time: ``timestep`` is accepted, as by
     every network, and not read. Gradient checkpointing is supported
     (``supports_gradient_checkpointing``): enable it with transformers'
-    ``activation_checkpointing_enable``, which deprecates
-    ``gradient_checkpointing_enable`` (the only name in older transformers
-    releases). Attention is computed with
+    ``activation_checkpointing_enable`` (transformers 5.23.0 and later, which
+    deprecate the older name) or ``gradient_checkpointing_enable`` (before
+    5.23.0). Attention is computed with
     ``torch.nn.functional.scaled_dot_product_attention``: the configuration's
     ``_attn_implementation`` is ``"sdpa"``, and another ``attn_implementation``
     is refused. The keys and values of a clean prefix can be cached between
