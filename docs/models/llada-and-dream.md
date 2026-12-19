@@ -21,22 +21,34 @@ Status: implemented (first released in 0.1.0; later additions are noted where th
 - Agreement with hand computation: on a small example of three sequences with different completion lengths, with padding and context (`-100`), the loss is checked to be the hand-computed value (`tests/objectives/test_mdlm_normalization.py`). When the completion lengths are equal, the two normalisations give the same value.
 - The presets' objective uses the default, `"token"`. To train in the form of LLaDA's SFT, use `model.swap(objective=MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), normalization="sequence"))`.
 
-**Dream's CART (not implemented).** Context-adaptive token-level noise rescheduling (CART) of section 4.2 of Ye et al. (2025) (Dream 7B, arXiv:2508.15487) weights the loss of a masked position `n` by `w(t, x_t, n) = ½ Σ_i 1[x_t^i ≠ MASK] Geo(p, |n − i| − 1)` (equation 5), and makes `−E[Σ_n 1[x_t^n = MASK] w(t, x_t, n) log p(x_0^n | x_t)]` (equation 4) the loss. It is not implemented, because the missing details cannot be filled in without guesswork: the paper's text and appendix (the full text of the HTML version) were read, but the following are not stated, and the implementation cannot be decided from the formulas alone.
+**Dream's SFT loss (`MDLMObjective(cart_p=0.1, normalization="masked")`, unreleased).** Two options of `MDLMObjective` give the loss of Dream's published supervised fine-tuning code. Neither changes the default: `cart_p` defaults to `None` and is left out of a saved configuration while it is `None`, and `normalization` defaults to `"token"`; the default loss stays bit for bit the token-normalised sum (`test_the_default_loss_is_bitwise_the_token_normalised_sum`), and the options draw no random numbers (`test_the_options_do_not_change_the_random_draws`).
 
-- The definition of `Geo(p, k)`. The probability mass function of the geometric distribution has two conventions: `(1 − p)^k p`, starting at `k = 0`, and `(1 − p)^(k−1) p`, starting at `k = 1`. `|n − i| − 1` is 0 at a neighbouring position, so the former seems likely, but the paper does not give the definition.
-- The value of `p`. The paper only says that `p ∈ (0, 1]` determines the sharpness of the distribution, and does not give the value used in training.
-- The relation to the `1 / t` weight. Equations 4 and 5 have no `1 / t`, and `w` is described as "a term that generalises `w(t)` and can be designed flexibly". Whether it replaces `1 / t` or multiplies it is not stated.
-- The normalisation of the loss (whether it is divided by the number of tokens, the number of sequences or the completion length). Equation 4 is an unnormalised sum.
-- The `eps` of the training time distribution (not verified).
-- Reference values. There is neither a CART ablation nor numbers to check against.
+- `cart_p=p`: context-adaptive token-level noise rescheduling (CART) of section 4.2 of Ye et al. (2025) (Dream 7B, arXiv:2508.15487). Each masked position `n` is weighted by `w(t, x_t, n) = ½ Σ_i 1[x_t^i ≠ MASK] Geo(p, |n − i| − 1)` (equation 5) with `Geo(p, k) = p (1 − p)^k` for `k ≥ 0`, in place of `1 / t` (equation 4): each clean token gives half of a geometric distribution to each side, starting at its neighbours. The pure function is `dlmkit.functional.masked.cart_weight`. The clean positions are the valid positions that are not masked in `x_t`, context (prompt) included and padding (`attention_mask` False) excluded. The time no longer enters the weight; it only sets how many tokens are masked.
+- `normalization="masked"`: the batch's sum of weighted NLL divided by the number of masked scored tokens of the batch (the tokens whose NLL enters the sum), per call of the objective. A batch in which no scored token is masked gives a loss of 0 with a zero gradient. With the default `1 / t` weight, `normalization="masked"` gives the other weighting of the same code, `time_reweighting=original`.
+- To train in the form of Dream's SFT: `model.swap(objective=MDLMObjective(cart_p=0.1, normalization="masked"))`. The presets keep the `1 / t` weight and the `"token"` normalisation.
 
-To add it, confirm these from the publisher's training code or the authors' statements, write what was confirmed here with its sources, and then make it an option of the objective, with a hand-computed test.
+What was established, by reading the paper and the publisher's training code (GitHub `DreamLM/Dream`, Apache-2.0, commit `31f94a6`: `src/trainer/fsdp_sft_trainer.py`, `src/trainer/config/sft_trainer.yaml`, `examples/run_sft_tulu3.sh`, `src/diffllm/gen_utils.py`), not by running it:
+
+- `Geo(p, k)` starts at `k = 0`: the code's weight of a clean position `i` on a masked position `n ≠ i` is `½ p (1 − p)^(|n − i| − 1)`, and 0 at `n = i`.
+- `p = 0.1`: the trainer's configuration sets `cart_p: 0.1`, and the SFT example script selects `time_reweighting=cart` without changing it.
+- The CART weight replaces `1 / t`; it does not multiply it.
+- The clean positions are every position not masked in `x_t`; only response positions are masked, so the prompt counts as context.
+- The denominator is the number of masked tokens of the micro-batch on one process. The trainer divides each micro-batch's loss by the number of micro-batches and the data-parallel processes average their gradients. DLMKit's objective divides per call; transformers' `Trainer` divides each micro-batch's loss by the number of accumulation steps (the composed model sets `accepts_loss_kwargs = False`), which is the same scaling.
+- The time is drawn uniformly from `[0, 1)` per sequence and each response token is masked with probability `t`, with no `eps`. DLMKit's `UniformTimeSampler` needs `eps > 0` (default `1e-3`); under CART the time enters only the masking.
+
+What differs, and what was not established:
+
+- Padding: the SFT example script's per-batch cutoff (`random_with_input_pad`) left-pads prompts with positions that are not attended to, and the publisher's weight counts those as clean tokens. DLMKit does not count padding.
+- A micro-batch with no masked token: the publisher divides 0 by 0 (`nan`); DLMKit gives 0.
+- Precision: the publisher computes under bf16 autocast on the GPU; DLMKit computes the weight matrix in float64 and the weights in float32.
+- The publisher's option `treat_eos_as_one` (masking all the EOS padding of a response together; off in the example script) is not expressed.
+- Whether the published Dream-v0-Instruct-7B was trained with this code and `p = 0.1` is not established: the training code was published after the model, and the paper states neither `p` nor the normalisation.
+- Verification: the formula was read against the publisher's code and checked against hand computations on small sequences (`tests/functional/test_cart.py`, `tests/objectives/test_mdlm_dream_loss.py`). The publisher's code was not run, no training run was made with these options, and nothing was checked on the published weights.
 
 Not expressible with the existing components, and not built:
 
 - LLaDA's pre-training cuts 1 % of the data to uniform lengths in `[1, 4096]`. This is handled on the data side, not by the objective.
-- CART of the Dream paper (above).
-- The value of `eps` in Dream's training is not stated in the paper and is not verified. The Dream preset uses the same value as LLaDA.
+- The time distribution of Dream's training code, uniform on `[0, 1)` without `eps` (above). The Dream preset uses LLaDA's `[1e-3, 1]`.
 
 The LLaDA preset at a tiny size, with random weights, takes a training step like any other model:
 

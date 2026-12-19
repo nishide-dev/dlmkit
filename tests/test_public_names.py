@@ -75,6 +75,7 @@ PUBLIC = {
         "all_mask_conditioned_mask_probability",
         "ancestral_step",
         "argmax_unmask",
+        "cart_weight",
         "confidence_unmask_step",
         "loop_alpha",
         "mask_tokens",

@@ -34,6 +34,7 @@ __all__ = [
     "all_mask_conditioned_mask_probability",
     "ancestral_step",
     "argmax_unmask",
+    "cart_weight",
     "confidence_unmask_step",
     "loop_alpha",
     "mask_tokens",
@@ -215,6 +216,8 @@ def masked_nll(
     xt: Tensor,
     mask_token_id: int,
     attention_mask: Tensor | None = None,
+    *,
+    weight: Tensor | None = None,
 ) -> Tensor:
     """Negative log-likelihood of ``x0`` summed over masked positions.
 
@@ -224,17 +227,61 @@ def masked_nll(
         xt: Corrupted tokens, ``[B, L]``; only positions masked here count.
         mask_token_id: Id of the mask token.
         attention_mask: ``[B, L]`` bool; positions where it is False are ignored.
+        weight: ``[B, L]`` weight of each position, multiplied into its
+            negative log-likelihood before the sum (such as
+            :func:`cart_weight`); ``None`` sums them unweighted.
 
     Returns:
-        ``-sum log p(x0)`` over masked, valid positions, ``[B]``. Zero for a
-        sequence with no such position.
+        ``-sum log p(x0)`` (times ``weight``) over masked, valid positions,
+        ``[B]``. Zero for a sequence with no such position.
     """
     nll = -log_probs.gather(-1, x0.unsqueeze(-1)).squeeze(-1)
+    if weight is not None:
+        nll = nll * weight
     counted = xt == mask_token_id
     if attention_mask is not None:
         counted = counted & attention_mask
     # where (not multiplication) keeps inf at ignored positions out of the sum.
     return torch.where(counted, nll, 0.0).sum(dim=-1)
+
+
+def cart_weight(clean: Tensor, p: float) -> Tensor:
+    """Dream's context-adaptive token weight (CART), at every position.
+
+    Ye et al. (2025), "Dream 7B: Diffusion Large Language Models",
+    arXiv:2508.15487, section 4.2, equation 5:
+
+        w(n) = 1/2 sum_i 1[x_t^i is clean] Geo(p, |n - i| - 1),
+        Geo(p, k) = p (1 - p)^k  (k >= 0),
+
+    so each clean token gives half of a geometric distribution to each side,
+    starting at its neighbours, and a position's own token does not count.
+    The time does not enter. Equation 4 uses ``w(n)`` at the masked
+    positions in place of the time weight.
+
+    The weights by distance form an ``[L, L]`` matrix, computed in float64
+    and rounded to float32; the sum over ``i`` is a float32 product with it.
+
+    Args:
+        clean: ``[B, L]`` bool, True at the clean positions that count as
+            context (for the loss, the valid positions not masked in
+            ``x_t``).
+        p: The sharpness of the geometric distribution, in ``(0, 1]``.
+
+    Returns:
+        ``[B, L]`` float32, ``w(n)`` at every position.
+
+    Raises:
+        ValueError: If ``p`` is not in ``(0, 1]``.
+    """
+    if not 0 < p <= 1:
+        raise ValueError(f"p must be in (0, 1], got {p!r}")
+    positions = torch.arange(clean.shape[-1], device=clean.device)
+    distance = (positions[:, None] - positions[None, :]).abs()
+    # The clamp keeps the unused diagonal finite (0^-1 at p = 1).
+    by_distance = 0.5 * p * (1 - p) ** (distance - 1).clamp(min=0).double()
+    kernel = torch.where(distance > 0, by_distance, 0.0).float()
+    return clean.float() @ kernel
 
 
 def unmask_probability(alpha_s: Tensor, alpha_t: Tensor) -> Tensor:
