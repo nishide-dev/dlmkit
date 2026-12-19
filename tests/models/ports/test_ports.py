@@ -236,6 +236,21 @@ def test_attention_is_bidirectional(name: str) -> None:
     assert not torch.equal(before[:, 0], after[:, 0])
 
 
+def test_a_causal_dream_configuration_is_refused(tmp_path: Path) -> None:
+    # The port is bidirectional; causal attention is asked for per call,
+    # through the attention structure.
+    with pytest.raises(ValueError, match=r"is_causal=True is not supported"):
+        DreamConfig(is_causal=True)
+    saved = tmp_path / "causal"
+    _dream().save_pretrained(saved)
+    contents = json.loads((saved / "config.json").read_text())
+    assert contents["is_causal"] is False
+    (saved / "config.json").write_text(json.dumps({**contents, "is_causal": True}))
+    with pytest.raises(ValueError, match=r"is_causal=True is not supported"):
+        DreamConfig.from_pretrained(saved)
+    assert DreamConfig(is_causal=False).is_causal is False
+
+
 def test_the_dream_check_detects_causal_attention() -> None:
     # The same check with transformers' causal masks: the earlier positions do
     # not change, so the check above would catch a silent return to causal
