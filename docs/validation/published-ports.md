@@ -394,7 +394,7 @@ On 20 December 2026, on the code of the change that removes `load_published_caus
 The criteria were fixed in the test before the GPU runs:
 
 - **float32, forward only** (on the CPU, and on the GPU with TF32 off): the clean half's logits of the objective's one pass against a separate call of the port under a causal attention structure on the same tokens. The two reach attention by different paths (the two-stream structure as an additive bias; the causal structure as transformers' causal call without a mask), so the logits are compared within a bound: argmax equal at every position and a largest absolute difference of at most `1e-3`. This bound is the one of the one-pass structured mask against the publisher's two-call block form on the same weights in float32 (about 200 times the difference measured there), a precedent for a similar pair of attention paths, not for this pair. The objective's `ar_loss` against the next-token cross-entropy of the separate call: at most `2e-3`, derived from the logit bound (the cross-entropy at a position is `logsumexp(z) − z[target]`, and each part moves by at most the largest logit difference).
-- **bfloat16 on the GPU, one forward and backward**: the loss and every gradient finite, and no warning. The difference from float32 with the same draws is recorded, not judged: no bound for bfloat16 has been measured.
+- **bfloat16 on the GPU, one forward and backward pass (no optimizer step)**: the loss and every gradient finite, and no warning. The difference from float32 with the same draws is recorded, not judged: no bound for bfloat16 has been measured.
 
 Results (each criterion met):
 
@@ -403,6 +403,6 @@ Results (each criterion met):
 | CPU, float32 (8 threads) | 1.256e-04 | 5.09961605 / 5.09961653 (difference 4.77e-07) | 9.44100571 |
 | GPU (one NVIDIA RTX 6000 Ada Generation), float32 | 1.745e-04 | 5.0999012 / 5.0999012 (difference 0 at the printed precision) | 9.02874851 |
 
-In bfloat16 on the same GPU, the forward and backward pass gave a finite loss and finite gradients without a warning. Observed against float32 with the same draws (not a criterion): loss 9.00398 against 9.02875 (difference 2.477e-02), `ar_loss` 5.08998 against 5.0999 (difference 9.923e-03).
+In bfloat16 on the same GPU, the forward and backward pass (no optimizer step) gave a finite loss and finite gradients without a warning. Observed against float32 with the same draws (not a criterion): loss 9.00398 against 9.02875 (difference 2.477e-02), `ar_loss` 5.08998 against 5.0999 (difference 9.923e-03).
 
-Not verified: agreement with the publisher's training loss or autoregressive term (there is no recorded reference, and the publisher's normalisation is unknown, [Block diffusion](../concepts/block-diffusion.md#a-causal-clean-stream-and-the-autoregressive-term)); any bound for bfloat16; more than one step of training; inputs other than these two prompts, other seeds and block sizes; the other five Nemotron-Labs-Diffusion checkpoints.
+Not verified: agreement with the publisher's training loss or autoregressive term (there is no recorded reference, and the publisher's normalisation is unknown, [Block diffusion](../concepts/block-diffusion.md#a-causal-clean-stream-and-the-autoregressive-term)); any bound for bfloat16; an optimizer update and training over more than one step; inputs other than these two prompts, other seeds and block sizes; the other five Nemotron-Labs-Diffusion checkpoints.
