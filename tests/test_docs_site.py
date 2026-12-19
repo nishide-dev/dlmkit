@@ -220,6 +220,57 @@ FORMER_DESIGN_ANCHORS = [
 ]
 
 
+# The anchors of every heading of the former single validation page
+# (docs/validation.md, which was split into the pages under docs/validation/),
+# sorted: each needs a redirect, since links to them may be anywhere.
+FORMER_VALIDATION_ANCHORS = [
+    "agreement-with-recorded-reference-outputs",
+    "agreement-with-the-publishers-networks-and-routines",
+    "bd3-lms-a-missed-criterion-its-cause-and-a-re-run-that-met-it",
+    "bd3-lms-a-one-hour-fine-tune-to-block-size-16-trend-only",
+    "bd3-lms-against-the-papers-table-4-a-subset-of-the-validation-split",
+    "behavioural-tests-of-the-mechanisms",
+    "block-diffusion-against-other-methods",
+    "duo-against-its-papers-table-1-the-openwebtext-likelihood-bound",
+    "duo-against-its-papers-table-5-with-128-steps-generative-perplexity-and-entropy",
+    "elfs-projections-and-heads-in-bfloat16",
+    "ending-rows-at-eos-in-the-block-sampler",
+    "evaluation-during-training-with-lightning",
+    "evaluation-during-training-with-transformers-trainer",
+    "how-agreement-is-judged",
+    "limits",
+    "mdlm-against-the-bd3-lms-papers-table-4-the-whole-openwebtext-validation-split",
+    "mdlm-on-text8-both-training-paths",
+    "mdlm-on-the-zero-shot-suite-against-the-bd3-lms-papers-table-5",
+    "not-verified",
+    "other-recorded-runs",
+    "packing-rules-per-method",
+    "qlora-fine-tuning-of-llada-8b-instruct",
+    "re-run-for-the-structured-masks-and-positions-of-021",
+    "re-run-through-the-014-entry-points",
+    "sedd-small-absorbing-against-its-zero-shot-wikitext-103-value-descriptive-no-verdict",
+    "structured-attention-and-positions",
+    "sudoku-extreme-against-published-numbers",
+    "the-autoregressive-mode-through-the-ports-causal-call",
+    "the-cache-of-a-clean-prefix",
+    "the-diffusers-bridge",
+    "the-discrete-time-likelihood-bound",
+    "the-held-out-batch-one-loss",
+    "the-likelihood-bound",
+    "the-likelihood-bound-when-alpha1-is-positive",
+    "the-lm-evaluation-harness-exit",
+    "the-mdlm-and-remdm-samplers-against-the-remdm-papers-table-1-with-128-steps",
+    "the-order-of-the-time-strata",
+    "the-prompted-tasks-against-d1",
+    "the-references-and-tests-of-the-llada-and-dream-ports",
+    "the-score-entropy-likelihood-bound",
+    "training-fine-tuning-and-integrations",
+    "udlm-against-its-papers-table-1-the-lm1b-likelihood-bound",
+    "validation",
+    "validation-by-use",
+]
+
+
 def _redirects() -> dict[str, str]:
     return _config()["plugins"]["redirects"]["redirect_maps"]
 
@@ -237,6 +288,21 @@ def test_the_former_design_document_redirects() -> None:
         if s.startswith("architecture.md#")
     )
     assert anchors == FORMER_DESIGN_ANCHORS
+
+
+def test_the_former_validation_page_redirects() -> None:
+    # The single validation page was split into the pages under validation/;
+    # its address and every anchor of its headings were mapped when it was
+    # split (the page no longer changes, so the set of sources is fixed).
+    redirects = _redirects()
+    assert not (DOCS / "validation.md").exists()
+    assert redirects["validation.md"] == "validation/overview.md"
+    anchors = sorted(
+        s.removeprefix("validation.md#")
+        for s in redirects
+        if s.startswith("validation.md#")
+    )
+    assert anchors == FORMER_VALIDATION_ANCHORS
 
 
 def test_redirects_lead_to_existing_pages_and_anchors() -> None:
