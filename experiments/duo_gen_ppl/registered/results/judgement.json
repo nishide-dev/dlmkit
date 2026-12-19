@@ -1,0 +1,89 @@
+{
+ "runs": {
+  "main": {
+   "status": "completed",
+   "num_samples": 512,
+   "truncated_texts": 28,
+   "dropped_tokens": 36,
+   "errors": []
+  },
+  "pair": {
+   "status": "completed",
+   "num_samples": 256,
+   "truncated_texts": 16,
+   "dropped_tokens": 28,
+   "errors": []
+  }
+ },
+ "verdicts": {
+  "gen_ppl": {
+   "status": "no verdict",
+   "reason": "estimated relative standard error above the gate",
+   "published": 80.02,
+   "bands": {
+    "gate": 0.015,
+    "consistent": 0.05,
+    "widened": false,
+    "pilot_relative_standard_error": 0.03355705168554113,
+    "relative_standard_error": 0.011864209401736799,
+    "publisher_relative_standard_error": 0.009491367521389439,
+    "rounding": 6.248437890527369e-05,
+    "inconclusive": 0.1
+   },
+   "samples": 512,
+   "scored_tokens": 521800,
+   "finite_values": true,
+   "log_value": 4.378215993371187,
+   "value": 79.69572879818196,
+   "standard_error": 0.015105045095284694,
+   "relative_standard_error": 0.015105045095284694,
+   "d": -0.004052376928493362,
+   "pair": null,
+   "d_pair": null,
+   "category_main": null,
+   "category_pair": null,
+   "precision_difference": null
+  },
+  "entropy": {
+   "status": "consistent",
+   "reason": null,
+   "published": 5.55,
+   "bands": {
+    "gate": 0.002,
+    "consistent": 0.005,
+    "widened": false,
+    "pilot_relative_standard_error": 0.0023796983996880045,
+    "relative_standard_error": 0.0008413504377990816,
+    "publisher_relative_standard_error": 0.0006730803502392653,
+    "rounding": 0.0009009009009009009,
+    "inconclusive": 0.01
+   },
+   "samples": 512,
+   "finite_values": true,
+   "value": 5.548168281526215,
+   "standard_error": 0.006925783540080908,
+   "relative_standard_error": 0.0012483009145814396,
+   "d": -0.00033003936464592876,
+   "pair": {
+    "samples": 256,
+    "finite_values": true,
+    "value": 5.5364862389900145,
+    "standard_error": 0.010619922573423105,
+    "relative_standard_error": 0.0019181701380622286
+   },
+   "d_pair": -0.0024349118936910497,
+   "category_main": "consistent",
+   "category_pair": "consistent",
+   "precision_difference": {
+    "relative": 0.00211001021802093,
+    "standard_error": 0.0022885873048451807
+   }
+  }
+ },
+ "statuses": {
+  "duo/gen_ppl": "no verdict",
+  "duo/entropy": "consistent"
+ },
+ "summary": "Of 2 evaluated (row, metric) pairs, 1 are consistent, 0 inconclusive, 0 not reproduced and 1 without a verdict; 0 failed.",
+ "notes": []
+}

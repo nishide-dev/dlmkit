@@ -1,0 +1,15 @@
+{
+ "registration_sha256": "aac8b0990f4c65634a652b48a4a2882a25310236b9ddc438a89a3eda47a7992a",
+ "temporaries_ignored": [],
+ "attempted": [
+  "main",
+  "pair"
+ ],
+ "kept": [],
+ "completed": [
+  "main",
+  "pair"
+ ],
+ "raised": {},
+ "notes": {}
+}
