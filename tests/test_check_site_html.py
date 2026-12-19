@@ -204,7 +204,7 @@ def test_matching_counts_give_no_findings() -> None:
         ("index.md", "index.html"),
         ("concepts/index.md", "concepts/index.html"),
         ("concepts/model.md", "concepts/model/index.html"),
-        ("validation.md", "validation/index.html"),
+        ("validation/overview.md", "validation/overview/index.html"),
     ],
 )
 def test_built_page(page: str, built: str) -> None:

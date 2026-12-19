@@ -6,13 +6,13 @@ This page states two sets of rules: where dtypes change between components and n
 
 Components hold no constants that assume float32. The dtype boundaries between components and networks:
 
-- Components compute in float32 or wider. What is passed to modules that hold weights (networks, and the representation's `decode_logits` and `unembed_logits`) is cast to bf16 or fp16 when the clean state is in that dtype. In float32 and float64 states nothing is cast, and the values agree bit for bit with the [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs).
+- Components compute in float32 or wider. What is passed to modules that hold weights (networks, and the representation's `decode_logits` and `unembed_logits`) is cast to bf16 or fp16 when the clean state is in that dtype. In float32 and float64 states nothing is cast, and the values agree bit for bit with the [recorded reference outputs](../validation/reference-outputs.md).
 - The Gaussian process computes the product with its coefficients (obtained from the float32 times the time distribution produces) with the usual type promotion. Only when the clean state is bf16 or fp16 is the result cast to that dtype, once (the noise is drawn in the clean state's dtype). A float32 state multiplied by float64 coefficients gives float64.
 - A network computes in the dtype of its own parameters; autocast is not needed. A continuous input state is cast to the parameters' dtype before it is read, and time features, DDiT's norms and RoPE rotations are computed in float32 and cast back to the parameters' dtype.
 
 ELF's input projection, prefix positions (time and guidance embeddings) and two heads are computed with autocast disabled, and their results are made float32 (the places the reference computation keeps in float32). Layers are always called as modules (never bypassed with `F.linear` or by reading the weights directly), so hooks fire, and they take effect when PEFT adapters or offloading mechanisms wrap a layer. Therefore, with bf16 parameters these products are also computed in bf16, and their results are made float32. The representation's embedding and ELF's unembedding are also called as modules (when the whole table is needed, as for the rounding logits, the embedding is called with the ids of all tokens). With float32 parameters, the computation agrees bit for bit with the recorded reference outputs.
 
-Within a measurement on the decoding path with ELF-B (115 positions) and a small random ELF (256 positions), computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself ([Validation](../validation.md#elfs-projections-and-heads-in-bfloat16)).
+Within a measurement on the decoding path with ELF-B (115 positions) and a small random ELF (256 positions), computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself ([Validation](../validation/training.md#elfs-projections-and-heads-in-bfloat16)).
 
 For the DDiT, Transformer and ELF networks, and for the composed MDLM, SEDD (absorbing and uniform), Gaussian embedding and ELF models, the forward pass with bf16 parameters and one training step without autocast (finite loss and gradients) are checked on the CPU.
 
@@ -22,7 +22,7 @@ For the DDiT, Transformer and ELF networks, and for the composed MDLM, SEDD (abs
   - The ELF objective passes values in the encoder's dtype (when it is bf16 or fp16) to the network and to `unembed_logits`, and computes the velocity and the loss in float32 (float32 and float64 states stay in their dtype).
 - The places that need the precision of schedule values (D3PM's differences between adjacent times, the velocity's weights, the score's scale, the logarithms of `alpha_t` and `1 - alpha_t` in `PlugInParameterization`'s reweighting) are computed in float64. The devices tested are the CPU and CUDA. Behaviour on devices without float64 is not verified and not promised.
 
-The functions and components were checked to agree bit for bit, in values and gradients, with the implementation the [recorded reference outputs](../validation.md#agreement-with-recorded-reference-outputs) come from, on the same inputs on the CPU (the comparison scripts are not in the repository; the main formulas are guarded by the recorded-value tests).
+The functions and components were checked to agree bit for bit, in values and gradients, with the implementation the [recorded reference outputs](../validation/reference-outputs.md) come from, on the same inputs on the CPU (the comparison scripts are not in the repository; the main formulas are guarded by the recorded-value tests).
 
 ## Dependency rules
 

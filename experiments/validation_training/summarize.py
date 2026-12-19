@@ -1,5 +1,6 @@
 """Collect the records of the validation-training runs into one JSON file and
-apply the rules fixed before the runs (summarised in docs/validation.md).
+apply the rules fixed before the runs (summarised in
+docs/validation/by-use.md).
 
     uv run python experiments/validation_training/summarize.py
 

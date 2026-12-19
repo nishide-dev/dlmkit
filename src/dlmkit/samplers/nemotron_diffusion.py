@@ -282,7 +282,7 @@ class NemotronDiffusionSampler(Sampler):
     routine's in both forms; the strict bitwise criterion on the cached
     form was not met with ``block_length=1``, a difference traced to
     rounding between the transformers releases of the two sides
-    (``docs/validation.md``).
+    (``docs/validation/published-ports.md``).
 
     The sampler has no step form (:meth:`scheduler` raises): its number of
     calls depends on the data, and the generic loop has no way to skip

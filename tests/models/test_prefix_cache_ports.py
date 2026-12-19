@@ -361,9 +361,10 @@ def test_a_causal_prefill_block_calls_and_causal_commits(
 
 def test_nemotron_block_call_on_the_cache_is_the_is_causal_form_bit_for_bit() -> None:
     """The form of the publishers' block call that agrees with their network
-    bit for bit (``docs/validation.md``): the prefix runs with the backbone's
-    causal switch and fills the cache, the block runs bidirectionally on it.
-    The port's call with the rectangular boolean mask gives the same bits."""
+    bit for bit (``docs/validation/published-ports.md``): the prefix runs with
+    the backbone's causal switch and fills the cache, the block runs
+    bidirectionally on it. The port's call with the rectangular boolean mask
+    gives the same bits."""
     network = _network("nemotron", "yarn")
     ids = _tokens(2, 14, seed=2)
     prefix = 9

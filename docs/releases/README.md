@@ -42,7 +42,7 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 | `## Changed` | What behaves differently |
 | `## Fixed` | The bugs fixed. Say what was happening |
 | `## Supported versions` | The supported versions of Python and the dependencies, and the versions CI checks |
-| `## Validation` | What was checked and how (what was compared, the environment, CI or local, the date), and what was not checked. Take it from `docs/validation.md` (the user-facing summary) and from the detailed records the maintainers keep (preregistrations, run records, environments), neither strengthened nor weakened. Links point to `docs/validation.md`. The detailed records are not in the repository |
+| `## Validation` | What was checked and how (what was compared, the environment, CI or local, the date), and what was not checked. Take it from the pages under `docs/validation/` (the user-facing summary) and from the detailed records the maintainers keep (preregistrations, run records, environments), neither strengthened nor weakened. Links point to the pages under `docs/validation/`. The detailed records are not in the repository |
 | `## Known limitations` | The constraints and bugs known in that version |
 | `## Compatibility` | What affects moving from an earlier version (saved models, public names, configurations) |
 

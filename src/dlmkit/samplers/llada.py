@@ -4,11 +4,11 @@
 It runs on absorbing diffusion and computes on the network's raw logits
 (``Prediction.logits``, which the softmax parameterization provides) in the
 network's dtype, as the routine does, so that on DLMKit's port it gives the
-routine's tokens exactly (``docs/validation.md``). The step functions are in
-:mod:`dlmkit.functional.remasking`. It does not exclude the mask token from
-the tokens it chooses: a position whose chosen token is the mask token stays
-masked, as in the routine. It needs no guarantee of the parameterization
-about the mask token, unlike ``ConfidenceUnmaskingSampler``.
+routine's tokens exactly (``docs/validation/published-ports.md``). The step
+functions are in :mod:`dlmkit.functional.remasking`. It does not exclude the
+mask token from the tokens it chooses: a position whose chosen token is the
+mask token stays masked, as in the routine. It needs no guarantee of the
+parameterization about the mask token, unlike ``ConfidenceUnmaskingSampler``.
 
 It takes a prompt and its padding (``attention_mask``): padding is fixed, not
 attended to and not generated, as the routine treats a left-padded batch of

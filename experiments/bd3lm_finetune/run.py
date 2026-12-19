@@ -4,7 +4,7 @@ and Lightning, for one hour on one GPU, and the truncated block-diffusion
 NELBO estimate on a fixed validation subset before, during and after it
 (Arriola et al., 2025, arXiv:2503.09573v3). A trend check: no value of the
 paper is targeted. The settings, seeds and the criterion are those of
-config.json; the outcome is summarised in docs/validation.md.
+config.json; the outcome is summarised in docs/validation/bd3lm.md.
 
 Run from the repository root, one GPU visible:
 

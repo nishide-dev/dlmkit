@@ -3,7 +3,7 @@ from scratch on Sudoku-Extreme, its solve rate compared with the values that
 Helbling et al. (2026), "Flow Reasoning Models", report for MDLM and the
 adaptive MDLM of Kim et al. (2025). The protocol, its differences from the
 source and the acceptance bands were fixed before any training; the outcome
-is summarised in docs/validation.md.
+is summarised in docs/validation/by-use.md.
 
 Run from the repository root, one GPU visible:
 

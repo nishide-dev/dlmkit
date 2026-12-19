@@ -370,7 +370,7 @@ def test_tracked_documents_are_found() -> None:
     if not TRACKED:
         pytest.skip("git is not available, so the tracked documents are unknown")
     names = {str(path.relative_to(ROOT)) for path in _documents()}
-    assert {"README.md", "CLAUDE.md", "docs/validation.md"} <= names
+    assert {"README.md", "CLAUDE.md", "docs/validation/overview.md"} <= names
 
 
 def _slug(heading: str) -> str:
@@ -428,9 +428,9 @@ def test_slug_follows_github() -> None:
 def test_detailed_records_are_not_cited_as_repository_files() -> None:
     # The detailed validation records (the former results directory under
     # docs/) are kept by the maintainers; the repository keeps the summary in
-    # docs/validation.md. Links pinned to a release tag open the records as
-    # they were at that release and are allowed; released notes are not
-    # checked.
+    # the pages under docs/validation/. Links pinned to a release tag open the
+    # records as they were at that release and are allowed; released notes are
+    # not checked.
     if not TRACKED:
         pytest.skip("git is not available, so the tracked files are unknown")
     removed = "docs/" + "results"

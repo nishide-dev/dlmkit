@@ -7,7 +7,7 @@ the fixed cases in ``nemotron_generation_cases.py``).
 
 While a set has not been recorded and compared, its tests are skipped (all
 five sets have been: the two CPU sets and the three GPU sets;
-docs/validation.md). The records' consistency with the fixed cases
+docs/validation/published-ports.md). The records' consistency with the fixed cases
 (including the set's own pinned commit and the digest of its definition)
 needs no weights and runs in the normal suite once the records exist. The
 tests that need the weights are marked ``published_ports`` and configured as
