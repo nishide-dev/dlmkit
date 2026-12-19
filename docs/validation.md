@@ -793,6 +793,28 @@ Not verified for this comparison:
 - The publisher's network precision and kernels (flash-attn, its time embedding in float32): the float32 pair measures only the effect of DLMKit's bfloat16 autocast against float32.
 - Other seeds and GPUs: one run with one seed.
 
+## Duo against its paper's Table 5 with 128 steps (generative perplexity and entropy)
+
+DLMKit's `InterpolatingAncestralSampler` (128 steps from `t = 1` to `1e-5`, float64 draws, a final denoising call) drew unconditional samples of 1,024 tokens from the published Duo checkpoint (`s-sahoo/duo` at `ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd`, `model.safetensors` checked by SHA-256), decoded them as the publisher does (the extra id 50257 as `[PAD]`, then the clean-up of tokenization spaces), and scored them with the pinned GPT-2 Large; the generative perplexity and the mean unigram entropy were compared with the Duo row of Table 5 of Sahoo et al. (arXiv:2506.10892v3, `T = 128`: 80.02 and 5.55) by the rule of the benchmarks page (["Unconditional generation of Duo with 128 steps"](concepts/evaluation/benchmarks.md#unconditional-generation-of-duo-with-128-steps)). The rule and its constants were approved before the pilot; the pilot record and the registration computed from it were committed before the registered run (commit `ca17630`), which refuses to start otherwise. The script is `experiments/duo_gen_ppl/run.py` with its `config.json`.
+
+**Results.** One invocation of the registered run, under the pilot's code digest (the digest of the tree of merge commit `e8be8b9`; the records name the digest, not a commit), on one NVIDIA RTX 6000 Ada Generation GPU with Python 3.11.17, torch 2.15.0 (CUDA 13.2), transformers 5.26.0 and DLMKit at 0.2.9 plus later development code: a main run of 512 samples in the publisher's precision path (bfloat16 autocast and the log-softmax rounded to bfloat16) and an independently sampled float32 pair of 256 samples. Both runs completed; none raised, and every value was finite. No rerun was made and nothing in the rule was changed after the result was seen.
+
+| Metric | Value (main run) | Relative SE | Published | `d` | Status |
+|---|---|---|---|---|---|
+| Gen PPL | 79.70 | 1.511% | 80.02 | -0.405% | **no verdict** |
+| Entropy | 5.5482 | 0.125% | 5.55 | -0.033% | **consistent** |
+
+The generative perplexity has no verdict: its relative standard error, 1.511%, is above the registered gate of 1.5% (the pilot had predicted 1.186%), so no category was computed; its estimate is reported as an observed value only. The entropy of the float32 pair is 5.5365 (`d` = -0.243%), in the same category as the main run. The judgement's summary: "Of 2 evaluated (row, metric) pairs, 1 are consistent, 0 inconclusive, 0 not reproduced and 1 without a verdict; 0 failed." The records and the judgement are committed in `experiments/duo_gen_ppl/registered/results/`; the full table is on the benchmarks page ([Result of the registered run (Duo, 128 steps)](concepts/evaluation/benchmarks.md#result-of-the-registered-run-duo-128-steps)).
+
+**What this shows.** Under the registered rule, the entropy estimates of both runs fall within the registered band of 0.5% around the published value. This is agreement of finite-sample estimates within a band, not equality of the underlying quantities, and not proof that the true difference is within the estimated errors. Nothing is claimed about the generative perplexity.
+
+Not verified for this comparison:
+
+- That the Hub file holds the weights behind Table 5.
+- The publisher's numerics: its bfloat16 kernels, and its use of the rounded log-probabilities without renormalizing them (DLMKit renormalizes them in float32).
+- The number of samples behind the published values (800, inferred from the publisher's script) and the publisher's sample stream.
+- Other seeds and GPUs: one run per precision, with one seed each.
+
 ## Behavioural tests of the mechanisms
 
 ### Structured attention and positions
