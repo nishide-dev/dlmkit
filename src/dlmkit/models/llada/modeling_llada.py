@@ -59,22 +59,25 @@ call under a structure whose prefix does not look forward, not about what
 the published weights produce under such a structure.
 """
 
-from typing import Any, ClassVar
+from typing import Any
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 from torch.nn.attention import SDPBackend, sdpa_kernel
-from transformers import Cache
+from transformers import Cache, PreTrainedModel
 from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.models.llama.modeling_llama import LlamaMLP, LlamaRMSNorm
 
 from dlmkit.models._layers import checked_position_ids, network_mask
-from dlmkit.models._network import NetworkOutput, SDPAAttention, check_inputs
+from dlmkit.models._network import (
+    DiffusionNetwork,
+    NetworkOutput,
+    SDPAAttention,
+    check_inputs,
+)
 from dlmkit.models._prefix_cache import network_prefix_length
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
-from dlmkit.types import DiffusionState
 
 
 def _rotate_half(x: Tensor) -> Tensor:
@@ -222,7 +225,7 @@ class LLaDABody(nn.Module):
         self.norm = LlamaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
 
-class LLaDAModel(SDPAAttention, OwnNamesOnSave):
+class LLaDAModel(SDPAAttention, DiffusionNetwork):
     """DLMKit's port of the LLaDA network, a ``PreTrainedModel`` with the
     network call of :class:`~dlmkit.models.DiffusionNetwork`.
 
@@ -256,10 +259,11 @@ class LLaDAModel(SDPAAttention, OwnNamesOnSave):
     _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
     supports_gradient_checkpointing = True
 
-    reads_tokens = True
+    # The initialisation of the published network's family, not
+    # DiffusionNetwork's rule of the layers' reset_parameters.
+    _init_weights = PreTrainedModel._init_weights
+
     reads_time = False
-    state_type: ClassVar[type[DiffusionState]] = DiffusionState
-    state_inputs: ClassVar[dict[str, str]] = {}
     # The time is not read, so a time per position is accepted (and ignored).
     # Structured masks and position ids are taken, though the published
     # network was not trained with them (the module docstring). The cache of

@@ -13,14 +13,17 @@ comparison as described below.
 """
 
 import copy
+import math
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
 import pytest
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 from transformers import PreTrainedConfig, PreTrainedModel
+from transformers.models.ministral3 import Ministral3Config, Ministral3ForCausalLM
+from transformers.models.qwen2 import Qwen2Config, Qwen2ForCausalLM
 
 from dlmkit.models import (
     DDiTConfig,
@@ -316,3 +319,85 @@ def test_an_empty_checkpoint_gives_the_elf_encoder_another_spread() -> None:
     assert abs(built_std / t5_rule - 1) <= tolerance
     assert t5.initializer_factor == 1.0
     assert abs(loaded_std / t5.initializer_factor - 1) <= tolerance
+
+
+# The ports keep the initialisation of their transformers family, not the
+# rule of DiffusionNetwork (each layer's reset_parameters).
+
+
+def _family_model(
+    config: PreTrainedConfig,
+    model_class: type[PreTrainedModel],
+    config_class: type[PreTrainedConfig],
+) -> PreTrainedModel:
+    """The family's causal language model with the port's configuration."""
+    fields = config.to_dict()
+    for name in ("model_type", "architectures", "transformers_version"):
+        fields.pop(name, None)
+    return model_class(config_class(**fields))
+
+
+FAMILIES: dict[
+    str, tuple[Callable[[], PreTrainedConfig], type[PreTrainedModel], Any]
+] = {
+    "dream": (_dream, Qwen2ForCausalLM, Qwen2Config),
+    "nemotron": (_nemotron, Ministral3ForCausalLM, Ministral3Config),
+}
+PRESETS: dict[str, Callable[..., Any]] = {
+    "dream": dream_config,
+    "nemotron": nemotron_diffusion_config,
+    "llada": llada_config,
+}
+PORTS: dict[str, type[PreTrainedModel]] = {
+    "dream": DreamModel,
+    "nemotron": NemotronDiffusionModel,
+    "llada": LLaDAModel,
+}
+
+
+def _port(name: str, config: PreTrainedConfig, nested: bool) -> nn.Module:
+    torch.manual_seed(0)
+    if nested:
+        return DiffusionLanguageModel(PRESETS[name](network=config)).network
+    return PORTS[name](config)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("name", sorted(FAMILIES))
+def test_a_port_on_a_family_initialises_as_the_familys_model(
+    name: str, nested: bool
+) -> None:
+    """The same draws give the same weights as the family's causal language
+    model, whose modules are built and initialised in the same order."""
+    make_config, model_class, config_class = FAMILIES[name]
+    port = _port(name, make_config(), nested)
+    torch.manual_seed(0)
+    family = _family_model(make_config(), model_class, config_class)
+    expected = family.state_dict()
+    actual = port.state_dict()
+    assert set(actual) == set(expected)
+    for key, value in expected.items():
+        torch.testing.assert_close(actual[key], value, rtol=0, atol=0, msg=key)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_the_llada_port_initialises_by_transformers_default_rule(nested: bool) -> None:
+    """transformers' default rule draws every linear and embedding weight from
+    N(0, initializer_range^2); the layers' own rules (Kaiming uniform for a
+    linear layer, N(0, 1) for an embedding) have a standard deviation five
+    times larger or more at these sizes. For n draws, the sample mean has a
+    standard error of sigma / sqrt(n) and the sample standard deviation one of
+    about sigma / sqrt(2 n); both are allowed six of them."""
+    config = _llada()
+    sigma = config.initializer_range
+    port = _port("llada", config, nested)
+    checked = 0
+    for name, module in port.named_modules():
+        if not isinstance(module, nn.Linear | nn.Embedding):
+            continue
+        weight = module.weight.detach().double()
+        n = weight.numel()
+        assert abs(float(weight.mean())) < 6 * sigma / math.sqrt(n), name
+        assert abs(float(weight.std()) - sigma) < 6 * sigma / math.sqrt(2 * n), name
+        checked += 1
+    assert checked == 1 + 2 * 7 + 1  # embedding, 7 linear layers per block, head

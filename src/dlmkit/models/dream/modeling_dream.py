@@ -78,7 +78,7 @@ The published checkpoint has transformers' Qwen2 names (``model.layers.N...``,
 publishers is copied (``docs/licensing.md``).
 """
 
-from typing import Any, ClassVar, cast
+from typing import Any, cast
 
 import torch
 from torch import Tensor, nn
@@ -91,19 +91,17 @@ from dlmkit.models._layers import (
     structured_attention_bias,
     structured_backbone_arguments,
 )
-from dlmkit.models._network import NetworkOutput, check_inputs
+from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import (
     call_backbone,
     check_cache_rope,
     network_prefix_length,
     takes_cache_rope,
 )
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream.configuration_dream import DreamConfig
-from dlmkit.types import DiffusionState
 
 
-class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
+class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
     """DLMKit's port of the Dream network, a ``PreTrainedModel`` with the
     network call of :class:`~dlmkit.models.DiffusionNetwork`.
 
@@ -132,10 +130,11 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     # every published checkpoint), as in transformers' causal language models.
     _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
 
-    reads_tokens = True
+    # The initialisation of the published network's family, not
+    # DiffusionNetwork's rule of the layers' reset_parameters.
+    _init_weights = Qwen2PreTrainedModel._init_weights
+
     reads_time = False
-    state_type: ClassVar[type[DiffusionState]] = DiffusionState
-    state_inputs: ClassVar[dict[str, str]] = {}
 
     def __init__(self, config: DreamConfig) -> None:
         super().__init__(config)

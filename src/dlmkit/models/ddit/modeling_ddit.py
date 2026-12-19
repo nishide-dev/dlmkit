@@ -331,7 +331,7 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
         self.post_init()
 
     @property
-    def capabilities(self) -> tuple[str, ...]:  # ty: ignore[incompatible-property-override] - a property in place of the base's class attribute, since it depends on the configuration
+    def capabilities(self) -> tuple[str, ...]:
         """Structured masks and position ids; also, when the network does not
         read the time (no time conditioning), a time per position and the
         cache of a clean prefix (with time conditioning, the time of the row

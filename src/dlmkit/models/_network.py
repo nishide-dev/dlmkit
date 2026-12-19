@@ -1,7 +1,9 @@
 """What the networks share (private): the output, the base class and the
 checks of their inputs."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, ClassVar, NoReturn
 
 from torch import Tensor, nn
@@ -98,11 +100,14 @@ class DiffusionNetwork(OwnNamesOnSave):
     and how, are up to whoever writes it. ``_init_weights`` returns at once
     for a ``PreTrainedModel``, so its call for the network itself writes
     nothing; for a model nested inside, transformers dispatches that
-    model's own ``_init_weights``. This is the rule of the networks that
-    subclass this class (DDiT, Transformer, ELF and a network of your own
-    that does not override it). The port networks ``LLaDAModel``,
-    ``DreamModel`` and ``NemotronDiffusionModel`` do not subclass it: they
-    use transformers' default ``PreTrainedModel._init_weights``.
+    model's own ``_init_weights``. This is the rule of DDiT, Transformer,
+    ELF and a network of your own that does not override it. Every network
+    subclasses this class, the ports included: a port keeps the
+    initialisation of the published network's transformers family by
+    setting ``_init_weights`` to that family's (``LLaDAModel``:
+    ``PreTrainedModel._init_weights``; ``DreamModel`` and
+    ``NemotronDiffusionModel``, which also subclass the family's
+    ``PreTrainedModel`` after this class, that class's).
 
     When transformers calls ``_init_weights`` is its behaviour: as of
     transformers 5.26, according to its initialisation flags, which skip,
@@ -137,16 +142,13 @@ class DiffusionNetwork(OwnNamesOnSave):
     ``docs/concepts/model.md``, "Calling a network".
 
     ``save_pretrained`` writes the network's own parameter names, also after
-    loading with ``key_mapping``, as the ports and the composed model do.
+    loading with ``key_mapping``, as the composed model does.
     """
 
     reads_tokens: bool = True
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
-    state_inputs: ClassVar[dict[str, str]] = {}
-    # Annotation only: no attribute on the base, so a subclass from before
-    # 0.2.0 may still use the name; no declaration means no capabilities.
-    capabilities: tuple[str, ...]
+    state_inputs: ClassVar[Mapping[str, str]] = MappingProxyType({})
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
