@@ -148,6 +148,9 @@ More examples, each on the page that describes it:
 - [Fine-tune on chat data](guides/sft.md): supervised fine-tuning with a
   chat template, the prompt kept clean and the response noised, with
   transformers' `Trainer` and LoRA through PEFT.
+- [Start from an autoregressive checkpoint](guides/from-causal-lm.md): read
+  the weights of a Qwen2, Ministral 3 or Llama causal language model into the
+  Dream, Nemotron-Labs-Diffusion or LLaDA port, and check the result.
 - [Swap one component](guides/swap-a-component.md): change the process, the
   parameterization or the objective of a model, and compare two variants
   fairly.
