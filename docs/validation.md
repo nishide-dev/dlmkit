@@ -772,6 +772,27 @@ Not verified for this comparison:
 - The loop strategy, other numbers of steps and the other rows of Table 1 (not run).
 - Other seeds, GPUs and precisions: one run with one seed per sampler.
 
+## Duo against its paper's Table 1 (the OpenWebText likelihood bound)
+
+The published Duo checkpoint (`s-sahoo/duo` at `ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd`, `model.safetensors` checked by SHA-256, read with `convert_checkpoint("duo", ...)`) was evaluated with `score_entropy_nelbo`, truncated at `t_min = 1e-3` and without its prior term, on the 110,473 OpenWebText validation rows of the MDLM comparison above, and `P = exp(D / (1 − t_min))` was compared with the Duo row of Table 1 of Sahoo et al. (arXiv:2506.10892v3, OWT, 25.2) by the rule of the benchmarks page (["OpenWebText likelihood bound of Duo"](concepts/evaluation/benchmarks.md#openwebtext-likelihood-bound-of-duo)). The rule and its constants were approved before the pilot; the pilot record and the registration computed from it were committed before the registered run (commit `d7f532c`), which refuses to start otherwise. The script is `experiments/duo_owt_bound/run.py` with its `config.json`.
+
+**Results.** One invocation of the registered run, under the pilot's code digest (the digest of the tree of merge commit `a1e015d`; the records name the digest, not a commit), on one NVIDIA RTX 6000 Ada Generation GPU with Python 3.11.17, torch 2.15.0 (CUDA 13.2), transformers 5.26.0 and DLMKit at 0.2.9 plus later development code: the main run under bfloat16 autocast with `K = 2` time samples per row, and 16 chunks (8,192 rows) again in float32 with the same draws. Both runs completed; none raised, and every value was finite.
+
+| `P` | Relative SE | Published | `d` | Consistent band | Status |
+|---|---|---|---|---|---|
+| 25.239 | 0.208% | 25.2 | +0.153% | 1.238% | **consistent** |
+
+The float32 pair on 8,192 rows gives a relative effect of bfloat16 on `P` of +0.030%; adjusted to float32, `P` is 25.231 and `d` is +0.123%, in the same category. The judgement's summary: "The likelihood bound of the published Duo checkpoint on OpenWebText, against Table 1 of arXiv:2506.10892v3: consistent." The records and the judgement are committed in `experiments/duo_owt_bound/registered/results/`; the full table is on the benchmarks page ([Result of the registered run (Duo)](concepts/evaluation/benchmarks.md#result-of-the-registered-run-duo)).
+
+**What this shows.** Under the registered rule, `P` falls within the registered band around the published value. This is not proof that the true difference is within the estimated errors. Before the run, the publisher's loss code was called on the CPU beside DLMKit's estimator on a few short rows; those checks support, and do not prove, the correspondence of the two estimates ([CPU checks against the publisher's loss code](concepts/evaluation/benchmarks.md#cpu-checks-against-the-publishers-loss-code)).
+
+Not verified for this comparison:
+
+- That the Hub file holds the weights behind Table 1 (the publisher's README says the reported results come from a checkpoint saved before the end of training).
+- That DLMKit's rows are the publisher's rows; the publisher's evaluation was not run on the split.
+- The publisher's network precision and kernels (flash-attn, its time embedding in float32): the float32 pair measures only the effect of DLMKit's bfloat16 autocast against float32.
+- Other seeds and GPUs: one run with one seed.
+
 ## Behavioural tests of the mechanisms
 
 ### Structured attention and positions
