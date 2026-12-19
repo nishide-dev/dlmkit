@@ -765,10 +765,12 @@ def dream_config(
     masked tokens' cross-entropy by ``1 / t``, ``t`` uniform on ``[1e-3,
     1]``).
 
-    Not expressed (``docs/models/llada-and-dream.md``): Dream's
-    context-adaptive token-level noise rescheduling (CART), which weights each
-    masked token by its context instead of by ``1 / t``; the value of ``eps``
-    in Dream's training is not stated in its paper and is unverified.
+    The preset's objective keeps the ``1 / t`` weight and the default
+    normalisation. Dream's published SFT code weights each masked token by
+    its context-adaptive weight (CART) instead of ``1 / t`` and divides by
+    the number of masked tokens; pass ``objective=MDLMObjective(cart_p=0.1,
+    normalization="masked")`` for that form
+    (``docs/models/llada-and-dream.md``, which also lists what differs).
 
     Args:
         network: Another ``DreamConfig``.

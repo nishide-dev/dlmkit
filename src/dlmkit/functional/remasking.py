@@ -31,10 +31,13 @@ Ye et al. (2025), "Dream 7B: Diffusion Large Language Models"; Chang et al.
 """
 
 import math
+from collections.abc import Sequence
 from typing import Literal
 
 import torch
 from torch import Tensor
+
+from dlmkit.functional._stopping import eos_ids
 
 __all__ = [
     "ENTROPY_EPSILON",
@@ -157,6 +160,7 @@ def llada_step(
     remasking: Literal["low_confidence", "random"] = "low_confidence",
     threshold: float | None = None,
     generator: torch.Generator | None = None,
+    confidence_eos_token_id: int | Sequence[int] | None = None,
 ) -> Tensor:
     """One step of LLaDA's generation.
 
@@ -193,6 +197,22 @@ def llada_step(
     (a uniform draw compared with a threshold has no meaning); both are
     checked before any draw. ``None`` reveals by count alone.
 
+    End-of-sequence tokens (``confidence_eos_token_id``): with ids given,
+    the low-confidence softmax is taken with the logits of those tokens set to
+    ``-inf`` (in the logits' dtype), after the candidates are chosen. A
+    position whose candidate is one of them gets confidence 0, so it ranks
+    after every eligible position of positive confidence; a tie with another
+    position of confidence exactly 0 (a candidate whose probability
+    underflows, as it can at a positive temperature in a low precision) is
+    broken as ``torch.topk`` breaks any tie. A revealed position keeps its
+    candidate. The other confidences are the candidates' probabilities
+    under the softmax without those tokens. The ids must leave at least one
+    token of the vocabulary: with every token suppressed the softmax is NaN
+    at every position. LLaDA
+    sets the confidence of EOS to zero this way when sampling LLaDA 8B
+    Instruct (Nie et al., 2025, Appendix B.4). The candidates, the draws and
+    ``"random"`` remasking are unaffected.
+
     Draws: the Gumbel uniforms (temperature above 0), then the random
     confidences (``"random"``). The threshold draws nothing.
 
@@ -209,6 +229,9 @@ def llada_step(
         threshold: A finite confidence below which revealed positions after
             the first are dropped; ``None`` for none.
         generator: The random number generator.
+        confidence_eos_token_id: A token id, or a non-empty sequence of
+            ids, whose confidence is set to zero (see above); ``None`` for
+            none.
 
     Returns:
         The tokens after the step, ``[B, L]``.
@@ -231,6 +254,10 @@ def llada_step(
     else:
         # Fixed by bitwise agreement: the softmax is taken in the logits'
         # dtype (bfloat16 for the published network), whose ties decide.
+        if confidence_eos_token_id is not None:
+            ids = eos_ids(confidence_eos_token_id, "confidence_eos_token_id")
+            logits = logits.clone()
+            logits[..., list(ids)] = -torch.inf
         probabilities = logits.softmax(dim=-1)
         confidence = probabilities.gather(-1, candidates.unsqueeze(-1)).squeeze(-1)
     confidence = confidence.masked_fill(~eligible, -torch.inf)

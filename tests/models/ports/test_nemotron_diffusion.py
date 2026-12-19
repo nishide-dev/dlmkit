@@ -403,6 +403,14 @@ def test_the_key_mapping_covers_the_published_names_exactly() -> None:
     assert len(set(renamed)) == len(renamed)
 
 
+def test_a_causal_nemotron_configuration_is_refused() -> None:
+    # The diffusion port is bidirectional; causal attention is asked for per
+    # call, through the attention structure, or with the causal-LM class.
+    with pytest.raises(ValueError, match=r"is_causal=True is not supported"):
+        NemotronDiffusionConfig(is_causal=True)
+    assert NemotronDiffusionConfig(is_causal=False).is_causal is False
+
+
 def test_the_converter_reads_the_published_configuration() -> None:
     config = nemotron_diffusion_config_from_published(NEMOTRON_8B_PUBLISHED)
     assert config.to_dict() == NemotronDiffusionConfig().to_dict()

@@ -41,7 +41,7 @@ A publisher's checkpoint is read in this order (the details are in the next subs
 4. Any missing or unexpected key raises `ValueError` (transformers initialises missing weights randomly, with only a warning); transformers itself refuses a mismatched shape.
 5. With `output_loading_info=True`, `(model, info)` is returned, as transformers' `from_pretrained` does (`info` holds `missing_keys`, `unexpected_keys`, `mismatched_keys`, `error_msgs`, and `checkpoint_origin`).
 
-Without `dtype`, transformers' default `"auto"` applies (in 5.18.0 and 5.26.0 alike): like `dtype="auto"`, it reads each checkpoint in its saved precision. The distributed precision is bf16, except for DiffuCoder-7B-Base (saved in float16). `dtype=torch.bfloat16` reads a checkpoint converted to bf16 (the precision the publisher's network runs in; for DiffuCoder-7B-Base, a conversion from float16).
+Without `dtype`, transformers' default `"auto"` applies (in 5.24.0 and 5.26.0 alike): like `dtype="auto"`, it reads each checkpoint in its saved precision. The distributed precision is bf16, except for DiffuCoder-7B-Base (saved in float16). `dtype=torch.bfloat16` reads a checkpoint converted to bf16 (the precision the publisher's network runs in; for DiffuCoder-7B-Base, a conversion from float16).
 
 `save_pretrained` of a loaded model writes DLMKit's names, and it can be read back with `DiffusionLanguageModel.from_pretrained` alone (the table of dependence on transformers internals in [Dependence on transformers internals](../concepts/internals.md#dependence-on-transformers-internals)).
 

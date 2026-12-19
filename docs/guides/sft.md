@@ -206,6 +206,10 @@ summed loss by its number of scored tokens. LLaDA's supervised fine-tuning
 divides each sequence's loss by its own response length and averages over
 the sequences; `normalization="sequence"` selects that form. The two agree
 when every response has the same length, as with responses filled with EOS.
+Dream's published SFT code weights each masked token by its context (CART)
+instead of `1 / t` and divides by the number of masked tokens;
+`MDLMObjective(cart_p=0.1, normalization="masked")` selects that form
+([Dream's SFT loss](../models/llada-and-dream.md#presets-and-the-training-objective)).
 
 ```python
 import torch
@@ -535,5 +539,8 @@ tests run the plain loop above.
   of a fine-tuned chat model, have not been verified.
 - **Recipes of other published models.** Which response padding, time
   distribution and normalisation each publisher used is not covered here;
-  the presets' objectives and what they do not express are on
+  the presets' objectives, the options for LLaDA's and Dream's SFT losses
+  and what they do not express are on
   [LLaDA and Dream](../models/llada-and-dream.md#presets-and-the-training-objective).
+  Dream's SFT loss was compared with the publisher's training code by
+  reading it; no training run was made with it.

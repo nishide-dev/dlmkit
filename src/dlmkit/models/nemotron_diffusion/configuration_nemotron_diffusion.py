@@ -4,6 +4,8 @@ from typing import Any
 
 from transformers.models.ministral3.configuration_ministral3 import Ministral3Config
 
+from dlmkit.models._config import refuse_causal
+
 # The rotary embedding of the published 8B and 3B Instruct models (YaRN, with
 # the query scaling of Llama 4 beyond 16384 positions).
 _INSTRUCT_ROPE: dict[str, Any] = {
@@ -40,7 +42,12 @@ class NemotronDiffusionConfig(Ministral3Config):
       SDPA attention reads, are then bidirectional. The same weights run as
       the publishers' autoregressive mode with transformers'
       ``Ministral3ForCausalLM``
-      (:func:`dlmkit.models.load_published_causal_lm`).
+      (:func:`dlmkit.models.load_published_causal_lm`). True is refused
+      (``ValueError``); causal attention is asked for per call, through the
+      attention structure. Only the value given at construction is checked:
+      one set afterwards, by assignment or by a keyword of
+      ``from_pretrained`` or ``from_dict`` (which transformers sets after
+      construction), is not.
 
     ``pad_token_id`` defaults to None, as in the published configuration:
     ``Ministral3Config``'s default (11, the end-of-turn token) would make the
@@ -66,6 +73,7 @@ class NemotronDiffusionConfig(Ministral3Config):
     is_causal: bool = False
 
     def __post_init__(self, **kwargs: Any) -> None:
+        refuse_causal("NemotronDiffusionConfig", self.is_causal)
         if self.rope_parameters is None:
             self.rope_parameters = dict(_INSTRUCT_ROPE)
         super().__post_init__(**kwargs)

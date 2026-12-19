@@ -12,9 +12,7 @@ the rotary embeddings under which they take it and the call of the backbone
 with it.
 """
 
-import functools
-import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any, cast
 
 from torch import nn
@@ -166,25 +164,12 @@ def check_cache_rope(config: object, network: str) -> None:
         )
 
 
-@functools.cache
-def _keyword_of(forward: Callable[..., Any]) -> str:
-    parameters = inspect.signature(forward).parameters
-    return "cache" if "cache" in parameters else "past_key_values"
-
-
-def backbone_cache_keyword(backbone: nn.Module) -> str:
-    """The keyword under which a transformers backbone takes its cache:
-    ``cache`` when its ``forward`` names it (transformers 5.24 and later,
-    which warn about the old name), ``past_key_values`` otherwise."""
-    return _keyword_of(type(backbone).forward)
-
-
 def call_backbone(backbone: nn.Module, cache: Cache | None, **inputs: Any) -> Any:
-    """``backbone(**inputs)``, with ``cache`` under the backbone's keyword
-    when one is given (the call without a cache is unchanged).
+    """``backbone(**inputs)``, with ``cache`` when one is given (the call
+    without a cache is unchanged).
 
     transformers' attention appends the new keys and values to a cache it
     is given whatever ``use_cache`` says, as the ports need."""
     if cache is None:
         return backbone(**inputs)
-    return backbone(**inputs, **{backbone_cache_keyword(backbone): cache})
+    return backbone(**inputs, cache=cache)

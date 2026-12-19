@@ -44,7 +44,6 @@ from dlmkit.models._layers import (
     structured_attention_bias,
     structured_backbone_arguments,
 )
-from dlmkit.models._prefix_cache import backbone_cache_keyword
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache_ports import (
     ATTENTION,
@@ -300,7 +299,7 @@ def _prefilled(network: Network, ids: Tensor, prefix: int) -> DynamicCache:
         input_ids=ids[:, :prefix],
         attention_mask=structured_attention_bias(network, allowed),
         position_ids=_arange(ids.shape[0], 0, prefix),
-        **{backbone_cache_keyword(network.model): cache},
+        cache=cache,
     )
     return cache
 
@@ -335,12 +334,11 @@ def _call(network: Network, ids: Tensor, case: _Case, route: str) -> Tensor:
             position_ids=positions,
             cache=cache,
         ).logits
-    keyword = {backbone_cache_keyword(network.model): cache} if cache else {}
     hidden = network.model(
         input_ids=new,
         attention_mask=structured_attention_bias(network, case.allowed),
         position_ids=positions,
-        **keyword,
+        cache=cache,
     ).last_hidden_state
     return network.lm_head(hidden)
 
