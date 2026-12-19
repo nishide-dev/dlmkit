@@ -1,7 +1,9 @@
 """What the networks share (private): the output, the base class and the
 checks of their inputs."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, ClassVar, NoReturn
 
 from torch import Tensor, nn
@@ -146,10 +148,7 @@ class DiffusionNetwork(OwnNamesOnSave):
     reads_tokens: bool = True
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
-    state_inputs: ClassVar[dict[str, str]] = {}
-    # Annotation only: no attribute on the base, so a subclass from before
-    # 0.2.0 may still use the name; no declaration means no capabilities.
-    capabilities: tuple[str, ...]
+    state_inputs: ClassVar[Mapping[str, str]] = MappingProxyType({})
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)

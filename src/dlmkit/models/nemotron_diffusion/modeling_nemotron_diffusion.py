@@ -117,7 +117,7 @@ class NemotronDiffusionModel(DiffusionNetwork, Ministral3PreTrainedModel):
         self.post_init()
 
     @property
-    def capabilities(self) -> tuple[str, ...]:  # ty: ignore[incompatible-property-override] - a property in place of the base's class attribute, since it depends on the configuration
+    def capabilities(self) -> tuple[str, ...]:
         """Structured masks, position ids and a time per position (accepted
         and ignored: the time is not read); also the cache of a clean prefix
         under the rotary embeddings ``"default"`` and ``"yarn"`` (the module

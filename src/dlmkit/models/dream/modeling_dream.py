@@ -144,7 +144,7 @@ class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
         self.post_init()
 
     @property
-    def capabilities(self) -> tuple[str, ...]:  # ty: ignore[incompatible-property-override] - a property in place of the base's class attribute, since it depends on the configuration
+    def capabilities(self) -> tuple[str, ...]:
         """A time per position (accepted and ignored: the time is not read);
         structured masks and position ids too when ``config.shift_logits`` is
         off, and then also the cache of a clean prefix under the rotary

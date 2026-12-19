@@ -317,3 +317,13 @@ def test_a_port_is_a_diffusion_network_with_its_familys_initialisation(
     assert issubclass(network, DiffusionNetwork)
     assert issubclass(network, family)
     assert network._init_weights is family._init_weights
+
+
+def test_the_default_state_inputs_cannot_be_changed() -> None:
+    """The base's default is shared by every network that does not declare
+    its own (the ports among them), so it is read-only."""
+    for network in (DiffusionNetwork, LLaDAModel, DreamModel, NemotronDiffusionModel):
+        assert network.state_inputs == {}
+        with pytest.raises(TypeError):
+            network.state_inputs["field"] = "argument"  # ty: ignore[invalid-assignment] - the write the test expects to fail
+    assert DiffusionNetwork.state_inputs == {}
