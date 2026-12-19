@@ -376,6 +376,14 @@ class DiffusionLanguageModel(OwnNamesOnSave):
     config_class = DiffusionLanguageModelConfig
     config: DiffusionLanguageModelConfig
     main_input_name = "input_ids"
+    # As transformers' composite models declare them (EncoderDecoderModel):
+    # the support is left to the nested models. transformers enables gradient
+    # checkpointing on the checkpointed layers of every nested model (and
+    # refuses it when none has any), and sets a plain attention
+    # implementation on every nested model, which refuses one it cannot run.
+    supports_gradient_checkpointing = True
+    _supports_flash_attn = True
+    _supports_sdpa = True
     # transformers' Trainer passes `num_items_in_batch` to a forward that takes
     # **kwargs when the batch has labels; the extra keywords of this forward
     # are the fields of a prediction's state. Without it, Trainer divides each
@@ -682,6 +690,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         """The network's first layer (its token embedding, or the projection of
         a continuous state)."""
         return self.network.get_input_embeddings()
+
+    def get_output_embeddings(self) -> nn.Module | None:
+        return self.network.get_output_embeddings()
 
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
         """Refused: the network's vocabulary, the process's ``vocab_size`` and

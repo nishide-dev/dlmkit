@@ -701,7 +701,11 @@ def test_keyword_arguments_go_to_the_constructor_for_a_publisher_checkpoint(
     _write(tmp_path, "dream")
     with pytest.raises(TypeError, match="output_attentions"):
         DiffusionLanguageModel.from_pretrained(tmp_path, output_attentions=True)
-    model = DiffusionLanguageModel.from_pretrained(tmp_path)
+    # Set after loading instead; transformers takes output_attentions only
+    # under eager attention, which the Dream network runs when asked to.
+    model = DiffusionLanguageModel.from_pretrained(
+        tmp_path, attn_implementation="eager"
+    )
     model.config.output_attentions = True
     assert model.config.output_attentions is True
 
