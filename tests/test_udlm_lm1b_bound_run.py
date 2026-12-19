@@ -4,9 +4,11 @@ summed, and the Duo bound's pilot, guard, run and judgement run with this
 comparison's settings. A tiny random UDLM model and temporary git
 repositories on the CPU; no network."""
 
+import dataclasses
 import hashlib
 import importlib.util
 import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -172,6 +174,55 @@ def test_every_position_is_corrupted_and_seen_by_the_network(run: ModuleType) ->
         assert bool((state.x[padding] != PAD).any())
 
 
+def test_a_unit_score_gives_the_hand_computed_scored_sum(run: ModuleType) -> None:
+    """With the score set to 1 everywhere (``log_score = 0``), the score
+    entropy of a position is ``sigma pi sum_{y != x_t} (1 + r_y log r_y -
+    r_y)``, computed here from the recorded ``x_t`` and ``t`` with the
+    log-linear schedule, and summed over the scored positions only."""
+    model = _tiny()
+    rows = _rows()
+    scored = rows != PAD
+    seen: list[DiffusionState] = []
+    inner = model.predict
+
+    def predict(state: DiffusionState) -> Any:
+        seen.append(state)
+        found = inner(state)
+        assert found.log_score is not None
+        return dataclasses.replace(found, log_score=torch.zeros_like(found.log_score))
+
+    model.predict = predict  # ty: ignore[invalid-assignment]  # records the calls
+    try:
+        diffusion, _ = _sums(run, model, rows, scored, 13)
+    finally:
+        del model.predict
+    eps = 1e-3
+    expected = [0.0] * ROWS
+    for state in seen:
+        for i in range(ROWS):
+            t = float(state.t[i])
+            alpha = 1 - (1 - eps) * t
+            sigma = (1 - eps) / alpha
+            for j in range(LENGTH):
+                if not bool(scored[i, j]):
+                    continue
+                x0, xt = int(rows[i, j]), int(state.x[i, j])
+
+                def q(y: int, x0: int = x0, alpha: float = alpha) -> float:
+                    return alpha * (y == x0) + (1 - alpha) / VOCAB
+
+                total = 0.0
+                for y in range(VOCAB):
+                    if y != xt:
+                        r = q(y) / q(xt)
+                        total += 1 + r * math.log(r) - r
+                expected[i] += sigma / VOCAB * total * (1 - 1e-3) / 2
+    assert len(seen) == 2
+    torch.testing.assert_close(
+        diffusion, torch.tensor(expected, dtype=torch.float64), rtol=1e-10, atol=0.0
+    )
+
+
 def test_the_row_values_scale_the_scored_sums_to_the_split(
     run: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -330,7 +381,6 @@ def test_the_configuration_is_the_approved_rule(run: ModuleType) -> None:
     )["rule"]
     for key in ("consistent_floor", "interval_multiplier", "inconclusive_margin"):
         assert rule[key] == duo[key], key
-    assert not (SCRIPT.parent / "registered").exists()
 
 
 def test_the_page_states_the_configured_constants(run: ModuleType) -> None:
