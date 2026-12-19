@@ -10,8 +10,9 @@ import torch
 from torch import Tensor
 from torch.utils.data import Dataset
 from transformers import Trainer, TrainerCallback, TrainingArguments
+from transformers.modeling_layers import GradientCheckpointingLayer
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.models import DiffusionLanguageModel, LLaDAConfig, llada_config, mdlm_config
 from dlmkit.training import (
     DiffusionLanguageModelCollator,
     EMATrainerCallback,
@@ -425,3 +426,41 @@ def test_a_resumed_run_reads_the_batches_and_gives_the_weights_of_an_uninterrupt
     resumed, resumed_read = run(6, str(tmp_path / "out" / f"checkpoint-{stop}"))
     assert resumed_read.batches == read.batches[2 * stop :]
     assert same(state(resumed), state(uninterrupted))
+
+
+# The argument's name from transformers 5.23.0, which deprecates the older
+# one; the older one is the only name before 5.23.0.
+CHECKPOINTING = (
+    "activation_checkpointing"
+    if "activation_checkpointing" in TrainingArguments.__dataclass_fields__
+    else "gradient_checkpointing"
+)
+
+
+def test_trainer_enables_gradient_checkpointing_through_the_composed_model(
+    tmp_path: Path,
+) -> None:
+    torch.manual_seed(0)
+    network = LLaDAConfig(
+        vocab_size=VOCAB, hidden_size=32, intermediate_size=48, num_hidden_layers=2,
+        num_attention_heads=4, mask_token_id=VOCAB - 1, pad_token_id=None,
+        eos_token_id=None,
+    )  # fmt: skip
+    trained = DiffusionLanguageModel(llada_config(network=network))
+    initial = state(trained)
+    trainer = Trainer(
+        model=trained,
+        args=arguments(tmp_path, **{CHECKPOINTING: True}),
+        train_dataset=dataset(),
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[StepSeedCallback()],
+    )
+    trainer.train()
+    layers = [
+        module
+        for module in trained.network.modules()
+        if isinstance(module, GradientCheckpointingLayer)
+    ]
+    assert layers and all(layer.gradient_checkpointing for layer in layers)
+    assert trainer.state.global_step == 4
+    assert not same(state(trained), initial)

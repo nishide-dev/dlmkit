@@ -702,8 +702,10 @@ def test_keyword_arguments_go_to_the_constructor_for_a_publisher_checkpoint(
     with pytest.raises(TypeError, match="output_attentions"):
         DiffusionLanguageModel.from_pretrained(tmp_path, output_attentions=True)
     model = DiffusionLanguageModel.from_pretrained(tmp_path)
-    model.config.output_attentions = True
-    assert model.config.output_attentions is True
+    # Another attribute: transformers refuses output_attentions on a model
+    # that runs SDPA, which the composed model reports as its network does.
+    model.config.output_hidden_states = True
+    assert model.config.output_hidden_states is True
 
 
 def test_other_keyword_arguments_go_to_the_constructor_as_in_transformers(
