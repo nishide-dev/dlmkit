@@ -540,7 +540,7 @@ What this does and does not establish:
 
 ## OpenWebText likelihood bound of Duo
 
-Status: registered before the run; **no result exists yet**. The rule below, its constants included, was approved by the maintainers on 2026-12-19, before the pilot. The pilot was then run once, and its record and the registration computed from it are committed in `experiments/duo_owt_bound/registered/` before any registered value exists, alone in commit `d7f532c`, with these SHA-256: `registration.json`: `c7fa5f1327b0f7f8c7a33f496fb92eb658c2b827f4443e0ae3c2dc8f3a227164`, `pilot.json`: `426f5afea46a987f7ebb90cf4e3cef05cf3f1373b7d83a87b9827a3e2d22b7a7`. A later replacement of either file would show in the repository's history and in these hashes; a test checks them. The experiment `experiments/duo_owt_bound/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model. Its `registration.md` is the draft written before the pilot (it is covered by the code digest, so it is not edited); this section is the registration text.
+Status: registered before the run, then run once and judged: **consistent** under the registered rule ([Result of the registered run (Duo)](#result-of-the-registered-run-duo)). The rule below, its constants included, was approved by the maintainers on 2026-12-19, before the pilot. The pilot was then run once, and its record and the registration computed from it were committed in `experiments/duo_owt_bound/registered/` before any registered value existed, alone in commit `d7f532c`, with these SHA-256: `registration.json`: `c7fa5f1327b0f7f8c7a33f496fb92eb658c2b827f4443e0ae3c2dc8f3a227164`, `pilot.json`: `426f5afea46a987f7ebb90cf4e3cef05cf3f1373b7d83a87b9827a3e2d22b7a7`. A later replacement of either file would show in the repository's history and in these hashes; a test checks them. The experiment `experiments/duo_owt_bound/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model. Its `registration.md` is the draft written before the pilot (it is covered by the code digest, so it is not edited); this section is the registration text.
 
 ### Target and conditions
 
@@ -625,4 +625,18 @@ Computed by `rule.build_registration` from the pilot record and `config.json`, a
 
 ### Cost
 
-One network call on one row of 1,024 tokens is the unit. The pilot made 15,364 such calls; the registered run at `K = 2` makes 237,330 (220,946 for the main run and 16,384 for the float32 pair).
+One network call on one row of 1,024 tokens is the unit. The pilot made 15,364 such calls; the registered run at `K = 2` made 237,330 (220,946 for the main run and 16,384 for the float32 pair).
+
+### Result of the registered run (Duo)
+
+The registered run was invoked once, from merge commit `a1e015d`, whose code has the digest the pilot recorded; every chunk record names the registration's SHA-256 and that digest. It ran on one NVIDIA RTX 6000 Ada Generation GPU with Python 3.11.17, torch 2.15.0 (CUDA 13.2), transformers 5.26.0 and DLMKit at 0.2.9 plus later development code, TF32 off: the 216 chunks of the main run under bfloat16 autocast, then the 16 pair chunks in float32. The invocation completed both runs; none raised, every value was finite, and every pair chunk named the same rows and network inputs as the main run's chunk. The judgement was then written once, on the CPU. The chunk records, the invocation record and the judgement are committed in `experiments/duo_owt_bound/registered/results/` (inside `registered/`, which the code digest leaves out); a test recomputes the judgement from the committed records and the registration, and checks the figures of this section and of the other pages against it.
+
+| Rows | `D`, nats per token | `SE(D)` | `P` | Relative SE of `P` | Published | `d` | Consistent band `c` | Category |
+|---|---|---|---|---|---|---|---|---|
+| 110,473 | 3.225146 | 0.002077 | 25.239 | 0.208% | 25.2 | +0.153% | 1.238% | **consistent** |
+
+- Gate: the realised relative standard error, 0.208%, is below the gate of 0.5% (the pilot predicted 0.207% at `K = 2`).
+- Precision pair: on the 8,192 rows of the 16 pair chunks, the mean paired difference (bfloat16 minus float32) is 0.000299 nats per token with a standard error of 0.000019, a relative effect on `P` of +0.030%. The value adjusted to float32 is 25.231, with `d` = +0.123%, also within the consistent band. The two categories agree, so the precision does not change the status.
+- The judgement's summary: "The likelihood bound of the published Duo checkpoint on OpenWebText, against Table 1 of arXiv:2506.10892v3: consistent."
+
+What this shows: under the registered rule, `P` falls within the registered band around the published 25.2 (`|d|` of 0.153% against `c` = 1.238%), in bfloat16 and adjusted to float32. It is not proof that the true difference is within those errors, whose sizes are estimates. It does not show that the Hub file is the checkpoint behind Table 1, nor that every detail of the publisher's evaluation is reproduced: the differences listed above remain, the rows were not verified against the publisher's, and the publisher's evaluation was not run on the split. One run, with one seed, on one GPU type.

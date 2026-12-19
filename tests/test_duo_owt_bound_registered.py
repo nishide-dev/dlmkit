@@ -111,10 +111,10 @@ def test_the_page_states_the_registered_values() -> None:
     }
 
 
-def test_the_page_states_that_no_result_exists_until_one_is_committed() -> None:
+def test_the_page_states_whether_a_result_is_committed() -> None:
     status = _status()
-    if not (REGISTERED / "results").exists():
-        assert "no result exists yet" in status
+    committed = (REGISTERED / "results" / "judgement.json").exists()
+    assert ("no result exists yet" in status) is not committed
 
 
 # The registered commit and the hashes of the registered files.
