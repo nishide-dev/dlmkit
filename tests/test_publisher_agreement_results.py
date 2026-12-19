@@ -4,8 +4,9 @@ take from them.
 
 The repository keeps each check's single-file records and summaries, and
 the manifest of the moved per-sample records of the GPU sampling check (G3),
-which lists the per-sample records and the hashes of the token records of
-every chunk of each row and variant. From the kept files: the publisher's
+which lists, for each row and variant, the per-sample record of every chunk
+and the file that holds the hashes of the chunks' token records (the token
+records themselves were never committed). From the kept files: the publisher's
 own scoring of the same samples agrees with the summaries, and the effect of
 the publisher's decoding agrees with the summary of its row. The
 documents: the follow-up table of the benchmarks page and the figures of the

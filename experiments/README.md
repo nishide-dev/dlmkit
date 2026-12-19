@@ -60,6 +60,8 @@ DLMKIT_EXPERIMENT_RECORDS=records uv run pytest -m experiment_records
 
 The manifest identifies the files; like the records themselves, it does not authenticate them.
 
+These tests call the comparisons' rule functions (the judgement, the summaries) on the records; they do not run the guard of `run` and `judge`, so they work in any later tree. The guard is another matter. A registered comparison's `run` and `judge` refuse unless the code under the paths its digest covers has the digest its pilot recorded (`zero_shot/`, `remdm/`, `duo_owt_bound/` and `duo_gen_ppl/`; each run's docstring names the paths, which include `src/` and `uv.lock`). Any later commit that changes that code changes the digest, and the guard then refuses by design; it is not relaxed for completed comparisons. Moving the records out changed the digest of `duo_gen_ppl/`, which covers all of `remdm/`, and later changes under `src/` had already changed those of `zero_shot/` and `remdm/`. Running `run` or judging again therefore needs a checkout of a commit whose code has the recorded digest, with the records placed back under the paths the comparison expects; for `duo_owt_bound/` and `duo_gen_ppl/`, commit `6b5c371` is such a commit and also holds the records (its code has the digests their pilots recorded), and for `zero_shot/` and `remdm/` it is the commit each page names as the code the run used.
+
 ## Commands for the text8 validation training
 
 Run them at the repository root on one GPU (limited to one with `CUDA_VISIBLE_DEVICES`). The main runs use `bf16-mixed` from `config.json`; the other precisions are as in the commands.
