@@ -26,7 +26,6 @@ from dlmkit.models._layers import (
     structured_attention_bias,
     structured_backbone_arguments,
 )
-from dlmkit.models._prefix_cache import backbone_cache_keyword
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache_ports import (
     ATTENTION,
@@ -256,13 +255,12 @@ def test_a_single_query_cached_call_is_the_decoding_call_bit_for_bit(
     network = _network(port, dtype=dtype)
     ids = _tokens(2, 10, seed=14)
     prefix = 9
-    keyword = backbone_cache_keyword(network.model)
     with torch.no_grad():
         decoding = _prefilled(network, ids, prefix)
         hidden = network.model(
             input_ids=ids[:, prefix:],
             position_ids=torch.tensor([[prefix]]),
-            **{keyword: decoding},
+            cache=decoding,
         ).last_hidden_state
         expected = network.lm_head(hidden)
 
@@ -321,7 +319,6 @@ def test_a_sliding_window_keeps_the_bias_of_a_single_query_that_allows_every_key
     allowed = _allowed(2, 1, 7)
     assert _backbone_mask(network, allowed) is not None
     ids = _tokens(2, 7, seed=15)
-    keyword = backbone_cache_keyword(network.model)
     position = torch.tensor([[6]])
     with torch.no_grad():
         caches = [_prefilled(network, ids, 6) for _ in range(3)]
@@ -330,12 +327,12 @@ def test_a_sliding_window_keeps_the_bias_of_a_single_query_that_allows_every_key
                 input_ids=ids[:, 6:],
                 attention_mask=structured_attention_bias(network, allowed),
                 position_ids=position,
-                **{keyword: caches[0]},
+                cache=caches[0],
             ).last_hidden_state
         )
         windowed = network.lm_head(
             network.model(
-                input_ids=ids[:, 6:], position_ids=position, **{keyword: caches[1]}
+                input_ids=ids[:, 6:], position_ids=position, cache=caches[1]
             ).last_hidden_state
         )
         masks = _Masks(monkeypatch)

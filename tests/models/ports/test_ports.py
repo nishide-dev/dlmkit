@@ -1041,15 +1041,7 @@ def test_llada_supports_gradient_checkpointing() -> None:
         n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None
     }
     model.zero_grad()
-    network = model.network
-    # The name of transformers 5.26 and later; earlier releases have only the
-    # older one, which 5.26 deprecates.
-    enable = getattr(
-        network,
-        "activation_checkpointing_enable",
-        network.gradient_checkpointing_enable,
-    )
-    enable()
+    model.network.activation_checkpointing_enable()
     checkpointed = model(
         input_ids=batch, generator=torch.Generator().manual_seed(0)
     ).loss
