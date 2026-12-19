@@ -1,6 +1,10 @@
 """The configuration of the Dream port."""
 
+from typing import Any
+
 from transformers.models.qwen2.configuration_qwen2 import Qwen2Config
+
+from dlmkit.models._config import refuse_causal
 
 
 class DreamConfig(Qwen2Config):
@@ -28,7 +32,8 @@ class DreamConfig(Qwen2Config):
       without padding, as in the publishers' generation routine; the first
       token after left padding, rather than the output of a padded query).
     - ``is_causal`` is False: transformers' attention masks are then
-      bidirectional.
+      bidirectional. True is refused (``ValueError``); causal attention is
+      asked for per call, through the attention structure.
     """
 
     model_type = "dlmkit_dream"
@@ -50,3 +55,7 @@ class DreamConfig(Qwen2Config):
     mask_token_id: int = 151666
     shift_logits: bool = True
     is_causal: bool = False
+
+    def __post_init__(self, **kwargs: Any) -> None:
+        refuse_causal("DreamConfig", self.is_causal)
+        super().__post_init__(**kwargs)
