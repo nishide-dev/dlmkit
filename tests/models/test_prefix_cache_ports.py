@@ -38,15 +38,14 @@ from dlmkit.models import (
     nemotron_diffusion_config,
 )
 from dlmkit.models._layers import structured_attention_bias
-from dlmkit.models._prefix_cache import backbone_cache_keyword
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.samplers import BlockDiffusionSampler
 from dlmkit.types import DiffusionState, Prediction
 from tests.samplers.test_block_diffusion_cache import _Calls
 
-# Every warning fails these tests: the backbone's keyword for the cache is
-# chosen so that no supported transformers release warns about it.
+# Every warning fails these tests: transformers warns about the backbone's
+# older keyword for the cache (``past_key_values``).
 pytestmark = pytest.mark.filterwarnings("error")
 
 V = 64
@@ -368,12 +367,11 @@ def test_nemotron_block_call_on_the_cache_is_the_is_causal_form_bit_for_bit() ->
     network = _network("nemotron", "yarn")
     ids = _tokens(2, 14, seed=2)
     prefix = 9
-    keyword = backbone_cache_keyword(network.model)
     with torch.no_grad():
         switched = DynamicCache()
-        network.model(input_ids=ids[:, :prefix], is_causal=True, **{keyword: switched})
+        network.model(input_ids=ids[:, :prefix], is_causal=True, cache=switched)
         hidden = network.model(
-            input_ids=ids[:, prefix:], is_causal=False, **{keyword: switched}
+            input_ids=ids[:, prefix:], is_causal=False, cache=switched
         ).last_hidden_state
         expected = network.lm_head(hidden)
 
@@ -514,13 +512,10 @@ def _split_call(network: Network, ids: Tensor, prefix: int) -> Tensor:
     """The backbone's hidden states after ``prefix``, computed with a cache of
     the first ``prefix`` positions (the backbone called directly, past the
     port's refusal)."""
-    keyword = backbone_cache_keyword(network.model)
     cache = DynamicCache()
     with torch.no_grad():
-        network.model(input_ids=ids[:, :prefix], **{keyword: cache})
-        return network.model(
-            input_ids=ids[:, prefix:], **{keyword: cache}
-        ).last_hidden_state
+        network.model(input_ids=ids[:, :prefix], cache=cache)
+        return network.model(input_ids=ids[:, prefix:], cache=cache).last_hidden_state
 
 
 def _one_call(network: Network, ids: Tensor, prefix: int) -> Tensor:
@@ -656,31 +651,6 @@ def test_a_failed_call_restores_the_cache_and_it_can_be_used_again(
         expected = model.predict(state, cache=reference, commit_until=8)
     assert torch.equal(_log_probs(after), _log_probs(expected))
     _same(_layer_tensors(cache), _layer_tensors(reference))
-
-
-# --- the backbone's keyword --------------------------------------------------------
-
-
-class _OldBackbone(nn.Module):
-    def forward(self, input_ids: Tensor, past_key_values: Any = None) -> None:
-        del input_ids, past_key_values
-
-
-class _NewBackbone(nn.Module):
-    def forward(
-        self, input_ids: Tensor, cache: Any = None, past_key_values: Any = None
-    ) -> None:
-        del input_ids, cache, past_key_values
-
-
-def test_the_backbone_keyword_follows_the_signature() -> None:
-    """transformers' backbones take ``cache`` from 5.24 (and warn about
-    ``past_key_values`` from then on), ``past_key_values`` before."""
-    assert backbone_cache_keyword(_OldBackbone()) == "past_key_values"
-    assert backbone_cache_keyword(_NewBackbone()) == "cache"
-    for port in PORTS:
-        backbone = _network(port).model
-        assert backbone_cache_keyword(backbone) in ("cache", "past_key_values")
 
 
 # --- the block sampler -------------------------------------------------------------

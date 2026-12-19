@@ -112,30 +112,15 @@ def _model(name: str) -> DiffusionLanguageModel:
 
 
 def _enable_checkpointing(model: DiffusionLanguageModel) -> None:
-    # The name from transformers 5.23.0, which deprecates the older one; the
-    # older one is the only name before 5.23.0.
-    enable = getattr(
-        model, "activation_checkpointing_enable", model.gradient_checkpointing_enable
-    )
-    enable()
+    model.activation_checkpointing_enable()
 
 
 def _disable_checkpointing(model: DiffusionLanguageModel) -> None:
-    disable = getattr(
-        model, "activation_checkpointing_disable", model.gradient_checkpointing_disable
-    )
-    disable()
+    model.activation_checkpointing_disable()
 
 
 def _reported(model: DiffusionLanguageModel) -> bool:
-    # The property's name from transformers 5.23.0, which deprecates the older
-    # one; the older one is the only name before 5.23.0.
-    name = (
-        "is_activation_checkpointing"
-        if hasattr(type(model), "is_activation_checkpointing")
-        else "is_gradient_checkpointing"
-    )
-    return getattr(model, name)
+    return model.is_activation_checkpointing
 
 
 def _checkpointed(model: DiffusionLanguageModel) -> list[str]:

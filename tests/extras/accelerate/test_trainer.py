@@ -428,15 +428,6 @@ def test_a_resumed_run_reads_the_batches_and_gives_the_weights_of_an_uninterrupt
     assert same(state(resumed), state(uninterrupted))
 
 
-# The argument's name from transformers 5.23.0, which deprecates the older
-# one; the older one is the only name before 5.23.0.
-CHECKPOINTING = (
-    "activation_checkpointing"
-    if "activation_checkpointing" in TrainingArguments.__dataclass_fields__
-    else "gradient_checkpointing"
-)
-
-
 def test_trainer_enables_gradient_checkpointing_through_the_composed_model(
     tmp_path: Path,
 ) -> None:
@@ -450,7 +441,7 @@ def test_trainer_enables_gradient_checkpointing_through_the_composed_model(
     initial = state(trained)
     trainer = Trainer(
         model=trained,
-        args=arguments(tmp_path, **{CHECKPOINTING: True}),
+        args=arguments(tmp_path, activation_checkpointing=True),
         train_dataset=dataset(),
         data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],

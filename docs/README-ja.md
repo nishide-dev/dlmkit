@@ -109,7 +109,7 @@ DLMKit はアルファ版である。現在のリリースは 0.2.9 で([リリ�
 
 ## 対応バージョン
 
-Python 3.11 以上、torch 2.7 以上、transformers 5.18.0 以上。各 extra の下限バージョンと、CI で確認している内容は [Supported versions](index.md#supported-versions) を参照。
+Python 3.11 以上、torch 2.7 以上、transformers 5.24.0 以上。各 extra の下限バージョンと、CI で確認している内容は [Supported versions](index.md#supported-versions) を参照。
 
 ## 開発
 
