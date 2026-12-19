@@ -82,8 +82,10 @@ def test_the_scorer_checkpoint_and_decoding_are_pinned() -> None:
     assert config["checkpoint"]["repository"] == "s-sahoo/duo"
 
 
-def test_the_rule_is_marked_provisional_until_approved() -> None:
-    assert _config()["rule"]["provisional"] is True
+def test_the_approved_rule_is_not_provisional() -> None:
+    rule = _config()["rule"]
+    assert rule["provisional"] is False
+    assert "approved by the maintainers on 2026-12-19" in rule["provisional_note"]
 
 
 def test_the_seeds_are_distinct_from_every_run_and_earlier_constant(

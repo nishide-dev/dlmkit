@@ -643,7 +643,7 @@ What this shows: under the registered rule, `P` falls within the registered band
 
 ## Unconditional generation of Duo with 128 steps
 
-Status: **draft, not registered.** The rule below is a proposal: its constants are marked provisional in `experiments/duo_gen_ppl/config.json`, and the pilot refuses to start until the maintainers approve them and the mark is removed. No pilot has been run and no registered value exists. The experiment `experiments/duo_gen_ppl/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model and a tiny stand-in scorer.
+Status: **registered rule, pilot not yet run.** The rule below, its constants included, was approved by the maintainers on 2026-12-19, before the pilot; `experiments/duo_gen_ppl/config.json` no longer marks it provisional. No pilot has been run and no registered value exists: the pilot record and the registration computed from it will be committed in `experiments/duo_gen_ppl/registered/` before any registered sample is drawn. The experiment `experiments/duo_gen_ppl/` (not part of the package) holds the tooling (`rule.py`, `run.py`, `config.json`), tested on the CPU with a tiny random model and a tiny stand-in scorer.
 
 ### Target
 
@@ -665,8 +665,9 @@ The publisher's code (`s-sahoo/duo`, branch `ch-1` at `9604c0bbf4be87d2700f5165d
 - The publisher uses the exponentials of the bfloat16 log-probabilities without renormalizing them (their sum differs from 1 by up to about 1.5% per position); DLMKit's plug-in parameterization renormalizes them in float32.
 - The bfloat16 kernels of the publisher's GPU and software are not reproduced, and the sample stream is DLMKit's, not the publisher's.
 - The number of samples behind the published values (800) is inferred from the publisher's script.
+- The renormalization in float32 is kept as a stated difference: following the publisher exactly would need a change to the library, which was not made.
 
-### The proposed comparison rule
+### The comparison rule
 
 - Main run 512 samples (seed `C + 100`), pair 256 samples (seed `C + 200`), with `C = 20268000`; chunk `b` of a run seeded `S` has the seed `S · 1,000,000 + b`.
 - Pilot: per run one untimed warm-up batch (seed `C + 999`) and 64 samples (seeds `C + 1000` and `C + 1001`). It predicts the standard errors and fixes the bands; the numbers of samples are fixed before it.

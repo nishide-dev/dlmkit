@@ -315,9 +315,11 @@ def test_the_pilot_registers_both_runs_without_timing(
 
 
 def test_the_pilot_refuses_provisional_constants(run: ModuleType) -> None:
-    assert run.CONFIG["rule"]["provisional"] is True
+    run.check_not_provisional(run.CONFIG)
+    config = _config(run)
+    config["rule"]["provisional"] = True
     with pytest.raises(run.RegistrationError, match="provisional"):
-        run.check_not_provisional(run.CONFIG)
+        run.check_not_provisional(config)
 
 
 def test_the_code_digest_covers_both_experiments() -> None:

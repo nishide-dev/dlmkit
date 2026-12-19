@@ -78,8 +78,8 @@
     "decoding": "a copy of the scorer's pinned tokenizer.json with special_text added as a special token (it must receive special_id), decode(ids, skip_special_tokens=False), then the clean-up of tokenization spaces (' .', ' ?', ' !', ' ,', \" ' \", \" n't\", \" 'm\", \" 's\", \" 've\", \" 're\" lose their leading space); the scorer re-tokenises the text with its own tokenizer, in which special_text is plain text"
   },
   "rule": {
-    "provisional": true,
-    "provisional_note": "the constants are provisional until the owner approves them; the pilot refuses to start while this is true",
+    "provisional": false,
+    "provisional_note": "the constants below were approved by the maintainers on 2026-12-19, before the pilot; the pilot refuses to start while this is true",
     "num_samples": {
       "main": 512,
       "pair": 256
