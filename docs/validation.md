@@ -815,6 +815,28 @@ Not verified for this comparison:
 - The number of samples behind the published values (800, inferred from the publisher's script) and the publisher's sample stream.
 - Other seeds and GPUs: one run per precision, with one seed each.
 
+## UDLM against its paper's Table 1 (the LM1B likelihood bound)
+
+The published UDLM LM1B checkpoint (`kuleshov-group/udlm-lm1b` at `00dfee2a0578719ea93739884173d4393906a8fd`, `model.safetensors` checked by SHA-256, read with `convert_checkpoint("udlm-lm1b", ...)`) was evaluated on the 306,688 sentences of the LM1B test split, one padded row of 128 bert-base-uncased ids per sentence, as UDLM's evaluation script evaluates them: every position, `[PAD]` included, corrupted and seen by the network without an attention mask, and only `[CLS]`, the sentence and `[SEP]` scored, token-weighted. The value compared is `P = exp(D / (1 − t_min))` with `D` the diffusion term of the score-entropy bound over `[t_min, 1]` at `t_min = 1e-3`, without the prior term, in nats per scored token; it is not a full bound. It was compared with the UDLM row of Table 1 of Schiff et al. (arXiv:2412.10193v3, LM1B, ≤31.28) by the rule of the benchmarks page (["LM1B likelihood bound of UDLM"](concepts/evaluation/benchmarks.md#lm1b-likelihood-bound-of-udlm)), the Duo bound's rule with its own constants. The rule and its constants were approved before the pilot; the pilot record and the registration computed from it were committed before the registered run (commit `29c5118`), which refuses to start otherwise. The script is `experiments/udlm_lm1b_bound/run.py` with its `config.json`. The library's bound task keeps the positions it does not score clean, so the script computes each row's value from the library's public pieces with the draws of `score_entropy_nelbo` (a CPU test checks that with every position scored the two agree bit for bit).
+
+**Results.** One invocation of the registered run, under the pilot's code digest (the digest of the tree of commit `29c5118`; the records name the digest, not a commit), on an NVIDIA RTX 6000 Ada Generation GPU (the model the chunk records hold, as they hold the versions below; the repository's current files do not hold the chunk records, so they cannot show this environment; the maintainers state that one GPU was used) with Python 3.11.17, torch 2.15.0 (CUDA 13.2), transformers 5.26.0 and DLMKit at 0.2.9 plus later development code: the main run under bfloat16 autocast with `K = 4` time samples per row, and 16 chunks (16,384 rows) again in float32 with the same draws. Both runs completed; none raised, and every value was finite.
+
+| `P` | Relative SE | Published | `d` | Consistent band | Status |
+|---|---|---|---|---|---|
+| 31.373 | 0.370% | 31.28 | +0.299% | 1.087% | **consistent** |
+
+The relative standard error, 0.370%, is below the registered gate of 0.5% and above the target of 0.25% that the rule's choice of `K` aims for: the pilot showed that no `K` of the menu could meet it, because most of the spread of the row values comes from the differences between the rows, not from the time draws, so the rule registered the largest, `K = 4`. The standard error is that of the mean of the row values over the rows; it includes the variation of the rows' lengths and mean integrands as well as the Monte Carlo variation. The float32 pair on 16,384 rows gives a relative effect of bfloat16 on `P` of +0.004%; adjusted to float32, `P` is 31.372 and `d` is +0.295%, in the same category. The judgement's summary: "The likelihood bound of the published UDLM checkpoint on the LM1B test split, against Table 1 of arXiv:2412.10193v3: consistent." The judgement and the manifest of the records are committed in `experiments/udlm_lm1b_bound/registered/results/`; the records are kept outside the repository. The full table is on the benchmarks page ([Result of the registered run (UDLM, LM1B)](concepts/evaluation/benchmarks.md#result-of-the-registered-run-udlm-lm1b)).
+
+**What this shows.** Under the registered rule, `P` falls within the registered band around the published value, for one checkpoint, in the padded convention of UDLM's evaluation script. This is not proof that the true difference is within the estimated errors.
+
+Not verified for this comparison:
+
+- That the Hub file holds the weights behind Table 1.
+- Which rows produced 31.28: UDLM's Table 8 says the LM1B data was padded, and its evaluation script evaluates padded rows, but its appendix reports, "after chunking the data", sequence counts that look like packed rows. The agreement is consistent with the padded convention and does not establish it.
+- That DLMKit's rows are the publisher's rows on the whole split: they were compared with the publisher's encoding on 20,453 sentences only, and the publisher's evaluation was not run on the split.
+- The publisher's network precision and kernels: the float32 pair measures only the effect of DLMKit's bfloat16 autocast against float32.
+- Other seeds and GPUs: one run with one seed.
+
 ## Behavioural tests of the mechanisms
 
 ### Structured attention and positions

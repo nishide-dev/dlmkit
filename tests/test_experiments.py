@@ -24,6 +24,7 @@ WRITERS = [
     "experiments/bd3lm_table4/run.py",
     "experiments/duo_gen_ppl/run.py",
     "experiments/duo_owt_bound/run.py",
+    "experiments/udlm_lm1b_bound/run.py",
     "experiments/mdlm_owt_bound/run.py",
     "experiments/sedd_zero_shot/run.py",
     "experiments/zero_shot/run.py",
