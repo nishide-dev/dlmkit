@@ -44,7 +44,7 @@ def test_a_missing_or_altered_file_is_reported(
 
 def test_every_manifest_lists_distinct_files_outside_the_repository() -> None:
     manifests = sorted((ROOT / "experiments").rglob(MANIFEST))
-    assert len(manifests) == 6
+    assert len(manifests) == 7
     for path in manifests:
         record = json.loads(path.read_text())
         # Paths are relative to the experiment's directory.
@@ -52,7 +52,12 @@ def test_every_manifest_lists_distinct_files_outside_the_repository() -> None:
         comparison = experiments / path.relative_to(experiments).parts[0]
         paths = [entry["path"] for entry in record["files"]]
         assert paths == sorted(set(paths)), path
-        assert len(record["source_commit"]) == 40
+        # The commit the records were moved from, or, for records never
+        # committed here, the commit whose code made them.
+        commits = [
+            record[key] for key in ("source_commit", "code_commit") if key in record
+        ]
+        assert len(commits) == 1 and len(commits[0]) == 40, path
         for entry in record["files"]:
             assert set(entry) == {"path", "sha256", "size"}
             assert len(entry["sha256"]) == 64

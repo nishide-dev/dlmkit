@@ -1,0 +1,45 @@
+{
+ "status": "consistent",
+ "comparison": {
+  "status": "consistent",
+  "reason": null,
+  "published": 31.28,
+  "bands": {
+   "gate": 0.005,
+   "consistent": 0.010872397538403786,
+   "inconclusive": 0.030872397538403786
+  },
+  "rows": 306688,
+  "finite_values": true,
+  "diffusion": 3.442516034245641,
+  "standard_error": 0.0036935162394780502,
+  "log_value": 3.445961996241883,
+  "value": 31.373450075318598,
+  "relative_standard_error": 0.0036972134529309813,
+  "d": 0.002987534377193013,
+  "precision": {
+   "rows": 16384,
+   "mean": 4.216077711189877e-05,
+   "standard_error": 3.93518241500755e-05,
+   "relative_effect": 4.220387065023701e-05
+  },
+  "value_pair_adjusted": 31.372126050168756,
+  "d_pair_adjusted": 0.002945206207441098,
+  "category_main": "consistent",
+  "category_pair_adjusted": "consistent"
+ },
+ "runs": {
+  "main": {
+   "status": "completed",
+   "chunks": 300,
+   "errors": []
+  },
+  "pair": {
+   "status": "completed",
+   "chunks": 16,
+   "errors": []
+  }
+ },
+ "summary": "The likelihood bound of the published UDLM checkpoint on the LM1B test split, against Table 1 of arXiv:2412.10193v3: consistent.",
+ "notes": []
+}
