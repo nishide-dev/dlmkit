@@ -190,7 +190,9 @@ def test_linear_grid_ending_at_zero_ignores_the_default_device() -> None:
     # would instead leave a "cpu" default, and the torch function mode behind
     # it, active for the tests after this one.
     with torch.device("meta"):
-        assert torch.get_default_device() == torch.device("meta")
+        # Where a tensor is created, not torch.get_default_device(), which
+        # does not see this context manager in some supported torch releases.
+        assert torch.empty(0).device == torch.device("meta")
         times = LinearTimeGrid(4, t_end=0).times(device=CPU)
 
     assert times.device == CPU
