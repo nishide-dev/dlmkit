@@ -14,15 +14,21 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
 from transformers import AutoModel, PreTrainedConfig, PreTrainedModel
+from transformers.models.ministral3.modeling_ministral3 import Ministral3PreTrainedModel
+from transformers.models.qwen2.modeling_qwen2 import Qwen2PreTrainedModel
 
 from dlmkit.models import (
     DDiTConfig,
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
+    DiffusionNetwork,
+    DreamModel,
     ELFConfig,
     ELFRepresentationConfig,
     EmbeddingRepresentationConfig,
     LLaDAConfig,
+    LLaDAModel,
+    NemotronDiffusionModel,
     TransformerConfig,
     llada_config,
     mdlm_config,
@@ -295,3 +301,19 @@ def test_the_composed_model_takes_transformers_positional_arguments(
     )
     loaded = DiffusionLanguageModel.from_pretrained(tmp_path)
     assert set(loaded.state_dict()) == set(model.state_dict())
+
+
+@pytest.mark.parametrize(
+    ("network", "family"),
+    [
+        (LLaDAModel, PreTrainedModel),
+        (DreamModel, Qwen2PreTrainedModel),
+        (NemotronDiffusionModel, Ministral3PreTrainedModel),
+    ],
+)
+def test_a_port_is_a_diffusion_network_with_its_familys_initialisation(
+    network: type[PreTrainedModel], family: type[PreTrainedModel]
+) -> None:
+    assert issubclass(network, DiffusionNetwork)
+    assert issubclass(network, family)
+    assert network._init_weights is family._init_weights

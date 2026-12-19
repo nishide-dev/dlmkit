@@ -98,11 +98,14 @@ class DiffusionNetwork(OwnNamesOnSave):
     and how, are up to whoever writes it. ``_init_weights`` returns at once
     for a ``PreTrainedModel``, so its call for the network itself writes
     nothing; for a model nested inside, transformers dispatches that
-    model's own ``_init_weights``. This is the rule of the networks that
-    subclass this class (DDiT, Transformer, ELF and a network of your own
-    that does not override it). The port networks ``LLaDAModel``,
-    ``DreamModel`` and ``NemotronDiffusionModel`` do not subclass it: they
-    use transformers' default ``PreTrainedModel._init_weights``.
+    model's own ``_init_weights``. This is the rule of DDiT, Transformer,
+    ELF and a network of your own that does not override it. Every network
+    subclasses this class, the ports included: a port keeps the
+    initialisation of the published network's transformers family by
+    setting ``_init_weights`` to that family's (``LLaDAModel``:
+    ``PreTrainedModel._init_weights``; ``DreamModel`` and
+    ``NemotronDiffusionModel``, which also subclass the family's
+    ``PreTrainedModel`` after this class, that class's).
 
     When transformers calls ``_init_weights`` is its behaviour: as of
     transformers 5.26, according to its initialisation flags, which skip,
@@ -137,7 +140,7 @@ class DiffusionNetwork(OwnNamesOnSave):
     ``docs/concepts/model.md``, "Calling a network".
 
     ``save_pretrained`` writes the network's own parameter names, also after
-    loading with ``key_mapping``, as the ports and the composed model do.
+    loading with ``key_mapping``, as the composed model does.
     """
 
     reads_tokens: bool = True

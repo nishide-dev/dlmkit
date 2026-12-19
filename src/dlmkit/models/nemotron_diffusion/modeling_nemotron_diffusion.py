@@ -49,7 +49,7 @@ of the published format, ``dlmkit.models.nemotron_diffusion.published``). No
 code of the publishers is copied (``docs/licensing.md``).
 """
 
-from typing import Any, ClassVar
+from typing import Any
 
 from torch import Tensor, nn
 from transformers import Cache
@@ -63,21 +63,19 @@ from dlmkit.models._layers import (
     checked_position_ids,
     structured_backbone_arguments,
 )
-from dlmkit.models._network import NetworkOutput, check_inputs
+from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import (
     call_backbone,
     check_cache_rope,
     network_prefix_length,
     takes_cache_rope,
 )
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronDiffusionConfig,
 )
-from dlmkit.types import DiffusionState
 
 
-class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
+class NemotronDiffusionModel(DiffusionNetwork, Ministral3PreTrainedModel):
     """DLMKit's port of the Nemotron-Labs-Diffusion network, a
     ``PreTrainedModel`` with the network call of
     :class:`~dlmkit.models.DiffusionNetwork`.
@@ -105,10 +103,11 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
     # every published checkpoint), as in transformers' causal language models.
     _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
 
-    reads_tokens = True
+    # The initialisation of the published network's family, not
+    # DiffusionNetwork's rule of the layers' reset_parameters.
+    _init_weights = Ministral3PreTrainedModel._init_weights
+
     reads_time = False
-    state_type: ClassVar[type[DiffusionState]] = DiffusionState
-    state_inputs: ClassVar[dict[str, str]] = {}
 
     def __init__(self, config: NemotronDiffusionConfig) -> None:
         super().__init__(config)
@@ -118,7 +117,7 @@ class NemotronDiffusionModel(OwnNamesOnSave, Ministral3PreTrainedModel):
         self.post_init()
 
     @property
-    def capabilities(self) -> tuple[str, ...]:
+    def capabilities(self) -> tuple[str, ...]:  # ty: ignore[incompatible-property-override] - a property in place of the base's class attribute, since it depends on the configuration
         """Structured masks, position ids and a time per position (accepted
         and ignored: the time is not read); also the cache of a clean prefix
         under the rotary embeddings ``"default"`` and ``"yarn"`` (the module
