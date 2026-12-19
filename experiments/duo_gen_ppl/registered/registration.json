@@ -1,0 +1,270 @@
+{
+ "rule": {
+  "provisional": false,
+  "provisional_note": "the constants below were approved by the maintainers on 2026-12-19, before the pilot; the pilot refuses to start while this is true",
+  "num_samples": {
+   "main": 512,
+   "pair": 256
+  },
+  "pilot_samples": 64,
+  "gen_ppl": {
+   "gate": 0.015,
+   "consistent_floor": 0.05,
+   "inconclusive_margin": 0.05,
+   "rounding": 0.005
+  },
+  "entropy": {
+   "gate": 0.002,
+   "consistent_floor": 0.005,
+   "inconclusive_margin": 0.005,
+   "rounding": 0.005
+  },
+  "rounding_note": "the published values are rounded to 0.01, so the unrounded values lie within 0.005 of them",
+  "published_samples": 800,
+  "published_samples_note": "the number of samples behind the published values, inferred from the publisher's evaluation script (100 batches of 8), not stated in the paper",
+  "interval_multiplier": 2.0,
+  "tolerance": 1e-09,
+  "seed_constant": 20268000,
+  "registered_seed_offsets": {
+   "main": 100,
+   "pair": 200
+  },
+  "pilot_seed_offsets": {
+   "main": 1000,
+   "pair": 1001
+  },
+  "warmup_seed_offset": 999,
+  "chunk_seed_stride": 1000000
+ },
+ "targets": {
+  "source": "Sahoo, Deschenaux, Gokaslan, Wang, Chiu and Kuleshov, The Diffusion Duality (ICML 2025), arXiv:2506.10892v3, Table 5, row Duo, column T = 128 (Gen PPL and entropy of unconditional samples of 1,024 tokens by ancestral sampling, scored by GPT-2 Large)",
+  "gen_ppl": 80.02,
+  "entropy": 5.55
+ },
+ "config_sha256": "5245712be524bba28862642b344bcaa7baa9323908fa93b5df2af0c5c7c70630",
+ "pilot_sha256": "2a46ae84e6fba237177642e4a90e20c5f0910b6a61d8778cab87d6dda4680afc",
+ "code_digest": "78b6195dc1cad65c9949c43ee77cb31e517ed9074dfeb878cea4b5a33d738eaa",
+ "batch_size": 8,
+ "sequence_length": 1024,
+ "device": "cuda",
+ "checkpoint": {
+  "name": "duo",
+  "repository": "s-sahoo/duo",
+  "revision": "ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd",
+  "file": "model.safetensors",
+  "model_sha256": "c9e98629579f5dc7c7fcf15cd10c66f585fd6cfa31a9ce4ac09255bc84ec9ad3"
+ },
+ "scoring": {
+  "scorer": {
+   "repository": "openai-community/gpt2-large",
+   "revision": "32b71b12589c2f8d625668d2335a01cac3249519",
+   "files": {
+    "config.json": [
+     666,
+     "7fccdcfd6622055342a734c663ee0b61ff4fd697f42467595df0bf4448c8c170"
+    ],
+    "model.safetensors": [
+     3247159078,
+     "5f47f3e12f91cd33b662ce7e433b6150ad5512b5884a2cee961b50e9c3bbebce"
+    ],
+    "tokenizer.json": [
+     1355256,
+     "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+    ]
+   }
+  },
+  "eos_targets": "first",
+  "reduction": "tokens",
+  "max_length": 1024,
+  "truncation": "allow",
+  "vocab_size": 50257,
+  "generated_vocab_size": 50258,
+  "vocab_size_note": "vocab_size is the scorer's vocabulary (GPT-2's 50257 ids); the Duo checkpoint generates ids in [0, generated_vocab_size), and its extra id is rendered as special_text when decoding",
+  "special_id": 50257,
+  "special_text": "[PAD]",
+  "clean_up_tokenization_spaces": true,
+  "decoding": "a copy of the scorer's pinned tokenizer.json with special_text added as a special token (it must receive special_id), decode(ids, skip_special_tokens=False), then the clean-up of tokenization spaces (' .', ' ?', ' !', ' ,', \" ' \", \" n't\", \" 'm\", \" 's\", \" 've\", \" 're\" lose their leading space); the scorer re-tokenises the text with its own tokenizer, in which special_text is plain text"
+ },
+ "bands": {
+  "gen_ppl": {
+   "gate": 0.015,
+   "consistent": 0.05,
+   "widened": false,
+   "pilot_relative_standard_error": 0.03355705168554113,
+   "relative_standard_error": 0.011864209401736799,
+   "publisher_relative_standard_error": 0.009491367521389439,
+   "rounding": 6.248437890527369e-05,
+   "inconclusive": 0.1
+  },
+  "entropy": {
+   "gate": 0.002,
+   "consistent": 0.005,
+   "widened": false,
+   "pilot_relative_standard_error": 0.0023796983996880045,
+   "relative_standard_error": 0.0008413504377990816,
+   "publisher_relative_standard_error": 0.0006730803502392653,
+   "rounding": 0.0009009009009009009,
+   "inconclusive": 0.01
+  }
+ },
+ "runs": {
+  "main": {
+   "status": "registered",
+   "seed": 20268100,
+   "num_samples": 512,
+   "chunk_sizes": [
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8
+   ],
+   "sampler": {
+    "type": "interpolating_ancestral",
+    "time_grid": {
+     "type": "linear_time_grid",
+     "num_steps": 128,
+     "t_start": 1.0,
+     "t_end": 1e-05
+    },
+    "sampling_dtype": "float64",
+    "final_step": "denoise"
+   },
+   "precision": "publisher_bf16",
+   "predicted": {
+    "gen_ppl": {
+     "relative_standard_error": 0.011864209401736799,
+     "expected_no_verdict": false
+    },
+    "entropy": {
+     "relative_standard_error": 0.0008413504377990816,
+     "expected_no_verdict": false
+    }
+   },
+   "pilot_special_ids": 0,
+   "pilot_truncated_texts": 10
+  },
+  "pair": {
+   "status": "registered",
+   "seed": 20268200,
+   "num_samples": 256,
+   "chunk_sizes": [
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    8
+   ],
+   "sampler": {
+    "type": "interpolating_ancestral",
+    "time_grid": {
+     "type": "linear_time_grid",
+     "num_steps": 128,
+     "t_start": 1.0,
+     "t_end": 1e-05
+    },
+    "sampling_dtype": "float64",
+    "final_step": "denoise"
+   },
+   "precision": "fp32",
+   "predicted": {
+    "gen_ppl": {
+     "relative_standard_error": 0.020502382597016353,
+     "expected_no_verdict": true
+    },
+    "entropy": {
+     "relative_standard_error": 0.0012821606283936065,
+     "expected_no_verdict": false
+    }
+   },
+   "pilot_special_ids": 0,
+   "pilot_truncated_texts": 1
+  }
+ }
+}
