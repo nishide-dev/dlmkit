@@ -7,5 +7,3 @@
 ::: dlmkit.models.DiffusionLanguageModelOutput
 
 ::: dlmkit.models.mdlm_config
-
-::: dlmkit.models.load_published_causal_lm

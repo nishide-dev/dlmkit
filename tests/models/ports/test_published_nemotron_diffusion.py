@@ -12,8 +12,8 @@ thread.
 
 - ``bidirectional`` cases: the port's network call, compared bitwise (the
   SHA-256 of the whole logits tensor).
-- ``causal`` cases: transformers' ``Ministral3ForCausalLM`` read with
-  ``load_published_causal_lm``, compared bitwise.
+- ``causal`` cases: the port's network call with a causal attention
+  structure (the publisher's autoregressive mode), compared bitwise.
 - ``block`` cases: the publishers' block call (a causal pass over the prefix
   fills a cache; the block attends to it and to itself, bidirectionally).
   Computed with transformers' own cache on the port's backbone (the same
@@ -38,7 +38,6 @@ import transformers
 from torch import Tensor
 from transformers import DynamicCache
 
-from dlmkit.models.conversion import load_published_causal_lm
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _sha256,
@@ -138,7 +137,10 @@ def _compare_port(
 
 
 def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
-    model = load_published_causal_lm(_weights(NAME), dtype=dtype).to(device)
+    """The autoregressive mode: the port's network under a causal attention
+    structure, as the publisher switches the attention of its one model."""
+    model = from_directory(NAME, _weights(NAME), dtype=dtype).to(device)
+    network = model.network
     failures = []
     try:
         with torch.no_grad():
@@ -147,7 +149,13 @@ def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
                     continue
                 expected = reference["logits"][case]
                 ids = torch.tensor(inputs["input_ids"], device=device)
-                logits = model(input_ids=ids).logits
+                length = ids.shape[1]
+                causal = torch.ones(
+                    length, length, dtype=torch.bool, device=device
+                ).tril()
+                logits = network(
+                    input_ids=ids, attention_mask=causal[None, None]
+                ).logits
                 assert list(logits.shape) == expected["shape"]
                 if _sha256(logits) != expected["sha256"]:
                     failures.append(
@@ -155,7 +163,7 @@ def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
                         f"sampled coordinates: {_differences(logits, expected)})"
                     )
     finally:
-        del model
+        del model, network
         if device == "cuda":
             torch.cuda.empty_cache()
     assert not failures, "\n".join(failures)

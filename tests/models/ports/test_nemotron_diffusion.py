@@ -13,7 +13,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
-from transformers import Ministral3Config, Ministral3ForCausalLM, PreTrainedConfig
+from transformers import Ministral3Config
 
 from dlmkit.models import (
     DiffusionLanguageModel,
@@ -21,10 +21,8 @@ from dlmkit.models import (
     NemotronDiffusionModel,
     nemotron_diffusion_config,
 )
-from dlmkit.models.conversion import load_published_causal_lm
 from dlmkit.models.nemotron_diffusion.published import (
     NEMOTRON_DIFFUSION_KEY_MAPPING,
-    nemotron_diffusion_causal_lm_config,
     nemotron_diffusion_config_from_published,
 )
 from dlmkit.objectives import MDLMObjective
@@ -36,7 +34,7 @@ from dlmkit.schedules import (
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
-from tests.models.ports import test_ports as port_case
+from tests.support.causal_lm import ministral3_causal_lm
 from tests.support.published import checkpoints, from_directory
 
 PORTS = checkpoints()
@@ -219,9 +217,7 @@ def test_attention_is_bidirectional() -> None:
 
 def test_the_same_weights_run_causally_with_transformers_causal_class() -> None:
     network = _network()
-    causal = Ministral3ForCausalLM(nemotron_diffusion_causal_lm_config(_config()))
-    causal.load_state_dict(network.state_dict())
-    causal.eval()
+    causal = ministral3_causal_lm(network)
     tokens = _tokens()
     changed = tokens.clone()
     changed[:, -1] = (changed[:, -1] + 1) % MASK
@@ -470,10 +466,11 @@ def test_the_base_models_rotary_settings_are_read() -> None:
 
 
 def test_the_causal_configuration_is_transformers_ministral3() -> None:
-    network = _config()
-    causal = nemotron_diffusion_causal_lm_config(network)
+    network = _network()
+    causal = ministral3_causal_lm(network).config
     assert type(causal) is Ministral3Config
     assert getattr(causal, "is_causal", True) is True
+    assert causal.use_cache
     for key in (
         "vocab_size",
         "hidden_size",
@@ -483,7 +480,7 @@ def test_the_causal_configuration_is_transformers_ministral3() -> None:
         "eos_token_id",
         "tie_word_embeddings",
     ):
-        assert getattr(causal, key) == getattr(network, key), key
+        assert getattr(causal, key) == getattr(network.config, key), key
 
 
 # --- reading, saving, and the causal model from the published files ---------
@@ -538,118 +535,33 @@ def test_a_checkpoint_missing_or_adding_a_tensor_is_refused(tmp_path: Path) -> N
         from_directory(NAME, tmp_path)
 
 
-def test_the_causal_model_reads_the_published_files(tmp_path: Path) -> None:
+def test_no_function_reads_the_causal_mode_into_another_class() -> None:
+    # The autoregressive mode is the port under a causal attention structure,
+    # as the publisher switches the attention of its one model.
+    import dlmkit.models
+    from dlmkit.models import conversion
+
+    assert not hasattr(dlmkit.models, "load_published_causal_lm")
+    assert not hasattr(conversion, "load_published_causal_lm")
+
+
+def test_the_autoregressive_mode_is_the_network_under_a_causal_structure(
+    tmp_path: Path,
+) -> None:
     _, reference = _write_published(tmp_path / "published")
-    causal = load_published_causal_lm(tmp_path / "published")
-    assert type(causal) is Ministral3ForCausalLM
-    assert not causal.training
+    network = from_directory(NAME, tmp_path / "published").network
     tokens = _tokens()
+    length = tokens.shape[1]
+    causal = torch.ones(length, length, dtype=torch.bool).tril()
     with torch.no_grad():
         expected = reference.lm_head(
             reference.model(input_ids=tokens, is_causal=True).last_hidden_state
         )
-        assert torch.equal(causal(input_ids=tokens).logits, expected)
-    _, info = load_published_causal_lm(
-        str(tmp_path / "published"), output_loading_info=True
-    )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
-
-
-def test_the_causal_model_reads_a_hub_repository_at_the_revision_given(
-    tmp_path: Path,
-) -> None:
-    checkpoint = PORTS[NAME]
-    folder = tmp_path / f"models--{checkpoint.repository.replace('/', '--')}"
-    _, reference = _write_published(folder / "snapshots" / checkpoint.revision)
-    (folder / "refs").mkdir(parents=True)
-    (folder / "refs" / "main").write_text(checkpoint.revision)
-    causal = load_published_causal_lm(
-        checkpoint.repository,
-        revision=checkpoint.revision,
-        cache_dir=tmp_path,
-        local_files_only=True,
-    )
-    tokens = _tokens()
-    with torch.no_grad():
-        expected = reference.lm_head(
-            reference.model(input_ids=tokens, is_causal=True).last_hidden_state
-        )
-        assert torch.equal(causal(input_ids=tokens).logits, expected)
-
-
-def test_the_causal_model_reads_the_config_and_the_weights_at_one_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    checkpoint = PORTS[NAME]
-    folder = tmp_path / f"models--{checkpoint.repository.replace('/', '--')}"
-    _write_published(folder / "snapshots" / checkpoint.revision)
-    (folder / "refs").mkdir(parents=True)
-    (folder / "refs" / "main").write_text(checkpoint.revision)
-    revisions: list[tuple[str, Any]] = []
-    read_config = PreTrainedConfig.get_config_dict.__func__
-    read_weights = Ministral3ForCausalLM.from_pretrained.__func__
-
-    def config_dict(cls: Any, source: Any, **options: Any) -> Any:
-        revisions.append(("config", options.get("revision")))
-        return read_config(cls, source, **options)
-
-    def weights(cls: Any, source: Any, *args: Any, **options: Any) -> Any:
-        revisions.append(("weights", options.get("revision")))
-        return read_weights(cls, source, *args, **options)
-
-    monkeypatch.setattr(PreTrainedConfig, "get_config_dict", classmethod(config_dict))
-    monkeypatch.setattr(Ministral3ForCausalLM, "from_pretrained", classmethod(weights))
-    # A branch, as the caller names it: both reads receive the commit it
-    # resolves to, so the branch cannot move between them.
-    load_published_causal_lm(
-        checkpoint.repository, cache_dir=tmp_path, local_files_only=True
-    )
-    # huggingface_hub's resolved revision records the commit in ``resolved``.
-    commits = [
-        (read, getattr(revision, "resolved", None)) for read, revision in revisions
-    ]
-    assert ("config", checkpoint.revision) in commits
-    assert ("weights", checkpoint.revision) in commits
-    assert all(commit == checkpoint.revision for _, commit in commits)
-
-
-def test_the_causal_model_reads_a_compatible_checkpoint_whatever_its_metadata(
-    tmp_path: Path,
-) -> None:
-    _, reference = _write_published(tmp_path)
-    config = json.loads((tmp_path / "config.json").read_text())
-    config["model_type"] = "my_fine_tune"
-    config["architectures"] = ["MyFineTune"]
-    (tmp_path / "config.json").write_text(json.dumps(config))
-    causal = load_published_causal_lm(tmp_path)
-    tokens = _tokens()
-    with torch.no_grad():
-        expected = reference.lm_head(
-            reference.model(input_ids=tokens, is_causal=True).last_hidden_state
-        )
-        assert torch.equal(causal(input_ids=tokens).logits, expected)
-
-
-def test_the_causal_model_takes_no_short_name_and_no_other_family(
-    tmp_path: Path,
-) -> None:
-    # Only a repository or a directory names the files, as in transformers.
-    with pytest.raises(OSError):
-        load_published_causal_lm(NAME, local_files_only=True, cache_dir=tmp_path)
-    port_case._write_published(tmp_path / "llada", "llada")
-    # Another family's configuration is refused by the conversion.
-    with pytest.raises(ValueError, match="fields the port does not know"):
-        load_published_causal_lm(tmp_path / "llada")
-
-
-def test_the_causal_model_refuses_a_checkpoint_that_does_not_fit(
-    tmp_path: Path,
-) -> None:
-    state, _ = _write_published(tmp_path)
-    del state["encoder.norm.weight"]
-    save_file(state, tmp_path / "model.safetensors")
-    with pytest.raises(ValueError, match="missing_keys"):
-        load_published_causal_lm(tmp_path)
+        logits = network(
+            input_ids=tokens,
+            attention_mask=causal.expand(tokens.shape[0], 1, length, length),
+        ).logits
+    assert torch.equal(logits, expected)
 
 
 def test_every_size_is_a_port_name() -> None:
