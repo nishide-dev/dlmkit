@@ -326,26 +326,93 @@ def test_the_pages_state_the_judged_figures(
     assert not missing, f"{page}: {missing}"
 
 
-@pytest.mark.parametrize("page", sorted(PAGES))
-def test_no_page_gives_the_generative_perplexity_a_category(page: str) -> None:
-    read, _ = PAGES[page]
-    text = read().lower()
-    for claim in (
-        "gen ppl is consistent",
-        "generative perplexity is consistent",
-        "generative perplexity is close",
-        "generative perplexity agrees",
-    ):
-        assert claim not in text, f"{page}: {claim!r}"
+def _between(text: str, start: str, end: str) -> str:
+    assert start in text, start
+    passage = text.split(start, 1)[1]
+    assert end in passage, end
+    return start + passage.split(end, 1)[0]
 
 
-def test_the_pages_state_that_nothing_was_rerun_or_changed() -> None:
-    sentence = "No rerun was made and nothing in the rule was changed"
-    assert sentence in _benchmarks()
-    assert sentence in _validation()
-    assert "no rerun or change of the rule followed" in _item(
-        RELEASE_NOTE, RELEASE_ITEM
+# The passages that report the generative perplexity, each from its first
+# words to the end of what it says about it.
+GEN_PPL_PASSAGES = {
+    "benchmarks": (_benchmarks, "- Gen PPL:", "\n"),
+    "validation": (
+        _validation,
+        "The generative perplexity has no verdict",
+        "observed value only.",
+    ),
+    "model page": (
+        MODEL_PAGE.read_text,
+        "The generative perplexity has **no verdict**",
+        "Each is one run",
+    ),
+    "release note": (
+        lambda: _item(RELEASE_NOTE, RELEASE_ITEM),
+        "The generative perplexity has **no verdict**",
+        "The maintainers state",
+    ),
+}
+GEN_PPL_CLAIMS = (
+    "consistent",
+    "close",
+    "agree",
+    "agrees",
+    "agreement",
+    "match",
+    "matches",
+    "reproduces",
+    "reproduced",
+)
+
+
+@pytest.mark.parametrize("page", sorted(GEN_PPL_PASSAGES))
+def test_no_gen_ppl_passage_claims_agreement(page: str) -> None:
+    read, start, end = GEN_PPL_PASSAGES[page]
+    words = set(
+        "".join(
+            c if c.isalpha() else " " for c in _between(read(), start, end).lower()
+        ).split()
     )
+    found = sorted(words & set(GEN_PPL_CLAIMS))
+    assert not found, f"{page}: {found}"
+
+
+ATTRIBUTED = (
+    "The maintainers state that no rerun was made and that the rule was not "
+    "changed after the result was seen; the committed records show one "
+    "invocation, and cannot show more than that."
+)
+
+
+def test_the_pages_attribute_the_statement_that_nothing_was_rerun() -> None:
+    assert ATTRIBUTED in _benchmarks()
+    assert ATTRIBUTED in _validation()
+    assert ATTRIBUTED in _item(RELEASE_NOTE, RELEASE_ITEM)
+    status = (
+        BENCHMARKS.read_text()
+        .split("## Unconditional generation of Duo with 128 steps", 1)[1]
+        .split("\n### ", 1)[0]
+    )
+    assert ATTRIBUTED in status
+    for text in (_benchmarks(), _validation(), RELEASE_NOTE.read_text()):
+        assert "No rerun was made" not in text
+        assert "no rerun or change of the rule followed" not in text
+
+
+@pytest.mark.parametrize("page", ["model page", "release note"])
+def test_the_short_summaries_label_the_main_and_the_pair_figures(
+    page: str, judgement: dict[str, Any], registration: tuple[dict[str, Any], str]
+) -> None:
+    read, _ = PAGES[page]
+    text = read()
+    f = _figures(judgement, registration)
+    assert "the main run's estimate" in text
+    assert (
+        "the independently sampled float32 run also fell within the band "
+        f"({f['p_value']}, `d` = {f['p_d']})"
+    ) in text
+    assert "the qualifications are on the benchmarks page" in text
 
 
 def _environment(chunks: dict[str, dict[int, Any]]) -> dict[str, Any]:
@@ -368,7 +435,10 @@ def test_the_pages_state_the_recorded_environment(
     assert set(environment) == {"versions", "gpu", "cuda"}
     text = _benchmarks() if page == "benchmarks" else _validation()
     expected = [
-        f"one {environment['gpu']} GPU",
+        # The records hold the model and the device type, not a number of
+        # GPUs: the count is the maintainers' statement.
+        f"an {environment['gpu']} GPU",
+        "the maintainers state that one GPU was used",
         f"Python {versions['python']}",
         f"torch {versions['torch']} (CUDA {environment['cuda']})",
         f"transformers {versions['transformers']}",
