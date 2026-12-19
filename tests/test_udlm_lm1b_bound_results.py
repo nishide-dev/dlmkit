@@ -17,9 +17,11 @@ the one every chunk record holds. The values in the records are not
 recomputed (that would mean running the network again). CPU only; no
 network."""
 
+import functools
 import hashlib
 import importlib.util
 import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -226,6 +228,57 @@ def test_no_time_samples_of_the_menu_met_the_target(
         in text
     )
     assert f"its total variance ({variance['total']:.3f})" in text
+
+
+# The judgement's own arithmetic, and the counts the pages state.
+
+
+def test_the_judgements_fields_follow_from_one_another(
+    judgement: dict[str, Any], registration: tuple[dict[str, Any], str]
+) -> None:
+    registered, _ = registration
+    c = judgement["comparison"]
+    scale = 1 - registered["t_min"]
+    published = registered["target"]["perplexity"]
+    close = functools.partial(pytest.approx, rel=1e-12)
+    assert c["published"] == published
+    assert c["rows"] == registered["data"]["rows"]
+    assert c["log_value"] == close(c["diffusion"] / scale)
+    assert c["value"] == close(math.exp(c["log_value"]))
+    assert c["relative_standard_error"] == close(c["standard_error"] / scale)
+    assert c["d"] == close(c["value"] / published - 1)
+    adjusted = math.exp((c["diffusion"] - c["precision"]["mean"]) / scale)
+    assert c["value_pair_adjusted"] == close(adjusted)
+    assert c["d_pair_adjusted"] == close(adjusted / published - 1)
+    assert c["bands"] == registered["bands"]
+    assert c["relative_standard_error"] <= registered["bands"]["gate"]
+    assert abs(c["d"]) <= c["bands"]["consistent"]
+    assert abs(c["d_pair_adjusted"]) <= c["bands"]["consistent"]
+
+
+def test_the_pages_state_the_counts_of_the_configuration_and_registration(
+    registration: tuple[dict[str, Any], str],
+) -> None:
+    registered, _ = registration
+    config = _json(EXPERIMENT / "config.json")
+    rule = registered["rule"]
+    k = registered["num_time_samples"]
+    menu = rule["num_time_samples_menu"]
+    pilot_rows = rule["pilot_rows"]
+    pilot = registered["batch_size"] * menu[0] + 2 * pilot_rows * sum(menu) + pilot_rows
+    pair_rows = sum(
+        stop - start
+        for start, stop in (registered["chunks"][b] for b in registered["pair_chunks"])
+    )
+    main = k * registered["data"]["rows"]
+    section = _section(BENCHMARKS, SECTION)
+    cost = _section(BENCHMARKS, "### Cost (UDLM, LM1B)")
+    assert f"{config['data']['scored_tokens']:,} positions are scored" in section
+    assert f"The pilot made {pilot:,} such calls" in cost
+    assert (
+        f"made {main + k * pair_rows:,} ({main:,} for the main run and "
+        f"{k * pair_rows:,} for the float32 pair" in cost
+    )
 
 
 # The records and the judgement.

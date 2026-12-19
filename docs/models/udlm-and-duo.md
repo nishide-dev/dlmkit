@@ -82,7 +82,7 @@ Run once, outside the test suite, with the scripts in `experiments/publisher_agr
 ## Not verified
 
 - The converted networks against the publishers' on a GPU, in bfloat16, with flash-attn's GPU kernels, on other inputs, and `duo-distilled` (the comparison above covers `duo` and `udlm-lm1b` on the CPU in float32 with the stated substitutions).
-- Any published number beyond the three compared by registered rules (Duo's OpenWebText bound and its generative perplexity and entropy at 128 steps; UDLM's LM1B bound): the other perplexities, generative perplexities and entropies, and the distilled model's results.
+- Any published number beyond the four compared in the three registered comparisons (Duo's OpenWebText bound; Duo's generative perplexity and entropy at 128 steps; UDLM's LM1B bound): the other perplexities, generative perplexities and entropies, and the distilled model's results.
 - Whether the published numbers were produced with these Hub weights.
 - Which distillation round and algorithm produced `duo-distilled`.
 - Duo's code can keep the first position clean during training (an `ignore_bos` option of its uniform process, `False` in the code's algorithm configurations); whether the published Duo weights were trained with it is not known. The preset does not keep any position clean.

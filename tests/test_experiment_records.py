@@ -9,6 +9,9 @@ import pytest
 from experiment_records import MANIFEST, ROOT, mismatches
 
 CONTENT = b'{"value": 1}\n'
+# The comparisons whose records were written after the move and never
+# committed to the repository.
+NEVER_COMMITTED = {"udlm_lm1b_bound"}
 ENTRY = {
     "path": "results/a.json",
     "sha256": hashlib.sha256(CONTENT).hexdigest(),
@@ -52,12 +55,11 @@ def test_every_manifest_lists_distinct_files_outside_the_repository() -> None:
         comparison = experiments / path.relative_to(experiments).parts[0]
         paths = [entry["path"] for entry in record["files"]]
         assert paths == sorted(set(paths)), path
-        # The commit the records were moved from, or, for records never
-        # committed here, the commit whose code made them.
-        commits = [
-            record[key] for key in ("source_commit", "code_commit") if key in record
-        ]
-        assert len(commits) == 1 and len(commits[0]) == 40, path
+        # The commit the records were moved from; for the records never
+        # committed here, the commit whose code made them instead.
+        key = "code_commit" if comparison.name in NEVER_COMMITTED else "source_commit"
+        assert [k for k in ("source_commit", "code_commit") if k in record] == [key]
+        assert len(record[key]) == 40, path
         for entry in record["files"]:
             assert set(entry) == {"path", "sha256", "size"}
             assert len(entry["sha256"]) == 64
