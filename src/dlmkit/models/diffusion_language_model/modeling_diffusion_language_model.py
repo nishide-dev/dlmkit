@@ -377,10 +377,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
     config: DiffusionLanguageModelConfig
     main_input_name = "input_ids"
     # As transformers' composite models declare them (EncoderDecoderModel):
-    # what the composed model supports is what its network supports. Enabling
-    # gradient checkpointing reaches the network's checkpointed layers, and
-    # transformers refuses it when the network has none; an attention
-    # implementation reaches the network, which refuses one it cannot run.
+    # the support is left to the nested models. transformers enables gradient
+    # checkpointing on the checkpointed layers of every nested model (and
+    # refuses it when none has any), and sets a plain attention
+    # implementation on every nested model, which refuses one it cannot run.
     supports_gradient_checkpointing = True
     _supports_flash_attn = True
     _supports_sdpa = True
