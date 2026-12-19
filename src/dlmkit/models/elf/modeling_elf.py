@@ -69,7 +69,7 @@ from dlmkit.models._network import (
     NetworkOutput,
     SDPAAttention,
     check_inputs,
-    no_vocabulary_message,
+    refuse_resizing,
 )
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.elf.configuration_elf import ELFConfig, ELFRepresentationConfig
@@ -377,12 +377,8 @@ class ELFModel(SDPAAttention, DiffusionNetwork):
         return self.self_cond_proj
 
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
-        """Refused: the network reads and returns continuous states.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        raise NotImplementedError(no_vocabulary_message(self))
+        """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def forward(
         self,
@@ -625,18 +621,8 @@ class ELFRepresentation(OwnNamesOnSave):
         return self.encoder.get_input_embeddings()
 
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
-        """Refused: the input embedding is the frozen pretrained encoder's,
-        and the unembedding has a vocabulary of its own (``vocab_size``).
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        raise NotImplementedError(
-            "ELFRepresentation does not resize its vocabularies: the input "
-            "embedding belongs to the frozen pretrained T5 encoder, and the "
-            "unembedding's vocabulary (vocab_size) is set in "
-            "ELFRepresentationConfig"
-        )
+        """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
         """Normalised encoder states, ``[B, L]`` long -> ``[B, L, D]``, in the

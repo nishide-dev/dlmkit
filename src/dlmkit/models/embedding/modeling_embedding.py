@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 from dlmkit.models._layers import reset_module
-from dlmkit.models._network import NetworkOutput
+from dlmkit.models._network import NetworkOutput, refuse_resizing
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
@@ -45,19 +45,8 @@ class EmbeddingRepresentation(OwnNamesOnSave):
         return self.embedding
 
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
-        """Refused: the table's vocabulary is the one the composed model's
-        process, network and rounding share, and changing it alone would
-        leave them disagreeing.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        raise NotImplementedError(
-            "EmbeddingRepresentation does not resize its table alone: its "
-            "vocabulary is shared with the process and the network of the "
-            "composed model; build the model from a configuration with the new "
-            "vocabulary size"
-        )
+        """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def _normalized(self, rows: Tensor) -> Tensor:
         """``rows`` of the embedding as used: rescaled to norm ``sqrt(D)``

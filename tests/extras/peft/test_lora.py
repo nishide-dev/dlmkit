@@ -9,7 +9,7 @@ import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import Tensor
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.models import DDiTConfig, DDiTModel, DiffusionLanguageModel, mdlm_config
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -121,6 +121,22 @@ def test_merge_and_unload_gives_a_composed_model_that_saves(tmp_path: Path) -> N
     reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "merged")
     assert torch.equal(loss(reloaded), loss(merged))
     assert torch.equal(sample(reloaded), sample(merged))
+
+
+def test_all_linear_leaves_out_a_token_networks_output_layer() -> None:
+    """PEFT's ``all-linear`` leaves out the layer ``get_output_embeddings``
+    names, as for transformers' language models."""
+    torch.manual_seed(0)
+    network = DDiTModel(
+        DDiTConfig(vocab_size=16, hidden_size=16, num_layers=1, num_heads=2,
+                   cond_dim=8)
+    )  # fmt: skip
+    peft_model = get_peft_model(network, LoraConfig(r=2, target_modules="all-linear"))
+    wrapped = {
+        name for name, module in peft_model.named_modules() if hasattr(module, "lora_A")
+    }
+    assert wrapped
+    assert not any(name.endswith(".head") for name in wrapped)
 
 
 @pytest.mark.parametrize("target", [["attn_qkv"], ["attn_qkv", "attn_out"]])
