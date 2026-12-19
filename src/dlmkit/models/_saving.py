@@ -1,5 +1,6 @@
 """Saving under the model's own parameter names (private)."""
 
+import os
 from typing import Any
 
 from transformers import PreTrainedModel
@@ -21,8 +22,31 @@ class OwnNamesOnSave(PreTrainedModel):
     """
 
     def save_pretrained(
-        self, *args: Any, save_original_format: bool = False, **kwargs: Any
+        self,
+        save_directory: str | os.PathLike,
+        is_main_process: bool = True,
+        state_dict: dict | None = None,
+        push_to_hub: bool = False,
+        max_shard_size: int | str = "50GB",
+        variant: str | None = None,
+        token: str | bool | None = None,
+        save_peft_format: bool = True,
+        save_original_format: bool = False,
+        distributed_checkpoint: bool = False,
+        **kwargs: Any,
     ) -> Any:
+        """``PreTrainedModel.save_pretrained``, with the same parameters in the
+        same order, and ``save_original_format`` False by default."""
         return super().save_pretrained(
-            *args, save_original_format=save_original_format, **kwargs
+            save_directory,
+            is_main_process=is_main_process,
+            state_dict=state_dict,
+            push_to_hub=push_to_hub,
+            max_shard_size=max_shard_size,
+            variant=variant,
+            token=token,
+            save_peft_format=save_peft_format,
+            save_original_format=save_original_format,
+            distributed_checkpoint=distributed_checkpoint,
+            **kwargs,
         )

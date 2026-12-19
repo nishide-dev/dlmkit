@@ -2,20 +2,21 @@
 embedding diffusion (Li et al., 2022, "Diffusion-LM")."""
 
 import math
+from typing import Any
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
-from transformers import PreTrainedModel
 
 from dlmkit.models._layers import reset_module
-from dlmkit.models._network import NetworkOutput
+from dlmkit.models._network import NetworkOutput, refuse_resizing
+from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
 
 
-class EmbeddingRepresentation(PreTrainedModel):
+class EmbeddingRepresentation(OwnNamesOnSave):
     """Map tokens to learnable embeddings and continuous states back to tokens.
 
     The one embedding table of a continuous diffusion model: the objective
@@ -42,6 +43,10 @@ class EmbeddingRepresentation(PreTrainedModel):
 
     def get_input_embeddings(self) -> nn.Module:
         return self.embedding
+
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def _normalized(self, rows: Tensor) -> Tensor:
         """``rows`` of the embedding as used: rescaled to norm ``sqrt(D)``

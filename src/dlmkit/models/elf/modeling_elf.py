@@ -51,7 +51,6 @@ from typing import Any, Self, cast
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
-from transformers import PreTrainedModel
 from transformers import initialization as init
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
@@ -65,7 +64,14 @@ from dlmkit.models._layers import (
     reset_module,
 )
 from dlmkit.models._loading import hub_options, load_with_info
-from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
+from dlmkit.models._network import (
+    DiffusionNetwork,
+    NetworkOutput,
+    SDPAAttention,
+    check_inputs,
+    refuse_resizing,
+)
+from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.elf.configuration_elf import ELFConfig, ELFRepresentationConfig
 from dlmkit.objectives.elf import ELFState
 
@@ -322,7 +328,7 @@ class _FinalLayer(nn.Module):
         return linear_float32(self.linear, self.norm(h))
 
 
-class ELFModel(DiffusionNetwork):
+class ELFModel(SDPAAttention, DiffusionNetwork):
     """The ELF network as a standalone ``PreTrainedModel``: one backbone with a
     denoising and a decoding head.
 
@@ -369,6 +375,10 @@ class ELFModel(DiffusionNetwork):
     def get_input_embeddings(self) -> nn.Module:
         """The first layer the state goes through (``self_cond_proj``)."""
         return self.self_cond_proj
+
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def forward(
         self,
@@ -439,7 +449,7 @@ class ELFModel(DiffusionNetwork):
         return NetworkOutput(logits=output)
 
 
-class ELFRepresentation(PreTrainedModel):
+class ELFRepresentation(OwnNamesOnSave):
     """The representation of ELF: a frozen T5 encoder with a scalar
     normalisation, and a learned unembedding.
 
@@ -609,6 +619,10 @@ class ELFRepresentation(PreTrainedModel):
 
     def get_input_embeddings(self) -> nn.Module:
         return self.encoder.get_input_embeddings()
+
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
         """Normalised encoder states, ``[B, L]`` long -> ``[B, L, D]``, in the

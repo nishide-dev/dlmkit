@@ -128,7 +128,6 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
     """
 
     config_class = DreamConfig
-    main_input_name = "input_ids"
     # Tied when config.tie_word_embeddings is set (False by default and in
     # every published checkpoint), as in transformers' causal language models.
     _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
@@ -159,12 +158,6 @@ class DreamModel(OwnNamesOnSave, Qwen2PreTrainedModel):
         if takes_cache_rope(self.config):
             return (*names, "prefix_cache")
         return names
-
-    def get_input_embeddings(self) -> nn.Module:
-        return self.model.embed_tokens
-
-    def get_output_embeddings(self) -> nn.Module:
-        return self.lm_head
 
     def forward(
         self,

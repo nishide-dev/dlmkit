@@ -2,7 +2,7 @@
 checks of their inputs."""
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar, NoReturn
 
 from torch import Tensor, nn
 from transformers import Cache, PreTrainedModel
@@ -14,6 +14,7 @@ from dlmkit.models._layers import (
     input_dtype,
     reset_module,
 )
+from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.types import DiffusionState
 
 
@@ -33,7 +34,7 @@ class NetworkOutput(ModelOutput):
     logits: Tensor | None = None
 
 
-class DiffusionNetwork(PreTrainedModel):
+class DiffusionNetwork(OwnNamesOnSave):
     """The base of the networks: a ``PreTrainedModel`` that maps a noisy state
     and its time to a raw output.
 
@@ -134,9 +135,11 @@ class DiffusionNetwork(PreTrainedModel):
     network defined outside the transformers package, transformers skips
     such a module. When rules run, and what was checked, are in
     ``docs/concepts/model.md``, "Calling a network".
+
+    ``save_pretrained`` writes the network's own parameter names, also after
+    loading with ``key_mapping``, as the ports and the composed model do.
     """
 
-    main_input_name = "input_ids"
     reads_tokens: bool = True
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
@@ -147,6 +150,38 @@ class DiffusionNetwork(PreTrainedModel):
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
+
+
+class SDPAAttention(PreTrainedModel):
+    """A model whose attention layers call
+    ``torch.nn.functional.scaled_dot_product_attention`` themselves (private).
+
+    It declares SDPA, so that its configuration names the kernel it runs
+    (``config._attn_implementation`` is ``"sdpa"``), and refuses every other
+    ``attn_implementation`` when it is built or set, as transformers' models
+    refuse an implementation they cannot run: the layers do not dispatch
+    through transformers' attention interface, so another name would be
+    recorded without being used.
+    """
+
+    _supports_sdpa = True
+
+    def _check_and_adjust_attn_implementation(
+        self,
+        attn_implementation: str | None,
+        is_init_check: bool = False,
+        allow_all_kernels: bool = False,
+    ) -> str:
+        if attn_implementation not in (None, "sdpa"):
+            raise ValueError(
+                f"{type(self).__name__} computes its attention with "
+                "torch.nn.functional.scaled_dot_product_attention only; "
+                f"attn_implementation={attn_implementation!r} is not available "
+                "(leave it unset or use 'sdpa')"
+            )
+        return super()._check_and_adjust_attn_implementation(
+            attn_implementation, is_init_check, allow_all_kernels
+        )
 
 
 def check_inputs(
@@ -210,6 +245,28 @@ class BackboneNetwork(DiffusionNetwork):
         """The token embedding, or the projection of a continuous state."""
         return self.embedding if self.reads_tokens else self.in_proj
 
+    def get_output_embeddings(self) -> nn.Module | None:
+        """The projection to the vocabulary (``head``) of a network that reads
+        tokens, which transformers' quantizers and PEFT's ``all-linear``
+        targets treat as a language model's output layer; ``None`` for one
+        that reads continuous states."""
+        return self.head if self.reads_tokens else None
+
+    def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
+        """Refused: the output layer is not replaced.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not replace its output layer: "
+            f"{RESIZING_GUIDANCE}"
+        )
+
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused (:func:`refuse_resizing`)."""
+        refuse_resizing(self)
+
     def run_ends(
         self,
         state: Tensor,
@@ -236,3 +293,22 @@ class BackboneNetwork(DiffusionNetwork):
             return self.head(self.backbone(h, time, mask, *extra, **options))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
         return self.out_proj(self.backbone(h, time, mask, *extra, **options))
+
+
+RESIZING_GUIDANCE = (
+    "resize the network where it supports it (the ports), or build it from a "
+    "configuration with the new vocabulary size and load the weights that "
+    "carry over; then rebuild the composed model, since the process's "
+    "vocab_size and mask_token_id must change together with the network"
+)
+
+
+def refuse_resizing(model: nn.Module) -> NoReturn:
+    """Refuse ``resize_token_embeddings`` for a model DLMKit writes.
+
+    Raises:
+        NotImplementedError: Always.
+    """
+    raise NotImplementedError(
+        f"{type(model).__name__} does not resize its vocabulary: {RESIZING_GUIDANCE}"
+    )

@@ -24,6 +24,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
+from dlmkit.models._network import refuse_resizing
 from dlmkit.models._prefix_cache import check_cache, layer_lengths, restore
 from dlmkit.models._published import CheckpointOrigin
 from dlmkit.models._saving import OwnNamesOnSave
@@ -682,10 +683,15 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         a continuous state)."""
         return self.network.get_input_embeddings()
 
-    def save_pretrained(
-        self, *args: Any, save_original_format: bool = False, **kwargs: Any
-    ) -> Any:
-        """Save as ``PreTrainedModel.save_pretrained`` does, after checking
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused: the network's vocabulary, the process's ``vocab_size`` and
+        its mask token change together
+        (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
+
+    def save_pretrained(self, *args: Any, **kwargs: Any) -> Any:
+        """Save as ``PreTrainedModel.save_pretrained`` does, with
+        ``save_original_format`` False by default, after checking
         that every component can be written to a configuration.
 
         Each component is written with :func:`dlmkit.registry.to_config`,
@@ -706,9 +712,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         """
         for name in COMPONENTS:
             to_config(getattr(self, name))
-        return super().save_pretrained(
-            *args, save_original_format=save_original_format, **kwargs
-        )
+        return super().save_pretrained(*args, **kwargs)
 
     def swap(self, **components: Any) -> Self:
         """Replace components, check the result and record it in the
