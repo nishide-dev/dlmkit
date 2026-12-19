@@ -1,0 +1,2566 @@
+{
+ "source_commit": "6b5c371466f125a1dbd683f94b1f130e7078fc2e",
+ "description": "The records moved out of the repository: each file's path relative to this comparison's directory, its SHA-256 and its size in bytes, as committed at source_commit. The files are kept in the maintainers' records outside the repository.",
+ "files": [
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-0.dlmkit.json",
+   "sha256": "e5cde579068b61bd20aebe79ee2e49f199237920a456cc9ca1bc8af741af273d",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-1.dlmkit.json",
+   "sha256": "560f37d3ca910e5fbfd3ca3df515b1b32ae09885465756c0540fb93a9ad98826",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-10.dlmkit.json",
+   "sha256": "430a7c489d423c81db2fab19933ece1a686a095b416cf5c36c1eeab06bad9442",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-11.dlmkit.json",
+   "sha256": "366b4b80bf6edfc9ff061ea804a034f7d7acd52ef1634146d691836adb5e4fbc",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-12.dlmkit.json",
+   "sha256": "98475ee1d1c344a6cbeb19b9dc24a9e727d03d377ce8bfe846138cc30bc01767",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-13.dlmkit.json",
+   "sha256": "81f60c75156c8117b961db65a1795b58e017600caea7ba6769d9065ec3705a51",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-14.dlmkit.json",
+   "sha256": "04827f3e9acf6c4d4e161d512f92b488fa084e13e0c69e7f1c82975a8fe7ec13",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-15.dlmkit.json",
+   "sha256": "446f0353035453a2a63d57c0eb30d0781fb047f32b4c71c097a71f1e7ef60788",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-16.dlmkit.json",
+   "sha256": "f0fdc2ef356aec8589d6168d552df04caf0b4d71c6b9adc548c4e5a9742041de",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-17.dlmkit.json",
+   "sha256": "6fce768eda02644439df257f4b788745178a9e832bea855016ae1d11a4992d27",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-18.dlmkit.json",
+   "sha256": "6b9dfd9c50857fe3c12ef5a86f344e7241e5517c1ac7096bde5fb375d22e49ad",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-19.dlmkit.json",
+   "sha256": "578c4a0bdf30d03bc982f29de9299fecbcbce95b10f60e33597f0b5a084aacbc",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-2.dlmkit.json",
+   "sha256": "37f2fe13da947336c2513c858b1f1f91b079ffc408472f964c4c123f5258b633",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-20.dlmkit.json",
+   "sha256": "a630ee5e7a94380307abee0e90784764c10c21bf83d11152f51a7a9f94f30dbb",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-21.dlmkit.json",
+   "sha256": "c3d46580710ff88f1b9bacd0c6500148bfbebed8b40825f7398bbbaf24f7ef96",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-22.dlmkit.json",
+   "sha256": "a26b76e29272b045fc5e0c43da745364bd2e93c9ce42d7bfd171d39f922743f4",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-23.dlmkit.json",
+   "sha256": "2706e243c0e79799a946689201453a73f430948099b5201e7ca8eb2ecd6acdba",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-24.dlmkit.json",
+   "sha256": "e8abf0d46a0d6d5af668dc2c9a1717c908e189fce4d224992223dab84fc24af3",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-25.dlmkit.json",
+   "sha256": "dd8d20db7f0a8fd17655c42ee83af6212493269b6e6d6fc8c276a3fd1bb273b5",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-26.dlmkit.json",
+   "sha256": "735afa1da968e1d883885f6ba4bbb2d19745f425d2f3536cb509052eca87c04c",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-27.dlmkit.json",
+   "sha256": "cec5bcf09ce09818ae3b610b5b82931ec9a4e427f93c3705b94de717c26b3db5",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-28.dlmkit.json",
+   "sha256": "2a6643d813ff001ca73606390f728f46fad09b70d382e6e9cadc37fa4d704099",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-29.dlmkit.json",
+   "sha256": "1983a4a80dc9727ff1e9f896ae362ed461eb1f145464579cce9abfdb95d018b5",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-3.dlmkit.json",
+   "sha256": "b01ad2dc9e30710569b4c98ad3a9b2a0a4b3abc54b91f3395de8c973a597b568",
+   "size": 613
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-30.dlmkit.json",
+   "sha256": "700bd37435b1708f54755af16f4e029bf9ff30f08270cd6d01ddc5f2990e7f5a",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-31.dlmkit.json",
+   "sha256": "940f04f1eac01a741f951c7122bb84235862504d1d2d54aff3aec77dc3fd9cad",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-32.dlmkit.json",
+   "sha256": "4e0f0eaecec93fd853d71098e04020f8de16e6355cc382446d782d643eaa4417",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-33.dlmkit.json",
+   "sha256": "81be877c2e42a94b6e5798da01e5e2913b06c1d1da382003dc5f9087680397bb",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-34.dlmkit.json",
+   "sha256": "b8e345b7bfec4d8b4889bc2668662302b78f30f818e9b5eb883855ddabf47c69",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-35.dlmkit.json",
+   "sha256": "2b677c1a89dd0e4a2ce2183f3b67907ea763c420d0f1dd4cfc95288d1407ed4d",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-36.dlmkit.json",
+   "sha256": "54717b4f611c037aab68693569e0b9778579d5cedfb89f57b01ad02ca431cc6e",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-37.dlmkit.json",
+   "sha256": "4041035cad95fe73966b97ab18243494f3675d8163a7842a639f5446f819c14b",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-38.dlmkit.json",
+   "sha256": "41a85b558ff3994eeec8ba122432831c6e1b655553022e30afc68ed0bd322e1c",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-39.dlmkit.json",
+   "sha256": "696d2eed37143ee46b3833f8a95e1802c1761dfa83cf9b1fca31ecaa12db9ae6",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-4.dlmkit.json",
+   "sha256": "f7284b1d4f902a7af9ae3de9e4de2975b9239a7b0c2a7953abbf3b1247d6ba16",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-40.dlmkit.json",
+   "sha256": "50cd28bfa1d6e02889d1ccf2fcab35266d2202e13da696a6ffa0a329ced707e6",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-41.dlmkit.json",
+   "sha256": "65c3ccc0b39b824163616d227cb5d7209de767b0e9b8ae073b926a470527dc1d",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-42.dlmkit.json",
+   "sha256": "cef21783e1264f9d0a604ea8d43125f89c983dcba465ec8632b2b0075a98b10a",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-43.dlmkit.json",
+   "sha256": "b09d1de99fcc713954127734cf23f0009368e6a97f0a026bdabff74685d922c5",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-44.dlmkit.json",
+   "sha256": "195373ed554e35caf587a47e6bf3ea37fa07948ae072d750dbd43ab0cf09f9e6",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-45.dlmkit.json",
+   "sha256": "b2179640f329d5c36f4b741bf13a686f20627a0047ab9ecbbbebb807f6a3511f",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-46.dlmkit.json",
+   "sha256": "6b8695caa1cf66f3ac8a75193cac24a8a6432528920a8951af3416cd1426d60e",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-47.dlmkit.json",
+   "sha256": "8f73be823dd96b4f4814d4753cb3dc7e6b521452fa3f21ac3e9a9581aa591d20",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-48.dlmkit.json",
+   "sha256": "8f9cda068446863bde93d4b25cb2a6d369f74b723ac8e09b04ef8e684e3e1c76",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-49.dlmkit.json",
+   "sha256": "7fc9df1a79280204aead69ce51af6c035a3a302b0156c17431ed75f2ded89140",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-5.dlmkit.json",
+   "sha256": "0e6aa594ccd74b482c10eb17d8376eba489731722339a62a446b9cab91fe12ce",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-50.dlmkit.json",
+   "sha256": "2e4f3bd83bb946f49f34d6b6b503b0badfdb686456ee1077800fdf157d9be4eb",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-51.dlmkit.json",
+   "sha256": "053f18c5ef7fdba0527510e50415eeff723fe76d66c1888be446bdc8e8461420",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-52.dlmkit.json",
+   "sha256": "4a9733c4b0044ded194b7e31569a49ccae86ef9bbe9bba3dd8bad4ab803dc61c",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-53.dlmkit.json",
+   "sha256": "9a9b0fabb2bfdb79c9a65afc795b2aff183935fbb480be100b187a54e05eceeb",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-54.dlmkit.json",
+   "sha256": "14c496636a719497d470018771753b6c0f7da41535790851b791307ac14d97e0",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-55.dlmkit.json",
+   "sha256": "d43c61891a3e9fc53131af4c2edf2f636ae382666e17e52bc445cce92f8f8d13",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-56.dlmkit.json",
+   "sha256": "0e9a1f2f2cdb3e436df30e21fa668a7af78b204b0fff8de10dda60607f3e38c4",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-57.dlmkit.json",
+   "sha256": "d0589bb52e2dd08120ef5d8aa4521c93f01651fcc17ed35b267c6491065014d2",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-58.dlmkit.json",
+   "sha256": "a1e9f05f386b150910c89fbb13cefef8b7ca1f70ec262d974a9d2ddfca7a2a01",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-59.dlmkit.json",
+   "sha256": "ddae907adcb5be27fb1373c01ec2d998f49feb6f0507c71ead7c7334eb9d041c",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-6.dlmkit.json",
+   "sha256": "e284631f27a137d6122610cadc908f59718d2e142f28f6e0b37f7cfee24d49f1",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-60.dlmkit.json",
+   "sha256": "b7252c58b04f82503a4b78119f8ad18c139e6f5c95d1e1ec63ae1f91e8ad7774",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-61.dlmkit.json",
+   "sha256": "a4ad52f81af06bc5f76a938cf7f13e2ab5864ee1c5194fa8fe3197c251267288",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-62.dlmkit.json",
+   "sha256": "474fa8f48b89291de60fe74afaaf011076fe1f858c51f17eb2401635a33d7bc3",
+   "size": 352
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-7.dlmkit.json",
+   "sha256": "6d1f37a218d08e5c734655782f48ec82488269340f4b1bf8800d2b483df53eea",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-8.dlmkit.json",
+   "sha256": "dd3874df2f556ad1837bf2e23f16d6736bb4dde07df3d3ada8becda03bbf5626",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-9.dlmkit.json",
+   "sha256": "2fe68911a86985babe1acb905ac14ea3b661b1d6d01f0980a9b408a35f2fa5c7",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-fp32-network/chunk-records-sha256.json",
+   "sha256": "2963d5a5fa0b0fbf36e1201dd918c4f294e8afde7adde0cb7833d67f988e4e16",
+   "size": 5411
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-0.dlmkit.json",
+   "sha256": "5592970f83d82facfdf8387148f7c98b38b7b36257c2c1d77e19a8ddbdad27ae",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-1.dlmkit.json",
+   "sha256": "9b940d5d461dc8d60b2a3f143d570cfcb2e424540077470412d9aaeca95961e5",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-10.dlmkit.json",
+   "sha256": "6db4fc7cec22ecab1b0561fb9078962f8f05228c23ebaf4d3663b297db9f4542",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-11.dlmkit.json",
+   "sha256": "a7d8ba19b71ba4ab868415cc9f53d0fbff54cddf728c0570bb8f46c25ed5da79",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-12.dlmkit.json",
+   "sha256": "ad2bf1872bff4e851fc2a7f2f35b18d90fa1d77f8405208f8bacd515346e43b1",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-13.dlmkit.json",
+   "sha256": "dc4f6cd178f1f9992628bf3c6bb9386907e0473a0c3bf252439d3272e3c277ae",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-14.dlmkit.json",
+   "sha256": "adf654ca6a29de66312a5f2427341ba33da7f3eec62cd135efdfe2da7dbd17c1",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-15.dlmkit.json",
+   "sha256": "b752f5c1fbdbc8d497dc11d45e266c3146f0b141f6b34a9b1a216044b2bd53fa",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-16.dlmkit.json",
+   "sha256": "de1eb63b0549852911104e259792bf99108c75fe95de429e6ab0dde258148e89",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-17.dlmkit.json",
+   "sha256": "8b3881ff73c2683c6e1beed7cc6fb70febe75175b7d2a52e57478698570e90a7",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-18.dlmkit.json",
+   "sha256": "b53c19e1dd4aad852dd09bc4ecfdbcfc729978b0447d6de4bee4efbe85d10413",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-19.dlmkit.json",
+   "sha256": "a1ed1f47cf98e2a18ddf689a58d80a75391efcdab3a0064de0d6ed7b282de002",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-2.dlmkit.json",
+   "sha256": "923b025db0c8b8a4672d991686d3f3c498f8fb4e7078d7ba10d0c844f4ab0a5b",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-20.dlmkit.json",
+   "sha256": "0293c8b51fbb6e2f3fa9d6649cab9a7e1dcbf55a33c2bc7a4bfa7d8367cb7c0b",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-21.dlmkit.json",
+   "sha256": "1a05264d5a6cc2f9220781abb4fa18b9ac5653178962538653dd2b76af5511c5",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-22.dlmkit.json",
+   "sha256": "45b4c4ed03ae94f150d95caa558cb40c1f192e0fde7e6befded70c685162bac5",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-23.dlmkit.json",
+   "sha256": "1403f0204ecb489a95e7193aa180f86677aa9f5e85a420ff9635d84819172c68",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-24.dlmkit.json",
+   "sha256": "22737aefff1c57288878c3f373928c3cae1d880391133363226ae9a821c89678",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-25.dlmkit.json",
+   "sha256": "f543b9b9406ca054f247d49dc8a33d4a83905e7fd7176c801d018c1dcc975b01",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-26.dlmkit.json",
+   "sha256": "1aa6f416a7d6ede30406c31818cc30d50df8c79745144aa64d31b45b79f9683b",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-27.dlmkit.json",
+   "sha256": "c516433d69e007e54147d69984003509a08c6fe89d1fafa01284476a68710c90",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-28.dlmkit.json",
+   "sha256": "e0be1357cc1af3839782f48ed00c2534d2940b56740d01492ad5aa671ece0b5e",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-29.dlmkit.json",
+   "sha256": "b89b020ef184aabc37b7be3240ae6b872f28bd403f4904fbaca9f1505babe2ad",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-3.dlmkit.json",
+   "sha256": "7292619f99a69b079a23cb10fecb2435e57e49bc49e6aa7bf91af76e1b1a0b8d",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-30.dlmkit.json",
+   "sha256": "0406d1169718afdfea13401646ae896996c12b859677780c61dc91dd38c2cba4",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-31.dlmkit.json",
+   "sha256": "7c4ebe039730801b28a8747f3623696a80a034345b92020897441ccf02aba797",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-32.dlmkit.json",
+   "sha256": "9d4c6777521ceb493bab26f628cc8e4c101f2c51c3fd0d98aeacd8e38aab5d25",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-33.dlmkit.json",
+   "sha256": "cf0ab09d3a406003621a3f81f7a05b7c16b81e953a179cdf76204c799913c9ee",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-34.dlmkit.json",
+   "sha256": "c890a1d44d4a3d506ca52629453934481f933b5211f1f7b096536cd8caea4b02",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-35.dlmkit.json",
+   "sha256": "4c72f164bf2adb1c86dd5656e1f18f441289f8d747c3b9d6e422d1351f1709f1",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-36.dlmkit.json",
+   "sha256": "ee36a2614f857504ff828fd8e541cbf7a67e99611ee7f95d011daddb298aa795",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-37.dlmkit.json",
+   "sha256": "bafb12d9e69b1fd5bdb89c5598c9b348d581644dfc3c635388359c36b4ec39c5",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-38.dlmkit.json",
+   "sha256": "2853f2a6d3aeeab6ddc7f9d5e007e8407541c94e4b4bce00dd605d8499385c0e",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-39.dlmkit.json",
+   "sha256": "ab553b4eac57e5132bea60d2784cbd21befc1e0a314c5a78bedb93adceba75f0",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-4.dlmkit.json",
+   "sha256": "e539c48245cfc5998b9a281d29a108ee1880b4e98bf768b544593e3efcdf3dbe",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-40.dlmkit.json",
+   "sha256": "1ee282a7cef79803511f704d06e9975aec5a0407ba4136b9411993afd9f75a1f",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-41.dlmkit.json",
+   "sha256": "533b04cde9221c27a1e4b5b7c3e1e870406d9754a3b512ece3322227d84f08d4",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-42.dlmkit.json",
+   "sha256": "b311d241fe1ac0a6d37aa9396743c94eb80aff72082cd0a6c981815a71d1b732",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-43.dlmkit.json",
+   "sha256": "bdcc9225ca9ec855416ea4b6acda919d46e578daf30c4e625313df199eae83d9",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-44.dlmkit.json",
+   "sha256": "78a7a9256e2646411b4080534cd4c3c8ebb2dedaf783b15c4497fce52064ccdb",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-45.dlmkit.json",
+   "sha256": "55d5f875b9a8db6642ba25c3664236dd6f827c169e91592bb797e099df2fe28d",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-46.dlmkit.json",
+   "sha256": "5998afeac4f9c9c440847a8a2650ecf103c1e245eb1c3977c13de9c650664732",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-47.dlmkit.json",
+   "sha256": "83cb8dc5d43c6c413825cef3e2df8d7e668fb69b42cdf710d6425922e5f819d2",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-48.dlmkit.json",
+   "sha256": "a58c100a834b20c35c30487ce907222574d8fbccd9582f0c4e7d2735d54feb66",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-49.dlmkit.json",
+   "sha256": "6e627398b9339ddb54ce86514e9fae01eb4e09f10b38606004136902e8fc42fa",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-5.dlmkit.json",
+   "sha256": "50760b2382c67638da2742e0e0f85f39d41a5689052bd7a51d145910725c5fa0",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-50.dlmkit.json",
+   "sha256": "2236c472c0a71d1ac815c1234f125e9592691900f5d5a5e04ac3086df33f2057",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-51.dlmkit.json",
+   "sha256": "4ee00a44b064c976e373883cfce0e184672604488d80bf9b7b6f58857bc71158",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-52.dlmkit.json",
+   "sha256": "0a25853ceb10b7babd273cd18739c83973f5988053eda8331b4b38fef10553c6",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-53.dlmkit.json",
+   "sha256": "c2a58e27ac9420581960b33b9d7fceda893dec39682d6e3699abcd7836e0371e",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-54.dlmkit.json",
+   "sha256": "0b3c7771863b456a763a1f57b0919fd593866a62db9889739c4ce7645a9ba8f6",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-55.dlmkit.json",
+   "sha256": "581355773c3db9e1df0f77dac2dcde08c876c5df415d98faca816c478757cd3b",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-56.dlmkit.json",
+   "sha256": "25a4474982d747dcc186cdb2cb5d051e04a27dc094144fcca3628899ffe0ec2b",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-57.dlmkit.json",
+   "sha256": "71c05e099b1b474f4e661599e94b773b531f232993fe918a0b924bc63fa38c7a",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-58.dlmkit.json",
+   "sha256": "086e7c63a85affc50662430da59067a42cbe0a00b520b0f1b808dbe540460325",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-59.dlmkit.json",
+   "sha256": "f3cd3390c5bc0900421e248d86346e0f447387397e644455b9492957a2f2d3a1",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-6.dlmkit.json",
+   "sha256": "1620504d85fcb7438689cd4de378fd82fa0b4fe580d57e2edaacdbda2b62a53e",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-60.dlmkit.json",
+   "sha256": "d23d2306cb537cb49f59b75451d7a7b2cc4215307013981091ff8d3f95715df1",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-61.dlmkit.json",
+   "sha256": "620be4930c3a76e208e482211d8f725b995bd883e6d3399d21e88289de60ff28",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-62.dlmkit.json",
+   "sha256": "8987f9540f2e8f29201e3bec03c95d3836decdaab5caae405cf1d41b5855ab05",
+   "size": 353
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-7.dlmkit.json",
+   "sha256": "9a1a1d0d4fc3c9a0f74a873892c451362f58cd4c426b1ad1ffee68da853f5b74",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-8.dlmkit.json",
+   "sha256": "e12f27fefa1c388fece94fd20f0443b674bb380391170bb34e3d07d7f872ca33",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-9.dlmkit.json",
+   "sha256": "3b93f370dd4684e6502a0ef8d1f89becbdfaa5835a66e407ce5a55b9b9217ad5",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus-inclusive/chunk-records-sha256.json",
+   "sha256": "75ae411ee4b77b8e3fa15877f27b5fcdc0fd7c3453f5fe04da521c7992df1e84",
+   "size": 5411
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-0.dlmkit.json",
+   "sha256": "fc6ccb980b4dd460750aeeb77e167ddd953181220fdab006a6a5a4abcae3ab54",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-1.dlmkit.json",
+   "sha256": "1f51bfb3572ccae025d9216b79e2be881f1177a9a416b6d32401136aea5bd268",
+   "size": 614
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-10.dlmkit.json",
+   "sha256": "30bc85d54f7731241e788167829de9d7185dfebca604fd0fb5f8f46dfb92a3be",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-11.dlmkit.json",
+   "sha256": "e911b29d3baaa43876bc1c01b8b4df1636cd392eb8fa9ec1184bea021d3a6f54",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-12.dlmkit.json",
+   "sha256": "1b26d146f407ad934c55d79edf55e53cf0ef9d1bd3ce7a656bbfe58ddb40a1fb",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-13.dlmkit.json",
+   "sha256": "8bbba9f88d6dbc03b005806e5bf1dcd6aa85049739c2cf1f3d59e7d7f746523c",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-14.dlmkit.json",
+   "sha256": "82b39a717ebed0190cbc3a34778e2b8474b92190864baf99245a11dcc2c7c24e",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-15.dlmkit.json",
+   "sha256": "c523577ba4405be28715e947a93343871b7d3eb2f28e726025cbdf82807655fa",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-16.dlmkit.json",
+   "sha256": "021dd419bfc70841180861bd04766f0fb644374b9f0d21957d58f3a7e727f55c",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-17.dlmkit.json",
+   "sha256": "9a46c0cd925e0617ce464d8f6aae12e9234f3e1991e6181fe674d98968f9eb16",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-18.dlmkit.json",
+   "sha256": "901202e397d417364f406a13ae04705cdea083b9694a4214cc658b1f9f0ff345",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-19.dlmkit.json",
+   "sha256": "2e22ba81631b94ae8a7999cc3f29a9c512dbf98e53237b3d4ba2c57a59c127c5",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-2.dlmkit.json",
+   "sha256": "976e0084cb503ffc98563c0529943a1f72e044e304ef404f1f776fb6a4509ad0",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-20.dlmkit.json",
+   "sha256": "768154bce0300b5fb508b166688e679577054fbce8890cda681ca49f313a5599",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-21.dlmkit.json",
+   "sha256": "125e9afc55bfb446dbe38fb75964717b165fa1c48f7331168512c3d12f1599a8",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-22.dlmkit.json",
+   "sha256": "b3cfa5ca066c776e2a9979b26ca0b67c668c05b33883bcac4fa43555d0501cd2",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-23.dlmkit.json",
+   "sha256": "e81c8be4f5971920f4c916978c6ca3bc4e5e933ca333ba29a3a41cb26573be23",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-24.dlmkit.json",
+   "sha256": "3bbdd7fc3576cca16ebb310fe2200321cae2b65e3907c8a86dc6469b07cede70",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-25.dlmkit.json",
+   "sha256": "1f577763a99d62feeaa7db2c8df5752fc1abb03eebecb8ba50cb1a27cfd43fc0",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-26.dlmkit.json",
+   "sha256": "8555be05c57e6cb7272b12a8037d51e0f387953cc67e68a2d814361629aa1907",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-27.dlmkit.json",
+   "sha256": "24b88ae16bcedd1343509ebc23ac6364068542affea2e3cc382e2510d75f1b15",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-28.dlmkit.json",
+   "sha256": "60b761aef2716124ea5cc635701e59b0490a14867329cf9e672f321bed868701",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-29.dlmkit.json",
+   "sha256": "9f9c27aa0363284dc3fb38a1beb25da9aea8d58550cc5b096e672369b25b6717",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-3.dlmkit.json",
+   "sha256": "facee78ddfe6cea44e0d493298826634f3f5b9b6589edcd39d449356978f81c4",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-30.dlmkit.json",
+   "sha256": "db2b994fb0566598450b4dd2c0fa4a92de49353c5d950e291383763ecfdabab0",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-31.dlmkit.json",
+   "sha256": "420cd4189ba7e5464591d0cb12c23bdea7c796745680feb95049ca29e2ae41a4",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-32.dlmkit.json",
+   "sha256": "8b4a10cc8a680e4cd4803a3e266ff99b517231bf4e398be4a9a3eed4afd31579",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-33.dlmkit.json",
+   "sha256": "1a2e7c91d9749f43dc58657b5a1a12bc8403e4117051b3224e2d4a04dd1a7104",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-34.dlmkit.json",
+   "sha256": "430cda8d877ea809582724c419833e8761f2846f7c2e90bf937385dc8458cd89",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-35.dlmkit.json",
+   "sha256": "73e8626da71960e4631a106683aec129fb9bd42bba54bf3a4c443c18c0ea9ec8",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-36.dlmkit.json",
+   "sha256": "dbcd637ac6f95446e045dc2ce46ac3b9c4997b56f9be8405ecc0c07f0b03952f",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-37.dlmkit.json",
+   "sha256": "fbd7f7966a39d556bc977ea76412402e1981486594c0d8cc98d3a57a23e44498",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-38.dlmkit.json",
+   "sha256": "83175b8606d2dfe9316c98fc71b41c59188b421dbd293d6ec2a07b6efc99c421",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-39.dlmkit.json",
+   "sha256": "85bd7467e549c99066cb019b09a7c3b9ddc94aaa59ad485d030a0e1e63768d3b",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-4.dlmkit.json",
+   "sha256": "0dbc62d7d295ac681b5ecd24c6d4489ffd24e6a53ea984f6215d4a74491a059d",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-40.dlmkit.json",
+   "sha256": "218bcc01a8998a7d2dd3872c09a6a1f4e91d35d3da2f9c0f9e137cd5e5d303aa",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-41.dlmkit.json",
+   "sha256": "6f71a3371ef4367caca6b5a4e365b2a38305a1c9fa0a56d8e3bdfb11a2e07df3",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-42.dlmkit.json",
+   "sha256": "fba826ad1f3f7c2f0c45c8b6301300b3eb2f824eb7c8c4b41308c58681d61bab",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-43.dlmkit.json",
+   "sha256": "4317767b5d61c3f843547849b89225a5ad7f2f442c3cc1a66327ad371455f7de",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-44.dlmkit.json",
+   "sha256": "e74d5397067e3bdcb40a4031f746cf8c35b3aca2b48121f690a9969635ec4c5a",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-45.dlmkit.json",
+   "sha256": "e2291f871b7c109ad8dcefaad2ac66504de4fbc45e0ef309b562d78b34f698c7",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-46.dlmkit.json",
+   "sha256": "c2f17842266a92b3e722120167d63b00ee57989c3a20cd88e34766576a93f8c5",
+   "size": 626
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-47.dlmkit.json",
+   "sha256": "9221a4a99bb224a4ffe3e43d28040a19e19f33c4bfde5590f819e6fe2ff3d6d2",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-48.dlmkit.json",
+   "sha256": "73d258ec41f8b035cd416ad5fe95f66b30134d4621bd7f142b00221ad1d85c22",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-49.dlmkit.json",
+   "sha256": "fd0de504fed08752382fe7443d220f1c4bdf3f8117e4731f918745eaa6335e8a",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-5.dlmkit.json",
+   "sha256": "98cfb64f5892106031b5a2c4c9ce63744519a33ba48c672a9193901807fce755",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-50.dlmkit.json",
+   "sha256": "bed3d6cbd0c7d5998c3a8625c732e3fff168b1137b96fa7677fb32300e800256",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-51.dlmkit.json",
+   "sha256": "c9d088c9873e2c25cc5c1512197436673d8bdfc9795e8a821497dea9290aebf0",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-52.dlmkit.json",
+   "sha256": "21e8a72f89797da6abb7b6455a3108db61b21594e7bb3232dc7f9b0544dccbe7",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-53.dlmkit.json",
+   "sha256": "70f143292e9f2407f170d9d92cc53d59b7a16329ef0f5a0b0e7375b7f15563fb",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-54.dlmkit.json",
+   "sha256": "9f0ed35203a4da99096afae4d0a1d71e5752e3a916c99dd3f35d82442cb94999",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-55.dlmkit.json",
+   "sha256": "b0aebb8d98e69daaa733900e2c8193fc2002465aa29b5e8f5be6cbbb35990908",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-56.dlmkit.json",
+   "sha256": "296971f5eff6e67dd32065e4d4f916d3e747cccc722ccbd8c063989ef62a4f86",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-57.dlmkit.json",
+   "sha256": "da47fbc3c7b2a0cec1fd6044432e5195b850c9f8c037a724bec17360f5bf4214",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-58.dlmkit.json",
+   "sha256": "96169f9a43dcd9fb5ca1da88be901b305c8be5924e873d992881f1413f8e3556",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-59.dlmkit.json",
+   "sha256": "620418c59f64687c2a3d1f831be08e678004903dc95c5ed3d37dea7afc5b5731",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-6.dlmkit.json",
+   "sha256": "6e48f97b98bec0a905ded79da057723041365dbae197410a62580aac63f9f452",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-60.dlmkit.json",
+   "sha256": "fd9623d53510200060b1c8e3a29c8be63699a7f0d6a6acd1e280e29b8c0cc5ef",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-61.dlmkit.json",
+   "sha256": "c701b6424760e28f802a051ff2efb482ba03a373ba523e1cd8d63d079a1ca6a5",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-62.dlmkit.json",
+   "sha256": "1f4d23da79669d0f9b37f7c6eec90284843b28f3829cd4a0bc99ac947d0ee765",
+   "size": 352
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-7.dlmkit.json",
+   "sha256": "b4824950ea268c67a624b43ebea7af20c0c6a34929bb6ad5ef306460491be4c7",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-8.dlmkit.json",
+   "sha256": "f915789913d859318ea5d6c19a0727dd26b994b114780d644acbeba0ff7968c7",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-9.dlmkit.json",
+   "sha256": "0a2e1c89babbe64415e7c54748b25b61f59c3864e7ee6160c50491c9842d5dc0",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/fp64-nucleus/chunk-records-sha256.json",
+   "sha256": "c6fd5040f7d04a50ab642f3fbbac75e4d398eab7b51bedbed116e23033f913f6",
+   "size": 5411
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-0.dlmkit.json",
+   "sha256": "6451296cbfed8a7a725f5b2cdc6e18a46436c9ba9fec4abd52209a3b7be2ac5e",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-1.dlmkit.json",
+   "sha256": "9fb96487d4f0d6b898a807d7574e3b8ae22e9408042325053bc26ba746073235",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-10.dlmkit.json",
+   "sha256": "82c6288431bcca709e75f845b8c7e3b1b296dba4872b90f9396fd326cd69cff0",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-11.dlmkit.json",
+   "sha256": "b15f89dee9a729c4d90078745c7d97709e6c9d54ae0678a5efab077c2c5d3782",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-12.dlmkit.json",
+   "sha256": "cfa7f9a63be69c5aecee110b86d978b6602af91973bb874b256abba3644ed763",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-13.dlmkit.json",
+   "sha256": "061883ab2153083618dddc198eabdd114ef01f2910cd3d91760f90c509a9c3d6",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-14.dlmkit.json",
+   "sha256": "c2c988fcf92d1bb7056b9c7bed31581931825bbc3e6f3f51c38c66c54cdba037",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-15.dlmkit.json",
+   "sha256": "140d951eaaede710b8bfb1902e5ece623819df7d9db10535f4b44ab4c62c7d5f",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-16.dlmkit.json",
+   "sha256": "a9e73f2f3ea11841a1035cb881ac7722b1b82446db7b36ace22326fe49079c8b",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-17.dlmkit.json",
+   "sha256": "52bb213fe5e4c32875e970a3a6f4def0a2f8a5c723be70ee904a86230cc55c33",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-18.dlmkit.json",
+   "sha256": "54a224e14ed95bd8fa3a0649f4ab5db20aeed9d4b02a0193806b41bf1f8d6161",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-19.dlmkit.json",
+   "sha256": "a9c4d34339f673b754e3e353552cd12977419f545b2fdd08ff8baf64be4f5b2f",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-2.dlmkit.json",
+   "sha256": "e19e8398ab139ebae3eeea5e67b182aace4b60df869d825090276b074ee5dc33",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-20.dlmkit.json",
+   "sha256": "f94ba7fd425aa0639aa3109ed7610a2483984bcbc5c0b6e16d6c0daf36183b4f",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-21.dlmkit.json",
+   "sha256": "21c5533ca0eb99233d2c50681fd639f4d2ef22645a976336bbed1771061a61fe",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-22.dlmkit.json",
+   "sha256": "39a86104f6aa91b08045c573a2444633671e58947856114d59e4112e7a5b119e",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-23.dlmkit.json",
+   "sha256": "629e33ec4d186af62725535dfb4799990ed7d3b931a524dfd9d2a1248d29ca2f",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-24.dlmkit.json",
+   "sha256": "e6899ba372007284fdf0d5b14c18d7eff05fa01b8cb605c03b81276d6b4ebc3b",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-25.dlmkit.json",
+   "sha256": "a138b87121aa8ed5b36e7256e9381925061e1e76a1c55171716c94339da64b6c",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-26.dlmkit.json",
+   "sha256": "221f8b09f70f4b0b722b7cfdcec91ef16365c9e202b8b14bac503178b1de8a32",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-27.dlmkit.json",
+   "sha256": "6a76bb8141bfe59672138d843f1ce1253b8131c594239138c0cdf35cd65d5519",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-28.dlmkit.json",
+   "sha256": "bf7edaff75ec7db3597b75c25000c4a783d3a589f7295949ac79ab2e974157f6",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-29.dlmkit.json",
+   "sha256": "43be007b08a8da607924c3249efaeed401692f97ccc8f56bcf2d1748947c56ba",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-3.dlmkit.json",
+   "sha256": "9bb573fff0df9f5bf1167aa38023c2e1612e62ad297291a5030ad643154467c8",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-30.dlmkit.json",
+   "sha256": "c179a884379353235fddf36ff6f3afb83c53f049b324c42f2048577d590882d4",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-31.dlmkit.json",
+   "sha256": "044b565e95a362317db242bfca0460214679ec48c98c431853865781b8045d6a",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-32.dlmkit.json",
+   "sha256": "fb8b64bde92f0f5effa987e6700a00821642a00b10369bf2aeb317772dcb1dcf",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-33.dlmkit.json",
+   "sha256": "547e8186e1ca13ce2c5861c05aa0b972209908860869027ef03d95bb03701329",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-34.dlmkit.json",
+   "sha256": "175560d96fb6d950badb0fb74154eac8caa418eca42202c704cda0160ed84fb0",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-35.dlmkit.json",
+   "sha256": "3f0c3c30c8e13c98193b11e6da2cc9a34e10a1bd8e7a0d26c368a3386004cd80",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-36.dlmkit.json",
+   "sha256": "ce405b4acf3eac4321d5b7115036e77b8864f191d8fe47ccb558b864558acc94",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-37.dlmkit.json",
+   "sha256": "a732450553d82921d87f56b848164d2df11c8cbb7d58556ce32845230cfd4bcd",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-38.dlmkit.json",
+   "sha256": "16a7c9b1a0405aa45c7624b9ea09be265936da4f3bb561f46bba98a5cb14791a",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-39.dlmkit.json",
+   "sha256": "566a0d079e1253aae8b1061ae7d96a48772fe91dcedcf37bc46d3c0587fd0efc",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-4.dlmkit.json",
+   "sha256": "5bfbde7832a6a69919ea9922b8b5fbe6e39e2236e91518dac0b2a09340690ab4",
+   "size": 614
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-40.dlmkit.json",
+   "sha256": "3f5e8b8a81a8fa62163eb1fcc374d84b8feaa2e3e71e124670bc1ed8fb637b15",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-41.dlmkit.json",
+   "sha256": "2753af4ffb3ca57cb65c912620c57434c2669b041ce0918802fba27994c410c7",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-42.dlmkit.json",
+   "sha256": "241bc29e79c9b3d52261facd51709f7bb3b899b5c264280a43f56d8e63dfec68",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-43.dlmkit.json",
+   "sha256": "1433beaf96d7705be207f9045e5f467e6b8a71ce39d51b2d4932647a3161e8dc",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-44.dlmkit.json",
+   "sha256": "105a0374a97baf874a5c83841901b7d79783a0e1e9b16656ba580e10069b24ca",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-45.dlmkit.json",
+   "sha256": "82ccadf3d3adcb2e04fb023c6a7f64f301fbea66f091adbe800ef8c2755b485d",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-46.dlmkit.json",
+   "sha256": "5f96798179878cac695f5ead5df61f336947bc3157d7a0a420015ce067a1277d",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-47.dlmkit.json",
+   "sha256": "e368bd2f4faf9162b7ec4064259647e01100a5372cbe86d960c21cbf78c1e5fa",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-48.dlmkit.json",
+   "sha256": "f5b79889a69cad7edf0247bc9782b03eab1b5eeb8c452f62e623064bf2926777",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-49.dlmkit.json",
+   "sha256": "f36c60212a84bf3d5c6d3b7bfbf316454d0074c0a3565a90d4de93a71b04e38d",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-5.dlmkit.json",
+   "sha256": "2aafd2739df32c5c7fef8995360b8738a87d50b64f2a6624e75b191e81ee660a",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-50.dlmkit.json",
+   "sha256": "bd249d3d8dc25e215b96176d0539338c8b6afed58239a259da4061b052a70154",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-51.dlmkit.json",
+   "sha256": "63c336d3522deae08248dcbbce4d4f2cfb08bf4d07562ec7c7e64702bf771cbb",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-52.dlmkit.json",
+   "sha256": "1ed4356a95c7b2753708b55fdef04a927b50ab3c5c91501eeaa490ed8a8a6218",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-53.dlmkit.json",
+   "sha256": "a9dfc4dc5731a933af526317203e56b67f549328e207de67db3a1ced74a26e2e",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-54.dlmkit.json",
+   "sha256": "9eabf603d21285823cc710b7b1081c52db8f53971e2a5f3d98c8f31d7bcd45ff",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-55.dlmkit.json",
+   "sha256": "2ee6a1955a5079bc5317ce76d9476ca321bc0fd9dadf4ce17e98e4b50181e441",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-56.dlmkit.json",
+   "sha256": "27c08dfdafdb93ed0c0efb4276addc19c423aebbf8fd904496701e4ea3e10b1f",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-57.dlmkit.json",
+   "sha256": "830c9269833f3acbadf3a086b2d049f645bee7abdfef807a2590065e1e974db8",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-58.dlmkit.json",
+   "sha256": "19a49dbb6e86f0b0a02286a7433bcd92b11bfdb4d702d0af591d785a0421b1fe",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-59.dlmkit.json",
+   "sha256": "6f957d6c4da1b6871d3cc53247c60967d6fab8f4ada65be329d349600e307e7e",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-6.dlmkit.json",
+   "sha256": "d72d3727289e0ac4e08d4d27452ce62b15695bb4657eeb195d248e5ecbc983fe",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-60.dlmkit.json",
+   "sha256": "e33de52b516fe7a4c5a7adf705eab6031de7a185aba25ca4afda70e13004fa26",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-61.dlmkit.json",
+   "sha256": "6580d0dae021002e5487d72db3c8814b541076bb1d36bf7148125fc9b3f7ae00",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-62.dlmkit.json",
+   "sha256": "c962eec5f033d07d0d1ab98f6e0aac0a794832e19983c38b429ce57979351fc8",
+   "size": 355
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-7.dlmkit.json",
+   "sha256": "935d218c18d1720cd7f38b920277880cade993244edd944e2f965b81c3c5a4c6",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-8.dlmkit.json",
+   "sha256": "1110db3b1e1021ad041393f162a594a9f8a1969497cb68054cc1463336dba901",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-9.dlmkit.json",
+   "sha256": "6052d294d1fd721d4fd9e3ff9611d9e80fc2a6100d842ce33b8f7ac42713ac62",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples-remdm/published/chunk-records-sha256.json",
+   "sha256": "9a20217c2eada6b2b3808ca02d09e18fcc55f562ad5ea2f3624e7d7937522f6a",
+   "size": 5411
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-0.dlmkit.json",
+   "sha256": "fedff0ee861f905e78afae23817822f9bd2ffdbaa89e279d63bfb2f0de12bd46",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-1.dlmkit.json",
+   "sha256": "21fd21c4de65cbf6f3d79b7c3dae77f0bbd92a510bc18515898ffd37b6159875",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-10.dlmkit.json",
+   "sha256": "d1e5a178188c5349cc6f2758ae239ceed4cded1342e4fdce7f6caa01491c0f3b",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-11.dlmkit.json",
+   "sha256": "a84ba192c90b24a6e41533ca82d4145f8e755af5764963d0f995c697703c3793",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-12.dlmkit.json",
+   "sha256": "acb3028c295a521f181705afd722f008356a59abd7148a3c8c41c2e6fefbccd8",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-13.dlmkit.json",
+   "sha256": "d77769dc591d346f93c667c6ceb9f2816831a643859206cee4162b0a7c8d77ff",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-14.dlmkit.json",
+   "sha256": "0c410a5f8c11bf61e6c0af963811ed4cb6ab0abfe42458fb6ca63f857bdd3e90",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-15.dlmkit.json",
+   "sha256": "ba193cfdccd62a18c856e5283979059f4dbdfe2810fac1eb4e8a0a23b5fc3f60",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-16.dlmkit.json",
+   "sha256": "1009d1cbdcdca89f160092d4bdcc16c8b93712f570a88fe69148b9c2446a515a",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-17.dlmkit.json",
+   "sha256": "88c685884e6b73088a2b0147c8b8817ef9fd053f1f9320d2f244422a3282a03e",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-18.dlmkit.json",
+   "sha256": "8108409ffff8f5ec1613eeb53848cffcaa51690c7e68f886e404033a2ae3be1c",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-19.dlmkit.json",
+   "sha256": "b6cbf4ed192e5fb6f358a06c68cf66dc730ba50640fbb53ab9681924b30fa0cd",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-2.dlmkit.json",
+   "sha256": "f17319bc8ee92bc4cdb4c7fe921456f930b3bf0190c8c1b481717f931af51b03",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-20.dlmkit.json",
+   "sha256": "b5184c5cb36ed7884e39fa7c272e1499ddbd17b53c57cdcb4383cb5e6b6003ef",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-21.dlmkit.json",
+   "sha256": "f1f50eb8992fc80746c5a929117302de8eed2e12e124ca625b2896bcbd65951c",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-22.dlmkit.json",
+   "sha256": "21a0764d79eefb283df3675af171dc2ba00663861d949459634878f76a02d4e6",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-23.dlmkit.json",
+   "sha256": "9886e0896a6068ca09d6bf7d6dfe616a13c5daf444e0b97981a5548c77be6e8e",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-24.dlmkit.json",
+   "sha256": "d0772a6f92ba75b3fd752e4691b99f341d6e26879a702068ab6aaed3e636da0c",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-25.dlmkit.json",
+   "sha256": "4953501001801e8e541fdd7eafa124eec468ee8bf1902c97dcfcff0166add5ef",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-26.dlmkit.json",
+   "sha256": "7f8f99458e0d34bf832d57ccaa9de74fd5a2687e2a96d24f1b9162fbb97394e1",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-27.dlmkit.json",
+   "sha256": "9567f8f9e15eebdd5f66ac080727393e7e06b57000c4f96c4adf7cfbe0bf39d9",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-28.dlmkit.json",
+   "sha256": "80d8a11084a5b1e9e2ec37b2d4813a582de4bdbe24c8bbaff419d769d5e47652",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-29.dlmkit.json",
+   "sha256": "f00a6f6a3147a702ee89f9d0125a922247187ca6683a5a1c7516411cf08988de",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-3.dlmkit.json",
+   "sha256": "6f19e9e9fd5929b6b5c45d9dad75d3eb19642a466c2bdc6b95110ac47f193a4c",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-30.dlmkit.json",
+   "sha256": "317889f2b37e592c52b9d7217fc8cd53c362c4ddd4f648bf2d2f99f6e322b9fa",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-31.dlmkit.json",
+   "sha256": "d1d96acd2a2b9ddd40e1c6c2d18e7743c23ccfbf6d5b5353e22af4b92513bb3c",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-32.dlmkit.json",
+   "sha256": "e4c667cd76c9830ee3ee101f05ded133bfd2fa229723f6ce2d976120ee0b088f",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-33.dlmkit.json",
+   "sha256": "33b80c70e94e10e09ec725ac7fe2530ed1541d6e0a01dbdccf858334bada93db",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-34.dlmkit.json",
+   "sha256": "560fcdb9ca2dc9dcafda978a8d5c6ead2d961dbde9114a7295845c046d6f3052",
+   "size": 628
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-35.dlmkit.json",
+   "sha256": "a1175275b3c4d64ef7efcc3e86a0bea8b166f7c8a4c3b6df44970a69c1f72447",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-36.dlmkit.json",
+   "sha256": "b61ef50aa1adbeed46255a04806ee65541e3f4eea08360fdd62a54ed61c62f77",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-37.dlmkit.json",
+   "sha256": "196821a8adf34bcd8fa4af227d655f2ba06673c474ac3ca3df9c3290ed6bbfd1",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-38.dlmkit.json",
+   "sha256": "f43d3f64289f4bbe1ebfd9caa282671785b560e60c10a5a5d4cae80155dfae3f",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-39.dlmkit.json",
+   "sha256": "23b2405517446f9e14e0c7fec59b6a524fbc1faa62c636065452e58dc8e0762c",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-4.dlmkit.json",
+   "sha256": "18bf3ccf44d5561726eac7f4eb02f72614a3fbe3fc7c4360fdf469fb5c10cd54",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-40.dlmkit.json",
+   "sha256": "e9bcb4c2686042dca4769ff982743b9f65e23ab23713f852762295c9effd567d",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-41.dlmkit.json",
+   "sha256": "7ed99db65f4ab6b5196d7c5c5295f8380b7de2492af6c001aa3ccb93af99742f",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-42.dlmkit.json",
+   "sha256": "c25dd4fb1c6d708d4303bc3407aa236b0ee08dbf41911746a1f6c7d9040adabf",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-43.dlmkit.json",
+   "sha256": "9e66fb5de3851558dc775113ad59d345a377d0f774c71457331448d9dbe6de9c",
+   "size": 612
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-44.dlmkit.json",
+   "sha256": "dca1a382ead7cb70cd56928c46ccff715db1a1beb0f25b2b9da4b52359ad710d",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-45.dlmkit.json",
+   "sha256": "96a82fb946439141595294faa52938c31e52d063c8e9ad6603c53fae0e3504b1",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-46.dlmkit.json",
+   "sha256": "63bf4b084b8c1e5e9c81a677cd8702aeea8d5533bfc91f419798cbe945899c9d",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-47.dlmkit.json",
+   "sha256": "17672298038b06683de311b86179643b469f60d4877152f59269a5f77881b84f",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-48.dlmkit.json",
+   "sha256": "e0b587ca14a6b544dee94a4b0bd6f06b8f6cb9faa5b6f60b598ac3cede5abfed",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-49.dlmkit.json",
+   "sha256": "cb31a37dddf2b4b9abab5eabff133791acb369b06eba61c4cfedb985a80faf37",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-5.dlmkit.json",
+   "sha256": "9c52b613bb754f97a24d117e684376a86539a14a375896c0923adcb6a970c7c3",
+   "size": 627
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-50.dlmkit.json",
+   "sha256": "45217f442c32348c1210aee750af62cade29dbd6552351ab1dc87260027f4f09",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-51.dlmkit.json",
+   "sha256": "95fdaa706160779d40ba8d3a4bffc2b7d0ad8bf8cf71bb2440e22662f4bf898b",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-52.dlmkit.json",
+   "sha256": "97c91d54daac9a3d76184a935601f388ee7e758a4800c6c9e4edb8a7047296a5",
+   "size": 614
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-53.dlmkit.json",
+   "sha256": "50416a620352cf27e2220b10dfb25a098393cc131244ab1332b3c5890a24d79f",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-54.dlmkit.json",
+   "sha256": "45ccbf35b23728bbe063cbe7b85c0372e2a24e4f974a10fb47970a32b027211e",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-55.dlmkit.json",
+   "sha256": "5114e7b31b6b47acd3bc771821d9b2bd45e454f04f7262d6b8ba15be4217bf8b",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-56.dlmkit.json",
+   "sha256": "f923c58246a68aca182a1ab40c1801723a5bbb037115001d08c79ecb8564f745",
+   "size": 614
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-57.dlmkit.json",
+   "sha256": "7c316c3d950d7f9889d8ad47b819a8b9daacff0ebf410b2f254ddc295e137a7d",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-58.dlmkit.json",
+   "sha256": "ec03a08f9248b1e249a29c45b2b96e45530356a451083a6fa83570c85f21db90",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-59.dlmkit.json",
+   "sha256": "32b0eadc1b23f5cd62249da15e28aca6bc04e3b444fb03b3b9d051da74b2a6db",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-6.dlmkit.json",
+   "sha256": "767be86f3d792589d58c869d0ff2b65a9912ce69552982fe645340dabf47a103",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-60.dlmkit.json",
+   "sha256": "1d9f1ac0af165581deffc45f918c8971006aba1b0e89368ed4cd4a12062e1fd2",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-61.dlmkit.json",
+   "sha256": "5b1256c46712460fd8760984e5b11dcbfe6a0abd7475839e8b64abdd6cbf9804",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-62.dlmkit.json",
+   "sha256": "74f18531af04fde84fe1be5757a2f2b75279a574c0b34fe7248f402d118bae3b",
+   "size": 351
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-7.dlmkit.json",
+   "sha256": "84eddadc05ef6fc8a99f741f7286aadb52932a9679c1a4c9e306eb48feee039c",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-8.dlmkit.json",
+   "sha256": "439765401a9299de06228d987eb60f5f3e21c8899985986b13339404076c8c4d",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-9.dlmkit.json",
+   "sha256": "734222f3f9f552da09e72905293381c5a775c03b0e4794ee13081cab76f2980a",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-fp32-network/chunk-records-sha256.json",
+   "sha256": "dd73e29054a21a6dd3d8f0d5154b74a9c5d41522ad48721c480e605684eddca6",
+   "size": 5411
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-0.dlmkit.json",
+   "sha256": "b82d6bfced2d9fdf67595c18946c2d3a64fb8c5b1acc911ccaa0fbd54e739131",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-1.dlmkit.json",
+   "sha256": "bd7e728721f8056c680d8868fccbceed3b8466958beb5ccbe7aa486fe0b764d3",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-10.dlmkit.json",
+   "sha256": "561fc441f9a601711bcf1b709c10561cd720ec5bb5613c7c40d724d48a3df701",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-11.dlmkit.json",
+   "sha256": "f36a1fcee11ae76bc244a87b3d4c907289978b01d6a09146e86d0c38597f8d37",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-12.dlmkit.json",
+   "sha256": "d67c17c7bf654c5635ba16fd9eec65ea2a772be797ed564f3b23e9af7f8f261f",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-13.dlmkit.json",
+   "sha256": "a513d8a32c12627c72bbed06a6e658a9a78daa304e8996415c665cffcb47e7e9",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-14.dlmkit.json",
+   "sha256": "e4b4c1fe13f609db8cd27ed96bdad1b505628713ee4ca1b60680983e07a0eaca",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-15.dlmkit.json",
+   "sha256": "a200a6cef91a1bdfeb8a7baee420dc0088c85ee92c2f5933348796759cdb0db5",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-16.dlmkit.json",
+   "sha256": "bd51789b18f956a42244b31b31225f8326415c80b95bed5ccb593f6b605abe38",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-17.dlmkit.json",
+   "sha256": "d174a66fd7bd24cebbceb8d6305793794bd91c439acb962eac716ed52b700551",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-18.dlmkit.json",
+   "sha256": "cf3b6378b3c5c155375484c14de96ca9fe0e32efd0d409c471a72638bc2a5089",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-19.dlmkit.json",
+   "sha256": "e6760b6cdb796b9d485e3645e031f62c9fe1ae685fc43b3043874403f41063b8",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-2.dlmkit.json",
+   "sha256": "c13f625f3824aa1ec908b4355413e21e26841849640e7e294072590f1a518901",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-20.dlmkit.json",
+   "sha256": "7aeb6fb801d2743a3af627012e9e89cddd05fc08bf305768a64c318af509612c",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-21.dlmkit.json",
+   "sha256": "972c620f498d622db0a1bf2e9e5c85697a0a81f118ad819786cd2cd84ea56a60",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-22.dlmkit.json",
+   "sha256": "ad38f341df40391ecbc25b2a60097cb620cd6c30d51b65d7651ec90ee0f6fdfb",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-23.dlmkit.json",
+   "sha256": "3f7040cb99e63b39579828632466a028e12362a72bc637a993c5f24667007266",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-24.dlmkit.json",
+   "sha256": "336e3a09000d66376abe68872ae87b8bbf8f27d5aee789ec90888df6ce05d9c8",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-25.dlmkit.json",
+   "sha256": "422a7c14bde576457b4061bd04c22b2b19ca95018fbe0f5f6ed5acc55ce650a6",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-26.dlmkit.json",
+   "sha256": "50325ceb0bceae53546d383c542539c7ca459ea8c55fc9471edd5cc7be70d65b",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-27.dlmkit.json",
+   "sha256": "ebe573e44b5ee07c6a31e5bed3f32900d7287989b07783c20b518798e6d8e239",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-28.dlmkit.json",
+   "sha256": "c779e20c367f8fce11478025076fb02bd5cb750b8aee9f480d1dca9e91ef3c32",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-29.dlmkit.json",
+   "sha256": "80118f80ac96f0a556f8d55cf9a21bd158a6de93ca8a917e3fc7ccd2fb3b7d21",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-3.dlmkit.json",
+   "sha256": "acb94aeb6824107defa5aa4378aa84c1ac0e0605fac2c0b7026b1f8d4d478139",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-30.dlmkit.json",
+   "sha256": "a59687a598f73098aa6fcddf8eff8df2ab7211dbf0daa209e4cc66ff00b5e5b9",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-31.dlmkit.json",
+   "sha256": "7c522e88e23bf728f2d2166e963b20a7e2bde63b316084678fec1d52553f6780",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-32.dlmkit.json",
+   "sha256": "66e7efdfe62aa557b3f419588159a5f043200cf104a7899d2e1debe3342c6495",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-33.dlmkit.json",
+   "sha256": "128ce1612fb4d7147815eed5cfd4602a404859973a23258345a4d6705a3b8fe8",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-34.dlmkit.json",
+   "sha256": "2df75e2036af83bb8a2ac43c167686b629fb5f4e6ef84ccac7e505c9a60d3a60",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-35.dlmkit.json",
+   "sha256": "94e530f721a7987c03812cb802a6094169f2b9f4fc40d7d420121bebe71ee80c",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-36.dlmkit.json",
+   "sha256": "9a8a0b3a5fcf875df6097789ff4217803fde944bcfd3973b74a853c8e6ae82d9",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-37.dlmkit.json",
+   "sha256": "8b8e368a967c8361b4121bf38db48dff8651cb480e4f2d6ca0d03bc7a1260e12",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-38.dlmkit.json",
+   "sha256": "b1897573c06722630f7f3e9c179d5664efcc1c458f8787fc7a6f2947e0a0dae7",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-39.dlmkit.json",
+   "sha256": "8d1324a5b9ecedd814954e7dcd570d911ce1414075f9dd4351f9f651e49be3b7",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-4.dlmkit.json",
+   "sha256": "08d0e6f004d9a7c0699375032be315a3a04ca02413df32bb3b8c4d9eeacf6fe5",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-40.dlmkit.json",
+   "sha256": "902d2baaa5c7a53c2c6c0a43c7a0e966eff4204168c046f68cb65486bfabc776",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-41.dlmkit.json",
+   "sha256": "7dae335c86bc405073a41f82e34d353cb8d7e431432dea6c19c4b13de3a4cdb0",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-42.dlmkit.json",
+   "sha256": "f31ed7ef7a6cc34fc5815e523e27e9950f1ede5817036dc8eb61ca07dd3cb9e0",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-43.dlmkit.json",
+   "sha256": "08f6e2ae6949ebc2661f9ce10eb8db94f54b40396582806eb49d0db1156e595c",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-44.dlmkit.json",
+   "sha256": "6cde4801022dd50e259381ce5feb420f5f9131e9daf9ba3a140ece29d5000502",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-45.dlmkit.json",
+   "sha256": "6cfb89de541075eb5a3aced3f7c907ec7a87696efb6153ef7849fee0c6655d08",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-46.dlmkit.json",
+   "sha256": "b215937c2447544d55c5cf18f106885526072b68a951029d1c376a04ce39a1a1",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-47.dlmkit.json",
+   "sha256": "da43e6da67f8c0c2783204332b65ea506af20a1470b9c04638415621431f91b3",
+   "size": 613
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-48.dlmkit.json",
+   "sha256": "151b71ff98a9d1374777860e0255dead2dbde6fda9d5ba23699e1bc0dc4bffb2",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-49.dlmkit.json",
+   "sha256": "11a16d3d640fa7e118cf5f2821bede9105863347dc14e7e4f27b2ba5332ffe72",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-5.dlmkit.json",
+   "sha256": "8b583ea03f77e0d48c5c3aaed92a2a87e37e109cf2ffaab9ec12fb2223bb69d1",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-50.dlmkit.json",
+   "sha256": "bddcfb5b40e00d2cac824ab51125df3b8530a8f6dc49a2d06f132c416fa0e27c",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-51.dlmkit.json",
+   "sha256": "88e1540dc75185c1a6ec6614e47036c3f4425b699f869adfe4819096a4b492c0",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-52.dlmkit.json",
+   "sha256": "003d568b3911685672edf9fa5473ffbb94c78f8ab1a18a70f583dcaaa2f706b8",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-53.dlmkit.json",
+   "sha256": "a764c97fe25492523724bdce72a6662dfc0ab8b00501a4f94f54ff5c63557cf6",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-54.dlmkit.json",
+   "sha256": "2cc8d5aae2fddcabce4726550deb05bc18125a89e9ce56190416b37b130846f5",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-55.dlmkit.json",
+   "sha256": "9898a71e42ba330ce7c232aff9085e7961ee86e5d01f22db3f6f68449fd0715f",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-56.dlmkit.json",
+   "sha256": "a5a675fa88eee7cfab19e384bab8ef47720db5f6e2b00acc7b810b41e72c98c5",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-57.dlmkit.json",
+   "sha256": "eedf4d9ebbfd6ead6d93e3f695e8e3f513a7da57a33beff3b0950388958ac5a4",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-58.dlmkit.json",
+   "sha256": "5b4937792777f1b8781970b4cef8ea3259e754eeb61dcc74e83e0a1ae3cff4b7",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-59.dlmkit.json",
+   "sha256": "2711a66355291e4ca80dbf18e94ad533910c3038aee4079611a765516219b364",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-6.dlmkit.json",
+   "sha256": "9d8728de98a03bee3c0a6ded4b88bf49184a6cba54067a6cf9c6c93b4aaf66a6",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-60.dlmkit.json",
+   "sha256": "2d2da9969ec8c5308c95bab893f32a3e998b634fe1fe5802b901967b7e437801",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-61.dlmkit.json",
+   "sha256": "e3c0c0eff403e01ed615641cdbc1dd39e31c5d8b90802f4cf08339ae70a3f771",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-62.dlmkit.json",
+   "sha256": "ca0934bc5fde952937df3055f7d1088defb6595b6a0d047950559bffe9cd0fb3",
+   "size": 354
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-7.dlmkit.json",
+   "sha256": "8994c60a5f277edbcc0249812cbc65cbd4765515e393b9978b8f3ffcc45f280f",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-8.dlmkit.json",
+   "sha256": "27038bd5d07ceb7b82f82c19882b6d42ac1d55c968a8f77b4842f4b1e9aa506e",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-9.dlmkit.json",
+   "sha256": "77cda16547fc2f7c8c8c932f2b66d2aa8da5bf236144f8eaeea6561c586628eb",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus-inclusive/chunk-records-sha256.json",
+   "sha256": "7aac95eb92422c3f2020d61541ba2e0ffbf7d5e77e4efc2f53c8c51b2e4a4273",
+   "size": 5411
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-0.dlmkit.json",
+   "sha256": "488500520f1c1fe1a0df9cdfb31a87425089347c8594ff9433c74b9d32f27515",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-1.dlmkit.json",
+   "sha256": "9549939889d0598392a2c49744d41f419ef06b4b84464b7469e3561ec2a7627e",
+   "size": 624
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-10.dlmkit.json",
+   "sha256": "01bed852c6b1c875f06a585e6fb38e0c303e28b3134f78df1f27fc2cc945772b",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-11.dlmkit.json",
+   "sha256": "cd9f5692edf58aad622687c21a91bbfcbcd67afa0344816a990878e2bbf34cba",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-12.dlmkit.json",
+   "sha256": "9bf90de17cf939c1b79fd93a67e1df2e6f3470390a157da334824b5734c7a2c0",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-13.dlmkit.json",
+   "sha256": "cbf27560854e6839178a4d09fb63418a0bbe7d3be0552f32353758cccec37e77",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-14.dlmkit.json",
+   "sha256": "2ceb1564586cdad83a266f050b83fd853080a422a42bf9d0d875fd231f5acee0",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-15.dlmkit.json",
+   "sha256": "5fa3812bd174bec227bd07211a1ddb5145fe75b7f58c8d72c200f124abddc1c2",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-16.dlmkit.json",
+   "sha256": "32b2d46c435a884ba3411801341b317d4aa2504ad8de078eaa7825e2383ce805",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-17.dlmkit.json",
+   "sha256": "9c586270c094517673267515c7e5ad2a0d8fea2b7b0240fdf25351ad0a7f05d1",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-18.dlmkit.json",
+   "sha256": "c59daa5d1f2a72d51001a1cfaafd900adea1a7e81500945321f382a532c708a1",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-19.dlmkit.json",
+   "sha256": "396069ace8e62dce16fb54fdc5689a4366f4f984d5c6572c6db7de01e580e491",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-2.dlmkit.json",
+   "sha256": "9d142f45db0bd8e5f55d3dffc63c17fd084798090db48968124aebbfce3a187a",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-20.dlmkit.json",
+   "sha256": "d987f49c079d52c17a4f5b865089555d96ad8ce89ac0e59337d8df8188dbc4c7",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-21.dlmkit.json",
+   "sha256": "3993c87954fc67f6f192c09309c949dcc1be26d8f1d139573d0999f964e4723e",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-22.dlmkit.json",
+   "sha256": "dad1fbc5cc75c8a2632fd82aa86706b86296a1f482982ad1b489e46a18d19a34",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-23.dlmkit.json",
+   "sha256": "ebb3b509116c51b687ac69fe21adc142aa850cd965878806e22a4c552c66d180",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-24.dlmkit.json",
+   "sha256": "1635db9a28b23c2eb8c559c46959ffd64861bf03ef9125c9533c9534376cfd40",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-25.dlmkit.json",
+   "sha256": "7afdba7d38e371ecad3ab8bed75cc3ce8928a40526e91b6ce69b29733eccf094",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-26.dlmkit.json",
+   "sha256": "8ae874de6736e9e8ee1ddf25e07d465b72cce55da801bd6dae1dd62e497758a1",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-27.dlmkit.json",
+   "sha256": "fb012c7cfd06f6a91a1dbad5846280165ce96cabbaf0dabde32727f60931a47b",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-28.dlmkit.json",
+   "sha256": "1456b5e68d385ff2cb8fbd69bd4f7a0d5d121ea203e9d5ad6ae465c801e0952a",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-29.dlmkit.json",
+   "sha256": "125c150550e9063cd7aa7f9bd06bec687132a63e0220085ab8e95f512b06780a",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-3.dlmkit.json",
+   "sha256": "05220bdb47563ae602d28bc02d3b9fe5c96812cf9bc722a12c8b889dbf3f629e",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-30.dlmkit.json",
+   "sha256": "90d12fc87227c7482eabf966d4ccf5260a0fd65db94d070bee098f81d05d2633",
+   "size": 611
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-31.dlmkit.json",
+   "sha256": "91b29fb23d04bf1897560c822fd47323cd76f413bab29e957ab8d76b39abfb39",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-32.dlmkit.json",
+   "sha256": "6207270b0d395e2b59a6e6e0481d37610c9bfe00ca78a79ee40fd2825973245f",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-33.dlmkit.json",
+   "sha256": "6fd00e7567c7c815e4fa557237642f38f5097cfab93792e033d490868304f5d5",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-34.dlmkit.json",
+   "sha256": "8d0105324c43953cddf99cfd28258fd4a1e8cad943ee78cb2ccc05243c9a37d0",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-35.dlmkit.json",
+   "sha256": "79b010433f0323e5b12e2447a21807247c3dfc8262bf12bd96123fef02ca1ce8",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-36.dlmkit.json",
+   "sha256": "f7f0993b228eea718c8af127f9f33c9a49d027cfc0eb4d34cbe9542714b46ffa",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-37.dlmkit.json",
+   "sha256": "9dac151cff34775f2855d70c43f731762198c30b0d37a02c1e6db045d0bcaa4a",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-38.dlmkit.json",
+   "sha256": "0d0f3647b1c0e06dba17852726aec677786cb6ff37aac736be737e7e46cac508",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-39.dlmkit.json",
+   "sha256": "c07b85d0ffe92eb9c96c73f197f6dbbab899f12483b2d3bd5312ff0df901872d",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-4.dlmkit.json",
+   "sha256": "fe819ba52d45d15fc4818e268cc3aaa30503c959f159145e8eb698fbfc6ab082",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-40.dlmkit.json",
+   "sha256": "1c3ccc17e7530b85d2017a9e85071dc88922f8d9af207d60929cbd99e4bf2629",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-41.dlmkit.json",
+   "sha256": "36c24cc77be6d0fd3904cf06b5704ce658dbf0a080cd58ccf38481060e62c3a1",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-42.dlmkit.json",
+   "sha256": "2b75f636dd178526c4571877577aaaf5f498d7301568779f9fe310fbd521ba20",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-43.dlmkit.json",
+   "sha256": "f1c89cef4e3ca1ee397102df6e59506b95bcd2f3411db41219ab99b898c28833",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-44.dlmkit.json",
+   "sha256": "eeebada619b9cf271f65a7358c4a47ba62e7e0c5af17ff31a2676af8ca0f20dd",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-45.dlmkit.json",
+   "sha256": "105cc6c868e5146239a6a4221b4ad424cfefe26e9b40ef492eb017fcb25e5cdc",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-46.dlmkit.json",
+   "sha256": "eeef8e4cdea20d6765edcd5457e0c3fb2a597ceee0c280f958fe449272149ce4",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-47.dlmkit.json",
+   "sha256": "88fb449b87d29b8e09b34e9df177d619ad5c64cd84ffc63b990b15af6e7d4b5b",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-48.dlmkit.json",
+   "sha256": "6cf56bfed703b126877edc85706100069f7de7b2da8ac1b7069ba88043f8b244",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-49.dlmkit.json",
+   "sha256": "1826a2e840b47a4a573b5e6834f36d661dc7a11996d1e5a25d6758896a122de7",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-5.dlmkit.json",
+   "sha256": "e29d12c91e0b3ba697cf7eae4f4e63d90f16a5b8075374e47e51e6aa8e88ea7e",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-50.dlmkit.json",
+   "sha256": "b1eabee1fb16208293d6f8ffe45b151baced2a09364ff3972f23185789e9997b",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-51.dlmkit.json",
+   "sha256": "d82a4684138ed42ff2b46914b86cfddd2776a1b40529f9251327f76bb602981f",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-52.dlmkit.json",
+   "sha256": "9419421cbefb77169f1af94a324cb642fde74c3f296d62ce61b026eab686c079",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-53.dlmkit.json",
+   "sha256": "c12542299b7133cacdcfaef42df321629750e9ef6e3f4ae14a2cc62e37b77901",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-54.dlmkit.json",
+   "sha256": "64050d9f6d012aaa86b0bcba3d83541bb345e31ec5955d5d608e46eca40272e1",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-55.dlmkit.json",
+   "sha256": "b61b18fb7a3c5a46e6fafa8f2b9f97112a6dbce153bcd19722b8f8f5cfa99347",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-56.dlmkit.json",
+   "sha256": "dcd809df6748f5f974dfbab4f05cf22f0b5cf277a5cd788450864f6a1bb2c51c",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-57.dlmkit.json",
+   "sha256": "fc1e90c68d3f6ad9baf85e9e8db7f100cf95fd46db5ab2f9c63d871414a86dc0",
+   "size": 611
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-58.dlmkit.json",
+   "sha256": "32c33eb363878e46d05fa7f3ce183f6656dad2dfefea5d66217487a7162aa196",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-59.dlmkit.json",
+   "sha256": "7c54046287828b25ab87d97687382ddece453605bae8f99392e62dcde3fb091b",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-6.dlmkit.json",
+   "sha256": "8d3fbb2f0c51a6db0e9b705408bb3b00e6dc073e64064fefd34bcb554bdd3ecc",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-60.dlmkit.json",
+   "sha256": "b687f1b0ebe363b10204a94152c80ccc75f4baeba739f7dac5619f3de2638d5d",
+   "size": 625
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-61.dlmkit.json",
+   "sha256": "79a78b3609f4c10f9d0d6ca0e7f7bdd39f069be2e74b69a3323cd29bb6b0be0c",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-62.dlmkit.json",
+   "sha256": "7b8f08280961489dd47056d368d1ebf0fe267d4c46554a64a39e445c81c59de6",
+   "size": 354
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-7.dlmkit.json",
+   "sha256": "fa6392494f429a9accdb4af0c6bb675acd75a890b566b0aba6458a70643e3ce2",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-8.dlmkit.json",
+   "sha256": "1936e623d453e860c0aa510d7b6263d7d891362a66f8a625175a74d179572fdd",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-9.dlmkit.json",
+   "sha256": "709c306163d1e1e6c290ab7fd60b8f7269673b838c666b3a106e2d7ee7cfd954",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/fp64-nucleus/chunk-records-sha256.json",
+   "sha256": "1cf360000450d28feaefcbc157e7b62fb28931481859587e6379a83a6789e4a0",
+   "size": 5411
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-0.dlmkit.json",
+   "sha256": "b140c4685565374dae48f4bae6d1973b4c9894a844ff379cbe41723b74844af8",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-1.dlmkit.json",
+   "sha256": "cb96750987bf822062078b942e2af1e58c98350c700c21a6f5674abb1c0c9a2d",
+   "size": 614
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-10.dlmkit.json",
+   "sha256": "4d119e5e4b350c6c2d27aa9343eba26575a17a81ca888f22ffd6c1309948470b",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-11.dlmkit.json",
+   "sha256": "71ddb03e1a33e618a9b6fb5b71279ad10df45bfcdef0ea6a90f1f19f1dc1e480",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-12.dlmkit.json",
+   "sha256": "4aad8a0064c95196a355befdedfef1654591e73956467a32c81f7eb29fe49bb5",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-13.dlmkit.json",
+   "sha256": "748f472a83985704edf310d1fb6ebbb845f585af4e72c30440ce82bc4e016cda",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-14.dlmkit.json",
+   "sha256": "3fb9d6e79b9011dc363634bc9894333657594448656e53a00ac411a3cbd96974",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-15.dlmkit.json",
+   "sha256": "d47676d8e79a0c6a1933eaf6bd22a700550253daa6b729f87c8b49bccda225e3",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-16.dlmkit.json",
+   "sha256": "51eb0a1981a0cd8eb08dc019c1cde635478a5b2455be826688bce38beb04d47d",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-17.dlmkit.json",
+   "sha256": "a9b83c486d96be2c75e0bc3f4968822e716709a5c1be1d06b4b75861308e0780",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-18.dlmkit.json",
+   "sha256": "de2c575866034b717d2b8b72d19b1b9c3846c7dd84dfab12d2741223b27dba4d",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-19.dlmkit.json",
+   "sha256": "7b687632dc06da108a1d4f1aa8c7fb69aaf46d2cbae0db5da511f8dee3a8895c",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-2.dlmkit.json",
+   "sha256": "e51fe83ebbc0fec21ee3d713fed48d17e9266d84ad1d14876a10b5c6b84eeceb",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-20.dlmkit.json",
+   "sha256": "3fc1698ef8e425d32874418c44a99b21aaf06ed35178be9f2ef27d98c74e546e",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-21.dlmkit.json",
+   "sha256": "226a71628e03ef61ab850dbbe2d519b41b31210622419c7c525691acf7816005",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-22.dlmkit.json",
+   "sha256": "cb173fda8e5fe1aa3195396d11a4584387e038bf7273f496e7055c4868433b65",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-23.dlmkit.json",
+   "sha256": "a666840fa0eae10a8b3dcb4b082e7cdd3d396552a3e7395dbdfa6c4677ea6455",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-24.dlmkit.json",
+   "sha256": "170fbc2069a48c1f140dd24a7b7d2b9f34b4e22f85dd2d56999679a7c5414429",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-25.dlmkit.json",
+   "sha256": "578b844e8a6c85758c661e1a1645336cae102651411465f542d29665fa2c069c",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-26.dlmkit.json",
+   "sha256": "32b0cee355ac35c2b807827eedce4473da7163ce8d8b1689eeeaf442a7185650",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-27.dlmkit.json",
+   "sha256": "cc1e586b0af8c43caf8adb26d960c78eca6bda203288958666ee204f0a88a6cb",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-28.dlmkit.json",
+   "sha256": "3a8a9019e9a09da618e30e5609d2b25775e49069646f7d98e91cd3e605b33669",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-29.dlmkit.json",
+   "sha256": "2d57f904f8f9b854ce628daa08411fcfc6e3ceadcd116dfee4ebb124161da16b",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-3.dlmkit.json",
+   "sha256": "b661cd565e1e19127bd6f9f3a632a008843a56717104cf6246e1841cee5a7148",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-30.dlmkit.json",
+   "sha256": "6eaeae854d070c483f06bbdba6c309fda268cbc9f006a58ccd28170789bcdba8",
+   "size": 614
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-31.dlmkit.json",
+   "sha256": "1363492473c82f64315e00ebfcd00e146f0eca86ea17de49122aa4fd1a7730a1",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-32.dlmkit.json",
+   "sha256": "a517b591d9a90ccd8dbe75e3700cce441e65064b7a89b59704b08ba443259daf",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-33.dlmkit.json",
+   "sha256": "ae6f60733e7ba044f5a876a83f59b8ed98f22f3d29f90d2c2bc323a11d0fb64e",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-34.dlmkit.json",
+   "sha256": "39e9cc62f8cc3e64f8876aad68467b796a7331769492a770d8dd06b6b660b0cf",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-35.dlmkit.json",
+   "sha256": "647cdf1891c1d2fd14926da1d9af5f117bc84f05191ed3a8ab16da6843a0245a",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-36.dlmkit.json",
+   "sha256": "cffe1170a7a79e92c3bdb075e6ee4a9487a1b9921a0ba4a6793cd61439c62304",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-37.dlmkit.json",
+   "sha256": "d43ce02a3bc50134f17508a3929a35e6f4f9586a74500d53be52b2a8521d9611",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-38.dlmkit.json",
+   "sha256": "396c73b44b44a3dc2127b1fa73b17013d8c3486f3481e87fd88581ae22e7a40d",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-39.dlmkit.json",
+   "sha256": "a9f589db7d16a1b8809779d3bdb0d3018fe40502c523c689854a099af1d99ee5",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-4.dlmkit.json",
+   "sha256": "f79640806f18e50521277844158aa340cf3c16563fc625fe4fbfe4a2024faecc",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-40.dlmkit.json",
+   "sha256": "b9e4403ad743d3b3b7a6cebd755abfc89e41eba3aae0ec8acf828e46b3a4b991",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-41.dlmkit.json",
+   "sha256": "c8bff5119dd3880193d7b183a54a5dcba9fabdb24bad750dcdb65c47db76c6df",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-42.dlmkit.json",
+   "sha256": "95ce2a6b5cedb2365765557a2e589dcff8e36a67e25760ea5ffa3a1ce325d08a",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-43.dlmkit.json",
+   "sha256": "8e882f69367eae9a02e352adacf9f67128d3507648dd3127faee881b498d0b3c",
+   "size": 623
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-44.dlmkit.json",
+   "sha256": "aa82869f898788bd5cbf427ab014b26730606042cc8b51c4ba8d5522253a65ab",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-45.dlmkit.json",
+   "sha256": "de69aa047aed0eaf328ab8ebceb6183b712d8c59ab4a75be5afc9bf7ca4fffc6",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-46.dlmkit.json",
+   "sha256": "b4ee168de53eb727d7621a63e513064468830c0aa720687737801386710f246a",
+   "size": 614
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-47.dlmkit.json",
+   "sha256": "eda95286866455c272cc9273949a2b8f350b956bcbf415fa74dd24ac658bc00a",
+   "size": 616
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-48.dlmkit.json",
+   "sha256": "b004ee23df0368495013b8ac7034a2d31b469b67feb779884e994fc3cab6befa",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-49.dlmkit.json",
+   "sha256": "22d149b3c13ec0a4ce55c4f9a19dabf8c4fca2584f5bfc804929bc688675617e",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-5.dlmkit.json",
+   "sha256": "178e496b719a99bf08d4d7c1aed26a122c2fbba054fc987af9b65809ebbcf58e",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-50.dlmkit.json",
+   "sha256": "bb15cfd12d6e1c03f308a07295ef03ace64b36f073fc4b69055624de98aff874",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-51.dlmkit.json",
+   "sha256": "534be9611c8b17f1a1a0e05c524633267c0d52f152e2517849b54002d5197733",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-52.dlmkit.json",
+   "sha256": "abff9355038040b2ea0b6139615b0ad7445e2468fa42dfeb94a86305dd51d13e",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-53.dlmkit.json",
+   "sha256": "6d101b1c89deb89ce4e8460b07450ad8c652b78ab54a4bee9e53362aca5b50f9",
+   "size": 617
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-54.dlmkit.json",
+   "sha256": "2cb5d8b82410fbf195ce1331438c9be7d88e03ea074835d40099d51e63cb0807",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-55.dlmkit.json",
+   "sha256": "679c50671465538cca5f6a72a8578dd2e5b86d517d0c99837b9a1ffd7e473da3",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-56.dlmkit.json",
+   "sha256": "1ba1d894a72f325965c4465214ca2ec55f2738767403ee73b2ddd5dc8fb8e304",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-57.dlmkit.json",
+   "sha256": "ec62a7ac751f2a75b1fd6cb139157e39d5ae0274294a5f4e0bb391f07f0fac43",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-58.dlmkit.json",
+   "sha256": "ee7a286955589796bb68d9a8aba18d15209c6c775758b110b2aafc8a5c1a0d0d",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-59.dlmkit.json",
+   "sha256": "34032701408ab15221d614865c2365ec5f5000bb880c55033043be73e7f4f561",
+   "size": 621
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-6.dlmkit.json",
+   "sha256": "8a1da38b0a56e041269f0902cbe6036503ca262c4931b1fd7d737cf0814ce771",
+   "size": 622
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-60.dlmkit.json",
+   "sha256": "e86e24da2e9eb32ccf8754e8466ecbbcd4c639f6445cc109a590ee33767d7b4e",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-61.dlmkit.json",
+   "sha256": "a277c4f5b1fd8d9ba8a76f5d433d379abae3d1f1aef20019467b65d88d85cb25",
+   "size": 618
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-62.dlmkit.json",
+   "sha256": "e935b4a9bd584d77782fcae93e26fdb3f6ea565b155469e2c9a48b2996c0143d",
+   "size": 353
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-7.dlmkit.json",
+   "sha256": "3d0908fdbd2137d0b1ef14a29376db331632068b2cee109f455158e329a6d28b",
+   "size": 620
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-8.dlmkit.json",
+   "sha256": "23bc645b77acdf1cf066e0af003488fbe096f8e2b9f7f3624a4692e1b0758eeb",
+   "size": 615
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-9.dlmkit.json",
+   "sha256": "04d81853321f9e886bdde64deebc98ad5032a03bd6eb20e3a117aeeda3794739",
+   "size": 619
+  },
+  {
+   "path": "results/gpu/g3-samples/published/chunk-records-sha256.json",
+   "sha256": "8cea3aa557b8709381047c6b90784534aa36a5fcd65803a31ddd3fb9796b248d",
+   "size": 5411
+  }
+ ]
+}

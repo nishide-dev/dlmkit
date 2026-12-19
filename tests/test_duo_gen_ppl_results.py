@@ -1,16 +1,20 @@
-"""The committed records of the registered Duo generative-perplexity
-comparison.
+"""The records of the registered Duo generative-perplexity comparison.
 
-The chunk records are those of every registered chunk of the main run and of
-the float32 pair, made under the committed registration and the pilot's code
-digest, by one invocation; the committed judgement is the one recomputed
-from them; and every figure of the result on the documentation pages, and
-the environment they state, is the one these records give (the environment
-is the same in every chunk record). The tokens files are not committed
-(each chunk record names their SHA-256), so the recomputation leaves out
-every check of them; the judgement made those checks when it was written.
-The values in the records are not recomputed (that would mean generating and
-scoring again). CPU only; no network, no git."""
+The repository keeps the registration, the pilot record, the judgement and
+the manifest of the moved records. From these alone: the manifest lists the
+records of every registered chunk of the main run and of the float32 pair
+and one invocation record, and every figure of the result on the
+documentation pages is the one the judgement and the registration give.
+
+With the records (marker ``experiment_records``): the chunk records were
+made under the committed registration and the pilot's code digest, by one
+invocation; the committed judgement is the one recomputed from them; and the
+environment the pages state is the one every chunk record holds. The tokens
+files were never committed (each chunk record names their SHA-256), so the
+recomputation leaves out every check of them; the judgement made those
+checks when it was written. The values in the records are not recomputed
+(that would mean generating and scoring again). CPU only; no network, no
+git."""
 
 import hashlib
 import importlib.util
@@ -20,11 +24,13 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from experiment_records import manifest, records
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT = ROOT / "experiments" / "duo_gen_ppl"
 REGISTERED = EXPERIMENT / "registered"
 RESULTS = REGISTERED / "results"
+RESULTS_PATH = "registered/results"
 DOCS = ROOT / "docs"
 BENCHMARKS = DOCS / "concepts" / "evaluation" / "benchmarks.md"
 VALIDATION = DOCS / "validation.md"
@@ -41,6 +47,12 @@ RELEASE_ITEM = (
     "at `T = 128` with its paper, and its result.**"
 )
 RUNS = ("main", "pair")
+# The environment is held only by the chunk records, which are kept outside
+# the repository.
+ENVIRONMENT_CAVEAT = (
+    "the repository's current files do not hold the chunk records, so they "
+    "cannot show this environment"
+)
 
 
 def _json(path: Path) -> Any:
@@ -65,12 +77,17 @@ def registration() -> tuple[dict[str, Any], str]:
     return json.loads(content), hashlib.sha256(content).hexdigest()
 
 
+def _stored() -> Path:
+    """The comparison's results directory in the records."""
+    return records(EXPERIMENT, RESULTS_PATH) / RESULTS_PATH
+
+
 @pytest.fixture(scope="module")
 def chunks() -> dict[str, dict[int, Any]]:
     return {
         run: {
             int(path.stem.removeprefix("chunk-")): _json(path)
-            for path in (RESULTS / run).glob("chunk-*.json")
+            for path in (_stored() / run).glob("chunk-*.json")
         }
         for run in RUNS
     }
@@ -81,22 +98,28 @@ def judgement() -> dict[str, Any]:
     return _json(RESULTS / "judgement.json")
 
 
-def test_the_results_hold_only_the_expected_records(
-    registration: tuple[dict[str, Any], str],
-) -> None:
-    registered, _ = registration
+def test_the_repository_keeps_the_judgement_and_the_manifest() -> None:
     names = sorted(
         path.relative_to(RESULTS).as_posix()
         for path in RESULTS.rglob("*")
         if path.is_file()
     )
-    expected = ["invocation-1.json", "judgement.json"]
+    assert names == ["judgement.json", "records-manifest.json"]
+
+
+def test_the_manifest_lists_the_expected_records(
+    registration: tuple[dict[str, Any], str],
+) -> None:
+    registered, _ = registration
+    expected = ["invocation-1.json"]
     for run in RUNS:
         sizes = registered["runs"][run]["chunk_sizes"]
         expected += [f"{run}/chunk-{b}.json" for b in range(len(sizes))]
-    assert names == sorted(expected)
+    listed = sorted(e["path"] for e in manifest(EXPERIMENT, RESULTS_PATH)["files"])
+    assert listed == sorted(f"{RESULTS_PATH}/{name}" for name in expected)
 
 
+@pytest.mark.experiment_records
 def test_every_chunk_was_made_under_the_registration_and_the_pilots_code(
     registration: tuple[dict[str, Any], str], chunks: dict[str, dict[int, Any]]
 ) -> None:
@@ -110,11 +133,12 @@ def test_every_chunk_was_made_under_the_registration_and_the_pilots_code(
     assert {r["precision"] for r in chunks["pair"].values()} == {"fp32"}
 
 
+@pytest.mark.experiment_records
 def test_one_invocation_completed_both_runs(
     registration: tuple[dict[str, Any], str],
 ) -> None:
     _, digest = registration
-    invocation = _json(RESULTS / "invocation-1.json")
+    invocation = _json(_stored() / "invocation-1.json")
     assert invocation["registration_sha256"] == digest
     assert invocation["attempted"] == invocation["completed"] == list(RUNS)
     assert invocation["kept"] == []
@@ -123,6 +147,7 @@ def test_one_invocation_completed_both_runs(
     assert invocation["temporaries_ignored"] == []
 
 
+@pytest.mark.experiment_records
 def test_the_judgement_is_the_one_recomputed_from_the_records(
     rule: ModuleType,
     registration: tuple[dict[str, Any], str],
@@ -380,7 +405,7 @@ def test_no_gen_ppl_passage_claims_agreement(page: str) -> None:
 
 ATTRIBUTED = (
     "The maintainers state that no rerun was made and that the rule was not "
-    "changed after the result was seen; the committed records show one "
+    "changed after the result was seen; the run's records show one "
     "invocation, and cannot show more than that."
 )
 
@@ -427,6 +452,13 @@ def _environment(chunks: dict[str, dict[int, Any]]) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("page", ["benchmarks", "validation"])
+def test_the_pages_say_the_environment_cannot_be_checked_here(page: str) -> None:
+    text = _benchmarks() if page == "benchmarks" else _validation()
+    assert ENVIRONMENT_CAVEAT in text, page
+
+
+@pytest.mark.experiment_records
+@pytest.mark.parametrize("page", ["benchmarks", "validation"])
 def test_the_pages_state_the_recorded_environment(
     page: str, chunks: dict[str, dict[int, Any]]
 ) -> None:
@@ -465,4 +497,4 @@ def test_the_experiments_table_states_the_result() -> None:
     )
     assert "the generative perplexity has no verdict" in row
     assert "the entropy is consistent" in row
-    assert "`registered/results/`" in row
+    assert "`records-manifest.json`" in row

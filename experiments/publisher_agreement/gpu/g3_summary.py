@@ -3,7 +3,8 @@ delta-method relative standard error, the mean entropy with its standard
 error, and the paired comparison of each variant with the baseline
 (``fp64-nucleus``) on common chunks.
 g3_score.py writes it; the repository's tests recompute it from the
-committed per-sample records."""
+per-sample records when they are given (they are kept outside the
+repository)."""
 
 import math
 

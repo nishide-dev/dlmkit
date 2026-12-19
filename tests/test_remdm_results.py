@@ -1,20 +1,25 @@
-"""The committed records of the registered ReMDM comparison and of the
-descriptive MAUVE measurement of its runs.
+"""The records of the registered ReMDM comparison and of the descriptive
+MAUVE measurement of its runs.
 
-The comparison: the committed registration is the one recomputed from the
-committed pilot record and config.json (and an altered pilot record or
-configuration gives another one, or is refused); the chunk records are those
-of every registered chunk of one invocation; and the committed judgement is
-the one recomputed from the committed chunk records and registration. The
-tokens files are not committed (each chunk record names their SHA-256), so
-the recomputation leaves out every check of them: that each exists, its
+The repository keeps the registration, the pilot record, the judgement, the
+MAUVE report and, per experiment, the manifest of the moved records. From
+these alone: the registration is the one recomputed from the pilot record
+and config.json (and an altered pilot record or configuration gives another
+one, or is refused); the manifests list the records of every registered
+chunk of one invocation and the report's input records; the sample records
+the report holds name this judgement and the pinned registration; and the
+report's summaries follow from its values per seed.
+
+With the records (marker ``experiment_records``): every chunk was drawn
+under the pilot's code digest; the invocation record accounts for both runs;
+the judgement is the one recomputed from the chunk records and the
+registration; the sample records name these chunks; the report holds the
+records of its inputs; and the reference blocks are the seeded draw. The
+tokens files were never committed (each chunk record names their SHA-256),
+so the recomputation leaves out every check of them: that each exists, its
 number of rows, the length of each row, the type and range of the ids and
-the SHA-256. The judgement made those checks when it was written.
-
-The MAUVE measurement: its sample records name this judgement, these chunks
-and the pinned registration; the report holds the committed records of its
-inputs; the reference blocks are the seeded draw; and the report's summaries
-follow from its values per seed. CPU only; no network."""
+the SHA-256. The judgement made those checks when it was written. CPU only;
+no network."""
 
 import hashlib
 import importlib.util
@@ -25,6 +30,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from experiment_records import manifest, records
 
 EXPERIMENTS = Path(__file__).resolve().parents[1] / "experiments"
 REMDM = EXPERIMENTS / "remdm"
@@ -32,6 +38,8 @@ REGISTERED = REMDM / "registered"
 RESULTS = REGISTERED / "results"
 MAUVE = EXPERIMENTS / "remdm_mauve"
 MAUVE_RESULTS = MAUVE / "results"
+RESULTS_PATH = "registered/results"
+MAUVE_RESULTS_PATH = "results"
 RUNS = ["mdlm", "remdm"]
 
 
@@ -63,12 +71,22 @@ def registration() -> tuple[dict[str, Any], str]:
     return json.loads(content), hashlib.sha256(content).hexdigest()
 
 
+def _stored() -> Path:
+    """The comparison's results directory in the records."""
+    return records(REMDM, RESULTS_PATH) / RESULTS_PATH
+
+
+def _mauve_stored() -> Path:
+    """The MAUVE measurement's results directory in the records."""
+    return records(MAUVE, MAUVE_RESULTS_PATH) / MAUVE_RESULTS_PATH
+
+
 @pytest.fixture(scope="module")
 def chunks() -> dict[str, dict[int, Any]]:
     return {
         run: {
             int(path.stem.removeprefix("chunk-")): _json(path)
-            for path in (RESULTS / run).glob("chunk-*.json")
+            for path in (_stored() / run).glob("chunk-*.json")
         }
         for run in RUNS
     }
@@ -90,16 +108,22 @@ def _recomputed_registration(
 def test_the_registration_is_recomputed_from_the_committed_pilot_and_config(
     rule: ModuleType,
     registration: tuple[dict[str, Any], str],
-    chunks: dict[str, dict[int, Any]],
 ) -> None:
     registered, _ = registration
     pilot_content = (REGISTERED / "pilot.json").read_bytes()
     config_content = (REMDM / "config.json").read_bytes()
     recomputed = _recomputed_registration(rule, pilot_content, config_content)
     assert recomputed == registered
-    # The code digest is the pilot's, and every chunk was drawn under it.
-    digest = json.loads(pilot_content)["code_digest"]
-    assert registered["code_digest"] == digest
+    assert registered["code_digest"] == json.loads(pilot_content)["code_digest"]
+
+
+@pytest.mark.experiment_records
+def test_every_chunk_was_drawn_under_the_pilots_code_digest(
+    registration: tuple[dict[str, Any], str],
+    chunks: dict[str, dict[int, Any]],
+) -> None:
+    registered, _ = registration
+    digest = registered["code_digest"]
     assert {
         record["code_digest"] for run in RUNS for record in chunks[run].values()
     } == {digest}
@@ -159,19 +183,48 @@ def test_the_registration_binds_the_digests_of_the_pilot_and_config(
         assert recomputed != registered
 
 
-def test_the_committed_files_are_the_records_of_one_invocation(
+def test_the_repository_keeps_the_judgements_and_the_manifests() -> None:
+    assert sorted(path.name for path in RESULTS.iterdir()) == [
+        "judgement.json",
+        "records-manifest.json",
+    ]
+    assert sorted(path.name for path in MAUVE_RESULTS.iterdir()) == [
+        "records-manifest.json",
+        "report.json",
+    ]
+
+
+def test_the_manifests_list_the_records_of_one_invocation(
     registration: tuple[dict[str, Any], str],
 ) -> None:
-    registered, digest = registration
-    assert sorted(path.name for path in RESULTS.iterdir()) == sorted(
-        ["invocation-1.json", "judgement.json", *RUNS]
-    )
+    registered, _ = registration
+    expected = [f"{RESULTS_PATH}/invocation-1.json"]
     for run in RUNS:
         entry = registered["runs"][run]
         assert entry["status"] == "registered"
-        expected = [f"chunk-{i}.json" for i in range(len(entry["chunk_sizes"]))]
-        assert sorted(p.name for p in (RESULTS / run).iterdir()) == sorted(expected)
-    invocation = _json(RESULTS / "invocation-1.json")
+        expected += [
+            f"{RESULTS_PATH}/{run}/chunk-{i}.json"
+            for i in range(len(entry["chunk_sizes"]))
+        ]
+    listed = [e["path"] for e in manifest(REMDM, RESULTS_PATH)["files"]]
+    assert sorted(listed) == sorted(expected)
+    listed = [e["path"] for e in manifest(MAUVE, MAUVE_RESULTS_PATH)["files"]]
+    assert sorted(listed) == sorted(
+        f"{MAUVE_RESULTS_PATH}/{name}"
+        for name in [
+            "reference/blocks.json",
+            "reference/reference.json",
+            *(f"samples/{run}.json" for run in RUNS),
+        ]
+    )
+
+
+@pytest.mark.experiment_records
+def test_the_invocation_record_accounts_for_both_runs(
+    registration: tuple[dict[str, Any], str],
+) -> None:
+    _, digest = registration
+    invocation = _json(_stored() / "invocation-1.json")
     assert invocation["registration_sha256"] == digest
     assert invocation["attempted"] == RUNS
     assert invocation["completed"] == RUNS
@@ -180,14 +233,15 @@ def test_the_committed_files_are_the_records_of_one_invocation(
     assert invocation["temporaries_ignored"] == []
 
 
-def test_the_committed_judgement_is_recomputed_from_the_committed_records(
+@pytest.mark.experiment_records
+def test_the_committed_judgement_is_recomputed_from_the_records(
     rule: ModuleType,
     registration: tuple[dict[str, Any], str],
     chunks: dict[str, dict[int, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registered, digest = registration
-    # The tokens files are not committed: every check of them (existence,
+    # The tokens files were never committed: every check of them (existence,
     # rows, row length, id type and range, SHA-256) is left out here.
     monkeypatch.setattr(rule, "tokens_mismatches", lambda *args: [])
     # No failure records and no notes: the one invocation completed both
@@ -200,26 +254,24 @@ def test_the_committed_judgement_is_recomputed_from_the_committed_records(
     }
 
 
-def test_the_sample_records_name_the_committed_judgement_and_chunks(
+def test_the_sample_records_in_the_report_name_the_committed_judgement(
     rule: ModuleType,
     registration: tuple[dict[str, Any], str],
-    chunks: dict[str, dict[int, Any]],
 ) -> None:
-    _, digest = registration
+    registered, digest = registration
     config = _json(MAUVE / "config.json")
     assert config["samples"]["registration_sha256"] == digest
     judgement_sha256 = _sha256(RESULTS / "judgement.json")
     judgement = _json(RESULTS / "judgement.json")
-    records = {run: _json(MAUVE_RESULTS / "samples" / f"{run}.json") for run in RUNS}
-    for run, record in records.items():
+    samples = _json(MAUVE_RESULTS / "report.json")["inputs"]["samples"]
+    for run in RUNS:
+        record = samples[run]
         assert record["run"] == run
         assert record["registration_sha256"] == digest
         assert record["judgement_sha256"] == judgement_sha256
-        assert [c["chunk"] for c in record["chunks"]] == sorted(chunks[run])
-        for entry in record["chunks"]:
-            stored = chunks[run][entry["chunk"]]
-            assert entry["tokens_sha256"] == stored["tokens_sha256"]
-            assert entry["samples"] == stored["samples"]
+        chunk_sizes = registered["runs"][run]["chunk_sizes"]
+        assert [c["chunk"] for c in record["chunks"]] == list(range(len(chunk_sizes)))
+        assert [c["samples"] for c in record["chunks"]] == chunk_sizes
         assert record["points"] == judgement["runs"][run]["num_samples"]
         assert record["truncated_texts"] == judgement["runs"][run]["truncated_texts"]
         assert record["dropped_ids"] == judgement["runs"][run]["dropped_tokens"]
@@ -227,18 +279,33 @@ def test_the_sample_records_name_the_committed_judgement_and_chunks(
         {
             "registration_sha256": digest,
             "judgement_sha256": judgement_sha256,
-            "runs": {run: records[run]["chunks"] for run in RUNS},
+            "runs": {run: samples[run]["chunks"] for run in RUNS},
         }
     )
-    assert {record["inputs_sha256"] for record in records.values()} == {inputs_sha256}
+    assert {samples[run]["inputs_sha256"] for run in RUNS} == {inputs_sha256}
 
 
-def test_the_report_holds_the_committed_input_records() -> None:
+@pytest.mark.experiment_records
+def test_the_sample_records_name_the_chunks(
+    chunks: dict[str, dict[int, Any]],
+) -> None:
+    for run in RUNS:
+        record = _json(_mauve_stored() / "samples" / f"{run}.json")
+        assert [c["chunk"] for c in record["chunks"]] == sorted(chunks[run])
+        for entry in record["chunks"]:
+            stored = chunks[run][entry["chunk"]]
+            assert entry["tokens_sha256"] == stored["tokens_sha256"]
+            assert entry["samples"] == stored["samples"]
+
+
+@pytest.mark.experiment_records
+def test_the_report_holds_the_input_records() -> None:
     report = _json(MAUVE_RESULTS / "report.json")
     config_sha256 = _sha256(MAUVE / "config.json")
-    blocks = _json(MAUVE_RESULTS / "reference" / "blocks.json")
-    reference = _json(MAUVE_RESULTS / "reference" / "reference.json")
-    samples = {run: _json(MAUVE_RESULTS / "samples" / f"{run}.json") for run in RUNS}
+    stored = _mauve_stored()
+    blocks = _json(stored / "reference" / "blocks.json")
+    reference = _json(stored / "reference" / "reference.json")
+    samples = {run: _json(stored / "samples" / f"{run}.json") for run in RUNS}
     assert report["config_sha256"] == config_sha256
     for record in [blocks, reference, *samples.values()]:
         assert record["config_sha256"] == config_sha256
@@ -248,15 +315,16 @@ def test_the_report_holds_the_committed_input_records() -> None:
         k: v for k, v in blocks.items() if k != "indices"
     }
     assert reference["blocks_record_sha256"] == _sha256(
-        MAUVE_RESULTS / "reference" / "blocks.json"
+        stored / "reference" / "blocks.json"
     )
     assert reference["blocks_sha256"] == blocks["blocks_sha256"]
 
 
+@pytest.mark.experiment_records
 def test_the_reference_blocks_are_the_seeded_draw() -> None:
     run = _load(MAUVE / "run.py", "remdm_results_mauve_run")
     config = _json(MAUVE / "config.json")
-    blocks = _json(MAUVE_RESULTS / "reference" / "blocks.json")
+    blocks = _json(_mauve_stored() / "reference" / "blocks.json")
     assert blocks["rows"] == config["reference"]["rows"]
     assert blocks["draw_seed"] == config["draw_seed"]
     indices = run.draw_indices(

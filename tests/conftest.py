@@ -20,6 +20,11 @@ skipped unless ``DLMKIT_PUBLISHED_FILES`` names the directory that holds the
 files, so that a directory set for the published-weight goldens does not
 select them.
 
+Tests marked ``experiment_records`` read the detailed records of the
+registered comparisons and the agreement checks, which are kept outside the
+repository; they are skipped unless ``DLMKIT_EXPERIMENT_RECORDS`` names the
+directory that holds them (``tests/experiment_records.py``).
+
 Tests marked ``published_ports`` compare the ports of published networks
 with the publishers' logits on the published weights; they are skipped unless
 ``DLMKIT_PORT_WEIGHTS`` names the directory that holds the weights.
@@ -40,6 +45,8 @@ import torch
 from torch import nn
 from torch.overrides import _get_current_function_mode_stack
 
+from tests.experiment_records import MARKER as RECORDS_MARKER
+from tests.experiment_records import VARIABLE as RECORDS_VARIABLE
 from tests.golden.golden import (
     FILES_ENVIRONMENT_VARIABLE,
     FILES_MARKER,
@@ -70,6 +77,11 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         skips[FILES_MARKER] = pytest.mark.skip(
             reason=f"published UDLM and Duo files: set {FILES_ENVIRONMENT_VARIABLE} "
             "to the directory that holds them (tests/models/test_udlm_duo.py)"
+        )
+    if not os.environ.get(RECORDS_VARIABLE, ""):
+        skips[RECORDS_MARKER] = pytest.mark.skip(
+            reason=f"experiment records: set {RECORDS_VARIABLE} to the directory "
+            "that holds them (tests/experiment_records.py)"
         )
     if not os.environ.get(PORTS_ENVIRONMENT_VARIABLE, ""):
         skips[PORTS_MARKER] = pytest.mark.skip(

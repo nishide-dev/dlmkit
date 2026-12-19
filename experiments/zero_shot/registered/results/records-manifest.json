@@ -1,0 +1,41 @@
+{
+ "source_commit": "6b5c371466f125a1dbd683f94b1f130e7078fc2e",
+ "description": "The records moved out of the repository: each file's path relative to this comparison's directory, its SHA-256 and its size in bytes, as committed at source_commit. The files are kept in the maintainers' records outside the repository.",
+ "files": [
+  {
+   "path": "registered/results/ag_news.json",
+   "sha256": "fa76fbaa2e3200548f51efce71c4c529f80c2988af632fbe0363b751101cb9dd",
+   "size": 24390
+  },
+  {
+   "path": "registered/results/arxiv.json",
+   "sha256": "acc39f02256cf2b6144d8ad36171841c1c9a5539c5635e7aa76ab1d36a52b177",
+   "size": 3169678
+  },
+  {
+   "path": "registered/results/invocation-1.json",
+   "sha256": "9294e11e69d7e1eb85810ac69c1db958e0f06f6837359b02347606c721887bac",
+   "size": 349
+  },
+  {
+   "path": "registered/results/lambada.json",
+   "sha256": "d30ef2ed42e5e292d1cd690f39880e211ad542e30ef60148fe35dd4297afa573",
+   "size": 26452
+  },
+  {
+   "path": "registered/results/lm1b.json",
+   "sha256": "366577f3b9e90e912a6a14627310d5182a1a517e41ee993178e0397caf3c80ad",
+   "size": 510330
+  },
+  {
+   "path": "registered/results/pubmed.json",
+   "sha256": "74162383b803c255b77b30732ccc938eefb06cc2b52ba191bb9b921b3e1ed833",
+   "size": 1589018
+  },
+  {
+   "path": "registered/results/wikitext.json",
+   "sha256": "2eabd0f24970ef9cd33c824a2107788ab3369f9c01323cc08bb7a4d952694b20",
+   "size": 15316
+  }
+ ]
+}

@@ -1,17 +1,23 @@
-"""The committed records of the agreement checks with the publishers' code
+"""The records of the agreement checks with the publishers' code
 (experiments/publisher_agreement/results/) and the figures the documents
 take from them.
 
-The records of the GPU sampling check (G3): the summary of each row is the
-one recomputed from the committed per-sample records with the script's own
-summary; the per-sample records cover the chunks whose token records are
-hashed (the token records are not committed, as for the registered run, so
-nothing here checks the token ids); the publisher's own scoring of the same
-samples agrees with them; and the effect of the publisher's decoding is
-recomputed from its per-sample values. The documents: the follow-up table of
-the benchmarks page and the figures of the agreement checks quoted on the
-UDLM and Duo page are the values of the records, rounded as displayed.
-CPU only; no network."""
+The repository keeps each check's single-file records and summaries, and
+the manifest of the moved per-sample records of the GPU sampling check (G3),
+which lists the per-sample records and the hashes of the token records of
+every chunk of each row and variant. From the kept files: the publisher's
+own scoring of the same samples agrees with the summaries, and the effect of
+the publisher's decoding agrees with the summary of its row. The
+documents: the follow-up table of the benchmarks page and the figures of the
+agreement checks quoted on the UDLM and Duo page are the values of these
+files, rounded as displayed.
+
+With the records (marker ``experiment_records``): the summary of each row is
+the one recomputed from the per-sample records with the script's own
+summary, and the per-sample records cover the chunks whose token records are
+hashed (the token records were never committed, so nothing here checks the
+token ids); and the effect of the publisher's decoding is recomputed from
+its per-sample values. CPU only; no network."""
 
 import importlib.util
 import json
@@ -21,11 +27,13 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from experiment_records import manifest, records
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT = ROOT / "experiments" / "publisher_agreement"
 RESULTS = EXPERIMENT / "results"
 GPU = RESULTS / "gpu"
+RESULTS_PATH = "results"
 JUDGEMENT = ROOT / "experiments" / "remdm" / "registered" / "results" / "judgement.json"
 BENCHMARKS = ROOT / "docs" / "concepts" / "evaluation" / "benchmarks.md"
 UDLM_DUO = ROOT / "docs" / "models" / "udlm-and-duo.md"
@@ -77,8 +85,13 @@ def _chunk(path: Path) -> int:
     return int(path.name.split(".")[0].removeprefix("chunk-"))
 
 
+def _stored_gpu() -> Path:
+    """The G3 records' directory in the records."""
+    return records(EXPERIMENT, RESULTS_PATH) / RESULTS_PATH / "gpu"
+
+
 def _per_sample(row: str) -> dict[str, dict[int, Any]]:
-    directory = GPU / ROWS[row][0]
+    directory = _stored_gpu() / ROWS[row][0]
     return {
         variant: {
             _chunk(path): _json(path)
@@ -90,6 +103,25 @@ def _per_sample(row: str) -> dict[str, dict[int, Any]]:
     }
 
 
+def test_the_manifest_lists_the_per_sample_records_of_each_row() -> None:
+    listed = sorted(e["path"] for e in manifest(EXPERIMENT, RESULTS_PATH)["files"])
+    expected = []
+    for directory, summary, _, _ in ROWS.values():
+        for variant in VARIANTS:
+            samples = _json(GPU / summary)[variant]["samples"]
+            # Chunks of 8 samples.
+            chunks = math.ceil(samples / 8)
+            prefix = f"{RESULTS_PATH}/gpu/{directory}/{variant}"
+            expected.append(f"{prefix}/chunk-records-sha256.json")
+            expected += [f"{prefix}/chunk-{k}.dlmkit.json" for k in range(chunks)]
+    assert listed == sorted(expected)
+    kept = sorted(
+        str(path.relative_to(RESULTS)) for path in RESULTS.rglob("*") if path.is_file()
+    )
+    assert not any(path.startswith("gpu/g3-samples") for path in kept)
+
+
+@pytest.mark.experiment_records
 @pytest.mark.parametrize("row", ROWS)
 def test_the_summary_is_recomputed_from_the_per_sample_records(row: str) -> None:
     committed = _json(GPU / ROWS[row][1])
@@ -101,11 +133,13 @@ def test_the_summary_is_recomputed_from_the_per_sample_records(row: str) -> None
         assert committed[key] == value, key
 
 
+@pytest.mark.experiment_records
 @pytest.mark.parametrize("row", ROWS)
 def test_the_per_sample_records_cover_the_hashed_token_records(row: str) -> None:
     per_sample = _per_sample(row)
     for variant in VARIANTS:
-        hashes = _json(GPU / ROWS[row][0] / variant / "chunk-records-sha256.json")
+        directory = _stored_gpu() / ROWS[row][0] / variant
+        hashes = _json(directory / "chunk-records-sha256.json")
         assert sorted(hashes) == sorted(f"chunk-{k}.json" for k in per_sample[variant])
         assert sorted(per_sample[variant]) == list(range(len(hashes)))
         assert all(len(digest) == 64 for digest in hashes.values())
@@ -146,10 +180,23 @@ def test_the_follow_up_quotes_the_agreement_of_the_publishers_scoring() -> None:
     assert f"the same Gen PPL within {shown:.2%} for" in section
 
 
+def test_the_decoding_effect_follows_from_the_summary() -> None:
+    effect = _json(RESULTS / "scoring" / "decode_effect_g3.json")
+    summary = _json(GPU / ROWS["mdlm"][1])
+    for variant in PUBLISHER_SCORED:
+        entry = effect[variant]
+        assert entry["differing"] == len(entry["per_sample"])
+        assert entry["gen_ppl_raw_decode"] == summary[variant]["gen_ppl"]
+        assert entry["relative_effect"] == pytest.approx(
+            entry["gen_ppl_publisher_decode"] / entry["gen_ppl_raw_decode"] - 1,
+            rel=1e-9,
+        )
+
+
+@pytest.mark.experiment_records
 def test_the_decoding_effect_is_recomputed_from_its_per_sample_values() -> None:
     effect = _json(RESULTS / "scoring" / "decode_effect_g3.json")
     per_sample = _per_sample("mdlm")
-    summary = _json(GPU / ROWS["mdlm"][1])
     for variant in PUBLISHER_SCORED:
         entry = effect[variant]
         values = per_sample[variant]
@@ -161,14 +208,8 @@ def test_the_decoding_effect_is_recomputed_from_its_per_sample_values() -> None:
             assert sample["tokens_raw"] == chunk["scored_tokens"][sample["row"]]
             nll += sample["nll_publisher"] - sample["nll_raw"]
             count += sample["tokens_publisher"] - sample["tokens_raw"]
-        assert entry["differing"] == len(entry["per_sample"])
-        assert entry["gen_ppl_raw_decode"] == summary[variant]["gen_ppl"]
         assert entry["gen_ppl_publisher_decode"] == pytest.approx(
             math.exp(nll / count), rel=1e-12
-        )
-        assert entry["relative_effect"] == pytest.approx(
-            entry["gen_ppl_publisher_decode"] / entry["gen_ppl_raw_decode"] - 1,
-            rel=1e-9,
         )
 
 
