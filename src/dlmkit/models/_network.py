@@ -4,6 +4,7 @@ checks of their inputs."""
 from dataclasses import dataclass
 from typing import ClassVar
 
+import torch
 from torch import Tensor, nn
 from transformers import Cache, PreTrainedModel
 from transformers.utils import ModelOutput
@@ -14,6 +15,7 @@ from dlmkit.models._layers import (
     input_dtype,
     reset_module,
 )
+from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.types import DiffusionState
 
 
@@ -33,7 +35,7 @@ class NetworkOutput(ModelOutput):
     logits: Tensor | None = None
 
 
-class DiffusionNetwork(PreTrainedModel):
+class DiffusionNetwork(OwnNamesOnSave):
     """The base of the networks: a ``PreTrainedModel`` that maps a noisy state
     and its time to a raw output.
 
@@ -134,9 +136,11 @@ class DiffusionNetwork(PreTrainedModel):
     network defined outside the transformers package, transformers skips
     such a module. When rules run, and what was checked, are in
     ``docs/concepts/model.md``, "Calling a network".
+
+    ``save_pretrained`` writes the network's own parameter names, also after
+    loading with ``key_mapping``, as the ports and the composed model do.
     """
 
-    main_input_name = "input_ids"
     reads_tokens: bool = True
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
@@ -147,6 +151,38 @@ class DiffusionNetwork(PreTrainedModel):
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
+
+
+class SDPAAttention(PreTrainedModel):
+    """A model whose attention layers call
+    ``torch.nn.functional.scaled_dot_product_attention`` themselves (private).
+
+    It declares SDPA, so that its configuration names the kernel it runs
+    (``config._attn_implementation`` is ``"sdpa"``), and refuses every other
+    ``attn_implementation`` when it is built or set, as transformers' models
+    refuse an implementation they cannot run: the layers do not dispatch
+    through transformers' attention interface, so another name would be
+    recorded without being used.
+    """
+
+    _supports_sdpa = True
+
+    def _check_and_adjust_attn_implementation(
+        self,
+        attn_implementation: str | None,
+        is_init_check: bool = False,
+        allow_all_kernels: bool = False,
+    ) -> str:
+        if attn_implementation not in (None, "sdpa"):
+            raise ValueError(
+                f"{type(self).__name__} computes its attention with "
+                "torch.nn.functional.scaled_dot_product_attention only; "
+                f"attn_implementation={attn_implementation!r} is not available "
+                "(leave it unset or use 'sdpa')"
+            )
+        return super()._check_and_adjust_attn_implementation(
+            attn_implementation, is_init_check, allow_all_kernels
+        )
 
 
 def check_inputs(
@@ -185,8 +221,10 @@ class BackboneNetwork(DiffusionNetwork):
     """
 
     backbone: nn.Module
-    embedding: TokenEmbedding
-    head: ZeroLinear
+    # Typed as the torch classes: resizing replaces the head with a plain
+    # nn.Linear.
+    embedding: nn.Embedding
+    head: nn.Linear
     in_proj: nn.Linear
     out_proj: nn.Linear
 
@@ -209,6 +247,69 @@ class BackboneNetwork(DiffusionNetwork):
     def get_input_embeddings(self) -> nn.Module:
         """The token embedding, or the projection of a continuous state."""
         return self.embedding if self.reads_tokens else self.in_proj
+
+    def set_input_embeddings(self, value: nn.Module) -> None:
+        """Replace the token embedding (a network that reads tokens)."""
+        if not self.reads_tokens:
+            raise NotImplementedError(no_vocabulary_message(self))
+        if not isinstance(value, nn.Embedding):
+            raise TypeError(f"expected an nn.Embedding, got {type(value).__name__}")
+        self.embedding = value
+
+    def get_output_embeddings(self) -> nn.Module | None:
+        """The projection to the vocabulary (``head``) of a network that reads
+        tokens; ``None`` for one that reads continuous states."""
+        return self.head if self.reads_tokens else None
+
+    def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
+        """Replace the projection to the vocabulary."""
+        if not self.reads_tokens:
+            raise NotImplementedError(no_vocabulary_message(self))
+        if not isinstance(new_embeddings, nn.Linear):
+            raise TypeError(
+                f"expected an nn.Linear, got {type(new_embeddings).__name__}"
+            )
+        self.head = new_embeddings
+
+    def resize_token_embeddings(
+        self,
+        new_num_tokens: int | None = None,
+        pad_to_multiple_of: int | None = None,
+        mean_resizing: bool = True,
+    ) -> nn.Embedding:
+        """``PreTrainedModel.resize_token_embeddings``: the token embedding,
+        the projection to the vocabulary and ``vocab_size`` (of the network
+        and its configuration) change together.
+
+        Rows added with ``mean_resizing`` (the default) are transformers':
+        drawn around the mean of the existing rows. Without it, they follow
+        the rules of the network's layers at construction, rather than
+        transformers' rule for a plain layer: the embedding's rows are drawn
+        from ``U(-1/sqrt(H), 1/sqrt(H))`` and the projection's are zero.
+
+        Raises:
+            NotImplementedError: For a network that reads continuous states,
+                which has no token embedding.
+        """
+        if not self.reads_tokens:
+            raise NotImplementedError(no_vocabulary_message(self))
+        before = self.vocab_size
+        embedding = super().resize_token_embeddings(
+            new_num_tokens, pad_to_multiple_of, mean_resizing
+        )
+        after = embedding.num_embeddings
+        if not mean_resizing and after > before:
+            fresh = TokenEmbedding(
+                after - before,
+                embedding.embedding_dim,
+                device=embedding.weight.device,
+                dtype=embedding.weight.dtype,
+            )
+            with torch.no_grad():
+                embedding.weight[before:] = fresh.weight
+                for parameter in self.head.parameters():
+                    parameter[before:] = 0
+        return embedding
 
     def run_ends(
         self,
@@ -236,3 +337,10 @@ class BackboneNetwork(DiffusionNetwork):
             return self.head(self.backbone(h, time, mask, *extra, **options))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
         return self.out_proj(self.backbone(h, time, mask, *extra, **options))
+
+
+def no_vocabulary_message(network: nn.Module) -> str:
+    return (
+        f"{type(network).__name__} reads continuous states: it has no token "
+        "embedding or vocabulary to resize"
+    )

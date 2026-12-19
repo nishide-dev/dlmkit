@@ -2,20 +2,21 @@
 embedding diffusion (Li et al., 2022, "Diffusion-LM")."""
 
 import math
+from typing import Any
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
-from transformers import PreTrainedModel
 
 from dlmkit.models._layers import reset_module
 from dlmkit.models._network import NetworkOutput
+from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
 
 
-class EmbeddingRepresentation(PreTrainedModel):
+class EmbeddingRepresentation(OwnNamesOnSave):
     """Map tokens to learnable embeddings and continuous states back to tokens.
 
     The one embedding table of a continuous diffusion model: the objective
@@ -42,6 +43,21 @@ class EmbeddingRepresentation(PreTrainedModel):
 
     def get_input_embeddings(self) -> nn.Module:
         return self.embedding
+
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused: the table's vocabulary is the one the composed model's
+        process, network and rounding share, and changing it alone would
+        leave them disagreeing.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        raise NotImplementedError(
+            "EmbeddingRepresentation does not resize its table alone: its "
+            "vocabulary is shared with the process and the network of the "
+            "composed model; build the model from a configuration with the new "
+            "vocabulary size"
+        )
 
     def _normalized(self, rows: Tensor) -> Tensor:
         """``rows`` of the embedding as used: rescaled to norm ``sqrt(D)``

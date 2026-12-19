@@ -70,7 +70,7 @@ from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.models.llama.modeling_llama import LlamaMLP, LlamaRMSNorm
 
 from dlmkit.models._layers import checked_position_ids, network_mask
-from dlmkit.models._network import NetworkOutput, check_inputs
+from dlmkit.models._network import NetworkOutput, SDPAAttention, check_inputs
 from dlmkit.models._prefix_cache import network_prefix_length
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
@@ -222,7 +222,7 @@ class LLaDABody(nn.Module):
         self.norm = LlamaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
 
-class LLaDAModel(OwnNamesOnSave):
+class LLaDAModel(SDPAAttention, OwnNamesOnSave):
     """DLMKit's port of the LLaDA network, a ``PreTrainedModel`` with the
     network call of :class:`~dlmkit.models.DiffusionNetwork`.
 
@@ -237,20 +237,24 @@ class LLaDAModel(OwnNamesOnSave):
 
     The network is not conditioned on time: ``timestep`` is accepted, as by
     every network, and not read. Gradient checkpointing is supported
-    (``gradient_checkpointing_enable``). The keys and values of a clean
-    prefix can be cached between calls (``cache``, the module docstring).
+    (``supports_gradient_checkpointing``): enable it with transformers'
+    ``activation_checkpointing_enable``, which deprecates
+    ``gradient_checkpointing_enable`` (the only name in older transformers
+    releases). Attention is computed with
+    ``torch.nn.functional.scaled_dot_product_attention``: the configuration's
+    ``_attn_implementation`` is ``"sdpa"``, and another ``attn_implementation``
+    is refused. The keys and values of a clean prefix can be cached between
+    calls (``cache``, the module docstring).
     """
 
     config_class = LLaDAConfig
     config: LLaDAConfig
     base_model_prefix = "model"
-    main_input_name = "input_ids"
     _no_split_modules = ["LLaDADecoderLayer"]  # noqa: RUF012 - transformers reads and replaces it
     # Tied when config.tie_word_embeddings is set (False by default and in
     # every published checkpoint), as in transformers' causal language models.
     _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
     supports_gradient_checkpointing = True
-    _supports_sdpa = True
 
     reads_tokens = True
     reads_time = False
@@ -278,15 +282,6 @@ class LLaDAModel(OwnNamesOnSave):
         # on the CPU, whatever device the model is built or loaded on).
         self._rotary: dict[Any, tuple[Tensor, Tensor]] = {}
         self.post_init()
-
-    def get_input_embeddings(self) -> nn.Module:
-        return self.model.embed_tokens
-
-    def set_input_embeddings(self, value: nn.Module) -> None:
-        self.model.embed_tokens = value
-
-    def get_output_embeddings(self) -> nn.Module:
-        return self.lm_head
 
     def _cpu_rotary(self, start: int, stop: int) -> tuple[Tensor, Tensor]:
         """The rotary sine and cosine ``[1, 1, stop - start, head_dim]`` of the

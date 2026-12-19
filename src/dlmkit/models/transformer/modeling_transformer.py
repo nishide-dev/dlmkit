@@ -35,7 +35,12 @@ from dlmkit.models._layers import (
     network_mask,
     rotary_angles,
 )
-from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
+from dlmkit.models._network import (
+    BackboneNetwork,
+    NetworkOutput,
+    SDPAAttention,
+    check_inputs,
+)
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 
 ROPE_BASE = 10_000.0
@@ -188,7 +193,7 @@ class TransformerBackbone(nn.Module):
         return _modulate(self.out_norm(h), shift, scale)
 
 
-class TransformerModel(BackboneNetwork):
+class TransformerModel(SDPAAttention, BackboneNetwork):
     """The Transformer network as a standalone ``PreTrainedModel``.
 
     The same layers around the backbone as :class:`~dlmkit.models.DDiTModel`

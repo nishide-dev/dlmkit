@@ -67,7 +67,12 @@ from dlmkit.models._layers import (
     network_mask,
     rotary_angles,
 )
-from dlmkit.models._network import BackboneNetwork, NetworkOutput, check_inputs
+from dlmkit.models._network import (
+    BackboneNetwork,
+    NetworkOutput,
+    SDPAAttention,
+    check_inputs,
+)
 from dlmkit.models._prefix_cache import network_prefix_length
 from dlmkit.models.ddit.configuration_ddit import ROTARY_FREQUENCIES, DDiTConfig
 
@@ -294,7 +299,7 @@ class DDiTBackbone(nn.Module):
         return torch.cos(angles), torch.sin(angles)
 
 
-class DDiTModel(BackboneNetwork):
+class DDiTModel(SDPAAttention, BackboneNetwork):
     """The DDiT network as a standalone ``PreTrainedModel``.
 
     A network that reads tokens embeds them (``embedding``), runs the
