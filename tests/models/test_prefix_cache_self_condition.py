@@ -5,15 +5,17 @@ with ``self_condition`` when the network declares both ``"prefix_cache"`` and
 ``"self_condition"``: the network receives ``self_condition[:, p:]`` (no
 keyword when the field is ``None``). A position's self-conditioning enters
 its hidden state, and so its keys and values, which later positions read
-through attention. The cached prediction is therefore the uncached one only
-when every cached position is shown to later calls with the self-conditioning
-input it was written with (both ``None``, or both tensors equal at that
-position); breaking that is not detected.
+through attention. Showing every cached position to later calls with the
+self-conditioning input it was written with (both ``None``, or both tensors
+equal at that position) is one of the conditions under which the cached
+prediction is the uncached one; breaking it is not detected and can make the
+two differ.
 
 The network here is the DDiT network without time conditioning, in float64,
 with nonzero random weights, that adds a fixed linear map of each position's
-self-conditioning to that position's token embedding. The comparisons use
-the threshold of the other cache tests: an absolute 1e-10 in float64.
+self-conditioning to that position's token embedding. The comparisons use an
+absolute tolerance of 1e-10 on the SUBS log-probabilities, which are float32
+(as for every SUBS model), and on the network's float64 raw output.
 """
 
 import math
@@ -49,26 +51,36 @@ class _EmbeddingSelfConditionedDDiT(DDiTModel):
 
     projection: Tensor
     received: list[Tensor | None]
+    keyword_given: list[bool]
+    outputs: list[Tensor]
 
     @property
     def capabilities(self) -> tuple[str, ...]:
         base = cast(property, vars(DDiTModel)["capabilities"])
         return (*base.fget(self), "self_condition")  # ty: ignore[not-callable] - a property's getter, always set here
 
-    def forward(self, *args: Any, self_condition: Tensor | None = None, **kwargs: Any):
+    def forward(self, *args: Any, **kwargs: Any):
+        # Read from kwargs, so that an omitted keyword and an explicit None
+        # are told apart.
+        self.keyword_given.append("self_condition" in kwargs)
+        self_condition: Tensor | None = kwargs.pop("self_condition", None)
         self.received.append(self_condition)
         if self_condition is None:
-            return super().forward(*args, **kwargs)
-        projection = self.projection
+            output = super().forward(*args, **kwargs)
+        else:
+            projection = self.projection
 
-        def add(module: nn.Module, inputs: Any, output: Tensor) -> Tensor:
-            return output + self_condition.to(output.dtype) @ projection
+            def add(module: nn.Module, inputs: Any, output: Tensor) -> Tensor:
+                return output + self_condition.to(output.dtype) @ projection
 
-        handle = self.embedding.register_forward_hook(add)
-        try:
-            return super().forward(*args, **kwargs)
-        finally:
-            handle.remove()
+            handle = self.embedding.register_forward_hook(add)
+            try:
+                output = super().forward(*args, **kwargs)
+            finally:
+                handle.remove()
+        assert output.logits is not None
+        self.outputs.append(output.logits)
+        return output
 
 
 class _WithAStateInput(_EmbeddingSelfConditionedDDiT):
@@ -106,6 +118,8 @@ def _model(
             W, SIZES["hidden_size"], generator=generator, dtype=torch.float64
         )
         network.received = []
+        network.keyword_given = []
+        network.outputs = []
     return model
 
 
@@ -211,12 +225,17 @@ def test_a_cached_prediction_is_the_uncached_one(name: str) -> None:
     model = _model()
     state = _state(_conditions()[name])
     cache = DynamicCache()
+    outputs = _network(model).outputs
     with torch.no_grad():
         full = _log_probs(model, state)
         first = _log_probs(model, state, cache=cache, commit_until=8)
         again = _log_probs(model, state, cache=cache)
     _close(first, full)
     _close(again, full[:, 8:])
+    raw_full, raw_first, raw_again = outputs
+    assert raw_full.dtype == torch.float64
+    _close(raw_first, raw_full)
+    _close(raw_again, raw_full[:, 8:])
 
 
 def test_the_network_receives_the_positions_after_the_cache() -> None:
@@ -235,13 +254,19 @@ def test_the_network_receives_the_positions_after_the_cache() -> None:
 
 
 def test_without_the_field_the_network_gets_no_keyword() -> None:
+    """Omitted, not passed as None: with an empty cache, with a populated one,
+    and without a cache."""
     model = _model()
     state = _state(None)
     cache = DynamicCache()
     with torch.no_grad():
         model.predict(state, cache=cache, commit_until=8)
         model.predict(state, cache=cache)
-    assert _network(model).received == [None, None]
+        model.predict(state)
+    assert _network(model).keyword_given == [False, False, False]
+    with torch.no_grad():
+        model.predict(_state(_condition()), cache=DynamicCache())
+    assert _network(model).keyword_given[-1]
 
 
 def test_committed_positions_keep_their_self_condition() -> None:
@@ -277,8 +302,9 @@ def test_a_read_with_another_state_that_shares_the_prefix() -> None:
 def test_breaking_the_rule_is_not_detected(change: str) -> None:
     """Documents the caller's rule, which is not checked: a read that shows a
     cached position with another self-conditioning input than the write
-    returns a value without raising, and that value is not the uncached
-    prediction of the state read."""
+    returns a value without raising. On this network and these inputs that
+    value differs from the uncached prediction of the state read (a network
+    that ignores the input at the prefix would give the same value)."""
     model = _model()
     if change == "prefix_value":
         written = _state(_condition())
