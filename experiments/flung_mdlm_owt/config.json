@@ -1,0 +1,102 @@
+{
+  "data": {
+    "repository": "Skylion007/openwebtext",
+    "revision": "79d93d786212f7344586290adb811d4ae6a1762c",
+    "config": "plain_text",
+    "shards": 80,
+    "tokenizer": "openai-community/gpt2",
+    "tokenizer_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "eos_token_id": 50256,
+    "vocab_size": 50257,
+    "sequence_length": 256,
+    "train_documents": 1000000,
+    "train_documents_note": "the first documents of the training split, in its order; each encoded with GPT-2's tokenizer without special tokens and followed by <|endoftext|>, all joined into one stream and cut into rows of sequence_length tokens, the remainder dropped",
+    "held_out_documents": 100000,
+    "held_out_note": "the last documents of the training split, never trained on (as the MDLM OpenWebText bound holds them out); the reference rows are cut from them as the training rows are",
+    "reference_rows": 1000,
+    "reference_seed": 31
+  },
+  "arms": {
+    "flung": {
+      "preset": "flung_config",
+      "options": {
+        "vocab_size": 50257,
+        "embedding_dim": 768,
+        "row_norm": 1.2,
+        "unit_norm_init": true,
+        "time_mean": null
+      },
+      "options_note": "the preset's DDiT of 12 layers of width 768 and its default objective; time_mean null is the decodability boundary for c = 1.2, V = 50,257, D = 768",
+      "sampler": {
+        "type": "flung",
+        "time_grid": {"type": "linear_time_grid", "num_steps": 128, "t_start": 1.0, "t_end": 0.01},
+        "gamma": 5.0,
+        "temperature": 1.0,
+        "top_p": 1.0
+      }
+    },
+    "mdlm": {
+      "preset": "mdlm_config",
+      "options": {
+        "vocab_size": 50258
+      },
+      "options_note": "the preset's DDiT of 12 layers of width 768 and its objective; the extra id 50257 is the mask, never generated",
+      "sampler": {
+        "type": "masked_ancestral",
+        "time_grid": {"type": "linear_time_grid", "num_steps": 128, "t_start": 1.0, "t_end": 1e-05},
+        "sampling_dtype": "float64",
+        "final_step": "argmax"
+      }
+    }
+  },
+  "training": {
+    "seed": 0,
+    "max_steps": 17000,
+    "max_steps_note": "fixed from the timing probe before any training run: the steps the slower arm trains in (1 - probe_margin) of budget_hours at its mean probed step time, rounded down to a multiple of checkpoint_every; train refuses while it is not a positive integer",
+    "budget_hours": 8,
+    "budget_note": "GPU-hours of training per arm, each arm on one device (the two arms may run in parallel on two devices); sampling and scoring are outside it",
+    "batch_size": 256,
+    "micro_batch_size": 64,
+    "learning_rate": 0.0003,
+    "betas": [0.9, 0.95],
+    "eps": 1e-08,
+    "weight_decay": 0.1,
+    "gradient_clip": 1.0,
+    "warmup_fraction": 0.02,
+    "decay_fraction": 0.2,
+    "schedule_note": "warmup-stable-decay: linear warmup over warmup_fraction of the steps, constant, then linear decay to 0 over the last decay_fraction (the paper names the schedule without these fractions)",
+    "ema_decay": 0.999,
+    "precision": "bf16-autocast",
+    "precision_note": "float32 parameters and optimiser; the forward pass and the loss under torch.autocast(bfloat16) on a GPU (no autocast on the CPU); TF32 off",
+    "checkpoint_every": 1000,
+    "probe_margin": 0.2,
+    "probe_margin_note": "a chosen fraction, not derived: the suggested step count fills 1 - probe_margin of budget_hours with the probe's mean step time, leaving the rest for what the probe does not time (reading the rows, logging, checkpoints) and for variation of the step time",
+    "probe_steps": 30,
+    "probe_warmup_steps": 5
+  },
+  "sampling": {
+    "num_samples": 1000,
+    "chunk_size": 50,
+    "seed": 20268100,
+    "weights": "ema",
+    "precision": "fp32"
+  },
+  "scoring": {
+    "scorer": "gpt2-large",
+    "scorer_note": "dlmkit.evaluation.GPT2_LARGE, the pinned GPT-2 Large",
+    "decoding": "the scorer's GPT-2 tokenizer: decode(ids, skip_special_tokens=False), no clean-up of tokenization spaces; the scorer re-tokenises the text",
+    "eos_targets": "first",
+    "reduction": "tokens",
+    "max_length": 1024,
+    "truncation": "allow"
+  },
+  "rule": {
+    "bootstrap_resamples": 10000,
+    "bootstrap_seed": 20268200,
+    "confidence": 0.95,
+    "gen_ppl_band": 0.1,
+    "gen_ppl_band_note": "the ratio FLUNG / MDLM is called comparable inside [1 / 1.1, 1.1]; chosen in advance by convention, not derived from any measurement or run",
+    "entropy_band": 0.05,
+    "entropy_band_note": "in nats; the difference FLUNG - MDLM of the mean per-sample unigram entropy is called comparable inside [-0.05, 0.05]; chosen in advance by convention, not derived from any measurement or run"
+  }
+}

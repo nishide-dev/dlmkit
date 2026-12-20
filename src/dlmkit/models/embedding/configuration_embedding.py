@@ -39,8 +39,10 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
             either way (the rows' directions are kept, and every row is
             rescaled to ``row_norm`` when read); what changes is the scale
             of the stored rows that an optimiser updates. Without
-            ``normalize`` the embeddings in use start with norm 1. Weights
-            read with ``from_pretrained`` are not changed.
+            ``normalize`` the embeddings in use start with norm 1. The rows
+            are normalised in the dtype the table is created in, so their
+            norm is 1 to that dtype's precision. Weights read with
+            ``from_pretrained`` are not changed.
         **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
             is False and cannot be set: the model has no output layer that
             shares the input embedding.
