@@ -28,10 +28,14 @@ class EmbeddingRepresentation(OwnNamesOnSave):
 
     With ``normalize`` (the default), each row is rescaled to the norm
     ``row_norm`` of the configuration (``sqrt(D)`` when it is ``None``)
-    every time it is read: the learned rows are free and the norm holds by
-    construction, after any optimiser step and after loading. Since the
-    ``N(0, 1)`` rows have uniformly distributed directions, the embeddings
-    start uniformly on the sphere of that radius. With rows of one norm, the
+    every time it is read (``torch.nn.functional.normalize``, which divides by
+    ``max(||w_v||, eps)``): the learned rows are free, and every row whose
+    learned norm exceeds that ``eps`` has the norm, in the precision of the
+    embedding's dtype, after any optimiser step and after loading. A row at
+    or below ``eps`` (a zero row, say) does not; the ``N(0, 1)``
+    initialisation gives none. Since the ``N(0, 1)`` rows have uniformly
+    distributed directions, the embeddings start uniformly on the sphere of
+    that radius. With rows of one norm, the
     nearest embedding is also the one with the largest inner product.
     """
 

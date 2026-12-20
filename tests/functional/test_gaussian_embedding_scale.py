@@ -6,7 +6,8 @@ Model from Scratch" (FLUNG), Proposition 1 (eq. 10, Appendix B), on the path
 ``x_t = (1 - t) x_0 + t noise`` over embeddings of norm ``c``.
 
 The nearest-vertex check compares a seeded simulation on random unit rows
-with the exact recovery probability of that model, derived here:
+with the recovery probability of that model, derived exactly here and
+evaluated numerically:
 
 - Write ``noise = g u* + noise_perp`` with ``g = <noise, u*>`` standard normal
   and ``K = |noise_perp|^2`` chi-squared with ``d - 1`` degrees of freedom,
@@ -22,9 +23,15 @@ with the exact recovery probability of that model, derived here:
   K)``. It depends on ``c`` and ``t`` only through ``r``, that is through the
   log-SNR ``2 ln r``, as the proposition states for its boundary.
 
-The tolerance of a recovery rate over ``N`` independent positions is five
-binomial standard errors ``5 sqrt(p (1 - p) / N)`` plus five Monte Carlo
-standard errors of the exact probability.
+The log-SNR ``2 ln((1 - t) c / t)`` falls as ``t`` rises: a higher log-SNR is
+a cleaner state (smaller ``t``), a lower one a noisier state.
+
+The probability is evaluated by Monte Carlo over ``(g, K)`` with ``F`` from
+the trapezoidal rule on a grid of the density. The tolerance of a recovery
+rate over ``N`` independent positions is five binomial standard errors ``5
+sqrt(p (1 - p) / N)`` plus five Monte Carlo standard errors of the estimate of
+``p``; the quadrature's error is bounded separately (a test compares two grid
+resolutions).
 """
 
 import math
@@ -116,7 +123,7 @@ def test_the_boundary_refuses_invalid_arguments(
         decodability_boundary(scale, vocab_size, embedding_dim)  # ty: ignore[invalid-argument-type] - the test passes invalid types on purpose
 
 
-# The exact recovery probability of nearest-vertex decoding on random unit rows.
+# The recovery probability of nearest-vertex decoding on random unit rows.
 
 
 def _coordinate_tail(
@@ -134,10 +141,15 @@ def _coordinate_tail(
 
 
 def _exact_recovery(
-    log_snr: float, vocab_size: int, embedding_dim: int, draws: int, seed: int
+    log_snr: float,
+    vocab_size: int,
+    embedding_dim: int,
+    draws: int,
+    seed: int,
+    points: int = 400_001,
 ) -> tuple[float, float]:
-    """``E[F(a)^(V - 1)]`` of the module docstring by Monte Carlo over ``(g,
-    K)``, and its standard error."""
+    """An estimate of ``E[F(a)^(V - 1)]`` of the module docstring by Monte
+    Carlo over ``(g, K)``, and its standard error."""
     generator = torch.Generator().manual_seed(seed)
     ratio = math.exp(log_snr / 2)
     g = torch.randn(draws, generator=generator, dtype=f64)
@@ -148,7 +160,7 @@ def _exact_recovery(
         perp += (part * part).sum(dim=1)
     signal = ratio + g
     a = signal / torch.sqrt(signal * signal + perp)
-    grid, tail = _coordinate_tail(embedding_dim)
+    grid, tail = _coordinate_tail(embedding_dim, points)
     index = torch.searchsorted(grid, a).clamp(1, grid.numel() - 1)
     weight = (a - grid[index - 1]) / (grid[index] - grid[index - 1])
     above = tail[index - 1] * (1 - weight) + tail[index] * weight
@@ -205,9 +217,9 @@ def test_nearest_vertex_recovery_switches_at_the_boundary_on_random_unit_rows() 
         )
         tolerance = 5 * math.sqrt(exact * (1 - exact) / positions) + 5 * error
         assert abs(rate - exact) <= tolerance, (offset, rate, exact, tolerance)
-    # The proposition's statement at this size: two units of log-SNR below
-    # the boundary (cleaner) the token is recovered, two units above it
-    # (noisier) it is not.
+    # The proposition's statement at this size: at a log-SNR two units above
+    # the boundary's (a cleaner state, t below t*) the token is recovered; two
+    # units below it (a noisier state, t above t*) it is not.
     above, _ = _exact_recovery(critical + 2, vocab_size, embedding_dim, 200_000, 2)
     below, _ = _exact_recovery(critical - 2, vocab_size, embedding_dim, 200_000, 3)
     assert above > 0.99
@@ -215,14 +227,33 @@ def test_nearest_vertex_recovery_switches_at_the_boundary_on_random_unit_rows() 
 
 
 def test_the_switch_sharpens_at_the_papers_size() -> None:
-    # |V| = 151,936 and d = 768: the exact recovery one unit of log-SNR on
-    # either side of the boundary, without simulating the table.
+    # |V| = 151,936 and d = 768: the recovery probability at a log-SNR one
+    # unit above the boundary's (cleaner) and one unit below it (noisier),
+    # without simulating the table.
     vocab_size, embedding_dim = 151936, 768
     critical = 2 * math.log(_critical_ratio(vocab_size, embedding_dim))
     cleaner, _ = _exact_recovery(critical + 1, vocab_size, embedding_dim, 20_000, 4)
     noisier, _ = _exact_recovery(critical - 1, vocab_size, embedding_dim, 20_000, 5)
     assert cleaner > 0.99
     assert noisier < 0.1
+
+
+@pytest.mark.parametrize(("vocab_size", "embedding_dim"), [(1024, 64), (151936, 768)])
+def test_the_quadrature_of_the_recovery_probability_is_resolved(
+    vocab_size: int, embedding_dim: int
+) -> None:
+    # The same Monte Carlo draws with F on grids of 100,001 and 400,001
+    # points: the change bounds the quadrature's share of the error, far
+    # below the tolerances above.
+    critical = 2 * math.log(_critical_ratio(vocab_size, embedding_dim))
+    for offset in (-1.0, 0.0):
+        coarse, _ = _exact_recovery(
+            critical + offset, vocab_size, embedding_dim, 20_000, 4, points=100_001
+        )
+        fine, _ = _exact_recovery(
+            critical + offset, vocab_size, embedding_dim, 20_000, 4
+        )
+        assert abs(coarse - fine) < 1e-4
 
 
 # The expected embedding.

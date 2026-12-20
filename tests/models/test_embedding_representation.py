@@ -1,9 +1,11 @@
 """The embedding representation with a fixed row norm.
 
 ``row_norm`` sets the norm ``c`` of every embedding (FLUNG's eq. 9 with a free
-constant in place of ``sqrt(D)``). The rows are normalised when read, so the
-norm holds by construction: after an optimiser step, after saving and loading,
-and for every row of the table that decoding reads.
+constant in place of ``sqrt(D)``). The rows are normalised when read, so every
+row whose learned norm exceeds the normalisation's epsilon (every row of the
+``N(0, 1)`` initialisation, and of the steps here) has the norm: after an
+optimiser step, after saving and loading, and in the table that decoding
+reads.
 """
 
 import json

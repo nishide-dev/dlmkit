@@ -27,7 +27,9 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
             from its noisy embedding (Abdessaied et al., 2026, "Towards
             Training Your Language Flow Model from Scratch", eq. 9 with a
             free constant, and Proposition 1; their choice is 1.2). An
-            integer is read as a float.
+            integer is read as a float. The value multiplies the normalised
+            rows in the embedding's dtype, so in a low-precision dtype the
+            norm holds only to that dtype's precision.
         **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
             is False and cannot be set: the model has no output layer that
             shares the input embedding.
