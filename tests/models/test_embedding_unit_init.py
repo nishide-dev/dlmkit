@@ -65,9 +65,16 @@ def test_with_normalize_the_embeddings_in_use_do_not_change(
     row_norm: float | None,
 ) -> None:
     ids = torch.arange(VOCAB)[None]
+    drawn_representation = _representation(False, row_norm=row_norm)
+    unit_representation = _representation(True, row_norm=row_norm)
+    # The stored tables differ: rows of norm about sqrt(D) against norm 1.
+    drawn_norms = drawn_representation.embedding.weight.detach().norm(dim=-1)
+    unit_norms = unit_representation.embedding.weight.detach().norm(dim=-1)
+    assert torch.allclose(unit_norms, _ones(), rtol=0, atol=TOL)
+    assert (drawn_norms - 1).abs().min() > 0.1
     with torch.no_grad():
-        drawn = _representation(False, row_norm=row_norm).encode(ids)
-        unit = _representation(True, row_norm=row_norm).encode(ids)
+        drawn = drawn_representation.encode(ids)
+        unit = unit_representation.encode(ids)
     scale = drawn.norm(dim=-1).max().item()
     assert torch.allclose(unit, drawn, rtol=0, atol=TOL * scale)
 
