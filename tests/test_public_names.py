@@ -121,6 +121,7 @@ PUBLIC = {
         "writable_positions",
     },
     "dlmkit.functional.gaussian": {
+        "decodability_boundary",
         "elf_flow_step",
         "elf_guidance_scale",
         "elf_guided_velocity",
@@ -128,6 +129,7 @@ PUBLIC = {
         "elf_renoise_time",
         "elf_time_grid",
         "elf_velocity",
+        "expected_embedding",
         "gaussian_corrupt",
         "gaussian_posterior",
         "sample_elf_guidance_scale",

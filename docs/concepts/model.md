@@ -189,7 +189,7 @@ transformers checks its own models with two common tests, and `tests/models/test
 
 These comparisons read an empty state dict only. They do not check a checkpoint that lacks only some weights, in which a module whose direct parameters were all loaded is skipped (above).
 
-Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`EmbeddingRepresentationConfig`) is the learnable embedding of Gaussian embedding diffusion. `ELFRepresentation` (`ELFRepresentationConfig`) has a frozen T5 encoder and a learnable unembedding.
+Representations are `PreTrainedModel`s too. `EmbeddingRepresentation` (`EmbeddingRepresentationConfig`) is the learnable embedding of Gaussian embedding diffusion. By default each row is normalised to norm `√D` when read; `row_norm=c` sets another fixed norm, as FLUNG's embedding does ([section 6.4 of the continuous mathematics](../continuous-diffusion.md#64-a-fixed-row-norm-and-the-decodability-boundary)). `ELFRepresentation` (`ELFRepresentationConfig`) has a frozen T5 encoder and a learnable unembedding.
 
 The encoder is either included in the model's weights (`encoder_source` is `None`) or referenced by its source (`encoder_source` is a Hub repository or a local directory, `encoder_revision` a revision). `save_pretrained` does not write a referenced encoder; the `from_pretrained` of the composed model and of the representation read it from its source. They pass `token`, `cache_dir`, `local_files_only` and `proxies`, but not `revision`, which is the revision of the outer checkpoint: the encoder is read at the configuration's `encoder_revision`. Building from a configuration alone downloads nothing.
 
