@@ -8,7 +8,8 @@ exposes) and refuse to run without one; ``data``, ``judge`` and ``smoke``
 run on the CPU.
 
     RUN="uv run --locked python experiments/flung_mdlm_owt/run.py"
-    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN data
+    RUN_DATA="uv run --locked --extra datasets python experiments/flung_mdlm_owt/run.py"
+    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN_DATA data
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN smoke
     CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN probe
     # set training.max_steps in config.json from the probe and commit it
@@ -20,16 +21,24 @@ run on the CPU.
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN judge
 
 ``data`` reads the pinned OpenWebText snapshot from the Hugging Face cache
-and writes the training rows (the first ``train_documents`` documents) and
-the reference rows (drawn from the last ``held_out_documents``). ``probe``
+(with pyarrow, from the extra ``datasets``), one shard at a time, and writes
+the training rows (the first ``train_documents`` documents) and the reference
+rows (drawn from the last ``held_out_documents``). ``probe``
 times training steps and one sampling chunk of each arm on random ids and
-writes the timings (outputs only). ``train`` refuses while
-``training.max_steps`` is null or the code under ``src``, this directory and
+writes the timings and the step count that fits ``1 - probe_margin`` of an
+hour (outputs only). ``train`` refuses while ``training.max_steps`` is not a
+positive integer or the code under ``src``, this directory and
 ``uv.lock`` differs from the commit; it saves a checkpoint every
 ``checkpoint_every`` steps and, run again, continues from the last one; it
 ends by saving the moving average of the weights. ``sample`` and ``score``
 write one record per chunk and skip the chunks already written, so a failed
-command is run again as it is. ``judge`` writes the judgement once.
+command is run again as it is. ``judge`` writes the judgement once. Every
+output records a hash of what it was made from (the rows: the data
+configuration; a trained arm: the rows, the data, the arm's model and the
+training settings, and its saved model's hash; samples: that model and the
+sampling settings; scores: the ids and the scoring settings) and is reused
+only if it matches; otherwise the command stops and names the output to
+remove.
 
 Every record goes to the git-ignored outputs/flung_mdlm_owt/ (``--output``
 changes it). Records are written to a temporary file and renamed. They hold
@@ -47,10 +56,11 @@ import os
 import platform
 import subprocess
 import time
-from collections.abc import Generator, Mapping, Sequence
+from collections import deque
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, NoReturn
 
 import torch
 
@@ -99,7 +109,12 @@ def config_sha256(config: Mapping[str, Any]) -> str:
 
 
 def tokens_sha256(tokens: torch.Tensor) -> str:
-    return hashlib.sha256(tokens.to(torch.int64).numpy().tobytes()).hexdigest()
+    """The SHA-256 of the ids as little-endian int64 bytes, row by row, read
+    in pieces."""
+    digest = hashlib.sha256()
+    for piece in tokens.reshape(-1).split(1 << 22):
+        digest.update(piece.to(torch.int64).numpy().tobytes())
+    return digest.hexdigest()
 
 
 def _git(root: Path, *args: str) -> str:
@@ -149,15 +164,34 @@ def gpu() -> torch.device:
 # --- data ---------------------------------------------------------------------------
 
 
+def pack_batches(
+    batches: Iterable[Sequence[Sequence[int]]], *, eos: int, length: int
+) -> torch.Tensor:
+    """The documents of ``batches``, in order, each followed by ``eos``,
+    joined into one stream and cut into rows of ``length`` ids, the remainder
+    dropped; int32. Each batch is held as Python integers only while it is
+    converted, so the peak memory is about twice the rows' int32 size."""
+    pieces: deque[torch.Tensor] = deque()
+    for documents in batches:
+        flat: list[int] = []
+        for document in documents:
+            flat.extend(document)
+            flat.append(eos)
+        pieces.append(torch.tensor(flat, dtype=torch.int32))
+    count = sum(piece.numel() for piece in pieces) // length
+    rows = torch.empty(count * length, dtype=torch.int32)
+    position = 0
+    while pieces and position < rows.numel():
+        piece = pieces.popleft()
+        take = min(piece.numel(), rows.numel() - position)
+        rows[position : position + take] = piece[:take]
+        position += take
+    return rows.view(count, length)
+
+
 def pack(documents: Sequence[Sequence[int]], *, eos: int, length: int) -> torch.Tensor:
-    """Each document followed by ``eos``, all joined into one stream and cut
-    into rows of ``length`` ids, the remainder dropped; int32."""
-    stream: list[int] = []
-    for document in documents:
-        stream.extend(document)
-        stream.append(eos)
-    count = len(stream) // length
-    return torch.tensor(stream[: count * length], dtype=torch.int32).view(count, length)
+    """:func:`pack_batches` of one batch."""
+    return pack_batches([documents], eos=eos, length=length)
 
 
 def draw_rows(rows: torch.Tensor, count: int, *, seed: int) -> torch.Tensor:
@@ -170,66 +204,78 @@ def draw_rows(rows: torch.Tensor, count: int, *, seed: int) -> torch.Tensor:
     return rows[chosen.sort().values]
 
 
-def _documents(data: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """The first ``train_documents`` and the last ``held_out_documents``
-    documents of the training split, in its order.
+def document_spans(
+    shard_sizes: Sequence[int], first: int, count: int
+) -> list[tuple[int, int, int]]:
+    """``(shard, start, stop)`` of the documents ``first`` to
+    ``first + count`` of the split, in order, given its shards' sizes."""
+    spans: list[tuple[int, int, int]] = []
+    offset = 0
+    for shard, size in enumerate(shard_sizes):
+        start = max(first - offset, 0)
+        stop = min(first + count - offset, size)
+        if start < stop:
+            spans.append((shard, start, stop))
+        offset += size
+    if sum(stop - start for _, start, stop in spans) != count:
+        raise ValueError(f"the split has no documents {first} to {first + count}")
+    return spans
 
-    Raises:
-        ValueError: If the two overlap.
-    """
+
+def _text_batches(
+    data: Mapping[str, Any], spans: Sequence[tuple[int, int, int]], size: int
+) -> Iterator[list[str]]:
+    """The texts of ``spans``, in order, in batches of at most ``size``,
+    reading one shard at a time (needs pyarrow, from the extra
+    ``datasets``)."""
     import pyarrow.parquet as pq
+
+    for shard, start, stop in spans:
+        texts = pq.read_table(_shard_path(data, shard), columns=["text"]).column("text")
+        for begin in range(start, stop, size):
+            yield texts.slice(begin, min(size, stop - begin)).to_pylist()
+
+
+def _shard_path(data: Mapping[str, Any], index: int) -> str:
     from huggingface_hub import hf_hub_download
 
-    def path(index: int) -> str:
-        name = f"{data['config']}/train-{index:05d}-of-{data['shards']:05d}.parquet"
-        return hf_hub_download(
-            data["repository"], name, repo_type="dataset", revision=data["revision"]
-        )
-
-    def shard(index: int) -> list[str]:
-        return pq.read_table(path(index), columns=["text"]).column("text").to_pylist()
-
-    total = sum(
-        pq.ParquetFile(path(index)).metadata.num_rows for index in range(data["shards"])
+    name = f"{data['config']}/train-{index:05d}-of-{data['shards']:05d}.parquet"
+    return hf_hub_download(
+        data["repository"], name, repo_type="dataset", revision=data["revision"]
     )
-    if data["train_documents"] + data["held_out_documents"] > total:
-        raise ValueError("the training and held-out documents overlap")
-    train: list[str] = []
-    for index in range(data["shards"]):
-        train.extend(shard(index))
-        if len(train) >= data["train_documents"]:
-            break
-    held: list[str] = []
-    for index in reversed(range(data["shards"])):
-        held = shard(index) + held
-        if len(held) >= data["held_out_documents"]:
-            break
-    return train[: data["train_documents"]], held[-data["held_out_documents"] :]
 
 
 def data_command(args: argparse.Namespace) -> None:
+    import pyarrow.parquet as pq
     from transformers import AutoTokenizer
 
     data = CONFIG["data"]
     out = Path(args.output) / "data"
     if (out / "data.json").exists():
-        raise SystemExit("the data is already written")
-    train, held = _documents(data)
+        raise SystemExit(f"the data is already written; remove {out} to write it again")
+    sizes = [
+        pq.ParquetFile(_shard_path(data, index)).metadata.num_rows
+        for index in range(data["shards"])
+    ]
+    total, train, held = sum(sizes), data["train_documents"], data["held_out_documents"]
+    if train + held > total:
+        raise ValueError("the training and held-out documents overlap")
     tokenizer = AutoTokenizer.from_pretrained(
         data["tokenizer"], revision=data["tokenizer_revision"]
     )
     assert tokenizer is not None and tokenizer.eos_token_id == data["eos_token_id"]
 
-    def encode(texts: list[str]) -> list[list[int]]:
-        ids: list[list[int]] = []
-        for start in range(0, len(texts), 1000):
-            batch = texts[start : start + 1000]
-            ids.extend(tokenizer(batch, add_special_tokens=False)["input_ids"])
-        return ids
+    def encoded(spans: Sequence[tuple[int, int, int]]) -> Iterator[list[list[int]]]:
+        for texts in _text_batches(data, spans, 1000):
+            yield tokenizer(texts, add_special_tokens=False)["input_ids"]
 
-    length = data["sequence_length"]
-    rows = pack(encode(train), eos=data["eos_token_id"], length=length)
-    held_rows = pack(encode(held), eos=data["eos_token_id"], length=length)
+    length, eos = data["sequence_length"], data["eos_token_id"]
+    rows = pack_batches(
+        encoded(document_spans(sizes, 0, train)), eos=eos, length=length
+    )
+    held_rows = pack_batches(
+        encoded(document_spans(sizes, total - held, held)), eos=eos, length=length
+    )
     reference = draw_rows(
         held_rows, data["reference_rows"], seed=data["reference_seed"]
     )
@@ -238,6 +284,7 @@ def data_command(args: argparse.Namespace) -> None:
     write_json(
         out / "data.json",
         {
+            "data_sha256": config_sha256(data),
             "data": data,
             "train_rows": int(rows.shape[0]),
             "train_sha256": tokens_sha256(rows),
@@ -249,12 +296,28 @@ def data_command(args: argparse.Namespace) -> None:
     print(json.dumps({"train_rows": int(rows.shape[0]), "reference": len(reference)}))
 
 
-def load_rows(out: Path, name: str) -> torch.Tensor:
+def load_rows(
+    out: Path, name: str, data: Mapping[str, Any]
+) -> tuple[torch.Tensor, str]:
+    """The written rows and their SHA-256.
+
+    Raises:
+        SystemExit: If they were written under another data configuration,
+            or differ from their record.
+    """
     record = json.loads((out / "data" / "data.json").read_text())
+    if record["data_sha256"] != config_sha256(data):
+        refuse(out / "data", "written under another data configuration")
     rows = torch.load(out / "data" / f"{name}.pt")
-    if tokens_sha256(rows) != record[f"{name}_sha256"]:
-        raise ValueError(f"the {name} rows differ from their record")
-    return rows
+    digest = tokens_sha256(rows)
+    if digest != record[f"{name}_sha256"]:
+        refuse(out / "data", f"its {name} rows differ from their record")
+    return rows, digest
+
+
+def refuse(path: Path, reason: str) -> NoReturn:
+    """Stop: an output exists that this configuration did not make."""
+    raise SystemExit(f"{path} was {reason}; remove it to make it again")
 
 
 # --- models -------------------------------------------------------------------------
@@ -380,6 +443,28 @@ def update_average(ema: dict[str, torch.Tensor], model: Any, decay: float) -> No
             ema[name].lerp_(parameter.detach(), 1 - decay)
 
 
+def train_sha256(config: Mapping[str, Any], arm: str, rows_sha256: str) -> str:
+    """What an arm's training is made from: its rows, the data, the arm's
+    model and the training settings (the sampler is not part of it)."""
+    settings = config["arms"][arm]
+    return config_sha256(
+        {
+            "rows_sha256": rows_sha256,
+            "data": config["data"],
+            "arm": {"preset": settings["preset"], "options": settings["options"]},
+            "training": config["training"],
+        }
+    )
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def train(
     arm: str,
     rows: torch.Tensor,
@@ -391,11 +476,13 @@ def train(
     network_options: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Train an arm, continuing from its checkpoint, and save the moving
-    average of its weights into ``out/<arm>/final``.
+    average of its weights into ``out/<arm>/final``. A finished arm is
+    returned as recorded.
 
     Raises:
-        ValueError: If the checkpoint was written under another
-            configuration.
+        SystemExit: If ``training.max_steps`` is not a positive integer, or
+            the arm's checkpoint or finished model was made from other rows
+            or under another configuration.
     """
     from dlmkit.data import ShuffledBatches
 
@@ -403,11 +490,23 @@ def train(
     max_steps = training["max_steps"]
     if max_steps is None:
         raise SystemExit("training.max_steps is not fixed yet (run probe first)")
+    if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
+        raise SystemExit(
+            f"training.max_steps must be a positive integer: {max_steps!r}"
+        )
     directory = out / arm
     final = directory / "final"
+    digest = train_sha256(config, arm, tokens_sha256(rows))
     if (directory / "train.json").exists():
-        return json.loads((directory / "train.json").read_text())
-    digest = config_sha256(config)
+        record = json.loads((directory / "train.json").read_text())
+        if record["train_sha256"] != digest:
+            refuse(directory, "trained from other rows or under another configuration")
+        if file_sha256(final / "model.safetensors") != record["model_sha256"]:
+            refuse(
+                directory, "changed after training: its model differs from its record"
+            )
+        return record
+    directory.mkdir(parents=True, exist_ok=True)
     model = build_model(arm, config, training["seed"], **(network_options or {}))
     model.to(device).train()
     optimizer = make_optimizer(model, training)
@@ -416,8 +515,8 @@ def train(
     step = 0
     if checkpoint_path.exists():
         state = torch.load(checkpoint_path, map_location=device)
-        if state["config_sha256"] != digest:
-            raise ValueError("the checkpoint was written under another configuration")
+        if state["train_sha256"] != digest:
+            refuse(directory, "trained from other rows or under another configuration")
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
         loader.load_state_dict(state["loader"])
@@ -448,7 +547,7 @@ def train(
                 save_tensors(
                     checkpoint_path,
                     {
-                        "config_sha256": digest,
+                        "train_sha256": digest,
                         "step": step,
                         "model": model.state_dict(),
                         "optimizer": optimizer.state_dict(),
@@ -467,7 +566,8 @@ def train(
         "steps": step,
         "epochs_started": loader.epoch + (1 if loader.position else 0),
         "train_rows": int(rows.shape[0]),
-        "config_sha256": digest,
+        "train_sha256": digest,
+        "model_sha256": file_sha256(final / "model.safetensors"),
         "code": commit(root),
         "environment": environment(device),
     }
@@ -478,7 +578,7 @@ def train(
 def train_command(args: argparse.Namespace) -> None:
     check_clean(ROOT)
     out = Path(args.output)
-    rows = load_rows(out, "train")
+    rows, _ = load_rows(out, "train", CONFIG["data"])
     record = train(args.arm, rows, out, config=CONFIG, device=gpu(), root=ROOT)
     print(json.dumps(record))
 
@@ -489,12 +589,15 @@ def train_command(args: argparse.Namespace) -> None:
 def probe(
     arm: str, *, config: Mapping[str, Any], device: torch.device, **network_options: Any
 ) -> dict[str, Any]:
-    """The mean time of a training step after a warm-up, the peak memory,
-    and the time of one sampling chunk, on random ids."""
+    """The mean time of a training step (the optimiser step and the moving
+    average) after a warm-up, the peak memory, and the time of one sampling
+    chunk, on random ids. It does not time reading the rows, logging or
+    checkpoints; the registered margin covers them."""
     training = config["training"]
     model = build_model(arm, config, training["seed"], **network_options)
     model.to(device).train()
     optimizer = make_optimizer(model, training)
+    ema = start_average(model)
     generator = torch.Generator().manual_seed(training["seed"])
     vocab = config["data"]["vocab_size"]
     length = config["data"]["sequence_length"]
@@ -524,6 +627,7 @@ def probe(
             max_steps=total,
             device=device,
         )
+        update_average(ema, model, training["ema_decay"])
     synchronize()
     step_seconds = (time.perf_counter() - start) / timed
     model.eval()
@@ -554,11 +658,22 @@ def probe(
     return record
 
 
-def suggest_steps(records: Sequence[Mapping[str, Any]], every: int) -> int:
-    """The steps the slower arm trains in one hour, rounded down to a
-    multiple of the checkpoint interval."""
-    steps = min(3600 / record["step_seconds"] for record in records)
-    return int(steps // every * every)
+def suggest_steps(
+    records: Sequence[Mapping[str, Any]], every: int, margin: float
+) -> int:
+    """The steps the slower arm trains in ``1 - margin`` of an hour, rounded
+    down to a multiple of the checkpoint interval.
+
+    Raises:
+        SystemExit: If that is no step.
+    """
+    steps = min((1 - margin) * 3600 / record["step_seconds"] for record in records)
+    suggestion = int(steps // every * every)
+    if suggestion < 1:
+        raise SystemExit(
+            f"fewer than {every} steps fit in the budget; nothing is suggested"
+        )
+    return suggestion
 
 
 def probe_command(args: argparse.Namespace) -> None:
@@ -570,7 +685,10 @@ def probe_command(args: argparse.Namespace) -> None:
         write_json(out / f"{arm}.json", record)
         records.append(record)
         print(json.dumps(record))
-    suggestion = suggest_steps(records, CONFIG["training"]["checkpoint_every"])
+    training = CONFIG["training"]
+    suggestion = suggest_steps(
+        records, training["checkpoint_every"], training["probe_margin"]
+    )
     write_json(out / "suggestion.json", {"max_steps": suggestion})
     print(json.dumps({"max_steps": suggestion}))
 
@@ -585,19 +703,57 @@ def chunks(sampling: Mapping[str, Any]) -> range:
     return range(count // size)
 
 
+def trained_model_sha256(out: Path, arm: str) -> str:
+    """The SHA-256 of the arm's finished model, checked against its record.
+
+    Raises:
+        SystemExit: If the arm is not trained or its model was changed.
+    """
+    directory = out / arm
+    if not (directory / "train.json").exists():
+        raise SystemExit(f"{arm} is not trained yet")
+    record = json.loads((directory / "train.json").read_text())
+    if file_sha256(directory / "final" / "model.safetensors") != record["model_sha256"]:
+        refuse(directory, "changed after training: its model differs from its record")
+    return record["model_sha256"]
+
+
+def sample_sha256(config: Mapping[str, Any], arm: str, model_sha256: str) -> str:
+    """What an arm's samples are made from: its model and the sampling
+    settings."""
+    return config_sha256(
+        {
+            "model_sha256": model_sha256,
+            "sampler": config["arms"][arm]["sampler"],
+            "sampling": config["sampling"],
+            "sequence_length": config["data"]["sequence_length"],
+        }
+    )
+
+
 def sample(
     arm: str, out: Path, *, config: Mapping[str, Any], device: torch.device
 ) -> int:
     """Sample every missing chunk of an arm with its registered sampler and
-    the moving average of its weights; the number of chunks written."""
+    the moving average of its weights; the number of chunks written.
+
+    Raises:
+        SystemExit: If a written chunk was made from another model or under
+            other settings.
+    """
     from dlmkit.models import DiffusionLanguageModel
     from dlmkit.training import derive_seed
 
     sampling = config["sampling"]
     directory = out / arm / "samples"
-    missing = [
-        i for i in chunks(sampling) if not (directory / f"chunk-{i}.pt").exists()
-    ]
+    key = sample_sha256(config, arm, trained_model_sha256(out, arm))
+    missing = []
+    for index in chunks(sampling):
+        path = directory / f"chunk-{index}.pt"
+        if not path.exists():
+            missing.append(index)
+        elif torch.load(path)["sample_sha256"] != key:
+            refuse(path, "sampled from another model or under other settings")
     if not missing:
         return 0
     model = DiffusionLanguageModel.from_pretrained(out / arm / "final").to(device)
@@ -614,7 +770,9 @@ def sample(
                 seq_len=config["data"]["sequence_length"],
                 generator=generator,
             ).tokens.cpu()
-        save_tensors(directory / f"chunk-{index}.pt", tokens)
+        save_tensors(
+            directory / f"chunk-{index}.pt", {"sample_sha256": key, "tokens": tokens}
+        )
     return len(missing)
 
 
@@ -664,29 +822,66 @@ def chunk_count(count: int, size: int) -> int:
     return -(-count // size)
 
 
+def score_plan(
+    out: Path, *, config: Mapping[str, Any], reference: torch.Tensor
+) -> list[tuple[Path, torch.Tensor, str]]:
+    """Each score chunk: its path, the ids it scores and what it is made
+    from (the scoring settings and the ids). The arms' samples are checked
+    against their models and settings first.
+
+    Raises:
+        SystemExit: If an arm's sample chunk is missing, or was made from
+            another model or under other settings.
+    """
+    sampling, scoring = config["sampling"], config["scoring"]
+    size = sampling["chunk_size"]
+    plan: list[tuple[Path, torch.Tensor, str]] = []
+    batches: list[tuple[str, int, torch.Tensor]] = []
+    for arm in ARMS:
+        key = sample_sha256(config, arm, trained_model_sha256(out, arm))
+        for index in chunks(sampling):
+            path = out / arm / "samples" / f"chunk-{index}.pt"
+            if not path.exists():
+                raise SystemExit(f"{path} is missing; run sample --arm {arm}")
+            chunk = torch.load(path)
+            if chunk["sample_sha256"] != key:
+                refuse(path, "sampled from another model or under other settings")
+            batches.append((arm, index, chunk["tokens"]))
+    for index in range(chunk_count(reference.shape[0], size)):
+        tokens = reference[index * size : (index + 1) * size].to(torch.int64)
+        batches.append(("reference", index, tokens))
+    for name, index, tokens in batches:
+        key = config_sha256(
+            {
+                "scoring": scoring,
+                "vocab_size": config["data"]["vocab_size"],
+                "tokens_sha256": tokens_sha256(tokens),
+            }
+        )
+        plan.append((out / name / "scores" / f"chunk-{index}.json", tokens, key))
+    return plan
+
+
 def score(
     out: Path, scorer: Any, *, config: Mapping[str, Any], reference: torch.Tensor
 ) -> int:
     """Score every missing chunk of both arms and of the reference rows; the
-    number of chunks written."""
-    sampling, scoring = config["sampling"], config["scoring"]
-    vocab = config["data"]["vocab_size"]
-    size = sampling["chunk_size"]
-    plan = [(arm, index) for arm in ARMS for index in chunks(sampling)]
-    plan += [
-        ("reference", index) for index in range(chunk_count(reference.shape[0], size))
-    ]
+    number of chunks written.
+
+    Raises:
+        SystemExit: If a written chunk scored other ids or under other
+            settings.
+    """
     written = 0
-    for name, index in plan:
-        path = out / name / "scores" / f"chunk-{index}.json"
+    for path, tokens, key in score_plan(out, config=config, reference=reference):
         if path.exists():
+            if json.loads(path.read_text())["score_sha256"] != key:
+                refuse(path, "scored from other ids or under other settings")
             continue
-        if name == "reference":
-            tokens = reference[index * size : (index + 1) * size].to(torch.int64)
-        else:
-            tokens = torch.load(out / name / "samples" / f"chunk-{index}.pt")
-        values = score_tokens(scorer, tokens, scoring, vocab)
-        write_json(path, {"tokens_sha256": tokens_sha256(tokens), **values})
+        values = score_tokens(
+            scorer, tokens, config["scoring"], config["data"]["vocab_size"]
+        )
+        write_json(path, {"score_sha256": key, **values})
         written += 1
     return written
 
@@ -695,9 +890,10 @@ def score_command(args: argparse.Namespace) -> None:
     from dlmkit.evaluation import GPT2_LARGE, load_scorer
 
     out = Path(args.output)
+    reference, _ = load_rows(out, "reference", CONFIG["data"])
     scorer = load_scorer(GPT2_LARGE)
     scorer.model.to(gpu())
-    written = score(out, scorer, config=CONFIG, reference=load_rows(out, "reference"))
+    written = score(out, scorer, config=CONFIG, reference=reference)
     print(json.dumps({"chunks_written": written}))
 
 
@@ -712,22 +908,31 @@ def gather(directory: Path, count: int) -> dict[str, list[float]]:
 
 
 def judge(
-    out: Path, *, config: Mapping[str, Any], reference_rows: int
+    out: Path, *, config: Mapping[str, Any], reference: torch.Tensor
 ) -> dict[str, Any]:
     """Judge the two arms by the rule and describe the reference rows; the
-    judgement is written once."""
+    judgement is written once.
+
+    Raises:
+        SystemExit: If the judgement exists, or a score chunk was not made
+            from the current samples, rows and settings.
+    """
     path = out / "judgement.json"
     if path.exists():
         raise SystemExit("the judgement is already written")
+    for chunk, _, key in score_plan(out, config=config, reference=reference):
+        if json.loads(chunk.read_text())["score_sha256"] != key:
+            refuse(chunk, "scored from other ids or under other settings")
+    reference_rows = reference.shape[0]
     sampling = config["sampling"]
     count = len(chunks(sampling))
     scores = {arm: gather(out / arm / "scores", count) for arm in ARMS}
     judged = rule.judge(scores, config["rule"], num_samples=sampling["num_samples"])
-    reference = gather(
+    described = gather(
         out / "reference" / "scores",
         chunk_count(reference_rows, sampling["chunk_size"]),
     )
-    judged["reference"] = rule.summarize(reference)
+    judged["reference"] = rule.summarize(described)
     judged["dropped_tokens"] = {arm: sum(scores[arm]["dropped_tokens"]) for arm in ARMS}
     judged["config_sha256"] = config_sha256(config)
     write_json(path, judged)
@@ -735,11 +940,9 @@ def judge(
 
 
 def judge_command(args: argparse.Namespace) -> None:
-    judged = judge(
-        Path(args.output),
-        config=CONFIG,
-        reference_rows=CONFIG["data"]["reference_rows"],
-    )
+    out = Path(args.output)
+    reference, _ = load_rows(out, "reference", CONFIG["data"])
+    judged = judge(out, config=CONFIG, reference=reference)
     print(json.dumps(judged))
 
 
@@ -836,7 +1039,7 @@ def smoke(
         )
         sample(arm, out, config=config, device=device)
     score(out, scorer, config=config, reference=reference)
-    return judge(out, config=config, reference_rows=num_samples)
+    return judge(out, config=config, reference=reference)
 
 
 def smoke_command(args: argparse.Namespace) -> None:

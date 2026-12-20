@@ -35,6 +35,7 @@ The two networks differ where the methods need them to. FLUNG has an input proje
 
 - **Source.** The pinned `Skylion007/openwebtext` snapshot, read from the Hugging Face cache.
 - **Training rows.** The first 1,000,000 documents of the training split, in the split's order. Each document is encoded with the pinned GPT-2 tokenizer without special tokens and followed by `<|endoftext|>`. The documents are joined into one stream and cut into rows of 256 ids; the remainder is dropped.
+- **Memory.** The documents are read one shard at a time and encoded in batches of 1,000; each batch is converted to int32 at once, so the peak memory is about twice the rows' int32 size (about 4 bytes per token) rather than that of the documents as Python strings and integers.
 - **Batches.** `dlmkit.data.ShuffledBatches` with the training seed reads the batches, epoch after epoch. The training record gives the number of epochs started.
 - **Reference rows.** The last 100,000 documents are never trained on. They are cut in the same way, and 1,000 rows are drawn from them with seed 31. These rows are scored like the samples, as a description of real text under the same scorer and length. They carry no verdict.
 
@@ -52,7 +53,7 @@ The two networks differ where the methods need them to. FLUNG has an input proje
 | Seeds | training seed 0; each step's draws come from generators seeded with `derive_seed("train", 0, step, micro_batch)`, and dropout from `derive_seed("dropout", 0, step)` |
 | Checkpoints | every 1,000 steps |
 
-**The step count.** `training.max_steps` is `null` in this registration, and `train` refuses to start while it is. The timing probe (`probe`) times 30 training steps of each arm after 5 warm-up steps, on one GPU, and suggests a value: the number of steps the slower arm trains in one hour, rounded down to a multiple of 1,000. Both arms then train that same number of steps. The value is written into `config.json` and committed after the probe and before the first training run. The budget is one GPU-hour of training per arm on one device. Sampling and scoring are outside it, and the probe also reports their cost.
+**The step count.** `training.max_steps` is `null` in this registration, and `train` refuses to start until it is a positive integer. The timing probe (`probe`) times 30 training steps of each arm after 5 warm-up steps, on one GPU, on random ids; a timed step is the optimiser step over the four micro-batches and the update of the moving average. It does not time reading the rows, logging or checkpoints. For those and for the variation of the step time, a margin of 20% of the hour is kept (`training.probe_margin` = 0.2, a chosen fraction, not derived). The probe suggests the number of steps the slower arm trains in 80% of an hour at its mean step time, rounded down to a multiple of 1,000, and suggests nothing (it stops) if that is zero. Both arms then train that same number of steps. The value is written into `config.json` and committed after the probe and before the first training run. The budget is one GPU-hour of training per arm on one device. Sampling and scoring are outside it, and the probe also reports their cost.
 
 ## Sampling
 
@@ -61,12 +62,20 @@ The two networks differ where the methods need them to. FLUNG has an input proje
 - **FLUNG**: `FLUNGSampler(LinearTimeGrid(128, t_end=0.01), gamma=5.0, temperature=1.0, top_p=1.0)`.
 - **MDLM**: `MaskedAncestralSampler(LinearTimeGrid(128, t_end=1e-5), sampling_dtype="float64", final_step="argmax")`, with no nucleus.
 
-**Why these settings.** Neither arm is truncated or tempered, so both sample from the distribution their objective trains:
+**What each sampler does.** Neither arm applies a temperature or a nucleus. Neither output is an unmodified draw from a distribution over sequences, and the two end differently:
 
-- **FLUNG.** Temperature 1 and top-p 1 give the clean-state estimate that its objective trains the self-conditioning input with.
-- **MDLM.** The ancestral sampler without a nucleus is the reverse process its objective bounds.
+- **FLUNG.** 128 network calls per sample. Each step backtracks the state with `γ = 5` before calling the network, so the calls are at the backtracked times, from 1 down to about 0.056 for the last step (which starts at 0.0177 on the grid from 1 to 0.01). The tokens are the argmax, at every position, of the last call's prediction. Temperature 1 and top-p 1 make the expected embedding that each step moves towards the one under the prediction itself, the estimate the objective trains the self-conditioning input with.
+- **MDLM.** 129 network calls per sample: one at each of the 128 grid times from 1 down to about 0.0078, and one at `t_end` = 1e-5. Each grid step unmasks positions and draws their tokens from the prediction. After the last step, the positions still masked take the argmax of the prediction at `t_end` (`final_step="argmax"`). The probability that a position is still masked at `t_end` is about 1e-5 under the preset's schedule, so this affects about 0.003 positions per sample on average.
 
-A temperature or a nucleus lowers the generative perplexity and the entropy. Each arm applies it to a different quantity: the estimate's distribution in FLUNG, the token draws in MDLM. So the same value would not mean the same thing in both arms. The paper's small-scale setting, top-p 0.9, belongs to its ODE sampler, which is not implemented here.
+So the comparison includes these sampler choices: the end times, the number of network calls (128 against 129), and how each method turns its last prediction into tokens. It does not separate them from the trained models.
+
+**Why these values.**
+
+- **128 steps in both arms.** The paper's default for its generative evaluations is 128 steps per block on a linear grid (its Appendix D and Table 6); MDLM takes the same number so that the grids match.
+- **FLUNG `γ = 5` and `t_end` = 0.01.** `γ = 5` is the paper's value for its stochastic sampler in the same appendix. 0.01 is the end of the default grid of the publisher's released inference code. Both are the defaults of `flung_config`. The paper's temperature 0.3 and top-p 0.9 are not used (see the last item).
+- **MDLM `t_end` = 1e-5 and `final_step="argmax"`.** These are the defaults of `mdlm_config`'s sampler, taken from MDLM's reference sampling. The preset's default has 1,000 steps; 128 are used here to match FLUNG.
+- **MDLM `sampling_dtype="float64"`.** This is not the preset's default, which draws with `torch.multinomial` on float32 probabilities. It is a choice made here so that the categorical draws are not limited by float32 precision. Zheng et al. (2024, "Masked Diffusion Models are Secretly Time-Agnostic Masked Models and Exploit Inaccurate Categorical Sampling") report that this limitation lowers MDLM's generative perplexity together with its token diversity.
+- **No temperature and no nucleus.** A temperature or a nucleus lowers the generative perplexity and the entropy. Each arm would apply it to a different quantity: the estimate's distribution in FLUNG, the token draws in MDLM. So the same value would not mean the same thing in both arms. The paper's small-scale setting, top-p 0.9, belongs to its ODE sampler, which is not implemented here.
 
 These settings are fixed now. No other setting is tried on the scored samples or on samples of the trained models.
 
@@ -87,7 +96,7 @@ The values are computed per arm (`rule.py`):
 
 The compared quantities are the ratio `G_FLUNG / G_MDLM` and the difference `H_FLUNG − H_MDLM`. Their 95% intervals are percentile bootstrap intervals over 10,000 resamples (seed 20268200). Each resample draws every arm's 1,000 samples with replacement, independently: FLUNG first, then MDLM, from one generator.
 
-Verdicts, with `b` = 0.1 for the ratio and `e` = 0.05 nats for the entropy:
+Verdicts, with `b` = 0.1 for the ratio and `e` = 0.05 nats for the entropy. Both bands are chosen in advance by convention: they are not derived from any measurement, published number or run, and no run will change them.
 
 | Quantity | Verdict | Condition on the 95% interval |
 |---|---|---|
@@ -124,12 +133,13 @@ The judgement also gives each arm's values, the reference rows' values (descript
 
 ## Commands
 
-From the repository root. The device comes only from the environment: the GPU commands use the one device that `CUDA_VISIBLE_DEVICES` exposes.
+From the repository root. The device comes only from the environment: the GPU commands use the one device that `CUDA_VISIBLE_DEVICES` exposes. `data` reads the parquet shards with pyarrow, which comes with the extra `datasets`, so its command installs that extra; the other commands need no extra.
 
 ```bash
 RUN="uv run --locked python experiments/flung_mdlm_owt/run.py"
+RUN_DATA="uv run --locked --extra datasets python experiments/flung_mdlm_owt/run.py"
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN smoke       # the whole pipeline, tiny, CPU
-CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN data        # the rows, CPU
+CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN_DATA data   # the rows, CPU
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN probe    # timings and the suggested max_steps
 # set training.max_steps in config.json, commit
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm flung
@@ -142,8 +152,15 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN judge
 
 **Resuming and failing.**
 
-- `train` saves a checkpoint (model, optimiser, moving average, the position in the batches, and a hash of the configuration) every 1,000 steps and at the end. Run again, it continues from the checkpoint, and it refuses a checkpoint written under another configuration. It stops on a loss that is not finite.
+- `train` saves a checkpoint (model, optimiser, moving average and the position in the batches) every 1,000 steps and at the end. Run again, it continues from the checkpoint. It stops on a loss that is not finite.
+- Resumption: on the CPU, a run interrupted and continued from its checkpoint gives the same weights, bit for bit, as an uninterrupted one (a test checks it on a tiny model). On a GPU this is not established: deterministic algorithms are not enforced, and it was not tested.
 - `sample` and `score` write one record per chunk and skip chunks already written, so a failed command is simply run again.
+- Every output records what it was made from, and is reused only if that matches:
+  - the rows hold the hash of the data configuration;
+  - the checkpoint and the finished arm (`train.json`) hold a hash of the rows, the data configuration, the arm's model and the training settings, and `train.json` also holds the hash of the saved model;
+  - each sample chunk holds a hash of that model and the sampling settings;
+  - each score chunk holds a hash of the ids it scored and the scoring settings.
+- Nothing is regenerated silently. A command that finds an output made from something else stops and names the output to remove.
 - Every record is written to a temporary file and renamed.
 - `train` refuses to start while `src`, this directory or `uv.lock` differ from the commit.
 - `judge` refuses to overwrite its judgement.

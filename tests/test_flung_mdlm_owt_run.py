@@ -150,33 +150,99 @@ def test_training_continues_from_its_checkpoint(
     assert all(torch.equal(first[key], second[key]) for key in first)
 
 
+def _train(
+    run: ModuleType, out: Path, config: dict[str, Any], arm: str = "mdlm"
+) -> Any:
+    return run.train(
+        arm,
+        _rows(),
+        out,
+        config=config,
+        device=CPU,
+        root=ROOT,
+        network_options=run.TINY_NETWORK,
+    )
+
+
+@needs_git
+def test_the_first_log_line_may_precede_the_first_checkpoint(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    config = _config(run)
+    config["training"]["checkpoint_every"] = 1000
+    _train(run, tmp_path, config)
+    lines = (tmp_path / "mdlm" / "log.jsonl").read_text().splitlines()
+    assert [json.loads(line)["step"] for line in lines] == [4]
+    assert (tmp_path / "mdlm" / "checkpoint.pt").is_file()
+
+
 @needs_git
 def test_a_checkpoint_of_another_configuration_is_refused(
     run: ModuleType, tmp_path: Path
 ) -> None:
     config = _config(run)
-    torch.save({"config_sha256": "0" * 64}, (tmp_path / "x.pt"))
     (tmp_path / "mdlm").mkdir()
-    shutil.move(tmp_path / "x.pt", tmp_path / "mdlm" / "checkpoint.pt")
-    with pytest.raises(ValueError, match="another configuration"):
+    torch.save({"train_sha256": "0" * 64}, tmp_path / "mdlm" / "checkpoint.pt")
+    with pytest.raises(SystemExit, match="remove it to make it again"):
+        _train(run, tmp_path, config)
+
+
+@needs_git
+def test_a_finished_arm_is_reused_only_under_its_configuration(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    config = _config(run)
+    record = _train(run, tmp_path, config)
+    assert _train(run, tmp_path, config) == record
+    changed = _config(run)
+    changed["training"]["learning_rate"] = 1e-3
+    with pytest.raises(SystemExit, match="under another configuration"):
+        _train(run, tmp_path, changed)
+    with pytest.raises(SystemExit, match="under another configuration"):
         run.train(
             "mdlm",
-            _rows(),
+            _rows() + 1,
             tmp_path,
             config=config,
             device=CPU,
             root=ROOT,
             network_options=run.TINY_NETWORK,
         )
+    weights = tmp_path / "mdlm" / "final" / "model.safetensors"
+    weights.write_bytes(weights.read_bytes() + b"x")
+    with pytest.raises(SystemExit, match="its model differs from its record"):
+        _train(run, tmp_path, config)
 
 
-def test_training_refuses_an_unfixed_step_count(
-    run: ModuleType, tmp_path: Path
+@pytest.mark.parametrize("steps", [None, 0, -4, 2.5, True])
+def test_training_refuses_a_step_count_that_is_not_positive(
+    run: ModuleType, tmp_path: Path, steps: object
 ) -> None:
     config = _config(run)
-    config["training"]["max_steps"] = None
-    with pytest.raises(SystemExit, match="max_steps is not fixed"):
+    config["training"]["max_steps"] = steps
+    with pytest.raises(SystemExit, match="max_steps"):
         run.train("mdlm", _rows(), tmp_path, config=config, device=CPU, root=ROOT)
+
+
+def test_rows_of_another_data_configuration_are_refused(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    rows = _rows()
+    data = run.CONFIG["data"]
+    run.save_tensors(tmp_path / "data" / "train.pt", rows)
+    run.write_json(
+        tmp_path / "data" / "data.json",
+        {
+            "data_sha256": run.config_sha256(data),
+            "train_sha256": run.tokens_sha256(rows),
+        },
+    )
+    assert torch.equal(run.load_rows(tmp_path, "train", data)[0], rows)
+    with pytest.raises(SystemExit, match="another data configuration"):
+        run.load_rows(tmp_path, "train", {**data, "train_documents": 5})
+    run.save_tensors(tmp_path / "data" / "train.pt", rows + 1)
+    with pytest.raises(SystemExit, match="differ from their record"):
+        run.load_rows(tmp_path, "train", data)
 
 
 @needs_git
@@ -184,22 +250,44 @@ def test_sampling_fills_in_missing_chunks_with_the_same_tokens(
     run: ModuleType, tmp_path: Path
 ) -> None:
     config = _config(run)
-    run.train(
-        "mdlm",
-        _rows(),
-        tmp_path,
-        config=config,
-        device=CPU,
-        root=ROOT,
-        network_options=run.TINY_NETWORK,
-    )
+    _train(run, tmp_path, config)
     assert run.sample("mdlm", tmp_path, config=config, device=CPU) == 2
-    first = torch.load(tmp_path / "mdlm" / "samples" / "chunk-1.pt")
+    path = tmp_path / "mdlm" / "samples" / "chunk-1.pt"
+    first = torch.load(path)["tokens"]
     assert first.shape == (2, 8)
-    (tmp_path / "mdlm" / "samples" / "chunk-1.pt").unlink()
+    path.unlink()
     assert run.sample("mdlm", tmp_path, config=config, device=CPU) == 1
-    assert torch.equal(torch.load(tmp_path / "mdlm" / "samples" / "chunk-1.pt"), first)
+    assert torch.equal(torch.load(path)["tokens"], first)
     assert run.sample("mdlm", tmp_path, config=config, device=CPU) == 0
+    changed = _config(run)
+    changed["arms"]["mdlm"]["sampler"]["time_grid"]["num_steps"] = 5
+    with pytest.raises(SystemExit, match="under other settings"):
+        run.sample("mdlm", tmp_path, config=changed, device=CPU)
+
+
+@needs_git
+def test_scores_are_reused_only_for_their_ids_and_settings(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    config = _config(run)
+    for arm in ("flung", "mdlm"):
+        _train(run, tmp_path, config, arm)
+        run.sample(arm, tmp_path, config=config, device=CPU)
+    scorer = run.stand_in_scorer(ROOT)
+    reference = _rows()[:4]
+    assert run.score(tmp_path, scorer, config=config, reference=reference) == 6
+    assert run.score(tmp_path, scorer, config=config, reference=reference) == 0
+    with pytest.raises(SystemExit, match="scored from other ids"):
+        run.score(tmp_path, scorer, config=config, reference=reference + 1)
+    changed = _config(run)
+    changed["scoring"]["eos_targets"] = "exclude"
+    with pytest.raises(SystemExit, match="under other settings"):
+        run.judge(tmp_path, config=changed, reference=reference)
+    path = tmp_path / "mdlm" / "samples" / "chunk-0.pt"
+    chunk = torch.load(path)
+    torch.save({**chunk, "sample_sha256": "0" * 64}, path)
+    with pytest.raises(SystemExit, match="sampled from another model"):
+        run.score(tmp_path, scorer, config=config, reference=reference)
 
 
 def test_scoring_refuses_an_id_outside_the_vocabulary(run: ModuleType) -> None:
@@ -239,9 +327,53 @@ def test_the_probe_times_both_parts(run: ModuleType) -> None:
     record = run.probe("flung", config=config, device=CPU, **run.TINY_NETWORK)
     assert record["step_seconds"] > 0 and record["sampling_chunk_seconds"] > 0
     assert record["environment"]["device"] == "cpu"
-    assert (
-        run.suggest_steps([{"step_seconds": 0.5}, {"step_seconds": 0.25}], 1000) == 7000
+
+
+def test_the_suggestion_keeps_the_margin_and_is_never_zero(run: ModuleType) -> None:
+    records = [{"step_seconds": 0.5}, {"step_seconds": 0.25}]
+    # The slower arm: 0.8 * 3600 / 0.5 = 5760 steps, rounded down to 5000.
+    assert run.suggest_steps(records, 1000, 0.2) == 5000
+    assert run.suggest_steps(records, 1000, 0.0) == 7000
+    with pytest.raises(SystemExit, match="nothing is suggested"):
+        run.suggest_steps([{"step_seconds": 4.0}], 1000, 0.2)
+
+
+def test_the_data_command_names_the_extra_it_needs(run: ModuleType) -> None:
+    import ast
+
+    # pyarrow comes with the extra datasets; the script imports it only
+    # inside the data functions, and the documented command installs it.
+    tree = ast.parse(SCRIPT.read_text())
+    top = [
+        alias.name
+        for node in tree.body
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    ]
+    top += [
+        node.module
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module
+    ]
+    assert not any(name.startswith("pyarrow") for name in top)
+    readme = (SCRIPT.parent / "README.md").read_text()
+    command = (
+        'RUN_DATA="uv run --locked --extra datasets python'
+        ' experiments/flung_mdlm_owt/run.py"'
     )
+    assert command in readme
+
+
+def test_packing_in_batches_keeps_the_order_and_boundaries(run: ModuleType) -> None:
+    documents = [[1, 2, 3], [4], [5, 6], [7, 8, 9, 10], [11]]
+    whole = run.pack(documents, eos=0, length=3)
+    for split in (1, 2, 3):
+        batches = [documents[i : i + split] for i in range(0, len(documents), split)]
+        assert torch.equal(run.pack_batches(batches, eos=0, length=3), whole)
+    assert run.document_spans([3, 2, 4], 0, 4) == [(0, 0, 3), (1, 0, 1)]
+    assert run.document_spans([3, 2, 4], 6, 3) == [(2, 1, 4)]
+    with pytest.raises(ValueError, match="no documents"):
+        run.document_spans([3, 2, 4], 8, 2)
 
 
 @needs_git
@@ -255,4 +387,4 @@ def test_the_smoke_test_runs_the_whole_pipeline_once(
     assert judged["reference"]["samples"] == 8
     assert (tmp_path / "flung" / "train.json").is_file()
     with pytest.raises(SystemExit, match="already written"):
-        run.judge(tmp_path, config=run.CONFIG, reference_rows=8)
+        run.judge(tmp_path, config=run.CONFIG, reference=torch.zeros(8, 16))
