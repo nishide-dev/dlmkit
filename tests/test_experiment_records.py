@@ -11,7 +11,7 @@ from experiment_records import MANIFEST, ROOT, mismatches
 CONTENT = b'{"value": 1}\n'
 # The comparisons whose records were written after the move and never
 # committed to the repository.
-NEVER_COMMITTED = {"udlm_lm1b_bound"}
+NEVER_COMMITTED = {"flung_mdlm_owt", "udlm_lm1b_bound"}
 ENTRY = {
     "path": "results/a.json",
     "sha256": hashlib.sha256(CONTENT).hexdigest(),
@@ -47,7 +47,7 @@ def test_a_missing_or_altered_file_is_reported(
 
 def test_every_manifest_lists_distinct_files_outside_the_repository() -> None:
     manifests = sorted((ROOT / "experiments").rglob(MANIFEST))
-    assert len(manifests) == 7
+    assert len(manifests) == 8
     for path in manifests:
         record = json.loads(path.read_text())
         # Paths are relative to the experiment's directory.

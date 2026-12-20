@@ -1,0 +1,84 @@
+{
+ "arms": {
+  "flung": {
+   "samples": 1000,
+   "scored_tokens": 250459.0,
+   "gen_ppl": 283.6987815735918,
+   "entropy": 3.559168245425307
+  },
+  "mdlm": {
+   "samples": 1000,
+   "scored_tokens": 254391.0,
+   "gen_ppl": 264.73424351211384,
+   "entropy": 4.810272531327969
+  }
+ },
+ "gen_ppl_ratio": 1.0716361352044363,
+ "entropy_difference": -1.2511042859026618,
+ "intervals": {
+  "gen_ppl_ratio": [
+   0.9079311451183195,
+   1.263825454484057
+  ],
+  "entropy_difference": [
+   -1.3402308198184187,
+   -1.162390571043563
+  ]
+ },
+ "verdicts": {
+  "gen_ppl": "inconclusive",
+  "entropy": "flung_lower"
+ },
+ "reading": "no reading: generative perplexity inconclusive, entropy flung_lower",
+ "reference": {
+  "samples": 1000,
+  "scored_tokens": 254979.0,
+  "gen_ppl": 19.04143341056129,
+  "entropy": 4.699866345451126
+ },
+ "dropped_tokens": {
+  "flung": 0.0,
+  "mdlm": 0.0
+ },
+ "config_sha256": "e3e939b87dfd03d268d48ab0dae7c085b46f661b8bcb8d045c36e022d33dba78",
+ "code": {
+  "data": {
+   "commit": "a9785562e3c31acd606d9c9039c1d8bd473afc26",
+   "clean": false
+  },
+  "train": {
+   "flung": {
+    "commit": "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3",
+    "clean": true
+   },
+   "mdlm": {
+    "commit": "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3",
+    "clean": true
+   }
+  },
+  "samples": {
+   "flung": [
+    {
+     "commit": "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3",
+     "clean": true
+    }
+   ],
+   "mdlm": [
+    {
+     "commit": "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3",
+     "clean": true
+    }
+   ]
+  },
+  "scores": [
+   {
+    "commit": "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3",
+    "clean": true
+   }
+  ],
+  "judge": {
+   "commit": "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3",
+   "clean": true
+  }
+ }
+}

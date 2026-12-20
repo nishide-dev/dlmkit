@@ -288,7 +288,7 @@ with `s = 0.40`, `α_hi = α_lo = 0.05`, `t_hi = 0.55`, `t_lo = 0.2` (FLUNG Appe
 
 ### 6.6 FLUNG's preset (`flung_config`)
 
-`flung_config()` assembles the parts of FLUNG above into one model configuration. FLUNG has no published weights that DLMKit reads, and nothing in the paper has been reproduced with this preset: it is the method's structure, checked by tests on small random networks on the CPU only.
+`flung_config()` assembles the parts of FLUNG above into one model configuration. FLUNG has no published weights that DLMKit reads, and nothing in the paper has been reproduced with this preset: it is the method's structure, checked by tests on small random networks on the CPU. One model was trained with it at a small size and compared with MDLM under a registered rule ([FLUNG against MDLM on OpenWebText](validation/by-use.md#flung-against-mdlm-on-openwebtext)).
 
 | Part | Value | Source |
 |---|---|---|
