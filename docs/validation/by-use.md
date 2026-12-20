@@ -62,6 +62,29 @@ Falling within the margin does not show that there is no difference: the setting
 
 Script: `experiments/model_comparison.py`. Criteria and results, including the runs below: [model-comparison.md](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/model-comparison.md) at `v0.1.2`.
 
+## FLUNG against MDLM on OpenWebText
+
+FLUNG (`flung_config` with unit-norm initial rows and its time distribution at the decodability boundary, sampled by `FLUNGSampler`) and MDLM (`mdlm_config`, sampled by `MaskedAncestralSampler`) were trained in the same way on the same OpenWebText rows (GPT-2 tokenizer, rows of 256 ids, DDiT of 12 layers of width 768, batch 256, 17,000 steps, one seed each) and compared by the GPT-2 Large generative perplexity and the unigram entropy of 1,000 unconditional samples per arm, with 95% bootstrap intervals and verdicts registered before the first training run. The registration, the rule and the scripts are in `experiments/flung_mdlm_owt/` (`README.md`, `config.json`, `rule.py`, `run.py`; not part of the package). This compares the two methods as DLMKit composes them at one small size; it is not a reproduction of the FLUNG paper, whose small-scale setup differs in tokenizer, data, length, network details, sampler and evaluation.
+
+**Results.** One run of each arm at commit `6d50f8a`, on an NVIDIA RTX 6000 Ada Generation GPU per arm (the model the training records hold), with Python 3.11.17, torch 2.15.0, transformers 5.26.0 and DLMKit at 0.3.0 plus later development code; the rows were written at commit `a978556`.
+
+| Quantity | FLUNG | MDLM | FLUNG / MDLM or FLUNG − MDLM | 95% interval | Band | Verdict |
+|---|---|---|---|---|---|---|
+| Generative perplexity (GPT-2 Large) | 283.70 | 264.73 | ratio 1.0716 | [0.9079, 1.2638] | [1/1.1, 1.1] | `inconclusive` |
+| Unigram entropy (nats) | 3.559 | 4.810 | difference −1.251 | [−1.340, −1.162] | [−0.05, 0.05] | `flung_lower` |
+
+The registered reading of this pair is "no reading: generative perplexity inconclusive, entropy flung_lower". The 1,000 held-out reference rows, scored the same way and described without a verdict, have a generative perplexity of 19.04 and an entropy of 4.700. The judgement is committed in `experiments/flung_mdlm_owt/results/` with `records-manifest.json`; the other records are kept outside the repository.
+
+**What this shows.** Under the registered rule, FLUNG's samples have the lower unigram entropy, and the generative perplexities are not shown either to differ beyond the band or to lie within it. The rule gives no reading of which samples are better, and none is made here.
+
+**Outside the registered rule.** FLUNG's entropy is 1.141 nats below the reference rows' and MDLM's 0.110 above it. An unregistered look at the samples after the judgement counted on average 103.9 distinct ids per FLUNG sample of 256, 168.0 per MDLM sample and 153.1 per reference row; details are in the experiment's `README.md` ("Result of the registered run").
+
+Not verified for this comparison:
+
+- Other seeds, data orders, model sizes and training lengths: one run per arm, 17,000 steps, set by the training budget rather than by convergence.
+- The effect of the sampler choices, which the comparison includes: FLUNG's 128 network calls ending in the argmax of the last prediction, and MDLM's 129 calls with float64 draws and a final argmax of the positions still masked.
+- Any number of the FLUNG paper: nothing here reproduces or contradicts it.
+
 ## Other recorded runs
 
 These record values under fixed settings and are not compared with published values.

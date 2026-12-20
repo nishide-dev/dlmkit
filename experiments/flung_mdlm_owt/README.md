@@ -1,6 +1,6 @@
 # FLUNG against MDLM on OpenWebText
 
-Status: registered, not run. This file, `config.json` and `rule.py` are the registration. They were committed before the timing probe and before any training run. After the probe, two values were set, both before any training run: the budget, `training.budget_hours` = 8, and the step count, `training.max_steps` = 17,000. The batch, the rule, the arms and every other setting are unchanged. Nothing changes once a training run has started.
+Status: registered, then run once and judged; the result is in [Result of the registered run](#result-of-the-registered-run), added after the run. Apart from this status line and that section, this file is the registration as committed at `6d50f8a`, the commit the run trained, sampled, scored and judged at. This file, `config.json` and `rule.py` are the registration. They were committed before the timing probe and before any training run. After the probe, two values were set, both before any training run: the budget, `training.budget_hours` = 8, and the step count, `training.max_steps` = 17,000. The batch, the rule, the arms and every other setting are unchanged. Nothing changes once a training run has started.
 
 ## What this is and what it is not
 
@@ -178,3 +178,27 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN judge
 - `judgement.json`
 
 The records hold the library versions and the GPU model. Only the probe's records hold timings.
+
+## Result of the registered run
+
+Added after the run; nothing above it changed.
+
+**The run.** The rows were written once, at commit `a978556`, with uncommitted changes under the guarded paths (the data record says so); its hash of the data settings is the registration's, which `sample`, `score` and `judge` check. Both arms were then trained, sampled, scored and judged once at commit `6d50f8a` on a clean tree (every record names that commit). Each arm trained 17,000 steps on the 4,412,774 training rows, reading 4,352,000 of them, in its first epoch. The training records name an NVIDIA RTX 6000 Ada Generation GPU, Python 3.11.17, torch 2.15.0, transformers 5.26.0, tokenizers 0.23.3 and DLMKit at 0.3.0 plus later development code. No scorer id was dropped in either arm. The judgement is committed in `results/judgement.json`. The run's other records were never committed to this repository; `results/records-manifest.json` lists them with their SHA-256 and sizes (`experiments/README.md`, "Records kept outside the repository").
+
+**The registered verdicts.**
+
+| Quantity | FLUNG | MDLM | FLUNG / MDLM or FLUNG − MDLM | 95% interval | Band | Verdict |
+|---|---|---|---|---|---|---|
+| Generative perplexity (GPT-2 Large) | 283.70 | 264.73 | ratio 1.0716 | [0.9079, 1.2638] | [1/1.1, 1.1] | `inconclusive` |
+| Unigram entropy (nats) | 3.559 | 4.810 | difference −1.251 | [−1.340, −1.162] | [−0.05, 0.05] | `flung_lower` |
+
+The registered reading of this pair is "no reading: generative perplexity inconclusive, entropy flung_lower". Under the rule, the generative perplexities of the two arms are neither shown to differ beyond the band nor shown to lie within it, and FLUNG's samples have the lower unigram entropy. The rule gives no reading of which samples are better, and none is made here.
+
+**The reference rows (descriptive, as registered).** The 1,000 held-out OpenWebText rows, scored the same way: generative perplexity 19.04, unigram entropy 4.700.
+
+**Observations outside the registered rule.** These are not part of the rule and carry no verdict:
+
+- FLUNG's mean unigram entropy (3.559) is 1.141 nats below the reference rows' (4.700); MDLM's (4.810) is 0.110 above it. Both arms' generative perplexities are more than ten times the reference rows'.
+- An unregistered look at the samples, made after the judgement (its script and output are with the records, under `unregistered/`): a FLUNG sample has on average 103.9 distinct ids of its 256, an MDLM sample 168.0 and a reference row 153.1. The most frequent id in FLUNG's samples is " Services" (16,581 of 256,000 ids); in MDLM's and the reference rows', the most frequent ids are " the", ",", "." and the newline. The two decoded FLUNG samples looked at read as a list of numbers and a list of title-like words; the two MDLM samples read as English sentences without a coherent topic. Two samples per arm describe nothing beyond themselves.
+
+**Limits.** One training seed per arm, so the verdicts concern these two trained models. 17,000 steps at one small size, set by the training budget, not by convergence. The comparison includes the sampler choices of the registration (FLUNG: 128 network calls ending in the argmax of the last prediction; MDLM: 129 calls, float64 draws and a final argmax of the positions still masked), which are not separated from the training. It is not the paper's setup: tokenizer, data, sequence length, network details, sampler and evaluation differ (see the table at the top), so nothing here reproduces or contradicts the paper's results.
