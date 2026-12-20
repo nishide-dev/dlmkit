@@ -8,8 +8,9 @@ under the registered configuration at the registered commit, the manifest
 lists the expected records, and every figure of the result on the
 documentation pages is the judgement's.
 
-With the records (marker ``experiment_records``): each arm was trained from
-the recorded rows under the registered configuration at that commit, every
+With the records (marker ``experiment_records``): the rows made again at the
+run's commit from a clean tree have the run's record but for the commit,
+each arm was trained from the recorded rows under the registered configuration at that commit, every
 sample chunk names its arm's model and the registered sampling settings,
 every score chunk names its ids and the registered scoring settings, the
 committed judgement is the one recomputed from the score chunks, the
@@ -56,6 +57,7 @@ OTHER_RECORDS = [
     "outputs/probe/flung.json",
     "outputs/probe/mdlm.json",
     "outputs/probe/suggestion.json",
+    "recheck/data/data.json",
     "unregistered/sample_look.json",
     "unregistered/sample_look.py",
 ]
@@ -172,31 +174,92 @@ def test_the_manifest_lists_the_expected_records() -> None:
     assert record["code_commit"] == RUN_COMMIT
 
 
-@pytest.mark.parametrize("page", [README, VALIDATION])
-def test_the_pages_state_the_judgement(page: Path, judgement: dict[str, Any]) -> None:
+def _passage(page: Path, start: str, end: str | None = None) -> str:
+    """The text of ``page`` from ``start``, which occurs once, up to the next
+    ``end`` (to the end of the page without one)."""
     text = page.read_text()
-    for row in _rows(judgement):
-        assert row in text
-    assert f'"{judgement["reading"]}"' in text
+    assert text.count(start) == 1, start
+    begin = text.index(start)
+    return text[begin : None if end is None else text.index(end, begin)]
+
+
+def _readme(start: str, end: str) -> str:
+    result = _passage(README, "## Result of the registered run")
+    begin = result.index(start)
+    return result[begin : result.index(end, begin)]
+
+
+def _validation(start: str, end: str) -> str:
+    section = _passage(
+        VALIDATION, "## FLUNG against MDLM on OpenWebText", "## Other recorded runs"
+    )
+    begin = section.index(start)
+    return section[begin : section.index(end, begin)]
+
+
+def _verdict_passages() -> list[str]:
+    return [
+        _readme("**The registered verdicts.**", "**The reference rows"),
+        _validation("**Results.**", "**What this shows.**"),
+    ]
+
+
+def _reference_passages() -> list[str]:
+    return [
+        _readme("**The reference rows", "**Observations outside"),
+        _validation("The 1,000 held-out reference rows", "The judgement is committed"),
+    ]
+
+
+def _outside_passages() -> list[str]:
+    return [
+        _readme("**Observations outside the registered rule.**", "**Limits.**"),
+        _validation("**Outside the registered rule.**", "Not verified for this"),
+    ]
+
+
+def test_the_passages_state_the_verdicts(judgement: dict[str, Any]) -> None:
+    for passage in _verdict_passages():
+        for row in _rows(judgement):
+            assert row in passage
+        assert f'"{judgement["reading"]}"' in passage
+
+
+def test_the_passages_state_the_reference_rows(judgement: dict[str, Any]) -> None:
     reference = judgement["reference"]
-    assert f"{reference['gen_ppl']:.2f}" in text
-    assert f"{reference['entropy']:.3f}" in text
+    for passage in _reference_passages():
+        assert f"{reference['samples']:,}" in passage
+        assert f"{reference['gen_ppl']:.2f}" in passage
+        assert f"{reference['entropy']:.3f}" in passage
+
+
+def test_the_run_passage_states_the_counts_of_the_judgement(
+    judgement: dict[str, Any],
+) -> None:
+    passage = _readme("**The run.**", "**The registered verdicts.**")
+    arms, reference = judgement["arms"], judgement["reference"]
+    assert (
+        f"{arms['flung']['scored_tokens']:,.0f} scored ids over FLUNG's "
+        f"{arms['flung']['samples']:,} samples, "
+        f"{arms['mdlm']['scored_tokens']:,.0f} over MDLM's and "
+        f"{reference['scored_tokens']:,.0f} over the {reference['samples']:,} "
+        "reference rows"
+    ) in passage
+    assert set(judgement["dropped_tokens"].values()) == {0.0}
+    assert "dropped no id in either arm" in passage
 
 
 def test_the_pages_state_the_differences_from_the_reference_rows(
     judgement: dict[str, Any],
 ) -> None:
-    arms, reference = judgement["arms"], judgement["reference"]["entropy"]
-    below = f"{reference - arms['flung']['entropy']:.3f} nats below"
-    above = f"{arms['mdlm']['entropy'] - reference:.3f} above"
-    for page in (README, VALIDATION):
-        text = page.read_text()
-        assert below in text and above in text
-    ratio = (
-        min(arm["gen_ppl"] for arm in arms.values()) / judgement["reference"]["gen_ppl"]
-    )
+    arms, reference = judgement["arms"], judgement["reference"]
+    below = f"{reference['entropy'] - arms['flung']['entropy']:.3f} nats below"
+    above = f"{arms['mdlm']['entropy'] - reference['entropy']:.3f} above"
+    for passage in _outside_passages():
+        assert below in passage and above in passage
+    ratio = min(arm["gen_ppl"] for arm in arms.values()) / reference["gen_ppl"]
     assert ratio > 10
-    assert "more than ten times the reference rows'" in README.read_text()
+    assert "more than ten times the reference rows'" in _outside_passages()[0]
 
 
 def test_the_release_note_states_the_judgement(judgement: dict[str, Any]) -> None:
@@ -254,6 +317,19 @@ def test_each_arm_was_trained_from_the_rows_under_the_registration(
         lines = (outputs / arm / "log.jsonl").read_text().splitlines()
         log = [json.loads(line) for line in lines]
         assert [line["step"] for line in log] == list(range(100, 17001, 100))
+
+
+@pytest.mark.experiment_records
+def test_the_rows_made_again_from_a_clean_tree_are_the_runs() -> None:
+    run_record = _json(_stored() / "outputs" / "data" / "data.json")
+    again = _json(_stored() / "recheck" / "data" / "data.json")
+    assert {key: value for key, value in again.items() if key != "code"} == {
+        key: value for key, value in run_record.items() if key != "code"
+    }
+    assert again["code"] == {"commit": RUN_COMMIT, "clean": True}
+    passage = _readme("**The run.**", "**The registered verdicts.**")
+    assert f"the same {again['train_rows']:,} training rows" in passage
+    assert f"{again['held_out_rows']:,} held-out rows" in passage
 
 
 @pytest.mark.experiment_records

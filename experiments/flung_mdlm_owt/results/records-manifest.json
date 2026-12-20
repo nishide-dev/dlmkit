@@ -1,6 +1,6 @@
 {
  "code_commit": "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3",
- "description": "The records of the registered run, written under outputs/flung_mdlm_owt/ and never committed to this repository: each file's path relative to this comparison's directory as the maintainers' records keep it (outputs/ for what the commands wrote under outputs/flung_mdlm_owt/, outputs/logs/ for the commands' standard output, unregistered/ for the unregistered look at the samples and its script), its SHA-256 and its size in bytes. code_commit is the commit whose tree trained, sampled, scored and judged; the rows were written at an earlier commit (data.json records it). The training rows, the weights, the checkpoints and the standard output of the FLUNG training are not kept with these records. The files are kept in the maintainers' records outside the repository.",
+ "description": "The records of the registered run, written under outputs/flung_mdlm_owt/ and never committed to this repository: each file's path relative to this comparison's directory as the maintainers' records keep it (outputs/ for what the commands wrote under outputs/flung_mdlm_owt/, outputs/logs/ for the commands' standard output, recheck/ for the rows record of the same data command run again at code_commit from a clean tree, unregistered/ for the unregistered look at the samples and its script), its SHA-256 and its size in bytes. code_commit is the commit whose tree trained, sampled, scored and judged; the rows were written at an earlier commit (data.json records it). The training rows, the weights, the checkpoints and the standard output of the FLUNG training are not kept with these records. The files are kept in the maintainers' records outside the repository.",
  "files": [
   {
    "path": "outputs/data/data.json",
@@ -581,6 +581,11 @@
    "path": "outputs/reference/scores/chunk-9.json",
    "sha256": "296e89f8d4ad9b6f6323d76deeb329541858d907a8465e40ed1e612f23b44e4b",
    "size": 3155
+  },
+  {
+   "path": "recheck/data/data.json",
+   "sha256": "18d25d1855200f594823585dbd81c27cc84cfbe572530bea3dd72165b5c22e02",
+   "size": 1309
   },
   {
    "path": "unregistered/sample_look.json",
