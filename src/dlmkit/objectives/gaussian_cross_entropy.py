@@ -22,28 +22,56 @@ class GaussianCrossEntropyObjective(Objective):
     For each sequence, draws ``t`` from ``time_sampler``, embeds the tokens
     with ``model.representation`` (``x_0 = encode(input_ids)``), corrupts them
     with the model's process and reads the log-probabilities of the clean
-    tokens from ``model.predict``. The loss is FLUNG's equation (6),
+    tokens from ``model.predict``. The loss is
 
     ``loss = (1/N) sum_{valid b,l} -log p(w_{b,l} | x_t, t)``,
 
-    averaged over the ``N`` valid tokens, with no weight on the time. ``x_t``
-    is built from the embeddings without detaching them, so the loss reaches
-    the embedding table through the network's input.
+    the mean over the ``N`` valid tokens of the batch, with no weight on the
+    time. FLUNG's equation (6) is the expectation of the sum over a
+    sequence's positions; the mean over valid tokens is DLMKit's reduction
+    (that of its other objectives). For sequences of one length it is
+    equation (6) divided by that length; with padding it weights each
+    sequence by its number of valid tokens. ``x_t`` is built from the
+    embeddings without detaching them, so the loss reaches the embedding
+    table through the network's input.
 
-    Self-conditioning: each row is chosen with probability
-    ``self_condition_probability`` (0.5, FLUNG's setting). For the chosen
-    rows a first pass without gradient and without a self-conditioning input
-    gives the clean-state estimate ``x0_hat = sum_v p(v | x_t) e(v)`` (FLUNG
-    eq. 7, :func:`~dlmkit.functional.gaussian.expected_embedding` on the
-    representation's embeddings, read with ``encode`` on every token id); the
-    training pass reads it as ``self_condition``, detached. With one batch the
-    input is one tensor: the rows not chosen carry zeros, which the network
-    reads as a missing input only because it reads zeros for one (as DDiT and
-    Transformer with ``self_condition=True`` do). The estimate uses the
-    probabilities as predicted, without a temperature or a truncation (the
-    publisher's code is for inference only, so this is DLMKit's choice). With
-    a probability of 0 there is no first pass and the network gets no
-    ``self_condition``; any network that returns logits will do.
+    Self-conditioning. From the paper: training with self-conditioning with
+    probability 0.5 (FLUNG section 4, after Chen et al., 2023) and the
+    clean-state estimate ``x0_hat = sum_v p(v | x_t) e(v)`` (equation (7)).
+    DLMKit's choices, where the paper does not say: the choice is made per
+    row, with probability ``self_condition_probability``; the
+    self-conditioning input is that estimate, from a first pass without
+    gradient and without a self-conditioning input, computed from the
+    probabilities as predicted (no temperature or truncation; the publisher's
+    code is for inference only); and the training pass reads it detached.
+    The estimate is :func:`~dlmkit.functional.gaussian.expected_embedding`
+    on the representation's embeddings, read with ``encode`` on every token
+    id.
+
+    What the network must do with ``self_condition``, beyond declaring the
+    capability (not checked): read it as an estimate of the clean state in
+    the embedding space, with the state's shape, and treat an all-zero value
+    as no estimate. One batch has one input tensor, so the rows not chosen
+    carry zeros. DDiT and Transformer with ``self_condition=True`` do this
+    (their projection reads zeros for a missing input); for a network with
+    other semantics, the result is the user's responsibility. The first pass
+    runs on the chosen rows only, as ``ELFObjective``'s passes do, which
+    assumes that the network computes each row independently of the others
+    (no batch-dependent layers). With a probability of 0 there is no first
+    pass and the network gets no ``self_condition``; any network that
+    returns logits will do. ``self_condition_probability`` sets
+    ``requires_network`` at construction, as ``GaussianX0Objective``'s
+    ``weighting`` sets ``requires``; change it by building a new objective
+    (``model.swap``), so that the model checks the new requirement.
+
+    Cost of self-conditioning: whenever a row is chosen, each step encodes
+    the whole table (``V x D``) and forms probabilities of the chosen rows
+    (``rows x L x V``). At FLUNG's ``V = 151,936`` and ``D = 768``, the table
+    is ``151,936 * 768 * 4`` bytes, about 445 MiB in float32, and the
+    probabilities take ``151,936 * 4`` bytes, about 0.58 MiB, per position.
+    Reading the table with ``encode`` assumes that the representation embeds
+    a token independently of its position and neighbours, as
+    ``EmbeddingRepresentation`` does.
 
     The draws, in this order, from ``generator``: the times, the noise, then
     (with a positive probability) the rows to self-condition. The metrics are

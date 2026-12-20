@@ -11,7 +11,8 @@ with ``N`` the number of valid tokens, here below ``1e-5``), and the
 comparisons use ``rtol=1e-5``.
 """
 
-from typing import Any
+import math
+from typing import Any, cast
 
 import pytest
 import torch
@@ -26,7 +27,7 @@ from dlmkit.models import (
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
 )
-from dlmkit.objectives import GaussianCrossEntropyObjective
+from dlmkit.objectives import DenoisingModel, GaussianCrossEntropyObjective
 from dlmkit.parameterizations import (
     SoftmaxParameterization,
     X0Parameterization,
@@ -38,7 +39,8 @@ from dlmkit.schedules import (
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
-from dlmkit.types import DiffusionState
+from dlmkit.schedules.time_samplers import TimeSampler
+from dlmkit.types import CorruptionOutput, DiffusionState, Prediction
 
 VOCAB, DIM = 12, 4
 B, L = 4, 5
@@ -185,9 +187,22 @@ def test_without_self_conditioning_the_network_gets_no_input() -> None:
 def test_a_batch_with_no_row_chosen_equals_the_call_without_the_input() -> None:
     # With p > 0 every row that is not chosen carries zeros, which the
     # network reads as a missing input (its projection reads zeros for one).
-    # A probability small enough that the seeded draw chooses no row.
-    tiny = GaussianCrossEntropyObjective(self_condition_probability=1e-9)
-    model = _model(tiny)
+    # The row draw comes after the times and the noise; repeat them to read
+    # it, and take a positive probability below every row's draw.
+    model = _model(GaussianCrossEntropyObjective(self_condition_probability=0.0))
+    ids, mask = _batch()
+    generator = torch.Generator().manual_seed(2)
+    representation = _representation(model)
+    t = UniformTimeSampler().sample(B, device=ids.device, generator=generator)
+    model.process.corrupt(
+        representation.encode(ids), t, attention_mask=mask, generator=generator
+    )
+    draws = torch.rand(B, generator=generator)
+    probability = float(draws.min()) / 2
+    assert probability > 0, f"a row drew 0, so no positive p leaves it out: {draws}"
+    model.swap(
+        objective=GaussianCrossEntropyObjective(self_condition_probability=probability)
+    )
     received: list[Tensor | None] = []
 
     def record(module: Any, args: Any, kwargs: dict[str, Any]) -> None:
@@ -353,3 +368,125 @@ def test_a_batch_without_a_valid_token_is_refused() -> None:
     ids, _ = _batch()
     with pytest.raises(ValueError, match="no valid token"):
         _objective(model)(model, ids, torch.zeros(B, L, dtype=torch.bool))
+
+
+# --- An independent check on literal numbers --------------------------------
+
+
+TABLE = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]  # V = 3 rows of width 2
+TO_LOGITS = [[2.0, 0.0], [0.0, 1.0], [-1.0, 1.0]]  # logits = TO_LOGITS x
+FROM_CONDITION = [[1.0, 1.0], [0.0, -1.0], [0.5, 0.0]]  # + FROM_CONDITION c
+IDS = [[0, 2], [1, 0]]
+VALID = [[True, True], [True, False]]  # rows of different lengths
+TIMES = [0.5, 0.25]
+NOISE = [[[0.2, -0.4], [0.0, 0.6]], [[-0.2, 0.2], [0.4, 0.4]]]
+SCHEDULES = {
+    "linear": (lambda t: 1 - t, lambda t: t),
+    "cosine": (
+        lambda t: math.cos(math.pi * t / 2),
+        lambda t: math.sin(math.pi * t / 2),
+    ),
+}
+
+
+class _FixedTimes(TimeSampler):
+    def sample(self, batch_size, *, device, generator=None):
+        return torch.tensor(TIMES, dtype=torch.float64)
+
+
+class _LiteralModel:
+    """A stand-in with literal weights: the table, a linear map to logits and
+    a fixed corruption ``alpha(t) x0 + sigma(t) noise``."""
+
+    def __init__(self, schedule: str) -> None:
+        alpha, sigma = SCHEDULES[schedule]
+        table = torch.tensor(TABLE, dtype=torch.float64)
+        noise = torch.tensor(NOISE, dtype=torch.float64)
+        self.received: list[Tensor | None] = []
+
+        class Representation:
+            def encode(self, ids: Tensor) -> Tensor:
+                return table[ids]
+
+        class Process:
+            def corrupt(self, x0, t, *, attention_mask=None, generator=None):
+                a = torch.tensor([alpha(float(v)) for v in t], dtype=torch.float64)
+                s = torch.tensor([sigma(float(v)) for v in t], dtype=torch.float64)
+                x = a[:, None, None] * x0 + s[:, None, None] * noise
+                return CorruptionOutput(
+                    state=DiffusionState(x=x, t=t, attention_mask=attention_mask),
+                    noise=noise,
+                )
+
+        self.representation = Representation()
+        self.process = Process()
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        self.received.append(state.self_condition)
+        logits = state.x @ torch.tensor(TO_LOGITS, dtype=torch.float64).T
+        if state.self_condition is not None:
+            condition = torch.tensor(FROM_CONDITION, dtype=torch.float64)
+            logits = logits + state.self_condition @ condition.T
+        return Prediction(log_probs=torch.log_softmax(logits, dim=-1))
+
+
+def _matvec(matrix: list[list[float]], vector: list[float]) -> list[float]:
+    return [sum(m * v for m, v in zip(row, vector, strict=True)) for row in matrix]
+
+
+def _softmax(logits: list[float]) -> list[float]:
+    top = max(logits)
+    exps = [math.exp(v - top) for v in logits]
+    return [e / sum(exps) for e in exps]
+
+
+def _literal_loss(schedule: str, self_condition: bool) -> float:
+    alpha, sigma = SCHEDULES[schedule]
+    total, count = 0.0, 0
+    for b in range(2):
+        a, s = alpha(TIMES[b]), sigma(TIMES[b])
+        for position in range(2):
+            if not VALID[b][position]:
+                continue
+            x = [
+                a * e + s * n
+                for e, n in zip(
+                    TABLE[IDS[b][position]], NOISE[b][position], strict=True
+                )
+            ]
+            logits = _matvec(TO_LOGITS, x)
+            if self_condition:
+                probs = _softmax(logits)
+                estimate = [
+                    sum(p * row[d] for p, row in zip(probs, TABLE, strict=True))
+                    for d in range(2)
+                ]
+                logits = [
+                    v + c
+                    for v, c in zip(
+                        logits, _matvec(FROM_CONDITION, estimate), strict=True
+                    )
+                ]
+            total -= math.log(_softmax(logits)[IDS[b][position]])
+            count += 1
+    return total / count
+
+
+@pytest.mark.parametrize("schedule", list(SCHEDULES))
+@pytest.mark.parametrize("probability", [0.0, 1.0])
+def test_the_loss_on_literal_numbers(schedule: str, probability: float) -> None:
+    model = _LiteralModel(schedule)
+    objective = GaussianCrossEntropyObjective(probability, _FixedTimes())
+    out = objective(
+        cast(DenoisingModel, model),
+        torch.tensor(IDS),
+        torch.tensor(VALID),
+        generator=torch.Generator().manual_seed(0),
+    )
+    expected = _literal_loss(schedule, self_condition=probability > 0)
+    assert abs(float(out.loss) - expected) <= 1e-12
+    if probability > 0:
+        # The first pass had no input; the second read the estimate.
+        assert len(model.received) == 2 and model.received[0] is None
+    else:
+        assert model.received == [None]

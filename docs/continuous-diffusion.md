@@ -168,38 +168,48 @@ The velocity weight on the linear schedule does not depend on `c`. It grows like
 
 ### 5.3 FLUNG's cross-entropy (`GaussianCrossEntropyObjective`)
 
-FLUNG trains the network that reads continuous states and returns logits with the cross-entropy of the clean tokens at every time (FLUNG equation (6)):
+FLUNG trains the network that reads continuous states and returns logits with the cross-entropy of the clean tokens at every time: its equation (6) is the expectation, over the data, the time and the noise, of `−Σ_l log p(w_l | x_t, t)`, the sum over a sequence's positions. `GaussianCrossEntropyObjective(self_condition_probability=0.5, time_sampler=None)`, registered as `gaussian_cross_entropy`, computes
 
 ```text
 loss = (1/N) Σ_{valid b,l} −log p(w_{b,l} | x_t, t)
 ```
 
-`GaussianCrossEntropyObjective(self_condition_probability=0.5, time_sampler=None)`, registered as `gaussian_cross_entropy`, computes it.
+the mean over the `N` valid tokens of the batch. This reduction is DLMKit's, that of its other objectives. For sequences of one length it is equation (6) divided by that length; with padding it weights each sequence by its number of valid tokens.
 
 - Per sequence, it draws `t` from its time sampler (default `UniformTimeSampler()`; FLUNG's is `LogitNormalMixtureTimeSampler`, section 6.5).
 - It embeds the tokens (`x_0 = representation.encode(input_ids)`), corrupts them with the process, and reads `log_probs` from `model.predict`, so the parameterization is `SoftmaxParameterization`.
-- The loss is averaged over the `N` valid tokens. The paper puts no weight on the time, and neither does the objective.
+- The paper puts no weight on the time, and neither does the objective.
 - `x_t` is built from the embeddings without detaching them, so the loss reaches the embedding table through the network's input.
 - The objective does not read the schedule. FLUNG's path is `LinearGaussianSchedule()`, where the straight-path velocity of section 6.4 holds; the cross-entropy is defined on any Gaussian path, so any process with a Gaussian schedule is accepted.
 - A target mask is refused.
 
-**Self-conditioning** (FLUNG section 4: with probability `p = 0.5` in training).
+**Self-conditioning.** From the paper: training with self-conditioning with probability `p = 0.5` (FLUNG section 4, after Chen et al., 2023), and the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (equation (7)). DLMKit's choices, where the paper does not say:
 
-- Each row is chosen with probability `self_condition_probability`.
-- For the chosen rows, a first pass gives `x̂_0 = Σ_v p(v | x_t) e(v)` (equation (7), `expected_embedding` on the embeddings in use, which the objective reads with `encode` on every token id). That pass runs without gradient and without a self-conditioning input.
-- The training pass then reads `x̂_0` as `self_condition`, detached.
-- One batch has one `self_condition` tensor. The rows not chosen carry zeros, which the network reads as a missing input only because its projection reads zeros for one (DDiT and Transformer with `self_condition=True`, [Model structure](concepts/model.md#calling-a-network)).
-- The estimate uses the predicted probabilities without a temperature or a truncation. The publisher's code is for inference only, so this is DLMKit's choice.
-- A positive probability requires a network that declares `"self_condition"`, which the model checks at assembly. With probability 0 there is no first pass, and the network gets no `self_condition`.
-- The draws come from the generator in this order: the times, the noise, then the rows.
-- The metrics are `cross_entropy` (the loss) and `self_conditioned_rows` (the share of rows chosen).
+- the choice is made per row, with probability `self_condition_probability`;
+- the self-conditioning input is the estimate `x̂_0` of a first pass on the chosen rows, without gradient and without a self-conditioning input (`expected_embedding` on the embeddings in use, which the objective reads with `encode` on every token id);
+- the estimate uses the predicted probabilities without a temperature or a truncation (the publisher's code is for inference only);
+- the training pass reads it detached.
 
-`tests/objectives/test_gaussian_cross_entropy.py` checks the following on a DDiT that reads states and returns logits, with random weights in float64. Its log-probabilities are float32, hence `rtol = 1e-5`.
+What the objective needs from the network, beyond the capability `"self_condition"` (the model checks the name at assembly; the rest is not checked):
 
-- The loss against a computation by hand that repeats the draws, with `p` 0, 0.5 and 1.
-- That a batch with no row chosen gives the loss of `p = 0` exactly.
-- That the estimate the network receives is the detached expected embedding of the first pass.
-- That the table's gradient equals that of the loss with a constant estimate, and differs from the one whose estimate carries gradient.
+- it reads `self_condition` as an estimate of the clean state in the embedding space, with the state's shape;
+- it treats an all-zero value as no estimate. One batch has one `self_condition` tensor, and the rows not chosen carry zeros. DDiT and Transformer with `self_condition=True` do this, since their projection reads zeros for a missing input ([Model structure](concepts/model.md#calling-a-network)). For a network with other semantics, the result is the user's responsibility;
+- it computes each row independently of the others (no batch-dependent layers), since the first pass runs on the chosen rows only, as `ELFObjective`'s passes do.
+
+With probability 0 there is no first pass, the network gets no `self_condition`, and any network that returns logits will do. `self_condition_probability` sets the requirement at construction (as `GaussianX0Objective`'s `weighting` sets its own); to change it, build a new objective with `model.swap`, which checks the new requirement.
+
+**Cost.** Whenever a row is chosen, each step encodes the whole table (`V × D`) and forms the probabilities of the chosen rows (`rows × L × V`). At FLUNG's `V = 151,936` and `D = 768`, the table takes `151,936 × 768 × 4` bytes, about 445 MiB in float32, and the probabilities take `151,936 × 4` bytes, about 0.58 MiB, per position. Reading the table with `encode` assumes that the representation embeds a token independently of its position and neighbours, as `EmbeddingRepresentation` does.
+
+The draws come from the generator in this order: the times, the noise, then the rows. The metrics are `cross_entropy` (the loss) and `self_conditioned_rows` (the share of rows chosen).
+
+`tests/objectives/test_gaussian_cross_entropy.py` checks the objective in two ways.
+
+- On a stand-in with literal numbers (an embedding table, a linear map to logits, a validity mask with rows of different lengths, fixed times and noise, on the linear and the cosine schedule), it compares the loss with one computed from those numbers by hand (the softmax, the expected embedding and the token mean), with and without self-conditioning, within `1e-12` in float64.
+- On a DDiT that reads states and returns logits, with random weights in float64 and float32 log-probabilities (hence `rtol = 1e-5`), it checks:
+  - the loss against a computation that repeats the draws, with `p` 0, 0.5 and 1;
+  - that a batch in which no row is chosen gives the loss of `p = 0` exactly;
+  - that the estimate the network receives is the detached expected embedding of the first pass;
+  - that the table's gradient equals that of the loss with a constant estimate, and differs from the one whose estimate carries gradient.
 
 ## 6. Embedding and rounding
 
@@ -381,10 +391,10 @@ Stated so that the components above are not read as more than they are:
 
 - Diffusion-LM's `sqrt` schedule, its clamping trick, its `σ_0` step from words to `x_0`, and its prior and `t = 1` terms (section 6.3).
 - Learned or variational schedules (VDM sections 3.2, 5), and any continuous-time likelihood bound for continuous models (VDM equations (11), (15)); see [Likelihood bound](concepts/evaluation/likelihood-bound.md#what-is-not-bounded).
-- Self-conditioning outside ELF in training and sampling (the state field `self_condition` and the network capability of that name carry it for any network that declares it, and DDiT and Transformer read it when configured with `self_condition=True`, and `GaussianCrossEntropyObjective` uses them in training (section 5.3), but no other built-in sampler uses them); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
+- Self-conditioning in sampling outside ELF (DDiT and Transformer read the state field `self_condition` when configured with `self_condition=True`, and `GaussianCrossEntropyObjective` trains with it, section 5.3, but no built-in sampler other than ELF's uses it); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
 - `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
-- A context kept clean in the continuous space (both objectives refuse a target mask).
+- A context kept clean in the continuous space (`GaussianX0Objective`, `ELFObjective` and `GaussianCrossEntropyObjective` refuse a target mask).
 - Of FLUNG: its samplers. The fixed row norm, the two functions of section 6.4, its training objective with self-conditioning (section 5.3), its time distribution (section 6.5) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist.
 
 ## 10. Results of checking against the code
