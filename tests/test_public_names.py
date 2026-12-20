@@ -175,6 +175,7 @@ PUBLIC = {
         "DenoisingModel",
         "ELFObjective",
         "ELFState",
+        "GaussianCrossEntropyObjective",
         "GaussianX0Objective",
         "MDLMObjective",
         "Objective",

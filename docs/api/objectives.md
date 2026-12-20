@@ -18,4 +18,6 @@
 
 ::: dlmkit.objectives.BlockDiffusionObjective
 
+::: dlmkit.objectives.GaussianCrossEntropyObjective
+
 ::: dlmkit.objectives.two_stream_state

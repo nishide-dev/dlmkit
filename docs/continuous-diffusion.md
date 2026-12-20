@@ -166,6 +166,41 @@ The velocity weight on the linear schedule does not depend on `c`. It grows like
 
 **Neither weighting is a likelihood bound.** VDM's continuous-time diffusion loss is `−½ E ∫_0^1 SNR'(t) ‖x_0 − x̂_0‖² dt` (equation (15)), a weight `−½ SNR'(t)` on the summed squared error, and the bound adds a prior and a reconstruction term (equation (11)). The weights of `GaussianX0Objective` (`1`, or `(D/σ)²`, on the mean over `D`) differ from `−½ SNR'(t)` on both schedules (compare the columns above), the time is drawn from `[10⁻³, 1]`, and there is no reconstruction term (derived). DLMKit provides no likelihood bound for continuous models ([Likelihood bound](concepts/evaluation/likelihood-bound.md#what-is-not-bounded)).
 
+### 5.3 FLUNG's cross-entropy (`GaussianCrossEntropyObjective`)
+
+FLUNG trains the network that reads continuous states and returns logits with the cross-entropy of the clean tokens at every time (FLUNG equation (6)):
+
+```text
+loss = (1/N) Σ_{valid b,l} −log p(w_{b,l} | x_t, t)
+```
+
+`GaussianCrossEntropyObjective(self_condition_probability=0.5, time_sampler=None)`, registered as `gaussian_cross_entropy`, computes it.
+
+- Per sequence, it draws `t` from its time sampler (default `UniformTimeSampler()`; FLUNG's is `LogitNormalMixtureTimeSampler`, section 6.5).
+- It embeds the tokens (`x_0 = representation.encode(input_ids)`), corrupts them with the process, and reads `log_probs` from `model.predict`, so the parameterization is `SoftmaxParameterization`.
+- The loss is averaged over the `N` valid tokens. The paper puts no weight on the time, and neither does the objective.
+- `x_t` is built from the embeddings without detaching them, so the loss reaches the embedding table through the network's input.
+- The objective does not read the schedule. FLUNG's path is `LinearGaussianSchedule()`, where the straight-path velocity of section 6.4 holds; the cross-entropy is defined on any Gaussian path, so any process with a Gaussian schedule is accepted.
+- A target mask is refused.
+
+**Self-conditioning** (FLUNG section 4: with probability `p = 0.5` in training).
+
+- Each row is chosen with probability `self_condition_probability`.
+- For the chosen rows, a first pass gives `x̂_0 = Σ_v p(v | x_t) e(v)` (equation (7), `expected_embedding` on the embeddings in use, which the objective reads with `encode` on every token id). That pass runs without gradient and without a self-conditioning input.
+- The training pass then reads `x̂_0` as `self_condition`, detached.
+- One batch has one `self_condition` tensor. The rows not chosen carry zeros, which the network reads as a missing input only because its projection reads zeros for one (DDiT and Transformer with `self_condition=True`, [Model structure](concepts/model.md#calling-a-network)).
+- The estimate uses the predicted probabilities without a temperature or a truncation. The publisher's code is for inference only, so this is DLMKit's choice.
+- A positive probability requires a network that declares `"self_condition"`, which the model checks at assembly. With probability 0 there is no first pass, and the network gets no `self_condition`.
+- The draws come from the generator in this order: the times, the noise, then the rows.
+- The metrics are `cross_entropy` (the loss) and `self_conditioned_rows` (the share of rows chosen).
+
+`tests/objectives/test_gaussian_cross_entropy.py` checks the following on a DDiT that reads states and returns logits, with random weights in float64. Its log-probabilities are float32, hence `rtol = 1e-5`.
+
+- The loss against a computation by hand that repeats the draws, with `p` 0, 0.5 and 1.
+- That a batch with no row chosen gives the loss of `p = 0` exactly.
+- That the estimate the network receives is the detached expected embedding of the first pass.
+- That the table's gradient equals that of the loss with a constant estimate, and differs from the one whose estimate carries gradient.
+
 ## 6. Embedding and rounding
 
 ### 6.1 How tokens enter and leave the continuous space
@@ -221,7 +256,7 @@ The proposition is a leading-order statement in `V`. For rows drawn uniformly on
 - at that size, the probability exceeds 0.99 two units of log-SNR above the boundary's (cleaner) and is below 0.1 two units below it (noisier);
 - at `V = 151,936`, `D = 768`, it exceeds 0.99 one unit above the boundary's and is below 0.1 one unit below it.
 
-**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, only the representation, these two functions and that network are implemented so far (section 9).
+**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, the representation, these two functions, that network, its objective (section 5.3) and its time distribution (section 6.5) are implemented; its samplers are not (section 9).
 
 ### 6.5 FLUNG's time distribution
 
@@ -346,11 +381,11 @@ Stated so that the components above are not read as more than they are:
 
 - Diffusion-LM's `sqrt` schedule, its clamping trick, its `σ_0` step from words to `x_0`, and its prior and `t = 1` terms (section 6.3).
 - Learned or variational schedules (VDM sections 3.2, 5), and any continuous-time likelihood bound for continuous models (VDM equations (11), (15)); see [Likelihood bound](concepts/evaluation/likelihood-bound.md#what-is-not-bounded).
-- Self-conditioning outside ELF in training and sampling (the state field `self_condition` and the network capability of that name carry it for any network that declares it, and DDiT and Transformer read it when configured with `self_condition=True`, but no other built-in objective or sampler uses them); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
+- Self-conditioning outside ELF in training and sampling (the state field `self_condition` and the network capability of that name carry it for any network that declares it, and DDiT and Transformer read it when configured with `self_condition=True`, and `GaussianCrossEntropyObjective` uses them in training (section 5.3), but no other built-in sampler uses them); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
 - `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
 - A context kept clean in the continuous space (both objectives refuse a target mask).
-- Of FLUNG: the training objective (a cross-entropy at every time), its self-conditioning in training and its samplers. The fixed row norm, the two functions of section 6.4, its time distribution (section 6.5) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist.
+- Of FLUNG: its samplers. The fixed row norm, the two functions of section 6.4, its training objective with self-conditioning (section 5.3), its time distribution (section 6.5) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist.
 
 ## 10. Results of checking against the code
 

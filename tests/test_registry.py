@@ -28,6 +28,7 @@ from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,
     ELFState,
+    GaussianCrossEntropyObjective,
     GaussianX0Objective,
     MDLMObjective,
     Objective,
@@ -149,6 +150,9 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
             LogitNormalTimeSampler(), score_from="log_score"
         ),
         (Objective, "gaussian_x0"): GaussianX0Objective(0.5, weighting="velocity"),
+        (Objective, "gaussian_cross_entropy"): GaussianCrossEntropyObjective(
+            0.75, UniformTimeSampler(eps=0.01, low_discrepancy=False)
+        ),
         (Objective, "block_diffusion"): BlockDiffusionObjective(
             8, ClippedUniformTimeSampler(0.45, 0.95), resample=True
         ),
@@ -333,6 +337,18 @@ class _ELFStandIn(nn.Module):
         return self.scale * (state.x + state.self_condition)
 
 
+class _LogitsFromStates(nn.Module):
+    """Logits from ``x`` plus the self-conditioning input, if any."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.out = nn.Linear(DIM, VOCAB)
+
+    def forward(self, state: DiffusionState) -> Tensor:
+        x = state.x if state.self_condition is None else state.x + state.self_condition
+        return self.out(x)
+
+
 class _ELFRepresentation(nn.Module):
     def __init__(self) -> None:
         super().__init__()
@@ -387,6 +403,11 @@ def _objective_values(objective: Objective) -> list[Tensor]:
             if objective.requires_prediction == ("log_score",)
             else SoftmaxParameterization()
         )
+    elif isinstance(objective, GaussianCrossEntropyObjective):
+        process = GaussianDiffusion(LinearGaussianSchedule())
+        denoiser = _LogitsFromStates()
+        parameterization = SoftmaxParameterization()
+        representation = EmbeddingRepresentation(VOCAB, DIM)
     elif isinstance(objective, GaussianX0Objective):
         process = GaussianDiffusion(LinearGaussianSchedule())
         denoiser = EmbeddingDenoiser(backbone, DIM)
