@@ -4,28 +4,29 @@
 backbone networks: an input projection of the continuous state, the backbone,
 and a projection to logits over ``vocab_size`` tokens (a head of its own,
 zero at initialisation like the head of a network that reads tokens). The
-model assembled with such a network and a representation checks that both
-have the same vocabulary.
+assembly checks that such a network and the representation have the same
+vocabulary.
 """
 
 import json
 
 import pytest
 import torch
-from transformers import PreTrainedConfig
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
+    EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.objectives import GaussianX0Objective
-from dlmkit.parameterizations import X0Parameterization
+from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
+    check_assembly,
+)
+from dlmkit.objectives import Objective
+from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.schedules import LinearGaussianSchedule
 
@@ -95,7 +96,7 @@ def test_the_two_existing_combinations_are_unchanged(name: str) -> None:
     assert states.config.vocab_size is None
     assert states.reads_tokens is False
     assert not hasattr(states, "vocab_size")
-    x = torch.randn(1, 3, DIM)
+    x = torch.randn(1, 3, DIM, generator=torch.Generator().manual_seed(0))
     with torch.no_grad():
         assert states(latents=x, timestep=torch.full((1,), 0.5)).logits.shape == (
             1,
@@ -104,23 +105,108 @@ def test_the_two_existing_combinations_are_unchanged(name: str) -> None:
         )
 
 
+# The three ways a configuration could be built before ``output`` existed, as
+# the dictionaries saved then (no ``output`` key), with the layers around the
+# backbone each must give. The continuous configuration that was given a
+# vocabulary as well stored ``vocab_size`` as null.
+LEGACY = {
+    "tokens": (
+        {"vocab_size": VOCAB, "embedding_dim": None},
+        "logits",
+        {"embedding", "head"},
+    ),
+    "states": (
+        {"vocab_size": None, "embedding_dim": DIM},
+        "state",
+        {"in_proj", "out_proj"},
+    ),
+    "states given a vocabulary": (
+        {"vocab_size": None, "embedding_dim": DIM},
+        "state",
+        {"in_proj", "out_proj"},
+    ),
+}
+LEGACY_EXTRA = {
+    "ddit": {"model_type": "dlmkit_ddit", "cond_dim": 8, "dropout": 0.0},
+    "transformer": {"model_type": "dlmkit_transformer", "dropout": 0.0},
+}
+
+
+def _ends(network: torch.nn.Module) -> set[str]:
+    return {key.split(".")[0] for key in network.state_dict()} - {"backbone"}
+
+
 @pytest.mark.parametrize("name", list(CONFIGS))
-def test_a_saved_configuration_without_the_field_loads_unchanged(
-    name: str, tmp_path
+@pytest.mark.parametrize("case", list(LEGACY))
+def test_a_configuration_saved_before_the_field_loads_unchanged(
+    name: str, case: str, tmp_path
 ) -> None:
-    for options in ({"embedding_dim": DIM}, {"vocab_size": VOCAB}):
-        network = _network(name, **options)
-        directory = tmp_path / str(len(options)) / next(iter(options))
-        network.save_pretrained(directory)
-        path = directory / "config.json"
-        saved = json.loads(path.read_text())
-        del saved["output"]
-        path.write_text(json.dumps(saved))
-        loaded = type(network).from_pretrained(directory)
-        assert loaded.config.output == network.config.output
-        assert loaded.reads_tokens == network.reads_tokens
-        for key, value in network.state_dict().items():
-            assert torch.equal(loaded.state_dict()[key], value)
+    fields, output, ends = LEGACY[case]
+    saved = {**SIZES, **LEGACY_EXTRA[name], **fields}
+    (tmp_path / "config.json").write_text(json.dumps(saved))
+    config_class = DDiTConfig if name == "ddit" else TransformerConfig
+    config = config_class.from_pretrained(tmp_path)
+    assert config.output == output
+    assert config.vocab_size == fields["vocab_size"]
+    network = (
+        DDiTModel(config)
+        if isinstance(config, DDiTConfig)
+        else TransformerModel(config)
+    )
+    assert _ends(network) == ends
+    # The backbone's parameters do not depend on the ends.
+    reference = _network(name, embedding_dim=DIM)
+    assert {k for k in network.state_dict() if k.startswith("backbone.")} == {
+        k for k in reference.state_dict() if k.startswith("backbone.")
+    }
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+def test_building_without_the_field_gives_the_former_networks(name: str) -> None:
+    # The three construction situations of the former code, in the new code.
+    assert _ends(_network(name, vocab_size=VOCAB)) == {"embedding", "head"}
+    assert _ends(_network(name, embedding_dim=DIM)) == {"in_proj", "out_proj"}
+    both = _network(name, vocab_size=VOCAB, embedding_dim=DIM)
+    assert both.config.vocab_size is None
+    assert _ends(both) == {"in_proj", "out_proj"}
+    assert _ends(
+        _network(name, vocab_size=VOCAB, embedding_dim=DIM, output="logits")
+    ) == {
+        "in_proj",
+        "head",
+    }
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+def test_the_logits_mode_refuses_resizing_replacing_and_tying(name: str) -> None:
+    network = _network(name, vocab_size=VOCAB, embedding_dim=DIM, output="logits")
+    assert network.config.tie_word_embeddings is False
+    with pytest.raises(NotImplementedError):
+        network.resize_token_embeddings(VOCAB + 1)
+    with pytest.raises(NotImplementedError):
+        network.set_output_embeddings(torch.nn.Linear(16, VOCAB))
+    assert network.vocab_size == VOCAB
+    with pytest.raises(ValueError, match="tie_word_embeddings"):
+        CONFIGS[name](
+            vocab_size=VOCAB,
+            embedding_dim=DIM,
+            output="logits",
+            tie_word_embeddings=True,
+        )
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+@pytest.mark.parametrize("time_conditioning", [False, True])
+def test_the_logits_mode_declares_the_capabilities_of_the_state_mode(
+    name: str, time_conditioning: bool
+) -> None:
+    options: dict[str, object] = {"embedding_dim": DIM}
+    if name == "ddit":
+        options["time_conditioning"] = time_conditioning
+    states = _network(name, **options)
+    logits = _network(name, vocab_size=VOCAB, output="logits", **options)
+    assert logits.capabilities == states.capabilities
+    assert logits.reads_time == states.reads_time
 
 
 @pytest.mark.parametrize("name", list(CONFIGS))
@@ -160,17 +246,29 @@ def test_the_configuration_refuses_an_invalid_output(
         make(**options)
 
 
-def _composed(network: PreTrainedConfig, vocab_size: int) -> DiffusionLanguageModel:
-    return DiffusionLanguageModel(
-        DiffusionLanguageModelConfig(
-            network=network,
-            representation=EmbeddingRepresentationConfig(
-                vocab_size=vocab_size, embedding_dim=DIM, row_norm=1.2
-            ),
-            process=GaussianDiffusion(LinearGaussianSchedule()),
-            parameterization=X0Parameterization(),
-            objective=GaussianX0Objective(),
+class _ReadsLogProbs(Objective):
+    """A stand-in objective that reads log-probabilities, for the assembly
+    checks (no built-in objective reads them under Gaussian diffusion yet)."""
+
+    requires_prediction = ("log_probs",)
+
+    def forward(self, model, input_ids, attention_mask=None, **kwargs):
+        raise NotImplementedError
+
+
+def _assemble(network: torch.nn.Module, vocab_size: int) -> None:
+    representation = EmbeddingRepresentation(
+        EmbeddingRepresentationConfig(
+            vocab_size=vocab_size, embedding_dim=DIM, row_norm=1.2
         )
+    )
+    check_assembly(
+        network=network,
+        representation=representation,
+        process=GaussianDiffusion(LinearGaussianSchedule()),
+        parameterization=SoftmaxParameterization(),
+        objective=_ReadsLogProbs(),
+        time_input="t",
     )
 
 
@@ -178,18 +276,12 @@ def _composed(network: PreTrainedConfig, vocab_size: int) -> DiffusionLanguageMo
 def test_assembly_refuses_a_vocabulary_other_than_the_representations(
     name: str,
 ) -> None:
-    make = CONFIGS[name]
-    network = make(vocab_size=VOCAB, embedding_dim=DIM, output="logits")
-    model = _composed(network, VOCAB)
-    assert model.representation is not None
-    assert model.network.vocab_size == model.representation.vocab_size
-    other = make(vocab_size=VOCAB + 1, embedding_dim=DIM, output="logits")
+    network = _network(name, vocab_size=VOCAB, embedding_dim=DIM, output="logits")
+    _assemble(network, VOCAB)
     with pytest.raises(IncompatibleComponentsError, match="vocab_size"):
-        _composed(other, VOCAB)
+        _assemble(network, VOCAB + 1)
 
 
 @pytest.mark.parametrize("name", list(CONFIGS))
 def test_a_network_that_returns_states_has_no_vocabulary_to_compare(name: str) -> None:
-    make = CONFIGS[name]
-    model = _composed(make(embedding_dim=DIM), VOCAB)
-    assert model.network.config.output == "state"
+    _assemble(_network(name, embedding_dim=DIM), VOCAB + 1)
