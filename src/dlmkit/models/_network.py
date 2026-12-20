@@ -4,7 +4,7 @@ checks of their inputs."""
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, ClassVar, NoReturn, TypedDict
+from typing import Any, ClassVar, NoReturn
 
 import torch
 from torch import Tensor, nn
@@ -189,38 +189,6 @@ class SDPAAttention(PreTrainedModel):
         )
 
 
-class SelfConditionInput(TypedDict, total=False):
-    """The keyword arguments of ``run_ends`` that carry self-conditioning."""
-
-    self_condition: Tensor
-
-
-def checked_self_condition(
-    network: nn.Module, self_condition: Tensor | None, state: Tensor
-) -> SelfConditionInput:
-    """``self_condition`` as the keyword arguments of ``run_ends``: empty
-    when it is ``None``.
-
-    Raises:
-        ValueError: If it is given to a network without
-            ``self_condition_proj``, or its shape is not the state's.
-    """
-    if self_condition is None:
-        return SelfConditionInput()
-    name = type(network).__name__
-    if not hasattr(network, "self_condition_proj"):
-        raise ValueError(
-            f"{name} does not read self_condition; build it with "
-            "self_condition=True in its configuration"
-        )
-    if self_condition.shape != state.shape:
-        raise ValueError(
-            f"self_condition must have the shape of the state "
-            f"{list(state.shape)}, got {list(self_condition.shape)}"
-        )
-    return SelfConditionInput(self_condition=self_condition)
-
-
 def check_inputs(
     network: nn.Module,
     input_ids: Tensor | None,
@@ -329,6 +297,37 @@ class BackboneNetwork(DiffusionNetwork):
         """Refused (:func:`refuse_resizing`)."""
         refuse_resizing(self)
 
+    def self_conditioned(self, state: Tensor, self_condition: Tensor | None) -> Tensor:
+        """The state ``run_ends`` reads: ``state`` itself for a network without
+        ``self_condition_proj``, else ``[state, self_condition]`` through it
+        (zeros for a missing ``self_condition``).
+
+        ``forward`` calls it before ``run_ends``, so that the projection is
+        applied whatever ``run_ends`` a subclass defines.
+
+        Raises:
+            ValueError: If ``self_condition`` is given to a network without
+                ``self_condition_proj``, or its shape is not the state's.
+        """
+        name = type(self).__name__
+        if not hasattr(self, "self_condition_proj"):
+            if self_condition is not None:
+                raise ValueError(
+                    f"{name} does not read self_condition; build it with "
+                    "self_condition=True in its configuration"
+                )
+            return state
+        if self_condition is None:
+            self_condition = torch.zeros_like(state)
+        elif self_condition.shape != state.shape:
+            raise ValueError(
+                f"self_condition must have the shape of the state "
+                f"{list(state.shape)}, got {list(self_condition.shape)}"
+            )
+        joined = torch.cat([state, self_condition.to(state.dtype)], dim=-1)
+        projection = self.self_condition_proj
+        return projection(joined.to(input_dtype(projection)))
+
     def run_ends(
         self,
         state: Tensor,
@@ -337,7 +336,6 @@ class BackboneNetwork(DiffusionNetwork):
         position_ids: Tensor | None = None,
         *,
         cache: Cache | None = None,
-        self_condition: Tensor | None = None,
     ) -> Tensor:
         """Embed or project ``state``, run the backbone and project out.
 
@@ -347,22 +345,15 @@ class BackboneNetwork(DiffusionNetwork):
         ids, as before they existed (so a backbone written for that call keeps
         working), and as ``backbone(h, time, mask, position_ids)`` with them.
         With a ``cache`` (a network that declares ``"prefix_cache"``), it is
-        passed on as the keyword ``cache``, after the position ids. A network
-        with ``self_condition_proj`` reads ``[state, self_condition]``
-        through it first (zeros for a missing ``self_condition``).
+        passed on as the keyword ``cache``, after the position ids. The
+        self-conditioning input has already been projected into ``state``
+        (:meth:`self_conditioned`), so an override of this method sees it.
         """
         extra = () if position_ids is None else (position_ids,)
         options = {} if cache is None else {"cache": cache}
         if self.reads_tokens:
             h = self.embedding(state)
             return self.head(self.backbone(h, time, mask, *extra, **options))
-        if hasattr(self, "self_condition_proj"):
-            if self_condition is None:
-                self_condition = torch.zeros_like(state)
-            joined = torch.cat([state, self_condition.to(state.dtype)], dim=-1)
-            state = self.self_condition_proj(
-                joined.to(input_dtype(self.self_condition_proj))
-            )
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
         out = self.head if hasattr(self, "head") else self.out_proj
         return out(self.backbone(h, time, mask, *extra, **options))

@@ -10,10 +10,11 @@ initialisation the network is therefore the network without the flag.
 
 import json
 import math
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
+from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
 from transformers import DynamicCache
 
@@ -302,3 +303,98 @@ def test_the_prefix_self_condition_reaches_later_positions() -> None:
         before = _x0(model, _state(condition))
         after = _x0(model, _state(changed))
     assert (after[:, 8:] - before[:, 8:]).abs().max() > 1e-6
+
+
+# --- A subclass that overrides the three-argument run_ends ------------------
+
+
+class _DDiTWithOldRunEnds(DDiTModel):
+    """A subclass written for the three-argument ``run_ends``."""
+
+    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[incompatible-method-override] - the old signature the test keeps working
+        return super().run_ends(state, time, mask)
+
+
+class _TransformerWithOldRunEnds(TransformerModel):
+    def run_ends(self, state: Tensor, time: Tensor, mask: Tensor | None) -> Tensor:  # ty: ignore[incompatible-method-override] - the old signature the test keeps working
+        return super().run_ends(state, time, mask)
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+def test_a_subclass_overriding_the_old_run_ends_reads_the_condition(name: str) -> None:
+    # The projection is applied before run_ends, so an override of it with
+    # the old signature still gets the self-conditioned state.
+    network = _network(name, embedding_dim=DIM, self_condition=True)
+    with torch.no_grad():
+        network.self_condition_proj.weight[:, DIM:] = _randn(DIM, DIM, seed=3)
+    if isinstance(network, DDiTModel):
+        old: DDiTModel | TransformerModel = _DDiTWithOldRunEnds(network.config)
+    else:
+        old = _TransformerWithOldRunEnds(network.config)
+    old.eval()
+    old.load_state_dict(network.state_dict())
+    assert "self_condition" in old.capabilities
+    latents = _randn(B, L, DIM, seed=1)
+    condition = _randn(B, L, DIM, seed=2)
+    with torch.no_grad():
+        for given in (None, condition):
+            expected = _call(network, latents, self_condition=given)
+            assert torch.equal(_call(old, latents, self_condition=given), expected)
+        assert not torch.equal(
+            _call(old, latents, self_condition=condition), _call(old, latents)
+        )
+
+
+# --- Loading a checkpoint saved without the flag ----------------------------
+
+
+Network = DDiTModel | TransformerModel
+
+
+def _load(
+    network_class: type[Network], path, **options: Any
+) -> tuple[Network, dict[str, list[str]]]:
+    """``from_pretrained`` with ``output_loading_info=True``, whose pair
+    transformers' annotation (the model alone) does not describe."""
+    result = network_class.from_pretrained(path, output_loading_info=True, **options)
+    return cast(tuple[Network, dict[str, list[str]]], result)
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+def test_a_checkpoint_without_the_flag_loads_with_the_identity_projection(
+    name: str, tmp_path
+) -> None:
+    plain = _network(name, embedding_dim=DIM)
+    plain.save_pretrained(tmp_path)
+    loaded, info = _load(type(plain), tmp_path, self_condition=True)
+    assert loaded.config.self_condition is True
+    assert set(info["missing_keys"]) == {
+        "self_condition_proj.weight",
+        "self_condition_proj.bias",
+    }
+    projection = loaded.self_condition_proj
+    identity = torch.cat([torch.eye(DIM), torch.zeros(DIM, DIM)], dim=1)
+    assert torch.equal(projection.weight, identity)
+    assert projection.bias is not None and not projection.bias.any()
+    for key, value in plain.state_dict().items():
+        assert torch.equal(loaded.state_dict()[key], value), key
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+def test_a_checkpoint_with_part_of_the_projection_keeps_that_part(
+    name: str, tmp_path
+) -> None:
+    network = _network(name, embedding_dim=DIM, self_condition=True)
+    weight = _randn(DIM, 2 * DIM, seed=3)
+    with torch.no_grad():
+        network.self_condition_proj.weight.copy_(weight)
+        network.self_condition_proj.bias.fill_(0.5)
+    network.save_pretrained(tmp_path)
+    path = tmp_path / "model.safetensors"
+    tensors = load_file(path)
+    del tensors["self_condition_proj.bias"]
+    save_file(tensors, path, metadata={"format": "pt"})
+    loaded, info = _load(type(network), tmp_path)
+    assert set(info["missing_keys"]) == {"self_condition_proj.bias"}
+    assert torch.equal(loaded.self_condition_proj.weight, weight)
+    assert not loaded.self_condition_proj.bias.any()

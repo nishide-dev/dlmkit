@@ -71,9 +71,7 @@ from dlmkit.models._network import (
     BackboneNetwork,
     NetworkOutput,
     SDPAAttention,
-    SelfConditionInput,
     check_inputs,
-    checked_self_condition,
 )
 from dlmkit.models._prefix_cache import network_prefix_length
 from dlmkit.models.ddit.configuration_ddit import ROTARY_FREQUENCIES, DDiTConfig
@@ -416,7 +414,7 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
                 another shape.
         """
         state = check_inputs(self, input_ids, latents)
-        extra = checked_self_condition(self, self_condition, state)
+        state = self.self_conditioned(state, self_condition)
         if timestep is None:
             if self.config.time_conditioning:
                 raise ValueError("DDiTModel with time conditioning needs timestep")
@@ -429,7 +427,7 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
         if cache is not None:
             return NetworkOutput(
                 logits=self._run_cached(
-                    state, timestep, attention_mask, position_ids, cache, extra
+                    state, timestep, attention_mask, position_ids, cache
                 )
             )
         mask = network_mask(attention_mask, state.shape)
@@ -437,9 +435,9 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
         # The three-argument call of 0.1 without position ids, so that a
         # subclass overriding run_ends(state, time, mask) keeps working.
         if positions is None:
-            logits = self.run_ends(state, timestep, mask, **extra)
+            logits = self.run_ends(state, timestep, mask)
         else:
-            logits = self.run_ends(state, timestep, mask, positions, **extra)
+            logits = self.run_ends(state, timestep, mask, positions)
         return NetworkOutput(logits=logits)
 
     def _run_cached(
@@ -449,7 +447,6 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
         attention_mask: Tensor | None,
         position_ids: Tensor | None,
         cache: Cache,
-        extra: SelfConditionInput,
     ) -> Tensor:
         """The call after the positions ``cache`` holds (see ``forward``)."""
         if self.config.time_conditioning:
@@ -465,4 +462,4 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
         if positions is None:
             positions = torch.arange(past, past + length, device=state.device)
             positions = positions[None].expand(batch, length)
-        return self.run_ends(state, timestep, mask, positions, cache=cache, **extra)
+        return self.run_ends(state, timestep, mask, positions, cache=cache)

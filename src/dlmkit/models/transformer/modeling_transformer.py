@@ -40,7 +40,6 @@ from dlmkit.models._network import (
     NetworkOutput,
     SDPAAttention,
     check_inputs,
-    checked_self_condition,
 )
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 
@@ -265,7 +264,7 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
                 to a network without it or has another shape.
         """
         state = check_inputs(self, input_ids, latents)
-        extra = checked_self_condition(self, self_condition, state)
+        state = self.self_conditioned(state, self_condition)
         if timestep is None:
             raise ValueError("TransformerModel needs timestep")
         if timestep.dim() != 1:
@@ -278,7 +277,7 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
         # The three-argument call of 0.1 without position ids, so that a
         # subclass overriding run_ends(state, time, mask) keeps working.
         if positions is None:
-            logits = self.run_ends(state, timestep, mask, **extra)
+            logits = self.run_ends(state, timestep, mask)
         else:
-            logits = self.run_ends(state, timestep, mask, positions, **extra)
+            logits = self.run_ends(state, timestep, mask, positions)
         return NetworkOutput(logits=logits)
