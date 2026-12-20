@@ -9,7 +9,7 @@ and [models](../models/index.md) pages describe every public name and how the pa
   models by name.
 - [Samplers](samplers.md): the sampler base class and its call, the output,
   the default sampler of a model, two masked samplers, the sampler that
-  follows Nemotron-Labs-Diffusion's generation routine (unreleased), and the
+  follows Nemotron-Labs-Diffusion's generation routine (since 0.3.0), and the
   step form with its generic loop.
 - [Objectives](objectives.md): the objective base class, the helpers an
   objective uses for its target mask, and the objectives of MDLM, D3PM, score

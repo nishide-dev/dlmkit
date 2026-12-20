@@ -5,7 +5,7 @@
 These observations are from the locked environment on the CPU (torch 2.15.0); the differences measured with earlier torch releases are recorded under [Training, fine-tuning and integrations](training.md). What holds exactly (tests in `tests/models/test_structured_attention.py`, `tests/test_capabilities.py`, `tests/processes/test_positionwise_time.py`, all on the CPU, with small randomly initialised networks; the same tests run for every network that declares the structure: DDiT with and without time conditioning, Transformer, and the LLaDA, Dream (without `shift_logits`) and Nemotron-Labs-Diffusion ports):
 
 - explicit positions `0 .. L - 1` give the network's output without them, bit for bit;
-- a structure that allows everything gives the output without one, bit for bit on the CPU (both tested in float32 and bfloat16 for every network; the LLaDA port passes a bias of zeros to the attention, and the Dream and Nemotron-Labs-Diffusion ports, unreleased, no mask);
+- a structure that allows everything gives the output without one, bit for bit on the CPU (both tested in float32 and bfloat16 for every network; the LLaDA port passes a bias of zeros to the attention, and the Dream and Nemotron-Labs-Diffusion ports, since 0.3.0, no mask);
 - a permutation of the tokens together with their positions gives the permuted output (within float32 rounding), and without the positions it does not, so the positions are encoded;
 - a key that no other query may see changes only its own query's output, and under a block-causal structure changing later blocks leaves the outputs of earlier blocks unchanged, both bit for bit;
 - padded keys stay hidden under a structure; a query whose structure allows only padded keys still has its own key (no NaN);
