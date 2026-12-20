@@ -197,7 +197,8 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
     """The Transformer network as a standalone ``PreTrainedModel``.
 
     The same layers around the backbone as :class:`~dlmkit.models.DDiTModel`
-    (``embedding`` and ``head``, or ``in_proj`` and ``out_proj``); the call
+    (``embedding`` and ``head``, ``in_proj`` and ``out_proj``, or ``in_proj``
+    and ``head``); the call
     is the networks' common one (see
     :class:`~dlmkit.models.DiffusionNetwork`).
     """
@@ -213,7 +214,12 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
         self.backbone = TransformerBackbone(
             config.hidden_size, config.num_layers, config.num_heads, config.dropout
         )
-        self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
+        self.build_ends(
+            config.vocab_size,
+            config.embedding_dim,
+            config.hidden_size,
+            config.output,
+        )
         self.post_init()
 
     def forward(

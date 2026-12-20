@@ -125,10 +125,9 @@ def test_a_composed_model_saves_and_reads_back_the_row_norm(tmp_path) -> None:
         network=TransformerConfig(
             embedding_dim=DIM,
             hidden_size=16,
-            d_ff=32,
             num_layers=1,
             num_heads=2,
-            dropout_rate=0.0,
+            dropout=0.0,
         ),
         representation=EmbeddingRepresentationConfig(
             vocab_size=VOCAB, embedding_dim=DIM, row_norm=1.2

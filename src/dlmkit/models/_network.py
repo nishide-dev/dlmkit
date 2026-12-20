@@ -66,8 +66,9 @@ class DiffusionNetwork(OwnNamesOnSave):
       that accepts and ignores them (LLaDA, Dream, the DDiT without time
       conditioning) says False; a caller that has no time to give (a
       Diffusers text pipeline) can drive only such a network.
-    - ``vocab_size`` (token networks): the size of the vocabulary, compared
-      with the process's ``vocab_size`` and ``mask_token_id``.
+    - ``vocab_size`` (networks that return logits): the size of the
+      vocabulary, compared with the process's ``vocab_size`` and
+      ``mask_token_id`` and with the representation's ``vocab_size``.
     - ``embedding_dim`` (continuous networks): the width ``D``, compared with
       the representation's ``embedding_dim``.
     - ``state_type``: the class of state the network reads; a network that
@@ -214,11 +215,12 @@ class BackboneNetwork(DiffusionNetwork):
     """A network around an ``H``-wide backbone (DDiT, Transformer).
 
     The backbone maps hidden states ``[B, L, H]``, the time input ``[B]`` and
-    a bool validity mask to ``[B, L, H]``. Around it, a network that reads
-    tokens has a token embedding (``embedding``) and a projection to the
-    vocabulary (``head``, zero at initialisation); one that reads continuous
-    states has linear projections from and to their width (``in_proj``,
-    ``out_proj``).
+    a bool validity mask to ``[B, L, H]``. Around it, the input is a token
+    embedding (``embedding``) for tokens or a linear projection
+    (``in_proj``) for continuous states, and the output a projection to
+    logits over the vocabulary (``head``, zero at initialisation) or, for
+    continuous states, a linear projection back to their width
+    (``out_proj``).
     """
 
     backbone: nn.Module
@@ -228,19 +230,33 @@ class BackboneNetwork(DiffusionNetwork):
     out_proj: nn.Linear
 
     def build_ends(
-        self, vocab_size: int | None, embedding_dim: int | None, hidden_size: int
+        self,
+        vocab_size: int | None,
+        embedding_dim: int | None,
+        hidden_size: int,
+        output: str = "state",
     ) -> None:
-        """Build the layers around the backbone (call after the backbone)."""
+        """Build the layers around the backbone (call after the backbone).
+
+        Tokens (no ``embedding_dim``) give ``embedding`` and ``head``;
+        continuous states give ``in_proj`` and, by ``output``, ``head``
+        (``"logits"``, over ``vocab_size``) or ``out_proj`` (``"state"``).
+        """
         if embedding_dim is None:
             assert vocab_size is not None
             self.reads_tokens = True
             self.vocab_size = vocab_size
             self.embedding = TokenEmbedding(vocab_size, hidden_size)
             self.head = ZeroLinear(hidden_size, vocab_size)
+            return
+        self.reads_tokens = False
+        self.embedding_dim = embedding_dim
+        self.in_proj = nn.Linear(embedding_dim, hidden_size)
+        if output == "logits":
+            assert vocab_size is not None
+            self.vocab_size = vocab_size
+            self.head = ZeroLinear(hidden_size, vocab_size)
         else:
-            self.reads_tokens = False
-            self.embedding_dim = embedding_dim
-            self.in_proj = nn.Linear(embedding_dim, hidden_size)
             self.out_proj = nn.Linear(hidden_size, embedding_dim)
 
     def get_input_embeddings(self) -> nn.Module:
@@ -248,11 +264,11 @@ class BackboneNetwork(DiffusionNetwork):
         return self.embedding if self.reads_tokens else self.in_proj
 
     def get_output_embeddings(self) -> nn.Module | None:
-        """The projection to the vocabulary (``head``) of a network that reads
-        tokens, which transformers' quantizers and PEFT's ``all-linear``
-        targets treat as a language model's output layer; ``None`` for one
-        that reads continuous states."""
-        return self.head if self.reads_tokens else None
+        """The projection to the vocabulary (``head``) of a network that
+        returns logits, which transformers' quantizers and PEFT's
+        ``all-linear`` targets treat as a language model's output layer;
+        ``None`` for one that returns continuous states."""
+        return getattr(self, "head", None)
 
     def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
         """Refused: the output layer is not replaced.
@@ -294,7 +310,8 @@ class BackboneNetwork(DiffusionNetwork):
             h = self.embedding(state)
             return self.head(self.backbone(h, time, mask, *extra, **options))
         h = self.in_proj(state.to(input_dtype(self.in_proj)))
-        return self.out_proj(self.backbone(h, time, mask, *extra, **options))
+        out = self.head if hasattr(self, "head") else self.out_proj
+        return out(self.backbone(h, time, mask, *extra, **options))
 
 
 RESIZING_GUIDANCE = (
