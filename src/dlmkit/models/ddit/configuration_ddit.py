@@ -25,12 +25,13 @@ class DDiTConfig(PreTrainedConfig):
 
     Args:
         vocab_size: Number of token ids, the mask token included; the network
-            reads tokens and returns logits over them. Ignored (stored as
-            ``None``) when ``embedding_dim`` is given.
+            reads tokens and returns logits over them. With ``embedding_dim``,
+            the number of logits when ``output`` is ``"logits"``, and
+            ignored (stored as ``None``) otherwise.
         embedding_dim: Width ``D`` of a continuous state. When given, the
             network reads continuous states ``[B, L, D]`` through an input
             projection and returns ``[B, L, D]`` (Gaussian embedding
-            diffusion); otherwise it reads tokens.
+            diffusion) or logits (``output``); otherwise it reads tokens.
         hidden_size: Width ``H``; divisible by ``num_heads``, with an even
             per-head dimension (required by the rotary embedding).
         num_layers: Number of blocks.
@@ -46,6 +47,14 @@ class DDiTConfig(PreTrainedConfig):
             reproduce the recorded reference outputs; or ``"reciprocal"``, ``1 /
             10000^(2j / d)``, the expression of the published BD3-LM network,
             which the published BD3-LM checkpoints are read with.
+        output: What the network returns: ``"logits"`` over ``vocab_size``
+            tokens through a projection of its own (``head``, zero at
+            initialisation), or ``"state"``, a continuous state of width
+            ``embedding_dim`` (``out_proj``). A network that reads tokens
+            returns logits; one that reads continuous states returns either.
+            ``None`` (the default, and a configuration saved without the
+            field) is ``"logits"`` for tokens and ``"state"`` for continuous
+            states. The resolved value is stored.
         **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
             is False and cannot be set: the network has no output layer that
             shares the input embedding.
@@ -53,7 +62,8 @@ class DDiTConfig(PreTrainedConfig):
     Raises:
         TypeError: If a width is not an integer.
         ValueError: If a width is below 1, ``hidden_size`` is not divisible by
-            ``num_heads``, the per-head dimension is odd, ``dropout`` is
+            ``num_heads``, the per-head dimension is odd, ``output`` is
+            invalid for the input (see ``output``), ``dropout`` is
             outside ``[0, 1]``, ``rotary_frequencies`` is not one of
             ``ROTARY_FREQUENCIES``, or ``tie_word_embeddings`` is true.
     """
@@ -75,11 +85,13 @@ class DDiTConfig(PreTrainedConfig):
         dropout: float = 0.1,
         time_conditioning: bool = False,
         rotary_frequencies: str = "negative_power",
+        output: str | None = None,
         **kwargs: Any,
     ) -> None:
         widths = check_widths(
             vocab_size=vocab_size,
             embedding_dim=embedding_dim,
+            output=output,
             hidden_size=hidden_size,
             num_layers=num_layers,
             num_heads=num_heads,
@@ -87,6 +99,7 @@ class DDiTConfig(PreTrainedConfig):
         )
         self.vocab_size = widths.vocab_size
         self.embedding_dim = widths.embedding_dim
+        self.output = widths.output
         self.hidden_size = widths.hidden_size
         self.num_layers = widths.num_layers
         self.num_heads = widths.num_heads

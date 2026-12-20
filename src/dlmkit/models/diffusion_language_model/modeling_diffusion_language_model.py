@@ -259,7 +259,10 @@ def check_assembly(
     a total noise at ``t = 1`` that is finite in float64 and in float32; the
     settings that two parts hold each, when both expose them: the network's
     ``vocab_size`` equals the process's and contains its ``mask_token_id``,
-    and the network's ``embedding_dim`` equals the representation's; last,
+    the network's ``embedding_dim`` equals the representation's, and the
+    network's ``vocab_size`` equals the representation's (a network that
+    reads continuous states and returns logits over the representation's
+    tokens); last,
     the network and the objective read and build the same ``state_type``
     (when either has one); that the network's ``state_inputs`` maps no field
     to an argument the model fills itself (``input_ids``, ``latents``,
@@ -324,6 +327,17 @@ def check_assembly(
             f"{network_name} has embedding_dim {embedding_dim} but "
             f"{type(representation).__name__} has embedding_dim "
             f"{representation_dim}; they must be equal"
+        )
+    representation_vocab = getattr(representation, "vocab_size", None)
+    if (
+        vocab_size is not None
+        and representation_vocab is not None
+        and vocab_size != representation_vocab
+    ):
+        raise IncompatibleComponentsError(
+            f"{network_name} has vocab_size {vocab_size} but "
+            f"{type(representation).__name__} has vocab_size "
+            f"{representation_vocab}; they must be equal"
         )
     network_state = getattr(network, "state_type", DiffusionState)
     objective_state = getattr(objective, "state_type", DiffusionState)

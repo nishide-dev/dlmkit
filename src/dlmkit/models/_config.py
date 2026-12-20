@@ -48,6 +48,7 @@ class Widths(NamedTuple):
 
     vocab_size: int | None
     embedding_dim: int | None
+    output: str
     hidden_size: int
     num_layers: int
     num_heads: int
@@ -95,24 +96,55 @@ def check_widths(
     num_layers: object,
     num_heads: object,
     dropout: object,
+    output: object = None,
 ) -> Widths:
-    """Check the sizes of a network that reads tokens or continuous states.
+    """Check the sizes and the output of a network that reads tokens or
+    continuous states.
 
-    With ``embedding_dim`` given the network reads continuous states and its
-    ``vocab_size`` is ``None``; otherwise ``vocab_size`` is required.
+    Three combinations:
+
+    - Without ``embedding_dim``, the network reads tokens and returns logits
+      over ``vocab_size`` (required) tokens; ``output`` is ``"logits"``.
+    - With ``embedding_dim`` and ``output`` ``"state"`` (or ``None``), it
+      reads continuous states and returns states of the same width; its
+      ``vocab_size`` is ``None`` whatever was given.
+    - With ``embedding_dim`` and ``output`` ``"logits"``, it reads continuous
+      states and returns logits over ``vocab_size`` (required) tokens.
+
+    ``output`` ``None`` (a configuration saved before the field existed)
+    stands for the combination's own output.
 
     Raises:
         TypeError: If a size is not an integer.
         ValueError: If a size is out of range (see :func:`check_heads` and
-            :func:`check_dropout`), or neither ``vocab_size`` nor
-            ``embedding_dim`` is given.
+            :func:`check_dropout`), neither ``vocab_size`` nor
+            ``embedding_dim`` is given, ``output`` is not ``None``,
+            ``"logits"`` or ``"state"``, ``"state"`` is asked of a network
+            that reads tokens, or ``"logits"`` of one without ``vocab_size``.
     """
+    if output not in (None, "logits", "state"):
+        raise ValueError(f"output must be 'logits' or 'state', got {output!r}")
     if embedding_dim is not None:
         embedding = positive_int("embedding_dim", embedding_dim)
-        vocab = None
+        if output == "logits":
+            if vocab_size is None:
+                raise ValueError(
+                    "output 'logits' over continuous states needs vocab_size"
+                )
+            vocab = check_vocab_size(vocab_size)
+            kind = "logits"
+        else:
+            kind = "state"
+            vocab = None
     elif vocab_size is None:
         raise ValueError("give vocab_size (tokens) or embedding_dim (continuous)")
+    elif output == "state":
+        raise ValueError(
+            "a network that reads tokens returns logits; output 'state' needs "
+            "embedding_dim"
+        )
     else:
+        kind = "logits"
         embedding = None
         vocab = check_vocab_size(vocab_size)
     hidden = positive_int("hidden_size", hidden_size)
@@ -121,6 +153,7 @@ def check_widths(
     return Widths(
         vocab_size=vocab,
         embedding_dim=embedding,
+        output=kind,
         hidden_size=hidden,
         num_layers=positive_int("num_layers", num_layers),
         num_heads=heads,

@@ -306,8 +306,9 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
     backbone (``backbone``) and projects to logits over the vocabulary
     (``head``, zero at initialisation, so a fresh network outputs zeros). One
     that reads continuous states (``config.embedding_dim``) projects them in
-    (``in_proj``) and out (``out_proj``). The call is the networks' common
-    one (see :class:`~dlmkit.models.DiffusionNetwork`).
+    (``in_proj``) and either out to their width (``out_proj``) or, with
+    ``config.output = "logits"``, to logits over the vocabulary (``head``).
+    The call is the networks' common one (see :class:`~dlmkit.models.DiffusionNetwork`).
     """
 
     config_class = DDiTConfig
@@ -325,7 +326,12 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
             time_conditioning=config.time_conditioning,
             rotary_frequencies=config.rotary_frequencies,
         )
-        self.build_ends(config.vocab_size, config.embedding_dim, config.hidden_size)
+        self.build_ends(
+            config.vocab_size,
+            config.embedding_dim,
+            config.hidden_size,
+            config.output,
+        )
         # Without time conditioning the backbone replaces the time with zeros.
         self.reads_time = config.time_conditioning
         self.post_init()

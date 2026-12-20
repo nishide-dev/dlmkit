@@ -6,8 +6,8 @@ and [models](../models/index.md) pages describe every public name and how the pa
 
 - [Models](models.md): the composed model `DiffusionLanguageModel` (including
   `generate`), its configuration and output, a preset, the embedding
-  representation of Gaussian embedding diffusion and loading published
-  models by name.
+  representation of Gaussian embedding diffusion, the configurations of the
+  DDiT and Transformer networks and loading published models by name.
 - [Samplers](samplers.md): the sampler base class and its call, the output,
   the default sampler of a model, two masked samplers, the sampler that
   follows Nemotron-Labs-Diffusion's generation routine (since 0.3.0), and the
