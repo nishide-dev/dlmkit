@@ -260,7 +260,7 @@ def test_the_quadrature_of_the_recovery_probability_is_resolved(
 
 
 def test_the_expected_embedding_of_a_one_hot_prediction_is_its_row() -> None:
-    table = torch.randn(7, 3, dtype=f64)
+    table = torch.randn(7, 3, generator=torch.Generator().manual_seed(0), dtype=f64)
     tokens = torch.tensor([[0, 6, 3], [2, 2, 5]])
     probs = torch.nn.functional.one_hot(tokens, 7).to(f64)
     assert torch.equal(expected_embedding(probs, table), table[tokens])
@@ -292,17 +292,28 @@ def test_the_expected_embedding_of_rows_of_norm_c_lies_in_the_ball() -> None:
 def test_the_expected_embedding_keeps_the_dtype_of_the_probabilities(
     dtype: torch.dtype,
 ) -> None:
-    table = torch.randn(5, 3, dtype=torch.bfloat16)
+    generator = torch.Generator().manual_seed(0)
+    table = torch.randn(5, 3, generator=generator, dtype=torch.bfloat16)
     probs = torch.full((2, 4, 5), 0.2, dtype=dtype)
     out = expected_embedding(probs, table)
     assert out.dtype == dtype
     assert out.shape == (2, 4, 3)
-    assert torch.allclose(out, table.to(dtype).mean(dim=0).expand(2, 4, 3))
+    # The bfloat16 table converts to `dtype` exactly, so the two sides differ
+    # only by rounding in `dtype`: the stored 0.2 (relative error eps / 2) and
+    # two sums of 5 terms of size at most 0.2 max|table|, each off by at most
+    # about 5 eps times the sum of the terms' sizes (at most max|table|). A
+    # bound that scales with the table, not a relative one: a component of
+    # the mean can be close to zero.
+    eps = torch.finfo(dtype).eps
+    bound = 2 * 5 * eps * float(table.to(dtype).abs().max())
+    expected = table.to(dtype).mean(dim=0).expand(2, 4, 3)
+    torch.testing.assert_close(out, expected, rtol=0.0, atol=bound)
 
 
 def test_the_expected_embedding_carries_the_gradient_to_both_inputs() -> None:
-    table = torch.randn(5, 3, requires_grad=True)
-    logits = torch.randn(2, 5, requires_grad=True)
+    generator = torch.Generator().manual_seed(0)
+    table = torch.randn(5, 3, generator=generator, requires_grad=True)
+    logits = torch.randn(2, 5, generator=generator, requires_grad=True)
     expected_embedding(logits.softmax(dim=-1), table).sum().backward()
     assert table.grad is not None and logits.grad is not None
 

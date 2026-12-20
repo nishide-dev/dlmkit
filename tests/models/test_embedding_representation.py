@@ -33,6 +33,8 @@ def _representation(row_norm: float | None = None) -> EmbeddingRepresentation:
     config = EmbeddingRepresentationConfig(
         vocab_size=VOCAB, embedding_dim=DIM, row_norm=row_norm
     )
+    # The initialisation draws from the global generator.
+    torch.manual_seed(0)
     return EmbeddingRepresentation(config)
 
 
@@ -65,7 +67,13 @@ def test_the_row_norm_scales_the_normalised_rows() -> None:
     ids = torch.tensor([[0, 5, 39]])
     with torch.no_grad():
         expected = standard.encode(ids) * (1.2 / math.sqrt(DIM))
-        assert torch.allclose(scaled.encode(ids), expected, rtol=1e-6)
+        actual = scaled.encode(ids)
+    # Both sides are a unit row times a norm, rounded in float32 a few times
+    # (the normalisation, the product with the norm, the ratio). An absolute
+    # bound of a few units of rounding of the row's norm 1.2: a relative one
+    # would fail on components close to zero.
+    bound = 8 * torch.finfo(torch.float32).eps * 1.2
+    torch.testing.assert_close(actual, expected, rtol=0.0, atol=bound)
 
 
 def test_the_norm_holds_after_an_optimiser_step() -> None:
