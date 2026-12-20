@@ -409,7 +409,8 @@ the network's raw output at ``i``, the state's values at ``i`` (``x``, the
 time, the validity) and values read from the process that are either
 constants (the mask token, the vocabulary size) or functions applied to the
 time element by element (the schedule's ``alpha``, ``sigma``, ...); the
-attention structure and the position ids are not read. Cutting the state to
+attention structure, the position ids and ``self_condition`` are not read
+(a cached prediction passes a state without them). Cutting the state to
 a range of positions and predicting then gives the prediction of those
 positions. It holds only for the class that declares it on itself: a class
 that overrides ``forward`` after the declaration does not have it unless it
@@ -695,7 +696,9 @@ NETWORK_CAPABILITIES = (
   positions with ``cache.update(keys, values, layer_index)`` and attends to
   all of them; it checks, when ``p > 0``, that the cache has one layer per
   attention layer. Outside the attention it computes each position from that
-  position's token, position, validity (and time, if it reads it) alone,
+  position's token, position, validity, time (if it reads it) and
+  self-conditioning input (if it also declares ``"self_condition"``: the
+  entry ``self_condition[:, i]``, or its absence) alone,
   encodes positions with frequencies that do not depend on the call, has no
   conditioning per row that changes between calls, and takes the output at
   position ``i`` from the hidden state at ``i``. Declared only when this
