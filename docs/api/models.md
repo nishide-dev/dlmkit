@@ -11,3 +11,7 @@
 ::: dlmkit.models.EmbeddingRepresentation
 
 ::: dlmkit.models.EmbeddingRepresentationConfig
+
+::: dlmkit.models.DDiTConfig
+
+::: dlmkit.models.TransformerConfig

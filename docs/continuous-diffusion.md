@@ -221,7 +221,7 @@ The proposition is a leading-order statement in `V`. For rows drawn uniformly on
 - at that size, the probability exceeds 0.99 two units of log-SNR above the boundary's (cleaner) and is below 0.1 two units below it (noisier);
 - at `V = 151,936`, `D = 768`, it exceeds 0.99 one unit above the boundary's and is below 0.1 one unit below it.
 
-**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Of FLUNG, only the representation and these two functions are implemented so far (section 9).
+**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, only the representation, these two functions and that network are implemented so far (section 9).
 
 ## 7. Samplers of Gaussian embedding diffusion
 
@@ -332,7 +332,7 @@ Stated so that the components above are not read as more than they are:
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
 - `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
 - A context kept clean in the continuous space (both objectives refuse a target mask).
-- Of FLUNG: the network that reads a continuous state and gives logits over the vocabulary, the training objective (a cross-entropy at every time), its time distribution, its self-conditioning and its samplers. Only the fixed row norm and the two functions of section 6.4 exist.
+- Of FLUNG: the training objective (a cross-entropy at every time), its time distribution, its self-conditioning and its samplers. The fixed row norm, the two functions of section 6.4 and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`) exist.
 
 ## 10. Results of checking against the code
 
