@@ -409,7 +409,8 @@ the network's raw output at ``i``, the state's values at ``i`` (``x``, the
 time, the validity) and values read from the process that are either
 constants (the mask token, the vocabulary size) or functions applied to the
 time element by element (the schedule's ``alpha``, ``sigma``, ...); the
-attention structure and the position ids are not read. Cutting the state to
+attention structure, the position ids and ``self_condition`` are not read
+(a cached prediction passes a state without them). Cutting the state to
 a range of positions and predicting then gives the prediction of those
 positions. It holds only for the class that declares it on itself: a class
 that overrides ``forward`` after the declaration does not have it unless it

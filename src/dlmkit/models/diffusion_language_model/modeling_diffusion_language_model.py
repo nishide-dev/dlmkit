@@ -821,8 +821,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         ``crop`` (called only with a negative count of at least 1). A
         ``self_condition`` (for a network that declares ``"self_condition"``)
         reaches the network as ``self_condition[:, p:]``; without one the
-        keyword is not passed, as without a cache. The parameterization
-        does not receive it, with or without a cache.
+        keyword is not passed, as without a cache. The parameterization's
+        state of those positions does not carry it: a parameterization that
+        guarantees ``"positionwise"`` does not read ``self_condition``
+        (without a cache it receives the whole state, field included).
 
         Checked on every cached call: that the network declares
         ``"prefix_cache"`` and the parameterization ``"positionwise"`` (read
@@ -869,7 +871,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
           does not restrict it. The rule is sufficient, not necessary: a
           network may ignore the input at some positions, but that is its
           own property, and ``None`` and a tensor of zeros need not be the
-          same input. Breaking the rule is not detected.
+          same input. Breaking the rule is not detected, and it can make
+          the cached prediction differ from the uncached one.
         - A cache is bound to the batch (the rows) it was first written
           with; use a new cache for another batch.
         - While the cache lives, do not change the weights, buffers,
