@@ -10,13 +10,13 @@ documentation pages is the judgement's.
 
 With the records (marker ``experiment_records``): the rows made again at the
 run's commit from a clean tree have the run's record but for the commit,
-each arm was trained from the recorded rows under the registered configuration at that commit, every
-sample chunk names its arm's model and the registered sampling settings,
-every score chunk names its ids and the registered scoring settings, the
-committed judgement is the one recomputed from the score chunks, the
-environment the pages state is the one the training records hold, and the
-figures of the unregistered look are those of its output. The networks are
-not run again. CPU only; no network."""
+each arm was trained from the recorded rows under the registered
+configuration at that commit, every sample chunk names its arm's model and
+the registered sampling settings, every score chunk names its ids and the
+registered scoring settings, the committed judgement is the one recomputed
+from the score chunks, the environment the pages state is the one the
+training records hold, and the figures of the unregistered look are those of
+its output. The networks are not run again. CPU only; no network."""
 
 import importlib.util
 import json
