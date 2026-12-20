@@ -35,6 +35,7 @@ The parts that hold weights (the network and the representation) hold nested con
   6. the capabilities the objective requires of the network and the process (`check_capabilities`, [Attention structure, position ids and a time per position](attention-structure.md)).
 
   What a parameterization reads from the network's raw output (logits or a continuous state) is not checked: a parameterization that expects a state, such as `X0Parameterization`, is assembled with a network that returns logits, and the converse is assembled too; the mismatch shows only later, as a shape error or, when the shapes broadcast, as a misleading loss.
+
 - Weightless components have no weights, so they do not appear in the state dict.
 
 ## Calling a network
