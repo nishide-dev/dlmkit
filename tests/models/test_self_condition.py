@@ -2,8 +2,9 @@
 network capability ``"self_condition"``.
 
 ``predict`` passes the field to a network that declares the capability, only
-when the field is set; it refuses a state that carries it for any other
-network, and the cache of a clean prefix refuses it.
+when the field is set, and refuses a state that carries it for any other
+network. The field under the cache of a clean prefix is tested in
+``test_prefix_cache_self_condition.py``.
 """
 
 import dataclasses
@@ -12,7 +13,6 @@ from typing import Any, cast
 import pytest
 import torch
 from torch import Tensor
-from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DDiTModel, DiffusionLanguageModel, ELFModel
@@ -194,28 +194,6 @@ def test_state_inputs_may_not_fill_the_field() -> None:
             objective=model.objective,
             time_input="t",
         )
-
-
-# --- the prefix cache ----------------------------------------------------------
-
-
-def test_a_cached_prediction_refuses_the_field() -> None:
-    model = _model(block=True)
-    assert "prefix_cache" in _network(model).capabilities
-    state = DiffusionState(
-        _tokens(),
-        torch.zeros(B, L),
-        attention_structure=torch.ones(L, L, dtype=torch.bool).tril()[None, None],
-        position_ids=torch.arange(L)[None],
-        self_condition=_condition(),
-    )
-    cache = DynamicCache()
-    with (
-        torch.no_grad(),
-        pytest.raises(IncompatibleComponentsError, match="self_condition"),
-    ):
-        model.predict(state, cache=cache)
-    assert len(cache.layers) == 0
 
 
 # --- ELF -----------------------------------------------------------------------

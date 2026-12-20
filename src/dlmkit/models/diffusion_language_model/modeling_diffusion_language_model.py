@@ -204,11 +204,6 @@ def _check_cache_components(
             "which a cached prediction cannot cut to the positions after the "
             "cache (nothing declares which of them are per position)"
         )
-    if state.self_condition is not None:
-        raise IncompatibleComponentsError(
-            "a cached prediction does not take a state with self_condition: "
-            "cutting it to the positions after the cache is not implemented"
-        )
     if type(state) is not DiffusionState:
         raise IncompatibleComponentsError(
             f"a cached prediction takes a DiffusionState, not the subclass "
@@ -837,14 +832,19 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         ``p .. c - 1`` in the cache; without it the call only reads it.
         Afterwards every layer holds ``c`` positions (``p`` without
         ``commit_until``): what the call appended after them is cut with
-        ``crop`` (called only with a negative count of at least 1).
+        ``crop`` (called only with a negative count of at least 1). A
+        ``self_condition`` (for a network that declares ``"self_condition"``)
+        reaches the network as ``self_condition[:, p:]``; without one the
+        keyword is not passed, as without a cache. The parameterization's
+        state of those positions does not carry it: a parameterization that
+        guarantees ``"positionwise"`` does not read ``self_condition``
+        (without a cache it receives the whole state, field included).
 
         Checked on every cached call: that the network declares
         ``"prefix_cache"`` and the parameterization ``"positionwise"`` (read
         as the capabilities are: a subclass that overrides ``forward`` must
-        declare it again), that the network has no ``state_inputs``, that the
-        state has no ``self_condition`` and is a ``DiffusionState`` itself
-        (``IncompatibleComponentsError``);
+        declare it again), that the network has no ``state_inputs`` and that
+        the state is a ``DiffusionState`` itself (``IncompatibleComponentsError``);
         that every layer of the cache is a ``DynamicLayer`` (``TypeError`` if
         the cache is not a ``DynamicCache``), that all layers hold the same
         number of positions (a layer that is not initialised holds none) and
@@ -873,6 +873,20 @@ class DiffusionLanguageModel(OwnNamesOnSave):
           network that reads it) its time; never rewrite a cached position.
           A change of structure or validity inside the prefix is not
           detected.
+        - Show every cached position to every later call with the
+          self-conditioning input it was written with: in the call that
+          wrote it and in the later one, either ``state.self_condition`` is
+          ``None`` in both, or it is a tensor in both whose values at that
+          position (all of them, in every row) are equal in shape, dtype and
+          value. A position's self-conditioning enters its keys and values,
+          which later positions read. So once at least one position is
+          cached, do not switch ``self_condition`` between ``None`` and a
+          tensor; before anything is written (an empty cache) the rule
+          does not restrict it. The rule is sufficient, not necessary: a
+          network may ignore the input at some positions, but that is its
+          own property, and ``None`` and a tensor of zeros need not be the
+          same input. Breaking the rule is not detected, and it can make
+          the cached prediction differ from the uncached one.
         - A cache is bound to the batch (the rows) it was first written
           with; use a new cache for another batch.
         - While the cache lives, do not change the weights, buffers,
@@ -1015,6 +1029,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             "position_ids": state.position_ids.expand(batch, length)[:, start:],
             "cache": cache,
         }
+        if state.self_condition is not None:
+            inputs["self_condition"] = state.self_condition[:, start:]
         x = state.x[:, start:]
         inputs["input_ids" if getattr(network, "reads_tokens", True) else "latents"] = x
         part = DiffusionState(
