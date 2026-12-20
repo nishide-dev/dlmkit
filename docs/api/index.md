@@ -5,7 +5,8 @@ the entry points most code starts from; the [concepts](../concepts/index.md)
 and [models](../models/index.md) pages describe every public name and how the parts fit together.
 
 - [Models](models.md): the composed model `DiffusionLanguageModel` (including
-  `generate`), its configuration and output, a preset and loading published
+  `generate`), its configuration and output, a preset, the embedding
+  representation of Gaussian embedding diffusion and loading published
   models by name.
 - [Samplers](samplers.md): the sampler base class and its call, the output,
   the default sampler of a model, two masked samplers, the sampler that

@@ -23,6 +23,7 @@ For each arXiv paper but Nichol and Salimans, the latest version was confirmed o
 | Salimans | Salimans & Ho (2022), "Progressive Distillation for Fast Sampling of Diffusion Models", arXiv:2202.00512 | The ar5iv rendering; the latest version was not checked | Section 4 (the definition of `v`), Appendix D |
 | Diffusion-LM | Li et al. (2022), "Diffusion-LM Improves Controllable Text Generation", arXiv:2205.14217 | v1 (2022-05-27, the only version), PDF | Equations (1), (2), sections 4.1, 4.2, Appendix E |
 | ELF | Hu et al. (2026), "ELF: Embedded Language Flows", arXiv:2605.10938 | v3 (2026-11-05) | Section 3.1 (equations (1), (2)), Appendix C (equation (5), Algorithms 4–6) |
+| FLUNG | Abdessaied et al. (2026), "Towards Training Your Language Flow Model from Scratch", arXiv:2612.06003 | v1 (2026-12-03; the only version in the arXiv listing of 2026-12-20), text extracted from the PDF | Equations (2), (7), (9), (10), Appendix B (equations (17)–(20)) |
 
 Liu et al. (2023), "Flow Straight and Fast" (rectified flow), is named in the docstrings for the straight path; it was not opened for this document, and the straight path is taken from FM equation (20).
 
@@ -169,7 +170,7 @@ The velocity weight on the linear schedule does not depend on `c`. It grows like
 
 ### 6.1 How tokens enter and leave the continuous space
 
-`EmbeddingRepresentation` holds one table `e_v ∈ R^D`, `v` in the vocabulary (initialised `N(0, 1)`). With `normalize=True` (the configuration's default) each row is used rescaled to norm `√D`.
+`EmbeddingRepresentation` holds one table `e_v ∈ R^D`, `v` in the vocabulary (initialised `N(0, 1)`). With `normalize=True` (the configuration's default) each row is used rescaled to the norm `row_norm` of the configuration, `√D` when it is `None` (the default); section 6.4 describes a smaller fixed norm. The rows are rescaled when read, so the norm holds by construction, after an optimiser step and after loading.
 
 - **Entering**: `encode(input_ids)` gives `x_0 = e_w` per position. Since `α(0) = 1` and `σ(0) = 0`, the state at time 0 is the embedding itself.
 - **Leaving**: `decode_logits(x)[v] = −‖x − e_v‖²/2`, in float32. This is `log N(x; e_v, I)` up to `(D/2) log 2π`, a constant in `v` (derived; check 10), so the softmax of these logits is the posterior of the token under a uniform prior and the likelihood `p(x | w) = N(x; e_w, I)`:
@@ -199,6 +200,22 @@ DLMKit's `GaussianDiffusion` with `EmbeddingRepresentation`, `GaussianX0Objectiv
 | Sampling | Ancestral steps from `x̂_0`, optionally with the clamping trick (section 4.2: `x̂_0` replaced by its nearest embedding before each step) | No clamping trick (section 7.1) |
 
 Diffusion-LM's publishers' code (which the paper's equations do not fix, such as the form of the rounding logits) was not read for this document.
+
+### 6.4 A fixed row norm and the decodability boundary
+
+FLUNG learns the table and reads each row as `e(v) = c ẽ(v)/‖ẽ(v)‖` with a constant `c` (FLUNG equation (9) writes `c = √D`; section 4.3 makes `c` free and chooses `c = 1.2` for `D = 768`). `EmbeddingRepresentationConfig(row_norm=c)` is this embedding: the learned rows are free and normalised when read, as in equation (9); the rows start `N(0, 1)`, so their directions start uniformly on the sphere, as FLUNG initialises them. FLUNG's path is `x_t = (1 − t) x_0 + t ε` (equation (2)), `LinearGaussianSchedule()` (noise scale 1). In this section `c` is the row norm, not the noise scale of section 2; on a path with noise scale `k` the boundary below is that of the row norm `c/k`.
+
+**The decodability boundary** (FLUNG Proposition 1, equation (10), proof in Appendix B). Decode a noisy state `x_t = (1 − t) c u_{v*} + t ε` to the nearest vertex, which for rows of one norm is the row with the largest inner product. Treating the unit rows as independent random directions (the overlap of two rows is about `N(0, 1/D)`), each competitor scores about `N(0, t² + (1 − t)² c²/D)` (equation (17)), and the strongest of `V − 1` of them about `√(2 ln V)` times that standard deviation (equation (18)). Neglecting the true token's own noise `t g`, decoding succeeds while `(1 − t) c` exceeds it, that is below
+
+```text
+t* = 1 / (1 + r*/c),    r* = √(2 ln V) (1 − 2 ln V / D)^(−1/2)                       (B)
+```
+
+(equation (20), with the assumption `2 ln V < D`). In log-SNR, the boundary is `2 ln((1 − t) c / t) = 2 ln r*`, which does not depend on `c`. `decodability_boundary(c, V, D)` computes (B). With `V = 151,936` and `D = 768` it gives `t* = 0.1947` for `c = 1.2` and `0.8481` for `c = √768`; the paper prints "about 0.19" and "about 0.85" (section 4.3, Figure 3a). The test `tests/functional/test_gaussian_embedding_scale.py` recomputes both.
+
+The proposition is a leading-order statement in `V`. For rows drawn uniformly on the sphere it can be checked exactly (derived): writing `ε = g u_{v*} + ε_⊥`, the recovery probability is `E[F(a)^(V−1)]` with `a = (r + g)/√((r + g)² + ‖ε_⊥‖²)`, `r = (1 − t) c/t` and `F` the distribution function of one coordinate of a uniform unit vector in `R^D`. It depends on `c` and `t` only through `r`, so the recovery at a given log-SNR does not depend on `c` at any `V`, not only to leading order. The test simulates nearest-vertex decoding on random unit rows (`V = 1024`, `D = 64`, 2,000 positions, each with its own table) and compares the recovery rate with this probability, within five binomial and five Monte Carlo standard errors. At that size, the recovery is `1.0` two units of log-SNR below the boundary (cleaner), `0.78` at it and `0.04` two units above it (noisier); at `V = 151,936`, `D = 768` the exact probability is `0.9998`, `0.67` and `0.08` one unit below, at, and above the boundary.
+
+**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Of FLUNG, only the representation and these two functions are implemented so far (section 9).
 
 ## 7. Samplers of Gaussian embedding diffusion
 
@@ -309,6 +326,7 @@ Stated so that the components above are not read as more than they are:
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
 - `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
 - A context kept clean in the continuous space (both objectives refuse a target mask).
+- Of FLUNG: the network that reads a continuous state and gives logits over the vocabulary, the training objective (a cross-entropy at every time), its time distribution, its self-conditioning and its samplers. Only the fixed row norm and the two functions of section 6.4 exist.
 
 ## 10. Results of checking against the code
 
@@ -325,6 +343,8 @@ Stated so that the components above are not read as more than they are:
 | `GaussianODESampler` | Song equation (13); EDM Algorithm 1 | Agrees, except that the last interval is replaced by the prediction (section 7.2; check 7) |
 | `elf_velocity`, `ELFObjective` | ELF equations (1), (2), (5), Appendix C.1 | Agrees, except for the clip at 0.05 and the mean over the width (sections 8.2, 8.3) |
 | `ELFSampler`, `elf_renoise_time`, `elf_renoise`, `elf_flow_step` | ELF Appendix C.2, Algorithm 6 | Differs from Algorithm 6 on three points (section 8.4); agrees with the publishers' sampling code on them |
+| `decodability_boundary` | FLUNG equation (10), Appendix B equation (20) | Agrees; the paper's two values recomputed, and the statement checked against exact recovery probabilities and a simulation on random unit rows (section 6.4) |
+| `expected_embedding`, `EmbeddingRepresentationConfig(row_norm=c)` | FLUNG equations (7), (9) | Agrees |
 
 **Validation status.** Gaussian embedding diffusion is checked against recorded reference outputs of tiny configurations with random weights ([Validation](validation/reference-outputs.md)), never against a published number. ELF-B's published weights are checked against recorded reference outputs on the same page.
 
