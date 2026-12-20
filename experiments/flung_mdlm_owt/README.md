@@ -1,0 +1,160 @@
+# FLUNG against MDLM on OpenWebText
+
+Status: registered, not run. This file, `config.json` and `rule.py` are the registration. They are committed before the timing probe and before any training run. After the probe, one value changes: `training.max_steps`. Nothing else in the rule, the arms or the settings changes once a training run has started.
+
+## What this is and what it is not
+
+Two models are trained in the same way on the same OpenWebText rows: FLUNG (Abdessaied et al., 2026, "Towards Training Your Language Flow Model from Scratch", arXiv:2612.06003v1) and MDLM (Sahoo et al., 2024, arXiv:2406.07524). Both are built from DLMKit's presets. The comparison uses the GPT-2 Large generative perplexity and the unigram entropy of unconditional samples.
+
+This is a comparison of the two methods as DLMKit composes them, at one small size, with one seed each. It is not a reproduction of the FLUNG paper. Its small-scale experiments differ from this one as follows:
+
+| | The paper's small-scale experiments | This comparison |
+|---|---|---|
+| Tokenizer, vocabulary | Qwen3, `V` = 151,936 | GPT-2, `V` = 50,257 (MDLM adds a mask id, 50,258) |
+| Data | FineWeb-Edu, 10.5B tokens | OpenWebText (the pinned snapshot), as many tokens as `max_steps` steps of 256 rows of 256 tokens read |
+| Sequence length | 2048 | 256 |
+| Network | DiT, 12 layers of width 768, `d_e` = 768, "about 360M" parameters (whether the embedding and the head are counted is not stated) | DLMKit's DDiT, 12 layers of width 768, `embedding_dim` 768; 12 heads, conditioning width 128 and dropout 0.1 are DLMKit's choices |
+| Time distribution | logit-normal mixture, `µ = µ_ref + ln(c/√d_e)` with `µ_ref` not given | the same mixture, its body at the decodability boundary `logit(t*)` for `c` = 1.2, `V` = 50,257, `D` = 768 (−1.3695) |
+| Initial table | rows uniform on the unit sphere | the same (`unit_norm_init=True`) |
+| Sampler | 64-step Euler ODE on quantiles of the training time distribution, temperature 1.0, top-p 0.9 | `FLUNGSampler`, the stochastic sampler, 128 steps on a linear grid, `γ = 5`, temperature 1, top-p 1 (the ODE sampler is not implemented) |
+| Evaluation | MAUVE on 2,000 samples, generative perplexity as a fallback | GPT-2 Large generative perplexity and unigram entropy on 1,000 samples per arm |
+| Training | EMA 0.999, AdamW (0.9, 0.95), weight decay 0.1, clip 1.0, learning rate 3e-4 warmup-stable-decay | the same values; the warmup and decay fractions are DLMKit's |
+
+So a result here says how the two trained models compare under these settings. It does not say whether DLMKit's FLUNG matches the paper's numbers.
+
+## Arms
+
+Both arms use the same data rows, the same order of batches, batch size, optimiser, schedule, number of steps, moving average, precision and training seed. They also use the same backbone size: `DDiTConfig` with 12 layers, width 768, 12 heads, conditioning width 128 and dropout 0.1.
+
+- **FLUNG**: `flung_config(vocab_size=50257, embedding_dim=768, row_norm=1.2, unit_norm_init=True)`. The preset's objective is `GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(logit(t*)))`. Its network reads continuous states, with self-conditioning and time conditioning.
+- **MDLM**: `mdlm_config(vocab_size=50258)`, with the last id as the mask. It uses the MDLM objective and the preset's DDiT, which has no time conditioning, as MDLM trains it.
+
+The two networks differ where the methods need them to. FLUNG has an input projection from the embedding space, a self-conditioning projection and time conditioning. MDLM reads token ids. Both have a head over their vocabulary.
+
+## Data
+
+- **Source.** The pinned `Skylion007/openwebtext` snapshot, read from the Hugging Face cache.
+- **Training rows.** The first 1,000,000 documents of the training split, in the split's order. Each document is encoded with the pinned GPT-2 tokenizer without special tokens and followed by `<|endoftext|>`. The documents are joined into one stream and cut into rows of 256 ids; the remainder is dropped.
+- **Batches.** `dlmkit.data.ShuffledBatches` with the training seed reads the batches, epoch after epoch. The training record gives the number of epochs started.
+- **Reference rows.** The last 100,000 documents are never trained on. They are cut in the same way, and 1,000 rows are drawn from them with seed 31. These rows are scored like the samples, as a description of real text under the same scorer and length. They carry no verdict.
+
+## Training
+
+| Setting | Value |
+|---|---|
+| Steps | `max_steps`: **fixed after the timing probe** (see below) |
+| Batch | 256 rows of 256 tokens, in 4 micro-batches of 64 (one optimiser step per batch) |
+| Optimiser | AdamW, learning rate 3e-4, betas (0.9, 0.95), eps 1e-8, weight decay 0.1 on matrices (the embedding included), none on vectors |
+| Schedule | warmup-stable-decay: linear warmup over 2% of the steps, constant, linear decay to 0 over the last 20% |
+| Gradient clipping | 1.0 |
+| Moving average | 0.999, sampled from |
+| Precision | float32 parameters and optimiser, forward pass and loss under bfloat16 autocast, TF32 off |
+| Seeds | training seed 0; each step's draws come from generators seeded with `derive_seed("train", 0, step, micro_batch)`, and dropout from `derive_seed("dropout", 0, step)` |
+| Checkpoints | every 1,000 steps |
+
+**The step count.** `training.max_steps` is `null` in this registration, and `train` refuses to start while it is. The timing probe (`probe`) times 30 training steps of each arm after 5 warm-up steps, on one GPU, and suggests a value: the number of steps the slower arm trains in one hour, rounded down to a multiple of 1,000. Both arms then train that same number of steps. The value is written into `config.json` and committed after the probe and before the first training run. The budget is one GPU-hour of training per arm on one device. Sampling and scoring are outside it, and the probe also reports their cost.
+
+## Sampling
+
+1,000 samples of 256 tokens per arm, in chunks of 50. Each chunk is drawn with a generator seeded with `derive_seed("sample", 20268100, arm, chunk)` from the moving average of the weights, in float32.
+
+- **FLUNG**: `FLUNGSampler(LinearTimeGrid(128, t_end=0.01), gamma=5.0, temperature=1.0, top_p=1.0)`.
+- **MDLM**: `MaskedAncestralSampler(LinearTimeGrid(128, t_end=1e-5), sampling_dtype="float64", final_step="argmax")`, with no nucleus.
+
+**Why these settings.** Neither arm is truncated or tempered, so both sample from the distribution their objective trains:
+
+- **FLUNG.** Temperature 1 and top-p 1 give the clean-state estimate that its objective trains the self-conditioning input with.
+- **MDLM.** The ancestral sampler without a nucleus is the reverse process its objective bounds.
+
+A temperature or a nucleus lowers the generative perplexity and the entropy. Each arm applies it to a different quantity: the estimate's distribution in FLUNG, the token draws in MDLM. So the same value would not mean the same thing in both arms. The paper's small-scale setting, top-p 0.9, belongs to its ODE sampler, which is not implemented here.
+
+These settings are fixed now. No other setting is tried on the scored samples or on samples of the trained models.
+
+## Scoring
+
+The scorer is the pinned GPT-2 Large (`dlmkit.evaluation.GPT2_LARGE`), through `UnconditionalGeneration`:
+
+- **Decoding.** Each sample is decoded with the scorer's GPT-2 tokenizer (`decode(ids, skip_special_tokens=False)`) and re-tokenised.
+- **Perplexity targets.** The perplexity counts targets up to and including the first `<|endoftext|>` (`eos_targets="first"`). Texts longer than 1,024 scorer ids are cut, and the counts of dropped ids are recorded.
+- **Entropy.** Each sample's unigram entropy is that of its 256 generated ids, in nats.
+
+## The rule
+
+The values are computed per arm (`rule.py`):
+
+- the generative perplexity `G = exp(Σ nll / Σ scored tokens)` over the arm's samples (token-weighted);
+- the entropy `H`, the mean over samples of each sample's unigram entropy.
+
+The compared quantities are the ratio `G_FLUNG / G_MDLM` and the difference `H_FLUNG − H_MDLM`. Their 95% intervals are percentile bootstrap intervals over 10,000 resamples (seed 20268200). Each resample draws every arm's 1,000 samples with replacement, independently: FLUNG first, then MDLM, from one generator.
+
+Verdicts, with `b` = 0.1 for the ratio and `e` = 0.05 nats for the entropy:
+
+| Quantity | Verdict | Condition on the 95% interval |
+|---|---|---|
+| ratio | `flung_lower` | entirely below `1/(1 + b)` |
+| ratio | `mdlm_lower` | entirely above `1 + b` |
+| ratio | `comparable` | inside `[1/(1 + b), 1 + b]` |
+| ratio | `inconclusive` | otherwise |
+| entropy | `flung_higher` | entirely above `e` |
+| entropy | `flung_lower` | entirely below `−e` |
+| entropy | `comparable` | inside `[−e, e]` |
+| entropy | `inconclusive` | otherwise |
+
+How each pair of verdicts is reported:
+
+| Ratio | Entropy | Reported as |
+|---|---|---|
+| `flung_lower` | `comparable` | FLUNG has the lower generative perplexity at a comparable entropy |
+| `flung_lower` | `flung_higher` | FLUNG has the lower generative perplexity and the higher entropy |
+| `flung_lower` | `flung_lower` | FLUNG has the lower generative perplexity but also the lower entropy: not read as better samples |
+| `mdlm_lower` | `comparable` | MDLM has the lower generative perplexity at a comparable entropy |
+| `mdlm_lower` | `flung_lower` | MDLM has the lower generative perplexity and the higher entropy |
+| `mdlm_lower` | `flung_higher` | MDLM has the lower generative perplexity but also the lower entropy: not read as better samples |
+| `comparable` | `comparable` | comparable in generative perplexity and entropy |
+| any other pair | | the two verdicts, with no reading |
+
+The judgement also gives each arm's values, the reference rows' values (descriptive), and the dropped scorer ids. It is written once.
+
+## Limits, stated before the run
+
+- **One training seed per arm.** The intervals cover the sampling of 1,000 samples from each trained model. They do not cover the variation between training runs or data orders, so a verdict is about these two trained models.
+- **Scale.** One small size and one training budget. The step count is set by the slower arm's speed, not by convergence.
+- **The metrics.** The generative perplexity under GPT-2 Large favours text GPT-2 Large finds likely, and it can be lowered by repetitive samples. The entropy verdict is there to show this. Samples of 256 tokens make both values differ from those of the published 1,024-token evaluations. No MAUVE is computed.
+- **Different networks.** The two networks share the backbone size, not every module (see Arms).
+
+## Commands
+
+From the repository root. The device comes only from the environment: the GPU commands use the one device that `CUDA_VISIBLE_DEVICES` exposes.
+
+```bash
+RUN="uv run --locked python experiments/flung_mdlm_owt/run.py"
+CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN smoke       # the whole pipeline, tiny, CPU
+CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN data        # the rows, CPU
+CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN probe    # timings and the suggested max_steps
+# set training.max_steps in config.json, commit
+CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm flung
+CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm mdlm
+CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN sample --arm flung
+CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN sample --arm mdlm
+CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN score
+CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN judge
+```
+
+**Resuming and failing.**
+
+- `train` saves a checkpoint (model, optimiser, moving average, the position in the batches, and a hash of the configuration) every 1,000 steps and at the end. Run again, it continues from the checkpoint, and it refuses a checkpoint written under another configuration. It stops on a loss that is not finite.
+- `sample` and `score` write one record per chunk and skip chunks already written, so a failed command is simply run again.
+- Every record is written to a temporary file and renamed.
+- `train` refuses to start while `src`, this directory or `uv.lock` differ from the commit.
+- `judge` refuses to overwrite its judgement.
+
+**Outputs.** Everything goes under the git-ignored `outputs/flung_mdlm_owt/`:
+
+- `data/`
+- `probe/`
+- `<arm>/checkpoint.pt`, `<arm>/log.jsonl`, `<arm>/final/` and `<arm>/train.json`
+- `<arm>/samples/chunk-<i>.pt`
+- `<arm>/scores/chunk-<i>.json` and `reference/scores/chunk-<i>.json`
+- `judgement.json`
+
+The records hold the library versions and the GPU model. Only the probe's records hold timings.
