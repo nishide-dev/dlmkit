@@ -213,8 +213,10 @@ class FLUNGSampler(Sampler):
 
     From the paper (Appendix D): the backtrack of eq. 21 before each step,
     the prediction from ``(x_ts, t_s)``, the arrival of eq. 22 with fresh
-    noise, and the last step decoding the estimate; its evaluations use
-    ``gamma = 5``, temperature 0.3 and top-p 0.9 on a linear grid. As the
+    noise, and the last step decoding the estimate; its 1B and 8B models use
+    ``gamma = 5``, temperature 0.3 and top-p 0.9 on a linear grid (its
+    small-scale experiments use a 64-step Euler ODE at temperature 1.0 and
+    top-p 0.9 instead). As the
     publisher's released inference code does: the temperature and top-p
     act on the probabilities of the clean-state estimate (the code divides
     the logits by the temperature, then keeps the nucleus); the previous

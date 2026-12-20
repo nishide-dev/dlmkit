@@ -676,10 +676,22 @@ _QWEN3_VOCAB = 151936
 """The vocabulary of the Qwen3 tokenizer, the one of FLUNG's experiments."""
 
 
+def _from_network(
+    value: int | None, network: PreTrainedConfig | None, name: str, default: int
+) -> int:
+    """``value``, else the given network's attribute ``name``, else
+    ``default``."""
+    if value is not None:
+        return value
+    if network is not None and getattr(network, name, None) is not None:
+        return getattr(network, name)
+    return default
+
+
 def flung_config(
     *,
-    vocab_size: int = _QWEN3_VOCAB,
-    embedding_dim: int = 768,
+    vocab_size: int | None = None,
+    embedding_dim: int | None = None,
     row_norm: float = 1.2,
     time_mean: float | None = None,
     network: PreTrainedConfig | None = None,
@@ -710,20 +722,31 @@ def flung_config(
     - parameterization: ``SoftmaxParameterization()``;
     - objective: ``GaussianCrossEntropyObjective(0.5,
       LogitNormalMixtureTimeSampler(time_mean))`` with the paper's tails and
-      body width; ``time_mean=None`` takes ``logit(t*)``, ``t*`` the
-      decodability boundary (``decodability_boundary(row_norm, vocab_size,
-      embedding_dim)``; -1.4196 with the defaults). The paper does not state
-      the body's location: this default is DLMKit's choice;
+      body width. The paper gives the body's mean only relative to a
+      reference, ``mu(c) = mu_ref + ln(c / sqrt(D))`` (its Appendix A), with
+      no value for ``mu_ref``, and uses the same mean at all model sizes.
+      ``time_mean=None`` takes ``logit(t*)``, ``t*`` the decodability
+      boundary (``decodability_boundary(row_norm, vocab_size,
+      embedding_dim)``; -1.4196 with the defaults), computed again for each
+      ``row_norm``, ``vocab_size`` and ``embedding_dim``: both the alignment
+      to the boundary and the recomputation are DLMKit's choices;
     - default sampler (``config.sampler``): ``FLUNGSampler(LinearTimeGrid(128,
       t_end=0.01))`` (``gamma = 5``, temperature 1, top-p 1). The paper's
-      evaluation setting (temperature 0.3, top-p 0.9) is that of its block-wise
-      8B models, and its small-scale experiments use an ODE sampler that is
-      not implemented; temperature 1 and top-p 1 give the estimate the
-      objective trains the self-conditioning input with.
+      small-scale experiments sample with a 64-step Euler ODE on times drawn
+      as quantiles of the training distribution, at temperature 1.0 and
+      top-p 0.9, which is not implemented; its 1B and 8B models use this
+      stochastic sampler on a linear grid of 128 steps per block with
+      ``gamma = 5``, temperature 0.3 and top-p 0.9. The linear grid of 128
+      steps and ``gamma = 5`` are taken from those larger models' settings
+      and applied here to the whole sequence at once. Temperature 1, top-p 1
+      (the estimate the objective trains the self-conditioning input with)
+      and ``t_end = 0.01`` are DLMKit's choices.
 
     Args:
-        vocab_size: Number of tokens of the embedding and the network's head.
-        embedding_dim: The width ``D`` of the embedding and of the state.
+        vocab_size: Number of tokens of the embedding and the network's head;
+            by default the network's (when given) or 151,936.
+        embedding_dim: The width ``D`` of the embedding and of the state; by
+            default the network's (when given) or 768.
         row_norm: The norm ``c`` of every embedding row.
         time_mean: The location of the time distribution's logit-normal body;
             ``None`` is ``logit(t*)`` as above. Not used when ``objective`` is
@@ -742,6 +765,8 @@ def flung_config(
             boundary is not defined; give ``time_mean``), or a value is
             rejected by its component.
     """
+    vocab_size = _from_network(vocab_size, network, "vocab_size", _QWEN3_VOCAB)
+    embedding_dim = _from_network(embedding_dim, network, "embedding_dim", 768)
     net = _network(
         network,
         network_options,

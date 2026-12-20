@@ -142,6 +142,33 @@ def test_the_preset_takes_its_keywords() -> None:
     ).network is (network)
 
 
+def test_the_sizes_follow_a_given_network() -> None:
+    network = DDiTConfig(
+        vocab_size=VOCAB,
+        embedding_dim=DIM,
+        output="logits",
+        self_condition=True,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+    )
+    config = flung_config(network=network)
+    representation = config.representation
+    assert isinstance(representation, EmbeddingRepresentationConfig)
+    assert (representation.vocab_size, representation.embedding_dim) == (VOCAB, DIM)
+    mean = _logit(decodability_boundary(1.2, VOCAB, DIM))
+    assert config.objective == to_config(
+        GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(mean))
+    )
+    # The model assembles without restating the sizes.
+    DiffusionLanguageModel(config)
+    # A given size still wins over the network's.
+    given = flung_config(network=network, vocab_size=VOCAB + 1).representation
+    assert isinstance(given, EmbeddingRepresentationConfig)
+    assert given.vocab_size == VOCAB + 1
+
+
 def test_the_preset_refuses_what_it_does_not_take() -> None:
     network = DDiTConfig(vocab_size=VOCAB, embedding_dim=DIM, output="logits")
     with pytest.raises(ValueError, match="either network or its options"):
@@ -175,7 +202,8 @@ def test_a_short_training_run_lowers_the_loss_without_warnings() -> None:
             optimizer.step()
             losses.append(float(out.loss.detach()))
     # Each step draws its own times and noise, so single losses vary; the
-    # mean of the last five is well below that of the first five.
+    # mean of the last five is well below that of the first five (at most
+    # 0.34 times it over 20 model and batch seeds, at 1 and 24 threads).
     assert sum(losses[-5:]) / 5 < 0.8 * sum(losses[:5]) / 5
 
 
@@ -189,10 +217,22 @@ def test_a_tiny_model_generates_with_the_default_sampler() -> None:
     assert out.tokens.shape == (2, 4)
     assert bool(((out.tokens >= 0) & (out.tokens < VOCAB)).all())
     assert out.nfe == 128
-    again = sampler.sample(
-        model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(3)
+
+
+def test_generation_repeats_with_the_same_generator() -> None:
+    model = _model().eval()
+    short = FLUNGSampler(LinearTimeGrid(4, t_end=0.01))
+    first, second = (
+        model.generate(
+            sampler=short,
+            batch_size=2,
+            seq_len=4,
+            generator=torch.Generator().manual_seed(3),
+        )
+        for _ in range(2)
     )
-    assert torch.equal(out.tokens, again.tokens)
+    assert first.nfe == 4
+    assert torch.equal(first.tokens, second.tokens)
 
 
 def test_the_preset_saves_and_reads_back(tmp_path: Path) -> None:

@@ -330,10 +330,10 @@ Every keyword of every preset, with its default and what it selects. All are key
 | `elf_config` | `objective` | `None` | The objective; `None` is `ELFObjective` with the published training values |
 | `elf_config` | `sampler` | `None` | The default sampler; `None` is `ELFSampler(32, gamma=1.5, guidance_scale=3.0)` |
 | `elf_config` | `**network_options` | | Arguments of `ELFConfig` (`embedding_dim` defaults to the encoder's width) |
-| `flung_config` | `vocab_size` | `151936` | Number of tokens of the embedding and of the network's head (the Qwen3 tokenizer's) |
-| `flung_config` | `embedding_dim` | `768` | The width of the embedding and of the state |
+| `flung_config` | `vocab_size` | `None` | Number of tokens of the embedding and of the network's head; `None` takes the given network's `vocab_size`, else 151936 (the Qwen3 tokenizer's) |
+| `flung_config` | `embedding_dim` | `None` | The width of the embedding and of the state; `None` takes the given network's `embedding_dim`, else 768 |
 | `flung_config` | `row_norm` | `1.2` | The norm `c` of every embedding row |
-| `flung_config` | `time_mean` | `None` | The location of the time distribution's logit-normal body; `None` is `logit(t*)` with `t*` the decodability boundary for `row_norm`, `vocab_size` and `embedding_dim` (DLMKit's choice). Not used when `objective` is given |
+| `flung_config` | `time_mean` | `None` | The location of the time distribution's logit-normal body; `None` is `logit(t*)` with `t*` the decodability boundary for `row_norm`, `vocab_size` and `embedding_dim`, computed again for each (DLMKit's choice; the paper gives the mean only relative to an unstated reference). Not used when `objective` is given |
 | `flung_config` | `network` | `None` | A network configuration in place of the DDiT; it must read continuous states, return logits and declare `self_condition` |
 | `flung_config` | `objective` | `None` | The objective; `None` is `GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(time_mean))` |
 | `flung_config` | `sampler` | `None` | The default sampler; `None` is `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))` |
