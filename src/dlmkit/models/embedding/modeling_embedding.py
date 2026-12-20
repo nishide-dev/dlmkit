@@ -24,7 +24,8 @@ class EmbeddingRepresentation(OwnNamesOnSave):
     with it. Rounding treats each embedding as the mean of a unit Gaussian:
     ``decode_logits(x)[v] = -||x - e_v||^2 / 2`` (in float32), so
     ``decode`` picks the nearest embedding. The table starts as
-    ``nn.Embedding`` does, ``N(0, 1)``.
+    ``nn.Embedding`` does, ``N(0, 1)``, or, with ``unit_norm_init``, with
+    those rows divided by their norms.
 
     With ``normalize`` (the default), each row is rescaled to the norm
     ``row_norm`` of the configuration (``sqrt(D)`` when it is ``None``)
@@ -53,6 +54,10 @@ class EmbeddingRepresentation(OwnNamesOnSave):
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
+        if module is self.embedding and self.config.unit_norm_init:
+            with torch.no_grad():
+                weight = self.embedding.weight
+                weight.copy_(F.normalize(weight, dim=-1))
 
     def get_input_embeddings(self) -> nn.Module:
         return self.embedding

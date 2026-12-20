@@ -693,6 +693,7 @@ def flung_config(
     vocab_size: int | None = None,
     embedding_dim: int | None = None,
     row_norm: float = 1.2,
+    unit_norm_init: bool = False,
     time_mean: float | None = None,
     network: PreTrainedConfig | None = None,
     objective: Objective | None = None,
@@ -711,7 +712,8 @@ def flung_config(
 
     - representation: ``EmbeddingRepresentationConfig(vocab_size,
       embedding_dim, row_norm=1.2)``; its rows start ``N(0, 1)`` and are
-      normalised when read (the publisher's code stores unit rows instead);
+      normalised when read; ``unit_norm_init=True`` starts them at norm 1,
+      as the publisher's code does;
     - network: ``DDiTConfig(vocab_size, embedding_dim=embedding_dim,
       output="logits", self_condition=True, hidden_size=768, num_layers=12,
       num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=True)``; the
@@ -748,6 +750,8 @@ def flung_config(
         embedding_dim: The width ``D`` of the embedding and of the state; by
             default the network's (when given) or 768.
         row_norm: The norm ``c`` of every embedding row.
+        unit_norm_init: Start the stored rows at norm 1
+            (``EmbeddingRepresentationConfig(unit_norm_init=...)``).
         time_mean: The location of the time distribution's logit-normal body;
             ``None`` is ``logit(t*)`` as above. Not used when ``objective`` is
             given.
@@ -791,7 +795,10 @@ def flung_config(
     return DiffusionLanguageModelConfig(
         network=net,
         representation=EmbeddingRepresentationConfig(
-            vocab_size, embedding_dim, row_norm=row_norm
+            vocab_size,
+            embedding_dim,
+            row_norm=row_norm,
+            unit_norm_init=unit_norm_init,
         ),
         process=GaussianDiffusion(LinearGaussianSchedule()),
         parameterization=SoftmaxParameterization(),
