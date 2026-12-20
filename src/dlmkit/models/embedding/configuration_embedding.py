@@ -1,6 +1,7 @@
 """The configuration of the embedding representation."""
 
-from typing import Any
+import math
+from typing import Any, SupportsFloat
 
 from transformers import PreTrainedConfig
 
@@ -20,14 +21,25 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
         normalize: Use ``sqrt(D) * w_v / ||w_v||`` as the embedding of token
             ``v`` (every embedding has norm ``sqrt(D)``), rather than the
             learned row ``w_v`` itself.
+        row_norm: The norm ``c`` of every embedding when ``normalize``:
+            ``c * w_v / ||w_v||``. ``None`` (the default) is ``sqrt(D)``. A
+            small fixed norm, below ``sqrt(D)``, makes a token harder to read
+            from its noisy embedding (Abdessaied et al., 2026, "Towards
+            Training Your Language Flow Model from Scratch", eq. 9 with a
+            free constant, and Proposition 1; their choice is 1.2). An
+            integer is read as a float. The value multiplies the normalised
+            rows in the embedding's dtype, so in a low-precision dtype the
+            norm holds only to that dtype's precision.
         **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
             is False and cannot be set: the model has no output layer that
             shares the input embedding.
 
     Raises:
-        TypeError: If a size is not an integer or ``normalize`` not a bool.
+        TypeError: If a size is not an integer, ``normalize`` not a bool or
+            ``row_norm`` neither ``None`` nor a real number.
         ValueError: If ``vocab_size`` is below 2, ``embedding_dim`` below 1,
-            or ``tie_word_embeddings`` is true.
+            ``row_norm`` not positive and finite or given with ``normalize``
+            false, or ``tie_word_embeddings`` is true.
     """
 
     model_type = "dlmkit_embedding_representation"
@@ -37,6 +49,7 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
         vocab_size: int = 50258,
         embedding_dim: int = 64,
         normalize: bool = True,
+        row_norm: float | None = None,
         **kwargs: Any,
     ) -> None:
         self.vocab_size = check_vocab_size(vocab_size)
@@ -44,5 +57,22 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
         if not isinstance(normalize, bool):
             raise TypeError(f"normalize must be a bool, got {normalize!r}")
         self.normalize = normalize
+        self.row_norm = _row_norm(row_norm, normalize)
         refuse_tied_embeddings("EmbeddingRepresentationConfig", kwargs)
         super().__init__(**kwargs)
+
+
+def _row_norm(value: object, normalize: bool) -> float | None:
+    """``value`` as a positive finite float, or ``None``."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, SupportsFloat):
+        raise TypeError(f"row_norm must be None or a real number, got {value!r}")
+    number = float(value)
+    if not (math.isfinite(number) and number > 0):
+        raise ValueError(f"row_norm must be positive and finite, got {number}")
+    if not normalize:
+        raise ValueError(
+            "row_norm sets the norm of normalised rows; it needs normalize=True"
+        )
+    return number

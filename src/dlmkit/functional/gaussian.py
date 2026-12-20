@@ -21,9 +21,10 @@ from dlmkit._time_shapes import (
     layout_of,
     read_times,
 )
-from dlmkit._validation import nonnegative_finite, positive_int
+from dlmkit._validation import check_vocab_size, nonnegative_finite, positive_int
 
 __all__ = [
+    "decodability_boundary",
     "elf_flow_step",
     "elf_guidance_scale",
     "elf_guided_velocity",
@@ -31,6 +32,7 @@ __all__ = [
     "elf_renoise_time",
     "elf_time_grid",
     "elf_velocity",
+    "expected_embedding",
     "gaussian_corrupt",
     "gaussian_posterior",
     "sample_elf_guidance_scale",
@@ -773,3 +775,98 @@ def elf_time_grid(
     interior = torch.sigmoid(center + spread * draws.to(work).double())
     interior = interior.sort(descending=True).values
     return torch.cat([ends, interior, ends - 1])
+
+
+#
+# A learned embedding of fixed row norm c under the straight path
+# x_t = (1 - t) x_0 + t noise (``LinearGaussianSchedule()``), with a network
+# that reads x_t and gives a categorical prediction of the token: Abdessaied
+# et al. (2026), "Towards Training Your Language Flow Model from Scratch"
+# (FLUNG).
+
+
+def expected_embedding(probs: Tensor, table: Tensor) -> Tensor:
+    """The expected embedding ``sum_v probs[..., v] table[v]`` under a
+    categorical prediction.
+
+    With a network that predicts a distribution over the clean token, the
+    clean-state estimate is the mean of the embedding under it, ``x0_hat =
+    E_p[e(w) | x_t]`` (FLUNG eq. 7). The probabilities are used as given:
+    they are not checked to sum to 1, so a caller may pass a distribution it
+    has truncated and renormalised itself.
+
+    Checks: ``probs`` and ``table`` are floating-point tensors (else
+    ``TypeError``); ``probs`` is float32 or float64, ``table`` is ``[V, D]``
+    with ``V`` the last dimension of ``probs``, on the same device (else
+    ``ValueError``).
+
+    Computes with autocast disabled in the dtype of ``probs`` (the table is
+    cast to it) and returns that dtype, shaped ``[..., D]``. Gradients reach
+    both inputs.
+
+    Args:
+        probs: Probabilities over the vocabulary, ``[..., V]``.
+        table: The embeddings in use, one row per token, ``[V, D]``.
+    """
+    for name, value in (("probs", probs), ("table", table)):
+        if not isinstance(value, Tensor):
+            raise TypeError(f"{name} must be a tensor, got {type(value).__name__}")
+        if not value.is_floating_point():
+            raise TypeError(f"{name} must be floating point, got {value.dtype}")
+    if probs.dtype not in _FLOATS:
+        raise ValueError(
+            f"probs must be torch.float32 or torch.float64, got {probs.dtype}"
+        )
+    if table.dim() != 2 or probs.dim() < 1 or table.shape[0] != probs.shape[-1]:
+        raise ValueError(
+            f"table must be [V, D] with V the last dimension of probs, got "
+            f"probs {tuple(probs.shape)} and table {tuple(table.shape)}"
+        )
+    if table.device != probs.device:
+        raise ValueError(f"table is on {table.device}, but probs is on {probs.device}")
+    with torch.autocast(device_type=probs.device.type, enabled=False):
+        return probs @ table.to(probs.dtype)
+
+
+def decodability_boundary(scale: float, vocab_size: int, embedding_dim: int) -> float:
+    """The noise level ``t*`` above which the noisy state alone no longer
+    identifies the token (FLUNG Proposition 1, eq. 10; Appendix B, eq. 20).
+
+    For a clean state ``x_0 = c u`` (``u`` a unit row of the table) on the path
+    ``x_t = (1 - t) x_0 + t noise`` and decoding by the nearest vertex (the
+    row with the largest inner product), the proposition treats the rows as
+    independent random directions and the ``V - 1`` competing scores as
+    independent, and neglects the true token's own noise. To leading order in
+    ``V``, decoding recovers the token for ``t < t*`` and fails for ``t > t*``:
+
+    ``t* = 1 / (1 + r* / c)``, ``r* = sqrt(2 ln V) (1 - 2 ln V / d)^(-1/2)``.
+
+    Equivalently, the boundary is the log-SNR ``2 ln((1 - t) c / t) = 2 ln
+    r*``, which does not depend on ``c``. With ``V = 151936`` and ``d = 768``
+    it gives ``t* = 0.1947`` for ``c = 1.2`` and ``0.8481`` for ``c =
+    sqrt(768)`` (the paper's "about 0.19" and "about 0.85"). On a path with
+    noise scale ``k`` (``LinearGaussianSchedule(noise_scale=k)``) the boundary
+    is that of ``c / k``.
+
+    Args:
+        scale: The row norm ``c``, positive and finite.
+        vocab_size: The number of tokens ``V``, at least 2.
+        embedding_dim: The width ``d``, with ``2 ln V < d`` (the
+            proposition's assumption).
+
+    Raises:
+        TypeError: If ``scale`` is not a real number or a size not an integer.
+        ValueError: If ``scale`` is not positive and finite, ``vocab_size`` is
+            below 2, ``embedding_dim`` below 1, or ``2 ln V >= d``.
+    """
+    c = _positive_real("scale", scale)
+    size = check_vocab_size(vocab_size)
+    width = positive_int("embedding_dim", embedding_dim)
+    two_log_v = 2 * math.log(size)
+    if two_log_v >= width:
+        raise ValueError(
+            f"the boundary needs 2 ln(vocab_size) < embedding_dim, got "
+            f"2 ln({size}) = {two_log_v:.4g} and embedding_dim {width}"
+        )
+    ratio = math.sqrt(two_log_v) / math.sqrt(1 - two_log_v / width)
+    return 1 / (1 + ratio / c)
