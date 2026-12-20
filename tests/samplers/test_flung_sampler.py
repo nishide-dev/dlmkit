@@ -113,18 +113,34 @@ def _recording(model: Any) -> tuple[list[DiffusionState], list[Tensor]]:
         ),
     ],
 )
-def test_the_step_form_gives_the_loop_s_tokens(sampler: FLUNGSampler) -> None:
+def test_the_step_form_runs_the_loop_s_computation(sampler: FLUNGSampler) -> None:
+    # The same model states, tokens and generator state, also when the step
+    # form is run again (set_timesteps resets its run).
     model = _model()
-    loop = _sample(sampler.sample, model, seed=3)
-    steps = _sample(StepSampler(sampler.scheduler(model)).sample, model, seed=3)
-    assert torch.equal(loop.tokens, steps.tokens)
-    assert (
-        loop.nfe
-        == steps.nfe
-        == len(sampler.time_grid.times(device=torch.device("cpu"))) - 1
-    )
-    assert loop.final_state is None and steps.final_state is None
-    assert loop.tokens.shape == (B, L) and loop.tokens.dtype == torch.long
+    states, _ = _recording(model)
+
+    def run(sample: Callable[..., Any]) -> tuple[Any, list[DiffusionState], Tensor]:
+        states.clear()
+        generator = torch.Generator().manual_seed(3)
+        out = sample(model, batch_size=B, seq_len=L, generator=generator)
+        return out, list(states), generator.get_state()
+
+    loop = run(sampler.sample)
+    scheduler = sampler.scheduler(model)
+    for _ in range(2):
+        steps = run(StepSampler(scheduler).sample)
+        assert torch.equal(loop[0].tokens, steps[0].tokens)
+        assert loop[0].nfe == steps[0].nfe == len(loop[1]) == len(steps[1])
+        assert loop[0].final_state is None and steps[0].final_state is None
+        for first, second in zip(loop[1], steps[1], strict=True):
+            assert torch.equal(first.x, second.x)
+            assert torch.equal(first.t, second.t)
+            assert first.self_condition is not None
+            assert second.self_condition is not None
+            assert torch.equal(first.self_condition, second.self_condition)
+        assert torch.equal(loop[2], steps[2])
+    assert loop[0].nfe == len(sampler.time_grid.times(device=torch.device("cpu"))) - 1
+    assert loop[0].tokens.shape == (B, L) and loop[0].tokens.dtype == torch.long
 
 
 def test_every_draw_comes_from_the_generator() -> None:
@@ -181,7 +197,9 @@ def test_the_self_conditioning_input_is_zero_then_the_previous_estimate() -> Non
         assert torch.equal(state.self_condition, expected.to(state.x.dtype))
 
 
-def test_the_table_is_read_once_per_call() -> None:
+@pytest.mark.parametrize(("steps", "reads"), [(5, 1), (1, 0)])
+def test_the_table_is_read_at_most_once_per_call(steps: int, reads: int) -> None:
+    # A one-step run makes no estimate, so it never reads the table.
     model = _model()
     representation = model.representation
     assert isinstance(representation, EmbeddingRepresentation)
@@ -193,8 +211,8 @@ def test_the_table_is_read_once_per_call() -> None:
         return encode(input_ids)
 
     representation.encode = counted
-    _sample(FLUNGSampler(LinearTimeGrid(5, t_end=0.01)).sample, model, seed=3)
-    assert calls == [(1, VOCAB)]
+    _sample(FLUNGSampler(LinearTimeGrid(steps, t_end=0.01)).sample, model, seed=3)
+    assert calls == [(1, VOCAB)] * reads
 
 
 def test_gamma_zero_is_the_fresh_noise_update() -> None:
@@ -245,6 +263,28 @@ def test_the_temperature_sharpens_the_distribution() -> None:
     out = _estimate_probabilities(probs.log(), 0.5, 1.0)
     expected = probs**2 / (probs**2).sum()
     torch.testing.assert_close(out, expected, rtol=0, atol=1e-15)
+
+
+@pytest.mark.parametrize("top_p", [1.0, 0.9])
+def test_a_tiny_temperature_gives_the_one_hot_argmax(top_p: float) -> None:
+    # 1e-40 sends every value but the row's maximum to -inf in float32.
+    logits = torch.randn(3, 4, 7, generator=torch.Generator().manual_seed(1))
+    log_probs = logits.log_softmax(dim=-1)
+    out = _estimate_probabilities(log_probs, 1e-40, top_p)
+    assert bool(torch.isfinite(out).all())
+    expected = torch.nn.functional.one_hot(log_probs.argmax(dim=-1), 7).float()
+    assert torch.equal(out, expected)
+
+
+def test_a_tiny_temperature_samples_finite_states() -> None:
+    model = _model()
+    states, _ = _recording(model)
+    sampler = FLUNGSampler(LinearTimeGrid(3, t_end=0.01), temperature=1e-40)
+    _sample(sampler.sample, model, seed=3)
+    for state in states:
+        assert bool(torch.isfinite(state.x).all())
+        assert state.self_condition is not None
+        assert bool(torch.isfinite(state.self_condition).all())
 
 
 @pytest.mark.parametrize(
@@ -406,6 +446,35 @@ def test_the_sampler_on_literal_numbers() -> None:
             atol=ATOL,
             check_dtype=False,
         )
+
+
+class _HalfPrecisionModel(_LiteralModel):
+    """The literal model with its log-probabilities in bfloat16."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.predictions: list[Tensor] = []
+
+    def predict(self, state: DiffusionState) -> Prediction:
+        log_probs = super().predict(state).log_probs
+        assert log_probs is not None
+        self.predictions.append(log_probs.bfloat16())
+        return Prediction(log_probs=self.predictions[-1])
+
+
+def test_a_lower_precision_prediction_gives_a_float32_estimate() -> None:
+    model = _HalfPrecisionModel()
+    sampler = FLUNGSampler(GRID, gamma=GAMMA, temperature=TEMPERATURE, top_p=TOP_P)
+    out = sampler.sample(
+        model, batch_size=1, seq_len=2, generator=torch.Generator().manual_seed(9)
+    )
+    assert out.tokens.shape == (1, 2)
+    first = model.predictions[0].float()
+    probs = _estimate_probabilities(first, TEMPERATURE, TOP_P)
+    expected = expected_embedding(probs, torch.tensor(TABLE))
+    condition = model.states[1].self_condition
+    assert condition is not None and condition.dtype == torch.float32
+    assert torch.equal(condition, expected)
 
 
 # Checks.

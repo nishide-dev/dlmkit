@@ -54,10 +54,18 @@ def _estimate_probabilities(
     log_probs: Tensor, temperature: float, top_p: float
 ) -> Tensor:
     """The probabilities the clean-state estimate is taken under (see
-    ``FLUNGSampler``), in the dtype of ``log_probs``."""
+    ``FLUNGSampler``), in the dtype of ``log_probs``.
+
+    Each row's maximum is subtracted before the division by the temperature
+    (which leaves the distribution unchanged), so that the top token stays
+    finite however small the temperature: a temperature that sends every
+    other value to ``-inf`` gives a one-hot distribution, not NaN.
+    """
     if temperature == 1.0 and top_p == 1.0:
         return log_probs.exp()
-    scaled = log_probs if temperature == 1.0 else log_probs / temperature
+    scaled = log_probs
+    if temperature != 1.0:
+        scaled = (log_probs - log_probs.amax(dim=-1, keepdim=True)) / temperature
     if top_p < 1.0:
         scaled = nucleus(scaled, top_p)
     return scaled.softmax(dim=-1)
@@ -69,7 +77,8 @@ class _FLUNGFlow:
 
     The time and state arithmetic is float64 (on the CPU for a device
     without float64); the states are rounded to the dtype of the prior's
-    draw. The embedding table is read once, at the first estimate.
+    draw. The embedding table is read at most once, at the first estimate,
+    and converted once to the dtype of the estimate.
     """
 
     def __init__(
@@ -125,11 +134,16 @@ class _FLUNGFlow:
         the last step, the tokens (the prediction's argmax)."""
         if i == self.num_steps - 1:
             return log_probs.argmax(dim=-1)
+        if log_probs.dtype not in (torch.float32, torch.float64):
+            # A lower precision (bfloat16, float16) is promoted: the estimate
+            # is computed in float32.
+            log_probs = log_probs.float()
+        probs = _estimate_probabilities(log_probs, self.temperature, self.top_p)
         if self.table is None:
             ids = torch.arange(log_probs.shape[-1], device=log_probs.device)
-            self.table = self.representation.encode(ids[None])[0]
-        probs = _estimate_probabilities(log_probs, self.temperature, self.top_p)
-        estimate = expected_embedding(probs, self.table.to(probs.dtype))
+            table = self.representation.encode(ids[None])[0]
+            self.table = table.to(probs.dtype)
+        estimate = expected_embedding(probs, self.table)
         self.previous = estimate.to(x.dtype)
         device, dtype = x.device, x.dtype
         noise = torch.randn(x.shape, generator=generator, device=device, dtype=dtype)
@@ -182,7 +196,10 @@ class FLUNGSampler(Sampler):
     1``, the prediction's own, ``log_probs.exp()``, exactly (those of the
     training objective's estimate); otherwise ``softmax(nucleus(log_probs /
     temperature))``, the nucleus of ``top_p`` taken over the tempered
-    distribution and skipped at ``top_p = 1``. The nucleus is that of
+    distribution and skipped at ``top_p = 1``. Each row's maximum is
+    subtracted before the division by the temperature, so the top token stays
+    finite however small the temperature (the distribution is then one-hot,
+    not NaN). The nucleus is that of
     :func:`~dlmkit.functional.remasking.top_p_filter`: the tokens ordered by
     decreasing probability (ties in ``torch.sort``'s order), each kept when
     the probability of the tokens before it is at most ``top_p``, the first
@@ -228,9 +245,11 @@ class FLUNGSampler(Sampler):
     Precision: the times, the backtrack and the arrival are computed in
     float64 (on the CPU for a device without float64) and the state is
     rounded to its dtype after each; the estimate is computed in the dtype of
-    the prediction's ``log_probs`` and rounded to the state's dtype.
+    the prediction's ``log_probs`` (in float32 when they are of a lower
+    precision, such as bfloat16) and rounded to the state's dtype.
 
-    Cost: the embedding table ``[V, D]`` is read once per call (at ``V =
+    Cost: the embedding table ``[V, D]`` is read at most once per call (not
+    at all in a one-step run), converted once to the estimate's dtype (at ``V =
     151,936``, ``D = 768`` in float32, about 445 MiB); each step holds the
     probabilities ``[B, L, V]`` (about 0.58 MiB per position at that ``V`` in
     float32), and with ``top_p < 1`` also their sorted copy and int64 order.
