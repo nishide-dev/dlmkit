@@ -266,7 +266,7 @@ The proposition is a leading-order statement in `V`. For rows drawn uniformly on
 - at that size, the probability exceeds 0.99 two units of log-SNR above the boundary's (cleaner) and is below 0.1 two units below it (noisier);
 - at `V = 151,936`, `D = 768`, it exceeds 0.99 one unit above the boundary's and is below 0.1 one unit below it.
 
-**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, the representation, these two functions, that network, its objective (section 5.3), its time distribution (section 6.5) and its stochastic sampler without blocks (section 7.3) are implemented; what is not is listed in section 9.
+**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, the representation, these two functions, that network, its objective (section 5.3), its time distribution (section 6.5), its stochastic sampler without blocks (section 7.3) and a preset that assembles them (section 6.6) are implemented; what is not is listed in section 9.
 
 ### 6.5 FLUNG's time distribution
 
@@ -285,6 +285,22 @@ with `s = 0.40`, `α_hi = α_lo = 0.05`, `t_hi = 0.55`, `t_lo = 0.2` (FLUNG Appe
 **Stratification.** One position `u` in `[0, 1)` gives one time. `[0, 1)` is cut into the clean tail's `[0, α_lo)`, the body's `[α_lo, 1 − α_hi)` and the noisy tail's `[1 − α_hi, 1)`, and `u` is mapped linearly within its part onto that part's distribution (through `Φ⁻¹` and the logistic function for the body). A uniform `u` gives a draw of the mixture. `u` is drawn as for `LogitNormalTimeSampler`: with `low_discrepancy` (the default), stratified by one offset shared by the batch, so a batch of `B` has one position in each of the `B` strata of `[0, 1)`, and `⌊B α⌋` or `⌈B α⌉` times in each part of weight `α`. Without it, the positions are independent. With both tails' weights 0, the sampler draws as `LogitNormalTimeSampler` with the same arguments.
 
 `tests/schedules/test_time_logit_normal_mixture.py` checks the independent draws against the mixture's distribution function (Kolmogorov–Smirnov at the 10⁻³ level, with the same body without tails as a negative control), that the draws of a sampler whose tails' weights are exchanged, with the body unchanged, are rejected, the share above `t = 0.9` at the boundary's mean (within five binomial standard errors of `0.011`), and the counts and strata of stratified batches.
+
+### 6.6 FLUNG's preset (`flung_config`)
+
+`flung_config()` assembles the parts of FLUNG above into one model configuration. FLUNG has no published weights that DLMKit reads, and nothing in the paper has been reproduced with this preset: it is the method's structure, checked by tests on small random networks on the CPU only.
+
+| Part | Value | Source |
+|---|---|---|
+| Representation | `EmbeddingRepresentationConfig(151936, 768, row_norm=1.2)` | The paper: the Qwen3 tokenizer's `V = 151,936`, `D = d_model = 768`, `c = 1.2` (section 4, Table 3) |
+| Network | DDiT, `output="logits"`, `self_condition=True`, 12 layers of width 768, time conditioning | The paper: 12 layers of width 768 (section 4). DLMKit's choices: the DDiT itself, 12 heads, `cond_dim=128` and dropout 0.1 (`mdlm_config`'s DDiT), which the paper does not state |
+| Process | `GaussianDiffusion(LinearGaussianSchedule())` | The paper: `x_t = (1 − t) x_0 + t ε` (equation (2)) |
+| Objective | `GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(time_mean))` | The paper: the cross-entropy (equation (6)), self-conditioning with `p = 0.5`, the mixture's width and tails (Appendix A). DLMKit's choices: the token mean, the per-row choice and the first-pass estimate (section 5.3), and `time_mean=None` meaning `logit(t*)` (section 6.5; −1.4196 with the defaults) |
+| Default sampler | `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))`, `γ = 5`, temperature 1, top-p 1 | Section 7.3. The other presets store the sampler of the method they reproduce; FLUNG's small-scale experiments sample with a 64-step ODE that is not implemented, and its evaluation setting (temperature 0.3, top-p 0.9) is that of its block-wise 8B models. Temperature 1 and top-p 1 give the estimate the objective trains the self-conditioning input with: DLMKit's choice |
+
+With the defaults the model has 327,677,312 parameters (the paper gives about 360 million for its small-scale model; the difference is not investigated). A known difference from the publisher: DLMKit's table starts with `N(0, 1)` rows and normalises them when read, while the publisher's code stores rows already normalised to unit norm, so an optimiser's steps move the directions at a different rate.
+
+Not implemented: the semi-autoregressive block training and the block-by-block sampling with a cache, the early stop, self-conditioning guidance, the flow-map and distillation parts, the 64-step ODE sampler of the paper's small-scale experiments, and its post-training (section 9).
 
 ## 7. Samplers of Gaussian embedding diffusion
 
@@ -420,7 +436,7 @@ Stated so that the components above are not read as more than they are:
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
 - `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one, ELF's and FLUNG's.
 - A context kept clean in the continuous space (`GaussianX0Objective`, `ELFObjective` and `GaussianCrossEntropyObjective` refuse a target mask).
-- Of FLUNG: its block-by-block generation with a cache, its early stop, its self-conditioning guidance, the ODE sampler of its small-scale ablations, and a preset. The fixed row norm, the two functions of section 6.4, its training objective with self-conditioning (section 5.3), its time distribution (section 6.5), its stochastic sampler without blocks (section 7.3) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist.
+- Of FLUNG: its semi-autoregressive block training, its block-by-block generation with a cache, its early stop, its self-conditioning guidance, its flow-map and distillation parts, the ODE sampler of its small-scale ablations, and its post-training; no published weights are read, and nothing in the paper has been reproduced. The fixed row norm, the two functions of section 6.4, its training objective with self-conditioning (section 5.3), its time distribution (section 6.5), its stochastic sampler without blocks (section 7.3) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist, and `flung_config` assembles them (section 6.6).
 
 ## 10. Results of checking against the code
 
