@@ -7,6 +7,7 @@ stand-in scorer of the evaluation tests; no network."""
 import importlib.util
 import itertools
 import json
+import math
 import shutil
 from pathlib import Path
 from types import ModuleType
@@ -132,6 +133,10 @@ def test_training_continues_from_its_checkpoint(
             network_options=options,
         )
     assert not (tmp_path / "parts" / "flung" / "train.json").exists()
+    # Lines past the checkpoint (step 2), one of them cut off, as a run
+    # stopped between a log line and the next checkpoint would leave.
+    log = tmp_path / "parts" / "flung" / "log.jsonl"
+    log.write_text('{"step": 3, "loss": 1.0}\n{"step": 4, "lo')
     monkeypatch.setattr(run, "train_step", step)
     run.train(
         "flung",
@@ -148,11 +153,16 @@ def test_training_continues_from_its_checkpoint(
     second = load_file(tmp_path / "parts" / "flung" / "final" / "model.safetensors")
     assert first.keys() == second.keys()
     assert all(torch.equal(first[key], second[key]) for key in first)
+    assert log.read_text() == (tmp_path / "whole" / "flung" / "log.jsonl").read_text()
 
 
 def _train(
     run: ModuleType, out: Path, config: dict[str, Any], arm: str = "mdlm"
 ) -> Any:
+    """Train an arm on ``_rows()``, with their data record written first."""
+    if not (out / "data" / "data.json").exists():
+        rows = _rows()
+        run.save_rows(out / "data", config["data"], rows, rows[:4], held_out_rows=4)
     return run.train(
         arm,
         _rows(),
@@ -212,6 +222,90 @@ def test_a_finished_arm_is_reused_only_under_its_configuration(
     weights.write_bytes(weights.read_bytes() + b"x")
     with pytest.raises(SystemExit, match="its model differs from its record"):
         _train(run, tmp_path, config)
+
+
+@needs_git
+def test_the_saved_configuration_is_part_of_the_model(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    config = _config(run)
+    _train(run, tmp_path, config)
+    saved = tmp_path / "mdlm" / "final" / "config.json"
+    saved.write_text(saved.read_text().replace("{", '{"extra": 1, ', 1))
+    with pytest.raises(SystemExit, match="its model differs from its record"):
+        _train(run, tmp_path, config)
+    with pytest.raises(SystemExit, match="its model differs from its record"):
+        run.sample("mdlm", tmp_path, config=config, device=CPU)
+
+
+@needs_git
+def test_sampling_refuses_a_model_trained_under_other_settings(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    config = _config(run)
+    _train(run, tmp_path, config)
+    changed = _config(run)
+    changed["training"]["learning_rate"] = 1e-3
+    with pytest.raises(SystemExit, match="under another configuration"):
+        run.sample("mdlm", tmp_path, config=changed, device=CPU)
+    other = _rows() + 1
+    run.save_rows(tmp_path / "data", config["data"], other, other[:4], held_out_rows=4)
+    with pytest.raises(SystemExit, match="trained from other rows"):
+        run.sample("mdlm", tmp_path, config=config, device=CPU)
+
+
+def _poisoned(model: Any) -> Any:
+    """``model`` with every gradient of its first parameter made infinite,
+    the loss staying finite."""
+    parameter = next(model.parameters())
+    parameter.register_hook(lambda grad: torch.full_like(grad, math.inf))
+    return model
+
+
+def test_a_non_finite_gradient_stops_before_the_step(run: ModuleType) -> None:
+    config = _config(run)
+    model = _poisoned(run.build_model("mdlm", config, 0, **run.TINY_NETWORK))
+    optimizer = run.make_optimizer(model, config["training"])
+    before = {name: value.clone() for name, value in model.state_dict().items()}
+    with pytest.raises(FloatingPointError, match="nothing was stepped"):
+        run.train_step(
+            model,
+            optimizer,
+            _rows()[:4],
+            step=0,
+            training=config["training"],
+            max_steps=4,
+            device=CPU,
+        )
+    after = model.state_dict()
+    assert all(torch.equal(before[name], after[name]) for name in before)
+    assert not optimizer.state
+
+
+@needs_git
+def test_a_non_finite_gradient_writes_no_checkpoint(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(run)
+    build = run.build_model
+    monkeypatch.setattr(run, "build_model", lambda *a, **k: _poisoned(build(*a, **k)))
+    with pytest.raises(FloatingPointError, match="at step 0"):
+        _train(run, tmp_path, config)
+    assert not (tmp_path / "mdlm" / "checkpoint.pt").exists()
+
+
+def test_the_log_is_cut_back_to_the_step_it_continues_from(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    log = tmp_path / "log.jsonl"
+    lines = [json.dumps({"step": step, "loss": 1.0}) + "\n" for step in (1, 2, 3)]
+    log.write_text("".join(lines) + '{"step": 4, "lo')
+    run.trim_log(log, 2)
+    assert log.read_text() == "".join(lines[:2])
+    run.trim_log(log, 0)
+    assert log.read_text() == ""
+    run.trim_log(tmp_path / "missing.jsonl", 3)
+    assert not (tmp_path / "missing.jsonl").exists()
 
 
 @pytest.mark.parametrize("steps", [None, 0, -4, 2.5, True])
@@ -283,6 +377,10 @@ def test_scores_are_reused_only_for_their_ids_and_settings(
     changed["scoring"]["eos_targets"] = "exclude"
     with pytest.raises(SystemExit, match="under other settings"):
         run.judge(tmp_path, config=changed, reference=reference)
+    retrained = _config(run)
+    retrained["training"]["learning_rate"] = 1e-3
+    with pytest.raises(SystemExit, match="under another configuration"):
+        run.judge(tmp_path, config=retrained, reference=reference)
     path = tmp_path / "mdlm" / "samples" / "chunk-0.pt"
     chunk = torch.load(path)
     torch.save({**chunk, "sample_sha256": "0" * 64}, path)
@@ -388,5 +486,8 @@ def test_the_smoke_test_runs_the_whole_pipeline_once(
     assert judged["arms"]["flung"]["samples"] == 8
     assert judged["reference"]["samples"] == 8
     assert (tmp_path / "flung" / "train.json").is_file()
+    head = run.commit(ROOT)
+    assert judged["code"]["train"] == {"flung": head, "mdlm": head}
+    assert judged["code"]["data"] == head and judged["code"]["scores"] == [head]
     with pytest.raises(SystemExit, match="already written"):
         run.judge(tmp_path, config=run.CONFIG, reference=torch.zeros(8, 16))

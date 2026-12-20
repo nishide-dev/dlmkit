@@ -12,7 +12,7 @@ run on the CPU.
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN_DATA data
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN smoke
     CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN probe
-    # set training.max_steps in config.json from the probe and commit it
+    # done once, before any training run: max_steps set from the probe, committed
     CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm flung
     CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm mdlm
     CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN sample --arm flung
@@ -41,7 +41,9 @@ only if it matches; otherwise the command stops and names the output to
 remove.
 
 Every record goes to the git-ignored outputs/flung_mdlm_owt/ (``--output``
-changes it). Records are written to a temporary file and renamed. They hold
+changes it). Records are written to a temporary file and renamed, except the
+training log, which is appended to and cut back to the checkpoint's step when
+training continues. They hold
 the library versions and the GPU model, and no host name, path or device
 index; only the probe's records hold timings.
 """
@@ -55,6 +57,7 @@ import math
 import os
 import platform
 import subprocess
+import sys
 import time
 from collections import deque
 from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
@@ -260,8 +263,13 @@ def data_command(args: argparse.Namespace) -> None:
     total, train, held = sum(sizes), data["train_documents"], data["held_out_documents"]
     if train + held > total:
         raise ValueError("the training and held-out documents overlap")
+    # The documents are packed, never fed to GPT-2 whole, so its context
+    # length does not limit them; lifting it only silences the tokenizer's
+    # message about long documents and leaves the ids unchanged.
     tokenizer = AutoTokenizer.from_pretrained(
-        data["tokenizer"], revision=data["tokenizer_revision"]
+        data["tokenizer"],
+        revision=data["tokenizer_revision"],
+        model_max_length=sys.maxsize,
     )
     assert tokenizer is not None and tokenizer.eos_token_id == data["eos_token_id"]
 
@@ -279,6 +287,20 @@ def data_command(args: argparse.Namespace) -> None:
     reference = draw_rows(
         held_rows, data["reference_rows"], seed=data["reference_seed"]
     )
+    save_rows(out, data, rows, reference, held_out_rows=int(held_rows.shape[0]))
+    print(json.dumps({"train_rows": int(rows.shape[0]), "reference": len(reference)}))
+
+
+def save_rows(
+    out: Path,
+    data: Mapping[str, Any],
+    rows: torch.Tensor,
+    reference: torch.Tensor,
+    *,
+    held_out_rows: int,
+    root: Path = ROOT,
+) -> None:
+    """Write the training and reference rows and their record into ``out``."""
     save_tensors(out / "train.pt", rows)
     save_tensors(out / "reference.pt", reference)
     write_json(
@@ -288,12 +310,24 @@ def data_command(args: argparse.Namespace) -> None:
             "data": data,
             "train_rows": int(rows.shape[0]),
             "train_sha256": tokens_sha256(rows),
-            "held_out_rows": int(held_rows.shape[0]),
+            "held_out_rows": held_out_rows,
             "reference_sha256": tokens_sha256(reference),
-            "code": commit(ROOT),
+            "code": commit(root),
         },
     )
-    print(json.dumps({"train_rows": int(rows.shape[0]), "reference": len(reference)}))
+
+
+def recorded_rows_sha256(out: Path, data: Mapping[str, Any]) -> str:
+    """The recorded SHA-256 of the training rows.
+
+    Raises:
+        SystemExit: If the rows were written under another data
+            configuration.
+    """
+    record = json.loads((out / "data" / "data.json").read_text())
+    if record["data_sha256"] != config_sha256(data):
+        refuse(out / "data", "written under another data configuration")
+    return record["train_sha256"]
 
 
 def load_rows(
@@ -406,7 +440,12 @@ def train_step(
     max_steps: int,
     device: torch.device,
 ) -> float:
-    """One optimiser step over ``batch``, in micro-batches; the mean loss."""
+    """One optimiser step over ``batch``, in micro-batches; the mean loss.
+
+    Raises:
+        FloatingPointError: If the loss or the gradient norm is not finite;
+            the parameters and the optimiser are then left unstepped.
+    """
     from dlmkit.training import derive_seed
 
     for group in optimizer.param_groups:
@@ -426,7 +465,12 @@ def train_step(
             loss = model(input_ids=piece.to(device), generator=generator).loss
         (loss / len(pieces)).backward()
         total += float(loss.detach()) / len(pieces)
-    torch.nn.utils.clip_grad_norm_(model.parameters(), training["gradient_clip"])
+    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), training["gradient_clip"])
+    if not (math.isfinite(total) and math.isfinite(float(norm))):
+        raise FloatingPointError(
+            f"the loss is {total} and the gradient norm {float(norm)} at step "
+            f"{step}; nothing was stepped"
+        )
     optimizer.step()
     return total
 
@@ -455,6 +499,29 @@ def train_sha256(config: Mapping[str, Any], arm: str, rows_sha256: str) -> str:
             "training": config["training"],
         }
     )
+
+
+def trim_log(log: Path, step: int) -> None:
+    """Keep the complete lines of ``log`` up to ``step``, the step the run
+    continues from, so that each logged step has one line."""
+    if not log.exists():
+        return
+    kept = []
+    for line in log.read_text().splitlines(keepends=True):
+        if line.endswith("\n") and json.loads(line)["step"] <= step:
+            kept.append(line)
+    partial = log.with_name(log.name + ".partial")
+    partial.write_text("".join(kept))
+    os.replace(partial, log)
+
+
+def model_sha256(final: Path) -> str:
+    """The SHA-256 of a saved model: the names and SHA-256 of every file in
+    its directory (the weights and the configuration loading reads)."""
+    digest = hashlib.sha256()
+    for path in sorted(final.iterdir()):
+        digest.update(f"{path.name}\0{file_sha256(path)}\n".encode())
+    return digest.hexdigest()
 
 
 def file_sha256(path: Path) -> str:
@@ -501,7 +568,7 @@ def train(
         record = json.loads((directory / "train.json").read_text())
         if record["train_sha256"] != digest:
             refuse(directory, "trained from other rows or under another configuration")
-        if file_sha256(final / "model.safetensors") != record["model_sha256"]:
+        if model_sha256(final) != record["model_sha256"]:
             refuse(
                 directory, "changed after training: its model differs from its record"
             )
@@ -525,6 +592,7 @@ def train(
     else:
         ema = start_average(model)
     log = directory / "log.jsonl"
+    trim_log(log, step)
     while step < max_steps:
         for batch in loader:
             loss = train_step(
@@ -536,8 +604,6 @@ def train(
                 max_steps=max_steps,
                 device=device,
             )
-            if not math.isfinite(loss):
-                raise FloatingPointError(f"the loss is {loss} at step {step}")
             update_average(ema, model, training["ema_decay"])
             step += 1
             if step % 100 == 0 or step == max_steps:
@@ -567,7 +633,7 @@ def train(
         "epochs_started": loader.epoch + (1 if loader.position else 0),
         "train_rows": int(rows.shape[0]),
         "train_sha256": digest,
-        "model_sha256": file_sha256(final / "model.safetensors"),
+        "model_sha256": model_sha256(final),
         "code": commit(root),
         "environment": environment(device),
     }
@@ -707,17 +773,22 @@ def chunks(sampling: Mapping[str, Any]) -> range:
     return range(count // size)
 
 
-def trained_model_sha256(out: Path, arm: str) -> str:
-    """The SHA-256 of the arm's finished model, checked against its record.
+def trained_model_sha256(out: Path, arm: str, config: Mapping[str, Any]) -> str:
+    """The SHA-256 of the arm's finished model, checked against its record,
+    and the record against the current rows and configuration.
 
     Raises:
-        SystemExit: If the arm is not trained or its model was changed.
+        SystemExit: If the arm is not trained, was trained from other rows or
+            under another configuration, or its model was changed.
     """
     directory = out / arm
     if not (directory / "train.json").exists():
         raise SystemExit(f"{arm} is not trained yet")
     record = json.loads((directory / "train.json").read_text())
-    if file_sha256(directory / "final" / "model.safetensors") != record["model_sha256"]:
+    rows = recorded_rows_sha256(out, config["data"])
+    if record["train_sha256"] != train_sha256(config, arm, rows):
+        refuse(directory, "trained from other rows or under another configuration")
+    if model_sha256(directory / "final") != record["model_sha256"]:
         refuse(directory, "changed after training: its model differs from its record")
     return record["model_sha256"]
 
@@ -750,7 +821,7 @@ def sample(
 
     sampling = config["sampling"]
     directory = out / arm / "samples"
-    key = sample_sha256(config, arm, trained_model_sha256(out, arm))
+    key = sample_sha256(config, arm, trained_model_sha256(out, arm, config))
     missing = []
     for index in chunks(sampling):
         path = directory / f"chunk-{index}.pt"
@@ -775,7 +846,8 @@ def sample(
                 generator=generator,
             ).tokens.cpu()
         save_tensors(
-            directory / f"chunk-{index}.pt", {"sample_sha256": key, "tokens": tokens}
+            directory / f"chunk-{index}.pt",
+            {"sample_sha256": key, "tokens": tokens, "code": commit(ROOT)},
         )
     return len(missing)
 
@@ -842,7 +914,7 @@ def score_plan(
     plan: list[tuple[Path, torch.Tensor, str]] = []
     batches: list[tuple[str, int, torch.Tensor]] = []
     for arm in ARMS:
-        key = sample_sha256(config, arm, trained_model_sha256(out, arm))
+        key = sample_sha256(config, arm, trained_model_sha256(out, arm, config))
         for index in chunks(sampling):
             path = out / arm / "samples" / f"chunk-{index}.pt"
             if not path.exists():
@@ -885,7 +957,7 @@ def score(
         values = score_tokens(
             scorer, tokens, config["scoring"], config["data"]["vocab_size"]
         )
-        write_json(path, {"score_sha256": key, **values})
+        write_json(path, {"score_sha256": key, "code": commit(ROOT), **values})
         written += 1
     return written
 
@@ -909,6 +981,39 @@ def gather(directory: Path, count: int) -> dict[str, list[float]]:
         for name in ("nll_sum", "scored_tokens", "dropped_tokens", "entropy"):
             values.setdefault(name, []).extend(record[name])
     return values
+
+
+def _distinct(records: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    seen: dict[str, Mapping[str, Any]] = {}
+    for record in records:
+        seen.setdefault(json.dumps(record, sort_keys=True), record)
+    return list(seen.values())
+
+
+def stage_commits(
+    out: Path, *, config: Mapping[str, Any], reference: torch.Tensor
+) -> dict[str, Any]:
+    """The commits each stage's records were made at, for the reader; they
+    are reported, not compared."""
+    plan = score_plan(out, config=config, reference=reference)
+    return {
+        "data": json.loads((out / "data" / "data.json").read_text())["code"],
+        "train": {
+            arm: json.loads((out / arm / "train.json").read_text())["code"]
+            for arm in ARMS
+        },
+        "samples": {
+            arm: _distinct(
+                torch.load(out / arm / "samples" / f"chunk-{index}.pt")["code"]
+                for index in chunks(config["sampling"])
+            )
+            for arm in ARMS
+        },
+        "scores": _distinct(
+            json.loads(path.read_text())["code"] for path, _, _ in plan
+        ),
+        "judge": commit(ROOT),
+    }
 
 
 def judge(
@@ -939,6 +1044,7 @@ def judge(
     judged["reference"] = rule.summarize(described)
     judged["dropped_tokens"] = {arm: sum(scores[arm]["dropped_tokens"]) for arm in ARMS}
     judged["config_sha256"] = config_sha256(config)
+    judged["code"] = stage_commits(out, config=config, reference=reference)
     write_json(path, judged)
     return judged
 
@@ -1030,6 +1136,14 @@ def smoke(
     rows = torch.randint(0, vocab, (32, sequence_length), generator=generator)
     reference = torch.randint(
         0, vocab, (num_samples, sequence_length), generator=generator
+    )
+    save_rows(
+        out / "data",
+        config["data"],
+        rows,
+        reference,
+        held_out_rows=int(reference.shape[0]),
+        root=root,
     )
     for arm in ARMS:
         train(

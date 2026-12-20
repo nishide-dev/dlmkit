@@ -55,7 +55,7 @@ The two networks differ where the methods need them to. FLUNG has an input proje
 
 **The step count.** `training.max_steps` was `null` when this registration was first committed, and `train` refuses to start until it is a positive integer. The timing probe (`probe`) times 30 training steps of each arm after 5 warm-up steps, on one GPU, on random ids; a timed step is the optimiser step over the four micro-batches and the update of the moving average. It does not time reading the rows, logging or checkpoints. For those and for the variation of the step time, a margin of 20% of the budget is kept (`training.probe_margin` = 0.2, a chosen fraction, not derived). The probe suggests the number of steps the slower arm trains in 80% of the budget at its mean step time, rounded down to a multiple of 1,000, and suggests nothing (it stops) if that is zero. Both arms then train that same number of steps.
 
-**The budget.** The budget is `training.budget_hours` = 8 GPU-hours of training per arm, each arm on one device; the two arms may train in parallel on two devices. Sampling and scoring are outside it, and the probe also reports their cost. The registration first named one GPU-hour. The step count that fitted it was judged too few for the comparison, so the budget was raised to eight hours after the probe and before any training run. Only the budget and the step count changed. The step count is the probe's suggestion for eight hours, 17,000, written into `config.json` and committed before the first training run. The probe's timings are kept with the experiment's records, not in this repository.
+**The budget.** The budget is `training.budget_hours` = 8 GPU-hours of training per arm, each arm on one device; the two arms may train in parallel on two devices. Sampling and scoring are outside it. The probe also times one sampling chunk of each arm; it does not time scoring. The registration first named one GPU-hour. The step count that fitted it was judged too few for the comparison, so the budget was raised to eight hours after the probe and before any training run. Only the budget and the step count changed. The step count is the probe's suggestion for eight hours, 17,000, written into `config.json` and committed before the first training run. The probe's timings are kept with the experiment's records, not in this repository.
 
 ## Sampling
 
@@ -143,7 +143,7 @@ RUN_DATA="uv run --locked --extra datasets python experiments/flung_mdlm_owt/run
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN smoke       # the whole pipeline, tiny, CPU
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN_DATA data   # the rows, CPU
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN probe    # timings and the suggested max_steps
-# set training.max_steps in config.json, commit (done: 17,000)
+# done once, before any training run: training.max_steps = 17000 set from the probe and committed
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm flung
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm mdlm
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN sample --arm flung
@@ -154,16 +154,17 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN judge
 
 **Resuming and failing.**
 
-- `train` saves a checkpoint (model, optimiser, moving average and the position in the batches) every 1,000 steps and at the end. Run again, it continues from the checkpoint. It stops on a loss that is not finite.
+- `train` saves a checkpoint (model, optimiser, moving average and the position in the batches) every 1,000 steps and at the end. Run again, it continues from the checkpoint. It stops on a loss or a gradient norm that is not finite, before that step changes the weights and without writing a checkpoint.
 - Resumption: on the CPU, a run interrupted and continued from its checkpoint gives the same weights, bit for bit, as an uninterrupted one (a test checks it on a tiny model). On a GPU this is not established: deterministic algorithms are not enforced, and it was not tested.
 - `sample` and `score` write one record per chunk and skip chunks already written, so a failed command is simply run again.
 - Every output records what it was made from, and is reused only if that matches:
   - the rows hold the hash of the data configuration;
-  - the checkpoint and the finished arm (`train.json`) hold a hash of the rows, the data configuration, the arm's model and the training settings, and `train.json` also holds the hash of the saved model;
+  - the checkpoint and the finished arm (`train.json`) hold a hash of the rows, the data configuration, the arm's model and the training settings, and `train.json` also holds the hash of the saved model (every file in `final/`: the weights and the configuration); `sample`, `score` and `judge` recompute the first hash from the current rows record and configuration and check both;
   - each sample chunk holds a hash of that model and the sampling settings;
   - each score chunk holds a hash of the ids it scored and the scoring settings.
 - Nothing is regenerated silently. A command that finds an output made from something else stops and names the output to remove.
-- Every record is written to a temporary file and renamed.
+- Every record is written to a temporary file and renamed, except `log.jsonl`, to which `train` appends a line every 100 steps. When `train` continues from a checkpoint, it first cuts the log back to the lines up to the checkpoint's step and drops a cut-off last line, so the log has one line per logged step.
+- Each record also holds the commit it was made at, and `judge` copies the commits of the data, training, sampling and scoring records into the judgement. They are reported, not compared: an output made at another commit is not refused.
 - `train` refuses to start while `src`, this directory or `uv.lock` differ from the commit.
 - `judge` refuses to overwrite its judgement.
 
