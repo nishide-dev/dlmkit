@@ -88,6 +88,23 @@ def check_heads(hidden_size: int, num_heads: int) -> None:
         )
 
 
+def check_self_condition(self_condition: object, embedding_dim: int | None) -> bool:
+    """``self_condition`` as a bool, allowed only for continuous states.
+
+    Raises:
+        TypeError: If it is not a bool.
+        ValueError: If it is true for a network that reads tokens.
+    """
+    if not isinstance(self_condition, bool):
+        raise TypeError(f"self_condition must be a bool, got {self_condition!r}")
+    if self_condition and embedding_dim is None:
+        raise ValueError(
+            "self_condition needs embedding_dim: the self-conditioning input "
+            "is a previous estimate of the clean continuous state"
+        )
+    return self_condition
+
+
 def check_widths(
     *,
     vocab_size: object,

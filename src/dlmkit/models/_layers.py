@@ -32,6 +32,20 @@ class ZeroLinear(nn.Linear):
             init.zeros_(self.bias)
 
 
+class SelfConditionProjection(nn.Linear):
+    """``nn.Linear`` from ``[x, self_condition]`` (``2D``) to ``D``, whose
+    weight starts at ``[I | 0]`` and bias at zero: at initialisation it
+    returns ``x`` exactly and ignores the self-conditioning input."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__(2 * width, width)
+
+    def reset_parameters(self) -> None:
+        init.eye_(self.weight)
+        if self.bias is not None:
+            init.zeros_(self.bias)
+
+
 class XavierLinear(nn.Linear):
     """``nn.Linear`` with a Xavier uniform weight and a zero bias."""
 
