@@ -346,11 +346,11 @@ Stated so that the components above are not read as more than they are:
 
 - Diffusion-LM's `sqrt` schedule, its clamping trick, its `σ_0` step from words to `x_0`, and its prior and `t = 1` terms (section 6.3).
 - Learned or variational schedules (VDM sections 3.2, 5), and any continuous-time likelihood bound for continuous models (VDM equations (11), (15)); see [Likelihood bound](concepts/evaluation/likelihood-bound.md#what-is-not-bounded).
-- Self-conditioning outside ELF (the state field `self_condition` and the network capability of that name carry it for any network that declares it, but no other built-in network, objective or sampler uses them); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
+- Self-conditioning outside ELF in training and sampling (the state field `self_condition` and the network capability of that name carry it for any network that declares it, and DDiT and Transformer read it when configured with `self_condition=True`, but no other built-in objective or sampler uses them); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
 - `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
 - A context kept clean in the continuous space (both objectives refuse a target mask).
-- Of FLUNG: the training objective (a cross-entropy at every time), its self-conditioning and its samplers. The fixed row norm, the two functions of section 6.4, its time distribution (section 6.5) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`) exist.
+- Of FLUNG: the training objective (a cross-entropy at every time), its self-conditioning in training and its samplers. The fixed row norm, the two functions of section 6.4, its time distribution (section 6.5) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist.
 
 ## 10. Results of checking against the code
 

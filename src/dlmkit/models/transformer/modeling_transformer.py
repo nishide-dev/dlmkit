@@ -40,6 +40,7 @@ from dlmkit.models._network import (
     NetworkOutput,
     SDPAAttention,
     check_inputs,
+    checked_self_condition,
 )
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 
@@ -206,8 +207,14 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
     config_class = TransformerConfig
     config: TransformerConfig
     _no_split_modules = ["TransformerBlock"]  # noqa: RUF012 - transformers reads and replaces it
-    # Time conditioned per row, so no time per position.
-    capabilities: tuple[str, ...] = ("attention_structure", "position_ids")
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """Structured masks and position ids (the time conditions each row,
+        so there is no time per position); with ``self_condition`` in the
+        configuration, also ``"self_condition"``."""
+        names = ("attention_structure", "position_ids")
+        return (*names, "self_condition") if self.config.self_condition else names
 
     def __init__(self, config: TransformerConfig) -> None:
         super().__init__(config)
@@ -219,6 +226,7 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
             config.embedding_dim,
             config.hidden_size,
             config.output,
+            config.self_condition,
         )
         self.post_init()
 
@@ -230,6 +238,7 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
         *,
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
+        self_condition: Tensor | None = None,
     ) -> NetworkOutput:
         """Run the network.
 
@@ -244,14 +253,19 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
                 reads continuous states.
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
                 integers; ``None`` is ``0 .. L - 1``.
+            self_condition: With ``self_condition`` in the configuration
+                only: a previous estimate of the clean state, the shape of
+                ``latents``; ``None`` reads zeros.
 
         Raises:
             ValueError: If the state the network does not read is given, the
                 one it reads is missing, ``timestep`` is missing or is not
-                ``[B]``, or the mask or the position ids have another shape
-                (or the mask other values).
+                ``[B]``, the mask or the position ids have another shape
+                (or the mask other values), or ``self_condition`` is given
+                to a network without it or has another shape.
         """
         state = check_inputs(self, input_ids, latents)
+        extra = checked_self_condition(self, self_condition, state)
         if timestep is None:
             raise ValueError("TransformerModel needs timestep")
         if timestep.dim() != 1:
@@ -264,7 +278,7 @@ class TransformerModel(SDPAAttention, BackboneNetwork):
         # The three-argument call of 0.1 without position ids, so that a
         # subclass overriding run_ends(state, time, mask) keeps working.
         if positions is None:
-            logits = self.run_ends(state, timestep, mask)
+            logits = self.run_ends(state, timestep, mask, **extra)
         else:
-            logits = self.run_ends(state, timestep, mask, positions)
+            logits = self.run_ends(state, timestep, mask, positions, **extra)
         return NetworkOutput(logits=logits)
