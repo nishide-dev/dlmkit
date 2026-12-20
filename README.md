@@ -48,8 +48,8 @@ DLMKit needs Python 3.11 or later. It is not on a package index: install it
 from the Git repository at a release tag.
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.9"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.2.9"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 ```
 
 Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,
@@ -135,14 +135,14 @@ and the same pages are under [docs/](docs/index.md).
 
 ## Status and roadmap
 
-DLMKit is alpha software: the current release is 0.2.9
-([release notes](docs/releases/v0.2.9.md)), and the API may still change in
+DLMKit is alpha software: the current release is 0.3.0
+([release notes](docs/releases/v0.3.0.md)), and the API may still change in
 later 0.x releases. [Validation](docs/validation/overview.md) states what was compared
 with what and what is not verified.
 
 Planned directions:
 
-- Verifying the Nemotron-Labs-Diffusion generation routine: on `main`, the
+- Verifying the Nemotron-Labs-Diffusion generation routine: since 0.3.0, the
   routine exists as a sampler (`NemotronDiffusionSampler`, with an optional
   cache of the clean prefix). GPU, confirmation set: fail. Under the GPU
   criterion fixed after the exploratory set, 3 of the 18 forms of its 9
@@ -189,7 +189,7 @@ Planned directions:
   call's logits were bit for bit equal.
 - Exploring further public building blocks for user-written structured
   methods, such as methods without a diffusion time (the general two-stream
-  structure and state are public, unreleased).
+  structure and state are public since 0.3.0).
 - An option to weight the training loss by tokens across batches, under
   consideration.
 - Opening the repository to the public.

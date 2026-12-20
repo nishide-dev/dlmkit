@@ -200,7 +200,7 @@ LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format
 - `"sedd-small"`: `pytorch_model.bin`.
 - `"sedd-noeos-owt"`: two scalars that nothing reads are dropped.
 - `"elf-b"`: the moving average `ema_params1` of `checkpoint_95085`; two matrices saved as `(in, out)` are transposed on reading; the T5-small encoder is read from `encoder` (a local copy) or from the source in the configuration, with `encoder_options` such as `local_files_only`.
-- `"udlm-lm1b"` (`udlm_config()`), `"duo"` and `"duo-distilled"` (`duo_config()`): `model.safetensors`, renamed as `"mdlm-owt"` (unreleased; `"udlm-lm1b"` and `"duo"` were compared with the publishers' networks on the CPU in float32, with flash-attn's GPU kernels replaced, and `"duo-distilled"` was not; ["UDLM and Duo"](udlm-and-duo.md#agreement-with-the-publishers-code)).
+- `"udlm-lm1b"` (`udlm_config()`), `"duo"` and `"duo-distilled"` (`duo_config()`): `model.safetensors`, renamed as `"mdlm-owt"` (since 0.3.0; `"udlm-lm1b"` and `"duo"` were compared with the publishers' networks on the CPU in float32, with flash-attn's GPU kernels replaced, and `"duo-distilled"` was not; ["UDLM and Duo"](udlm-and-duo.md#agreement-with-the-publishers-code)).
 
 The other names take no options.
 

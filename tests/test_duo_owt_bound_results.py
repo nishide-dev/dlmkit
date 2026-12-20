@@ -33,7 +33,7 @@ DOCS = ROOT / "docs"
 BENCHMARKS = DOCS / "concepts" / "evaluation" / "benchmarks.md"
 VALIDATION = DOCS / "validation" / "published-numbers.md"
 MODEL_PAGE = DOCS / "models" / "udlm-and-duo.md"
-RELEASE_NOTE = DOCS / "releases" / "unreleased.md"
+RELEASE_NOTE = DOCS / "releases" / "v0.3.0.md"
 BENCHMARKS_RESULT = "### Result of the registered run (Duo)"
 VALIDATION_SECTION = (
     "## Duo against its paper's Table 1 (the OpenWebText likelihood bound)"
