@@ -1,5 +1,6 @@
-"""Configurations of the validated methods (MDLM, SEDD, ELF) and of the ports
-of published models (LLaDA, Dream, Nemotron-Labs-Diffusion).
+"""Configurations of the validated methods (MDLM, SEDD, ELF), of FLUNG's
+method (no published weights; nothing of it reproduced), and of the ports of
+published models (LLaDA, Dream, Nemotron-Labs-Diffusion).
 
 Each function returns a :class:`~dlmkit.models.DiffusionLanguageModelConfig`; build the
 model with ``DiffusionLanguageModel(config)`` (random weights, nothing downloaded)
@@ -21,12 +22,14 @@ kernels replaced), and their sampler with the publishers' sampling loops on a
 stand-in network (``docs/models/udlm-and-duo.md``).
 """
 
+import math
 from collections.abc import Mapping
 from typing import Any, Literal
 
 from transformers import PreTrainedConfig
 from transformers.models.t5.configuration_t5 import T5Config
 
+from dlmkit.functional.gaussian import decodability_boundary
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModelConfig,
@@ -39,6 +42,9 @@ from dlmkit.models.elf.configuration_elf import (
     ELFConfig,
     ELFRepresentationConfig,
 )
+from dlmkit.models.embedding.configuration_embedding import (
+    EmbeddingRepresentationConfig,
+)
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronDiffusionConfig,
@@ -46,6 +52,7 @@ from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     ELFObjective,
+    GaussianCrossEntropyObjective,
     MDLMObjective,
     ScoreEntropyObjective,
 )
@@ -63,6 +70,7 @@ from dlmkit.samplers import (
     BlockDiffusionSampler,
     DreamSampler,
     ELFSampler,
+    FLUNGSampler,
     InterpolatingAncestralSampler,
     LLaDASampler,
     MaskedAncestralSampler,
@@ -72,6 +80,7 @@ from dlmkit.schedules import (
     InterpolatingSchedule,
     LinearGaussianSchedule,
     LinearTimeGrid,
+    LogitNormalMixtureTimeSampler,
     LogLinearInterpolatingSchedule,
     TimeSampler,
     UniformTimeSampler,
@@ -657,6 +666,138 @@ def elf_config(
         objective=_elf_objective() if objective is None else objective,
         sampler=(
             ELFSampler(32, gamma=1.5, guidance_scale=3.0)
+            if sampler is None
+            else sampler
+        ),
+    )
+
+
+_QWEN3_VOCAB = 151936
+"""The vocabulary of the Qwen3 tokenizer, the one of FLUNG's experiments."""
+
+
+def _from_network(
+    value: int | None, network: PreTrainedConfig | None, name: str, default: int
+) -> int:
+    """``value``, else the given network's attribute ``name``, else
+    ``default``."""
+    if value is not None:
+        return value
+    if network is not None and getattr(network, name, None) is not None:
+        return getattr(network, name)
+    return default
+
+
+def flung_config(
+    *,
+    vocab_size: int | None = None,
+    embedding_dim: int | None = None,
+    row_norm: float = 1.2,
+    time_mean: float | None = None,
+    network: PreTrainedConfig | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """FLUNG (Abdessaied et al., 2026, "Towards Training Your Language Flow
+    Model from Scratch"): a flow over a learned embedding of fixed row norm,
+    trained with the cross-entropy of the clean tokens and self-conditioning.
+
+    No published weights are read, and nothing of the paper has been
+    reproduced with this configuration. With no arguments it has the shape of
+    the paper's small-scale experiments (its section 4: 12 layers of width
+    768, ``d_e = 768``, the Qwen3 tokenizer's 151,936 tokens, row norm
+    ``c = 1.2``, self-conditioning with probability 0.5):
+
+    - representation: ``EmbeddingRepresentationConfig(vocab_size,
+      embedding_dim, row_norm=1.2)``; its rows start ``N(0, 1)`` and are
+      normalised when read (the publisher's code stores unit rows instead);
+    - network: ``DDiTConfig(vocab_size, embedding_dim=embedding_dim,
+      output="logits", self_condition=True, hidden_size=768, num_layers=12,
+      num_heads=12, cond_dim=128, dropout=0.1, time_conditioning=True)``; the
+      head count, ``cond_dim`` and dropout are those of the MDLM OpenWebText
+      DDiT, DLMKit's choice where the paper does not state them;
+    - process: ``GaussianDiffusion(LinearGaussianSchedule())``, the paper's
+      path ``x_t = (1 - t) x_0 + t noise``;
+    - parameterization: ``SoftmaxParameterization()``;
+    - objective: ``GaussianCrossEntropyObjective(0.5,
+      LogitNormalMixtureTimeSampler(time_mean))`` with the paper's tails and
+      body width. The paper gives the body's mean only relative to a
+      reference, ``mu(c) = mu_ref + ln(c / sqrt(D))`` (its Appendix A), with
+      no value for ``mu_ref``, and uses the same mean at all model sizes.
+      ``time_mean=None`` takes ``logit(t*)``, ``t*`` the decodability
+      boundary (``decodability_boundary(row_norm, vocab_size,
+      embedding_dim)``; -1.4196 with the defaults), computed again for each
+      ``row_norm``, ``vocab_size`` and ``embedding_dim``: both the alignment
+      to the boundary and the recomputation are DLMKit's choices;
+    - default sampler (``config.sampler``): ``FLUNGSampler(LinearTimeGrid(128,
+      t_end=0.01))`` (``gamma = 5``, temperature 1, top-p 1). The paper's
+      small-scale experiments sample with a 64-step Euler ODE on times drawn
+      as quantiles of the training distribution, at temperature 1.0 and
+      top-p 0.9, which is not implemented; its 1B and 8B models use this
+      stochastic sampler on a linear grid of 128 steps per block with
+      ``gamma = 5``, temperature 0.3 and top-p 0.9. The linear grid of 128
+      steps and ``gamma = 5`` are taken from those larger models' settings
+      and applied here to the whole sequence at once. Temperature 1, top-p 1
+      (the estimate the objective trains the self-conditioning input with)
+      and ``t_end = 0.01`` are DLMKit's choices.
+
+    Args:
+        vocab_size: Number of tokens of the embedding and the network's head;
+            by default the network's (when given) or 151,936.
+        embedding_dim: The width ``D`` of the embedding and of the state; by
+            default the network's (when given) or 768.
+        row_norm: The norm ``c`` of every embedding row.
+        time_mean: The location of the time distribution's logit-normal body;
+            ``None`` is ``logit(t*)`` as above. Not used when ``objective`` is
+            given.
+        network: Another network configuration in place of the DDiT; it must
+            read continuous states of width ``embedding_dim``, return logits
+            over ``vocab_size`` tokens and declare ``self_condition``.
+        objective: Another objective.
+        sampler: Another default sampler.
+        **network_options: Arguments of ``DDiTConfig`` that replace the
+            preset's.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, ``time_mean``
+            is ``None`` with ``2 ln(vocab_size) >= embedding_dim`` (the
+            boundary is not defined; give ``time_mean``), or a value is
+            rejected by its component.
+    """
+    vocab_size = _from_network(vocab_size, network, "vocab_size", _QWEN3_VOCAB)
+    embedding_dim = _from_network(embedding_dim, network, "embedding_dim", 768)
+    net = _network(
+        network,
+        network_options,
+        lambda **options: _owt_ddit(
+            vocab_size,
+            True,
+            {
+                "embedding_dim": embedding_dim,
+                "output": "logits",
+                "self_condition": True,
+                **options,
+            },
+        ),
+    )
+    if objective is None:
+        if time_mean is None:
+            boundary = decodability_boundary(row_norm, vocab_size, embedding_dim)
+            time_mean = math.log(boundary / (1 - boundary))
+        objective = GaussianCrossEntropyObjective(
+            0.5, LogitNormalMixtureTimeSampler(time_mean)
+        )
+    return DiffusionLanguageModelConfig(
+        network=net,
+        representation=EmbeddingRepresentationConfig(
+            vocab_size, embedding_dim, row_norm=row_norm
+        ),
+        process=GaussianDiffusion(LinearGaussianSchedule()),
+        parameterization=SoftmaxParameterization(),
+        objective=objective,
+        sampler=(
+            FLUNGSampler(LinearTimeGrid(128, t_end=0.01))
             if sampler is None
             else sampler
         ),

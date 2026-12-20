@@ -254,6 +254,7 @@ PUBLIC = {
         "diffucoder_config",
         "dream_config",
         "elf_config",
+        "flung_config",
         "llada_config",
         "bd3lm_config",
         "mdlm_config",
