@@ -451,22 +451,116 @@ class LogitNormalTimeSampler(TimeSampler):
         self.eps = eps
         self.low_discrepancy = low_discrepancy
 
-    def _positions(
-        self, batch_size: int, device: torch.device, generator: torch.Generator | None
+    def sample(
+        self,
+        batch_size: int,
+        *,
+        device: torch.device,
+        generator: torch.Generator | None = None,
     ) -> Tensor:
-        """``u`` in ``[0, 1)``, float64, on the device of the computation."""
-        if not self.low_discrepancy:
-            u = torch.rand(batch_size, generator=generator, device=device)
-            return u.double() if u.device.type != "mps" else u.cpu().double()
-        if batch_size >= _MAX_STRATIFIED_BATCH:
+        """Return times ``[batch_size]`` float32 in ``[eps32, 1]`` (see the class).
+
+        Raises:
+            ValueError: With ``low_discrepancy``, if ``batch_size`` is at least
+                ``2^29``.
+        """
+        u = _positions(self.low_discrepancy, batch_size, device, generator)
+        n = torch.special.ndtri(u)
+        t = self.eps + (1 - self.eps) * torch.sigmoid(self.mean + self.std * n)
+        return t.to(dtype=torch.float32, device=device)
+
+
+@register("logit_normal_mixture")
+class LogitNormalMixtureTimeSampler(TimeSampler):
+    """A logit-normal body with a uniform tail at each end, on ``[eps, 1]``.
+
+    The time distribution of FLUNG (Abdessaied et al., 2026, "Towards Training
+    Your Language Flow Model from Scratch", equation (11)), whose time runs
+    like this library's (``t = 0`` is data, ``t = 1`` is noise)::
+
+        t' ~ w_b sigmoid(N(mean, std^2)) + w_hi U[start, 1] + w_lo U[0, end]
+
+    with ``w_hi = noisy_tail_weight``, ``start = noisy_tail_start``, ``w_lo =
+    clean_tail_weight``, ``end = clean_tail_end`` and ``w_b = 1 - w_hi -
+    w_lo``. The defaults are the paper's (its Appendix A: ``s = 0.40``,
+    ``alpha_hi = alpha_lo = 0.05``, ``t_hi = 0.55``, ``t_lo = 0.2``). The
+    paper centres the body at its decodability boundary ``t*`` but gives the
+    mean only relative to a reference value it does not state, so ``mean``
+    has no default; ``mean = logit(t*)``, with ``t*`` from
+    :func:`dlmkit.functional.gaussian.decodability_boundary`, is one choice.
+    As for ``LogitNormalTimeSampler``, ``t = eps + (1 - eps) t'`` keeps ``t``
+    away from 0, so the distribution is not exactly the paper's.
+
+    One position ``u`` in ``[0, 1)`` gives one time. ``[0, 1)`` is cut into
+    the clean tail's ``[0, w_lo)``, the body's ``[w_lo, 1 - w_hi)`` and the
+    noisy tail's ``[1 - w_hi, 1)``, and ``u`` is mapped linearly within its
+    part onto that part's distribution (through ``Phi^-1`` and the logistic
+    function for the body). A uniform ``u`` therefore gives a draw of the
+    mixture. ``u`` is drawn as ``LogitNormalTimeSampler`` draws it: stratified
+    by one offset shared by the batch (``low_discrepancy``, the default) or
+    independently. Stratified, a batch of ``B`` has ``floor`` or ``ceil`` of
+    ``B`` times each weight in each part, one position in each of the ``B``
+    strata of ``[0, 1)``, and its times are not independent. The time is
+    computed in float64 and rounded once to float32, so the returned times
+    lie in ``[eps32, 1]``. Without tails it draws as ``LogitNormalTimeSampler``
+    with the same arguments.
+
+    Args:
+        mean: Location of the body's normal before the logistic map, finite.
+        std: Its standard deviation, finite and positive.
+        noisy_tail_weight: Weight of the uniform tail at the noisy end, in
+            ``[0, 1)``.
+        noisy_tail_start: Start of that tail, in ``[0, 1)``.
+        clean_tail_weight: Weight of the uniform tail at the clean end, in
+            ``[0, 1)``; the two weights sum to less than 1.
+        clean_tail_end: End of that tail, in ``(0, 1]``.
+        eps: Smallest time, in ``(0, 1)``, whose float32 rounding must also be
+            strictly between 0 and 1.
+        low_discrepancy: Stratify the batch.
+
+    Raises:
+        ValueError: If an argument is out of its range, or the weights of the
+            tails sum to 1 or more.
+    """
+
+    def __init__(
+        self,
+        mean: float,
+        std: float = 0.4,
+        noisy_tail_weight: float = 0.05,
+        noisy_tail_start: float = 0.55,
+        clean_tail_weight: float = 0.05,
+        clean_tail_end: float = 0.2,
+        eps: float = 1e-3,
+        low_discrepancy: bool = True,
+    ) -> None:
+        # The body's arguments and eps are checked as for the plain sampler.
+        LogitNormalTimeSampler(mean, std, eps, low_discrepancy)
+        for name, weight in (
+            ("noisy_tail_weight", noisy_tail_weight),
+            ("clean_tail_weight", clean_tail_weight),
+        ):
+            if not 0 <= weight < 1:
+                raise ValueError(f"{name} must be in [0, 1), got {weight}")
+        if not noisy_tail_weight + clean_tail_weight < 1:
             raise ValueError(
-                f"batch_size must be below 2^29 for the stratified times (B u_0 "
-                f"exact in float64), got {batch_size}"
+                f"the tails' weights must sum to less than 1, got "
+                f"{noisy_tail_weight} + {clean_tail_weight}"
             )
-        offset = torch.rand(1, generator=generator, device=device, dtype=torch.float32)
-        work = torch.device("cpu") if offset.device.type == "mps" else offset.device
-        strata, fraction = _stratified_positions(offset.to(work), batch_size)
-        return (strata + fraction) / batch_size
+        if not 0 <= noisy_tail_start < 1:
+            raise ValueError(
+                f"noisy_tail_start must be in [0, 1), got {noisy_tail_start}"
+            )
+        if not 0 < clean_tail_end <= 1:
+            raise ValueError(f"clean_tail_end must be in (0, 1], got {clean_tail_end}")
+        self.mean = mean
+        self.std = std
+        self.noisy_tail_weight = noisy_tail_weight
+        self.noisy_tail_start = noisy_tail_start
+        self.clean_tail_weight = clean_tail_weight
+        self.clean_tail_end = clean_tail_end
+        self.eps = eps
+        self.low_discrepancy = low_discrepancy
 
     def sample(
         self,
@@ -481,10 +575,41 @@ class LogitNormalTimeSampler(TimeSampler):
             ValueError: With ``low_discrepancy``, if ``batch_size`` is at least
                 ``2^29``.
         """
-        u = self._positions(batch_size, device, generator)
-        n = torch.special.ndtri(u)
-        t = self.eps + (1 - self.eps) * torch.sigmoid(self.mean + self.std * n)
+        u = _positions(self.low_discrepancy, batch_size, device, generator)
+        low = self.clean_tail_weight
+        high = 1 - self.noisy_tail_weight
+        body = ((u - low) / (high - low)).clamp(0, 1)
+        t = torch.sigmoid(self.mean + self.std * torch.special.ndtri(body))
+        if self.clean_tail_weight > 0:
+            clean = self.clean_tail_end * u / self.clean_tail_weight
+            t = torch.where(u < low, clean, t)
+        if self.noisy_tail_weight > 0:
+            start = self.noisy_tail_start
+            noisy = start + (1 - start) * (u - high) / self.noisy_tail_weight
+            t = torch.where(u >= high, noisy, t)
+        t = self.eps + (1 - self.eps) * t
         return t.to(dtype=torch.float32, device=device)
+
+
+def _positions(
+    low_discrepancy: bool,
+    batch_size: int,
+    device: torch.device,
+    generator: torch.Generator | None,
+) -> Tensor:
+    """``u`` in ``[0, 1)``, float64, on the device of the computation."""
+    if not low_discrepancy:
+        u = torch.rand(batch_size, generator=generator, device=device)
+        return u.double() if u.device.type != "mps" else u.cpu().double()
+    if batch_size >= _MAX_STRATIFIED_BATCH:
+        raise ValueError(
+            f"batch_size must be below 2^29 for the stratified times (B u_0 "
+            f"exact in float64), got {batch_size}"
+        )
+    offset = torch.rand(1, generator=generator, device=device, dtype=torch.float32)
+    work = torch.device("cpu") if offset.device.type == "mps" else offset.device
+    strata, fraction = _stratified_positions(offset.to(work), batch_size)
+    return (strata + fraction) / batch_size
 
 
 # A float32 offset has 24 significant bits, so B u_0 is exact in float64

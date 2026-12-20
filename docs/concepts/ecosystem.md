@@ -99,7 +99,7 @@ Since everything is drawn from one sequence, the results depend on how the batch
 ## "Time sampler" and "sampler"
 
 - Sampler (`Sampler` of `dlmkit.samplers`): the loop that generates from a trained model. It is outside the model ([Samplers](samplers.md)).
-- Time distribution (time sampler, `TimeSampler` of `dlmkit.schedules`): in training, the distribution from which the objective draws the times for the loss (`uniform`, `logit_normal`, `discrete`). It is the objective's argument `time_sampler`, and has nothing to do with generation. The inference time grid is `TimeGrid`, the sampler's argument `time_grid`.
+- Time distribution (time sampler, `TimeSampler` of `dlmkit.schedules`): in training, the distribution from which the objective draws the times for the loss (`uniform`, `logit_normal`, `logit_normal_mixture`, `discrete`). It is the objective's argument `time_sampler`, and has nothing to do with generation. The inference time grid is `TimeGrid`, the sampler's argument `time_grid`.
 - What corresponds to Diffusers' "scheduler" is DLMKit's step form (`StepScheduler`). DLMKit does not use "scheduler" in the sense of a noise schedule (`*Schedule` of `dlmkit.schedules`).
 
 ## The arguments of the LLaDA and Dream samplers
