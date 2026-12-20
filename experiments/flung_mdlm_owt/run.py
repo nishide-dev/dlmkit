@@ -25,8 +25,8 @@ run on the CPU.
 the training rows (the first ``train_documents`` documents) and the reference
 rows (drawn from the last ``held_out_documents``). ``probe``
 times training steps and one sampling chunk of each arm on random ids and
-writes the timings and the step count that fits ``1 - probe_margin`` of an
-hour (outputs only). ``train`` refuses while ``training.max_steps`` is not a
+writes the timings and the step count that fits ``1 - probe_margin`` of
+``budget_hours`` (outputs only). ``train`` refuses while ``training.max_steps`` is not a
 positive integer or the code under ``src``, this directory and
 ``uv.lock`` differs from the commit; it saves a checkpoint every
 ``checkpoint_every`` steps and, run again, continues from the last one; it
@@ -659,15 +659,16 @@ def probe(
 
 
 def suggest_steps(
-    records: Sequence[Mapping[str, Any]], every: int, margin: float
+    records: Sequence[Mapping[str, Any]], every: int, margin: float, hours: float
 ) -> int:
-    """The steps the slower arm trains in ``1 - margin`` of an hour, rounded
-    down to a multiple of the checkpoint interval.
+    """The steps the slower arm trains in ``1 - margin`` of ``hours`` hours,
+    rounded down to a multiple of the checkpoint interval.
 
     Raises:
         SystemExit: If that is no step.
     """
-    steps = min((1 - margin) * 3600 / record["step_seconds"] for record in records)
+    seconds = (1 - margin) * hours * 3600
+    steps = min(seconds / record["step_seconds"] for record in records)
     suggestion = int(steps // every * every)
     if suggestion < 1:
         raise SystemExit(
@@ -687,7 +688,10 @@ def probe_command(args: argparse.Namespace) -> None:
         print(json.dumps(record))
     training = CONFIG["training"]
     suggestion = suggest_steps(
-        records, training["checkpoint_every"], training["probe_margin"]
+        records,
+        training["checkpoint_every"],
+        training["probe_margin"],
+        training["budget_hours"],
     )
     write_json(out / "suggestion.json", {"max_steps": suggestion})
     print(json.dumps({"max_steps": suggestion}))

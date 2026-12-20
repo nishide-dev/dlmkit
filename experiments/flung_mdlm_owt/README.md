@@ -1,6 +1,6 @@
 # FLUNG against MDLM on OpenWebText
 
-Status: registered, not run. This file, `config.json` and `rule.py` are the registration. They are committed before the timing probe and before any training run. After the probe, one value changes: `training.max_steps`. Nothing else in the rule, the arms or the settings changes once a training run has started.
+Status: registered, not run. This file, `config.json` and `rule.py` are the registration. They were committed before the timing probe and before any training run. After the probe, two values were set, both before any training run: the budget, `training.budget_hours` = 8, and the step count, `training.max_steps` = 17,000. The batch, the rule, the arms and every other setting are unchanged. Nothing changes once a training run has started.
 
 ## What this is and what it is not
 
@@ -43,7 +43,7 @@ The two networks differ where the methods need them to. FLUNG has an input proje
 
 | Setting | Value |
 |---|---|
-| Steps | `max_steps`: **fixed after the timing probe** (see below) |
+| Steps | 17,000 (`max_steps`, fixed from the timing probe before any training run; see below) |
 | Batch | 256 rows of 256 tokens, in 4 micro-batches of 64 (one optimiser step per batch) |
 | Optimiser | AdamW, learning rate 3e-4, betas (0.9, 0.95), eps 1e-8, weight decay 0.1 on matrices (the embedding included), none on vectors |
 | Schedule | warmup-stable-decay: linear warmup over 2% of the steps, constant, linear decay to 0 over the last 20% |
@@ -53,7 +53,9 @@ The two networks differ where the methods need them to. FLUNG has an input proje
 | Seeds | training seed 0; each step's draws come from generators seeded with `derive_seed("train", 0, step, micro_batch)`, and dropout from `derive_seed("dropout", 0, step)` |
 | Checkpoints | every 1,000 steps |
 
-**The step count.** `training.max_steps` is `null` in this registration, and `train` refuses to start until it is a positive integer. The timing probe (`probe`) times 30 training steps of each arm after 5 warm-up steps, on one GPU, on random ids; a timed step is the optimiser step over the four micro-batches and the update of the moving average. It does not time reading the rows, logging or checkpoints. For those and for the variation of the step time, a margin of 20% of the hour is kept (`training.probe_margin` = 0.2, a chosen fraction, not derived). The probe suggests the number of steps the slower arm trains in 80% of an hour at its mean step time, rounded down to a multiple of 1,000, and suggests nothing (it stops) if that is zero. Both arms then train that same number of steps. The value is written into `config.json` and committed after the probe and before the first training run. The budget is one GPU-hour of training per arm on one device. Sampling and scoring are outside it, and the probe also reports their cost.
+**The step count.** `training.max_steps` was `null` when this registration was first committed, and `train` refuses to start until it is a positive integer. The timing probe (`probe`) times 30 training steps of each arm after 5 warm-up steps, on one GPU, on random ids; a timed step is the optimiser step over the four micro-batches and the update of the moving average. It does not time reading the rows, logging or checkpoints. For those and for the variation of the step time, a margin of 20% of the budget is kept (`training.probe_margin` = 0.2, a chosen fraction, not derived). The probe suggests the number of steps the slower arm trains in 80% of the budget at its mean step time, rounded down to a multiple of 1,000, and suggests nothing (it stops) if that is zero. Both arms then train that same number of steps.
+
+**The budget.** The budget is `training.budget_hours` = 8 GPU-hours of training per arm, each arm on one device; the two arms may train in parallel on two devices. Sampling and scoring are outside it, and the probe also reports their cost. The registration first named one GPU-hour. The step count that fitted it was judged too few for the comparison, so the budget was raised to eight hours after the probe and before any training run. Only the budget and the step count changed. The step count is the probe's suggestion for eight hours, 17,000, written into `config.json` and committed before the first training run. The probe's timings are kept with the experiment's records, not in this repository.
 
 ## Sampling
 
@@ -141,7 +143,7 @@ RUN_DATA="uv run --locked --extra datasets python experiments/flung_mdlm_owt/run
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN smoke       # the whole pipeline, tiny, CPU
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN_DATA data   # the rows, CPU
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN probe    # timings and the suggested max_steps
-# set training.max_steps in config.json, commit
+# set training.max_steps in config.json, commit (done: 17,000)
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm flung
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN train --arm mdlm
 CUDA_VISIBLE_DEVICES=<gpu> HF_HUB_OFFLINE=1 $RUN sample --arm flung

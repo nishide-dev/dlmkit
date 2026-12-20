@@ -51,8 +51,10 @@
   },
   "training": {
     "seed": 0,
-    "max_steps": null,
-    "max_steps_note": "fixed from the timing probe, to fit one GPU-hour per arm, and committed before the first training run; train refuses while it is not a positive integer",
+    "max_steps": 17000,
+    "max_steps_note": "fixed from the timing probe before any training run: the steps the slower arm trains in (1 - probe_margin) of budget_hours at its mean probed step time, rounded down to a multiple of checkpoint_every; train refuses while it is not a positive integer",
+    "budget_hours": 8,
+    "budget_note": "GPU-hours of training per arm, each arm on one device (the two arms may run in parallel on two devices); sampling and scoring are outside it",
     "batch_size": 256,
     "micro_batch_size": 64,
     "learning_rate": 0.0003,
@@ -68,7 +70,7 @@
     "precision_note": "float32 parameters and optimiser; the forward pass and the loss under torch.autocast(bfloat16) on a GPU (no autocast on the CPU); TF32 off",
     "checkpoint_every": 1000,
     "probe_margin": 0.2,
-    "probe_margin_note": "a chosen fraction, not derived: the suggested step count fills 1 - probe_margin of the hour with the probe's mean step time, leaving the rest for what the probe does not time (reading the rows, logging, checkpoints) and for variation of the step time",
+    "probe_margin_note": "a chosen fraction, not derived: the suggested step count fills 1 - probe_margin of budget_hours with the probe's mean step time, leaving the rest for what the probe does not time (reading the rows, logging, checkpoints) and for variation of the step time",
     "probe_steps": 30,
     "probe_warmup_steps": 5
   },

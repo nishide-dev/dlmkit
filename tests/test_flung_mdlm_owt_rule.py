@@ -191,7 +191,9 @@ def test_the_registration_fixes_the_constants() -> None:
     assert CONFIG["rule"]["entropy_band"] == 0.05
     assert CONFIG["rule"]["confidence"] == 0.95
     assert CONFIG["training"]["probe_margin"] == 0.2
-    # The step count is the one value fixed after the timing probe: null
-    # until then, a positive integer after.
+    assert CONFIG["training"]["budget_hours"] == 8
+    # The step count, fixed from the timing probe before any training run,
+    # is a multiple of the checkpoint interval.
     steps = CONFIG["training"]["max_steps"]
-    assert steps is None or (isinstance(steps, int) and steps > 0)
+    assert steps == 17000
+    assert steps % CONFIG["training"]["checkpoint_every"] == 0

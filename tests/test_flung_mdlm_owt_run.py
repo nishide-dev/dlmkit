@@ -332,10 +332,12 @@ def test_the_probe_times_both_parts(run: ModuleType) -> None:
 def test_the_suggestion_keeps_the_margin_and_is_never_zero(run: ModuleType) -> None:
     records = [{"step_seconds": 0.5}, {"step_seconds": 0.25}]
     # The slower arm: 0.8 * 3600 / 0.5 = 5760 steps, rounded down to 5000.
-    assert run.suggest_steps(records, 1000, 0.2) == 5000
-    assert run.suggest_steps(records, 1000, 0.0) == 7000
+    assert run.suggest_steps(records, 1000, 0.2, 1) == 5000
+    assert run.suggest_steps(records, 1000, 0.0, 1) == 7000
+    # Eight hours: 0.8 * 8 * 3600 / 0.5 = 46080 steps, rounded down to 46000.
+    assert run.suggest_steps(records, 1000, 0.2, 8) == 46000
     with pytest.raises(SystemExit, match="nothing is suggested"):
-        run.suggest_steps([{"step_seconds": 4.0}], 1000, 0.2)
+        run.suggest_steps([{"step_seconds": 4.0}], 1000, 0.2, 1)
 
 
 def test_the_data_command_names_the_extra_it_needs(run: ModuleType) -> None:
