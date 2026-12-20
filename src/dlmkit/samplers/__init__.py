@@ -25,6 +25,7 @@ from dlmkit.samplers.block_diffusion import (
 )
 from dlmkit.samplers.dream import DreamSampler, DreamScheduler
 from dlmkit.samplers.elf import ELFSampler, ELFScheduler
+from dlmkit.samplers.flung import FLUNGSampler, FLUNGScheduler
 from dlmkit.samplers.gaussian import (
     GaussianAncestralSampler,
     GaussianAncestralScheduler,
@@ -60,6 +61,8 @@ __all__ = [
     "DreamScheduler",
     "ELFSampler",
     "ELFScheduler",
+    "FLUNGSampler",
+    "FLUNGScheduler",
     "GaussianAncestralSampler",
     "GaussianAncestralScheduler",
     "GaussianODESampler",
