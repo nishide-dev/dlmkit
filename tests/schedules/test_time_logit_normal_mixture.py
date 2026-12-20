@@ -59,6 +59,28 @@ def test_the_mean_is_required() -> None:
         LogitNormalMixtureTimeSampler()  # ty: ignore[missing-argument] - the missing argument is what is tested
 
 
+def _ks_bound(n: int, alpha: float = 1e-3) -> float:
+    """Kolmogorov's upper ``alpha`` point for ``n`` independent draws."""
+    return math.sqrt(-0.5 * math.log(alpha / 2)) / math.sqrt(n)
+
+
+def test_the_tails_are_not_interchangeable() -> None:
+    # The body unchanged and the tails' weights exchanged: the draws of the
+    # sampler with more weight at the noisy end are rejected against the one
+    # with more weight at the clean end.
+    n = 100_000
+    noisy = LogitNormalMixtureTimeSampler(
+        -1.4, noisy_tail_weight=0.15, clean_tail_weight=0.05, low_discrepancy=False
+    )
+    clean = LogitNormalMixtureTimeSampler(
+        -1.4, noisy_tail_weight=0.05, clean_tail_weight=0.15, low_discrepancy=False
+    )
+    bound = _ks_bound(n)
+    t = _draw(noisy, n, seed=5)
+    assert _ks(t, noisy) <= bound
+    assert _ks(t, clean) > bound
+
+
 @pytest.mark.parametrize(
     "options",
     [
@@ -74,11 +96,9 @@ def test_independent_draws_follow_the_mixture(options: dict[str, float]) -> None
     assert t.dtype == torch.float32
     eps32 = float(torch.tensor(EPS, dtype=torch.float32))
     assert float(t.min()) >= eps32 and float(t.max()) <= 1.0
-    # Kolmogorov's upper 1e-3 point for independent draws.
-    bound = 1.949 / math.sqrt(n)
+    bound = _ks_bound(n)
     assert _ks(t, sampler) <= bound
-    # Negative controls: the tails swapped (the map t -> 1 - t), and no tails.
-    assert _ks(1 - t + EPS, sampler) > bound
+    # Negative control: the same body without tails.
     no_tails = LogitNormalMixtureTimeSampler(
         sampler.mean, sampler.std, noisy_tail_weight=0.0, clean_tail_weight=0.0
     )

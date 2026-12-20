@@ -484,9 +484,10 @@ class LogitNormalMixtureTimeSampler(TimeSampler):
     clean_tail_weight``, ``end = clean_tail_end`` and ``w_b = 1 - w_hi -
     w_lo``. The defaults are the paper's (its Appendix A: ``s = 0.40``,
     ``alpha_hi = alpha_lo = 0.05``, ``t_hi = 0.55``, ``t_lo = 0.2``). The
-    paper centres the body at its decodability boundary ``t*`` but gives the
-    mean only relative to a reference value it does not state, so ``mean``
-    has no default; ``mean = logit(t*)``, with ``t*`` from
+    paper centres the body at the band at and above its decodability boundary
+    ``t*`` and gives only how the mean moves with the embedding scale
+    (``mu(c) = mu_ref + ln(c / sqrt(D))``), not the reference mean
+    ``mu_ref``, so ``mean`` has no default; ``mean = logit(t*)``, with ``t*`` from
     :func:`dlmkit.functional.gaussian.decodability_boundary`, is one choice.
     As for ``LogitNormalTimeSampler``, ``t = eps + (1 - eps) t'`` keeps ``t``
     away from 0, so the distribution is not exactly the paper's.

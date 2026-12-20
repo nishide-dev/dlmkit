@@ -239,7 +239,7 @@ with `s = 0.40`, `α_hi = α_lo = 0.05`, `t_hi = 0.55`, `t_lo = 0.2` (FLUNG Appe
 
 **Stratification.** One position `u` in `[0, 1)` gives one time. `[0, 1)` is cut into the clean tail's `[0, α_lo)`, the body's `[α_lo, 1 − α_hi)` and the noisy tail's `[1 − α_hi, 1)`, and `u` is mapped linearly within its part onto that part's distribution (through `Φ⁻¹` and the logistic function for the body). A uniform `u` gives a draw of the mixture. `u` is drawn as for `LogitNormalTimeSampler`: with `low_discrepancy` (the default), stratified by one offset shared by the batch, so a batch of `B` has one position in each of the `B` strata of `[0, 1)`, and `⌊B α⌋` or `⌈B α⌉` times in each part of weight `α`. Without it, the positions are independent. With both tails' weights 0, the sampler draws as `LogitNormalTimeSampler` with the same arguments.
 
-`tests/schedules/test_time_logit_normal_mixture.py` checks the independent draws against the mixture's distribution function (Kolmogorov–Smirnov at the 10⁻³ level, with the tails swapped as a negative control), the share above `t = 0.9` at the boundary's mean (within five binomial standard errors of `0.011`), and the counts and strata of stratified batches.
+`tests/schedules/test_time_logit_normal_mixture.py` checks the independent draws against the mixture's distribution function (Kolmogorov–Smirnov at the 10⁻³ level, with the same body without tails as a negative control), that the draws of a sampler whose tails' weights are exchanged, with the body unchanged, are rejected, the share above `t = 0.9` at the boundary's mean (within five binomial standard errors of `0.011`), and the counts and strata of stratified batches.
 
 ## 7. Samplers of Gaussian embedding diffusion
 
