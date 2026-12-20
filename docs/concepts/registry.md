@@ -61,7 +61,7 @@ Built-in names:
 
 - Processes: `masked`, `uniform`, `gaussian`.
 - Schedules: `log_linear`, `cosine_gaussian`, `linear_gaussian`.
-- Time distributions: `uniform`, `clipped_uniform`, `logit_normal`, `discrete`.
+- Time distributions: `uniform`, `clipped_uniform`, `logit_normal`, `logit_normal_mixture`, `discrete`.
 - Time grids: `linear_time_grid`.
 - Parameterizations: `subs`, `softmax`, `log_score`, `x0`, `velocity`.
 - Objectives: `mdlm`, `d3pm`, `score_entropy`, `gaussian_x0`, `elf`, `block_diffusion`.

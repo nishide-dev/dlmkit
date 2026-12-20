@@ -154,6 +154,7 @@ PUBLIC = {
         "LinearGaussianSchedule",
         "LinearTimeGrid",
         "LogLinearInterpolatingSchedule",
+        "LogitNormalMixtureTimeSampler",
         "LogitNormalTimeSampler",
         "TimeGrid",
         "TimeSampler",

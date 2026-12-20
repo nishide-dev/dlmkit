@@ -78,6 +78,7 @@ from dlmkit.schedules import (
     InterpolatingSchedule,
     LinearGaussianSchedule,
     LinearTimeGrid,
+    LogitNormalMixtureTimeSampler,
     LogitNormalTimeSampler,
     LogLinearInterpolatingSchedule,
     TimeGrid,
@@ -116,6 +117,9 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         (TimeSampler, "uniform"): UniformTimeSampler(eps=0.02, independent_strata=True),
         (TimeSampler, "logit_normal"): LogitNormalTimeSampler(
             mean=0.5, std=0.7, low_discrepancy=False
+        ),
+        (TimeSampler, "logit_normal_mixture"): LogitNormalMixtureTimeSampler(
+            -1.4, 0.5, noisy_tail_weight=0.1, clean_tail_end=0.3
         ),
         (TimeSampler, "discrete"): DiscreteTimeSampler(50, low_discrepancy=False),
         (TimeSampler, "clipped_uniform"): ClippedUniformTimeSampler(

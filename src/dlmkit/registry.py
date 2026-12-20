@@ -162,6 +162,7 @@ _BUILTIN_NAMES = {
     (_GAUSSIAN_SCHEDULE, "linear_gaussian"): "dlmkit.schedules",
     (_TIME_SAMPLER, "uniform"): "dlmkit.schedules",
     (_TIME_SAMPLER, "logit_normal"): "dlmkit.schedules",
+    (_TIME_SAMPLER, "logit_normal_mixture"): "dlmkit.schedules",
     (_TIME_SAMPLER, "discrete"): "dlmkit.schedules",
     (_TIME_SAMPLER, "clipped_uniform"): "dlmkit.schedules",
     (_TIME_GRID, "linear_time_grid"): "dlmkit.schedules",

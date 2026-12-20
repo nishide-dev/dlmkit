@@ -223,6 +223,24 @@ The proposition is a leading-order statement in `V`. For rows drawn uniformly on
 
 **The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, only the representation, these two functions and that network are implemented so far (section 9).
 
+### 6.5 FLUNG's time distribution
+
+FLUNG draws the training time from a logit-normal body mixed with two thin uniform tails (FLUNG equation (11)):
+
+```text
+t ~ α_b σ(N(µ, s²)) + α_hi U[t_hi, 1] + α_lo U[0, t_lo],    α_b = 1 − α_hi − α_lo
+```
+
+with `s = 0.40`, `α_hi = α_lo = 0.05`, `t_hi = 0.55`, `t_lo = 0.2` (FLUNG Appendix A). FLUNG's time runs like this library's: `x_t = (1 − t) x_0 + t ε`, `t = 1` is pure noise and generation runs from `t = 1` to `t = 0`. So `U[t_hi, 1]` is the tail at the noisy end and `U[0, t_lo]` the one at the clean end. This agrees with the paper's statement that the schedule puts about 1% of the blocks above `t = 0.9` (its appendix on likelihood evaluation): with the body at the boundary below, that share is almost all the noisy tail's `0.05 × 0.1/0.45 ≈ 0.011`.
+
+`LogitNormalMixtureTimeSampler(mean, std=0.4, noisy_tail_weight=0.05, noisy_tail_start=0.55, clean_tail_weight=0.05, clean_tail_end=0.2)`, registered as `logit_normal_mixture`, draws it. Its defaults are the paper's. As `LogitNormalTimeSampler` does, it maps the draw onto `[eps, 1]` (`eps = 10⁻³` by default) to keep `t` away from 0, so its distribution is not exactly (11).
+
+**The body's mean.** The paper centres the body at the band at and above the decodability boundary `t*` and moves it with `c` as `µ(c) = µ_ref + ln(c/√D)` (Appendix A, equations (15) and (16)), which shifts it in logit space as `t*` moves. It does not give `µ_ref`, and the publisher's code is for inference only and does not give it either. `mean` therefore has no default. `mean = logit(t*)`, with `t*` from `decodability_boundary(c, V, D)` (section 6.4), is DLMKit's choice, not the paper's value: with `c = 1.2`, `V = 151,936` and `D = 768` it is `logit(0.1947) ≈ −1.42`.
+
+**Stratification.** One position `u` in `[0, 1)` gives one time. `[0, 1)` is cut into the clean tail's `[0, α_lo)`, the body's `[α_lo, 1 − α_hi)` and the noisy tail's `[1 − α_hi, 1)`, and `u` is mapped linearly within its part onto that part's distribution (through `Φ⁻¹` and the logistic function for the body). A uniform `u` gives a draw of the mixture. `u` is drawn as for `LogitNormalTimeSampler`: with `low_discrepancy` (the default), stratified by one offset shared by the batch, so a batch of `B` has one position in each of the `B` strata of `[0, 1)`, and `⌊B α⌋` or `⌈B α⌉` times in each part of weight `α`. Without it, the positions are independent. With both tails' weights 0, the sampler draws as `LogitNormalTimeSampler` with the same arguments.
+
+`tests/schedules/test_time_logit_normal_mixture.py` checks the independent draws against the mixture's distribution function (Kolmogorov–Smirnov at the 10⁻³ level, with the same body without tails as a negative control), that the draws of a sampler whose tails' weights are exchanged, with the body unchanged, are rejected, the share above `t = 0.9` at the boundary's mean (within five binomial standard errors of `0.011`), and the counts and strata of stratified batches.
+
 ## 7. Samplers of Gaussian embedding diffusion
 
 Both samplers start from `sample_prior` at `t = 1`, step down a `TimeGrid` (strictly decreasing times starting at 1; the last may be 0), call the model through `model.predict`, and return `decode` of their final state as the tokens and the state itself as `final_state`.
@@ -332,7 +350,7 @@ Stated so that the components above are not read as more than they are:
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
 - `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
 - A context kept clean in the continuous space (both objectives refuse a target mask).
-- Of FLUNG: the training objective (a cross-entropy at every time), its time distribution, its self-conditioning and its samplers. The fixed row norm, the two functions of section 6.4 and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`) exist.
+- Of FLUNG: the training objective (a cross-entropy at every time), its self-conditioning and its samplers. The fixed row norm, the two functions of section 6.4, its time distribution (section 6.5) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`) exist.
 
 ## 10. Results of checking against the code
 
