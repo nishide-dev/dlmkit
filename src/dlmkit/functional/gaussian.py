@@ -33,6 +33,7 @@ __all__ = [
     "elf_time_grid",
     "elf_velocity",
     "expected_embedding",
+    "flung_backtrack",
     "gaussian_corrupt",
     "gaussian_posterior",
     "sample_elf_guidance_scale",
@@ -870,3 +871,50 @@ def decodability_boundary(scale: float, vocab_size: int, embedding_dim: int) -> 
         )
     ratio = math.sqrt(two_log_v) / math.sqrt(1 - two_log_v / width)
     return 1 / (1 + ratio / c)
+
+
+def flung_backtrack(
+    xt: Tensor, noise: Tensor, alpha: Tensor, t: Tensor, noise_scale: float
+) -> Tensor:
+    """FLUNG's backtracked state ``alpha xt + c sqrt(t_s^2 - alpha^2 t^2)
+    noise`` (FLUNG Appendix D, eq. 21), at ``t_s = 1 - alpha (1 - t)``.
+
+    ``noise`` is standard normal and ``c`` is the noise scale of the path
+    ``x_t = (1 - t) x_0 + c t noise`` (the paper's path is ``c = 1``). If
+    ``xt`` given ``x_0`` is ``N((1 - t) x_0, c^2 t^2 I)``, the result given
+    ``x_0`` is ``N((1 - t_s) x_0, c^2 t_s^2 I)``: the path's marginal at
+    ``t_s``. The share ``alpha`` and ``t_s`` are those of
+    :func:`elf_renoise_time` (ELF's backtracked time is the same); only the
+    noise differs from :func:`elf_renoise`, which mixes it linearly. The
+    variance is computed as ``(1 - alpha)(1 - alpha + 2 alpha t)``, equal to
+    ``t_s^2 - alpha^2 t^2`` and never negative after rounding. ``alpha = 1``
+    returns ``xt`` and ``alpha = 0`` returns ``c noise``, exactly, for finite
+    inputs.
+
+    Checks: ``noise`` and ``xt`` as ``x0`` and ``xt`` of
+    :func:`velocity_from_x0`; ``alpha`` and ``t`` floating-point tensors
+    ``[B]`` (or one value) on the same device, converted to the dtype of
+    ``xt``, finite and in ``[0, 1]`` (else ``ValueError``); ``noise_scale``
+    a real number (else ``TypeError``), positive and finite (else
+    ``ValueError``). Computes with autocast disabled in the dtype of ``xt``
+    and returns it.
+
+    Args:
+        xt: State at time ``t``, ``[B, ...]``.
+        noise: Standard normal noise, shaped like ``xt``.
+        alpha: The share of the state kept, ``[B]``.
+        t: The state's time, ``[B]``.
+        noise_scale: ``c``.
+    """
+    noise, xt = _states(noise, xt, first="noise")
+    share = _quantity("alpha", alpha, xt)
+    now = _quantity("t", t, xt)
+    for name, value in (("alpha", share), ("t", now)):
+        if not bool(((value >= 0) & (value <= 1)).all()):
+            raise ValueError(f"{name} must be in [0, 1], got {value.tolist()}")
+    scale = _positive_real("noise_scale", noise_scale)
+    with torch.autocast(device_type=xt.device.type, enabled=False):
+        variance = (1 - share) * (1 - share + 2 * share * now)
+        kept = _per_sequence(share, xt)
+        spread = _per_sequence(scale * variance.sqrt(), xt)
+        return kept * xt + spread * noise

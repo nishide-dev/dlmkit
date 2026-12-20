@@ -30,13 +30,15 @@ class LinearTimeGrid(TimeGrid):
     Args:
         num_steps: Number of steps, an integer of at least one.
         t_start: First time, in ``(0, 1]``.
-        t_end: Last time, in ``[0, t_start)``. No built-in sampler computes
-            with it: each resolves its last step from that step's prediction
-            (``MaskedAncestralSampler`` force-unmasks everything,
-            ``GaussianAncestralSampler`` rounds its last prediction of ``x_0``
-            to tokens, and ``InterpolatingAncestralSampler`` steps to ``t =
-            0``). The default ``1e-3`` gives the grids of the recorded
-            reference samples.
+        t_end: Last time, in ``[0, t_start)``. No built-in sampler but
+            ``FLUNGSampler`` computes with it: each resolves its last step
+            from that step's prediction (``MaskedAncestralSampler``
+            force-unmasks everything, ``GaussianAncestralSampler`` rounds its
+            last prediction of ``x_0`` to tokens, and
+            ``InterpolatingAncestralSampler`` steps to ``t = 0``).
+            ``FLUNGSampler`` reads it only for the size of its last step's
+            backtrack and never calls the model at it. The default ``1e-3``
+            gives the grids of the recorded reference samples.
 
     With ``t_end > 0`` the times are ``torch.linspace(t_start, t_end,
     num_steps + 1)``, as in the recorded samples. With ``t_end = 0`` they are

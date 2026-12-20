@@ -97,7 +97,9 @@ class SamplerOutput(ModelOutput):
             the data: at most the planned number of calls.
         final_state: For a continuous method, the state that was turned into
             tokens (the input of the representation's ``decode`` or
-            ``unembed``), ``[B, L, D]``; ``None`` for a discrete method.
+            ``unembed``), ``[B, L, D]``; ``None`` for a discrete method, and
+            for ``FLUNGSampler``, which reads its tokens from its last
+            prediction.
         num_masked: For a sampler that can leave mask tokens in its output
             (``LLaDASampler`` and ``DreamSampler``, as the published routines
             they reproduce), the number of mask tokens left at the generated

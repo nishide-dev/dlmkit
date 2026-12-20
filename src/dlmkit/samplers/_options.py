@@ -26,7 +26,8 @@ def grid_times(
     A sampler steps through the times of its grid: they must be a 1-D floating
     point tensor of at least two times (one step), strictly decreasing, each in
     ``(0, 1]`` except the last, which may also be ``0``: the built-in samplers
-    resolve their last step from its prediction and never compute with it.
+    resolve their last step from its prediction and never call the model at
+    it (``FLUNGSampler`` reads it only for its last step's backtrack).
     With ``start_at_one``, the first time must be ``1`` (the time of the
     prior).
 

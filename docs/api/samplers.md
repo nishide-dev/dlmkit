@@ -20,6 +20,8 @@
 
 ::: dlmkit.samplers.NemotronDiffusionSampler
 
+::: dlmkit.samplers.FLUNGSampler
+
 ::: dlmkit.samplers.StepScheduler
 
 ::: dlmkit.samplers.StepOutput

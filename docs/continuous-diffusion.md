@@ -23,7 +23,7 @@ For each arXiv paper but Nichol and Salimans, the latest version was confirmed o
 | Salimans | Salimans & Ho (2022), "Progressive Distillation for Fast Sampling of Diffusion Models", arXiv:2202.00512 | The ar5iv rendering; the latest version was not checked | Section 4 (the definition of `v`), Appendix D |
 | Diffusion-LM | Li et al. (2022), "Diffusion-LM Improves Controllable Text Generation", arXiv:2205.14217 | v1 (2022-05-27, the only version), PDF | Equations (1), (2), sections 4.1, 4.2, Appendix E |
 | ELF | Hu et al. (2026), "ELF: Embedded Language Flows", arXiv:2605.10938 | v3 (2026-11-05) | Section 3.1 (equations (1), (2)), Appendix C (equation (5), Algorithms 4–6) |
-| FLUNG | Abdessaied et al. (2026), "Towards Training Your Language Flow Model from Scratch", arXiv:2612.06003 | v1 (2026-12-03; the only version in the arXiv listing of 2026-12-20), text extracted from the PDF | Equations (2), (7), (9), (10), Appendix B (equations (17)–(20)) |
+| FLUNG | Abdessaied et al. (2026), "Towards Training Your Language Flow Model from Scratch", arXiv:2612.06003 | v1 (2026-12-03; the only version in the arXiv listing of 2026-12-20), text extracted from the PDF | Equations (2), (6), (7), (9), (10), (11), Appendix B (equations (17)–(20)), Appendix D (equations (21), (22), the sampler settings and Table 6) |
 
 Liu et al. (2023), "Flow Straight and Fast" (rectified flow), is named in the docstrings for the straight path; it was not opened for this document, and the straight path is taken from FM equation (20).
 
@@ -266,7 +266,7 @@ The proposition is a leading-order statement in `V`. For rows drawn uniformly on
 - at that size, the probability exceeds 0.99 two units of log-SNR above the boundary's (cleaner) and is below 0.1 two units below it (noisier);
 - at `V = 151,936`, `D = 768`, it exceeds 0.99 one unit above the boundary's and is below 0.1 one unit below it.
 
-**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, the representation, these two functions, that network, its objective (section 5.3) and its time distribution (section 6.5) are implemented; its samplers are not (section 9).
+**The expected embedding.** A network that predicts a distribution `p(v | x_t)` over the clean token gives the clean-state estimate `x̂_0 = Σ_v p(v | x_t) e(v)` (FLUNG equation (7)), which `expected_embedding(probs, table)` computes; with it the velocity of the straight path is `(x_t − x̂_0)/t` (FLUNG equation (8); (V) of section 4.1 on `LinearGaussianSchedule()`). Such a network is a DDiT or Transformer that reads continuous states with `output="logits"` ([Model structure](concepts/model.md#calling-a-network)); its head is a projection of its own, not the embedding table, as FLUNG counts the embedding and the output head as separate layers (section 1, footnote 2). Of FLUNG, the representation, these two functions, that network, its objective (section 5.3), its time distribution (section 6.5) and its stochastic sampler without blocks (section 7.3) are implemented; what is not is listed in section 9.
 
 ### 6.5 FLUNG's time distribution
 
@@ -288,7 +288,7 @@ with `s = 0.40`, `α_hi = α_lo = 0.05`, `t_hi = 0.55`, `t_lo = 0.2` (FLUNG Appe
 
 ## 7. Samplers of Gaussian embedding diffusion
 
-Both samplers start from `sample_prior` at `t = 1`, step down a `TimeGrid` (strictly decreasing times starting at 1; the last may be 0), call the model through `model.predict`, and return `decode` of their final state as the tokens and the state itself as `final_state`.
+The first two samplers start from `sample_prior` at `t = 1`, step down a `TimeGrid` (strictly decreasing times starting at 1; the last may be 0), call the model through `model.predict`, and return `decode` of their final state as the tokens and the state itself as `final_state`. FLUNG's sampler (section 7.3) steps down a grid in the same way, but reads its tokens from its last prediction.
 
 ### 7.1 `GaussianAncestralSampler`
 
@@ -319,6 +319,31 @@ Heun's step has the structure of EDM's Algorithm 1 (an Euler step and an explici
 - **Arithmetic**: the schedule is evaluated in float64 at the grid times, each step is computed in float64, and the state is rounded to its dtype after every step.
 - **Only schedules that end at `α(1) = 0`, `σ(1) = 1`** (within `10⁻⁶`): checked when sampling starts, with `σ > 0`, `D > 0`, `α ≥ 0` and finite values at the times used, and a violation raises `ValueError` before any model call. `LinearGaussianSchedule(noise_scale=c)` with `|c − 1|` above that tolerance, ELF's path `c = 2` included, is refused (check 7). The ODE of section 4.2 itself holds for any `c`, and `sample_prior` draws `σ(1) N(0, I)` correctly, so this is a restriction of the sampler, not of the mathematics. The ELF components have their own sampler (section 8.4).
 - With the exact `E[x_0 | x_t]` of one-dimensional Gaussian data `N(μ, s²)`, the exact flow is affine: `x_t = α μ + r(t) z` with `r² = α² s² + σ²` and `z = x_1` (derived), so the sampler's output for each draw can be compared with the exact `E[x_0 | x_{t_last}] = μ + α s² z / r` at `t_last`. The largest error over 512 draws decreases with the number of steps for both methods, and Heun's is smaller than Euler's at each step count (check 7: on the cosine schedule, Euler `4.9e-2`, `2.5e-2`, `8.8e-3` and Heun `1.9e-2`, `2.8e-3`, `1.9e-4` at 8, 32, 128 steps). The order of convergence is not claimed.
+
+### 7.3 `FLUNGSampler`
+
+FLUNG samples a network that reads continuous states and returns logits, with a self-conditioning input (sections 5.3, 6.4). `FLUNGSampler(time_grid, *, gamma=5.0, temperature=1.0, top_p=1.0)`, registered as `flung`, starts from `sample_prior`, `c N(0, I)` at `t = 1` (`c` the noise scale; FLUNG's path has `c = 1`), and each step from a grid time `t` to the next `t′`:
+
+```text
+a = clip(1 − γ (t − t′), 0, 1),   t_s = 1 − a (1 − t)
+x_ts = a x_t + c √(t_s² − a² t²) z,              z ~ N(0, I)       (21)
+log p = model.predict(x_ts, t_s, self_condition = x̂_0 of the previous step, or 0)
+x̂_0 = Σ_v q(v) e(v),   q = the estimate's probabilities below
+x_t′ = (1 − t′) x̂_0 + c t′ ε′,                   ε′ ~ N(0, I)      (22)
+```
+
+The last step stops after the prediction, and the tokens are its argmax. `nfe` is the number of grid intervals; `final_state` is `None`, since no state is rounded.
+
+- **The marginal of the backtrack**: if `x_t | x_0 ~ N((1 − t) x_0, c² t² I)`, then `x_ts | x_0` has mean `a (1 − t) x_0 = (1 − t_s) x_0` and variance `c² (a² t² + t_s² − a² t²) = c² t_s²`: the path's law at `t_s` (FLUNG states this after equation (21)). `flung_backtrack` computes the variance as `(1 − a)(1 − a + 2 a t)`, which equals `t_s² − a² t²` (derived: `t_s − a t = 1 − a`) and cannot be negative after rounding. The share `a` and the time `t_s` are those of ELF's re-noising (`elf_renoise_time`, section 8.4); the noise is not: ELF mixes it linearly, with standard deviation `c (1 − a)`, which keeps the data coefficient but not the noise of the path. A seeded test draws 400,000 values of the path at fixed `x_0`, backtracks them and checks that the standardised residual has mean 0 and variance 1 within five standard errors (`1/√N`, `√(2/N)`), and that ELF's linear mixing fails the same check.
+- **The estimate's probabilities**: with `temperature = 1` and `top_p = 1`, `q` is the prediction itself (`log_probs.exp()`), the estimate the objective trains the self-conditioning input with (section 5.3). Otherwise `q = softmax(nucleus(log p / temperature))`: the nucleus of `top_p` over the tempered distribution, as `top_p_filter` defines it (tokens by decreasing probability, ties in `torch.sort`'s order, each kept when the mass before it is at most `top_p`, the first always), skipped at `top_p = 1`. Each row's maximum is subtracted before the division by the temperature, which leaves the distribution unchanged and keeps the top token finite however small the temperature (a temperature that sends every other value to `-inf` gives a one-hot distribution). A token whose preceding mass equals `top_p` exactly is kept, so the set can exceed the smallest one that reaches `top_p` by one token.
+- **From the paper** (Appendix D): the backtrack (21) before each step, the prediction from `(x_ts, t_s)`, the arrival (22) with fresh noise, the last step decoding `x̂_0`; its evaluations use a linear grid, `γ = 5`, temperature 0.3, top-p 0.9 and self-conditioning guidance `ω = 1.5` (Table 6 lists the settings of each model; the small-scale ablations of its section 4 use an ODE sampler instead).
+- **As the publisher's released inference code does**: the temperature and top-p act on the probabilities of the clean-state estimate (the code divides the logits by the temperature, then keeps the nucleus); the previous estimate is the self-conditioning input, zeros in the first step; the backtrack also precedes the last call; the last step's tokens are the argmax of its prediction; its default grid is linear from 1 to 0.01. The code was read for cross-checking; no part of it is copied.
+- **DLMKit's choices**: the defaults `γ = 5` (the paper's) and `temperature = top_p = 1` (the estimate as trained; the paper's evaluation values are arguments); the grid is the caller's `TimeGrid`; the noise scale `c`; the backtrack's `z` is drawn also when `a = 1`, so the generator advances by the same draws whatever `γ` is.
+- **Times**: the model is called at `t_s ∈ [t, 1]`, so never at 0; the grid's last time enters only through the last step's share `a`. With `γ = 0`, `a = 1` and `t_s = t` exactly, and the sampler is the fresh-noise update alone (a test compares it with a loop written without the backtrack).
+- **Arithmetic and cost**: the times, the backtrack and the arrival are computed in float64 and the state is rounded to its dtype after each; the estimate is computed in the dtype of `log_probs`, or in float32 when they are of a lower precision. The table is encoded at most once per call (not at all in a one-step run) and converted once to the estimate's dtype (about 445 MiB at `V = 151,936`, `D = 768` in float32); each step holds the probabilities (about 0.58 MiB per position at that `V`), and with `top_p < 1` also their sorted copy and its int64 order.
+- **What the network must do with `self_condition`** (declared, not checked), as for the objective: read it as an estimate of the clean state in the embedding space, with the state's shape, and treat zeros as no estimate.
+- **Checks** when sampling starts (`IncompatibleComponentsError`): a Gaussian process whose schedule is of the class `LinearGaussianSchedule` itself, a representation with `encode` and a width, `log_probs` from the parameterization, and a network that declares `self_condition`.
+- **Tests**: besides those above, a case with literal weights and two steps is repeated by hand in Python floats (the backtracked states, their times, the self-conditioning input and the tokens), the step form gives the loop's tokens, and every draw comes from the generator.
 
 ## 8. ELF
 
@@ -391,11 +416,11 @@ Stated so that the components above are not read as more than they are:
 
 - Diffusion-LM's `sqrt` schedule, its clamping trick, its `σ_0` step from words to `x_0`, and its prior and `t = 1` terms (section 6.3).
 - Learned or variational schedules (VDM sections 3.2, 5), and any continuous-time likelihood bound for continuous models (VDM equations (11), (15)); see [Likelihood bound](concepts/evaluation/likelihood-bound.md#what-is-not-bounded).
-- Self-conditioning in sampling outside ELF (DDiT and Transformer read the state field `self_condition` when configured with `self_condition=True`, and `GaussianCrossEntropyObjective` trains with it, section 5.3, but no built-in sampler other than ELF's uses it); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
+- Self-conditioning in sampling outside ELF and FLUNG (DDiT and Transformer read the state field `self_condition` when configured with `self_condition=True`; `GaussianCrossEntropyObjective` trains with it, section 5.3, and `FLUNGSampler` passes the previous estimate, section 7.3; no other built-in sampler uses it); classifier or classifier-free guidance for Gaussian embedding diffusion; ELF's classifier-free guidance on a condition and its conditional generation (the ELF objective refuses a target mask, and the sampler takes no prompt).
 - An `ε`-prediction parameterisation (the parameterisations are `X0Parameterization` and `VelocityParameterization`).
-- `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one and ELF's.
+- `GaussianODESampler` on schedules with `σ(1)` farther than `10⁻⁶` from 1 (section 7.2); higher-order or adaptive ODE solvers; stochastic samplers other than the ancestral one, ELF's and FLUNG's.
 - A context kept clean in the continuous space (`GaussianX0Objective`, `ELFObjective` and `GaussianCrossEntropyObjective` refuse a target mask).
-- Of FLUNG: its samplers. The fixed row norm, the two functions of section 6.4, its training objective with self-conditioning (section 5.3), its time distribution (section 6.5) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist.
+- Of FLUNG: its block-by-block generation with a cache, its early stop, its self-conditioning guidance, the ODE sampler of its small-scale ablations, and a preset. The fixed row norm, the two functions of section 6.4, its training objective with self-conditioning (section 5.3), its time distribution (section 6.5), its stochastic sampler without blocks (section 7.3) and a network that reads continuous states and returns logits over the vocabulary (DDiT or Transformer with `output="logits"`), which can also read a self-conditioning input (`self_condition=True`), exist.
 
 ## 10. Results of checking against the code
 
@@ -414,6 +439,7 @@ Stated so that the components above are not read as more than they are:
 | `ELFSampler`, `elf_renoise_time`, `elf_renoise`, `elf_flow_step` | ELF Appendix C.2, Algorithm 6 | Differs from Algorithm 6 on three points (section 8.4); agrees with the publishers' sampling code on them |
 | `decodability_boundary` | FLUNG equation (10), Appendix B equation (20) | Agrees; the paper's two values recomputed, and the statement checked against the recovery probability on random unit rows and a simulation of nearest-vertex decoding (section 6.4) |
 | `expected_embedding`, `EmbeddingRepresentationConfig(row_norm=c)` | FLUNG equations (7), (9) | Agrees |
+| `flung_backtrack`, `FLUNGSampler` | FLUNG Appendix D, equations (21), (22) | Agrees; the settings the paper does not state follow the publisher's released inference code or are DLMKit's choices (section 7.3) |
 
 **Validation status.** Gaussian embedding diffusion is checked against recorded reference outputs of tiny configurations with random weights ([Validation](validation/reference-outputs.md)), never against a published number. ELF-B's published weights are checked against recorded reference outputs on the same page.
 
