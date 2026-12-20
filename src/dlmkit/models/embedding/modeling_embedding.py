@@ -25,6 +25,14 @@ class EmbeddingRepresentation(OwnNamesOnSave):
     ``decode_logits(x)[v] = -||x - e_v||^2 / 2`` (in float32), so
     ``decode`` picks the nearest embedding. The table starts as
     ``nn.Embedding`` does, ``N(0, 1)``.
+
+    With ``normalize`` (the default), each row is rescaled to the norm
+    ``row_norm`` of the configuration (``sqrt(D)`` when it is ``None``)
+    every time it is read: the learned rows are free and the norm holds by
+    construction, after any optimiser step and after loading. Since the
+    ``N(0, 1)`` rows have uniformly distributed directions, the embeddings
+    start uniformly on the sphere of that radius. With rows of one norm, the
+    nearest embedding is also the one with the largest inner product.
     """
 
     config_class = EmbeddingRepresentationConfig
@@ -35,6 +43,7 @@ class EmbeddingRepresentation(OwnNamesOnSave):
         self.embedding_dim = config.embedding_dim
         self.vocab_size = config.vocab_size
         self.normalize = config.normalize
+        self.row_norm = config.row_norm
         self.embedding = nn.Embedding(config.vocab_size, config.embedding_dim)
         self.post_init()
 
@@ -49,11 +58,12 @@ class EmbeddingRepresentation(OwnNamesOnSave):
         refuse_resizing(self)
 
     def _normalized(self, rows: Tensor) -> Tensor:
-        """``rows`` of the embedding as used: rescaled to norm ``sqrt(D)``
-        when ``normalize``."""
+        """``rows`` of the embedding as used: rescaled to norm ``row_norm``
+        (``sqrt(D)`` when it is ``None``) when ``normalize``."""
         if not self.normalize:
             return rows
-        return math.sqrt(rows.shape[-1]) * F.normalize(rows, dim=-1)
+        norm = math.sqrt(rows.shape[-1]) if self.row_norm is None else self.row_norm
+        return norm * F.normalize(rows, dim=-1)
 
     def _table(self, device: torch.device) -> Tensor:
         """The embeddings in use, ``[V, D]``: the embedding module called on
