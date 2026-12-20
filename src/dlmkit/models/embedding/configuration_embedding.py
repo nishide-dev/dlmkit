@@ -30,12 +30,24 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
             integer is read as a float. The value multiplies the normalised
             rows in the embedding's dtype, so in a low-precision dtype the
             norm holds only to that dtype's precision.
+        unit_norm_init: Start the learned table with rows of norm 1: the
+            ``N(0, 1)`` rows of the default initialisation, each divided by
+            its norm, so that the rows start uniformly on the unit sphere (as
+            Abdessaied et al. state after their eq. 9, and as their
+            publisher's released inference code initialises its table). With
+            ``normalize`` the embeddings in use are the same at the start
+            either way (the rows' directions are kept, and every row is
+            rescaled to ``row_norm`` when read); what changes is the scale
+            of the stored rows that an optimiser updates. Without
+            ``normalize`` the embeddings in use start with norm 1. Weights
+            read with ``from_pretrained`` are not changed.
         **kwargs: The arguments of ``PreTrainedConfig``. ``tie_word_embeddings``
             is False and cannot be set: the model has no output layer that
             shares the input embedding.
 
     Raises:
-        TypeError: If a size is not an integer, ``normalize`` not a bool or
+        TypeError: If a size is not an integer, ``normalize`` or
+            ``unit_norm_init`` not a bool, or
             ``row_norm`` neither ``None`` nor a real number.
         ValueError: If ``vocab_size`` is below 2, ``embedding_dim`` below 1,
             ``row_norm`` not positive and finite or given with ``normalize``
@@ -50,6 +62,7 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
         embedding_dim: int = 64,
         normalize: bool = True,
         row_norm: float | None = None,
+        unit_norm_init: bool = False,
         **kwargs: Any,
     ) -> None:
         self.vocab_size = check_vocab_size(vocab_size)
@@ -58,6 +71,9 @@ class EmbeddingRepresentationConfig(PreTrainedConfig):
             raise TypeError(f"normalize must be a bool, got {normalize!r}")
         self.normalize = normalize
         self.row_norm = _row_norm(row_norm, normalize)
+        if not isinstance(unit_norm_init, bool):
+            raise TypeError(f"unit_norm_init must be a bool, got {unit_norm_init!r}")
+        self.unit_norm_init = unit_norm_init
         refuse_tied_embeddings("EmbeddingRepresentationConfig", kwargs)
         super().__init__(**kwargs)
 
