@@ -695,7 +695,9 @@ NETWORK_CAPABILITIES = (
   positions with ``cache.update(keys, values, layer_index)`` and attends to
   all of them; it checks, when ``p > 0``, that the cache has one layer per
   attention layer. Outside the attention it computes each position from that
-  position's token, position, validity (and time, if it reads it) alone,
+  position's token, position, validity, time (if it reads it) and
+  self-conditioning input (if it also declares ``"self_condition"``: the
+  entry ``self_condition[:, i]``, or its absence) alone,
   encodes positions with frequencies that do not depend on the call, has no
   conditioning per row that changes between calls, and takes the output at
   position ``i`` from the hidden state at ``i``. Declared only when this

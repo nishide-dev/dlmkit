@@ -1,1 +1,5 @@
 Changes on `main` since DLMKit 0.3.0 that no release contains yet. At the next release this file becomes the note of that version.
+
+## Changed
+
+- **Self-conditioning under the cache of a clean prefix.** A cached `model.predict(state, cache=..., commit_until=...)` now takes a state with `self_condition` when the network declares both `"prefix_cache"` and `"self_condition"`: the network receives `self_condition[:, p:]`, and a state without the field gives the call without the keyword, as before. The caller's contract gains one rule: every cached position must be shown to every later call with the self-conditioning input it was written with (`None` in both calls, or a tensor in both with equal values at that position in every row); once a position is cached, do not switch between `None` and a tensor. Breaking the rule is not detected. The `"prefix_cache"` capability now lists a position's own self-conditioning input among what its computation may read. No network shipped with DLMKit declares both capabilities, so nothing changes for the existing models; networks with `state_inputs` and subclasses of `DiffusionState` are still refused under the cache.
