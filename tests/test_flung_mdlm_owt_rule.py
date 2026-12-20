@@ -39,7 +39,9 @@ def _scores(
 
 
 def test_the_generative_perplexity_is_token_weighted(rule: ModuleType) -> None:
-    assert rule.gen_ppl([10.0, 30.0], [10.0, 10.0]) == pytest.approx(math.exp(2.0))
+    # Per sample the NLL per token is 1 and 3; weighted by the token counts
+    # 10 and 30 it is 100 / 40 = 2.5, not the unweighted mean 2.
+    assert rule.gen_ppl([10.0, 90.0], [10.0, 30.0]) == pytest.approx(math.exp(2.5))
     with pytest.raises(ValueError, match="no scored tokens"):
         rule.gen_ppl([], [])
 
@@ -96,6 +98,64 @@ def test_the_bootstrap_is_seeded(rule: ModuleType) -> None:
     assert first != other
 
 
+def _quantile(values: list[float], q: float) -> float:
+    """Linear interpolation between the order statistics at ``q (n - 1)``."""
+    ordered = sorted(values)
+    position = q * (len(ordered) - 1)
+    below = math.floor(position)
+    above = min(below + 1, len(ordered) - 1)
+    return ordered[below] + (position - below) * (ordered[above] - ordered[below])
+
+
+def test_the_bootstrap_matches_a_computation_by_hand(rule: ModuleType) -> None:
+    import torch
+
+    flung = {
+        "nll_sum": [12.0, 50.0, 7.0],
+        "scored_tokens": [4.0, 10.0, 7.0],
+        "entropy": [3.0, 4.5, 2.0],
+    }
+    mdlm = {
+        "nll_sum": [30.0, 9.0],
+        "scored_tokens": [10.0, 3.0],
+        "entropy": [4.0, 3.5],
+    }
+    resamples, seed, confidence = 5, 7, 0.5
+    # The same draws as the rule: one generator, FLUNG's indices first.
+    generator = torch.Generator().manual_seed(seed)
+    flung_index = torch.randint(0, 3, (resamples, 3), generator=generator).tolist()
+    mdlm_index = torch.randint(0, 2, (resamples, 2), generator=generator).tolist()
+
+    def log_ppl(scores: dict[str, list[float]], rows: list[int]) -> float:
+        nll = sum(scores["nll_sum"][i] for i in rows)
+        return nll / sum(scores["scored_tokens"][i] for i in rows)
+
+    def entropy(scores: dict[str, list[float]], rows: list[int]) -> float:
+        return sum(scores["entropy"][i] for i in rows) / len(rows)
+
+    ratios = [
+        log_ppl(flung, f) - log_ppl(mdlm, m)
+        for f, m in zip(flung_index, mdlm_index, strict=True)
+    ]
+    differences = [
+        entropy(flung, f) - entropy(mdlm, m)
+        for f, m in zip(flung_index, mdlm_index, strict=True)
+    ]
+    intervals = rule.bootstrap(
+        flung, mdlm, resamples=resamples, seed=seed, confidence=confidence
+    )
+    # float64 throughout; a few roundings of values of order 10.
+    tolerance = 64 * torch.finfo(torch.float64).eps
+    expected_ratio = [math.exp(_quantile(ratios, q)) for q in (0.25, 0.75)]
+    expected_entropy = [_quantile(differences, q) for q in (0.25, 0.75)]
+    assert intervals["gen_ppl_ratio"] == pytest.approx(expected_ratio, rel=tolerance)
+    assert intervals["entropy_difference"] == pytest.approx(
+        expected_entropy, rel=tolerance, abs=tolerance
+    )
+    # The resamples differ, so the oracle is not a constant.
+    assert len(set(ratios)) > 1 and len(set(differences)) > 1
+
+
 def test_the_intervals_cover_the_point_values(rule: ModuleType) -> None:
     flung = _scores(1, 400, nll_per_token=3.0, entropy=5.0)
     mdlm = _scores(2, 400, nll_per_token=3.2, entropy=4.9)
@@ -130,6 +190,7 @@ def test_the_registration_fixes_the_constants() -> None:
     assert CONFIG["rule"]["gen_ppl_band"] == 0.1
     assert CONFIG["rule"]["entropy_band"] == 0.05
     assert CONFIG["rule"]["confidence"] == 0.95
+    assert CONFIG["training"]["probe_margin"] == 0.2
     # The step count is the one value fixed after the timing probe: null
     # until then, a positive integer after.
     steps = CONFIG["training"]["max_steps"]
