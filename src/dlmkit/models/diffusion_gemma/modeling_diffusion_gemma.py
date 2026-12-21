@@ -100,8 +100,11 @@ Loading. The class tells transformers to ignore the publisher's vision
 tensors (the vision tower and its embedding projection, stored under the
 encoder) on every load, whatever format or renaming reads the checkpoint:
 the network is text only, so vision weights in a checkpoint are ignored,
-not loaded. Every other tensor the network does not hold is still reported
-as unexpected.
+not loaded. Any other tensor the network does not hold is still reported
+in transformers' unexpected keys: a publisher's checkpoint read through
+its published format is then refused (``ValueError``), while an ordinary
+load, of a DLMKit checkpoint for instance, follows transformers' usual
+reporting.
 
 No code of the publisher is copied (``docs/licensing.md``): the classes are
 transformers' (Apache-2.0), called as they are.

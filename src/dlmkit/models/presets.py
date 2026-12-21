@@ -1119,8 +1119,9 @@ def diffusion_gemma_config(
     stream, not implemented), and this network computes only the state of a
     clean prefix followed by one canvas, with one time per position: the
     objective's states have one time per row, so computing the loss raises
-    ``ValueError`` before anything is computed. The same holds for another
-    objective that does not build that state.
+    ``ValueError``: the objective draws the times and corrupts the input,
+    and the network refuses the state before its encoder or decoder runs.
+    The same holds for another objective that does not build that state.
 
     No default sampler (``config.sampler`` is None): the publisher's
     generation is not implemented yet.
