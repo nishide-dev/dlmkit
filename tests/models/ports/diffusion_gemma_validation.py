@@ -666,8 +666,9 @@ def check_placed(model: nn.Module, planned: Mapping[str, Any]) -> None:
 
 class PeakMemory:
     """The largest memory allocated by tensors on each GPU (``None`` for the
-    CPU), per segment of the run (:meth:`segment`) and over the whole run,
-    by device label."""
+    CPU), per segment of the run (:meth:`segment`) and over every segment
+    since construction (the scripts construct it before loading the model,
+    so the loading is the first segment), by device label."""
 
     def __init__(self, devices: Sequence[Any]) -> None:
         self.devices = list(devices)
@@ -768,7 +769,12 @@ def softcap(hidden_logits: Tensor, cap: float) -> Tensor:
     return logits * cap
 
 
-def softcap_to_cpu(raw: Tensor, cap: float, chunk: int = 256) -> Tensor:
+# The positions :func:`softcap_to_cpu` computes at a time (the memory plan
+# counts the same).
+SOFTCAP_CHUNK = 256
+
+
+def softcap_to_cpu(raw: Tensor, cap: float, chunk: int = SOFTCAP_CHUNK) -> Tensor:
     """:func:`softcap` of ``raw`` ``[..., V]`` computed on ``raw``'s device,
     ``chunk`` rows (positions) at a time, into a float32 tensor on the CPU:
     the same operations entry by entry, so bitwise the whole tensor's
@@ -1097,9 +1103,10 @@ def judge_generation(
     first = None
     if not equal:
         for row in range(max(len(reference), len(port))):
-            a = reference[row] if row < len(reference) else []
-            b = port[row] if row < len(port) else []
-            position = first_differing_index(a, b)
+            if row >= len(reference) or row >= len(port):
+                first = [row, 0]
+                break
+            position = first_differing_index(reference[row], port[row])
             if position is not None:
                 first = [row, position]
                 break
@@ -1137,7 +1144,8 @@ def item_verdict(
     reproduced) fails, in either form. Otherwise the cached form is judged
     (:func:`judge_tensor`); the uncached form is an observation, with the
     verdict it would have; and a window-active output kept only as a
-    summary is an observation (its metrics cannot meet a criterion)."""
+    summary is an observation (its numerical difference cannot be bounded),
+    unless its shape, dtype or non-finite positions differ, which fails."""
     if metrics.get("reconstruction_failed"):
         return {
             "role": "judged",
@@ -1148,6 +1156,13 @@ def item_verdict(
     if form != "cached":
         return {"role": "observation", "verdict": None, "would_be": verdict}
     if active and metrics.get("from_summary"):
+        structural = [
+            f"{field} is false"
+            for field in ("shape_equal", "dtype_equal", "nonfinite_positions_equal")
+            if not metrics.get(field, False)
+        ]
+        if structural:
+            return {"role": "judged", "verdict": "fail", "reasons": structural}
         return {
             "role": "observation",
             "verdict": None,

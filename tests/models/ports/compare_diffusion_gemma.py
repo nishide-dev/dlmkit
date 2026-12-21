@@ -281,13 +281,17 @@ def port_calls(
     estimate = estimate.to(device)
     estimates = torch.stack([estimate, torch.full_like(estimate, float("-inf"))])
     del estimate
-    yield first_call(
+    found = first_call(
         "estimate",
         torch.cat([canvas["noise-0.5"], canvas["noise-1.0"]]),
         [v.NOISE_MID, v.NOISE_HIGH],
         estimates,
     )
+    # Released before yielding: the other form's calls run while this
+    # generator waits.
     del estimates
+    yield found
+    del found
 
     written, second = canvas["noise-0.1"], canvas["second"]
     cache = DynamicCache() if cached else None
@@ -365,6 +369,12 @@ def compare_case(
                     metrics = v.compare_summaries(entry["summary"], port)
                     if entry["saved"] is not None:
                         metrics["reconstruction_failed"] = True
+                        if not judged:
+                            raise SystemExit(
+                                f"{case['name']} {key}: the saved reference tensor "
+                                "did not reconstruct its SHA-256; the calibration "
+                                "stops"
+                            )
                 item: dict[str, Any] = {
                     "case": case["name"],
                     "set": case["set"],
@@ -564,9 +574,10 @@ def _prepare(
 @contextlib.contextmanager
 def loaded_port(
     output: Path, record: Mapping[str, Any], tiny: bool
-) -> Generator[tuple[DiffusionLanguageModel, dict[str, Any]], None, None]:
-    """The port, loaded and placed as the reference's model, and a record of
-    its placement.
+) -> Generator[tuple[DiffusionLanguageModel, dict[str, Any], v.PeakMemory], None, None]:
+    """The port, loaded and placed as the reference's model, a record of its
+    placement, and the memory peaks measured from before the loading (the
+    loading as its first segment, in the placement record).
 
     Raises:
         SystemExit: If the checkpoint, the implementations or the placement
@@ -582,6 +593,7 @@ def loaded_port(
         else:
             v.check_weights(lambda f: ref.checkpoint_file(name, revision, f))
         expected = record["implementation"]
+        memory = v.PeakMemory(placed)
         v.print_progress("loading the port")
         model, placement = load_port(
             name,
@@ -616,6 +628,7 @@ def loaded_port(
                 "devices": labels,
                 "device_map": placement,
                 "implementation": found_implementation,
+                "loading_peak_allocated_bytes": memory.segment(),
                 "checkpoint_origin": None
                 if origin is None
                 else {
@@ -624,6 +637,7 @@ def loaded_port(
                     "verified": origin.verified,
                 },
             },
+            memory,
         )
 
 
@@ -645,9 +659,10 @@ def _common(
         "placement": dict(placement),
         "memory": {
             "peak_allocated_bytes": memory.overall,
-            "measured": "torch.cuda.max_memory_allocated per device over the "
-            "run (tensors only, not the allocator's cache or the CUDA "
-            "context); per case and per generation run in their items",
+            "measured": "torch.cuda.max_memory_allocated per device from before "
+            "the model is loaded to the end of the run (tensors only, not the "
+            "allocator's cache or the CUDA context); the loading's in the "
+            "placement record, each case's and generation run's in its items",
         },
         "reference": {
             "sha256": v.file_sha256(reference / "reference.json"),
@@ -662,8 +677,7 @@ def calibrate(args: argparse.Namespace) -> Path:
     output, record, code = _prepare(args, "calibrate")
     cases = [case for case in record["logits"] if case["set"] == "calibration"]
     items: list[dict[str, Any]] = []
-    with loaded_port(output, record, args.tiny) as (model, placement):
-        memory = v.PeakMemory(ref.devices(args.tiny))
+    with loaded_port(output, record, args.tiny) as (model, placement, memory):
         for case in cases:
             v.print_progress(f"calibration {case['name']} (P = {case['clean_length']})")
             items += compare_case(
@@ -700,8 +714,7 @@ def compare(args: argparse.Namespace) -> Path:
     cases = [case for case in record["logits"] if case["set"] == "judged"]
     items: list[dict[str, Any]] = []
     generation: list[dict[str, Any]] = []
-    with loaded_port(output, record, args.tiny) as (model, placement):
-        memory = v.PeakMemory(ref.devices(args.tiny))
+    with loaded_port(output, record, args.tiny) as (model, placement, memory):
         draws = generator_check(
             input_device(model), placement["devices"][0], int(record["vocab_size"])
         )

@@ -333,6 +333,50 @@ def test_failed_reconstruction_fails_the_item_and_the_summary() -> None:
     assert v.summary_of([passing, kept])["verdict"] == "pass"
 
 
+@pytest.mark.parametrize(
+    "field", ["shape_equal", "dtype_equal", "nonfinite_positions_equal"]
+)
+def test_summary_only_structural_mismatches_fail(field: str) -> None:
+    metrics = {
+        "shape_equal": True,
+        "dtype_equal": True,
+        "nonfinite_positions_equal": True,
+        "bit_equal": False,
+        "from_summary": True,
+        field: False,
+    }
+    verdict = v.item_verdict(metrics, "clean", True, "cached", _criterion_object())
+    assert verdict["role"] == "judged" and verdict["verdict"] == "fail"
+    assert any(field in reason for reason in verdict["reasons"])
+
+
+def test_a_missing_empty_row_is_located() -> None:
+    found = v.judge_generation([[1], []], [[1]], 4, 4, False)
+    assert found["first_difference"] == [1, 0] and found["verdict"] == "fail"
+
+
+def test_the_plan_charges_the_softcap_chunk_the_code_uses() -> None:
+    from tests.models.ports import generate_diffusion_gemma_references as ref
+
+    text = {
+        "hidden_size": 4,
+        "vocab_size": 10,
+        "num_attention_heads": 1,
+        "layer_types": ["sliding_attention"],
+        "head_dim": 2,
+        "global_head_dim": 2,
+        "num_key_value_heads": 1,
+        "num_global_key_value_heads": 1,
+        "top_k_experts": 1,
+        "moe_intermediate_size": 2,
+        "num_experts": 2,
+        "intermediate_size": 2,
+    }
+    first = ref.counted_call_bytes(text, "publisher", 1, 3, 2, [], True)
+    other = ref.counted_call_bytes(text, "publisher", 1, 3, 2, [], False)
+    assert first - other == 14 * 2 * 10 + 2 * 3 * 10 + 12 * v.SOFTCAP_CHUNK * 10
+
+
 def test_the_uncached_form_is_an_observation() -> None:
     metrics = {**_passing_metrics(), "bit_equal": False}
     verdict = v.item_verdict(metrics, "canvas", False, "uncached", None)
@@ -723,3 +767,45 @@ def test_smoke_pipeline_on_the_cpu(tmp_path: Path) -> None:
     ]
     assert failed and all(item["verdict"] == "fail" for item in failed)
     assert {item["case"] for item in failed} == {case["name"]}
+
+    # A calibration tensor that does not reconstruct stops the calibration
+    # before the criterion template is written.
+    calibration_case = next(
+        case
+        for case in reference["logits"]
+        if case["set"] == "calibration" and case["tensors"] is not None
+    )
+    path = (
+        output
+        / "reference"
+        / "tensors"
+        / "calibration"
+        / f"{calibration_case['name']}.safetensors"
+    )
+    tensors = load_file(path)
+    key = sorted(tensors)[0]
+    tensors[key] = tensors[key].clone()
+    tensors[key].view(-1)[0] += 1
+    save_file(tensors, path)
+    recalibrated = tmp_path / "recalibrated"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "calibrate",
+            "--tiny",
+            "--reference",
+            str(output / "reference"),
+            "--output",
+            str(recalibrated),
+        ],
+        cwd=v.ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode != 0
+    assert "reconstruct" in completed.stderr
+    assert not (recalibrated / "criterion-template.json").exists()
+    assert not (recalibrated / "calibration.json").exists()

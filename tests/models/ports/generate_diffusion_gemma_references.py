@@ -590,6 +590,7 @@ def reference(args: argparse.Namespace) -> Path:
         generation_config = json.loads(
             checkpoint_file(name, revision, "generation_config.json").read_text()
         )
+        memory = v.PeakMemory(placed)
         v.print_progress("loading the publisher's model")
         model, placement = load_publisher(
             name, revision, placed, args.first_device_layers, experts
@@ -611,7 +612,7 @@ def reference(args: argparse.Namespace) -> Path:
             raise SystemExit("the output layer is not on the first device")
         v.check_disjoint()
         labels = v.device_labels(len(placed))
-        memory = v.PeakMemory(placed)
+        loading = memory.segment()
         cases = []
         for case in v.LOGITS_CASES:
             inputs = case_inputs(case, tokenizer, vocab, canvas, args.tiny)
@@ -650,12 +651,15 @@ def reference(args: argparse.Namespace) -> Path:
                 "devices": labels,
                 "device_map": placement,
                 "draw_device": labels[0],
+                "loading_peak_allocated_bytes": loading,
             },
             "memory": {
                 "peak_allocated_bytes": memory.overall,
-                "measured": "torch.cuda.max_memory_allocated per device over "
-                "the run (tensors only, not the allocator's cache or the CUDA "
-                "context); per case and per generation run in their records",
+                "measured": "torch.cuda.max_memory_allocated per device from "
+                "before the model is loaded to the end of the run (tensors "
+                "only, not the allocator's cache or the CUDA context); the "
+                "loading's in the placement record, each case's and generation "
+                "run's in its record",
             },
             "window": window,
             "canvas_length": canvas,
@@ -695,7 +699,8 @@ COUNTED = (
     "bfloat16 result, its float32 soft cap with two temporaries, and the "
     "concatenation of the clean and canvas logits; the publisher's canvas "
     "logits with the soft cap's temporaries, the output layer's bfloat16 "
-    "result for the clean positions and one chunk of its soft cap"
+    "result for the clean positions and one chunk (SOFTCAP_CHUNK positions) of "
+    "its soft cap"
 )
 NOT_COUNTED = (
     "the CUDA context, cuBLAS workspaces, the caching allocator's reserve and "
@@ -713,7 +718,6 @@ def counted_call_bytes(
     canvas: int,
     layers: Sequence[int],
     first: bool,
-    chunk: int = 64,
 ) -> int:
     """The bytes :data:`COUNTED` beyond the weights on one device for one
     call: ``layers`` are the indices of the layers on the device (encoder
@@ -760,7 +764,9 @@ def counted_call_bytes(
                 8 * (entries_clean + entries_canvas),
             )
         else:
-            total += 14 * entries_canvas + 2 * entries_clean + 12 * chunk * vocab
+            total += (
+                14 * entries_canvas + 2 * entries_clean + 12 * v.SOFTCAP_CHUNK * vocab
+            )
     return total
 
 
