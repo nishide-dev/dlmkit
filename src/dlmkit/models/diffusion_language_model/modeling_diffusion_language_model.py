@@ -864,8 +864,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         layer per attention layer when ``p > 0``. After the network and the
         parameterization, a call that commits (``c > p``) checks that the
         cache has at least one layer and that every layer holds at least
-        ``c`` positions, so that the positions it commits were written
-        (``ValueError``); a call with ``c = p`` checks nothing.
+        ``c`` positions (``ValueError``): it verifies only that the positions
+        it commits were written, not the network's declaration. A call with
+        ``c = p`` checks nothing.
 
         If the call raises (in any layer, in the parameterization, in the
         check of the committed positions, while cutting the layers back to

@@ -130,18 +130,16 @@ def check_committed(cache: DynamicCache, start: int, end: int) -> None:
     if not lengths:
         raise ValueError(
             f"commit_until={end} commits the positions {start} .. {end - 1}, but "
-            "the network left the cache with no layer: a network that declares "
-            "prefix_cache appends the keys and values of the positions it is "
-            "given in every attention layer"
+            "after the network's call the cache has no layer, so they were not "
+            "written"
         )
     for index, length in enumerate(lengths):
         if length < end:
             raise ValueError(
                 f"commit_until={end} commits the positions {start} .. {end - 1}, "
                 f"but after the network's call layer {index} of the cache holds "
-                f"{length} positions: a network that declares prefix_cache "
-                "appends the keys and values of the positions it is given in "
-                "every attention layer"
+                f"{length} positions, fewer than the commit point {end}, so not "
+                "every committed position was written"
             )
 
 

@@ -905,7 +905,7 @@ def test_a_layer_shorter_than_the_commit_point_is_refused_and_rolled_back(
         _same(_layer_tensors(cache), before)
     else:
         # The layers created by the call are left with no positions.
-        assert all(length == 0 for length in _lengths(cache))
+        assert _lengths(cache) == [0] * SIZES["num_layers"]
 
 
 @pytest.mark.parametrize("prefix", [0, 3])
