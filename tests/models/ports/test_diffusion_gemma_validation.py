@@ -677,25 +677,45 @@ def test_peak_memory_initialises_cuda_before_resetting(
     assert calls == []
 
 
-def test_the_port_runs_the_experts_set_on_it(tmp_path: Path) -> None:
-    import copy
+def test_the_port_runs_the_experts_the_reference_asked_for(tmp_path: Path) -> None:
+    from tests.models.ports.compare_diffusion_gemma import load_port
+    from tests.models.ports.generate_diffusion_gemma_references import (
+        load_publisher,
+    )
 
-    from tests.models.ports.compare_diffusion_gemma import set_experts
+    write_published(tmp_path, seed=3)
+    name = str(tmp_path)
+    for experts in (None, "eager", "grouped_mm"):
+        publisher, _ = load_publisher(name, None, ["cpu", "cpu"], 2, experts)
+        port, _ = load_port(name, None, ["cpu", "cpu"], 2, experts)
+        expected = v.implementation_in_effect(publisher)
+        assert v.implementation_in_effect(port) == expected
+        if experts is None:
+            # What a user gets without asking: transformers' default.
+            assert expected["experts"] == "grouped_mm"
+        else:
+            assert expected["experts"] == experts
+
+
+def test_the_implementations_must_be_one_each(tmp_path: Path) -> None:
+    import types
 
     write_published(tmp_path, seed=3)
     port = DiffusionLanguageModel.from_pretrained(str(tmp_path))
-    network = port.network
-    for experts in ("grouped_mm", "eager"):
-        set_experts(network, experts)
-        assert v.implementation_in_effect(port)["experts"] == experts
     module = next(
         module for module in port.modules() if type(module).__name__.endswith("Experts")
     )
-    other = copy.copy(vars(module)["config"])
-    other._experts_implementation = "grouped_mm"
-    vars(module)["config"] = other
+    # A stand-in configuration, so that one experts module reads another value.
+    vars(module)["config"] = types.SimpleNamespace(_experts_implementation="eager")
     with pytest.raises(SystemExit, match="experts"):
         v.implementation_in_effect(port)
+
+
+def test_a_reference_without_the_requested_experts_is_refused() -> None:
+    from tests.models.ports.compare_diffusion_gemma import check_against_reference
+
+    with pytest.raises(SystemExit, match="experts implementation asked for"):
+        check_against_reference({"mode": "tiny"}, ["cpu", "cpu"], tiny=True)
 
 
 def test_outputs_must_be_new_or_empty(tmp_path: Path) -> None:

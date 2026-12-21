@@ -30,8 +30,12 @@ the repository root, after the reference, on the same visible GPUs::
 ``DiffusionLanguageModel.from_pretrained`` (the published format, the pinned
 revision, the local Hub cache) in bfloat16, placed by transformers'
 ``device_map`` exactly as the reference placed the publisher's model (the same
-rule, the same layers per device; the translated maps must agree), with the
-reference's attention and experts implementations. Before loading they refuse
+rule, the same layers per device; the translated maps must agree). The
+experts implementation is asked for as the reference asked for it: nothing
+when the reference ran transformers' default (what a user gets), and
+otherwise the same value through ``{"network": ...}``; the implementations the
+port's text layers then run, read from their modules, must be the
+reference's. Before loading they refuse
 to go on unless: ``HF_HUB_OFFLINE=1``; the working tree is clean under the
 code paths and that code is the reference's (``--allow-dirty`` skips both and
 records it); the pinned safetensors files; the reference's library versions,
@@ -136,9 +140,10 @@ def load_port(
     revision: str | None,
     placed: Sequence[Any],
     first_layers: int,
-    experts: str,
+    experts: str | None,
 ) -> tuple[DiffusionLanguageModel, dict[str, str]]:
     """The port through the published format in bfloat16 over ``placed``,
+    asking for the experts implementation ``experts`` (``None``: the default),
     and its placement by device label (checked tensor by tensor after
     loading)."""
     raw = json.loads(ref.checkpoint_file(name, revision, "config.json").read_text())
@@ -153,23 +158,17 @@ def load_port(
     if missing:
         raise SystemExit(f"the device map leaves out {missing[:5]}")
     planned = v.on_devices(placement, labels, placed)
+    # None: transformers' default. The composed model passes a choice to the
+    # network only as a mapping.
     model = DiffusionLanguageModel.from_pretrained(
-        name, revision=revision, dtype=ref.DTYPE, device_map=planned
+        name,
+        revision=revision,
+        dtype=ref.DTYPE,
+        device_map=planned,
+        experts_implementation=None if experts is None else {"network": experts},
     )
     v.check_placed(model, planned)
-    set_experts(network(model), experts)
     return model.eval(), placement
-
-
-def set_experts(port: DiffusionGemmaModel, experts: str) -> None:
-    """Make the port's experts run ``experts``, as transformers sets it from
-    ``from_pretrained``'s ``experts_implementation``: on the configuration,
-    which hands it to its text configuration, the one the experts modules
-    read. ``set_experts_implementation`` refuses on the port: transformers
-    allows it only for a class whose module's source holds its experts
-    decorator, and the port's classes are defined in DLMKit (the experts
-    modules are transformers' own)."""
-    port.config._experts_implementation = experts
 
 
 def network(model: DiffusionLanguageModel) -> DiffusionGemmaModel:
@@ -562,6 +561,11 @@ def check_against_reference(
     """
     if record["mode"] != ("tiny" if tiny else "published"):
         raise SystemExit(f"the reference was made in the {record['mode']} mode")
+    if "experts_requested" not in record:
+        raise SystemExit(
+            "the reference does not record the experts implementation asked "
+            "for; make the reference again with this code"
+        )
     v.check_environment(v.environment(placed), record["environment"])
 
 
@@ -611,7 +615,7 @@ def loaded_port(
             revision,
             placed,
             record["placement"]["first_device_layers"],
-            expected["experts"],
+            record["experts_requested"],
         )
         found_implementation = v.implementation_in_effect(model)
         if found_implementation != expected:
@@ -636,6 +640,7 @@ def loaded_port(
                 "first_device_layers": record["placement"]["first_device_layers"],
                 "devices": labels,
                 "device_map": placement,
+                "experts_requested": record["experts_requested"],
                 "implementation": found_implementation,
                 "loading_peak_allocated_bytes": memory.segment(),
                 "checkpoint_origin": None
@@ -858,8 +863,8 @@ def tokenizer_check(args: argparse.Namespace) -> Path:
 def _stage(script: Path, arguments: Sequence[str]) -> None:
     """One command of the pipeline in its own process, as the published run
     makes them (transformers caches per class, in the process, whether a
-    class may set its experts implementation, which changes a model's
-    defaults).
+    class may choose its experts implementation, so a model built in one
+    command could change the defaults of another's).
 
     Raises:
         SystemExit: If the command fails.

@@ -22,9 +22,11 @@ in bfloat16, placed over the visible devices by transformers' ``device_map``
 and the vision tower with the first ``--first-device-layers`` layers of the
 encoder and the decoder on the first device, the other layers and the final
 norms on the others), with SDPA attention and transformers' default experts
-implementation, also in the tiny run (``--experts`` sets another; the record
-holds the implementations the text layers run, read from their modules, and
-the port's side runs the same). It refuses to run
+implementation, also in the tiny run (``--experts`` loads with another,
+through ``from_pretrained``'s ``experts_implementation``; the record holds the
+value asked for, ``None`` for the default, and the implementations the text
+layers run, read from their modules; the port is loaded asking for the same
+value, nothing for the default, and must run the same). It refuses to run
 without ``HF_HUB_OFFLINE=1``, with safetensors files other than the pinned
 ones, on a working tree that differs from its commit under the code paths
 (``--allow-dirty`` runs anyway and records it), or into an output directory
@@ -224,10 +226,10 @@ def load_publisher(
         dtype=DTYPE,
         device_map=planned,
         attn_implementation="sdpa",
+        # None: transformers' default.
+        experts_implementation=experts,
     )
     v.check_placed(model, planned)
-    if experts is not None:
-        model.set_experts_implementation(experts)
     return model.eval(), placement
 
 
@@ -638,6 +640,7 @@ def reference(args: argparse.Namespace) -> Path:
             "torch_settings": v.torch_settings(),
             "dtype": str(DTYPE).removeprefix("torch."),
             "publisher_class": type(model).__name__,
+            "experts_requested": experts,
             "implementation": v.implementation_in_effect(model),
             "placement": {
                 "first_device_layers": args.first_device_layers,
