@@ -593,6 +593,37 @@ def test_the_implementations_must_be_one_each(tmp_path: Path) -> None:
         v.implementation_in_effect(port)
 
 
+@pytest.mark.parametrize("schema", [None, v.SCHEMA - 1, v.SCHEMA + 1, str(v.SCHEMA)])
+def test_a_reference_of_another_schema_is_refused_when_loaded(
+    tmp_path: Path, schema: object
+) -> None:
+    from tests.models.ports import compare_diffusion_gemma as compare
+
+    record: dict[str, Any] = {"kind": "reference"}
+    if schema is not None:
+        record["schema"] = schema
+    (tmp_path / "reference.json").write_text(json.dumps(record))
+    with pytest.raises(SystemExit, match="schema"):
+        compare._load_reference(tmp_path)
+    record["schema"] = v.SCHEMA
+    (tmp_path / "reference.json").write_text(json.dumps(record))
+    assert compare._load_reference(tmp_path) == record
+    # The command refuses it before anything else, the output included.
+    (tmp_path / "reference.json").write_text(json.dumps({"schema": 1}))
+    with pytest.raises(SystemExit, match="schema"):
+        compare.main(
+            [
+                "compare",
+                "--tiny",
+                "--reference",
+                str(tmp_path),
+                "--output",
+                str(tmp_path / "comparison"),
+            ]
+        )
+    assert not (tmp_path / "comparison").exists()
+
+
 def test_a_reference_without_the_requested_experts_is_refused() -> None:
     from tests.models.ports.compare_diffusion_gemma import check_against_reference
 
@@ -660,6 +691,11 @@ def test_smoke_pipeline_on_the_cpu(tmp_path: Path) -> None:
         if item["role"] == "observation"
     }
     assert observed == {("uncached", "second")}
+    # The estimate as generation passes it (every row, no mask) and the
+    # mixed batch are judged apart, in both forms.
+    for call in ("estimate-all", "estimate-mixed"):
+        for form in v.FORMS:
+            assert any(item["call"] == call and item["form"] == form for item in judged)
     runs = comparison["generation"]
     assert all(run["tokens_equal"] for run in runs if run["role"] == "judged")
     assert any(run["window_active"] and run["role"] == "judged" for run in runs)

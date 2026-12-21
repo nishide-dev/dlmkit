@@ -42,9 +42,13 @@ forward then reads it for the canvas with the mask mapping of
 
 - ``noise-1.0``, ``noise-0.5``: a canvas of the answer's tokens with that
   fraction replaced by uniform ids, without a self-conditioning estimate;
-- ``estimate``: a batch of two rows on the same prefix, the ``noise-0.5``
-  canvas with a synthetic estimate (``diffusion_gemma_validation.estimate``)
-  and the ``noise-1.0`` canvas without one (per-row mask);
+- ``estimate-all``: a batch of two rows on the same prefix, the
+  ``noise-0.5`` and ``noise-1.0`` canvases, each with its own synthetic
+  estimate (``diffusion_gemma_validation.estimate``, in the form generation
+  feeds back) and no mask, the call generation makes;
+- ``estimate-mixed``: the same rows, the first with its estimate and the
+  second without one (zeros and a per-row mask, which generation never
+  passes);
 - ``second-first`` then ``second``: a canvas (``noise-0.1``) after the prefix,
   then that canvas written by the encoder after the cached prefix and a new
   canvas (``noise-1.0``) read after it.
@@ -288,6 +292,8 @@ def publisher_call(
     past = cache.get_seq_length()
     batch, written = clean.shape
     end = past + written
+    # As generate: the encoder's ids cloned into a contiguous tensor.
+    clean = clean.clone(memory_format=torch.contiguous_format)
     device = clean.device
     cap = float(model.final_logit_softcapping)
     padding = torch.ones(batch, end, dtype=torch.bool, device=device)
@@ -445,18 +451,31 @@ def run_case(
 
     vocab = text.vocab_size
     width = noise_high.shape[1]
-    estimate = v.estimate(inputs["estimate_seed"], width, vocab).to(device)
-    estimates = torch.stack([estimate, torch.zeros_like(estimate)])
+    first, second = (
+        v.estimate(seed, width, vocab).to(device)
+        for seed in v.estimate_seeds(inputs["estimate_seed"])
+    )
+    hashes = [v.sha256(first), v.sha256(second)]
     out, clean_out = publisher_call(
         model,
         fresh(),
         prefix.expand(2, -1),
         torch.cat([noise_mid, noise_high]),
-        estimates,
+        torch.stack([first, second]),
+    )
+    record("estimate-all", "canvas", out, clean, True)
+    record("estimate-all", "clean", clean_out, clean, False)
+    out, clean_out = publisher_call(
+        model,
+        fresh(),
+        prefix.expand(2, -1),
+        torch.cat([noise_mid, noise_high]),
+        torch.stack([first, torch.zeros_like(first)]),
         torch.tensor([True, False], device=device),
     )
-    record("estimate", "canvas", out, clean, True)
-    record("estimate", "clean", clean_out, clean, False)
+    del first, second
+    record("estimate-mixed", "canvas", out, clean, True)
+    record("estimate-mixed", "clean", clean_out, clean, False)
 
     cache = fresh()
     written = _ids([canvas["noise-0.1"]], device)
@@ -471,7 +490,7 @@ def run_case(
     return {
         "name": case.name,
         "clean_length": clean,
-        "inputs": {**inputs, "estimate_sha256": v.sha256(estimate)},
+        "inputs": {**inputs, "estimate_sha256": hashes},
         "outputs": outputs,
         "tensors": saver.write(),
         "peak_allocated_bytes": memory.segment(),

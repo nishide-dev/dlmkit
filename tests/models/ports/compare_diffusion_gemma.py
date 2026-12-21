@@ -276,20 +276,28 @@ def port_calls(
 
     yield first_call("noise-1.0", canvas["noise-1.0"], [v.NOISE_HIGH], None)
     yield first_call("noise-0.5", canvas["noise-0.5"], [v.NOISE_MID], None)
-    estimate = v.estimate(inputs["estimate_seed"], width, vocab)
-    if v.sha256(estimate) != inputs["estimate_sha256"]:
-        raise SystemExit(f"{case['name']}: the estimate is not the reference's")
-    estimate = estimate.to(device)
-    estimates = torch.stack([estimate, torch.full_like(estimate, float("-inf"))])
-    del estimate
-    found = first_call(
-        "estimate",
-        torch.cat([canvas["noise-0.5"], canvas["noise-1.0"]]),
-        [v.NOISE_MID, v.NOISE_HIGH],
-        estimates,
-    )
+    built = [
+        v.estimate(seed, width, vocab)
+        for seed in v.estimate_seeds(inputs["estimate_seed"])
+    ]
+    if [v.sha256(estimate) for estimate in built] != inputs["estimate_sha256"]:
+        raise SystemExit(f"{case['name']}: the estimates are not the reference's")
+    rows = torch.cat([canvas["noise-0.5"], canvas["noise-1.0"]])
+    times = [v.NOISE_MID, v.NOISE_HIGH]
+    # Every row with an estimate: the network passes the logits without a
+    # mask, as generation does.
+    estimates = torch.stack(built).to(device)
+    found = first_call("estimate-all", rows, times, estimates)
     # Released before yielding: the other form's calls run while this
     # generator waits.
+    del estimates
+    yield found
+    del found
+    # The second row without one (all -inf): the network's mixed form.
+    first = built[0].to(device)
+    estimates = torch.stack([first, torch.full_like(first, float("-inf"))])
+    del first, built
+    found = first_call("estimate-mixed", rows, times, estimates)
     del estimates
     yield found
     del found
@@ -506,10 +514,22 @@ def port_determinism(
 
 
 def _load_reference(directory: Path) -> dict[str, Any]:
+    """The reference record, refused unless it has this code's schema.
+
+    Raises:
+        SystemExit: If there is no record or its schema is another.
+    """
     path = directory / "reference.json"
     if not path.is_file():
         raise SystemExit(f"no reference record in {directory}")
-    return json.loads(path.read_text())
+    record = json.loads(path.read_text())
+    schema = record.get("schema") if isinstance(record, dict) else None
+    if schema != v.SCHEMA:
+        raise SystemExit(
+            f"the reference record has the schema {schema!r}, and this code "
+            f"reads the schema {v.SCHEMA}; make the reference again with this code"
+        )
+    return record
 
 
 def check_against_reference(
@@ -535,8 +555,8 @@ def check_against_reference(
 def _prepare(
     args: argparse.Namespace, kind: str
 ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
-    output = v.check_output(args.output)
     record = _load_reference(args.reference)
+    output = v.check_output(args.output)
     if args.tiny:
         code = {**v.code_state(), "allow_dirty": True}
         torch.set_num_threads(1)

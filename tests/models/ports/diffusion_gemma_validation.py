@@ -39,7 +39,7 @@ from torch import Tensor, nn
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-SCHEMA = 2
+SCHEMA = 3
 NAME = "diffusiongemma-26b-a4b-it"
 REPOSITORY = "google/diffusiongemma-26B-A4B-it"
 REVISION = "f7f5b7f5fa82ffc52addd066915886d497f5517b"
@@ -450,13 +450,21 @@ def canvas_ids(
 
 def estimate(seed: int, length: int, vocab_size: int) -> Tensor:
     """A synthetic self-conditioning estimate ``[length, vocab_size]`` in
-    bfloat16: normal logits with one raised id per position, from ``seed``
-    on the CPU (so both processes build the same tensor)."""
+    the form transformers' generation feeds back (float32 logits cast to
+    the embeddings' dtype, bfloat16): normal logits with one raised id per
+    position, from ``seed`` on the CPU (so both processes build the same
+    tensor)."""
     generator = torch.Generator().manual_seed(seed)
     values = ESTIMATE_SCALE * torch.randn(length, vocab_size, generator=generator)
     peaks = torch.randint(0, vocab_size, (length,), generator=generator)
     values[torch.arange(length), peaks] += ESTIMATE_PEAK
     return values.to(torch.bfloat16)
+
+
+def estimate_seeds(seed: int) -> tuple[int, int]:
+    """The seeds of a case's two estimates (one per row of the estimate
+    calls)."""
+    return seed, seed + 1
 
 
 def window_active(clean: int, window: int) -> bool:
