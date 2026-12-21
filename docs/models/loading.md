@@ -58,11 +58,11 @@ DLMKit knows the repositories below, each pinned to a full commit. Without `revi
 | `bd3lm-owt-block-size8` | `kuleshov-group/bd3lm-owt-block_size8` | `a3a72f0c67993b60a53fd09e85374b777b409f98` | `bd3lm` | yes |
 | `bd3lm-owt-block-size16` | `kuleshov-group/bd3lm-owt-block_size16` | `70129eacd09fe73158c81e46e9f4041d1c521ef6` | `bd3lm` | yes |
 | `bd3lm-owt-block-size1024-pretrain` | `kuleshov-group/bd3lm-owt-block_size1024-pretrain` | `745abdce30b29e338dc50467422cf70a4e69cfd0` | `bd3lm` | yes |
-| `diffusiongemma-26b-a4b-it` | `google/diffusiongemma-26B-A4B-it` | `f7f5b7f5fa82ffc52addd066915886d497f5517b` | `diffusion_gemma` | no |
+| `diffusiongemma-26b-a4b-it` | `google/diffusiongemma-26B-A4B-it` | `f7f5b7f5fa82ffc52addd066915886d497f5517b` | `diffusion_gemma` | yes |
 
 The weights of the DiffuCoder checkpoints are licensed for non-commercial research only. The BD3-LM checkpoints ship no tokenizer: read GPT-2's (`GPT2TokenizerFast`, `openai-community/gpt2`) (["BD3-LMs"](bd3lm.md)).
 
-DiffusionGemma is read text only, into `DiffusionGemmaModel` ([the DiffusionGemma network](../concepts/model.md#calling-a-network)), with the preset `diffusion_gemma_config`, which is for inference only (its loss raises `ValueError`) and has no default sampler (the publisher's generation routine is `DiffusionGemmaSampler`, [Samplers](../concepts/samplers.md#diffusiongemma)). The checkpoint's vision tensors (`model.encoder.vision_tower.*`, `model.encoder.embed_vision.*`) are not loaded: the network class drops them on every load (transformers' `_keys_to_ignore_on_load_unexpected`), and the format's `ignored_keys` is empty. Its outputs have not been compared with the publisher's.
+DiffusionGemma is read text only, into `DiffusionGemmaModel` ([the DiffusionGemma network](../concepts/model.md#calling-a-network)), with the preset `diffusion_gemma_config`, which is for inference only (its loss raises `ValueError`) and has no default sampler (the publisher's generation routine is `DiffusionGemmaSampler`, [Samplers](../concepts/samplers.md#diffusiongemma)). The checkpoint's vision tensors (`model.encoder.vision_tower.*`, `model.encoder.embed_vision.*`) are not loaded: the network class drops them on every load (transformers' `_keys_to_ignore_on_load_unexpected`), and the format's `ignored_keys` is empty. Its outputs were compared with transformers' `DiffusionGemmaForBlockDiffusion` on the published weights in bfloat16 on two GPUs and met the comparison's rule, so the checkpoint is output-validated ([Validation](../validation/published-ports.md#diffusiongemma-against-transformers-diffusiongemmaforblockdiffusion-on-the-published-weights)).
 
 A publisher's checkpoint is read in this order (the details are in the next subsection):
 

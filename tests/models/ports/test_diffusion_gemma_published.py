@@ -507,7 +507,7 @@ def test_the_format_and_its_known_checkpoint() -> None:
     assert checkpoint.repository == REPOSITORY
     assert checkpoint.revision == REVISION
     assert checkpoint.preset == "diffusion_gemma"
-    assert checkpoint.validated is False
+    assert checkpoint.validated is True
     assert fmt.ignored_keys == ()
     assert fmt.tokenizer_class == "GemmaTokenizer"
     assert fmt.default_preset == "diffusion_gemma"

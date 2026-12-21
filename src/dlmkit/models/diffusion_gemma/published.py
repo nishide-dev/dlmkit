@@ -200,7 +200,7 @@ FORMAT = PublishedFormat(
             "google/diffusiongemma-26B-A4B-it",
             "f7f5b7f5fa82ffc52addd066915886d497f5517b",
             "diffusion_gemma",
-            validated=False,
+            validated=True,
         ),
     ),
 )

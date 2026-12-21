@@ -1,0 +1,53 @@
+{
+ "code_commit": "4a4eae96c7ee94031c00add753450cd4b91da43f",
+ "description": "The records of the comparison of the DiffusionGemma port with transformers' DiffusionGemmaForBlockDiffusion on the published weights of diffusiongemma-26b-a4b-it, written by tests/models/ports/generate_diffusion_gemma_references.py (reference), compare_diffusion_gemma.py compare (comparison) and compare_diffusion_gemma.py tokenizer (tokenizer), and never committed to this repository: each file's path relative to the repository root as the commands wrote it under outputs/, its role, its SHA-256 and its size in bytes. code_commit is the commit whose clean tree wrote the reference, the comparison and the tokenizer record (each records it). summary is the comparison's summary, the judgement that makes the checkpoint output-validated. The superseded calibration was measured at an earlier commit (it records it) under the earlier design of the port's window, which masked the window in the network instead of using transformers' cache; it judges nothing and is kept because the change of design rests on it. The saved reference tensors (the logits of the publisher's model) and the commands' standard output are not kept; the comparison records the SHA-256 of each saved tensor file. The files are kept in the maintainers' records outside the repository.",
+ "summary": {
+  "tensors": {
+   "judged": 240,
+   "passed": 240,
+   "failed": 0,
+   "observations": 24,
+   "verdict": "pass"
+  },
+  "generation": {
+   "judged": 12,
+   "passed": 12,
+   "failed": 0,
+   "observations": 2,
+   "verdict": "pass"
+  },
+  "overall": {
+   "judged": 252,
+   "passed": 252,
+   "failed": 0,
+   "observations": 26,
+   "verdict": "pass"
+  }
+ },
+ "files": [
+  {
+   "path": "outputs/diffusion-gemma/reference-4/reference.json",
+   "role": "reference",
+   "sha256": "4f6691292e283d1e5c67fe3bca46baaf3b06e39834728af66edb1f8c31fee26b",
+   "size": 938921
+  },
+  {
+   "path": "outputs/diffusion-gemma/comparison-4/comparison.json",
+   "role": "comparison",
+   "sha256": "b5ed72260c0633b5e4e6e8e94bcc8b6d6e8b1a3b5894774c64a5308fc4a0ac6a",
+   "size": 254691
+  },
+  {
+   "path": "outputs/diffusion-gemma/tokenizer-2/tokenizer.json",
+   "role": "tokenizer",
+   "sha256": "cd665311d7273fa9f2ec0524f45a69df871d578d9aedba41698387296b532a94",
+   "size": 3044
+  },
+  {
+   "path": "outputs/diffusion-gemma/calibration-2/calibration.json",
+   "role": "superseded calibration",
+   "sha256": "2cf78f564c7cea5aa187d60f820c16906bede61c0700a2e4f41b610f2feaef93",
+   "size": 93968
+  }
+ ]
+}

@@ -406,3 +406,67 @@ Results (each criterion met):
 In bfloat16 on the same GPU, the forward and backward pass (no optimizer step) gave a finite loss and finite gradients without a warning. Observed against float32 with the same draws (not a criterion): loss 9.00398 against 9.02875 (difference 2.477e-02), `ar_loss` 5.08998 against 5.0999 (difference 9.923e-03).
 
 Not verified: agreement with the publisher's training loss or autoregressive term (there is no recorded reference, and the publisher's normalisation is unknown, [Block diffusion](../concepts/block-diffusion.md#a-causal-clean-stream-and-the-autoregressive-term)); any bound for bfloat16; an optimizer update and training over more than one step; inputs other than these two prompts, other seeds and block sizes; the other five Nemotron-Labs-Diffusion checkpoints.
+
+## DiffusionGemma against transformers' `DiffusionGemmaForBlockDiffusion` on the published weights
+
+DiffusionGemma's publisher's model is transformers' own `DiffusionGemmaForBlockDiffusion`, so the reference is transformers' code, run in this repository's environment, and the port is judged against it. Status: **pass**. One run of each side read `google/diffusiongemma-26B-A4B-it` (the known checkpoint `diffusiongemma-26b-a4b-it`) at its pinned revision `f7f5b7f5fa82ffc52addd066915886d497f5517b` from the local Hub cache, in bfloat16, on the code of commit `4a4eae9` from a clean tree (each record holds the commit). Before loading, each of the 11 safetensors files was checked to be the Hub cache's blob named by its pinned SHA-256 and of its pinned size (the content was not hashed again). The scripts are in `tests/models/ports/`: `generate_diffusion_gemma_references.py` (transformers' model: its logits on fixed inputs and its `generate`), `compare_diffusion_gemma.py` (the port through `DiffusionLanguageModel.from_pretrained`, `model.predict` and `DiffusionGemmaSampler`, and the judgement) and `diffusion_gemma_validation.py` (the inputs, the metrics and the judgement), whose pure parts and whole pipeline on a tiny random checkpoint on the CPU are tests (`test_diffusion_gemma_validation.py`). They are not run by the test suite on the published weights.
+
+**What was compared.**
+
+- **Logits**, 12 fixed clean prefixes: a chat-template question of 20 tokens, and chat-template prompts of written passages cut to 512, 1000, 1022, 1023, 1024 (twice), 1025 (twice), 1536 and 2048 (twice) tokens. The sliding window is 1024, so a state is *window-active* when its clean prefix holds more than 1023 positions and the sliding layers drop keys; the prefixes lie inside the window, at its boundary and beyond it. On each prefix transformers' calls are made as its `generate` makes them (its encoder writes the clean positions into the `DynamicCache` built from the configuration, with the masks of its own builders and int32 positions; its forward then reads the cache for the canvas), each on a new cache: a canvas of 256 positions with all or half of an answer's tokens replaced by uniform ids, without a self-conditioning estimate (`noise-1.0`, `noise-0.5`); both canvases as a batch of two rows, each with its own synthetic estimate in the form generation feeds back and no mask, the call generation makes (`estimate-all`); the same rows with the second row's estimate replaced by zeros and transformers' per-row mask, which generation never passes (`estimate-mixed`; the port passes `-inf` for no estimate); and a canvas after the prefix (`second-first`), then that canvas written by the encoder after the cached prefix and a new canvas read after it (`second`). Each call's outputs are the canvas logits and the logits at the clean positions (the encoder's last hidden state through the model's output layer and soft cap; transformers' model does not output them).
+- **Two forms on the port's side**, through `model.predict`: `cached` (the network's own cache, `new_cache()`: the first call commits the clean prefix, and `second` writes the first canvas after it, as transformers' calls do) and `uncached` (each state computed whole: the whole clean prefix written by one encoder call on a new cache).
+- **Generation**, 7 runs of transformers' `generate` against `DiffusionGemmaSampler` with the checkpoint's generation configuration (the sampler's defaults equal it, checked) and a generator seeded as transformers' global generator was, in both forms: two seeds of one question, a second question, a batch of two rows, a run of two canvases (the end-of-sequence rule disabled so that both are generated), a prompt of 1100 tokens, and a prompt of 900 tokens with two canvases (the second canvas's prefix is beyond the window). A check before them: a `torch.Generator` seeded as the global generator gives the same `randint` and `multinomial` draws on the first device (it did).
+- **Tokenizer** (on the CPU, no weights, at the same commit): the format's `GemmaTokenizer` from the pinned revision against transformers' `AutoTokenizer` on the chat prompts, the rendered texts and the plain texts of all 12 fixed texts: equal ids in every case.
+
+**The rule.** An output is judged when the port's form makes the same computation as transformers' call, and then by bitwise equality (with the same shape, dtype and non-finite positions), inside the window and beyond it: no tolerance. The cached form is always judged. The uncached form is judged when transformers also wrote the clean prefix in one encoder call (every call but `second`); for `second` transformers wrote the prefix in two encoder calls, so the port's uncached output is the same mathematics computed in chunks of other shapes and is recorded as an *observation*, not judged. Where the reference saved the tensor (in window-active states only: every canvas output, and the clean outputs of `noise-1.0` and `second`), it is compared whole; elsewhere by the SHA-256 of the whole tensor. A saved tensor that does not reproduce its recorded SHA-256 fails. A generation run is judged by equal tokens and an equal number of decoder calls; the cached form always, the uncached form for one-canvas runs (transformers' routine also writes its prompt in one encoder call), and the uncached form of two-canvas runs is an observation.
+
+**Result.**
+
+| | Judged | Passed | Failed | Observations |
+|---|---|---|---|---|
+| Logits outputs | 240 | 240 | 0 | 24 |
+| Generation runs | 12 | 12 | 0 | 2 |
+| Overall | 252 | 252 | 0 | 26 |
+
+- Of the 240 judged logits outputs, 146 are window-active (83 cached, 63 uncached) and 94 are not; 104 were compared as saved tensors and 136 by their SHA-256. `estimate-all`, the call generation makes with self-conditioning, was bit-for-bit equal in all 48 of its outputs (12 prefixes, both forms, canvas and clean).
+- The 24 observations are the canvas and clean outputs of `second` in the uncached form, one pair per prefix. None of them is bit-for-bit equal: the argmax agrees at 61.3 % to 94.5 % of the positions, and where the tensor was saved (20 of them) the largest absolute difference is 9.39 to 26.19. In the cached form, the same outputs are judged and bit-for-bit equal.
+- Generation: the tokens and the number of decoder calls are equal in all 14 runs, the two observations included (the uncached runs of two canvases, whose decoder calls' last hidden states first differ at the 16th of 17 calls and at the 10th of 11). The three window-active judged runs are the two forms of the 1100-token prompt and the cached form of the 900-token prompt with two canvases.
+- **Determinism probe.** On the reference's side, the `noise-1.0` call of the chat prefix and of the 1024-token prefix, repeated in the same process, gave the same SHA-256 for the canvas and the clean outputs; on the port's side, the repeated `noise-1.0` call of the chat prefix gave the same canvas output. No deterministic algorithms were requested, so this shows repeatability within one process only.
+
+**Environment.** Two NVIDIA RTX 6000 Ada Generation GPUs (CUDA 13.2, cuDNN 9.26.0), Python 3.11.17, torch 2.15.0, transformers 5.26.0, accelerate 1.16.0, safetensors 0.8.0, tokenizers 0.23.3, DLMKit 0.3.0 with the development code of the commit above; TF32 off, torch's default reduced-precision reductions, every SDPA backend enabled, no deterministic algorithms. Attention: SDPA on both sides. Experts: nothing was asked for on either side, and both ran transformers' default for its DiffusionGemma classes, `"grouped_mm"` (read from the text layers' modules). Both models were placed over the two GPUs by transformers' `device_map` with the same rule: the embeddings, the decoder's self-conditioning module, the output layer, the rotary embeddings and layers 0 to 14 of the encoder and of the decoder on the first device, layers 15 to 29 and the final norms on the second (transformers' model also put its vision tower and vision embedding on the first device; the port has neither). The largest memory allocated by tensors (`torch.cuda.max_memory_allocated`, over the whole run, not counting the allocator's cache or the CUDA context): 31,169,438,720 bytes on the first device and 25,869,403,136 on the second for transformers' model, and 42,313,935,872 and 25,869,403,136 for the port.
+
+**Records.** The records are kept outside the repository: `reference.json` (transformers' outputs), `comparison.json` (the comparison and the judgement), `tokenizer.json` and, labelled as such, an earlier measurement under the superseded design of the port's window (in which the network masked the window itself instead of using transformers' cache), which judges nothing. `tests/models/ports/references/diffusiongemma-26b-a4b-it.records-manifest.json` lists each with its SHA-256 and size and holds the comparison's summary; a test marked `experiment_records` recomputes the summary from the kept comparison and checks that the comparison names the kept reference. The saved reference tensors (the logits of transformers' model: 10 files, 14,362,351,784 bytes) and the commands' standard output are not kept; the comparison holds the SHA-256 of each saved tensor file.
+
+| Record | SHA-256 | Bytes |
+|---|---|---|
+| `reference.json` | `4f6691292e283d1e5c67fe3bca46baaf3b06e39834728af66edb1f8c31fee26b` | 938,921 |
+| `comparison.json` | `b5ed72260c0633b5e4e6e8e94bcc8b6d6e8b1a3b5894774c64a5308fc4a0ac6a` | 254,691 |
+| `tokenizer.json` | `cd665311d7273fa9f2ec0524f45a69df871d578d9aedba41698387296b532a94` | 3,044 |
+| `calibration.json` (superseded design) | `2cf78f564c7cea5aa187d60f820c16906bede61c0700a2e4f41b610f2feaef93` | 93,968 |
+
+**Reproducing.** From the repository root at the commit above, on two GPUs of 48 GiB, with the published files in the local Hub cache (the scripts refuse to run online, on a changed tree, or into an output directory that is neither new nor empty):
+
+```bash
+CUDA_VISIBLE_DEVICES=<two devices> HF_HUB_OFFLINE=1 uv run --locked python \
+    tests/models/ports/generate_diffusion_gemma_references.py reference \
+    --output outputs/diffusion-gemma/reference
+CUDA_VISIBLE_DEVICES=<two devices> HF_HUB_OFFLINE=1 uv run --locked python \
+    tests/models/ports/compare_diffusion_gemma.py compare \
+    --reference outputs/diffusion-gemma/reference \
+    --output outputs/diffusion-gemma/comparison
+CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 uv run --locked python \
+    tests/models/ports/compare_diffusion_gemma.py tokenizer \
+    --output outputs/diffusion-gemma/tokenizer
+```
+
+The GPU kernels were not made deterministic, so a rerun on other hardware, or with other kernels, may give other bits on either side; the rule compares the two sides of one run.
+
+**Not verified.**
+
+- Attention implementations other than SDPA (eager, flex attention, flash attention), and the experts implementation `"eager"` or any other than `"grouped_mm"` on a GPU (on the CPU, `"grouped_mm"` and `"eager"` are compared on small random configurations only).
+- Other GPU types, one GPU or more than two, another split of the layers, other torch, CUDA or transformers releases, float32 or float16, and the CPU with the published weights.
+- Padded prompts and rows of different prompt lengths (the port refuses them), images and the vision tower (the port is text only), and the publisher's processor: `AutoProcessor` (the model card's path) could not be loaded in this environment because torchvision is not installed, so only the tokenizer path was compared.
+- transformers' static, offloaded and quantised caches, its streamer, logits processors and stopping criteria, `torch.compile`, quantised weights, and generation options other than the checkpoint's configuration and the disabled end-of-sequence rule.
+- Prefixes longer than 2048 tokens, canvases of other lengths than 256, generation beyond the 7 runs and their seeds, and batches of more than two rows.
+- Training: the preset is for inference only, and no loss of the publisher's is implemented.
+- The Diffusers bridge and the lm-evaluation-harness bridge with this model.

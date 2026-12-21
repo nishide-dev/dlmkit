@@ -743,3 +743,69 @@ def test_smoke_pipeline_on_the_cpu(tmp_path: Path) -> None:
     ]
     assert failed and all(item["verdict"] == "fail" for item in failed)
     assert {item["case"] for item in failed} == {case["name"]}
+
+
+# --- the kept records of the run on the published weights ----------------------
+
+MANIFEST = Path(__file__).parent / "references" / f"{v.NAME}.records-manifest.json"
+RECORDS = {
+    "reference": "outputs/diffusion-gemma/reference-4/reference.json",
+    "comparison": "outputs/diffusion-gemma/comparison-4/comparison.json",
+    "tokenizer": "outputs/diffusion-gemma/tokenizer-2/tokenizer.json",
+    "superseded calibration": "outputs/diffusion-gemma/calibration-2/calibration.json",
+}
+
+
+def _manifest() -> dict[str, Any]:
+    return json.loads(MANIFEST.read_text())
+
+
+def test_the_records_manifest_lists_the_kept_records() -> None:
+    manifest = _manifest()
+    assert set(manifest) == {"code_commit", "description", "summary", "files"}
+    assert len(manifest["code_commit"]) == 40
+    assert {entry["role"]: entry["path"] for entry in manifest["files"]} == RECORDS
+    for entry in manifest["files"]:
+        assert set(entry) == {"path", "role", "sha256", "size"}
+        assert len(entry["sha256"]) == 64 and int(entry["sha256"], 16) >= 0
+        assert entry["size"] > 0
+    assert manifest["summary"]["overall"]["verdict"] == "pass"
+    assert manifest["summary"]["overall"]["failed"] == 0
+
+
+def test_the_checkpoint_is_validated_by_the_kept_comparison() -> None:
+    from dlmkit.models.diffusion_gemma.published import FORMAT
+
+    (checkpoint,) = FORMAT.checkpoints
+    assert checkpoint.name == v.NAME
+    verdict = _manifest()["summary"]["overall"]["verdict"]
+    assert checkpoint.validated is (verdict == "pass")
+
+
+@pytest.mark.experiment_records
+def test_the_kept_records_give_the_manifest() -> None:
+    from tests.experiment_records import VARIABLE, mismatches
+
+    manifest = _manifest()
+    base = Path(os.environ[VARIABLE])
+    assert mismatches(base, manifest["files"]) == []
+    paths = {entry["role"]: base / entry["path"] for entry in manifest["files"]}
+    files = {role: json.loads(path.read_text()) for role, path in paths.items()}
+    comparison, reference = files["comparison"], files["reference"]
+    v.check_result(comparison)
+    tensors = v.summary_of(comparison["tensors"])
+    generation = v.summary_of(comparison["generation"])
+    overall = v.summary_of(comparison["tensors"] + comparison["generation"])
+    expected = {"tensors": tensors, "generation": generation, "overall": overall}
+    assert comparison["summary"] == expected == manifest["summary"]
+    assert comparison["reference"]["sha256"] == v.file_sha256(paths["reference"])
+    for role in ("reference", "comparison", "tokenizer"):
+        assert files[role]["code"] == {
+            "commit": manifest["code_commit"],
+            "clean": True,
+            "allow_dirty": False,
+        }
+    assert reference["repository"] == v.REPOSITORY
+    assert reference["revision"] == v.REVISION
+    assert files["tokenizer"]["all_equal"] is True
+    assert files["superseded calibration"]["kind"] == "calibration"
