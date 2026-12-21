@@ -5,12 +5,8 @@ The checkpoints in the publisher's layout are written by transformers' own
 ``DiffusionGemmaForBlockDiffusion.save_pretrained``, with a vision tower, so
 that ignoring it is exercised; they are read through
 ``DiffusionLanguageModel.from_pretrained`` (the published-format path) and
-compared with that model on the first canvas, bit for bit in float64
-inside and beyond the window and in bfloat16 inside it. In bfloat16 beyond
-the window these weights (unlike those of ``test_diffusion_gemma.py``) give
-logits that differ from transformers' by rounding, up to 2^-7 on logits no
-larger than 1.09 in magnitude, also for the network built without loading,
-so that case is not compared.
+compared with that model on the first canvas, bit for bit in float64 and
+in bfloat16, inside and beyond the window.
 
 The names and shapes of the real checkpoint are read from the safetensors
 headers of ``google/diffusiongemma-26B-A4B-it`` at the pinned revision in the
@@ -272,13 +268,20 @@ def test_every_text_tensor_of_the_checkpoint_is_read(tmp_path: Path) -> None:
         assert torch.equal(loaded[_renamed(key)], value), key
 
 
-# bfloat16 beyond the window is left out: with these weights the network
-# built directly with them (not loaded) already differs from transformers'
-# model there by rounding, so no bitwise agreement was observed.
 @pytest.mark.parametrize(
     ("dtype", "clean"),
-    [(torch.float64, 5), (torch.float64, 20), (torch.bfloat16, 5)],
-    ids=["float64-inside-window", "float64-beyond-window", "bfloat16-inside-window"],
+    [
+        (torch.float64, 5),
+        (torch.float64, 20),
+        (torch.bfloat16, 5),
+        (torch.bfloat16, 20),
+    ],
+    ids=[
+        "float64-inside-window",
+        "float64-beyond-window",
+        "bfloat16-inside-window",
+        "bfloat16-beyond-window",
+    ],
 )
 def test_the_loaded_logits_are_the_publishers_bit_for_bit(
     tmp_path: Path, clean: int, dtype: torch.dtype

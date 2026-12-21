@@ -3,8 +3,14 @@ checking the shape of a transformers ``DynamicCache``, and cutting its layers
 back to given lengths.
 
 The cache is transformers' own; DLMKit keeps no record of it. Every layer
-must be a plain ``DynamicLayer``: a layer with a window or one that
-quantises its keys and values crops differently or changes the values.
+must be a plain ``DynamicLayer`` (a layer with a window or one that
+quantises its keys and values crops differently or changes the values),
+unless the network declares other classes in ``cache_layer_types``: the
+DiffusionGemma network takes transformers' own cache built from its
+configuration, whose sliding layers keep the last ``sliding_window - 1``
+positions and report every position written, and cannot be cut back once
+they report ``sliding_window`` positions or more (``crop`` raises
+``RuntimeError``).
 
 Also what the networks that take the cache share: the check of a cache in a
 network's own call, and, for the ports that run a transformers backbone,
@@ -57,10 +63,15 @@ def prefix_length(cache: DynamicCache) -> int:
     return lengths[0] if lengths else 0
 
 
-def check_cache(cache: object, batch: int) -> int:
+def check_cache(
+    cache: object,
+    batch: int,
+    layer_types: tuple[type[DynamicLayer], ...] = (DynamicLayer,),
+) -> int:
     """The length of the prefix that ``cache`` holds, after checking its
-    shape: a ``DynamicCache`` of ``DynamicLayer`` layers of one length,
-    written for ``batch`` rows.
+    shape: a ``DynamicCache`` whose layers are each of one of the classes
+    ``layer_types`` (the network's ``cache_layer_types``; the plain
+    ``DynamicLayer`` by default), of one length, written for ``batch`` rows.
 
     Raises:
         TypeError: If ``cache`` is not a ``DynamicCache``.
@@ -73,12 +84,18 @@ def check_cache(cache: object, batch: int) -> int:
             f"configuration), got {type(cache).__name__}"
         )
     for index, layer in enumerate(cache.layers):
-        if type(layer) is not DynamicLayer:
+        if type(layer) not in layer_types:
+            if layer_types == (DynamicLayer,):
+                raise ValueError(
+                    f"layer {index} of the cache is a {type(layer).__name__}; the "
+                    "cache of a prefix takes DynamicLayer layers only (a layer with "
+                    "a window or quantised keys and values crops differently or "
+                    "changes them), as DynamicCache() builds without a configuration"
+                )
+            names = ", ".join(kind.__name__ for kind in layer_types)
             raise ValueError(
-                f"layer {index} of the cache is a {type(layer).__name__}; the cache "
-                "of a prefix takes DynamicLayer layers only (a layer with a window "
-                "or quantised keys and values crops differently or changes them), "
-                "as DynamicCache() builds without a configuration"
+                f"layer {index} of the cache is a {type(layer).__name__}; the "
+                f"network takes layers of the classes {names} only"
             )
     length = prefix_length(cache)
     for index, layer in enumerate(_layers(cache)):

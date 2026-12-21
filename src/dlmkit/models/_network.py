@@ -9,6 +9,7 @@ from typing import Any, ClassVar, NoReturn
 import torch
 from torch import Tensor, nn
 from transformers import Cache, PreTrainedModel
+from transformers.cache_utils import DynamicLayer
 from transformers.utils import ModelOutput
 
 from dlmkit.models._layers import (
@@ -78,6 +79,12 @@ class DiffusionNetwork(OwnNamesOnSave):
       the objective must build the same class.
     - ``state_inputs``: the keyword arguments that come from fields of such a
       state, as ``{argument: field}``.
+    - ``cache_layer_types`` (networks that declare ``"prefix_cache"``): the
+      classes of transformers cache layer the composed model's ``predict``
+      accepts in a ``cache`` for this network, each layer's class exactly;
+      ``(DynamicLayer,)``, the plain layer that keeps every position, unless
+      the network says otherwise (DiffusionGemma also takes transformers'
+      sliding layer, and checks the order of its layers itself).
     - ``capabilities``: what the call takes beyond the above, as names of
       :data:`dlmkit.protocols.NETWORK_CAPABILITIES`. ``"attention_structure"``:
       ``attention_mask`` may also be ``[B, 1, L, L]`` boolean (True where the
@@ -152,6 +159,7 @@ class DiffusionNetwork(OwnNamesOnSave):
     reads_time: bool = True
     state_type: ClassVar[type[DiffusionState]] = DiffusionState
     state_inputs: ClassVar[Mapping[str, str]] = MappingProxyType({})
+    cache_layer_types: ClassVar[tuple[type[DynamicLayer], ...]] = (DynamicLayer,)
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
