@@ -14,18 +14,22 @@ own ``__all__``:
   input of block diffusion.
 
 This package itself exports only what belongs to no family: categorical
-sampling, the end-of-sequence rule of variable-length output (``eos_end``)
-and the Newton-Schulz iteration of the Muon update.
+sampling, the end-of-sequence rule of variable-length output (``eos_end``),
+the entropy-bounded acceptance of a denoising step
+(``entropy_bound_accept``) and the Newton-Schulz iteration of the Muon
+update.
 """
 
 from dlmkit.functional._categorical import (
     sample_categorical,
     sample_exponential_race,
 )
+from dlmkit.functional._entropy_bound import entropy_bound_accept
 from dlmkit.functional._newton_schulz import newton_schulz
 from dlmkit.functional._stopping import eos_end
 
 __all__ = [
+    "entropy_bound_accept",
     "eos_end",
     "newton_schulz",
     "sample_categorical",

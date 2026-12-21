@@ -56,6 +56,7 @@ PUBLIC = {
         "to_config",
     },
     "dlmkit.functional": {
+        "entropy_bound_accept",
         "eos_end",
         "newton_schulz",
         "sample_categorical",
@@ -196,6 +197,7 @@ PUBLIC = {
         "Canvas",
         "ConfidenceUnmaskingSampler",
         "ConfidenceUnmaskingScheduler",
+        "DiffusionGemmaSampler",
         "DreamSampler",
         "DreamScheduler",
         "ELFSampler",

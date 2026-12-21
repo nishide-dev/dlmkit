@@ -60,6 +60,7 @@ from dlmkit.samplers import (
     AnalyticScoreSampler,
     BlockDiffusionSampler,
     ConfidenceUnmaskingSampler,
+    DiffusionGemmaSampler,
     DreamSampler,
     ELFSampler,
     FLUNGSampler,
@@ -194,6 +195,18 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         ),
         (Sampler, "nemotron_diffusion"): NemotronDiffusionSampler(
             8, threshold=0.9, temperature=0.5, eos_token_id=[2, 11], pad_token_id=0
+        ),
+        (Sampler, "diffusion_gemma"): DiffusionGemmaSampler(
+            12,
+            t_min=0.2,
+            t_max=0.9,
+            entropy_bound=0.5,
+            stability_threshold=2,
+            confidence_threshold=0.25,
+            canvas_length=32,
+            eos_token_id=[2, 11],
+            pad_token_id=0,
+            use_cache=False,
         ),
         (Sampler, "dream"): DreamSampler(
             8,

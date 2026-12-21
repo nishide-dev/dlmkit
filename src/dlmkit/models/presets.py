@@ -1123,8 +1123,10 @@ def diffusion_gemma_config(
     and the network refuses the state before its encoder or decoder runs.
     The same holds for another objective that does not build that state.
 
-    No default sampler (``config.sampler`` is None): the publisher's
-    generation is not implemented yet.
+    No default sampler (``config.sampler`` is None). The publisher's
+    generation routine is :class:`~dlmkit.samplers.DiffusionGemmaSampler`
+    (its defaults are the publisher's generation settings); pass it as
+    ``sampler`` here, to ``model.generate``, or call it directly.
 
     Args:
         network: Another ``DiffusionGemmaConfig``.
