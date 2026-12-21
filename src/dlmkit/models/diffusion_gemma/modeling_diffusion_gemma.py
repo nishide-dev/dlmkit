@@ -96,6 +96,13 @@ The cache is taken only when the rotary embedding of every layer type is
 the call does not change; the configuration sets one rotary embedding per
 layer type, which this network checks itself.
 
+Loading. The class tells transformers to ignore the publisher's vision
+tensors (the vision tower and its embedding projection, stored under the
+encoder) on every load, whatever format or renaming reads the checkpoint:
+the network is text only, so vision weights in a checkpoint are ignored,
+not loaded. Every other tensor the network does not hold is still reported
+as unexpected.
+
 No code of the publisher is copied (``docs/licensing.md``): the classes are
 transformers' (Apache-2.0), called as they are.
 """
@@ -241,6 +248,15 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
         "encoder.embed_tokens.weight": "decoder.embed_tokens.weight",
         "lm_head.weight": "decoder.embed_tokens.weight",
     }
+
+    # The publisher's vision tensors, in its checkpoint under the encoder
+    # (the vision tower and its embedding projection), as transformers
+    # matches them: the checkpoint's names, or under the composed model's
+    # network after the published format's renaming. The port is text only,
+    # so they are dropped on every load of this class, not loaded.
+    _keys_to_ignore_on_load_unexpected = [  # noqa: RUF012 - transformers reads it
+        r"^(?:network\.)?model\.encoder\.(?:vision_tower|embed_vision)\."
+    ]
 
     # The initialisation of the published network's family, not
     # DiffusionNetwork's rule of the layers' reset_parameters.

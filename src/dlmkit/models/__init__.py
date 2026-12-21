@@ -6,7 +6,7 @@ Importing this subpackage registers every configuration and model class with
 ``AutoModel.from_pretrained`` rebuilds a saved DLMKit model once
 ``dlmkit.models`` has been imported. ``DiffusionLanguageModel.from_pretrained``
 also reads the publishers' checkpoints of the supported formats (LLaDA,
-Dream, Nemotron-Labs-Diffusion and BD3-LM), listed in
+Dream, Nemotron-Labs-Diffusion, BD3-LM and DiffusionGemma), listed in
 ``docs/models/loading.md``, "Reading a publisher's checkpoint with
 ``from_pretrained``".
 """
@@ -48,6 +48,7 @@ from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
 from dlmkit.models.presets import (
     bd3lm_config,
     diffucoder_config,
+    diffusion_gemma_config,
     dream_config,
     duo_config,
     elf_config,
@@ -92,6 +93,7 @@ __all__ = [
     "bd3lm_config",
     "convert_checkpoint",
     "diffucoder_config",
+    "diffusion_gemma_config",
     "dream_config",
     "duo_config",
     "elf_config",
@@ -124,6 +126,7 @@ _PUBLISHED_FORMATS = (
     "dlmkit.models.dream.published",
     "dlmkit.models.nemotron_diffusion.published",
     "dlmkit.models.ddit.published",
+    "dlmkit.models.diffusion_gemma.published",
 )
 
 
