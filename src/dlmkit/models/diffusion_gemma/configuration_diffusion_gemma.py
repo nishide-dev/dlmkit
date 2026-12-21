@@ -25,10 +25,11 @@ class DiffusionGemmaConfig(_TransformersDiffusionGemmaConfig):
     accepted state and its cache rest on it. A text configuration that
     makes it bidirectional, ``use_bidirectional_attention="all"`` (which
     transformers turns into ``is_causal = False``) or ``is_causal = False``
-    itself, is refused (``ValueError``). Only the values given at
-    construction are checked; one set afterwards (by assignment, or by a
-    keyword of ``from_pretrained`` or ``from_dict``, which transformers sets
-    after construction) is not.
+    itself, is refused (``ValueError``) when the configuration is built and
+    again when the network is built from it: a ``text_config`` given as a
+    keyword of ``from_pretrained`` or ``from_dict`` is set by transformers
+    after the configuration is built, so only the network sees it. A value
+    assigned after the network is built is not checked.
     """
 
     model_type = "dlmkit_diffusion_gemma"
@@ -36,13 +37,18 @@ class DiffusionGemmaConfig(_TransformersDiffusionGemmaConfig):
     def __post_init__(self, **kwargs: Any) -> None:
         super().__post_init__(**kwargs)
         self.vision_config = None
-        text = self.text_config
-        bidirectional = getattr(text, "use_bidirectional_attention", None)
-        if bidirectional == "all" or not getattr(text, "is_causal", True):
-            raise ValueError(
-                "DiffusionGemmaConfig needs a causal encoder: the clean prefix is "
-                "read causally per token, and its cached keys and values must not "
-                "depend on later positions; use_bidirectional_attention='all' and "
-                "is_causal=False in text_config are not supported (got "
-                f"use_bidirectional_attention={bidirectional!r})"
-            )
+        _refuse_a_non_causal_encoder(self.text_config, type(self).__name__)
+
+
+def _refuse_a_non_causal_encoder(text: object, name: str) -> None:
+    """Raise ``ValueError`` when the text configuration ``text`` makes the
+    encoder bidirectional (``DiffusionGemmaConfig``)."""
+    bidirectional = getattr(text, "use_bidirectional_attention", None)
+    if bidirectional == "all" or not getattr(text, "is_causal", True):
+        raise ValueError(
+            f"{name} needs a causal encoder: the clean prefix is read causally "
+            "per token, and its cached keys and values must not depend on later "
+            "positions; use_bidirectional_attention='all' and is_causal=False in "
+            "text_config are not supported (got use_bidirectional_attention="
+            f"{bidirectional!r}, is_causal={getattr(text, 'is_causal', True)!r})"
+        )

@@ -304,6 +304,23 @@ def test_a_configuration_without_a_causal_encoder_is_refused(
         _config(**text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [{"use_bidirectional_attention": "all"}, {"is_causal": False}],
+    ids=["bidirectional-all", "not-causal"],
+)
+def test_a_non_causal_encoder_given_as_a_keyword_is_refused(
+    text: dict[str, Any],
+) -> None:
+    # transformers sets a keyword of from_dict (and from_pretrained) after
+    # the configuration is built, so the network refuses it when built.
+    config = DiffusionGemmaConfig.from_dict(
+        _config().to_dict(), text_config={**TEXT, **text}
+    )
+    with pytest.raises(ValueError, match=r"causal encoder"):
+        DiffusionGemmaModel(config)
+
+
 def test_the_network_is_registered_and_holds_the_publishers_text_classes() -> None:
     network = AutoModel.from_config(_config())
     assert type(network) is DiffusionGemmaModel

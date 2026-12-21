@@ -42,7 +42,8 @@ that take the cache of a clean prefix, this one appends only the clean
 positions it is given, not every new position: the model's ``predict``
 checks that the positions it commits were written, so committing the
 canvas raises ``ValueError``. After writing, the network checks that the
-cache holds the clean prefix in each of its attention layers. Without a
+cache has one layer per attention layer and that each reports the length
+of the clean prefix. Without a
 cache, the same two calls run on a cache of the call's own.
 
 Every check of the state, the self-conditioning input and the rotary
@@ -53,9 +54,11 @@ cache, a direct call does not restore the cache when it fails, and checks
 of the cache beyond its type, its number of layers and their lengths
 (that every layer is a plain ``DynamicLayer``, which keeps every position)
 are the model's: ``predict`` makes them before calling the network and
-cuts the cache back when the call fails. A direct call with a cache of
-other layers (transformers' sliding layers, for instance) is refused only
-after writing, when the cache does not hold the clean prefix.
+cuts the cache back when the call fails. The check after writing reads the
+length each layer reports, which does not show that the layer kept every
+position (transformers' sliding layer reports every position it was
+given, also those it has dropped), so a direct call with a cache of layers
+other than the plain one is not detected by the network.
 
 The window. Under the published cache, transformers' sliding layers keep
 the last ``W - 1`` keys (``W`` is ``sliding_window``), so every canvas row
@@ -123,9 +126,10 @@ from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import layer_lengths, network_prefix_length
 from dlmkit.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaConfig,
+    _refuse_a_non_causal_encoder,
 )
 
-CACHE_ROPE_TYPES = ("default", "proportional")
+_CACHE_ROPE_TYPES = ("default", "proportional")
 """The rotary embeddings under which this network takes the cache, one of
 which every layer type must use: the published ones, whose frequencies the
 configuration fixes, tested with the cache on this network."""
@@ -149,7 +153,7 @@ def _text(config: object) -> DiffusionGemmaTextConfig:
     )
 
 
-def rope_types(config: object) -> dict[str, object]:
+def _rope_types(config: object) -> dict[str, object]:
     """The kind of rotary embedding of each layer type of the configuration
     (``None`` for a layer type that names none)."""
     text = _text(config)
@@ -163,24 +167,24 @@ def rope_types(config: object) -> dict[str, object]:
     return kinds
 
 
-def takes_cache_rope(config: object) -> bool:
+def _takes_cache_rope(config: object) -> bool:
     """Whether every layer type's rotary embedding is in
-    :data:`CACHE_ROPE_TYPES`."""
-    return all(kind in CACHE_ROPE_TYPES for kind in rope_types(config).values())
+    ``_CACHE_ROPE_TYPES``."""
+    return all(kind in _CACHE_ROPE_TYPES for kind in _rope_types(config).values())
 
 
-def check_cache_rope(config: object, network: str) -> None:
+def _check_cache_rope(config: object, network: str) -> None:
     """Refuse a cache when a layer type's rotary embedding is not in
-    :data:`CACHE_ROPE_TYPES`.
+    ``_CACHE_ROPE_TYPES``.
 
     Raises:
         ValueError: If one is another.
     """
-    if not takes_cache_rope(config):
+    if not _takes_cache_rope(config):
         raise ValueError(
-            f"{network} with the rotary embeddings {rope_types(config)} (one per "
+            f"{network} with the rotary embeddings {_rope_types(config)} (one per "
             "layer type) does not take a cache; only "
-            f"{' and '.join(map(repr, CACHE_ROPE_TYPES))} have been tested with "
+            f"{' and '.join(map(repr, _CACHE_ROPE_TYPES))} have been tested with "
             "it on this network"
         )
 
@@ -245,6 +249,7 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
     def __init__(self, config: DiffusionGemmaConfig) -> None:
         super().__init__(config)
         text = _text(config)
+        _refuse_a_non_causal_encoder(text, type(self).__name__)
         self.vocab_size = text.vocab_size
         self.encoder = _EncoderTextModel(text)
         self.decoder = DiffusionGemmaDecoderModel(config)
@@ -273,7 +278,7 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
             "positionwise_time",
             "self_condition",
         )
-        if takes_cache_rope(self.config):
+        if _takes_cache_rope(self.config):
             return (*names, "prefix_cache")
         return names
 
@@ -328,10 +333,10 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
                 a ``cache``, if a layer type's rotary embedding is another,
                 or the cache holds positions in another number of layers
                 than the network's or in layers of different lengths; after
-                writing, if the cache does not hold the clean prefix in each
-                attention layer; for a clean prefix longer than
-                ``sliding_window - 1``, if the attention is neither SDPA nor
-                eager.
+                writing, if the cache does not have one layer per attention
+                layer, each reporting the clean prefix's length; for a
+                clean prefix longer than ``sliding_window - 1``, if the
+                attention is neither SDPA nor eager.
             TypeError: If ``cache`` is not a ``DynamicCache``.
         """
         tokens = check_inputs(self, input_ids, latents)
@@ -340,7 +345,7 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
         batch, length = int(tokens.shape[0]), int(tokens.shape[1])
         past = 0
         if cache is not None:
-            check_cache_rope(self.config, name)
+            _check_cache_rope(self.config, name)
             past = network_prefix_length(cache, text.num_hidden_layers, name)
         clean = _clean_length(timestep, batch, length, past)
         _check_structure(
@@ -521,10 +526,13 @@ def _self_conditioning(
 
 
 def _check_written(cache: DynamicCache, layers: int, clean: int) -> None:
-    """After writing: every attention layer holds the clean prefix."""
+    """After writing: one layer per attention layer, each reporting the
+    length of the clean prefix (the length a layer reports, not the
+    positions it kept)."""
     lengths = layer_lengths(cache)
     if len(lengths) != layers or any(length != clean for length in lengths):
         raise ValueError(
-            f"after writing, the cache must hold the {clean} clean positions in "
-            f"each of the network's {layers} attention layers; it holds {lengths}"
+            f"after writing, the cache must report the {clean} clean positions in "
+            f"each of the network's {layers} attention layers; it reports "
+            f"{lengths}"
         )
