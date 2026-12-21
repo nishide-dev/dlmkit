@@ -18,6 +18,12 @@ from dlmkit.models._published import CheckpointOrigin, KnownCheckpoint, Publishe
 from dlmkit.models.conversion import convert_checkpoint
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.ddit.modeling_ddit import DDiTModel
+from dlmkit.models.diffusion_gemma.configuration_diffusion_gemma import (
+    DiffusionGemmaConfig,
+)
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import (
+    DiffusionGemmaModel,
+)
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
@@ -60,6 +66,8 @@ __all__ = [
     "CheckpointOrigin",
     "DDiTConfig",
     "DDiTModel",
+    "DiffusionGemmaConfig",
+    "DiffusionGemmaModel",
     "DiffusionLanguageModel",
     "DiffusionLanguageModelConfig",
     "DiffusionLanguageModelOutput",
@@ -104,6 +112,7 @@ _MODELS = (
     (LLaDAConfig, LLaDAModel),
     (DreamConfig, DreamModel),
     (NemotronDiffusionConfig, NemotronDiffusionModel),
+    (DiffusionGemmaConfig, DiffusionGemmaModel),
     (DiffusionLanguageModelConfig, DiffusionLanguageModel),
 )
 

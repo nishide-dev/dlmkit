@@ -229,6 +229,8 @@ PUBLIC = {
         "CheckpointOrigin",
         "DDiTConfig",
         "DDiTModel",
+        "DiffusionGemmaConfig",
+        "DiffusionGemmaModel",
         "DiffusionLanguageModelConfig",
         "DiffusionLanguageModel",
         "DiffusionLanguageModelOutput",

@@ -28,6 +28,8 @@ from transformers.models.qwen2 import Qwen2Config, Qwen2ForCausalLM
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
+    DiffusionGemmaConfig,
+    DiffusionGemmaModel,
     DiffusionLanguageModel,
     DreamConfig,
     DreamModel,
@@ -79,6 +81,28 @@ def _dream() -> DreamConfig:
 
 def _nemotron() -> NemotronDiffusionConfig:
     return NemotronDiffusionConfig(**PORT_SIZES, num_key_value_heads=2, head_dim=8)
+
+
+def _diffusion_gemma() -> DiffusionGemmaConfig:
+    return DiffusionGemmaConfig(
+        text_config={
+            "vocab_size": VOCAB,
+            "hidden_size": 32,
+            "intermediate_size": 48,
+            "num_hidden_layers": 2,
+            "num_attention_heads": 4,
+            "num_key_value_heads": 2,
+            "head_dim": 8,
+            "global_head_dim": 16,
+            "num_global_key_value_heads": 1,
+            "sliding_window": 8,
+            "layer_types": ["sliding_attention", "full_attention"],
+            "num_experts": 4,
+            "top_k_experts": 2,
+            "moe_intermediate_size": 16,
+            "max_position_embeddings": 64,
+        }
+    )
 
 
 # The ELF encoder is transformers' T5EncoderModel nested inside a DLMKit
@@ -148,6 +172,7 @@ MODELS: dict[
     "llada": (LLaDAModel, _llada, ()),
     "dream": (DreamModel, _dream, ()),
     "nemotron_diffusion": (NemotronDiffusionModel, _nemotron, ()),
+    "diffusion_gemma": (DiffusionGemmaModel, _diffusion_gemma, ()),
     "embedding_representation": (
         EmbeddingRepresentation,
         lambda: EmbeddingRepresentationConfig(VOCAB, 8),

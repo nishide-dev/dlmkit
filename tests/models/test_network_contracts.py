@@ -14,11 +14,15 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
 from transformers import AutoModel, PreTrainedConfig, PreTrainedModel
+from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
+    DiffusionGemmaPreTrainedModel,
+)
 from transformers.models.ministral3.modeling_ministral3 import Ministral3PreTrainedModel
 from transformers.models.qwen2.modeling_qwen2 import Qwen2PreTrainedModel
 
 from dlmkit.models import (
     DDiTConfig,
+    DiffusionGemmaModel,
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
     DiffusionNetwork,
@@ -309,6 +313,7 @@ def test_the_composed_model_takes_transformers_positional_arguments(
         (LLaDAModel, PreTrainedModel),
         (DreamModel, Qwen2PreTrainedModel),
         (NemotronDiffusionModel, Ministral3PreTrainedModel),
+        (DiffusionGemmaModel, DiffusionGemmaPreTrainedModel),
     ],
 )
 def test_a_port_is_a_diffusion_network_with_its_familys_initialisation(
@@ -322,7 +327,13 @@ def test_a_port_is_a_diffusion_network_with_its_familys_initialisation(
 def test_the_default_state_inputs_cannot_be_changed() -> None:
     """The base's default is shared by every network that does not declare
     its own (the ports among them), so it is read-only."""
-    for network in (DiffusionNetwork, LLaDAModel, DreamModel, NemotronDiffusionModel):
+    for network in (
+        DiffusionNetwork,
+        LLaDAModel,
+        DreamModel,
+        NemotronDiffusionModel,
+        DiffusionGemmaModel,
+    ):
         assert network.state_inputs == {}
         with pytest.raises(TypeError):
             network.state_inputs["field"] = "argument"  # ty: ignore[invalid-assignment] - the write the test expects to fail
