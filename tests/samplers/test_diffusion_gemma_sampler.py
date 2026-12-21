@@ -13,12 +13,12 @@ for equality.
 Precision: what is asserted holds for this fixed tiny configuration and
 these seeds. In float64 the network's logits are the routine's bit for bit
 for every call shape compared here (the port's tests), so the tokens are
-the routine's. In bfloat16 only the first canvas with a prompt inside the
-window is compared: beyond the window the agreement of the logits depends
-on the weights (the port's tests). Without the cache every call computes
-the whole state, with matrices of other shapes than the routine's: those
-tokens are compared in float64, where they were observed to be equal on
-this configuration.
+the routine's. In bfloat16 the cached calls are also the routine's bit for
+bit (the port's tests), so the tokens of one canvas and of three canvases,
+with the prompt inside and beyond the window, are compared too. Without the
+cache every call computes the whole state, with matrices of other shapes
+than the routine's: those tokens are compared in float64, where they were
+observed to be equal on this configuration.
 """
 
 from collections.abc import Callable, Iterator
@@ -162,14 +162,16 @@ def _compare(
     canvases: int,
     seed: int,
     options: dict[str, Any],
+    experts: str = "eager",
 ) -> tuple[SamplerOutput, Tensor]:
     """The sampler's output, after asserting that its tokens and its number
-    of calls are the routine's; also the routine's tokens per decoder call
-    of each row."""
+    of calls are the routine's, both running the experts implementation
+    ``experts``; also the routine's tokens per decoder call of each row."""
     network = cast(DiffusionGemmaModel, model.network)
-    expected, calls, per_call = _routine(
-        _publisher(network), prompt, canvases, seed, options
-    )
+    publisher = _publisher(network)
+    network.set_experts_implementation(experts)
+    publisher.set_experts_implementation(experts)
+    expected, calls, per_call = _routine(publisher, prompt, canvases, seed, options)
     output = _sample(model, prompt, canvases, seed, options)
     assert torch.equal(output.tokens, expected)
     assert output.nfe == calls
@@ -207,6 +209,21 @@ def test_the_cache_and_no_cache_give_the_same_tokens() -> None:
     cached = _sample(model, prompt, 3, 5, _options(6, use_cache=True))
     uncached = _sample(model, prompt, 3, 5, _options(6, use_cache=False))
     assert torch.equal(cached.tokens, uncached.tokens)
+
+
+@pytest.mark.parametrize("experts", ["grouped_mm", "eager"])
+@pytest.mark.parametrize("prompt", [5, 13], ids=["inside-window", "beyond-window"])
+def test_several_canvases_are_the_routines_in_bfloat16(
+    prompt: int, experts: str
+) -> None:
+    """Three canvases in bfloat16 with the cache, the prefix growing past
+    the window of 8 or beyond it from the start, with transformers' default
+    experts implementation and the eager one."""
+    model = _model(torch.bfloat16)
+    output, _ = _compare(
+        model, _tokens(2, prompt, seed=12), 3, 4, _options(6), experts=experts
+    )
+    assert output.nfe == 3 * 6
 
 
 def test_one_canvas_is_the_routines_in_bfloat16() -> None:
