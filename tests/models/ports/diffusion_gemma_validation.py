@@ -1,24 +1,23 @@
-"""The fixed inputs, the device placement, the metrics, the criterion and the
-records of the comparison of the DiffusionGemma port with transformers'
+"""The fixed inputs, the device placement, the metrics, the judgement and
+the records of the comparison of the DiffusionGemma port with transformers'
 ``DiffusionGemmaForBlockDiffusion`` on the published weights
 (``generate_diffusion_gemma_references.py`` and ``compare_diffusion_gemma.py``).
 
 Pure functions and constants, shared by the two scripts and tested on the CPU
 (``test_diffusion_gemma_validation.py``). Nothing here loads weights.
 
-The window. Every compared tensor belongs to a state whose clean prefix
-holds ``P`` positions once the call has written them. It is
-*window-inactive* when ``P <= sliding_window - 1`` (the sliding layers of
-the publisher's cache drop nothing, and both sides call the same components
-on tensors of the same shapes) and *window-active* otherwise. A
-window-inactive tensor is judged by bitwise equality; a window-active one by
-the criterion registered after the calibration measurement (``Criterion``).
-NaN and infinities must sit at the same positions, with the same kind, in
-both.
-
-Calibration and judged inputs are disjoint: they are built from different
-passages and different seeds (``check_disjoint``), and the calibration
-command reads only the calibration set's reference outputs.
+The judgement. transformers' code is the reference: an output is judged when
+the port makes the same computation as the publisher's call, and then only by
+bitwise equality (with the same shape, dtype and non-finite entries), inside
+the window and beyond it. The port's cached form makes the publisher's calls:
+each encoder call writes the same positions into the same kind of cache, as
+transformers' generation does. Its uncached form writes the whole clean
+prefix in one encoder call on an empty cache; it is the same computation
+when the publisher also wrote the clean prefix in one encoder call
+(``prefix_writes`` 1) and an observation otherwise (the same mathematics,
+computed in chunks of other shapes). The window is recorded for each output:
+a state is *window-active* when its clean prefix holds more than
+``sliding_window - 1`` positions, so that the sliding layers drop keys.
 """
 
 import dataclasses
@@ -40,7 +39,7 @@ from torch import Tensor, nn
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-SCHEMA = 1
+SCHEMA = 2
 NAME = "diffusiongemma-26b-a4b-it"
 REPOSITORY = "google/diffusiongemma-26B-A4B-it"
 REVISION = "f7f5b7f5fa82ffc52addd066915886d497f5517b"
@@ -105,7 +104,6 @@ CODE_PATHS = (
     "tests/models/ports/compare_diffusion_gemma.py",
 )
 
-SETS = ("calibration", "judged")
 FORMS = ("cached", "uncached")
 # The temperatures at which the total variation distance between the two
 # sides' distributions is measured: 1 and the lowest temperature of the
@@ -119,8 +117,7 @@ SAMPLES = 32
 
 # --- the fixed texts ----------------------------------------------------------
 
-# Passages written for this comparison. The calibration and the judged inputs
-# use different passages (``check_disjoint``).
+# Passages written for this comparison.
 PASSAGES: dict[str, str] = {
     "harbour": (
         "The harbour town woke slowly in winter. Before the first ferry left, "
@@ -236,7 +233,6 @@ class LogitsCase:
     """
 
     name: str
-    set: str
     length: int | None
     tiny_length: int
     passages: tuple[str, ...]
@@ -257,7 +253,6 @@ class GenerationCase:
     """
 
     name: str
-    set: str
     question: str | None
     passages: tuple[str, ...]
     length: int | None
@@ -267,54 +262,34 @@ class GenerationCase:
     canvases: int = 1
 
 
-JUDGED_PASSAGES = ("harbour", "orchard", "library", "railway")
-CALIBRATION_PASSAGES = ("glacier", "market", "observatory", "workshop")
+LONG_PASSAGES = ("harbour", "orchard", "library", "railway")
 
 LOGITS_CASES: tuple[LogitsCase, ...] = (
-    # Calibration: the window-active regime, on other passages and seeds.
-    LogitsCase("c1000", "calibration", 1000, 5, ("glacier", "market"), "workshop", 101),
-    LogitsCase(
-        "c1024", "calibration", 1024, 8, ("market", "observatory"), "glacier", 102
-    ),
-    LogitsCase(
-        "c1025", "calibration", 1025, 9, ("observatory", "workshop"), "market", 103
-    ),
-    LogitsCase(
-        "c1536", "calibration", 1536, 12, ("workshop", "glacier"), "observatory", 104
-    ),
-    LogitsCase(
-        "c2048", "calibration", 2048, 16, ("glacier", "observatory"), "market", 105
-    ),
-    # Judged: well inside the window, at its boundary, and beyond it.
-    LogitsCase("chat", "judged", None, 3, (), "harbour", 1, question="sky"),
-    LogitsCase("p512", "judged", 512, 4, ("harbour", "orchard"), "library", 2),
-    LogitsCase("p1022", "judged", 1022, 6, ("orchard", "library"), "railway", 3),
-    LogitsCase("p1023", "judged", 1023, 7, ("library", "railway"), "harbour", 4),
-    LogitsCase("p1024", "judged", 1024, 8, ("railway", "harbour"), "orchard", 5),
-    LogitsCase("p1025", "judged", 1025, 9, ("harbour", "library"), "railway", 6),
-    LogitsCase("p2048", "judged", 2048, 16, ("orchard", "railway"), "library", 7),
+    # Well inside the window, at its boundary, and beyond it.
+    LogitsCase("chat", None, 3, (), "harbour", 1, question="sky"),
+    LogitsCase("p512", 512, 4, ("harbour", "orchard"), "library", 2),
+    LogitsCase("p1022", 1022, 6, ("orchard", "library"), "railway", 3),
+    LogitsCase("p1023", 1023, 7, ("library", "railway"), "harbour", 4),
+    LogitsCase("p1024", 1024, 8, ("railway", "harbour"), "orchard", 5),
+    LogitsCase("p1025", 1025, 9, ("harbour", "library"), "railway", 6),
+    LogitsCase("p2048", 2048, 16, ("orchard", "railway"), "library", 7),
+    # More beyond the window, on other passages and seeds.
+    LogitsCase("c1000", 1000, 5, ("glacier", "market"), "workshop", 101),
+    LogitsCase("c1024", 1024, 8, ("market", "observatory"), "glacier", 102),
+    LogitsCase("c1025", 1025, 9, ("observatory", "workshop"), "market", 103),
+    LogitsCase("c1536", 1536, 12, ("workshop", "glacier"), "observatory", 104),
+    LogitsCase("c2048", 2048, 16, ("glacier", "observatory"), "market", 105),
 )
 
 GENERATION_CASES: tuple[GenerationCase, ...] = (
-    GenerationCase("sky-0", "judged", "sky", (), None, 3, 0),
-    GenerationCase("sky-1", "judged", "sky", (), None, 3, 1),
-    GenerationCase("bread-0", "judged", "bread", (), None, 3, 0),
-    GenerationCase("sky-batch-2", "judged", "sky", (), None, 3, 2, batch=2),
-    GenerationCase(
-        "rivers-two-canvases", "judged", "rivers", (), None, 3, 3, canvases=2
-    ),
-    # Observations: the clean prefix goes beyond the window.
-    GenerationCase("long-1100", "observation", None, JUDGED_PASSAGES, 1100, 10, 0),
-    GenerationCase(
-        "long-900-two-canvases",
-        "observation",
-        None,
-        JUDGED_PASSAGES,
-        900,
-        5,
-        0,
-        canvases=2,
-    ),
+    GenerationCase("sky-0", "sky", (), None, 3, 0),
+    GenerationCase("sky-1", "sky", (), None, 3, 1),
+    GenerationCase("bread-0", "bread", (), None, 3, 0),
+    GenerationCase("sky-batch-2", "sky", (), None, 3, 2, batch=2),
+    GenerationCase("rivers-two-canvases", "rivers", (), None, 3, 3, canvases=2),
+    # The clean prefix beyond the window.
+    GenerationCase("long-1100", None, LONG_PASSAGES, 1100, 10, 0),
+    GenerationCase("long-900-two-canvases", None, LONG_PASSAGES, 900, 5, 0, canvases=2),
 )
 
 # The calls made on each logits case, in order: the canvas's noise fraction
@@ -326,36 +301,19 @@ ESTIMATE_SCALE = 2.0
 ESTIMATE_PEAK = 8.0
 
 
-def logits_cases(which: str) -> list[LogitsCase]:
-    return [case for case in LOGITS_CASES if case.set == which]
-
-
-def check_disjoint(
-    cases: Sequence[LogitsCase] = LOGITS_CASES,
+def check_names(
+    logits: Sequence[LogitsCase] = LOGITS_CASES,
+    generation: Sequence[GenerationCase] = GENERATION_CASES,
 ) -> None:
-    """The calibration cases share no passage and no seed with the judged
-    cases (their prompts, canvases and estimates differ).
+    """Every case has its own name (the records are keyed by it).
 
     Raises:
-        ValueError: If they do.
+        ValueError: If two cases of a kind share a name.
     """
-
-    def texts(case: LogitsCase) -> set[str]:
-        return {*case.passages, case.answer} | (
-            {f"question:{case.question}"} if case.question else set()
-        )
-
-    calibration = [case for case in cases if case.set == "calibration"]
-    judged = [case for case in cases if case.set == "judged"]
-    shared = set().union(*map(texts, calibration)) & set().union(*map(texts, judged))
-    if shared:
-        raise ValueError(f"calibration and judged cases share texts: {sorted(shared)}")
-    seeds = {case.seed for case in calibration} & {case.seed for case in judged}
-    if seeds:
-        raise ValueError(f"calibration and judged cases share seeds: {sorted(seeds)}")
-    names = [case.name for case in cases]
-    if len(names) != len(set(names)):
-        raise ValueError("two cases have the same name")
+    for cases in (logits, generation):
+        names = [case.name for case in cases]
+        if len(names) != len(set(names)):
+            raise ValueError("two cases have the same name")
 
 
 # --- prompts ------------------------------------------------------------------
@@ -1028,88 +986,21 @@ def compare_summaries(reference: Mapping[str, Any], port: Tensor) -> dict[str, A
     return result
 
 
-# --- the criterion ------------------------------------------------------------
+# --- the judgement ------------------------------------------------------------
 
 KINDS = ("canvas", "clean")
-# The metrics a criterion may bound, and in which direction.
-BOUNDS: dict[str, str] = {
-    "max_abs_diff": "le",
-    "max_relative_diff": "le",
-    "mean_abs_diff": "le",
-    "fraction_differing": "le",
-    "argmax_agreement": "ge",
-    **{f"max_tv_t{temperature}": "le" for temperature in TV_TEMPERATURES},
-}
+STRUCTURE = ("shape_equal", "dtype_equal", "nonfinite_positions_equal")
 
 
-@dataclasses.dataclass(frozen=True)
-class Criterion:
-    """The criterion for window-active tensors, registered after the
-    calibration: per kind of output (``canvas``, ``clean``), a bound on one
-    or more metrics of :data:`BOUNDS`. Window-inactive tensors are always
-    judged by bitwise equality, and every tensor needs the same shape and
-    dtype and the same non-finite entries."""
-
-    bounds: Mapping[str, Mapping[str, float]]
-
-    @classmethod
-    def from_json(cls, value: Mapping[str, Any]) -> "Criterion":
-        """Read a criterion file.
-
-        Raises:
-            ValueError: If the schema is another, a kind is unknown or has no
-                bound, or a metric is unknown or its bound not a finite
-                number.
-        """
-        if value.get("schema") != SCHEMA:
-            raise ValueError(f"the criterion's schema must be {SCHEMA}")
-        window_active = value.get("window_active")
-        if not isinstance(window_active, Mapping) or set(window_active) != set(KINDS):
-            raise ValueError(f"the criterion bounds exactly the kinds {list(KINDS)}")
-        bounds: dict[str, dict[str, float]] = {}
-        for kind, metrics in window_active.items():
-            if not isinstance(metrics, Mapping) or not metrics:
-                raise ValueError(f"the criterion has no bound for {kind}")
-            bounds[kind] = {}
-            for metric, bound in metrics.items():
-                if metric not in BOUNDS:
-                    raise ValueError(f"unknown metric {metric!r} for {kind}")
-                if isinstance(bound, bool) or not isinstance(bound, int | float):
-                    raise ValueError(
-                        f"the bound of {metric} for {kind} is not a number"
-                    )
-                if not math.isfinite(bound):
-                    raise ValueError(f"the bound of {metric} for {kind} is not finite")
-                bounds[kind][metric] = float(bound)
-        return cls(bounds)
-
-
-def judge_tensor(
-    metrics: Mapping[str, Any], kind: str, active: bool, criterion: Criterion | None
-) -> dict[str, Any]:
-    """The verdict on one compared tensor: ``pass`` or ``fail``, with the
-    reasons of a failure. Without ``criterion``, a window-active tensor has
-    no verdict (``None``)."""
-    reasons = []
-    for field in ("shape_equal", "dtype_equal", "nonfinite_positions_equal"):
-        if not metrics.get(field, False):
-            reasons.append(f"{field} is false")
-    if reasons:
-        return {"verdict": "fail", "reasons": reasons}
-    if not active:
-        if metrics["bit_equal"]:
-            return {"verdict": "pass", "reasons": []}
-        return {"verdict": "fail", "reasons": ["not bit for bit equal"]}
-    if criterion is None:
-        return {"verdict": None, "reasons": ["no criterion"]}
-    for metric, bound in criterion.bounds[kind].items():
-        value = metrics.get(metric)
-        if value is None:
-            reasons.append(f"{metric} was not measured")
-        elif BOUNDS[metric] == "le" and not value <= bound:
-            reasons.append(f"{metric} = {value} > {bound}")
-        elif BOUNDS[metric] == "ge" and not value >= bound:
-            reasons.append(f"{metric} = {value} < {bound}")
+def judge_tensor(metrics: Mapping[str, Any]) -> dict[str, Any]:
+    """The verdict on one compared tensor: ``pass`` when it is bit for bit
+    the reference's (with the same shape, dtype and non-finite entries),
+    else ``fail`` with the reasons. ``metrics`` are those of
+    :func:`compare_tensors` or, for a reference kept as a summary, of
+    :func:`compare_summaries` (bitwise equality by the SHA-256)."""
+    reasons = [f"{field} is false" for field in STRUCTURE if not metrics.get(field)]
+    if not reasons and not metrics.get("bit_equal"):
+        reasons.append("not bit for bit equal")
     return {"verdict": "fail" if reasons else "pass", "reasons": reasons}
 
 
@@ -1122,18 +1013,27 @@ def first_differing_index(a: Sequence[Any], b: Sequence[Any]) -> int | None:
     return None if len(a) == len(b) else min(len(a), len(b))
 
 
+def same_computation(form: str, prefix_writes: int) -> bool:
+    """Whether the port's ``form`` makes the publisher's computation for an
+    output whose clean prefix the publisher wrote in ``prefix_writes``
+    encoder calls: the cached form always (it makes the same calls); the
+    uncached form, which writes the whole prefix in one encoder call on an
+    empty cache, only when the publisher did too."""
+    return form == "cached" or prefix_writes == 1
+
+
 def judge_generation(
     reference_tokens: Sequence[Sequence[int]],
     port_tokens: Sequence[Sequence[int]],
     reference_nfe: int,
     port_nfe: int,
-    active: bool,
+    judged: bool,
 ) -> dict[str, Any]:
     """Token equality and the number of calls of one run, with the first
     differing ``[row, position]`` and, when the batch size or a row's width
-    differs, both shapes (a row's width per row). Inside the window the
-    verdict is ``pass`` when both are equal, else ``fail``; beyond it the run
-    is an observation (no verdict)."""
+    differs, both shapes (a row's width per row). When ``judged``, the
+    verdict is ``pass`` when both are equal, else ``fail``; otherwise the run
+    is an observation, with the verdict it would have (``would_be``)."""
     reference = [list(map(int, row)) for row in reference_tokens]
     port = [list(map(int, row)) for row in port_tokens]
     equal = reference == port
@@ -1158,84 +1058,31 @@ def judge_generation(
     }
     if shapes["reference"] != shapes["port"]:
         record["shapes"] = shapes
-    if active:
-        record.update(role="observation", verdict=None)
+    verdict = "pass" if equal and reference_nfe == port_nfe else "fail"
+    if judged:
+        record.update(role="judged", verdict=verdict)
     else:
-        record.update(
-            role="judged",
-            verdict="pass" if equal and reference_nfe == port_nfe else "fail",
-        )
+        record.update(role="observation", verdict=None, would_be=verdict)
     return record
 
 
-def item_verdict(
-    metrics: Mapping[str, Any],
-    kind: str,
-    active: bool,
-    form: str,
-    criterion: Criterion | None,
-) -> dict[str, Any]:
-    """The role and verdict of one compared output of the comparison.
+def item_verdict(metrics: Mapping[str, Any], judged: bool) -> dict[str, Any]:
+    """The role and verdict of one compared output.
 
     A saved reference tensor that could not be recomputed (its SHA-256 not
-    reproduced) fails, in either form. Otherwise the cached form is judged
-    (:func:`judge_tensor`); the uncached form is an observation, with the
-    verdict it would have; and a window-active output kept only as a
-    summary is an observation (its numerical difference cannot be bounded),
-    unless its shape, dtype or non-finite positions differ, which fails."""
+    reproduced) fails, judged or not. Otherwise a judged output gets
+    :func:`judge_tensor`'s verdict, and an output that is not the same
+    computation is an observation, with the verdict it would have."""
     if metrics.get("reconstruction_failed"):
         return {
             "role": "judged",
             "verdict": "fail",
             "reasons": ["the saved reference tensor did not reconstruct its SHA-256"],
         }
-    verdict = judge_tensor(metrics, kind, active, criterion)
-    if form != "cached":
+    verdict = judge_tensor(metrics)
+    if not judged:
         return {"role": "observation", "verdict": None, "would_be": verdict}
-    if active and metrics.get("from_summary"):
-        structural = [
-            f"{field} is false"
-            for field in ("shape_equal", "dtype_equal", "nonfinite_positions_equal")
-            if not metrics.get(field, False)
-        ]
-        if structural:
-            return {"role": "judged", "verdict": "fail", "reasons": structural}
-        return {
-            "role": "observation",
-            "verdict": None,
-            "reasons": ["a window-active output kept as a summary only"],
-        }
     return {"role": "judged", **verdict}
-
-
-def criterion_template(calibration: Mapping[str, Any]) -> dict[str, Any]:
-    """A criterion file to fill in from a calibration record: for each kind,
-    each boundable metric's extreme over the calibration's window-active
-    tensors of the cached form (the largest for an upper bound, the smallest
-    for a lower one), as ``observed``, and its bound left ``null``."""
-    template: dict[str, Any] = {"schema": SCHEMA, "window_active": {}}
-    for kind in KINDS:
-        values: dict[str, list[float]] = {metric: [] for metric in BOUNDS}
-        for item in calibration["tensors"]:
-            if (
-                item["kind"] != kind
-                or not item["window_active"]
-                or item["form"] != "cached"
-            ):
-                continue
-            for metric in BOUNDS:
-                if metric in item["metrics"]:
-                    values[metric].append(float(item["metrics"][metric]))
-        template["window_active"][kind] = {
-            metric: {
-                "observed": (max if BOUNDS[metric] == "le" else min)(found)
-                if found
-                else None,
-                "bound": None,
-            }
-            for metric, found in values.items()
-        }
-    return template
 
 
 def summary_of(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -1256,13 +1103,13 @@ def summary_of(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 _TENSOR_ITEM = {
     "case": str,
-    "set": str,
     "call": str,
     "output": str,
     "kind": str,
     "form": str,
     "clean_length": int,
     "window_active": bool,
+    "prefix_writes": int,
     "metrics": dict,
 }
 _GENERATION_ITEM = {
@@ -1270,6 +1117,7 @@ _GENERATION_ITEM = {
     "seed": int,
     "form": str,
     "window_active": bool,
+    "prefix_writes": int,
     "tokens_equal": bool,
     "nfe": dict,
     "role": str,
@@ -1292,7 +1140,7 @@ def _check_items(items: object, fields: Mapping[str, type], what: str) -> None:
 
 
 def check_result(result: Mapping[str, Any]) -> None:
-    """The schema of a calibration or comparison record.
+    """The schema of a comparison record.
 
     Raises:
         ValueError: If a field is missing or of another type, or a verdict
@@ -1306,29 +1154,23 @@ def check_result(result: Mapping[str, Any]) -> None:
         "environment",
         "reference",
         "tensors",
+        "generation",
+        "summary",
     ):
         if field not in result:
             raise ValueError(f"the record has no {field}")
     if result["schema"] != SCHEMA:
         raise ValueError(f"the record's schema must be {SCHEMA}")
-    if result["kind"] not in ("calibration", "comparison"):
+    if result["kind"] != "comparison":
         raise ValueError(f"unknown record kind {result['kind']!r}")
     _check_items(result["tensors"], _TENSOR_ITEM, "tensors")
     for item in result["tensors"]:
         if item["kind"] not in KINDS or item["form"] not in FORMS:
             raise ValueError("an item of tensors has an unknown kind or form")
-        if item["set"] != (
-            "calibration" if result["kind"] == "calibration" else "judged"
-        ):
-            raise ValueError(f"the {result['kind']} record holds a {item['set']} case")
-    if result["kind"] == "comparison":
-        for field in ("criterion", "generation", "summary"):
-            if field not in result:
-                raise ValueError(f"the comparison has no {field}")
-        _check_items(result["generation"], _GENERATION_ITEM, "generation")
-        for item in [*result["tensors"], *result["generation"]]:
-            if item.get("verdict") not in ("pass", "fail", None):
-                raise ValueError(f"unknown verdict {item.get('verdict')!r}")
+    _check_items(result["generation"], _GENERATION_ITEM, "generation")
+    for item in [*result["tensors"], *result["generation"]]:
+        if item.get("verdict") not in ("pass", "fail", None):
+            raise ValueError(f"unknown verdict {item.get('verdict')!r}")
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -1400,23 +1242,6 @@ def check_same_code(commit: str, allow_dirty: bool) -> None:
             f"the code under {', '.join(CODE_PATHS)} differs from the reference's "
             f"commit {commit}; run at that code (or pass --allow-dirty)"
         )
-
-
-def check_committed(path: Path) -> str:
-    """The SHA-256 of a file that git tracks, unchanged since the commit.
-
-    Raises:
-        SystemExit: If it is not tracked or has changes.
-    """
-    resolved = path.resolve()
-    if not resolved.is_relative_to(ROOT):
-        raise SystemExit(f"{path} is not in the repository")
-    relative = str(resolved.relative_to(ROOT))
-    if _git("ls-files", "--error-unmatch", "--", relative).returncode != 0:
-        raise SystemExit(f"{relative} is not committed")
-    if _git("status", "--porcelain", "--", relative).stdout.strip():
-        raise SystemExit(f"{relative} has changes that are not committed")
-    return file_sha256(resolved)
 
 
 def check_output(path: Path) -> Path:

@@ -32,11 +32,13 @@ ones, on a working tree that differs from its commit under the code paths
 (``--allow-dirty`` runs anyway and records it), or into an output directory
 that is not new or empty, or that git tracks.
 
-For each logits case of both sets (calibration and judged) it makes these
-calls, each on a new cache, as transformers' generation calls the model (the
-encoder writes the clean prefix into a ``DynamicCache`` built from the
-configuration, whose sliding layers keep the last ``sliding_window - 1``
-keys, and the decoder reads it for the canvas):
+For each logits case it makes these calls, each on a new cache, as
+transformers' generation makes them (``publisher_call``: the encoder writes
+the clean positions into the ``DynamicCache`` built from the configuration,
+whose sliding layers keep the last ``sliding_window - 1`` positions, with the
+masks of ``create_masks_for_generate`` and int32 positions; the model's
+forward then reads it for the canvas with the mask mapping of
+``create_diffusion_decoder_attention_mask``):
 
 - ``noise-1.0``, ``noise-0.5``: a canvas of the answer's tokens with that
   fraction replaced by uniform ids, without a self-conditioning estimate;
@@ -47,6 +49,9 @@ keys, and the decoder reads it for the canvas):
   then that canvas written by the encoder after the cached prefix and a new
   canvas (``noise-1.0``) read after it.
 
+Each output records ``prefix_writes``, the number of encoder calls that wrote
+its clean prefix (2 for ``second``, 1 for the others).
+
 Each call's outputs are the canvas logits (the model's own) and the clean
 positions' logits (the encoder's last hidden state through the same output
 layer and soft cap; transformers' model has no output there). Every output
@@ -55,7 +60,7 @@ entries, values at fixed coordinates); the window-active canvas outputs
 of every call, and the clean outputs of ``noise-1.0`` and ``second``, are
 also saved, as the output layer's bfloat16 result before the soft cap, from which
 the float32 logits are recomputed bit for bit (checked against the SHA-256)
-on the port's side (``tensors/<set>/<case>.safetensors``). If the soft cap
+on the port's side (``tensors/<case>.safetensors``). If the soft cap
 does not reproduce the model's logits from it, the float32 logits are saved
 instead.
 
@@ -63,10 +68,11 @@ For each generation case, ``generate`` with the checkpoint's generation
 configuration (one canvas), or with the end-of-sequence rule disabled for
 runs of several canvases, from ``torch.manual_seed(seed)``: the tokens
 (padded to the full width), the number of decoder calls and the SHA-256 of
-each decoder call's last hidden state.
+each decoder call's last hidden state; ``prefix_writes`` is the number of
+canvases (the routine's encoder writes the prompt, then each canvas).
 
-A determinism probe repeats the ``noise-1.0`` call of the first judged case
-inside the window and the first beyond it, and compares the SHA-256.
+A determinism probe repeats the ``noise-1.0`` call of the first case inside
+the window and the first beyond it, and compares the SHA-256.
 Nothing makes the GPU kernels deterministic (no deterministic algorithms are
 requested); the probe shows only repeatability within the process.
 
@@ -268,33 +274,62 @@ def publisher_call(
     has_estimate: Tensor | None = None,
 ) -> tuple[Output, Output]:
     """transformers' call that writes ``clean`` after the cached positions
-    and reads them for ``canvas``: the canvas's output and the clean
-    positions' (the encoder's last hidden state through the output layer,
-    whole as the port calls it, and the soft cap), both moved to the CPU
-    before the next call. The soft cap of the clean positions is computed on
-    the output layer's device a few positions at a time
-    (:func:`v.softcap_to_cpu`), so that no full-size float32 temporaries are
-    allocated there."""
+    and reads them for ``canvas``, as ``generate`` makes it: the encoder with
+    the masks of ``create_masks_for_generate`` over an all-true padding mask
+    of the whole prefix and int32 positions, then the model's forward on the
+    canvas with the mask mapping of ``create_diffusion_decoder_attention_mask``
+    (``has_estimate``, which ``generate`` never passes, only for a batch that
+    mixes rows with and without an estimate). Returns the canvas's output and
+    the clean positions' (the encoder's last hidden state through the output
+    layer and the soft cap), both moved to the CPU before the next call. The
+    soft cap of the clean positions is computed on the output layer's device
+    a few positions at a time (:func:`v.softcap_to_cpu`), so that no
+    full-size float32 temporaries are allocated there."""
     past = cache.get_seq_length()
-    end = past + clean.shape[1]
+    batch, written = clean.shape
+    end = past + written
     device = clean.device
     cap = float(model.final_logit_softcapping)
-    with torch.no_grad(), captured(model.lm_head) as raw:
-        out = model(
-            input_ids=clean,
+    padding = torch.ones(batch, end, dtype=torch.bool, device=device)
+    positions = torch.arange(past, end, dtype=torch.int32, device=device)[None]
+    options: dict[str, Any] = {}
+    if estimate is not None:
+        options["self_conditioning_logits"] = estimate
+    if has_estimate is not None:
+        options["self_conditioning_mask"] = has_estimate
+    with torch.no_grad():
+        masks = model.model.encoder.create_masks_for_generate(
+            config=model.config,
+            inputs_embeds=torch.empty(
+                batch, written, 0, dtype=model.dtype, device=device
+            ),
+            attention_mask=padding,
             cache=cache,
-            position_ids=torch.arange(past, end, device=device)[None],
-            decoder_input_ids=canvas,
-            decoder_position_ids=torch.arange(
-                end, end + canvas.shape[1], device=device
-            )[None],
-            self_conditioning_logits=estimate,
-            self_conditioning_mask=has_estimate,
+            position_ids=positions,
         )
-        (canvas_raw,) = raw
-        raw.clear()
-        hidden = out.encoder_last_hidden_state
-        assert hidden is not None
+        hidden = model.model.encoder(
+            input_ids=clean, attention_mask=masks, cache=cache, position_ids=positions
+        ).last_hidden_state
+        mapping = model.model.decoder.create_diffusion_decoder_attention_mask(
+            config=model.config,
+            inputs_embeds=canvas.unsqueeze(-1),
+            cache=cache,
+            decoder_attention_mask=torch.nn.functional.pad(
+                padding, (0, canvas.shape[1]), value=True
+            ),
+        )
+        with captured(model.lm_head) as raw:
+            out = model(
+                decoder_input_ids=canvas,
+                decoder_attention_mask=mapping,
+                cache=cache,
+                decoder_position_ids=torch.arange(
+                    end, end + canvas.shape[1], dtype=torch.int32, device=device
+                )[None],
+                **options,
+            )
+            (canvas_raw,) = raw
+            raw.clear()
         clean_raw = model.lm_head(hidden)
         del hidden
     canvas_logits = out.logits.cpu()
@@ -380,16 +415,19 @@ def run_case(
     prefix = _ids([inputs["prefix"]], device)
     clean = prefix.shape[1]
     canvas = inputs["canvas"]
-    saver = Saver(tensors / case.set, case.name)
+    saver = Saver(tensors, case.name)
     outputs: dict[str, Any] = {}
 
-    def record(call: str, kind: str, output: Output, length: int, save: bool) -> None:
+    def record(
+        call: str, kind: str, output: Output, length: int, save: bool, writes: int = 1
+    ) -> None:
         active = v.window_active(length, window)
         entry = {
             "call": call,
             "kind": kind,
             "clean_length": length,
             "window_active": active,
+            "prefix_writes": writes,
             "summary": v.summarise(output.logits),
             "saved": saver.add(f"{call}.{kind}", output) if save and active else None,
         }
@@ -427,12 +465,11 @@ def run_case(
     out, clean_out = publisher_call(
         model, cache, written, _ids([canvas["second"]], device)
     )
-    record("second", "canvas", out, clean + width, True)
-    record("second", "clean", clean_out, clean + width, True)
+    record("second", "canvas", out, clean + width, True, writes=2)
+    record("second", "clean", clean_out, clean + width, True, writes=2)
 
     return {
         "name": case.name,
-        "set": case.set,
         "clean_length": clean,
         "inputs": {**inputs, "estimate_sha256": v.sha256(estimate)},
         "outputs": outputs,
@@ -496,7 +533,6 @@ def run_generation(
     padded[:, : sequences.shape[1]] = sequences.cpu()
     return {
         "name": case.name,
-        "set": case.set,
         "seed": case.seed,
         "batch": case.batch,
         "canvases": case.canvases,
@@ -505,6 +541,7 @@ def run_generation(
         "window_active": v.generation_window_active(
             len(prompt), case.canvases, canvas, window
         ),
+        "prefix_writes": case.canvases,
         "tokens": padded.tolist(),
         "generated_width": int(sequences.shape[1]),
         "nfe": len(hashes),
@@ -519,17 +556,14 @@ def determinism(
     cases: Sequence[dict[str, Any]],
     window: int,
 ) -> list[dict[str, Any]]:
-    """The ``noise-1.0`` call of the first judged case inside the window and
-    the first beyond it, made again and compared by the SHA-256."""
+    """The ``noise-1.0`` call of the first case inside the window and the
+    first beyond it, made again and compared by the SHA-256."""
     device = model.model.decoder.embed_tokens.weight.device
     text = model.config.get_text_config(decoder=True)
     picked: list[dict[str, Any]] = []
     for active in (False, True):
         for case in cases:
-            if (
-                case["set"] == "judged"
-                and v.window_active(case["clean_length"], window) == active
-            ):
+            if v.window_active(case["clean_length"], window) == active:
                 picked.append(case)
                 break
     probes = []
@@ -607,15 +641,13 @@ def reference(args: argparse.Namespace) -> Path:
             )
         if placement["lm_head"] != v.device_labels(len(placed))[0]:
             raise SystemExit("the output layer is not on the first device")
-        v.check_disjoint()
+        v.check_names()
         labels = v.device_labels(len(placed))
         loading = memory.segment()
         cases = []
         for case in v.LOGITS_CASES:
             inputs = case_inputs(case, tokenizer, vocab, canvas, args.tiny)
-            v.print_progress(
-                f"logits {case.set} {case.name} (P = {len(inputs['prefix'])})"
-            )
+            v.print_progress(f"logits {case.name} (P = {len(inputs['prefix'])})")
             cases.append(
                 run_case(model, case, inputs, window, output / "tensors", memory)
             )
@@ -685,8 +717,10 @@ def reference(args: argparse.Namespace) -> Path:
 # where the code is not followed exactly.
 COUNTED = (
     "weights (bfloat16, tied tensors once); the cache's keys and values of the "
-    "device's layers for every position (the publisher's sliding layers keep "
-    "fewer: an upper bound); one layer's activations at a time (hidden states, "
+    "device's layers, the same on both sides (transformers' cache built from "
+    "the configuration): every clean position in a full-attention layer, the "
+    "last sliding_window - 1 in a sliding one (the decoder writes nothing); "
+    "one layer's activations at a time (hidden states, "
     "the attention's projections and an attention score matrix in float32 as "
     "the unfused path would hold it, the routed experts' inputs, intermediate "
     "and outputs, the dense MLP; an upper bound); on the first device, the "
@@ -706,6 +740,25 @@ NOT_COUNTED = (
 )
 
 
+def counted_cache_bytes(
+    text: Mapping[str, Any], batch: int, clean: int, layers: Sequence[int]
+) -> int:
+    """The bytes of the cache's keys and values of ``layers`` after a clean
+    prefix of ``clean`` positions, as transformers' cache built from the
+    configuration keeps them (both sides use it): every position in a
+    full-attention layer, the last ``sliding_window - 1`` in a sliding one."""
+    total = 0
+    for index in layers:
+        full = text["layer_types"][index] == "full_attention"
+        head_dim = int(text["global_head_dim"] if full else text["head_dim"])
+        kv_heads = int(
+            text["num_global_key_value_heads"] if full else text["num_key_value_heads"]
+        )
+        kept = clean if full else min(clean, int(text["sliding_window"]) - 1)
+        total += 2 * batch * kept * kv_heads * head_dim * 2
+    return total
+
+
 def counted_call_bytes(
     text: Mapping[str, Any],
     side: str,
@@ -723,7 +776,7 @@ def counted_call_bytes(
     heads = int(text["num_attention_heads"])
     length = clean + canvas
     tokens = batch * length
-    total = 0
+    total = counted_cache_bytes(text, batch, clean, layers)
     widest = 0
     for index in layers:
         full = text["layer_types"][index] == "full_attention"
@@ -731,7 +784,6 @@ def counted_call_bytes(
         kv_heads = int(
             text["num_global_key_value_heads"] if full else text["num_key_value_heads"]
         )
-        total += 2 * tokens * kv_heads * head_dim * 2
         attention = (
             tokens * (2 * heads + 2 * kv_heads) * head_dim * 2
             + batch * heads * length * length * 4

@@ -1,6 +1,6 @@
 """The pure parts of the DiffusionGemma comparison scripts (metrics, the
-criterion and its judgement, the result schema, the inputs and the device
-placement) and their whole pipeline on a tiny random checkpoint on the CPU."""
+judgement, the result schema, the inputs and the device placement) and their
+whole pipeline on a tiny random checkpoint on the CPU."""
 
 import json
 import math
@@ -169,133 +169,70 @@ def test_chunked_softcap_is_bitwise_the_whole_softcap() -> None:
         assert v.bit_equal(found, v.softcap(raw, 30.0))
 
 
-# --- the criterion ------------------------------------------------------------
+# --- the judgement ------------------------------------------------------------
 
 
-def _criterion(canvas: dict[str, float] | None = None) -> dict[str, Any]:
-    return {
-        "schema": v.SCHEMA,
-        "window_active": {
-            "canvas": canvas or {"max_abs_diff": 0.1},
-            "clean": {"argmax_agreement": 0.9},
-        },
-    }
-
-
-def test_criterion_reads_bounds() -> None:
-    criterion = v.Criterion.from_json(
-        _criterion({"max_abs_diff": 0.1, "max_tv_t1.0": 0.01})
-    )
-    assert criterion.bounds["canvas"] == {"max_abs_diff": 0.1, "max_tv_t1.0": 0.01}
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"schema": 0},
-        {"window_active": {"canvas": {"max_abs_diff": 0.1}}},
-        {"window_active": {"canvas": {}, "clean": {"argmax_agreement": 0.9}}},
-        {"window_active": {"canvas": {"speed": 1}, "clean": {"argmax_agreement": 1}}},
-        {
-            "window_active": {
-                "canvas": {"max_abs_diff": None},
-                "clean": {"argmax_agreement": 1},
-            }
-        },
-        {
-            "window_active": {
-                "canvas": {"max_abs_diff": True},
-                "clean": {"argmax_agreement": 1},
-            }
-        },
-        {
-            "window_active": {
-                "canvas": {"max_abs_diff": float("inf")},
-                "clean": {"argmax_agreement": 1},
-            }
-        },
-    ],
-)
-def test_criterion_refuses_malformed_files(change: dict[str, Any]) -> None:
-    with pytest.raises(ValueError):
-        v.Criterion.from_json({**_criterion(), **change})
-
-
-def _passing_metrics() -> dict[str, Any]:
+def _metrics(**changes: Any) -> dict[str, Any]:
     return {
         "shape_equal": True,
         "dtype_equal": True,
         "nonfinite_positions_equal": True,
-        "bit_equal": False,
-        "max_abs_diff": 0.05,
-        "argmax_agreement": 0.95,
+        "bit_equal": True,
+        "max_abs_diff": 0.0,
+        **changes,
     }
 
 
-def test_window_inactive_tensors_are_judged_bitwise() -> None:
-    criterion = v.Criterion.from_json(_criterion())
-    metrics = _passing_metrics()
-    assert v.judge_tensor(metrics, "canvas", False, criterion)["verdict"] == "fail"
-    metrics["bit_equal"] = True
-    assert v.judge_tensor(metrics, "canvas", False, None)["verdict"] == "pass"
+def test_tensors_are_judged_bitwise() -> None:
+    assert v.judge_tensor(_metrics()) == {"verdict": "pass", "reasons": []}
+    failed = v.judge_tensor(_metrics(bit_equal=False, max_abs_diff=2.0**-20))
+    assert failed["verdict"] == "fail"
+    assert failed["reasons"] == ["not bit for bit equal"]
 
 
-def test_window_active_tensors_are_judged_by_the_criterion() -> None:
-    criterion = v.Criterion.from_json(_criterion())
-    metrics = _passing_metrics()
-    assert v.judge_tensor(metrics, "canvas", True, criterion)["verdict"] == "pass"
-    assert v.judge_tensor(metrics, "clean", True, criterion)["verdict"] == "pass"
-    metrics["max_abs_diff"] = 0.2
-    failed = v.judge_tensor(metrics, "canvas", True, criterion)
-    assert failed["verdict"] == "fail" and "max_abs_diff" in failed["reasons"][0]
-    metrics["argmax_agreement"] = 0.5
-    assert v.judge_tensor(metrics, "clean", True, criterion)["verdict"] == "fail"
-
-
-def test_window_active_tensors_have_no_verdict_without_a_criterion() -> None:
-    verdict = v.judge_tensor(_passing_metrics(), "canvas", True, None)
-    assert verdict["verdict"] is None
-
-
-def test_unmeasured_metrics_fail() -> None:
-    criterion = v.Criterion.from_json(_criterion({"max_tv_t0.4": 0.1}))
-    verdict = v.judge_tensor(_passing_metrics(), "canvas", True, criterion)
+@pytest.mark.parametrize("field", v.STRUCTURE)
+def test_structural_differences_fail(field: str) -> None:
+    verdict = v.judge_tensor(_metrics(**{field: False}))
     assert verdict["verdict"] == "fail"
+    assert any(field in reason for reason in verdict["reasons"])
 
 
-@pytest.mark.parametrize(
-    "field", ["shape_equal", "dtype_equal", "nonfinite_positions_equal"]
-)
-def test_structural_differences_fail_in_any_range(field: str) -> None:
-    metrics = {**_passing_metrics(), "bit_equal": True, field: False}
-    criterion = v.Criterion.from_json(_criterion())
-    for active in (False, True):
-        verdict = v.judge_tensor(metrics, "canvas", active, criterion)
-        assert verdict["verdict"] == "fail"
+def test_a_summary_is_judged_bitwise_by_its_hash() -> None:
+    assert v.item_verdict(_metrics(from_summary=True), True)["verdict"] == "pass"
+    failed = v.item_verdict(_metrics(from_summary=True, bit_equal=False), True)
+    assert failed["role"] == "judged" and failed["verdict"] == "fail"
 
 
-def test_generation_is_judged_only_inside_the_window() -> None:
+def test_the_same_computation_is_judged_and_the_rest_observed() -> None:
+    assert v.same_computation("cached", 1) and v.same_computation("cached", 2)
+    assert v.same_computation("uncached", 1)
+    assert not v.same_computation("uncached", 2)
+    observed = v.item_verdict(_metrics(bit_equal=False), False)
+    assert observed["role"] == "observation" and observed["verdict"] is None
+    assert observed["would_be"]["verdict"] == "fail"
+
+
+def test_generation_is_judged_by_tokens_and_calls() -> None:
     tokens = [[5, 6, 7]]
-    judged = v.judge_generation(tokens, [[5, 6, 7]], 4, 4, False)
+    judged = v.judge_generation(tokens, [[5, 6, 7]], 4, 4, True)
     assert judged["verdict"] == "pass" and judged["role"] == "judged"
-    differing = v.judge_generation(tokens, [[5, 9, 7]], 4, 4, False)
+    differing = v.judge_generation(tokens, [[5, 9, 7]], 4, 4, True)
     assert differing["verdict"] == "fail"
     assert differing["first_difference"] == [0, 1]
-    assert v.judge_generation(tokens, tokens, 4, 5, False)["verdict"] == "fail"
-    beyond = v.judge_generation(tokens, [[5, 9, 7]], 4, 4, True)
-    assert beyond["verdict"] is None and beyond["role"] == "observation"
+    assert v.judge_generation(tokens, tokens, 4, 5, True)["verdict"] == "fail"
+    observed = v.judge_generation(tokens, [[5, 9, 7]], 4, 4, False)
+    assert observed["verdict"] is None and observed["role"] == "observation"
+    assert observed["would_be"] == "fail"
 
 
 def test_generation_of_another_width_fails_with_the_shapes() -> None:
-    shorter = v.judge_generation([[5, 6, 7]], [[5, 6]], 4, 4, False)
+    shorter = v.judge_generation([[5, 6, 7]], [[5, 6]], 4, 4, True)
     assert shorter["verdict"] == "fail" and not shorter["tokens_equal"]
     assert shorter["first_difference"] == [0, 2]
     assert shorter["shapes"] == {"reference": [3], "port": [2]}
-    fewer = v.judge_generation([[5, 6], [7, 8]], [[5, 6]], 4, 4, False)
+    fewer = v.judge_generation([[5, 6], [7, 8]], [[5, 6]], 4, 4, True)
     assert fewer["verdict"] == "fail" and fewer["first_difference"] == [1, 0]
     assert fewer["shapes"] == {"reference": [2, 2], "port": [2]}
-    beyond = v.judge_generation([[5, 6, 7]], [[5, 6]], 4, 4, True)
-    assert beyond["verdict"] is None and beyond["first_difference"] == [0, 2]
 
 
 def test_first_differing_index_covers_unequal_lengths() -> None:
@@ -305,53 +242,19 @@ def test_first_differing_index_covers_unequal_lengths() -> None:
     assert v.first_differing_index(["a", "b", "c"], ["a"]) == 1
 
 
-def _criterion_object() -> v.Criterion:
-    return v.Criterion.from_json(_criterion())
-
-
 def test_failed_reconstruction_fails_the_item_and_the_summary() -> None:
-    passing = v.item_verdict(
-        {**_passing_metrics(), "bit_equal": True}, "canvas", False, "cached", None
-    )
+    passing = v.item_verdict(_metrics(), True)
     assert passing["verdict"] == "pass"
-    summary_only = {
-        "shape_equal": True,
-        "dtype_equal": True,
-        "nonfinite_positions_equal": True,
-        "bit_equal": False,
-        "from_summary": True,
-        "argmax_agreement": 1.0,
-    }
-    failed = {**summary_only, "reconstruction_failed": True}
-    for form in v.FORMS:
-        verdict = v.item_verdict(failed, "canvas", True, form, _criterion_object())
+    failed = _metrics(from_summary=True, reconstruction_failed=True)
+    for judged in (True, False):
+        verdict = v.item_verdict(failed, judged)
         assert verdict["verdict"] == "fail" and verdict["role"] == "judged"
         assert any("reconstruct" in reason for reason in verdict["reasons"])
         assert v.summary_of([passing, verdict])["verdict"] == "fail"
-    kept = v.item_verdict(summary_only, "clean", True, "cached", _criterion_object())
-    assert kept["role"] == "observation" and kept["verdict"] is None
-    assert v.summary_of([passing, kept])["verdict"] == "pass"
-
-
-@pytest.mark.parametrize(
-    "field", ["shape_equal", "dtype_equal", "nonfinite_positions_equal"]
-)
-def test_summary_only_structural_mismatches_fail(field: str) -> None:
-    metrics = {
-        "shape_equal": True,
-        "dtype_equal": True,
-        "nonfinite_positions_equal": True,
-        "bit_equal": False,
-        "from_summary": True,
-        field: False,
-    }
-    verdict = v.item_verdict(metrics, "clean", True, "cached", _criterion_object())
-    assert verdict["role"] == "judged" and verdict["verdict"] == "fail"
-    assert any(field in reason for reason in verdict["reasons"])
 
 
 def test_a_missing_empty_row_is_located() -> None:
-    found = v.judge_generation([[1], []], [[1]], 4, 4, False)
+    found = v.judge_generation([[1], []], [[1]], 4, 4, True)
     assert found["first_difference"] == [1, 0] and found["verdict"] == "fail"
 
 
@@ -371,42 +274,28 @@ def test_the_plan_charges_the_softcap_chunk_the_code_uses() -> None:
         "moe_intermediate_size": 2,
         "num_experts": 2,
         "intermediate_size": 2,
+        "sliding_window": 4,
     }
     first = ref.counted_call_bytes(text, "publisher", 1, 3, 2, [], True)
     other = ref.counted_call_bytes(text, "publisher", 1, 3, 2, [], False)
     assert first - other == 14 * 2 * 10 + 2 * 3 * 10 + 12 * v.SOFTCAP_CHUNK * 10
 
 
-def test_the_uncached_form_is_an_observation() -> None:
-    metrics = {**_passing_metrics(), "bit_equal": False}
-    verdict = v.item_verdict(metrics, "canvas", False, "uncached", None)
-    assert verdict["role"] == "observation" and verdict["verdict"] is None
-    assert verdict["would_be"]["verdict"] == "fail"
+def test_the_plan_counts_the_cache_transformers_keeps() -> None:
+    from tests.models.ports import generate_diffusion_gemma_references as ref
 
-
-def test_criterion_template_takes_the_extremes_of_the_cached_form() -> None:
-    def item(kind: str, form: str, active: bool, value: float) -> dict[str, Any]:
-        return {
-            "kind": kind,
-            "form": form,
-            "window_active": active,
-            "metrics": {"max_abs_diff": value, "argmax_agreement": 1 - value},
-        }
-
-    template = v.criterion_template(
-        {
-            "tensors": [
-                item("canvas", "cached", True, 0.1),
-                item("canvas", "cached", True, 0.3),
-                item("canvas", "uncached", True, 0.9),
-                item("canvas", "cached", False, 0.8),
-            ]
-        }
-    )
-    canvas = template["window_active"]["canvas"]
-    assert canvas["max_abs_diff"] == {"observed": 0.3, "bound": None}
-    assert canvas["argmax_agreement"]["observed"] == pytest.approx(0.7)
-    assert template["window_active"]["clean"]["max_abs_diff"]["observed"] is None
+    text = {
+        "layer_types": ["sliding_attention", "full_attention"],
+        "head_dim": 2,
+        "global_head_dim": 3,
+        "num_key_value_heads": 1,
+        "num_global_key_value_heads": 2,
+        "sliding_window": 4,
+    }
+    # Keys and values, bfloat16: 2 x 2 bytes per kept position and channel.
+    assert ref.counted_cache_bytes(text, 1, 2, [0]) == 4 * 2 * 2
+    assert ref.counted_cache_bytes(text, 1, 10, [0]) == 4 * 3 * 2
+    assert ref.counted_cache_bytes(text, 2, 10, [1]) == 4 * 2 * 10 * 2 * 3
 
 
 def test_summary_counts_verdicts() -> None:
@@ -426,95 +315,88 @@ def test_summary_counts_verdicts() -> None:
 # --- the result schema --------------------------------------------------------
 
 
-def _record(kind: str) -> dict[str, Any]:
+def _record() -> dict[str, Any]:
     tensor = {
         "case": "p512",
-        "set": "judged" if kind == "comparison" else "calibration",
         "call": "noise-1.0",
         "output": "noise-1.0.canvas",
         "kind": "canvas",
         "form": "cached",
         "clean_length": 512,
         "window_active": False,
+        "prefix_writes": 1,
         "metrics": {},
         "verdict": "pass",
     }
-    record: dict[str, Any] = {
+    return {
         "schema": v.SCHEMA,
-        "kind": kind,
+        "kind": "comparison",
         "mode": "tiny",
         "code": {},
         "environment": {},
         "reference": {},
         "tensors": [tensor],
+        "summary": {},
+        "generation": [
+            {
+                "case": "sky-0",
+                "seed": 0,
+                "form": "cached",
+                "window_active": False,
+                "prefix_writes": 1,
+                "tokens_equal": True,
+                "nfe": {},
+                "role": "judged",
+                "verdict": "pass",
+            }
+        ],
     }
-    if kind == "comparison":
-        record.update(
-            criterion={},
-            summary={},
-            generation=[
-                {
-                    "case": "sky-0",
-                    "seed": 0,
-                    "form": "cached",
-                    "window_active": False,
-                    "tokens_equal": True,
-                    "nfe": {},
-                    "role": "judged",
-                    "verdict": "pass",
-                }
-            ],
-        )
-    return record
 
 
-@pytest.mark.parametrize("kind", ["calibration", "comparison"])
-def test_well_formed_records_pass_the_schema(kind: str) -> None:
-    v.check_result(_record(kind))
+def test_well_formed_records_pass_the_schema() -> None:
+    v.check_result(_record())
 
 
 def test_schema_refuses_malformed_records() -> None:
-    record = _record("comparison")
+    record = _record()
     del record["generation"]
     with pytest.raises(ValueError, match="generation"):
         v.check_result(record)
-    record = _record("comparison")
+    record = _record()
     record["tensors"][0]["verdict"] = "maybe"
     with pytest.raises(ValueError, match="verdict"):
         v.check_result(record)
-    record = _record("comparison")
+    record = _record()
     record["tensors"][0]["window_active"] = "no"
     with pytest.raises(ValueError):
         v.check_result(record)
-    record = _record("calibration")
-    record["tensors"][0]["set"] = "judged"
-    with pytest.raises(ValueError, match="judged"):
+    record = _record()
+    del record["generation"][0]["prefix_writes"]
+    with pytest.raises(ValueError, match="prefix_writes"):
+        v.check_result(record)
+    record = _record()
+    record["kind"] = "calibration"
+    with pytest.raises(ValueError, match="kind"):
         v.check_result(record)
 
 
 # --- inputs -------------------------------------------------------------------
 
 
-def test_calibration_and_judged_inputs_are_disjoint() -> None:
-    v.check_disjoint()
-    shared = v.LogitsCase("x", "calibration", 10, 5, ("harbour",), "glacier", 900)
-    with pytest.raises(ValueError, match="harbour"):
-        v.check_disjoint((*v.LOGITS_CASES, shared))
+def test_case_names_are_unique() -> None:
+    v.check_names()
+    with pytest.raises(ValueError, match="same name"):
+        v.check_names((*v.LOGITS_CASES, v.LOGITS_CASES[0]))
 
 
-def test_shared_seeds_break_disjointness() -> None:
-    judged_seed = next(case.seed for case in v.LOGITS_CASES if case.set == "judged")
-    shared = v.LogitsCase(
-        "x", "calibration", 10, 5, ("glacier",), "market", judged_seed
-    )
-    with pytest.raises(ValueError, match="seeds"):
-        v.check_disjoint((*v.LOGITS_CASES, shared))
-
-
-def test_the_sets_cover_the_window_boundary() -> None:
-    lengths = {case.length for case in v.LOGITS_CASES if case.set == "judged"}
+def test_the_cases_cover_the_window_boundary_and_beyond() -> None:
+    lengths = {case.length for case in v.LOGITS_CASES}
     assert {1022, 1023, 1024, 1025} <= lengths
-    assert max(length for length in lengths if length is not None) > 1025
+    assert len([length for length in lengths if (length or 0) > 1025]) >= 2
+    assert any(case.length and case.length > 1024 for case in v.GENERATION_CASES)
+    # The tiny lengths fall on both sides of the tiny window of 8 too.
+    tiny = {case.tiny_length for case in v.LOGITS_CASES}
+    assert min(tiny) <= 7 < max(tiny)
 
 
 @pytest.mark.parametrize("case", v.LOGITS_CASES, ids=lambda case: case.name)
@@ -757,39 +639,41 @@ def test_smoke_pipeline_on_the_cpu(tmp_path: Path) -> None:
     )
     assert "smoke: pass" in completed.stdout
     reference = json.loads((output / "reference" / "reference.json").read_text())
-    calibration = json.loads((output / "calibration" / "calibration.json").read_text())
     comparison = json.loads((output / "comparison" / "comparison.json").read_text())
-    v.check_result(calibration)
     v.check_result(comparison)
-    assert reference["mode"] == calibration["mode"] == comparison["mode"] == "tiny"
-    assert {item["set"] for item in calibration["tensors"]} == {"calibration"}
-    assert {item["set"] for item in comparison["tensors"]} == {"judged"}
-    inactive = [
-        item
+    assert reference["mode"] == comparison["mode"] == "tiny"
+    judged = [item for item in comparison["tensors"] if item["role"] == "judged"]
+    assert all(item["metrics"]["bit_equal"] for item in judged)
+    # Judged bitwise beyond the window too, by tensor and by hash, in both
+    # forms; the uncached second canvas is the only observation.
+    for form in v.FORMS:
+        for kept in (True, False):
+            assert any(
+                item["form"] == form
+                and item["window_active"]
+                and ("from_summary" in item["metrics"]) == kept
+                for item in judged
+            )
+    observed = {
+        (item["form"], item["call"])
         for item in comparison["tensors"]
-        if item["role"] == "judged" and not item["window_active"]
-    ]
-    assert inactive and all(item["metrics"]["bit_equal"] for item in inactive)
-    active = [
-        item
-        for item in comparison["tensors"]
-        if item["role"] == "judged" and item["window_active"]
-    ]
-    assert active and all("from_summary" not in item["metrics"] for item in active)
-    judged_runs = [run for run in comparison["generation"] if run["role"] == "judged"]
-    assert judged_runs and all(run["tokens_equal"] for run in judged_runs)
+        if item["role"] == "observation"
+    }
+    assert observed == {("uncached", "second")}
+    runs = comparison["generation"]
+    assert all(run["tokens_equal"] for run in runs if run["role"] == "judged")
+    assert any(run["window_active"] and run["role"] == "judged" for run in runs)
+    assert {
+        (run["form"], run["prefix_writes"]) for run in runs if run["role"] != "judged"
+    } == {("uncached", 2)}
     assert comparison["generator_check"]["randint_equal"]
     assert not list(output.glob("reference/tiny-checkpoint-*"))
     assert set(comparison["memory"]["peak_allocated_bytes"]) == {"first", "second"}
 
     # A saved reference tensor changed after the reference was recorded no
     # longer reconstructs its SHA-256: the comparison fails.
-    case = next(
-        case
-        for case in reference["logits"]
-        if case["set"] == "judged" and case["tensors"] is not None
-    )
-    path = output / "reference" / "tensors" / "judged" / f"{case['name']}.safetensors"
+    case = next(case for case in reference["logits"] if case["tensors"] is not None)
+    path = output / "reference" / "tensors" / f"{case['name']}.safetensors"
     tensors = load_file(path)
     key = sorted(tensors)[0]
     tensors[key] = tensors[key].clone()
@@ -804,8 +688,6 @@ def test_smoke_pipeline_on_the_cpu(tmp_path: Path) -> None:
             "--tiny",
             "--reference",
             str(output / "reference"),
-            "--criterion",
-            str(output / "criterion.json"),
             "--output",
             str(corrupted),
         ],
@@ -825,45 +707,3 @@ def test_smoke_pipeline_on_the_cpu(tmp_path: Path) -> None:
     ]
     assert failed and all(item["verdict"] == "fail" for item in failed)
     assert {item["case"] for item in failed} == {case["name"]}
-
-    # A calibration tensor that does not reconstruct stops the calibration
-    # before the criterion template is written.
-    calibration_case = next(
-        case
-        for case in reference["logits"]
-        if case["set"] == "calibration" and case["tensors"] is not None
-    )
-    path = (
-        output
-        / "reference"
-        / "tensors"
-        / "calibration"
-        / f"{calibration_case['name']}.safetensors"
-    )
-    tensors = load_file(path)
-    key = sorted(tensors)[0]
-    tensors[key] = tensors[key].clone()
-    tensors[key].view(-1)[0] += 1
-    save_file(tensors, path)
-    recalibrated = tmp_path / "recalibrated"
-    completed = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPT),
-            "calibrate",
-            "--tiny",
-            "--reference",
-            str(output / "reference"),
-            "--output",
-            str(recalibrated),
-        ],
-        cwd=v.ROOT,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert completed.returncode != 0
-    assert "reconstruct" in completed.stderr
-    assert not (recalibrated / "criterion-template.json").exists()
-    assert not (recalibrated / "calibration.json").exists()

@@ -6,16 +6,8 @@ Not run by the test suite. It runs in this repository's environment, from
 the repository root, after the reference, on the same visible GPUs::
 
     CUDA_VISIBLE_DEVICES=<two devices> HF_HUB_OFFLINE=1 uv run --locked python \\
-        tests/models/ports/compare_diffusion_gemma.py calibrate \\
-        --reference outputs/diffusion-gemma/reference \\
-        --output outputs/diffusion-gemma/calibration
-
-    # the criterion for window-active outputs is registered and committed here
-
-    CUDA_VISIBLE_DEVICES=<two devices> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_diffusion_gemma.py compare \\
         --reference outputs/diffusion-gemma/reference \\
-        --criterion <the committed criterion file> \\
         --output outputs/diffusion-gemma/comparison
 
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 uv run --locked python \\
@@ -26,42 +18,40 @@ the repository root, after the reference, on the same visible GPUs::
         tests/models/ports/compare_diffusion_gemma.py smoke \\
         --output outputs/diffusion-gemma/smoke
 
-``calibrate`` and ``compare`` load the port through
-``DiffusionLanguageModel.from_pretrained`` (the published format, the pinned
-revision, the local Hub cache) in bfloat16, placed by transformers'
-``device_map`` exactly as the reference placed the publisher's model (the same
-rule, the same layers per device; the translated maps must agree). The
-experts implementation is asked for as the reference asked for it: nothing
-when the reference ran transformers' default (what a user gets), and
-otherwise the same value through ``{"network": ...}``; the implementations the
-port's text layers then run, read from their modules, must be the
-reference's. Before loading they refuse
-to go on unless: ``HF_HUB_OFFLINE=1``; the working tree is clean under the
-code paths and that code is the reference's (``--allow-dirty`` skips both and
-records it); the pinned safetensors files; the reference's library versions,
-GPU models and number of devices; and a new or empty output directory that git
-does not track. ``calibrate`` reads only the calibration set; ``compare`` only
-the judged set, and refuses without ``--criterion``, a file committed and
-unchanged (the criterion is registered from the calibration before the
-judged comparison; ``criterion-template.json`` of the calibration lists the
-metrics and their observed extremes).
+``compare`` loads the port through ``DiffusionLanguageModel.from_pretrained``
+(the published format, the pinned revision, the local Hub cache) in
+bfloat16, placed by transformers' ``device_map`` exactly as the reference
+placed the publisher's model (the same rule, the same layers per device; the
+translated maps must agree). The experts implementation is asked for as the
+reference asked for it: nothing when the reference ran transformers' default
+(what a user gets), and otherwise the same value through ``{"network":
+...}``; the implementations the port's text layers then run, read from their
+modules, must be the reference's. Before loading it refuses to go on unless:
+``HF_HUB_OFFLINE=1``; the working tree is clean under the code paths and that
+code is the reference's (``--allow-dirty`` skips both and records it); the
+pinned safetensors files; the reference's library versions, GPU models and
+number of devices; and a new or empty output directory that git does not
+track.
 
 For each logits case the port computes every call of the reference through
-``model.predict`` in two forms: ``cached`` (a ``DynamicCache``: the first
-call commits the clean prefix, the second call of ``second`` writes the
-first canvas after it, as transformers' calls do) and ``uncached`` (each
-state computed whole). The states are the network's one accepted form: the
-clean prefix at the time 0, causal per token, then the canvas at a positive
-time, attending to every position, with ``self_condition`` as
-``DiffusionGemmaSampler`` passes it (all ``-inf`` where there is no estimate).
-Each output is compared with the reference's (``compare_tensors`` on the
-saved tensor, recomputed to float32 on the output layer's device and checked
-against the recorded SHA-256; ``compare_summaries`` where only the summary
-was kept), and judged (``item_verdict``): window-inactive outputs by bitwise
-equality, window-active ones by the criterion, and a saved tensor that does
-not reconstruct its SHA-256 fails. The cached form is judged; the uncached
-form, whose second-canvas calls have other shapes than the publisher's, is
-reported as an observation.
+``model.predict`` in two forms: ``cached`` (the network's own cache,
+``new_cache()``: the first call commits the clean prefix, the second call of
+``second`` writes the first canvas after it, as transformers' calls do) and
+``uncached`` (each state computed whole, its clean prefix written in one
+encoder call). The states are the network's one accepted form: the clean
+prefix at the time 0, causal per token, then the canvas at a positive time,
+attending to every position, with ``self_condition`` as
+``DiffusionGemmaSampler`` passes it (all ``-inf`` where there is no
+estimate). Each output is compared with the reference's (``compare_tensors``
+on the saved tensor, recomputed to float32 on the output layer's device and
+checked against the recorded SHA-256; ``compare_summaries``, bitwise by the
+SHA-256, where only the summary was kept) and judged by bitwise equality when
+the form makes the publisher's computation (``same_computation``: the cached
+form always; the uncached form when the publisher wrote the clean prefix in
+one encoder call, every call but ``second``), inside the window and beyond
+it; the other outputs are observations. A saved tensor that does not
+reconstruct its SHA-256 fails. The difference metrics are recorded for every
+output.
 
 Memory. The calls are made one at a time: each call's logits are copied to
 the CPU, cut into the compared outputs, and freed on the device before the
@@ -74,27 +64,28 @@ the run.
 For each generation case, ``DiffusionGemmaSampler`` with the checkpoint's
 generation configuration (the end-of-sequence rule disabled for runs of
 several canvases, as in the reference), a ``torch.Generator`` on the first
-device seeded with the run's seed, cached (judged inside the window) and
-uncached (an observation): the tokens against the routine's, the first
-differing position, the number of calls, and the first decoder call whose
-last hidden state differs. Beyond the window, runs are observations. Before
-them, a check that a generator seeded as the global one gives the same
-``randint`` and ``multinomial`` draws on the first device.
+device seeded with the run's seed, cached and uncached: the tokens against
+the routine's, the first differing position, the number of calls, and the
+first decoder call whose last hidden state differs. The cached form is
+judged by token equality and the number of calls, inside the window and
+beyond it; the uncached form, which writes the whole clean prefix in one
+encoder call at every step, is judged for one-canvas runs (the routine also
+writes its prompt in one call) and an observation for runs of several
+canvases. Before them, a check that a generator seeded as the global one
+gives the same ``randint`` and ``multinomial`` draws on the first device.
 
 ``tokenizer`` (CPU, no weights) compares the port's documented tokenizer path
 (the format's ``tokenizer_class`` from the pinned revision) with transformers'
 ``AutoTokenizer`` on the chat prompts of every fixed text, and records whether
 the publisher's processor (the model card's path) can be loaded here.
 
-``smoke`` runs reference, calibrate and compare with ``--tiny`` (the CPU, a
-tiny random checkpoint in the publisher's layout, lengths scaled to its
-window) under ``--output``, with a criterion that every finite
-window-active output meets (``SMOKE_BOUNDS``, for the smoke test only), and
-fails unless the comparison passes.
+``smoke`` runs reference and compare with ``--tiny`` (the CPU, a tiny random
+checkpoint in the publisher's layout, lengths scaled to its window, several
+cases beyond it), each in its own process, under ``--output``, and fails
+unless the comparison passes.
 
-Every command writes only under ``--output``: ``calibration.json`` and
-``criterion-template.json``, or ``comparison.json``, or ``tokenizer.json``.
-The records hold no host name, path or timing.
+Every command writes only under ``--output``: ``comparison.json`` or
+``tokenizer.json``. The records hold no host name, path or timing.
 """
 
 import argparse
@@ -275,7 +266,7 @@ def port_calls(
         return predict_to_cpu(
             model,
             state(full, clean, times, estimates, vocab),
-            DynamicCache() if cached else None,
+            network(model).new_cache() if cached else None,
             clean,
             {
                 f"{name}.canvas": (clean, clean + width),
@@ -304,7 +295,7 @@ def port_calls(
     del found
 
     written, second = canvas["noise-0.1"], canvas["second"]
-    cache = DynamicCache() if cached else None
+    cache = network(model).new_cache() if cached else None
     yield predict_to_cpu(
         model,
         state(torch.cat([prefix, written], dim=1), clean, [v.NOISE_LOW], None, vocab),
@@ -351,15 +342,12 @@ def compare_case(
     case: Mapping[str, Any],
     record: Mapping[str, Any],
     tensors: Path,
-    criterion: v.Criterion | None,
-    judged: bool,
     memory: v.PeakMemory,
 ) -> list[dict[str, Any]]:
     """The items of one logits case, both forms, one call at a time (each
     reference tensor recomputed once for both forms); the metrics are
     computed on the CPU."""
     items = []
-    directory = tensors / case["set"]
     cap = float(record["softcap"])
     vocab = int(record["vocab_size"])
     device = output_device(model)
@@ -370,7 +358,7 @@ def compare_case(
             entry = case["outputs"][key]
             reference = None
             if entry["saved"] is not None:
-                reference = reference_tensor(directory, entry, cap, device)
+                reference = reference_tensor(tensors, entry, cap, device)
             for form in v.FORMS:
                 port = outputs[form][key]
                 if reference is not None:
@@ -379,38 +367,25 @@ def compare_case(
                     metrics = v.compare_summaries(entry["summary"], port)
                     if entry["saved"] is not None:
                         metrics["reconstruction_failed"] = True
-                        if not judged:
-                            raise SystemExit(
-                                f"{case['name']} {key}: the saved reference tensor "
-                                "did not reconstruct its SHA-256; the calibration "
-                                "stops"
-                            )
                 item: dict[str, Any] = {
                     "case": case["name"],
-                    "set": case["set"],
                     "call": entry["call"],
                     "output": key,
                     "kind": entry["kind"],
                     "form": form,
                     "clean_length": entry["clean_length"],
                     "window_active": entry["window_active"],
+                    "prefix_writes": entry["prefix_writes"],
                     "metrics": metrics,
+                    **v.item_verdict(
+                        metrics, v.same_computation(form, entry["prefix_writes"])
+                    ),
                 }
-                if judged:
-                    item.update(
-                        v.item_verdict(
-                            metrics,
-                            entry["kind"],
-                            entry["window_active"],
-                            form,
-                            criterion,
-                        )
-                    )
                 items.append(item)
                 v.print_progress(
                     f"  {case['name']} {form} {key}: bit_equal "
                     f"{metrics.get('bit_equal')} max_abs_diff "
-                    f"{metrics.get('max_abs_diff')} {item.get('verdict', '')}"
+                    f"{metrics.get('max_abs_diff')} {item['verdict']}"
                 )
             del reference
         del outputs
@@ -488,15 +463,18 @@ def compare_generation(
         if out.nfe is None:
             raise SystemExit("the sampler did not count its network calls")
         judged = v.judge_generation(
-            run["tokens"], tokens, run["nfe"], out.nfe, run["window_active"]
+            run["tokens"],
+            tokens,
+            run["nfe"],
+            out.nfe,
+            v.same_computation(form, run["prefix_writes"]),
         )
-        if form != "cached" and judged["verdict"] is not None:
-            judged.update(role="observation", would_be=judged["verdict"], verdict=None)
         item = {
             "case": run["name"],
             "seed": run["seed"],
             "form": form,
             "window_active": run["window_active"],
+            "prefix_writes": run["prefix_writes"],
             "nfe": {"reference": run["nfe"], "port": out.nfe},
             "first_differing_decoder_call": v.first_differing_index(
                 run["decoder_calls"], hashes
@@ -514,29 +492,14 @@ def compare_generation(
 
 
 def port_determinism(
-    model: DiffusionLanguageModel, record: Mapping[str, Any], which: str
+    model: DiffusionLanguageModel, record: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
-    """The cached ``noise-1.0`` call of the set's first case made twice."""
-    case = next(case for case in record["logits"] if case["set"] == which)
+    """The cached ``noise-1.0`` call of the first case made twice."""
+    case = record["logits"][0]
     vocab = int(record["vocab_size"])
     first = next(port_calls(model, case, "cached", vocab))["noise-1.0.canvas"]
     second = next(port_calls(model, case, "cached", vocab))["noise-1.0.canvas"]
     return [{"case": case["name"], "canvas_repeats": v.bit_equal(first, second)}]
-
-
-# The smoke test's criterion for window-active outputs: bounds that any
-# finite output meets, so that the smoke run passes exactly when the
-# window-inactive outputs are bitwise equal, the shapes, dtypes and
-# non-finite entries agree, the saved tensors reconstruct, and the
-# generation within the window matches.
-SMOKE_BOUNDS = {
-    "max_abs_diff": 1e6,
-    "max_relative_diff": 1e6,
-    "mean_abs_diff": 1e6,
-    "fraction_differing": 1.0,
-    "argmax_agreement": 0.0,
-    **{f"max_tv_t{temperature}": 1.0 for temperature in v.TV_TEMPERATURES},
-}
 
 
 # --- the commands -------------------------------------------------------------
@@ -686,46 +649,9 @@ def _common(
     }
 
 
-def calibrate(args: argparse.Namespace) -> Path:
-    """The ``calibrate`` command: the calibration set only."""
-    output, record, code = _prepare(args, "calibrate")
-    cases = [case for case in record["logits"] if case["set"] == "calibration"]
-    items: list[dict[str, Any]] = []
-    with loaded_port(output, record, args.tiny) as (model, placement, memory):
-        for case in cases:
-            v.print_progress(f"calibration {case['name']} (P = {case['clean_length']})")
-            items += compare_case(
-                model, case, record, args.reference / "tensors", None, False, memory
-            )
-        probes = port_determinism(model, record, "calibration")
-        memory.segment()
-    result = {
-        **_common(record, code, placement, memory, "calibration", args.reference),
-        "tensors": items,
-        "determinism": probes,
-    }
-    v.check_result(result)
-    path = output / "calibration.json"
-    v.write_json(path, result)
-    v.write_json(output / "criterion-template.json", v.criterion_template(result))
-    v.print_progress("peak allocated bytes", json.dumps(memory.overall))
-    v.print_progress("wrote", path)
-    return path
-
-
 def compare(args: argparse.Namespace) -> Path:
-    """The ``compare`` command: the judged set, under the criterion."""
-    if args.criterion is None:
-        raise SystemExit("compare needs --criterion, registered before it runs")
-    criterion_sha = (
-        v.file_sha256(args.criterion)
-        if args.tiny
-        else v.check_committed(args.criterion)
-    )
-    criterion_value = json.loads(args.criterion.read_text())
-    criterion = v.Criterion.from_json(criterion_value)
+    """The ``compare`` command."""
     output, record, code = _prepare(args, "compare")
-    cases = [case for case in record["logits"] if case["set"] == "judged"]
     items: list[dict[str, Any]] = []
     generation: list[dict[str, Any]] = []
     with loaded_port(output, record, args.tiny) as (model, placement, memory):
@@ -733,29 +659,18 @@ def compare(args: argparse.Namespace) -> Path:
             input_device(model), placement["devices"][0], int(record["vocab_size"])
         )
         v.print_progress(f"generator check {draws}")
-        for case in cases:
-            v.print_progress(f"judged {case['name']} (P = {case['clean_length']})")
+        for case in record["logits"]:
+            v.print_progress(f"logits {case['name']} (P = {case['clean_length']})")
             items += compare_case(
-                model,
-                case,
-                record,
-                args.reference / "tensors",
-                criterion,
-                True,
-                memory,
+                model, case, record, args.reference / "tensors", memory
             )
         for run in record["generation"]:
             v.print_progress(f"generation {run['name']} (P = {len(run['prompt'])})")
             generation += compare_generation(model, run, record, memory)
-        probes = port_determinism(model, record, "judged")
+        probes = port_determinism(model, record)
         memory.segment()
     result = {
         **_common(record, code, placement, memory, "comparison", args.reference),
-        "criterion": {
-            "file": args.criterion.name,
-            "sha256": criterion_sha,
-            "value": criterion_value,
-        },
         "generator_check": draws,
         "sampler_defaults_match_checkpoint": defaults_match(record),
         "determinism": probes,
@@ -806,7 +721,7 @@ def tokenizer_check(args: argparse.Namespace) -> Path:
         **{f"question:{key}": text for key, text in v.QUESTIONS.items()},
         **{f"passage:{key}": text for key, text in v.PASSAGES.items()},
         "judged passages and the question": " ".join(
-            v.PASSAGES[key] for key in v.JUDGED_PASSAGES
+            v.PASSAGES[key] for key in v.LONG_PASSAGES
         )
         + v.LONG_QUESTION,
     }
@@ -885,28 +800,6 @@ def smoke(args: argparse.Namespace) -> Path:
         ROOT / "tests" / "models" / "ports" / "generate_diffusion_gemma_references.py",
         ["reference", "--tiny", "--output", str(reference)],
     )
-    calibration = output / "calibration"
-    _stage(
-        Path(__file__),
-        [
-            "calibrate",
-            "--tiny",
-            "--reference",
-            str(reference),
-            "--output",
-            str(calibration),
-        ],
-    )
-    template = json.loads((calibration / "criterion-template.json").read_text())
-    criterion = {
-        "schema": v.SCHEMA,
-        "window_active": {
-            kind: {metric: SMOKE_BOUNDS[metric] for metric in metrics}
-            for kind, metrics in template["window_active"].items()
-        },
-    }
-    criterion_path = output / "criterion.json"
-    v.write_json(criterion_path, criterion)
     comparison = output / "comparison"
     _stage(
         Path(__file__),
@@ -915,8 +808,6 @@ def smoke(args: argparse.Namespace) -> Path:
             "--tiny",
             "--reference",
             str(reference),
-            "--criterion",
-            str(criterion_path),
             "--output",
             str(comparison),
         ],
@@ -932,15 +823,12 @@ def smoke(args: argparse.Namespace) -> Path:
 def parser() -> argparse.ArgumentParser:
     main_parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = main_parser.add_subparsers(dest="command", required=True)
-    for name, run in (("calibrate", calibrate), ("compare", compare)):
-        command = commands.add_parser(name)
-        command.add_argument("--reference", type=Path, required=True)
-        command.add_argument("--output", type=Path, required=True)
-        command.add_argument("--tiny", action="store_true")
-        command.add_argument("--allow-dirty", action="store_true")
-        if name == "compare":
-            command.add_argument("--criterion", type=Path)
-        command.set_defaults(run=run)
+    command = commands.add_parser("compare")
+    command.add_argument("--reference", type=Path, required=True)
+    command.add_argument("--output", type=Path, required=True)
+    command.add_argument("--tiny", action="store_true")
+    command.add_argument("--allow-dirty", action="store_true")
+    command.set_defaults(run=compare)
     tokenizer = commands.add_parser("tokenizer")
     tokenizer.add_argument("--output", type=Path, required=True)
     tokenizer.add_argument("--allow-dirty", action="store_true")
