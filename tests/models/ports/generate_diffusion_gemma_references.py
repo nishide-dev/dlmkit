@@ -1,0 +1,707 @@
+"""Record what transformers' ``DiffusionGemmaForBlockDiffusion`` (the
+publisher's model, in transformers itself) computes on the fixed inputs of
+``diffusion_gemma_validation.py``, for the comparison with DLMKit's port
+(``compare_diffusion_gemma.py``).
+
+Not run by the test suite. It runs in this repository's environment (the
+publisher's code is transformers' own), from the repository root, on the
+visible GPUs (two 48 GiB devices for the published weights: one process
+cannot hold both models, so this side runs first and saves what the port's
+side needs)::
+
+    CUDA_VISIBLE_DEVICES=<two devices> HF_HUB_OFFLINE=1 uv run --locked python \\
+        tests/models/ports/generate_diffusion_gemma_references.py reference \\
+        --output outputs/diffusion-gemma/reference
+
+    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 uv run --locked python \\
+        tests/models/ports/generate_diffusion_gemma_references.py plan
+
+``reference`` loads the model at the pinned revision from the local Hub cache
+in bfloat16, placed over the visible devices by transformers' ``device_map``
+(``diffusion_gemma_validation.device_map``: the embeddings, the output layer
+and the vision tower with the first ``--first-device-layers`` layers of the
+encoder and the decoder on the first device, the other layers and the final
+norms on the others), with SDPA attention and transformers' default experts
+implementation (``--experts`` sets another on both sides). It refuses to run
+without ``HF_HUB_OFFLINE=1``, with safetensors files other than the pinned
+ones, on a working tree that differs from its commit under the code paths
+(``--allow-dirty`` runs anyway and records it), or into an output directory
+that is not new or empty, or that git tracks.
+
+For each logits case of both sets (calibration and judged) it makes these
+calls, each on a new cache, as transformers' generation calls the model (the
+encoder writes the clean prefix into a ``DynamicCache`` built from the
+configuration, whose sliding layers keep the last ``sliding_window - 1``
+keys, and the decoder reads it for the canvas):
+
+- ``noise-1.0``, ``noise-0.5``: a canvas of the answer's tokens with that
+  fraction replaced by uniform ids, without a self-conditioning estimate;
+- ``estimate``: a batch of two rows on the same prefix, the ``noise-0.5``
+  canvas with a synthetic estimate (``diffusion_gemma_validation.estimate``)
+  and the ``noise-1.0`` canvas without one (per-row mask);
+- ``second-first`` then ``second``: a canvas (``noise-0.1``) after the prefix,
+  then that canvas written by the encoder after the cached prefix and a new
+  canvas (``noise-1.0``) read after it.
+
+Each call's outputs are the canvas logits (the model's own) and the clean
+positions' logits (the encoder's last hidden state through the same output
+layer and soft cap; transformers' model has no output there). Every output
+is summarised in the record (``summarise``: SHA-256, argmax, non-finite
+entries, values at fixed coordinates); the window-active canvas outputs
+of every call, and the clean outputs of ``noise-1.0`` and ``second``, are
+also saved, as the output layer's bfloat16 result before the soft cap, from which
+the float32 logits are recomputed bit for bit (checked against the SHA-256)
+on the port's side (``tensors/<set>/<case>.safetensors``). If the soft cap
+does not reproduce the model's logits from it, the float32 logits are saved
+instead.
+
+For each generation case, ``generate`` with the checkpoint's generation
+configuration (one canvas), or with the end-of-sequence rule disabled for
+runs of several canvases, from ``torch.manual_seed(seed)``: the tokens
+(padded to the full width), the number of decoder calls and the SHA-256 of
+each decoder call's last hidden state.
+
+A determinism probe repeats the ``noise-1.0`` call of the first judged case
+inside the window and the first beyond it, and compares the SHA-256.
+Nothing makes the GPU kernels deterministic (no deterministic algorithms are
+requested); the probe shows only repeatability within the process.
+
+``--tiny`` runs the whole command on the CPU on a tiny random checkpoint in
+the publisher's layout (written by transformers' own class into a temporary
+directory under the output, with a generation configuration of 4 steps, and
+removed at the end), with the prompt lengths scaled to its window of 8; it
+does not check the tree. ``plan`` prints the device maps of both models and
+the bytes of their weights per device (counted from the configuration on the
+meta device; nothing is loaded).
+
+Everything goes to ``--output``: ``reference.json`` and ``tensors/``. The
+record holds the library versions, the device kinds and the placement, and no
+host name, path or timing.
+"""
+
+import argparse
+import contextlib
+import json
+import shutil
+import sys
+import tempfile
+from collections.abc import Callable, Generator, Sequence
+from pathlib import Path
+from typing import Any
+
+import torch
+from safetensors.torch import save_file
+from torch import Tensor, nn
+from transformers import DynamicCache
+from transformers.models.diffusion_gemma import (
+    DiffusionGemmaConfig as TransformersDiffusionGemmaConfig,
+)
+from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tests.models.ports import diffusion_gemma_validation as v  # noqa: E402
+
+DTYPE = torch.bfloat16
+FIRST_DEVICE_LAYERS = 15
+TINY_STEPS = 4
+TINY_SEED = 3
+
+
+# --- the tiny checkpoint ------------------------------------------------------
+
+
+def write_tiny(directory: Path) -> None:
+    """The tiny random checkpoint of the port's tests in the publisher's
+    layout (transformers' own class, with a vision tower), and a generation
+    configuration of ``TINY_STEPS`` steps with the end-of-sequence ids
+    within its vocabulary."""
+    from transformers.models.diffusion_gemma.generation_diffusion_gemma import (
+        DiffusionGemmaGenerationConfig,
+        EntropyBoundSamplerConfig,
+    )
+
+    from tests.models.ports.test_diffusion_gemma import C
+    from tests.models.ports.test_diffusion_gemma_published import write_published
+
+    write_published(directory, seed=TINY_SEED)
+    DiffusionGemmaGenerationConfig(
+        max_denoising_steps=TINY_STEPS,
+        max_new_tokens=C,
+        t_min=0.4,
+        t_max=0.8,
+        sampler_config=EntropyBoundSamplerConfig(entropy_bound=0.1),
+        stability_threshold=1,
+        confidence_threshold=0.005,
+        eos_token_id=[1, 50],
+        pad_token_id=0,
+    ).save_pretrained(directory)
+
+
+@contextlib.contextmanager
+def source(output: Path, tiny: bool) -> Generator[tuple[str, str | None], None, None]:
+    """The checkpoint to read: the pinned repository, or a tiny checkpoint
+    written into a temporary directory under ``output`` (removed after)."""
+    if not tiny:
+        yield v.REPOSITORY, v.REVISION
+        return
+    directory = Path(tempfile.mkdtemp(prefix="tiny-checkpoint-", dir=output))
+    try:
+        write_tiny(directory)
+        yield str(directory), None
+    finally:
+        shutil.rmtree(directory)
+
+
+def checkpoint_file(name: str, revision: str | None, filename: str) -> Path:
+    """A file of the checkpoint: from the local Hub cache, or the directory."""
+    if revision is None:
+        return Path(name) / filename
+    from huggingface_hub import hf_hub_download
+
+    return Path(
+        hf_hub_download(name, filename, revision=revision, local_files_only=True)
+    )
+
+
+def devices(tiny: bool) -> list[Any]:
+    """The visible GPUs in order, or the CPU for the tiny run (as two devices,
+    so that the placement is exercised).
+
+    Raises:
+        SystemExit: Without a GPU for a run on the published weights.
+    """
+    if tiny:
+        return ["cpu", "cpu"]
+    if not torch.cuda.is_available():
+        raise SystemExit("this command needs the GPUs (set CUDA_VISIBLE_DEVICES)")
+    return list(range(torch.cuda.device_count()))
+
+
+def canvas_length(model: DiffusionGemmaForBlockDiffusion) -> int:
+    length = model.config.canvas_length
+    if length is None:
+        raise SystemExit("the checkpoint's configuration sets no canvas length")
+    return int(length)
+
+
+def implementation(config: Any) -> dict[str, Any]:
+    return {
+        "attention": getattr(config, "_attn_implementation", None),
+        "experts": getattr(config, "_experts_implementation", None),
+    }
+
+
+def load_publisher(
+    name: str,
+    revision: str | None,
+    placed: Sequence[Any],
+    first_layers: int,
+    experts: str | None,
+) -> tuple[DiffusionGemmaForBlockDiffusion, dict[str, Any]]:
+    """transformers' model in bfloat16 over ``placed``, and its placement."""
+    # A local directory (the tiny run) has no revision; transformers ignores it.
+    pinned = revision or "main"
+    config = TransformersDiffusionGemmaConfig.from_pretrained(name, revision=pinned)
+    with torch.device("meta"):
+        skeleton = DiffusionGemmaForBlockDiffusion(config)
+        skeleton.tie_weights()
+    placement = v.device_map(skeleton, placed, first_layers)
+    missing = v.uncovered(v.tensor_names(skeleton), placement)
+    if missing:
+        raise SystemExit(f"the device map leaves out {missing[:5]}")
+    model = DiffusionGemmaForBlockDiffusion.from_pretrained(
+        name,
+        revision=pinned,
+        dtype=DTYPE,
+        device_map=placement,
+        attn_implementation="sdpa",
+    )
+    if experts is not None:
+        model.set_experts_implementation(experts)
+    return model.eval(), placement
+
+
+def loaded_map(model: nn.Module, placement: dict[str, Any]) -> dict[str, str]:
+    """The placement transformers applied (``hf_device_map``), or the planned
+    one when it set none (every module on the CPU: nothing to dispatch)."""
+    applied = getattr(model, "hf_device_map", placement)
+    return {name: str(device) for name, device in applied.items()}
+
+
+# --- the calls ----------------------------------------------------------------
+
+
+class Output:
+    """An output of a call: the output layer's bfloat16 result before the
+    soft cap, and the float32 logits."""
+
+    def __init__(self, raw: Tensor, logits: Tensor) -> None:
+        self.raw = raw
+        self.logits = logits
+
+
+@contextlib.contextmanager
+def captured(module: nn.Module) -> Generator[list[Tensor], None, None]:
+    """The outputs of ``module`` while the context is open."""
+    outputs: list[Tensor] = []
+    handle = module.register_forward_hook(lambda _m, _i, out: outputs.append(out))
+    try:
+        yield outputs
+    finally:
+        handle.remove()
+
+
+def publisher_call(
+    model: DiffusionGemmaForBlockDiffusion,
+    cache: DynamicCache,
+    clean: Tensor,
+    canvas: Tensor,
+    estimate: Tensor | None = None,
+    has_estimate: Tensor | None = None,
+) -> tuple[Output, Output]:
+    """transformers' call that writes ``clean`` after the cached positions
+    and reads them for ``canvas``: the canvas's output and the clean
+    positions' (the encoder's last hidden state through the output layer
+    and the soft cap)."""
+    past = cache.get_seq_length()
+    end = past + clean.shape[1]
+    device = clean.device
+    cap = float(model.final_logit_softcapping)
+    with torch.no_grad(), captured(model.lm_head) as raw:
+        out = model(
+            input_ids=clean,
+            cache=cache,
+            position_ids=torch.arange(past, end, device=device)[None],
+            decoder_input_ids=canvas,
+            decoder_position_ids=torch.arange(
+                end, end + canvas.shape[1], device=device
+            )[None],
+            self_conditioning_logits=estimate,
+            self_conditioning_mask=has_estimate,
+        )
+        (canvas_raw,) = raw
+        hidden = out.encoder_last_hidden_state
+        assert hidden is not None
+        clean_raw = model.lm_head(hidden)
+    return Output(canvas_raw, out.logits), Output(clean_raw, v.softcap(clean_raw, cap))
+
+
+def _ids(rows: Sequence[Sequence[int]], device: Any) -> Tensor:
+    return torch.tensor(rows, dtype=torch.long, device=device)
+
+
+def case_inputs(
+    case: v.LogitsCase, tokenizer: v.Tokenizer, vocab: int, canvas: int, tiny: bool
+) -> dict[str, Any]:
+    """The ids of a logits case: the prefix, the canvases of the calls, and
+    the estimate's seed."""
+    prefix = v.prompt_ids(
+        tokenizer, case.passages, v.case_length(case, tiny), question=case.question
+    )
+    generator = torch.Generator().manual_seed(case.seed)
+
+    def noisy(noise: float) -> list[int]:
+        return v.canvas_ids(tokenizer, case.answer, canvas, vocab, noise, generator)
+
+    return {
+        "prefix": prefix,
+        "canvas": {
+            "noise-1.0": noisy(v.NOISE_HIGH),
+            "noise-0.5": noisy(v.NOISE_MID),
+            "noise-0.1": noisy(v.NOISE_LOW),
+            "second": noisy(v.NOISE_HIGH),
+        },
+        "estimate_seed": case.seed * 1000 + 7,
+    }
+
+
+class Saver:
+    """The tensors of one case, written to one safetensors file."""
+
+    def __init__(self, directory: Path, name: str) -> None:
+        self.path = directory / f"{name}.safetensors"
+        self.tensors: dict[str, Tensor] = {}
+
+    def add(self, key: str, output: Output, cap: float) -> dict[str, Any]:
+        reconstructs = v.bit_equal(v.softcap(output.raw, cap), output.logits)
+        stored = output.raw if reconstructs else output.logits
+        name = f"{key}.raw" if reconstructs else f"{key}.logits"
+        self.tensors[name] = stored.detach().cpu().contiguous()
+        return {
+            "file": self.path.name,
+            "key": name,
+            "softcap_reconstructs": reconstructs,
+        }
+
+    def write(self) -> dict[str, Any] | None:
+        if not self.tensors:
+            return None
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        save_file(self.tensors, str(self.path))
+        return {"sha256": v.file_sha256(self.path), "size": self.path.stat().st_size}
+
+
+def run_case(
+    model: DiffusionGemmaForBlockDiffusion,
+    case: v.LogitsCase,
+    inputs: dict[str, Any],
+    window: int,
+    tensors: Path,
+) -> dict[str, Any]:
+    """The calls of one logits case and the record of their outputs."""
+    device = model.model.decoder.embed_tokens.weight.device
+    cap = float(model.final_logit_softcapping)
+    text = model.config.get_text_config(decoder=True)
+    prefix = _ids([inputs["prefix"]], device)
+    clean = prefix.shape[1]
+    canvas = inputs["canvas"]
+    saver = Saver(tensors / case.set, case.name)
+    outputs: dict[str, Any] = {}
+
+    def record(call: str, kind: str, output: Output, length: int, save: bool) -> None:
+        active = v.window_active(length, window)
+        entry = {
+            "call": call,
+            "kind": kind,
+            "clean_length": length,
+            "window_active": active,
+            "summary": v.summarise(output.logits),
+            "saved": saver.add(f"{call}.{kind}", output, cap)
+            if save and active
+            else None,
+        }
+        outputs[f"{call}.{kind}"] = entry
+
+    def fresh() -> DynamicCache:
+        return DynamicCache(config=text)
+
+    noise_high = _ids([canvas["noise-1.0"]], device)
+    noise_mid = _ids([canvas["noise-0.5"]], device)
+    for call, ids in (("noise-1.0", noise_high), ("noise-0.5", noise_mid)):
+        out, clean_out = publisher_call(model, fresh(), prefix, ids)
+        record(call, "canvas", out, clean, True)
+        record(call, "clean", clean_out, clean, call == "noise-1.0")
+
+    vocab = text.vocab_size
+    width = noise_high.shape[1]
+    estimate = v.estimate(inputs["estimate_seed"], width, vocab).to(device)
+    estimates = torch.stack([estimate, torch.zeros_like(estimate)])
+    out, clean_out = publisher_call(
+        model,
+        fresh(),
+        prefix.expand(2, -1),
+        torch.cat([noise_mid, noise_high]),
+        estimates,
+        torch.tensor([True, False], device=device),
+    )
+    record("estimate", "canvas", out, clean, True)
+    record("estimate", "clean", clean_out, clean, False)
+
+    cache = fresh()
+    written = _ids([canvas["noise-0.1"]], device)
+    out, _ = publisher_call(model, cache, prefix, written)
+    record("second-first", "canvas", out, clean, True)
+    out, clean_out = publisher_call(
+        model, cache, written, _ids([canvas["second"]], device)
+    )
+    record("second", "canvas", out, clean + width, True)
+    record("second", "clean", clean_out, clean + width, True)
+
+    return {
+        "name": case.name,
+        "set": case.set,
+        "clean_length": clean,
+        "inputs": {**inputs, "estimate_sha256": v.sha256(estimate)},
+        "outputs": outputs,
+        "tensors": saver.write(),
+    }
+
+
+@contextlib.contextmanager
+def decoder_calls(decoder: nn.Module) -> Generator[list[str], None, None]:
+    """The SHA-256 of the last hidden state of each decoder call."""
+    hashes: list[str] = []
+
+    def hook(_module: nn.Module, _inputs: object, output: Any) -> None:
+        hashes.append(v.sha256(output.last_hidden_state))
+
+    handle = decoder.register_forward_hook(hook)
+    try:
+        yield hashes
+    finally:
+        handle.remove()
+
+
+def generation_prompt(
+    case: v.GenerationCase, tokenizer: v.Tokenizer, tiny: bool
+) -> list[int]:
+    return v.prompt_ids(
+        tokenizer,
+        case.passages,
+        v.case_length(case, tiny),
+        question=case.question,
+        suffix=v.LONG_QUESTION if case.question is None else "",
+    )
+
+
+def run_generation(
+    model: DiffusionGemmaForBlockDiffusion,
+    case: v.GenerationCase,
+    prompt: list[int],
+    window: int,
+) -> dict[str, Any]:
+    """The publisher's ``generate`` on one generation case."""
+    device = model.model.decoder.embed_tokens.weight.device
+    canvas = canvas_length(model)
+    pad = model.generation_config.pad_token_id
+    options: dict[str, Any] = {}
+    if case.canvases > 1:
+        options = {
+            "max_new_tokens": case.canvases * canvas,
+            "eos_token_id": v.NO_EOS,
+            "pad_token_id": None,
+        }
+    ids = _ids([prompt] * case.batch, device)
+    torch.manual_seed(case.seed)
+    with torch.no_grad(), decoder_calls(model.model.decoder) as hashes:
+        out = model.generate(ids, **options)
+    sequences = out.sequences
+    width = len(prompt) + case.canvases * canvas
+    padded = torch.full((case.batch, width), 0 if pad is None else int(pad))
+    padded[:, : sequences.shape[1]] = sequences.cpu()
+    return {
+        "name": case.name,
+        "set": case.set,
+        "seed": case.seed,
+        "batch": case.batch,
+        "canvases": case.canvases,
+        "prompt": prompt,
+        "options": options,
+        "window_active": v.generation_window_active(
+            len(prompt), case.canvases, canvas, window
+        ),
+        "tokens": padded.tolist(),
+        "generated_width": int(sequences.shape[1]),
+        "nfe": len(hashes),
+        "decoder_calls": hashes,
+        "tokens_per_forward": [float(x) for x in out.tokens_per_forward.tolist()],
+    }
+
+
+def determinism(
+    model: DiffusionGemmaForBlockDiffusion,
+    cases: Sequence[dict[str, Any]],
+    window: int,
+) -> list[dict[str, Any]]:
+    """The ``noise-1.0`` call of the first judged case inside the window and
+    the first beyond it, made again and compared by the SHA-256."""
+    device = model.model.decoder.embed_tokens.weight.device
+    text = model.config.get_text_config(decoder=True)
+    picked: list[dict[str, Any]] = []
+    for active in (False, True):
+        for case in cases:
+            if (
+                case["set"] == "judged"
+                and v.window_active(case["clean_length"], window) == active
+            ):
+                picked.append(case)
+                break
+    probes = []
+    for case in picked:
+        prefix = _ids([case["inputs"]["prefix"]], device)
+        canvas = _ids([case["inputs"]["canvas"]["noise-1.0"]], device)
+        out, clean_out = publisher_call(
+            model, DynamicCache(config=text), prefix, canvas
+        )
+        recorded = case["outputs"]
+        probes.append(
+            {
+                "case": case["name"],
+                "canvas_repeats": v.sha256(out.logits)
+                == recorded["noise-1.0.canvas"]["summary"]["sha256"],
+                "clean_repeats": v.sha256(clean_out.logits)
+                == recorded["noise-1.0.clean"]["summary"]["sha256"],
+            }
+        )
+    return probes
+
+
+def tokenizer_for(
+    name: str, revision: str | None, tiny: bool, vocab: int
+) -> v.Tokenizer:
+    if tiny:
+        return v.TinyTokenizer(vocab)
+    from transformers import AutoTokenizer
+
+    return v.HubTokenizer(AutoTokenizer.from_pretrained(name, revision=revision))
+
+
+def reference(args: argparse.Namespace) -> Path:
+    """The ``reference`` command; returns the record's path."""
+    output = v.check_output(args.output)
+    if args.tiny:
+        code = {**v.code_state(), "allow_dirty": True}
+        torch.set_num_threads(1)
+    else:
+        v.check_offline()
+        code = v.check_clean(args.allow_dirty)
+    v.set_torch_settings()
+    placed = devices(args.tiny)
+    experts = "eager" if args.tiny and args.experts is None else args.experts
+    with source(output, args.tiny) as (name, revision):
+        weights = (
+            v.check_weights(lambda f: checkpoint_file(name, revision, f))
+            if not args.tiny
+            else {
+                "model.safetensors": {
+                    "sha256": v.file_sha256(Path(name) / "model.safetensors")
+                }
+            }
+        )
+        generation_config = json.loads(
+            checkpoint_file(name, revision, "generation_config.json").read_text()
+        )
+        v.print_progress("loading the publisher's model")
+        model, placement = load_publisher(
+            name, revision, placed, args.first_device_layers, experts
+        )
+        text = model.config.get_text_config(decoder=True)
+        window = int(text.sliding_window)
+        canvas = canvas_length(model)
+        vocab = int(text.vocab_size)
+        tokenizer = tokenizer_for(name, revision, args.tiny, vocab)
+        head, tail = v.template_parts(tokenizer)
+        input_device = model.model.decoder.embed_tokens.weight.device
+        logits_device = model.lm_head.weight.device
+        if input_device != logits_device:
+            raise SystemExit(
+                "the output layer is not on the input's device: the routine's "
+                "draws would come from two generators"
+            )
+        v.check_disjoint()
+        cases = []
+        for case in v.LOGITS_CASES:
+            inputs = case_inputs(case, tokenizer, vocab, canvas, args.tiny)
+            v.print_progress(
+                f"logits {case.set} {case.name} (P = {len(inputs['prefix'])})"
+            )
+            cases.append(run_case(model, case, inputs, window, output / "tensors"))
+        runs = []
+        for gen in v.GENERATION_CASES:
+            prompt = generation_prompt(gen, tokenizer, args.tiny)
+            v.print_progress(f"generation {gen.name} (P = {len(prompt)})")
+            runs.append(run_generation(model, gen, prompt, window))
+            v.print_progress(f"  nfe {runs[-1]['nfe']}")
+        probes = determinism(model, cases, window)
+        v.print_progress(f"determinism {probes}")
+        record = {
+            "schema": v.SCHEMA,
+            "kind": "reference",
+            "mode": "tiny" if args.tiny else "published",
+            "repository": v.REPOSITORY if not args.tiny else None,
+            "revision": revision,
+            "weights": weights,
+            "code": code,
+            "environment": v.environment(placed),
+            "torch_settings": v.torch_settings(),
+            "dtype": str(DTYPE).removeprefix("torch."),
+            "publisher_class": type(model).__name__,
+            "implementation": implementation(
+                model.config.get_text_config(decoder=True)
+            ),
+            "placement": {
+                "first_device_layers": args.first_device_layers,
+                "devices": [str(d) for d in placed],
+                "device_map": loaded_map(model, placement),
+                "dispatched": hasattr(model, "hf_device_map"),
+                "planned": {k: str(d) for k, d in placement.items()},
+                "draw_device": str(input_device),
+            },
+            "window": window,
+            "canvas_length": canvas,
+            "vocab_size": vocab,
+            "softcap": float(model.final_logit_softcapping),
+            "generation_config": generation_config,
+            "chat": {"head": head, "tail": tail},
+            "logits": cases,
+            "generation": runs,
+            "determinism": probes,
+            "not_deterministic": (
+                "no deterministic algorithms are requested; the GPU kernels may "
+                "differ between processes, and the probe shows repeatability "
+                "within this process only"
+            ),
+        }
+    path = output / "reference.json"
+    v.write_json(path, record)
+    v.print_progress("wrote", path)
+    return path
+
+
+def plan(args: argparse.Namespace) -> None:
+    """The ``plan`` command: the device maps and the weights' bytes per
+    device of both models, from the configuration on the meta device."""
+    from dlmkit.models import DiffusionLanguageModel, diffusion_gemma_config
+    from dlmkit.models.diffusion_gemma.published import (
+        diffusion_gemma_config_from_published,
+    )
+
+    v.check_offline()
+    raw = json.loads(
+        checkpoint_file(v.REPOSITORY, v.REVISION, "config.json").read_text()
+    )
+    placed = list(range(args.devices))
+    with torch.device("meta"):
+        publisher = DiffusionGemmaForBlockDiffusion(
+            TransformersDiffusionGemmaConfig.from_dict(raw)
+        )
+        publisher.tie_weights()
+        port = DiffusionLanguageModel(
+            diffusion_gemma_config(network=diffusion_gemma_config_from_published(raw))
+        )
+        port.tie_weights()
+    result: dict[str, Any] = {}
+    for label, model in (("publisher", publisher), ("port", port)):
+        placement = v.device_map(model, placed, args.first_device_layers)
+        result[label] = {
+            "uncovered": v.uncovered(v.tensor_names(model), placement),
+            "gib_per_device": {
+                device: round(size / 2**30, 3)
+                for device, size in v.bytes_per_device(model, placement, 2).items()
+            },
+            "device_map": {k: str(d) for k, d in placement.items()},
+        }
+    result["differences"] = v.placement_differences(
+        result["port"]["device_map"], result["publisher"]["device_map"]
+    )
+    print(json.dumps(result, indent=1), flush=True)
+
+
+def parser() -> argparse.ArgumentParser:
+    main = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = main.add_subparsers(dest="command", required=True)
+    ref = commands.add_parser("reference", help="record the publisher's outputs")
+    ref.add_argument("--output", type=Path, required=True)
+    ref.add_argument("--tiny", action="store_true")
+    ref.add_argument("--allow-dirty", action="store_true")
+    ref.add_argument("--first-device-layers", type=int, default=FIRST_DEVICE_LAYERS)
+    ref.add_argument("--experts", default=None)
+    ref.set_defaults(run=reference)
+    layout = commands.add_parser("plan", help="print the device maps")
+    layout.add_argument("--devices", type=int, default=2)
+    layout.add_argument("--first-device-layers", type=int, default=FIRST_DEVICE_LAYERS)
+    layout.set_defaults(run=plan)
+    return main
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parser().parse_args(argv)
+    run: Callable[[argparse.Namespace], object] = args.run
+    run(args)
+
+
+if __name__ == "__main__":
+    main()
