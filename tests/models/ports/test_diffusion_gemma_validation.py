@@ -660,6 +660,23 @@ def test_records_name_devices_by_position() -> None:
     assert v.device_labels(5)[-1] == "device-5"
 
 
+def test_peak_memory_initialises_cuda_before_resetting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(torch.cuda, "init", lambda: calls.append("init"))
+    monkeypatch.setattr(
+        torch.cuda, "reset_peak_memory_stats", lambda device: calls.append("reset")
+    )
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda device: 7)
+    memory = v.PeakMemory([0, 1])
+    assert calls == ["init", "reset", "reset"]
+    assert memory.segment() == {"first": 7, "second": 7}
+    calls.clear()
+    v.PeakMemory(["cpu", "cpu"])
+    assert calls == []
+
+
 def test_outputs_must_be_new_or_empty(tmp_path: Path) -> None:
     assert v.check_output(tmp_path / "new") == (tmp_path / "new").resolve()
     (tmp_path / "used").mkdir()

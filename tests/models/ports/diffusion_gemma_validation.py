@@ -677,6 +677,10 @@ class PeakMemory:
             label: None if str(device) == "cpu" else 0
             for label, device in zip(self.labels, self.devices, strict=True)
         }
+        if any(str(device) != "cpu" for device in self.devices):
+            # Resetting the statistics needs CUDA initialised; it is not
+            # before the model is loaded.
+            torch.cuda.init()
         self.reset()
 
     def reset(self) -> None:
