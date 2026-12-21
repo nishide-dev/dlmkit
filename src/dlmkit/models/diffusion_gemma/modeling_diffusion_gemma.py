@@ -45,6 +45,18 @@ canvas raises ``ValueError``. After writing, the network checks that the
 cache holds the clean prefix in each of its attention layers. Without a
 cache, the same two calls run on a cache of the call's own.
 
+Every check of the state, the self-conditioning input and the rotary
+embeddings, and the window's masks, come before the encoder writes. What
+can still fail after the write: the check of what was written, the
+decoder and the output layer. As with the other networks that take the
+cache, a direct call does not restore the cache when it fails, and checks
+of the cache beyond its type, its number of layers and their lengths
+(that every layer is a plain ``DynamicLayer``, which keeps every position)
+are the model's: ``predict`` makes them before calling the network and
+cuts the cache back when the call fails. A direct call with a cache of
+other layers (transformers' sliding layers, for instance) is refused only
+after writing, when the cache does not hold the clean prefix.
+
 The window. Under the published cache, transformers' sliding layers keep
 the last ``W - 1`` keys (``W`` is ``sliding_window``), so every canvas row
 of a sliding layer sees the clean positions from ``P - (W - 1)`` on and
@@ -91,11 +103,13 @@ from typing import cast
 import torch
 from torch import Tensor, nn
 from transformers import Cache, DynamicCache
+from transformers import initialization as init
 from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaTextConfig,
 )
 from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaDecoderModel,
+    DiffusionGemmaEncoderTextLayer,
     DiffusionGemmaEncoderTextModel,
     DiffusionGemmaPreTrainedModel,
 )
@@ -171,12 +185,30 @@ def check_cache_rope(config: object, network: str) -> None:
         )
 
 
+class _EncoderTextModel(DiffusionGemmaEncoderTextModel):
+    """transformers' encoder, with its layers' ``layer_scalar`` buffer
+    initialised.
+
+    The family's rule sets that buffer to 1 (its value at construction) in
+    the decoder layers only. transformers initialises the encoder, a model
+    nested in the network, with the encoder's own rule, so a buffer left
+    out of a checkpoint, or a network built on the meta device, would keep
+    uninitialised memory there. Everything else is transformers' class.
+    """
+
+    def _init_weights(self, module: nn.Module) -> None:
+        super()._init_weights(module)
+        if isinstance(module, DiffusionGemmaEncoderTextLayer):
+            init.ones_(module.layer_scalar)
+
+
 class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
     """DLMKit's port of the DiffusionGemma network (text only), a
     ``PreTrainedModel`` with the network call of
     :class:`~dlmkit.models.DiffusionNetwork`.
 
-    It holds transformers' ``DiffusionGemmaEncoderTextModel`` (``encoder``),
+    It holds transformers' ``DiffusionGemmaEncoderTextModel`` (``encoder``;
+    a subclass that also initialises its layers' ``layer_scalar`` buffer),
     ``DiffusionGemmaDecoderModel`` (``decoder``) and an output layer
     (``lm_head``). With ``config.tie_word_embeddings`` (True by default, as
     published) the encoder's weights are the decoder's and the output layer
@@ -214,7 +246,7 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
         super().__init__(config)
         text = _text(config)
         self.vocab_size = text.vocab_size
-        self.encoder = DiffusionGemmaEncoderTextModel(text)
+        self.encoder = _EncoderTextModel(text)
         self.decoder = DiffusionGemmaDecoderModel(config)
         self.lm_head = nn.Linear(text.hidden_size, text.vocab_size, bias=False)
         self.post_init()
@@ -278,7 +310,10 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
                 ``DynamicLayer`` layers holding the keys and values of ``p``
                 clean positions in every layer (one per layer when ``p >
                 0``; an empty one to start). The new clean positions are
-                appended to it; the canvas is not.
+                appended to it; the canvas is not. The layers' type is not
+                checked here, and the cache is not restored when the call
+                fails after writing (``predict`` does both; the module
+                docstring).
             self_condition: Logits ``[B, L, V]``, the previous estimate at
                 each position; all ``-inf`` at a canvas position for none,
                 in every canvas position of a row or in none. ``None`` for

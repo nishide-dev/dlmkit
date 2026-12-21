@@ -19,14 +19,18 @@ seeded noise, so that every norm, scalar and expert is non-trivial. The
 experts run transformers' ``"eager"`` implementation, which takes float64.
 
 Precision: the comparisons with transformers' classes are bit for bit where
-the computation has the same shapes on both sides (float64 and bfloat16,
-with and without the window), the agreement observed when the port's design
-was settled. Cached and uncached predictions are computed with matrices of
-other shapes and agree within rounding: float64 to an absolute 1e-10, about
-1.5e4 times float64's epsilon (2.2e-16) on logits bounded by the soft cap
-30, the bound the other ports' cache tests use; float32 to
-``torch.testing.assert_close``'s defaults for float32 (relative 1.3e-6,
-absolute 1e-5).
+the computation has the same shapes on both sides, the agreement observed
+when the port's design was settled: the first canvas in float64 and
+bfloat16, with and without the window; the second canvas in float64 only
+(below); rows with and without a self-conditioning estimate in float64 and
+bfloat16. The output is float32 logits whatever
+the network's dtype, so the cached and uncached predictions are compared on
+them. With the float64 network they were observed to be equal bit for bit
+on this configuration (one thread): a regression target, asserted as
+equality. With the float32 network they are computed with matrices of other
+shapes and differ by rounding (up to about 1.4e-6 was observed), so they are
+compared with ``torch.testing.assert_close``'s defaults for float32
+(relative 1.3e-6, absolute 1e-5).
 """
 
 from collections.abc import Callable, Iterator
@@ -41,7 +45,10 @@ from transformers.cache_utils import DynamicLayer
 from transformers.models.diffusion_gemma import (
     DiffusionGemmaConfig as TransformersDiffusionGemmaConfig,
 )
-from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
+from transformers.models.diffusion_gemma import (
+    DiffusionGemmaEncoderTextModel,
+    DiffusionGemmaForBlockDiffusion,
+)
 from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaTextConfig,
 )
@@ -66,7 +73,6 @@ pytestmark = pytest.mark.filterwarnings("error")
 V = 97
 W = 8
 C = 6
-FLOAT64_ATOL = 1e-10
 LAYER_TYPES = [
     "sliding_attention",
     "sliding_attention",
@@ -284,10 +290,26 @@ def test_the_configuration_is_transformers_with_its_own_type_and_no_vision() -> 
     assert _text(loaded).sliding_window == W
 
 
+@pytest.mark.parametrize(
+    "text",
+    [{"use_bidirectional_attention": "all"}, {"is_causal": False}],
+    ids=["bidirectional-all", "not-causal"],
+)
+def test_a_configuration_without_a_causal_encoder_is_refused(
+    text: dict[str, Any],
+) -> None:
+    # The clean prefix is read causally and its cached keys must not depend
+    # on later positions.
+    with pytest.raises(ValueError, match=r"causal encoder"):
+        _config(**text)
+
+
 def test_the_network_is_registered_and_holds_the_publishers_text_classes() -> None:
     network = AutoModel.from_config(_config())
     assert type(network) is DiffusionGemmaModel
-    assert type(network.encoder).__name__ == "DiffusionGemmaEncoderTextModel"
+    # transformers' encoder, subclassed only to initialise a buffer its
+    # family's rule leaves out.
+    assert isinstance(network.encoder, DiffusionGemmaEncoderTextModel)
     assert type(network.decoder).__name__ == "DiffusionGemmaDecoderModel"
     assert not any("vision" in name for name, _ in network.named_parameters())
 
@@ -359,7 +381,11 @@ def test_beyond_the_window_the_masks_change_the_canvas_logits() -> None:
 @pytest.mark.parametrize("prompt", [5, 20], ids=["inside-window", "beyond-window"])
 def test_a_second_canvas_is_the_publishers_bit_for_bit(prompt: int) -> None:
     """The second call of transformers' generation: the encoder writes the
-    first canvas after the prompt and the decoder reads it for the next."""
+    first canvas after the prompt and the decoder reads it for the next.
+    Float64 only: after the first canvas the clean prefix (11 or 26
+    positions) is beyond the window, where transformers' sliding cache and
+    the port's mask over every key give bfloat16 kernels of other shapes,
+    which round differently."""
     network = _network()
     publisher = _publisher(network)
     tokens = _tokens(2, prompt + 2 * C, seed=2)
@@ -381,27 +407,34 @@ def test_a_second_canvas_is_the_publishers_bit_for_bit(prompt: int) -> None:
     assert torch.equal(ours[:, C:], canvas)
 
 
-def _no_estimate(batch: int, length: int) -> Tensor:
-    return torch.full((batch, length, V), float("-inf"), dtype=torch.float64)
+def _no_estimate(batch: int, length: int, dtype: torch.dtype) -> Tensor:
+    return torch.full((batch, length, V), float("-inf"), dtype=dtype)
 
 
-def test_no_estimate_is_the_publishers_call_without_logits() -> None:
-    network = _network()
+DTYPES = [torch.float64, torch.bfloat16]
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+def test_no_estimate_is_the_publishers_call_without_logits(dtype: torch.dtype) -> None:
+    network = _network(dtype)
     publisher = _publisher(network)
     tokens = _tokens(2, 5 + C, seed=3)
-    ours = _call(network, tokens, 5, self_condition=_no_estimate(2, 5 + C))
+    ours = _call(network, tokens, 5, self_condition=_no_estimate(2, 5 + C, dtype))
     _, canvas = _publisher_call(
         publisher, _publisher_cache(publisher), tokens[:, :5], tokens[:, 5:]
     )
     assert torch.equal(ours[:, 5:], canvas)
 
 
-def test_rows_with_and_without_an_estimate_are_each_the_publishers() -> None:
-    network = _network()
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+def test_rows_with_and_without_an_estimate_are_each_the_publishers(
+    dtype: torch.dtype,
+) -> None:
+    network = _network(dtype)
     publisher = _publisher(network)
     tokens = _tokens(2, 5 + C, seed=4)
-    estimate = torch.randn(
-        2, 5 + C, V, generator=torch.Generator().manual_seed(5), dtype=torch.float64
+    estimate = torch.randn(2, 5 + C, V, generator=torch.Generator().manual_seed(5)).to(
+        dtype
     )
     mixed = estimate.clone()
     mixed[0] = float("-inf")
@@ -466,11 +499,14 @@ def test_predict_through_the_softmax_parameterization() -> None:
     assert torch.equal(prediction.log_probs, torch.log_softmax(direct, dim=-1))
 
 
-def _close(actual: Tensor, expected: Tensor) -> None:
-    if expected.dtype == torch.float64 or actual.dtype == torch.float64:
-        torch.testing.assert_close(actual, expected, rtol=0.0, atol=FLOAT64_ATOL)
+def _agree(cached: Tensor, uncached: Tensor, dtype: torch.dtype) -> None:
+    """The float32 logits of a cached and an uncached prediction of a
+    network of ``dtype`` (the module docstring)."""
+    assert cached.dtype == uncached.dtype == torch.float32
+    if dtype == torch.float64:
+        assert torch.equal(cached, uncached)
     else:
-        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(cached, uncached)
 
 
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32], ids=str)
@@ -511,7 +547,7 @@ def test_cached_predictions_agree_with_the_uncached_ones(
             cached = model.predict(state, cache=cache, commit_until=commit)
             uncached = model.predict(state)
             assert cached.logits is not None and uncached.logits is not None
-            _close(cached.logits, uncached.logits[:, start:])
+            _agree(cached.logits, uncached.logits[:, start:], dtype)
             assert cache.get_seq_length() == (start if commit is None else commit)
 
 
