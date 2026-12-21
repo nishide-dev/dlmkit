@@ -194,6 +194,7 @@ _BUILTIN_NAMES = {
     (_SAMPLER, "dream"): "dlmkit.samplers",
     (_SAMPLER, "block_diffusion"): "dlmkit.samplers",
     (_SAMPLER, "nemotron_diffusion"): "dlmkit.samplers",
+    (_SAMPLER, "diffusion_gemma"): "dlmkit.samplers",
     (_SAMPLER, "remdm"): "dlmkit.samplers",
 }
 """The built-in names, by kind, each with the subpackage whose import

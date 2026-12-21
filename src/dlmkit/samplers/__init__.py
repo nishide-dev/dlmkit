@@ -5,8 +5,8 @@ A sampler stays outside the model: it takes the model, calls only
 given. Every sampler has the same call (``sampler.sample(model, batch_size=...,
 seq_len=..., generator=...)``, or a prompt instead of the batch size) and
 returns a :class:`SamplerOutput`. Each built-in sampler but
-:class:`NemotronDiffusionSampler` also has a step form
-(``sampler.scheduler(model)``), an object of the one-step protocol
+:class:`NemotronDiffusionSampler` and :class:`DiffusionGemmaSampler` also has
+a step form (``sampler.scheduler(model)``), an object of the one-step protocol
 :class:`StepScheduler` that the generic loop :class:`StepSampler` drives to
 the same result, bit for bit.
 """
@@ -23,6 +23,7 @@ from dlmkit.samplers.block_diffusion import (
     BlockDiffusionSampler,
     BlockDiffusionScheduler,
 )
+from dlmkit.samplers.diffusion_gemma import DiffusionGemmaSampler
 from dlmkit.samplers.dream import DreamSampler, DreamScheduler
 from dlmkit.samplers.elf import ELFSampler, ELFScheduler
 from dlmkit.samplers.flung import FLUNGSampler, FLUNGScheduler
@@ -57,6 +58,7 @@ __all__ = [
     "Canvas",
     "ConfidenceUnmaskingSampler",
     "ConfidenceUnmaskingScheduler",
+    "DiffusionGemmaSampler",
     "DreamSampler",
     "DreamScheduler",
     "ELFSampler",

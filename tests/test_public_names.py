@@ -197,6 +197,7 @@ PUBLIC = {
         "Canvas",
         "ConfidenceUnmaskingSampler",
         "ConfidenceUnmaskingScheduler",
+        "DiffusionGemmaSampler",
         "DreamSampler",
         "DreamScheduler",
         "ELFSampler",
