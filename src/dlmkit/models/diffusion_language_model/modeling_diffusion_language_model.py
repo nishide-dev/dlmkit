@@ -25,7 +25,12 @@ from dlmkit.functional.interpolating import total_noise
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
 from dlmkit.models._network import refuse_resizing
-from dlmkit.models._prefix_cache import check_cache, layer_lengths, restore
+from dlmkit.models._prefix_cache import (
+    check_cache,
+    check_committed,
+    layer_lengths,
+    restore,
+)
 from dlmkit.models._published import CheckpointOrigin
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.objectives.base import Objective
@@ -856,10 +861,16 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         column from ``c`` on (``ValueError``, naming a row and a column).
         Without a structure every position sees every other, so ``p`` must
         be 0 and ``c`` 0 or ``L``. The network checks that the cache has one
-        layer per attention layer when ``p > 0``.
+        layer per attention layer when ``p > 0``. After the network and the
+        parameterization, a call that commits (``c > p``) checks that the
+        cache has at least one layer and that every layer holds at least
+        ``c`` positions (``ValueError``): it verifies only that the positions
+        it commits were written, not the network's declaration. A call with
+        ``c = p`` checks nothing.
 
-        If the call raises (in any layer, in the parameterization, while
-        cutting the layers back to ``c`` after them, or a
+        If the call raises (in any layer, in the parameterization, in the
+        check of the committed positions, while cutting the layers back to
+        ``c`` after them, or a
         ``KeyboardInterrupt``), every layer that existed is cut back to its
         length at the start, so its length, keys and values are those it
         had; a layer the call created is left initialised with no positions
@@ -1052,8 +1063,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                         f"{type(self.parameterization).__name__} declares {field} "
                         "in `provides` but returned a prediction without it"
                     )
-            # Inside the handler: a cut that fails part way (or is
-            # interrupted) is undone like any other failure of the call.
+            # Inside the handler: a commit of positions the network did not
+            # write, and a cut that fails part way (or is interrupted), are
+            # undone like any other failure of the call.
+            check_committed(cache, start, end)
             restore(cache, [end] * len(cache.layers))
         except BaseException as error:
             try:

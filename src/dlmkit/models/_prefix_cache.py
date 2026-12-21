@@ -109,6 +109,40 @@ def restore(cache: DynamicCache, lengths: list[int]) -> None:
             layer.crop(-removed)
 
 
+def check_committed(cache: DynamicCache, start: int, end: int) -> None:
+    """After the network's call, before the layers are cut back to ``end``:
+    when the call commits positions (``end > start``), check that they were
+    written, so that a commit never leaves the cache shorter than ``end``
+    without an error. Nothing is checked when ``end == start``: a call that
+    commits nothing need not have written anything.
+
+    Only lengths are checked, and only at least one layer: the model does
+    not know the network's number of attention layers (the network checks
+    it), nor whether the positions written are the right ones.
+
+    Raises:
+        ValueError: If the cache has no layer, or a layer holds fewer than
+            ``end`` positions.
+    """
+    if end <= start:
+        return
+    lengths = layer_lengths(cache)
+    if not lengths:
+        raise ValueError(
+            f"commit_until={end} commits the positions {start} .. {end - 1}, but "
+            "after the network's call the cache has no layer, so they were not "
+            "written"
+        )
+    for index, length in enumerate(lengths):
+        if length < end:
+            raise ValueError(
+                f"commit_until={end} commits the positions {start} .. {end - 1}, "
+                f"but after the network's call layer {index} of the cache holds "
+                f"{length} positions, fewer than the commit point {end}, so not "
+                "every committed position was written"
+            )
+
+
 def network_prefix_length(cache: object, layers: int, network: str) -> int:
     """For a network's own call with ``cache``: the number of positions it
     holds, after checking that it is a ``DynamicCache`` and, when it holds

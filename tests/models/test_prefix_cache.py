@@ -827,6 +827,143 @@ def test_read_only_calls_leave_the_cache_unchanged(
     assert len(removed) == calls + SIZES["num_layers"]
 
 
+# --- the committed positions must have been written ---------------------------------
+
+
+class _DDiTWritingLess(DDiTModel):
+    """A network that declares the cache but writes fewer positions than it
+    is given: ``kept`` of the new positions in every layer (or, with
+    ``layer``, in that layer only, the others keeping all), or, with ``kept``
+    None, no layer at all (it computes over a cache of its own, so it takes
+    only an empty one). Its output is the real network's."""
+
+    def __init__(
+        self, config: DDiTConfig, kept: int | None, layer: int | None = None
+    ) -> None:
+        super().__init__(config)
+        self.kept = kept
+        self.layer = layer
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """Redeclared on the subclass, as the rule requires."""
+        return super().capabilities
+
+    def forward(self, *args: Any, cache: Any = None, **kwargs: Any) -> Any:
+        if self.kept is None:
+            assert len(cache.layers) == 0
+            return super().forward(*args, cache=DynamicCache(), **kwargs)
+        start = cache.get_seq_length()
+        output = super().forward(*args, cache=cache, **kwargs)
+        indices = range(len(cache.layers)) if self.layer is None else [self.layer]
+        for index in indices:
+            layer = _layer(cache, index)
+            removed = layer.get_seq_length() - (start + self.kept)
+            if removed >= 1:
+                layer.crop(-removed)
+        return output
+
+
+def _writing_less(
+    model: DiffusionLanguageModel, kept: int | None, layer: int | None = None
+) -> DiffusionLanguageModel:
+    """``model`` with its network replaced by a :class:`_DDiTWritingLess`
+    holding the same weights."""
+    network = _DDiTWritingLess(cast(DDiTConfig, model.network.config), kept, layer)
+    network.load_state_dict(model.network.state_dict())
+    model._modules["network"] = network.to(model.dtype).eval()
+    return model
+
+
+@pytest.mark.parametrize("commit_until", [1, 4, 9])
+def test_a_commit_into_a_cache_left_without_layers_is_refused(
+    commit_until: int,
+) -> None:
+    model = _writing_less(_block_model(torch.float64), kept=None)
+    cache = DynamicCache()
+    with torch.no_grad(), pytest.raises(ValueError, match="no layer"):
+        model.predict(_causal_state(9), cache=cache, commit_until=commit_until)
+    assert len(cache.layers) == 0
+
+
+@pytest.mark.parametrize("layer", [None, 0, SIZES["num_layers"] - 1])
+@pytest.mark.parametrize("prefix", [0, 3])
+def test_a_layer_shorter_than_the_commit_point_is_refused_and_rolled_back(
+    prefix: int, layer: int | None
+) -> None:
+    model = _block_model(torch.float64)
+    cache = _cache_of(model, prefix) if prefix else DynamicCache()
+    before = _layer_tensors(cache) if prefix else []
+    _writing_less(model, kept=2, layer=layer)
+    with (
+        torch.no_grad(),
+        pytest.raises(ValueError, match=f"holds {prefix + 2} positions"),
+    ):
+        model.predict(_causal_state(9), cache=cache, commit_until=prefix + 3)
+    if prefix:
+        assert _lengths(cache) == [prefix] * SIZES["num_layers"]
+        _same(_layer_tensors(cache), before)
+    else:
+        # The layers created by the call are left with no positions.
+        assert _lengths(cache) == [0] * SIZES["num_layers"]
+
+
+@pytest.mark.parametrize("prefix", [0, 3])
+def test_a_commit_up_to_the_written_positions_passes(prefix: int) -> None:
+    model = _block_model(torch.float64)
+    cache = _cache_of(model, prefix) if prefix else DynamicCache()
+    state = _causal_state(9)
+    with torch.no_grad():
+        expected = model.predict(state)
+        _writing_less(model, kept=2)
+        cached = model.predict(state, cache=cache, commit_until=prefix + 2)
+    assert _lengths(cache) == [prefix + 2] * SIZES["num_layers"]
+    _close(_log_probs(cached), _log_probs(expected)[:, prefix:], torch.float64)
+
+
+@pytest.mark.parametrize("commit_until", [None, 0])
+def test_a_call_that_commits_nothing_into_an_empty_cache_checks_nothing(
+    commit_until: int | None,
+) -> None:
+    model = _block_model(torch.float64)
+    state = _causal_state(9)
+    with torch.no_grad():
+        expected = model.predict(state)
+        _writing_less(model, kept=None)
+        cache = DynamicCache()
+        cached = model.predict(state, cache=cache, commit_until=commit_until)
+    assert len(cache.layers) == 0
+    _close(_log_probs(cached), _log_probs(expected), torch.float64)
+
+
+def test_a_call_that_commits_nothing_after_a_prefix_checks_nothing() -> None:
+    model = _block_model(torch.float64)
+    cache = _cache_of(model, 3)
+    before = _layer_tensors(cache)
+    state = _causal_state(9)
+    with torch.no_grad():
+        expected = model.predict(state)
+        _writing_less(model, kept=0)
+        cached = model.predict(state, cache=cache, commit_until=3)
+    _same(_layer_tensors(cache), before)
+    _close(_log_probs(cached), _log_probs(expected)[:, 3:], torch.float64)
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+def test_a_network_that_writes_every_position_commits_as_before(
+    dtype: torch.dtype,
+) -> None:
+    model = _block_model(dtype)
+    state = _causal_state(9)
+    cache = DynamicCache()
+    with torch.no_grad():
+        expected = model.predict(state)
+        for start, end in [(0, 0), (0, 4), (4, 4), (4, 7), (7, 9)]:
+            cached = model.predict(state, cache=cache, commit_until=end)
+            assert _lengths(cache) == [end] * SIZES["num_layers"]
+            _close(_log_probs(cached), _log_probs(expected)[:, start:], dtype)
+
+
 # --- the parameterizations -----------------------------------------------------------
 
 
