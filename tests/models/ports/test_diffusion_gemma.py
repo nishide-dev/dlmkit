@@ -574,6 +574,7 @@ def test_the_decoder_gets_the_self_conditioning_forms_of_generation(
     }
     assert calls[2]["self_conditioning_mask"] is None
     logits = calls[2]["self_conditioning_logits"]
+    assert logits.dtype == every.dtype
     assert logits.is_contiguous() and torch.equal(logits, every[:, 5:])
     assert torch.equal(calls[3]["self_conditioning_mask"], torch.tensor([False, True]))
     logits = calls[3]["self_conditioning_logits"]
