@@ -150,6 +150,15 @@ def _estimate_dtype(model: SamplingModel) -> torch.dtype:
     return weight.dtype
 
 
+def _network_vocab(model: SamplingModel) -> int | None:
+    """The vocabulary size the model's network declares, as the base prompt
+    check reads it, or ``None``."""
+    size = getattr(getattr(model, "network", None), "vocab_size", None)
+    if isinstance(size, SupportsIndex) and not isinstance(size, bool):
+        return operator.index(size)
+    return None
+
+
 @register("diffusion_gemma")
 class DiffusionGemmaSampler(Sampler):
     """DiffusionGemma's generation routine, as transformers' ``generate`` of
@@ -246,16 +255,18 @@ class DiffusionGemmaSampler(Sampler):
     a parameterization that fills ``logits`` (the network's output; the
     sampler assumes it is unchanged, as ``SoftmaxParameterization`` keeps
     it), a network that declares a structure, positions, a time per position
-    and self-conditioning, and an input embedding with a floating-point
-    weight. It assumes, without being able to check it, that the network
-    reads the state as the DiffusionGemma port does (the time 0 marking the
-    clean prefix); another network that declares the same capabilities runs
-    without an error and gives tokens without meaning.
+    and self-conditioning, a network vocabulary (when the network declares
+    one) equal to the process's, and an input embedding with a
+    floating-point weight. It assumes, without being able to check it, that
+    the network reads the state as the DiffusionGemma port does (the time 0
+    marking the clean prefix); another network that declares the same
+    capabilities runs without an error and gives tokens without meaning.
 
     The prompt is kept as the clean prefix (the time 0), not through the
     mask token as in the absorbing-diffusion samplers: this sampler takes a
-    prompt under uniform diffusion and checks its tokens against the
-    process's vocabulary itself, instead of the base prompt check.
+    prompt under uniform diffusion and checks its tokens itself (against
+    the process's vocabulary and the network's), instead of the base prompt
+    check.
 
     The routine's streamer, logits processors and stopping criteria of the
     caller, its static, offloaded and quantized caches, a starting canvas,
@@ -339,7 +350,9 @@ class DiffusionGemmaSampler(Sampler):
         """The declarations (:meth:`Sampler.check`; with ``use_cache``, the
         network must also declare ``"prefix_cache"``), then a process of
         uniform diffusion, then, with ``use_cache``, a parameterization that
-        guarantees ``"positionwise"``, then an input embedding with a
+        guarantees ``"positionwise"``, then a network vocabulary (when the
+        network declares ``vocab_size``) equal to the process's, then an
+        input embedding with a
         floating-point weight, then, with ``eos_token_id``, the
         end-of-sequence settings.
 
@@ -364,6 +377,14 @@ class DiffusionGemmaSampler(Sampler):
                 "that guarantees positionwise, but "
                 f"{type(model.parameterization).__name__} does not"
             )
+        network_vocab = _network_vocab(model)
+        if network_vocab is not None and network_vocab != model.process.vocab_size:
+            raise IncompatibleComponentsError(
+                f"{name} draws tokens of the process's vocabulary "
+                f"({model.process.vocab_size}) and feeds back logits over it, so "
+                "it requires the network's vocabulary to be the same, but the "
+                f"network declares {network_vocab}"
+            )
         _estimate_dtype(model)
         if self.eos_token_id is not None:
             _check_end_of_sequence(self, model)
@@ -373,8 +394,9 @@ class DiffusionGemmaSampler(Sampler):
         (:func:`~dlmkit.samplers.base.check_length`,
         :func:`~dlmkit.samplers.base.check_padding`), then a prompt that is a
         prefix of one length in every row with tokens of the process's
-        vocabulary, then positions after it that are a whole number of
-        canvases.
+        vocabulary and of the network's (when it declares ``vocab_size``, as
+        the base prompt check reads it), then positions after it that are a
+        whole number of canvases.
 
         Raises:
             ValueError: Without a prompt, for one that is not a prefix of one
@@ -388,10 +410,18 @@ class DiffusionGemmaSampler(Sampler):
         check_padding(self, canvas)
         prompt = _prompt_length(canvas)
         ids = cast(Tensor, canvas.prompt_ids)[:, :prompt]
+        if bool((ids < 0).any()):
+            raise ValueError("the prompt holds a negative token id")
         vocab = getattr(model.process, "vocab_size", None)
-        if isinstance(vocab, int) and bool(((ids < 0) | (ids >= vocab)).any()):
+        if isinstance(vocab, int) and bool((ids >= vocab).any()):
             raise ValueError(
                 f"the prompt holds a token outside the vocabulary [0, {vocab})"
+            )
+        network_vocab = _network_vocab(model)
+        if network_vocab is not None and bool((ids >= network_vocab).any()):
+            raise ValueError(
+                "the prompt holds a token outside the network's vocabulary "
+                f"[0, {network_vocab})"
             )
         generated = canvas.seq_len - prompt
         if generated % self.canvas_length != 0:

@@ -45,7 +45,7 @@ from dlmkit.objectives import D3PMObjective, MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
 from dlmkit.registry import from_config, register, to_config
-from dlmkit.samplers import DiffusionGemmaSampler, Sampler, SamplerOutput
+from dlmkit.samplers import Canvas, DiffusionGemmaSampler, Sampler, SamplerOutput
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
 from tests.models.ports.test_diffusion_gemma import (
@@ -216,13 +216,16 @@ def test_one_canvas_is_the_routines_in_bfloat16() -> None:
     _compare(model, _tokens(2, 5, seed=11), 1, 3, _options(8))
 
 
-def test_rows_stop_at_different_steps_as_the_routines() -> None:
+@pytest.mark.parametrize("use_cache", [True, False], ids=["cache", "no-cache"])
+def test_rows_stop_at_different_steps_as_the_routines(use_cache: bool) -> None:
     """Stability 0 and a confidence that the mean entropy crosses at
     different steps in different rows: the stopped rows keep their canvas
     while the others go on, and the steps end once every row has
     stopped."""
     model = _model()
-    options = _options(16, stability_threshold=0, confidence_threshold=4.4)
+    options = _options(
+        16, stability_threshold=0, confidence_threshold=4.4, use_cache=use_cache
+    )
     output, per_call = _compare(model, _tokens(3, 5, seed=11), 2, 0, options)
     assert output.nfe is not None and output.nfe < 2 * 16
     # The routine's calls per row, before each row stopped.
@@ -230,13 +233,19 @@ def test_rows_stop_at_different_steps_as_the_routines() -> None:
     assert len(set(calls)) > 1, calls
 
 
-def test_a_row_that_is_stable_stops_while_others_do_not() -> None:
+@pytest.mark.parametrize("use_cache", [True, False], ids=["cache", "no-cache"])
+def test_a_row_that_is_stable_stops_while_others_do_not(use_cache: bool) -> None:
     """Stability 1 at low temperatures, with a confidence every row meets:
     in this case one row's argmax canvas stays the same for two steps and
     it stops, the others never do (so every canvas takes all its steps)."""
     model = _model()
     options = _options(
-        16, t_min=0.02, t_max=0.05, stability_threshold=1, confidence_threshold=100.0
+        16,
+        t_min=0.02,
+        t_max=0.05,
+        stability_threshold=1,
+        confidence_threshold=100.0,
+        use_cache=use_cache,
     )
     output, per_call = _compare(model, _tokens(3, 5, seed=11), 2, 0, options)
     assert output.nfe == 2 * 16
@@ -244,34 +253,43 @@ def test_a_row_that_is_stable_stops_while_others_do_not() -> None:
     assert min(calls) < 2 * 16 and calls.count(2 * 16) == 2, calls
 
 
-def test_rows_end_at_an_eos_as_the_routines() -> None:
+@pytest.mark.parametrize("use_cache", [True, False], ids=["cache", "no-cache"])
+def test_rows_end_at_an_eos_as_the_routines(use_cache: bool) -> None:
     """An EOS id that the first row generates in its first canvas and the
     second row never generates: the first row ends there (pad after it,
     also in the clean prefix that the later canvases read), the second
     goes on to the last canvas."""
     model = _model()
     prompt = _tokens(2, 5, seed=11)
-    free_run = _sample(model, prompt, 3, 4, _options(6))
+    free_run = _sample(model, prompt, 3, 4, _options(6, use_cache=use_cache))
     first, second = free_run.tokens[0, 5 : 5 + C], free_run.tokens[1, 5:]
     candidates = [int(t) for t in first if int(t) not in second.tolist()]
     assert candidates
     eos = candidates[0]
     end = 5 + first.tolist().index(eos) + 1
     output, _ = _compare(
-        model, prompt, 3, 4, _options(6, eos_token_id=[eos, NO_EOS - 1])
+        model,
+        prompt,
+        3,
+        4,
+        _options(6, eos_token_id=[eos, NO_EOS - 1], use_cache=use_cache),
     )
     assert output.lengths is not None
     assert output.lengths.tolist() == [end, 5 + 3 * C]
     assert bool((output.tokens[0, end:] == PAD).all())
 
 
-def test_when_every_row_has_ended_no_further_canvas_is_generated() -> None:
+@pytest.mark.parametrize("use_cache", [True, False], ids=["cache", "no-cache"])
+def test_when_every_row_has_ended_no_further_canvas_is_generated(
+    use_cache: bool,
+) -> None:
     model = _model()
     prompt = _tokens(2, 5, seed=11)
-    free_run = _sample(model, prompt, 3, 4, _options(6))
+    free_run = _sample(model, prompt, 3, 4, _options(6, use_cache=use_cache))
     # Every token of each row's first canvas is an EOS id.
     eos = sorted({int(t) for t in free_run.tokens[:, 5 : 5 + C].flatten()})
-    output, _ = _compare(model, prompt, 3, 4, _options(6, eos_token_id=eos))
+    options = _options(6, eos_token_id=eos, use_cache=use_cache)
+    output, _ = _compare(model, prompt, 3, 4, options)
     assert output.nfe == 6
     assert output.lengths is not None
     assert output.lengths.tolist() == [6, 6]
@@ -495,8 +513,33 @@ def _without_an_embedding() -> DiffusionLanguageModel:
     return model
 
 
+class _OtherProcess:
+    """A model whose process has another vocabulary than its network: the
+    composed model refuses that combination, so this stands in for a model
+    that does not."""
+
+    def __init__(self, model: DiffusionLanguageModel, vocab_size: int) -> None:
+        self.model = model
+        self.process = UniformDiffusion(
+            LogLinearInterpolatingSchedule(eps=0.0), vocab_size
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.model, name)
+
+
+def _larger_process() -> Any:
+    return _OtherProcess(_model(torch.float32), V + 3)
+
+
+def _smaller_process() -> Any:
+    return _OtherProcess(_model(torch.float32), V - 3)
+
+
 MODELS = {
     "masked_diffusion": (_masked, "UniformDiffusion"),
+    "a_larger_process_vocabulary": (_larger_process, "vocabulary"),
+    "a_smaller_process_vocabulary": (_smaller_process, "vocabulary"),
     "a_network_without_structures": (_without_structure, "attention_structure"),
     "a_parameterization_that_is_not_positionwise": (_not_positionwise, "positionwise"),
     "no_input_embedding": (_without_an_embedding, "input embedding"),
@@ -519,6 +562,23 @@ def test_a_model_it_cannot_drive_is_refused_before_any_draw_or_call(
         IncompatibleComponentsError,
         match,
     )
+
+
+def test_a_prompt_outside_the_networks_vocabulary_is_refused() -> None:
+    # The base prompt check reads the network's vocabulary as well as the
+    # range of ids; the canvas check keeps that, also for a process whose
+    # vocabulary is larger.
+    model = _larger_process()
+    prompt = PROMPT.clone()
+    prompt[1, 2] = V + 1
+    length = 3 + C
+    ids = torch.zeros(2, length, dtype=torch.long)
+    ids[:, :3] = prompt
+    fixed = torch.zeros(2, length, dtype=torch.bool)
+    fixed[:, :3] = True
+    canvas = Canvas(2, length, torch.device("cpu"), ids, fixed)
+    with pytest.raises(ValueError, match="network's vocabulary"):
+        DiffusionGemmaSampler(**_options(2)).check_canvas(model, canvas)
 
 
 @pytest.mark.parametrize(
