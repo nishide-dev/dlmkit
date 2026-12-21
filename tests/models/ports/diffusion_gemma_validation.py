@@ -664,6 +664,39 @@ def check_placed(model: nn.Module, planned: Mapping[str, Any]) -> None:
         raise SystemExit(f"the model is not placed as planned: {misplaced[:5]}")
 
 
+def implementation_in_effect(model: nn.Module) -> dict[str, str]:
+    """The attention and experts implementations the model's text layers
+    run: the ``_attn_implementation`` and ``_experts_implementation`` of the
+    configurations its text attention and experts modules read at each call
+    (transformers' dispatch raises on an unknown name, so these are what
+    runs).
+
+    Raises:
+        SystemExit: If the model has no such module, or its modules run more
+            than one implementation.
+    """
+    from transformers.models.diffusion_gemma import modeling_diffusion_gemma as m
+
+    attention_classes = (
+        m.DiffusionGemmaEncoderTextAttention,
+        m.DiffusionGemmaDecoderTextAttention,
+    )
+    found: dict[str, set[Any]] = {"attention": set(), "experts": set()}
+    for module in model.modules():
+        if isinstance(module, attention_classes):
+            found["attention"].add(module.config._attn_implementation)
+        elif isinstance(module, m.DiffusionGemmaTextExperts):
+            # transformers' experts decorator sets the module's configuration.
+            config: Any = vars(module)["config"]
+            found["experts"].add(config._experts_implementation)
+    result: dict[str, str] = {}
+    for kind, values in found.items():
+        if len(values) != 1 or not isinstance(next(iter(values)), str):
+            raise SystemExit(f"the model's text layers run the {kind} {values}")
+        result[kind] = next(iter(values))
+    return result
+
+
 class PeakMemory:
     """The largest memory allocated by tensors on each GPU (``None`` for the
     CPU), per segment of the run (:meth:`segment`) and over every segment

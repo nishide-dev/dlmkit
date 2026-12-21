@@ -22,7 +22,9 @@ in bfloat16, placed over the visible devices by transformers' ``device_map``
 and the vision tower with the first ``--first-device-layers`` layers of the
 encoder and the decoder on the first device, the other layers and the final
 norms on the others), with SDPA attention and transformers' default experts
-implementation (``--experts`` sets another on both sides). It refuses to run
+implementation, also in the tiny run (``--experts`` sets another; the record
+holds the implementations the text layers run, read from their modules, and
+the port's side runs the same). It refuses to run
 without ``HF_HUB_OFFLINE=1``, with safetensors files other than the pinned
 ones, on a working tree that differs from its commit under the code paths
 (``--allow-dirty`` runs anyway and records it), or into an output directory
@@ -193,13 +195,6 @@ def canvas_length(model: DiffusionGemmaForBlockDiffusion) -> int:
     if length is None:
         raise SystemExit("the checkpoint's configuration sets no canvas length")
     return int(length)
-
-
-def implementation(config: Any) -> dict[str, Any]:
-    return {
-        "attention": getattr(config, "_attn_implementation", None),
-        "experts": getattr(config, "_experts_implementation", None),
-    }
 
 
 def load_publisher(
@@ -576,7 +571,7 @@ def reference(args: argparse.Namespace) -> Path:
         code = v.check_clean(args.allow_dirty)
     v.set_torch_settings()
     placed = devices(args.tiny)
-    experts = "eager" if args.tiny and args.experts is None else args.experts
+    experts = args.experts
     with source(output, args.tiny) as (name, revision):
         weights = (
             v.check_weights(lambda f: checkpoint_file(name, revision, f))
@@ -643,9 +638,7 @@ def reference(args: argparse.Namespace) -> Path:
             "torch_settings": v.torch_settings(),
             "dtype": str(DTYPE).removeprefix("torch."),
             "publisher_class": type(model).__name__,
-            "implementation": implementation(
-                model.config.get_text_config(decoder=True)
-            ),
+            "implementation": v.implementation_in_effect(model),
             "placement": {
                 "first_device_layers": args.first_device_layers,
                 "devices": labels,

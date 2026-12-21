@@ -677,6 +677,27 @@ def test_peak_memory_initialises_cuda_before_resetting(
     assert calls == []
 
 
+def test_the_port_runs_the_experts_set_on_it(tmp_path: Path) -> None:
+    import copy
+
+    from tests.models.ports.compare_diffusion_gemma import set_experts
+
+    write_published(tmp_path, seed=3)
+    port = DiffusionLanguageModel.from_pretrained(str(tmp_path))
+    network = port.network
+    for experts in ("grouped_mm", "eager"):
+        set_experts(network, experts)
+        assert v.implementation_in_effect(port)["experts"] == experts
+    module = next(
+        module for module in port.modules() if type(module).__name__.endswith("Experts")
+    )
+    other = copy.copy(vars(module)["config"])
+    other._experts_implementation = "grouped_mm"
+    vars(module)["config"] = other
+    with pytest.raises(SystemExit, match="experts"):
+        v.implementation_in_effect(port)
+
+
 def test_outputs_must_be_new_or_empty(tmp_path: Path) -> None:
     assert v.check_output(tmp_path / "new") == (tmp_path / "new").resolve()
     (tmp_path / "used").mkdir()

@@ -96,6 +96,7 @@ The records hold no host name, path or timing.
 import argparse
 import contextlib
 import json
+import subprocess
 import sys
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -135,7 +136,7 @@ def load_port(
     revision: str | None,
     placed: Sequence[Any],
     first_layers: int,
-    experts: str | None,
+    experts: str,
 ) -> tuple[DiffusionLanguageModel, dict[str, str]]:
     """The port through the published format in bfloat16 over ``placed``,
     and its placement by device label (checked tensor by tensor after
@@ -156,9 +157,19 @@ def load_port(
         name, revision=revision, dtype=ref.DTYPE, device_map=planned
     )
     v.check_placed(model, planned)
-    if experts is not None:
-        network(model).set_experts_implementation(experts)
+    set_experts(network(model), experts)
     return model.eval(), placement
+
+
+def set_experts(port: DiffusionGemmaModel, experts: str) -> None:
+    """Make the port's experts run ``experts``, as transformers sets it from
+    ``from_pretrained``'s ``experts_implementation``: on the configuration,
+    which hands it to its text configuration, the one the experts modules
+    read. ``set_experts_implementation`` refuses on the port: transformers
+    allows it only for a class whose module's source holds its experts
+    decorator, and the port's classes are defined in DLMKit (the experts
+    modules are transformers' own)."""
+    port.config._experts_implementation = experts
 
 
 def network(model: DiffusionLanguageModel) -> DiffusionGemmaModel:
@@ -602,9 +613,7 @@ def loaded_port(
             record["placement"]["first_device_layers"],
             expected["experts"],
         )
-        found_implementation = ref.implementation(
-            network(model).config.get_text_config(decoder=True)
-        )
+        found_implementation = v.implementation_in_effect(model)
         if found_implementation != expected:
             raise SystemExit(
                 f"the port's implementations {found_implementation} are not the "
@@ -846,13 +855,34 @@ def tokenizer_check(args: argparse.Namespace) -> Path:
     return path
 
 
+def _stage(script: Path, arguments: Sequence[str]) -> None:
+    """One command of the pipeline in its own process, as the published run
+    makes them (transformers caches per class, in the process, whether a
+    class may set its experts implementation, which changes a model's
+    defaults).
+
+    Raises:
+        SystemExit: If the command fails.
+    """
+    completed = subprocess.run(
+        [sys.executable, str(script), *arguments], check=False, cwd=ROOT
+    )
+    if completed.returncode != 0:
+        raise SystemExit(f"{arguments[0]} failed with {completed.returncode}")
+
+
 def smoke(args: argparse.Namespace) -> Path:
-    """The ``smoke`` command: the whole pipeline on the tiny checkpoint."""
+    """The ``smoke`` command: the whole pipeline on the tiny checkpoint,
+    each command in its own process."""
     output = v.check_output(args.output)
     reference = output / "reference"
-    ref.main(["reference", "--tiny", "--output", str(reference)])
+    _stage(
+        ROOT / "tests" / "models" / "ports" / "generate_diffusion_gemma_references.py",
+        ["reference", "--tiny", "--output", str(reference)],
+    )
     calibration = output / "calibration"
-    main(
+    _stage(
+        Path(__file__),
         [
             "calibrate",
             "--tiny",
@@ -860,7 +890,7 @@ def smoke(args: argparse.Namespace) -> Path:
             str(reference),
             "--output",
             str(calibration),
-        ]
+        ],
     )
     template = json.loads((calibration / "criterion-template.json").read_text())
     criterion = {
@@ -873,7 +903,8 @@ def smoke(args: argparse.Namespace) -> Path:
     criterion_path = output / "criterion.json"
     v.write_json(criterion_path, criterion)
     comparison = output / "comparison"
-    main(
+    _stage(
+        Path(__file__),
         [
             "compare",
             "--tiny",
@@ -883,7 +914,7 @@ def smoke(args: argparse.Namespace) -> Path:
             str(criterion_path),
             "--output",
             str(comparison),
-        ]
+        ],
     )
     path = comparison / "comparison.json"
     verdict = json.loads(path.read_text())["summary"]["overall"]["verdict"]
