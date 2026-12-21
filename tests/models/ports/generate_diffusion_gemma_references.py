@@ -70,13 +70,21 @@ requested); the probe shows only repeatability within the process.
 the publisher's layout (written by transformers' own class into a temporary
 directory under the output, with a generation configuration of 4 steps, and
 removed at the end), with the prompt lengths scaled to its window of 8; it
-does not check the tree. ``plan`` prints the device maps of both models and
-the bytes of their weights per device (counted from the configuration on the
-meta device; nothing is loaded).
+does not check the tree. ``plan`` prints the device maps of both models and,
+per device, the bytes counted for the weights and for the largest logits
+call (``COUNTED``; ``NOT_COUNTED`` lists what is not), from the
+configuration on the meta device; nothing is loaded.
+
+Each call's outputs are copied to the CPU before the next call; the clean
+positions' soft cap is computed a few positions at a time on the output
+layer's device. The record holds the largest memory allocated on each device
+(``torch.cuda.max_memory_allocated``) per case, per generation run and over
+the run.
 
 Everything goes to ``--output``: ``reference.json`` and ``tensors/``. The
-record holds the library versions, the device kinds and the placement, and no
-host name, path or timing.
+record holds the library versions, the device kinds and the placement, with
+the devices named by their order (``first``, ``second``), and no host name,
+path, device number or timing.
 """
 
 import argparse
@@ -85,7 +93,7 @@ import json
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -200,47 +208,47 @@ def load_publisher(
     placed: Sequence[Any],
     first_layers: int,
     experts: str | None,
-) -> tuple[DiffusionGemmaForBlockDiffusion, dict[str, Any]]:
-    """transformers' model in bfloat16 over ``placed``, and its placement."""
+) -> tuple[DiffusionGemmaForBlockDiffusion, dict[str, str]]:
+    """transformers' model in bfloat16 over ``placed``, and its placement by
+    device label (checked tensor by tensor after loading)."""
     # A local directory (the tiny run) has no revision; transformers ignores it.
     pinned = revision or "main"
     config = TransformersDiffusionGemmaConfig.from_pretrained(name, revision=pinned)
     with torch.device("meta"):
         skeleton = DiffusionGemmaForBlockDiffusion(config)
         skeleton.tie_weights()
-    placement = v.device_map(skeleton, placed, first_layers)
+    labels = v.device_labels(len(placed))
+    placement = v.device_map(skeleton, labels, first_layers)
     missing = v.uncovered(v.tensor_names(skeleton), placement)
     if missing:
         raise SystemExit(f"the device map leaves out {missing[:5]}")
+    planned = v.on_devices(placement, labels, placed)
     model = DiffusionGemmaForBlockDiffusion.from_pretrained(
         name,
         revision=pinned,
         dtype=DTYPE,
-        device_map=placement,
+        device_map=planned,
         attn_implementation="sdpa",
     )
+    v.check_placed(model, planned)
     if experts is not None:
         model.set_experts_implementation(experts)
     return model.eval(), placement
-
-
-def loaded_map(model: nn.Module, placement: dict[str, Any]) -> dict[str, str]:
-    """The placement transformers applied (``hf_device_map``), or the planned
-    one when it set none (every module on the CPU: nothing to dispatch)."""
-    applied = getattr(model, "hf_device_map", placement)
-    return {name: str(device) for name, device in applied.items()}
 
 
 # --- the calls ----------------------------------------------------------------
 
 
 class Output:
-    """An output of a call: the output layer's bfloat16 result before the
-    soft cap, and the float32 logits."""
+    """An output of a call, on the CPU: the output layer's bfloat16 result
+    before the soft cap, the float32 logits, and whether the soft cap
+    (computed on the output layer's device, :func:`v.softcap_to_cpu`)
+    recomputes the logits bit for bit from the bfloat16 result."""
 
-    def __init__(self, raw: Tensor, logits: Tensor) -> None:
+    def __init__(self, raw: Tensor, logits: Tensor, reconstructs: bool) -> None:
         self.raw = raw
         self.logits = logits
+        self.reconstructs = reconstructs
 
 
 @contextlib.contextmanager
@@ -264,8 +272,12 @@ def publisher_call(
 ) -> tuple[Output, Output]:
     """transformers' call that writes ``clean`` after the cached positions
     and reads them for ``canvas``: the canvas's output and the clean
-    positions' (the encoder's last hidden state through the output layer
-    and the soft cap)."""
+    positions' (the encoder's last hidden state through the output layer,
+    whole as the port calls it, and the soft cap), both moved to the CPU
+    before the next call. The soft cap of the clean positions is computed on
+    the output layer's device a few positions at a time
+    (:func:`v.softcap_to_cpu`), so that no full-size float32 temporaries are
+    allocated there."""
     past = cache.get_seq_length()
     end = past + clean.shape[1]
     device = clean.device
@@ -283,10 +295,22 @@ def publisher_call(
             self_conditioning_mask=has_estimate,
         )
         (canvas_raw,) = raw
+        raw.clear()
         hidden = out.encoder_last_hidden_state
         assert hidden is not None
         clean_raw = model.lm_head(hidden)
-    return Output(canvas_raw, out.logits), Output(clean_raw, v.softcap(clean_raw, cap))
+        del hidden
+    canvas_logits = out.logits.cpu()
+    del out
+    canvas_out = Output(
+        canvas_raw.cpu(),
+        canvas_logits,
+        v.bit_equal(v.softcap_to_cpu(canvas_raw, cap), canvas_logits),
+    )
+    del canvas_raw
+    clean_out = Output(clean_raw.cpu(), v.softcap_to_cpu(clean_raw, cap), True)
+    del clean_raw
+    return canvas_out, clean_out
 
 
 def _ids(rows: Sequence[Sequence[int]], device: Any) -> Tensor:
@@ -325,8 +349,8 @@ class Saver:
         self.path = directory / f"{name}.safetensors"
         self.tensors: dict[str, Tensor] = {}
 
-    def add(self, key: str, output: Output, cap: float) -> dict[str, Any]:
-        reconstructs = v.bit_equal(v.softcap(output.raw, cap), output.logits)
+    def add(self, key: str, output: Output) -> dict[str, Any]:
+        reconstructs = output.reconstructs
         stored = output.raw if reconstructs else output.logits
         name = f"{key}.raw" if reconstructs else f"{key}.logits"
         self.tensors[name] = stored.detach().cpu().contiguous()
@@ -350,10 +374,11 @@ def run_case(
     inputs: dict[str, Any],
     window: int,
     tensors: Path,
+    memory: v.PeakMemory,
 ) -> dict[str, Any]:
-    """The calls of one logits case and the record of their outputs."""
+    """The calls of one logits case and the record of their outputs, with
+    the largest memory allocated on each device during the case."""
     device = model.model.decoder.embed_tokens.weight.device
-    cap = float(model.final_logit_softcapping)
     text = model.config.get_text_config(decoder=True)
     prefix = _ids([inputs["prefix"]], device)
     clean = prefix.shape[1]
@@ -369,9 +394,7 @@ def run_case(
             "clean_length": length,
             "window_active": active,
             "summary": v.summarise(output.logits),
-            "saved": saver.add(f"{call}.{kind}", output, cap)
-            if save and active
-            else None,
+            "saved": saver.add(f"{call}.{kind}", output) if save and active else None,
         }
         outputs[f"{call}.{kind}"] = entry
 
@@ -417,6 +440,7 @@ def run_case(
         "inputs": {**inputs, "estimate_sha256": v.sha256(estimate)},
         "outputs": outputs,
         "tensors": saver.write(),
+        "peak_allocated_bytes": memory.segment(),
     }
 
 
@@ -452,6 +476,7 @@ def run_generation(
     case: v.GenerationCase,
     prompt: list[int],
     window: int,
+    memory: v.PeakMemory,
 ) -> dict[str, Any]:
     """The publisher's ``generate`` on one generation case."""
     device = model.model.decoder.embed_tokens.weight.device
@@ -488,6 +513,7 @@ def run_generation(
         "nfe": len(hashes),
         "decoder_calls": hashes,
         "tokens_per_forward": [float(x) for x in out.tokens_per_forward.tolist()],
+        "peak_allocated_bytes": memory.segment(),
     }
 
 
@@ -581,21 +607,28 @@ def reference(args: argparse.Namespace) -> Path:
                 "the output layer is not on the input's device: the routine's "
                 "draws would come from two generators"
             )
+        if placement["lm_head"] != v.device_labels(len(placed))[0]:
+            raise SystemExit("the output layer is not on the first device")
         v.check_disjoint()
+        labels = v.device_labels(len(placed))
+        memory = v.PeakMemory(placed)
         cases = []
         for case in v.LOGITS_CASES:
             inputs = case_inputs(case, tokenizer, vocab, canvas, args.tiny)
             v.print_progress(
                 f"logits {case.set} {case.name} (P = {len(inputs['prefix'])})"
             )
-            cases.append(run_case(model, case, inputs, window, output / "tensors"))
+            cases.append(
+                run_case(model, case, inputs, window, output / "tensors", memory)
+            )
         runs = []
         for gen in v.GENERATION_CASES:
             prompt = generation_prompt(gen, tokenizer, args.tiny)
             v.print_progress(f"generation {gen.name} (P = {len(prompt)})")
-            runs.append(run_generation(model, gen, prompt, window))
+            runs.append(run_generation(model, gen, prompt, window, memory))
             v.print_progress(f"  nfe {runs[-1]['nfe']}")
         probes = determinism(model, cases, window)
+        memory.segment()
         v.print_progress(f"determinism {probes}")
         record = {
             "schema": v.SCHEMA,
@@ -614,11 +647,15 @@ def reference(args: argparse.Namespace) -> Path:
             ),
             "placement": {
                 "first_device_layers": args.first_device_layers,
-                "devices": [str(d) for d in placed],
-                "device_map": loaded_map(model, placement),
-                "dispatched": hasattr(model, "hf_device_map"),
-                "planned": {k: str(d) for k, d in placement.items()},
-                "draw_device": str(input_device),
+                "devices": labels,
+                "device_map": placement,
+                "draw_device": labels[0],
+            },
+            "memory": {
+                "peak_allocated_bytes": memory.overall,
+                "measured": "torch.cuda.max_memory_allocated per device over "
+                "the run (tensors only, not the allocator's cache or the CUDA "
+                "context); per case and per generation run in their records",
             },
             "window": window,
             "canvas_length": canvas,
@@ -641,9 +678,97 @@ def reference(args: argparse.Namespace) -> Path:
     return path
 
 
+# What ``plan`` counts beyond the weights, in bytes, for one logits call of
+# ``batch`` rows on a clean prefix of ``clean`` positions and a canvas of
+# ``canvas``: tensors these scripts and the two models' Python code allocate
+# on a device and hold at the same time, from the shapes; an upper bound
+# where the code is not followed exactly.
+COUNTED = (
+    "weights (bfloat16, tied tensors once); the cache's keys and values of the "
+    "device's layers for every position (the publisher's sliding layers keep "
+    "fewer: an upper bound); one layer's activations at a time (hidden states, "
+    "the attention's projections and an attention score matrix in float32 as "
+    "the unfused path would hold it, the routed experts' inputs, intermediate "
+    "and outputs, the dense MLP; an upper bound); on the first device, the "
+    "output path: the port's [B, L, V] self-conditioning input (bfloat16, the "
+    "estimate call only), its canvas copy and mask, the output layer's "
+    "bfloat16 result, its float32 soft cap with two temporaries, and the "
+    "concatenation of the clean and canvas logits; the publisher's canvas "
+    "logits with the soft cap's temporaries, the output layer's bfloat16 "
+    "result for the clean positions and one chunk of its soft cap"
+)
+NOT_COUNTED = (
+    "the CUDA context, cuBLAS workspaces, the caching allocator's reserve and "
+    "fragmentation, kernels' internal workspaces, and the generation runs "
+    "(DiffusionGemmaSampler's and generate's buffers); the measured peaks "
+    "(torch.cuda.max_memory_allocated) in the run records replace these counts"
+)
+
+
+def counted_call_bytes(
+    text: Mapping[str, Any],
+    side: str,
+    batch: int,
+    clean: int,
+    canvas: int,
+    layers: Sequence[int],
+    first: bool,
+    chunk: int = 64,
+) -> int:
+    """The bytes :data:`COUNTED` beyond the weights on one device for one
+    call: ``layers`` are the indices of the layers on the device (encoder
+    and decoder share them), ``first`` whether it holds the output layer."""
+    hidden = int(text["hidden_size"])
+    vocab = int(text["vocab_size"])
+    heads = int(text["num_attention_heads"])
+    length = clean + canvas
+    tokens = batch * length
+    total = 0
+    widest = 0
+    for index in layers:
+        full = text["layer_types"][index] == "full_attention"
+        head_dim = int(text["global_head_dim"] if full else text["head_dim"])
+        kv_heads = int(
+            text["num_global_key_value_heads"] if full else text["num_key_value_heads"]
+        )
+        total += 2 * tokens * kv_heads * head_dim * 2
+        attention = (
+            tokens * (2 * heads + 2 * kv_heads) * head_dim * 2
+            + batch * heads * length * length * 4
+        )
+        experts = (
+            tokens
+            * int(text["top_k_experts"])
+            * (3 * int(text["moe_intermediate_size"]) + hidden)
+            * 2
+            + tokens * int(text["num_experts"]) * 4
+        )
+        dense = tokens * (3 * int(text["intermediate_size"]) + hidden) * 2
+        widest = max(widest, 8 * tokens * hidden * 2 + attention + experts + dense)
+    total += widest
+    if first:
+        entries_clean = batch * clean * vocab
+        entries_canvas = batch * canvas * vocab
+        if side == "port":
+            estimate = batch > 1
+            total += (
+                2 * batch * length * vocab if estimate else 0
+            ) + 3 * entries_canvas
+            total += max(
+                12 * entries_clean,
+                4 * entries_clean + 12 * entries_canvas,
+                8 * (entries_clean + entries_canvas),
+            )
+        else:
+            total += 14 * entries_canvas + 2 * entries_clean + 12 * chunk * vocab
+    return total
+
+
 def plan(args: argparse.Namespace) -> None:
-    """The ``plan`` command: the device maps and the weights' bytes per
-    device of both models, from the configuration on the meta device."""
+    """The ``plan`` command: the device maps of both models and, per device,
+    the bytes counted for the weights and for the largest logits call of the
+    published run (:data:`COUNTED`; :data:`NOT_COUNTED` is not), from the
+    configuration on the meta device."""
     from dlmkit.models import DiffusionLanguageModel, diffusion_gemma_config
     from dlmkit.models.diffusion_gemma.published import (
         diffusion_gemma_config_from_published,
@@ -653,7 +778,7 @@ def plan(args: argparse.Namespace) -> None:
     raw = json.loads(
         checkpoint_file(v.REPOSITORY, v.REVISION, "config.json").read_text()
     )
-    placed = list(range(args.devices))
+    labels = v.device_labels(args.devices)
     with torch.device("meta"):
         publisher = DiffusionGemmaForBlockDiffusion(
             TransformersDiffusionGemmaConfig.from_dict(raw)
@@ -663,16 +788,50 @@ def plan(args: argparse.Namespace) -> None:
             diffusion_gemma_config(network=diffusion_gemma_config_from_published(raw))
         )
         port.tie_weights()
-    result: dict[str, Any] = {}
-    for label, model in (("publisher", publisher), ("port", port)):
-        placement = v.device_map(model, placed, args.first_device_layers)
-        result[label] = {
+    # The published text configuration as written (the per-layer values
+    # are read from its layer types).
+    text = raw["text_config"]
+    canvas = canvas_length(publisher)
+    longest = max(case.length or 0 for case in v.LOGITS_CASES)
+    # (call, batch, clean prefix): the estimate call (two rows) and the second
+    # canvas (the longest clean prefix) of the longest case.
+    calls = (("estimate", 2, longest), ("second", 1, longest + canvas))
+    result: dict[str, Any] = {"counted": COUNTED, "not_counted": NOT_COUNTED}
+    for side, model in (("publisher", publisher), ("port", port)):
+        placement = v.device_map(model, labels, args.first_device_layers)
+        weights = v.bytes_per_device(model, placement, 2)
+        per_device: dict[str, Any] = {}
+        for label in labels:
+            layers = [
+                index
+                for index in range(int(text["num_hidden_layers"]))
+                if v.layer_device(
+                    index,
+                    int(text["num_hidden_layers"]),
+                    labels,
+                    args.first_device_layers,
+                )
+                == label
+            ]
+            calls_bytes = {
+                name: counted_call_bytes(
+                    text, side, batch, clean, canvas, layers, label == labels[0]
+                )
+                for name, batch, clean in calls
+            }
+            largest = max(calls_bytes, key=lambda name: calls_bytes[name])
+            per_device[label] = {
+                "weights_gib": round(weights.get(label, 0) / 2**30, 3),
+                "largest_call": largest,
+                "call_gib": round(calls_bytes[largest] / 2**30, 3),
+                "total_gib": round(
+                    (weights.get(label, 0) + calls_bytes[largest]) / 2**30, 3
+                ),
+            }
+        result[side] = {
             "uncovered": v.uncovered(v.tensor_names(model), placement),
-            "gib_per_device": {
-                device: round(size / 2**30, 3)
-                for device, size in v.bytes_per_device(model, placement, 2).items()
-            },
-            "device_map": {k: str(d) for k, d in placement.items()},
+            "per_device": per_device,
+            "device_map": placement,
         }
     result["differences"] = v.placement_differences(
         result["port"]["device_map"], result["publisher"]["device_map"]

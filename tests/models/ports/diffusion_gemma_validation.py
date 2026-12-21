@@ -624,6 +624,79 @@ def bytes_per_device(
     return totals
 
 
+def on_devices(
+    placement: Mapping[str, str], labels: Sequence[str], devices: Sequence[Any]
+) -> dict[str, Any]:
+    """A placement by device label (:func:`device_labels`) as the devices
+    to load on."""
+    return {name: devices[labels.index(label)] for name, label in placement.items()}
+
+
+def _as_device(device: Any) -> torch.device:
+    return (
+        torch.device("cuda", device)
+        if isinstance(device, int)
+        else torch.device(device)
+    )
+
+
+def check_placed(model: nn.Module, planned: Mapping[str, Any]) -> None:
+    """Every parameter and buffer of the loaded model is on the device that
+    ``planned`` (a ``device_map``) gives its module.
+
+    Raises:
+        SystemExit: Otherwise.
+    """
+    tensors = [
+        *model.named_parameters(remove_duplicate=False),
+        *model.named_buffers(remove_duplicate=False),
+    ]
+    misplaced = []
+    for name, tensor in tensors:
+        keys = [key for key in planned if name == key or name.startswith(key + ".")]
+        if not keys:
+            misplaced.append(f"{name}: not in the device map")
+            continue
+        wanted = _as_device(planned[max(keys, key=len)])
+        if tensor.device != wanted:
+            misplaced.append(f"{name}: {tensor.device}, planned {wanted}")
+    if misplaced:
+        raise SystemExit(f"the model is not placed as planned: {misplaced[:5]}")
+
+
+class PeakMemory:
+    """The largest memory allocated by tensors on each GPU (``None`` for the
+    CPU), per segment of the run (:meth:`segment`) and over the whole run,
+    by device label."""
+
+    def __init__(self, devices: Sequence[Any]) -> None:
+        self.devices = list(devices)
+        self.labels = device_labels(len(devices))
+        self.overall: dict[str, int | None] = {
+            label: None if str(device) == "cpu" else 0
+            for label, device in zip(self.labels, self.devices, strict=True)
+        }
+        self.reset()
+
+    def reset(self) -> None:
+        for device in self.devices:
+            if str(device) != "cpu":
+                torch.cuda.reset_peak_memory_stats(device)
+
+    def segment(self) -> dict[str, int | None]:
+        """The peaks since the last segment (or the start), then reset."""
+        peaks: dict[str, int | None] = {}
+        for label, device in zip(self.labels, self.devices, strict=True):
+            if str(device) == "cpu":
+                peaks[label] = None
+                continue
+            peak = int(torch.cuda.max_memory_allocated(device))
+            peaks[label] = peak
+            self.overall[label] = max(self.overall[label] or 0, peak)
+        self.reset()
+        return peaks
+
+
 PORT_TO_PUBLISHER = (
     ("network.encoder.", "model.encoder.language_model."),
     ("network.decoder.", "model.decoder."),
@@ -664,8 +737,8 @@ _BIT_TYPES = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
 
 def sha256(tensor: Tensor) -> str:
     """SHA-256 of the tensor's bytes (contiguous, on the CPU, in its dtype)."""
-    data = tensor.detach().cpu().contiguous().view(torch.uint8).numpy().tobytes()
-    return hashlib.sha256(data).hexdigest()
+    data = tensor.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
+    return hashlib.sha256(memoryview(data.numpy())).hexdigest()
 
 
 def bit_equal(a: Tensor, b: Tensor) -> bool:
@@ -693,6 +766,18 @@ def softcap(hidden_logits: Tensor, cap: float) -> Tensor:
     logits = logits / cap
     logits = torch.tanh(logits)
     return logits * cap
+
+
+def softcap_to_cpu(raw: Tensor, cap: float, chunk: int = 256) -> Tensor:
+    """:func:`softcap` of ``raw`` ``[..., V]`` computed on ``raw``'s device,
+    ``chunk`` rows (positions) at a time, into a float32 tensor on the CPU:
+    the same operations entry by entry, so bitwise the whole tensor's
+    result on that device, without its full-size temporaries there."""
+    flat = raw.reshape(-1, raw.shape[-1])
+    result = torch.empty(flat.shape, dtype=torch.float32)
+    for start in range(0, flat.shape[0], chunk):
+        result[start : start + chunk] = softcap(flat[start : start + chunk], cap).cpu()
+    return result.reshape(raw.shape)
 
 
 def summarise(logits: Tensor, seed: int = 0) -> dict[str, Any]:
@@ -737,9 +822,9 @@ def summarise(logits: Tensor, seed: int = 0) -> dict[str, Any]:
 
 def _exponent_histogram(differences: Tensor) -> dict[str, int]:
     """Counts of the non-zero absolute differences by binary exponent: the
-    key ``e`` counts the differences in ``[2^(e-1), 2^e)``; ``"0"`` counts the
-    exact zeros."""
-    counts: dict[str, int] = {"0": int((differences == 0).sum())}
+    key ``e`` counts the differences in ``[2^(e-1), 2^e)``; ``"zero"`` counts
+    the exact zeros."""
+    counts: dict[str, int] = {"zero": int((differences == 0).sum())}
     nonzero = differences[differences != 0]
     if nonzero.numel():
         _, exponents = torch.frexp(nonzero)
@@ -771,15 +856,17 @@ def total_variation(
     return largest
 
 
-def compare_tensors(reference: Tensor, port: Tensor) -> dict[str, Any]:
-    """The metrics of a port tensor ``[B, L, V]`` against the reference.
+def compare_tensors(reference: Tensor, port: Tensor, chunk: int = 64) -> dict[str, Any]:
+    """The metrics of a port tensor ``[B, L, V]`` against the reference,
+    computed ``chunk`` positions at a time on the tensors' device (the
+    scripts pass CPU tensors).
 
     ``bit_equal``; ``nonfinite_positions_equal`` (the same NaN, ``+inf`` and
     ``-inf`` at the same entries); over the entries finite on both sides,
-    ``max_abs_diff`` (with its ``[b, position, id]``), ``mean_abs_diff`` and
-    the exponent histogram of the differences; ``fraction_differing`` (the
-    entries whose bits differ, over all entries); ``argmax_agreement`` (the
-    positions with the same argmax, over all positions) and the first
+    ``max_abs_diff`` (with its first ``[b, position, id]``), ``mean_abs_diff``
+    and the exponent histogram of the differences; ``fraction_differing``
+    (the entries whose bits differ, over all entries); ``argmax_agreement``
+    (the positions with the same argmax, over all positions) and the first
     position that differs; ``max_abs_reference`` and ``max_relative_diff``
     (the largest difference over the reference's largest finite magnitude);
     ``max_tv_t<temperature>`` (:func:`total_variation`). Shapes or dtypes
@@ -791,47 +878,83 @@ def compare_tensors(reference: Tensor, port: Tensor) -> dict[str, Any]:
     }
     if not (result["shape_equal"] and result["dtype_equal"]):
         return result
-    result["bit_equal"] = bit_equal(reference, port)
-    reference_kinds = nonfinite_kinds(reference)
-    result["nonfinite_positions_equal"] = torch.equal(
-        reference_kinds, nonfinite_kinds(port)
-    )
-    finite = (reference_kinds == 0) & torch.isfinite(port)
-    differences = torch.where(
-        finite,
-        (reference.float() - port.float()).abs(),
-        torch.zeros((), device=port.device),
-    )
-    count = int(finite.sum())
-    flat = int(differences.argmax())
     vocab = reference.shape[-1]
-    length = reference.shape[-2]
+    a = reference.reshape(-1, vocab)
+    b = port.reshape(-1, vocab)
     bits = _BIT_TYPES[reference.element_size()]
-    differing = reference.contiguous().view(bits) != port.contiguous().view(bits)
-    agree = reference.argmax(-1) == port.argmax(-1)
-    first = (~agree).nonzero()
-    largest = (
-        float(torch.where(finite, reference.float().abs(), 0.0).max()) if count else 0.0
-    )
-    maximum = float(differences.max()) if count else 0.0
+    rows = a.shape[0]
+    bit_same = kinds_same = True
+    count = differing = agreeing = 0
+    total = 0.0
+    # Below any difference, so that the first chunk with a finite entry sets
+    # it, and a later chunk only with a strictly larger difference.
+    maximum = -1.0
+    largest = 0.0
+    maximum_at = 0
+    first_argmax: int | None = None
+    histogram: dict[str, int] = {"zero": 0}
+    tv = dict.fromkeys(TV_TEMPERATURES, 0.0)
+    for start in range(0, rows, chunk):
+        x = a[start : start + chunk]
+        y = b[start : start + chunk]
+        x_bits = x.contiguous().view(bits)
+        y_bits = y.contiguous().view(bits)
+        bit_same = bit_same and torch.equal(x_bits, y_bits)
+        differing += int((x_bits != y_bits).sum())
+        x_kinds = nonfinite_kinds(x)
+        kinds_same = kinds_same and torch.equal(x_kinds, nonfinite_kinds(y))
+        finite = (x_kinds == 0) & torch.isfinite(y)
+        found = int(finite.sum())
+        differences = torch.where(
+            finite, (x.float() - y.float()).abs(), torch.zeros((), device=y.device)
+        )
+        if found:
+            count += found
+            total += float(differences.sum(dtype=torch.float64))
+            here = float(differences.max())
+            if here > maximum:
+                maximum = here
+                maximum_at = start * vocab + int(differences.argmax())
+            largest = max(
+                largest, float(torch.where(finite, x.float().abs(), 0.0).max())
+            )
+            for key, number in _exponent_histogram(differences[finite]).items():
+                histogram[key] = histogram.get(key, 0) + number
+        agree = x.argmax(-1) == y.argmax(-1)
+        agreeing += int(agree.sum())
+        if first_argmax is None and not bool(agree.all()):
+            first_argmax = start + int((~agree).nonzero()[0, 0])
+        for temperature in TV_TEMPERATURES:
+            tv[temperature] = max(
+                tv[temperature], total_variation(x, y, temperature, chunk=chunk)
+            )
+    length = reference.shape[-2]
+    maximum = max(maximum, 0.0)
     result.update(
+        bit_equal=bit_same,
+        nonfinite_positions_equal=kinds_same,
         max_abs_diff=maximum,
         max_abs_diff_at=[
-            flat // (length * vocab),
-            flat // vocab % length,
-            flat % vocab,
+            maximum_at // (length * vocab),
+            maximum_at // vocab % length,
+            maximum_at % vocab,
         ],
-        mean_abs_diff=float(differences.sum()) / count if count else 0.0,
+        mean_abs_diff=total / count if count else 0.0,
         finite_entries=count,
-        fraction_differing=float(differing.float().mean()),
-        argmax_agreement=float(agree.float().mean()),
-        first_argmax_difference=first[0].tolist() if first.shape[0] else None,
+        fraction_differing=differing / reference.numel(),
+        argmax_agreement=agreeing / rows,
+        first_argmax_difference=None
+        if first_argmax is None
+        else [first_argmax // length, first_argmax % length],
         max_abs_reference=largest,
         max_relative_diff=maximum / largest if largest > 0 else 0.0,
-        histogram=_exponent_histogram(differences[finite]),
+        histogram={
+            "zero": histogram.pop("zero"),
+            **dict(sorted(histogram.items(), key=lambda item: int(item[0]))),
+        },
     )
     for temperature in TV_TEMPERATURES:
-        result[f"max_tv_t{temperature}"] = total_variation(reference, port, temperature)
+        result[f"max_tv_t{temperature}"] = tv[temperature]
     return result
 
 
@@ -947,6 +1070,15 @@ def judge_tensor(
     return {"verdict": "fail" if reasons else "pass", "reasons": reasons}
 
 
+def first_differing_index(a: Sequence[Any], b: Sequence[Any]) -> int | None:
+    """The first index where ``a`` and ``b`` differ, the end of the shorter
+    when one is a prefix of the other, or ``None`` when they are equal."""
+    for index, (x, y) in enumerate(zip(a, b, strict=False)):
+        if x != y:
+            return index
+    return None if len(a) == len(b) else min(len(a), len(b))
+
+
 def judge_generation(
     reference_tokens: Sequence[Sequence[int]],
     port_tokens: Sequence[Sequence[int]],
@@ -954,24 +1086,34 @@ def judge_generation(
     port_nfe: int,
     active: bool,
 ) -> dict[str, Any]:
-    """Token equality and the number of calls of one run. Inside the window
-    the verdict is ``pass`` when both are equal, else ``fail``; beyond it the
-    run is an observation (no verdict)."""
-    equal = [list(map(int, row)) for row in reference_tokens] == [
-        list(map(int, row)) for row in port_tokens
-    ]
+    """Token equality and the number of calls of one run, with the first
+    differing ``[row, position]`` and, when the batch size or a row's width
+    differs, both shapes (a row's width per row). Inside the window the
+    verdict is ``pass`` when both are equal, else ``fail``; beyond it the run
+    is an observation (no verdict)."""
+    reference = [list(map(int, row)) for row in reference_tokens]
+    port = [list(map(int, row)) for row in port_tokens]
+    equal = reference == port
     first = None
     if not equal:
-        for row, (a, b) in enumerate(zip(reference_tokens, port_tokens, strict=True)):
-            where = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
-            if where:
-                first = [row, where[0]]
+        for row in range(max(len(reference), len(port))):
+            a = reference[row] if row < len(reference) else []
+            b = port[row] if row < len(port) else []
+            position = first_differing_index(a, b)
+            if position is not None:
+                first = [row, position]
                 break
     record: dict[str, Any] = {
         "tokens_equal": equal,
         "first_difference": first,
         "nfe_equal": reference_nfe == port_nfe,
     }
+    shapes = {
+        "reference": [len(row) for row in reference],
+        "port": [len(row) for row in port],
+    }
+    if shapes["reference"] != shapes["port"]:
+        record["shapes"] = shapes
     if active:
         record.update(role="observation", verdict=None)
     else:
@@ -980,6 +1122,38 @@ def judge_generation(
             verdict="pass" if equal and reference_nfe == port_nfe else "fail",
         )
     return record
+
+
+def item_verdict(
+    metrics: Mapping[str, Any],
+    kind: str,
+    active: bool,
+    form: str,
+    criterion: Criterion | None,
+) -> dict[str, Any]:
+    """The role and verdict of one compared output of the comparison.
+
+    A saved reference tensor that could not be recomputed (its SHA-256 not
+    reproduced) fails, in either form. Otherwise the cached form is judged
+    (:func:`judge_tensor`); the uncached form is an observation, with the
+    verdict it would have; and a window-active output kept only as a
+    summary is an observation (its metrics cannot meet a criterion)."""
+    if metrics.get("reconstruction_failed"):
+        return {
+            "role": "judged",
+            "verdict": "fail",
+            "reasons": ["the saved reference tensor did not reconstruct its SHA-256"],
+        }
+    verdict = judge_tensor(metrics, kind, active, criterion)
+    if form != "cached":
+        return {"role": "observation", "verdict": None, "would_be": verdict}
+    if active and metrics.get("from_summary"):
+        return {
+            "role": "observation",
+            "verdict": None,
+            "reasons": ["a window-active output kept as a summary only"],
+        }
+    return {"role": "judged", **verdict}
 
 
 def criterion_template(calibration: Mapping[str, Any]) -> dict[str, Any]:
@@ -1242,9 +1416,30 @@ def set_torch_settings() -> None:
     torch.backends.cudnn.allow_tf32 = False
 
 
+def device_labels(count: int) -> list[str]:
+    """Names of the visible devices by their order (records hold these, not
+    device numbers)."""
+    names = ("first", "second", "third", "fourth")
+    return [names[i] if i < len(names) else f"device-{i + 1}" for i in range(count)]
+
+
+# The fields of :func:`environment` that two runs must share.
+ENVIRONMENT_FIELDS = (
+    "versions",
+    "cpu_capability",
+    "devices",
+    "device_kinds",
+    "cuda",
+    "cudnn",
+)
+
+
 def environment(devices: Sequence[Any]) -> dict[str, Any]:
-    """The library versions and the device kinds (GPU models by their order
-    among the visible devices; no host name, path or physical index)."""
+    """The library versions and the kinds of the devices used, named by
+    their order (:func:`device_labels`): ``cpu`` or the GPU's model, for a
+    device given as an index, ``cuda:<index>`` or a ``torch.device``. CUDA
+    and cuDNN versions are recorded when a GPU is used (``None``
+    otherwise). No host name, path or device number."""
     versions: dict[str, Any] = {"python": platform.python_version()}
     for name in (
         "dlmkit",
@@ -1258,20 +1453,37 @@ def environment(devices: Sequence[Any]) -> dict[str, Any]:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
-    record: dict[str, Any] = {
+    labels = device_labels(len(devices))
+    kinds: dict[str, str] = {}
+    for label, device in zip(labels, devices, strict=True):
+        cpu = str(device) == "cpu"
+        kinds[label] = "cpu" if cpu else torch.cuda.get_device_name(device)
+    gpu = any(kind != "cpu" for kind in kinds.values())
+    return {
         "versions": versions,
         "cpu_capability": torch.backends.cpu.get_cpu_capability(),
-        "devices": [str(device) for device in devices],
+        "devices": labels,
+        "device_kinds": kinds,
+        "cuda": torch.version.cuda if gpu else None,
+        "cudnn": torch.backends.cudnn.version() if gpu else None,
     }
-    if any(str(device).startswith("cuda") for device in devices):
-        record.update(
-            cuda=torch.version.cuda,
-            cudnn=torch.backends.cudnn.version(),
-            gpus=[
-                torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())
-            ],
-        )
-    return record
+
+
+def check_environment(here: Mapping[str, Any], there: Mapping[str, Any]) -> None:
+    """Two runs' environments agree on every field of
+    :data:`ENVIRONMENT_FIELDS`.
+
+    Raises:
+        SystemExit: If a field is missing from either, or differs.
+    """
+    for field in ENVIRONMENT_FIELDS:
+        if field not in here or field not in there:
+            raise SystemExit(f"the environment's {field} is not recorded on both sides")
+        if here[field] != there[field]:
+            raise SystemExit(
+                f"the environment's {field} differ from the reference's: "
+                f"{here[field]} != {there[field]}"
+            )
 
 
 def check_offline() -> None:

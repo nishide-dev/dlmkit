@@ -51,12 +51,21 @@ clean prefix at the time 0, causal per token, then the canvas at a positive
 time, attending to every position, with ``self_condition`` as
 ``DiffusionGemmaSampler`` passes it (all ``-inf`` where there is no estimate).
 Each output is compared with the reference's (``compare_tensors`` on the
-saved tensor, recomputed to float32 and checked against the recorded
-SHA-256; ``compare_summaries`` where only the summary was kept), and judged
-(``judge_tensor``): window-inactive outputs by bitwise equality, window-active
-ones by the criterion. The cached form is judged; the uncached form, whose
-second-canvas calls have other shapes than the publisher's, is reported as an
-observation.
+saved tensor, recomputed to float32 on the output layer's device and checked
+against the recorded SHA-256; ``compare_summaries`` where only the summary
+was kept), and judged (``item_verdict``): window-inactive outputs by bitwise
+equality, window-active ones by the criterion, and a saved tensor that does
+not reconstruct its SHA-256 fails. The cached form is judged; the uncached
+form, whose second-canvas calls have other shapes than the publisher's, is
+reported as an observation.
+
+Memory. The calls are made one at a time: each call's logits are copied to
+the CPU, cut into the compared outputs, and freed on the device before the
+next call; the metrics are computed on the CPU, a few positions at a time.
+Without an estimate, ``self_condition`` is one ``-inf`` expanded to its
+shape. The records hold the largest memory allocated on each device
+(``torch.cuda.max_memory_allocated``) per case, per generation run and over
+the run.
 
 For each generation case, ``DiffusionGemmaSampler`` with the checkpoint's
 generation configuration (the end-of-sequence rule disabled for runs of
@@ -88,7 +97,7 @@ import argparse
 import contextlib
 import json
 import sys
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -127,22 +136,26 @@ def load_port(
     placed: Sequence[Any],
     first_layers: int,
     experts: str | None,
-) -> tuple[DiffusionLanguageModel, dict[str, Any]]:
+) -> tuple[DiffusionLanguageModel, dict[str, str]]:
     """The port through the published format in bfloat16 over ``placed``,
-    and its placement."""
+    and its placement by device label (checked tensor by tensor after
+    loading)."""
     raw = json.loads(ref.checkpoint_file(name, revision, "config.json").read_text())
     with torch.device("meta"):
         skeleton = DiffusionLanguageModel(
             diffusion_gemma_config(network=diffusion_gemma_config_from_published(raw))
         )
         skeleton.tie_weights()
-    placement = v.device_map(skeleton, placed, first_layers)
+    labels = v.device_labels(len(placed))
+    placement = v.device_map(skeleton, labels, first_layers)
     missing = v.uncovered(v.tensor_names(skeleton), placement)
     if missing:
         raise SystemExit(f"the device map leaves out {missing[:5]}")
+    planned = v.on_devices(placement, labels, placed)
     model = DiffusionLanguageModel.from_pretrained(
-        name, revision=revision, dtype=ref.DTYPE, device_map=placement
+        name, revision=revision, dtype=ref.DTYPE, device_map=planned
     )
+    v.check_placed(model, planned)
     if experts is not None:
         network(model).set_experts_implementation(experts)
     return model.eval(), placement
@@ -157,6 +170,10 @@ def network(model: DiffusionLanguageModel) -> DiffusionGemmaModel:
 
 def input_device(model: DiffusionLanguageModel) -> torch.device:
     return network(model).decoder.embed_tokens.weight.device
+
+
+def output_device(model: DiffusionLanguageModel) -> torch.device:
+    return network(model).lm_head.weight.device
 
 
 # --- the port's calls ---------------------------------------------------------
@@ -180,15 +197,18 @@ def state(
     """The accepted state: ``tokens`` ``[B, L]``, the first ``clean`` at the
     time 0, the rest at each row's time; ``self_condition`` (bfloat16) all
     ``-inf`` except the canvas rows of ``estimates`` (``[B, C, V]``, ``-inf``
-    rows for none), as ``DiffusionGemmaSampler`` passes it."""
+    rows for none), as ``DiffusionGemmaSampler`` passes it. Without
+    ``estimates`` it is one ``-inf`` expanded to ``[B, L, V]`` (the same
+    values, without their memory)."""
     batch, length = tokens.shape
     device = tokens.device
     time = torch.zeros(batch, length, device=device)
     time[:, clean:] = torch.tensor(times, device=device)[:, None]
-    condition = torch.full(
-        (batch, length, vocab), float("-inf"), dtype=ref.DTYPE, device=device
-    )
-    if estimates is not None:
+    none = torch.full((1, 1, 1), float("-inf"), dtype=ref.DTYPE, device=device)
+    if estimates is None:
+        condition = none.expand(batch, length, vocab)
+    else:
+        condition = none.expand(batch, length, vocab).clone()
         condition[:, clean:] = estimates
     return DiffusionState(
         x=tokens,
@@ -199,13 +219,17 @@ def state(
     )
 
 
-def predict(
+def predict_to_cpu(
     model: DiffusionLanguageModel,
     value: DiffusionState,
     cache: DynamicCache | None,
     commit: int,
-) -> Tensor:
-    """The prediction's logits; with a cache, committing up to ``commit``."""
+    parts: Mapping[str, tuple[int, int]],
+) -> dict[str, Tensor]:
+    """The prediction's logits, cut into ``parts`` (name: ``[start, end)``
+    positions of the returned logits), each copied to the CPU before the
+    next; the logits on the device are freed before returning. With a
+    cache, the call commits up to ``commit``."""
     with torch.no_grad():
         if cache is None:
             prediction = model.predict(value)
@@ -213,13 +237,17 @@ def predict(
             prediction = model.predict(value, cache=cache, commit_until=commit)
     logits = prediction.logits
     assert logits is not None
-    return logits
+    del prediction
+    found = {name: logits[:, a:b].cpu() for name, (a, b) in parts.items()}
+    del logits
+    return found
 
 
-def port_outputs(
+def port_calls(
     model: DiffusionLanguageModel, case: Mapping[str, Any], form: str, vocab: int
-) -> dict[str, Tensor]:
-    """The port's outputs of one logits case, named as the reference's."""
+) -> Iterator[dict[str, Tensor]]:
+    """The port's outputs of one logits case, one call at a time (named as
+    the reference's outputs, on the CPU), in the reference's order."""
     device = input_device(model)
     inputs = case["inputs"]
     prefix = torch.tensor([inputs["prefix"]], device=device)
@@ -227,55 +255,61 @@ def port_outputs(
     canvas = {
         key: torch.tensor([ids], device=device) for key, ids in inputs["canvas"].items()
     }
+    width = canvas["noise-1.0"].shape[1]
     cached = form == "cached"
-    outputs: dict[str, Tensor] = {}
 
     def first_call(
         name: str, tokens: Tensor, times: Sequence[float], estimates: Tensor | None
-    ) -> None:
+    ) -> dict[str, Tensor]:
         full = torch.cat([prefix.expand(tokens.shape[0], -1), tokens], dim=1)
-        logits = predict(
+        return predict_to_cpu(
             model,
             state(full, clean, times, estimates, vocab),
             DynamicCache() if cached else None,
             clean,
+            {
+                f"{name}.canvas": (clean, clean + width),
+                f"{name}.clean": (0, clean),
+            },
         )
-        outputs[f"{name}.canvas"] = logits[:, clean:]
-        outputs[f"{name}.clean"] = logits[:, :clean]
 
-    first_call("noise-1.0", canvas["noise-1.0"], [v.NOISE_HIGH], None)
-    first_call("noise-0.5", canvas["noise-0.5"], [v.NOISE_MID], None)
-    width = canvas["noise-1.0"].shape[1]
+    yield first_call("noise-1.0", canvas["noise-1.0"], [v.NOISE_HIGH], None)
+    yield first_call("noise-0.5", canvas["noise-0.5"], [v.NOISE_MID], None)
     estimate = v.estimate(inputs["estimate_seed"], width, vocab)
     if v.sha256(estimate) != inputs["estimate_sha256"]:
         raise SystemExit(f"{case['name']}: the estimate is not the reference's")
     estimate = estimate.to(device)
     estimates = torch.stack([estimate, torch.full_like(estimate, float("-inf"))])
-    first_call(
+    del estimate
+    yield first_call(
         "estimate",
         torch.cat([canvas["noise-0.5"], canvas["noise-1.0"]]),
         [v.NOISE_MID, v.NOISE_HIGH],
         estimates,
     )
+    del estimates
 
     written, second = canvas["noise-0.1"], canvas["second"]
-    first = torch.cat([prefix, written], dim=1)
-    whole = torch.cat([prefix, written, second], dim=1)
     cache = DynamicCache() if cached else None
-    logits = predict(
-        model, state(first, clean, [v.NOISE_LOW], None, vocab), cache, clean
+    yield predict_to_cpu(
+        model,
+        state(torch.cat([prefix, written], dim=1), clean, [v.NOISE_LOW], None, vocab),
+        cache,
+        clean,
+        {"second-first.canvas": (clean, clean + width)},
     )
-    outputs["second-first.canvas"] = logits[:, clean:]
-    logits = predict(
+    whole = torch.cat([prefix, written, second], dim=1)
+    start = clean if cached else 0
+    yield predict_to_cpu(
         model,
         state(whole, clean + width, [v.NOISE_HIGH], None, vocab),
         cache,
         clean + width,
+        {
+            "second.clean": (clean - start, clean + width - start),
+            "second.canvas": (clean + width - start, clean + 2 * width - start),
+        },
     )
-    start = clean if cached else 0
-    outputs["second.clean"] = logits[:, clean - start : clean + width - start]
-    outputs["second.canvas"] = logits[:, clean + width - start :]
-    return outputs
 
 
 # --- comparing ----------------------------------------------------------------
@@ -284,16 +318,18 @@ def port_outputs(
 def reference_tensor(
     directory: Path, entry: Mapping[str, Any], cap: float, device: torch.device
 ) -> Tensor | None:
-    """The reference's float32 logits of a saved output, recomputed from the
-    saved tensor, or ``None`` when the recomputation does not give the
-    recorded SHA-256."""
+    """The reference's float32 logits of a saved output, on the CPU:
+    recomputed from the saved bfloat16 tensor by the soft cap on ``device``
+    (the output layer's, as on the reference's side), or read as saved;
+    ``None`` when the result does not have the recorded SHA-256."""
     saved = entry["saved"]
     with safe_open(str(directory / saved["file"]), framework="pt") as handle:
-        stored = handle.get_tensor(saved["key"]).to(device)
-    logits = v.softcap(stored, cap) if saved["key"].endswith(".raw") else stored
-    if v.sha256(logits) != entry["summary"]["sha256"]:
+        stored = handle.get_tensor(saved["key"])
+    if saved["key"].endswith(".raw"):
+        stored = v.softcap_to_cpu(stored.to(device), cap)
+    if v.sha256(stored) != entry["summary"]["sha256"]:
         return None
-    return logits
+    return stored
 
 
 def compare_case(
@@ -303,70 +339,68 @@ def compare_case(
     tensors: Path,
     criterion: v.Criterion | None,
     judged: bool,
+    memory: v.PeakMemory,
 ) -> list[dict[str, Any]]:
-    """The items of one logits case, both forms."""
+    """The items of one logits case, both forms, one call at a time (each
+    reference tensor recomputed once for both forms); the metrics are
+    computed on the CPU."""
     items = []
     directory = tensors / case["set"]
     cap = float(record["softcap"])
     vocab = int(record["vocab_size"])
-    for form in v.FORMS:
-        outputs = port_outputs(model, case, form, vocab)
-        for key, entry in case["outputs"].items():
-            port = outputs[key]
+    device = output_device(model)
+    calls = [port_calls(model, case, form, vocab) for form in v.FORMS]
+    for found in zip(*calls, strict=True):
+        outputs = dict(zip(v.FORMS, found, strict=True))
+        for key in outputs[v.FORMS[0]]:
+            entry = case["outputs"][key]
             reference = None
             if entry["saved"] is not None:
-                reference = reference_tensor(directory, entry, cap, port.device)
-            if reference is not None:
-                metrics = v.compare_tensors(reference, port)
-            else:
-                metrics = v.compare_summaries(entry["summary"], port)
-                if entry["saved"] is not None:
-                    metrics["reconstruction_failed"] = True
-            item: dict[str, Any] = {
-                "case": case["name"],
-                "set": case["set"],
-                "call": entry["call"],
-                "output": key,
-                "kind": entry["kind"],
-                "form": form,
-                "clean_length": entry["clean_length"],
-                "window_active": entry["window_active"],
-                "metrics": metrics,
-            }
-            if judged:
-                item.update(_verdict(metrics, entry, form, criterion))
-            items.append(item)
-            v.print_progress(
-                f"  {case['name']} {form} {key}: bit_equal "
-                f"{metrics.get('bit_equal')} max_abs_diff "
-                f"{metrics.get('max_abs_diff')} {item.get('verdict', '')}"
-            )
+                reference = reference_tensor(directory, entry, cap, device)
+            for form in v.FORMS:
+                port = outputs[form][key]
+                if reference is not None:
+                    metrics = v.compare_tensors(reference, port)
+                else:
+                    metrics = v.compare_summaries(entry["summary"], port)
+                    if entry["saved"] is not None:
+                        metrics["reconstruction_failed"] = True
+                item: dict[str, Any] = {
+                    "case": case["name"],
+                    "set": case["set"],
+                    "call": entry["call"],
+                    "output": key,
+                    "kind": entry["kind"],
+                    "form": form,
+                    "clean_length": entry["clean_length"],
+                    "window_active": entry["window_active"],
+                    "metrics": metrics,
+                }
+                if judged:
+                    item.update(
+                        v.item_verdict(
+                            metrics,
+                            entry["kind"],
+                            entry["window_active"],
+                            form,
+                            criterion,
+                        )
+                    )
+                items.append(item)
+                v.print_progress(
+                    f"  {case['name']} {form} {key}: bit_equal "
+                    f"{metrics.get('bit_equal')} max_abs_diff "
+                    f"{metrics.get('max_abs_diff')} {item.get('verdict', '')}"
+                )
+            del reference
         del outputs
+    peaks = memory.segment()
+    for item in items:
+        item["peak_allocated_bytes"] = peaks
     return items
 
 
-def _verdict(
-    metrics: Mapping[str, Any],
-    entry: Mapping[str, Any],
-    form: str,
-    criterion: v.Criterion | None,
-) -> dict[str, Any]:
-    """The judgement of one item: the cached form is judged; the uncached
-    form, and a window-active output kept only as a summary, are
-    observations (with what the verdict would be)."""
-    verdict = v.judge_tensor(metrics, entry["kind"], entry["window_active"], criterion)
-    if form != "cached":
-        return {"role": "observation", "verdict": None, "would_be": verdict}
-    if entry["window_active"] and "from_summary" in metrics:
-        return {
-            "role": "observation",
-            "verdict": None,
-            "reasons": ["a window-active output kept as a summary only"],
-        }
-    return {"role": "judged", **verdict}
-
-
-def generator_check(device: torch.device, vocab: int) -> dict[str, Any]:
+def generator_check(device: torch.device, label: str, vocab: int) -> dict[str, Any]:
     """Whether a generator seeded as the global one gives the same draws on
     ``device`` (``randint`` and ``multinomial``, the routine's)."""
     weights = torch.randn(4, vocab, generator=torch.Generator().manual_seed(0))
@@ -381,7 +415,7 @@ def generator_check(device: torch.device, vocab: int) -> dict[str, Any]:
     expected = draws(None)
     found = draws(torch.Generator(device=device).manual_seed(1234))
     return {
-        "device": str(device),
+        "device": label,
         "randint_equal": torch.equal(expected[0], found[0]),
         "multinomial_equal": torch.equal(expected[1], found[1]),
     }
@@ -413,7 +447,10 @@ def defaults_match(record: Mapping[str, Any]) -> bool:
 
 
 def compare_generation(
-    model: DiffusionLanguageModel, run: Mapping[str, Any], record: Mapping[str, Any]
+    model: DiffusionLanguageModel,
+    run: Mapping[str, Any],
+    record: Mapping[str, Any],
+    memory: v.PeakMemory,
 ) -> list[dict[str, Any]]:
     """Both forms of one generation run against the routine's."""
     device = input_device(model)
@@ -433,16 +470,6 @@ def compare_generation(
         judged = v.judge_generation(
             run["tokens"], tokens, run["nfe"], out.nfe, run["window_active"]
         )
-        differing = next(
-            (
-                index
-                for index, (a, b) in enumerate(
-                    zip(run["decoder_calls"], hashes, strict=False)
-                )
-                if a != b
-            ),
-            None,
-        )
         if form != "cached" and judged["verdict"] is not None:
             judged.update(role="observation", would_be=judged["verdict"], verdict=None)
         item = {
@@ -451,9 +478,12 @@ def compare_generation(
             "form": form,
             "window_active": run["window_active"],
             "nfe": {"reference": run["nfe"], "port": out.nfe},
-            "first_differing_decoder_call": differing,
+            "first_differing_decoder_call": v.first_differing_index(
+                run["decoder_calls"], hashes
+            ),
             "tokens": tokens,
             **judged,
+            "peak_allocated_bytes": memory.segment(),
         }
         items.append(item)
         v.print_progress(
@@ -469,15 +499,16 @@ def port_determinism(
     """The cached ``noise-1.0`` call of the set's first case made twice."""
     case = next(case for case in record["logits"] if case["set"] == which)
     vocab = int(record["vocab_size"])
-    first = port_outputs(model, case, "cached", vocab)["noise-1.0.canvas"]
-    second = port_outputs(model, case, "cached", vocab)["noise-1.0.canvas"]
+    first = next(port_calls(model, case, "cached", vocab))["noise-1.0.canvas"]
+    second = next(port_calls(model, case, "cached", vocab))["noise-1.0.canvas"]
     return [{"case": case["name"], "canvas_repeats": v.bit_equal(first, second)}]
 
 
 # The smoke test's criterion for window-active outputs: bounds that any
 # finite output meets, so that the smoke run passes exactly when the
 # window-inactive outputs are bitwise equal, the shapes, dtypes and
-# non-finite entries agree, and the generation within the window matches.
+# non-finite entries agree, the saved tensors reconstruct, and the
+# generation within the window matches.
 SMOKE_BOUNDS = {
     "max_abs_diff": 1e6,
     "max_relative_diff": 1e6,
@@ -501,22 +532,16 @@ def _load_reference(directory: Path) -> dict[str, Any]:
 def check_against_reference(
     record: Mapping[str, Any], placed: Sequence[Any], tiny: bool
 ) -> None:
-    """The same mode, library versions, device kinds and number of devices as
-    the reference.
+    """The same mode as the reference, and the same environment
+    (:func:`v.check_environment`: library versions, the kinds of the
+    devices in order, CUDA and cuDNN).
 
     Raises:
         SystemExit: Otherwise.
     """
     if record["mode"] != ("tiny" if tiny else "published"):
         raise SystemExit(f"the reference was made in the {record['mode']} mode")
-    here = v.environment(placed)
-    there = record["environment"]
-    for field in ("versions", "devices", "gpus", "cuda", "cudnn"):
-        if here.get(field) != there.get(field):
-            raise SystemExit(
-                f"the environment's {field} differ from the reference's: "
-                f"{here.get(field)} != {there.get(field)}"
-            )
+    v.check_environment(v.environment(placed), record["environment"])
 
 
 def _prepare(
@@ -573,18 +598,23 @@ def loaded_port(
                 f"the port's implementations {found_implementation} are not the "
                 f"reference's {expected}"
             )
-        mapped = ref.loaded_map(model, placement)
-        differences = v.placement_differences(mapped, record["placement"]["device_map"])
+        differences = v.placement_differences(
+            placement, record["placement"]["device_map"]
+        )
         if differences:
             raise SystemExit(
                 f"the placement differs from the reference's: {differences}"
             )
+        labels = v.device_labels(len(placed))
+        if placement["network.lm_head"] != labels[0]:
+            raise SystemExit("the output layer is not on the first device")
         origin = model.checkpoint_origin
         yield (
             model,
             {
-                "device_map": mapped,
-                "dispatched": hasattr(model, "hf_device_map"),
+                "first_device_layers": record["placement"]["first_device_layers"],
+                "devices": labels,
+                "device_map": placement,
                 "implementation": found_implementation,
                 "checkpoint_origin": None
                 if origin is None
@@ -601,7 +631,7 @@ def _common(
     record: Mapping[str, Any],
     code: Mapping[str, Any],
     placement: Mapping[str, Any],
-    tiny: bool,
+    memory: v.PeakMemory,
     kind: str,
     reference: Path,
 ) -> dict[str, Any]:
@@ -610,9 +640,15 @@ def _common(
         "kind": kind,
         "mode": record["mode"],
         "code": dict(code),
-        "environment": v.environment(ref.devices(tiny)),
+        "environment": v.environment(memory.devices),
         "torch_settings": v.torch_settings(),
         "placement": dict(placement),
+        "memory": {
+            "peak_allocated_bytes": memory.overall,
+            "measured": "torch.cuda.max_memory_allocated per device over the "
+            "run (tensors only, not the allocator's cache or the CUDA "
+            "context); per case and per generation run in their items",
+        },
         "reference": {
             "sha256": v.file_sha256(reference / "reference.json"),
             "commit": record["code"]["commit"],
@@ -627,14 +663,16 @@ def calibrate(args: argparse.Namespace) -> Path:
     cases = [case for case in record["logits"] if case["set"] == "calibration"]
     items: list[dict[str, Any]] = []
     with loaded_port(output, record, args.tiny) as (model, placement):
+        memory = v.PeakMemory(ref.devices(args.tiny))
         for case in cases:
             v.print_progress(f"calibration {case['name']} (P = {case['clean_length']})")
             items += compare_case(
-                model, case, record, args.reference / "tensors", None, False
+                model, case, record, args.reference / "tensors", None, False, memory
             )
         probes = port_determinism(model, record, "calibration")
+        memory.segment()
     result = {
-        **_common(record, code, placement, args.tiny, "calibration", args.reference),
+        **_common(record, code, placement, memory, "calibration", args.reference),
         "tensors": items,
         "determinism": probes,
     }
@@ -642,6 +680,7 @@ def calibrate(args: argparse.Namespace) -> Path:
     path = output / "calibration.json"
     v.write_json(path, result)
     v.write_json(output / "criterion-template.json", v.criterion_template(result))
+    v.print_progress("peak allocated bytes", json.dumps(memory.overall))
     v.print_progress("wrote", path)
     return path
 
@@ -662,19 +701,29 @@ def compare(args: argparse.Namespace) -> Path:
     items: list[dict[str, Any]] = []
     generation: list[dict[str, Any]] = []
     with loaded_port(output, record, args.tiny) as (model, placement):
-        draws = generator_check(input_device(model), int(record["vocab_size"]))
+        memory = v.PeakMemory(ref.devices(args.tiny))
+        draws = generator_check(
+            input_device(model), placement["devices"][0], int(record["vocab_size"])
+        )
         v.print_progress(f"generator check {draws}")
         for case in cases:
             v.print_progress(f"judged {case['name']} (P = {case['clean_length']})")
             items += compare_case(
-                model, case, record, args.reference / "tensors", criterion, True
+                model,
+                case,
+                record,
+                args.reference / "tensors",
+                criterion,
+                True,
+                memory,
             )
         for run in record["generation"]:
             v.print_progress(f"generation {run['name']} (P = {len(run['prompt'])})")
-            generation += compare_generation(model, run, record)
+            generation += compare_generation(model, run, record, memory)
         probes = port_determinism(model, record, "judged")
+        memory.segment()
     result = {
-        **_common(record, code, placement, args.tiny, "comparison", args.reference),
+        **_common(record, code, placement, memory, "comparison", args.reference),
         "criterion": {
             "file": args.criterion.name,
             "sha256": criterion_sha,
@@ -695,6 +744,7 @@ def compare(args: argparse.Namespace) -> Path:
     path = output / "comparison.json"
     v.write_json(path, result)
     v.print_progress("summary", json.dumps(result["summary"]))
+    v.print_progress("peak allocated bytes", json.dumps(memory.overall))
     v.print_progress("wrote", path)
     return path
 

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import torch
+from safetensors.torch import load_file, save_file
 from transformers.models.diffusion_gemma import (
     DiffusionGemmaConfig,
     DiffusionGemmaForBlockDiffusion,
@@ -133,6 +134,41 @@ def test_summaries_compare_as_the_tensors() -> None:
     assert other["from_summary"]
 
 
+def _with_nonfinite(seed: int) -> torch.Tensor:
+    a = _logits(seed, (2, 9, 13))
+    a[0, 3, 4] = float("nan")
+    a[1, 7, 0] = float("-inf")
+    return a
+
+
+def test_chunked_metrics_equal_the_whole_tensor_metrics() -> None:
+    a = _with_nonfinite(7)
+    b = a.clone()
+    b[1, 2, 5] += 0.75
+    b[0, 8, 12] -= 0.125
+    b[0, 3, 4] = float("inf")
+    whole = v.compare_tensors(a, b, chunk=10**6)
+    for chunk in (1, 2, 5):
+        found = v.compare_tensors(a, b, chunk=chunk)
+        assert found.pop("mean_abs_diff") == pytest.approx(whole["mean_abs_diff"])
+        assert found == {k: x for k, x in whole.items() if k != "mean_abs_diff"}
+
+
+def test_histogram_keeps_zeros_apart_from_exponent_zero() -> None:
+    a = torch.zeros(1, 2, 3)
+    b = a.clone()
+    b[0, 0, 0] = 0.75
+    histogram = v.compare_tensors(a, b)["histogram"]
+    assert histogram == {"zero": 5, "0": 1}
+
+
+def test_chunked_softcap_is_bitwise_the_whole_softcap() -> None:
+    raw = (_logits(8, (2, 7, 5)) * 20).to(torch.bfloat16)
+    for chunk in (1, 3, 100):
+        found = v.softcap_to_cpu(raw, 30.0, chunk=chunk)
+        assert v.bit_equal(found, v.softcap(raw, 30.0))
+
+
 # --- the criterion ------------------------------------------------------------
 
 
@@ -248,6 +284,60 @@ def test_generation_is_judged_only_inside_the_window() -> None:
     assert v.judge_generation(tokens, tokens, 4, 5, False)["verdict"] == "fail"
     beyond = v.judge_generation(tokens, [[5, 9, 7]], 4, 4, True)
     assert beyond["verdict"] is None and beyond["role"] == "observation"
+
+
+def test_generation_of_another_width_fails_with_the_shapes() -> None:
+    shorter = v.judge_generation([[5, 6, 7]], [[5, 6]], 4, 4, False)
+    assert shorter["verdict"] == "fail" and not shorter["tokens_equal"]
+    assert shorter["first_difference"] == [0, 2]
+    assert shorter["shapes"] == {"reference": [3], "port": [2]}
+    fewer = v.judge_generation([[5, 6], [7, 8]], [[5, 6]], 4, 4, False)
+    assert fewer["verdict"] == "fail" and fewer["first_difference"] == [1, 0]
+    assert fewer["shapes"] == {"reference": [2, 2], "port": [2]}
+    beyond = v.judge_generation([[5, 6, 7]], [[5, 6]], 4, 4, True)
+    assert beyond["verdict"] is None and beyond["first_difference"] == [0, 2]
+
+
+def test_first_differing_index_covers_unequal_lengths() -> None:
+    assert v.first_differing_index(["a", "b"], ["a", "b"]) is None
+    assert v.first_differing_index(["a", "x"], ["a", "b"]) == 1
+    assert v.first_differing_index(["a", "b"], ["a", "b", "c"]) == 2
+    assert v.first_differing_index(["a", "b", "c"], ["a"]) == 1
+
+
+def _criterion_object() -> v.Criterion:
+    return v.Criterion.from_json(_criterion())
+
+
+def test_failed_reconstruction_fails_the_item_and_the_summary() -> None:
+    passing = v.item_verdict(
+        {**_passing_metrics(), "bit_equal": True}, "canvas", False, "cached", None
+    )
+    assert passing["verdict"] == "pass"
+    summary_only = {
+        "shape_equal": True,
+        "dtype_equal": True,
+        "nonfinite_positions_equal": True,
+        "bit_equal": False,
+        "from_summary": True,
+        "argmax_agreement": 1.0,
+    }
+    failed = {**summary_only, "reconstruction_failed": True}
+    for form in v.FORMS:
+        verdict = v.item_verdict(failed, "canvas", True, form, _criterion_object())
+        assert verdict["verdict"] == "fail" and verdict["role"] == "judged"
+        assert any("reconstruct" in reason for reason in verdict["reasons"])
+        assert v.summary_of([passing, verdict])["verdict"] == "fail"
+    kept = v.item_verdict(summary_only, "clean", True, "cached", _criterion_object())
+    assert kept["role"] == "observation" and kept["verdict"] is None
+    assert v.summary_of([passing, kept])["verdict"] == "pass"
+
+
+def test_the_uncached_form_is_an_observation() -> None:
+    metrics = {**_passing_metrics(), "bit_equal": False}
+    verdict = v.item_verdict(metrics, "canvas", False, "uncached", None)
+    assert verdict["role"] == "observation" and verdict["verdict"] is None
+    assert verdict["would_be"]["verdict"] == "fail"
 
 
 def test_criterion_template_takes_the_extremes_of_the_cached_form() -> None:
@@ -368,6 +458,15 @@ def test_calibration_and_judged_inputs_are_disjoint() -> None:
         v.check_disjoint((*v.LOGITS_CASES, shared))
 
 
+def test_shared_seeds_break_disjointness() -> None:
+    judged_seed = next(case.seed for case in v.LOGITS_CASES if case.set == "judged")
+    shared = v.LogitsCase(
+        "x", "calibration", 10, 5, ("glacier",), "market", judged_seed
+    )
+    with pytest.raises(ValueError, match="seeds"):
+        v.check_disjoint((*v.LOGITS_CASES, shared))
+
+
 def test_the_sets_cover_the_window_boundary() -> None:
     lengths = {case.length for case in v.LOGITS_CASES if case.set == "judged"}
     assert {1022, 1023, 1024, 1025} <= lengths
@@ -480,6 +579,43 @@ def test_placement_differences_are_reported() -> None:
 # --- guards -------------------------------------------------------------------
 
 
+def test_environment_records_device_kinds_for_integer_devices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda device: f"GPU {device}")
+    monkeypatch.setattr(torch.version, "cuda", "12.0")
+    found = v.environment([0, 1])
+    assert found["devices"] == ["first", "second"]
+    assert found["device_kinds"] == {"first": "GPU 0", "second": "GPU 1"}
+    assert found["cuda"] == "12.0"
+    assert "cudnn" in found
+    assert "0" not in json.dumps(found["devices"])
+
+
+def test_environment_records_every_field_on_the_cpu() -> None:
+    found = v.environment(["cpu", "cpu"])
+    assert set(v.ENVIRONMENT_FIELDS) <= set(found)
+    assert found["device_kinds"] == {"first": "cpu", "second": "cpu"}
+
+
+def test_environment_guard_refuses_differences_and_missing_fields() -> None:
+    here = v.environment(["cpu", "cpu"])
+    v.check_environment(here, json.loads(json.dumps(here)))
+    for field in v.ENVIRONMENT_FIELDS:
+        missing = {key: value for key, value in here.items() if key != field}
+        with pytest.raises(SystemExit, match=field):
+            v.check_environment(here, missing)
+        with pytest.raises(SystemExit, match=field):
+            v.check_environment(missing, here)
+    with pytest.raises(SystemExit, match="device_kinds"):
+        v.check_environment(here, {**here, "device_kinds": {"first": "other"}})
+
+
+def test_records_name_devices_by_position() -> None:
+    assert v.device_labels(2) == ["first", "second"]
+    assert v.device_labels(5)[-1] == "device-5"
+
+
 def test_outputs_must_be_new_or_empty(tmp_path: Path) -> None:
     assert v.check_output(tmp_path / "new") == (tmp_path / "new").resolve()
     (tmp_path / "used").mkdir()
@@ -542,3 +678,48 @@ def test_smoke_pipeline_on_the_cpu(tmp_path: Path) -> None:
     assert judged_runs and all(run["tokens_equal"] for run in judged_runs)
     assert comparison["generator_check"]["randint_equal"]
     assert not list(output.glob("reference/tiny-checkpoint-*"))
+    assert set(comparison["memory"]["peak_allocated_bytes"]) == {"first", "second"}
+
+    # A saved reference tensor changed after the reference was recorded no
+    # longer reconstructs its SHA-256: the comparison fails.
+    case = next(
+        case
+        for case in reference["logits"]
+        if case["set"] == "judged" and case["tensors"] is not None
+    )
+    path = output / "reference" / "tensors" / "judged" / f"{case['name']}.safetensors"
+    tensors = load_file(path)
+    key = sorted(tensors)[0]
+    tensors[key] = tensors[key].clone()
+    tensors[key].view(-1)[0] += 1
+    save_file(tensors, path)
+    corrupted = tmp_path / "corrupted"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "compare",
+            "--tiny",
+            "--reference",
+            str(output / "reference"),
+            "--criterion",
+            str(output / "criterion.json"),
+            "--output",
+            str(corrupted),
+        ],
+        cwd=v.ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr[-4000:]
+    result = json.loads((corrupted / "comparison.json").read_text())
+    assert result["summary"]["overall"]["verdict"] == "fail"
+    failed = [
+        item
+        for item in result["tensors"]
+        if item["metrics"].get("reconstruction_failed")
+    ]
+    assert failed and all(item["verdict"] == "fail" for item in failed)
+    assert {item["case"] for item in failed} == {case["name"]}
