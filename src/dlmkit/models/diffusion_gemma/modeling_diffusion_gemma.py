@@ -6,9 +6,10 @@ values, in a cache, to the decoder, which reads that cache and the canvas
 (the tokens being denoised) bidirectionally. The port holds transformers'
 own ``DiffusionGemmaEncoderTextModel`` (``encoder``) and
 ``DiffusionGemmaDecoderModel`` (``decoder``) and the output layer
-(``lm_head``), and calls them as transformers' generation does. It adds
-only the routing of the positions, the masks of the window and the checks
-of the state; the numerical details are those of transformers' classes,
+(``lm_head``), and calls them as transformers' generation does, on
+transformers' own cache and with the masks of transformers' own builders.
+It adds only the routing of the positions and the checks of the state and
+of the cache; the numerical details are those of transformers' classes,
 unmodified. There is no vision tower.
 
 The one accepted state. A call computes only a state of this form, and
@@ -35,45 +36,57 @@ or at the end of the canvas breaks 2; at the canvas's start it breaks 4
 (its row sees the canvas) or, for a canvas of one position, 3; a clean
 position given a positive time breaks 4 (its row is causal).
 
+The cache. The network's cache is transformers' own, :meth:`new_cache`:
+the ``DynamicCache`` built from the text configuration, as transformers'
+generation builds it, with a ``DynamicSlidingWindowLayer`` per sliding
+layer (it keeps the last ``W - 1`` positions, ``W`` being
+``sliding_window``, and reports every position written) and a
+``DynamicLayer`` per full layer. A cache of another form (a plain
+``DynamicCache()``, which has no layers until it is written and then plain
+ones; another order or number of layers; another window; a layer that
+records its past) would make transformers' classes compute along another
+path than its generation, so it is refused with ``ValueError`` before
+anything is computed. The class declares both layer classes in
+``cache_layer_types``, which the model's ``predict`` checks each layer
+against; the order is checked here.
+
 The call. The new clean positions go through the encoder, which appends
 their keys and values to the cache; the canvas goes through the decoder,
-which reads the cache and appends nothing. So, unlike the other networks
-that take the cache of a clean prefix, this one appends only the clean
-positions it is given, not every new position: the model's ``predict``
-checks that the positions it commits were written, so committing the
-canvas raises ``ValueError``. After writing, the network checks that the
-cache has one layer per attention layer and that each reports the length
-of the clean prefix. Without a
-cache, the same two calls run on a cache of the call's own.
+which reads the cache and appends nothing. Both get the masks of
+transformers' own builders over an all-true padding mask, and int32
+positions, as in transformers' generation; for a cache without padding the
+decoder gets no mask. So, unlike the other networks that take the cache of
+a clean prefix, this one appends only the clean positions it is given, not
+every new position: the model's ``predict`` checks that the positions it
+commits were written, so committing the canvas raises ``ValueError``.
+After writing, the network checks that the cache has one layer per
+attention layer and that each reports the length of the clean prefix.
+Without a cache, the same two calls run on a new cache of the call's own.
 
-Every check of the state, the self-conditioning input and the rotary
-embeddings, and the window's masks, come before the encoder writes. What
-can still fail after the write: the check of what was written, the
-decoder and the output layer. As with the other networks that take the
-cache, a direct call does not restore the cache when it fails, and checks
-of the cache beyond its type, its number of layers and their lengths
-(that every layer is a plain ``DynamicLayer``, which keeps every position)
-are the model's: ``predict`` makes them before calling the network and
-cuts the cache back when the call fails. The check after writing reads the
-length each layer reports, which does not show that the layer kept every
-position (transformers' sliding layer reports every position it was
-given, also those it has dropped), so a direct call with a cache of layers
-other than the plain one is not detected by the network.
+Every check of the state, the self-conditioning input, the rotary
+embeddings and the cache comes before the encoder writes. What can still
+fail after the write: the check of what was written, the decoder and the
+output layer. As with the other networks that take the cache, a direct
+call does not restore the cache when it fails. ``predict`` cuts it back,
+as far as transformers' layers allow: a sliding layer that reports ``W``
+positions or more has dropped the earlier ones, and its ``crop`` raises
+``RuntimeError``; ``predict`` then raises with the note that the cache must
+be discarded.
 
-The window. Under the published cache, transformers' sliding layers keep
-the last ``W - 1`` keys (``W`` is ``sliding_window``), so every canvas row
-of a sliding layer sees the clean positions from ``P - (W - 1)`` on and
-the whole canvas. The port keeps every key in a plain ``DynamicCache`` and
-gives the decoder, when ``P > W - 1``, a mask per layer type (an additive
-bias, SDPA and eager attention only): the sliding layers hide the clean
-keys before ``P - (W - 1)``, the full layers hide nothing. With ``P <= W -
-1`` the window hides nothing and the decoder gets no mask, as in
-transformers' call. The clean rows get their window from the encoder
-itself. So in the sliding layers the canvas rows do not use every key the
-structure allows: this network's definition, which the accepted form makes
-the only case. The boundary depends only on ``P``, so a cached and an
-uncached call on the same state compute the same attention, and a clean
-position's keys and values depend only on the clean positions before it.
+The window. In the sliding layers every canvas row sees the last ``W - 1``
+clean positions, the ones the sliding layer keeps, and the whole canvas;
+in the full layers every position. The clean rows get their window from
+the encoder itself. So in the sliding layers the canvas rows do not use
+every key the structure allows: this network's definition, which the
+accepted form makes the only case. A clean position's keys and values
+depend only on the clean positions before it. The uncached call writes the
+clean prefix in one encoder call and the cached calls in chunks, as
+transformers' generation does; in exact arithmetic they agree, in floating
+point they may differ by rounding once the prefix is beyond the window.
+
+The attention implementation is transformers' own choice of the
+configuration, with no restriction of the network's; the tests compare
+SDPA and eager attention with transformers' model, and no other.
 
 Self-conditioning. ``self_condition`` holds logits ``[B, L, V]``, the
 previous estimate as transformers' generation feeds it back to the decoder
@@ -117,21 +130,19 @@ import torch
 from torch import Tensor, nn
 from transformers import Cache, DynamicCache
 from transformers import initialization as init
+from transformers.cache_utils import DynamicLayer, DynamicSlidingWindowLayer
 from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaTextConfig,
 )
 from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaDecoderModel,
+    DiffusionGemmaEncoderModel,
     DiffusionGemmaEncoderTextLayer,
     DiffusionGemmaEncoderTextModel,
     DiffusionGemmaPreTrainedModel,
 )
 
-from dlmkit.models._layers import (
-    checked_attention_mask,
-    checked_position_ids,
-    structured_attention_bias,
-)
+from dlmkit.models._layers import checked_attention_mask, checked_position_ids
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import layer_lengths, network_prefix_length
 from dlmkit.models.diffusion_gemma.configuration_diffusion_gemma import (
@@ -241,12 +252,16 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
     through the decoder. It takes one form of state only; the module
     docstring gives it, the window, the self-conditioning input and the
     output. Attention is computed by transformers' implementation chosen at
-    loading (SDPA by default); a clean prefix longer than ``sliding_window -
-    1`` needs the SDPA or eager attention.
+    loading (SDPA by default); the tests compare SDPA and eager attention
+    with transformers' model.
     """
 
     config_class = DiffusionGemmaConfig
     input_modalities = "text"
+    # The layers of transformers' cache built from the configuration
+    # (``new_cache``), which the composed model's cache check accepts; the
+    # network checks their order itself.
+    cache_layer_types = (DynamicLayer, DynamicSlidingWindowLayer)
     # transformers' ties between its encoder and decoder and of its output
     # layer, on this network's names: parameters only, not buffers.
     _tied_weights_keys = {  # noqa: RUF012 - transformers reads and replaces it
@@ -290,6 +305,16 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
         self.decoder = DiffusionGemmaDecoderModel(config)
         self.lm_head = nn.Linear(text.hidden_size, text.vocab_size, bias=False)
         self.post_init()
+
+    def new_cache(self) -> DynamicCache:
+        """An empty cache of the clean prefix for this network: transformers'
+        ``DynamicCache`` built from the text configuration, as transformers'
+        generation builds it, with a ``DynamicSlidingWindowLayer`` per
+        sliding-attention layer (it keeps the last ``sliding_window - 1``
+        keys and values and reports every position written) and a
+        ``DynamicLayer`` per full-attention layer. The network takes no
+        cache of another form."""
+        return DynamicCache(config=self.config.get_text_config(decoder=True))
 
     def get_input_embeddings(self) -> nn.Module:
         """The decoder's token embedding (the encoder's, when tied)."""
@@ -346,13 +371,12 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
             position_ids: ``[B, L]`` or ``[1, L]`` integers, ``0 .. L - 1``
                 (``p .. p + L - 1`` after the cache); ``None`` for these.
             cache: Under the rotary embeddings ``"default"`` and
-                ``"proportional"`` only: a transformers ``DynamicCache`` of
-                ``DynamicLayer`` layers holding the keys and values of ``p``
-                clean positions in every layer (one per layer when ``p >
-                0``; an empty one to start). The new clean positions are
-                appended to it; the canvas is not. The layers' type is not
-                checked here, and the cache is not restored when the call
-                fails after writing (``predict`` does both; the module
+                ``"proportional"`` only: the cache :meth:`new_cache` builds,
+                empty or holding the keys and values of ``p`` clean
+                positions (every layer reporting ``p``). The new clean
+                positions are appended to it; the canvas is not. It is not
+                restored when the call fails after writing (``predict``
+                does that, as far as transformers' layers allow; the module
                 docstring).
             self_condition: Logits ``[B, L, V]``, the previous estimate at
                 each position; all ``-inf`` at a canvas position for none,
@@ -366,12 +390,11 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
                 ``self_condition`` has another shape or a row with an
                 estimate at some canvas positions and none at others; with
                 a ``cache``, if a layer type's rotary embedding is another,
-                or the cache holds positions in another number of layers
-                than the network's or in layers of different lengths; after
+                the cache holds positions in another number of layers than
+                the network's or in layers of different lengths, or it is
+                of another form than :meth:`new_cache` builds; after
                 writing, if the cache does not have one layer per attention
-                layer, each reporting the clean prefix's length; for a
-                clean prefix longer than ``sliding_window - 1``, if the
-                attention is neither SDPA nor eager.
+                layer, each reporting the clean prefix's length.
             TypeError: If ``cache`` is not a ``DynamicCache``.
         """
         tokens = check_inputs(self, input_ids, latents)
@@ -382,6 +405,7 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
         if cache is not None:
             _check_cache_rope(self.config, name)
             past = network_prefix_length(cache, text.num_hidden_layers, name)
+            self._check_cache_form(cast(DynamicCache, cache))
         clean = _clean_length(timestep, batch, length, past)
         _check_structure(
             checked_attention_mask(attention_mask, tokens.shape, past),
@@ -395,34 +419,98 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
             self_condition, batch, length, text.vocab_size, written
         )
 
-        device = tokens.device
-        canvas = past + length - clean
-        # Built before anything is written, so that an attention that cannot
-        # take them is refused first.
-        masks = self._window_masks(batch, clean, canvas, device)
         if cache is None:
-            cache = DynamicCache()
+            cache = self.new_cache()
+        cache = cast(DynamicCache, cache)
+        device = tokens.device
         outputs: list[Tensor] = []
+        # transformers' generation: the encoder's masks from its own builder
+        # over an all-true padding mask of the clean prefix, the positions
+        # as int32 tensors; then the decoder's mask mapping from its own
+        # builder over the prefix and the canvas.
+        padding = torch.ones(batch, clean, dtype=torch.bool, device=device)
         if written > 0:
+            positions = torch.arange(past, clean, dtype=torch.int32, device=device)
+            masks = DiffusionGemmaEncoderModel.create_masks_for_generate(
+                config=self.config,
+                inputs_embeds=torch.empty(
+                    batch, written, 0, dtype=self.dtype, device=device
+                ),
+                attention_mask=padding,
+                cache=cache,
+                position_ids=positions[None],
+            )
             hidden = self.encoder(
                 input_ids=tokens[:, :written],
+                attention_mask=masks,
                 cache=cache,
-                position_ids=torch.arange(past, clean, device=device)[None],
+                position_ids=positions[None],
             ).last_hidden_state
-            _check_written(cast(DynamicCache, cache), text.num_hidden_layers, clean)
+            _check_written(cache, text.num_hidden_layers, clean)
             outputs.append(self._logits(hidden))
+        canvas = tokens[:, written:]
+        mapping = self.decoder.create_diffusion_decoder_attention_mask(
+            config=self.config,
+            inputs_embeds=canvas.unsqueeze(-1),
+            cache=cache,
+            decoder_attention_mask=nn.functional.pad(
+                padding, (0, canvas.shape[1]), value=True
+            ),
+        )
         hidden = self.decoder(
-            decoder_input_ids=tokens[:, written:],
+            decoder_input_ids=canvas,
             cache=cache,
             self_conditioning_logits=estimate,
             self_conditioning_mask=has_estimate,
-            decoder_attention_mask=masks,
-            decoder_position_ids=torch.arange(clean, past + length, device=device)[
-                None
-            ],
+            decoder_attention_mask=mapping,
+            decoder_position_ids=torch.arange(
+                clean, past + length, dtype=torch.int32, device=device
+            )[None],
         ).last_hidden_state
         outputs.append(self._logits(hidden))
         return NetworkOutput(logits=torch.cat(outputs, dim=1))
+
+    def _check_cache_form(self, cache: DynamicCache) -> None:
+        """Refuse a cache that is not of the form :meth:`new_cache` builds:
+        the same number of layers, each of the same class, each sliding
+        layer with the configuration's window, and no layer recording its
+        past (which keeps every position until it is cropped). Another form
+        would make transformers' encoder and decoder compute along another
+        path than its generation (a plain ``DynamicCache()`` has no layers
+        until it is written, and then plain ones only).
+
+        Raises:
+            ValueError: If the cache is of another form.
+        """
+        name = type(self).__name__
+        expected = self.new_cache().layers
+        problem = None
+        if len(cache.layers) != len(expected):
+            problem = (
+                f"it has {len(cache.layers)} layers and the network {len(expected)}"
+            )
+        else:
+            for index, (layer, built) in enumerate(
+                zip(cache.layers, expected, strict=True)
+            ):
+                window = getattr(layer, "sliding_window", None)
+                if type(layer) is not type(built):
+                    problem = (
+                        f"layer {index} is a {type(layer).__name__}, not a "
+                        f"{type(built).__name__}"
+                    )
+                elif window != getattr(built, "sliding_window", None):
+                    problem = f"layer {index} has the window {window}"
+                elif getattr(layer, "record_past", False):
+                    problem = f"layer {index} records its past"
+                if problem is not None:
+                    break
+        if problem is not None:
+            raise ValueError(
+                f"{name} takes only the cache that {name}.new_cache() builds "
+                "(transformers' cache built from the configuration, as its "
+                f"generation builds it); {problem}"
+            )
 
     def _logits(self, hidden: Tensor) -> Tensor:
         """transformers' output path after the final norm: the output layer,
@@ -430,25 +518,6 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
         cap = _text(self.config).final_logit_softcapping
         logits = self.lm_head(hidden).to(torch.float32)
         return torch.tanh(logits / cap) * cap
-
-    def _window_masks(
-        self, batch: int, clean: int, canvas: int, device: torch.device
-    ) -> dict[str, Tensor] | None:
-        """The decoder's masks per layer type for ``clean`` clean positions
-        and ``canvas`` canvas positions: none while the window hides nothing,
-        else the sliding layers hide the clean keys before ``clean -
-        (sliding_window - 1)`` and the full layers hide nothing."""
-        window = _text(self.config).sliding_window
-        if clean <= window - 1:
-            return None
-        keys = clean + canvas
-        seen = torch.arange(keys, device=device) >= clean - (window - 1)
-        sliding = seen.expand(batch, 1, canvas, keys)
-        full = torch.ones(batch, 1, canvas, keys, dtype=torch.bool, device=device)
-        return {
-            "full_attention": structured_attention_bias(self, full),
-            "sliding_attention": structured_attention_bias(self, sliding),
-        }
 
 
 def _clean_length(timestep: Tensor | None, batch: int, length: int, past: int) -> int:

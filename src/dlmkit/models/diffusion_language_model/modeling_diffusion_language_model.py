@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Self, cast
 import torch
 from torch import Tensor, nn
 from transformers import AutoModel, DynamicCache, PreTrainedModel
+from transformers.cache_utils import DynamicLayer
 from transformers.utils import ModelOutput
 
 from dlmkit._optional import import_optional
@@ -850,8 +851,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         as the capabilities are: a subclass that overrides ``forward`` must
         declare it again), that the network has no ``state_inputs`` and that
         the state is a ``DiffusionState`` itself (``IncompatibleComponentsError``);
-        that every layer of the cache is a ``DynamicLayer`` (``TypeError`` if
-        the cache is not a ``DynamicCache``), that all layers hold the same
+        that every layer of the cache is of a class the network declares in
+        ``cache_layer_types`` (by default only ``DynamicLayer``; ``TypeError``
+        if the cache is not a ``DynamicCache``), that all layers hold the same
         number of positions (a layer that is not initialised holds none) and
         were written for the state's batch size, that the state has
         ``position_ids``, that ``p < L`` and ``p <= c <= L``, and that in the
@@ -876,6 +878,11 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         had; a layer the call created is left initialised with no positions
         (and the batch size it was written with). If the cut itself fails,
         a note is added to the error: the cache must then be discarded.
+        transformers' ``DynamicSlidingWindowLayer`` (which only the
+        DiffusionGemma network takes) refuses the cut once it reports
+        ``sliding_window`` positions or more: a call that fails after
+        writing that far, or that commits fewer positions than it wrote
+        (``commit_until=None`` included), then raises with that note.
 
         The caller's contract, which is not checked:
 
@@ -1011,7 +1018,11 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         and the components; ``time`` is the network's time input for the
         whole state, of the kind ``kind``."""
         batch, length = state.x.shape[0], state.x.shape[1]
-        start = check_cache(cache, batch)
+        start = check_cache(
+            cache,
+            batch,
+            getattr(self.network, "cache_layer_types", (DynamicLayer,)),
+        )
         if state.position_ids is None:
             raise ValueError(
                 "a cached prediction needs the state's position_ids: the "

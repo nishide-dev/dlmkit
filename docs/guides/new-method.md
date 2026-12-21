@@ -33,7 +33,7 @@ runs.
 | How sequences are generated | `Sampler` (`dlmkit.samplers`) | `generate`, returning a `SamplerOutput` | `requires`, `requires_prediction`, `supports_prompt`, `supports_padding`; optionally `requires_network`, `requires_process` |
 | What the network's output means | `Parameterization` (`dlmkit.parameterizations`) | `forward`, returning a `Prediction` | `provides`, `requires`, `guarantees` |
 | How data is corrupted | `GenerativeProcess` (`dlmkit.processes`) | `corrupt`, `sample_prior` | `capabilities`, and what the protocols your objective and sampler require ask for (such as `HasMaskingSchedule` in `dlmkit.protocols`) |
-| The network | `DiffusionNetwork` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities`; optionally `state_type`, `state_inputs` |
+| The network | `DiffusionNetwork` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities`; optionally `state_type`, `state_inputs`, `cache_layer_types` |
 
 The base classes' docstrings give the methods' signatures; the examples
 below show the objective's, the sampler's and the network's in full.

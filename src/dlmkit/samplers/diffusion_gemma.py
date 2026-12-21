@@ -208,7 +208,10 @@ class DiffusionGemmaSampler(Sampler):
 
     With ``use_cache=True`` (the default; the routine always keeps a
     cache), a transformers ``DynamicCache``, created for the run and dropped
-    at its end, is passed to ``model.predict(state, cache=...,
+    at its end (the network's ``new_cache()`` when it has one, as the
+    DiffusionGemma network does: transformers' cache built from the
+    configuration, as the routine builds it; ``DynamicCache()`` otherwise),
+    is passed to ``model.predict(state, cache=...,
     commit_until=...)``: a canvas's first step commits its clean prefix
     (``commit_until = lo``), so the call writes the positions not yet
     written (the prompt, then the previous canvas) before it reads the
@@ -444,7 +447,7 @@ class DiffusionGemmaSampler(Sampler):
         lengths = torch.full(
             (canvas.batch_size,), canvas.seq_len, dtype=torch.long, device=x.device
         )
-        cache = DynamicCache() if self.use_cache else None
+        cache = _new_cache(model) if self.use_cache else None
         # The number of positions the cache holds (0 without one).
         kept = 0
         nfe = 0
@@ -584,3 +587,10 @@ class DiffusionGemmaSampler(Sampler):
             "on the data (a canvas ends once every row has stopped); use "
             "sampler.sample(...)"
         )
+
+
+def _new_cache(model: SamplingModel) -> DynamicCache:
+    """The empty cache of a run: the network's own (``new_cache()``) when it
+    builds one, else a plain ``DynamicCache()``."""
+    build = getattr(getattr(model, "network", None), "new_cache", None)
+    return build() if callable(build) else DynamicCache()
