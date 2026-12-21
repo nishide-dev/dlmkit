@@ -102,9 +102,9 @@ def test_ties_are_ordered_as_the_publishers_unstable_sort() -> None:
     """Exactly tied entropies (identical logits at every position), of which
     the bound accepts two: which two is decided by ``torch.sort`` without a
     stable order, as transformers' routine sorts, not by the position (the
-    paper's rule). On the CPU, for 40 positions, the sort was observed to
-    put other positions first than the first two, so the two rules give
-    different outputs here."""
+    paper's rule). Which positions that sort puts first is not specified, so
+    the test asserts only agreement with the routine and with the same
+    sort."""
     length, vocab = 40, 5
     logits = torch.tensor([0.0, 1.0, 2.0, 3.0, 4.0]).expand(1, length, vocab)
     entropy = token_entropy(logits)
@@ -128,9 +128,10 @@ def test_ties_are_ordered_as_the_publishers_unstable_sort() -> None:
     assert torch.equal(accepted, cast(Tensor, sampler.accepted_token_mask))
     order = torch.sort(entropy, dim=-1, stable=False).indices[0, :2]
     assert sorted(accepted[0].nonzero()[:, 0].tolist()) == sorted(order.tolist())
-    by_position = torch.zeros_like(accepted)
-    by_position[0, :2] = True
-    assert not torch.equal(accepted, by_position)
+    # Observed on the CPU with the pinned torch: the sort puts positions
+    # other than the first two first, so here the routine's rule and the
+    # paper's give different outputs. Not asserted: another version or
+    # device may order the ties otherwise.
 
 
 def test_the_acceptance_refuses_bad_arguments() -> None:
