@@ -215,6 +215,15 @@ class _EncoderTextModel(DiffusionGemmaEncoderTextModel):
         if isinstance(module, DiffusionGemmaEncoderTextLayer):
             init.ones_(module.layer_scalar)
 
+    @classmethod
+    def _can_set_experts_implementation(cls) -> bool:
+        # transformers lets a class choose its experts implementation only
+        # when its module's source holds transformers' experts decorator.
+        # This class is defined here, but its experts modules are
+        # transformers' decorated ones; without this, transformers falls back
+        # to the eager experts and refuses the other implementations.
+        return True
+
 
 class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
     """DLMKit's port of the DiffusionGemma network (text only), a
@@ -264,6 +273,13 @@ class DiffusionGemmaModel(DiffusionNetwork, DiffusionGemmaPreTrainedModel):
     # The initialisation of the published network's family, not
     # DiffusionNetwork's rule of the layers' reset_parameters.
     _init_weights = DiffusionGemmaPreTrainedModel._init_weights
+
+    @classmethod
+    def _can_set_experts_implementation(cls) -> bool:
+        # As for the encoder above: the experts modules are transformers'
+        # own, so the network runs, and takes, the implementations
+        # transformers' DiffusionGemma classes do.
+        return True
 
     def __init__(self, config: DiffusionGemmaConfig) -> None:
         super().__init__(config)
