@@ -92,10 +92,16 @@ Self-conditioning. ``self_condition`` holds logits ``[B, L, V]``, the
 previous estimate as transformers' generation feeds it back to the decoder
 (divided by the temperature). A canvas position whose values are all
 ``-inf`` has no estimate; in each row every canvas position has one or none
-(``ValueError`` otherwise). A row without an estimate gets transformers'
-per-row ``self_conditioning_mask`` false, after its ``-inf`` are replaced
-by 0 (their softmax would be NaN, which the mask's zero does not remove).
-The clean positions' values are not read.
+(``ValueError`` otherwise). The decoder gets what transformers' generation
+gives it: when no row has an estimate, no logits and no mask (it then uses
+zero embeddings, as at a canvas's first step); when every row has one, the
+canvas's logits and no mask. A batch that mixes rows with and without an
+estimate, which generation never makes, is this network's own form: the
+logits with the rows without an estimate set to 0 (the softmax of ``-inf``
+would be NaN, which the mask's zero does not remove), and transformers'
+per-row ``self_conditioning_mask`` false for them; it is compared with
+transformers' model called with the same mask. The clean positions'
+values are not read.
 
 The output. Logits ``[B, L, V]`` (``[B, L - p, V]`` after the cache) at
 every position, through transformers' output path: the final norm, the
@@ -605,8 +611,12 @@ def _self_conditioning(
     self_condition: Tensor | None, batch: int, length: int, vocab: int, written: int
 ) -> tuple[Tensor | None, Tensor | None]:
     """The decoder's ``self_conditioning_logits`` and per-row
-    ``self_conditioning_mask``: the canvas's logits, with the rows without
-    an estimate (all ``-inf``) set to 0 and masked out."""
+    ``self_conditioning_mask``, in the forms transformers' generation passes
+    them: no logits and no mask when no row has an estimate (all ``-inf``),
+    the canvas's logits (contiguous) and no mask when every row has one. A
+    batch that mixes rows with and without an estimate, which generation
+    never makes, is this network's own form: the logits with the rows
+    without an estimate set to 0, and transformers' per-row mask."""
     if self_condition is None:
         return None, None
     if tuple(self_condition.shape) != (batch, length, vocab):
@@ -626,6 +636,10 @@ def _self_conditioning(
             "self_condition must have an estimate at every canvas position of a "
             "row or at none (all -inf); a row mixes them"
         )
+    if bool(empty.all()):
+        return None, None
+    if not bool(empty.any()):
+        return canvas.contiguous(), None
     return canvas.masked_fill(empty[:, None, None], 0.0), ~empty
 
 

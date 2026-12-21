@@ -515,6 +515,93 @@ def test_rows_with_and_without_an_estimate_are_each_the_publishers(
     assert torch.equal(ours[1, 5:], with_logits[1])
 
 
+def _decoder_arguments(network: DiffusionGemmaModel) -> list[dict[str, Any]]:
+    """The self-conditioning arguments of each decoder call, recorded."""
+    calls: list[dict[str, Any]] = []
+    forward = network.decoder.forward
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        calls.append(
+            {
+                name: kwargs.get(name)
+                for name in ("self_conditioning_logits", "self_conditioning_mask")
+            }
+        )
+        return forward(*args, **kwargs)
+
+    network.decoder.forward = record
+    return calls
+
+
+def _with_estimates(rows: list[bool], dtype: torch.dtype) -> Tensor:
+    """A ``self_condition`` of two rows of ``5 + C`` positions with an
+    estimate at the canvas of the rows ``rows`` marks."""
+    condition = torch.randn(2, 5 + C, V, generator=torch.Generator().manual_seed(5)).to(
+        dtype
+    )
+    for row, has in enumerate(rows):
+        if not has:
+            condition[row, 5:] = float("-inf")
+    return condition
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+def test_the_decoder_gets_the_self_conditioning_forms_of_generation(
+    dtype: torch.dtype,
+) -> None:
+    """transformers' generation passes no logits and no mask at a canvas's
+    first step, and the logits without a mask at the others; the network
+    passes the same for a batch where no row, or every row, has an
+    estimate. A batch that mixes them, which generation never makes, gets
+    the logits with transformers' per-row mask, the rows without an
+    estimate set to 0."""
+    network = _network(dtype)
+    calls = _decoder_arguments(network)
+    tokens = _tokens(2, 5 + C, seed=3)
+    _call(network, tokens, 5, self_condition=_no_estimate(2, 5 + C, dtype))
+    _call(network, tokens, 5)
+    every = _with_estimates([True, True], dtype)
+    _call(network, tokens, 5, self_condition=every)
+    mixed = _with_estimates([False, True], dtype)
+    _call(network, tokens, 5, self_condition=mixed)
+    assert calls[0] == {
+        "self_conditioning_logits": None,
+        "self_conditioning_mask": None,
+    }
+    assert calls[1] == {
+        "self_conditioning_logits": None,
+        "self_conditioning_mask": None,
+    }
+    assert calls[2]["self_conditioning_mask"] is None
+    logits = calls[2]["self_conditioning_logits"]
+    assert logits.is_contiguous() and torch.equal(logits, every[:, 5:])
+    assert torch.equal(calls[3]["self_conditioning_mask"], torch.tensor([False, True]))
+    logits = calls[3]["self_conditioning_logits"]
+    assert logits.is_contiguous()
+    assert torch.equal(logits[0], torch.zeros_like(logits[0]))
+    assert torch.equal(logits[1], mixed[1, 5:])
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=str)
+def test_a_mixed_batch_is_the_publishers_call_with_the_same_mask(
+    dtype: torch.dtype,
+) -> None:
+    network = _network(dtype)
+    publisher = _publisher(network)
+    tokens = _tokens(2, 5 + C, seed=4)
+    mixed = _with_estimates([False, True], dtype)
+    ours = _call(network, tokens, 5, self_condition=mixed)
+    _, canvas = _publisher_call(
+        publisher,
+        _publisher_cache(publisher),
+        tokens[:, :5],
+        tokens[:, 5:],
+        self_conditioning_logits=mixed[:, 5:].nan_to_num(neginf=0.0).contiguous(),
+        self_conditioning_mask=torch.tensor([False, True]),
+    )
+    assert torch.equal(ours[:, 5:], canvas)
+
+
 # -- the composed model, with and without the cache ------------------------
 
 
