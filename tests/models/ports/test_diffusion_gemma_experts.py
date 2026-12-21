@@ -10,9 +10,10 @@ transformers decides whether a class may choose its experts implementation by
 reading its module's source, and caches the answer on the class, so a
 subclass can inherit the answer cached on a parent by an earlier model in the
 process. Each test here starts without any cached answer (the fixture below
-removes them and restores them afterwards), and builds the port before any
-transformers DiffusionGemma model, so that the result does not depend on the
-tests that ran before.
+removes them and restores them afterwards). Writing a checkpoint builds
+transformers' model, so the tests that write one remove the answers again
+afterwards; every test then builds or loads the port before any transformers
+DiffusionGemma model, so that the result does not depend on what ran before.
 """
 
 from collections.abc import Iterator
@@ -52,17 +53,29 @@ def _classes() -> list[type]:
     return found
 
 
+def _forget() -> None:
+    """Remove the answers cached during the test."""
+    for cls in _classes():
+        if CACHED in vars(cls):
+            delattr(cls, CACHED)
+
+
 @pytest.fixture(autouse=True)
 def _no_cached_answers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for cls in _classes():
         if CACHED in vars(cls):
             monkeypatch.delattr(cls, CACHED)
     yield
-    # Answers cached during the test are removed too: monkeypatch restores
-    # only what it removed.
-    for cls in _classes():
-        if CACHED in vars(cls):
-            delattr(cls, CACHED)
+    # monkeypatch restores only what it removed.
+    _forget()
+
+
+def _checkpoint(directory: Path) -> Path:
+    """A small checkpoint in the publisher's layout, written by transformers'
+    model, with the answers that writing cached removed."""
+    write_published(directory, seed=3)
+    _forget()
+    return directory
 
 
 def _in_effect(model: nn.Module) -> set[str]:
@@ -91,13 +104,13 @@ def test_a_built_network_runs_transformers_default() -> None:
 
 
 def test_a_loaded_network_runs_transformers_default(tmp_path: Path) -> None:
-    write_published(tmp_path, seed=3)
-    model = DiffusionLanguageModel.from_pretrained(str(tmp_path))
+    model = DiffusionLanguageModel.from_pretrained(str(_checkpoint(tmp_path)))
     found = _in_effect(model)
     publisher = DiffusionGemmaForBlockDiffusion.from_pretrained(tmp_path)
     assert found == _in_effect(publisher)
     saved = tmp_path / "saved"
     model.network.save_pretrained(saved)
+    _forget()
     assert _in_effect(DiffusionGemmaModel.from_pretrained(saved)) == found
 
 
@@ -113,15 +126,43 @@ def test_the_network_sets_the_implementation(experts: str) -> None:
 
 @pytest.mark.parametrize("experts", ["eager", "grouped_mm"])
 def test_loading_takes_the_implementation(tmp_path: Path, experts: str) -> None:
-    write_published(tmp_path, seed=3)
     model = DiffusionLanguageModel.from_pretrained(
-        str(tmp_path), experts_implementation={"network": experts}
+        str(_checkpoint(tmp_path)), experts_implementation={"network": experts}
     )
     assert _in_effect(model) == {experts}
     saved = tmp_path / "saved"
     model.network.save_pretrained(saved)
     network = DiffusionGemmaModel.from_pretrained(saved, experts_implementation=experts)
     assert _in_effect(network) == {experts}
+
+
+def test_the_choice_is_not_saved(tmp_path: Path) -> None:
+    """transformers does not write the experts implementation to the saved
+    configuration, so a model saved with ``"eager"`` and read back without a
+    choice runs the default again: the port, directly and through the
+    composed model, as transformers' own class does."""
+    checkpoint = _checkpoint(tmp_path / "checkpoint")
+    network = DiffusionGemmaModel(_config())
+    network.set_experts_implementation("eager")
+    network.save_pretrained(tmp_path / "network")
+    model = DiffusionLanguageModel.from_pretrained(
+        str(checkpoint), experts_implementation={"network": "eager"}
+    )
+    assert _in_effect(model) == {"eager"}
+    model.save_pretrained(tmp_path / "model")
+    for directory in ("network", "model"):
+        text = (tmp_path / directory / "config.json").read_text()
+        assert "experts_implementation" not in text
+    reread = DiffusionGemmaModel.from_pretrained(tmp_path / "network")
+    assert _in_effect(reread) == {"grouped_mm"}
+    composed = DiffusionLanguageModel.from_pretrained(str(tmp_path / "model"))
+    assert _in_effect(composed) == {"grouped_mm"}
+    publisher = DiffusionGemmaForBlockDiffusion.from_pretrained(
+        checkpoint, experts_implementation="eager"
+    )
+    publisher.save_pretrained(tmp_path / "publisher")
+    reread = DiffusionGemmaForBlockDiffusion.from_pretrained(tmp_path / "publisher")
+    assert _in_effect(reread) == {"grouped_mm"}
 
 
 def test_both_implementations_give_the_same_float32_logits() -> None:
