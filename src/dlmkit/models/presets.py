@@ -10,7 +10,10 @@ With no arguments, MDLM, SEDD and ELF give the structure of the method's
 published OpenWebText weights and the training configuration of the recorded
 reference outputs (which approximates the papers' setups, checked against
 them); LLaDA, Dream and Nemotron-Labs-Diffusion give the structure of
-the published models and the masked-diffusion loss of fine-tuning. One part
+the published models and the masked-diffusion loss of fine-tuning;
+DiffusionGemma gives the structure of the published text network for
+inference only (its objective is there for construction, and its loss
+raises). One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any
 component.
@@ -22,15 +25,19 @@ kernels replaced), and their sampler with the publishers' sampling loops on a
 stand-in network (``docs/models/udlm-and-duo.md``).
 """
 
+import copy
 import math
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from transformers import PreTrainedConfig
 from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit.functional.gaussian import decodability_boundary
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
+from dlmkit.models.diffusion_gemma.configuration_diffusion_gemma import (
+    DiffusionGemmaConfig,
+)
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModelConfig,
 )
@@ -51,6 +58,7 @@ from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
 )
 from dlmkit.objectives import (
     BlockDiffusionObjective,
+    D3PMObjective,
     ELFObjective,
     GaussianCrossEntropyObjective,
     MDLMObjective,
@@ -1034,3 +1042,111 @@ def nemotron_diffusion_config(
     """
     net = _network(network, network_options, NemotronDiffusionConfig)
     return _masked_diffusion_fine_tuning(net, objective, sampler)
+
+
+# The text network of google/diffusiongemma-26B-A4B-it (its config.json's
+# text_config): 30 layers, five sliding-window layers to one full-attention
+# layer, 128 experts of which 8 are used.
+_DIFFUSION_GEMMA_26B_TEXT: dict[str, Any] = {
+    "vocab_size": 262144,
+    "hidden_size": 2816,
+    "intermediate_size": 2112,
+    "num_hidden_layers": 30,
+    "num_attention_heads": 16,
+    "num_key_value_heads": 8,
+    "head_dim": 256,
+    "global_head_dim": 512,
+    "num_global_key_value_heads": 2,
+    "hidden_activation": "gelu_pytorch_tanh",
+    "max_position_embeddings": 262144,
+    "rms_norm_eps": 1e-6,
+    "sliding_window": 1024,
+    "layer_types": (["sliding_attention"] * 5 + ["full_attention"]) * 5,
+    "rope_parameters": {
+        "full_attention": {
+            "partial_rotary_factor": 0.25,
+            "rope_theta": 1000000.0,
+            "rope_type": "proportional",
+        },
+        "sliding_attention": {"rope_theta": 10000.0, "rope_type": "default"},
+    },
+    "final_logit_softcapping": 30.0,
+    "num_experts": 128,
+    "top_k_experts": 8,
+    "moe_intermediate_size": 704,
+    "use_bidirectional_attention": "vision",
+    "pad_token_id": 0,
+    "bos_token_id": 2,
+    "eos_token_id": 1,
+}
+
+
+def _diffusion_gemma_26b(**options: Any) -> DiffusionGemmaConfig:
+    arguments: dict[str, Any] = {
+        "text_config": copy.deepcopy(_DIFFUSION_GEMMA_26B_TEXT),
+        "canvas_length": 256,
+        "eos_token_id": [1, 106],
+        **options,
+    }
+    return DiffusionGemmaConfig(**arguments)
+
+
+def diffusion_gemma_config(
+    *,
+    network: DiffusionGemmaConfig | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """DiffusionGemma (arXiv:2608.00146), text only, for inference: DLMKit's
+    port of the DiffusionGemma network with uniform diffusion. Not for
+    training.
+
+    With no arguments, the structure of the published text network
+    (``google/diffusiongemma-26B-A4B-it``): ``DiffusionGemmaConfig`` with its
+    ``text_config`` (30 layers of width 2816, five sliding-window layers of
+    window 1024 to one full-attention layer, 128 experts of which 8 are
+    used, 262,144 token ids, the soft cap 30), a canvas of 256 positions and
+    the end-of-sequence ids ``[1, 106]``;
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), vocab_size)``
+    (``alpha(t) = 1 - t``: each token is replaced by a uniformly drawn one
+    with probability ``t``) and ``SoftmaxParameterization()`` (the network
+    returns the publisher's logits after the soft cap).
+
+    The objective, ``D3PMObjective()`` by default, is there only because the
+    composed model needs one. It is not the publisher's training objective
+    (the paper's encoder and decoder losses over a clean and a noisy
+    stream, not implemented), and this network computes only the state of a
+    clean prefix followed by one canvas, with one time per position: the
+    objective's states have one time per row, so computing the loss raises
+    ``ValueError``: the objective draws the times and corrupts the input,
+    and the network refuses the state before its encoder or decoder runs.
+    The same holds for another objective that does not build that state.
+
+    No default sampler (``config.sampler`` is None): the publisher's
+    generation is not implemented yet.
+
+    Args:
+        network: Another ``DiffusionGemmaConfig``.
+        objective: Another objective (see above: the loss raises unless it
+            builds the network's one accepted state).
+        sampler: A default sampler (``config.sampler``); None by default.
+        **network_options: Arguments of ``DiffusionGemmaConfig`` that
+            replace the preset's (``text_config`` replaces the whole text
+            configuration).
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    net = _network(network, network_options, _diffusion_gemma_26b)
+    text = cast(DiffusionGemmaConfig, net).get_text_config()
+    return DiffusionLanguageModelConfig(
+        network=net,
+        process=UniformDiffusion(
+            LogLinearInterpolatingSchedule(eps=0.0), text.vocab_size
+        ),
+        parameterization=SoftmaxParameterization(),
+        objective=D3PMObjective() if objective is None else objective,
+        sampler=sampler,
+    )

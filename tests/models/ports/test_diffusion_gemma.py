@@ -18,10 +18,14 @@ of the window. The weights are moved away from their initial values by
 seeded noise, so that every norm, scalar and expert is non-trivial. The
 experts run transformers' ``"eager"`` implementation, which takes float64.
 
-Precision: the comparisons with transformers' classes are bit for bit where
-the computation has the same shapes on both sides, the agreement observed
-when the port's design was settled: the first canvas in float64 and
-bfloat16, with and without the window; the second canvas in float64 only
+Precision: the comparisons with transformers' classes assert bit-for-bit
+equality as a regression target for this tiny configuration and these
+seeds, where the computation has the same shapes on both sides: the first
+canvas in float64 and bfloat16, with and without the window; in bfloat16
+with the clean prefix beyond the window the agreement depends on the
+weights (it holds for these and not for the weights of
+``test_diffusion_gemma_published.py``, which differ by rounding); the
+second canvas in float64 only
 (below); rows with and without a self-conditioning estimate in float64 and
 bfloat16. The output is float32 logits whatever
 the network's dtype, so the cached and uncached predictions are compared on

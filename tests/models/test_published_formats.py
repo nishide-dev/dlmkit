@@ -24,6 +24,7 @@ import dlmkit.models
 from dlmkit.models import (
     CheckpointOrigin,
     DDiTModel,
+    DiffusionGemmaModel,
     DiffusionLanguageModel,
     DreamModel,
     KnownCheckpoint,
@@ -42,6 +43,7 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import DreamSampler
 from dlmkit.schedules import UniformTimeSampler
 from tests.models import test_bd3lm_published as bd3lm_case
+from tests.models.ports import test_diffusion_gemma_published as gemma_case
 from tests.models.ports import test_nemotron_diffusion as nemotron_case
 from tests.models.ports import test_ports as port_case
 from tests.support.published import from_directory
@@ -56,6 +58,9 @@ def _write(directory: Path, family: str) -> tuple[dict[str, Tensor], Any]:
         return nemotron_case._write_published(directory)
     if family == "bd3lm":
         return bd3lm_case.write_published(directory)
+    if family == "diffusion_gemma":
+        state, publisher = gemma_case.write_published(directory)
+        return state, gemma_case.reference_network(publisher)
     return port_case._write_published(directory, family)
 
 
@@ -97,10 +102,11 @@ def test_the_listed_formats_are_the_ported_families() -> None:
         "dream",
         "nemotron_diffusion",
         "bd3lm",
+        "diffusion_gemma",
     ]
     assert all(isinstance(fmt, PublishedFormat) for fmt in formats)
     names = [c.name for fmt in formats for c in fmt.checkpoints]
-    assert len(names) == len(set(names)) == 18
+    assert len(names) == len(set(names)) == 19
     assert dream_published.FORMAT.default_preset == "dream"
     assert {c.name: c.preset for c in dream_published.FORMAT.checkpoints} == {
         "dream-v0-base-7b": "dream",
@@ -127,7 +133,9 @@ def test_two_formats_may_not_share_a_name_or_a_preset() -> None:
         published._check_unique((llada, replace(dream_format, name="llada")))
 
 
-@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion", "bd3lm"])
+@pytest.mark.parametrize(
+    "family", ["llada", "dream", "nemotron_diffusion", "bd3lm", "diffusion_gemma"]
+)
 def test_each_family_is_recognised_from_its_config(tmp_path: Path, family: str) -> None:
     _, reference = _write(tmp_path, family)
     raw = json.loads((tmp_path / "config.json").read_text())
@@ -140,6 +148,7 @@ def test_each_family_is_recognised_from_its_config(tmp_path: Path, family: str) 
         "dream": DreamModel,
         "nemotron_diffusion": NemotronDiffusionModel,
         "bd3lm": DDiTModel,
+        "diffusion_gemma": DiffusionGemmaModel,
     }[family]
     assert type(model.network) is expected
     assert not model.training
@@ -490,7 +499,9 @@ def test_a_verified_checkpoint_read_with_its_preset_logs_nothing(
 # --- tensors and loading options -------------------------------------------------
 
 
-@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion", "bd3lm"])
+@pytest.mark.parametrize(
+    "family", ["llada", "dream", "nemotron_diffusion", "bd3lm", "diffusion_gemma"]
+)
 def test_a_missing_tensor_is_refused(tmp_path: Path, family: str) -> None:
     state, _ = _write(tmp_path, family)
     del state[sorted(state)[0]]
@@ -499,7 +510,9 @@ def test_a_missing_tensor_is_refused(tmp_path: Path, family: str) -> None:
         DiffusionLanguageModel.from_pretrained(tmp_path)
 
 
-@pytest.mark.parametrize("family", ["llada", "dream", "nemotron_diffusion", "bd3lm"])
+@pytest.mark.parametrize(
+    "family", ["llada", "dream", "nemotron_diffusion", "bd3lm", "diffusion_gemma"]
+)
 def test_an_unexpected_tensor_is_refused(tmp_path: Path, family: str) -> None:
     state, _ = _write(tmp_path, family)
     state["model.extra.weight"] = torch.zeros(2)

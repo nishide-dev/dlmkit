@@ -254,6 +254,7 @@ PUBLIC = {
         "TransformerModel",
         "convert_checkpoint",
         "diffucoder_config",
+        "diffusion_gemma_config",
         "dream_config",
         "elf_config",
         "flung_config",
