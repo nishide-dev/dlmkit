@@ -1,0 +1,47 @@
+"""The registration of the publisher-named models with transformers' Auto
+classes (private).
+
+Importing DLMKit registers none of them: ``register_plain_models()`` does,
+when it is called.
+"""
+
+from transformers import AutoConfig, AutoModel, PreTrainedConfig, PreTrainedModel
+from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+
+PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] = (
+    (LLaDAConfig, LLaDAModelLM),
+)
+"""The publisher-named configuration and model classes, in pairs."""
+
+
+def register_plain_models() -> None:
+    """Register the classes of :data:`PLAIN_MODELS` with ``AutoConfig`` (under
+    their ``model_type``) and ``AutoModel``, for this process. Calling it
+    again changes nothing.
+
+    Raises:
+        ValueError: If a ``model_type`` or a configuration class is already
+            registered with other classes (another library's), which this
+            would replace for the whole process; nothing is registered then.
+    """
+    for config, model in PLAIN_MODELS:
+        if config.model_type in CONFIG_MAPPING:
+            registered = CONFIG_MAPPING[config.model_type]
+            if registered is not config:
+                raise ValueError(
+                    f"model_type {config.model_type!r} is already registered "
+                    f"with {registered.__module__}.{registered.__qualname__}"
+                )
+        if config in AutoModel._model_mapping:
+            registered_model = AutoModel._model_mapping[config]
+            if registered_model is not model:
+                raise ValueError(
+                    f"{config.__qualname__} is already registered with "
+                    f"{registered_model!r}"
+                )
+    for config, model in PLAIN_MODELS:
+        AutoConfig.register(config.model_type, config, exist_ok=True)
+        AutoModel.register(config, model, exist_ok=True)
