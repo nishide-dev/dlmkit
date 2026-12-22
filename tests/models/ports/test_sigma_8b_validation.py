@@ -266,7 +266,13 @@ def test_out_of_memory_on_loading_makes_the_checkpoints_material_inconclusive(
     record = tiny["reference"]
     port = copy.deepcopy(tiny["port"])
     entry = port["checkpoints"]["distilled"]
-    for field in ("tensors", "table", "gamma_endpoints", "sampler_defaults"):
+    for field in (
+        "tensors",
+        "table",
+        "gamma_endpoints",
+        "sampler_defaults",
+        "placement",
+    ):
         entry.pop(field, None)
     entry["tensors"] = dict(v.OUT_OF_MEMORY)
     for name in ("G3.chat", "G3.code"):
@@ -732,13 +738,29 @@ def test_a_changed_generation_call_is_located(tiny: dict[str, Any]) -> None:
 
 
 def test_changed_tokens_fail_the_run(tiny: dict[str, Any]) -> None:
+    # A token of the last block, which no write writes.
+    last = v.blocks(v.TINY_MAX_NEW_TOKENS, 32) - 1
+    index = last * 32 + 2
     reference = copy.deepcopy(tiny["reference"])
     tokens = reference["generation"]["G3.chat"]["tokens"]
-    tokens[3] = (tokens[3] + 1) % v.TINY_SIZES["vocab"]
+    tokens[index] = (tokens[index] + 1) % v.TINY_SIZES["vocab"]
     entry = _generation_item(reference, tiny["port"], "G3.chat")
     assert entry["verdict"] == "fail"
     assert entry["reasons"] == ["tokens_equal is false"]
-    assert entry["first_differing_token"] == 3
+    assert entry["first_differing_token"] == index
+
+
+def test_tokens_that_are_not_those_written_fail_their_side(
+    tiny: dict[str, Any],
+) -> None:
+    # A token of the first block, which the block's write wrote.
+    for side in v.SIDES:
+        records = {s: copy.deepcopy(tiny[s]) for s in v.SIDES}
+        tokens = records[side]["generation"]["G3.chat"]["tokens"]
+        tokens[3] = (tokens[3] + 1) % v.TINY_SIZES["vocab"]
+        entry = _generation_item(records["reference"], records["port"], "G3.chat")
+        assert entry["verdict"] == "fail"
+        assert entry["checks"][f"{side}_writes_registered"] is False
 
 
 def test_the_ports_count_of_calls_must_add_one_write_per_block(
@@ -842,3 +864,249 @@ def test_malformed_descriptions_fail_even_when_both_sides_match(
             attention["mask"]["dtype"] = "float32"
     found = _verdicts(records[0], records[1])
     assert CALL_0 in found["failed"]
+
+
+# --- binding to the registration -------------------------------------------------
+
+
+def test_the_registered_inputs_are_those_the_constructors_make() -> None:
+    for step in v.NETWORK_STEPS:
+        estimate = v.network_estimate(step)
+        assert v.REGISTERED_NETWORK_INPUTS[step.name] == {
+            "z": v.describe(v.network_state(step)),
+            "gamma": v.describe(v.network_gamma(step)),
+            "self_condition": None if estimate is None else v.describe(estimate),
+        }
+    for checkpoint in v.CHECKPOINTS:
+        words = v.tiny_words(checkpoint)
+        for prompt in v.PROMPTS:
+            key = f"{checkpoint.key}/{prompt.name}"
+            ids = v.prompt_ids(words, checkpoint, prompt)
+            assert v.matches_registered(ids, key, tiny=True)
+    words = v.tiny_words(v.INSTRUCT)
+    assert v.matches_registered(v.long_ids(words, True), v.LONG, tiny=True)
+    assert v.matches_registered(v.answer_ids(words), v.ANSWER, tiny=True)
+
+
+def _both(tiny: dict[str, Any], change: Callable[[dict[str, Any]], Any]) -> Any:
+    records = {side: copy.deepcopy(tiny[side]) for side in v.SIDES}
+    for record in records.values():
+        change(record)
+    return _verdicts(records["reference"], records["port"])
+
+
+def _other_id(ids: list[int]) -> None:
+    ids[-1] = (ids[-1] + 1) % v.TINY_SIZES["vocab"]
+
+
+def test_equal_but_unregistered_prompts_fail(tiny: dict[str, Any]) -> None:
+    def change(record: dict[str, Any]) -> None:
+        _other_id(record["prompts"]["distilled/code"])
+        _other_id(record["generation"]["G3.code"]["prompt_ids"])
+
+    failed = _both(tiny, change)["failed"]
+    assert {"checks/prompt/distilled/code", "generation/G3.code"} <= failed
+
+
+def test_a_run_whose_prompt_is_not_its_prompt_item_fails(tiny: dict[str, Any]) -> None:
+    # The run's prompt is changed on both sides, the prompt item is not.
+    def change(record: dict[str, Any]) -> None:
+        _other_id(record["generation"]["G2.chat"]["prompt_ids"])
+
+    assert "generation/G2.chat" in _both(tiny, change)["failed"]
+    entry = _generation_item(tiny["reference"], tiny["port"], "G2.chat")
+    assert entry["verdict"] == "pass"
+    records = {s: copy.deepcopy(tiny[s]) for s in v.SIDES}
+    for record in records.values():
+        _other_id(record["generation"]["G2.chat"]["prompt_ids"])
+    entry = _generation_item(records["reference"], records["port"], "G2.chat")
+    assert entry["checks"]["reference_prompt_registered"] is False
+    assert entry["checks"]["port_prompt_registered"] is False
+
+
+@pytest.mark.parametrize("field", ["z", "gamma", "self_condition"])
+def test_equal_but_unregistered_synthetic_inputs_fail(
+    tiny: dict[str, Any], field: str
+) -> None:
+    def change(record: dict[str, Any]) -> None:
+        _network(record)["steps"][1][field]["sha256"] = "0" * 64
+
+    assert f"network/{v.LONG}/step/block_1_step_2" in _both(tiny, change)["failed"]
+
+
+@pytest.mark.parametrize("index", [0, 5])
+def test_equal_but_unregistered_written_ids_fail(
+    tiny: dict[str, Any], index: int
+) -> None:
+    def change(record: dict[str, Any]) -> None:
+        _network(record)["calls"][index]["ids"]["sha256"] = "0" * 64
+
+    names = v.network_item_names(tiny=True)
+    name = next(n for n in names if f"/call/{index:02d}/" in n)
+    assert name in _both(tiny, change)["failed"]
+
+
+def test_equal_but_wrong_writes_of_a_run_fail(tiny: dict[str, Any]) -> None:
+    def change(record: dict[str, Any]) -> None:
+        calls = record["generation"]["G1.code"]["calls"]
+        write = [c for c in calls if c["kind"] == "write"][1]
+        write["ids"]["sha256"] = "0" * 64
+
+    assert "generation/G1.code" in _both(tiny, change)["failed"]
+
+
+@pytest.mark.parametrize("side", ["reference", "port"])
+def test_position_ids_other_than_the_registered_fail(
+    tiny: dict[str, Any], side: str
+) -> None:
+    records = {s: copy.deepcopy(tiny[s]) for s in v.SIDES}
+    call = _network(records[side])["calls"][2]
+    call["position_ids"] = v.expected_ids(range(0, 32))
+    failed = _verdicts(records["reference"], records["port"])["failed"]
+    assert {TRACE, f"network/{v.LONG}/call/02/unconditional@300"} <= failed
+    records = {s: copy.deepcopy(tiny[s]) for s in v.SIDES}
+    run = records[side]["generation"]["G1.chat"]
+    first, count = run["calls"][3]["positions"]
+    run["calls"][3]["position_ids"] = v.expected_ids(
+        range(first + 1, first + count + 1)
+    )
+    entry = _generation_item(records["reference"], records["port"], "G1.chat")
+    assert entry["checks"][f"{side}_legal_trace"] is False
+
+
+def test_equal_but_wrong_position_ids_fail(tiny: dict[str, Any]) -> None:
+    def change(record: dict[str, Any]) -> None:
+        _network(record)["calls"][6]["position_ids"] = v.expected_ids(range(300, 332))
+
+    failed = _both(tiny, change)["failed"]
+    assert {TRACE, f"network/{v.LONG}/call/06/conditional@332"} <= failed
+
+
+# --- strictness ----------------------------------------------------------------------
+
+
+def test_contiguity_follows_torchs_rule() -> None:
+    for tensor in (
+        torch.ones(2, 3),
+        torch.ones(2, 3).t(),
+        torch.ones(1, 4, 1, 2)[:, :, :, :1],
+        torch.ones(3, 1, 4).transpose(0, 1),
+        torch.ones(0, 3).t(),
+        torch.ones(4, 6)[:, ::2],
+    ):
+        found = v.layout(tensor)
+        assert v.contiguous(found["shape"], found["stride"]) is tensor.is_contiguous()
+
+
+@pytest.mark.parametrize("side", ["reference", "port"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "an extra key in the network case",
+        "an extra key in the record",
+        "an extra key in a checkpoint",
+        "an extra key in the code state",
+        "an extra reference tensor",
+        "a missing ignored tensor",
+        "a contiguity flag against the strides",
+        "position ids of another shape",
+    ],
+)
+def test_extra_or_inconsistent_material_fails(
+    tiny: dict[str, Any], side: str, change: str
+) -> None:
+    records = {s: copy.deepcopy(tiny[s]) for s in v.SIDES}
+    record = records[side]
+    tensors = record["checkpoints"]["distilled"]["tensors"]
+    if change == "an extra key in the network case":
+        _network(record)["extra"] = []
+        failing = TRACE
+    elif change == "an extra key in the record":
+        record["extra"] = {}
+        failing = "checks/sections"
+    elif change == "an extra key in a checkpoint":
+        record["checkpoints"]["instruct"]["extra"] = {}
+        failing = "checks/sections"
+    elif change == "an extra key in the code state":
+        record["code"]["extra"] = True
+        failing = "checks/sections"
+    elif change == "an extra reference tensor":
+        tensors["extra.weight"] = "0" * 64
+        failing = "checks/tensors/distilled"
+    elif change == "a missing ignored tensor":
+        if side == "port":
+            # The port holds no ignored tensor: one of its own is missing.
+            tensors.pop(sorted(tensors)[0])
+        else:
+            tensors.pop("ar_head.weight")
+        failing = "checks/tensors/distilled"
+    elif change == "a contiguity flag against the strides":
+        entry = _network(record)["calls"][0]["attention"][0]["query"]
+        entry["contiguous"] = not entry["contiguous"]
+        failing = CALL_0
+    else:
+        call = _network(record)["calls"][0]
+        call["position_ids"] = {
+            **call["position_ids"],
+            "shape": [call["position_ids"]["count"]],
+        }
+        failing = CALL_0
+    assert failing in _verdicts(records["reference"], records["port"])["failed"]
+
+
+def test_the_ports_tensor_names_are_registered() -> None:
+    record = json.loads(FIXTURE.read_text())
+    names = [
+        sorted(set(record["checkpoints"][key]["tensors"]) - v.IGNORED_TENSORS[key])
+        for key in ("instruct", "distilled")
+    ]
+    assert names[0] == names[1]
+    assert v.material_digest(names[0]) == v.PORT_TENSOR_NAMES[True]
+
+
+# --- the lock file and the clean tree --------------------------------------------
+
+
+def test_the_port_side_refuses_releases_other_than_the_lock_files() -> None:
+    here = v.environment(torch.device("cpu"))
+    v.check_locked(here)
+    locked = v.locked_versions()
+    assert set(locked) == set(v.LOCKED_VERSIONS)
+    with_label = copy.deepcopy(here)
+    with_label["versions"]["torch"] = f"{locked['torch']}+cu132"
+    v.check_locked(with_label)
+    for name in v.LOCKED_VERSIONS:
+        other = copy.deepcopy(here)
+        other["versions"][name] = "0.0.1"
+        with pytest.raises(SystemExit, match=name):
+            v.check_locked(other)
+
+
+def test_the_port_side_refuses_another_commit_or_a_tree_that_is_not_clean() -> None:
+    commit = "a" * 40
+    for state in (
+        {"commit": "b" * 40, "clean": True},
+        {"commit": commit, "clean": False},
+    ):
+        with (
+            mock.patch.object(v, "code_state", return_value=state),
+            pytest.raises(SystemExit, match="clean tree"),
+        ):
+            v.check_same_code(commit)
+    with mock.patch.object(
+        v, "code_state", return_value={"commit": commit, "clean": True}
+    ):
+        v.check_same_code(commit)
+
+
+def test_the_clean_state_covers_the_whole_tree() -> None:
+    calls = []
+
+    def git(*args: str) -> Any:
+        calls.append(args)
+        return mock.Mock(returncode=0, stdout="")
+
+    with mock.patch.object(v, "_git", git):
+        v.code_state()
+    (status,) = [args for args in calls if args[0] == "status"]
+    assert "--" not in status and "--untracked-files=all" in status

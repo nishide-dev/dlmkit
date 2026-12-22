@@ -33,6 +33,7 @@ import json
 import math
 import platform
 import subprocess
+import tomllib
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, TypeGuard
@@ -50,23 +51,8 @@ from tests.models.ports import sigma_cases as cases
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-SCHEMA = 1
+SCHEMA = 2
 NAME = "nemotron-labs-sigma-8b"
-
-# The files whose content decides what the commands compute. A published run
-# refuses a working tree that differs from its commit under these paths, and
-# the port's side refuses code that differs from the reference's commit.
-CODE_PATHS = (
-    "src",
-    "uv.lock",
-    "tests/models/ports/sigma_cases.py",
-    "tests/models/ports/flung_cases.py",
-    "tests/models/ports/diffusion_gemma_validation.py",
-    "tests/models/ports/flung_validation.py",
-    "tests/models/ports/sigma_validation.py",
-    "tests/models/ports/generate_sigma_8b_references.py",
-    "tests/models/ports/compare_sigma_8b.py",
-)
 
 # --- the checkpoints ---------------------------------------------------------
 
@@ -215,8 +201,21 @@ CHECKPOINT_KEYS = {checkpoint.key: checkpoint for checkpoint in CHECKPOINTS}
 
 # The tensors the port loads of each published checkpoint (all the
 # published ones but the noise schedule's increments, and the distilled
-# checkpoint's autoregressive head).
+# checkpoint's autoregressive head), by their published names: their number
+# and the SHA-256 of their sorted list (:func:`material_digest`), from the
+# pinned shard indices. The publisher's loaded model holds exactly these and
+# the ignored ones (its state dict's names are the index's).
 PUBLISHED_TENSORS = 314
+PORT_TENSOR_NAMES = {
+    False: "0c3aef1fa26d3f7b5ba011f4f39d86298db27782b19d3cb310c82005fac07bec",
+    True: "feff40ae8634cb4bc456cfe55b41ee85b062814dadb9f6ca2db6c8af70a74979",
+}
+"""The digest of the port's tensor names, by tiny mode (the same for both
+checkpoints)."""
+IGNORED_TENSORS = {
+    "instruct": frozenset({"noise_schedule.increment_values"}),
+    "distilled": frozenset({"noise_schedule.increment_values", "ar_head.weight"}),
+}
 
 # --- the prompts --------------------------------------------------------------
 
@@ -556,13 +555,129 @@ def network_gamma(step: NetworkStep) -> Tensor:
 
 # --- the registry ---------------------------------------------------------------
 
-# The prompts' lengths with the published tokenizers, registered before the
-# run.
+# The ids of the prompts, the network case's prompt and the block it
+# writes: their number and the SHA-256 of the list (:func:`material_digest`),
+# registered before the run. The published ones were computed on the CPU
+# with the pinned tokenizer files (the publisher's tokenizer and
+# ``PreTrainedTokenizerFast`` give the same ids), the tiny ones with the
+# stand-in tokenizer.
+REGISTERED_PROMPTS: dict[bool, dict[str, tuple[int, str]]] = {
+    False: {
+        "instruct/chat": (
+            40,
+            "ee946fccd88a6a8b1cb687e36a29d783f4547f2e8e5ea4af564f4f27b09de359",
+        ),
+        "instruct/code": (
+            78,
+            "947c45c084f780f73f383c0ea7ccfe3ccbea7c25d05fcce3b7a9eddccf5191a0",
+        ),
+        "distilled/chat": (
+            25,
+            "6fe99174ab28aadd6e914d73cae49985149d8512cfe27fc5d0f3c8a93e75d1d2",
+        ),
+        "distilled/code": (
+            79,
+            "479f71420a9e1d838e8c81d384ae96cb013281e0b32de65104780b3effaae93f",
+        ),
+        LONG: (
+            8128,
+            "5288d0b05e1d49028517256ea747c8048855937b967f839ba8bfedb33a824e24",
+        ),
+        ANSWER: (
+            32,
+            "49233bcbb8fd50df56473069beb971f5e9aa0eda1d7e1033704f3abf579422af",
+        ),
+    },
+    True: {
+        "instruct/chat": (
+            117,
+            "6f0bf52059dd321b42a2aa43e23c168f409c54ee2526d9b472977822be6fbfb4",
+        ),
+        "instruct/code": (
+            241,
+            "98a8b0f80959aa11b3e02cc4070b683c3d3aff273a954272d063cb215c15a4c8",
+        ),
+        "distilled/chat": (
+            116,
+            "6d7eaf4a134c143898cfb96861d02fb978c59ddc3b00dfb045d0cb4b2df85fa3",
+        ),
+        "distilled/code": (
+            242,
+            "c9112a2d4be0179268a52582ce79f4c190b3aa71d59432e96efa02f293609dba",
+        ),
+        LONG: (
+            300,
+            "5aceaedf8de7a3e214797de4f9bb2750dfd2b03fba4cc77dc4f14968894e1a01",
+        ),
+        ANSWER: (
+            32,
+            "7360d9afa8b6641c1adb3aeae07d800cd298b8d55df9a57df6381b8d3267cb0e",
+        ),
+    },
+}
 REGISTERED_LENGTHS = {
-    "instruct/chat": 40,
-    "instruct/code": 78,
-    "distilled/chat": 25,
-    "distilled/code": 79,
+    key: length
+    for key, (length, _) in REGISTERED_PROMPTS[False].items()
+    if key not in (LONG, ANSWER)
+}
+
+
+def _input(shape: list[int], dtype: str, digest: str) -> dict[str, Any]:
+    return {"shape": shape, "dtype": dtype, "sha256": digest}
+
+
+# The network case's seeded inputs of each step, described (:func:`describe`
+# of :func:`network_state`, :func:`network_gamma` and
+# :func:`network_estimate`), registered before the run; the same in both
+# modes.
+REGISTERED_NETWORK_INPUTS: dict[str, dict[str, dict[str, Any] | None]] = {
+    "block_1_step_1": {
+        "z": _input(
+            [1, 32, 16],
+            "float64",
+            "4679d926ea2405b8db21712ed16186d9db67fa8bee4d2c3e02ca4fa59647b171",
+        ),
+        "gamma": _input(
+            [1],
+            "float64",
+            "8362c6eb29d035757e83abbe9b81e094f4cba6e9d64a3c491075070ad356e096",
+        ),
+        "self_condition": None,
+    },
+    "block_1_step_2": {
+        "z": _input(
+            [1, 32, 16],
+            "float64",
+            "104ebfb8240544c991fc539ba489c1886aa57d5da3c98abfc38bfe15bfa58707",
+        ),
+        "gamma": _input(
+            [1],
+            "float64",
+            "dbd4c1a79b2e521053ee9b910f06d6110e7169884cda62d8acf6b5f9dbf4b7dd",
+        ),
+        "self_condition": _input(
+            [1, 32, 16],
+            "float32",
+            "4d987ada2142407c361dc83bf71ba48dc5f06964f8c1463a74f6d35d3f9d80bc",
+        ),
+    },
+    "block_2_step_1": {
+        "z": _input(
+            [1, 32, 16],
+            "float64",
+            "06cf3f39e9e2a7dc5da0e97e34750e91b53e0ed37d6e4f5709f16bce9004c01f",
+        ),
+        "gamma": _input(
+            [1],
+            "float64",
+            "dde259eb6c7aa5546e9e5baa22259533b30803c98a29ad3a48682d44d8503549",
+        ),
+        "self_condition": _input(
+            [1, 32, 16],
+            "float32",
+            "4ccce8a8440de297638b23a1b1c159bb645b92b41dc2519c20d57034166e1178",
+        ),
+    },
 }
 
 PROBES = ("network", "G1.chat", "G3.chat")
@@ -752,12 +867,47 @@ def tensor_count(checkpoint: Checkpoint, tiny: bool) -> int:
 
 
 def registered_length(key: str, tiny: bool) -> int:
-    """The registered length of the prompt ``<checkpoint>/<prompt>``."""
-    if not tiny:
-        return REGISTERED_LENGTHS[key]
-    checkpoint_key, name = key.split("/")
-    checkpoint = CHECKPOINT_KEYS[checkpoint_key]
-    return len(prompt_ids(tiny_words(checkpoint), checkpoint, PROMPT_NAMES[name]))
+    """The registered length of the ids ``key`` (a prompt
+    ``<checkpoint>/<prompt>``, the network case's prompt or its block)."""
+    return REGISTERED_PROMPTS[tiny][key][0]
+
+
+def ids_summary(ids: Sequence[int]) -> dict[str, Any]:
+    """Token or position ids as a record holds them: their number, first
+    and last, and the SHA-256 of the list (:func:`material_digest`)."""
+    ids = [int(i) for i in ids]
+    return {
+        "count": len(ids),
+        "first": ids[0] if ids else None,
+        "last": ids[-1] if ids else None,
+        "sha256": material_digest(ids),
+    }
+
+
+def registered_ids(key: str, tiny: bool) -> dict[str, Any]:
+    """The registered ids ``key`` as :func:`ids_summary` gives them, but for
+    their first and last (only the number and the digest are registered)."""
+    length, digest = REGISTERED_PROMPTS[tiny][key]
+    return {"count": length, "sha256": digest}
+
+
+def matches_registered(ids: object, key: str, tiny: bool) -> bool:
+    """Ids (a list) of the registered number and digest of ``key``."""
+    return _ids(ids) and {
+        "count": len(ids),
+        "sha256": material_digest(ids),
+    } == registered_ids(key, tiny)
+
+
+def observed_ids(tensor: Tensor) -> dict[str, Any]:
+    """The ids of a ``[1, n]`` tensor, observed: its shape and
+    :func:`ids_summary` of its row."""
+    return {"shape": list(tensor.shape), **ids_summary(tensor.reshape(-1).tolist())}
+
+
+def expected_ids(ids: Sequence[int]) -> dict[str, Any]:
+    """What :func:`observed_ids` gives for the row ``ids``."""
+    return {"shape": [1, len(ids)], **ids_summary(ids)}
 
 
 # --- describing tensors and calls ---------------------------------------------------
@@ -783,6 +933,8 @@ def new_call(
         "kind": kind,
         "positions": [first, count],
         "context": context,
+        "position_ids": None,
+        "ids": None,
         "backbone_input": None,
         "backbone_output": None,
         "head_output": None,
@@ -900,6 +1052,43 @@ def environment(device: torch.device) -> dict[str, Any]:
     }
 
 
+LOCKED_VERSIONS = ("torch", "transformers", "safetensors", "tokenizers", "jinja2")
+"""The compared libraries whose installed release the port's side checks
+against this repository's lock file (Python is compared between the sides
+only)."""
+
+
+def locked_versions(lock: Path = ROOT / "uv.lock") -> dict[str, str]:
+    """The release of each of :data:`LOCKED_VERSIONS` in the lock file.
+
+    Raises:
+        SystemExit: If a library is not locked to exactly one release.
+    """
+    packages = tomllib.loads(lock.read_text())["package"]
+    found = {}
+    for name in LOCKED_VERSIONS:
+        versions = {entry["version"] for entry in packages if entry["name"] == name}
+        if len(versions) != 1:
+            raise SystemExit(f"the lock file does not hold one release of {name}")
+        (found[name],) = versions
+    return found
+
+
+def check_locked(environment: Mapping[str, Any]) -> None:
+    """Refuse installed releases of :data:`LOCKED_VERSIONS` other than the
+    lock file's (a local version label, such as torch's CUDA build, is
+    ignored).
+
+    Raises:
+        SystemExit: Otherwise.
+    """
+    installed = environment.get("versions", {})
+    for name, locked in locked_versions().items():
+        found = installed.get(name)
+        if not isinstance(found, str) or found.split("+")[0] != locked:
+            raise SystemExit(f"{name} {found} is installed; the lock file has {locked}")
+
+
 check_environment = generic.check_environment
 check_default_dtype = generic.check_default_dtype
 check_no_token = generic.check_no_token
@@ -923,9 +1112,10 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def code_state() -> dict[str, Any]:
-    """The commit and whether the working tree is clean under
-    :data:`CODE_PATHS` (tracked changes and untracked files)."""
-    status = _git("status", "--porcelain", "--untracked-files=all", "--", *CODE_PATHS)
+    """The commit and whether the whole working tree is clean: no change to
+    a tracked file (staged or not) and no untracked file that git does not
+    ignore."""
+    status = _git("status", "--porcelain", "--untracked-files=all")
     return {
         "commit": _git("rev-parse", "HEAD").stdout.strip(),
         "clean": status.returncode == 0 and not status.stdout.strip(),
@@ -942,22 +1132,21 @@ def check_clean(tiny: bool) -> dict[str, Any]:
     state = code_state()
     if not tiny and not state["clean"]:
         raise SystemExit(
-            "the working tree differs from its commit under "
-            f"{', '.join(CODE_PATHS)}; commit first"
+            "the working tree differs from its commit (a changed tracked file or "
+            "an untracked file that git does not ignore); commit first"
         )
     return state
 
 
 def check_same_code(commit: str) -> None:
-    """Refuse another commit than ``commit`` (the reference's), or code under
-    :data:`CODE_PATHS` that differs from it.
+    """Refuse another commit than ``commit`` (the reference's), or a working
+    tree that is not clean (:func:`code_state`).
 
     Raises:
         SystemExit: Otherwise.
     """
-    head = _git("rev-parse", "HEAD").stdout.strip()
-    diff = _git("diff", "--quiet", commit, "--", *CODE_PATHS)
-    if head != commit or diff.returncode != 0:
+    state = code_state()
+    if state["commit"] != commit or not state["clean"]:
         raise SystemExit(
             f"the reference was made at the commit {commit}; check it out with a "
             "clean tree and run again"
@@ -1257,12 +1446,27 @@ def well_formed(
     )
 
 
+def contiguous(shape: Sequence[int], stride: Sequence[int]) -> bool:
+    """Whether a tensor of ``shape`` and ``stride`` is contiguous, by
+    torch's rule: empty, or each dimension of more than one element has the
+    stride of the elements after it."""
+    if any(size == 0 for size in shape):
+        return True
+    expected = 1
+    for size, step in zip(reversed(shape), reversed(stride), strict=True):
+        if size != 1 and step != expected:
+            return False
+        expected *= size
+    return True
+
+
 def layout_well_formed(
     found: object, shape: Sequence[int | None], dtypes: frozenset[str]
 ) -> bool:
     """A layout with exactly its fields: its shape (as given), strides of
-    the same rank (integers of at least 0), the contiguity flag and a dtype
-    of ``dtypes``."""
+    the same rank (integers of at least 0), the contiguity flag, which must
+    be what the shape and strides give (:func:`contiguous`), and a dtype of
+    ``dtypes``."""
     if not (
         isinstance(found, Mapping)
         and set(found) == {"shape", "stride", "contiguous", "dtype"}
@@ -1275,8 +1479,46 @@ def layout_well_formed(
         and len(stride) == len(shape)
         and all(_size(step) and step >= 0 for step in stride)
         and isinstance(found["contiguous"], bool)
+        and found["contiguous"] is contiguous(found["shape"], stride)
         and found["dtype"] in dtypes
     )
+
+
+IDS_FIELDS = {"count", "first", "last", "sha256"}
+
+
+def _ids_well_formed(found: object, count: int) -> bool:
+    """:func:`ids_summary` of ``count`` ids, with exactly its fields."""
+    return (
+        isinstance(found, Mapping)
+        and set(found) == IDS_FIELDS
+        and found["count"] == count
+        and _size(found["first"])
+        and _size(found["last"])
+        and digest_well_formed(found["sha256"])
+    )
+
+
+def _position_ids_well_formed(found: object) -> bool:
+    """:func:`observed_ids` with exactly its fields."""
+    if not (isinstance(found, Mapping) and set(found) == {"shape", *IDS_FIELDS}):
+        return False
+    shape = found["shape"]
+    return (
+        _ids(shape)
+        and len(shape) > 0
+        and all(size > 0 for size in shape)
+        and _ids_well_formed(
+            {name: found[name] for name in IDS_FIELDS}, math.prod(shape)
+        )
+    )
+
+
+def positions_observed(call: Mapping[str, Any]) -> bool:
+    """The position ids the call passed to the backbone are those of its
+    registered positions, ``first`` to ``first + count - 1``, in one row."""
+    first, count = call["positions"]
+    return call["position_ids"] == expected_ids(range(first, first + count))
 
 
 KINDS = ("write", "conditional", "unconditional")
@@ -1284,12 +1526,21 @@ CALL_FIELDS = (
     "kind",
     "positions",
     "context",
+    "position_ids",
+    "ids",
     "backbone_input",
     "backbone_output",
     "head_output",
     "cache",
 )
-COMPARED_CALL_FIELDS = ("backbone_input", "backbone_output", "head_output", "cache")
+COMPARED_CALL_FIELDS = (
+    "position_ids",
+    "ids",
+    "backbone_input",
+    "backbone_output",
+    "head_output",
+    "cache",
+)
 LAYOUT_FIELDS = ("query", "key", "value", "mask", "output")
 STEP_FIELDS = ("z", "gamma", "self_condition", "logits", "guided", "mean", "calls")
 
@@ -1333,12 +1584,14 @@ def _attention_well_formed(
 def call_well_formed(call: object, dims: Dimensions, attention: bool) -> bool:
     """A recorded network call with exactly its fields: its kind, positions
     and cache length (the first position, or None exactly for the
-    unconditional call); the backbone's bf16 input and output ``[1, count,
-    hidden]``; the output layer's bf16 output ``[1, count, vocab]`` for a
-    denoising call and none for a write; for a write, the bf16 keys and
-    values of every layer after it ``[1, kv_heads, first + count,
-    head_dim]``, none otherwise; and with ``attention`` the attention's
-    layouts of every layer."""
+    unconditional call); the position ids passed to the backbone
+    (:func:`observed_ids`); for a write, the token ids it writes
+    (:func:`ids_summary` of ``count`` ids), none otherwise; the backbone's
+    bf16 input and output ``[1, count, hidden]``; the output layer's bf16
+    output ``[1, count, vocab]`` for a denoising call and none for a
+    write; for a write, the bf16 keys and values of every layer after it
+    ``[1, kv_heads, first + count, head_dim]``, none otherwise; and with
+    ``attention`` the attention's layouts of every layer."""
     fields = {*CALL_FIELDS, *(("attention",) if attention else ())}
     if not (isinstance(call, Mapping) and set(call) == fields):
         return False
@@ -1352,6 +1605,13 @@ def call_well_formed(call: object, dims: Dimensions, attention: bool) -> bool:
         if context is not None:
             return False
     elif not (_size(context) and context == first):
+        return False
+    if not _position_ids_well_formed(call["position_ids"]):
+        return False
+    if kind == "write":
+        if not _ids_well_formed(call["ids"], count):
+            return False
+    elif call["ids"] is not None:
         return False
     hidden = [1, count, dims.hidden]
     if not (
@@ -1421,9 +1681,9 @@ def calls_and_steps(
     material: object, dims: Dimensions, block: int, attention: bool
 ) -> tuple[list[Any], list[Any]] | None:
     """A side's calls and steps, all well-formed, or None."""
-    if not isinstance(material, Mapping):
+    if not (isinstance(material, Mapping) and set(material) == {"calls", "steps"}):
         return None
-    calls, steps = material.get("calls"), material.get("steps")
+    calls, steps = material["calls"], material["steps"]
     if not (isinstance(calls, list) and isinstance(steps, list)):
         return None
     if not all(call_well_formed(call, dims, attention) for call in calls):
@@ -1490,9 +1750,11 @@ def compare_network(
     reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
 ) -> list[dict[str, Any]]:
     """The items of the network case: each side's trace on its own (its
-    calls and steps those registered, in order), then one item per
-    registered call and per registered step, each well-formed and equal on
-    both sides; the kernels observed."""
+    calls and steps those registered, in order, each call with the position
+    ids of its registered positions), then one item per registered call and
+    per registered step, each well-formed, bound to the registered inputs
+    (the ids each write writes, each step's state, noise level and estimate)
+    and equal on both sides; the kernels observed."""
     expected_calls, expected_steps = network_trace(tiny)
     dims = dimensions(INSTRUCT, tiny)
     names = network_item_names(tiny)
@@ -1506,8 +1768,23 @@ def compare_network(
         return (
             found is not None
             and [call_key(call) for call in found[0]] == expected_calls
+            and all(positions_observed(call) for call in found[0])
             and [step_key(step) for step in found[1]] == expected_steps
         )
+
+    # The registered ids of each write: the prompt, then the block.
+    written = iter((LONG, ANSWER))
+    writes = {
+        index: next(written)
+        for index, key in enumerate(expected_calls)
+        if key.kind == "write"
+    }
+
+    def bound(call: Mapping[str, Any], index: int) -> bool:
+        if index not in writes:
+            return True
+        registered = registered_ids(writes[index], tiny)
+        return {name: call["ids"][name] for name in registered} == registered
 
     items = [
         item(
@@ -1520,8 +1797,11 @@ def compare_network(
     for index, key in enumerate(expected_calls):
         x, y = _at(ref_calls, index), _at(port_calls, index)
         checks = {
-            "reference_registered": x is not None and call_key(x) == key,
-            "port_registered": y is not None and call_key(y) == key,
+            f"{side}_registered": found is not None
+            and call_key(found) == key
+            and positions_observed(found)
+            and bound(found, index)
+            for side, found in (("reference", x), ("port", y))
         }
         if all(checks.values()):
             for field in COMPARED_CALL_FIELDS:
@@ -1533,9 +1813,12 @@ def compare_network(
     offset = 1 + len(expected_calls)
     for index, key in enumerate(expected_steps):
         x, y = _at(ref_steps, index), _at(port_steps, index)
+        inputs = REGISTERED_NETWORK_INPUTS[NETWORK_STEPS[index].name]
         checks = {
-            "reference_registered": x is not None and step_key(x) == key,
-            "port_registered": y is not None and step_key(y) == key,
+            f"{side}_registered": found is not None
+            and step_key(found) == key
+            and all(found[name] == value for name, value in inputs.items())
+            for side, found in (("reference", x), ("port", y))
         }
         if all(checks.values()):
             for field in STEP_FIELDS:
@@ -1557,23 +1840,33 @@ def compare_network(
     return items
 
 
-RUN_CHECKS = ("well_formed", "legal_trace", "output_cut", "nfe_follows_trace")
+RUN_CHECKS = (
+    "well_formed",
+    "prompt_registered",
+    "legal_trace",
+    "output_cut",
+    "writes_registered",
+    "nfe_follows_trace",
+)
 
 
 def run_checks(
-    material: object, side: str, run: Run, tiny: bool
+    material: object, side: str, run: Run, tiny: bool, prompt: object
 ) -> tuple[dict[str, bool], Mapping[str, Any] | None]:
     """One side's record of a run judged on its own, each check false when
     an earlier one is: well-formed (exactly its fields, its prompt of the
     registered length, the run's registered settings, every call and step
-    well-formed); its calls and steps those the routine makes for the
-    prompt and settings (:func:`routine_trace`: the prompt's write, ``steps
-    + 1`` conditional calls per block with guidance's unconditional calls,
-    the first step of a block without an estimate, the writes of every block
-    but the last, the number of blocks from ``max_new_tokens``); its output
-    cut to ``max_new_tokens`` ids of the vocabulary; and its count of
-    function evaluations from its trace (the publisher's: its denoising
-    calls; the port's: every call)."""
+    well-formed); its prompt the registered ids (:data:`REGISTERED_PROMPTS`)
+    and the side's recorded prompt ``prompt``; its calls and steps those the
+    routine makes for the prompt and settings (:func:`routine_trace`: the
+    prompt's write, ``steps + 1`` conditional calls per block with
+    guidance's unconditional calls, the first step of a block without an
+    estimate, the writes of every block but the last, the number of blocks
+    from ``max_new_tokens``), each call with the position ids of its
+    positions; its output cut to ``max_new_tokens`` ids of the vocabulary;
+    the ids each write writes those of the prompt and then of each block of
+    the output in turn; and its count of function evaluations from its
+    trace (the publisher's: its denoising calls; the port's: every call)."""
     checks = dict.fromkeys(RUN_CHECKS, False)
     settings = "arguments" if side == "reference" else "sampler"
     fields = {"prompt_ids", "calls", "steps", "tokens", "nfe", settings}
@@ -1586,7 +1879,12 @@ def run_checks(
         registered = material[settings] == reference_arguments(run, tiny)
     else:
         registered = material[settings] == run.set.port_sampler(new_tokens)
-    found = calls_and_steps(material, dims, run.set.block, attention=False)
+    found = calls_and_steps(
+        {"calls": material["calls"], "steps": material["steps"]},
+        dims,
+        run.set.block,
+        attention=False,
+    )
     if not (
         registered
         and found is not None
@@ -1597,17 +1895,32 @@ def run_checks(
     ):
         return checks, None
     checks["well_formed"] = True
+    ids = material["prompt_ids"]
+    if not (matches_registered(ids, run.prompt_key, tiny) and ids == prompt):
+        return checks, material
+    checks["prompt_registered"] = True
     calls, steps = found
     expected_calls, expected_steps = routine_trace(run.set, length, new_tokens)
-    if [call_key(c) for c in calls] != expected_calls or [
-        step_key(s) for s in steps
-    ] != expected_steps:
+    if (
+        [call_key(c) for c in calls] != expected_calls
+        or not all(positions_observed(c) for c in calls)
+        or [step_key(s) for s in steps] != expected_steps
+    ):
         return checks, material
     checks["legal_trace"] = True
     tokens = material["tokens"]
     if len(tokens) != new_tokens or not all(0 <= t < dims.vocab for t in tokens):
         return checks, material
     checks["output_cut"] = True
+    block = run.set.block
+    written = [
+        ids,
+        *(tokens[k * block : (k + 1) * block] for k in range(len(tokens) // block)),
+    ]
+    found_writes = [call["ids"] for call in calls if call["kind"] == "write"]
+    if found_writes != [ids_summary(w) for w in written[: len(found_writes)]]:
+        return checks, material
+    checks["writes_registered"] = True
     denoising = sum(call["kind"] != "write" for call in calls)
     checks["nfe_follows_trace"] = material["nfe"] == (
         denoising if side == "reference" else len(calls)
@@ -1627,8 +1940,10 @@ def compare_run(
     b = section(port, "generation").get(run.name)
     if is_out_of_memory(a, b):
         return item(name, {}, OUT_OF_MEMORY_REASON)
-    a_checks, x = run_checks(a, "reference", run, tiny)
-    b_checks, y = run_checks(b, "port", run, tiny)
+    a_prompt = section(reference, "prompts").get(run.prompt_key)
+    b_prompt = section(port, "prompts").get(run.prompt_key)
+    a_checks, x = run_checks(a, "reference", run, tiny, a_prompt)
+    b_checks, y = run_checks(b, "port", run, tiny, b_prompt)
     checks = {
         **{f"reference_{check}": value for check, value in a_checks.items()},
         **{f"port_{check}": value for check, value in b_checks.items()},
@@ -1725,7 +2040,10 @@ def _checkpoint_items(
         names[2],
         {
             "port_count": len(b_tensors) == tensor_count(checkpoint, tiny),
-            "reference_holds_each": set(b_tensors) <= set(a_tensors),
+            "port_names_registered": material_digest(sorted(b_tensors))
+            == PORT_TENSOR_NAMES[tiny],
+            "reference_names_are_the_ports_and_the_ignored": set(a_tensors)
+            == set(b_tensors) | IGNORED_TENSORS[key],
             "well_formed": all(
                 digest_well_formed(d)
                 for d in (*a_tensors.values(), *b_tensors.values())
@@ -1793,6 +2111,83 @@ def probe_item(
 
 
 SECTIONS = ("checkpoints", "prompts", "network", "generation", "determinism")
+RECORD_FIELDS = {
+    "reference": {
+        "schema",
+        "kind",
+        "name",
+        "mode",
+        "code",
+        "environment",
+        "torch_settings",
+        "generator",
+        "generate_defaults",
+        *SECTIONS,
+        "peak_memory",
+    },
+    "port": {
+        "schema",
+        "kind",
+        "name",
+        "mode",
+        "code",
+        "environment",
+        "torch_settings",
+        "generator",
+        *SECTIONS,
+        "peak_memory",
+    },
+}
+CHECKPOINT_FIELDS = {
+    "reference": {
+        "weights",
+        "files",
+        "placement",
+        "tensors",
+        "table",
+        "gamma_endpoints",
+    },
+    "port": {
+        "weights",
+        "files",
+        "placement",
+        "tensors",
+        "table",
+        "gamma_endpoints",
+        "sampler_defaults",
+    },
+}
+
+
+def fields_exact(record: Mapping[str, Any], side: str) -> bool:
+    """A side's record has exactly its fields, and so do its code state and
+    each checkpoint's entry (only its weights, files and the mark of running
+    out of memory when the checkpoint could not be loaded)."""
+    entries = section(record, "checkpoints").values()
+    lost = {"weights", "files", "tensors"}
+    fields = set(record)
+    if (
+        side == "reference"
+        and entries
+        and all(
+            isinstance(entry, Mapping) and is_out_of_memory(entry.get("tensors"))
+            for entry in entries
+        )
+    ):
+        # No model was loaded, so the publisher's defaults were not read.
+        fields.add("generate_defaults")
+    return (
+        fields == RECORD_FIELDS[side]
+        and set(section(record, "code")) == {"commit", "clean"}
+        and all(
+            isinstance(entry, Mapping)
+            and (
+                set(entry) == CHECKPOINT_FIELDS[side]
+                or (set(entry) == lost and is_out_of_memory(entry["tensors"]))
+            )
+            for entry in entries
+        )
+    )
 
 
 def section_keys(name: str) -> set[str]:
@@ -1809,28 +2204,26 @@ def section_keys(name: str) -> set[str]:
 def _prompt_items(
     reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
 ) -> dict[str, dict[str, Any]]:
-    """The items of the prompts' ids: the registered length on each side,
-    and equal ids."""
+    """The items of the prompts' ids: on each side the registered number of
+    ids and the registered digest (:data:`REGISTERED_PROMPTS`), and equal
+    ids."""
     a_prompts, b_prompts = section(reference, "prompts"), section(port, "prompts")
     registered = {
-        **{
-            (f"checks/prompt/{key}", key): registered_length(key, tiny)
-            for key in prompt_keys()
-        },
-        (f"checks/prompt/instruct/{LONG}", LONG): long_length(tiny),
-        (f"checks/answer/instruct/{ANSWER}", ANSWER): BLOCK,
+        *((f"checks/prompt/{key}", key) for key in prompt_keys()),
+        (f"checks/prompt/instruct/{LONG}", LONG),
+        (f"checks/answer/instruct/{ANSWER}", ANSWER),
     }
     items = {}
-    for (name, key), length in registered.items():
+    for name, key in sorted(registered):
         a, b = a_prompts.get(key), b_prompts.get(key)
         items[name] = item(
             name,
             {
-                "reference_registered_length": _ids(a) and len(a) == length,
-                "port_registered_length": _ids(b) and len(b) == length,
+                "reference_registered": matches_registered(a, key, tiny),
+                "port_registered": matches_registered(b, key, tiny),
                 "ids_equal": _ids(a) and a == b,
             },
-            registered_length=length,
+            registered=registered_ids(key, tiny),
         )
     return items
 
@@ -1880,9 +2273,15 @@ def judge_checks(
     items["checks/sections"] = item(
         "checks/sections",
         {
-            f"{side}_{name}": set(section(record, name)) == section_keys(name)
-            for side, record in (("reference", reference), ("port", port))
-            for name in SECTIONS
+            **{
+                f"{side}_{name}": set(section(record, name)) == section_keys(name)
+                for side, record in (("reference", reference), ("port", port))
+                for name in SECTIONS
+            },
+            **{
+                f"{side}_fields": fields_exact(record, side)
+                for side, record in (("reference", reference), ("port", port))
+            },
         },
     )
     for side, record in (("reference", reference), ("port", port)):

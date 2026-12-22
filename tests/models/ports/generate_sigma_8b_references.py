@@ -109,11 +109,15 @@ class Recorder:
         self.attention = attention
         self.calls: list[dict[str, Any]] = []
         self.steps: list[dict[str, Any]] = []
-        self.pending: list[tuple[str, int, int, int | None]] = []
+        self.pending: list[tuple[str, int, int, int | None, Any]] = []
 
-    def _backbone_input(self, _module: Any, args: tuple[Any, ...]) -> None:
-        kind, first, count, context = self.pending.pop(0)
+    def _backbone_input(
+        self, _module: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> None:
+        kind, first, count, context, ids = self.pending.pop(0)
         call = v.new_call(kind, first, count, context, self.attention)
+        call["position_ids"] = v.observed_ids(kwargs["position_ids"])
+        call["ids"] = ids
         call["backbone_input"] = v.describe(args[0])
         self.calls.append(call)
 
@@ -135,7 +139,10 @@ class Recorder:
             given = write_signature.bind(*args, **kwargs).arguments
             cache = given["cache"]
             start = int(given["start"])
-            self.pending = [("write", start, int(given["token_ids"].shape[1]), start)]
+            token_ids = given["token_ids"]
+            written = v.ids_summary(token_ids.reshape(-1).tolist())
+            count = int(token_ids.shape[1])
+            self.pending = [("write", start, count, start, written)]
             if cache.seq_length() != start:
                 raise SystemExit("a write does not follow the cache")
             out = encode_clean(*args, **kwargs)
@@ -149,8 +156,8 @@ class Recorder:
             z = given["z"]
             context = given["cache"].seq_length()
             self.pending = [
-                ("conditional", context, int(z.shape[1]), context),
-                ("unconditional", context, int(z.shape[1]), None),
+                ("conditional", context, int(z.shape[1]), context, None),
+                ("unconditional", context, int(z.shape[1]), None, None),
             ]
             before = len(self.calls)
             out = denoise_block(*args, **kwargs)
@@ -167,7 +174,9 @@ class Recorder:
             return out
 
         handles = [
-            model.encoder.register_forward_pre_hook(self._backbone_input),
+            model.encoder.register_forward_pre_hook(
+                self._backbone_input, with_kwargs=True
+            ),
             model.encoder.register_forward_hook(self._backbone_output),
             model.diffusion_head.register_forward_hook(self._head_output),
         ]

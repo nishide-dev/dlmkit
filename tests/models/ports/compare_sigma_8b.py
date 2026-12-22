@@ -243,6 +243,11 @@ class Recorder:
                 start = cache.get_seq_length()
                 kind = "conditional" if commit_until is None else "write"
                 call = v.new_call(kind, start, total - start, start, self.attention)
+                if kind == "write":
+                    # The ids the network embeds at the written positions.
+                    assert state.clean_tokens is not None
+                    written = state.clean_tokens[0, start:total].tolist()
+                    call["ids"] = v.ids_summary(written)
             calls.append(call)
             prediction = predict(state, cache=cache, commit_until=commit_until)
             if call["kind"] == "write":
@@ -267,6 +272,7 @@ class Recorder:
             return logits, conditional, guided
 
         def backbone_input(_module: Any, _args: Any, kwargs: dict[str, Any]) -> None:
+            calls[-1]["position_ids"] = v.observed_ids(kwargs["position_ids"])
             calls[-1]["backbone_input"] = v.describe(kwargs["inputs_embeds"])
 
         def backbone_output(_module: Any, _args: Any, output: Any) -> None:
@@ -521,6 +527,7 @@ def compare(args: argparse.Namespace) -> Path:
     output = v.check_output(args.output)
     v.set_torch_settings()
     device = v.device_for(args.tiny)
+    v.check_locked(v.environment(device))
     check_against_reference(reference, args.tiny, device)
     port = run_port(args.tiny, code, device)
     port_path = output / "port.json"
