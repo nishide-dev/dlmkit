@@ -6,7 +6,7 @@ import os
 import weakref
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 import transformers
@@ -29,6 +29,9 @@ from dlmkit.training._evaluation import (
     recorded_settings,
 )
 from dlmkit.training._seeds import derive_seed
+
+if TYPE_CHECKING:
+    from dlmkit._methods.method import DiffusionMethod
 
 
 class StepSeedCallback(TrainerCallback):
@@ -441,6 +444,10 @@ class EvaluationTrainerCallback(TrainerCallback):
             weights_sha256=weights_sha256,
         )
         self.ema = ema
+        # The diffusion method that the trained plain model is trained with,
+        # set by the trainer that holds it: the evaluation then runs on the
+        # model bound to it. Without one, the model is evaluated as given.
+        self._method: DiffusionMethod | None = None
 
     @property
     def name(self) -> str:
@@ -549,5 +556,6 @@ class EvaluationTrainerCallback(TrainerCallback):
                 step,
                 optimizers=[] if optimizer is None else [optimizer],
                 training=training,
+                method=self._method,
             )
         state.log_history.append({**metrics, "step": step})

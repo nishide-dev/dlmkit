@@ -9,9 +9,10 @@ dlmkit.training`` works without the extra ``lightning``.
 import contextlib
 import math
 import os
+import sys
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from dlmkit._optional import import_optional
 
@@ -44,6 +45,9 @@ from dlmkit.training._evaluation import (  # noqa: E402
 from dlmkit.training._muon import Muon, muon_param_groups  # noqa: E402
 from dlmkit.training._seeds import seeded_step  # noqa: E402
 
+if TYPE_CHECKING:
+    from dlmkit._methods.method import DiffusionMethod
+
 _OPTIMIZERS = ("adamw", "muon")
 
 
@@ -55,7 +59,53 @@ def _batch_size(batch: Mapping[str, Any]) -> int:
     raise ValueError("a batch needs input_ids or labels")
 
 
-class DiffusionLanguageModule(L.LightningModule):
+class _SeededModule(L.LightningModule):
+    """The base of DLMKit's Lightning modules, which the callbacks take.
+
+    What :class:`EMACallback` and :class:`EvaluationCallback` read from it:
+    ``model``, the trained ``nn.Module``, whose ``state_dict`` is averaged
+    and swapped (its entries are ``model.<name>`` in the module's
+    checkpoint); ``_swapped_out_weights``, the training weights while the
+    average is swapped in, which :meth:`on_save_checkpoint` writes back into
+    a checkpoint; and, for evaluation, a child module ``method``, the
+    :class:`~dlmkit._methods.method.DiffusionMethod` that the model is
+    trained with, when there is one: the evaluation then runs on
+    ``method.bind(model)``. A module without such a child is evaluated as
+    its ``model``.
+    """
+
+    model: nn.Module
+
+    def __init__(self) -> None:
+        super().__init__()
+        # Set by EMACallback while the average is swapped into the model: the
+        # training weights, keyed like the model's state_dict.
+        self._swapped_out_weights: dict[str, Tensor] | None = None
+
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Save the training weights while EMACallback has swapped in the
+        average (Lightning skips the callbacks' hooks for weights-only
+        checkpoints; this hook covers them)."""
+        if self._swapped_out_weights is None:
+            return
+        state_dict = checkpoint["state_dict"]
+        for name, value in self._swapped_out_weights.items():
+            state_dict[f"model.{name}"] = value
+
+
+def _evaluated_method(module: _SeededModule) -> "DiffusionMethod | None":
+    """The module's child ``method`` when it is a diffusion method, else
+    ``None``."""
+    # A diffusion method exists only once its module is imported; nothing is
+    # imported here.
+    methods = sys.modules.get("dlmkit._methods.method")
+    method = module._modules.get("method")
+    if methods is not None and isinstance(method, methods.DiffusionMethod):
+        return method
+    return None
+
+
+class DiffusionLanguageModule(_SeededModule):
     """Train a :class:`~dlmkit.models.DiffusionLanguageModel` (or a PEFT model that
     wraps one) with Lightning.
 
@@ -215,9 +265,6 @@ class DiffusionLanguageModule(L.LightningModule):
         self.warmup_offset = warmup_offset
         self.optimizer = optimizer
         self.max_grad_norm = max_grad_norm
-        # Set by EMACallback while the average is swapped into the model: the
-        # training weights, keyed like the model's state_dict.
-        self._swapped_out_weights: dict[str, Tensor] | None = None
 
     def on_fit_start(self) -> None:
         # from_pretrained returns the model in eval mode, and Lightning keeps
@@ -293,16 +340,6 @@ class DiffusionLanguageModule(L.LightningModule):
             )
         return output.loss
 
-    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        """Save the training weights while EMACallback has swapped in the
-        average (Lightning skips the callbacks' hooks for weights-only
-        checkpoints; this hook covers them)."""
-        if self._swapped_out_weights is None:
-            return
-        state_dict = checkpoint["state_dict"]
-        for name, value in self._swapped_out_weights.items():
-            state_dict[f"model.{name}"] = value
-
     def configure_optimizers(self) -> OptimizerLRScheduler:
         optimizer: torch.optim.Optimizer
         if self.optimizer == "muon":
@@ -344,8 +381,8 @@ EMA_CHECKPOINT_KEY = "ema_state_dict"
 """Checkpoint key under which :class:`EMACallback` saves the averaged weights."""
 
 
-def _diffusion_module(pl_module: L.LightningModule) -> DiffusionLanguageModule:
-    if not isinstance(pl_module, DiffusionLanguageModule):
+def _diffusion_module(pl_module: L.LightningModule) -> _SeededModule:
+    if not isinstance(pl_module, _SeededModule):
         raise TypeError(
             "EMACallback requires a DiffusionLanguageModule, "
             f"got {type(pl_module).__name__}"
@@ -776,7 +813,7 @@ class EvaluationCallback(L.Callback):
                 f"device; strategy {type(strategy).__name__} with world size "
                 f"{trainer.world_size} on {device} is not supported"
             )
-        if not isinstance(pl_module, DiffusionLanguageModule):
+        if not isinstance(pl_module, _SeededModule):
             raise TypeError(
                 "EvaluationCallback requires a DiffusionLanguageModule, "
                 f"got {type(pl_module).__name__}"
@@ -863,7 +900,11 @@ class EvaluationCallback(L.Callback):
         )
         with weights:
             metrics = self._evaluation.run(
-                module.model, step, optimizers=trainer.optimizers, training=training
+                module.model,
+                step,
+                optimizers=trainer.optimizers,
+                training=training,
+                method=_evaluated_method(module),
             )
         for logger in trainer.loggers:
             logger.log_metrics(metrics, step=step)

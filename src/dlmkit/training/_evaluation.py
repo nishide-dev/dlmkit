@@ -28,6 +28,7 @@ from dlmkit.exceptions import EvaluationContractError
 from dlmkit.training._seeds import derive_seed
 
 if TYPE_CHECKING:
+    from dlmkit._methods.method import DiffusionMethod
     from dlmkit.samplers.base import SamplingModel
 
 logger = logging.getLogger("dlmkit.training")
@@ -377,15 +378,30 @@ class ScheduledEvaluation:
         *,
         optimizers: Sequence[torch.optim.Optimizer],
         training: Mapping[str, Any],
+        method: "DiffusionMethod | None" = None,
     ) -> dict[str, float]:
         """Evaluate every task on ``model`` at ``step``, write the records,
         keep the latest results and return the metrics as
         ``eval/<label>/<metric>``. ``training`` goes to each record's
-        ``conditions["training"]`` with what this evaluation adds."""
-        device = evaluation_device(model)
-        sampling_model: SamplingModel = model  # ty: ignore[invalid-assignment]  # a composed model is a SamplingModel; nn.Module is not typed as one
+        ``conditions["training"]`` with what this evaluation adds.
+
+        With ``method`` (a plain model trained with a diffusion method), the
+        tasks evaluate ``method.bind(model)``, checked once before any task
+        runs; the restore and the tripwire then cover the method's modules
+        too."""
+        evaluated: nn.Module = model
+        if method is not None:
+            from dlmkit._methods.method import DiffusionMethod
+
+            if not isinstance(method, DiffusionMethod):
+                raise TypeError(
+                    f"method must be a DiffusionMethod, got {type(method).__name__}"
+                )
+            evaluated = method.bind(model)
+        device = evaluation_device(evaluated)
+        sampling_model: SamplingModel = evaluated  # ty: ignore[invalid-assignment]  # a composed or bound model is a SamplingModel; nn.Module is not typed as one
         results: dict[str, tuple[EvaluationResult, int, float]] = {}
-        with isolated(model, optimizers):
+        with isolated(evaluated, optimizers):
             for label, task in self.tasks.items():
                 task_seed = derive_seed("evaluation", self.seed, label)
                 generator = torch.Generator(device=device)
