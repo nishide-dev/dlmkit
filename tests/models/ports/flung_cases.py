@@ -74,6 +74,9 @@ class Setting:
     heads: int
     first_position: int = 0
     stride: int = 1
+    # Weights shaped as a rough denoiser (``readout_weights``); the network
+    # settings draw them plainly.
+    readout: bool = False
 
     @property
     def intermediate(self) -> int:
@@ -120,6 +123,11 @@ VOCABULARY = Setting(
     first_position=CONTEXT - 304,
 )
 SETTINGS = (TINY, FAR, VOCABULARY)
+# The sizes of the first setting with readout weights, for the generation
+# runs whose argmax settles.
+READOUT = Setting(
+    "readout-network", vocab=97, hidden=64, layers=2, heads=4, readout=True
+)
 
 # The sizes of the first setting, for the tests of DLMKit's own promises.
 VOCAB = TINY.vocab
@@ -219,11 +227,48 @@ def weights(
     dtype: torch.dtype = torch.float32, setting: Setting = TINY
 ) -> dict[str, Tensor]:
     """The weights of ``FLUNGModel`` in ``setting``, drawn in float32 (each
-    tensor from its own seeded generator) and rounded to ``dtype``."""
-    return {
-        name: _draw(name, shape, index).to(dtype)
+    tensor from its own seeded generator), shaped by ``readout_weights`` in
+    a setting with ``readout``, and rounded to ``dtype``."""
+    drawn = {
+        name: _draw(name, shape, index)
         for index, (name, shape) in enumerate(parameter_shapes(setting).items())
     }
+    if setting.readout:
+        drawn = readout_weights(drawn, setting)
+    return {name: tensor.to(dtype) for name, tensor in drawn.items()}
+
+
+# The weight of the self-conditioning input against the state's in the
+# projection of a readout setting, and the scale of its modulations.
+READOUT_HINT = 3.0
+READOUT_MODULATION = 0.2
+
+
+def readout_weights(drawn: dict[str, Tensor], setting: Setting) -> dict[str, Tensor]:
+    """Shape the drawn weights (float32) into a rough denoiser, so that a
+    generation run is neither noise alone nor constant: the joined state and
+    self-conditioning input are projected to ``state + READOUT_HINT *
+    self_condition`` (plus the drawn weights, scaled by 0.1), the blocks'
+    modulations are scaled by ``READOUT_MODULATION``, and the head reads the
+    normalised rows of the embedding table (plus the drawn weights, scaled by
+    0.1), so that the argmax follows the embedding nearest to the hidden
+    state. Early, noisy steps then change the argmax, and late steps, whose
+    input is mostly the previous estimate, can keep it."""
+    hidden = setting.hidden
+    eye = torch.eye(hidden)
+    table = published_only(torch.float32, setting)["embed_table.weight"]
+    shaped = dict(drawn)
+    shaped["self_condition_proj.weight"] = (
+        torch.cat([eye, READOUT_HINT * eye], dim=1)
+        + 0.1 * drawn["self_condition_proj.weight"]
+    )
+    for name, tensor in drawn.items():
+        if name.endswith("_modulation.weight"):
+            shaped[name] = READOUT_MODULATION * tensor
+    shaped["head.weight"] = (
+        torch.nn.functional.normalize(table, dim=-1) + 0.1 * drawn["head.weight"]
+    )
+    return shaped
 
 
 def published_only(
@@ -363,4 +408,139 @@ def row_time_call(dtype: torch.dtype = torch.float32, setting: Setting = TINY) -
         self_condition=estimate.to(dtype),
         positions=positions[None].expand(batch, count),
         keep=False,
+    )
+
+
+# -- the generation routine ----------------------------------------------------
+#
+# The runs of the comparison of ``FLUNGBlockSampler`` with the publisher's
+# generation routine (``test_flung_generation.py``), with the weights above:
+# those of ``weights`` for the network and the embedding table of
+# ``published_only`` for the representation, in float32, then rounded to the
+# run's dtype. Each run is recorded with float32 weights (no autocast) and
+# with bf16 weights (under the autocast the routine enters for them on the
+# CPU).
+
+
+@dataclass(frozen=True)
+class GenerationCase:
+    """One run of the generation routine on one prompt: the caller's
+    settings of the routine (steps, early stop, temperature, top-p, the reply
+    budget, the seed), its end token (DLMKit's ``eos_token_id``), the
+    prompt's length (its tokens are drawn by ``prompt``) and DLMKit's
+    ``pad_token_id``, which the routine does not have."""
+
+    name: str
+    prompt_length: int
+    steps: int
+    stable_stop: int
+    max_new_tokens: int
+    end_id: int
+    seed: int
+    temperature: float = 0.3
+    top_p: float = 0.9
+    pad_id: int = 0
+    setting: Setting = TINY
+
+    def options(self) -> dict[str, int | float]:
+        """The caller's settings of the routine, under its names."""
+        return {
+            "steps": self.steps,
+            "stable_stop": self.stable_stop,
+            "temperature": self.temperature,
+            "top_p": self.top_p,
+            "max_new_tokens": self.max_new_tokens,
+            "seed": self.seed,
+        }
+
+
+# An end token that none of the runs below produces (the recorded outputs
+# show it), apart from the run made to stop at one.
+NO_END = 84
+
+GENERATION_CASES = (
+    # A prompt longer than a block, not a multiple of it (its chunks after a
+    # shift of 106 positions: 22 and 128 tokens); three blocks, the last one
+    # short (300 = 128 + 128 + 44); the early stop off, though the argmax
+    # settles in the last steps of each block.
+    GenerationCase(
+        "long-prompt-short-last-block",
+        prompt_length=150,
+        steps=8,
+        stable_stop=0,
+        max_new_tokens=300,
+        end_id=NO_END,
+        seed=1973,
+        setting=READOUT,
+    ),
+    # A prompt shorter than a block; the early stop ends every block before
+    # its last step (the recorded runs: after 11, 9 and 9 of 12 steps).
+    GenerationCase(
+        "short-prompt-early-stop",
+        prompt_length=37,
+        steps=12,
+        stable_stop=4,
+        max_new_tokens=384,
+        end_id=NO_END,
+        seed=7,
+        temperature=0.05,
+        setting=READOUT,
+    ),
+    # A prompt of exactly one block (no shift), the whole vocabulary kept;
+    # the end token first appears in the middle of the second of four
+    # blocks, which ends the run there.
+    GenerationCase(
+        "block-prompt-end-in-block",
+        prompt_length=128,
+        steps=4,
+        stable_stop=4,
+        max_new_tokens=512,
+        end_id=92,
+        seed=11,
+        top_p=1.0,
+        setting=READOUT,
+    ),
+    # Plainly drawn weights, whose argmax changes at every step: the early
+    # stop is on and never takes effect. A prompt of 200 tokens (chunks of
+    # 72 and 128); a budget of a block and two tokens.
+    GenerationCase(
+        "plain-weights-two-token-block",
+        prompt_length=200,
+        steps=5,
+        stable_stop=1,
+        max_new_tokens=130,
+        end_id=NO_END,
+        seed=3,
+    ),
+    # No prompt: no chunk is written, the reply starts at position 0.
+    GenerationCase(
+        "no-prompt",
+        prompt_length=0,
+        steps=3,
+        stable_stop=1,
+        max_new_tokens=20,
+        end_id=NO_END,
+        seed=5,
+        setting=READOUT,
+    ),
+)
+
+# Rows of float32 logits for the probe of the estimate's table.
+PROBE_ROWS = 5
+
+
+def prompt(case: GenerationCase) -> Tensor:
+    """The run's prompt, ``[P]`` long, drawn from its seed."""
+    generator = torch.Generator().manual_seed(SEED + 4000 + case.seed)
+    return torch.randint(
+        0, case.setting.vocab, (case.prompt_length,), generator=generator
+    )
+
+
+def probe_logits(setting: Setting = TINY) -> Tensor:
+    """Float32 logits ``[1, PROBE_ROWS, V]`` for the probe of the estimate's
+    table outside the routine."""
+    generator = torch.Generator().manual_seed(SEED + 5000)
+    return 3 * torch.randn(
+        1, PROBE_ROWS, setting.vocab, generator=generator, dtype=torch.float32
     )
