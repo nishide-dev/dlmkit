@@ -42,6 +42,17 @@
   "transformer_mdlm_sampler": [
    "tests/plain/test_transformer_mdlm.py::test_the_bound_samples_match_the_baseline[loop]",
    "tests/plain/test_transformer_mdlm.py::test_the_bound_samples_match_the_baseline[step]"
+  ],
+  "llada": [
+   "tests/plain/test_llada_method.py::test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+  ],
+  "llada_sampler": [
+   "tests/plain/test_llada_method.py::test_the_bound_samples_match_the_baseline[loop]",
+   "tests/plain/test_llada_method.py::test_the_bound_samples_match_the_baseline[step]"
+  ],
+  "llada_sampler_more": [
+   "tests/plain/test_llada_method.py::test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline[loop]",
+   "tests/plain/test_llada_method.py::test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline[step]"
   ]
  }
 }
