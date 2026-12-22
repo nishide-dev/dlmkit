@@ -2,7 +2,7 @@
 weights, on the CPU.
 
 Agreement with the publisher. The references in
-``tests/models/ports/references/flung-8b.<setting>.json`` were recorded with
+``tests/models/ports/references/flung-8b-network.<setting>.json`` were recorded with
 ``generate_flung_references.py`` from the publisher's own network
 (``black-forest-labs/flung-8b``, at the revision in ``flung_cases.py``), run
 in a throwaway environment with the weights and the calls of
@@ -86,7 +86,9 @@ def one_thread() -> Iterator[None]:
 
 
 def _reference(setting: cases.Setting) -> dict[str, Any]:
-    return json.loads((REFERENCES / f"flung-8b.{setting.name}.json").read_text())
+    return json.loads(
+        (REFERENCES / f"flung-8b-network.{setting.name}.json").read_text()
+    )
 
 
 def _sha256(tensor: Tensor) -> str:
