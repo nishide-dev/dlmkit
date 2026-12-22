@@ -13,13 +13,17 @@ them::
      ],
      "retired": [
       {"case": "<case>", "reason": "<why>", "replacement": "<case>" or "none"}
-     ]
+     ],
+     "comparisons": {"<case>": ["tests/<path>.py::<test>[<id>]", ...], ...}
     }
 
 A record part is listed with the SHA-256 of its two files and the cases it
 holds; the required cases are every listed case that is not retired. A
 retirement names its reason and the case that replaces it, or ``"none"``
-(the reason then says why nothing replaces it). The root ``conftest.py``
+(the reason then says why nothing replaces it). ``comparisons``, which may
+be left out, lists by case the node ids of tests elsewhere that compare
+another code path with the case's records; the strict mode requires those
+of the required cases as well. The root ``conftest.py``
 reads the same file for the strict mode; ``tests/plain/test_baseline.py``
 runs the checks below.
 """
@@ -115,4 +119,55 @@ def retirement_problems(manifest: dict[str, Any]) -> list[str]:
                 f"{case}: the replacement {replacement!r} is not a required case "
                 "(name one, or 'none' with the reason)"
             )
+    return problems
+
+
+def _comparison_map(manifest: dict[str, Any]) -> dict[str, list[str]]:
+    comparisons = manifest.get("comparisons", {})
+    if not isinstance(comparisons, dict) or not all(
+        isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+        for ids in comparisons.values()
+    ):
+        raise ValueError("comparisons must map cases to lists of node ids")
+    return comparisons
+
+
+def required_comparisons(manifest: dict[str, Any]) -> list[str]:
+    """The node ids listed under ``comparisons`` for the required cases."""
+    required = set(required_cases(manifest))
+    return [
+        node_id
+        for case, node_ids in _comparison_map(manifest).items()
+        if case in required
+        for node_id in node_ids
+    ]
+
+
+def comparison_problems(manifest: dict[str, Any]) -> list[str]:
+    """A malformed ``comparisons`` entry: not a map of cases to lists of
+    node ids, a case that is not listed, a node id that is not a test under
+    ``tests/``, one listed twice, or one of the baseline's own tests (which
+    the strict mode requires already)."""
+    try:
+        comparisons = _comparison_map(manifest)
+    except ValueError as error:
+        return [str(error)]
+    listed = set(listed_cases(manifest))
+    problems = []
+    seen: set[str] = set()
+    for case, node_ids in comparisons.items():
+        if case not in listed:
+            problems.append(f"{case}: not a listed case")
+        for node_id in node_ids:
+            path, separator, name = node_id.partition("::")
+            if not (separator and name and path.startswith("tests/")):
+                problems.append(f"{case}: {node_id!r} is not a test under tests/")
+            elif path == "tests/plain/test_baseline.py":
+                problems.append(
+                    f"{case}: {node_id!r}: the baseline's own tests are required "
+                    "already"
+                )
+            if node_id in seen:
+                problems.append(f"{case}: {node_id!r} is listed more than once")
+            seen.add(node_id)
     return problems

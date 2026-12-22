@@ -13,7 +13,9 @@ reproduces the composed model, bit for bit, against three references:
 - the golden outputs of the earlier implementation
   (``tests/golden/tiny/mdlm_transformer``): the predictions of states a, b
   and c, the losses ``model``, ``mdlm`` and ``mdlm_strata`` (the others are
-  objectives of later stages) and the recorded samplers, in both forms.
+  the D3PM objective, which the case records as refused, and the
+  score-entropy objectives, which are not MDLM's) and the recorded
+  samplers, in both forms.
 
 Both the composed model and the bound object call the same prediction and
 loss functions, so the same-process comparison does not catch a regression
@@ -335,8 +337,9 @@ def golden_bound(case: GoldenCase) -> BoundMethod:
 def test_the_golden_scope_is_the_recorded_one() -> None:
     meta = golden.load_tiny_case(GOLDEN).meta
     assert set(GOLDEN_LOSSES) < set(meta["losses"])
-    # The losses left out: D3PM, which the case records as refused, and
-    # score entropy, an objective of a later stage.
+    # The losses left out: D3PM, which the case records as refused, and the
+    # score-entropy objectives, which are not MDLM's objective (the case
+    # records two of the three as refused with SUBS).
     left_out = set(meta["losses"]) - set(GOLDEN_LOSSES)
     assert left_out == {
         "d3pm",

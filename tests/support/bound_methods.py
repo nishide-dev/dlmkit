@@ -6,6 +6,7 @@ from typing import Any
 import torch
 from torch import Tensor, nn
 
+from dlmkit._methods.method import DiffusionMethod
 from dlmkit._methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
@@ -106,5 +107,14 @@ class TableSchedule(LogLinearInterpolatingSchedule):
                 f"the time is on {t.device}, the table on {table.device}"
             )
         if t.device.type == "meta":
-            return super().one_minus_alpha(torch.ones(t.shape, dtype=t.dtype))
+            return super().one_minus_alpha(
+                torch.ones(t.shape, dtype=t.dtype, device="cpu")
+            )
         return super().one_minus_alpha(t) * table[0]
+
+
+def table_of(method: DiffusionMethod) -> Tensor:
+    """The buffer of the method's ``TableSchedule``."""
+    schedule = method.process.schedule
+    assert isinstance(schedule, TableSchedule)
+    return schedule.get_buffer("table")

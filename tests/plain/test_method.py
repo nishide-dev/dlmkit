@@ -6,6 +6,7 @@ and ``llada_config`` (compared through their configurations), without a
 network: the mask token of MDLM has no default, since it came from the
 network's vocabulary."""
 
+import contextlib
 import copy
 from typing import Any
 
@@ -46,7 +47,7 @@ from dlmkit.schedules import (
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState
-from tests.support.bound_methods import TableSchedule
+from tests.support.bound_methods import TableSchedule, table_of
 
 VOCAB = 32
 MASK = VOCAB - 1
@@ -431,10 +432,19 @@ def total_noise_method() -> DiffusionMethod:
     )
 
 
-def test_the_total_noise_check_follows_the_schedules_device() -> None:
+def _no_autocast(*args: object, **kwargs: object) -> contextlib.nullcontext:
+    return contextlib.nullcontext()
+
+
+def test_the_total_noise_check_follows_the_schedules_device(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # A check on a hard-coded device would give the schedule a time on
     # another device than its buffer, which it refuses (as an operation on
-    # an accelerator's buffer and a CPU tensor would).
+    # an accelerator's buffer and a CPU tensor would). The meta device
+    # stands in for an accelerator; autocast, which the check disables, has
+    # no meta backend, so it is left out here.
+    monkeypatch.setattr(torch, "autocast", _no_autocast)
     method = total_noise_method()
     schedule = method.process.schedule
     assert isinstance(schedule, TableSchedule)
@@ -448,5 +458,5 @@ def test_the_total_noise_check_follows_the_schedules_device() -> None:
     assert schedule.devices and {d.type for d in schedule.devices} == {"meta"}
     # Nothing was moved: the method stays on meta, the model on the CPU.
     assert schedule.get_buffer("table").device.type == "meta"
-    assert swapped.process.schedule.get_buffer("table").device.type == "meta"
+    assert table_of(swapped).device.type == "meta"
     assert all(p.device.type == "cpu" for p in model.parameters())

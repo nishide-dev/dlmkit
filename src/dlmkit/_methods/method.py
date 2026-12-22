@@ -66,6 +66,18 @@ def _check_kind(name: str, component: object) -> None:
         )
 
 
+def _probe_device(process: GenerativeProcess) -> torch.device:
+    """The device of the schedule's tensors (else the process's), where the
+    check of the total noise evaluates the schedule; the CPU for a process
+    without tensors. Nothing is moved."""
+    schedule = getattr(process, "schedule", None)
+    for module in (schedule, process):
+        if isinstance(module, nn.Module):
+            for tensor in (*module.buffers(), *module.parameters()):
+                return tensor.device
+    return torch.device("cpu")
+
+
 def _check_parts(
     process: GenerativeProcess,
     parameterization: Parameterization,
@@ -76,7 +88,9 @@ def _check_parts(
     :func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_assembly`:
     :func:`dlmkit.protocols.check_components` without a representation, and
     for ``time_input = "total_noise"`` a process with an interpolating
-    marginal whose total noise at ``t = 1`` is finite in float64 and float32."""
+    marginal whose total noise at ``t = 1`` is finite in float64 and float32.
+    The time at which the schedule is evaluated is made on the schedule's
+    device (:func:`_probe_device`) by the caller."""
     check_components(
         process=process,
         parameterization=parameterization,
@@ -109,6 +123,9 @@ def unwrapped(model: nn.Module) -> nn.Module:
 
     A ``PeftModel`` is recognised only when PEFT has been imported (a model
     cannot be one otherwise); PEFT is never imported here.
+
+    Other wrappers are kept, among them the ``OptimizedModule`` of
+    ``torch.compile``.
     """
     while True:
         if isinstance(model, DistributedDataParallel | DataParallel):
@@ -127,7 +144,7 @@ class DiffusionMethod(nn.Module):
 
     The components are its child modules and are read-only: replace one with
     :meth:`swap`, which returns a new method. The method holds no network and
-    no representation (none of the methods it is used for has one yet).
+    no representation: the objectives that need one are refused.
 
     ``bind(model)`` checks the method against a model and returns the
     :class:`BoundMethod` that objectives, samplers and evaluation take;
@@ -138,6 +155,13 @@ class DiffusionMethod(nn.Module):
     another method bind without error when the declarations fit. Nothing
     selects a method for a checkpoint, and nothing here generates: sample
     with a sampler (``sampler.sample(method.bind(model), ...)``).
+
+    Binding moves nothing: the method's tensors (a schedule's buffers, for
+    example) stay where they are, and ``model.to(...)`` does not reach the
+    method, which the model does not hold. Put the method on the model's
+    device, or move both through the bound object (``bound.to(...)``, which
+    moves its two children). The check of the total noise (``time_input =
+    "total_noise"``) evaluates the schedule on the device of its tensors.
 
     Args:
         process: The forward process.
@@ -195,7 +219,11 @@ class DiffusionMethod(nn.Module):
         ``model`` may be wrapped for training (``DistributedDataParallel``,
         ``DataParallel``, a PEFT ``PeftModel``): the declarations are read
         from the model inside (see :func:`unwrapped`), and every call goes
-        through ``model`` as given. The check is the composed model's
+        through ``model`` as given. A ``torch.compile`` wrapper is not
+        removed: the declarations are then read from the wrapper's class,
+        which declares no capability, so a compiled model can be refused for
+        what it supports. Binding moves nothing (see the class). The check
+        is the composed model's
         (:func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_assembly`,
         without a representation). It compares the declarations of the
         network and the components; it cannot tell which method the weights
@@ -210,7 +238,7 @@ class DiffusionMethod(nn.Module):
             raise TypeError(
                 f"bind takes the model as an nn.Module, got {type(model).__name__}"
             )
-        with torch.device("cpu"):
+        with torch.device(_probe_device(self.process)):
             check_assembly(
                 network=unwrapped(model),
                 representation=None,
@@ -240,12 +268,17 @@ class DiffusionMethod(nn.Module):
         """A copy of this method with components replaced.
 
         Each keyword is ``process``, ``parameterization`` or ``objective``,
-        given as a component. The components not replaced are deep copies of
-        this method's, so the two methods share nothing but what was passed;
-        this method is not changed (a model or a training loop that holds it
-        keeps it as it is). The new components take this method's training
-        mode. The components are checked among themselves before the copy is
-        returned; the check against a model is the next :meth:`bind`'s.
+        given as a component. The copy owns deep copies of every component,
+        the replacements included. Neither this method nor a
+        component passed in is changed: not their tensors, not their modes,
+        not their owners, so a component of another method can be passed.
+        As in the composed model's ``swap``, the new components take this
+        method's training mode (set on the copies); the unchanged ones keep
+        their own. Copying costs the memory and time of every tensor the
+        components hold (a schedule's buffers, for example), and copies what
+        a custom component references, too. The components are checked
+        among themselves before the copy is made; the check against a model
+        is the next :meth:`bind`'s.
 
         Raises:
             TypeError: For an unknown keyword or a component of the wrong
@@ -261,18 +294,22 @@ class DiffusionMethod(nn.Module):
         for name, part in components.items():
             _check_kind(name, part)
         parts = {name: components.get(name, getattr(self, name)) for name in COMPONENTS}
-        with torch.device("cpu"):
+        with torch.device(_probe_device(parts["process"])):
             _check_parts(
                 parts["process"],
                 parts["parameterization"],
                 parts["objective"],
                 self.time_input,
             )
-        # The memo makes the copy take each replacing component as given, in
-        # place of a copy of the replaced one.
-        memo = {id(getattr(self, name)): part for name, part in components.items()}
+        # One memo for both copies: the copy of this method takes the copies
+        # of the replacements in place of the replaced components, and a
+        # tensor shared between them is copied once.
+        memo: dict[int, Any] = {}
+        replacements = copy.deepcopy(dict(components), memo)
+        for name, part in replacements.items():
+            memo[id(getattr(self, name))] = part
         new = copy.deepcopy(self, memo)
-        for part in components.values():
+        for part in replacements.values():
             part.train(self.training)
         return new
 
@@ -290,16 +327,23 @@ class BoundMethod(nn.Module):
     It is an ``nn.Module`` whose two children are the objects given to
     ``bind``, not copies: ``model`` (as given, a wrapper included) and
     ``method``. Their owners are unchanged (the model is still the caller's,
-    the components still the method's), and a ``state_dict`` holds each
-    parameter once, under ``model.`` (and ``method.`` for a component with
-    tensors). Samplers and evaluation switch modules to eval mode only for
-    an ``nn.Module``: they switch every module of both children, and restore
-    each one's mode afterwards, also after an exception.
+    the components still the method's), and a ``state_dict`` names the
+    model's tensors under ``model.`` and the method's under ``method.``;
+    binding the same objects again adds nothing to either. As in any
+    ``nn.Module``, a tensor that the model and a component both hold is
+    named under both prefixes (``parameters()`` gives it once). Samplers
+    and evaluation switch modules to eval mode only for an ``nn.Module``:
+    they switch every module of both children, and restore each one's mode
+    afterwards, also after an exception.
 
     The declarations (``network``) are read from the model inside its
     wrappers (:func:`unwrapped`); every call of the network goes through
     ``model`` as given, so a ``DistributedDataParallel`` wrapper's hooks and
-    gradient synchronisation run.
+    gradient synchronisation run. A ``torch.compile`` wrapper is not
+    removed (see :meth:`DiffusionMethod.bind`).
+
+    ``bound.to(...)`` (and ``float()``, ``cuda()``...) moves both children,
+    the model and the method; ``model.to(...)`` moves the model alone.
     """
 
     model: nn.Module

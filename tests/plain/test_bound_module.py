@@ -30,6 +30,7 @@ from tests.support.bound_methods import (
     check_routing,
     network,
     sample,
+    table_of,
 )
 
 
@@ -280,7 +281,7 @@ def test_a_tensor_shared_by_the_model_and_the_method_is_under_both_names() -> No
     # As in any nn.Module, state_dict names a tensor once per path to it.
     model = network()
     method = buffered_method()
-    table = method.process.schedule.get_buffer("table")
+    table = table_of(method)
     model.register_buffer("table", table)
     state_dict = method.bind(model).state_dict()
     shared = (state_dict["model.table"], state_dict["method.process.schedule.table"])
@@ -295,7 +296,7 @@ def test_binding_moves_nothing() -> None:
     method = buffered_method()
     method.bind(model)
     assert all(p.dtype == torch.float64 for p in model.parameters())
-    assert method.process.schedule.get_buffer("table").dtype == torch.float32
+    assert table_of(method).dtype == torch.float32
 
 
 def test_moving_the_model_leaves_the_method_moving_the_bound_object_moves_both() -> (
@@ -304,15 +305,11 @@ def test_moving_the_model_leaves_the_method_moving_the_bound_object_moves_both()
     model = network()
     method = buffered_method()
     bound = method.bind(model)
-
-    def table() -> torch.Tensor:
-        return method.process.schedule.get_buffer("table")
-
     model.to("meta")
     assert bound.device.type == "meta"
-    assert table().device.type == "cpu"
+    assert table_of(method).device.type == "cpu"
     bound.to("meta")
-    assert table().device.type == "meta"
+    assert table_of(method).device.type == "meta"
     assert all(p.device.type == "meta" for p in model.parameters())
 
 
@@ -321,5 +318,6 @@ def test_a_compiled_model_is_not_unwrapped() -> None:
     # declarations are read from the wrapper's class.
     model = network()
     compiled = torch.compile(model)
+    assert isinstance(compiled, nn.Module)
     assert unwrapped(compiled) is compiled
     assert unwrapped(compiled) is not model
