@@ -6,7 +6,7 @@ import os
 import weakref
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 import transformers
@@ -29,6 +29,9 @@ from dlmkit.training._evaluation import (
     recorded_settings,
 )
 from dlmkit.training._seeds import derive_seed
+
+if TYPE_CHECKING:
+    from dlmkit._methods.method import DiffusionMethod
 
 
 class StepSeedCallback(TrainerCallback):
@@ -282,6 +285,13 @@ class EvaluationTrainerCallback(TrainerCallback):
     unless its last step is scheduled; evaluate its final weights with
     ``evaluate`` afterwards.
 
+    The trained model is evaluated as ``Trainer`` hands it to the callback.
+    A trainer that trains a plain model with a diffusion method sets the
+    callback's private attribute ``_method`` to that method, on every
+    evaluation callback it is given, when it is built and when a callback
+    is added; the tasks then evaluate the model bound to the method. Without
+    it, the model is evaluated as given, which a plain model cannot do.
+
     **Weights and precision.** With ``ema``, the
     :class:`~dlmkit.training.EMATrainerCallback` (listed before this
     callback), the average is evaluated (rounded to the model's dtype);
@@ -441,6 +451,10 @@ class EvaluationTrainerCallback(TrainerCallback):
             weights_sha256=weights_sha256,
         )
         self.ema = ema
+        # The diffusion method that the trained plain model is trained with
+        # (see the class): set by the trainer on every evaluation callback it
+        # is given, at construction and when callbacks are added.
+        self._method: DiffusionMethod | None = None
 
     @property
     def name(self) -> str:
@@ -549,5 +563,6 @@ class EvaluationTrainerCallback(TrainerCallback):
                 step,
                 optimizers=[] if optimizer is None else [optimizer],
                 training=training,
+                method=self._method,
             )
         state.log_history.append({**metrics, "step": step})
