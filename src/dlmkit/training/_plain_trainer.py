@@ -12,9 +12,11 @@ from dlmkit._optional import import_optional
 import_optional("accelerate")
 
 import inspect  # noqa: E402
+import weakref  # noqa: E402
 from typing import Any  # noqa: E402
 
 import torch  # noqa: E402
+from accelerate.utils import convert_to_fp32  # noqa: E402
 from torch import Tensor, nn  # noqa: E402
 from transformers import Trainer, TrainerCallback, TrainingArguments  # noqa: E402
 
@@ -26,6 +28,17 @@ from dlmkit.types import LossOutput  # noqa: E402
 TRAINING_INPUTS = ("input_ids", "attention_mask", "labels")
 """The inputs of a training batch that the bound method's ``forward`` names,
 as the composed model's training ``forward`` names them."""
+
+_OWNERS: weakref.WeakKeyDictionary[
+    EvaluationTrainerCallback, "weakref.ref[DiffusionTrainer]"
+] = weakref.WeakKeyDictionary()
+"""The trainer each evaluation callback belongs to, held weakly on both
+sides: neither keeps the other alive."""
+
+
+def _owner(callback: EvaluationTrainerCallback) -> "DiffusionTrainer | None":
+    held = _OWNERS.get(callback)
+    return None if held is None else held()
 
 
 class DiffusionTrainer(Trainer):
@@ -49,8 +62,21 @@ class DiffusionTrainer(Trainer):
       Before every loss, the method's mode is set to the model's (``train``
       in training, ``eval`` in evaluation), as the composed model's
       components follow it.
+    - **Mixed precision** (``bf16``, ``fp16``): Accelerate runs the model's
+      ``forward`` under autocast and converts its floating outputs to
+      float32. The composed model's ``forward`` holds the objective, the
+      process and the parameterization; the plain model's does not. The
+      loss is therefore computed inside Accelerate's own autocast context
+      (``accelerator.autocast()``) and, when Accelerate's mixed precision is
+      on, its tensors are converted to float32 with Accelerate's
+      ``convert_to_fp32``, in training, evaluation and prediction. One
+      difference remains: Accelerate also wraps the plain model's
+      ``forward``, so the network's outputs reach the objective in float32,
+      where inside the composed model they stay in autocast's dtype.
     - **Evaluation and prediction** (``prediction_step``): the same loss
-      without gradients, with no predictions and no labels.
+      without gradients, with no predictions and no labels. There is
+      nothing for ``compute_metrics`` to read, so it is refused: evaluation
+      metrics come from :class:`~dlmkit.training.EvaluationTrainerCallback`.
     - **The columns kept** with ``remove_unused_columns`` (the default):
       ``Trainer`` keeps the dataset columns that the model's ``forward``
       names, and the plain model's does not name ``labels``. The trainer
@@ -70,9 +96,13 @@ class DiffusionTrainer(Trainer):
       added (``add_callback``) and when training begins (for a callback
       added to ``callback_handler`` directly); a callback removed with
       ``remove_callback`` or ``pop_callback`` gives it back. A callback
-      holds one method: one that holds another trainer's method is refused
-      (``ValueError``); remove it from that trainer first, or build one per
-      trainer.
+      belongs to one trainer at a time: one that another trainer still owns
+      is refused (``ValueError``), whatever that trainer's method; remove it
+      from that trainer first, or build one per trainer. A trainer holds its
+      callbacks' ownership weakly: once it is garbage-collected, its
+      callbacks no longer hold its method and may be given to another
+      trainer. Removing a callback from a trainer that does not own it
+      leaves the callback as it is.
 
     **Checkpoints.** ``Trainer`` saves the model (``save_pretrained``: its
     configuration and weights, nothing of the method), the optimizer, the
@@ -82,17 +112,28 @@ class DiffusionTrainer(Trainer):
     the model; a resumed run with another method is not detected. A
     method's buffers (a schedule's tables) are neither saved nor restored.
 
-    The method is not moved: ``Trainer`` moves the model to its device, and
-    a method that holds tensors must be put there by the caller. The model
-    is checked against the method when the trainer is built and at every
-    loss (``method.bind``).
+    **Devices.** The method is not moved: ``Trainer`` moves the model to
+    its device, and the caller puts the method there
+    (``method.to(device)``) before training. This is checked only on the
+    CPU, where the model and the method share the device; what a method
+    left on the CPU does with a model on another device is not checked. The
+    model is checked against the method when the trainer is built and at
+    every loss (``method.bind``).
+
+    **Not supported** (refused when the trainer is built): DataParallel,
+    which ``Trainer`` uses when the process sees more than one GPU without
+    distributed training (``TrainingArguments.n_gpu > 1``): the method's
+    loss would be one mean over the gathered batch, not one per replica;
+    launch the training in several processes (``torchrun``, ``accelerate
+    launch``) for DistributedDataParallel. ``torch_compile``: the compiled
+    wrapper hides the declarations of the model that the method reads.
 
     Args:
         model: The plain model to train.
         method: The diffusion method it is trained with.
         args: ``Trainer``'s arguments.
         **kwargs: ``Trainer``'s other arguments, except
-            ``compute_loss_func``.
+            ``compute_loss_func`` and ``compute_metrics``.
 
     Raises:
         TypeError: If ``method`` is not a ``DiffusionMethod``.
@@ -100,8 +141,9 @@ class DiffusionTrainer(Trainer):
         ValueError: If the method has a parameter that requires a gradient
             (``Trainer``'s optimizer trains the model's parameters only),
             for ``compute_loss_func`` or a ``label_smoothing_factor`` (the
-            method computes the loss), or for an evaluation callback that
-            holds another method.
+            method computes the loss), for ``compute_metrics``, for
+            DataParallel (``n_gpu > 1``) or ``torch_compile``, or for an
+            evaluation callback that another trainer owns.
     """
 
     # The method's loss is a mean over the batch's targets: Trainer divides
@@ -136,24 +178,55 @@ class DiffusionTrainer(Trainer):
                 "DiffusionTrainer computes the loss with the method; "
                 "compute_loss_func is not supported"
             )
-        if args is not None and args.label_smoothing_factor != 0:
+        if kwargs.get("compute_metrics") is not None:
             raise ValueError(
-                "DiffusionTrainer computes the loss with the method; "
-                f"label_smoothing_factor={args.label_smoothing_factor} is not "
-                "supported"
+                "DiffusionTrainer's evaluation gives the method's loss and no "
+                "predictions, so compute_metrics is not supported: evaluate "
+                "with an EvaluationTrainerCallback"
             )
+        if args is not None:
+            self._check_arguments(args)
         method.bind(model)
-        for callback in kwargs.get("callbacks") or ():
-            self._check_callback(callback, method)
-        # Set before Trainer's __init__, which adds callbacks.
+        # Set before Trainer's __init__, which adds callbacks; they are
+        # handed the method once the trainer is built.
         self._method = method
+        self._built = False
+        for callback in kwargs.get("callbacks") or ():
+            self._check_callback(callback)
         super().__init__(model=model, args=args, **kwargs)
+        # Trainer's default arguments, when none were given.
+        self._check_arguments(self.args)
         self.model_accepts_loss_kwargs = False
         if self.args.label_names is None:
             # The composed model's forward names labels; the plain model's
             # does not, so Trainer found none.
             self.label_names = ["labels"]
+        self._built = True
         self._hand_method()
+
+    @staticmethod
+    def _check_arguments(args: TrainingArguments) -> None:
+        if args.label_smoothing_factor != 0:
+            raise ValueError(
+                "DiffusionTrainer computes the loss with the method; "
+                f"label_smoothing_factor={args.label_smoothing_factor} is not "
+                "supported"
+            )
+        if args.n_gpu > 1:
+            # Trainer's condition for wrapping the model in DataParallel.
+            raise ValueError(
+                f"this process sees {args.n_gpu} GPUs without distributed "
+                "training, for which Trainer uses DataParallel: the method's "
+                "loss would be one mean over the gathered batch, not one per "
+                "replica, so DataParallel is not supported; launch one process "
+                "per GPU (torchrun or accelerate launch) for "
+                "DistributedDataParallel, or limit the process to one GPU"
+            )
+        if args.torch_compile:
+            raise ValueError(
+                "torch_compile is not supported: the compiled model's wrapper "
+                "hides the declarations of the model that the method reads"
+            )
 
     @property
     def method(self) -> DiffusionMethod:
@@ -170,10 +243,19 @@ class DiffusionTrainer(Trainer):
         num_items_in_batch: Tensor | int | None = None,
     ) -> Tensor | tuple[Tensor, LossOutput]:
         """``method.loss(model, inputs)``, with the method in the model's
-        mode; the objective draws from torch's default generators."""
+        mode, under Accelerate's autocast context and with its outputs
+        converted to float32 as Accelerate converts a model's; the objective
+        draws from torch's default generators."""
         del num_items_in_batch
         self._method.train(model.training)
-        output = self._method.loss(model, inputs)
+        with self.accelerator.autocast():
+            output = self._method.loss(model, inputs)
+        if self.accelerator.native_amp:
+            # Accelerate's conversion of the outputs of a model's forward.
+            output = LossOutput(
+                loss=convert_to_fp32(output.loss),
+                metrics=convert_to_fp32(output.metrics),
+            )
         return (output.loss, output) if return_outputs else output.loss
 
     def prediction_step(
@@ -203,42 +285,46 @@ class DiffusionTrainer(Trainer):
 
     # --- the evaluation callbacks ----------------------------------------------
 
-    @staticmethod
-    def _check_callback(callback: Any, method: DiffusionMethod) -> None:
+    def _check_callback(self, callback: Any) -> None:
         if not isinstance(callback, EvaluationTrainerCallback):
             return
-        held = callback._method
-        if held is not None and held is not method:
+        owner = _owner(callback)
+        if owner is not None and owner is not self:
             raise ValueError(
-                f"the EvaluationTrainerCallback {callback.name!r} evaluates with "
-                "another method, of another trainer: a callback evaluates with one "
-                "method; remove it from that trainer (remove_callback or "
+                f"the EvaluationTrainerCallback {callback.name!r} belongs to "
+                "another DiffusionTrainer: a callback belongs to one trainer at "
+                "a time; remove it from that trainer (remove_callback or "
                 "pop_callback) or build one per trainer"
             )
 
     def _hand_method(self) -> None:
-        """Give the method to every evaluation callback, refusing one that
-        holds another."""
+        """Give the method to every evaluation callback and own it, refusing
+        one that another trainer owns."""
+        if not self._built:
+            return
         callbacks = self.callback_handler.callbacks
         for callback in callbacks:
-            self._check_callback(callback, self._method)
+            self._check_callback(callback)
         for callback in callbacks:
             if isinstance(callback, EvaluationTrainerCallback):
+                if _owner(callback) is not self:
+                    _OWNERS[callback] = weakref.ref(self, _forgetting(callback))
                 callback._method = self._method
 
     def _release(self, callback: TrainerCallback | None) -> None:
         if (
             isinstance(callback, EvaluationTrainerCallback)
-            and callback._method is self._method
+            and _owner(callback) is self
             and callback not in self.callback_handler.callbacks
         ):
+            del _OWNERS[callback]
             callback._method = None
 
     def add_callback(self, callback: type[TrainerCallback] | TrainerCallback) -> None:
         """``Trainer.add_callback``; an evaluation callback receives the
         method, and one that holds another method is refused (and not
         added)."""
-        self._check_callback(callback, self._method)
+        self._check_callback(callback)
         super().add_callback(callback)
         self._hand_method()
 
@@ -272,3 +358,17 @@ class DiffusionTrainer(Trainer):
         callback (also those added to ``callback_handler`` directly)."""
         self._hand_method()
         return super().train(*args, **kwargs)
+
+
+def _forgetting(callback: EvaluationTrainerCallback) -> Any:
+    """What runs when the trainer owning ``callback`` is collected: the
+    callback no longer holds its method. It holds the callback weakly."""
+    held = weakref.ref(callback)
+
+    def forget(owner: "weakref.ref[DiffusionTrainer]") -> None:
+        callback = held()
+        if callback is not None and _OWNERS.get(callback) is owner:
+            del _OWNERS[callback]
+            callback._method = None
+
+    return forget
