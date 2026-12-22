@@ -1,0 +1,152 @@
+"""Train a plain Transformer with MDLM through ``DiffusionTrainer`` for three
+optimizer steps in each process that torch's launcher started (CPU, gloo,
+two processes), and save, from each process, what the test compares.
+
+Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
+plain_trainer_ddp_script.py OUTPUT_DIRECTORY. Each process writes
+``rank<r>.pt``: for every step, the model that ``compute_loss`` received
+(its class), the batch, torch's CPU generator state when the loss starts
+drawing, the weights before the step and the synchronised gradients before
+the optimizer step; the number of calls of the wrapper's ``forward``; and
+the final weights. The test rebuilds each process's loss alone from them.
+"""
+
+import sys
+from pathlib import Path
+from typing import Any
+
+import torch
+from torch import Tensor, nn
+from torch.utils.data import Dataset
+from transformers import TrainerCallback, TrainingArguments
+
+from dlmkit._methods.method import DiffusionMethod
+from dlmkit._methods.presets import mdlm_method
+from dlmkit.models import TransformerConfig, TransformerModel
+from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
+from dlmkit.training._plain_trainer import DiffusionTrainer
+
+STEPS = 3
+SEED = 13
+VOCAB = 16
+MASK = VOCAB - 1
+
+
+def build() -> TransformerModel:
+    torch.manual_seed(0)
+    config = TransformerConfig(
+        vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
+        dropout=0.0,
+    )  # fmt: skip
+    return TransformerModel(config)
+
+
+def method() -> DiffusionMethod:
+    return mdlm_method(mask_token_id=MASK)
+
+
+class Rows(Dataset[dict[str, list[int]]]):
+    """Sixteen sequences of different lengths: each process reads its own
+    half of every global batch."""
+
+    def __getitem__(self, index: int) -> dict[str, list[int]]:
+        return {"input_ids": [(3 * index + k) % MASK for k in range(5 + index % 4)]}
+
+    def __len__(self) -> int:
+        return 16
+
+
+def collator() -> DiffusionLanguageModelCollator:
+    return DiffusionLanguageModelCollator(pad_token_id=0)
+
+
+def clone(values: dict[str, Tensor]) -> dict[str, Tensor]:
+    return {name: value.detach().clone() for name, value in values.items()}
+
+
+class Recording(DiffusionTrainer):
+    """Records what each loss starts from, then computes it unchanged."""
+
+    def __init__(self, model: nn.Module, *args: Any, **kwargs: Any) -> None:
+        super().__init__(model, *args, **kwargs)
+        self.plain = model
+        self.steps: list[dict[str, Any]] = []
+        self.wrapper_calls = 0
+        self._hooked: nn.Module | None = None
+
+    def _count(self, module: nn.Module, args: Any, output: Any) -> None:
+        self.wrapper_calls += 1
+
+    def compute_loss(self, model: nn.Module, inputs: Any, *args: Any, **kwargs: Any):
+        if self._hooked is None:
+            model.register_forward_hook(self._count)
+            self._hooked = model
+        assert model is self._hooked
+        self.steps.append(
+            {
+                "class": type(model).__name__,
+                "inputs": clone(inputs),
+                "rng_state": torch.get_rng_state(),
+                "weights": clone(self.plain.state_dict()),
+            }
+        )
+        return super().compute_loss(model, inputs, *args, **kwargs)
+
+
+class Gradients(TrainerCallback):
+    """Copies the synchronised gradients before every optimizer step."""
+
+    def __init__(self, trainer: list[Recording]) -> None:
+        self.trainer = trainer
+
+    def on_pre_optimizer_step(self, args: Any, state: Any, control: Any, **kwargs: Any):
+        (trainer,) = self.trainer
+        trainer.steps[-1]["gradients"] = {
+            name: p.grad.detach().clone()
+            for name, p in trainer.plain.named_parameters()
+            if p.grad is not None
+        }
+
+
+def main(output: Path) -> None:
+    arguments = TrainingArguments(
+        output_dir=str(output / "out"),
+        max_steps=STEPS,
+        per_device_train_batch_size=2,
+        learning_rate=1e-2,
+        # Not clipped, so that the gradients before the optimizer step are
+        # the synchronised ones as computed.
+        max_grad_norm=0.0,
+        seed=SEED,
+        use_cpu=True,
+        ddp_backend="gloo",
+        report_to=[],
+        save_strategy="no",
+        logging_strategy="no",
+        disable_tqdm=True,
+        dataloader_num_workers=0,
+    )
+    holder: list[Recording] = []
+    trainer = Recording(
+        build(),
+        method(),
+        arguments,
+        train_dataset=Rows(),
+        data_collator=collator(),
+        callbacks=[StepSeedCallback(), Gradients(holder)],
+    )
+    holder.append(trainer)
+    trainer.train()
+    torch.save(
+        {
+            "world_size": arguments.world_size,
+            "steps": trainer.steps,
+            "wrapper_calls": trainer.wrapper_calls,
+            "final": clone(trainer.plain.state_dict()),
+        },
+        output / f"rank{arguments.process_index}.pt",
+    )
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

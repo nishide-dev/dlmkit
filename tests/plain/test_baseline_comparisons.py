@@ -18,6 +18,7 @@ MANIFEST = manifest.load(BASELINE)
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
+PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 
 
 def test_the_listed_comparisons_are_well_formed() -> None:
@@ -57,9 +58,29 @@ BOUND_EVALUATION_COMPARISONS = {
 }
 
 
+PLAIN_TRAINER_COMPARISONS = {
+    "collator": [
+        PLAIN_TRAINER + f"test_the_batches_reach_the_method_as_recorded[{form}]"
+        for form in ("dataset", "list")
+    ],
+    **{
+        case: [PLAIN_TRAINER + f"test_the_plain_trainer_matches_the_baseline[{case}]"]
+        for case in (
+            "trainer",
+            "trainer_accumulation",
+            "llada_trainer",
+            "llada_trainer_accumulation",
+        )
+    },
+}
+
+
 def test_the_bound_comparisons_are_listed() -> None:
     assert MANIFEST["comparisons"] == (
-        BOUND_MDLM_COMPARISONS | BOUND_LLADA_COMPARISONS | BOUND_EVALUATION_COMPARISONS
+        BOUND_MDLM_COMPARISONS
+        | BOUND_LLADA_COMPARISONS
+        | BOUND_EVALUATION_COMPARISONS
+        | PLAIN_TRAINER_COMPARISONS
     )
 
 
