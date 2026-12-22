@@ -4,9 +4,12 @@
 
 The publisher's code is under a non-commercial licence and is not used: this
 network is written from a description of the computation, the order of the
-operations and their precision included, so that its outputs equal the
-publisher's network bit for bit (checked against outputs recorded from the
-publisher's code, ``tests/models/ports/test_flung.py``). It returns the
+operations, their precision and the memory layout of the attention's inputs
+included. On the CPU, in the configurations, weights and calls recorded from
+the publisher's code (``tests/models/ports/test_flung.py``: float32 weights
+without autocast and bf16 weights under the bf16 autocast, one thread), its
+outputs equal the publisher's network bit for bit; other devices and inputs
+are not compared. It returns the
 publisher's logits; the velocity head of the published checkpoint, which
 the publisher's generation never uses, is not part of it.
 
@@ -25,9 +28,9 @@ Computation (H the hidden size, h the heads, d = H / h, I the MLP width):
   first, then divided by 128, in float32), the cosines of ``time * f_k``
   then their sines, in float32; then a linear layer to ``H``, SiLU and a
   linear layer, both with biases. A time is one per row ``[B]`` or one per
-  position ``[B, L]``; the network holds the first as ``[B, 1]``, so that the
-  condition is ``[B, 1, H]`` or ``[B, L, H]`` and applies to the positions
-  by broadcasting. The condition of
+  position ``[B, L]``, and the condition keeps that form (``[B, H]`` or
+  ``[B, L, H]``); a time and a target time of different forms are both
+  taken per position. The condition of
   a position whose time is positive is ``time_embedding(t) +
   target_time_embedding(target)``; that of a position whose time is 0 is
   ``time_embedding(t)`` alone, chosen per position, so that nothing at such
@@ -36,7 +39,8 @@ Computation (H the hidden size, h the heads, d = H / h, I the MLP width):
   time's embedding at all.
 - Blocks: each has two stages, attention then MLP. Each stage has its own
   bias-free linear map of ``SiLU(condition)`` to ``3H``, read as three
-  consecutive parts of width ``H``: shift, scale and gate. A stage computes
+  consecutive parts of width ``H``: shift, scale and gate (one per row, or
+  per position, applied to every position of the row). A stage computes
   ``(1 + scale) * LN(x) + shift`` (a layer norm without weights, eps 1e-6),
   its branch, and ``x + gate * branch``.
 - Attention: a bias-free projection to ``3H``, laid out ``[3, h, d]``
@@ -46,7 +50,13 @@ Computation (H the hidden size, h the heads, d = H / h, I the MLP width):
   given the values' dtype; the rotary embedding; scaled dot-product
   attention (``torch.nn.functional.scaled_dot_product_attention``), and a
   bias-free output projection. With every key allowed to every query, no
-  mask is passed.
+  mask is passed. The attention is given its inputs in the publisher's
+  memory layout, ``[B, h, L, d]`` views of position-major storage: the
+  queries and keys are normalised and rotated while position-major (``[B,
+  L, h, d]``) and then viewed head-first; the values are a view of the
+  projection; with cached positions, the keys and values are the cache's
+  (contiguous), and with none, the call's own. Its output is viewed back as
+  ``[B, L, H]`` for the output projection.
 - Rotary embedding: element ``2i`` paired with element ``2i + 1`` (adjacent
   pairs), with the frequencies ``1 / 10000^(2i / d)`` in float64. The angle
   of a position is its index, made float32 and then float64, times the
@@ -62,8 +72,8 @@ Computation (H the hidden size, h the heads, d = H / h, I the MLP width):
 - Output: two layer norms without weights (eps 1e-6) in a row, then a linear
   layer with a bias to the vocabulary (``head``).
 
-Precision: with float32 weights everything is float32, apart from the
-rotary frequencies and angles (float64). The time features and the joined
+Precision: with float32 weights and without autocast everything is float32,
+apart from the rotary frequencies and angles (float64). The time features and the joined
 state and self-conditioning input are cast to the weights' dtype before
 their first linear layers, so that bf16 weights also run without autocast.
 Under an autocast whose dtype is the weights' dtype (the publisher's
@@ -125,7 +135,7 @@ def _time_features(time: Tensor) -> Tensor:
 
 def _rotary(positions: Tensor, head_dim: int) -> tuple[Tensor, Tensor]:
     """The cosines and sines of the rotary angles of ``positions`` ``[B,
-    L]``, ``[B, 1, L, d/2]`` float32 (see the module's docstring)."""
+    L]``, ``[B, L, 1, d/2]`` float32 (see the module's docstring)."""
     with torch.autocast(positions.device.type, enabled=False):
         exponents = (
             torch.arange(0, head_dim, 2, dtype=torch.float64, device=positions.device)
@@ -135,28 +145,28 @@ def _rotary(positions: Tensor, head_dim: int) -> tuple[Tensor, Tensor]:
         indices = positions.to(torch.float32)
         angles = indices.double()[..., None] * frequencies
         return (
-            torch.cos(angles).float()[:, None],
-            torch.sin(angles).float()[:, None],
+            torch.cos(angles).float()[:, :, None],
+            torch.sin(angles).float()[:, :, None],
         )
 
 
 def _rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
-    """Rotate the adjacent pairs of ``x`` ``[B, h, L, d]`` in float32, and
-    round back to its dtype."""
+    """Rotate the adjacent pairs of ``x`` ``[B, L, h, d]`` (position-major) in
+    float32, round back to its dtype, and return the head-first view ``[B, h,
+    L, d]``: the pairs are joined after the heads are moved first, so that
+    the view's strides are those of a reshape of the head-first pairs."""
     pairs = x.float().unflatten(-1, (-1, 2))
     even, odd = pairs[..., 0], pairs[..., 1]
     rotated = torch.stack([cos * even - sin * odd, sin * even + cos * odd], dim=-1)
-    return rotated.flatten(-2).to(x.dtype)
+    return rotated.to(x.dtype).transpose(1, 2).flatten(-2)
 
 
 def _time_form(value: Tensor, batch: int, length: int, name: str) -> Tensor:
-    """A time as ``[B, 1]`` (one per row) or ``[B, L]`` (one per position);
-    a single time (``[]`` or ``[1]``) becomes one per row."""
+    """A time as one per row ``[B]`` or one per position ``[B, L]``; a single
+    time (``[]`` or ``[1]``) becomes one per row."""
     if value.dim() == 0 or tuple(value.shape) == (1,):
-        return value.reshape(1, 1).expand(batch, 1)
-    if tuple(value.shape) == (batch,):
-        return value[:, None]
-    if tuple(value.shape) == (batch, length):
+        return value.reshape(1).expand(batch)
+    if tuple(value.shape) in ((batch,), (batch, length)):
         return value
     raise ValueError(
         f"{name} must be a single time, one per row [B] or one per position "
@@ -246,13 +256,14 @@ class FLUNGBlock(nn.Module):
         cache: Cache | None,
         layer_index: int,
     ) -> Tensor:
-        """``h`` ``[B, L, H]`` through both stages; ``condition`` is ``[B, 1,
-        H]`` or ``[B, L, H]``."""
+        """``h`` ``[B, L, H]`` through both stages; ``condition`` is ``[B, H]``
+        or ``[B, L, H]``."""
         signal = F.silu(condition)
+        batch, _, hidden = h.shape
         # Shift, scale and gate of each stage: three consecutive parts of
-        # width H of its modulation.
+        # width H of its modulation, each [B, 1, H] or [B, L, H].
         (a_shift, a_scale, a_gate), (m_shift, m_scale, m_gate) = (
-            linear(signal).unflatten(-1, (3, -1)).unbind(dim=-2)
+            linear(signal).view(batch, -1, 3, hidden).unbind(dim=-2)
             for linear in (self.attention_modulation, self.mlp_modulation)
         )
         x = _modulated(h, a_shift, a_scale)
@@ -272,16 +283,22 @@ class FLUNGBlock(nn.Module):
         layer_index: int,
     ) -> Tensor:
         projected = self.qkv(x).unflatten(-1, (3, self.num_heads, self.head_dim))
-        # Queries, keys and values, each [B, heads, L, d].
-        q, k, v = (part.transpose(1, 2) for part in projected.unbind(dim=2))
-        q = self.query_norm(q).to(v.dtype)
-        k = self.key_norm(k).to(v.dtype)
+        # Queries, keys and values, each [B, L, heads, d] (position-major).
+        q, k, v = projected.unbind(dim=2)
         cos, sin = rotary
-        q, k = _rotate(q, cos, sin), _rotate(k, cos, sin)
+        # Head-first views, [B, heads, L, d], of the position-major storage.
+        q = _rotate(self.query_norm(q).to(v.dtype), cos, sin)
+        k = _rotate(self.key_norm(k).to(v.dtype), cos, sin)
+        v = v.transpose(1, 2)
         if cache is not None:
+            earlier = cache.get_seq_length(layer_index)
             # The cached positions' keys (normalised and rotated) and values
-            # come first, then this call's.
-            k, v = cache.update(k, v, layer_index)
+            # come first, then this call's; with none cached, the call's own
+            # are attended to as they are (the values the cache returns, in
+            # the layout the call computed them).
+            keys, values = cache.update(k, v, layer_index)
+            if earlier > 0:
+                k, v = keys, values
         attended = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         return self.attention_out(attended.transpose(1, 2).flatten(2))
 
@@ -423,6 +440,12 @@ class FLUNGModel(SDPAAttention, DiffusionNetwork):
             if target_time is None
             else _time_form(target_time, batch, length, "target_time")
         )
+        if target is not None and target.dim() != time.dim():
+            # One per row and one per position: both per position.
+            time, target = (
+                value if value.dim() == 2 else value[:, None].expand(batch, length)
+                for value in (time, target)
+            )
         positive = time != 0
         if target is None and bool(positive.any()):
             raise ValueError(
@@ -455,9 +478,10 @@ class FLUNGModel(SDPAAttention, DiffusionNetwork):
     def _condition(
         self, time: Tensor, target: Tensor | None, positive: Tensor
     ) -> Tensor:
-        """The condition, ``[B, 1, H]`` or ``[B, L, H]`` (times ``[B, 1]`` or
-        ``[B, L]``, broadcast against each other): the time's embedding, plus
-        the target time's where the time is positive (chosen per position)."""
+        """The condition, ``[B, H]`` or ``[B, L, H]`` for times ``[B]`` or
+        ``[B, L]`` (the time and the target time of the same form): the time's
+        embedding, plus the target time's where the time is positive (chosen
+        per row or per position)."""
         condition = self.time_embedding(time)
         if target is None or not bool(positive.any()):
             return condition
