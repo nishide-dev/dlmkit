@@ -1,0 +1,86 @@
+# Nemotron-Labs-Sigma
+
+This page covers reading the published Nemotron-Labs-Sigma weights (`nvidia/Nemotron-Labs-Sigma-*`; NVIDIA, 2026, "Large Language Continuous Diffusion Models", arXiv:2610.02665) into DLMKit's network, what the network computes, how it was compared with the publisher's code, the licence of the weights, and the limits of the port.
+
+Status: implemented (unreleased): the network `NemotronSigmaModel` (`NemotronSigmaConfig`), the inference-only preset `nemotron_sigma_config` with the objective `InferenceOnlyObjective`, and the published format `nemotron_sigma` with twelve known checkpoints. Not implemented yet: the publisher's generation (there is no sampler for this network, so `model.generate` cannot be used with it). The network was compared with the publisher's code on small configurations with DLMKit's seeded weights on the CPU ([Agreement with the publisher's code](#agreement-with-the-publishers-code)); no known checkpoint is output-validated.
+
+Nemotron-Labs-Sigma is continuous diffusion in a 16-dimensional space of token embeddings, generated block by block. The backbone is a Ministral 3 network run bidirectionally; for each block the network reads a Gaussian state, its noise level `gamma` (the negative log signal-to-noise ratio), an optional self-conditioning estimate and, through a cache, the clean tokens before the block, and returns logits over the vocabulary. The publisher's code is neither run nor contained by DLMKit; the layers around the backbone are written from a description of the computation, with its order of operations and casts ([Licensing](../licensing.md#reference-implementations)).
+
+## Loading
+
+`DiffusionLanguageModel.from_pretrained` reads a checkpoint at its pinned revision with the preset `nemotron_sigma_config` ([Known checkpoints](loading.md#known-checkpoints)): the four Base and Instruct models (`nvidia/Nemotron-Labs-Sigma-{8B,3B}` and `-instruct`) and the eight distilled ones (`-distill-{8B,3B}-nfe{2,4,8,16}`). The self-speculative distilled checkpoints (`-distill-spec-*`) are not known and not supported.
+
+```python downloads
+import torch
+
+from dlmkit.models import DiffusionLanguageModel
+
+model = DiffusionLanguageModel.from_pretrained(
+    "nvidia/Nemotron-Labs-Sigma-8B-instruct",
+    revision="cd032e1bb5e3890d285b0e30ea189ebd1f889f12",
+)
+# The publisher's model card converts the loaded model with .to(torch.bfloat16).
+model = model.to("cuda").to(torch.bfloat16).eval()
+network = model.network
+table = network.normalized_embedding_matrix()  # [131072, 16], float32
+gamma_clean, gamma_noisy = network.gamma_endpoints()  # float64 scalars
+```
+
+- The backbone `encoder.*` is renamed to the network's `model.*` (transformers' `Ministral3Model`), the output layer `diffusion_head.*` to `lm_head.*`; the projections (`replaid_input_linear`, `replaid_selfcond_linear`, `replaid_gamma_linear`), the embedding table (`replaid_embedding_matrix.matrix`) and the learned ends of the noise level (`gamma_bounds.endpoint_values`) keep their names in the network. The checkpoints are sharded behind an index, which transformers reads as usual.
+- The increments of the learned noise schedule (`noise_schedule.increment_values`) and the distilled checkpoints' autoregressive head (`ar_head.weight`) are not loaded: the publisher's generation reads neither. transformers' load report lists them as `UNEXPECTED`; that is expected. They are the format's `ignored_keys`, and any other unexpected, missing or misshapen tensor makes `from_pretrained` raise `ValueError`.
+- `config.json` is converted field by field. The rotary embedding becomes YaRN with the factor `max_position_embeddings / 16384` (0.25 for the Base models' 4096 positions, 0.5 for the Instruct models' 8192): the publisher's network computes this ratio and ignores the nominal `factor` of 16 in its configuration. transformers logs that a YaRN factor below 1 is unusual when it validates the configuration; the factor is the publisher's, and the message is expected (as for the Nemotron-Labs-Diffusion Base models). Fields that would change the network (a disabled output prior, time conditioning or self-conditioning projection, another schedule parameterization than `projected_bernstein`, other rotary parameters, a context beyond 16384 positions, among others) and unknown fields are refused. The distilled checkpoints' fields (`native_family`, `native_nfe`, `include_ar_head`, `phased_dmd_training_config`, `sampling_gamma_bounds`) are accepted at their published values and not read: they set the publisher's generation, which is not implemented. The repository's `generation_config.json` is not read.
+- The tokenizer is read with `PreTrainedTokenizerFast` (the format's `tokenizer_class`), without the publisher's code.
+- The preset is for inference only. Its objective, `InferenceOnlyObjective`, is there because the composed model needs one; computing the loss raises `ValueError`. The model has no representation: the network holds the embedding table and reads it itself.
+
+Precision. Three tensors of the published checkpoints are stored in float32 (the embedding table, the ends of the noise level and the schedule's increments), the others in bf16. The publisher's model card reads a checkpoint with `from_pretrained` and then calls `.to(torch.bfloat16)`, which also rounds the backbone's rotary frequencies (a buffer) to bf16. DLMKit's comparison follows that reading: `from_pretrained` followed by `.to(torch.bfloat16)` gives the same buffers. `from_pretrained(..., dtype=torch.bfloat16)` alone reads every weight in bf16 but keeps transformers' rotary frequencies float32, so its outputs are not those of the publisher's reading.
+
+## The network
+
+The network's call takes the state `latents` (`[B, L, 16]`), a time per position, and three optional fields of the state ([The model](../concepts/model.md#calling-a-network)):
+
+- `clean_tokens`, the ids of the clean positions (time 0), which read the backbone's token embedding;
+- `log_snr`, the log signal-to-noise ratio of the noisy positions (positive time), whose negative is the publisher's `gamma`; a single value, one per row or one per position, in any floating dtype (it is made float64, which is exact for float32 and float64);
+- `self_condition`, the previous estimate of the clean embedding (`[B, L, 16]`).
+
+Each position is computed as a clean one or a noisy one. The values of a field at the positions where it has no meaning are replaced before anything is computed (the id by 0, the noise level and the state by 0), and the result of each kind of position is then taken with `torch.where`; nothing the network computes depends on them, NaN, infinities and ids out of range included. A call whose positions are all of one kind, as every call of the publisher's generation, computes the publisher's values. At a noisy position the input is the state divided by `sqrt(alpha^2 / 16 + sigma^2)` and projected, plus the projected self-conditioning estimate scaled by 4 when there is one, plus a projection of 64 sine and cosine features of `gamma`; the logits are the output layer's plus the output prior `((alpha / sigma^2) z) E_n^T`, with `E_n` the table with its rows normalised (`normalized_embedding_matrix`). A clean position's logits are the output layer's alone; the publisher's network does not compute them. Refused before anything is computed (`ValueError`): a position of time 0 without `clean_tokens`, a positive time without `log_snr`, an id outside the vocabulary at a clean position, a log-SNR that is not finite at a noisy position, and a position outside `0 .. max_position_embeddings - 1`.
+
+Self-conditioning. A position whose `self_condition` values are all `-inf` has no estimate, and the projection is not added there; `None` is the same as no estimate anywhere. This expresses the publisher's first step of each block, which passes no estimate, in a state that always carries the field (the rule that a cached position must be shown with the input it was written with is unchanged). At a noisy position the values must be all `-inf` or all finite; at a clean position they are not read.
+
+Attention. The backbone's attention is a function registered with transformers (`attn_implementation` `"dlmkit_nemotron_sigma"`, the only one the network takes; another is refused at construction, at loading and by `set_attn_implementation`). It repeats each key and value head to the query heads and calls `torch.nn.functional.scaled_dot_product_attention` with the mask given and the scale `head_dim ** -0.5`. On CUDA, when a mask is given and cuDNN's SDPA is enabled, the call is limited to the memory-efficient and math kernels, as the publisher's network does when its override variable (`SIGMA_HF_ALLOW_CUDNN_SDPA`) is not set; DLMKit does not read that variable. Masks follow the publisher's calls: a call with a cache always passes a boolean mask (every key allowed when the call gives none), and a call without a cache passes none when every key is allowed and the boolean mask otherwise. This differs from the other ports, which pass no mask for a structure that allows every key.
+
+The cache of a clean prefix. The network declares `"prefix_cache"`: outside the attention each position is computed from its own inputs and position, and the rotary frequencies do not depend on the call. The publisher's generation writes the prompt and each denoised block with causal attention and reads the cache in each denoising step; `model.predict(state, cache=..., commit_until=...)` takes the same calls.
+
+## Agreement with the publisher's code
+
+The publisher's code (`modeling_nemotron_labs_sigma.py` and its configuration, from `nvidia/Nemotron-Labs-Sigma-8B` at the pinned revision) was run in a separate, disposable environment, offline, on the CPU with one thread, by `tests/models/ports/generate_sigma_references.py`, which loads it from a directory it is given and contains none of it. The weights are DLMKit's, drawn from a seed (`tests/models/ports/sigma_cases.py`), not the published weights; the publisher's network reads them from a checkpoint in the published layout as its model card reads the published ones. The recorded files (`tests/models/ports/references/nemotron-labs-sigma-network.*.json`) hold SHA-256 digests, shapes and dtypes only.
+
+Settings, each in float32 and with bf16 weights:
+
+| Setting | Sizes | Context and YaRN factor | Calls |
+|---|---|---|---|
+| `tiny-base` | 97 tokens, width 64, 2 layers, 4 heads of 16, 2 key-value heads | 4096, 0.25 | Prompt of 37 tokens, blocks of 32 |
+| `tiny-instruct-published-vocabulary` | 131,072 tokens, otherwise as above | 8192, 0.5 | Prompt of 5 tokens, blocks of 8, at positions 8171 to 8191 |
+| `head-128` | 97 tokens, width 256, 1 layer, 4 heads of 128, 1 key-value head | 4096, 0.25 | Prompt of 20 tokens, blocks of 16, at positions from 3000 |
+
+The calls are those of the publisher's generation on one row, in order, with one cache: the prompt written; a step on the first block at `gamma = 5.75` without a self-conditioning estimate and with guidance 3; a step at `gamma = 1.25` with an estimate and guidance 3; the block written; a step on the next block at `gamma = -2.5` with an estimate and no guidance. A guided step also makes the publisher's call of the block alone, without the cache, the estimate or a mask. The publisher's calls were made through the methods its generation calls (`_encode_clean` and `_denoise_block`) with seeded states and estimates, not through `generate`; the values were observed with forward hooks on its backbone and output layer, and from what the methods return and leave in the cache. DLMKit makes the same calls through `model.predict`.
+
+Compared, and equal in dtype, shape and SHA-256 of the bytes in every setting and dtype (`tests/models/ports/test_nemotron_sigma.py`, and through `from_pretrained` of a checkpoint in the published layout, `tests/models/ports/test_nemotron_sigma_published.py`):
+
+- the backbone's input and output and the output layer's output of every call (the call with the cache, and the call of the block alone);
+- the logits of every step, the output prior included;
+- the keys and values in the cache after each write;
+- the two estimates the publisher's step forms from the logits, the mean `softmax(logits) E_n` and the guided one, computed on DLMKit's side from the port's logits by those formulas (no sampler is involved);
+- the normalised embedding table and the ends of the noise level returned by `normalized_embedding_matrix()` and `gamma_endpoints()`.
+
+Not compared: the publisher's `generate` and its sampler arithmetic (the update of the state, the noise draws, the time grid, the token readout, `nfe`), the logits of the clean positions (the publisher computes none), calls with padding or several rows, the published weights, sizes of the published networks, GPUs, and other releases of torch and transformers (the references record torch 2.15.0 and transformers 5.26.0). DLMKit's own promises are tested separately on small networks on the CPU: the rules of the fields `clean_tokens` and `log_snr`, the self-conditioning marker, and the agreement of the cached and the uncached prediction of the same state (to `torch.testing.assert_close`'s defaults for float32).
+
+## Licence
+
+The model cards state the NVIDIA Nemotron Open Model License (`license_name: nvidia-nemotron-open-model-license`) and call the models ready for commercial or non-commercial use. The names differ between the publisher's files: the header of the publisher's code names the "NVIDIA Open Model License", and the licence text's attribution notice (section 3 (c)) names the "NVIDIA Nemotron Model License". DLMKit neither ships the weights nor runs the publisher's code; the user reads the weights from the Hub ([Licensing](../licensing.md#weights-dlmkit-can-load)).
+
+## Limits
+
+- No generation: there is no sampler for this network yet, and the preset has no default sampler.
+- No training: the objective refuses the loss.
+- The publisher's CUDA kernel choice is reproduced only as described above; agreement on a GPU and with the published weights is not verified.
+- Positions up to `max_position_embeddings` (at most 16384, under which the query scaling of the published network and of transformers' Ministral 3 are both 1).
