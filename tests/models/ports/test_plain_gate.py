@@ -503,9 +503,15 @@ def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
 
 
 def test_the_command_writes_the_result_and_exits_with_zero_on_a_pass(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path,
+    plain_auto: Register,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plain_auto(register_plain_models)
+    # The command sets HF_HUB_OFFLINE before importing the Hub's library;
+    # imported by the tests, the library read the test process's value.
+    monkeypatch.setattr(plain_gate, "hub_offline", lambda: True)
     output = tmp_path / "result.json"
     status = plain_gate.main(
         [
@@ -750,9 +756,15 @@ def test_the_overall_verdict_follows_the_order_of_the_plan(
 
 
 def test_the_command_exits_non_zero_unless_everything_passes(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path,
+    plain_auto: Register,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plain_auto(register_plain_models)
+    # The command sets HF_HUB_OFFLINE before importing the Hub's library;
+    # imported by the tests, the library read the test process's value.
+    monkeypatch.setattr(plain_gate, "hub_offline", lambda: True)
     root = _copy(checkpoint, tmp_path)
     path = root / "references" / f"{NAME}.cpu.json"
     reference = json.loads(path.read_text())
