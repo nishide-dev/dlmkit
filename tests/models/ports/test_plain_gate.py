@@ -395,7 +395,7 @@ def test_a_link_to_the_snapshot_is_followed(checkpoint: Path, tmp_path: Path) ->
     [
         ("shard_content", "differs from its blob name"),
         ("config_content", "differs from its blob name"),
-        ("missing_shard", "model-00002-of-00002.safetensors"),
+        ("missing_shard", "1 file of the index is not in the snapshot"),
         ("plain_file", "is not a link into the cache's blobs"),
     ],
 )
@@ -438,6 +438,30 @@ def test_another_repository_or_revision_is_not_the_layout(
     )
     assert not integrity.intact
     assert integrity.reason is not None and "laid out" in integrity.reason
+
+
+def test_a_reason_names_no_path_from_the_index_or_the_snapshot(
+    checkpoint: Path, tmp_path: Path
+) -> None:
+    """A name the index gives (a path to elsewhere) is counted, not named;
+    an entry of the snapshot in a subdirectory is named by its final
+    component only."""
+    root = _copy(checkpoint, tmp_path)
+    snapshot = _snapshot(root)
+    index = (snapshot / "model.safetensors.index.json").resolve()
+    original = index.read_text()
+    content = json.loads(original)
+    content["weight_map"]["extra"] = "../../private/dir/model.safetensors"
+    index.write_text(json.dumps(content))
+    integrity = weights_identity.check_cache_integrity(snapshot, REPOSITORY, REVISION)
+    assert integrity.reason is not None and "private" not in integrity.reason
+    assert "1 file of the index" in integrity.reason
+    index.write_text(original)
+    (snapshot / "private" / "dir").mkdir(parents=True)
+    (snapshot / "private" / "dir" / "extra.txt").write_text("x")
+    integrity = weights_identity.check_cache_integrity(snapshot, REPOSITORY, REVISION)
+    assert integrity.reason is not None and "private" not in integrity.reason
+    assert "extra.txt" in integrity.reason
 
 
 def test_a_directory_outside_a_cache_is_not_the_layout(checkpoint: Path) -> None:
@@ -1347,6 +1371,47 @@ def test_an_unreadable_reference_gives_a_result_of_comparisons_not_run(
     expected = hashlib.sha256(b"{").hexdigest() if problem == "not_json" else None
     assert result["references"]["cpu"]["sha256"] == expected
     assert result["references"]["cpu"]["tracked_at_commit"] is False
+
+
+@pytest.mark.parametrize("content", ["null", "[]", "3", '"text"'])
+def test_a_reference_that_is_not_an_object_gives_a_result_of_comparisons_not_run(
+    checkpoint: Path,
+    plain_auto: Register,
+    tmp_path: Path,
+    offline: None,
+    content: str,
+) -> None:
+    plain_auto(register_plain_models)
+    root = _copy(checkpoint, tmp_path)
+    (root / "references" / f"{NAME}.cpu.json").write_text(content)
+    output = tmp_path / "result.json"
+    status = plain_gate.main(_command(root, output))
+    result = json.loads(output.read_text())
+    assert status == 1
+    assert result["skipped"]["reason"] == "reference_invalid"
+    assert {item["details"]["reason"] for item in result["comparisons"]} == {
+        "reference_invalid"
+    }
+
+
+def test_git_is_run_without_optional_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``git status`` would otherwise refresh and write the index."""
+    seen: list[dict[str, str] | None] = []
+    run = subprocess.run
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("env"))
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(plain_gate.subprocess, "run", recording)
+    plain_gate.code_state()
+    path = plain_gate.REFERENCES / f"{NAME}.cpu.json"
+    plain_gate.tracked_at_commit(path, path.read_bytes())
+    assert len(seen) == 3
+    for env in seen:
+        assert env is not None and env["GIT_OPTIONAL_LOCKS"] == "0"
 
 
 def test_the_registered_references_are_the_tracked_files_at_the_commit(
