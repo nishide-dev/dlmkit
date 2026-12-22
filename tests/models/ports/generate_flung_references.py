@@ -63,7 +63,8 @@ routine's result (``ids``, ``reply_ids``, ``nfe_per_block``, the settings),
 and, in the order the routine makes them, every call of its network (whether
 it has a target time, the first position and the number of positions, the
 SHA-256, shape and dtype of the state, the time, the target time, the
-self-conditioning input and the logits), every estimate of the clean state
+self-conditioning input and the logits, and of the keys and values it
+computed in each layer), every estimate of the clean state
 (those of the tempered and filtered logits it reads and of the estimate)
 and the table of normalised embeddings the estimates read (with the dtype of
 the probabilities it was made for). It also records a probe outside the
@@ -367,6 +368,11 @@ def generation_probes(model: Any) -> Generator[dict[str, list[dict[str, Any]]]]:
                 "target_time": None if target is None else describe(target),
                 "self_condition": None if hint is None else describe(hint),
                 "logits": describe(out[0]),
+                # The keys and values the call computed, per layer.
+                "cache": [
+                    {"keys": describe(keys), "values": describe(values)}
+                    for keys, values in out[1]
+                ],
             }
         )
         return out
