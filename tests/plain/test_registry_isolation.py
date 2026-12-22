@@ -105,13 +105,19 @@ def test_the_fixture_registers_for_the_test_only(
     assert _registered(probe.config) == (True, True)
 
 
-def test_importing_dlmkit_models_registers_no_llada_model_type() -> None:
+def test_importing_dlmkit_models_adds_no_llada_model_type() -> None:
+    """DLMKit's import registers its own ``dlmkit_*`` types only: the
+    ``llada`` entry of the configuration mapping is the same before and after
+    ``import dlmkit.models`` (whatever transformers itself provides)."""
     code = (
-        "import dlmkit.models\n"
         "from transformers.models.auto.configuration_auto import CONFIG_MAPPING\n"
-        "print('llada' in CONFIG_MAPPING, 'dlmkit_llada' in CONFIG_MAPPING)"
+        "def entry():\n"
+        "    return CONFIG_MAPPING['llada'] if 'llada' in CONFIG_MAPPING else None\n"
+        "before = entry()\n"
+        "import dlmkit.models\n"
+        "print(entry() is before, 'dlmkit_llada' in CONFIG_MAPPING)"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
-    assert result.stdout.split() == ["False", "True"]
+    assert result.stdout.split() == ["True", "True"]

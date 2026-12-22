@@ -6,6 +6,14 @@ mapping. A test that registers classes would leave them to every later test
 of its process (a pytest-xdist worker runs many). Tests register inside
 :func:`restored_auto_registry` (or through the fixture ``plain_auto`` of
 ``tests/conftest.py``), which puts both tables back as they were.
+
+Its scope is exactly these two tables, the ones that
+``AutoConfig.register`` and ``AutoModel.register`` write. Registrations with
+other Auto classes (``AutoModelForCausalLM`` and the other ``AutoModelFor*``,
+``AutoTokenizer``, processors) write into their own tables, which it does
+not restore; the registration of the publisher-named models registers only
+with ``AutoConfig`` and ``AutoModel``. It restores per process, the unit
+that pytest-xdist isolates; it does not isolate threads of one process.
 """
 
 from collections.abc import Callable, Generator
