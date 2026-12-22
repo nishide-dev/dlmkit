@@ -67,9 +67,13 @@ class _TargetTimeDDiT(DDiTModel):
     survive); ``"everywhere"`` adds the term at every position; ``"presence"``
     selects as ``"select"`` but also adds a constant whenever the field is
     given; ``"per_row"`` selects for every form but one per row (``[B]``),
-    whose term it adds at every position; ``"single_mixed"`` selects for
+    whose term it adds at every position when some position's time is
+    positive; ``"single_mixed"`` selects for
     every form but a single one, whose term it adds at every position when
-    some position's time is positive."""
+    some position's time is positive; ``"per_row_all_zero"`` selects for
+    every form but one per row, whose term it adds at every position when
+    every time is 0; ``"single_non_finite"`` selects for every form but adds
+    a constant at every position when a single value is not finite."""
 
     mode: str
     direction: Tensor
@@ -99,15 +103,29 @@ class _TargetTimeDDiT(DDiTModel):
                 output.dtype
             ) * direction.to(output.dtype)
             leaks = (
-                mode == "per_row" and target.dim() == 1 and target.numel() > 1
+                mode == "per_row"
+                and target.dim() == 1
+                and target.numel() > 1
+                and bool((t > 0).any())
             ) or (
                 mode == "single_mixed" and target.numel() == 1 and bool((t > 0).any())
+            )
+            all_zero = bool((t == 0).all())
+            leaks = leaks or (
+                mode == "per_row_all_zero"
+                and target.dim() == 1
+                and target.numel() > 1
+                and all_zero
             )
             if mode == "multiply":
                 term = term * (t > 0)
             elif mode != "everywhere" and not leaks:
                 term = torch.where(t > 0, term, torch.zeros_like(term))
-            if mode == "presence":
+            if mode == "presence" or (
+                mode == "single_non_finite"
+                and target.numel() == 1
+                and not bool(target.isfinite().all())
+            ):
                 term = term + direction.to(output.dtype)
             return output + term
 
@@ -490,6 +508,8 @@ def test_a_network_that_selects_per_position_follows_the_rule() -> None:
         ("presence", "None or"),
         ("per_row", "per row set to"),
         ("single_mixed", "as a single value"),
+        ("per_row_all_zero", r"None or a value per row \[B\] set to random"),
+        ("single_non_finite", r"None or a single value \[1\] set to NaN"),
     ],
 )
 def test_the_check_finds_a_network_that_breaks_the_rule(mode: str, broken: str) -> None:

@@ -7,9 +7,10 @@ the output at any position nor the keys and values it writes to a cache
 depends on the value there (NaN and infinities included), and, for a state
 without a position of positive time, neither depends on whether the field is
 ``None`` or a tensor. A single target time, or one per row, stands at every
-position of the state, or of its row: it is also the value at the positions
-of time 0 there, so it may change the results only through the positions of
-positive time where it also stands. ``predict`` cannot check this
+position of the state, or of its row, and is the value at each of them: it
+may change the results only through the positions of positive time where it
+stands, and a row (or a state) without a position of positive time does not
+depend on it at all. ``predict`` cannot check this
 declaration; the tests of each declaring network call
 :func:`check_target_time_rule` on it.
 
@@ -80,9 +81,10 @@ def check_target_time_rule(
        a call that writes every position to an empty cache, nor the keys and
        values it writes.
     2. On the state cut to its first ``prefix`` positions (every time 0),
-       ``target_time=None`` and a tensor (the state's values, random values,
-       NaN, ``+inf``, a single value) give the same raw outputs, keys and
-       values.
+       ``target_time=None`` gives the same raw outputs, keys and values as
+       the field in every form (``[B, prefix]``, ``[B]``, ``[1]`` and
+       ``[]``), each with random values, NaN, ``+inf`` and ``-inf`` (and the
+       state's own values in the form ``[B, prefix]``).
     3. For a network with ``"prefix_cache"``: writing the prefix with
        ``target_time=None`` and then reading the whole state with any values
        of ``target_time`` at the prefix gives the same raw outputs, keys and
@@ -99,11 +101,13 @@ def check_target_time_rule(
        positions before ``prefix`` are at time 0 and see no later position,
        and such a network computes each position outside the attention from
        that position's own inputs, so their raw outputs, keys and values
-       must not change when the value changes. The values tried are random
-       times in ``[0, 1]``: NaN and infinities would also stand at the
-       positions of positive time, where the field is a time and the rule
-       says nothing, and the masked attention multiplies the values of the
-       keys it hides by 0, which keeps NaN and infinities. A network
+       must not change when the value changes. The values compared, the
+       baseline included, are random times in ``[0, 1]`` drawn here, not the
+       state's ``target_time`` (which may hold anything): NaN and
+       infinities would also stand at the positions of positive time, where
+       the field is a time and the rule says nothing, and the masked
+       attention multiplies the values of the keys it hides by 0, which
+       keeps NaN and infinities. A network
        without ``"prefix_cache"`` may compute across positions, so its
        results at the prefix may follow the later positions; this check does
        not apply to it.
@@ -143,11 +147,16 @@ def check_target_time_rule(
     # 2. None or a tensor, in a state whose times are all 0.
     clean = _cut(base, prefix)
     expected = _calls(model, dataclasses.replace(clean, target_time=None), cached)
-    tensors = {
-        "the state's values": given[:, :prefix],
-        **{name: value[:, :prefix] for name, value in replacements.items()},
-        "a single value": torch.tensor(0.5, dtype=given.dtype),
+    every_form = {
+        "a value per position": lambda value: value[:, :prefix].clone(),
+        "a value per row [B]": lambda value: value[:, 0].clone(),
+        "a single value [1]": lambda value: value[0, 0].reshape(1),
+        "a single value []": lambda value: value[0, 0].reshape(()),
     }
+    tensors = {"a value per position, the state's values": given[:, :prefix]}
+    for form, make in every_form.items():
+        for name, value in replacements.items():
+            tensors[f"{form} set to {name}"] = make(value)
     for name, value in tensors.items():
         actual = _calls(model, dataclasses.replace(clean, target_time=value), cached)
         _same(actual, expected, f"target_time None or {name} at time 0 only")
@@ -180,15 +189,16 @@ def check_target_time_rule(
         "a single value [1]": lambda value: value[0, -1].reshape(1),
         "a value per row [B]": lambda value: value[:, -1].clone(),
     }
-    times = [
+    # Finite times only, the baseline included (see the docstring).
+    baseline, *times = [
         torch.rand(given.shape, generator=generator, dtype=torch.float64).to(
             given.dtype
         )
-        for _ in range(3)
+        for _ in range(4)
     ]
     for form, make in forms.items():
         expected = _calls(
-            model, dataclasses.replace(state, target_time=make(given)), cached
+            model, dataclasses.replace(state, target_time=make(baseline)), cached
         ).first(prefix)
         for index, time in enumerate(times):
             changed = dataclasses.replace(state, target_time=make(time))
