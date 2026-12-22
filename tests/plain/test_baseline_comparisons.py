@@ -18,6 +18,7 @@ MANIFEST = manifest.load(BASELINE)
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
+PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
 
 
 def test_the_listed_comparisons_are_well_formed() -> None:
@@ -56,10 +57,32 @@ BOUND_EVALUATION_COMPARISONS = {
     ],
 }
 
+PLAIN_MODULE_COMPARISONS = {
+    **{
+        case: [PLAIN_MODULE + f"test_the_plain_module_matches_the_baseline[{case}]"]
+        for case in (
+            "lightning",
+            "lightning_muon",
+            "llada_lightning",
+            "llada_lightning_muon",
+        )
+    },
+    **{
+        case: [
+            PLAIN_MODULE
+            + f"test_the_plain_muon_groups_and_steps_match_the_baseline[{case}-{kind}]"
+        ]
+        for case, kind in (("muon", "transformer"), ("llada_muon", "llada"))
+    },
+}
+
 
 def test_the_bound_comparisons_are_listed() -> None:
     assert MANIFEST["comparisons"] == (
-        BOUND_MDLM_COMPARISONS | BOUND_LLADA_COMPARISONS | BOUND_EVALUATION_COMPARISONS
+        BOUND_MDLM_COMPARISONS
+        | BOUND_LLADA_COMPARISONS
+        | BOUND_EVALUATION_COMPARISONS
+        | PLAIN_MODULE_COMPARISONS
     )
 
 
