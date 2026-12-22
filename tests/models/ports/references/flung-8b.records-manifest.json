@@ -1,0 +1,55 @@
+{
+ "code_commit": "aded77c74ac3fb5caaf4960c41ed51d8d080f360",
+ "description": "The records of the comparison of the FLUNG 8B port (FLUNGModel and FLUNGBlockSampler) with the publisher's code (its modeling_flung.py and generation_flung.py) on the published weights of flung-8b, written on one GPU by tests/models/ports/generate_flung_8b_references.py (reference, the publisher's side) and compare_flung_8b.py compare (port, the port's side, and comparison, the judgement), and never committed to this repository: each file's path relative to the repository root as the commands wrote it under outputs/, its role, its SHA-256 and its size in bytes. code_commit is the commit whose clean tree wrote the three records (each records it). summary is the comparison's summary, the judgement that makes the checkpoint output-validated. The commands' standard output is not kept. The files are kept in the maintainers' records outside the repository.",
+ "summary": {
+  "checks": {
+   "judged": 22,
+   "passed": 22,
+   "failed": 0,
+   "observations": 0,
+   "verdict": "pass"
+  },
+  "network": {
+   "judged": 159,
+   "passed": 159,
+   "failed": 0,
+   "observations": 8,
+   "verdict": "pass"
+  },
+  "generation": {
+   "judged": 8,
+   "passed": 8,
+   "failed": 0,
+   "observations": 0,
+   "verdict": "pass"
+  },
+  "overall": {
+   "judged": 189,
+   "passed": 189,
+   "failed": 0,
+   "observations": 8,
+   "verdict": "pass",
+   "registered": 189
+  }
+ },
+ "files": [
+  {
+   "path": "outputs/flung-8b/reference/reference.json",
+   "role": "reference",
+   "sha256": "8c6ba9eee860fb4c5bd5bdfeabf6bb65e85f5237df1995f8994d32d92b5b6d79",
+   "size": 7305325
+  },
+  {
+   "path": "outputs/flung-8b/comparison/port.json",
+   "role": "port",
+   "sha256": "9484947175e76417a07afac7a445ac3a151f0e0b99a2113ac93fff887c931cda",
+   "size": 7748303
+  },
+  {
+   "path": "outputs/flung-8b/comparison/comparison.json",
+   "role": "comparison",
+   "sha256": "7cde9e3034e7ac8a3aac34782d206421b7203b1e2bbb1233c01f0b9eb7eb20f5",
+   "size": 100437
+  }
+ ]
+}

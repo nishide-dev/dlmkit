@@ -474,14 +474,14 @@ def test_the_format_and_its_known_checkpoint() -> None:
     assert checkpoint.repository == cases.REPOSITORY
     assert checkpoint.revision == cases.REVISION
     assert checkpoint.preset == "flung_8b"
-    assert checkpoint.validated is False
+    assert checkpoint.validated is True
     assert fmt.ignored_keys == FLUNG_IGNORED_KEYS
     assert fmt.tokenizer_class == "Qwen2Tokenizer"
     assert list(fmt.presets) == ["flung_8b"]
     assert fmt.presets["flung_8b"] is flung_8b_config
 
 
-def test_the_known_checkpoint_at_its_revision_is_named_but_not_verified(
+def test_the_known_checkpoint_at_its_revision_is_verified(
     tmp_path: Path,
 ) -> None:
     folder = tmp_path / f"models--{cases.REPOSITORY.replace('/', '--')}"
@@ -499,8 +499,9 @@ def test_the_known_checkpoint_at_its_revision_is_named_but_not_verified(
     assert origin.checkpoint == NAME
     assert origin.commit == cases.REVISION
     assert (origin.method, origin.preset) == ("repository", "flung_8b")
-    # Its outputs have not been compared with the publisher's.
-    assert origin.verified is False
+    # Its outputs were compared with the publisher's code on the published
+    # weights (the comparison's records are listed in the references).
+    assert origin.verified is True
 
 
 # -- the preset ---------------------------------------------------------------

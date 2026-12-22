@@ -712,13 +712,75 @@ def test_changed_tokens_fail_the_run(tiny: dict[str, Any]) -> None:
     assert entry["first_differing_token"] == prompt + 3
 
 
-def test_the_checkpoint_is_not_validated_until_a_comparison_is_kept() -> None:
+# --- the kept records of the run on the published weights ----------------------
+
+MANIFEST = FIXTURE.with_name(f"{v.NAME}.records-manifest.json")
+RECORDS = {
+    "reference": "outputs/flung-8b/reference/reference.json",
+    "port": "outputs/flung-8b/comparison/port.json",
+    "comparison": "outputs/flung-8b/comparison/comparison.json",
+}
+
+
+def _manifest() -> dict[str, Any]:
+    return json.loads(MANIFEST.read_text())
+
+
+def test_the_records_manifest_lists_the_kept_records() -> None:
+    manifest = _manifest()
+    assert set(manifest) == {"code_commit", "description", "summary", "files"}
+    assert len(manifest["code_commit"]) == 40
+    assert {entry["role"]: entry["path"] for entry in manifest["files"]} == RECORDS
+    for entry in manifest["files"]:
+        assert set(entry) == {"path", "role", "sha256", "size"}
+        assert v.digest_well_formed(entry["sha256"])
+        assert entry["size"] > 0
+    overall = manifest["summary"]["overall"]
+    assert overall["verdict"] == "pass" and overall["failed"] == 0
+    assert overall["judged"] == overall["registered"] == v.registered_total(tiny=False)
+
+
+def test_the_checkpoint_is_validated_by_the_kept_comparison() -> None:
     from dlmkit.models.flung.published import FORMAT
 
     (checkpoint,) = FORMAT.checkpoints
     assert checkpoint.name == v.NAME
-    manifest = FIXTURE.with_name(f"{v.NAME}.records-manifest.json")
-    assert checkpoint.validated is manifest.is_file()
+    verdict = _manifest()["summary"]["overall"]["verdict"]
+    assert checkpoint.validated is (verdict == "pass")
+
+
+@pytest.mark.experiment_records
+def test_the_kept_records_give_the_manifest() -> None:
+    from tests.experiment_records import VARIABLE, mismatches
+
+    manifest = _manifest()
+    base = Path(os.environ[VARIABLE])
+    assert mismatches(base, manifest["files"]) == []
+    paths = {entry["role"]: base / entry["path"] for entry in manifest["files"]}
+    files = {role: json.loads(path.read_text()) for role, path in paths.items()}
+    comparison, reference, port = (
+        files["comparison"],
+        files["reference"],
+        files["port"],
+    )
+    v.check_result(comparison)
+    # The judgement made again from the two sides' records.
+    judged = v.judge(reference, port, tiny=False)
+    for section in ("checks", "network", "generation"):
+        assert comparison[section] == judged[section]
+    assert comparison["summary"] == judged["summary"] == manifest["summary"]
+    assert comparison["reference"]["sha256"] == v.file_sha256(paths["reference"])
+    assert comparison["port"]["sha256"] == v.file_sha256(paths["port"])
+    for record in (reference, port, comparison):
+        assert record["schema"] == v.SCHEMA and record["mode"] == "published"
+        assert record["code"] == {
+            "commit": manifest["code_commit"],
+            "clean": True,
+            "allow_dirty": False,
+        }
+    assert reference["repository"] == v.REPOSITORY
+    assert reference["revision"] == v.REVISION
+    assert reference["weights"]["sha256"] == v.WEIGHT_SHA256
 
 
 def _drop_step(run: dict[str, Any], port: bool) -> None:
