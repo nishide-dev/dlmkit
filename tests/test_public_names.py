@@ -245,6 +245,8 @@ PUBLIC = {
         "ELFRepresentationConfig",
         "EmbeddingRepresentation",
         "EmbeddingRepresentationConfig",
+        "FLUNGConfig",
+        "FLUNGModel",
         "KnownCheckpoint",
         "LLaDAConfig",
         "LLaDAModel",

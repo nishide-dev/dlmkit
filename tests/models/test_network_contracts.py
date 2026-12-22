@@ -30,6 +30,7 @@ from dlmkit.models import (
     ELFConfig,
     ELFRepresentationConfig,
     EmbeddingRepresentationConfig,
+    FLUNGConfig,
     LLaDAConfig,
     LLaDAModel,
     NemotronDiffusionModel,
@@ -73,6 +74,7 @@ SDPA_NETWORKS: dict[str, Callable[[], PreTrainedConfig]] = {
     "transformer": lambda: TransformerConfig(vocab_size=VOCAB, **SIZES),
     "elf": _elf,
     "llada": _llada,
+    "flung": lambda: FLUNGConfig(vocab_size=VOCAB, intermediate_size=48, **SIZES),
 }
 
 # Every model with weights that DLMKit defines, except the composed one.
@@ -150,7 +152,7 @@ def _transformers_warnings(
 # change its implementation: a module that defines an attention class without
 # transformers' attention interface (LLaDA's and ELF's) cannot, and transformers
 # logs that and changes nothing before the network's refusal is reached.
-SETTER_REFUSES = ["ddit", "transformer"]
+SETTER_REFUSES = ["ddit", "transformer", "flung"]
 SETTER_LOGS = ["elf", "llada"]
 
 

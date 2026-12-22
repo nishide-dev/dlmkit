@@ -39,6 +39,8 @@ from dlmkit.models import (
     ELFRepresentationConfig,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
+    FLUNGConfig,
+    FLUNGModel,
     LLaDAConfig,
     LLaDAModel,
     NemotronDiffusionConfig,
@@ -173,6 +175,11 @@ MODELS: dict[
     "dream": (DreamModel, _dream, ()),
     "nemotron_diffusion": (NemotronDiffusionModel, _nemotron, ()),
     "diffusion_gemma": (DiffusionGemmaModel, _diffusion_gemma, ()),
+    "flung": (
+        FLUNGModel,
+        lambda: FLUNGConfig(vocab_size=VOCAB, intermediate_size=48, **SIZES),
+        (),
+    ),
     "embedding_representation": (
         EmbeddingRepresentation,
         lambda: EmbeddingRepresentationConfig(VOCAB, 8),
