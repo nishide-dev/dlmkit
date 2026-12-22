@@ -108,6 +108,11 @@ def _tokenizer(directory: Path) -> None:
         chat_template=TEMPLATE,
     )
     tokenizer.save_pretrained(directory)
+    # As the published file states them.
+    path = directory / "tokenizer_config.json"
+    config = json.loads(path.read_text())
+    config.update(tokenizer_class="PreTrainedTokenizerFast", trust_remote_code=True)
+    path.write_text(json.dumps(config))
 
 
 def _shard(directory: Path) -> None:
@@ -150,6 +155,10 @@ def _cache(staging: Path, hub: Path, revision: str = REVISION) -> Path:
 
 def _staging(directory: Path) -> Path:
     _write_published(directory, "llada")
+    # Room for the routine's default run: a prompt and 128 tokens.
+    config = json.loads((directory / "config.json").read_text())
+    config["max_sequence_length"] = 256
+    (directory / "config.json").write_text(json.dumps(config))
     _shard(directory)
     _tokenizer(directory)
     return directory
@@ -434,8 +443,8 @@ def test_the_gate_selection_is_complete() -> None:
     """Both entrances have every recorded case of the mode: the seven GPU
     cases, the tokenizer and the eight generation runs in both forms on the
     GPU, the three CPU cases and the tokenizer on the CPU; the plain entrance
-    adds its loading check and, for every case, the prediction and the loss
-    compared with the composed entrance's."""
+    adds its loading check, every case's prediction and the loss of the chat
+    prompts, compared with the composed entrance's."""
     gpu = plain_gate.planned_comparisons("gpu")
     cpu = plain_gate.planned_comparisons("cpu")
     for entrance in ("composed", "plain"):
@@ -453,12 +462,15 @@ def test_the_gate_selection_is_complete() -> None:
         assert [k for k in planned if k[1] == "loading"] == [
             ("plain", "loading", "checkpoint", None)
         ]
-        for kind in ("prediction", "loss"):
-            assert [k for k in planned if k[1] == kind] == [
-                ("plain", kind, case, None) for case in cases
-            ]
-    assert len(gpu) == len(set(gpu)) == 2 * (7 + 1 + 16) + 1 + 2 * 7
-    assert len(cpu) == len(set(cpu)) == 2 * (3 + 1) + 1 + 2 * 3
+        assert [k for k in planned if k[1] == "prediction"] == [
+            ("plain", "prediction", case, None) for case in cases
+        ]
+        assert [k for k in planned if k[1] == "loss"] == [
+            ("plain", "loss", case, None)
+            for case in ("chat_0", "chat_1", "chat_padded")
+        ]
+    assert len(gpu) == len(set(gpu)) == 2 * (7 + 1 + 16) + 1 + 7 + 3
+    assert len(cpu) == len(set(cpu)) == 2 * (3 + 1) + 1 + 3 + 3
 
 
 # --- the gate on the tiny checkpoint ------------------------------------------------
@@ -606,7 +618,9 @@ def test_a_difference_of_the_plain_model_alone_fails(
 
     def shifted(self: LLaDAModelLM, *args: Any, **kwargs: Any) -> Any:
         out = forward(self, *args, **kwargs)
-        out.logits = out.logits + 1e-6
+        assert out.logits is not None
+        # Not a constant shift, which the log-softmax of the loss removes.
+        out.logits = out.logits * (1 + 1e-3)
         return out
 
     monkeypatch.setattr(LLaDAModelLM, "forward", shifted)
@@ -686,7 +700,12 @@ def test_an_environment_unlike_the_references_skips_the_comparisons(
     path.write_text(json.dumps(reference))
     result = _gate(root)
     assert field in result["conditions"]["differences"]
-    assert set(_verdicts(result)) == {"not_run"}
+    # The attention backends are read inside the call, after loading, so the
+    # loading check has run then.
+    verdicts = [
+        item["verdict"] for item in result["comparisons"] if item["kind"] != "loading"
+    ]
+    assert set(verdicts) == {"not_run"}
     assert result["verdict"] == "not_run"
 
 
