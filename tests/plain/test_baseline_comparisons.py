@@ -17,6 +17,7 @@ MANIFEST = manifest.load(BASELINE)
 
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
+BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 
 
 def test_the_listed_comparisons_are_well_formed() -> None:
@@ -48,9 +49,18 @@ BOUND_LLADA_COMPARISONS = {
     ],
 }
 
+BOUND_EVALUATION_COMPARISONS = {
+    "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
+    "llada_evaluation": [
+        BOUND_EVALUATION + "test_the_bound_llada_evaluation_matches_the_baseline"
+    ],
+}
+
 
 def test_the_bound_comparisons_are_listed() -> None:
-    assert MANIFEST["comparisons"] == BOUND_MDLM_COMPARISONS | BOUND_LLADA_COMPARISONS
+    assert MANIFEST["comparisons"] == (
+        BOUND_MDLM_COMPARISONS | BOUND_LLADA_COMPARISONS | BOUND_EVALUATION_COMPARISONS
+    )
 
 
 def _functions(path: Path) -> set[str]:
