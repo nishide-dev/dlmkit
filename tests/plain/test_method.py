@@ -14,7 +14,6 @@ import pytest
 import torch
 from torch import nn
 
-from dlmkit._methods import method as method_module
 from dlmkit._methods.method import BoundMethod, DiffusionMethod
 from dlmkit._methods.presets import (
     llada_method,
@@ -30,6 +29,9 @@ from dlmkit.models import (
     TransformerModel,
     llada_config,
     mdlm_config,
+)
+from dlmkit.models.diffusion_language_model import (
+    modeling_diffusion_language_model as composed_module,
 )
 from dlmkit.objectives import (
     D3PMObjective,
@@ -159,13 +161,13 @@ def test_bind_and_loss_check_the_network_on_every_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[dict[str, Any]] = []
-    original = method_module.check_network
+    original = composed_module.check_network
 
     def counting(**arguments: Any) -> None:
         calls.append(arguments)
         original(**arguments)
 
-    monkeypatch.setattr(method_module, "check_network", counting)
+    monkeypatch.setattr(composed_module, "check_network", counting)
     method = mdlm_method(mask_token_id=MASK)
     model = network()
     method.bind(model)
@@ -623,22 +625,20 @@ def test_the_total_noise_check_runs_on_the_schedules_device(
 def test_the_composed_check_is_the_parts_check_then_the_network_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from dlmkit.models.diffusion_language_model import (
-        modeling_diffusion_language_model as composed,
-    )
-
     calls: list[tuple[str, dict[str, Any]]] = []
     for name in ("check_parts", "check_network"):
-        original = getattr(composed, name)
+        original = getattr(composed_module, name)
 
         def recording(_name: str = name, _original: Any = original, **arguments: Any):
             calls.append((_name, arguments))
             _original(**arguments)
 
-        monkeypatch.setattr(composed, name, recording)
+        monkeypatch.setattr(composed_module, name, recording)
     method = total_noise_method()
+    assert [name for name, _ in calls] == ["check_parts"]  # its construction
+    calls.clear()
     model = network()
-    composed.check_assembly(
+    composed_module.check_assembly(
         network=model,
         representation=None,
         process=method.process,
