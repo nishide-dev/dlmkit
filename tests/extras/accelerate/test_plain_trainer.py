@@ -306,6 +306,16 @@ def mixed_precision_run(kind: str, plain: bool, work: Path) -> dict[str, Any]:
         if plain
         else Trainer(model=model, args=arguments, **options)
     )
+    # The dtype of every loss that Trainer receives.
+    dtypes: list[torch.dtype] = []
+    compute_loss = trainer.compute_loss
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        loss = compute_loss(*args, **kwargs)
+        dtypes.append((loss[0] if isinstance(loss, tuple) else loss).dtype)
+        return loss
+
+    trainer.compute_loss = recording
     trainer.train()
     rows = record._Examples(cases.examples()[:4])
     evaluated = trainer.evaluate(rows)["eval_loss"]
@@ -322,6 +332,7 @@ def mixed_precision_run(kind: str, plain: bool, work: Path) -> dict[str, Any]:
         "predict": predicted["test_loss"],
         "weights": weights,
         "autocast": precision.autocast,
+        "dtypes": dtypes,
     }
 
 
@@ -347,6 +358,9 @@ def test_mixed_precision_is_the_composed_trainers(kind: str, tmp_path: Path) -> 
     # one prediction, ran under autocast.
     assert composed["autocast"] == [True] * 5
     assert plain["autocast"] == [True] * 5
+    # Accelerate converted the composed model's loss to float32; the
+    # method's is converted the same way.
+    assert composed["dtypes"] == plain["dtypes"] == [torch.float32] * 5
 
 
 # --- the batches and the columns --------------------------------------------------
