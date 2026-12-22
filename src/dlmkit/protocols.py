@@ -409,8 +409,9 @@ the network's raw output at ``i``, the state's values at ``i`` (``x``, the
 time, the validity) and values read from the process that are either
 constants (the mask token, the vocabulary size) or functions applied to the
 time element by element (the schedule's ``alpha``, ``sigma``, ...); the
-attention structure, the position ids and ``self_condition`` are not read
-(a cached prediction passes a state without them). Cutting the state to
+attention structure, the position ids, ``self_condition`` and
+``target_time`` are not read (a cached prediction passes a state without
+them). Cutting the state to
 a range of positions and predicting then gives the prediction of those
 positions. It holds only for the class that declares it on itself: a class
 that overrides ``forward`` after the declaration does not have it unless it
@@ -677,6 +678,7 @@ NETWORK_CAPABILITIES = (
     "positionwise_time",
     "prefix_cache",
     "self_condition",
+    "target_time",
 )
 """The capabilities a network may declare in ``capabilities``:
 
@@ -698,17 +700,42 @@ NETWORK_CAPABILITIES = (
   attention layer. Outside the attention it computes each position from that
   position's token, position, validity, time (if it reads it) and
   self-conditioning input (if it also declares ``"self_condition"``: the
-  entry ``self_condition[:, i]``, or its absence) alone,
-  encodes positions with frequencies that do not depend on the call, has no
-  conditioning per row that changes between calls, and takes the output at
-  position ``i`` from the hidden state at ``i``. Declared only when this
+  entry ``self_condition[:, i]``, or its absence) and target time (if it
+  also declares ``"target_time"``, and only when that position's time is
+  positive) alone, encodes positions with frequencies that do not depend on
+  the call, has no conditioning per row that changes between calls, and
+  takes the output at position ``i`` from the hidden state at ``i``.
+  Declared only when this
   holds (``docs/concepts/attention-structure.md``, "The cache of a clean
   prefix"); a wrong declaration is not detected;
 - ``"self_condition"``: its call takes a keyword ``self_condition``, the
   state's field of that name (``[B, L, ...]``, the previous estimate of the
   clean data, one entry per position; see
   :class:`dlmkit.types.DiffusionState`), and computes each position's use of
-  it from that position's entry alone. A wrong declaration is not detected.
+  it from that position's entry alone. A wrong declaration is not detected;
+- ``"target_time"``: its call takes a keyword ``target_time``, the state's
+  field of that name: the target time of a network that takes two times (a
+  flow map, which jumps from the time ``timestep`` to this one), a single
+  time, one per row or one per position (``[B, L]``), in the forms in which
+  ``timestep`` arrives. The field has a meaning only at the positions whose
+  time is positive, and the network promises one rule: **nothing it computes
+  depends on ``target_time`` at a position whose time is 0**. Neither the
+  output at any position nor the keys and values it writes to a cache
+  depends on the value there (NaN and infinities included), and for a state
+  without a position of positive time neither depends on whether the
+  keyword is given. A single target time, or one per row, stands at every
+  position of the state, or of its row, and is the value at each of them:
+  it may change the results only through the positions of positive time
+  where it stands, and a row (or a state) without a position of positive
+  time does not depend on it at all. So a network that leaves the term out
+  at the positions of time 0 chooses per position (multiplying the term by
+  0 keeps NaN and infinities). With ``"prefix_cache"``, the caller's rule of
+  showing a cached position with the input it was written with binds this
+  field at the cached positions of positive time, as it binds the other
+  inputs; at a cached position whose time is 0 it binds nothing, so such a
+  position (a clean prefix) may be written without the field and read later
+  with any value of the field there. Each declaring network's tests check
+  the rule; a wrong declaration is not detected.
 """
 
 PROCESS_CAPABILITIES = ("positionwise_time",)

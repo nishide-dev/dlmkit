@@ -60,6 +60,7 @@ def test_the_capability_names() -> None:
         "positionwise_time",
         "prefix_cache",
         "self_condition",
+        "target_time",
     )
     assert PROCESS_CAPABILITIES == ("positionwise_time",)
 
