@@ -509,6 +509,16 @@ def test_an_embedding_width_other_than_the_hidden_width_is_refused() -> None:
         flung_config_from_published({**PUBLISHED, "embed_rep_dim": 1024})
 
 
+def test_an_absent_embedding_width_is_the_publishers_default() -> None:
+    """The publisher's configuration defaults ``embed_rep_dim`` to 3584
+    whatever ``d_model`` is, so without the field only a width of 3584 has no
+    input projection."""
+    absent = {k: v for k, v in PUBLISHED.items() if k != "embed_rep_dim"}
+    assert flung_config_from_published(absent).hidden_size == 3584
+    with pytest.raises(ValueError, match="embed_rep_dim = 3584"):
+        flung_config_from_published({**absent, "d_model": 128, "n_heads": 2})
+
+
 def test_a_refused_option_is_refused_when_loading(tmp_path: Path) -> None:
     write_published(tmp_path)
     config = json.loads((tmp_path / "config.json").read_text())

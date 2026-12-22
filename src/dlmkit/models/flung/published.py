@@ -163,8 +163,9 @@ def flung_config_from_published(config: Mapping[str, Any]) -> FLUNGConfig:
       (``num_layers``), ``n_heads`` (``num_heads``), ``swiglu_mult`` (the
       MLP width ``intermediate_size``: ``swiglu_mult`` times ``d_model``,
       rounded up to a multiple of 64 as ``((swiglu_mult * d_model + 63) //
-      64) * 64`` in floating point), and ``embed_rep_dim``, which must equal
-      ``d_model`` (the state is not projected);
+      64) * 64`` in floating point), and ``embed_rep_dim`` (3584 when
+      absent, the publisher's default whatever ``d_model`` is), which must
+      equal ``d_model`` (the state is not projected);
     - checked, and refused unless at the published value: ``rep_mode``
       ("embedding"), ``input_norm`` ("none"), ``mlp_type`` ("swiglu"),
       ``linear_bias`` (False), ``self_conditioning`` and ``flow_map``
@@ -209,7 +210,9 @@ def flung_config_from_published(config: Mapping[str, Any]) -> FLUNGConfig:
     check_published(config, _READ | {"embed_rep_dim"}, _REFUSED, _IGNORED)
     defaults = FLUNGConfig()
     hidden = config.get("d_model", defaults.hidden_size)
-    width = config.get("embed_rep_dim", hidden)
+    # The publisher's configuration defaults the embedding width to 3584 on
+    # its own, not to d_model.
+    width = config.get("embed_rep_dim", defaults.hidden_size)
     if width != hidden:
         raise ValueError(
             f"the published configuration has embed_rep_dim = {width!r} and "
