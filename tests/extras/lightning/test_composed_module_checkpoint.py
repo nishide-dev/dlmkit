@@ -6,7 +6,7 @@ hyperparameters, and the settings it keeps as attributes.
 A regression test: it holds for the module as it was and must keep holding.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -81,3 +81,80 @@ def test_the_settings_are_kept_as_attributes_as_before() -> None:
     assert module._swapped_out_weights is None
     assert module._evaluation_method() is None
     assert dict(module.hparams) == {}
+
+
+# --- subclasses of the composed module ---------------------------------------------
+
+ASSIGNMENT_ORDER = [
+    "_swapped_out_weights",
+    "model",
+    "seed",
+    "val_seed",
+    "learning_rate",
+    "weight_decay",
+    "betas",
+    "eps",
+    "warmup_steps",
+    "warmup_offset",
+    "optimizer",
+    "max_grad_norm",
+]
+"""The order in which the module's constructor sets its attributes, read from
+its source before the two Lightning modules shared their code: the base sets
+``_swapped_out_weights``, then the constructor sets ``model`` and the
+settings."""
+
+
+class RecordsAssignments(DiffusionLanguageModule):
+    """Records the names it is given in ``__setattr__``."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in ASSIGNMENT_ORDER:
+            self.__dict__.setdefault("assigned", []).append(name)
+        super().__setattr__(name, value)
+
+
+def test_a_subclass_sees_the_attributes_set_in_the_order_of_before() -> None:
+    module = RecordsAssignments(cases.transformer_mdlm(seed=3), **SETTINGS)
+    assert module.__dict__["assigned"] == ASSIGNMENT_ORDER
+
+
+class HasHelpersOfItsOwn(DiffusionLanguageModule):
+    """A subclass with private helpers of its own, under names that the
+    module does not use for its steps; they must play no part in training
+    or validation."""
+
+    def _validation_step(self, batch: Any) -> None:
+        raise AssertionError("not a step of the module")
+
+    def _training_output(self, batch: Any) -> None:
+        raise AssertionError("not a step of the module")
+
+    def _validation_output(self, batch: Any) -> None:
+        raise AssertionError("not a step of the module")
+
+
+def _trained(
+    cls: type[DiffusionLanguageModule],
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> tuple[dict[str, torch.Tensor], list[Mapping[str, float]]]:
+    model = cases.transformer_mdlm(seed=3, dropout=0.1)
+    module = cls(model, seed=61, learning_rate=1e-2)
+    batches = cases.batches()
+    make_trainer(max_steps=2, limit_val_batches=0).fit(
+        module, make_loader(batches), make_loader(batches[:1])
+    )
+    metrics = make_trainer().validate(module, make_loader(batches), verbose=False)
+    return record.state_dict(model), metrics
+
+
+def test_a_subclass_with_helpers_of_its_own_trains_and_validates_as_the_module(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    weights, metrics = _trained(DiffusionLanguageModule, make_trainer, make_loader)
+    own_weights, own_metrics = _trained(HasHelpersOfItsOwn, make_trainer, make_loader)
+    assert own_metrics == metrics
+    assert own_weights.keys() == weights.keys()
+    for name, value in weights.items():
+        assert torch.equal(own_weights[name], value), name

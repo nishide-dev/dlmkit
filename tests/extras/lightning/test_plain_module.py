@@ -33,13 +33,15 @@ nothing else (no hyperparameters).
 
 import importlib.util
 import os
+import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, Literal
 
 import lightning as L
 import pytest
@@ -51,6 +53,7 @@ from dlmkit._methods.method import DiffusionMethod
 from dlmkit._methods.presets import llada_method, mdlm_method
 from dlmkit.data import ShuffledBatches
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.models import DiffusionLanguageModel
 from dlmkit.training import (
     DiffusionLanguageModule,
     EMACallback,
@@ -67,6 +70,7 @@ from tests.plain.baseline import cases, record
 from tests.support.bound_methods import TableSchedule, network, table_of
 
 Names = Callable[[str], str]
+OptimizerName = Literal["adamw", "muon"]
 
 
 # --- the models -------------------------------------------------------------------
@@ -74,7 +78,7 @@ Names = Callable[[str], str]
 
 def models(
     kind: str, *, seed: int, frozen: bool = False
-) -> tuple[nn.Module, PreTrainedModel, DiffusionMethod, Names]:
+) -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod, Names]:
     """The composed model of the kind (as the baseline's cases build it),
     the plain network with the same weights, its method, and the composed
     module's name of each of the network's tensors. ``frozen`` freezes the
@@ -131,7 +135,7 @@ def plain_lightning(
     plain: nn.Module,
     method: DiffusionMethod,
     names: Names,
-    optimizer: str,
+    optimizer: OptimizerName,
     *,
     callbacks: bool,
 ) -> record.Outputs:
@@ -155,7 +159,7 @@ def plain_lightning(
         method,
         seed=61,
         learning_rate=1e-2,
-        optimizer=optimizer,  # ty: ignore[invalid-argument-type]
+        optimizer=optimizer,
     )
     losses = Losses()
     trainer = L.Trainer(
@@ -210,7 +214,7 @@ def assert_same_outputs(
     ) == plain_evaluation.without_identities(values, bound=False)
 
 
-LIGHTNING_CASES = {
+LIGHTNING_CASES: dict[str, tuple[str, OptimizerName, bool]] = {
     "lightning": ("transformer", "adamw", True),
     "lightning_muon": ("transformer", "muon", True),
     "llada_lightning": ("llada", "adamw", False),
@@ -246,8 +250,8 @@ def test_the_plain_module_trains_as_the_composed_module(
         expected = record.finish(
             record._lightning(
                 tmp_path / "composed",
-                composed,  # ty: ignore[invalid-argument-type]
-                optimizer,  # ty: ignore[invalid-argument-type]
+                composed,
+                optimizer,
                 callbacks=callbacks,
             )
         )
@@ -497,6 +501,92 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
     assert torch.equal(table_of(other), torch.ones(3))
 
 
+def _saved(
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+    method: DiffusionMethod,
+) -> tuple[Path, dict[str, Tensor]]:
+    """Train a module two steps with non-default settings and save it."""
+    plain = network(dropout=0.0)
+    module = DiffusionModule(plain, method, seed=5, learning_rate=1e-2, warmup_steps=2)
+    batches = cases.batches()
+    trainer = make_trainer(max_steps=2, limit_val_batches=0)
+    trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
+    path = tmp_path / "saved.ckpt"
+    trainer.save_checkpoint(path)
+    return path, module.state_dict()
+
+
+def test_loading_from_a_checkpoint_needs_the_model_and_the_method(
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    path, saved = _saved(
+        tmp_path, make_trainer, make_loader, mdlm_method(mask_token_id=cases.MASK)
+    )
+    # No hyperparameters are saved: the constructor's arguments are missing.
+    with pytest.raises(
+        TypeError,
+        match=r"missing 2 required positional arguments: 'model' and 'method'",
+    ):
+        DiffusionModule.load_from_checkpoint(path)
+    loaded = DiffusionModule.load_from_checkpoint(
+        path, model=network(dropout=0.0), method=mdlm_method(mask_token_id=cases.MASK)
+    )
+    assert loaded.state_dict().keys() == saved.keys()
+    for name, value in saved.items():
+        assert torch.equal(loaded.state_dict()[name], value), name
+    # The settings are the defaults unless they are passed again.
+    assert (loaded.seed, loaded.learning_rate, loaded.warmup_steps) == (0, 3e-4, 0)
+    again = DiffusionModule.load_from_checkpoint(
+        path,
+        model=network(dropout=0.0),
+        method=mdlm_method(mask_token_id=cases.MASK),
+        seed=5,
+        learning_rate=1e-2,
+        warmup_steps=2,
+    )
+    assert (again.seed, again.learning_rate, again.warmup_steps) == (5, 1e-2, 2)
+
+
+def test_loading_is_strict_about_the_methods_tensors(
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    with_buffer = tmp_path / "with"
+    with_buffer.mkdir()
+    path, _ = _saved(
+        with_buffer,
+        make_trainer,
+        make_loader,
+        mdlm_method(mask_token_id=cases.MASK, schedule=TableSchedule()),
+    )
+    with pytest.raises(
+        RuntimeError, match=r"Unexpected key\(s\).*method\.process\.schedule\.table"
+    ):
+        DiffusionModule.load_from_checkpoint(
+            path,
+            model=network(dropout=0.0),
+            method=mdlm_method(mask_token_id=cases.MASK),
+        )
+    without_buffer = tmp_path / "without"
+    without_buffer.mkdir()
+    path, _ = _saved(
+        without_buffer, make_trainer, make_loader, mdlm_method(mask_token_id=cases.MASK)
+    )
+    with pytest.raises(
+        RuntimeError, match=r"Missing key\(s\).*method\.process\.schedule\.table"
+    ):
+        DiffusionModule.load_from_checkpoint(
+            path,
+            model=network(dropout=0.0),
+            method=mdlm_method(mask_token_id=cases.MASK, schedule=TableSchedule()),
+        )
+
+
 # --- the module's contract -----------------------------------------------------------
 
 
@@ -516,17 +606,23 @@ def test_a_method_with_trainable_parameters_is_refused() -> None:
     method.objective.register_parameter("scale", nn.Parameter(torch.ones(())))
     with pytest.raises(ValueError, match=r"trainable parameters.*objective\.scale"):
         DiffusionModule(network(), method)
-    # A frozen one is held, not trained.
+    # A frozen one is held, not trained, by either optimizer.
     method.objective.get_parameter("scale").requires_grad_(False)
-    module = DiffusionModule(network(), method)
-    optimizer = module.configure_optimizers()
-    assert isinstance(optimizer, torch.optim.Optimizer)
-    trained = {id(p) for group in optimizer.param_groups for p in group["params"]}
-    assert id(method.objective.get_parameter("scale")) not in trained
+    frozen = id(method.objective.get_parameter("scale"))
+    for optimizer_name in ("adamw", "muon"):
+        plain = network()
+        plain.get_input_embeddings().weight.requires_grad_(False)
+        module = DiffusionModule(plain, method, optimizer=optimizer_name)
+        optimizer = module.configure_optimizers()
+        assert isinstance(optimizer, torch.optim.Optimizer)
+        trained = {id(p) for group in optimizer.param_groups for p in group["params"]}
+        assert trained == {id(p) for p in plain.parameters() if p.requires_grad}
+        assert frozen not in trained
 
 
 def test_what_is_not_a_method_is_refused() -> None:
     with pytest.raises(TypeError, match="DiffusionMethod"):
+        # Deliberately not a method: the refusal is what is tested.
         DiffusionModule(network(), object())  # ty: ignore[invalid-argument-type]
 
 
@@ -577,38 +673,84 @@ DDP_SEED = 61
 DDP_STEPS = 3
 
 
+DDP_SECONDS = 600.0
+"""The wall-clock bound of the two runs of a DDP test together."""
+STOP_SECONDS = 10.0
+"""How long a run's processes get to end after SIGTERM, before SIGKILL."""
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _stop(process: subprocess.Popen[bytes]) -> None:
+    """End the process group the test started for a run (the script, and the
+    process Lightning starts from it): SIGTERM, then SIGKILL to what is left
+    after :data:`STOP_SECONDS`, waiting at most that long again. The group
+    is the script's own session, so nothing else is signalled."""
+    group = process.pid
+    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(group, signal_number)
+        except ProcessLookupError:
+            return
+        end = time.monotonic() + STOP_SECONDS
+        while time.monotonic() < end:
+            # poll() reaps the script, which otherwise stays in the group.
+            if process.poll() is not None and not _group_alive(group):
+                return
+            time.sleep(0.1)
+
+
 def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
-    """Run the script for both entries at once, on the CPU only; the saved
-    records of each entry's two processes."""
+    """Run the script for both entries at once, on the CPU only, within
+    :data:`DDP_SECONDS` for both together; the saved records of each entry's
+    two processes.
+
+    Each run starts in a session of its own and writes its output to a file
+    (no pipe that a process Lightning started could keep open). Whatever
+    happens (a failure, the time running out), every process of both runs
+    is stopped before this returns or raises: the test takes at most about
+    ``DDP_SECONDS + 4 * STOP_SECONDS``."""
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK", "WORLD_SIZE"):
         environment.pop(name, None)
-    processes = {}
-    for entry in ("plain", "composed"):
-        directory = output / entry
-        directory.mkdir()
-        processes[entry] = subprocess.Popen(
-            [sys.executable, str(SCRIPT), str(directory), kind, entry],
-            env=environment,
-            cwd=ROOT,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+    deadline = time.monotonic() + DDP_SECONDS
+    processes: dict[str, subprocess.Popen[bytes]] = {}
     records = {}
     try:
+        for entry in ("plain", "composed"):
+            directory = output / entry
+            directory.mkdir()
+            with (output / f"{entry}.log").open("wb") as log:
+                processes[entry] = subprocess.Popen(
+                    [sys.executable, str(SCRIPT), str(directory), kind, entry],
+                    env=environment,
+                    cwd=ROOT,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
         for entry, process in processes.items():
-            _, stderr = process.communicate(timeout=600)
-            assert process.returncode == 0, stderr[-4000:]
+            remaining = max(deadline - time.monotonic(), 0.0)
+            try:
+                process.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                pytest.fail(f"the {entry} DDP run took longer than {DDP_SECONDS} s")
+            log = (output / f"{entry}.log").read_text(errors="replace")
+            assert process.returncode == 0, log[-4000:]
             records[entry] = [
                 torch.load(output / entry / f"rank{rank}.pt", weights_only=True)
                 for rank in (0, 1)
             ]
     finally:
         for process in processes.values():
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
+            _stop(process)
     return records
 
 
