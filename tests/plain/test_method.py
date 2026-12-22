@@ -46,6 +46,7 @@ from dlmkit.schedules import (
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState
+from tests.support.bound_methods import TableSchedule
 
 VOCAB = 32
 MASK = VOCAB - 1
@@ -202,9 +203,9 @@ def test_loss_is_the_bound_objects_output() -> None:
 
 
 def test_a_method_that_needs_a_representation_is_refused_with_the_model() -> None:
-    # The objective needs a representation, which no method of this stage
-    # has; the method can be built, and binding it (or computing its loss)
-    # fails, with the same error each way.
+    # The objective needs a representation, which a DiffusionMethod does
+    # not hold; the method can be built, and binding it (or computing its
+    # loss) fails, with the same error each way.
     method = DiffusionMethod(
         GaussianDiffusion(LinearGaussianSchedule()),
         SoftmaxParameterization(),
@@ -257,7 +258,9 @@ def test_swap_returns_a_copy_and_leaves_the_original() -> None:
     swapped = method.swap(objective=objective)
     assert swapped is not method
     assert type(swapped) is DiffusionMethod
-    assert swapped.objective is objective
+    # The copy owns a copy of the replacement too.
+    assert swapped.objective is not objective
+    assert to_config(swapped.objective) == to_config(objective)
     for name in ("process", "parameterization"):
         # The unchanged components are copies, so that the two methods are
         # independent.
@@ -271,13 +274,41 @@ def test_swap_returns_a_copy_and_leaves_the_original() -> None:
     assert all(torch.equal(state_dict[k], v) for k, v in weights.items())
 
 
+def modes(module: nn.Module) -> list[tuple[str, bool]]:
+    return [(name, m.training) for name, m in module.named_modules()]
+
+
 @pytest.mark.parametrize("training", [True, False])
 def test_the_new_component_takes_the_methods_mode(training: bool) -> None:
     method = mdlm_method(mask_token_id=MASK).train(training)
     objective = MDLMObjective().train(not training)
     swapped = method.swap(objective=objective)
-    assert all(module.training == training for module in swapped.modules())
+    assert swapped.objective.training == training
     assert all(module.training == training for module in method.modules())
+    # The supplied component keeps its mode: only the copy's is set.
+    assert all(module.training != training for module in objective.modules())
+
+
+def test_swap_changes_neither_the_original_nor_a_supplied_component() -> None:
+    # The original's own component, supplied back in another mode than the
+    # method's, and a component of another method.
+    method = mdlm_method(mask_token_id=MASK).train()
+    method.objective.eval()
+    donor = mdlm_method(mask_token_id=MASK).eval()
+    before, donor_before = modes(method), modes(donor)
+    again = method.swap(objective=method.objective)
+    other = method.swap(process=donor.process, parameterization=donor.parameterization)
+    assert modes(method) == before
+    assert modes(donor) == donor_before
+    assert again.objective.training
+    assert other.process.training and other.parameterization.training
+    # The unchanged component keeps its own mode in the copy.
+    assert not other.objective.training
+    for result in (again, other):
+        shared = {id(m) for m in result.modules()} & {
+            id(m) for m in (*method.modules(), *donor.modules())
+        }
+        assert not shared
 
 
 def test_swap_refuses_an_unknown_name_or_kind() -> None:
@@ -315,8 +346,8 @@ def test_swap_checks_the_total_noise() -> None:
 
 
 def test_swap_refuses_a_representation_requirement_too() -> None:
-    # A method of this stage has no representation, so swap's component
-    # check already refuses an objective that needs one.
+    # A DiffusionMethod holds no representation, so swap's component check
+    # already refuses an objective that needs one.
     method = DiffusionMethod(
         GaussianDiffusion(LinearGaussianSchedule()),
         SoftmaxParameterization(),
@@ -386,3 +417,36 @@ def test_each_preset_call_builds_new_objects() -> None:
     for name in PARTS:
         assert getattr(first, name) is not getattr(second, name)
     assert mdlm_sampler() is not mdlm_sampler()
+
+
+# --- the device of the total-noise check -----------------------------------------
+
+
+def total_noise_method() -> DiffusionMethod:
+    return DiffusionMethod(
+        MaskedDiffusion(TableSchedule(), MASK),
+        SUBSParameterization(),
+        MDLMObjective(),
+        time_input="total_noise",
+    )
+
+
+def test_the_total_noise_check_follows_the_schedules_device() -> None:
+    # A check on a hard-coded device would give the schedule a time on
+    # another device than its buffer, which it refuses (as an operation on
+    # an accelerator's buffer and a CPU tensor would).
+    method = total_noise_method()
+    schedule = method.process.schedule
+    assert isinstance(schedule, TableSchedule)
+    model = network()
+    method.bind(model)
+    assert schedule.devices == [torch.device("cpu")]
+    method.to("meta")
+    schedule.devices.clear()
+    method.bind(model)
+    swapped = method.swap(objective=MDLMObjective())
+    assert schedule.devices and {d.type for d in schedule.devices} == {"meta"}
+    # Nothing was moved: the method stays on meta, the model on the CPU.
+    assert schedule.get_buffer("table").device.type == "meta"
+    assert swapped.process.schedule.get_buffer("table").device.type == "meta"
+    assert all(p.device.type == "cpu" for p in model.parameters())

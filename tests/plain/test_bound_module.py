@@ -19,21 +19,18 @@ from torch.distributed.distributed_c10d import (
 )
 from torch.nn.parallel import DataParallel, DistributedDataParallel
 
-from dlmkit._methods.method import BoundMethod, unwrapped
+from dlmkit._methods.method import BoundMethod, DiffusionMethod, unwrapped
 from dlmkit._methods.presets import mdlm_method
 from dlmkit.evaluation import HeldOutBatchOneLoss, masked_diffusion_nelbo
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
-from dlmkit.samplers import MaskedAncestralSampler, StepSampler
-from dlmkit.schedules import LinearTimeGrid
 from tests.plain.baseline import cases
-
-DROPOUT = 0.3
-
-
-def network(dropout: float = DROPOUT) -> TransformerModel:
-    model = TransformerModel(cases.transformer_network(dropout))
-    cases.randomize(model, seed=4)
-    return model
+from tests.support.bound_methods import (
+    Counter,
+    TableSchedule,
+    check_routing,
+    network,
+    sample,
+)
 
 
 def composed_twin(model: TransformerModel) -> DiffusionLanguageModel:
@@ -45,23 +42,6 @@ def composed_twin(model: TransformerModel) -> DiffusionLanguageModel:
 
 def modes(module: nn.Module) -> list[tuple[str, bool]]:
     return [(name, m.training) for name, m in module.named_modules()]
-
-
-def sampler() -> MaskedAncestralSampler:
-    return MaskedAncestralSampler(LinearTimeGrid(num_steps=6))
-
-
-def sample(model: Any, *, step: bool = False) -> tuple[Tensor, int | None]:
-    chosen = sampler()
-    call = StepSampler(chosen.scheduler(model)).sample if step else chosen.sample
-    out = call(
-        model, batch_size=3, seq_len=10, generator=torch.Generator().manual_seed(2)
-    )
-    return out.tokens, out.nfe
-
-
-def batch() -> dict[str, Tensor]:
-    return cases.batches()[0]
 
 
 # --- children, owners, state_dict ----------------------------------------------------
@@ -197,58 +177,11 @@ def test_an_exception_in_the_sampler_restores_the_modes() -> None:
 # --- wrappers ---------------------------------------------------------------------
 
 
-class _Counter:
-    """Counts the calls of a module through ``__call__`` (forward hooks)."""
-
-    def __init__(self, module: nn.Module) -> None:
-        self.calls = 0
-        self.handle = module.register_forward_hook(self._hook)
-
-    def _hook(self, module: nn.Module, args: Any, output: Any) -> None:
-        self.calls += 1
-
-
-def _check_routing(wrapper: nn.Module, inner: TransformerModel) -> None:
-    """The declarations come from ``inner``, every network call goes
-    through ``wrapper.__call__``, the results are those of the bare model,
-    and the gradients reach the inner parameters."""
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(wrapper)
-    assert bound.model is wrapper
-    assert bound.network is inner
-    assert bound.config is inner.config
-    assert bound.device == inner.device
-    assert bound.get_input_embeddings() is inner.get_input_embeddings()
-    bare = mdlm_method(mask_token_id=cases.MASK).bind(inner)
-    expected_tokens, _ = sample(bare)
-    state = cases.masked_state(cases.tokens(2, 6, seed=1), seed=2)
-    with torch.no_grad():
-        expected = bare.predict(state)
-    outer, within = _Counter(wrapper), _Counter(inner)
-    tokens, nfe = sample(bound)
-    assert nfe is not None and outer.calls == within.calls == nfe
-    assert torch.equal(tokens, expected_tokens)
-    with torch.no_grad():
-        prediction = bound.predict(state)
-    assert prediction.log_probs is not None and expected.log_probs is not None
-    assert torch.equal(prediction.log_probs, expected.log_probs)
-    assert outer.calls == within.calls == nfe + 1
-    inner.zero_grad(set_to_none=True)
-    bound.train()
-    loss = bound(**batch(), generator=torch.Generator().manual_seed(3)).loss
-    assert outer.calls == within.calls == nfe + 2
-    loss.backward()
-    assert all(p.grad is not None for p in inner.parameters() if p.requires_grad), (
-        "a gradient did not reach the model inside the wrapper"
-    )
-    outer.handle.remove()
-    within.handle.remove()
-
-
 def test_a_data_parallel_model_is_called_through_its_wrapper() -> None:
     inner = network(dropout=0.0)
     wrapper = DataParallel(inner)
     assert wrapper.device_ids == []  # no GPU: DataParallel calls its module
-    _check_routing(wrapper, inner)
+    check_routing(wrapper, inner)
 
 
 def test_a_wrapper_that_skips_its_hooks_would_be_seen() -> None:
@@ -256,29 +189,13 @@ def test_a_wrapper_that_skips_its_hooks_would_be_seen() -> None:
     # module: forward hooks run only for __call__.
     inner = network(dropout=0.0)
     wrapper = DataParallel(inner)
-    outer = _Counter(wrapper)
+    outer = Counter(wrapper)
     inputs = {"input_ids": cases.tokens(1, 4, seed=0), "timestep": torch.tensor([0.5])}
     wrapper.forward(**inputs)
     wrapper.module(**inputs)
     assert outer.calls == 0
     wrapper(**inputs)
     assert outer.calls == 1
-
-
-def test_a_peft_model_is_called_through_its_wrapper() -> None:
-    peft = pytest.importorskip("peft")
-    inner = network(dropout=0.0)
-    adapted = peft.get_peft_model(
-        inner, peft.LoraConfig(r=4, lora_alpha=8, target_modules=["qkv", "attn_out"])
-    )
-    # get_peft_model keeps the model and injects the adapters into it.
-    assert adapted.get_base_model() is inner
-    assert unwrapped(adapted) is inner
-    _check_routing(adapted, inner)
-    # The adapters (still zero in B) are trained: their gradients flow.
-    assert all(
-        p.grad is not None for n, p in adapted.named_parameters() if "lora_" in n
-    )
 
 
 @pytest.fixture
@@ -305,7 +222,7 @@ def process_group(tmp_path: Path) -> Iterator[None]:
 def test_a_distributed_model_is_called_through_its_wrapper() -> None:
     inner = network(dropout=0.0)
     wrapper = DistributedDataParallel(inner)
-    _check_routing(wrapper, inner)
+    check_routing(wrapper, inner)
 
 
 def test_wrappers_inside_wrappers_are_removed() -> None:
@@ -332,3 +249,77 @@ def test_the_bound_object_is_a_child_like_any_module() -> None:
     assert isinstance(holder.bound, BoundMethod)
     holder.to(torch.float64)
     assert all(p.dtype == torch.float64 for p in model.parameters())
+
+
+# --- tensors held by the method ------------------------------------------------------
+
+
+def buffered_method() -> DiffusionMethod:
+    """MDLM whose schedule holds a buffer (``TableSchedule``)."""
+    return mdlm_method(mask_token_id=cases.MASK, schedule=TableSchedule())
+
+
+def test_the_state_dict_of_a_method_with_tensors() -> None:
+    model = network()
+    method = buffered_method()
+    own = list(method.state_dict())
+    assert own == ["process.schedule.table"]
+    first, second = method.bind(model), method.bind(model)
+    expected = [f"model.{k}" for k in model.state_dict()] + [f"method.{k}" for k in own]
+    # Repeated bindings add nothing to the model or the method.
+    assert list(first.state_dict()) == list(second.state_dict()) == expected
+    assert list(method.state_dict()) == own
+    assert list(model.state_dict()) == [k.removeprefix("model.") for k in expected[:-1]]
+    holder = nn.Module()
+    holder.first, holder.second = first, second
+    # parameters() counts each tensor once, however many bindings hold it.
+    assert len(list(holder.parameters())) == len(list(model.parameters()))
+
+
+def test_a_tensor_shared_by_the_model_and_the_method_is_under_both_names() -> None:
+    # As in any nn.Module, state_dict names a tensor once per path to it.
+    model = network()
+    method = buffered_method()
+    table = method.process.schedule.get_buffer("table")
+    model.register_buffer("table", table)
+    state_dict = method.bind(model).state_dict()
+    shared = (state_dict["model.table"], state_dict["method.process.schedule.table"])
+    assert shared[0].data_ptr() == shared[1].data_ptr() == table.data_ptr()
+
+
+# --- devices and dtypes ------------------------------------------------------------
+
+
+def test_binding_moves_nothing() -> None:
+    model = network().to(torch.float64)
+    method = buffered_method()
+    method.bind(model)
+    assert all(p.dtype == torch.float64 for p in model.parameters())
+    assert method.process.schedule.get_buffer("table").dtype == torch.float32
+
+
+def test_moving_the_model_leaves_the_method_moving_the_bound_object_moves_both() -> (
+    None
+):
+    model = network()
+    method = buffered_method()
+    bound = method.bind(model)
+
+    def table() -> torch.Tensor:
+        return method.process.schedule.get_buffer("table")
+
+    model.to("meta")
+    assert bound.device.type == "meta"
+    assert table().device.type == "cpu"
+    bound.to("meta")
+    assert table().device.type == "meta"
+    assert all(p.device.type == "meta" for p in model.parameters())
+
+
+def test_a_compiled_model_is_not_unwrapped() -> None:
+    # torch.compile's wrapper is not among the wrappers bind removes: its
+    # declarations are read from the wrapper's class.
+    model = network()
+    compiled = torch.compile(model)
+    assert unwrapped(compiled) is compiled
+    assert unwrapped(compiled) is not model
