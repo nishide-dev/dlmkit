@@ -72,34 +72,34 @@ does not compute them).
 
 Attention. The backbone's attention is a function registered with
 transformers (``ATTENTION_IMPLEMENTATION``), the one implementation the
-network takes: it repeats each key and value head (``repeat_interleave``)
-to the number of query heads and calls
-``torch.nn.functional.scaled_dot_product_attention`` with ``scale =
-head_dim^-0.5``, the mask given, and no causal flag. On CUDA, when a mask
-is given and cuDNN's SDPA is enabled, the call is limited to the
-memory-efficient kernel (when enabled) and the math kernel (when enabled,
-or when no other is): the publisher's rule, in the environment where its
-override variable is not set. Masks: a call with a cache always passes a
-boolean mask ``[B, 1, q, p + q]`` (every key allowed when the call gives no
-mask), as the publisher's calls with its cache do; a call without a cache
-passes none when every key is allowed to every query, and the boolean mask
+network takes. SDPA is called without grouped heads: each query head gets
+its own copy of its group's key and value head (transformers' ``repeat_kv``),
+with ``scale = head_dim^-0.5``, the mask given, and no causal flag. On CUDA
+a masked call keeps away from cuDNN's SDPA kernel while that kernel is
+enabled: it may use the memory-efficient and the math kernels that torch
+has enabled, and the math kernel when neither is. That is what the
+publisher's network does when its override variable is not set; DLMKit does
+not read the variable. Masks: a call with a cache always passes a boolean
+mask ``[B, 1, q, p + q]`` (every key allowed when the call gives no mask),
+as the publisher's calls with its cache do; a call without a cache passes
+none when every key is allowed to every query, and the boolean mask
 otherwise. A padding mask ``[B, L]`` becomes the boolean mask of the valid
 keys for every query.
 
 Positions. The rotary embedding is transformers' YaRN with the scaling
-factor ``max_position_embeddings / 16384`` (the configuration), and the
-query scaling of Ministral 3 depends on the query's own position. Positions
-must lie in ``0 .. max_position_embeddings - 1`` (``ValueError``
-otherwise); below 16384, the query scaling is exactly 1.
-
-The cache of a clean prefix: outside the attention each position is
-computed from its own state, time, token (at time 0), log-SNR and
-self-conditioning input (at a positive time) and position, with rotary
-frequencies that do not depend on the call, so the network declares
-``"prefix_cache"``. Every position given with a cache is appended to it
-(the composed model's ``predict`` cuts back what it does not commit).
+factor ``max_position_embeddings / original_max_position_embeddings``
+(16384 in the published networks), and Ministral 3 scales each query by
+``1 + beta log(1 + floor(position / original_max_position_embeddings))``
+of its position id, where the publisher's network takes the query's slot
+in its cache. The two agree, at 1, while both stay below the original
+context, so the configuration refuses a ``max_position_embeddings`` above
+``original_max_position_embeddings``, and a call is refused (``ValueError``)
+when a position id lies outside ``0 .. max_position_embeddings - 1`` or the
+cache and the call together hold more than ``max_position_embeddings``
+positions.
 """
 
+import contextlib
 import math
 from typing import Any
 
@@ -112,6 +112,7 @@ from transformers.masking_utils import AttentionMaskInterface, sdpa_mask
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3Model,
     Ministral3PreTrainedModel,
+    repeat_kv,
 )
 
 from dlmkit._time_shapes import classify_time
@@ -142,6 +143,29 @@ GAMMA_FREQUENCY_RANGE = 5.0
 EMBEDDING_NORM_EPS = 1e-8
 
 
+def _kernels_for_masked_cuda_call() -> list[Any] | None:
+    """The SDPA kernels a CUDA call with a mask may use, or None to leave
+    torch's choice alone.
+
+    The published network keeps cuDNN's SDPA kernel out of its masked CUDA
+    calls (its comment gives the cost of cuDNN's plans for changing shapes
+    and the parity of its few-step runs), so the same calls here may use
+    only the memory-efficient kernel and the math kernel, each when torch
+    has it enabled; the math kernel stays the last resort when neither is
+    enabled. When cuDNN's kernel is disabled anyway, nothing is
+    restricted."""
+    if not torch.backends.cuda.cudnn_sdp_enabled():
+        return None
+    from torch.nn.attention import SDPBackend
+
+    enabled = {
+        SDPBackend.EFFICIENT_ATTENTION: torch.backends.cuda.mem_efficient_sdp_enabled(),
+        SDPBackend.MATH: torch.backends.cuda.math_sdp_enabled(),
+    }
+    allowed = [kernel for kernel, on in enabled.items() if on]
+    return allowed or [SDPBackend.MATH]
+
+
 def _attention(
     module: nn.Module,
     query: Tensor,
@@ -152,40 +176,39 @@ def _attention(
     dropout: float = 0.0,
     **kwargs: Any,
 ) -> tuple[Tensor, None]:
-    """The network's attention (see the module's docstring): the key and
-    value heads repeated to the query heads, then SDPA with the mask given;
-    the output ``[B, q, heads, d]``, contiguous, as transformers' attention
-    functions return it."""
+    """The network's attention (see the module's docstring): every query head
+    reads a full copy of its group's key and value head (transformers'
+    ``repeat_kv``, so SDPA is called without grouped heads), and SDPA runs
+    with the mask as given and the scale ``scaling``; the output
+    ``[B, q, heads, d]``, contiguous, as transformers' attention functions
+    return it."""
     del module, kwargs
     if dropout:
         raise ValueError(
             "the Nemotron-Labs-Sigma attention has no dropout (the published "
             "network is for inference)"
         )
-    groups = query.shape[1] // key.shape[1]
-    key = key.repeat_interleave(groups, dim=1)
-    value = value.repeat_interleave(groups, dim=1)
-    if (
-        query.is_cuda
-        and attention_mask is not None
-        and torch.backends.cuda.cudnn_sdp_enabled()
-    ):
-        from torch.nn.attention import SDPBackend, sdpa_kernel
-
-        backends = []
-        if torch.backends.cuda.mem_efficient_sdp_enabled():
-            backends.append(SDPBackend.EFFICIENT_ATTENTION)
-        if torch.backends.cuda.math_sdp_enabled() or not backends:
-            backends.append(SDPBackend.MATH)
-        with sdpa_kernel(backends):
-            out = F.scaled_dot_product_attention(
-                query, key, value, attn_mask=attention_mask, scale=scaling
-            )
+    copies = query.shape[1] // key.shape[1]
+    kernels = (
+        _kernels_for_masked_cuda_call()
+        if query.is_cuda and attention_mask is not None
+        else None
+    )
+    if kernels is None:
+        restriction = contextlib.nullcontext()
     else:
-        out = F.scaled_dot_product_attention(
-            query, key, value, attn_mask=attention_mask, scale=scaling
+        from torch.nn.attention import sdpa_kernel
+
+        restriction = sdpa_kernel(kernels)
+    with restriction:
+        attended = F.scaled_dot_product_attention(
+            query,
+            repeat_kv(key, copies),
+            repeat_kv(value, copies),
+            attn_mask=attention_mask,
+            scale=scaling,
         )
-    return out.transpose(1, 2).contiguous(), None
+    return attended.transpose(1, 2).contiguous(), None
 
 
 AttentionInterface.register(ATTENTION_IMPLEMENTATION, _attention)
@@ -240,6 +263,12 @@ class _GammaBounds(nn.Module):
             device=self.endpoint_values.device,
         )
         init.copy_(self.endpoint_values, values)
+
+
+def _variances(gamma: Tensor) -> tuple[Tensor, Tensor]:
+    """The signal and noise variances ``(sigmoid(-gamma), sigmoid(gamma))``
+    of a noise level, in its dtype."""
+    return torch.sigmoid(-gamma), torch.sigmoid(gamma)
 
 
 def _per_position(name: str, value: Tensor, batch: int, length: int) -> Tensor:
@@ -467,12 +496,16 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         if positions is None:
             positions = torch.arange(past, past + length, device=state.device)
             positions = positions[None].expand(batch, length)
-        if bool(
-            ((positions < 0) | (positions >= config.max_position_embeddings)).any()
-        ):
+        context = config.max_position_embeddings
+        if bool(((positions < 0) | (positions >= context)).any()):
             raise ValueError(
-                f"{name} encodes positions 0 .. {config.max_position_embeddings - 1} "
-                "(max_position_embeddings)"
+                f"{name} encodes positions 0 .. {context - 1} (max_position_embeddings)"
+            )
+        if past + length > context:
+            raise ValueError(
+                f"{name} holds at most {context} positions in a cache and a call "
+                f"together (max_position_embeddings); got {past} cached and "
+                f"{length} given"
             )
 
         dtype = input_dtype(self.lm_head)
@@ -608,11 +641,13 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         """The backbone's input at the noisy positions, float32 (see the
         module's docstring); ``z`` and ``gamma`` are 0 at the clean ones."""
         width = self.embedding_dim
-        alpha_sq = torch.sigmoid(-gamma)
-        sigma_sq = torch.sigmoid(gamma)
-        scale = (alpha_sq / width + sigma_sq).sqrt()
-        x = (z / scale.unsqueeze(-1)).float()
-        h = F.linear(x, self.replaid_input_linear.weight.float())
+        signal, noise = _variances(gamma)
+        # A unit-norm row spreads its signal over the E entries, so an entry of
+        # the state has variance about signal / E + noise; dividing by its
+        # standard deviation gives the projection inputs of unit scale.
+        spread = (signal / width + noise).sqrt()
+        unit = (z / spread.unsqueeze(-1)).float()
+        h = F.linear(unit, self.replaid_input_linear.weight.float())
         if self_condition is not None and estimate is not None and bool(estimate.any()):
             chosen = torch.where(estimate[..., None], self_condition, 0.0)
             added = F.linear(
@@ -628,10 +663,9 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
     def _prior(self, z: Tensor, gamma: Tensor) -> Tensor:
         """The output prior ``((alpha / sigma^2) z) E_n^T``, ``[B, L, V]``
         float32."""
-        alpha = torch.sigmoid(-gamma).sqrt()
-        sigma_sq = torch.sigmoid(gamma)
-        scaled = (alpha / sigma_sq).unsqueeze(-1).float() * z.float()
-        return scaled @ self.normalized_embedding_matrix().t()
+        signal, noise = _variances(gamma)
+        weight = (signal.sqrt() / noise).unsqueeze(-1).float()
+        return (weight * z.float()) @ self.normalized_embedding_matrix().t()
 
     def _mask(
         self,
