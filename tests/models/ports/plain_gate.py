@@ -4,64 +4,89 @@ mapping), compared through ``llada_method`` and ``llada_sampler`` with the
 registered references ``tests/models/ports/references/llada-8b-instruct.*``.
 
 Not run by the test suite (``test_plain_gate.py`` proves it on the CPU with
-a tiny checkpoint). It runs in this repository's environment, from the
-repository root, on one visible GPU or on the CPU::
+a tiny checkpoint). It runs from the repository root, in an environment
+already provisioned with ``uv sync --locked --all-extras``, with uv offline
+(``--offline``: uv neither resolves nor downloads) and the Hub's library
+offline, on one visible GPU or on the CPU::
 
-    CUDA_VISIBLE_DEVICES=<one GPU> HF_HUB_OFFLINE=1 uv run --locked \\
+    CUDA_VISIBLE_DEVICES=<one GPU> HF_HUB_OFFLINE=1 uv run --offline --locked \\
         --all-extras python tests/models/ports/plain_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
         --device cuda --dtype bfloat16 --output outputs/plain-gate/gpu.json
 
-    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 uv run --locked --all-extras \\
-        python tests/models/ports/plain_gate.py \\
+    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 uv run --offline --locked \\
+        --all-extras python tests/models/ports/plain_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
         --device cpu --dtype float32 --output outputs/plain-gate/cpu.json
 
 ``--model`` is a repository id, read from the local Hub cache, or a
-directory that is (or links to) the revision's snapshot in a Hub cache. The
-run is offline: ``HF_HUB_OFFLINE`` is set to ``1`` when it is unset, any
-other value is refused, and every ``from_pretrained`` is given
-``local_files_only=True`` and ``trust_remote_code=False``. It selects no
-device: ``--device cuda`` is the one visible CUDA device (more than one is
-refused) and ``CUDA_VISIBLE_DEVICES`` is never changed.
+directory that is (or links to) the revision's snapshot in a Hub cache.
+``HF_HUB_OFFLINE`` is set to ``1`` when it is unset and any other value is
+refused; every ``from_pretrained`` (both entrances, models and tokenizers)
+is given ``local_files_only=True`` and ``trust_remote_code=False``. It
+selects no device: ``--device cuda`` is the one visible CUDA device (more
+than one is refused) and ``CUDA_VISIBLE_DEVICES`` is never changed.
+
+Files. The command refuses to start when the output or its partial file
+(``<output>.partial``) exists, unless ``--overwrite`` is given, which removes
+both before the run, so that no earlier result is left looking current. It
+creates the output's parent directory, writes the result to the partial
+file and renames it to the output. An interrupted run (``KeyboardInterrupt``)
+removes the partial file, writes no result and exits with 130; a crash
+writes no result; a hard kill (``SIGKILL``, a lost machine) writes no result
+and may leave the partial file, which the next run refuses until it is
+removed or ``--overwrite`` is given.
 
 The mode follows the device: on a GPU the cases of ``*.gpu.json`` (seven),
 the tokenizer and the eight runs of ``*.generation.json`` in the loop and
 the step forms; on the CPU the cases of ``*.cpu.json`` (three) with one
 intra-op thread, and the tokenizer. In order:
 
-1. the identity (``weights_identity.verify_snapshot``): the directory is the
-   snapshot of the references' repository at their revision, every file of
-   it is its content-addressed blob; else every comparison is not run;
-2. the conditions: the dtype is the references'; torch is the lock's and the
+1. the references: the exact, ordered lists of cases and runs of the
+   existing tests, no duplicate key, no extra entry; else nothing runs;
+2. the revision asked for is the references' and the known checkpoint's;
+3. the cache's integrity (``weights_identity.check_cache_integrity``): the
+   directory is laid out as the revision's snapshot and every file is the
+   blob it links to; the SHA-256 of every file is recorded. This is not the
+   checkpoint's identity (an internally consistent snapshot of other files
+   passes): that the pinned checkpoint was tested is established by the
+   composed entrance reproducing the registered references, which were
+   recorded from it (``pinned_checkpoint`` in the result);
+4. the conditions: the dtype is the references'; torch is the lock's and the
    references'; transformers is the lock's; the numerical settings the
    references record (the GPU's name, TF32, the reduced-precision bfloat16
    reduction, deterministic algorithms; on the CPU the threads and the CPU
-   capability) are the same; else every comparison is not run;
-3. the composed entrance, today's port (``DiffusionLanguageModel.
+   capability) have the same type and value;
+5. the composed entrance, today's port (``DiffusionLanguageModel.
    from_pretrained`` with the preset), then the plain entrance
    (``register_plain_models()`` and ``AutoModel.from_pretrained``), each
    loaded, checked for the attention backends inside its attention call
-   (the references' ``*_sdp`` flags; else its comparisons are not run),
-   compared, and freed;
-4. the comparisons, with the criteria of ``test_published_ports.py`` and
+   (the references' ``*_sdp`` flags), compared, and freed before the next;
+6. the comparisons, with the criteria of ``test_published_ports.py`` and
    ``test_published_generation.py``: the logits' shape, dtype and SHA-256
    equal to the reference's; the chat template's ids equal; the generated
    tokens equal, with ``num_masked`` the count of masks; and, as the
    references hold no loss and no prediction of the method, the plain
-   entrance's prediction (``predict``) and loss (``llada_method().loss``)
-   bitwise equal to the composed entrance's on each case; the plain
-   entrance's loading info empty and its tensor names the checkpoint's.
+   entrance's prediction and loss bitwise equal to the composed entrance's
+   in the same process, each call made twice in each entrance; the plain
+   entrance's loading info present and empty and its tensor names the
+   checkpoint's.
 
-A plain comparison whose composed counterpart does not pass is
-inconclusive. The verdict is ``fail`` if any comparison fails, else
-``inconclusive``, else ``not_run``, else ``pass``; the exit status is 0 only
-for ``pass``. The result file (JSON) holds every comparison with its
-criterion and verdict, the identity, the conditions, the loading info, the
-commit and the environment as the references record it, and no path, host,
-device index or time.
+Verdicts. ``pass`` and ``fail`` judge a comparison that ran. A plain
+comparison against the references whose composed counterpart did not pass
+is ``inconclusive``, and so is a prediction or loss that differs between the
+entrances when an entrance's repeat of the same call differs from its first
+result. A comparison that did not run is ``not_run`` with a structured
+reason (``details.reason``): ``reference_invalid``, ``revision``,
+``cache_integrity``, ``conditions``, ``attention_conditions``,
+``execution_error`` (an entrance raised, out of memory included: the
+exception's type and a fixed description are recorded, never its message)
+or ``not_reached``. The verdict of the run is ``fail`` if a plain comparison
+fails, else ``inconclusive``, else ``not_run``, else ``pass``; the exit
+status is 0 only for ``pass`` and 1 otherwise. The result file holds no
+path, host, device index or time.
 """
 
 import os
@@ -78,6 +103,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import traceback
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -119,7 +145,7 @@ from tests.models.ports.test_published_ports import (  # noqa: E402
 )
 from tests.support.published import checkpoints, from_directory  # noqa: E402
 
-SCHEMA = 1
+SCHEMA = 2
 NAME = "llada-8b-instruct"
 REFERENCES = Path(__file__).parent / "references"
 ENTRANCES = ("composed", "plain")
@@ -130,6 +156,7 @@ PREDICTION_FIELDS = ("log_probs", "x0", "log_score", "logits")
 # time and as a left-padded batch (the logits cases hold mask tokens, which
 # the loss refuses at valid positions).
 LOSS_CASES = ("chat_0", "chat_1", "chat_padded")
+REFERENCE_KINDS = ("logits", "tokenizer", "generation")
 SDP_FLAGS = ("flash_sdp", "mem_efficient_sdp", "math_sdp", "cudnn_sdp")
 # The numerical settings each mode compares with the references (those of
 # them a reference records); the attention backends are read inside the
@@ -145,12 +172,34 @@ GPU_CONDITIONS = (
 CPU_CONDITIONS = ("threads", "cpu_capability", "deterministic_algorithms", *SDP_FLAGS)
 DTYPES = {"bfloat16": torch.bfloat16, "float32": torch.float32}
 VERDICTS = ("fail", "inconclusive", "not_run")
+INTERRUPTED = 130
 
+ERROR_DESCRIPTIONS = {
+    "out_of_memory": "the device ran out of memory",
+    "exception": "an exception was raised; its message is not recorded",
+}
+PINNED_CHECKPOINT = (
+    "The cache check establishes only that each file is the blob it links to "
+    "under the snapshot of the revision: it does not bind the files to the "
+    "revision. The pinned checkpoint is established as the one tested only "
+    "when the composed entrance (today's port) reproduces every registered "
+    "reference comparison of this run (logits, tokenizer and, on the GPU, "
+    "generation), since those references were recorded from the publisher's "
+    "code on the pinned revision."
+)
+RELATION = (
+    "bitwise (shape, dtype and SHA-256 equal), in the same process, between "
+    "the plain and the composed entrance, with deterministic algorithms as "
+    "the run has them (recorded in the details); each call is made twice in "
+    "each entrance, and a difference between the entrances is inconclusive, "
+    "not a failure, when an entrance's repeat differs from its first result"
+)
 CRITERIA = {
     "loading": (
         "AutoModel.from_pretrained (local files, no remote code) returns "
         "LLaDAModelLM with missing_keys, unexpected_keys, mismatched_keys and "
-        "error_msgs all empty, and its tensor names are the checkpoint's"
+        "error_msgs all present and empty, its tensor names are the "
+        "checkpoint's and its tensors are in the requested dtype"
     ),
     "logits": (
         "the logits of the network call have the reference's shape and dtype "
@@ -167,15 +216,14 @@ CRITERIA = {
         "num_masked equals the count of mask tokens in the generated part"
     ),
     "prediction": (
-        "every field of predict(state) has the composed entrance's shape, "
-        "dtype and SHA-256 (bitwise), on the case's tokens and padding at "
-        "t = 0.5"
+        "every field of predict(state), on the case's tokens and padding at "
+        "t = 0.5, compared " + RELATION
     ),
     "loss": (
-        "the loss and every metric of llada_method().loss have the composed "
-        "entrance's shape, dtype and SHA-256 (bitwise), on the reference's "
-        "chat prompts (each alone, and both left-padded with the "
-        "checkpoint's pad token) with a generator seeded with the case's index"
+        "the loss and every metric of llada_method().loss (the composed "
+        "model's training forward), on the reference's chat prompts (each "
+        "alone, and both left-padded with the checkpoint's pad token) with a "
+        "generator seeded with the case's index, compared " + RELATION
     ),
 }
 
@@ -189,15 +237,18 @@ def mode_of(device: str) -> str:
     return "gpu" if torch.device(device).type == "cuda" else "cpu"
 
 
+def cases_of(mode: str) -> tuple[str, ...]:
+    return GPU_CASES if mode == "gpu" else CPU_CASES
+
+
 def planned_comparisons(mode: str) -> list[Key]:
     """Every comparison of ``mode``, as ``(entrance, kind, case, form)``, in
     the order of the result file."""
-    cases = GPU_CASES if mode == "gpu" else CPU_CASES
     planned: list[Key] = []
     for entrance in ENTRANCES:
         if entrance == "plain":
             planned.append(("plain", "loading", "checkpoint", None))
-        planned += [(entrance, "logits", case, None) for case in cases]
+        planned += [(entrance, "logits", case, None) for case in cases_of(mode)]
         planned.append((entrance, "tokenizer", "chat", None))
         if mode == "gpu":
             planned += [
@@ -205,9 +256,13 @@ def planned_comparisons(mode: str) -> list[Key]:
                 for run in LLADA_RUNS
                 for form in FORMS
             ]
-    planned += [("plain", "prediction", case, None) for case in cases]
+    planned += [("plain", "prediction", case, None) for case in cases_of(mode)]
     planned += [("plain", "loss", case, None) for case in LOSS_CASES]
     return planned
+
+
+def _key(item: dict[str, Any]) -> Key:
+    return (item["entrance"], item["kind"], item["case"], item["form"])
 
 
 def _item(key: Key, verdict: str, **details: Any) -> dict[str, Any]:
@@ -231,6 +286,147 @@ def overall(items: Sequence[dict[str, Any]]) -> str:
         if verdict in verdicts:
             return verdict
     return "pass" if verdicts == {"pass"} else "not_run"
+
+
+def execution_error(entrance: str, error: BaseException) -> dict[str, str]:
+    """A diagnostic of ``error`` without its message (which can hold paths,
+    device numbers or other processes' memory): the entrance, the type's
+    qualified name and a fixed description."""
+    kind = type(error)
+    description = ERROR_DESCRIPTIONS[
+        "out_of_memory" if isinstance(error, torch.OutOfMemoryError) else "exception"
+    ]
+    return {
+        "entrance": entrance,
+        "type": f"{kind.__module__}.{kind.__qualname__}",
+        "description": description,
+    }
+
+
+# --- the references -----------------------------------------------------------------
+
+
+class DuplicateKeyError(ValueError):
+    def __init__(self, keys: list[str]) -> None:
+        super().__init__(", ".join(keys))
+        self.keys = keys
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    names = [name for name, _ in pairs]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise DuplicateKeyError(duplicates)
+    return dict(pairs)
+
+
+def read_reference(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    """A reference file, refused (with the errors) when an object repeats a
+    key, which a plain JSON reading would merge silently."""
+    try:
+        return json.loads(path.read_text(), object_pairs_hook=_unique), []
+    except DuplicateKeyError as error:
+        return None, [f"{path.name}: duplicate keys {error.keys}"]
+    except (OSError, ValueError):
+        return None, [f"{path.name}: cannot be read as JSON"]
+
+
+def _require(errors: list[str], condition: bool, message: str) -> None:
+    if not condition:
+        errors.append(message)
+
+
+def validate_references(references: dict[str, dict[str, Any]], mode: str) -> list[str]:
+    """The ways the references differ from what the existing tests require:
+    exactly the recorded cases and runs, in their order, each with its
+    fields; the chat of two prompts at least."""
+    errors: list[str] = []
+    logits = references[mode]
+    cases = list(cases_of(mode))
+    for kind, reference in references.items():
+        for field in ("repository", "revision", "dtype"):
+            _require(
+                errors,
+                isinstance(reference.get(field), str),
+                f"the {kind} reference has no {field}",
+            )
+        _require(
+            errors,
+            isinstance(reference.get("environment"), dict),
+            f"the {kind} reference has no environment",
+        )
+    inputs, summaries = logits.get("inputs"), logits.get("logits")
+    if not isinstance(inputs, dict):
+        errors.append("the reference has no inputs")
+    else:
+        _require(
+            errors,
+            list(inputs) == cases,
+            f"the inputs' cases {list(inputs)} are not {cases}",
+        )
+        for case, value in inputs.items():
+            _require(
+                errors,
+                isinstance(value, dict)
+                and isinstance(value.get("input_ids"), list)
+                and "attention_mask" in value,
+                f"the inputs of {case} are incomplete",
+            )
+    if not isinstance(summaries, dict):
+        errors.append("the reference has no logits")
+    else:
+        _require(
+            errors,
+            list(summaries) == cases,
+            f"the logits' cases {list(summaries)} are not {cases}",
+        )
+        for case, value in summaries.items():
+            _require(
+                errors,
+                isinstance(value, dict)
+                and all(
+                    field in value
+                    for field in ("shape", "dtype", "sha256", "argmax", "samples")
+                ),
+                f"the logits of {case} are incomplete",
+            )
+    chat = logits.get("chat")
+    _require(
+        errors,
+        isinstance(chat, dict)
+        and isinstance(chat.get("messages"), list)
+        and isinstance(chat.get("input_ids"), list)
+        and len(chat["messages"]) == len(chat["input_ids"]) >= 2,
+        "the chat does not hold two prompts or more with their ids",
+    )
+    if "generation" in references:
+        runs = references["generation"].get("runs")
+        if not isinstance(runs, list):
+            errors.append("the generation has no runs")
+        else:
+            names = [run.get("name") if isinstance(run, dict) else None for run in runs]
+            _require(
+                errors,
+                names == list(LLADA_RUNS),
+                f"the runs {names} are not {list(LLADA_RUNS)}",
+            )
+            for run in runs:
+                _require(
+                    errors,
+                    isinstance(run, dict)
+                    and isinstance(run.get("options"), dict)
+                    and all(
+                        field in run
+                        for field in (
+                            "seed",
+                            "input_ids",
+                            "attention_mask",
+                            "output_ids",
+                        )
+                    ),
+                    "a generation run is incomplete",
+                )
+    return errors
 
 
 # --- the environment ---------------------------------------------------------------
@@ -259,6 +455,11 @@ def _version(name: str) -> str:
     return importlib.metadata.version(name).split("+")[0]
 
 
+def _same(a: Any, b: Any) -> bool:
+    """Equal in type and value (``0`` is not ``False``)."""
+    return type(a) is type(b) and a == b
+
+
 def check_conditions(
     references: Sequence[dict[str, Any]],
     here: dict[str, Any],
@@ -272,11 +473,11 @@ def check_conditions(
     differences: dict[str, dict[str, Any]] = {}
     name = str(dtype).removeprefix("torch.")
     locked = locked_versions()
+    torch_version = _version("torch")
     for reference in references:
         if reference.get("dtype") != name:
             differences["dtype"] = {"expected": reference.get("dtype"), "found": name}
         recorded = reference.get("environment", {})
-        torch_version = _version("torch")
         if {torch_version} != {locked.get("torch"), recorded.get("torch")}:
             differences["torch"] = {
                 "expected": {
@@ -288,7 +489,7 @@ def check_conditions(
         for field in conditions:
             if field in SDP_FLAGS or field not in recorded:
                 continue
-            if here.get(field) != recorded[field]:
+            if not _same(here.get(field), recorded[field]):
                 differences[field] = {
                     "expected": recorded[field],
                     "found": here.get(field),
@@ -311,7 +512,8 @@ def check_conditions(
 
 @contextmanager
 def _attention_flags(seen: list[dict[str, bool]]) -> Generator[None]:
-    """Record the attention backends' flags at each attention call."""
+    """Record the attention backends' flags at each attention call; the
+    attention function is restored on leaving, also when the call raised."""
     original = F.scaled_dot_product_attention
 
     def recording(*args: Any, **kwargs: Any) -> Tensor:
@@ -352,8 +554,9 @@ def check_attention_flags(
             if field not in conditions:
                 continue
             found = sorted({flags[field] for flags in seen})
-            if field not in recorded or found != [recorded[field]]:
-                differences[field] = {"expected": recorded.get(field), "found": found}
+            expected = recorded.get(field)
+            if not (len(found) == 1 and _same(found[0], expected)):
+                differences[field] = {"expected": expected, "found": found}
     return differences
 
 
@@ -388,22 +591,15 @@ def compare_logits(
     reference: dict[str, Any],
     cases: Sequence[str],
     device: str,
-) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]],
+) -> None:
     """Each case's logits against the reference, as ``_compare`` of
-    ``test_published_ports.py`` judges them; the argmax agreement and the
-    largest difference at the sampled coordinates are recorded when they
-    differ."""
-    items = []
+    ``test_published_ports.py`` judges them, added to ``items`` one by one;
+    the argmax agreement and the largest difference at the sampled
+    coordinates are recorded when they differ."""
     for case in cases:
-        key: Key = (entrance, "logits", case, None)
-        inputs = reference.get("inputs", {}).get(case)
-        expected = reference.get("logits", {}).get(case)
-        if inputs is None or expected is None:
-            items.append(
-                _item(key, "fail", error="the reference does not record the case")
-            )
-            continue
-        ids, mask = _tensors(inputs, device)
+        expected = reference["logits"][case]
+        ids, mask = _tensors(reference["inputs"][case], device)
         with torch.no_grad():
             logits = forward(ids, mask)
         shape = list(logits.shape)
@@ -428,9 +624,14 @@ def compare_logits(
                 abs(float(logits[b, position, token]) - value)
                 for b, position, token, value in expected["samples"]
             )
-        items.append(_item(key, "pass" if passed else "fail", **details))
         del logits
-    return items
+        items.append(
+            _item(
+                (entrance, "logits", case, None),
+                "pass" if passed else "fail",
+                **details,
+            )
+        )
 
 
 def compare_tokenizer(
@@ -438,24 +639,19 @@ def compare_tokenizer(
 ) -> dict[str, Any]:
     """The chat ids, as the tokenizer test of ``test_published_ports.py``
     computes them."""
-    key: Key = (entrance, "tokenizer", "chat", None)
-    chat = reference.get("chat")
-    if not chat:
-        return _item(key, "fail", error="the reference does not record the chat")
+    chat = reference["chat"]
     found = []
     for messages in chat["messages"]:
         text = tokenizer.apply_chat_template(
             messages, add_generation_prompt=True, tokenize=False
         )
         found.append(tokenizer(text, add_special_tokens=False)["input_ids"])
-    passed = len(found) == len(chat["input_ids"]) and all(
-        a == b for a, b in zip(found, chat["input_ids"], strict=False)
-    )
+    equal = [a == b for a, b in zip(found, chat["input_ids"], strict=True)]
     return _item(
-        key,
-        "pass" if passed else "fail",
+        (entrance, "tokenizer", "chat", None),
+        "pass" if all(equal) else "fail",
         tokenizer_class=type(tokenizer).__name__,
-        equal=[a == b for a, b in zip(found, chat["input_ids"], strict=False)],
+        equal=equal,
     )
 
 
@@ -474,20 +670,12 @@ def compare_generation(
     mask_token_id: int,
     reference: dict[str, Any],
     device: str,
-) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]],
+) -> None:
     """Each recorded run in both forms, as ``test_published_generation.py``
-    runs and judges it."""
-    runs = {run["name"]: run for run in reference.get("runs", [])}
-    items = []
-    for name in LLADA_RUNS:
+    runs and judges it, added to ``items`` one by one."""
+    for run in reference["runs"]:
         for form in FORMS:
-            key: Key = (entrance, "generation", name, form)
-            run = runs.get(name)
-            if run is None:
-                items.append(
-                    _item(key, "fail", error="the reference does not record the run")
-                )
-                continue
             sampler, gen_length = sampler_of(run["options"])
             prompt = torch.tensor(run["input_ids"], device=device)
             mask = torch.tensor(run["attention_mask"], device=device)
@@ -508,19 +696,21 @@ def compare_generation(
             counted = out.num_masked is not None and torch.equal(
                 out.num_masked.cpu(), masks
             )
+            expected = torch.tensor(run["output_ids"])
             equal = tokens.tolist() == run["output_ids"]
             details: dict[str, Any] = {
                 "num_masked_counted": counted,
                 "tokens_equal": equal,
             }
-            if not equal and list(tokens.shape) == list(
-                torch.tensor(run["output_ids"]).shape
-            ):
-                details["agreement"] = (
-                    (tokens == torch.tensor(run["output_ids"])).float().mean().item()
+            if not equal and tokens.shape == expected.shape:
+                details["agreement"] = (tokens == expected).float().mean().item()
+            items.append(
+                _item(
+                    (entrance, "generation", run["name"], form),
+                    "pass" if equal and counted else "fail",
+                    **details,
                 )
-            items.append(_item(key, "pass" if equal and counted else "fail", **details))
-    return items
+            )
 
 
 def _summary(tensor: Tensor | None) -> dict[str, Any] | None:
@@ -534,49 +724,57 @@ def _summary(tensor: Tensor | None) -> dict[str, Any] | None:
     }
 
 
+def _twice(compute: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """The summary of a call and whether a repeat of it gave the same."""
+    first = compute()
+    return {"summary": first, "repeat_equal": compute() == first}
+
+
 def prediction_summaries(
     predict: Callable[[DiffusionState], Any],
     reference: dict[str, Any],
     cases: Sequence[str],
     device: str,
-) -> dict[str, dict[str, Any]]:
-    """Each case's prediction fields, summarised by shape, dtype and
-    SHA-256."""
-    summaries = {}
+    into: dict[str, dict[str, Any]],
+) -> None:
+    """Each case's prediction fields, summarised by shape, dtype and SHA-256,
+    computed twice; added to ``into`` case by case."""
     for case in cases:
-        inputs = reference.get("inputs", {}).get(case)
-        if inputs is None:
-            continue
-        ids, mask = _tensors(inputs, device)
+        ids, mask = _tensors(reference["inputs"][case], device)
         state = DiffusionState(
             x=ids,
             t=torch.full((ids.shape[0],), 0.5, device=device),
             attention_mask=None if mask is None else mask.bool(),
         )
-        with torch.no_grad():
-            prediction = predict(state)
-        summaries[case] = {
-            field: _summary(getattr(prediction, field)) for field in PREDICTION_FIELDS
-        }
-        del prediction
-    return summaries
+
+        def compute(state: DiffusionState = state) -> dict[str, Any]:
+            with torch.no_grad():
+                prediction = predict(state)
+            return {
+                field: _summary(getattr(prediction, field))
+                for field in PREDICTION_FIELDS
+            }
+
+        into[case] = _twice(compute)
 
 
 def loss_batches(
     reference: dict[str, Any], pad_token_id: int, device: str
 ) -> dict[str, dict[str, Tensor]]:
-    """The batches of :data:`LOSS_CASES`, from the reference's chat ids."""
-    prompts = reference.get("chat", {}).get("input_ids", [])
-    if len(prompts) < 2:
-        return {}
-    longest = max(len(ids) for ids in prompts[:2])
-    rows = [[pad_token_id] * (longest - len(ids)) + ids for ids in prompts[:2]]
-    masks = [[0] * (longest - len(ids)) + [1] * len(ids) for ids in prompts[:2]]
+    """The batches of :data:`LOSS_CASES`, from the reference's first two
+    chat prompts."""
+    prompts = reference["chat"]["input_ids"][:2]
+    longest = max(len(ids) for ids in prompts)
     batches = {
         f"chat_{index}": {"input_ids": [ids], "attention_mask": [[1] * len(ids)]}
-        for index, ids in enumerate(prompts[:2])
+        for index, ids in enumerate(prompts)
     }
-    batches["chat_padded"] = {"input_ids": rows, "attention_mask": masks}
+    batches["chat_padded"] = {
+        "input_ids": [[pad_token_id] * (longest - len(ids)) + ids for ids in prompts],
+        "attention_mask": [
+            [0] * (longest - len(ids)) + [1] * len(ids) for ids in prompts
+        ],
+    }
     return {
         case: {key: torch.tensor(value, device=device) for key, value in batch.items()}
         for case, batch in batches.items()
@@ -587,47 +785,27 @@ def loss_summaries(
     loss: Callable[[dict[str, Tensor], torch.Generator], Any],
     batches: dict[str, dict[str, Tensor]],
     device: str,
-) -> dict[str, dict[str, Any]]:
+    into: dict[str, dict[str, Any]],
+) -> None:
     """Each case's loss and metrics with a generator seeded with the case's
     index in :data:`LOSS_CASES`, summarised by shape, dtype and SHA-256 (and
-    the loss's value)."""
-    summaries = {}
+    the loss's value, not compared), computed twice; added to ``into`` case
+    by case."""
     for index, case in enumerate(LOSS_CASES):
-        if case not in batches:
-            continue
-        generator = torch.Generator(device=device).manual_seed(index)
-        with torch.no_grad():
-            out = loss(batches[case], generator)
-        summaries[case] = {
-            "loss": _summary(out.loss),
-            "value": float(out.loss),
-            "metrics": {
-                name: _summary(value) for name, value in sorted(out.metrics.items())
-            },
-        }
-    return summaries
 
+        def compute(case: str = case, index: int = index) -> dict[str, Any]:
+            generator = torch.Generator(device=device).manual_seed(index)
+            with torch.no_grad():
+                out = loss(batches[case], generator)
+            return {
+                "loss": _summary(out.loss),
+                "metrics": {
+                    name: _summary(value) for name, value in sorted(out.metrics.items())
+                },
+                "value": float(out.loss),
+            }
 
-def compare_relation(
-    kind: str,
-    plain: dict[str, dict[str, Any]],
-    composed: dict[str, dict[str, Any]] | None,
-    cases: Sequence[str],
-) -> list[dict[str, Any]]:
-    items = []
-    for case in cases:
-        key: Key = ("plain", kind, case, None)
-        if composed is None or case not in composed or case not in plain:
-            items.append(
-                _item(key, "not_run", reason="an entrance did not compute the case")
-            )
-            continue
-        # The loss's value is recorded for reading, not compared.
-        found = {k: v for k, v in plain[case].items() if k != "value"}
-        expected = {k: v for k, v in composed[case].items() if k != "value"}
-        verdict = "pass" if found == expected else "fail"
-        items.append(_item(key, verdict, plain=plain[case], composed=composed[case]))
-    return items
+        into[case] = _twice(compute)
 
 
 # --- the entrances --------------------------------------------------------------------
@@ -652,7 +830,9 @@ def _checkpoint_names(weights: Path) -> list[str]:
 def _load_plain(
     weights: Path, dtype: torch.dtype, device: str, result: dict[str, Any]
 ) -> tuple[Any, dict[str, Any]]:
-    """The plain entrance's network and its loading check."""
+    """The plain entrance's network and its loading check. A list of the
+    loading info that transformers does not return is recorded as ``None``
+    and fails the check."""
     register_plain_models()
     names = _checkpoint_names(weights)
     network, info = AutoModel.from_pretrained(
@@ -663,7 +843,8 @@ def _load_plain(
     )
     network = network.to(device).eval()
     loading: dict[str, Any] = {
-        kind: sorted(map(str, info.get(kind, []))) for kind in LOADING_INFO
+        kind: sorted(map(str, info[kind])) if kind in info else None
+        for kind in LOADING_INFO
     }
     loading["class"] = type(network).__name__
     loading["names_equal_the_checkpoint"] = sorted(network.state_dict()) == names
@@ -676,7 +857,7 @@ def _load_plain(
     result["loading"] = loading
     passed = (
         type(network) is LLaDAModelLM
-        and all(not loading[kind] for kind in LOADING_INFO)
+        and all(loading[kind] == [] for kind in LOADING_INFO)
         and loading["names_equal_the_checkpoint"]
         and loading["dtypes"] == [str(dtype).removeprefix("torch.")]
     )
@@ -686,6 +867,10 @@ def _load_plain(
         **loading,
     )
     return network, item
+
+
+def _new_record() -> dict[str, Any]:
+    return {"items": [], "prediction": {}, "loss": {}, "error": None, "skipped": None}
 
 
 def _entrance(
@@ -699,19 +884,21 @@ def _entrance(
     mode: str,
     conditions: Sequence[str],
     result: dict[str, Any],
-    items: list[dict[str, Any]],
-    summaries: dict[str, Any],
+    record: dict[str, Any],
 ) -> None:
     """Load one entrance, check its attention backends and compare, adding
-    to ``items`` and ``summaries`` (the prediction and loss summaries) as it
-    goes. The model is freed with this function's frame."""
+    to ``record`` (items, prediction and loss summaries) as it goes, so that
+    what completed before an exception is kept. The model is freed with
+    this function's frame."""
     logits_reference = references[mode]
-    cases = GPU_CASES if mode == "gpu" else CPU_CASES
+    cases = cases_of(mode)
     pad_token_id = json.loads((weights / "config.json").read_text())["pad_token_id"]
+    items: list[dict[str, Any]] = record["items"]
     model: Any
     network: Any
     if entrance == "composed":
-        model = from_directory(name, weights, dtype=dtype).to(device).eval()
+        model = from_directory(name, weights, **from_pretrained_options(dtype=dtype))
+        model = model.to(device).eval()
         network = model.network
         tokenizer = PreTrainedTokenizerFast.from_pretrained(
             weights, **from_pretrained_options()
@@ -734,7 +921,7 @@ def _entrance(
     def forward(ids: Tensor, mask: Tensor | None) -> Tensor:
         return network(input_ids=ids, attention_mask=mask).logits
 
-    first = logits_reference["inputs"][next(iter(logits_reference["inputs"]))]
+    first = logits_reference["inputs"][cases[0]]
     attention = check_attention_flags(
         forward, list(references.values()), first, device, conditions
     )
@@ -745,25 +932,110 @@ def _entrance(
             "entrance": entrance,
         }
     if attention:
+        record["skipped"] = "attention_conditions"
         return
-    items.extend(compare_logits(entrance, forward, logits_reference, cases, device))
+    compare_logits(entrance, forward, logits_reference, cases, device, items)
     items.append(compare_tokenizer(entrance, tokenizer, logits_reference))
     if mode == "gpu":
-        items.extend(
-            compare_generation(
-                entrance,
-                model,
-                model.process.mask_token_id,
-                references["generation"],
-                device,
-            )
+        compare_generation(
+            entrance,
+            model,
+            model.process.mask_token_id,
+            references["generation"],
+            device,
+            items,
         )
-    summaries["prediction"] = prediction_summaries(
-        model.predict, logits_reference, cases, device
+    prediction_summaries(
+        model.predict, logits_reference, cases, device, record["prediction"]
     )
-    summaries["loss"] = loss_summaries(
-        loss, loss_batches(logits_reference, pad_token_id, device), device
+    loss_summaries(
+        loss,
+        loss_batches(logits_reference, pad_token_id, device),
+        device,
+        record["loss"],
     )
+
+
+def _missing(record: dict[str, Any]) -> dict[str, Any]:
+    """Why an entrance has no result for a comparison."""
+    if record["error"] is not None:
+        return {"reason": "execution_error", "error": record["error"]}
+    if record["skipped"] is not None:
+        return {"reason": record["skipped"]}
+    return {"reason": "not_reached"}
+
+
+def relations(records: dict[str, dict[str, Any]], mode: str) -> list[dict[str, Any]]:
+    """The plain entrance's predictions and losses against the composed
+    entrance's, case by case: each completed case is judged on its own."""
+    items = []
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    for kind, cases in (("prediction", cases_of(mode)), ("loss", LOSS_CASES)):
+        for case in cases:
+            key: Key = ("plain", kind, case, None)
+            plain = records["plain"][kind].get(case)
+            composed = records["composed"][kind].get(case)
+            if plain is None or composed is None:
+                missing = records["plain" if plain is None else "composed"]
+                items.append(_item(key, "not_run", **_missing(missing)))
+                continue
+            details = {
+                "same_process": True,
+                "deterministic_algorithms": deterministic,
+                "plain": plain,
+                "composed": composed,
+            }
+
+            def compared(summary: dict[str, Any]) -> dict[str, Any]:
+                # The loss's value is recorded for reading, not compared.
+                return {k: v for k, v in summary.items() if k != "value"}
+
+            if compared(plain["summary"]) == compared(composed["summary"]):
+                verdict = "pass"
+            elif plain["repeat_equal"] and composed["repeat_equal"]:
+                verdict = "fail"
+            else:
+                verdict = "inconclusive"
+                details["reason"] = "an entrance's repeat of the call differs"
+            items.append(_item(key, verdict, **details))
+    return items
+
+
+def judge(
+    records: dict[str, dict[str, Any]] | None,
+    planned: Sequence[Key],
+    skipped: dict[str, Any] | None,
+    mode: str,
+) -> list[dict[str, Any]]:
+    """The planned comparisons in order. When the whole run was skipped,
+    each is not run for that reason. Else each found item, or not run for
+    its entrance's reason; a plain comparison against the references whose
+    composed counterpart did not pass is inconclusive (its own outcome is
+    kept in its details)."""
+    if records is None:
+        return [_item(key, "not_run", **(skipped or {})) for key in planned]
+    found = {
+        _key(item): item for record in records.values() for item in record["items"]
+    }
+    found.update({_key(item): item for item in relations(records, mode)})
+    comparisons = []
+    for key in planned:
+        entrance, kind, case, form = key
+        item = found.get(key) or _item(key, "not_run", **_missing(records[entrance]))
+        counterpart = found.get(("composed", kind, case, form))
+        if (
+            entrance == "plain"
+            and kind in REFERENCE_KINDS
+            and item["verdict"] in ("pass", "fail")
+            and (counterpart is None or counterpart["verdict"] != "pass")
+        ):
+            item["details"]["outcome"] = item["verdict"]
+            item["details"]["reason"] = (
+                "the composed entrance did not reproduce the reference"
+            )
+            item["verdict"] = "inconclusive"
+        comparisons.append(item)
+    return comparisons
 
 
 def run_gate(
@@ -801,14 +1073,19 @@ def run_gate(
     files = {mode: f"{name}.{mode}.json"}
     if mode == "gpu":
         files["generation"] = f"{name}.generation.json"
-    loaded = {
-        kind: json.loads((references / file).read_text())
-        for kind, file in files.items()
-    }
+    loaded: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    for kind, file in files.items():
+        reference, problems = read_reference(references / file)
+        errors += problems
+        if reference is not None:
+            loaded[kind] = reference
+    if not errors:
+        errors = validate_references(loaded, mode)
     result: dict[str, Any] = {
         "schema": SCHEMA,
         "model": name,
-        "repository": loaded[mode].get("repository"),
+        "repository": loaded.get(mode, {}).get("repository"),
         "revision": revision,
         "mode": mode,
         "device": torch.device(device).type,
@@ -820,11 +1097,14 @@ def run_gate(
             }
             for kind, file in files.items()
         },
+        "reference_errors": errors,
         "code": code_state(),
         "environment": None,
-        "identity": None,
+        "cache_integrity": None,
+        "pinned_checkpoint": {"established": False, "by": PINNED_CHECKPOINT},
         "conditions": {"differences": {}, "attention_in_call": {}},
         "loading": None,
+        "execution_errors": {entrance: None for entrance in ENTRANCES},
         "skipped": None,
         "comparisons": [],
         "verdict": "not_run",
@@ -833,46 +1113,38 @@ def run_gate(
     if torch.device(device).type == "cpu":
         torch.set_num_threads(1)
     try:
-        items = _run(
-            weights, name, revision, device, dtype, loaded, mode, conditions, result
+        records = (
+            None
+            if errors
+            else _run(
+                weights, name, revision, device, dtype, loaded, mode, conditions, result
+            )
         )
     finally:
         torch.set_num_threads(threads)
-    result["comparisons"] = judge(items, planned_comparisons(mode), result["skipped"])
+    if errors:
+        result["skipped"] = {
+            "reason": "reference_invalid",
+            "explanation": "the references differ from the recorded cases and runs",
+        }
+    planned = planned_comparisons(mode)
+    result["comparisons"] = judge(records, planned, result["skipped"], mode)
+    if records is not None:
+        result["execution_errors"] = {
+            entrance: record["error"] for entrance, record in records.items()
+        }
+    composed = [
+        item
+        for item in result["comparisons"]
+        if item["entrance"] == "composed" and item["kind"] in REFERENCE_KINDS
+    ]
+    result["pinned_checkpoint"]["established"] = bool(composed) and all(
+        item["verdict"] == "pass" for item in composed
+    )
     result["verdict"] = overall(
         [item for item in result["comparisons"] if item["entrance"] == "plain"]
     )
     return result
-
-
-def judge(
-    items: Sequence[dict[str, Any]], planned: Sequence[Key], skipped: str | None
-) -> list[dict[str, Any]]:
-    """The planned comparisons in order: each found item, else not run; a
-    plain comparison against the references whose composed counterpart did
-    not pass is inconclusive (its own outcome is kept in its details)."""
-    by_key = {
-        (item["entrance"], item["kind"], item["case"], item["form"]): item
-        for item in items
-    }
-    comparisons = []
-    for key in planned:
-        item = by_key.get(key) or _item(key, "not_run", reason=skipped or "not reached")
-        entrance, kind, case, form = key
-        counterpart = by_key.get(("composed", kind, case, form))
-        if (
-            entrance == "plain"
-            and kind in ("logits", "tokenizer", "generation")
-            and item["verdict"] in ("pass", "fail")
-            and (counterpart is None or counterpart["verdict"] != "pass")
-        ):
-            item["details"]["outcome"] = item["verdict"]
-            item["details"]["reason"] = (
-                "the composed entrance did not reproduce the reference"
-            )
-            item["verdict"] = "inconclusive"
-        comparisons.append(item)
-    return comparisons
 
 
 def _run(
@@ -885,9 +1157,12 @@ def _run(
     mode: str,
     conditions: Sequence[str],
     result: dict[str, Any],
-) -> list[dict[str, Any]]:
+) -> dict[str, dict[str, Any]] | None:
+    """The checks before loading, then both entrances; the entrances'
+    records, or ``None`` when a check skipped the run (its reason is in
+    ``result["skipped"]``)."""
     known = checkpoints().get(name)
-    repository = str(references[mode].get("repository"))
+    repository = str(references[mode]["repository"])
     mismatch = [
         f"the {kind} reference's {field}"
         for kind, reference in references.items()
@@ -897,30 +1172,36 @@ def _run(
     if known is None or (known.repository, known.revision) != (repository, revision):
         mismatch.append("the known checkpoint")
     if mismatch:
-        reason = "the revision or repository differs from " + ", ".join(mismatch)
-        result["identity"] = {"verified": False, "reason": reason, "files": {}}
-        result["skipped"] = reason
-        return []
-    identity = weights_identity.verify_snapshot(weights, repository, revision)
-    result["identity"] = {
-        "verified": identity.verified,
-        "reason": identity.reason,
-        "files": identity.files,
+        result["skipped"] = {
+            "reason": "revision",
+            "explanation": "the revision or repository differs from "
+            + ", ".join(mismatch),
+        }
+        return None
+    integrity = weights_identity.check_cache_integrity(weights, repository, revision)
+    result["cache_integrity"] = {
+        "intact": integrity.intact,
+        "reason": integrity.reason,
+        "files": integrity.files,
     }
-    if not identity.verified:
-        result["skipped"] = f"identity: {identity.reason}"
-        return []
+    if not integrity.intact:
+        result["skipped"] = {
+            "reason": "cache_integrity",
+            "explanation": integrity.reason,
+        }
+        return None
     here = environment(torch.device(device).type)
     result["environment"] = here
     differences = check_conditions(list(references.values()), here, dtype, conditions)
     result["conditions"]["differences"] = differences
     if differences:
-        result["skipped"] = "the environment differs from the references': " + (
-            ", ".join(sorted(differences))
-        )
-        return []
-    items: list[dict[str, Any]] = []
-    summaries: dict[str, dict[str, Any]] = {entrance: {} for entrance in ENTRANCES}
+        result["skipped"] = {
+            "reason": "conditions",
+            "explanation": "the environment differs from the references' in "
+            + ", ".join(sorted(differences)),
+        }
+        return None
+    records = {entrance: _new_record() for entrance in ENTRANCES}
     for entrance in ENTRANCES:
         try:
             _entrance(
@@ -933,40 +1214,15 @@ def _run(
                 mode=mode,
                 conditions=conditions,
                 result=result,
-                items=items,
-                summaries=summaries[entrance],
+                record=records[entrance],
             )
         except Exception as error:
-            # The rest of this entrance's comparisons: failed for the plain
-            # entrance, not run for the composed one (which makes the plain
-            # counterparts inconclusive).
-            done = {(i["entrance"], i["kind"], i["case"], i["form"]) for i in items}
-            items.extend(
-                _item(
-                    key,
-                    "fail" if entrance == "plain" else "not_run",
-                    error=f"{type(error).__name__}: {error}",
-                )
-                for key in planned_comparisons(mode)
-                if key[0] == entrance
-                and key not in done
-                and key[1] not in ("prediction", "loss")
-            )
+            records[entrance]["error"] = execution_error(entrance, error)
+            # The failed entrance's frames hold its model: cleared, so that
+            # it is freed before the next entrance loads.
+            traceback.clear_frames(error.__traceback__)
         _free()
-    if "prediction" in summaries["plain"] and "loss" in summaries["plain"]:
-        items += compare_relation(
-            "prediction",
-            summaries["plain"]["prediction"],
-            summaries["composed"].get("prediction"),
-            GPU_CASES if mode == "gpu" else CPU_CASES,
-        )
-        items += compare_relation(
-            "loss",
-            summaries["plain"]["loss"],
-            summaries["composed"].get("loss"),
-            LOSS_CASES,
-        )
-    return items
+    return records
 
 
 # --- the command ---------------------------------------------------------------------
@@ -986,15 +1242,24 @@ def resolve_weights(model: str, revision: str, cache: Path | None = None) -> Pat
     )
 
 
+def partial_path(path: Path) -> Path:
+    return path.with_name(path.name + ".partial")
+
+
 def write_json(path: Path, value: Any) -> None:
-    """Write ``value`` as JSON through a temporary file and a rename; the
-    innermost lists of numbers on one line each."""
+    """Write ``value`` as JSON to the partial file and rename it to
+    ``path``; the partial file is removed when the writing is interrupted or
+    fails. The innermost lists of numbers are kept on one line each."""
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(value, indent=1)
     text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
-    temporary = path.with_name(path.name + ".partial")
-    temporary.write_text(text + "\n")
-    os.replace(temporary, path)
+    temporary = partial_path(path)
+    try:
+        temporary.write_text(text + "\n")
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1007,6 +1272,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--dtype", required=True, choices=sorted(DTYPES))
     parser.add_argument("--references", type=Path, default=REFERENCES)
     parser.add_argument("--output", type=Path, required=True, help="the result file")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="remove an existing result and partial file before the run",
+    )
     args = parser.parse_args(argv)
     if not hub_offline():
         raise SystemExit(
@@ -1017,15 +1287,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             "--device cuda needs exactly one visible CUDA device "
             "(select it with CUDA_VISIBLE_DEVICES)"
         )
-    weights = resolve_weights(args.model, args.revision)
-    result = run_gate(
-        weights,
-        revision=args.revision,
-        device=args.device,
-        dtype=DTYPES[args.dtype],
-        references=args.references,
-    )
-    write_json(args.output, result)
+    output: Path = args.output
+    existing = [path for path in (output, partial_path(output)) if path.exists()]
+    if existing and not args.overwrite:
+        raise SystemExit(
+            "the output or its partial file exists; remove it or pass --overwrite"
+        )
+    for path in existing:
+        path.unlink()
+    try:
+        weights = resolve_weights(args.model, args.revision)
+        result = run_gate(
+            weights,
+            revision=args.revision,
+            device=args.device,
+            dtype=DTYPES[args.dtype],
+            references=args.references,
+        )
+        write_json(output, result)
+    except KeyboardInterrupt:
+        partial_path(output).unlink(missing_ok=True)
+        print("interrupted: no result was written", file=sys.stderr, flush=True)
+        return INTERRUPTED
     counts: dict[str, int] = {}
     for item in result["comparisons"]:
         counts[item["verdict"]] = counts.get(item["verdict"], 0) + 1
