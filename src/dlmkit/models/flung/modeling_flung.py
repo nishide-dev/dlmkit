@@ -29,14 +29,15 @@ Computation (H the hidden size, h the heads, d = H / h, I the MLP width):
   then their sines, in float32; then a linear layer to ``H``, SiLU and a
   linear layer, both with biases. A time is one per row ``[B]`` or one per
   position ``[B, L]``, and the condition keeps that form (``[B, H]`` or
-  ``[B, L, H]``); a time and a target time of different forms are both
-  taken per position. The condition of
+  ``[B, L, H]``); when some time is positive, a time and a target time of
+  different forms are both taken per position (so the rows of such a state
+  are computed per position, those at time 0 included). The condition of
   a position whose time is positive is ``time_embedding(t) +
   target_time_embedding(target)``; that of a position whose time is 0 is
   ``time_embedding(t)`` alone, chosen per position, so that nothing at such
   a position depends on its target time (a NaN or an infinity there
-  included). A state whose times are all 0 does not compute the target
-  time's embedding at all.
+  included). A state whose times are all 0 is computed as without a target
+  time: same forms, same shapes, same operations.
 - Blocks: each has two stages, attention then MLP. Each stage has its own
   bias-free linear map of ``SiLU(condition)`` to ``3H``, read as three
   consecutive parts of width ``H``: shift, scale and gate (one per row, or
@@ -440,20 +441,25 @@ class FLUNGModel(SDPAAttention, DiffusionNetwork):
             if target_time is None
             else _time_form(target_time, batch, length, "target_time")
         )
-        if target is not None and target.dim() != time.dim():
-            # One per row and one per position: both per position.
-            time, target = (
-                value if value.dim() == 2 else value[:, None].expand(batch, length)
-                for value in (time, target)
-            )
-        positive = time != 0
-        if target is None and bool(positive.any()):
+        noisy = bool((time != 0).any())
+        if target is None and noisy:
             raise ValueError(
                 "FLUNGModel needs a target_time for a state with a positive "
                 "time: the published network is given one at every such call "
                 "of its generation, and a call without it is not that network's "
                 "computation"
             )
+        if not noisy:
+            # Without a positive time the target time is not read: the call
+            # is the call without it, in the same forms and shapes.
+            target = None
+        elif target is not None and target.dim() != time.dim():
+            # One per row and one per position: both per position.
+            time, target = (
+                value if value.dim() == 2 else value[:, None].expand(batch, length)
+                for value in (time, target)
+            )
+        positive = time != 0
         past = 0
         if cache is not None:
             past = network_prefix_length(cache, self.config.num_layers, "FLUNGModel")
