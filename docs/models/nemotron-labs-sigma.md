@@ -28,10 +28,10 @@ gamma_clean, gamma_noisy = network.gamma_endpoints()  # float64 scalars
 
 - The backbone `encoder.*` is renamed to the network's `model.*` (transformers' `Ministral3Model`), the output layer `diffusion_head.*` to `lm_head.*`; the projections (`replaid_input_linear`, `replaid_selfcond_linear`, `replaid_gamma_linear`), the embedding table (`replaid_embedding_matrix.matrix`) and the learned ends of the noise level (`gamma_bounds.endpoint_values`) keep their names in the network. The checkpoints are sharded behind an index, which transformers reads as usual.
 - The increments of the learned noise schedule (`noise_schedule.increment_values`) and the distilled checkpoints' autoregressive head (`ar_head.weight`) are not loaded: the publisher's generation reads neither (the head serves only its self-speculative decoding, which is not implemented). transformers' load report lists them as `UNEXPECTED`; that is expected. They are the format's `ignored_keys`, and any other unexpected, missing or misshapen tensor makes `from_pretrained` raise `ValueError`.
-- `config.json` is converted field by field. The rotary embedding becomes YaRN with the factor `max_position_embeddings / 16384` (0.25 for the Base models' 4096 positions, 0.5 for the Instruct models' 8192): the publisher's network computes this ratio and ignores the nominal `factor` of 16 in its configuration. Each time such a configuration is built or loaded, transformers' logger (`transformers.modeling_rope_utils`, a logging message on standard error, not a Python warning) prints ``[transformers] `rope_parameters`'s factor field must be a float or int >= 1, got 0.25`` (`0.5` for the Instruct models), as for the Nemotron-Labs-Diffusion Base models. The message is expected: the factor is the publisher's, and the rotary frequencies computed with it are the publisher's (the comparison below covers both ratios). Fields that would change the network (a disabled output prior, time conditioning or self-conditioning projection, another schedule parameterization than `projected_bernstein`, other rotary parameters, a context beyond the 16384 original positions, among others) and unknown fields are refused. The distilled checkpoints' fields (`native_family`, `native_nfe`, `include_ar_head`, `phased_dmd_training_config`, `sampling_gamma_bounds`) are accepted at their published values and do not change the network: `native_family`, `native_nfe`, `block_size` and `sampling_gamma_bounds` set the default sampler (below). The repository's `generation_config.json` is not read.
+- `config.json` is converted field by field. The rotary embedding becomes YaRN with the factor `max_position_embeddings / 16384` (0.25 for the Base models' 4096 positions, 0.5 for the Instruct models' 8192): the publisher's network computes this ratio and ignores the nominal `factor` of 16 in its configuration. Each time such a configuration is built or loaded, transformers' logger (`transformers.modeling_rope_utils`, a logging message on standard error, not a Python warning) prints ``[transformers] `rope_parameters`'s factor field must be a float or int >= 1, got 0.25`` (`0.5` for the Instruct models), as for the Nemotron-Labs-Diffusion Base models. The message is expected: the factor is the publisher's, and the rotary frequencies computed with it are the publisher's (the comparison below covers both ratios). Fields that would change the network (a disabled output prior, time conditioning or self-conditioning projection, another schedule parameterization than `projected_bernstein`, other rotary parameters, a context beyond the 16384 original positions, among others) and unknown fields are refused. The distilled checkpoints' fields (`native_family`, `native_nfe`, `include_ar_head`, `phased_dmd_training_config`, `sampling_gamma_bounds`) are accepted at their published values and do not change the network. `native_family`, `native_nfe` and `sampling_gamma_bounds` are kept in `NemotronSigmaConfig` (saved and read back with the model), where the generation reads them ([Generation](#generation)); the other two are not read. The repository's `generation_config.json` is not read.
 - The tokenizer is read with `PreTrainedTokenizerFast` (the format's `tokenizer_class`), without the publisher's code.
 - The preset is for inference only. Its objective, `InferenceOnlyObjective`, is there because the composed model needs one; computing the loss raises `ValueError`. The model has no representation: the network holds the embedding table and reads it itself.
-- The default sampler is `NemotronSigmaSampler()`, the publisher's defaults (`ddpm`, 32 steps, blocks of 64, score temperature 0.75, no guidance, 128 new tokens, the network's learned noise-level ends). A `config.json` with the distilled checkpoints' settings (`native_family` `"phased_dmd"`) makes it `NemotronSigmaSampler(native_nfe, method="fresh_x0", block_length=block_size, score_temp=1.0, sampling_gamma_bounds=...)`, as the publisher's routine runs those checkpoints by default; a `config.json` with `sampling_gamma_bounds` alone sets those ends on the default. The published format's `method_options` reads these fields; the network's configuration keeps none of them.
+- The default sampler is `NemotronSigmaSampler()`, with the defaults of the publisher's `generate` signature (`ddpm`, 32 steps, blocks of 64, score temperature 0.75, no guidance, 128 new tokens), which the Base and Instruct checkpoints' `generation_config.json` does not change. For a distilled checkpoint (`native_family` `"phased_dmd"`) the published format's `method_options` makes it `NemotronSigmaSampler(native_nfe, method="fresh_x0", block_length=block_size, score_temp=1.0)`, the settings the publisher's `generate` takes for such a checkpoint by default.
 
 Precision. Three tensors of the published checkpoints are stored in float32 (the embedding table, the ends of the noise level and the schedule's increments), the others in bf16. The publisher's model card reads a checkpoint with `from_pretrained` and then calls `.to(torch.bfloat16)`, which also rounds the backbone's rotary frequencies (a buffer) to bf16. DLMKit's comparison follows that reading: `from_pretrained` followed by `.to(torch.bfloat16)` gives the same buffers. `from_pretrained(..., dtype=torch.bfloat16)` alone reads every weight in bf16 but keeps transformers' rotary frequencies float32, so its outputs are not those of the publisher's reading.
 
@@ -53,7 +53,7 @@ The cache of a clean prefix. The network declares `"prefix_cache"`: outside the 
 
 ## Generation
 
-`NemotronSigmaSampler` is the publisher's generation (its `generate` with the grid `time_schedule="log_snr"` and the readout `last_step_sampling="argmax"`) on top of `model.predict` with a cache ([Samplers](../concepts/samplers.md#nemotron-labs-sigma)). It is the preset's default sampler, so `model.generate` uses it:
+`NemotronSigmaSampler` is the publisher's generation (its `generate` with the grid `time_schedule="log_snr"` and the readout `last_step_sampling="argmax"`) on top of `model.predict` with a cache ([Samplers](../concepts/samplers.md#nemotron-labs-sigma)). It is the preset's default sampler, so `model.generate` uses it. Its defaults are those of the publisher's `generate` signature and of the Base and Instruct checkpoints' `generation_config.json`; a distilled checkpoint takes its native settings from its own configuration ([Loading](#loading)):
 
 ```python downloads
 from transformers import PreTrainedTokenizerFast
@@ -63,33 +63,57 @@ tokenizer = PreTrainedTokenizerFast.from_pretrained(
     revision="cd032e1bb5e3890d285b0e30ea189ebd1f889f12",
 )
 text = tokenizer.apply_chat_template(
-    [{"role": "user", "content": "Name three rivers."}],
-    add_generation_prompt=True,
+    [
+        {"role": "system", "content": ""},
+        {"role": "user", "content": "What is 15% of 240?"},
+    ],
     tokenize=False,
+    add_generation_prompt=True,
+    enable_thinking=False,
 )
-prompt = tokenizer(text, add_special_tokens=False, return_tensors="pt")["input_ids"]
-prompt = prompt.to("cuda")
-generator = torch.Generator("cuda").manual_seed(0)
+prompt = tokenizer(text, return_tensors="pt")["input_ids"].to("cuda")
 output = model.generate(
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 128,
-    generator=generator,
+    generator=torch.Generator("cuda").manual_seed(0),
 )
-print(tokenizer.decode(output.tokens[0, prompt.shape[1] :]))
+print(tokenizer.decode(output.tokens[0, prompt.shape[1] :], skip_special_tokens=True))
 ```
 
-- One row, a prompt of at least one token, and `seq_len` equal to the prompt's length plus `max_new_tokens` (otherwise `ValueError` before any call).
-- The settings are the routine's: `steps`, `method` (`"ddpm"`, `"ddim"` or `"fresh_x0"`), `block_length`, `score_temp`, `guidance_scale` (guidance in the embedding space, with an unconditional call of the block alone without the cache) and `sampling_gamma_bounds` (the ends of the grid; by default the network's learned ends). The arithmetic follows the routine's order and precision: the grid, the state, the noise and the update in float64, the estimates in float32.
+The publisher's model card recommends other settings for the Base and Instruct checkpoints (both sizes): the DDIM sampler on the `log_snr` grid with 32-token blocks, and, for 32 steps, guidance 3 and score temperature 0.3 (16 steps: 3 and 0.4; 8 steps: 3 and 0.6; 4 steps: 2 and 0.8). It warns that DDPM degenerates at low step counts, and that below roughly 16 steps the pretrained models lose quality noticeably, for which it recommends the distilled checkpoints. Its example, as a sampler:
+
+```python downloads
+from dlmkit.samplers import NemotronSigmaSampler
+
+recommended = NemotronSigmaSampler(
+    32,
+    method="ddim",
+    block_length=32,
+    guidance_scale=3.0,
+    score_temp=0.3,
+    max_new_tokens=256,
+)
+output = model.generate(
+    sampler=recommended,
+    prompt_ids=prompt,
+    seq_len=prompt.shape[1] + 256,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
+```
+
+- One row, a prompt of at least one token, and `seq_len` equal to the prompt's length plus `max_new_tokens` (otherwise `ValueError` before any call). Neither `seq_len` nor the positions of the last block, which is denoised whole, are bounded by `max_position_embeddings`, as in the publisher's routine; a run whose blocks reach past the original context (16384 positions) is refused ([Limits](#limits)).
+- The settings are the routine's: `steps`, `method` (`"ddpm"`, `"ddim"` or `"fresh_x0"`), `block_length`, `score_temp`, `guidance_scale` (guidance in the embedding space, with an unconditional call of the block alone without the cache) and `sampling_gamma_bounds` (the ends of the grid). Without `sampling_gamma_bounds` the sampler takes the network configuration's (the distilled checkpoints' `[-3, 6]`), else the network's learned ends, as the routine does. The arithmetic follows the routine's order and precision: the grid, the state, the noise and the update in float64, the estimates in float32.
+- What the routine refuses by the checkpoint's configuration is refused when sampling starts, with `IncompatibleComponentsError`, whatever sampler is used: for a distilled checkpoint, a number of steps other than its `native_nfe` (any method is taken with it, as the routine takes it); for the Base and Instruct checkpoints (no `native_family`), the method `"fresh_x0"`. The network's configuration holds these fields, so a sampler given to `model.generate`, another default sampler, or a model saved and read back cannot bypass them.
 - Every random draw comes from the generator passed in, in the routine's order: each block's initial state, then (with `"ddpm"` and `"fresh_x0"`) the noise of each transition. The same results as the publisher's routine need a generator on the same device with the same seed.
 - `nfe` counts every network call: the routine's count (its denoising calls) plus the prompt's write and the write of every block but the last.
 
 What the port does differently from the publisher's routine, by scope:
 
-- No stop strings. The publisher's `generate` takes stop strings and, given some, ends after the first block whose decoded text holds one, returning fewer tokens and a smaller `nfe`; its earlier blocks are the same. Here a run always generates its `max_new_tokens` tokens, and the text after a stop string is left for the caller to cut. `lengths` is `None`.
-- `max_new_tokens` must be at least 1: the publisher returns the prompt with `nfe` 0 for `max_new_tokens <= 0`, and the sampler refuses it. An empty prompt is refused too (the publisher's routine fails on one).
+- No stop strings. Given stop strings, the publisher's `generate` decodes the generated tokens (skipping special tokens) at the end of each block and stops after the block in which a stop string first appears, without cutting at the string. Its earlier blocks are the same as here. Against such a run, the port returns more tokens, makes more calls and advances the generator further only when that block is not the last; when it is the last, both return the same. Cutting the port's text at the string does not reconstruct the publisher's token output, and rebuilding that output block by block from the port's run is not verified. `lengths` is `None`.
+- `max_new_tokens` must be at least 1: the publisher returns the prompt with `nfe` 0 for `max_new_tokens <= 0`, and the sampler refuses it. An empty prompt (zero-width `prompt_ids` or a prompt mask with no position) is refused before any call; the publisher's routine fails on one.
 - One row only, without padding; the publisher's routine takes several rows of a padded batch.
 - Not implemented: the routine's other grid (`"edm_sigma"`), the softmax readout of the last step, and the self-speculative decoding of the `distill-spec-*` checkpoints.
-- The publisher refuses `"fresh_x0"` and a number of steps other than the checkpoint's own for a distilled checkpoint only by reading its configuration, which the port's network configuration does not keep. The sampler takes any method and step count; a distilled checkpoint read with `from_pretrained` has its own settings as its default sampler ([Loading](#loading)).
+- The routine fills the arguments it is not given from the checkpoint (for a distilled checkpoint, the steps, method, score temperature and block length); the sampler's arguments are always explicit, and only `sampling_gamma_bounds` falls back to the configuration.
 
 ## Agreement with the publisher's code
 
@@ -130,8 +154,9 @@ The publisher's `generate` was run in the same way, by `tests/models/ports/gener
 | `ddpm-guided-gamma-bounds` | `head-128` | 20, 24, 16, 3 | `ddpm` | 2 | 0.5 | `[-2.5, 5.5]` given |
 | `ddpm-guided-published-vocabulary` | `tiny-instruct-published-vocabulary` | 5, 20, 8, 3 | `ddpm` | 1.5 | 1 | learned |
 | `ddim-guided-past-context` | `tiny-one-copy-past-context` | 4070, 20, 32, 2 | `ddim` | 1.5 | 0.75 | learned |
+| `ddpm-guided-returned-past-context` | `tiny-one-copy-past-context` | 4080, 40, 32, 2 | `ddpm` | 2 | 0.75 | learned |
 
-The run `fresh-x0-distilled` gives the publisher a distilled checkpoint's configuration (`native_family` `"phased_dmd"`, `native_nfe` 4, `sampling_gamma_bounds` `[-3, 6]`, an autoregressive head) and only `max_new_tokens`, so its routine takes its own settings; DLMKit takes the sampler the published format's `method_options` gives that configuration. The other runs give the publisher every setting, with `time_schedule="log_snr"` and `last_step_sampling="argmax"`. The last block of every run but `fresh-x0-distilled` is cut, and `ddim-guided-past-context` denoises its one block at positions 4070 to 4101, past `max_position_embeddings` (4096), and returns tokens up to position 4089.
+The run `fresh-x0-distilled` gives the publisher a distilled checkpoint's configuration (`native_family` `"phased_dmd"`, `native_nfe` 4, `sampling_gamma_bounds` `[-3, 6]`, an autoregressive head) and only `max_new_tokens`, so its routine takes its own settings; DLMKit builds the network's configuration from that `config.json` with the published format and takes the sampler its `method_options` gives, whose grid ends come from the network's configuration. The other runs give the publisher every setting, with `time_schedule="log_snr"` and `last_step_sampling="argmax"`. The last block of every run but `fresh-x0-distilled` is cut, `ddim-guided-past-context` denoises its one block at positions 4070 to 4101, past `max_position_embeddings` (4096), and returns tokens up to position 4089; `ddpm-guided-returned-past-context` denoises blocks up to position 4143 and returns tokens up to position 4119, so the returned sequence itself is longer than `max_position_embeddings`.
 
 Compared, and equal in dtype, shape and SHA-256 of the bytes in every run and dtype (`tests/models/ports/test_nemotron_sigma_generation.py`):
 
@@ -152,7 +177,7 @@ The model cards state the NVIDIA Nemotron Open Model License (`license_name: nvi
 
 ## Limits
 
-- Generation: one row, without padding or stop strings, on the `log_snr` grid with the argmax readout ([Generation](#generation)); no self-speculative decoding.
+- Generation: one row with a prompt, without padding or stop strings, on the `log_snr` grid with the argmax readout ([Generation](#generation)); no self-speculative decoding.
 - No training: the objective refuses the loss.
 - The publisher's CUDA kernel choice is reproduced only as described above; agreement on a GPU and with the published weights is not verified.
 - Positions: a call is refused when a position id is outside `0 .. original_max_position_embeddings - 1` or when the cache and the call together hold more than `original_max_position_embeddings` positions (16384 in the published networks; a configuration with a `max_position_embeddings` above it is refused). Positions between `max_position_embeddings` and the original context are taken: the publisher's generation has no check of the context, denoises whole blocks and cuts the returned tokens, so its last block can run past `max_position_embeddings` (a 4080-token prompt and 16 new tokens on a 4096-position model make a call that reaches position 4111). The publisher computes its rotary angles from the position ids without a table, and scales each query by `1 + 0.1 log(1 + floor(slot / 16384))` of its slot in its cache, where Ministral 3 takes the position id; below the original context both scalings are 1, and the setting `tiny-one-copy-past-context` checks a block past `max_position_embeddings`. Above it they can differ, and the port refuses. The publisher's unguided call of a block takes slots after its cache too; the port's call of the block alone has no cache, so it is bounded by its own positions only, and the conditional call of the same block, which has the cache, is refused first.
