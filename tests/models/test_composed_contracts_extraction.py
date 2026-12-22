@@ -471,3 +471,368 @@ def test_an_argument_error_keeps_its_type_and_message(name: str) -> None:
         call()
     assert type(raised.value) is error
     assert str(raised.value) == message
+
+
+# --- errors that compete: the same one wins -------------------------------------
+
+
+COMPETING: dict[str, tuple[Callable[[], object], type[Exception], str]] = {
+    "not_a_state_over_commit_until_without_cache": (
+        _predict(lambda: object(), commit_until=2),
+        TypeError,
+        "DDiTModel reads DiffusionState, got object",
+    ),
+    "undeclared_layout_over_commit_until_without_cache": (
+        lambda: _mdlm().predict(
+            DiffusionState(
+                x=_tokens(),
+                t=torch.full((B,), 0.5),
+                self_condition=torch.zeros(B, L, V),
+            ),
+            commit_until=2,
+        ),
+        IncompatibleComponentsError,
+        ERRORS["undeclared_layout"][2],
+    ),
+    "target_time_with_total_noise_over_a_time_that_is_not_finite": (
+        _total_noise_state(
+            t=torch.tensor([0.5, float("nan")]), target_time=torch.full((B,), 0.25)
+        ),
+        IncompatibleComponentsError,
+        ERRORS["target_time_with_total_noise"][2],
+    ),
+    "missing_position_ids_over_commit_until_out_of_range": (
+        _predict(
+            lambda: dataclasses.replace(_causal_state(), position_ids=None),
+            cache=DynamicCache(),
+            commit_until=L + 1,
+        ),
+        ValueError,
+        ERRORS["cache_without_position_ids"][2],
+    ),
+    "input_ids_and_latents_over_labels_with_timestep": (
+        _forward(
+            _mdlm,
+            input_ids=_tokens(),
+            latents=torch.zeros(B, L, 4),
+            labels=_tokens(),
+            timestep=torch.ones(B),
+        ),
+        ValueError,
+        ERRORS["input_ids_and_latents"][2],
+    ),
+    "unknown_training_keyword_over_labels_of_another_shape": (
+        _forward(
+            _mdlm,
+            input_ids=_tokens(),
+            labels=_tokens()[:, :4],
+            class_label=torch.zeros(B),
+        ),
+        TypeError,
+        ERRORS["unknown_training_keyword"][2],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(COMPETING))
+def test_of_two_argument_errors_the_same_one_wins(name: str) -> None:
+    call, error, message = COMPETING[name]
+    with torch.no_grad(), pytest.raises(error) as raised:
+        call()
+    assert type(raised.value) is error
+    assert str(raised.value) == message
+
+
+# --- a cut back that is itself interrupted --------------------------------------
+
+
+def test_an_interrupted_cut_back_is_noted_and_the_call_s_error_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = _block_model()
+    state = _causal_state()
+    cache = DynamicCache()
+    with torch.no_grad():
+        model.predict(state, cache=cache, commit_until=4)
+    handle = _fail_in_network(model)
+
+    def interrupted(self: DynamicLayer, tokens_to_remove: int) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(DynamicLayer, "crop", interrupted)
+    with torch.no_grad(), pytest.raises(_Boom) as raised:
+        model.predict(state, cache=cache, commit_until=L)
+    handle.remove()
+    assert raised.value.__notes__ == [
+        "the cache could not be cut back to its length before the call; discard it"
+    ]
+
+
+# --- the cached call dispatches through the model's method -----------------------
+
+
+class _CachedOverride(DiffusionLanguageModel):
+    """Counts the cached calls that reach its ``_predict_cached``."""
+
+    def _predict_cached(self, *args: Any) -> Prediction:
+        self.__dict__["cached_calls"] = self.__dict__.get("cached_calls", 0) + 1
+        return super()._predict_cached(*args)
+
+
+def test_a_cached_call_goes_through_a_subclass_s_predict_cached() -> None:
+    model = _CachedOverride(bd3lm_config(block_size=4, vocab_size=V, **SIZES))
+    _randomize(model)
+    model.to(torch.float64).eval()
+    reference = _block_model()
+    reference.load_state_dict(model.state_dict())
+    state = _causal_state()
+    cache, reference_cache = DynamicCache(), DynamicCache()
+    with torch.no_grad():
+        got = model.predict(state, cache=cache, commit_until=4)
+        expected = reference.predict(state, cache=reference_cache, commit_until=4)
+        model.predict(state)
+    assert model.cached_calls == 1
+    assert torch.equal(cast(Tensor, got.log_probs), cast(Tensor, expected.log_probs))
+
+
+# --- the components are read where they are used ---------------------------------
+
+
+def _swap_after_the_network(model: DiffusionLanguageModel) -> list[Tensor]:
+    """Swap in the softmax parameterization from a hook on the network's
+    output, once; return the list that receives the raw output."""
+    raw: list[Tensor] = []
+
+    def hook(_: Any, __: Any, output: Any) -> None:
+        raw.append(output.logits)
+        handle.remove()
+        model.swap(parameterization={"type": "softmax"})
+
+    handle = model.network.register_forward_hook(hook)
+    return raw
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_a_parameterization_swapped_during_the_network_call_is_used(
+    cached: bool,
+) -> None:
+    model = _block_model() if cached else _mdlm()
+    state = (
+        _causal_state() if cached else DiffusionState(_tokens(), torch.full((B,), 0.5))
+    )
+    raw = _swap_after_the_network(model)
+    with torch.no_grad():
+        if cached:
+            prediction = model.predict(state, cache=DynamicCache(), commit_until=4)
+        else:
+            prediction = model.predict(state)
+    assert type(model.parameterization).__name__ == "SoftmaxParameterization"
+    part = state if not cached else DiffusionState(x=state.x, t=state.t)
+    expected = model.parameterization(raw[0], part, process=model.process)
+    assert prediction.logits is not None
+    assert torch.equal(cast(Tensor, prediction.log_probs), expected.log_probs)
+
+
+class _Counting(DiffusionLanguageModel):
+    """Records, while ``counting`` is set, every read of the network, the
+    components and the configuration, and every cached call."""
+
+    def _read(self, name: str) -> Any:
+        if self.__dict__.get("counting"):
+            self.__dict__["reads"].append(name)
+
+    @property
+    def network(self) -> Any:  # ty: ignore[incompatible-property-override] - a counting view of the child module
+        self._read("network")
+        return self._modules["network"]
+
+    @property
+    def parameterization(self) -> Any:  # ty: ignore[incompatible-property-override] - a counting view of the child module
+        self._read("parameterization")
+        return self._modules["parameterization"]
+
+    @property
+    def process(self) -> Any:  # ty: ignore[incompatible-property-override] - a counting view of the child module
+        self._read("process")
+        return self._modules["process"]
+
+    @property
+    def objective(self) -> Any:  # ty: ignore[incompatible-property-override] - a counting view of the child module
+        self._read("objective")
+        return self._modules["objective"]
+
+    @property
+    def config(self) -> Any:
+        self._read("config")
+        return self.__dict__["_counted_config"]
+
+    @config.setter
+    def config(self, value: Any) -> None:
+        self.__dict__["_counted_config"] = value
+
+    def _predict_cached(self, *args: Any) -> Prediction:
+        self._read("_predict_cached")
+        return super()._predict_cached(*args)
+
+    def reads_during(self, call: Callable[[], object]) -> list[str]:
+        self.__dict__["reads"] = []
+        self.__dict__["counting"] = True
+        try:
+            with torch.no_grad():
+                call()
+        finally:
+            self.__dict__["counting"] = False
+        return self.__dict__["reads"]
+
+
+def _counting(config: Any) -> _Counting:
+    model = _Counting(config)
+    _randomize(model)
+    return model.eval()
+
+
+# The reads of the code before the prediction and the loss moved into
+# functions, in order.
+READS: dict[str, tuple[Callable[[], Any], Callable[[Any], object], list[str]]] = {
+    "uncached": (
+        lambda: _counting(mdlm_config(vocab_size=V, mask_token_id=MASK, **SIZES)),
+        lambda model: model.predict(DiffusionState(_tokens(), torch.full((B,), 0.5))),
+        ["network", "config", "parameterization", "process", "parameterization"],
+    ),
+    "total_noise": (
+        lambda: _counting(sedd_config(vocab_size=V, **SIZES)),
+        lambda model: model.predict(DiffusionState(_tokens(), torch.full((B,), 0.5))),
+        [
+            "network",
+            "config",
+            "process",
+            "parameterization",
+            "process",
+            "parameterization",
+        ],
+    ),
+    "cached": (
+        lambda: _counting(bd3lm_config(block_size=4, vocab_size=V, **SIZES)),
+        lambda model: model.predict(
+            dataclasses.replace(_causal_state(), t=torch.zeros(B, L)),
+            cache=DynamicCache(),
+            commit_until=4,
+        ),
+        [
+            "network",
+            "parameterization",
+            "config",
+            "_predict_cached",
+            "network",
+            "network",
+            "parameterization",
+            "process",
+            "parameterization",
+        ],
+    ),
+    "forward_prediction": (
+        lambda: _counting(mdlm_config(vocab_size=V, mask_token_id=MASK, **SIZES)),
+        lambda model: model(input_ids=_tokens(), timestep=torch.full((B,), 0.5)),
+        [
+            "network",
+            "network",
+            "config",
+            "parameterization",
+            "process",
+            "parameterization",
+            "config",
+        ],
+    ),
+    "loss": (
+        lambda: _counting(mdlm_config(vocab_size=V, mask_token_id=MASK, **SIZES)),
+        lambda model: _loss(model),
+        [
+            "objective",
+            "objective",
+            "objective",
+            "process",
+            "process",
+            "network",
+            "config",
+            "parameterization",
+            "process",
+            "parameterization",
+            "config",
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(READS))
+def test_the_model_reads_its_parts_where_it_uses_them(name: str) -> None:
+    build, call, expected = READS[name]
+    model = build()
+    assert model.reads_during(lambda: call(model)) == expected
+
+
+class _UnreadableComponents(DiffusionLanguageModel):
+    """A model whose parameterization and process cannot be read."""
+
+    @property
+    def parameterization(self) -> Any:  # ty: ignore[incompatible-property-override] - a property that fails on read
+        raise RuntimeError("parameterization read")
+
+    @property
+    def process(self) -> Any:  # ty: ignore[incompatible-property-override] - a property that fails on read
+        raise RuntimeError("process read")
+
+
+@pytest.mark.parametrize(
+    "state, options, error",
+    [
+        (lambda: object(), {}, TypeError),
+        (
+            lambda: dataclasses.replace(
+                _causal_state(), self_condition=torch.zeros(B, L, V)
+            ),
+            {},
+            IncompatibleComponentsError,
+        ),
+        (_causal_state, {"commit_until": 2}, ValueError),
+    ],
+)
+def test_an_invalid_argument_is_refused_before_the_components_are_read(
+    state: Callable[[], Any], options: dict[str, Any], error: type[Exception]
+) -> None:
+    model = _UnreadableComponents(bd3lm_config(block_size=4, vocab_size=V, **SIZES))
+    with torch.no_grad(), pytest.raises(error):
+        model.predict(state(), **options)
+
+
+# --- the module-level names of the model's module -------------------------------
+
+
+MODULE_NAMES = (
+    "IGNORE_INDEX",
+    "DiffusionLanguageModelOutput",
+    "_total_noise",
+    "_LAYOUT_FIELDS",
+    "_RESERVED_NETWORK_ARGUMENTS",
+    "_check_state_inputs",
+    "_check_layout_capabilities",
+    "_network_time",
+    "_structured_mask",
+    "_check_cache_components",
+    "_allowed",
+    "_check_boundary",
+    "check_assembly",
+    "DiffusionLanguageModel",
+    "_KEYWORD_KINDS",
+    "_objective_inputs",
+    "_check_objective_inputs",
+    "_targets",
+)
+
+
+@pytest.mark.parametrize("name", MODULE_NAMES)
+def test_the_model_s_module_still_has_its_module_level_names(name: str) -> None:
+    from dlmkit.models.diffusion_language_model import (
+        modeling_diffusion_language_model as module,
+    )
+
+    assert hasattr(module, name)
