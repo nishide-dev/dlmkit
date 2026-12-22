@@ -1,0 +1,38 @@
+{
+ "commit": "ff729110814da539b277cd40b29b34ac7b7a974f",
+ "parts": [
+  {
+   "name": "ff729110814d-1",
+   "json_sha256": "6ccca83d85d0f78d272c2d31513269f5c82a1b944c9f26adcd3fc9100be7fcf0",
+   "tensors_sha256": "fc950f856f3a56a30fc2e90e4bce96692a1f93e493dc7dda4e674d2485b55aef",
+   "cases": [
+    "collator",
+    "evaluation",
+    "lightning",
+    "lightning_muon",
+    "llada",
+    "llada_sampler",
+    "muon",
+    "trainer",
+    "transformer_mdlm",
+    "transformer_mdlm_sampler"
+   ]
+  },
+  {
+   "name": "ff729110814d-2",
+   "json_sha256": "d325ec3a2887b157708bb44099749c63eced561fef816bb6181de5103b4d866a",
+   "tensors_sha256": "335906470ea1ce60b161c5bdf29ba6c19dc1cb73e5d508597a11217159d2c2c8",
+   "cases": [
+    "llada_evaluation",
+    "llada_lightning",
+    "llada_lightning_muon",
+    "llada_muon",
+    "llada_sampler_more",
+    "llada_trainer",
+    "llada_trainer_accumulation",
+    "trainer_accumulation"
+   ]
+  }
+ ],
+ "retired": []
+}
