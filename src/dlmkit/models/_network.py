@@ -100,12 +100,18 @@ class DiffusionNetwork(OwnNamesOnSave):
       (``[B, L, ...]``); ``"target_time"``: a keyword ``target_time``, the
       state's target time (a single time, one per row or one per position),
       on which nothing the network computes depends at the positions of
-      time 0. An objective or sampler that needs
+      time 0; ``"clean_tokens"``: a keyword ``clean_tokens``, the state's
+      clean token ids (``[B, L]`` integers), on which nothing the network
+      computes depends at the positions of positive time; ``"log_snr"``: a
+      keyword ``log_snr``, the state's log signal-to-noise ratio (a single
+      value, one per row or one per position, in its own dtype), on which
+      nothing the network computes depends at the positions of time 0. An
+      objective or sampler that needs
       one lists it in ``requires_network``, and the model refuses a network
       that does not declare it when it is assembled (or sampling starts).
-      The model passes a structure, position ids, a self-conditioning input
-      and a target time only to a network that declares them, and only when
-      the state has them.
+      The model passes a structure, position ids, a self-conditioning
+      input, a target time, clean tokens and a log-SNR only to a network
+      that declares them, and only when the state has them.
 
     Initialisation: ``_init_weights(module)`` calls the module's
     ``reset_parameters`` when it has a callable one, and does nothing else.

@@ -226,12 +226,11 @@ def _close(actual: Tensor, expected: Tensor) -> None:
 # --- the field -----------------------------------------------------------------
 
 
-def test_the_field_is_optional_keyword_only_and_last() -> None:
+def test_the_field_is_optional_and_keyword_only() -> None:
     state = DiffusionState(_tokens(), torch.zeros(B))
     assert state.target_time is None
-    fields = dataclasses.fields(DiffusionState)
-    assert fields[-1].name == "target_time"
-    assert fields[-1].kw_only
+    fields = {f.name: f for f in dataclasses.fields(DiffusionState)}
+    assert fields["target_time"].kw_only
 
 
 @pytest.mark.parametrize(

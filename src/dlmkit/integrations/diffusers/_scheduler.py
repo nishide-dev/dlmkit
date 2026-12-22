@@ -102,7 +102,8 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
       inputs. Any other state is refused (``ValueError``): a doubled batch
       (LLaDA's classifier-free guidance), changed token values, or added
       inputs (ELF's, an attention structure, position ids, a
-      self-conditioning input, a target time). A step form
+      self-conditioning input, a target time, clean tokens, a log-SNR). A
+      step form
       that declares ``"attention_structure"`` or ``"position_ids"`` in its
       ``model_state_fields`` (the fields its ``model_state`` sets; the
       block-diffusion step form) is refused when this scheduler is built;
@@ -271,15 +272,16 @@ class DLMKitScheduler(SchedulerMixin, ConfigMixin):  # ty: ignore[unsupported-ba
                 state.position_ids,
                 state.self_condition,
                 state.target_time,
+                state.clean_tokens,
+                state.log_snr,
             )
         )
         if extra:
             raise ValueError(
                 f"{name}.model_state gives the model inputs ({type(state).__name__}"
                 "; an attention mask, total noise, an attention structure, "
-                "position ids, a self-conditioning input or a target time) that "
-                "LLaDA2Pipeline "
-                "cannot pass: it calls its "
+                "position ids, a self-conditioning input, a target time, clean "
+                "tokens or a log-SNR) that LLaDA2Pipeline cannot pass: it calls its "
                 "network with the tokens, the attention mask and the positions only"
             )
 

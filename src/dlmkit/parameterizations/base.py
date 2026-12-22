@@ -55,8 +55,9 @@ class Parameterization(Component, nn.Module, ABC):
               validity at that position alone, and from values of the
               process that are constants or functions applied to the time
               element by element; the structure, the position ids,
-              ``self_condition`` and ``target_time`` are not read (the
-              cached call passes a state without them). The cache of a
+              ``self_condition``, ``target_time``, ``clean_tokens`` and
+              ``log_snr`` are not read (the cached call passes a state
+              without them). The cache of a
               clean prefix (``model.predict(state, cache=...)``) requires
               it. It is read with the rule of the network's capabilities: it
               holds for the class that declares it on itself (a class

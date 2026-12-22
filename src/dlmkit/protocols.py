@@ -409,9 +409,9 @@ the network's raw output at ``i``, the state's values at ``i`` (``x``, the
 time, the validity) and values read from the process that are either
 constants (the mask token, the vocabulary size) or functions applied to the
 time element by element (the schedule's ``alpha``, ``sigma``, ...); the
-attention structure, the position ids, ``self_condition`` and
-``target_time`` are not read (a cached prediction passes a state without
-them). Cutting the state to
+attention structure, the position ids, ``self_condition``,
+``target_time``, ``clean_tokens`` and ``log_snr`` are not read (a cached
+prediction passes a state without them). Cutting the state to
 a range of positions and predicting then gives the prediction of those
 positions. It holds only for the class that declares it on itself: a class
 that overrides ``forward`` after the declaration does not have it unless it
@@ -674,6 +674,8 @@ def check_components(
 
 NETWORK_CAPABILITIES = (
     "attention_structure",
+    "clean_tokens",
+    "log_snr",
     "position_ids",
     "positionwise_time",
     "prefix_cache",
@@ -685,6 +687,40 @@ NETWORK_CAPABILITIES = (
 - ``"attention_structure"``: its call takes a ``[B, 1, L, L]`` boolean
   ``attention_mask`` (True where the query may attend to the key) besides
   the ``[B, L]`` padding mask, and applies it as given;
+- ``"clean_tokens"``: its call takes a keyword ``clean_tokens``, the
+  state's field of that name: the token ids of the clean positions of a
+  network that reads them besides the state ``x``, ``[B, L]`` integers of
+  the dtype they were given in. The field has a meaning only at the
+  positions whose time is 0, and the network promises the rule stated for
+  ``"target_time"`` below with the kinds of positions exchanged: **nothing
+  it computes depends on ``clean_tokens`` at a position whose time is
+  positive**, whatever id stands there (one out of the vocabulary's range,
+  or negative, included), and for a state without a position of time 0
+  nothing depends on whether the keyword is given. So a network replaces
+  the ids of those positions by a valid one before it looks them up, and
+  chooses per position afterwards. With ``"prefix_cache"``, the caller's
+  rule of showing a cached position with the input it was written with
+  binds this field at the cached positions of time 0 (the id there, by
+  dtype and value) and nothing at those of positive time. Each declaring
+  network's tests check the rule; a wrong declaration is not detected;
+- ``"log_snr"``: its call takes a keyword ``log_snr``, the state's field of
+  that name: the noise level of a network conditioned on the log
+  signal-to-noise ratio, a single value, one per row or one per position
+  (``[B, L]``), in the forms in which ``timestep`` arrives and in the dtype
+  it was given in (a float64 value stays float64). The field has a meaning
+  only at the positions whose time is positive, and the network promises the
+  rule stated for ``"target_time"`` below: **nothing it computes depends on
+  ``log_snr`` at a position whose time is 0**, NaN and infinities included.
+  It also promises that the form does not count: a single value, or one per
+  row, gives the results of the same value spread to every position of the
+  state, or of its row (``[B, L]``). With ``"prefix_cache"``, the caller's
+  rule of showing a cached position with the input it was written with
+  binds this field at the cached
+  positions of positive time by the value that stands there (a single
+  value, or one per row, spread to the position), in dtype and value,
+  whatever the form it was given in, and binds nothing at those of time 0.
+  Each declaring network's tests check the rule; a wrong declaration is not
+  detected;
 - ``"position_ids"``: its call takes ``position_ids`` (``[B, L]`` integers)
   and encodes those positions instead of its own;
 - ``"positionwise_time"``: its call takes a ``timestep`` of one time per
@@ -700,9 +736,12 @@ NETWORK_CAPABILITIES = (
   attention layer. Outside the attention it computes each position from that
   position's token, position, validity, time (if it reads it) and
   self-conditioning input (if it also declares ``"self_condition"``: the
-  entry ``self_condition[:, i]``, or its absence) and target time (if it
-  also declares ``"target_time"``, and only when that position's time is
-  positive) alone, encodes positions with frequencies that do not depend on
+  entry ``self_condition[:, i]``, or its absence), target time (if it also
+  declares ``"target_time"``, and only when that position's time is
+  positive), clean token (if it also declares ``"clean_tokens"``, and only
+  when that position's time is 0) and log-SNR (if it also declares
+  ``"log_snr"``, and only when that position's time is positive) alone,
+  encodes positions with frequencies that do not depend on
   the call, has no conditioning per row that changes between calls, and
   takes the output at position ``i`` from the hidden state at ``i``.
   Declared only when this

@@ -56,6 +56,8 @@ def _Process(capabilities: object = ()) -> object:
 def test_the_capability_names() -> None:
     assert NETWORK_CAPABILITIES == (
         "attention_structure",
+        "clean_tokens",
+        "log_snr",
         "position_ids",
         "positionwise_time",
         "prefix_cache",
