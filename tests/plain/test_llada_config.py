@@ -187,6 +187,8 @@ EXPECTED_TRANSFORMERS_FIELDS = {
     "name_or_path",
     "num_labels",
     "torch_dtype",
+    "quantization_config",
+    "fusion_config",
 }
 
 
@@ -328,6 +330,8 @@ ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
     "dtype": "bfloat16",
     "exact_attention_kernel": False,
     "experts_implementation": None,
+    "fusion_config": {"patch_embeddings": True},
+    "quantization_config": {"quant_method": "torchao", "quant_type": {"default": {}}},
     "id2label": {"0": "a", "1": "b"},
     "is_encoder_decoder": True,
     "label2id": {"a": 0, "b": 1},
@@ -706,7 +710,10 @@ def test_the_fields_attached_while_loading_are_accepted() -> None:
 
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("quantization_config", QUANTIZATION), ("fusion_config", {"rms_norm": True})],
+    [
+        ("quantization_config", QUANTIZATION),
+        ("fusion_config", {"patch_embeddings": True}),
+    ],
 )
 def test_a_configuration_with_a_field_attached_while_loading_builds_a_model(
     tmp_path: Path, plain_auto: Register, key: str, value: dict[str, Any]
@@ -722,6 +729,19 @@ def test_a_configuration_with_a_field_attached_while_loading_builds_a_model(
     again = AutoConfig.from_pretrained(tmp_path)
     assert getattr(again, key) == value
     LLaDAModelLM(again)
+
+
+def test_a_fusion_config_given_at_loading_reaches_the_model(tmp_path: Path) -> None:
+    # transformers sets it on the configuration before it builds the model.
+    # LLaDA has no patch embeddings, so nothing is fused.
+    directory = tmp_path / "published"
+    state, _ = _write_published(directory, "llada")
+    model = LLaDAModelLM.from_pretrained(
+        directory, fusion_config={"patch_embeddings": True}
+    )
+    assert model.config.fusion_config == {"patch_embeddings": True}
+    for name, value in model.state_dict().items():
+        assert torch.equal(value, state[name]), name
 
 
 # --- the boundary of the checks ----------------------------------------------

@@ -13,18 +13,35 @@ from dlmkit.models.llada.published import _LLADA_IGNORED, _LLADA_READ, _LLADA_RE
 
 _PUBLISHER_FIELDS = _LLADA_READ | set(_LLADA_REFUSED) | _LLADA_IGNORED
 
+# The arguments that PreTrainedConfig.from_dict moves from from_pretrained's
+# keyword arguments into the configuration's.
+_LOADING_ARGUMENTS = frozenset(
+    {
+        "attn_implementation",
+        "experts_implementation",
+        "name_or_path",
+        "num_labels",
+        "torch_dtype",
+    }
+)
+# The fields PreTrainedModel.from_pretrained sets on the configuration
+# between building it and building the model, and which to_dict() keeps.
+_ATTACHED_WHILE_LOADING = frozenset({"quantization_config", "fusion_config"})
+
 TRANSFORMERS_FIELDS = (
     frozenset(PreTrainedConfig().to_dict())
-    | {"attn_implementation", "experts_implementation", "name_or_path", "num_labels"}
-    | {"torch_dtype"}
+    | _LOADING_ARGUMENTS
+    | _ATTACHED_WHILE_LOADING
 ) - _PUBLISHER_FIELDS
-"""The fields of transformers' own configuration: those its base class
-serialises (``PreTrainedConfig().to_dict()``), and the arguments that
+"""The fields of transformers' base configuration plus the loading fields
+listed: those ``PreTrainedConfig().to_dict()`` has; the arguments that
 ``PreTrainedConfig.from_dict`` moves from ``from_pretrained``'s keyword
 arguments into the configuration's (``attn_implementation``,
 ``experts_implementation``, ``name_or_path``, ``num_labels``,
-``torch_dtype``); the publishers' fields among them are left to their rules.
-They are handed to ``PreTrainedConfig``."""
+``torch_dtype``); and the fields ``from_pretrained`` sets on the
+configuration before it builds the model (``quantization_config``,
+``fusion_config``). The publishers' fields among them are left to their
+rules. They are handed to ``PreTrainedConfig`` (and not checked further)."""
 
 DLMKIT_FIELDS = frozenset({"exact_attention_kernel", "tie_word_embeddings"})
 """DLMKit's own fields, which its save writes and a publisher's file lacks."""
@@ -108,10 +125,6 @@ def _flag(name: str, value: object) -> bool:
     return value
 
 
-def _optional(check: Any, name: str, value: object) -> Any:
-    return None if value is None else check(name, value)
-
-
 def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
     """The checked values of the network's fields (``n_kv_heads`` None
     becomes ``n_heads``).
@@ -120,7 +133,8 @@ def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
         TypeError: If a size is not an integer or a real number, or a flag
             is not a bool.
         ValueError: If a size is out of range, the heads do not divide the
-            widths, a width or vocabulary is given by neither alternative,
+            widths, a width or vocabulary is given by neither alternative
+            (of each pair, only the first set one is checked),
             the mask token is outside the embedding, or
             ``tie_word_embeddings`` is not False.
     """
@@ -135,23 +149,18 @@ def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
         )
     if heads % kv_heads != 0:
         raise ValueError(f"n_kv_heads ({kv_heads}) must divide n_heads ({heads})")
-    mlp_hidden_size = _optional(
-        positive_int, "mlp_hidden_size", fields["mlp_hidden_size"]
-    )
-    mlp_ratio = _optional(positive_int, "mlp_ratio", fields["mlp_ratio"])
-    if mlp_hidden_size is None and mlp_ratio is None:
+    # Of each pair of alternatives, the first set (truthy) one is read and
+    # checked, and the other is kept as given, as the conversion does.
+    if fields["mlp_hidden_size"]:
+        positive_int("intermediate_size", fields["mlp_hidden_size"])
+    elif fields["mlp_ratio"] is None:
         raise ValueError("one of mlp_hidden_size and mlp_ratio must be set")
-    embedding_size = _optional(
-        lambda _, value: check_vocab_size(value),
-        "embedding_size",
-        fields["embedding_size"],
-    )
-    vocab_size = _optional(
-        lambda _, value: check_vocab_size(value), "vocab_size", fields["vocab_size"]
-    )
-    if embedding_size is None and vocab_size is None:
+    else:
+        ratio = positive_int("mlp_ratio", fields["mlp_ratio"])
+        positive_int("intermediate_size", ratio * d_model)
+    if not fields["embedding_size"] and fields["vocab_size"] is None:
         raise ValueError("one of embedding_size and vocab_size must be set")
-    network_vocab = embedding_size or vocab_size
+    network_vocab = check_vocab_size(fields["embedding_size"] or fields["vocab_size"])
     mask = _token_id("mask_token_id", fields["mask_token_id"])
     if mask is None or not 0 <= mask < network_vocab:
         raise ValueError(
@@ -169,10 +178,10 @@ def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
         "n_layers": positive_int("n_layers", fields["n_layers"]),
         "n_heads": heads,
         "n_kv_heads": kv_heads,
-        "mlp_hidden_size": mlp_hidden_size,
-        "mlp_ratio": mlp_ratio,
-        "embedding_size": embedding_size,
-        "vocab_size": vocab_size,
+        "mlp_hidden_size": fields["mlp_hidden_size"],
+        "mlp_ratio": fields["mlp_ratio"],
+        "embedding_size": fields["embedding_size"],
+        "vocab_size": fields["vocab_size"],
         "max_sequence_length": positive_int(
             "max_sequence_length", fields["max_sequence_length"]
         ),
@@ -237,12 +246,24 @@ class LLaDAConfig(PreTrainedConfig):
     publisher or from its own save: a publisher's file with a field of the
     last two groups is accepted.
 
-    A configuration object can be changed after it is built (an attribute
-    set directly, ``update``, or the keyword arguments of
-    ``from_pretrained``, which transformers sets on the built
-    configuration) into a state the arguments would be refused in.
-    :meth:`check` refuses such a state, and the network runs it when it is
-    built, so no network is built from it.
+    The checks run when a configuration is built and when a network is
+    built from it (:meth:`check`, which the network calls first). A
+    configuration object can be changed after it is built (an attribute set
+    directly, ``update``, or the keyword arguments of ``from_pretrained``,
+    which transformers sets on the built configuration, so
+    ``LLaDAConfig.from_pretrained(path, weight_tying=True)`` returns the
+    changed configuration) into a state its arguments would be refused in;
+    the network refuses to be built from it. Nothing is checked for a
+    configuration changed or replaced on a network already built, nor for
+    a changed configuration saved without building a network: such a save
+    may describe other weights, and is refused when it is read if its
+    fields are. :meth:`check` examines what ``to_dict()`` exposes, so the
+    fields transformers removes from it are outside the check: its
+    transient fields (``_commit_hash``, ``_attn_implementation_internal``,
+    ``_experts_implementation_internal``, ``_is_quantized``,
+    ``distributed_config``, ``_auto_class``, ``_post_init_done`` and the
+    others its ``_remove_keys_not_serialized`` lists), allowed on purpose,
+    and any field set under one of those names.
 
     Raises:
         TypeError: If a size is not an integer or a real number, or a flag
@@ -289,7 +310,7 @@ class LLaDAConfig(PreTrainedConfig):
             missing += [
                 " or ".join(pair)
                 for pair in _ALTERNATIVES
-                if all(arguments.get(key) is None for key in pair)
+                if not arguments.get(pair[0]) and arguments.get(pair[1]) is None
             ]
             if missing:
                 raise ValueError(f"the configuration lacks required fields: {missing}")
@@ -311,9 +332,11 @@ class LLaDAConfig(PreTrainedConfig):
         self.check()
 
     def check(self) -> None:
-        """Refuse the configuration's current state as its arguments would be
-        refused: a checked field at another value, an unknown field, or a
-        value out of range or inconsistent with the others.
+        """Refuse the fields ``to_dict()`` exposes as the configuration's
+        arguments would be refused: a checked field at another value, an
+        unknown field, or a value out of range or inconsistent with the
+        others. Fields transformers removes from ``to_dict()`` are not seen
+        (the class docstring lists them).
 
         Raises:
             TypeError: If a size is not an integer or a real number, or a
