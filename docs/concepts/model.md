@@ -112,7 +112,7 @@ The checks enforce the form, not that the prefix is clean: the time 0 is this ne
 - Self-conditioning: `self_condition` holds the previous estimate of the clean embedding (`[B, L, 16]`). A noisy position whose values are all `-inf` has no estimate; values that are partly `-inf` are refused. `None` is the same as no estimate anywhere.
 - Logits: the output layer's, plus, at a noisy position, the publisher's output prior from the state and the normalised embedding table (`normalized_embedding_matrix()`). `gamma_endpoints()` returns the learned ends of the noise level in float64.
 - Attention: a function registered with transformers (`"dlmkit_nemotron_sigma"`, the only implementation the network takes) that repeats the key and value heads and calls SDPA with the mask; with a cache the network always passes a boolean mask, as the publisher's calls do, and without one it passes none when every key is allowed. The rotary embedding is YaRN with the factor `max_position_embeddings / 16384`, as the publisher computes it.
-- The preset `nemotron_sigma_config()` is for inference only: the network, `GaussianDiffusion(CosineGaussianSchedule())` (nominal: the network reads the time only to tell clean from noisy positions) and `SoftmaxParameterization()`, with `InferenceOnlyObjective()` because the composed model needs an objective (its loss raises `ValueError`). It has no representation and no default sampler: the publisher's generation is not implemented yet. Loading, and what was compared with the publisher's code, are on [Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md).
+- The preset `nemotron_sigma_config()` is for inference only: the network, `GaussianDiffusion(CosineGaussianSchedule())` (nominal: the network reads the time only to tell clean from noisy positions) and `SoftmaxParameterization()`, with `InferenceOnlyObjective()` because the composed model needs an objective (its loss raises `ValueError`). It has no representation; its default sampler is `NemotronSigmaSampler()`, the publisher's generation with its defaults ([Samplers](samplers.md#nemotron-labs-sigma)). Loading, and what was compared with the publisher's code, are on [Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md).
 
 A network exposes, as attributes, the settings the composed model checks against its call:
 
@@ -415,7 +415,7 @@ Every keyword of every preset, with its default and what it selects. All are key
 | `flung_8b_config` | `**network_options` | | Arguments of `FLUNGConfig` |
 | `nemotron_sigma_config` | `network` | `None` | Another `NemotronSigmaConfig`; `None` is the structure of the published 8B Base network (`nvidia/Nemotron-Labs-Sigma-8B`) |
 | `nemotron_sigma_config` | `objective` | `None` | The objective; `None` is `InferenceOnlyObjective()`, which is there for construction only (the loss raises `ValueError`) |
-| `nemotron_sigma_config` | `sampler` | `None` | The default sampler; `None` is no default sampler |
+| `nemotron_sigma_config` | `sampler` | `None` | The default sampler; `None` is `NemotronSigmaSampler()` (the publisher's defaults; a distilled checkpoint read with `from_pretrained` passes its own) |
 | `nemotron_sigma_config` | `**network_options` | | Arguments of `NemotronSigmaConfig` |
 
 What no preset takes as a keyword is replaced another way:

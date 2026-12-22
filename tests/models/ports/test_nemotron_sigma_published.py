@@ -42,10 +42,13 @@ from dlmkit.models.nemotron_sigma.published import (
     NEMOTRON_SIGMA_IGNORED_KEYS,
     NEMOTRON_SIGMA_KEY_MAPPING,
     nemotron_sigma_config_from_published,
+    nemotron_sigma_method_options,
 )
 from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import GaussianDiffusion
+from dlmkit.registry import to_config
+from dlmkit.samplers import NemotronSigmaSampler
 from dlmkit.schedules import CosineGaussianSchedule
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
@@ -477,6 +480,8 @@ def test_the_format_and_its_known_checkpoints() -> None:
     assert FORMAT.architectures == ("NemotronLabsSigmaModel",)
     assert FORMAT.matches(_published())
     assert FORMAT.ignored_keys == NEMOTRON_SIGMA_IGNORED_KEYS
+    assert FORMAT.checkpoint_tensors == () and FORMAT.check_checkpoint is None
+    assert FORMAT.method_options is nemotron_sigma_method_options
     assert FORMAT.tokenizer_class == "PreTrainedTokenizerFast"
     assert list(FORMAT.presets) == ["nemotron_sigma"]
     assert FORMAT.presets["nemotron_sigma"] is nemotron_sigma_config
@@ -525,7 +530,7 @@ def test_the_preset_has_the_published_structure() -> None:
     assert config.parameterization == {"type": "softmax"}
     assert config.objective == {"type": "inference_only"}
     assert config.representation is None
-    assert config.sampler is None
+    assert config.sampler == to_config(NemotronSigmaSampler())
     with torch.device("meta"):
         model = DiffusionLanguageModel(
             nemotron_sigma_config(network=port.network_config())

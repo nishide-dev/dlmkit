@@ -21,6 +21,7 @@ from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     published_rope,
 )
 from dlmkit.models.presets import nemotron_sigma_config
+from dlmkit.samplers import NemotronSigmaSampler
 
 NEMOTRON_SIGMA_KEY_MAPPING: dict[str, str] = {
     r"^encoder\.": "model.",
@@ -96,7 +97,8 @@ _REFUSED: dict[str, object] = {
     "block_size": 32,
 }
 # Fields of the distilled checkpoints, accepted at their published values
-# and not read by the network (they set the publisher's generation).
+# and not read by the network: they set the publisher's generation, which
+# ``nemotron_sigma_method_options`` gives the preset as its default sampler.
 _DISTILLED: dict[str, tuple[object, ...]] = {
     "native_family": ("phased_dmd",),
     "native_nfe": (2, 4, 8, 16),
@@ -156,11 +158,11 @@ def nemotron_sigma_config_from_published(
       "projected_bernstein" (the publisher's default when it is absent,
       "legacy", stores the ends of the noise level otherwise);
     - accepted at the values of the published distilled checkpoints, and not
-      read by the network (they set the publisher's generation, which is not
-      implemented here): ``native_family`` ("phased_dmd"), ``native_nfe``
-      (2, 4, 8 or 16), ``include_ar_head`` (the autoregressive head is
-      ignored), ``phased_dmd_training_config`` (null),
-      ``sampling_gamma_bounds`` (null or ``[-3, 6]``);
+      read by the network (they set the publisher's generation, read by
+      :func:`nemotron_sigma_method_options`): ``native_family``
+      ("phased_dmd"), ``native_nfe`` (2, 4, 8 or 16), ``include_ar_head``
+      (the autoregressive head is ignored), ``phased_dmd_training_config``
+      (null), ``sampling_gamma_bounds`` (null or ``[-3, 6]``);
     - ignored: ``_name_or_path``, ``architectures``, ``auto_map``,
       ``model_type``, ``transformers_version`` (not part of the network),
       ``dtype``, ``torch_dtype`` (the dtype is chosen at loading),
@@ -222,6 +224,53 @@ def nemotron_sigma_config_from_published(
     )
 
 
+def nemotron_sigma_method_options(
+    config: Mapping[str, Any], tensors: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The default sampler a published ``config.json`` (read as a dict, after
+    :func:`nemotron_sigma_config_from_published`) sets for
+    :func:`~dlmkit.models.nemotron_sigma_config`, as the publisher's
+    generation takes its defaults from it:
+
+    - a distilled checkpoint (``native_family`` "phased_dmd"):
+      ``NemotronSigmaSampler(native_nfe, method="fresh_x0",
+      block_length=block_size, score_temp=1.0,
+      sampling_gamma_bounds=sampling_gamma_bounds)``, the settings its
+      generation fixes (one guidance, the argmax readout and 128 new tokens
+      as by default);
+    - another checkpoint with ``sampling_gamma_bounds``: the preset's default
+      sampler with those bounds;
+    - otherwise nothing (the preset's default sampler, the publisher's
+      defaults).
+
+    ``tensors`` is not read (the format reads none before loading).
+
+    Raises:
+        ValueError: If ``native_family`` is given without ``native_nfe``.
+    """
+    del tensors
+    bounds = config.get("sampling_gamma_bounds")
+    if config.get("native_family") == "phased_dmd":
+        steps = config.get("native_nfe")
+        if steps is None:
+            raise ValueError(
+                "the published configuration has native_family 'phased_dmd' and "
+                "no native_nfe, the number of steps its generation fixes"
+            )
+        return {
+            "sampler": NemotronSigmaSampler(
+                steps,
+                method="fresh_x0",
+                block_length=config.get("block_size", 32),
+                score_temp=1.0,
+                sampling_gamma_bounds=bounds,
+            )
+        }
+    if bounds is not None:
+        return {"sampler": NemotronSigmaSampler(sampling_gamma_bounds=bounds)}
+    return {}
+
+
 def _checkpoint(suffix: str, revision: str) -> KnownCheckpoint:
     return KnownCheckpoint(
         f"nemotron-labs-sigma-{suffix.lower()}",
@@ -255,4 +304,5 @@ FORMAT = PublishedFormat(
         _checkpoint("distill-3B-nfe16", "82add3b03306c79a5c339a51a8534abd3c96ab37"),
     ),
     ignored_keys=NEMOTRON_SIGMA_IGNORED_KEYS,
+    method_options=nemotron_sigma_method_options,
 )

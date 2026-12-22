@@ -303,13 +303,13 @@ def test_the_known_checkpoints() -> None:
 
 def test_the_other_formats_keep_the_defaults() -> None:
     for fmt in published.published_formats():
-        if fmt.name == "bd3lm":
+        # BD3-LMs and Nemotron-Labs-Sigma read method options from the
+        # checkpoint (their tests cover them).
+        if fmt.name in ("bd3lm", "nemotron_sigma"):
             continue
-        # FLUNG 8B ignores its velocity head, Nemotron-Labs-Sigma the noise
-        # schedule and the autoregressive head; they read or check nothing.
+        # FLUNG 8B ignores its velocity head; it reads or checks nothing.
         ignored = {
             "flung": ("flow_velocity_head.weight", "flow_velocity_head.bias"),
-            "nemotron_sigma": ("noise_schedule.increment_values", "ar_head.weight"),
         }.get(fmt.name, ())
         assert fmt.ignored_keys == ignored and fmt.checkpoint_tensors == ()
         assert fmt.check_checkpoint is None and fmt.method_options is None

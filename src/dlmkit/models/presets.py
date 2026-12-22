@@ -89,6 +89,7 @@ from dlmkit.samplers import (
     InterpolatingAncestralSampler,
     LLaDASampler,
     MaskedAncestralSampler,
+    NemotronSigmaSampler,
     Sampler,
 )
 from dlmkit.schedules import (
@@ -1292,14 +1293,17 @@ def nemotron_sigma_config(
     because the composed model needs one: computing the loss raises
     ``ValueError``. The publisher's training is not implemented.
 
-    No default sampler (``config.sampler`` is None); the publisher's
-    generation is not implemented yet. A sampler that reads the state's
-    ``clean_tokens`` and ``log_snr`` can be passed as ``sampler``.
+    The default sampler (``config.sampler``) is the publisher's generation
+    with its default settings, ``NemotronSigmaSampler()`` (the ancestral
+    method, 32 steps, blocks of 64, score temperature 0.75, no guidance, the
+    learned noise-level ends, 128 new tokens). ``from_pretrained`` of a
+    distilled checkpoint replaces it with the settings its ``config.json``
+    fixes (the published format's ``method_options``).
 
     Args:
         network: Another ``NemotronSigmaConfig``.
         objective: Another objective.
-        sampler: A default sampler (``config.sampler``); None by default.
+        sampler: Another default sampler.
         **network_options: Arguments of ``NemotronSigmaConfig`` that replace
             the preset's.
 
@@ -1313,5 +1317,5 @@ def nemotron_sigma_config(
         process=GaussianDiffusion(CosineGaussianSchedule()),
         parameterization=SoftmaxParameterization(),
         objective=InferenceOnlyObjective() if objective is None else objective,
-        sampler=sampler,
+        sampler=NemotronSigmaSampler() if sampler is None else sampler,
     )
