@@ -201,7 +201,8 @@ class ComposedWithAMethodChild(DiffusionLanguageModule):
 def test_a_composed_module_with_a_method_child_is_evaluated_as_before(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    module = ComposedWithAMethodChild(cases.transformer_mdlm(seed=3))
+    composed = cases.transformer_mdlm(seed=3)
+    module = ComposedWithAMethodChild(composed)
     assert module._evaluation_method() is None
     tasks = cases.training_tasks()
     callback = EvaluationCallback(
@@ -213,9 +214,14 @@ def test_a_composed_module_with_a_method_child_is_evaluated_as_before(
         batch_size=2,
     )
     trainer = make_trainer(max_steps=2, callbacks=[callback])
-    trainer.fit(module, train_dataloaders=make_loader(cases.batches()[:2]))
+    # A validation loader, since the composed module defines a validation step.
+    trainer.fit(
+        module,
+        train_dataloaders=make_loader(cases.batches()[:2]),
+        val_dataloaders=make_loader(cases.batches()[:1]),
+    )
     assert callback.latest_step == 2
-    composed = module.model.eval()
+    composed.eval()
     for label, result in callback.latest.items():
         identity = result.conditions["model"]
         assert identity["class"].endswith(".DiffusionLanguageModel"), identity
