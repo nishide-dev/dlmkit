@@ -454,8 +454,11 @@ def test_the_total_noise_check_follows_the_schedules_device(
     on_meta = total_noise_method().to("meta")
     on_meta.bind(model)
     swapped = on_meta.swap(objective=MDLMObjective())
+    meta = torch.device("meta")
+    assert devices(on_meta) == [meta]
+    # The copy holds a copy of the record, then its own check.
+    assert devices(swapped) == [meta, meta]
     for checked in (on_meta, swapped):
-        assert devices(checked) == [torch.device("meta")]
         # Nothing was moved: the method stays on meta, the model on the CPU.
         assert table_of(checked).device.type == "meta"
     assert all(p.device.type == "cpu" for p in model.parameters())

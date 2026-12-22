@@ -57,6 +57,11 @@ _KINDS: dict[str, type] = {
 # Only DiffusionMethod.bind builds a BoundMethod: its __init__ takes this key.
 _BIND_KEY = object()
 
+# The key in a DiffusionMethod's __dict__ of the remembered outcome of the
+# checks of its components among themselves: absent before the first check,
+# then None (passed) or the error to raise again.
+_OUTCOME = "_parts_outcome"
+
 
 def _check_kind(name: str, component: object) -> None:
     kind = _KINDS[name]
@@ -229,6 +234,19 @@ class DiffusionMethod(nn.Module):
         network and the components; it cannot tell which method the weights
         were trained with.
 
+        The checks of the components among themselves, among them the
+        evaluation of the schedule for ``time_input = "total_noise"``, run
+        once per method, at its first ``bind`` (at :meth:`swap` for a
+        swapped one), as the composed model runs them once at construction:
+        their outcome, a pass or the error raised again, is remembered and
+        kept by a copy (``copy.deepcopy``, pickling). The checks against the
+        network read declarations only and run at every ``bind``. A
+        schedule's tensors changed in place after the first check are not
+        checked again. The schedule is evaluated on the device of its first
+        tensor (else the process's, else the CPU); a schedule with tensors on
+        several devices, or with tensors it does not register, may fail
+        there.
+
         Raises:
             TypeError: If ``model`` is not an ``nn.Module``.
             IncompatibleComponentsError: If the model and the method do not
@@ -238,16 +256,43 @@ class DiffusionMethod(nn.Module):
             raise TypeError(
                 f"bind takes the model as an nn.Module, got {type(model).__name__}"
             )
-        with torch.device(_probe_device(self.process)):
-            check_assembly(
-                network=unwrapped(model),
-                representation=None,
-                process=self.process,
-                parameterization=self.parameterization,
-                objective=self.objective,
-                time_input=self.time_input,
-            )
+        self._check_own_parts()
+        # The composed check with the time input "t" is the same check
+        # without the total-noise part, the only part that reads the time
+        # input and evaluates a tensor: _check_own_parts ran it, in the same
+        # order (after check_components, before the network's checks).
+        check_assembly(
+            network=unwrapped(model),
+            representation=None,
+            process=self.process,
+            parameterization=self.parameterization,
+            objective=self.objective,
+            time_input="t",
+        )
         return BoundMethod(self, model, _key=_BIND_KEY)
+
+    def _check_own_parts(self) -> None:
+        """Check the components among themselves (:func:`_check_parts`) the
+        first time, on the schedule's device, and remember the outcome: later
+        calls pass, or raise the remembered error again, without evaluating
+        the schedule. The components cannot be replaced, so the outcome
+        holds for this method."""
+        if _OUTCOME not in self.__dict__:
+            try:
+                with torch.device(_probe_device(self.process)):
+                    _check_parts(
+                        self.process,
+                        self.parameterization,
+                        self.objective,
+                        self.time_input,
+                    )
+            except (IncompatibleComponentsError, TypeError, ValueError) as error:
+                self.__dict__[_OUTCOME] = error
+                raise
+            self.__dict__[_OUTCOME] = None
+        error = self.__dict__[_OUTCOME]
+        if error is not None:
+            raise error.with_traceback(None)
 
     def loss(
         self,
@@ -257,7 +302,7 @@ class DiffusionMethod(nn.Module):
     ) -> LossOutput:
         """The training loss of ``model`` on ``batch``: ``self.bind(model)(
         **batch, generator=generator)``, so the model is checked on every
-        call.
+        call (the components among themselves only once, see :meth:`bind`).
 
         Raises:
             IncompatibleComponentsError: As :meth:`bind`.
@@ -274,11 +319,15 @@ class DiffusionMethod(nn.Module):
         not their owners, so a component of another method can be passed.
         As in the composed model's ``swap``, the new components take this
         method's training mode (set on the copies); the unchanged ones keep
-        their own. Copying costs the memory and time of every tensor the
-        components hold (a schedule's buffers, for example), and copies what
-        a custom component references, too. The components are checked
-        among themselves before the copy is made; the check against a model
-        is the next :meth:`bind`'s.
+        their own; a module that a replacement shares with an unchanged
+        component in the copy takes the new mode too. Copying costs the
+        memory and time of every tensor the components hold (a schedule's
+        buffers, for example), and copies what a custom component
+        references, too. The copy's components (not the ones given, nor this
+        method's) are then checked among themselves, and the copy is
+        discarded if they are refused; the outcome is remembered as at a
+        first :meth:`bind`, and the check against a model is the next
+        ``bind``'s.
 
         Raises:
             TypeError: For an unknown keyword or a component of the wrong
@@ -293,14 +342,6 @@ class DiffusionMethod(nn.Module):
             )
         for name, part in components.items():
             _check_kind(name, part)
-        parts = {name: components.get(name, getattr(self, name)) for name in COMPONENTS}
-        with torch.device(_probe_device(parts["process"])):
-            _check_parts(
-                parts["process"],
-                parts["parameterization"],
-                parts["objective"],
-                self.time_input,
-            )
         # One memo for both copies: the copy of this method takes the copies
         # of the replacements in place of the replaced components, and a
         # tensor shared between them is copied once.
@@ -309,8 +350,10 @@ class DiffusionMethod(nn.Module):
         for name, part in replacements.items():
             memo[id(getattr(self, name))] = part
         new = copy.deepcopy(self, memo)
+        new.__dict__.pop(_OUTCOME, None)  # this method's outcome, not the copy's
         for part in replacements.values():
             part.train(self.training)
+        new._check_own_parts()
         return new
 
 
