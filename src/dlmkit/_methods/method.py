@@ -312,7 +312,9 @@ class BoundMethod(nn.Module):
     named under both prefixes (``parameters()`` gives it once). Samplers
     and evaluation switch modules to eval mode only for an ``nn.Module``:
     they switch every module of both children, and restore each one's mode
-    afterwards, also after an exception.
+    afterwards, also after an exception. The bound object's own mode
+    (``training``) is the model's when it is bound; binding changes no
+    child's mode.
 
     The declarations (``network``) are read from the model inside its
     wrappers (:func:`unwrapped`); every call of the network goes through
@@ -335,6 +337,9 @@ class BoundMethod(nn.Module):
         super().__init__()
         self.model = model
         self.method = method
+        # The model's mode, as the composed model's own flag is its mode; set
+        # on this object alone, the children keep theirs.
+        self.training = model.training
 
     # --- what the prediction functions read (PredictionParts) -----------------
 

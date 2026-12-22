@@ -150,6 +150,40 @@ def test_evaluating_a_training_model_is_the_composed_models_and_restores_modes()
     assert modes(bound) == before
 
 
+@pytest.mark.parametrize("training", [False, True], ids=["eval", "train"])
+def test_the_bound_object_takes_the_models_mode(training: bool) -> None:
+    # The composed model's own flag is its mode: the bound object's is the
+    # model's, set on the bound object alone.
+    model = network().train(training)
+    model.backbone.blocks[0].train(not training)
+    method = mdlm_method(mask_token_id=cases.MASK)
+    method.objective.eval()
+    before = (modes(model), modes(method))
+    bound = method.bind(model)
+    assert bound.training is training
+    assert (modes(model), modes(method)) == before
+
+
+def test_sampling_and_evaluating_an_eval_model_restore_every_mode() -> None:
+    model = network().eval()
+    bound = mdlm_method(mask_token_id=cases.MASK).bind(model)
+    # A mixture of modes, to see each one restored.
+    model.head.train()
+    bound.method.process.train()
+    before = modes(bound)
+    assert before[0] == ("", False)
+    sample(bound)
+    assert modes(bound) == before
+    masked_diffusion_nelbo(
+        bound,
+        cases.tokens(3, 8, seed=6),
+        num_time_samples=2,
+        num_replicates=2,
+        generator=torch.Generator().manual_seed(7),
+    )
+    assert modes(bound) == before
+
+
 class _Interrupted(Exception):
     pass
 
