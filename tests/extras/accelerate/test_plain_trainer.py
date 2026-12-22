@@ -20,21 +20,26 @@ same weights (the Transformer with MDLM, and the publisher-named LLaDA with
 Both runs go through ``Trainer``'s loop and the same prediction and loss
 functions, so the same-process comparison does not catch a regression of
 that shared code; the baseline does. The other tests check what is
-``DiffusionTrainer``'s own: the columns it keeps (run, with a
-``datasets.Dataset`` and a list), ``evaluate`` and ``predict`` against a
-direct call of ``method.loss``, the checkpoints and resuming, the handing of
-the method to the evaluation callbacks, the refusals, and (in two
-processes, on the CPU) that the loss goes through the DDP wrapper.
+``DiffusionTrainer``'s own: the recorded batches reaching the method (both
+models, from ``datasets.Dataset`` rows and from a list), the columns it
+keeps (run, with a ``datasets.Dataset`` and a list), mixed precision against
+the composed model's ``Trainer`` (``bf16`` on the CPU), ``evaluate`` and
+``predict`` against a direct call of ``method.loss``, the checkpoints and
+resuming, the handing of the method to the evaluation callbacks and their
+ownership, the refusals, and (in two processes, on the CPU) that the loss
+goes through the DDP wrapper.
 """
 
 import contextlib
 import copy
+import gc
 import importlib.util
 import os
 import signal
 import subprocess
 import sys
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -57,6 +62,7 @@ from dlmkit.training import (
     StepSeedCallback,
 )
 from dlmkit.training._plain_trainer import DiffusionTrainer
+from dlmkit.types import LossOutput
 from tests.evaluation import test_plain_evaluation as plain_evaluation
 from tests.plain import test_llada_method as llada
 from tests.plain import test_transformer_mdlm as mdlm
@@ -257,6 +263,92 @@ def test_the_plain_trainer_matches_the_baseline(case: str, tmp_path: Path) -> No
     assert_same_outputs(plain, expected)
 
 
+# --- mixed precision --------------------------------------------------------------
+
+
+class LowPrecisionLoss:
+    """A forward hook of an objective: the loss passes through a matrix
+    product, which autocast runs in its lower precision, and whether autocast
+    is on at each call is recorded."""
+
+    def __init__(self, objective: nn.Module) -> None:
+        self.autocast: list[bool] = []
+        self.handle = objective.register_forward_hook(self)
+
+    def __call__(self, module: nn.Module, args: Any, output: Any) -> LossOutput:
+        self.autocast.append(torch.is_autocast_enabled("cpu"))
+        loss = (output.loss.reshape(1, 1) @ torch.ones(1, 1)).reshape(())
+        return LossOutput(loss=loss, metrics=output.metrics)
+
+
+def mixed_precision_run(kind: str, plain: bool, work: Path) -> dict[str, Any]:
+    """Three steps with ``bf16=True`` on the CPU, then ``evaluate`` and
+    ``predict``, with the composed model's ``Trainer`` or with
+    ``DiffusionTrainer`` on the plain model with the same weights."""
+    composed, bound = (
+        mdlm.pair(seed=4, dropout=0.1) if kind == "transformer" else llada.pair(seed=7)
+    )
+    model, objective = (
+        (bound.network, bound.method.objective)
+        if plain
+        else (composed, composed.objective)
+    )
+    precision = LowPrecisionLoss(objective)
+    losses = record.TrainingLosses(objective)
+    arguments = record_arguments(work, 1, bf16=True)
+    options: dict[str, Any] = {
+        "train_dataset": record._Examples(cases.examples()),
+        "data_collator": cases.collator(),
+        "callbacks": [StepSeedCallback()],
+    }
+    trainer = (
+        DiffusionTrainer(model, bound.method, arguments, **options)
+        if plain
+        else Trainer(model=model, args=arguments, **options)
+    )
+    trainer.train()
+    rows = record._Examples(cases.examples()[:4])
+    evaluated = trainer.evaluate(rows)["eval_loss"]
+    predicted = trainer.predict(rows).metrics
+    assert predicted is not None
+    name = transformer_name if kind == "transformer" else llada_name
+    weights = {
+        (name(key) if plain else key): value.detach().clone()
+        for key, value in model.state_dict().items()
+    }
+    return {
+        "losses": losses.remove(),
+        "evaluate": evaluated,
+        "predict": predicted["test_loss"],
+        "weights": weights,
+        "autocast": precision.autocast,
+    }
+
+
+@pytest.mark.parametrize("kind", sorted(MODELS))
+def test_mixed_precision_is_the_composed_trainers(kind: str, tmp_path: Path) -> None:
+    # Accelerate runs the model's forward under autocast and converts its
+    # outputs to float32: the composed model's forward holds the objective,
+    # so the method's loss must run under the same autocast, and be
+    # converted the same way, in training, evaluation and prediction.
+    with record.one_thread():
+        composed = mixed_precision_run(kind, False, tmp_path / "composed")
+        plain = mixed_precision_run(kind, True, tmp_path / "plain")
+    # The matrix product rounded the training losses to bfloat16: a loss
+    # computed outside autocast would be float32 and differ.
+    assert composed["losses"].dtype == torch.bfloat16
+    mdlm.assert_same(plain["losses"], composed["losses"], "losses")
+    assert plain["evaluate"] == composed["evaluate"]
+    assert plain["predict"] == composed["predict"]
+    assert sorted(plain["weights"]) == sorted(composed["weights"])
+    for key, value in composed["weights"].items():
+        mdlm.assert_same(plain["weights"][key], value, key)
+    # Every call of the objective, three training steps, one evaluation and
+    # one prediction, ran under autocast.
+    assert composed["autocast"] == [True] * 5
+    assert plain["autocast"] == [True] * 5
+
+
 # --- the batches and the columns --------------------------------------------------
 
 
@@ -275,21 +367,46 @@ class Recording(DiffusionTrainer):
         return super().compute_loss(model, inputs, *args, **kwargs)
 
 
-@pytest.mark.parametrize("form", ["dataset", "list"])
-def test_the_batches_reach_the_method_as_recorded(form: str, tmp_path: Path) -> None:
+def recorded_dataset(rows: list[dict[str, list[int]]]) -> Any:
+    """The examples, in their order, as ``datasets.Dataset`` rows: one
+    ``datasets.Dataset`` for each run of examples of one form, joined by
+    torch's ``ConcatDataset``. A single ``datasets.Dataset`` gives every row
+    every column (``None`` where the example has none), and the collator
+    tells the forms apart by the keys an example has."""
+    datasets = pytest.importorskip("datasets")
+    runs: list[list[dict[str, list[int]]]] = []
+    for row in rows:
+        if runs and sorted(runs[-1][-1]) == sorted(row):
+            runs[-1].append(row)
+        else:
+            runs.append([row])
+    pieces = [datasets.Dataset.from_list(run) for run in runs]
+    joined = torch.utils.data.ConcatDataset(pieces)
+    assert [joined[i] for i in range(len(rows))] == rows
+    return joined
+
+
+@pytest.mark.parametrize(
+    ("kind", "form"),
+    [(kind, form) for kind in sorted(MODELS) for form in ("dataset", "list")],
+    ids=[f"{kind}-{form}" for kind in sorted(MODELS) for form in ("dataset", "list")],
+)
+def test_the_batches_reach_the_method_as_recorded(
+    kind: str, form: str, tmp_path: Path
+) -> None:
     # The examples of every form, in their order (sequential sampling), in
     # two batches of four: the batches the method receives are the
     # collator's recorded ones, labels included.
     expected = baseline("collator")
     rows = cases.examples()
-    model, method = transformer()
+    model, method = MODELS[kind]()
     trainer = Recording(
         model,
         method,
         record_arguments(
             tmp_path, 1, max_steps=2, train_sampling_strategy="sequential"
         ),
-        train_dataset=record._Examples(rows) if form == "dataset" else rows,
+        train_dataset=recorded_dataset(rows) if form == "dataset" else rows,
         data_collator=cases.collator(),
     )
     trainer.train()
@@ -660,24 +777,60 @@ def test_a_callback_added_later_receives_the_method(tmp_path: Path) -> None:
     assert callback in trainer.callback_handler.callbacks
 
 
-def test_a_callback_of_another_method_is_refused(tmp_path: Path) -> None:
-    # A callback holds one method: a second trainer with another method
-    # cannot take it, at construction or later, and leaves it unchanged; a
-    # trainer with the same method can.
+@pytest.mark.parametrize("same", [True, False], ids=["same method", "another method"])
+def test_a_callback_of_another_trainer_is_refused(same: bool, tmp_path: Path) -> None:
+    # A callback belongs to one live trainer at a time, whatever the method
+    # of the other trainer: refused at construction, when added and when
+    # training begins, and left as it was.
     first = mdlm_method(mask_token_id=cases.MASK)
-    second = mdlm_method(mask_token_id=cases.MASK)
+    second = first if same else mdlm_method(mask_token_id=cases.MASK)
     callback = evaluation_callback()
-    trainer_of(first, tmp_path / "a", callbacks=[callback])
-    with pytest.raises(ValueError, match="another method"):
+    owner = trainer_of(first, tmp_path / "a", callbacks=[callback])
+    with pytest.raises(ValueError, match="another DiffusionTrainer"):
         trainer_of(second, tmp_path / "b", callbacks=[callback])
     other = trainer_of(second, tmp_path / "c")
-    with pytest.raises(ValueError, match="another method"):
+    with pytest.raises(ValueError, match="another DiffusionTrainer"):
         other.add_callback(callback)
     assert callback not in other.callback_handler.callbacks
+    other.callback_handler.callbacks.append(callback)
+    with pytest.raises(ValueError, match="another DiffusionTrainer"):
+        other.train()
+    assert other.state.global_step == 0
     assert callback._method is first
-    same = trainer_of(first, tmp_path / "d")
-    same.add_callback(callback)
-    assert callback._method is first
+    assert callback in owner.callback_handler.callbacks
+
+
+def test_removing_a_callback_from_a_trainer_that_does_not_own_it_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    method = mdlm_method(mask_token_id=cases.MASK)
+    callback = evaluation_callback()
+    owner = trainer_of(method, tmp_path / "a", callbacks=[callback])
+    other = trainer_of(method, tmp_path / "b")
+    for remove in (other.remove_callback, other.pop_callback):
+        other.callback_handler.callbacks.append(callback)
+        remove(callback)
+        assert callback not in other.callback_handler.callbacks
+        assert callback._method is method
+    # The owner still owns it: another trainer still cannot take it.
+    with pytest.raises(ValueError, match="another DiffusionTrainer"):
+        other.add_callback(callback)
+    assert callback in owner.callback_handler.callbacks
+
+
+def test_a_callback_is_free_once_its_trainer_is_collected(tmp_path: Path) -> None:
+    first = mdlm_method(mask_token_id=cases.MASK)
+    callback = evaluation_callback()
+    owner = trainer_of(first, tmp_path / "a", callbacks=[callback])
+    # The callback does not keep its trainer alive.
+    alive = weakref.ref(owner)
+    del owner
+    gc.collect()
+    assert alive() is None
+    assert callback._method is None
+    second = mdlm_method(mask_token_id=cases.MASK)
+    trainer_of(second, tmp_path / "b", callbacks=[callback])
+    assert callback._method is second
 
 
 @pytest.mark.parametrize("how", ["remove", "remove by class", "pop"])
@@ -715,19 +868,6 @@ def test_a_callback_added_to_the_handler_is_given_the_method_when_training_begin
         identity = result.conditions["model"]
         assert identity["class"].endswith(".TransformerModel")
         assert identity["method"]["time_input"] == method.time_input
-
-
-def test_a_callback_of_another_method_added_to_the_handler_is_refused(
-    tmp_path: Path,
-) -> None:
-    first = mdlm_method(mask_token_id=cases.MASK)
-    callback = evaluation_callback(every_n_steps=1)
-    trainer_of(first, tmp_path / "a", callbacks=[callback])
-    trainer = trainer_of(mdlm_method(mask_token_id=cases.MASK), tmp_path / "b")
-    trainer.callback_handler.callbacks.append(callback)
-    with pytest.raises(ValueError, match="another method"):
-        trainer.train()
-    assert trainer.state.global_step == 0
 
 
 # --- refusals ---------------------------------------------------------------------
@@ -771,6 +911,44 @@ def test_a_loss_function_and_label_smoothing_are_refused(tmp_path: Path) -> None
     with pytest.raises(ValueError, match="label_smoothing_factor"):
         DiffusionTrainer(
             model, method, record_arguments(tmp_path, 1, label_smoothing_factor=0.1)
+        )
+
+
+def test_data_parallel_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Trainer wraps the model in DataParallel when the process sees more
+    # than one GPU without distributed training: the method's loss would
+    # then be one mean over the gathered batch, not one per replica.
+    model, method = transformer()
+    arguments = record_arguments(tmp_path, 1)
+    assert arguments.n_gpu <= 1
+    monkeypatch.setattr(arguments, "_n_gpu", 2)
+    callback = evaluation_callback()
+    with pytest.raises(ValueError, match=r"DataParallel.*torchrun"):
+        DiffusionTrainer(model, method, arguments, callbacks=[callback])
+    assert callback._method is None
+
+
+def test_compiling_is_refused(tmp_path: Path) -> None:
+    # A compiled model's wrapper hides the declarations the method reads.
+    model, method = transformer()
+    with pytest.raises(ValueError, match="torch_compile"):
+        DiffusionTrainer(
+            model, method, record_arguments(tmp_path, 1, torch_compile=True)
+        )
+
+
+def test_compute_metrics_is_refused(tmp_path: Path) -> None:
+    # Evaluation gives the loss only; the metrics come from the evaluation
+    # callback.
+    model, method = transformer()
+    with pytest.raises(ValueError, match=r"compute_metrics.*EvaluationTrainerCallback"):
+        DiffusionTrainer(
+            model,
+            method,
+            record_arguments(tmp_path, 1),
+            compute_metrics=lambda prediction: {},
         )
 
 

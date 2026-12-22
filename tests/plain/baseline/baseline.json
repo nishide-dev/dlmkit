@@ -61,8 +61,10 @@
    "tests/evaluation/test_plain_evaluation.py::test_the_bound_llada_evaluation_matches_the_baseline"
   ],
   "collator": [
-   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[dataset]",
-   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[list]"
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[llada-dataset]",
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[llada-list]",
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[transformer-dataset]",
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[transformer-list]"
   ],
   "trainer": [
    "tests/extras/accelerate/test_plain_trainer.py::test_the_plain_trainer_matches_the_baseline[trainer]"

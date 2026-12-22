@@ -60,7 +60,8 @@ BOUND_EVALUATION_COMPARISONS = {
 
 PLAIN_TRAINER_COMPARISONS = {
     "collator": [
-        PLAIN_TRAINER + f"test_the_batches_reach_the_method_as_recorded[{form}]"
+        PLAIN_TRAINER + f"test_the_batches_reach_the_method_as_recorded[{kind}-{form}]"
+        for kind in ("llada", "transformer")
         for form in ("dataset", "list")
     ],
     **{
