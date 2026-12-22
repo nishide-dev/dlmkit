@@ -9,8 +9,8 @@ dlmkit.training`` works without the extra ``lightning``.
 import contextlib
 import math
 import os
-from collections.abc import Callable, Generator, Mapping
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from typing import Any, Literal
 
 from dlmkit._optional import import_optional
@@ -66,25 +66,9 @@ class _SeededModule(L.LightningModule):
     average is swapped in, which :meth:`on_save_checkpoint` writes back into
     a checkpoint; and :meth:`_evaluation_method`, the only way a diffusion
     method reaches the evaluation.
-
-    The two modules share their steps, checks and optimizers through the
-    functions of this file, which each module's own methods call; the base
-    adds no step method that a subclass could override by accident.
     """
 
     model: nn.Module
-    # Set by the modules' constructors (_checked_settings), read by the
-    # shared functions.
-    seed: int | None
-    val_seed: int | None
-    learning_rate: float
-    weight_decay: float
-    betas: tuple[float, float]
-    eps: float
-    warmup_steps: int
-    warmup_offset: int
-    optimizer: str
-    max_grad_norm: float | None
 
     def __init__(self) -> None:
         super().__init__()
@@ -92,7 +76,7 @@ class _SeededModule(L.LightningModule):
         # training weights, keyed like the model's state_dict.
         self._swapped_out_weights: dict[str, Tensor] | None = None
 
-    def _evaluation_method(self) -> DiffusionMethod | None:
+    def _evaluation_method(self) -> "DiffusionMethod | None":
         """The diffusion method that ``model`` is trained with, which the
         evaluation binds the model to; ``None`` (the default) evaluates
         ``model`` as it is. A module that trains a plain model with a method
@@ -108,196 +92,6 @@ class _SeededModule(L.LightningModule):
         state_dict = checkpoint["state_dict"]
         for name, value in self._swapped_out_weights.items():
             state_dict[f"model.{name}"] = value
-
-
-# --- what the two modules share, as functions of the module ------------------------
-
-_Step = Callable[[Mapping[str, Any], str, "torch.Generator | None"], Tensor]
-_Seeded = Callable[
-    [Mapping[str, Any], tuple[int | str, ...]],
-    AbstractContextManager[torch.Generator],
-]
-
-
-def _checked_settings(
-    *,
-    seed: int | None,
-    val_seed: int | None,
-    learning_rate: float,
-    weight_decay: float,
-    betas: tuple[float, float],
-    eps: float,
-    warmup_steps: int,
-    warmup_offset: int,
-    optimizer: str,
-    max_grad_norm: float | None,
-) -> dict[str, Any]:
-    """The settings of a module, checked, by attribute name in the order the
-    module sets them."""
-    for name, value in (("seed", seed), ("val_seed", val_seed)):
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, int)
-        ):
-            raise TypeError(f"{name} must be an integer or None, got {value!r}")
-    if optimizer not in _OPTIMIZERS:
-        raise ValueError(f"optimizer must be one of {_OPTIMIZERS}, got {optimizer!r}")
-    if optimizer == "muon" and weight_decay != 0:
-        raise ValueError(
-            f"weight_decay must be 0 with optimizer='muon', got {weight_decay}"
-        )
-    if max_grad_norm is not None:
-        if optimizer != "muon":
-            raise ValueError(
-                "max_grad_norm is taken only with optimizer='muon'; clip "
-                "AdamW's gradients with the trainer's gradient_clip_val"
-            )
-        if not (math.isfinite(max_grad_norm) and max_grad_norm > 0):
-            raise ValueError(
-                f"max_grad_norm must be finite and positive, got {max_grad_norm}"
-            )
-    if warmup_steps < 0:
-        raise ValueError(f"warmup_steps must be non-negative, got {warmup_steps}")
-    if isinstance(warmup_offset, bool) or not isinstance(warmup_offset, int):
-        raise TypeError(f"warmup_offset must be an integer, got {warmup_offset!r}")
-    if warmup_offset < 0:
-        raise ValueError(f"warmup_offset must be non-negative, got {warmup_offset}")
-    if warmup_steps == 0 and warmup_offset != 0:
-        raise ValueError(
-            "warmup_offset must be 0 without warmup (warmup_steps=0), "
-            f"got {warmup_offset}"
-        )
-    if len(betas) != 2 or not all(0.0 <= b < 1.0 for b in betas):
-        raise ValueError(f"betas must be two values in [0, 1), got {betas}")
-    if not (math.isfinite(eps) and eps > 0):
-        raise ValueError(f"eps must be finite and positive, got {eps}")
-    return {
-        "seed": seed,
-        "val_seed": val_seed,
-        "learning_rate": learning_rate,
-        "weight_decay": weight_decay,
-        "betas": (float(betas[0]), float(betas[1])),
-        "eps": float(eps),
-        "warmup_steps": warmup_steps,
-        "warmup_offset": warmup_offset,
-        "optimizer": optimizer,
-        "max_grad_norm": max_grad_norm,
-    }
-
-
-def _seeded_training_step(
-    module: _SeededModule,
-    batch: Mapping[str, Any],
-    batch_idx: int,
-    seeded: _Seeded,
-    step: _Step,
-) -> Tensor:
-    """A training step with the module's seeds: ``step`` on the batch, under
-    the generator that ``seeded`` gives for the step's parts."""
-    if module.seed is None:
-        return step(batch, "train", None)
-    micro_batch = batch_idx % module.trainer.accumulate_grad_batches
-    parts = ("train", module.seed, module.global_step, module.global_rank, micro_batch)
-    with seeded(batch, parts) as generator:
-        return step(batch, "train", generator)
-
-
-def _seeded_validation_step(
-    module: _SeededModule,
-    batch: Mapping[str, Any],
-    batch_idx: int,
-    dataloader_idx: int,
-    seeded: _Seeded,
-    step: _Step,
-) -> Tensor:
-    """A validation step with the module's validation seeds."""
-    if module.val_seed is None:
-        return step(batch, "val", None)
-    parts = ("val", module.val_seed, module.global_rank, dataloader_idx, batch_idx)
-    with seeded(batch, parts) as generator:
-        return step(batch, "val", generator)
-
-
-@contextmanager
-def _seeded_generator(
-    module: _SeededModule, batch: Mapping[str, Any], parts: tuple[int | str, ...]
-) -> Generator[torch.Generator]:
-    """The seeded generator of a step, on the batch's device."""
-    value = batch.get("input_ids", batch.get("labels"))
-    device = value.device if isinstance(value, Tensor) else module.device
-    with seeded_step(parts, device) as generator:
-        yield generator
-
-
-def _check_batch(batch: Any) -> None:
-    if not isinstance(batch, Mapping):
-        raise TypeError(
-            "a batch is a mapping of the model's inputs (input_ids, "
-            f"attention_mask, labels), got {type(batch).__name__}"
-        )
-
-
-def _logged_loss(
-    module: _SeededModule, batch: Mapping[str, Any], stage: str, output: Any
-) -> Tensor:
-    """Log the loss and the metrics of a step's output; return the loss."""
-    metrics = getattr(output, "metrics", None) or {}
-    if "loss" in metrics:
-        raise ValueError(
-            "the model's metrics must not contain the key 'loss'; it would "
-            f"collide with '{stage}/loss', which logs the loss"
-        )
-    batch_size = _batch_size(batch)
-    # Epoch-level validation metrics are averaged across processes.
-    sync_dist = stage == "val"
-    module.log(
-        f"{stage}/loss",
-        output.loss,
-        prog_bar=True,
-        batch_size=batch_size,
-        sync_dist=sync_dist,
-    )
-    for name, value in metrics.items():
-        module.log(f"{stage}/{name}", value, batch_size=batch_size, sync_dist=sync_dist)
-    return output.loss
-
-
-def _optimizers(module: _SeededModule) -> OptimizerLRScheduler:
-    """The optimizer (and warmup) of the module's settings, over the
-    trainable parameters of ``module.model``."""
-    optimizer: torch.optim.Optimizer
-    if module.optimizer == "muon":
-        trainer = module._trainer
-        if trainer is not None and trainer.gradient_clip_val:
-            raise ValueError(
-                "optimizer='muon' clips inside the optimizer (max_grad_norm); "
-                "leave the trainer's gradient_clip_val unset"
-            )
-        optimizer = Muon(
-            muon_param_groups(module.model),
-            lr=module.learning_rate,
-            betas=module.betas,
-            eps=module.eps,
-            max_grad_norm=module.max_grad_norm,
-        )
-    else:
-        optimizer = torch.optim.AdamW(
-            [p for p in module.model.parameters() if p.requires_grad],
-            lr=module.learning_rate,
-            betas=module.betas,
-            eps=module.eps,
-            weight_decay=module.weight_decay,
-        )
-    if module.warmup_steps == 0:
-        return optimizer
-    warmup_steps = module.warmup_steps
-    offset = module.warmup_offset
-    scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lambda step: min(1.0, (step + offset) / warmup_steps)
-    )
-    return {
-        "optimizer": optimizer,
-        "lr_scheduler": {"scheduler": scheduler, "interval": "step"},
-    }
 
 
 class DiffusionLanguageModule(_SeededModule):
@@ -411,21 +205,55 @@ class DiffusionLanguageModule(_SeededModule):
         max_grad_norm: float | None = None,
     ) -> None:
         super().__init__()
-        settings = _checked_settings(
-            seed=seed,
-            val_seed=val_seed,
-            learning_rate=learning_rate,
-            weight_decay=weight_decay,
-            betas=betas,
-            eps=eps,
-            warmup_steps=warmup_steps,
-            warmup_offset=warmup_offset,
-            optimizer=optimizer,
-            max_grad_norm=max_grad_norm,
-        )
+        for name, value in (("seed", seed), ("val_seed", val_seed)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int)
+            ):
+                raise TypeError(f"{name} must be an integer or None, got {value!r}")
+        if optimizer not in _OPTIMIZERS:
+            raise ValueError(
+                f"optimizer must be one of {_OPTIMIZERS}, got {optimizer!r}"
+            )
+        if optimizer == "muon" and weight_decay != 0:
+            raise ValueError(
+                f"weight_decay must be 0 with optimizer='muon', got {weight_decay}"
+            )
+        if max_grad_norm is not None:
+            if optimizer != "muon":
+                raise ValueError(
+                    "max_grad_norm is taken only with optimizer='muon'; clip "
+                    "AdamW's gradients with the trainer's gradient_clip_val"
+                )
+            if not (math.isfinite(max_grad_norm) and max_grad_norm > 0):
+                raise ValueError(
+                    f"max_grad_norm must be finite and positive, got {max_grad_norm}"
+                )
+        if warmup_steps < 0:
+            raise ValueError(f"warmup_steps must be non-negative, got {warmup_steps}")
+        if isinstance(warmup_offset, bool) or not isinstance(warmup_offset, int):
+            raise TypeError(f"warmup_offset must be an integer, got {warmup_offset!r}")
+        if warmup_offset < 0:
+            raise ValueError(f"warmup_offset must be non-negative, got {warmup_offset}")
+        if warmup_steps == 0 and warmup_offset != 0:
+            raise ValueError(
+                "warmup_offset must be 0 without warmup (warmup_steps=0), "
+                f"got {warmup_offset}"
+            )
+        if len(betas) != 2 or not all(0.0 <= b < 1.0 for b in betas):
+            raise ValueError(f"betas must be two values in [0, 1), got {betas}")
+        if not (math.isfinite(eps) and eps > 0):
+            raise ValueError(f"eps must be finite and positive, got {eps}")
         self.model = model
-        for name, value in settings.items():
-            setattr(self, name, value)
+        self.seed = seed
+        self.val_seed = val_seed
+        self.learning_rate = learning_rate
+        self.weight_decay = weight_decay
+        self.betas = (float(betas[0]), float(betas[1]))
+        self.eps = float(eps)
+        self.warmup_steps = warmup_steps
+        self.warmup_offset = warmup_offset
+        self.optimizer = optimizer
+        self.max_grad_norm = max_grad_norm
 
     def on_fit_start(self) -> None:
         # from_pretrained returns the model in eval mode, and Lightning keeps
@@ -434,19 +262,30 @@ class DiffusionLanguageModule(_SeededModule):
         self.model.train()
 
     def training_step(self, batch: Mapping[str, Any], batch_idx: int) -> Tensor:
-        return _seeded_training_step(self, batch, batch_idx, self._seeded, self._step)
+        if self.seed is None:
+            return self._step(batch, "train", None)
+        micro_batch = batch_idx % self.trainer.accumulate_grad_batches
+        parts = ("train", self.seed, self.global_step, self.global_rank, micro_batch)
+        with self._seeded(batch, parts) as generator:
+            return self._step(batch, "train", generator)
 
     def validation_step(
         self, batch: Mapping[str, Any], batch_idx: int, dataloader_idx: int = 0
     ) -> Tensor:
-        return _seeded_validation_step(
-            self, batch, batch_idx, dataloader_idx, self._seeded, self._step
-        )
+        if self.val_seed is None:
+            return self._step(batch, "val", None)
+        parts = ("val", self.val_seed, self.global_rank, dataloader_idx, batch_idx)
+        with self._seeded(batch, parts) as generator:
+            return self._step(batch, "val", generator)
 
+    @contextmanager
     def _seeded(
         self, batch: Mapping[str, Any], parts: tuple[int | str, ...]
-    ) -> AbstractContextManager[torch.Generator]:
-        return _seeded_generator(self, batch, parts)
+    ) -> Generator[torch.Generator]:
+        value = batch.get("input_ids", batch.get("labels"))
+        device = value.device if isinstance(value, Tensor) else self.device
+        with seeded_step(parts, device) as generator:
+            yield generator
 
     def _step(
         self,
@@ -454,7 +293,11 @@ class DiffusionLanguageModule(_SeededModule):
         stage: str,
         generator: torch.Generator | None,
     ) -> Tensor:
-        _check_batch(batch)
+        if not isinstance(batch, Mapping):
+            raise TypeError(
+                "a batch is a mapping of the model's inputs (input_ids, "
+                f"attention_mask, labels), got {type(batch).__name__}"
+            )
         # The output's fields are read by name: a model whose configuration
         # asks for tuples (return_dict False, as transformers' models honour
         # it) is asked for its output object. Other models are called as they
@@ -464,10 +307,63 @@ class DiffusionLanguageModule(_SeededModule):
         if not getattr(config, "return_dict", True):
             inputs["return_dict"] = True
         output = self.model(**inputs, generator=generator)
-        return _logged_loss(self, batch, stage, output)
+        metrics = getattr(output, "metrics", None) or {}
+        if "loss" in metrics:
+            raise ValueError(
+                "the model's metrics must not contain the key 'loss'; it would "
+                f"collide with '{stage}/loss', which logs the loss"
+            )
+        batch_size = _batch_size(batch)
+        # Epoch-level validation metrics are averaged across processes.
+        sync_dist = stage == "val"
+        self.log(
+            f"{stage}/loss",
+            output.loss,
+            prog_bar=True,
+            batch_size=batch_size,
+            sync_dist=sync_dist,
+        )
+        for name, value in metrics.items():
+            self.log(
+                f"{stage}/{name}", value, batch_size=batch_size, sync_dist=sync_dist
+            )
+        return output.loss
 
     def configure_optimizers(self) -> OptimizerLRScheduler:
-        return _optimizers(self)
+        optimizer: torch.optim.Optimizer
+        if self.optimizer == "muon":
+            trainer = self._trainer
+            if trainer is not None and trainer.gradient_clip_val:
+                raise ValueError(
+                    "optimizer='muon' clips inside the optimizer (max_grad_norm); "
+                    "leave the trainer's gradient_clip_val unset"
+                )
+            optimizer = Muon(
+                muon_param_groups(self.model),
+                lr=self.learning_rate,
+                betas=self.betas,
+                eps=self.eps,
+                max_grad_norm=self.max_grad_norm,
+            )
+        else:
+            optimizer = torch.optim.AdamW(
+                [p for p in self.model.parameters() if p.requires_grad],
+                lr=self.learning_rate,
+                betas=self.betas,
+                eps=self.eps,
+                weight_decay=self.weight_decay,
+            )
+        if self.warmup_steps == 0:
+            return optimizer
+        warmup_steps = self.warmup_steps
+        offset = self.warmup_offset
+        scheduler = torch.optim.lr_scheduler.LambdaLR(
+            optimizer, lambda step: min(1.0, (step + offset) / warmup_steps)
+        )
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {"scheduler": scheduler, "interval": "step"},
+        }
 
 
 class DiffusionModule(_SeededModule):
@@ -484,15 +380,26 @@ class DiffusionModule(_SeededModule):
     logged loss and metrics, the per-step seeds of the training and
     validation draws, the optimizers (of the model's trainable parameters
     only; the method's are never trained) and the warmup are those of
-    :class:`DiffusionLanguageModule`, computed by the same code; ``fit``
-    puts the model and the method in training mode when it starts.
-    :class:`EMACallback` averages the model alone, and
+    :class:`DiffusionLanguageModule`, which has its own copy of the same
+    steps; ``fit`` puts the model and the method in training mode when it
+    starts. :class:`EMACallback` averages the model alone, and
     :class:`EvaluationCallback` evaluates the model bound to the method.
-    For DLMKit's Transformer with MDLM and LLaDA with its method, on the CPU
-    in float32, the tests show the losses, weights, average, evaluation
-    records and validation metrics equal to the composed module's with the
-    same weights, seeds and batches, with AdamW and Muon, resumed or not,
-    and under DDP; other methods, models and precisions are not compared.
+
+    What the tests compare with the composed module (same weights, seeds and
+    batches, one CPU process in float32 unless said otherwise), for
+    DLMKit's Transformer with MDLM (T) and LLaDA with its method (L):
+
+    - three steps with AdamW, and three with Muon: the losses and weights
+      (T, L), with the average of ``EMACallback`` and the records of
+      ``EvaluationCallback`` (T only);
+    - Muon's groups and settings (T, L);
+    - the validation metrics (T, L);
+    - four steps with a warmup, uninterrupted and resumed from a checkpoint
+      of step two, with AdamW (T, L);
+    - three steps with AdamW under DDP on two CPU processes: losses,
+      gradients and weights (T, L).
+
+    Other combinations, methods, models and precisions are not compared.
 
     The method must have no trainable parameter (a method with weights of
     its own is not trained here). Building the module binds the model to
@@ -559,18 +466,44 @@ class DiffusionModule(_SeededModule):
         max_grad_norm: float | None = None,
     ) -> None:
         super().__init__()
-        settings = _checked_settings(
-            seed=seed,
-            val_seed=val_seed,
-            learning_rate=learning_rate,
-            weight_decay=weight_decay,
-            betas=betas,
-            eps=eps,
-            warmup_steps=warmup_steps,
-            warmup_offset=warmup_offset,
-            optimizer=optimizer,
-            max_grad_norm=max_grad_norm,
-        )
+        for name, value in (("seed", seed), ("val_seed", val_seed)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int)
+            ):
+                raise TypeError(f"{name} must be an integer or None, got {value!r}")
+        if optimizer not in _OPTIMIZERS:
+            raise ValueError(
+                f"optimizer must be one of {_OPTIMIZERS}, got {optimizer!r}"
+            )
+        if optimizer == "muon" and weight_decay != 0:
+            raise ValueError(
+                f"weight_decay must be 0 with optimizer='muon', got {weight_decay}"
+            )
+        if max_grad_norm is not None:
+            if optimizer != "muon":
+                raise ValueError(
+                    "max_grad_norm is taken only with optimizer='muon'; clip "
+                    "AdamW's gradients with the trainer's gradient_clip_val"
+                )
+            if not (math.isfinite(max_grad_norm) and max_grad_norm > 0):
+                raise ValueError(
+                    f"max_grad_norm must be finite and positive, got {max_grad_norm}"
+                )
+        if warmup_steps < 0:
+            raise ValueError(f"warmup_steps must be non-negative, got {warmup_steps}")
+        if isinstance(warmup_offset, bool) or not isinstance(warmup_offset, int):
+            raise TypeError(f"warmup_offset must be an integer, got {warmup_offset!r}")
+        if warmup_offset < 0:
+            raise ValueError(f"warmup_offset must be non-negative, got {warmup_offset}")
+        if warmup_steps == 0 and warmup_offset != 0:
+            raise ValueError(
+                "warmup_offset must be 0 without warmup (warmup_steps=0), "
+                f"got {warmup_offset}"
+            )
+        if len(betas) != 2 or not all(0.0 <= b < 1.0 for b in betas):
+            raise ValueError(f"betas must be two values in [0, 1), got {betas}")
+        if not (math.isfinite(eps) and eps > 0):
+            raise ValueError(f"eps must be finite and positive, got {eps}")
         if not isinstance(method, DiffusionMethod):
             raise TypeError(
                 f"method must be a DiffusionMethod, got {type(method).__name__}"
@@ -584,31 +517,51 @@ class DiffusionModule(_SeededModule):
         method.bind(model)
         self.model = model
         self.method = method
-        for name, value in settings.items():
-            setattr(self, name, value)
+        self.seed = seed
+        self.val_seed = val_seed
+        self.learning_rate = learning_rate
+        self.weight_decay = weight_decay
+        self.betas = (float(betas[0]), float(betas[1]))
+        self.eps = float(eps)
+        self.warmup_steps = warmup_steps
+        self.warmup_offset = warmup_offset
+        self.optimizer = optimizer
+        self.max_grad_norm = max_grad_norm
 
     def _evaluation_method(self) -> DiffusionMethod:
         return self.method
 
     def on_fit_start(self) -> None:
-        # The composed model's components train with it; the method's do too.
+        # As DiffusionLanguageModule's; the composed model's components train
+        # with it, so the method's do too.
         self.model.train()
         self.method.train()
 
     def training_step(self, batch: Mapping[str, Any], batch_idx: int) -> Tensor:
-        return _seeded_training_step(self, batch, batch_idx, self._seeded, self._step)
+        if self.seed is None:
+            return self._step(batch, "train", None)
+        micro_batch = batch_idx % self.trainer.accumulate_grad_batches
+        parts = ("train", self.seed, self.global_step, self.global_rank, micro_batch)
+        with self._seeded(batch, parts) as generator:
+            return self._step(batch, "train", generator)
 
     def validation_step(
         self, batch: Mapping[str, Any], batch_idx: int, dataloader_idx: int = 0
     ) -> Tensor:
-        return _seeded_validation_step(
-            self, batch, batch_idx, dataloader_idx, self._seeded, self._step
-        )
+        if self.val_seed is None:
+            return self._step(batch, "val", None)
+        parts = ("val", self.val_seed, self.global_rank, dataloader_idx, batch_idx)
+        with self._seeded(batch, parts) as generator:
+            return self._step(batch, "val", generator)
 
+    @contextmanager
     def _seeded(
         self, batch: Mapping[str, Any], parts: tuple[int | str, ...]
-    ) -> AbstractContextManager[torch.Generator]:
-        return _seeded_generator(self, batch, parts)
+    ) -> Generator[torch.Generator]:
+        value = batch.get("input_ids", batch.get("labels"))
+        device = value.device if isinstance(value, Tensor) else self.device
+        with seeded_step(parts, device) as generator:
+            yield generator
 
     def _step(
         self,
@@ -616,12 +569,69 @@ class DiffusionModule(_SeededModule):
         stage: str,
         generator: torch.Generator | None,
     ) -> Tensor:
-        _check_batch(batch)
+        if not isinstance(batch, Mapping):
+            raise TypeError(
+                "a batch is a mapping of the model's inputs (input_ids, "
+                f"attention_mask, labels), got {type(batch).__name__}"
+            )
         output = self.method.loss(self.model, batch, generator=generator)
-        return _logged_loss(self, batch, stage, output)
+        metrics = getattr(output, "metrics", None) or {}
+        if "loss" in metrics:
+            raise ValueError(
+                "the model's metrics must not contain the key 'loss'; it would "
+                f"collide with '{stage}/loss', which logs the loss"
+            )
+        batch_size = _batch_size(batch)
+        # Epoch-level validation metrics are averaged across processes.
+        sync_dist = stage == "val"
+        self.log(
+            f"{stage}/loss",
+            output.loss,
+            prog_bar=True,
+            batch_size=batch_size,
+            sync_dist=sync_dist,
+        )
+        for name, value in metrics.items():
+            self.log(
+                f"{stage}/{name}", value, batch_size=batch_size, sync_dist=sync_dist
+            )
+        return output.loss
 
     def configure_optimizers(self) -> OptimizerLRScheduler:
-        return _optimizers(self)
+        optimizer: torch.optim.Optimizer
+        if self.optimizer == "muon":
+            trainer = self._trainer
+            if trainer is not None and trainer.gradient_clip_val:
+                raise ValueError(
+                    "optimizer='muon' clips inside the optimizer (max_grad_norm); "
+                    "leave the trainer's gradient_clip_val unset"
+                )
+            optimizer = Muon(
+                muon_param_groups(self.model),
+                lr=self.learning_rate,
+                betas=self.betas,
+                eps=self.eps,
+                max_grad_norm=self.max_grad_norm,
+            )
+        else:
+            optimizer = torch.optim.AdamW(
+                [p for p in self.model.parameters() if p.requires_grad],
+                lr=self.learning_rate,
+                betas=self.betas,
+                eps=self.eps,
+                weight_decay=self.weight_decay,
+            )
+        if self.warmup_steps == 0:
+            return optimizer
+        warmup_steps = self.warmup_steps
+        offset = self.warmup_offset
+        scheduler = torch.optim.lr_scheduler.LambdaLR(
+            optimizer, lambda step: min(1.0, (step + offset) / warmup_steps)
+        )
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {"scheduler": scheduler, "interval": "step"},
+        }
 
 
 EMA_CHECKPOINT_KEY = "ema_state_dict"
