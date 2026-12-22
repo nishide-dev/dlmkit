@@ -25,6 +25,7 @@ from dlmkit._methods.presets import (
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     TransformerConfig,
     TransformerModel,
     llada_config,
@@ -154,15 +155,17 @@ def test_bind_checks_the_model_each_time() -> None:
             method.loss(small, batch(), generator=torch.Generator().manual_seed(0))
 
 
-def test_bind_and_loss_check_on_every_call(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bind_and_loss_check_the_network_on_every_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls: list[dict[str, Any]] = []
-    original = method_module.check_assembly
+    original = method_module.check_network
 
     def counting(**arguments: Any) -> None:
         calls.append(arguments)
         original(**arguments)
 
-    monkeypatch.setattr(method_module, "check_assembly", counting)
+    monkeypatch.setattr(method_module, "check_network", counting)
     method = mdlm_method(mask_token_id=MASK)
     model = network()
     method.bind(model)
@@ -172,9 +175,8 @@ def test_bind_and_loss_check_on_every_call(monkeypatch: pytest.MonkeyPatch) -> N
     for arguments in calls:
         assert arguments["network"] is model
         assert arguments["representation"] is None
-        assert arguments["time_input"] == "t"
-        for name in PARTS:
-            assert arguments[name] is getattr(method, name)
+        assert arguments["process"] is method.process
+        assert arguments["objective"] is method.objective
 
 
 def test_the_check_is_the_composed_models() -> None:
@@ -203,21 +205,15 @@ def test_loss_is_the_bound_objects_output() -> None:
     assert out.metrics.keys() == again.metrics.keys()
 
 
-def test_a_method_that_needs_a_representation_is_refused_with_the_model() -> None:
+def test_a_method_that_needs_a_representation_is_refused_at_construction() -> None:
     # The objective needs a representation, which a DiffusionMethod does
-    # not hold; the method can be built, and binding it (or computing its
-    # loss) fails, with the same error each way.
-    method = DiffusionMethod(
-        GaussianDiffusion(LinearGaussianSchedule()),
-        SoftmaxParameterization(),
-        GaussianCrossEntropyObjective(0.0),
-    )
-    model = network()
-    with pytest.raises(IncompatibleComponentsError, match="representation") as bound:
-        method.bind(model)
-    with pytest.raises(IncompatibleComponentsError) as loss:
-        method.loss(model, batch(), generator=torch.Generator().manual_seed(0))
-    assert str(loss.value) == str(bound.value)
+    # not hold.
+    with pytest.raises(IncompatibleComponentsError, match="representation"):
+        DiffusionMethod(
+            GaussianDiffusion(LinearGaussianSchedule()),
+            SoftmaxParameterization(),
+            GaussianCrossEntropyObjective(0.0),
+        )
 
 
 def test_an_inference_only_method_predicts_and_refuses_the_loss() -> None:
@@ -347,8 +343,8 @@ def test_swap_checks_the_total_noise() -> None:
 
 
 def test_swap_refuses_a_representation_requirement_too() -> None:
-    # A DiffusionMethod holds no representation, so swap's component check
-    # already refuses an objective that needs one.
+    # A DiffusionMethod holds no representation, so the check of swap's
+    # result refuses an objective that needs one, as construction does.
     method = DiffusionMethod(
         GaussianDiffusion(LinearGaussianSchedule()),
         SoftmaxParameterization(),
@@ -420,51 +416,16 @@ def test_each_preset_call_builds_new_objects() -> None:
     assert mdlm_sampler() is not mdlm_sampler()
 
 
-# --- the device of the total-noise check -----------------------------------------
+# --- the checks at construction --------------------------------------------------
 
 
-def total_noise_method() -> DiffusionMethod:
+def total_noise_method(eps: float = 1e-3) -> DiffusionMethod:
     return DiffusionMethod(
-        MaskedDiffusion(TableSchedule(), MASK),
+        MaskedDiffusion(TableSchedule(eps=eps), MASK),
         SUBSParameterization(),
         MDLMObjective(),
         time_input="total_noise",
     )
-
-
-def _no_autocast(*args: object, **kwargs: object) -> contextlib.nullcontext:
-    return contextlib.nullcontext()
-
-
-def test_the_total_noise_check_follows_the_schedules_device(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # A check on a hard-coded device would give the schedule a time on
-    # another device than its buffer, which it refuses (as an operation on
-    # an accelerator's buffer and a CPU tensor would). The meta device
-    # stands in for an accelerator; autocast, which the check disables, has
-    # no meta backend, so it is left out here.
-    monkeypatch.setattr(torch, "autocast", _no_autocast)
-    model = network()
-    method = total_noise_method()
-    schedule = method.process.schedule
-    assert isinstance(schedule, TableSchedule)
-    method.bind(model)
-    assert schedule.devices == [torch.device("cpu")]
-    on_meta = total_noise_method().to("meta")
-    on_meta.bind(model)
-    swapped = on_meta.swap(objective=MDLMObjective())
-    meta = torch.device("meta")
-    assert devices(on_meta) == [meta]
-    # The copy holds a copy of the record, then its own check.
-    assert devices(swapped) == [meta, meta]
-    for checked in (on_meta, swapped):
-        # Nothing was moved: the method stays on meta, the model on the CPU.
-        assert table_of(checked).device.type == "meta"
-    assert all(p.device.type == "cpu" for p in model.parameters())
-
-
-# --- the total-noise check runs once per method ------------------------------------
 
 
 def devices(method: DiffusionMethod) -> list[torch.device]:
@@ -474,99 +435,237 @@ def devices(method: DiffusionMethod) -> list[torch.device]:
     return schedule.devices
 
 
-def refused_method() -> DiffusionMethod:
-    # eps = 0 gives an infinite total noise at t = 1.
-    return DiffusionMethod(
-        MaskedDiffusion(TableSchedule(eps=0.0), MASK),
-        SUBSParameterization(),
-        MDLMObjective(),
+def probes(method: DiffusionMethod) -> int:
+    """How often the method's ``TableSchedule`` was evaluated at the single
+    time of the total-noise check (the loss evaluates it at a time per
+    row)."""
+    schedule = method.process.schedule
+    assert isinstance(schedule, TableSchedule)
+    return schedule.shapes.count((1,))
+
+
+class CountingObjective(MDLMObjective):
+    """MDLM whose ``check`` counts its calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.checks = 0
+
+    def check(self, **components: Any) -> None:
+        self.checks += 1
+        super().check(**components)
+
+
+def test_construction_refuses_what_the_composed_model_refuses() -> None:
+    # The absorbing D3PM objective needs a schedule with eps = 0.
+    with pytest.raises(IncompatibleComponentsError, match="eps = 0") as composed:
+        DiffusionLanguageModel(
+            mdlm_config(network=network().config, objective=D3PMObjective(16))
+        )
+    with pytest.raises(IncompatibleComponentsError) as method:
+        DiffusionMethod(
+            MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), MASK),
+            SUBSParameterization(),
+            D3PMObjective(16),
+        )
+    assert str(method.value) == str(composed.value)
+
+
+def test_construction_refuses_an_infinite_total_noise() -> None:
+    with pytest.raises(IncompatibleComponentsError, match="finite total noise"):
+        total_noise_method(eps=0.0)
+
+
+def test_a_component_error_comes_before_a_network_error_as_in_the_composed_model() -> (
+    None
+):
+    # Both an infinite total noise and a mask token outside the network's
+    # vocabulary: the composed model reports the total noise; the method
+    # refuses it at construction, before any network.
+    config = DiffusionLanguageModelConfig(
+        network=network(vocab_size=MASK).config,
+        process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK),
+        parameterization=SUBSParameterization(),
+        objective=MDLMObjective(),
         time_input="total_noise",
     )
+    with pytest.raises(IncompatibleComponentsError) as composed:
+        DiffusionLanguageModel(config)
+    with pytest.raises(IncompatibleComponentsError) as method:
+        DiffusionMethod(
+            MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK),
+            SUBSParameterization(),
+            MDLMObjective(),
+            time_input="total_noise",
+        )
+    assert "finite total noise" in str(composed.value)
+    assert str(method.value) == str(composed.value)
 
 
-def test_the_schedule_is_evaluated_once_for_every_bind_and_loss() -> None:
-    method = total_noise_method()
+def test_the_objective_is_checked_once_at_construction() -> None:
+    objective = CountingObjective()
+    method = mdlm_method(mask_token_id=MASK, objective=objective)
+    assert objective.checks == 1
     model = network()
     for _ in range(3):
         method.bind(model)
         method.loss(model, batch(), generator=torch.Generator().manual_seed(0))
-    # The check evaluates the schedule at one time, t = 1; the loss itself
-    # evaluates it at the times of its rows.
-    schedule = method.process.schedule
-    assert isinstance(schedule, TableSchedule)
-    assert batch()["input_ids"].shape[0] > 1
-    assert schedule.shapes.count((1,)) == 1
+    assert objective.checks == 1
 
 
-def test_the_network_is_checked_at_every_bind_after_the_schedule_check() -> None:
+def test_the_schedule_is_evaluated_once_at_construction() -> None:
     method = total_noise_method()
-    method.bind(network())
-    with pytest.raises(IncompatibleComponentsError, match="mask_token_id 31"):
-        method.bind(network(vocab_size=MASK))
-    assert len(devices(method)) == 1
-
-
-def test_a_refused_method_keeps_refusing_with_the_same_error() -> None:
-    method = refused_method()
-    messages = []
+    assert probes(method) == 1
+    model = network()
     for _ in range(3):
-        with pytest.raises(
-            IncompatibleComponentsError, match="finite total noise"
-        ) as e:
-            method.bind(network())
-        messages.append(str(e.value))
-    with pytest.raises(IncompatibleComponentsError, match="finite total noise"):
-        method.loss(network(), batch())
-    # The loss is refused at the check, before it evaluates the schedule.
-    assert len(set(messages)) == 1
-    assert len(devices(method)) == 1
+        method.bind(model)
+        method.loss(model, batch(), generator=torch.Generator().manual_seed(0))
+    assert batch()["input_ids"].shape[0] > 1
+    assert probes(method) == 1
+
+
+def test_time_input_is_read_only() -> None:
+    method = mdlm_method(mask_token_id=MASK)
+    with pytest.raises(AttributeError, match="time_input"):
+        method.time_input = "total_noise"
+    assert method.time_input == "t"
 
 
 @pytest.mark.parametrize("how", ["deepcopy", "pickle"])
-def test_a_copy_keeps_the_outcome_of_the_check(how: str) -> None:
+def test_a_copied_method_works_without_checking_again(how: str) -> None:
     import pickle
 
-    def duplicate(method: DiffusionMethod) -> DiffusionMethod:
-        if how == "deepcopy":
-            return copy.deepcopy(method)
-        return pickle.loads(pickle.dumps(method))
-
-    checked = total_noise_method()
-    checked.bind(network())
-    copied = duplicate(checked)
-    copied.bind(network())
-    assert len(devices(copied)) == 1  # the record copied with it, nothing new
-    refused = refused_method()
-    with pytest.raises(IncompatibleComponentsError):
-        refused.bind(network())
-    copied = duplicate(refused)
-    with pytest.raises(IncompatibleComponentsError, match="finite total noise"):
-        copied.bind(network())
-    assert len(devices(copied)) == 1
+    method = total_noise_method()
+    copied = (
+        copy.deepcopy(method)
+        if how == "deepcopy"
+        else pickle.loads(pickle.dumps(method))
+    )
+    assert type(copied) is DiffusionMethod
+    assert copied.time_input == "total_noise"
+    assert probes(copied) == 1  # the record copied with it, nothing new
+    model = network()
+    out = copied.loss(model, batch(), generator=torch.Generator().manual_seed(4))
+    expected = method.loss(model, batch(), generator=torch.Generator().manual_seed(4))
+    assert torch.equal(out.loss, expected.loss)
+    with pytest.raises(AttributeError):
+        copied.objective = MDLMObjective()
 
 
-def test_swap_evaluates_no_live_schedule_and_checks_the_copy() -> None:
+def test_swap_checks_its_copies_and_no_live_component() -> None:
     method = total_noise_method()
     donor = total_noise_method()
     supplied = MaskedDiffusion(TableSchedule(), MASK)
+    assert isinstance(supplied.schedule, TableSchedule)
+    before = probes(method), probes(donor)
     swapped = method.swap(objective=MDLMObjective())
     from_donor = method.swap(process=donor.process)
     from_supplied = method.swap(process=supplied)
-    for live in (method, donor):
-        assert devices(live) == []
-    assert isinstance(supplied.schedule, TableSchedule)
-    assert supplied.schedule.devices == []
+    assert (probes(method), probes(donor)) == before
+    assert supplied.schedule.shapes == []
+    # Each result is checked once, at its construction, on its own copies.
+    assert probes(swapped) == probes(method) + 1
+    assert probes(from_donor) == probes(donor) + 1
+    assert probes(from_supplied) == 1
     for result in (swapped, from_donor, from_supplied):
-        # The copy is checked at swap, once, and not again at bind.
-        assert len(devices(result)) == 1
+        checked = probes(result)
         result.bind(network())
-        assert len(devices(result)) == 1
+        assert probes(result) == checked
 
 
-def test_a_refused_swap_evaluates_no_live_schedule() -> None:
+def test_a_swap_that_fixes_nothing_raises_and_evaluates_no_live_component() -> None:
     method = total_noise_method()
-    refused = refused_method()
+    before = probes(method)
+    refused = MaskedDiffusion(TableSchedule(eps=0.0), MASK)
+    objective = CountingObjective()
     with pytest.raises(IncompatibleComponentsError, match="finite total noise"):
-        method.swap(process=refused.process)
-    assert devices(refused) == []
-    assert devices(method) == []
+        method.swap(process=refused, objective=objective)
+    assert isinstance(refused.schedule, TableSchedule)
+    assert refused.schedule.shapes == []
+    assert objective.checks == 0
+    assert probes(method) == before
+
+
+def _no_autocast(*args: object, **kwargs: object) -> contextlib.nullcontext:
+    return contextlib.nullcontext()
+
+
+def test_the_total_noise_check_runs_on_the_schedules_device(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A check on a hard-coded device would give the schedule a time on
+    # another device than its buffer, which it refuses (as an operation on
+    # an accelerator's buffer and a CPU tensor would): construction from a
+    # schedule on a device, and swap of a method on it. The meta device
+    # stands in for an accelerator; autocast, which the check disables, has
+    # no meta backend, so it is left out here.
+    monkeypatch.setattr(torch, "autocast", _no_autocast)
+    meta = torch.device("meta")
+    on_meta = DiffusionMethod(
+        MaskedDiffusion(TableSchedule().to(meta), MASK),
+        SUBSParameterization(),
+        MDLMObjective(),
+        time_input="total_noise",
+    )
+    assert devices(on_meta) == [meta]
+    swapped = on_meta.swap(objective=MDLMObjective())
+    # The copy holds a copy of the record, then its own check.
+    assert devices(swapped) == [meta, meta]
+    model = network()
+    on_meta.bind(model)
+    assert devices(on_meta) == [meta]
+    for checked in (on_meta, swapped):
+        # Nothing was moved: the method stays on meta, the model on the CPU.
+        assert table_of(checked).device.type == "meta"
+    assert all(p.device.type == "cpu" for p in model.parameters())
+
+
+def test_the_composed_check_is_the_parts_check_then_the_network_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dlmkit.models.diffusion_language_model import (
+        modeling_diffusion_language_model as composed,
+    )
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+    for name in ("check_parts", "check_network"):
+        original = getattr(composed, name)
+
+        def recording(_name: str = name, _original: Any = original, **arguments: Any):
+            calls.append((_name, arguments))
+            _original(**arguments)
+
+        monkeypatch.setattr(composed, name, recording)
+    method = total_noise_method()
+    model = network()
+    composed.check_assembly(
+        network=model,
+        representation=None,
+        process=method.process,
+        parameterization=method.parameterization,
+        objective=method.objective,
+        time_input="total_noise",
+    )
+    assert [name for name, _ in calls] == ["check_parts", "check_network"]
+    assert calls[0][1] == {
+        "representation": None,
+        "process": method.process,
+        "parameterization": method.parameterization,
+        "objective": method.objective,
+        "time_input": "total_noise",
+    }
+    assert calls[1][1] == {
+        "network": model,
+        "representation": None,
+        "process": method.process,
+        "objective": method.objective,
+    }
+    # The method runs the first at construction, the second at bind.
+    calls.clear()
+    DiffusionMethod(
+        method.process,
+        method.parameterization,
+        method.objective,
+        time_input="total_noise",
+    ).bind(model)
+    assert [name for name, _ in calls] == ["check_parts", "check_network"]
