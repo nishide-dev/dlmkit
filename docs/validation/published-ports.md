@@ -562,7 +562,7 @@ CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
 
 ## Nemotron-Labs-Sigma 8B against the publisher's code on the published weights
 
-Status: **registered, not run.** The cases, the rule and the conditions below were fixed before any run on the published weights; the results are pending, and the known checkpoints `nemotron-labs-sigma-8b-instruct` and `nemotron-labs-sigma-distill-8b-nfe4` stay **not output-validated** (`KnownCheckpoint.validated` is false) until the comparison is run and passes. The port (`NemotronSigmaModel` through `DiffusionLanguageModel.from_pretrained` and `model.predict`, and `NemotronSigmaSampler`) is judged against the publisher's code of two checkpoints at their pinned revisions: `nvidia/Nemotron-Labs-Sigma-8B-instruct` at `cd032e1bb5e3890d285b0e30ea189ebd1f889f12` and `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe4` at `a0d7c889d6087e293857748b5a18c7ce37ed2f10`. The publisher's `modeling_nemotron_labs_sigma.py` and `configuration_nemotron_labs_sigma.py` (the same files in both repositories) are loaded by transformers' remote-code loading in a separate, offline, disposable environment that has the same Python, torch, transformers, safetensors, tokenizers and jinja2 releases as this repository's lock file and no DLMKit. DLMKit does not contain or run that code; the reference script calls it as the model cards do (`AutoModel.from_pretrained(..., trust_remote_code=True)`, then `.cuda().to(torch.bfloat16)`, and the model's `generate`). The scripts are in `tests/models/ports/`: `generate_sigma_8b_references.py` (the publisher's side), `compare_sigma_8b.py` (the port's side and the judgement) and `sigma_validation.py` (the cases, the recording, the guards and the judgement). Their pure parts, and the comparison on two tiny seeded checkpoints on the CPU against a record made by the publisher's code, are tests (`test_sigma_8b_validation.py`); the comparison on the published weights is not run by the test suite.
+Status: **run once, passed.** The cases, the rule and the conditions below were fixed before any run on the published weights. The comparison then ran once, from the clean tree of commit `3a27e421b15cd20e0628ea19f587e9e0b74983bd`, and every one of its 39 registered items passed; the known checkpoints `nemotron-labs-sigma-8b-instruct` and `nemotron-labs-sigma-distill-8b-nfe4` are output-validated (`KnownCheckpoint.validated` is true). The other ten known checkpoints are read by the same code but their outputs were not compared, and they are not output-validated. The port (`NemotronSigmaModel` through `DiffusionLanguageModel.from_pretrained` and `model.predict`, and `NemotronSigmaSampler`) is judged against the publisher's code of two checkpoints at their pinned revisions: `nvidia/Nemotron-Labs-Sigma-8B-instruct` at `cd032e1bb5e3890d285b0e30ea189ebd1f889f12` and `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe4` at `a0d7c889d6087e293857748b5a18c7ce37ed2f10`. The publisher's `modeling_nemotron_labs_sigma.py` and `configuration_nemotron_labs_sigma.py` (the same files in both repositories) are loaded by transformers' remote-code loading in a separate, disposable environment, run with the Hub library's offline mode on local files (not an isolation of the process from the network; see the conditions below), that has the same Python, torch, transformers, safetensors, tokenizers and jinja2 releases as this repository's lock file and no DLMKit. DLMKit does not contain or run that code; the reference script calls it as the model cards do (`AutoModel.from_pretrained(..., trust_remote_code=True)`, then `.cuda().to(torch.bfloat16)`, and the model's `generate`). The scripts are in `tests/models/ports/`: `generate_sigma_8b_references.py` (the publisher's side), `compare_sigma_8b.py` (the port's side and the judgement) and `sigma_validation.py` (the cases, the recording, the guards and the judgement). Their pure parts, and the comparison on two tiny seeded checkpoints on the CPU against a record made by the publisher's code, are tests (`test_sigma_8b_validation.py`); the comparison on the published weights is not run by the test suite.
 
 **Conditions.**
 
@@ -611,20 +611,57 @@ The publisher's side makes the prompts with the publisher's tokenizer (`AutoToke
 
 Observations have no verdict: the SDPA kernel torch's dispatch chooses for each call of the network case on each side (the layouts of its arguments are judged), how many calls each run made, and the largest memory allocated.
 
-What a pass would establish, and how. Structurally, from the judged items: that the two sides made the same calls in the same order, each with the position ids of its registered positions, on the registered prompts and inputs, the same number of blocks and steps, and that the port's count of function evaluations is the publisher's plus one write per block. By equality of hashes: that the port computes the publisher's network bit for bit in the network case's calls on its synthetic inputs, including a block that ends at the Instruct model's last position, and the publisher's routine bit for bit in the six runs (every state, estimate, call and token), on this GPU model and these releases. It would not show agreement under other conditions (below), and it says nothing about the quality of the outputs.
+What the pass establishes, and how. Structurally, from the judged items: that the two sides made the same calls in the same order, each with the position ids of its registered positions, on the registered prompts and inputs, wrote the registered prompt and then each block of the output, and made the same number of blocks and steps, and that the port's count of function evaluations is the publisher's plus one write per block. The trace check is structural: it checks the order, kinds, positions, observed position ids and written ids of the calls against what the routine must do; a call's kind is labelled from the method or the arguments that make it, and in the generation runs, which record no attention layouts, whether a call read the cache is shown only by that label and by its outputs being equal to the other side's. By equality of hashes: that the port computes the publisher's network bit for bit in the network case's calls on its synthetic inputs, including a block that ends at the Instruct model's last position, and the publisher's routine bit for bit in the six runs (every state, estimate, call and token), on this GPU model and these releases. It does not show agreement under other conditions (below), and it says nothing about the quality of the outputs.
 
-**Result.** Pending: not run.
+**Result.** Pass: 39 judged items, 39 passed, none failed or inconclusive, the registered total of 39 (`comparison.json`, `summary`).
 
 | | Judged | Passed | Failed | Inconclusive | Observations |
 |---|---|---|---|---|---|
-| Checks | pending | pending | pending | pending | pending |
-| Network case | pending | pending | pending | pending | pending |
-| Generation runs | pending | pending | pending | pending | pending |
-| Overall | pending | pending | pending | pending | pending |
+| Checks | 22 | 22 | 0 | 0 | 0 |
+| Network case | 11 | 11 | 0 | 0 | 1 |
+| Generation runs | 6 | 6 | 0 | 0 | 0 |
+| Overall | 39 | 39 | 0 | 0 | 1 |
 
-**Environment.** Pending (the GPU's model, CUDA, cuDNN and the library versions are taken from the records).
+- Loading: both sides hashed the same four shards of each checkpoint (the pinned sizes and SHA-256) before loading it, and read the pinned files. The 314 tensors the port loaded of each checkpoint equal the publisher's, by their published names; the publisher's model held those and its ignored tensors (315 for the Instruct model, 316 for the distilled one), and the normalised embedding table (`[131072, 16]`, float32) and the two ends of the noise level (float64) are equal. Every parameter and buffer was on the GPU in bf16 (`placement`: 316 tensors on each side for the Instruct model; 317 on the publisher's side and 316 on the port's for the distilled one, whose publisher's model also holds the autoregressive head). The prompts have their registered ids on both sides (40 and 78 tokens on the Instruct model, 25 and 79 on the distilled one, 8,128 for the network case's prompt and 32 for its block); the generator's first draw and the samplers' defaults are equal.
+- Network case: the seven calls and three steps equal the publisher's in their position ids, written ids, the backbone's inputs and outputs, the output layer's outputs, the keys and values of the 34 layers after each write, the attention's layouts, and the steps' logits and estimates; the last call reaches position 8,191.
+- Generation: all six runs equal the publisher's in their prompt, their tokens, every call and every step. The routine has no end token; each run returned its 250 new tokens. Each run's figures, from `comparison.json` (`generation`), `reference.json` and `port.json` (`generation`, each run's `nfe`, `calls`, `steps` and `tokens`):
 
-**Records.** To be kept outside the repository: `reference.json` (the publisher's side), `port.json` (the port's side) and `comparison.json` (the judgement). A manifest in `tests/models/ports/references/` will list each with its SHA-256 and size and hold the comparison's summary.
+| Run | Prompt | Blocks | Calls | Writes | Steps | Publisher's `nfe` | Port's `nfe` | Tokens returned |
+|---|---|---|---|---|---|---|---|---|
+| G1 `chat` | 40 | 8 | 536 | 8 | 264 | 528 | 536 | 250 |
+| G1 `code` | 78 | 8 | 536 | 8 | 264 | 528 | 536 | 250 |
+| G2 `chat` | 40 | 4 | 136 | 4 | 132 | 132 | 136 | 250 |
+| G2 `code` | 78 | 4 | 136 | 4 | 132 | 132 | 136 | 250 |
+| G3 `chat` | 25 | 8 | 48 | 8 | 40 | 40 | 48 | 250 |
+| G3 `code` | 79 | 8 | 48 | 8 | 40 | 40 | 48 | 250 |
+
+The writes are the prompt's and those of every block but the last. The publisher's `nfe` counts its denoising calls; the port's counts every call, the writes included.
+
+- Determinism: on each side the repeat of the network case, of G1 `chat` and of G3 `chat` gave the digest of the first recording (`determinism`; for example the network case's `7503c3d2caf31eb8f9effcb2f40df8e5c43f65219bb25f2f00c1fd9b6e51444a` on both sides).
+- Observation (1, no verdict): the SDPA kernel torch's dispatch reports for each call of the network case (`network/long-context/kernels`; its choice for the call's arguments, asked of torch's own choice function, not a record of the kernel that ran): the memory-efficient kernel (`EFFICIENT_ATTENTION`) for the five calls with a mask (the writes and the conditional calls) and the flash-attention kernel (`FLASH_ATTENTION`) for the two unconditional calls, which have no mask, the same on both sides.
+- Largest memory allocated on the GPU by tensors (`peak_memory`, per side and per material, torch's `max_memory_allocated`; the model stays loaded during each material):
+
+| Material | Publisher's side | Port's side |
+|---|---|---|
+| Loading the Instruct model | 15.82 GiB (16,984,090,624 bytes) | 15.82 GiB (16,984,090,624 bytes) |
+| Network case | 17.84 GiB (19,158,319,616 bytes) | 23.09 GiB (24,791,151,104 bytes) |
+| G1 `chat` | 15.94 GiB (17,114,749,952 bytes) | 15.94 GiB (17,118,807,040 bytes) |
+| G1 `code` | 15.94 GiB (17,120,044,544 bytes) | 15.95 GiB (17,124,100,096 bytes) |
+| G2 `chat` | 15.98 GiB (17,161,705,984 bytes) | 15.99 GiB (17,170,237,440 bytes) |
+| G2 `code` | 15.99 GiB (17,167,002,112 bytes) | 16.00 GiB (17,175,566,336 bytes) |
+| Repeat of the network case | 17.84 GiB (19,158,319,616 bytes) | 23.09 GiB (24,791,151,104 bytes) |
+| Repeat of G1 `chat` | 15.94 GiB (17,114,749,952 bytes) | 15.94 GiB (17,118,807,040 bytes) |
+| Loading the distilled model | 16.82 GiB (18,057,832,448 bytes) | 15.82 GiB (16,984,091,136 bytes) |
+| G3 `chat` | 16.92 GiB (18,169,362,944 bytes) | 15.93 GiB (17,100,086,784 bytes) |
+| G3 `code` | 16.93 GiB (18,176,886,272 bytes) | 15.93 GiB (17,107,654,656 bytes) |
+| Repeat of G3 `chat` | 16.92 GiB (18,169,362,944 bytes) | 15.93 GiB (17,100,086,784 bytes) |
+| Overall | 17.84 GiB (19,158,319,616 bytes) | 23.09 GiB (24,791,151,104 bytes) |
+
+No material ran out of memory.
+
+**Environment** (the records' `environment`, the same on both sides for the compared fields): one NVIDIA RTX 6000 Ada Generation, CUDA 13.2, cuDNN 9.26.0 (`92600` as torch reports it), Python 3.11.17, torch 2.15.0, transformers 5.26.0, safetensors 0.8.0, tokenizers 0.23.3, jinja2 3.1.6, CPU capability AVX512, torch's default dtype float32. Not compared: the port's side ran with huggingface_hub 2.5.0, accelerate 1.16.0, kernels 0.19.1 and DLMKit 0.3.0, the publisher's with huggingface_hub 2.8.0, kernels 0.19.3 and neither accelerate nor DLMKit. Torch settings on both sides (`torch_settings`): one intra-op thread, TF32 off, no deterministic algorithms requested, cuDNN benchmarking off, every SDPA backend enabled. Weights in bfloat16.
+
+**Records.** Kept outside the repository: `reference.json` (the publisher's side), `port.json` (the port's side) and `comparison.json` (the judgement). `tests/models/ports/references/nemotron-labs-sigma-8b-validation.records-manifest.json` lists each with its SHA-256 and size and holds the comparison's summary; with the records, a test (marked `experiment_records`) checks them against the list, makes the judgement again from the two sides' records and requires it to equal the comparison's.
 
 **Reproducing.** From the repository root, at a commit with a clean tree, with both pinned snapshots in the local Hub cache, on one GPU of 48 GiB, with enough free host memory to hold one checkpoint's weights (about 17 GiB, not counting the rest of the process; not measured). The publisher's side needs an environment with the releases of this repository's lock file and without DLMKit, and a new directory for transformers' copy of the publisher's code:
 
@@ -643,11 +680,14 @@ CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
 
 The whole pipeline runs on the CPU with the tiny checkpoints (the publisher's side through the same environment): `compare_sigma_8b.py smoke --instruct <snapshot> --distilled <snapshot> --python <environment>/bin/python --output <directory>` (38 judged items: the same registry without `checks/clean_code`).
 
-**Not verified**, whatever the result:
+**Not verified:**
 
-- Other GPU types, more than one GPU, other torch, CUDA or transformers releases, float32 or float16 weights, and the CPU with the published weights.
-- The other ten known checkpoints (the 8B Base, the 3B models and the other distilled ones), and the self-speculative distilled checkpoints, which are not supported.
-- Several rows, padded prompts, conversations of several turns, stop strings, other prompts, seeds and settings than the registered ones, prompts longer than 8,128 tokens on the Instruct model and runs longer than 335 positions, and the publisher's grid `"edm_sigma"`, softmax readout and self-speculative decoding.
+- The other ten known checkpoints (the 8B Base, the 3B models and the other distilled ones): they are read by the same code, but their outputs were not compared. The self-speculative distilled checkpoints are not supported.
+- Other GPU models, more than one GPU, other Python, torch, CUDA, cuDNN, transformers, safetensors, tokenizers or jinja2 releases, float32 or float16 weights, and the CPU with the published weights.
+- A second run: the comparison ran once; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probes in its own process).
+- Several rows, padded prompts, conversations of several turns, stop strings, other prompts, seeds and settings than the registered ones, and prompts longer than the registered ones in a generation run (40 to 79 tokens; the generation runs reach at most 335 positions).
+- The publisher's grid `"edm_sigma"`, its softmax readout of the last step and its self-speculative decoding.
 - The network case's states and estimates are synthetic, so it does not show that a state of the publisher's routine at that length would agree; positions between `max_position_embeddings` and the original context (16,384) on the published weights.
-- `torch.compile`, quantised weights, and training (the preset is for inference only).
+- What the structural trace check does not establish (above): in the generation runs, that a call read the cache is shown by its label and its equal outputs, not by an observation of the attention.
+- SDPA kernels other than those torch's dispatch reported here, `torch.compile`, quantised weights, and training (the preset is for inference only).
 - The publisher's reported results (its benchmarks and the paper's tables), and the quality of the outputs.
