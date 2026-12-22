@@ -30,6 +30,7 @@ from dlmkit.objectives import (
     ELFState,
     GaussianCrossEntropyObjective,
     GaussianX0Objective,
+    InferenceOnlyObjective,
     MDLMObjective,
     Objective,
     ScoreEntropyObjective,
@@ -159,6 +160,7 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         (Objective, "block_diffusion"): BlockDiffusionObjective(
             8, ClippedUniformTimeSampler(0.45, 0.95), resample=True
         ),
+        (Objective, "inference_only"): InferenceOnlyObjective(),
         (Objective, "elf"): ELFObjective(
             decode_probability=0.5, mask_padding_in_denoiser=False
         ),
@@ -413,6 +415,12 @@ def _block_objective_values(objective: Objective) -> list[Tensor]:
 def _objective_values(objective: Objective) -> list[Tensor]:
     if isinstance(objective, BlockDiffusionObjective):
         return _block_objective_values(objective)
+    if isinstance(objective, InferenceOnlyObjective):
+        # It computes no loss: its behaviour is the refusal.
+        ids = torch.zeros(1, 4, dtype=torch.long)
+        with pytest.raises(ValueError, match="inference only"):
+            objective(typing.cast(typing.Any, None), ids)
+        return []
     torch.manual_seed(0)
     backbone = Backbone(hidden_size=8, num_layers=1, num_heads=2)
     representation: nn.Module | None = None

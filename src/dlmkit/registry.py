@@ -182,6 +182,7 @@ _BUILTIN_NAMES = {
     (_OBJECTIVE, "gaussian_cross_entropy"): "dlmkit.objectives",
     (_OBJECTIVE, "elf"): "dlmkit.objectives",
     (_OBJECTIVE, "block_diffusion"): "dlmkit.objectives",
+    (_OBJECTIVE, "inference_only"): "dlmkit.objectives",
     (_SAMPLER, "masked_ancestral"): "dlmkit.samplers",
     (_SAMPLER, "confidence_unmasking"): "dlmkit.samplers",
     (_SAMPLER, "interpolating_ancestral"): "dlmkit.samplers",
