@@ -14,7 +14,14 @@
   "device": "cpu",
   "threads": 1,
   "default_dtype": "float32",
-  "deterministic_algorithms": false
+  "deterministic_algorithms": false,
+  "generator_device": "cpu",
+  "sdpa_backends_enabled": {
+   "flash": true,
+   "mem_efficient": true,
+   "math": true,
+   "cudnn": true
+  }
  },
  "setting": "tiny-base",
  "sizes": {

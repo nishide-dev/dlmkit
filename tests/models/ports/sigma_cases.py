@@ -54,6 +54,8 @@ REVISION = "1ce07d33fb6af06b6d2bf8a60decd360f114caa8"
 EMBED_DIM = 16
 ORIGINAL_MAX_POSITIONS = 16384
 SEED = 2612
+GENERATOR_DEVICE = "cpu"
+"""The device of every generator that draws the weights and the inputs."""
 
 
 @dataclass(frozen=True)
@@ -239,7 +241,7 @@ SCHEDULE_INCREMENTS = "noise_schedule.increment_values"
 
 
 def _draw(name: str, shape: tuple[int, ...], index: int) -> Tensor:
-    generator = torch.Generator().manual_seed(SEED + index)
+    generator = _generator(SEED + index)
     noise = torch.randn(shape, generator=generator, dtype=torch.float32)
     if name.endswith("norm.weight"):
         return 1 + 0.1 * noise
@@ -321,20 +323,24 @@ class Call:
     guidance: float = 1.0
 
 
+def _generator(seed: int) -> torch.Generator:
+    return torch.Generator(device=GENERATOR_DEVICE).manual_seed(seed)
+
+
 def _ids(count: int, vocab: int, index: int) -> Tensor:
-    generator = torch.Generator().manual_seed(SEED + 1000 + index)
+    generator = _generator(SEED + 1000 + index)
     return torch.randint(0, vocab, (1, count), generator=generator)
 
 
 def _state(count: int, index: int) -> Tensor:
-    generator = torch.Generator().manual_seed(SEED + 2000 + index)
+    generator = _generator(SEED + 2000 + index)
     return torch.randn(1, count, EMBED_DIM, generator=generator, dtype=torch.float64)
 
 
 def _estimate(count: int, index: int) -> Tensor:
     """An estimate of the clean embedding: rows inside the unit ball,
     float32."""
-    generator = torch.Generator().manual_seed(SEED + 3000 + index)
+    generator = _generator(SEED + 3000 + index)
     rows = torch.randn(1, count, EMBED_DIM, generator=generator, dtype=torch.float32)
     return 0.8 * torch.nn.functional.normalize(rows, dim=-1)
 
