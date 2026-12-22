@@ -723,15 +723,19 @@ NETWORK_CAPABILITIES = (
   output at any position nor the keys and values it writes to a cache
   depends on the value there (NaN and infinities included), and for a state
   without a position of positive time neither depends on whether the
-  keyword is given. So a network that leaves the term out at those
-  positions chooses per position (multiplying the term by 0 keeps NaN and
-  infinities). With ``"prefix_cache"``, a cached position written without
-  the field may be read later with any value of the field there: the clean
-  positions of a prefix are at time 0, so the field binds nothing about
-  them, and the caller's rule of showing a cached position with the input
-  it was written with binds this field at the positions of positive time
-  only. Each declaring network's tests check the rule; a wrong declaration
-  is not detected.
+  keyword is given. A single target time, or one per row, stands at every
+  position of the state, or of its row, and is the value at each of them:
+  it may change the results only through the positions of positive time
+  where it stands, and a row (or a state) without a position of positive
+  time does not depend on it at all. So a network that leaves the term out
+  at the positions of time 0 chooses per position (multiplying the term by
+  0 keeps NaN and infinities). With ``"prefix_cache"``, the caller's rule of
+  showing a cached position with the input it was written with binds this
+  field at the cached positions of positive time, as it binds the other
+  inputs; at a cached position whose time is 0 it binds nothing, so such a
+  position (a clean prefix) may be written without the field and read later
+  with any value of the field there. Each declaring network's tests check
+  the rule; a wrong declaration is not detected.
 """
 
 PROCESS_CAPABILITIES = ("positionwise_time",)

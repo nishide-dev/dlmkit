@@ -936,8 +936,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         - The same holds for ``state.target_time``, but only at the cached
           positions whose time is positive: a network that declares
           ``"target_time"`` depends on nothing of the field at the positions
-          of time 0. A clean prefix is at time 0, so it may be written with
-          ``target_time=None`` and read with any values there.
+          of time 0. Only the cached positions whose time is 0 (a clean
+          prefix) may be written with ``target_time=None`` and read with any
+          values there; nothing requires a committed position to have time
+          0, and one of positive time keeps the rule above.
         - A cache is bound to the batch (the rows) it was first written
           with; use a new cache for another batch.
         - While the cache lives, do not change the weights, buffers,
