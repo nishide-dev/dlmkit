@@ -101,12 +101,15 @@ or ``not_reached``. The verdict of the run is ``fail`` if a plain comparison
 fails, else ``inconclusive``, else ``not_run``, else ``pass``; the exit
 status is 0 only for ``pass`` and 1 otherwise.
 
-The result file holds no path, host name, device index or time. Of the
-machine it holds the fields ``generate_references.environment`` records
-(the references record the same fields). Of the loading info it holds the
-tensor names and the count of the error messages, never their text; text
-read from the references enters only as a planned case or run name, else as
-a count.
+What the result file holds. Not written: exception messages (only the
+type and a fixed description), the text of the loading's error messages
+(only their count), and names in the references that are not planned cases
+or runs (only their count). Written as they are: the machine's fields that
+``generate_references.environment`` records (its ``CUBLAS_WORKSPACE_CONFIG``
+value included); values copied from the reference files (the dtype, the
+environment fields, the expected hashes); the snapshot's file names and the
+tensor names. No host name, device index or time is recorded by the
+harness itself.
 
 Conclusions depend on the references used: each is recorded with its
 SHA-256 and whether it is the repository's tracked file at the recorded
@@ -349,8 +352,15 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    # Without optional locks, git status does not refresh and write the
+    # index: the harness's git commands only read.
     return subprocess.run(
-        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=False
+        ["git", *args],
+        cwd=ROOT,
+        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -366,7 +376,7 @@ def read_reference(
     except OSError:
         return None, [f"the {kind} reference cannot be read"], None
     try:
-        return json.loads(data, object_pairs_hook=_unique), [], data
+        content = json.loads(data, object_pairs_hook=_unique)
     except DuplicateKeyError as error:
         return (
             None,
@@ -375,6 +385,9 @@ def read_reference(
         )
     except ValueError:
         return None, [f"the {kind} reference cannot be read as JSON"], data
+    if not isinstance(content, dict):
+        return None, [f"the {kind} reference is not a JSON object"], data
+    return content, [], data
 
 
 def tracked_at_commit(path: Path, data: bytes) -> bool:

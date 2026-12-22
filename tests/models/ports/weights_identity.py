@@ -110,31 +110,39 @@ def check_cache_integrity(
         needed = ["config.json", *_weight_files(snapshot)]
     except (OSError, ValueError, KeyError, AttributeError):
         return CacheIntegrity(False, "the weight index cannot be read")
-    for name in needed:
-        if not (snapshot / name).exists():
-            return CacheIntegrity(False, f"{name} is not in the snapshot")
+    # The index's names are not the snapshot's own entries: counted, not
+    # named (one can be a path to elsewhere).
+    absent = sum(1 for name in needed if not (snapshot / name).exists())
+    if absent:
+        verb = "file of the index is" if absent == 1 else "files of the index are"
+        return CacheIntegrity(False, f"{absent} {verb} not in the snapshot")
     files: dict[str, dict[str, Any]] = {}
+    # A reason names an entry of the snapshot by its final component only.
     for path in sorted(snapshot.rglob("*")):
         name = path.relative_to(snapshot).as_posix()
         if path.is_dir() and not path.is_symlink():
             continue
         target = path.resolve()
         if not path.is_symlink() or target.parent != blobs:
-            return CacheIntegrity(False, f"{name} is not a link into the cache's blobs")
+            return CacheIntegrity(
+                False, f"{path.name} is not a link into the cache's blobs"
+            )
         if SHA256.fullmatch(target.name):
             algorithm = "sha256"
         elif GIT_BLOB_SHA1.fullmatch(target.name):
             algorithm = "git-blob-sha1"
         else:
-            return CacheIntegrity(False, f"the blob of {name} is not named by a digest")
+            return CacheIntegrity(
+                False, f"the blob of {path.name} is not named by a digest"
+            )
         try:
             blob_digest, sha256 = _digests(target, algorithm)
             size = target.stat().st_size
         except OSError:
-            return CacheIntegrity(False, f"{name} cannot be read")
+            return CacheIntegrity(False, f"{path.name} cannot be read")
         if blob_digest != target.name:
             return CacheIntegrity(
-                False, f"the content of {name} differs from its blob name"
+                False, f"the content of {path.name} differs from its blob name"
             )
         files[name] = {
             "blob": target.name,
