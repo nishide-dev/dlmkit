@@ -425,3 +425,183 @@ def calls(setting: Setting = BASE) -> list[Call]:
             guidance=1.0,
         ),
     ]
+
+
+# --- the generation runs -----------------------------------------------------
+
+# The fields a distilled checkpoint's config.json adds (the published
+# distilled 8B checkpoint with four calls per block, at the pinned revision of
+# the distilled checkpoints; ``native_nfe`` is the run's).
+DISTILLED_FIELDS: dict[str, object] = {
+    "native_family": "phased_dmd",
+    "include_ar_head": True,
+    "phased_dmd_training_config": None,
+    "sampling_gamma_bounds": [-3.0, 6.0],
+}
+# The autoregressive head the distilled checkpoints hold, which neither side
+# evaluates.
+AR_HEAD = "ar_head.weight"
+
+
+@dataclass(frozen=True)
+class GenerationCase:
+    """One run of the publisher's ``generate`` on one row: the setting's
+    weights, a prompt of ``prompt_length`` ids drawn here, and the settings.
+
+    ``distilled`` runs a distilled checkpoint's configuration
+    (``DISTILLED_FIELDS`` with ``native_nfe = steps``) and lets the publisher
+    take its distilled defaults (the number of steps, the sampler, the score
+    temperature, the block length of the configuration and its
+    ``sampling_gamma_bounds``); ``method``, ``score_temp`` and ``block`` are
+    then those defaults. Otherwise every setting is passed, and
+    ``sampling_gamma_bounds`` (None for the learned ends) as the argument."""
+
+    name: str
+    setting: Setting
+    prompt_length: int
+    max_new_tokens: int
+    steps: int
+    block: int
+    method: str
+    guidance: float
+    score_temp: float
+    seed: int
+    sampling_gamma_bounds: tuple[float, float] | None = None
+    distilled: bool = False
+
+    @property
+    def blocks(self) -> int:
+        """The number of blocks the run denoises."""
+        return math.ceil(self.max_new_tokens / self.block)
+
+
+GENERATION_CASES = (
+    # The publisher's defaults but for the number of steps; the last block
+    # is cut.
+    GenerationCase(
+        "ddpm-two-blocks",
+        BASE,
+        prompt_length=37,
+        max_new_tokens=50,
+        steps=4,
+        block=32,
+        method="ddpm",
+        guidance=1.0,
+        score_temp=0.75,
+        seed=7,
+    ),
+    # The model card's recommendation (DDIM, guidance 3, score temperature
+    # 0.3) with fewer steps.
+    GenerationCase(
+        "ddim-guided",
+        BASE,
+        prompt_length=37,
+        max_new_tokens=50,
+        steps=4,
+        block=32,
+        method="ddim",
+        guidance=3.0,
+        score_temp=0.3,
+        seed=8,
+    ),
+    # No guidance and no score temperature, three blocks, the last cut in
+    # half.
+    GenerationCase(
+        "ddim-three-blocks",
+        BASE,
+        prompt_length=20,
+        max_new_tokens=40,
+        steps=3,
+        block=16,
+        method="ddim",
+        guidance=1.0,
+        score_temp=1.0,
+        seed=9,
+    ),
+    # A distilled configuration with its defaults: fresh noise at each
+    # transition, the configuration's block length and noise-level range; two
+    # whole blocks.
+    GenerationCase(
+        "fresh-x0-distilled",
+        BASE,
+        prompt_length=37,
+        max_new_tokens=64,
+        steps=4,
+        block=32,
+        method="fresh_x0",
+        guidance=1.0,
+        score_temp=1.0,
+        seed=10,
+        distilled=True,
+    ),
+    # Another noise-level range given as the argument, with guidance and a
+    # score temperature, on the published head dimension.
+    GenerationCase(
+        "ddpm-guided-gamma-bounds",
+        HEAD_128,
+        prompt_length=20,
+        max_new_tokens=24,
+        steps=3,
+        block=16,
+        method="ddpm",
+        guidance=2.0,
+        score_temp=0.5,
+        seed=11,
+        sampling_gamma_bounds=(-2.5, 5.5),
+    ),
+    # The published vocabulary and the Instruct context, three blocks, the
+    # last cut in half.
+    GenerationCase(
+        "ddpm-guided-published-vocabulary",
+        INSTRUCT,
+        prompt_length=5,
+        max_new_tokens=20,
+        steps=3,
+        block=8,
+        method="ddpm",
+        guidance=1.5,
+        score_temp=1.0,
+        seed=12,
+    ),
+    # A long prompt whose one block runs past max_position_embeddings
+    # (positions 4070 .. 4101 of a 4096-position network); the returned
+    # tokens end at 4089.
+    GenerationCase(
+        "ddim-guided-past-context",
+        PAST_CONTEXT,
+        prompt_length=4070,
+        max_new_tokens=20,
+        steps=2,
+        block=32,
+        method="ddim",
+        guidance=1.5,
+        score_temp=0.75,
+        seed=13,
+    ),
+)
+
+
+def generation_config(case: GenerationCase) -> dict[str, object]:
+    """The published ``config.json`` of the case: that of its setting, with
+    the distilled fields when the case is distilled (whose block length is
+    the configuration's ``block_size``, 32)."""
+    config = published_config(case.setting)
+    if case.distilled:
+        config.update(DISTILLED_FIELDS)
+        config["native_nfe"] = case.steps
+    return config
+
+
+def generation_prompt(case: GenerationCase) -> Tensor:
+    """The prompt ``[1, P]`` of the case."""
+    index = GENERATION_CASES.index(case)
+    return _ids(case.prompt_length, case.setting.vocab, 100 + index)
+
+
+def ar_head(setting: Setting) -> Tensor:
+    """The distilled checkpoints' autoregressive head of ``setting``
+    (float32), which neither side evaluates."""
+    generator = _generator(SEED + 4000)
+    shape = (setting.vocab, setting.hidden)
+    noise = torch.randn(shape, generator=generator, dtype=torch.float32)
+    return noise / math.sqrt(setting.hidden)
