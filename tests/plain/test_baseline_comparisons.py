@@ -16,23 +16,41 @@ ROOT = BASELINE.parents[2]
 MANIFEST = manifest.load(BASELINE)
 
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
+BOUND_LLADA = "tests/plain/test_llada_method.py::"
 
 
 def test_the_listed_comparisons_are_well_formed() -> None:
     assert manifest.comparison_problems(MANIFEST) == []
 
 
-def test_the_bound_mdlm_comparisons_are_listed() -> None:
-    assert MANIFEST["comparisons"] == {
-        "transformer_mdlm": [
-            BOUND_MDLM
-            + "test_the_bound_prediction_loss_and_gradients_match_the_baseline"
-        ],
-        "transformer_mdlm_sampler": [
-            BOUND_MDLM + "test_the_bound_samples_match_the_baseline[loop]",
-            BOUND_MDLM + "test_the_bound_samples_match_the_baseline[step]",
-        ],
-    }
+BOUND_MDLM_COMPARISONS = {
+    "transformer_mdlm": [
+        BOUND_MDLM + "test_the_bound_prediction_loss_and_gradients_match_the_baseline"
+    ],
+    "transformer_mdlm_sampler": [
+        BOUND_MDLM + "test_the_bound_samples_match_the_baseline[loop]",
+        BOUND_MDLM + "test_the_bound_samples_match_the_baseline[step]",
+    ],
+}
+BOUND_LLADA_COMPARISONS = {
+    "llada": [
+        BOUND_LLADA + "test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+    ],
+    "llada_sampler": [
+        BOUND_LLADA + "test_the_bound_samples_match_the_baseline[loop]",
+        BOUND_LLADA + "test_the_bound_samples_match_the_baseline[step]",
+    ],
+    "llada_sampler_more": [
+        BOUND_LLADA
+        + "test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline"
+        + f"[{form}]"
+        for form in ("loop", "step")
+    ],
+}
+
+
+def test_the_bound_comparisons_are_listed() -> None:
+    assert MANIFEST["comparisons"] == BOUND_MDLM_COMPARISONS | BOUND_LLADA_COMPARISONS
 
 
 def _functions(path: Path) -> set[str]:
