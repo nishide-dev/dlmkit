@@ -782,6 +782,13 @@ declares the capability `"target_time"`. The field has a meaning only at the
 positions whose time is positive, and the declaring network must depend on
 nothing of it at the positions of time 0
 ([The target time](../concepts/attention-structure.md#the-target-time)).
+A network over a continuous state that also reads the token ids of its
+clean positions, or that is conditioned on the log signal-to-noise ratio
+instead of the time, reads them from the fields `clean_tokens` and
+`log_snr` with the capabilities of the same names. The first has a meaning
+only at the positions whose time is 0, the second only at those whose time
+is positive, and the network must depend on nothing of either elsewhere
+([The clean tokens and the log-SNR](../concepts/attention-structure.md#the-clean-tokens-and-the-log-snr)).
 
 ### Extension points
 
