@@ -11,14 +11,14 @@ dimension with positions near the top of the published range, those of one
 block thousands apart; the published vocabulary): the calls its generation
 routine makes on one row (the prompt written chunk by chunk on the shifted
 block grid, denoising steps with a target time, the denoised block written,
-a step on a shorter block), each continuing the cache. The tests make the same calls through the
-composed model's ``predict`` with a cache, one per routine call, on a state
-of the written prefix and the call's positions under a block-causal
-structure (so that every row of the call may attend to every key, and the
-network passes no mask, as the routine does). The logits of every call and
-the keys and values every call computes in each layer must have the
-recorded SHA-256, dtype and shape: equal bit for bit. This holds in float32
-without autocast and with bf16 weights under the CPU autocast (the
+a step on a shorter block), each continuing the cache. The tests make the
+same calls through the composed model's ``predict`` with a cache, one per
+routine call, on a state of the written prefix and the call's positions
+under a block-causal structure (so that every row of the call may attend to
+every key, and the network passes no mask, as the routine does). The logits
+of every call and the keys and values every call computes in each layer must
+have the recorded SHA-256, dtype and shape: equal bit for bit. This holds in
+float32 without autocast and with bf16 weights under the CPU autocast (the
 publisher's routine enters it for bf16 weights on a device other than CUDA),
 with one intra-op thread, as recorded. It is a regression target for these
 sizes, weights and calls, not a bound for every input.
