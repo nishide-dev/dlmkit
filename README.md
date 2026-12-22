@@ -189,6 +189,13 @@ Planned directions:
   cached run was numerically explained, 3 cached and 2 uncached runs were
   unexplained, tokens differed in one run, and no teacher-forced or paired
   call's logits were bit for bit equal.
+- Verifying the Nemotron-Labs-Sigma port on its published weights: the
+  network and its generation (`NemotronSigmaSampler`) were compared with the
+  publisher's code on small configurations on the CPU only. The comparison
+  of 8B Instruct and the distilled 8B `nfe4` on the published weights on one
+  GPU is registered, with its cases and its rule, and has not been run; the
+  checkpoints are not output-validated
+  ([Validation](docs/validation/published-ports.md#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights)).
 - Exploring further public building blocks for user-written structured
   methods, such as methods without a diffusion time (the general two-stream
   structure and state are public since 0.3.0).
