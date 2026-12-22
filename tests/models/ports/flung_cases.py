@@ -1,6 +1,11 @@
 """The fixed weights and calls of the comparison of ``FLUNGModel`` with the
-network of the published FLUNG 8B (``black-forest-labs/flung-8b``), at a tiny
-size with seeded random weights.
+network of the published FLUNG 8B (``black-forest-labs/flung-8b``), at small
+sizes with seeded random weights.
+
+There are three settings (``SETTINGS``), each recorded in its own reference
+file: a tiny one; one with the published head dimension (64) and positions
+near the top of the published range, those of one block thousands apart; and
+one with the published vocabulary. The calls are the same in each.
 
 Read by both sides: the recording script (``generate_flung_references.py``,
 run with the publisher's code in a throwaway environment) and the tests
@@ -11,7 +16,7 @@ the published ``model.safetensors``) and the inputs are written here.
 
 The weights are DLMKit's, drawn from a seeded generator, never the
 publisher's. They are given under the names of ``FLUNGModel``; the recording
-script loads them under the published names (``PUBLISHED_NAMES``), and adds
+script loads them under the published names (``published_name``), and adds
 the two published tensors the network does not hold (the embedding table and
 the velocity head), which none of the recorded outputs reads.
 
@@ -41,20 +46,87 @@ from torch import Tensor
 REPOSITORY = "black-forest-labs/flung-8b"
 REVISION = "38e2406e4850e04e78f2032a7ad4c07e57ce81fe"
 
-VOCAB = 97
-HIDDEN = 64
-LAYERS = 2
-HEADS = 4
-# The published width rule of the gated MLP: 8/3 of the hidden size, rounded
-# up to a multiple of 64 (192 for a hidden size of 64).
-INTERMEDIATE = 192
-ROW_NORM = 1.2
-
 # The prompt's length; the block grid is shifted by (-PROMPT) mod 128.
 PROMPT = 150
 BLOCK = 128
 LAST_BLOCK = 40
+ROW_NORM = 1.2
 SEED = 2026
+# The published routine's context (prompt and reply); with the shift of the
+# block grid, the positions it gives reach a little past it.
+CONTEXT = 16384
+
+
+@dataclass(frozen=True)
+class Setting:
+    """The sizes of one recorded comparison and where its positions lie.
+
+    The calls are the same in every setting; the position of the ``i``-th
+    token of the routine's row (counted from the start of the shifted grid,
+    so that the first prompt token is at ``(-PROMPT) mod BLOCK``) is
+    ``first_position + stride * i``. A stride above 1 puts the positions of
+    one block thousands apart without a long sequence."""
+
+    name: str
+    vocab: int
+    hidden: int
+    layers: int
+    heads: int
+    first_position: int = 0
+    stride: int = 1
+
+    @property
+    def intermediate(self) -> int:
+        """The published width rule of the gated MLP: 8/3 of the hidden
+        size, rounded up to a multiple of 64."""
+        return -(-8 * self.hidden // (3 * 64)) * 64
+
+    @property
+    def head_dim(self) -> int:
+        return self.hidden // self.heads
+
+    def sizes(self) -> dict[str, int]:
+        """The sizes as the arguments of ``FLUNGConfig``."""
+        return {
+            "vocab_size": self.vocab,
+            "hidden_size": self.hidden,
+            "num_layers": self.layers,
+            "num_heads": self.heads,
+            "intermediate_size": self.intermediate,
+        }
+
+
+# 16-dimensional heads, a small vocabulary and positions from 106 to 423.
+TINY = Setting("tiny-network", vocab=97, hidden=64, layers=2, heads=4)
+# The published head dimension (64), with the positions of the last calls near
+# the top of the published range and those of one block about 3,000 apart.
+FAR = Setting(
+    "head-64-far-positions",
+    vocab=97,
+    hidden=128,
+    layers=2,
+    heads=2,
+    first_position=6350,
+    stride=24,
+)
+# The published vocabulary (and the published head dimension), with
+# consecutive positions near the top of the published range.
+VOCABULARY = Setting(
+    "published-vocabulary",
+    vocab=151936,
+    hidden=64,
+    layers=1,
+    heads=1,
+    first_position=CONTEXT - 304,
+)
+SETTINGS = (TINY, FAR, VOCABULARY)
+
+# The sizes of the first setting, for the tests of DLMKit's own promises.
+VOCAB = TINY.vocab
+HIDDEN = TINY.hidden
+LAYERS = TINY.layers
+HEADS = TINY.heads
+INTERMEDIATE = TINY.intermediate
 
 
 @dataclass(frozen=True)
@@ -72,10 +144,10 @@ class Call:
     keep: bool
 
 
-def parameter_shapes() -> dict[str, tuple[int, ...]]:
-    """The parameters of ``FLUNGModel`` at the tiny size, by name, in the
-    order in which they are drawn."""
-    h, i = HIDDEN, INTERMEDIATE
+def parameter_shapes(setting: Setting = TINY) -> dict[str, tuple[int, ...]]:
+    """The parameters of ``FLUNGModel`` in ``setting``, by name, in the order
+    in which they are drawn."""
+    h, i, d = setting.hidden, setting.intermediate, setting.head_dim
     shapes: dict[str, tuple[int, ...]] = {
         "self_condition_proj.weight": (h, 2 * h),
         "self_condition_proj.bias": (h,),
@@ -85,18 +157,18 @@ def parameter_shapes() -> dict[str, tuple[int, ...]]:
         shapes[f"{embedding}.linear_in.bias"] = (h,)
         shapes[f"{embedding}.linear_out.weight"] = (h, h)
         shapes[f"{embedding}.linear_out.bias"] = (h,)
-    for layer in range(LAYERS):
+    for layer in range(setting.layers):
         block = f"blocks.{layer}"
         shapes[f"{block}.attention_modulation.weight"] = (3 * h, h)
         shapes[f"{block}.qkv.weight"] = (3 * h, h)
-        shapes[f"{block}.query_norm.weight"] = (h // HEADS,)
-        shapes[f"{block}.key_norm.weight"] = (h // HEADS,)
+        shapes[f"{block}.query_norm.weight"] = (d,)
+        shapes[f"{block}.key_norm.weight"] = (d,)
         shapes[f"{block}.attention_out.weight"] = (h, h)
         shapes[f"{block}.mlp_modulation.weight"] = (3 * h, h)
         shapes[f"{block}.mlp_in.weight"] = (2 * i, h)
         shapes[f"{block}.mlp_out.weight"] = (h, i)
-    shapes["head.weight"] = (VOCAB, h)
-    shapes["head.bias"] = (VOCAB,)
+    shapes["head.weight"] = (setting.vocab, h)
+    shapes["head.bias"] = (setting.vocab,)
     return shapes
 
 
@@ -143,24 +215,29 @@ def _draw(name: str, shape: tuple[int, ...], index: int) -> Tensor:
     return noise / math.sqrt(shape[1])
 
 
-def weights(dtype: torch.dtype = torch.float32) -> dict[str, Tensor]:
-    """The weights of ``FLUNGModel`` at the tiny size, drawn in float32 (each
+def weights(
+    dtype: torch.dtype = torch.float32, setting: Setting = TINY
+) -> dict[str, Tensor]:
+    """The weights of ``FLUNGModel`` in ``setting``, drawn in float32 (each
     tensor from its own seeded generator) and rounded to ``dtype``."""
     return {
         name: _draw(name, shape, index).to(dtype)
-        for index, (name, shape) in enumerate(parameter_shapes().items())
+        for index, (name, shape) in enumerate(parameter_shapes(setting).items())
     }
 
 
-def published_only(dtype: torch.dtype = torch.float32) -> dict[str, Tensor]:
+def published_only(
+    dtype: torch.dtype = torch.float32, setting: Setting = TINY
+) -> dict[str, Tensor]:
     """The published tensors that the network does not hold, drawn like the
     weights: the embedding table (read outside the network) and the velocity
     head (computed by the publisher's routine, never part of its result)."""
-    base = len(parameter_shapes())
+    base = len(parameter_shapes(setting))
+    h = setting.hidden
     shapes = {
-        "embed_table.weight": (VOCAB, HIDDEN),
-        "flow_velocity_head.weight": (HIDDEN, HIDDEN),
-        "flow_velocity_head.bias": (HIDDEN,),
+        "embed_table.weight": (setting.vocab, h),
+        "flow_velocity_head.weight": (h, h),
+        "flow_velocity_head.bias": (h,),
     }
     return {
         name: _draw(name, shape, base + index).to(dtype)
@@ -168,17 +245,17 @@ def published_only(dtype: torch.dtype = torch.float32) -> dict[str, Tensor]:
     }
 
 
-def _clean(count: int, index: int) -> Tensor:
+def _clean(count: int, width: int, index: int) -> Tensor:
     """A clean state (or an estimate): rows of norm ``ROW_NORM``,
-    ``[1, count, HIDDEN]``."""
+    ``[1, count, width]``."""
     generator = torch.Generator().manual_seed(SEED + 1000 + index)
-    rows = torch.randn(1, count, HIDDEN, generator=generator, dtype=torch.float32)
+    rows = torch.randn(1, count, width, generator=generator, dtype=torch.float32)
     return ROW_NORM * torch.nn.functional.normalize(rows, dim=-1)
 
 
-def _noise(count: int, index: int) -> Tensor:
+def _noise(count: int, width: int, index: int) -> Tensor:
     generator = torch.Generator().manual_seed(SEED + 2000 + index)
-    return torch.randn(1, count, HIDDEN, generator=generator, dtype=torch.float32)
+    return torch.randn(1, count, width, generator=generator, dtype=torch.float32)
 
 
 def _times(value: float, count: int) -> Tensor:
@@ -199,20 +276,22 @@ def grid_times(steps: int = 64) -> list[float]:
     return torch.linspace(1.0, 0.01, steps + 1, dtype=torch.float32).tolist()
 
 
-def calls(dtype: torch.dtype = torch.float32) -> list[Call]:
-    """The calls of the comparison, in order. ``dtype`` is the weights':
-    with bf16, the clean states and estimates are given in bf16."""
+def calls(dtype: torch.dtype = torch.float32, setting: Setting = TINY) -> list[Call]:
+    """The calls of the comparison in ``setting``, in order. ``dtype`` is the
+    weights': with bf16, the clean states and estimates are given in bf16."""
     pad = (-PROMPT) % BLOCK
     head = BLOCK - pad
     clean_dtype = dtype
+    width = setting.hidden
     grid = grid_times()
     result: list[Call] = []
 
     def positions(start: int, count: int) -> Tensor:
-        return torch.arange(start, start + count)[None]
+        index = torch.arange(start, start + count)
+        return (setting.first_position + setting.stride * index)[None]
 
     def write(name: str, start: int, count: int, index: int) -> None:
-        clean = _clean(count, index).to(clean_dtype)
+        clean = _clean(count, width, index).to(clean_dtype)
         result.append(
             Call(
                 name=name,
@@ -231,14 +310,14 @@ def calls(dtype: torch.dtype = torch.float32) -> list[Call]:
         t, target = grid[step_index], grid[step_index + 1]
         backtracked = float(torch.tensor(_backtracked(t, target), dtype=torch.float32))
         hint = (
-            torch.zeros(1, count, HIDDEN, dtype=clean_dtype)
+            torch.zeros(1, count, width, dtype=clean_dtype)
             if first
-            else _clean(count, 100 + index).to(clean_dtype)
+            else _clean(count, width, 100 + index).to(clean_dtype)
         )
         result.append(
             Call(
                 name=name,
-                x=_noise(count, index),
+                x=_noise(count, width, index),
                 t=_times(backtracked, count),
                 target_time=_times(target, count),
                 self_condition=hint,

@@ -1,4 +1,4 @@
-"""Record the outputs of the publisher's FLUNG 8B network at a tiny size with
+"""Record the outputs of the publisher's FLUNG 8B network at small sizes with
 DLMKit's seeded weights, for the bit-for-bit tests of ``FLUNGModel``
 (``test_flung.py``).
 
@@ -17,12 +17,13 @@ argument::
         --publisher <directory of the publisher's files> \\
         --output tests/models/ports/references [--full <directory>]
 
-The script copies the publisher's code files into a temporary directory next
-to a ``config.json`` of the tiny size (the published one with the sizes of
-``flung_cases.py``), builds the network from them, and loads the weights of
-``flung_cases.py`` under the published names. It never reads the published
-weights. On the CPU with one intra-op thread, it makes the calls of
-``flung_cases.calls`` in order, as the publisher's generation routine makes
+For each setting of ``flung_cases.SETTINGS``, the script copies the
+publisher's code files into a temporary directory next to a ``config.json``
+of the setting's sizes (the published one with those sizes), builds the
+network from them, and loads the setting's weights of ``flung_cases.py`` under
+the published names. It never reads the published weights. On the CPU with
+one intra-op thread, it makes the setting's calls of ``flung_cases.calls`` in
+order, as the publisher's generation routine makes
 them (the cache passed as the routine's list of keys and values per layer,
 extended after the calls that keep it), twice:
 
@@ -31,7 +32,8 @@ extended after the calls that keep it), twice:
   enters on a device other than CUDA for bf16 weights (its own rule, called
   here).
 
-The output is one small JSON file: the provenance (repository, revision,
+The output is one small JSON file per setting
+(``flung-8b.<setting>.json``): the provenance (repository, revision,
 SHA-256 of each publisher file read), the environment, the SHA-256 of every
 input and weight, and for every call of each run the SHA-256, shape and dtype
 of the logits and of the keys and values the call computed in each layer
@@ -63,7 +65,7 @@ import flung_cases as cases
 CODE_FILES = ("configuration_flung.py", "modeling_flung.py", "generation_flung.py")
 READ_FILES = (*CODE_FILES, "config.json", "generation_config.json")
 SAMPLES = 32
-NAME = "flung-8b.tiny-network"
+PREFIX = "flung-8b"
 
 
 def sha256(tensor: torch.Tensor) -> str:
@@ -96,14 +98,15 @@ def summarise_logits(logits: torch.Tensor) -> dict[str, Any]:
     }
 
 
-def inputs_record(dtype: torch.dtype) -> dict[str, Any]:
+def inputs_record(dtype: torch.dtype, setting: cases.Setting) -> dict[str, Any]:
     record: dict[str, Any] = {
         "weights": {
-            name: sha256(tensor) for name, tensor in cases.weights(dtype).items()
+            name: sha256(tensor)
+            for name, tensor in cases.weights(dtype, setting).items()
         },
         "calls": {},
     }
-    for call in cases.calls(dtype):
+    for call in cases.calls(dtype, setting):
         record["calls"][call.name] = {
             "x": describe(call.x),
             "t": describe(call.t),
@@ -117,8 +120,8 @@ def inputs_record(dtype: torch.dtype) -> dict[str, Any]:
     return record
 
 
-def tiny_config(publisher: Path, directory: Path) -> None:
-    """The publisher's code files and a config.json of the tiny size."""
+def small_config(publisher: Path, directory: Path, setting: cases.Setting) -> None:
+    """The publisher's code files and a config.json of the setting's sizes."""
     for name in CODE_FILES:
         shutil.copyfile(publisher / name, directory / name)
     shutil.copyfile(
@@ -126,12 +129,12 @@ def tiny_config(publisher: Path, directory: Path) -> None:
     )
     config = json.loads((publisher / "config.json").read_text())
     config.update(
-        vocab_size=cases.VOCAB,
-        d_model=cases.HIDDEN,
-        embed_rep_dim=cases.HIDDEN,
-        depth=cases.LAYERS,
-        n_heads=cases.HEADS,
-        # Outside the tiny vocabulary; no call of the network reads them.
+        vocab_size=setting.vocab,
+        d_model=setting.hidden,
+        embed_rep_dim=setting.hidden,
+        depth=setting.layers,
+        n_heads=setting.heads,
+        # Outside a small vocabulary; no call of the network reads them.
         eos_token_id=None,
         pad_token_id=None,
     )
@@ -147,34 +150,41 @@ class PublisherNetwork(Protocol):
     def _autocast(self, device: torch.device) -> contextlib.AbstractContextManager: ...
 
 
-def build(directory: Path, dtype: torch.dtype) -> PublisherNetwork:
+def build(
+    directory: Path, dtype: torch.dtype, setting: cases.Setting
+) -> PublisherNetwork:
     config = AutoConfig.from_pretrained(directory, trust_remote_code=True)
     # Built in float32 (the published config.json names bf16), so that the
     # weights are loaded exactly and then rounded to the run's dtype.
     model = AutoModel.from_config(config, trust_remote_code=True, dtype=torch.float32)
     state = {
         cases.published_name(name): tensor
-        for name, tensor in cases.weights(torch.float32).items()
+        for name, tensor in cases.weights(torch.float32, setting).items()
     }
-    state.update(cases.published_only(torch.float32))
+    state.update(cases.published_only(torch.float32, setting))
     model.load_state_dict(state, strict=True)
     model = model.to(dtype).eval()
     # The rounding of the float32 weights to the run's dtype, as the test does.
-    for name, tensor in cases.weights(dtype).items():
+    for name, tensor in cases.weights(dtype, setting).items():
         held = model.get_parameter(cases.published_name(name))
         assert held.dtype == dtype and torch.equal(held, tensor), name
     return cast(PublisherNetwork, model)
 
 
-def run(model: PublisherNetwork, dtype: torch.dtype, full: Path | None) -> dict:
+def run(
+    model: PublisherNetwork,
+    dtype: torch.dtype,
+    setting: cases.Setting,
+    full: Path | None,
+) -> dict:
     device = torch.device("cpu")
     autocast = model._autocast(device)
     under_autocast = not isinstance(autocast, contextlib.nullcontext)
-    caches: list[Any] = [None] * cases.LAYERS
+    caches: list[Any] = [None] * setting.layers
     results: dict[str, Any] = {}
     tensors: dict[str, torch.Tensor] = {}
     with torch.no_grad(), autocast:
-        for call in cases.calls(dtype):
+        for call in cases.calls(dtype, setting):
             options: dict[str, Any] = {
                 "self_cond": call.self_condition,
                 "position_ids": call.positions,
@@ -206,7 +216,7 @@ def run(model: PublisherNetwork, dtype: torch.dtype, full: Path | None) -> dict:
     if full is not None:
         full.mkdir(parents=True, exist_ok=True)
         name = str(dtype).removeprefix("torch.")
-        torch.save(tensors, full / f"{NAME}.{name}.pt")
+        torch.save(tensors, full / f"{PREFIX}.{setting.name}.{name}.pt")
     return {"autocast": under_autocast, "calls": results}
 
 
@@ -224,6 +234,44 @@ def environment() -> dict[str, Any]:
     }
 
 
+def write(
+    setting: cases.Setting,
+    publisher: Path,
+    files: dict[str, str],
+    output: Path,
+    full: Path | None,
+) -> None:
+    """Record the runs of one setting into its JSON file."""
+    runs: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        small_config(publisher, directory, setting)
+        for dtype in (torch.float32, torch.bfloat16):
+            model = build(directory, dtype, setting)
+            runs[str(dtype).removeprefix("torch.")] = {
+                "inputs": inputs_record(dtype, setting),
+                **run(model, dtype, setting, full),
+            }
+    name = f"{PREFIX}.{setting.name}"
+    record = {
+        "model": name,
+        "repository": cases.REPOSITORY,
+        "revision": cases.REVISION,
+        "publisher_files": files,
+        "sizes": setting.sizes(),
+        "device": "cpu",
+        "environment": environment(),
+        "runs": runs,
+    }
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / f"{name}.json"
+    text = json.dumps(record, indent=1)
+    # Innermost lists of numbers on one line each, to keep the file short.
+    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
+    path.write_text(text + "\n")
+    print("wrote", path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--publisher", type=Path, required=True)
@@ -235,40 +283,9 @@ def main() -> None:
         name: hashlib.sha256((args.publisher / name).read_bytes()).hexdigest()
         for name in READ_FILES
     }
-    runs: dict[str, Any] = {}
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
-        tiny_config(args.publisher, directory)
-        for dtype in (torch.float32, torch.bfloat16):
-            model = build(directory, dtype)
-            name = str(dtype).removeprefix("torch.")
-            runs[name] = {
-                "inputs": inputs_record(dtype),
-                **run(model, dtype, args.full),
-            }
-    record = {
-        "model": NAME,
-        "repository": cases.REPOSITORY,
-        "revision": cases.REVISION,
-        "publisher_files": files,
-        "sizes": {
-            "vocab_size": cases.VOCAB,
-            "hidden_size": cases.HIDDEN,
-            "num_layers": cases.LAYERS,
-            "num_heads": cases.HEADS,
-            "intermediate_size": cases.INTERMEDIATE,
-        },
-        "device": "cpu",
-        "environment": environment(),
-        "runs": runs,
-    }
-    args.output.mkdir(parents=True, exist_ok=True)
-    path = args.output / f"{NAME}.json"
-    text = json.dumps(record, indent=1)
-    # Innermost lists of numbers on one line each, to keep the file short.
-    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
-    path.write_text(text + "\n")
-    print("wrote", path)
+    for setting in cases.SETTINGS:
+        print(setting.name, flush=True)
+        write(setting, args.publisher, files, args.output, args.full)
 
 
 if __name__ == "__main__":

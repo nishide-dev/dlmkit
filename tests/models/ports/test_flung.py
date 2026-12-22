@@ -1,15 +1,17 @@
-"""The FLUNG 8B network (``FLUNGModel``) at a tiny size with seeded random
+"""The FLUNG 8B network (``FLUNGModel``) at small sizes with seeded random
 weights, on the CPU.
 
 Agreement with the publisher. The references in
-``tests/models/ports/references/flung-8b.tiny-network.json`` were recorded
-with ``generate_flung_references.py`` from the publisher's own network
+``tests/models/ports/references/flung-8b.<setting>.json`` were recorded with
+``generate_flung_references.py`` from the publisher's own network
 (``black-forest-labs/flung-8b``, at the revision in ``flung_cases.py``), run
 in a throwaway environment with the weights and the calls of
-``flung_cases.py``: the calls its generation routine makes on one row (the
-prompt written chunk by chunk on the shifted block grid, denoising steps
-with a target time, the denoised block written, a step on a shorter block),
-each continuing the cache. The tests make the same calls through the
+``flung_cases.py``, in each of its settings (a tiny one; the published head
+dimension with positions near the top of the published range, those of one
+block thousands apart; the published vocabulary): the calls its generation
+routine makes on one row (the prompt written chunk by chunk on the shifted
+block grid, denoising steps with a target time, the denoised block written,
+a step on a shorter block), each continuing the cache. The tests make the same calls through the
 composed model's ``predict`` with a cache, one per routine call, on a state
 of the written prefix and the call's positions under a block-causal
 structure (so that every row of the call may attend to every key, and the
@@ -18,8 +20,8 @@ the keys and values every call computes in each layer must have the
 recorded SHA-256, dtype and shape: equal bit for bit. This holds in float32
 without autocast and with bf16 weights under the CPU autocast (the
 publisher's routine enters it for bf16 weights on a device other than CUDA),
-with one intra-op thread, as recorded. It is a regression target for this
-size, these weights and these calls, not a bound for every input.
+with one intra-op thread, as recorded. It is a regression target for these
+sizes, weights and calls, not a bound for every input.
 
 DLMKit's own promises, separately:
 
@@ -52,7 +54,8 @@ from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases
 from tests.support.target_time import check_target_time_rule
 
-REFERENCES = Path(__file__).parent / "references" / "flung-8b.tiny-network.json"
+REFERENCES = Path(__file__).parent / "references"
+SETTINGS = {setting.name: setting for setting in cases.SETTINGS}
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
 
 
@@ -67,8 +70,8 @@ def one_thread() -> Iterator[None]:
         torch.set_num_threads(threads)
 
 
-def _reference() -> dict[str, Any]:
-    return json.loads(REFERENCES.read_text())
+def _reference(setting: cases.Setting) -> dict[str, Any]:
+    return json.loads((REFERENCES / f"flung-8b.{setting.name}.json").read_text())
 
 
 def _sha256(tensor: Tensor) -> str:
@@ -95,14 +98,16 @@ def _config(**options: Any) -> FLUNGConfig:
     return FLUNGConfig(**{**sizes, **options})
 
 
-def _model(dtype: torch.dtype = torch.float32) -> DiffusionLanguageModel:
-    """The composed model with the network of the tiny size and the weights
-    of ``flung_cases.py``, rounded to ``dtype``."""
+def _model(
+    dtype: torch.dtype = torch.float32, setting: cases.Setting = cases.TINY
+) -> DiffusionLanguageModel:
+    """The composed model with the network of ``setting`` and its weights of
+    ``flung_cases.py``, rounded to ``dtype``."""
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(flung_config(network=_config()))
-    model.network.load_state_dict(cases.weights(torch.float32), strict=True)
+    model = DiffusionLanguageModel(flung_config(network=FLUNGConfig(**setting.sizes())))
+    model.network.load_state_dict(cases.weights(torch.float32, setting), strict=True)
     model = model.to(dtype).eval()
-    for name, tensor in cases.weights(dtype).items():
+    for name, tensor in cases.weights(dtype, setting).items():
         held = model.network.get_parameter(name)
         assert held.dtype == dtype and torch.equal(held, tensor), name
     return model
@@ -167,7 +172,7 @@ def _state(
 
 
 def _routine(
-    model: DiffusionLanguageModel, dtype: torch.dtype
+    model: DiffusionLanguageModel, dtype: torch.dtype, setting: cases.Setting
 ) -> dict[str, dict[str, Any]]:
     """The calls of ``flung_cases.calls``, in order, through ``predict`` with
     one cache: the logits of each, and the keys and values it computes."""
@@ -180,7 +185,7 @@ def _routine(
         else torch.autocast("cpu", enabled=False)
     )
     with autocast:
-        for call in cases.calls(dtype):
+        for call in cases.calls(dtype, setting):
             state = _state(call, prefix)
             start, end = state.x.shape[1] - call.x.shape[1], state.x.shape[1]
             if call.keep:
@@ -209,16 +214,23 @@ def _routine(
 # --- agreement with the publisher -------------------------------------------
 
 
-def test_the_references_were_recorded_from_these_weights_and_calls() -> None:
-    reference = _reference()
+@pytest.mark.parametrize("setting", sorted(SETTINGS))
+def test_the_references_were_recorded_from_these_weights_and_calls(
+    setting: str,
+) -> None:
+    sizes = SETTINGS[setting]
+    reference = _reference(sizes)
     assert reference["repository"] == cases.REPOSITORY
     assert reference["revision"] == cases.REVISION
     assert reference["environment"]["threads"] == 1
+    assert reference["sizes"] == sizes.sizes()
     for name, dtype in DTYPES.items():
         recorded = reference["runs"][name]["inputs"]
-        weights = {key: _sha256(value) for key, value in cases.weights(dtype).items()}
+        weights = {
+            key: _sha256(value) for key, value in cases.weights(dtype, sizes).items()
+        }
         assert weights == recorded["weights"]
-        calls = cases.calls(dtype)
+        calls = cases.calls(dtype, sizes)
         assert [call.name for call in calls] == list(recorded["calls"])
         for call in calls:
             entry = recorded["calls"][call.name]
@@ -234,13 +246,14 @@ def test_the_references_were_recorded_from_these_weights_and_calls() -> None:
 
 
 @pytest.mark.parametrize("name", sorted(DTYPES))
+@pytest.mark.parametrize("setting", sorted(SETTINGS))
 def test_every_call_gives_the_publishers_logits_keys_and_values_bit_for_bit(
-    name: str, one_thread: None
+    setting: str, name: str, one_thread: None
 ) -> None:
-    dtype = DTYPES[name]
-    recorded = _reference()["runs"][name]
+    dtype, sizes = DTYPES[name], SETTINGS[setting]
+    recorded = _reference(sizes)["runs"][name]
     assert recorded["autocast"] == (dtype == torch.bfloat16)
-    actual = _routine(_model(dtype), dtype)
+    actual = _routine(_model(dtype, sizes), dtype, sizes)
     assert list(actual) == list(recorded["calls"])
     for call, result in actual.items():
         expected = recorded["calls"][call]
@@ -365,7 +378,7 @@ def test_a_positive_time_without_a_target_time_is_refused() -> None:
 
 def test_a_target_time_of_another_shape_is_refused() -> None:
     network = _model().network
-    x = torch.randn(2, 5, cases.HIDDEN)
+    x = torch.linspace(-1.0, 1.0, 2 * 5 * cases.HIDDEN).reshape(2, 5, cases.HIDDEN)
     with pytest.raises(ValueError, match="target_time"):
         network(latents=x, timestep=torch.full((2,), 0.5), target_time=torch.ones(3))
 
