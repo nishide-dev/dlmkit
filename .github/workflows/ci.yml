@@ -90,10 +90,15 @@ jobs:
 
       # DLMKIT_TEST_EXTRAS names the extras installed above: the root
       # conftest.py fails the run if one of their tests is skipped or none ran.
+      # DLMKIT_BASELINE_STRICT=1 fails it, likewise, unless every comparison
+      # with the baseline recorded at the pinned commit (tests/plain) ran and
+      # passed: the runner's environment is the recorded one, so a skip there
+      # (a changed environment) is a failure to look at, not a pass.
       - name: Pytest
         env:
           BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest
           DLMKIT_TEST_EXTRAS: accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft
+          DLMKIT_BASELINE_STRICT: "1"
         run: uv run --locked --all-extras pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
 
       # Quantized loading with torchao, in its own dependency group: installed

@@ -41,6 +41,19 @@ pytest-xdist workers (which forward skipped collection reports too). It
 removes the variable from its environment once read, so that the pytest runs
 that tests start are not judged by it.
 
+Strict baseline comparisons
+---------------------------
+
+``tests/plain/test_baseline.py`` compares the current classes with the
+records made at a pinned commit, and skips a case when the environment
+differs from the recorded one. Where the comparisons are required, the
+environment variable ``DLMKIT_BASELINE_STRICT=1`` makes the controlling
+process fail the run when the comparison of a required case (every case of
+the pinned commit's record files that is not retired, as
+``tests/plain/baseline/baseline.json`` says) was skipped or did not pass:
+deselected, not collected or failed. Like the extras' variable, it is
+removed from the environment once read.
+
 Temporary directories
 ---------------------
 
@@ -55,6 +68,7 @@ the test, whether it passed or failed. The modes of a failed test's kept
 directory are therefore not the ones the test left.
 """
 
+import json
 import os
 import stat
 from collections.abc import Iterator
@@ -117,6 +131,54 @@ def _start_guard(config: pytest.Config) -> None:
         _guard.append(_Guard(config, names))
 
 
+BASELINE_VARIABLE = "DLMKIT_BASELINE_STRICT"
+"""Set to ``1`` to require every baseline comparison to run and pass."""
+BASELINE_DIRECTORY = Path(__file__).resolve().parent / "tests" / "plain" / "baseline"
+BASELINE_TEST = (
+    "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline"
+)
+
+
+def required_baseline_cases(directory: Path) -> set[str]:
+    """The cases of the pinned commit's record files that are not retired."""
+    settings = json.loads((directory / "baseline.json").read_text())
+    cases: set[str] = set()
+    for path in directory.glob(f"{settings['commit'][:12]}-*.json"):
+        cases.update(json.loads(path.read_text())["cases"])
+    return cases - set(settings["retired_cases"])
+
+
+class _BaselineGuard:
+    """The state of the strict baseline check in the controlling process."""
+
+    def __init__(self, required: set[str]) -> None:
+        self.required = required
+        self.passed: set[str] = set()
+        self.skipped: list[str] = []
+
+    @staticmethod
+    def case(nodeid: str) -> str | None:
+        prefix = BASELINE_TEST + "["
+        if nodeid.startswith(prefix) and nodeid.endswith("]"):
+            return nodeid[len(prefix) : -1]
+        return None
+
+    def problems(self) -> list[str]:
+        missing = sorted(self.required - self.passed)
+        return [*self.skipped, *(f"{case} did not pass" for case in missing)]
+
+
+_baseline: list[_BaselineGuard] = []  # one guard in a strict run, else none
+
+
+def _start_baseline_guard() -> None:
+    value = os.environ.pop(BASELINE_VARIABLE, "")
+    if value not in ("", "0", "1"):
+        raise pytest.UsageError(f"{BASELINE_VARIABLE} must be 0 or 1, got {value!r}")
+    if value == "1":
+        _baseline.append(_BaselineGuard(required_baseline_cases(BASELINE_DIRECTORY)))
+
+
 def pytest_collectreport(report: pytest.CollectReport) -> None:
     name = _guard[0].directory(report.nodeid) if _guard else None
     if name is not None and report.skipped:
@@ -124,6 +186,12 @@ def pytest_collectreport(report: pytest.CollectReport) -> None:
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    case = _BaselineGuard.case(report.nodeid) if _baseline else None
+    if case is not None:
+        if report.skipped:
+            _baseline[0].skipped.append(f"{case} was skipped")
+        elif report.when == "call" and report.passed:
+            _baseline[0].passed.add(case)
     name = _guard[0].directory(report.nodeid) if _guard else None
     if name is None:
         return
@@ -145,7 +213,15 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
                 "libraries are installed",
                 red=True,
             )
-    if problems:
+    baseline = _baseline[0].problems() if _baseline else []
+    for problem in baseline:
+        if reporter is not None:
+            reporter.write_line(
+                f"error: the baseline comparison of {problem}, but "
+                f"{BASELINE_VARIABLE}=1 requires it to run and pass",
+                red=True,
+            )
+    if problems or baseline:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
@@ -211,8 +287,9 @@ def worker_threads(workers: int, environment: dict[str, str]) -> int:
 def pytest_configure(config: pytest.Config) -> None:
     worker_input: dict[str, Any] | None = getattr(config, "workerinput", None)
     if worker_input is None:
-        # The controlling process (or the only one) judges the guard.
+        # The controlling process (or the only one) judges the guards.
         _start_guard(config)
+        _start_baseline_guard()
         return
     threads = worker_threads(int(worker_input["workercount"]), dict(os.environ))
     for name in _THREAD_VARIABLES:

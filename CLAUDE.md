@@ -92,6 +92,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 - 振る舞いを変えるときは、先に失敗するテストを書く。統計的なテストは乱数を固定し、許容誤差をサンプル数から導く。
 - 警告を出さない。警告を消すフィルターを足すときは、理由を書く。今は `pyproject.toml` の `filterwarnings` に Lightning の4つ(古い `LeafSpec`、CPU で学習するときの GPU と SLURM の案内、評価のモードのモジュールの警告。理由はそこにある)があり、`scripts/check_wheel.sh` が Python 3.15 での `kernels` の `DeprecationWarning` を、決まった3つのメッセージに限って無視する(理由はスクリプトにある)。
 - extra(または依存のグループ)を要るテストは `tests/extras/<名前>/` に置き、そのディレクトリの `conftest.py` が `pytest.importorskip` で、ライブラリが無ければ飛ばす。環境変数 `DLMKIT_TEST_EXTRAS`(カンマ区切りの名前)がそのディレクトリを挙げると、ルートの `conftest.py` が、そこでの飛ばし、期待した失敗、収集の飛ばし、1つもテストが動かないことを、実行の失敗にする(xdist でも)。CI はすべてのディレクトリを挙げる(`tests/test_extras_guard.py` が確かめる)。文書の ```` ```python extra=<名前> ```` のコード例は、そのディレクトリのテストが動かす。
+- `tests/plain/` は、固定したコミットで記録した基準(`tests/plain/baseline/` の記録のファイル。作り方と場合の足し方は `record.py` の docstring)と、今のクラスをビット単位で比べる。環境が記録と違えば比べは飛ばされる。比べが要る所(段の門と CI)では `DLMKIT_BASELINE_STRICT=1` を付け、ルートの `conftest.py` が、要る場合の比べの飛ばし、選ばれないこと、失敗を、実行の失敗にする(`tests/test_baseline_guard.py` が確かめる)。
 - テストは CPU で動く。`CUDA_VISIBLE_DEVICES` が無ければ、ルートの `conftest.py` が空にする(CPU のテストでも、最適化器のステップが見える最初の GPU に CUDA の文脈を作るため)。GPU を使うテストを意図して動かすときだけ、変数を明示する。
 - DDP のテスト(印 `ddp`)は2つのプロセスを起動する。プロセスを起動できない環境では `-m "not ddp"` で外す。
 - Lightning のような、import の時に任意のライブラリを読むモジュールは、`dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、パッケージの `__getattr__` で使う時に import する。
@@ -111,7 +112,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
   - `deploy`: `main` への push でだけ、`check` と `docs` の両方が通ったときに、`docs` の成果物を GitHub Pages に公開する。権限は `contents: read`、`pages: write`、`id-token: write` だけ。デプロイは1つずつ動き、待っているものは置き換えられずに並ぶ(待てるのは100件まで)。実行のコミットが `main` の先頭でなければ、何も公開せずに成功する。
 
   PR の実行は、同じ PR の新しい push で取り消される。`main` の実行は、互いに取り消しも置き換えもしない。先頭のコミットの実行が失敗したときは、それをやり直すまでサイトは古いままになる(手順は `docs/development.md` の「The documentation site」)。
-- `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。
+- `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft` と `DLMKIT_BASELINE_STRICT=1` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と下限では wheel の import だけを確かめる。
 - テストする Python の版を変えるときは、`ci.yml` と `pyproject.toml` の classifiers を合わせる(`tests/test_packaging.py` が検査する)。
 - uv の版は `ci.yml` の `UV_VERSION` で固定し、setup-uv は `require-checksums: true` で動かす。uv を上げるときは、そのチェックサムが固定している setup-uv の `src/download/checksum/known-checksums.json` にあることを確かめ、無ければ setup-uv も上げる。ワークフローのアクションは、完全なコミットの SHA で書き、版(`v10.4.0` のように版まで)をコメントに残す。SHA は `gh api repos/<所有者>/<名前>/git/ref/tags/<版>` で、上流のタグと照らして確かめる。
 
