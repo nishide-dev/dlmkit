@@ -788,6 +788,10 @@ def test_a_live_models_changed_configuration_is_saved_and_refused_on_reading(
     model.config = LLaDAConfig(**{**SMALL, "rope_theta": 1000.0})
     model.save_pretrained(tmp_path / "replaced")
     assert _saved(tmp_path / "replaced")["rope_theta"] == 1000.0
+    # A valid change is read back without an error, though the weights were
+    # not trained with it: the save then misdescribes them.
+    again = AutoModel.from_pretrained(tmp_path / "replaced")
+    assert again.config.rope_theta == 1000.0
 
 
 # --- the alternatives, as the conversion selects them ------------------------
@@ -895,7 +899,6 @@ def test_a_selected_second_alternative_gives_the_conversions_result(
     config = {**_tiny_llada_published(), first: None, second: value}
     today = _outcome(lambda: llada_config_from_published(config))
     new = _outcome(lambda: _from_file(tmp_path, config))
-    # The same sizes, or both refuse (the exception types may differ).
-    assert new[0] == today[0], (today, new)
-    if today[0] == "sizes":
-        assert new == today
+    # The same sizes, or both refuse with the same exception type (for the
+    # values tested; a missing field is refused with another type).
+    assert new == today

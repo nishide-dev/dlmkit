@@ -132,9 +132,9 @@ def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
     Raises:
         TypeError: If a size is not an integer or a real number, or a flag
             is not a bool.
-        ValueError: If a size is out of range, the heads do not divide the
-            widths, a width or vocabulary is given by neither alternative
-            (of each pair, only the first set one is checked),
+        ValueError: If a size is out of range (of each pair of
+            alternatives, the first set one, or the value the conversion
+            computes from the second), the heads do not divide the widths,
             the mask token is outside the embedding, or
             ``tie_word_embeddings`` is not False.
     """
@@ -149,17 +149,13 @@ def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
         )
     if heads % kv_heads != 0:
         raise ValueError(f"n_kv_heads ({kv_heads}) must divide n_heads ({heads})")
-    # Of each pair of alternatives, the first set (truthy) one is read and
-    # checked, and the other is kept as given, as the conversion does.
-    if fields["mlp_hidden_size"]:
-        positive_int("intermediate_size", fields["mlp_hidden_size"])
-    elif fields["mlp_ratio"] is None:
-        raise ValueError("one of mlp_hidden_size and mlp_ratio must be set")
-    else:
-        ratio = positive_int("mlp_ratio", fields["mlp_ratio"])
-        positive_int("intermediate_size", ratio * d_model)
-    if not fields["embedding_size"] and fields["vocab_size"] is None:
-        raise ValueError("one of embedding_size and vocab_size must be set")
+    # Of each pair of alternatives, the first set (truthy) one is read, and
+    # the other is kept as given: the same expressions and checks as the
+    # conversion of a published configuration.
+    positive_int(
+        "intermediate_size",
+        fields["mlp_hidden_size"] or fields["mlp_ratio"] * fields["d_model"],
+    )
     network_vocab = check_vocab_size(fields["embedding_size"] or fields["vocab_size"])
     mask = _token_id("mask_token_id", fields["mask_token_id"])
     if mask is None or not 0 <= mask < network_vocab:
@@ -310,7 +306,7 @@ class LLaDAConfig(PreTrainedConfig):
             missing += [
                 " or ".join(pair)
                 for pair in _ALTERNATIVES
-                if not arguments.get(pair[0]) and arguments.get(pair[1]) is None
+                if not arguments.get(pair[0]) and pair[1] not in arguments
             ]
             if missing:
                 raise ValueError(f"the configuration lacks required fields: {missing}")
