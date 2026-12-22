@@ -829,8 +829,9 @@ def test_a_callback_is_free_once_its_trainer_is_collected(tmp_path: Path) -> Non
     assert alive() is None
     assert callback._method is None
     second = mdlm_method(mask_token_id=cases.MASK)
-    trainer_of(second, tmp_path / "b", callbacks=[callback])
+    other = trainer_of(second, tmp_path / "b", callbacks=[callback])
     assert callback._method is second
+    assert callback in other.callback_handler.callbacks
 
 
 @pytest.mark.parametrize("how", ["remove", "remove by class", "pop"])
@@ -847,7 +848,9 @@ def test_a_removed_callback_gives_the_method_back(how: str, tmp_path: Path) -> N
     assert callback not in trainer.callback_handler.callbacks
     assert callback._method is None
     second = mdlm_method(mask_token_id=cases.MASK)
-    trainer_of(second, tmp_path / "b").add_callback(callback)
+    # Kept alive: a collected trainer no longer owns its callbacks.
+    other = trainer_of(second, tmp_path / "b")
+    other.add_callback(callback)
     assert callback._method is second
 
 
