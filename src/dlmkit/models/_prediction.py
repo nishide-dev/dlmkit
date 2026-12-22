@@ -1,16 +1,16 @@
 """The prediction and the loss of a diffusion language model, as functions.
 
 :class:`~dlmkit.models.DiffusionLanguageModel` calls them from ``predict``,
-``forward`` and the prediction through ``forward``. Each function takes the
-network whose declarations it reads (``state_type``, ``capabilities``,
-``state_inputs``, ``reads_tokens``, ``cache_layer_types``) apart from what it
-calls, so that a caller can route the call through a wrapper of the network.
-"""
+``_predict_cached``, ``forward`` and the prediction through ``forward``. The
+prediction reads the network, the parameterization, the process and the time
+input from a :class:`PredictionParts` at the points where it uses them, and
+calls the network and the cached path through it, so that a caller can route
+the network's call through a wrapper and keep its own dispatch."""
 
 import inspect
 import operator
-from collections.abc import Callable, Mapping
-from typing import Any, cast
+from collections.abc import Mapping
+from typing import Any, Protocol, cast
 
 import torch
 from torch import Tensor, nn
@@ -32,7 +32,6 @@ from dlmkit.models._prefix_cache import (
     layer_lengths,
     restore,
 )
-from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
@@ -220,21 +219,50 @@ def _check_boundary(allowed: Tensor, start: int, what: str) -> None:
         )
 
 
+class PredictionParts(Protocol):
+    """What :func:`predict` reads and calls, each at its point of use.
+
+    ``network`` gives the declarations that are read (``state_type``,
+    ``capabilities``, ``state_inputs``, ``reads_tokens``,
+    ``cache_layer_types``); ``call(network, inputs)`` computes the network's
+    output from that network; ``predict_cached`` is the cached call
+    (:func:`predict_cached` or a caller's dispatch to it)."""
+
+    @property
+    def network(self) -> nn.Module: ...
+
+    @property
+    def parameterization(self) -> Parameterization: ...
+
+    @property
+    def process(self) -> GenerativeProcess: ...
+
+    @property
+    def time_input(self) -> str: ...
+
+    def call(self, network: nn.Module, inputs: dict[str, Any]) -> Any: ...
+
+    def predict_cached(
+        self,
+        state: DiffusionState,
+        time: Tensor,
+        kind: str,
+        times: dict[str, tuple[str, Tensor]],
+        cache: DynamicCache,
+        commit_until: int | None,
+    ) -> Prediction: ...
+
+
 def predict(
+    parts: PredictionParts,
     state: DiffusionState,
     *,
-    network: nn.Module,
-    call: Callable[..., Any],
-    parameterization: Parameterization,
-    process: GenerativeProcess,
-    time_input: str,
     cache: DynamicCache | None = None,
     commit_until: int | None = None,
 ) -> Prediction:
     """The prediction for ``state`` as :meth:`DiffusionLanguageModel.predict`
-    describes it: ``network`` gives the declarations that are read,
-    ``call(**inputs).logits`` the raw output, and ``time_input`` the
-    configuration's time input."""
+    describes it, from the ``parts`` read where they are used."""
+    network = parts.network
     state_type = getattr(network, "state_type", DiffusionState)
     if not isinstance(state, state_type):
         raise TypeError(
@@ -248,7 +276,7 @@ def predict(
     _check_layout(state)
     _check_state_inputs(network)
     _check_layout_capabilities(network, state)
-    if state.target_time is not None and time_input == "total_noise":
+    if state.target_time is not None and parts.time_input == "total_noise":
         raise IncompatibleComponentsError(
             "the state has a target_time, but the model gives its network the "
             'total noise as the time input (time_input = "total_noise"), and '
@@ -258,7 +286,7 @@ def predict(
     carried = [
         name for name in ("clean_tokens", "log_snr") if getattr(state, name) is not None
     ]
-    if carried and time_input == "total_noise":
+    if carried and parts.time_input == "total_noise":
         raise IncompatibleComponentsError(
             f"the state has {' and '.join(carried)}, whose meaning depends on "
             "whether a position's time is 0 or positive, but the model gives "
@@ -270,7 +298,7 @@ def predict(
     if cache is None and commit_until is not None:
         raise ValueError("commit_until needs a cache")
     if cache is not None:
-        _check_cache_components(network, parameterization, state)
+        _check_cache_components(network, parts.parameterization, state)
     # A 0-dimensional or [1] time and one per position reach the network
     # as given (the call they always had); a single time of higher rank
     # as [1]; one per row with singleton dimensions ([B, 1]) as [B]. The
@@ -281,8 +309,8 @@ def predict(
         for name in ("target_time", "log_snr")
         if (value := getattr(state, name)) is not None
     }
-    if time_input == "total_noise":
-        value, rounded = _total_noise(process, time)
+    if parts.time_input == "total_noise":
+        value, rounded = _total_noise(parts.process, time)
         bad = ~(torch.isfinite(value) & torch.isfinite(rounded))
         if bool(bad.any()):
             i = tuple(bad.nonzero()[0].tolist())
@@ -292,18 +320,7 @@ def predict(
             )
         time = rounded
     if cache is not None:
-        return _predict_cached(
-            state,
-            time,
-            kind,
-            times,
-            cache,
-            commit_until,
-            network=network,
-            call=call,
-            parameterization=parameterization,
-            process=process,
-        )
+        return parts.predict_cached(state, time, kind, times, cache, commit_until)
     inputs: dict[str, Any] = {
         "timestep": time,
         "attention_mask": state.attention_mask,
@@ -328,29 +345,25 @@ def predict(
         inputs["latents"] = state.x
     for argument, field in getattr(network, "state_inputs", {}).items():
         inputs[argument] = getattr(state, field)
-    raw = call(**inputs).logits
-    prediction = parameterization(raw, state, process=process)
-    for field in parameterization.provides:
+    raw = parts.call(network, inputs).logits
+    prediction = parts.parameterization(raw, state, process=parts.process)
+    for field in parts.parameterization.provides:
         if not prediction.has(field):
             raise IncompatibleComponentsError(
-                f"{type(parameterization).__name__} declares {field} in "
+                f"{type(parts.parameterization).__name__} declares {field} in "
                 "`provides` but returned a prediction without it"
             )
     return prediction
 
 
-def _predict_cached(
+def predict_cached(
+    parts: PredictionParts,
     state: DiffusionState,
     time: Tensor,
     kind: str,
     times: dict[str, tuple[str, Tensor]],
     cache: DynamicCache,
     commit_until: int | None,
-    *,
-    network: nn.Module,
-    call: Callable[..., Any],
-    parameterization: Parameterization,
-    process: GenerativeProcess,
 ) -> Prediction:
     """The cached call of :func:`predict`, after the checks of the state
     and the components; ``time`` is the network's time input for the
@@ -361,7 +374,7 @@ def _predict_cached(
     start = check_cache(
         cache,
         batch,
-        getattr(network, "cache_layer_types", (DynamicLayer,)),
+        getattr(parts.network, "cache_layer_types", (DynamicLayer,)),
     )
     if state.position_ids is None:
         raise ValueError(
@@ -384,6 +397,7 @@ def _predict_cached(
     _check_boundary(allowed, start, "the cache")
     if end != start:
         _check_boundary(allowed, end, "commit_until")
+    network = parts.network
     inputs: dict[str, Any] = {
         "timestep": time[:, start:] if kind == PER_POSITION else time,
         "attention_mask": allowed[:, :, start:, :],
@@ -407,12 +421,12 @@ def _predict_cached(
     )
     lengths = layer_lengths(cache)
     try:
-        raw = call(**inputs).logits
-        prediction = parameterization(raw, part, process=process)
-        for field in parameterization.provides:
+        raw = parts.call(network, inputs).logits
+        prediction = parts.parameterization(raw, part, process=parts.process)
+        for field in parts.parameterization.provides:
             if not prediction.has(field):
                 raise IncompatibleComponentsError(
-                    f"{type(parameterization).__name__} declares {field} "
+                    f"{type(parts.parameterization).__name__} declares {field} "
                     "in `provides` but returned a prediction without it"
                 )
         # Inside the handler: a commit of positions the network did not
@@ -435,33 +449,32 @@ def _predict_cached(
 
 
 def objective_loss(
-    model: nn.Module,
-    objective: Objective,
+    model: Any,
     input_ids: Tensor | None,
     mask: Tensor | None,
     labels: Tensor | None,
     generator: torch.Generator | None,
     state_fields: dict[str, Tensor],
 ) -> LossOutput:
-    """The objective's output on a training batch, as
+    """The output of ``model.objective`` on a training batch, as
     :meth:`DiffusionLanguageModel.forward` describes it without
     ``timestep``; ``model`` is what the objective receives (and predicts
-    with)."""
-    parameters = inspect.signature(objective.forward).parameters
-    _check_objective_inputs(type(objective).__name__, parameters, state_fields)
+    with), and its ``objective`` is read at each use."""
+    parameters = inspect.signature(model.objective.forward).parameters
+    _check_objective_inputs(type(model.objective).__name__, parameters, state_fields)
     clean, target_mask = _targets(input_ids, labels, mask)
     if target_mask is None:
         # Without context positions, the call of an objective that predates
         # target masks.
-        return objective(model, clean, mask, generator=generator, **state_fields)
+        return model.objective(model, clean, mask, generator=generator, **state_fields)
     else:
         if "target_mask" not in parameters:
             raise ValueError(
-                f"{type(objective).__name__} does not take a target_mask, "
+                f"{type(model.objective).__name__} does not take a target_mask, "
                 "so it cannot train on a batch with context positions "
                 "(labels of -100 at valid positions)"
             )
-        return objective(
+        return model.objective(
             model,
             clean,
             mask,
@@ -471,26 +484,23 @@ def objective_loss(
         )
 
 
-def predict_inputs(
+def prediction_state(
     network: nn.Module,
-    predict: Callable[[DiffusionState], Prediction],
     input_ids: Tensor | None,
     latents: Tensor | None,
     timestep: Tensor,
     mask: Tensor | None,
     state_fields: dict[str, Tensor],
-) -> Prediction:
-    """The prediction of :meth:`DiffusionLanguageModel.forward` with
-    ``timestep``: the state of the class ``network`` reads, built from the
-    inputs, passed to ``predict``."""
+) -> DiffusionState:
+    """The state of :meth:`DiffusionLanguageModel.forward` with ``timestep``:
+    of the class ``network`` reads, built from the inputs."""
     reads_tokens = getattr(network, "reads_tokens", True)
     x = input_ids if reads_tokens else latents
     if x is None:
         name = "input_ids" if reads_tokens else "latents"
         raise ValueError(f"{type(network).__name__} reads {name}; give it")
     state_type = getattr(network, "state_type", DiffusionState)
-    state = state_type(x=x, t=timestep, attention_mask=mask, **state_fields)
-    return predict(state)
+    return state_type(x=x, t=timestep, attention_mask=mask, **state_fields)
 
 
 _KEYWORD_KINDS = (

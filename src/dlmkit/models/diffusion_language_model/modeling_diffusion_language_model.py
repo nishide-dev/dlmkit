@@ -12,17 +12,32 @@ from transformers.utils import ModelOutput
 
 from dlmkit._optional import import_optional
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.models import _prediction
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
 from dlmkit.models._network import refuse_resizing
-from dlmkit.models._prediction import IGNORE_INDEX as IGNORE_INDEX
+
+# The module-level names that were defined here before the prediction and
+# the loss moved, kept importable from this module.
+from dlmkit.models._prediction import _KEYWORD_KINDS as _KEYWORD_KINDS
+from dlmkit.models._prediction import _LAYOUT_FIELDS as _LAYOUT_FIELDS
 from dlmkit.models._prediction import (
-    _check_state_inputs,
-    _total_noise,
-    objective_loss,
-    predict_inputs,
+    _RESERVED_NETWORK_ARGUMENTS as _RESERVED_NETWORK_ARGUMENTS,
 )
-from dlmkit.models._prediction import predict as _predict
+from dlmkit.models._prediction import IGNORE_INDEX as IGNORE_INDEX
+from dlmkit.models._prediction import _allowed as _allowed
+from dlmkit.models._prediction import _check_boundary as _check_boundary
+from dlmkit.models._prediction import _check_cache_components as _check_cache_components
+from dlmkit.models._prediction import (
+    _check_layout_capabilities as _check_layout_capabilities,
+)
+from dlmkit.models._prediction import _check_objective_inputs as _check_objective_inputs
+from dlmkit.models._prediction import _check_state_inputs as _check_state_inputs
+from dlmkit.models._prediction import _network_time as _network_time
+from dlmkit.models._prediction import _objective_inputs as _objective_inputs
+from dlmkit.models._prediction import _structured_mask as _structured_mask
+from dlmkit.models._prediction import _targets as _targets
+from dlmkit.models._prediction import _total_noise as _total_noise
 from dlmkit.models._published import CheckpointOrigin
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.objectives.base import Objective
@@ -194,6 +209,49 @@ def check_assembly(
     # malformed capability would otherwise pass or fail by the objective.
     _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
     check_capabilities(objective, network=network, process=process)
+
+
+class _ModelParts:
+    """The parts of ``model`` as :func:`dlmkit.models._prediction.predict`
+    reads them: each read when it is used, as the model's own attributes, and
+    the cached call through the model's ``_predict_cached``."""
+
+    __slots__ = ("_model",)
+
+    def __init__(self, model: "DiffusionLanguageModel") -> None:
+        self._model = model
+
+    @property
+    def network(self) -> nn.Module:
+        return self._model.network
+
+    @property
+    def parameterization(self) -> Parameterization:
+        return self._model.parameterization
+
+    @property
+    def process(self) -> GenerativeProcess:
+        return self._model.process
+
+    @property
+    def time_input(self) -> str:
+        return self._model.config.time_input
+
+    def call(self, network: nn.Module, inputs: dict[str, Any]) -> Any:
+        return network(**inputs)
+
+    def predict_cached(
+        self,
+        state: DiffusionState,
+        time: Tensor,
+        kind: str,
+        times: dict[str, tuple[str, Tensor]],
+        cache: DynamicCache,
+        commit_until: int | None,
+    ) -> Prediction:
+        return self._model._predict_cached(
+            state, time, kind, times, cache, commit_until
+        )
 
 
 class DiffusionLanguageModel(OwnNamesOnSave):
@@ -809,15 +867,26 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 without a cache.
             TypeError: If ``cache`` is not a ``DynamicCache``.
         """
-        return _predict(
-            state,
-            network=self.network,
-            call=self.network,
-            parameterization=self.parameterization,
-            process=self.process,
-            time_input=self.config.time_input,
-            cache=cache,
-            commit_until=commit_until,
+        return _prediction.predict(
+            _ModelParts(self), state, cache=cache, commit_until=commit_until
+        )
+
+    def _predict_cached(
+        self,
+        state: DiffusionState,
+        time: Tensor,
+        kind: str,
+        times: dict[str, tuple[str, Tensor]],
+        cache: DynamicCache,
+        commit_until: int | None,
+    ) -> Prediction:
+        """The cached call of :meth:`predict`, after the checks of the state
+        and the components; ``time`` is the network's time input for the
+        whole state, of the kind ``kind``, and ``times`` the kind and the
+        network's form of the target time and the log-SNR, by name (only
+        those the state has)."""
+        return _prediction.predict_cached(
+            _ModelParts(self), state, time, kind, times, cache, commit_until
         )
 
     def generate(
@@ -1027,9 +1096,8 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             return self._prediction(input_ids, latents, timestep, mask, state_fields)
         if latents is not None:
             raise TypeError("latents is an input of a prediction (with timestep)")
-        out = objective_loss(
+        out = _prediction.objective_loss(
             self,
-            self.objective,
             input_ids,
             mask,
             labels,
@@ -1046,15 +1114,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         mask: Tensor | None,
         state_fields: dict[str, Tensor],
     ) -> DiffusionLanguageModelOutput:
-        prediction = predict_inputs(
-            self.network,
-            self.predict,
-            input_ids,
-            latents,
-            timestep,
-            mask,
-            state_fields,
+        state = _prediction.prediction_state(
+            self.network, input_ids, latents, timestep, mask, state_fields
         )
+        prediction = self.predict(state)
         return DiffusionLanguageModelOutput(
             log_probs=prediction.log_probs,
             x0=prediction.x0,
