@@ -548,3 +548,101 @@ def test_the_preset_takes_network_options_or_a_network() -> None:
     assert given.to_dict() == network.to_dict()
     with pytest.raises(ValueError, match="either network or its options"):
         nemotron_sigma_config(network=network, hidden_size=32)
+
+
+# The fields of the twelve pinned checkpoints' config.json, as the files
+# hold them at the pinned revisions (each file's git blob id was checked
+# against the Hub's record of that revision): the fields the twelve share,
+# then each checkpoint's others.
+_YARN = {
+    "beta_fast": 32.0,
+    "beta_slow": 1.0,
+    "factor": 16.0,
+    "llama_4_scaling_beta": 0.1,
+    "mscale": 1.0,
+    "mscale_all_dim": 1.0,
+    "original_max_position_embeddings": 16384,
+    "rope_theta": 1000000.0,
+    "rope_type": "yarn",
+    "type": "yarn",
+}
+_PINNED_SHARED: dict[str, Any] = {
+    "architectures": ["NemotronLabsSigmaModel"],
+    "auto_map": {
+        "AutoConfig": "configuration_nemotron_labs_sigma.NemotronLabsSigmaConfig",
+        "AutoModel": "modeling_nemotron_labs_sigma.NemotronLabsSigmaModel",
+    },
+    "block_size": 32,
+    "bos_token_id": 1,
+    "embed_dim": 16,
+    "eos_token_id": 2,
+    "head_dim": 128,
+    "hidden_act": "silu",
+    "model_type": "nemotron_labs_sigma",
+    "num_attention_heads": 32,
+    "num_key_value_heads": 8,
+    "pad_token_id": None,
+    "replaid_clean_ar_embedding": True,
+    "replaid_disable_output_prior": False,
+    "replaid_disable_time_conditioning": False,
+    "replaid_selfcond": True,
+    "rms_norm_eps": 1e-05,
+    "rope_parameters": _YARN,
+    "rope_scaling": _YARN,
+    "rope_theta": 1000000.0,
+    "schedule_degree": 32,
+    "schedule_parameterization": "projected_bernstein",
+    "tie_word_embeddings": False,
+    "torch_dtype": "bfloat16",
+    "vocab_size": 131072,
+}
+_SIZES_8B = {"hidden_size": 4096, "intermediate_size": 14336, "num_hidden_layers": 34}
+_SIZES_3B = {"hidden_size": 3072, "intermediate_size": 9216, "num_hidden_layers": 26}
+
+
+def _distilled(nfe: int) -> dict[str, Any]:
+    return {
+        "include_ar_head": True,
+        "native_family": "phased_dmd",
+        "native_nfe": nfe,
+        "phased_dmd_training_config": None,
+        "sampling_gamma_bounds": [-3.0, 6.0],
+    }
+
+
+_PINNED_OWN: dict[str, dict[str, Any]] = {
+    "nemotron-labs-sigma-8b": {**_SIZES_8B, "max_position_embeddings": 4096},
+    "nemotron-labs-sigma-8b-instruct": {**_SIZES_8B, "max_position_embeddings": 8192},
+    "nemotron-labs-sigma-3b": {**_SIZES_3B, "max_position_embeddings": 4096},
+    "nemotron-labs-sigma-3b-instruct": {**_SIZES_3B, "max_position_embeddings": 8192},
+    **{
+        f"nemotron-labs-sigma-distill-{size.lower()}-nfe{nfe}": {
+            **sizes,
+            "max_position_embeddings": 4096,
+            **_distilled(nfe),
+        }
+        for size, sizes in (("8B", _SIZES_8B), ("3B", _SIZES_3B))
+        for nfe in (2, 4, 8, 16)
+    },
+}
+
+
+def test_the_data_covers_every_pinned_checkpoint() -> None:
+    assert sorted(_PINNED_OWN) == sorted(c.name for c in FORMAT.checkpoints)
+
+
+@pytest.mark.parametrize("name", sorted(_PINNED_OWN))
+def test_every_pinned_checkpoints_configuration_converts(name: str) -> None:
+    own = _PINNED_OWN[name]
+    config = nemotron_sigma_config_from_published(
+        copy.deepcopy({**_PINNED_SHARED, **own})
+    )
+    assert config.vocab_size == 131072
+    assert config.hidden_size == own["hidden_size"]
+    assert config.intermediate_size == own["intermediate_size"]
+    assert config.num_hidden_layers == own["num_hidden_layers"]
+    assert (config.num_attention_heads, config.num_key_value_heads) == (32, 8)
+    assert config.head_dim == 128
+    assert config.embed_dim == 16
+    assert config.max_position_embeddings == own["max_position_embeddings"]
+    assert port.rope_factor(config) == own["max_position_embeddings"] / 16384
