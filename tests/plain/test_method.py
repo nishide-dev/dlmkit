@@ -445,18 +445,125 @@ def test_the_total_noise_check_follows_the_schedules_device(
     # stands in for an accelerator; autocast, which the check disables, has
     # no meta backend, so it is left out here.
     monkeypatch.setattr(torch, "autocast", _no_autocast)
+    model = network()
     method = total_noise_method()
     schedule = method.process.schedule
     assert isinstance(schedule, TableSchedule)
-    model = network()
     method.bind(model)
     assert schedule.devices == [torch.device("cpu")]
-    method.to("meta")
-    schedule.devices.clear()
-    method.bind(model)
-    swapped = method.swap(objective=MDLMObjective())
-    assert schedule.devices and {d.type for d in schedule.devices} == {"meta"}
-    # Nothing was moved: the method stays on meta, the model on the CPU.
-    assert schedule.get_buffer("table").device.type == "meta"
-    assert table_of(swapped).device.type == "meta"
+    on_meta = total_noise_method().to("meta")
+    on_meta.bind(model)
+    swapped = on_meta.swap(objective=MDLMObjective())
+    for checked in (on_meta, swapped):
+        assert devices(checked) == [torch.device("meta")]
+        # Nothing was moved: the method stays on meta, the model on the CPU.
+        assert table_of(checked).device.type == "meta"
     assert all(p.device.type == "cpu" for p in model.parameters())
+
+
+# --- the total-noise check runs once per method ------------------------------------
+
+
+def devices(method: DiffusionMethod) -> list[torch.device]:
+    """The devices of the times the method's ``TableSchedule`` was given."""
+    schedule = method.process.schedule
+    assert isinstance(schedule, TableSchedule)
+    return schedule.devices
+
+
+def refused_method() -> DiffusionMethod:
+    # eps = 0 gives an infinite total noise at t = 1.
+    return DiffusionMethod(
+        MaskedDiffusion(TableSchedule(eps=0.0), MASK),
+        SUBSParameterization(),
+        MDLMObjective(),
+        time_input="total_noise",
+    )
+
+
+def test_the_schedule_is_evaluated_once_for_every_bind_and_loss() -> None:
+    method = total_noise_method()
+    model = network()
+    for _ in range(3):
+        method.bind(model)
+        method.loss(model, batch(), generator=torch.Generator().manual_seed(0))
+    # The check evaluates the schedule at one time, t = 1; the loss itself
+    # evaluates it at the times of its rows.
+    schedule = method.process.schedule
+    assert isinstance(schedule, TableSchedule)
+    assert batch()["input_ids"].shape[0] > 1
+    assert schedule.shapes.count((1,)) == 1
+
+
+def test_the_network_is_checked_at_every_bind_after_the_schedule_check() -> None:
+    method = total_noise_method()
+    method.bind(network())
+    with pytest.raises(IncompatibleComponentsError, match="mask_token_id 31"):
+        method.bind(network(vocab_size=MASK))
+    assert len(devices(method)) == 1
+
+
+def test_a_refused_method_keeps_refusing_with_the_same_error() -> None:
+    method = refused_method()
+    messages = []
+    for _ in range(3):
+        with pytest.raises(
+            IncompatibleComponentsError, match="finite total noise"
+        ) as e:
+            method.bind(network())
+        messages.append(str(e.value))
+    with pytest.raises(IncompatibleComponentsError, match="finite total noise"):
+        method.loss(network(), batch())
+    # The loss is refused at the check, before it evaluates the schedule.
+    assert len(set(messages)) == 1
+    assert len(devices(method)) == 1
+
+
+@pytest.mark.parametrize("how", ["deepcopy", "pickle"])
+def test_a_copy_keeps_the_outcome_of_the_check(how: str) -> None:
+    import pickle
+
+    def duplicate(method: DiffusionMethod) -> DiffusionMethod:
+        if how == "deepcopy":
+            return copy.deepcopy(method)
+        return pickle.loads(pickle.dumps(method))
+
+    checked = total_noise_method()
+    checked.bind(network())
+    copied = duplicate(checked)
+    copied.bind(network())
+    assert len(devices(copied)) == 1  # the record copied with it, nothing new
+    refused = refused_method()
+    with pytest.raises(IncompatibleComponentsError):
+        refused.bind(network())
+    copied = duplicate(refused)
+    with pytest.raises(IncompatibleComponentsError, match="finite total noise"):
+        copied.bind(network())
+    assert len(devices(copied)) == 1
+
+
+def test_swap_evaluates_no_live_schedule_and_checks_the_copy() -> None:
+    method = total_noise_method()
+    donor = total_noise_method()
+    supplied = MaskedDiffusion(TableSchedule(), MASK)
+    swapped = method.swap(objective=MDLMObjective())
+    from_donor = method.swap(process=donor.process)
+    from_supplied = method.swap(process=supplied)
+    for live in (method, donor):
+        assert devices(live) == []
+    assert isinstance(supplied.schedule, TableSchedule)
+    assert supplied.schedule.devices == []
+    for result in (swapped, from_donor, from_supplied):
+        # The copy is checked at swap, once, and not again at bind.
+        assert len(devices(result)) == 1
+        result.bind(network())
+        assert len(devices(result)) == 1
+
+
+def test_a_refused_swap_evaluates_no_live_schedule() -> None:
+    method = total_noise_method()
+    refused = refused_method()
+    with pytest.raises(IncompatibleComponentsError, match="finite total noise"):
+        method.swap(process=refused.process)
+    assert devices(refused) == []
+    assert devices(method) == []

@@ -88,19 +88,22 @@ def check_routing(wrapper: nn.Module, inner: TransformerModel) -> None:
 
 class TableSchedule(LogLinearInterpolatingSchedule):
     """The log-linear schedule scaled by a buffer, ``table``; it records the
-    device of every time it is given (``devices``) and refuses a time on
+    device and the shape of every time it is given (``devices``,
+    ``shapes``) and refuses a time on
     another device than its buffer, as an operation between the two would.
 
     On the meta device, a stand-in for an accelerator that needs no GPU, it
     computes the value on the CPU, so that a check can read it."""
 
-    def __init__(self) -> None:
-        super().__init__(eps=1e-3)
+    def __init__(self, eps: float = 1e-3) -> None:
+        super().__init__(eps=eps)
         self.register_buffer("table", torch.ones(3))
         self.devices: list[torch.device] = []
+        self.shapes: list[tuple[int, ...]] = []
 
     def one_minus_alpha(self, t: Tensor) -> Tensor:
         self.devices.append(t.device)
+        self.shapes.append(tuple(t.shape))
         table = self.get_buffer("table")
         if t.device != table.device:
             raise RuntimeError(
