@@ -217,6 +217,7 @@ PUBLIC = {
         "MaskedAncestralSampler",
         "MaskedAncestralScheduler",
         "NemotronDiffusionSampler",
+        "NemotronSigmaSampler",
         "ReMDMSampler",
         "ReMDMScheduler",
         "Sampler",

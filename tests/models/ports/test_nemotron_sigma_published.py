@@ -42,10 +42,13 @@ from dlmkit.models.nemotron_sigma.published import (
     NEMOTRON_SIGMA_IGNORED_KEYS,
     NEMOTRON_SIGMA_KEY_MAPPING,
     nemotron_sigma_config_from_published,
+    nemotron_sigma_method_options,
 )
 from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import GaussianDiffusion
+from dlmkit.registry import to_config
+from dlmkit.samplers import NemotronSigmaSampler
 from dlmkit.schedules import CosineGaussianSchedule
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
@@ -358,13 +361,22 @@ def test_the_instruct_context_gives_the_ratio_factor() -> None:
     assert port.rope_factor(config) == 0.5
 
 
-def test_the_distilled_fields_are_accepted_and_change_nothing() -> None:
-    plain = nemotron_sigma_config_from_published(_published())
+def test_the_distilled_fields_are_kept_and_change_nothing_else() -> None:
+    """The generation settings are kept in the configuration; the rest of
+    it, and so the network, is that of the plain configuration."""
+    plain = nemotron_sigma_config_from_published(_published()).to_dict()
+    assert (plain["native_family"], plain["native_nfe"]) == (None, None)
+    assert plain["sampling_gamma_bounds"] is None
     for nfe in (2, 4, 8, 16):
         config = nemotron_sigma_config_from_published(
             _published(**{**DISTILLED, "native_nfe": nfe})
-        )
-        assert config.to_dict() == plain.to_dict()
+        ).to_dict()
+        kept = {
+            "native_family": "phased_dmd",
+            "native_nfe": nfe,
+            "sampling_gamma_bounds": [-3.0, 6.0],
+        }
+        assert config == {**plain, **kept}
 
 
 def test_the_sizes_are_read() -> None:
@@ -477,6 +489,8 @@ def test_the_format_and_its_known_checkpoints() -> None:
     assert FORMAT.architectures == ("NemotronLabsSigmaModel",)
     assert FORMAT.matches(_published())
     assert FORMAT.ignored_keys == NEMOTRON_SIGMA_IGNORED_KEYS
+    assert FORMAT.checkpoint_tensors == () and FORMAT.check_checkpoint is None
+    assert FORMAT.method_options is nemotron_sigma_method_options
     assert FORMAT.tokenizer_class == "PreTrainedTokenizerFast"
     assert list(FORMAT.presets) == ["nemotron_sigma"]
     assert FORMAT.presets["nemotron_sigma"] is nemotron_sigma_config
@@ -525,7 +539,7 @@ def test_the_preset_has_the_published_structure() -> None:
     assert config.parameterization == {"type": "softmax"}
     assert config.objective == {"type": "inference_only"}
     assert config.representation is None
-    assert config.sampler is None
+    assert config.sampler == to_config(NemotronSigmaSampler())
     with torch.device("meta"):
         model = DiffusionLanguageModel(
             nemotron_sigma_config(network=port.network_config())
@@ -646,3 +660,21 @@ def test_every_pinned_checkpoints_configuration_converts(name: str) -> None:
     assert config.embed_dim == 16
     assert config.max_position_embeddings == own["max_position_embeddings"]
     assert port.rope_factor(config) == own["max_position_embeddings"] / 16384
+    # The generation settings the network keeps, and the default sampler the
+    # format makes from them.
+    options = nemotron_sigma_method_options(
+        copy.deepcopy({**_PINNED_SHARED, **own}), {}
+    )
+    if "native_family" in own:
+        assert config.native_family == "phased_dmd"
+        assert config.native_nfe == own["native_nfe"]
+        assert config.sampling_gamma_bounds == [-3.0, 6.0]
+        assert to_config(options["sampler"]) == to_config(
+            NemotronSigmaSampler(
+                own["native_nfe"], method="fresh_x0", block_length=32, score_temp=1.0
+            )
+        )
+    else:
+        assert config.native_family is None and config.native_nfe is None
+        assert config.sampling_gamma_bounds is None
+        assert options == {}

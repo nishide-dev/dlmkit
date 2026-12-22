@@ -24,8 +24,8 @@ language model with reproducible sampling.
 - **Published models without remote code.** LLaDA, Dream, DiffuCoder,
   Nemotron-Labs-Diffusion, DiffusionGemma (text only), FLUNG 8B, BD3-LMs,
   MDLM, SEDD, ELF, UDLM and Duo weights are read into DLMKit's own networks,
-  without running the publisher's remote code. Nemotron-Labs-Sigma's network
-  is read too; its generation is not implemented yet.
+  without running the publisher's remote code. Nemotron-Labs-Sigma is read
+  too, with its generation as the default sampler.
   [Ports of published models](docs/models/index.md)
 - **Samplers outside the model.** Each sampler owns its loop and draws every
   random number from the generator it is given.

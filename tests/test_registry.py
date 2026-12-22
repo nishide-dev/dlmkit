@@ -72,6 +72,7 @@ from dlmkit.samplers import (
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
+    NemotronSigmaSampler,
     ReMDMSampler,
     Sampler,
 )
@@ -207,6 +208,15 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         ),
         (Sampler, "nemotron_diffusion"): NemotronDiffusionSampler(
             8, threshold=0.9, temperature=0.5, eos_token_id=[2, 11], pad_token_id=0
+        ),
+        (Sampler, "nemotron_sigma"): NemotronSigmaSampler(
+            6,
+            method="fresh_x0",
+            block_length=16,
+            score_temp=0.5,
+            guidance_scale=2.5,
+            sampling_gamma_bounds=[-2.0, 5.0],
+            max_new_tokens=40,
         ),
         (Sampler, "diffusion_gemma"): DiffusionGemmaSampler(
             12,

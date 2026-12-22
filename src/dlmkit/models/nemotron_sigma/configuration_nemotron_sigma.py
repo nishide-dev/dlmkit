@@ -1,6 +1,7 @@
 """The configuration of the Nemotron-Labs-Sigma network."""
 
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from transformers.models.ministral3.configuration_ministral3 import Ministral3Config
@@ -101,6 +102,67 @@ def _check_rope(rope: object, max_position_embeddings: int) -> None:
         )
 
 
+NATIVE_FAMILIES = ("phased_dmd",)
+"""The distilled checkpoints' families whose generation the checkpoint fixes."""
+
+
+def _check_generation(
+    native_family: object, native_nfe: object, sampling_gamma_bounds: object
+) -> tuple[str | None, int | None, list[float] | None]:
+    """The checkpoint's generation settings, validated: a family of
+    :data:`NATIVE_FAMILIES` with its positive number of steps, or neither;
+    and the grid's ends as a pair of finite reals, the clean one first and
+    below the noisy one, or None."""
+    family = (
+        native_family
+        if isinstance(native_family, str) and native_family in NATIVE_FAMILIES
+        else None
+    )
+    if native_family is not None and family is None:
+        raise ValueError(
+            "NemotronSigmaConfig takes native_family None or "
+            f"{' or '.join(map(repr, NATIVE_FAMILIES))}, got {native_family!r}"
+        )
+    if family is None:
+        if native_nfe is not None:
+            raise ValueError(
+                "NemotronSigmaConfig takes native_nfe only with native_family, got "
+                f"native_nfe {native_nfe!r} without it"
+            )
+        steps = None
+    else:
+        if native_nfe is None:
+            raise ValueError(
+                f"NemotronSigmaConfig needs native_nfe with native_family "
+                f"{native_family!r}: the number of steps its generation is "
+                "trained for"
+            )
+        steps = positive_int("native_nfe", native_nfe)
+    if sampling_gamma_bounds is None:
+        return family, steps, None
+    if isinstance(sampling_gamma_bounds, (str, bytes)) or not isinstance(
+        sampling_gamma_bounds, Sequence
+    ):
+        raise TypeError(
+            "NemotronSigmaConfig takes sampling_gamma_bounds as a pair (clean end, "
+            f"noisy end) or None, got {sampling_gamma_bounds!r}"
+        )
+    ends = list(sampling_gamma_bounds)
+    if (
+        len(ends) != 2
+        or any(
+            isinstance(end, bool) or not isinstance(end, (int, float)) for end in ends
+        )
+        or not all(math.isfinite(end) for end in ends)
+        or not ends[0] < ends[1]
+    ):
+        raise ValueError(
+            "NemotronSigmaConfig takes sampling_gamma_bounds as two finite reals "
+            f"with the clean end below the noisy one, got {sampling_gamma_bounds!r}"
+        )
+    return family, steps, [float(end) for end in ends]
+
+
 class NemotronSigmaConfig(Ministral3Config):
     """The configuration of :class:`~dlmkit.models.NemotronSigmaModel`, the
     network of the published Nemotron-Labs-Sigma weights (NVIDIA, 2026,
@@ -119,6 +181,17 @@ class NemotronSigmaConfig(Ministral3Config):
 
     - ``embed_dim``: the width ``E`` of the continuous state (the published
       16).
+    - ``native_family`` and ``native_nfe``: the distilled checkpoints'
+      family (``"phased_dmd"``) and the number of steps their generation is
+      trained for, or None (the default, a checkpoint that is not
+      distilled). They do not change the network; the generation
+      (:class:`~dlmkit.samplers.NemotronSigmaSampler`) reads them and
+      refuses what the publisher's generation refuses: with a family,
+      another number of steps; without one, the method ``"fresh_x0"``.
+    - ``sampling_gamma_bounds``: the ends ``[clean, noisy]`` of the
+      generation's grid of noise levels, or None (the default: the
+      network's learned ends). A sampler given no ends of its own takes
+      these, as the publisher's generation does.
 
     Fixed by the published network:
 
@@ -148,8 +221,10 @@ class NemotronSigmaConfig(Ministral3Config):
     is the Instruct models' end-of-turn token).
 
     Raises:
-        TypeError: If ``embed_dim`` is not an integer.
-        ValueError: If ``embed_dim`` is not positive, ``is_causal`` or
+        TypeError: If ``embed_dim`` or ``native_nfe`` is not an integer, or
+            ``sampling_gamma_bounds`` is not a pair.
+        ValueError: If ``embed_dim`` is not positive, the generation
+            settings are not as above, ``is_causal`` or
             ``tie_word_embeddings`` is true, or the rotary embedding is not
             the published network's.
     """
@@ -171,6 +246,9 @@ class NemotronSigmaConfig(Ministral3Config):
     eos_token_id: int | list[int] | None = 2
     embed_dim: int = 16
     is_causal: bool = False
+    native_family: str | None = None
+    native_nfe: int | None = None
+    sampling_gamma_bounds: list[float] | None = None
 
     def __post_init__(self, **kwargs: Any) -> None:
         refuse_causal("NemotronSigmaConfig", self.is_causal)
@@ -178,6 +256,11 @@ class NemotronSigmaConfig(Ministral3Config):
             "NemotronSigmaConfig", {"tie_word_embeddings": self.tie_word_embeddings}
         )
         self.embed_dim = positive_int("embed_dim", self.embed_dim)
+        self.native_family, self.native_nfe, self.sampling_gamma_bounds = (
+            _check_generation(
+                self.native_family, self.native_nfe, self.sampling_gamma_bounds
+            )
+        )
         if self.rope_parameters is None:
             self.rope_parameters = published_rope(self.max_position_embeddings)
         _check_rope(self.rope_parameters, self.max_position_embeddings)

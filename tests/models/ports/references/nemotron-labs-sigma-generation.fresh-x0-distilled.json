@@ -1,0 +1,1234 @@
+{
+ "repository": "nvidia/Nemotron-Labs-Sigma-8B",
+ "revision": "1ce07d33fb6af06b6d2bf8a60decd360f114caa8",
+ "publisher_files": {
+  "configuration_nemotron_labs_sigma.py": "1da65f46dc78164da6e95481b17ce370f8487d1ebc82751c1e47d8b047e609ad",
+  "modeling_nemotron_labs_sigma.py": "6307a1ff5904237629401e5abaa27b2a9fd21cffb7a86cffe0c7e39eafd048e3",
+  "config.json": "fe50389a91d7c1b883a8c8181df4bbaa3227135d392697354b7c760ecf0e6f14"
+ },
+ "environment": {
+  "python": "3.11.17",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "platform": "Linux-5.15.0-122-generic-x86_64-with-glibc2.35",
+  "device": "cpu",
+  "threads": 1,
+  "default_dtype": "float32",
+  "deterministic_algorithms": false,
+  "generator_device": "cpu",
+  "sdpa_backends_enabled": {
+   "flash": true,
+   "mem_efficient": true,
+   "math": true,
+   "cudnn": true
+  }
+ },
+ "case": "fresh-x0-distilled",
+ "run": {
+  "setting": "tiny-base",
+  "prompt_length": 37,
+  "max_new_tokens": 64,
+  "steps": 4,
+  "block": 32,
+  "method": "fresh_x0",
+  "guidance": 1.0,
+  "score_temp": 1.0,
+  "seed": 10,
+  "sampling_gamma_bounds": null,
+  "distilled": true,
+  "config": {
+   "architectures": [
+    "NemotronLabsSigmaModel"
+   ],
+   "auto_map": {
+    "AutoConfig": "configuration_nemotron_labs_sigma.NemotronLabsSigmaConfig",
+    "AutoModel": "modeling_nemotron_labs_sigma.NemotronLabsSigmaModel"
+   },
+   "block_size": 32,
+   "bos_token_id": 1,
+   "embed_dim": 16,
+   "eos_token_id": 2,
+   "head_dim": 16,
+   "hidden_act": "silu",
+   "hidden_size": 64,
+   "intermediate_size": 128,
+   "max_position_embeddings": 4096,
+   "model_type": "nemotron_labs_sigma",
+   "num_attention_heads": 4,
+   "num_hidden_layers": 2,
+   "num_key_value_heads": 2,
+   "pad_token_id": null,
+   "replaid_clean_ar_embedding": true,
+   "replaid_disable_output_prior": false,
+   "replaid_disable_time_conditioning": false,
+   "replaid_selfcond": true,
+   "rms_norm_eps": 1e-05,
+   "rope_parameters": {
+    "beta_fast": 32.0,
+    "beta_slow": 1.0,
+    "factor": 16.0,
+    "llama_4_scaling_beta": 0.1,
+    "mscale": 1.0,
+    "mscale_all_dim": 1.0,
+    "original_max_position_embeddings": 16384,
+    "rope_theta": 1000000.0,
+    "rope_type": "yarn",
+    "type": "yarn"
+   },
+   "rope_scaling": {
+    "beta_fast": 32.0,
+    "beta_slow": 1.0,
+    "factor": 16.0,
+    "llama_4_scaling_beta": 0.1,
+    "mscale": 1.0,
+    "mscale_all_dim": 1.0,
+    "original_max_position_embeddings": 16384,
+    "rope_theta": 1000000.0,
+    "rope_type": "yarn",
+    "type": "yarn"
+   },
+   "rope_theta": 1000000.0,
+   "schedule_degree": 32,
+   "schedule_parameterization": "projected_bernstein",
+   "tie_word_embeddings": false,
+   "torch_dtype": "bfloat16",
+   "vocab_size": 97,
+   "native_family": "phased_dmd",
+   "include_ar_head": true,
+   "phased_dmd_training_config": null,
+   "sampling_gamma_bounds": [-3.0, 6.0],
+   "native_nfe": 4
+  },
+  "generate_arguments": {
+   "max_new_tokens": 64
+  }
+ },
+ "sizes": {
+  "vocab_size": 97,
+  "hidden_size": 64,
+  "intermediate_size": 128,
+  "num_hidden_layers": 2,
+  "num_attention_heads": 4,
+  "num_key_value_heads": 2,
+  "head_dim": 16,
+  "max_position_embeddings": 4096
+ },
+ "runs": {
+  "float32": {
+   "inputs": {
+    "weights": {
+     "model.embed_tokens.weight": "6365c294631eb9d17020643fd3c3253870bbd8203f790ef19e8835e053085bbe",
+     "model.layers.0.self_attn.q_proj.weight": "5ff8361decbbcd825e83bdeffe396429bf85169192d95b2ce7272a1a2fccb272",
+     "model.layers.0.self_attn.k_proj.weight": "31a4cb76caa706e5928ab2e4c1910618b9ca751e963f6687718e0a64b8f013d6",
+     "model.layers.0.self_attn.v_proj.weight": "32e3ca6b4f32e36a4cf6df041cefabe746c84a2d923b944e7f25dbe64644b2d3",
+     "model.layers.0.self_attn.o_proj.weight": "1e13e19a6c26ac351e61eb46c08b5ae0055aeed21db486cbafea82754fc4caf0",
+     "model.layers.0.mlp.gate_proj.weight": "9c5c89ee7a6bcae983c9917937ee9dae106c74f1af8ea2ffc643898480acb6e6",
+     "model.layers.0.mlp.up_proj.weight": "15a7aa88e59aace8e21a9e4e5456511e109023e7c3451af993621f530e934dc9",
+     "model.layers.0.mlp.down_proj.weight": "59c6bf4c460be69385a9760f9a5920cb48d1c7697f0755c75d793e870d4af223",
+     "model.layers.0.input_layernorm.weight": "272dbabbc4b5090d3ab0ab8d00b6289290a8b835f1bfe89c2060b001eee3f1df",
+     "model.layers.0.post_attention_layernorm.weight": "d950719fc38734d117d584685ea295b47c99d2f9700d3b38f95358eac42b3531",
+     "model.layers.1.self_attn.q_proj.weight": "35ca18f5318d1792f0140d696da4a5d743b5d37380a049d47f692940e58752bf",
+     "model.layers.1.self_attn.k_proj.weight": "41491b0786a8bae44c262010ed6b1ab48c528cd7ea4e8333cbaaddac19c2dab5",
+     "model.layers.1.self_attn.v_proj.weight": "cc7d574280fbc240a7be3be08519342f99896ecf7bcb9ec2fc1e05e5691aa0be",
+     "model.layers.1.self_attn.o_proj.weight": "63d88e29da4258329bea778ce26ec5d30066f5535ec45587521f2cb1c811fa69",
+     "model.layers.1.mlp.gate_proj.weight": "bc02cfb3d44206a61ba2bc3754d647abf767661bdc7e5fcf53abf25450146225",
+     "model.layers.1.mlp.up_proj.weight": "6a9a57ca0a87b8e4f3839eb92ad8e3a7f24b0172bd45b8db926036612131c612",
+     "model.layers.1.mlp.down_proj.weight": "9e997826cc3985d1a41febaf82035284b608217a58bea2f76a54a3f1ca335725",
+     "model.layers.1.input_layernorm.weight": "bc939c87ae7fc89a13edd279d3f73e493fe10fb18c2d78325d67330f7c9912b4",
+     "model.layers.1.post_attention_layernorm.weight": "dbdac1cb999e613cbc8bbd0648d21cc3216474d5912ddb0f192f5b4e86a91fb8",
+     "model.norm.weight": "bfe096436bd030596b7f9e6fa7ba5c8b358a1827bd7caba55736a3b7daf02607",
+     "lm_head.weight": "a41f54b4ebb25562de5ac1f8ac478257cef6a11a5265e432dafd598d0b5fed21",
+     "replaid_input_linear.weight": "7e7e31ef9b4101a1a8e5616986647aeefd9202f26476a2f8fa3c3c6f0e5ff27b",
+     "replaid_selfcond_linear.weight": "3665aba2299d7dbc182f2cecef06eed399866d9c745771214e980271b2246abc",
+     "replaid_gamma_linear.weight": "cf1d1793ed5c76b01aa7572422061b3c08a569778e7c0635129f9edde6bd4974",
+     "replaid_embedding_matrix.matrix": "06d0813dd5c036e645db325626729213ca3d5fb00d10c7ad26f9ee33c3dfc73d",
+     "gamma_bounds.endpoint_values": "5aff5b4133ddf695ece7b3ae57d0cfbff4fd7c10dce8caaa4ff378e58c85dfc7"
+    },
+    "prompt": {
+     "shape": [1, 37],
+     "dtype": "int64",
+     "sha256": "f1ba857b7c1078c008e4038cc9a636588671f2f0e98dc624fa56d179a0c4b7c1"
+    }
+   },
+   "generated": [66, 14, 72, 26, 5, 56, 9, 88, 78, 69, 49, 46, 58, 85, 29, 81, 22, 49, 70, 52, 36, 8, 13, 23, 74, 2, 42, 49, 34, 22, 78, 70, 14, 46, 72, 48, 67, 34, 9, 96, 32, 22, 51, 91, 58, 29, 23, 60, 22, 90, 37, 14, 46, 13, 81, 93, 22, 26, 43, 91, 26, 37, 60, 47],
+   "nfe": 10,
+   "backbone": [
+    {
+     "point": "backbone_input",
+     "shape": [1, 37, 64],
+     "dtype": "float32",
+     "sha256": "6dd0ec93ea1b67c5a71c8e05a97852ce48b0c6913890953c7097e4054c27fe2f"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 37, 64],
+     "dtype": "float32",
+     "sha256": "3ac3cd27f35a0943af8e88ec25f73942dc41ed29a5187256d8dd2b7108361942"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "416123fb2e6ad54bc18bf0284d5857e4ab5515b6f91bfdfa0cf01c96ac08f3e2"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "d89711076e2e70a6f9f523409bbad48a9f3ac116b68039994f1e51662cd58cff"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "82e8fd2eb87c0c3a6dcdf2b5c62805e64433f7b9b501938e7ba85505d01fc156"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "91dc7e3e6f5561dc5cfa3bae9266a32bd18bac6858a405d3b033ace1ee1598b4"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "baf1e3e7773b4ae8cddc4bc494be759946ce137e878cd20abad4da666ef02103"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "049897fc46750e2b52f6bcabe2bbddbe4fde625fd5ddd2bd86efc792a056da05"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "c69b72321c0db01a91fff0a9621ee4cbc3790fcc5a1d64395200c47faf394ea4"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "34fed68e5bf429f991f9aba83a7ebe58ec6078b6907c57f710d7b5df67a4560f"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "4a5b4ac5a4b157422cea45769eb99b31e4afb907ee2e759ae8e848d71d4cf806"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "03c3e9e747761eeae07eabde808f686e17de97962f70bb1fc3121be0b22ca4f5"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "fc8aa3c5ac9a0f8980cbfe24f2783eac7e438e60015a20ad54c456c20ec8267b"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "af6eeae3143c4e3d0521d23cac590619ce8a0b617a0f5ee812f8f76e3ca0a895"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "756cdec8b287bd142d9d542bceae92d788c6c35b1b1c1346ed0509be46283f08"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "b13a9ea293fe0cc750f5e82f39357acea46e17e03a134e6a966ec243e9755993"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "e4503479da73398e1a93de738cb522139b5903eb256ba110fcc593128b04e403"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "6f8435c885dda719f4b315fcc94f0ce3ef75b55cddb9f8615658d62066d8b5dd"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "df176dbb854320f4c5b87a462320758ae29bf66ff9483a58d1618025cc03c6d0"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "b65cf042000bc091b425cfaaaf3756d097c7c82b6a193659c45538ad5274973a"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "264d7e94c57b9ef5dcf89e9bfa01a8b35cd73dd1f37854500eb0d9d8a86f6b1b"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "d1a37301f9f49413551816a76a9cd8e3c267325510e7bd0d4724eef83354bbf5"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "9504f979eae65e835bb20e12f4ef2fbbbe8edab46e7acb302009d97a6e0d9192"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "92f8ace7e27b25260788190af0aacc4fad24b3c15a09c5e5ffce204463a5377a"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "76caf5bbd3ab9e0062427b0b0797a15241801a62ee6900ee79d7f022968d82a0"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "8ff64eda3826c2f988984dafb281a20f0cad0d3a5d9cc49c1765a0cf1144f55f"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "153398ce002900cde9d0cc60e6d74d4cc784e5ba2a7f1d2a3ecf5d1768f1dd90"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "aa67ec316a626454c512967264b2ea22d9b514ac86a74c5b44bf34fc4ae2fc9f"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "221f1784c25fef2e9e52dca13cf4b03e1f9aaa4d96d81c70684021e1747bd69d"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "bd8d3c8c275eedba1df44b312116b60e68f143ee7155d140e986b5b418e712ed"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "1176f0e449ab3cd4556e4658934d296c1829637a05b5de44034f67d9d238d274"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "83fa6df0434c1c781ce52156084c23ccd2b977b52a6689afbefd39c2fddbdb67"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "float32",
+     "sha256": "a2a37ce65ead05467e345b0ac6a5f450458214b85584394302b0298c84e2e7d3"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "float32",
+     "sha256": "37c0239b5673e76d08f4b2e1676a49efaa3c740228783913c8e98513d297dcb9"
+    }
+   ],
+   "steps": [
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "795d3b1e698107d8bfd517e26abb3a9a2f71b5c58bc4ed067fb9ffef9123b19d"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "eb96833d1f2499a891fedb526fe4ce06cb97d3a4ada9b9248af07dd9bac529f0"
+     },
+     "argmax": [54, 80, 2, 76, 23, 85, 10, 56, 23, 59, 2, 2, 76, 85, 76, 62, 80, 38, 88, 85, 56, 85, 47, 85, 24, 48, 0, 34, 56, 11, 63, 23],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "72e88d2553d146c0b87f0ed9f66ab174f0150e1007ca9c97aec758fd54dbd66c"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "72e88d2553d146c0b87f0ed9f66ab174f0150e1007ca9c97aec758fd54dbd66c"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "331e0483211d29f6a67e7398eb0857717c4e98232a3fa7b4ee61a45a1b7ac615"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "620cc8c966ec7f8aae7fe9413b82e51db7698e34d13c18b5f590db6f087cc0da"
+     },
+     "argmax": [2, 2, 52, 69, 43, 29, 2, 63, 75, 66, 29, 2, 85, 54, 56, 54, 23, 54, 2, 96, 22, 38, 2, 91, 62, 69, 2, 53, 5, 54, 54, 37],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "100df3bb6d1af9823ddb54f788b5eb6e68a76f5e42d07d5466e553a67860f273"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "100df3bb6d1af9823ddb54f788b5eb6e68a76f5e42d07d5466e553a67860f273"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "92bea0550d0bfa5a19bd90c4a422afe3dff8aaa5d6bd5bb6adb490809777d6c7"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "65e40115225c65482f3ae9e6e10774217b73b4890c4d6da170945bd9b07b271d"
+     },
+     "argmax": [69, 48, 54, 69, 43, 23, 38, 22, 85, 66, 69, 48, 51, 54, 66, 2, 22, 14, 54, 48, 91, 2, 69, 69, 26, 66, 69, 66, 54, 69, 50, 69],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "215254200e5fc2ed7122ea8b46ec144ed3bf4e25f9021db72693748963a4b8ac"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "215254200e5fc2ed7122ea8b46ec144ed3bf4e25f9021db72693748963a4b8ac"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "b618c623f8c265aacbae67c7004b9d847ff40baa5d754a486a412d2150148dce"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "39e2de57cf6dbaf1332a0a5dad7c6b9c37203648f1ac31de21bbc6ece3bca4a0"
+     },
+     "argmax": [25, 83, 64, 75, 26, 22, 29, 79, 22, 8, 12, 4, 53, 66, 29, 80, 29, 55, 26, 22, 26, 26, 25, 2, 12, 2, 29, 12, 12, 22, 29, 66],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "562e108aeb75db2de42afcc3d00a12e28a618fcc4a9258b6b5019a43a0f03968"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "562e108aeb75db2de42afcc3d00a12e28a618fcc4a9258b6b5019a43a0f03968"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "eaa3ff80c9f0c6dd3eb480b28e33b4f9bf53ee1ea9e7c44451556697321b4df9"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "55b2c7cbcfd312dd17b624632589db106c4bd14d51f449c2a20ccd51c94bbb07"
+     },
+     "argmax": [66, 14, 72, 26, 5, 56, 9, 88, 78, 69, 49, 46, 58, 85, 29, 81, 22, 49, 70, 52, 36, 8, 13, 23, 74, 2, 42, 49, 34, 22, 78, 70],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "f23b0b5b493a844014133ed813f8cb7755829bcb1e88c6b0f4acab05a4ab6cc3"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "f23b0b5b493a844014133ed813f8cb7755829bcb1e88c6b0f4acab05a4ab6cc3"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "0842fc1792f089dab56c39ff341059de3254d68c5e0d701d31552af25f048ffc"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "027dd88feb6a5210df79a40176b6d0933571c7433bd2c384a089c30195211bbd"
+     },
+     "argmax": [80, 9, 56, 47, 29, 25, 34, 49, 66, 54, 85, 54, 56, 85, 34, 17, 90, 52, 25, 34, 2, 41, 27, 63, 7, 38, 38, 38, 56, 85, 52, 34],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "04fd66cbb30461e7f5b83b58880c6177b834869397c83a90a5b49d2814423e70"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "04fd66cbb30461e7f5b83b58880c6177b834869397c83a90a5b49d2814423e70"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "90bd7fb74d3bcb306794113c00fe03a29806378e1bd20076961cc5f675476227"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "185de5f9fb2d1e05036a5152a09d355f00bae5e28bfb566367518436ad8fe51b"
+     },
+     "argmax": [53, 22, 26, 43, 69, 54, 63, 54, 53, 41, 54, 2, 58, 52, 94, 66, 63, 29, 38, 53, 54, 54, 54, 22, 58, 54, 53, 54, 53, 63, 60, 38],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "06fbd3fd339222a151a2d0dc1d71de31893292f1d724b77da5c143812df26c75"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "06fbd3fd339222a151a2d0dc1d71de31893292f1d724b77da5c143812df26c75"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "1a0b996a30cc1754bd39a0fc3a6e6b9a167ca970b5256e78dde667c44391db23"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "c335167deaf177596102a508a9fdeb186e6a6d576d6ba9d57934c52da8e74f5f"
+     },
+     "argmax": [48, 66, 50, 66, 12, 69, 22, 69, 21, 21, 12, 69, 48, 23, 63, 15, 66, 21, 54, 66, 54, 54, 2, 69, 43, 96, 65, 2, 25, 13, 22, 22],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "1d58bad1b3761ab8b662c80069d50bf7cf10bce67f8c585a5b8016d3a43eacf3"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "1d58bad1b3761ab8b662c80069d50bf7cf10bce67f8c585a5b8016d3a43eacf3"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "0a0188ee940591871433f8ccba1581bfa3b967749357cf5133882e8b5c62c692"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "5a0992e093bb6e41cc50da175efd5c2f79a0b168e13140e3167aa4f4824fb4be"
+     },
+     "argmax": [54, 40, 62, 48, 7, 76, 29, 29, 48, 51, 7, 15, 58, 29, 79, 25, 22, 62, 26, 48, 67, 7, 58, 51, 10, 26, 13, 91, 58, 54, 78, 75],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "e527d8625df2b0a16c568cc4dd7f3a0408f1072719dd4a13e4036c4180610786"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "e527d8625df2b0a16c568cc4dd7f3a0408f1072719dd4a13e4036c4180610786"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "e5a87c2c4823137be247c077c7764e0374e8f90e642174adcd43b8de33cc9276"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "ddace2eaf89fce8e9cd62b6b0ec195c3f0a71729ff30948a9aa0b0874997bec7"
+     },
+     "argmax": [14, 46, 72, 48, 67, 34, 9, 96, 32, 22, 51, 91, 58, 29, 23, 60, 22, 90, 37, 14, 46, 13, 81, 93, 22, 26, 43, 91, 26, 37, 60, 47],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "3623b439858cd59c3d5f815e19f4ba11bcd90f3e9a9b0079b818213cc5f78bef"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "3623b439858cd59c3d5f815e19f4ba11bcd90f3e9a9b0079b818213cc5f78bef"
+     },
+     "calls": 1
+    }
+   ],
+   "writes": [
+    [
+     {
+      "keys": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "float32",
+       "sha256": "03d72473004d98c7c6cb8163cc0b05f04e96f3aa3a90c85b8e596ddb7ee64443"
+      },
+      "values": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "float32",
+       "sha256": "834fde28c756baaac10750d243ad66d285b81138bd33040f4c662de024b078aa"
+      }
+     },
+     {
+      "keys": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "float32",
+       "sha256": "1cfb4093c81c7f8cab7523b763276352ada4b317b407a8b16d7712003389d415"
+      },
+      "values": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "float32",
+       "sha256": "33122d46f867a016507fdae987919771c6b6db8adcb59685bdf903ee85944a4b"
+      }
+     }
+    ],
+    [
+     {
+      "keys": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "float32",
+       "sha256": "31b1d143bdbdd88a129fb01d75a0bed77b24440d3fdc416b218e52a3dbb962b6"
+      },
+      "values": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "float32",
+       "sha256": "c8405d063f851b520050dbef92da8662e624cefe5723fbaa1c6da9db295179be"
+      }
+     },
+     {
+      "keys": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "float32",
+       "sha256": "f394bd1cbccf4aacba0a84a970f78be913feb3492f40f1450a2e78142b27400b"
+      },
+      "values": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "float32",
+       "sha256": "5021408eb4cf42c5c77a94d30ca940a3cecda2423e538f5ade97e29f57b8a26e"
+      }
+     }
+    ]
+   ],
+   "normalized_embedding_matrix": {
+    "shape": [97, 16],
+    "dtype": "float32",
+    "sha256": "2408908577287a78881425d0dd27a7185d4ddaafd6e9c372a442ded11bd49550"
+   },
+   "gamma_endpoints": [
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "fd24fe2e1a9fefd7254bab97f87c79bdcba305666f4318c04df56a3ec735c23f"
+    },
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "ae28728d9a8c24ce81091fcca3a5b809a73dd607f7ebe74f67af123224c681d5"
+    }
+   ]
+  },
+  "bfloat16": {
+   "inputs": {
+    "weights": {
+     "model.embed_tokens.weight": "377e1c715d78e3472093d72812da550885bed305d48b628dc464ee248e33a56e",
+     "model.layers.0.self_attn.q_proj.weight": "f7aaeb07dd9ba5981f2ed22a863c63253a06a68a64d18019c49796b81f583d89",
+     "model.layers.0.self_attn.k_proj.weight": "d5212487eb6ab6ad1229a16208b471b176719f30936ddcae5cfe0ec52b26aadf",
+     "model.layers.0.self_attn.v_proj.weight": "a446d04c7e222b07cddaded10f991aa03576b8b89cf7a5b582e0d288f774d6ca",
+     "model.layers.0.self_attn.o_proj.weight": "3d4a939228bc70d661bd52813f70a25a60901579a1ef57774940e9db47282d98",
+     "model.layers.0.mlp.gate_proj.weight": "9b01d7bd0930b65655763e61f3a0ff6838dc1b7472b7188ac37bcea9921fa042",
+     "model.layers.0.mlp.up_proj.weight": "61b0a78db2cef737a038658d5bcf872560143954c776e7bca207d011f750b686",
+     "model.layers.0.mlp.down_proj.weight": "6f314b9d2242e1c83060a4d217017f7cff4f04abd3779391dfbe4a26672faadc",
+     "model.layers.0.input_layernorm.weight": "387016590056dd8db0b7bde1478be52256a72e8fd7c1db3a778c454b7279295e",
+     "model.layers.0.post_attention_layernorm.weight": "68894c141bd19e706bb338ec1a40c4f1ea1e3b118e035b1c1466aa51acd5f04a",
+     "model.layers.1.self_attn.q_proj.weight": "ec8f98c3ed2000ef6f6ab1b75bfdde6d7bdf0431a056aaabda4225758cdea8b7",
+     "model.layers.1.self_attn.k_proj.weight": "33d25cf1f18d318f37c00d6f89d6e9ac6f3c1b2c0d709661360d67dca568b364",
+     "model.layers.1.self_attn.v_proj.weight": "c4ffed755570f25098c09eacd78bba5643553750f4f15bb80f12e9e9f2c744e8",
+     "model.layers.1.self_attn.o_proj.weight": "eda30fea24965ff269975127c46f1629dbbcf67af6b5669d316f7b845c49443b",
+     "model.layers.1.mlp.gate_proj.weight": "16b6b98adb9df83d31b6fe88e74abc61cd5684176dcc9304579715680f2a8805",
+     "model.layers.1.mlp.up_proj.weight": "0bbde840cc9bd39232ee7c87cf58efaa5a438a0109e528b453d4307ec607633d",
+     "model.layers.1.mlp.down_proj.weight": "fd952f3a632ad0ece7a4adb053d5a1fd4df43b3103381a1cd886071d94225d6e",
+     "model.layers.1.input_layernorm.weight": "117f9e8eca0af49316022933a5c8eca33594e978b4b582f654c4ef7ad89f132a",
+     "model.layers.1.post_attention_layernorm.weight": "d6a8b8340cd9898e65a422f24fccb01d2c2bfd091fb4f05bd7de39ffffdefb5e",
+     "model.norm.weight": "dc624683cc6de3df6dcc79ffd8fd50263029964bd11fbe34859f54393d3463d7",
+     "lm_head.weight": "67fd79cb86a35a149be24958f293bbc266e384eb981b55d03bf9138f6b9267f3",
+     "replaid_input_linear.weight": "f6e18dd39c5a709bda8091f845308413048ebd2ed738a235f78c2e5aca2f8e0e",
+     "replaid_selfcond_linear.weight": "5cd8a26afc808e9e9bd0054f36b457769a38b8a44fd7325f0541d088e7599bcf",
+     "replaid_gamma_linear.weight": "40dd662ad7cec06f93c16336697e7e29c14e7fb299f02fdbbbc523e381463c95",
+     "replaid_embedding_matrix.matrix": "5003eadad5919d9285959b4bc6dd49c8b2c7e88e609717f59bc09be8712bac3e",
+     "gamma_bounds.endpoint_values": "f9aab086f0803af934d68e187a8724a5e3bd1c4471e451d5a6229bfbad578062"
+    },
+    "prompt": {
+     "shape": [1, 37],
+     "dtype": "int64",
+     "sha256": "f1ba857b7c1078c008e4038cc9a636588671f2f0e98dc624fa56d179a0c4b7c1"
+    }
+   },
+   "generated": [66, 14, 72, 26, 5, 56, 9, 88, 78, 69, 49, 46, 58, 85, 29, 81, 22, 49, 70, 52, 36, 8, 13, 23, 74, 2, 42, 49, 34, 77, 78, 70, 14, 46, 72, 48, 67, 34, 9, 96, 32, 22, 51, 91, 58, 29, 23, 60, 22, 90, 37, 14, 46, 13, 81, 93, 22, 26, 43, 91, 26, 37, 60, 47],
+   "nfe": 10,
+   "backbone": [
+    {
+     "point": "backbone_input",
+     "shape": [1, 37, 64],
+     "dtype": "bfloat16",
+     "sha256": "5f2a8aeeda483185029d4c2837a07623103a16af98b71f651d50201e99b2ffc6"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 37, 64],
+     "dtype": "bfloat16",
+     "sha256": "c70acda6612eeab32eee836ee74c397cab2d7575a6ec730b56c207f228332f95"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "b8f9a1ccb07519618ae8a2b9325036f06d4ec98691b1a0bfe7d29d7a6aa2bd79"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "7a5d94309064d5879538bc9a23f9203f752fd8ac9ccc3d624740b08ab4f8a803"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "fd30e46f482ec376a3905213a299552db14b9a8932affe5219c918b20ba63100"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "e14ab5ad85c48834f2046415ec693c4571b800a10b7ad93fcbe5afd41e792948"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "f94a94a1e90757e345f781f6808698350f0d940e4ef3ae3aab31723bc5f7a1f8"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "0a883a64b822d22d5d6c58f45ebb29f7690c59ef3204634a4f9b6496c3833a79"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "c61aedcb180b3aa84441f8255fb6a1e739fd032419828f0f9ef2c30d6a2cc49c"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "f7abf08dafa79246b04894cc643f152688f28bf18ba73486cfcae117388b4395"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "bbea10a5709e7409a37713ff6365d92e7237c2abddaaf2b608ca1666a0fe9e58"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "a2824fecf98d82ddcbb0b2af820995496dbe2d1a4b55a7581ff931d4051270e4"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "39c07c7b90dd9b178a30873a20c1f0df2d27ca0bda23c1cd1c2805ec989761c6"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "3aaba41c9b4d48c61c6f5c9dad86cc1bf22f92bb013fb2175222016ff2697d99"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "518fd78a78bdede43cbffe3228e5d41d8e1880f9b2c60e587f9b8f66dd425c47"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "ecb18907e943c4d88cce28a9b30f8b239e72cabc0faa7708c352a9916c991a21"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "82663a226c5485e4aafcf59be5a647a908c775a5cf8e563b51edd74953779864"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "f19a56cf40bf3e4b86a60efd1e5a6e160e5ea33855b2b48ff66f8f9689d14e3a"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "2ba00087effa1f5f1e2a0eafd733d4a9a17dcf0ab25665ac69023ac90583d68c"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "3e46934fce8b7da9c5c29bd5245fea7c485af3cc2ac248e6b4ddae898a6b9eca"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "b5d136884ee9963d2f7ac7c0133d6c7707e640cdc2a7d30fc71b674d67e96875"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "a23a2d94bd0acbb9d33dc7ab2d9fa0e4d0af579ccc8c3d39ddd50bdc54949eed"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "c61bf5fd0442223192cc9c9bedec374a559fac8176958d8e62aff2804dbed374"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "0e12bedf5d71144074f2866bdbb21b4a1c80d66b4320fc159f13e1631daf9195"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "ea35bfa39d5a0929d1da56fa867dde805e3fbfd5777ecbd8c8ef43300d6decc6"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "bd0d838d8bbec29fc592135b52127b6e261f53996d7597041531f3fd63eeded9"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "a44c75b2b8a64a51593ea971cdbcda8c895dabcdcfbcb973305eb441425e663e"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "cadb19b3291aac80cd509fdd80c88ef7fc604752c1ab282f3794751c928a7701"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "436cf66cdbfd4155848bc3b76a131e8b0900e8d0769ceb614e378d871094474e"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "ebff7f569107c81c3b31396e89c4433bd6ba004deb22c2413f1e27dae13b717f"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "aed6669adc84645f1258f712592da08db3b210e0287d9081f67ae7ffcc318f0a"
+    },
+    {
+     "point": "backbone_input",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "edc25122c6a7e48da866faf243e4b2f87fd4523eff85b0e2954117c7ae121d95"
+    },
+    {
+     "point": "backbone_output",
+     "shape": [1, 32, 64],
+     "dtype": "bfloat16",
+     "sha256": "441c2bc63f7f803554ecedc7634ea9bf9c8da86d157c7feabc1f0c93334405a7"
+    },
+    {
+     "point": "head_output",
+     "shape": [1, 32, 97],
+     "dtype": "bfloat16",
+     "sha256": "3356e64b9171c200b082d83199cec81eb7dc3912d315b83691de79225dd70087"
+    }
+   ],
+   "steps": [
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "795d3b1e698107d8bfd517e26abb3a9a2f71b5c58bc4ed067fb9ffef9123b19d"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "22a6793c70416b4a8d6e4435574df45c0d271d8205c6917ef962f3b20f25ace2"
+     },
+     "argmax": [54, 80, 2, 76, 23, 85, 10, 56, 23, 59, 2, 2, 76, 85, 76, 62, 80, 38, 88, 85, 56, 85, 47, 85, 24, 48, 0, 34, 56, 11, 63, 23],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "e43988a30c5572f3c446cd640758f89fc0fbcee0ec1f9a1d2e241994f2bb5f69"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "e43988a30c5572f3c446cd640758f89fc0fbcee0ec1f9a1d2e241994f2bb5f69"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "6322b55e32cb49008ee4041672f4b273d74568e35186239afad17f63ee81beef"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "eb590362fa1659e9a1211f29d34c18d0a0280417955aeb7e54457bd31cd507cc"
+     },
+     "argmax": [2, 2, 52, 69, 43, 29, 2, 63, 75, 66, 29, 2, 85, 54, 56, 54, 23, 54, 2, 96, 22, 38, 2, 91, 62, 69, 2, 53, 5, 54, 54, 37],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "5051df8bbeda8bcc5e745b4b58a96365d7cccdb312bd7a64974ab08e64057723"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "5051df8bbeda8bcc5e745b4b58a96365d7cccdb312bd7a64974ab08e64057723"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "62dcfb16d0dfbd27941f5e77abf5110c7385ed5d20e1aeb22468c41f68c8f5fd"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "a9101c78ff290a69247bd38a07eefd62d020e22d68ba34fc35a8fa32bd9c8fde"
+     },
+     "argmax": [69, 48, 54, 69, 43, 23, 38, 22, 85, 66, 69, 48, 51, 54, 66, 2, 22, 14, 54, 48, 91, 2, 69, 69, 26, 66, 69, 66, 54, 69, 50, 69],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "9f39b45891825c4363d27ab4b251808e71d543a64bbff0ec7233bc275145f3e1"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "9f39b45891825c4363d27ab4b251808e71d543a64bbff0ec7233bc275145f3e1"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "cc9a529459cebf06c0f327721f3a9cc09fce9bdc7b3f85f3917acd4c32044cbc"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "1bd764e9a0be34fa04266086bdadc56b7ba6df17f9ebc14ef926b4acfea15bbb"
+     },
+     "argmax": [25, 83, 64, 75, 26, 22, 29, 79, 22, 8, 12, 4, 53, 66, 29, 80, 29, 55, 26, 22, 26, 26, 25, 2, 12, 2, 29, 12, 12, 22, 29, 66],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "452d2a5dded12a0ba96da1f8de52cab76db6bf81574782b22526e5087367b398"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "452d2a5dded12a0ba96da1f8de52cab76db6bf81574782b22526e5087367b398"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "51db12d16dd97b0ac6c3f561097712582898e6979410cf0335401da0763dcd93"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "b394d7e5dd4161eacf1e143633581ace5c7e7c1e278310db0740ccfa23c731eb"
+     },
+     "argmax": [66, 14, 72, 26, 5, 56, 9, 88, 78, 69, 49, 46, 58, 85, 29, 81, 22, 49, 70, 52, 36, 8, 13, 23, 74, 2, 42, 49, 34, 77, 78, 70],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "61c55c4f2e844ef96ab0daf7d85be6bc6d7d549e4cc9984756c2011f875a7eaf"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "61c55c4f2e844ef96ab0daf7d85be6bc6d7d549e4cc9984756c2011f875a7eaf"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "0842fc1792f089dab56c39ff341059de3254d68c5e0d701d31552af25f048ffc"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "b66c5c9a490e5e013307a5e8e3b59e8ba39835953558a0cddad78c3dd15ce7cb"
+     },
+     "argmax": [80, 9, 56, 47, 29, 25, 34, 49, 66, 54, 85, 54, 56, 85, 34, 17, 90, 52, 25, 34, 2, 41, 27, 63, 7, 38, 38, 38, 56, 85, 52, 34],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "b3f7d9158da42bec43f2b35168a2fc270810af28311face1ac86d374e6e99409"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "b3f7d9158da42bec43f2b35168a2fc270810af28311face1ac86d374e6e99409"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "06e4bd68cc7fdf977865f7b48b97a2eb4f8b9d41ee4bf435cae6a9075b6b4b71"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "08a170f0dd72f56b53cd90ec55fb62320a3834790d3dfa0e3bb4b0674d6d31c1"
+     },
+     "argmax": [53, 22, 26, 43, 69, 54, 63, 54, 53, 41, 54, 2, 58, 52, 94, 66, 63, 29, 38, 53, 54, 54, 54, 22, 58, 54, 53, 54, 53, 63, 60, 38],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "d13e5ef5f5a4f186a3693966f8e69774413051608e905043e9f4e0e0f7b25756"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "d13e5ef5f5a4f186a3693966f8e69774413051608e905043e9f4e0e0f7b25756"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "1867d7be2576851e5d94e2ce0ec052d3939abc55c60dff620c7bf76048c8d872"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "089fbccae61111f7ad6acb032fa08fd615bf58da1b4b1d742b1d86ad58be5585"
+     },
+     "argmax": [48, 66, 50, 66, 12, 69, 22, 69, 21, 21, 12, 69, 48, 23, 63, 15, 66, 21, 54, 66, 54, 54, 2, 69, 43, 96, 65, 2, 25, 13, 22, 22],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "282134d2548c3316a0cd262ceeed95b2209d05512f6485c6317b94940d51feb8"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "282134d2548c3316a0cd262ceeed95b2209d05512f6485c6317b94940d51feb8"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "7da5513ea2ca479f3e8f4501bfed7da03d42f79f25520552cdcd2e1008957ec3"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "30740f73754733d6585c76fbb06f1d4835e616b72107d384fa029551b8804cf3"
+     },
+     "argmax": [54, 40, 62, 48, 7, 76, 29, 29, 48, 51, 7, 15, 58, 29, 79, 25, 22, 62, 26, 48, 67, 7, 58, 51, 10, 26, 52, 91, 58, 54, 78, 75],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "6df37060e9d2945b05821bc8b1cc63bdd7aeed84138b50c378182624dfa604c6"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "6df37060e9d2945b05821bc8b1cc63bdd7aeed84138b50c378182624dfa604c6"
+     },
+     "calls": 1
+    },
+    {
+     "z": {
+      "shape": [1, 32, 16],
+      "dtype": "float64",
+      "sha256": "ea1b15a4700b56806f58f608cb51a273745519bebf17c42f3705ff1e9de8027e"
+     },
+     "logits": {
+      "shape": [1, 32, 97],
+      "dtype": "float32",
+      "sha256": "b9f5309679dd58f3d84da22880bce04153707679ea4142e374af945868a5fdb7"
+     },
+     "argmax": [14, 46, 72, 48, 67, 34, 9, 96, 32, 22, 51, 91, 58, 29, 23, 60, 22, 90, 37, 14, 46, 13, 81, 93, 22, 26, 43, 91, 26, 37, 60, 47],
+     "guided": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "11e05f1d33d8ceb62c3d40536cfba2b313a2b7530cf772b07e01fc2cf0c94d8f"
+     },
+     "mean": {
+      "shape": [1, 32, 16],
+      "dtype": "float32",
+      "sha256": "11e05f1d33d8ceb62c3d40536cfba2b313a2b7530cf772b07e01fc2cf0c94d8f"
+     },
+     "calls": 1
+    }
+   ],
+   "writes": [
+    [
+     {
+      "keys": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "bfloat16",
+       "sha256": "080248d9202ff4b1c173e9822b5adbe91446f6621823e77288a795b1ce581264"
+      },
+      "values": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "bfloat16",
+       "sha256": "ffa19e5ac40f2c842030cc4b789900f67dd8ff0fc027d23dc6782afaea7914fc"
+      }
+     },
+     {
+      "keys": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "bfloat16",
+       "sha256": "8c6aa619682ee3cdbbc9fa412946ac2ec51c1e88c38c8a2fc791341748c76b60"
+      },
+      "values": {
+       "shape": [1, 2, 37, 16],
+       "dtype": "bfloat16",
+       "sha256": "22c848e38aba5a39dfc3d97dfcb4079b7b7a0bc9cb342e9bc2a57000019b15e8"
+      }
+     }
+    ],
+    [
+     {
+      "keys": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "bfloat16",
+       "sha256": "5a84bb36081c9c1b6a8d8dcb81b2458b63acf56c7151509b5f82a9dbb0eef132"
+      },
+      "values": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "bfloat16",
+       "sha256": "902d3e87ded8e7e44c558232aab7a32a8254578a58e56dbb44f1a8acccd07e10"
+      }
+     },
+     {
+      "keys": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "bfloat16",
+       "sha256": "fc67792dd989e4837054bd7b382c64a8d95d81f937eb3ef6e308d66bbde9f91b"
+      },
+      "values": {
+       "shape": [1, 2, 69, 16],
+       "dtype": "bfloat16",
+       "sha256": "ca81165b8e20f33535322bc4b2c2f1f79c5856043072db2bb3a6560dabc69280"
+      }
+     }
+    ]
+   ],
+   "normalized_embedding_matrix": {
+    "shape": [97, 16],
+    "dtype": "float32",
+    "sha256": "3dbccb3e32e57e69980ba0bdd993b8387a25b6c736d3f251fe24bc44c1fc7a76"
+   },
+   "gamma_endpoints": [
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "c8226e9ce81b1b65542bceed1f20a74b8dc213272ebff61b36cc8ae6d510d391"
+    },
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "aafca99a8a1681ada3140afb4f729e513bda3a7e4f7a4bc2c6e5f253d7dc7492"
+    }
+   ]
+  }
+ }
+}

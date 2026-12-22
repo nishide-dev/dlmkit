@@ -26,6 +26,8 @@
 
 ::: dlmkit.samplers.FLUNGBlockSampler
 
+::: dlmkit.samplers.NemotronSigmaSampler
+
 ::: dlmkit.samplers.StepScheduler
 
 ::: dlmkit.samplers.StepOutput
