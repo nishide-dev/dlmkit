@@ -322,7 +322,20 @@ class FLUNGBlockSampler(Sampler):
     table and the arrival take the dtypes the autocast and torch's type
     promotion give them (on the CPU with bf16 weights: bf16 logits,
     probabilities, table and estimate, a float32 arrival). The grid takes
-    torch's default dtype.
+    torch's default dtype. Every call is given its state and
+    self-conditioning input in float32 at every position (the clean states
+    written and the estimates fed back raised exactly to float32 when they
+    are in a lower precision), so that each cached position is shown to the
+    later calls with the dtype and values it was written with; the network
+    casts them to its weights' dtype before its first layer, where the
+    routine's inputs, in their own dtypes, are cast the same way.
+
+    Memory: the structure ``predict`` takes is a square boolean tensor of the
+    call's length ``n`` (``[1, 1, n, n]``), made once per prompt chunk and
+    once per block (its steps and its write share it), never for positions
+    not yet reached; at the context's 16,384 positions it is 256 MiB, and
+    ``predict`` makes a boolean identity of the same size for its diagonal.
+    The routine itself makes no such mask.
 
     Random draws, all from ``generator`` on the sampling device, each
     ``torch.randn`` of the block's state ``[1, n, D]`` in float32: for each
@@ -345,8 +358,9 @@ class FLUNGBlockSampler(Sampler):
     ended it; its average number of denoising calls per block is not
     returned. On the CPU, for the configurations, weights, prompts and seeds
     recorded from its code (float32 weights without autocast, bf16 weights
-    under the CPU autocast, one thread), the tokens, every call's inputs and
-    logits and every estimate are equal bit for bit
+    under the CPU autocast, one thread), the tokens, every call's inputs
+    (in float32, rounding exactly to the routine's), logits, keys and values,
+    and every estimate are equal bit for bit
     (``tests/models/ports/test_flung_generation.py``). Comparing with it
     needs a generator on the same device seeded as its seed (its default
     1973). The CUDA path is written to the same rule and not compared.
@@ -542,10 +556,22 @@ class FLUNGBlockSampler(Sampler):
         )
 
 
+_STATE = torch.float32
+"""The dtype in which every call's state and self-conditioning input are
+given, at every position: the routine's float32 states, and the exact
+float32 values of the tensors it gives in a lower precision (the clean
+states it writes, the estimates it feeds back). A cached position is
+therefore shown to every later call with the dtype and the values it was
+written with, whatever dtypes the autocast produces; the network casts the
+joined state and self-conditioning input to its weights' dtype before its
+first layer, so its inputs are those of the routine."""
+
+
 class _Run:
     """One run of :class:`FLUNGBlockSampler`: the cache, the clean prefix
-    written so far (its states, which are also its self-conditioning input)
-    and the number of calls."""
+    written so far (its states, which are also its self-conditioning input,
+    in ``_STATE``), the structure of the current call's length and the
+    number of calls."""
 
     def __init__(
         self,
@@ -561,10 +587,12 @@ class _Run:
         self.generator = generator
         self.device = canvas.device
         self.prompt = _prompt_length(canvas)
-        shift = _shift(self.prompt)
+        self.shift = _shift(self.prompt)
         length = canvas.seq_len
-        self.positions = torch.arange(length, device=self.device)[None] + shift
-        self.structure = _structure(length, shift, self.device)
+        self.positions = torch.arange(length, device=self.device)[None] + self.shift
+        # The structure of the last call's length, reused by the calls of the
+        # same length (a block's steps and its write).
+        self.structure = _structure(0, self.shift, self.device)
         self.cache = DynamicCache()
         self.prefix: Tensor | None = None
         self.table = _Table(self.representation, self.device)
@@ -612,6 +640,9 @@ class _Run:
         write, which commits ``x``)."""
         written = 0 if self.prefix is None else self.prefix.shape[1]
         end = written + x.shape[1]
+        x, condition = x.to(_STATE), condition.to(_STATE)
+        if self.structure.shape[-1] != end:
+            self.structure = _structure(end, self.shift, self.device)
         if self.prefix is not None:
             x = torch.cat([self.prefix, x], dim=1)
             condition = torch.cat([self.prefix, condition], dim=1)
@@ -620,7 +651,7 @@ class _Run:
         state = DiffusionState(
             x=x,
             t=times,
-            attention_structure=self.structure[:, :, :end, :end],
+            attention_structure=self.structure,
             position_ids=self.positions[:, :end],
             self_condition=condition,
             target_time=(
@@ -638,7 +669,7 @@ class _Run:
 
     def _write(self, ids: Tensor) -> None:
         """Write the clean tokens ``ids`` ``[1, n]`` after the prefix."""
-        clean = self.representation.encode(ids)
+        clean = self.representation.encode(ids).to(_STATE)
         self._call(clean, clean, 0.0, None)
         self.prefix = (
             clean if self.prefix is None else torch.cat([self.prefix, clean], 1)

@@ -21,9 +21,12 @@ generator of the same seed, and require, bit for bit:
   after; ``lengths``; ``nfe`` the number of calls;
 - the calls, in order: whether each has a target time (a denoising step) or
   not (a write), its first position and number of positions (so the calls
-  by kind and block), and the SHA-256, shape and dtype of its state, time,
-  target time, self-conditioning input and logits at the positions it
-  computes;
+  by kind and block), the SHA-256, shape and dtype of its time, target time
+  and logits at the positions it computes and of the keys and values it
+  computes in each layer, and those of its state and self-conditioning
+  input there: the sampler gives these two in float32, which must be the
+  exact float32 values of the routine's tensors (rounding them to the
+  routine's dtype changes nothing and gives its SHA-256);
 - every estimate of the clean state (the tempered and filtered logits it
   reads, and the estimate) and the table of normalised embeddings it reads,
   with the dtype of the probabilities it was made for: on the bf16 path,
@@ -33,7 +36,9 @@ generator of the same seed, and require, bit for bit:
   table normalised in the weights' dtype, then cast).
 
 It is a regression target for these sizes, weights and runs, not a bound for
-every input.
+every input. Separately, every call of a run must show each cached position
+with the state, self-conditioning input and time it was written with (same
+shape, dtype and value), as ``predict``'s cache requires.
 """
 
 import contextlib
@@ -129,9 +134,10 @@ def _budget(case: cases.GenerationCase) -> int:
 
 @contextlib.contextmanager
 def _probes(model: DiffusionLanguageModel) -> Generator[dict[str, list[Any]]]:
-    """Record every ``model.predict`` call (at the positions it computes),
-    every estimate of the clean state and every table the sampler makes, in
-    the form of the references."""
+    """Record every ``model.predict`` call (its whole state, the cache's
+    length before it, and at the positions it computes its logits and the
+    keys and values of each layer), every estimate of the clean state and
+    every table the sampler makes."""
     record: dict[str, list[Any]] = {"calls": [], "estimates": [], "tables": []}
     predict = model.predict
 
@@ -139,24 +145,22 @@ def _probes(model: DiffusionLanguageModel) -> Generator[dict[str, list[Any]]]:
         state: DiffusionState, *, cache: DynamicCache, commit_until: int | None = None
     ):
         start = cache.get_seq_length()
-        prediction = predict(state, cache=cache, commit_until=commit_until)
-        assert state.position_ids is not None
-        assert state.self_condition is not None
-        target = state.target_time
+        computed: list[dict[str, Any]] = []
+        update = cache.update
+
+        def recorded_update(keys: Tensor, values: Tensor, *args: Any, **kwargs: Any):
+            computed.append({"keys": _described(keys), "values": _described(values)})
+            return update(keys, values, *args, **kwargs)
+
+        with mock.patch.object(cache, "update", recorded_update):
+            prediction = predict(state, cache=cache, commit_until=commit_until)
         record["calls"].append(
             {
-                "kind": "write" if target is None else "step",
-                "positions": [
-                    int(state.position_ids[0, start]),
-                    int(state.x.shape[1]) - start,
-                ],
-                "x": _described(state.x[:, start:]),
-                "t": _described(state.t[:, start:]),
-                "target_time": None
-                if target is None
-                else _described(target[:, start:]),
-                "self_condition": _described(state.self_condition[:, start:]),
+                "state": state,
+                "start": start,
+                "commit_until": commit_until,
                 "logits": _described(prediction.logits),
+                "cache": computed,
             }
         )
         return prediction
@@ -188,6 +192,35 @@ def _probes(model: DiffusionLanguageModel) -> Generator[dict[str, list[Any]]]:
         mock.patch.object(flung_block, "_normalized_table", recorded_table),
     ):
         yield record
+
+
+def _as_recorded(tensor: Tensor, recorded: dict[str, Any]) -> dict[str, Any] | None:
+    """``tensor`` (float32) described in the dtype of the routine's tensor
+    ``recorded``, after checking that rounding to that dtype is exact."""
+    assert tensor.dtype == torch.float32
+    rounded = tensor.to(getattr(torch, recorded["dtype"]))
+    assert torch.equal(rounded.to(torch.float32), tensor)
+    return _described(rounded)
+
+
+def _compared(call: dict[str, Any], recorded: dict[str, Any]) -> dict[str, Any]:
+    """A recorded ``predict`` call in the form of the reference ``recorded``."""
+    state: DiffusionState = call["state"]
+    start = call["start"]
+    assert state.position_ids is not None and state.self_condition is not None
+    target = state.target_time
+    return {
+        "kind": "write" if target is None else "step",
+        "positions": [int(state.position_ids[0, start]), state.x.shape[1] - start],
+        "x": _as_recorded(state.x[:, start:], recorded["x"]),
+        "t": _described(state.t[:, start:]),
+        "target_time": None if target is None else _described(target[:, start:]),
+        "self_condition": _as_recorded(
+            state.self_condition[:, start:], recorded["self_condition"]
+        ),
+        "logits": call["logits"],
+        "cache": call["cache"],
+    }
 
 
 def _run(
@@ -237,10 +270,56 @@ def test_the_tokens_and_calls_are_the_publishers(
         assert end == length
         assert tokens[prompt_length:] == ids == reply
     # The calls in order: their kind, positions and every input and output.
-    assert probes["calls"] == run["generation"]["calls"]
+    calls = run["generation"]["calls"]
+    assert len(probes["calls"]) == len(calls)
+    for index, (call, expected) in enumerate(zip(probes["calls"], calls, strict=True)):
+        assert _compared(call, expected) == expected, index
     assert output.nfe == len(run["generation"]["calls"])
     assert probes["estimates"] == run["generation"]["estimates"]
     assert probes["tables"] == run["generation"]["tables"]
+
+
+def _same(shown: Tensor, written: Tensor) -> bool:
+    return (
+        shown.shape == written.shape
+        and shown.dtype == written.dtype
+        and torch.equal(shown, written)
+    )
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("name", CASES)
+def test_every_call_shows_the_cached_positions_as_they_were_written(
+    name: str, dtype: str, one_thread: None
+) -> None:
+    """The whole state of every call of a run: each cached position has the
+    state, self-conditioning input and time (0) of the call that wrote it,
+    in shape, dtype and value; only writes commit, exactly the positions
+    they add."""
+    _, probes = _run(CASES[name], DTYPES[dtype])
+    written: dict[str, Tensor] = {}
+    reads = 0
+    for index, call in enumerate(probes["calls"]):
+        state: DiffusionState = call["state"]
+        start, commit = call["start"], call["commit_until"]
+        assert state.self_condition is not None
+        fields = {"x": state.x, "self_condition": state.self_condition, "t": state.t}
+        if start:
+            reads += 1
+            for field, value in fields.items():
+                assert _same(value[:, :start], written[field]), (index, field)
+        if state.target_time is None:
+            assert commit == state.x.shape[1], index
+            assert bool((state.t[:, start:] == 0).all()), index
+            for field, value in fields.items():
+                part = value[:, start:commit]
+                written[field] = (
+                    torch.cat([written[field], part], 1) if field in written else part
+                )
+        else:
+            assert commit is None, index
+    # Every case but the one without a prompt reads cached positions.
+    assert (reads > 0) == (CASES[name].prompt_length > 0)
 
 
 def _counts(calls: list[dict[str, Any]]) -> dict[tuple[str, int], int]:
