@@ -111,7 +111,7 @@ def test_the_routines_output_maps_to_the_ports_tokens() -> None:
     assert (tokens, length) == ([1, 2, 5, 6, 7], 5)
 
 
-def test_calls_are_counted_by_kind_and_block() -> None:
+def test_calls_and_estimates_are_counted_by_kind_and_block() -> None:
     calls = [
         {"kind": "write", "positions": [5, 3]},
         {"kind": "step", "positions": [8, 4]},
@@ -120,10 +120,33 @@ def test_calls_are_counted_by_kind_and_block() -> None:
     ]
     assert v.call_counts(calls) == {"write@5": 1, "step@8": 2, "step@12": 1}
     assert v.early_stopped_blocks(calls, steps=2) == 1
+    # A block of all its steps makes no estimate at its last; a block the
+    # early stop ends makes one at every step.
+    assert v.expected_estimates(calls, steps=2) == 1 + 1
 
 
-def test_a_missing_call_fails_every_check() -> None:
-    assert v.compare_call(None, {"kind": "write"}) == {"present_on_both_sides": False}
+def test_tensor_descriptions_must_be_well_formed() -> None:
+    good = v.describe(torch.ones(2, 3))
+    assert good is not None
+    assert v.well_formed(good) and v.well_formed(good, [2, 3])
+    assert not v.well_formed(good, [3, 2])
+    for broken in (
+        None,
+        {},
+        {**good, "sha256": "0" * 63},
+        {**good, "sha256": "Z" * 64},
+        {**good, "dtype": ""},
+        {**good, "shape": None},
+        {key: value for key, value in good.items() if key != "sha256"},
+    ):
+        assert not v.well_formed(broken)
+
+
+def test_two_absent_calls_do_not_compare_equal() -> None:
+    expected = v.ExpectedCall("write", 0, 3)
+    checks = v.compare_call(None, None, expected, 8, 2)
+    assert checks == {"reference_well_formed": False, "port_well_formed": False}
+    assert v.item("x", checks)["verdict"] == "fail"
 
 
 def test_items_fail_with_their_false_checks() -> None:
@@ -131,7 +154,76 @@ def test_items_fail_with_their_false_checks() -> None:
     failed = v.item("b", {"x": True, "y": False})
     assert passed["verdict"] == "pass" and failed["verdict"] == "fail"
     assert failed["reasons"] == ["y is false"]
+    assert v.item("c", {})["verdict"] == "fail"
     assert v.summary_of([passed, failed])["verdict"] == "fail"
+
+
+# The prompts' lengths on the published weights, made with the published
+# tokenizer (the documented registration states them and the counts below).
+PUBLISHED_LENGTHS = {
+    "sky": 19,
+    "bread": 18,
+    "rivers": 28,
+    "harbour-summary": 251,
+    "library-256": 256,
+    "long-context": 16100,
+}
+
+
+def test_the_registered_total_of_the_published_comparison() -> None:
+    assert v.REGISTERED_LENGTHS == PUBLISHED_LENGTHS
+    calls = {
+        case.name: len(v.expected_calls(case, tiny=False))
+        for case in v.network_cases(tiny=False)
+    }
+    assert calls == {
+        "sky": 1 + 3 + 1 + 2,
+        "harbour-summary": 2 + 3 + 1 + 2,
+        "library-256": 2 + 3 + 1 + 2,
+        "long-context": 126 + 3 + 1 + 2,
+    }
+    checks = len(v.check_names_of(tiny=False))
+    # Six prompts, four answers, the end token, the weights file, the
+    # files, the tensors, the generator, the autocast, the sampler's
+    # defaults, four determinism probes and the clean code.
+    assert checks == 6 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 4 + 1 == 22
+    network = sum(calls.values()) + len(calls)
+    assert network == 155 + 4 == 159
+    assert len(v.generation_cases(tiny=False)) == 8
+    assert v.registered_total(tiny=False) == 22 + 159 + 8 == 189
+    # The longest case runs last among the network cases.
+    assert v.network_cases(tiny=False)[-1].prompt == "long-context"
+
+
+def test_the_registered_total_of_the_tiny_comparison() -> None:
+    assert v.registered_total(tiny=True) == 50
+
+
+def test_the_overall_verdict_needs_the_registered_number_of_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = json.loads(FIXTURE.read_text())
+    total = v.registered_total(tiny=True)
+    monkeypatch.setattr(v, "registered_total", lambda tiny: total + 1)
+    overall = v.judge(record, record, tiny=True)["summary"]["overall"]
+    assert overall["judged"] == total and overall["verdict"] == "fail"
+
+
+def test_a_run_with_allow_dirty_fails_the_registered_verdict() -> None:
+    clean = {"commit": "a" * 40, "clean": True, "allow_dirty": False}
+    dirty = {"commit": "a" * 40, "clean": False, "allow_dirty": True}
+
+    def clean_code(reference: dict[str, Any], port: dict[str, Any]) -> str:
+        items = v.judge_checks({"code": reference}, {"code": port}, tiny=False)
+        (entry,) = [e for e in items if e["item"] == "checks/clean_code"]
+        return entry["verdict"]
+
+    assert clean_code(clean, clean) == "pass"
+    assert clean_code(dirty, clean) == "fail"
+    assert clean_code(clean, dirty) == "fail"
+    assert clean_code(clean, {**clean, "allow_dirty": True}) == "fail"
+    assert clean_code(clean, {**clean, "commit": "b" * 40}) == "fail"
+    assert clean_code({}, clean) == "fail"
 
 
 # --- the guards ---------------------------------------------------------------------
@@ -163,22 +255,53 @@ def test_the_environment_guard_refuses_differences_and_missing_fields() -> None:
         v.check_torch_settings({"threads": 1}, {"threads": 2})
 
 
-def test_the_weights_are_found_through_the_cache_links(
+def test_the_weights_file_is_hashed_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    content = b"weights"
-    store = tmp_path / "store"
-    store.write_bytes(content)
-    blob = tmp_path / "blob-sha"
-    blob.symlink_to(store)
-    snapshot = tmp_path / "model.safetensors"
-    snapshot.symlink_to(blob)
-    monkeypatch.setattr(v, "WEIGHT_SIZE", len(content))
-    monkeypatch.setattr(v, "WEIGHT_SHA256", "blob-sha")
-    assert v.check_weight_file(snapshot)["size"] == len(content)
-    monkeypatch.setattr(v, "WEIGHT_SHA256", "another")
-    with pytest.raises(SystemExit, match="not the pinned file"):
-        v.check_weight_file(snapshot)
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(b"weights")
+    digest = v.file_sha256(path)
+    monkeypatch.setattr(v, "WEIGHT_SIZE", 7)
+    monkeypatch.setattr(v, "WEIGHT_SHA256", digest)
+    found = v.check_weight_file(path)
+    assert found == {"file": v.WEIGHT_FILE, "sha256": digest, "size": 7, "hashed": True}
+    # The same size and another content: no file name stands for the bytes.
+    path.write_bytes(b"weighty")
+    with pytest.raises(SystemExit, match="SHA-256"):
+        v.check_weight_file(path)
+    path.write_bytes(b"weight")
+    with pytest.raises(SystemExit, match="bytes"):
+        v.check_weight_file(path)
+
+
+def test_the_ports_configuration_and_tokenizer_files_are_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = {}
+    pins = dict(v.PUBLISHER_FILES)
+    for name in v.PORT_FILES:
+        paths[name] = tmp_path / name
+        paths[name].write_text(name)
+        pins[name] = v.file_sha256(paths[name])
+    monkeypatch.setattr(v, "PUBLISHER_FILES", pins)
+    assert v.check_files(paths) == {name: pins[name] for name in v.PORT_FILES}
+    paths["vocab.json"].write_text("another")
+    with pytest.raises(SystemExit, match=r"vocab\.json"):
+        v.check_files(paths)
+    del paths["vocab.json"]
+    with pytest.raises(SystemExit, match=r"vocab\.json"):
+        v.check_files(paths)
+
+
+def test_the_default_dtype_must_be_float32() -> None:
+    v.check_default_dtype()
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        with pytest.raises(SystemExit, match="float32"):
+            v.check_default_dtype()
+    finally:
+        torch.set_default_dtype(previous)
 
 
 def test_a_token_in_the_environment_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,76 +389,170 @@ def test_the_tiny_reference_was_made_by_the_publishers_code() -> None:
 def test_the_port_meets_the_publishers_tiny_record(tiny: dict[str, Any]) -> None:
     result = tiny["comparison"]
     v.check_result(result)
-    assert result["summary"]["overall"]["verdict"] == "pass"
-    assert result["summary"]["overall"]["failed"] == 0
+    overall = result["summary"]["overall"]
+    assert overall["verdict"] == "pass" and overall["failed"] == 0
+    assert overall["judged"] == overall["registered"] == v.registered_total(tiny=True)
     names = [entry["item"] for entry in result["checks"]]
-    for expected in (
-        "checks/weights",
-        "checks/generator",
-        "checks/autocast",
-        "checks/sampler_defaults",
-        "checks/determinism/reference/generation",
-        "checks/determinism/port/network",
-    ):
-        assert expected in names
-    kinds = {
-        entry["item"].rsplit("/", 1)[-1].split("@")[0] for entry in result["network"]
-    }
-    assert {"write", "step"} <= kinds
-    # Every layer's keys and values and the attention's layouts are judged.
-    judged = [
-        entry
-        for entry in result["network"]
-        if "keys_and_values_equal" in entry["checks"]
-    ]
-    assert judged and all(
-        "attention_layouts_equal" in entry["checks"] for entry in judged
+    assert names == v.check_names_of(tiny=True)
+    # Every layer's keys and values and the attention's layouts are judged,
+    # and the autocast in effect inside every call.
+    judged = [entry for entry in result["network"] if entry["role"] == "judged"]
+    calls = [entry for entry in judged if not entry["item"].endswith("/calls")]
+    assert calls and all(
+        {"keys_and_values_equal", "attention_layouts_equal", "autocast_equal"}
+        <= set(entry["checks"])
+        for entry in calls
     )
     assert {entry["item"] for entry in result["generation"]} == {
         f"generation/{case.name}" for case in v.generation_cases(tiny=True)
     }
 
 
-def _judged(items: list[dict[str, Any]]) -> dict[str, str]:
+def _verdicts(reference: dict[str, Any], port: dict[str, Any]) -> dict[str, Any]:
+    judged = v.judge(reference, port, tiny=True)
+    items = judged["checks"] + judged["network"] + judged["generation"]
     return {
-        entry["item"]: entry["verdict"] for entry in items if entry["role"] == "judged"
+        "failed": {e["item"] for e in items if e["verdict"] == "fail"},
+        "overall": judged["summary"]["overall"],
     }
+
+
+def _call(record: dict[str, Any], case: str, index: int) -> dict[str, Any]:
+    return record["network"][case]["calls"][index]
+
+
+def _step(record: dict[str, Any]) -> dict[str, Any]:
+    return _call(record, "sky", 1)
+
+
+# Each removes or empties one kind of material from a record, and names the
+# item that must then fail.
+MUTATIONS: dict[str, tuple[Any, str]] = {
+    "network case": (
+        lambda r: r["network"].pop("library-256"),
+        "network/library-256/calls",
+    ),
+    "network calls": (
+        lambda r: r["network"]["sky"]["calls"].clear(),
+        "network/sky/calls",
+    ),
+    "one call": (
+        lambda r: r["network"]["sky"]["calls"].pop(),
+        "network/sky/006/step@256",
+    ),
+    "a call's keys and values": (
+        lambda r: _call(r, "sky", 0)["cache"].clear(),
+        "network/sky/000/write@81",
+    ),
+    "one layer": (
+        lambda r: _call(r, "sky", 0)["cache"].pop(),
+        "network/sky/000/write@81",
+    ),
+    "a layer's keys": (
+        lambda r: _call(r, "sky", 0)["cache"][0].pop("keys"),
+        "network/sky/000/write@81",
+    ),
+    "a call's layouts": (
+        lambda r: _call(r, "sky", 0)["attention"].clear(),
+        "network/sky/000/write@81",
+    ),
+    "a step's estimate": (
+        lambda r: _step(r).pop("estimate"),
+        "network/sky/001/step@128",
+    ),
+    "a call's logits": (
+        lambda r: _step(r)["logits"].pop("sha256"),
+        "network/sky/001/step@128",
+    ),
+    "a call's autocast": (
+        lambda r: _step(r).pop("autocast"),
+        "network/sky/001/step@128",
+    ),
+    "a call's input": (
+        lambda r: _step(r)["inputs"].pop("self_condition"),
+        "network/sky/001/step@128",
+    ),
+    "generation run": (
+        lambda r: r["generation"].pop("sky.default"),
+        "generation/sky.default",
+    ),
+    "generation calls": (
+        lambda r: r["generation"]["sky.default"]["calls"].clear(),
+        "generation/sky.default",
+    ),
+    "generation estimates": (
+        lambda r: r["generation"]["sky.default"]["estimates"].clear(),
+        "generation/sky.default",
+    ),
+    "one generation estimate": (
+        lambda r: r["generation"]["sky.default"]["estimates"].pop(),
+        "generation/sky.default",
+    ),
+    "generation tables": (
+        lambda r: r["generation"]["sky.default"]["tables"].clear(),
+        "generation/sky.default",
+    ),
+    "prompt": (lambda r: r["prompts"].pop("bread"), "checks/prompt/bread"),
+    "answer": (lambda r: r["answers"].pop("harbour"), "checks/answer/harbour"),
+    "tensors": (lambda r: r["tensors"].clear(), "checks/tensors"),
+    "generator": (lambda r: r.pop("generator"), "checks/generator"),
+    "weights": (lambda r: r["weights"].pop("sha256"), "checks/weights_file"),
+    "determinism": (
+        lambda r: r["determinism"].pop("generation"),
+        "checks/determinism/reference/generation",
+    ),
+}
+
+
+@pytest.mark.parametrize("side", ["reference", "port"])
+@pytest.mark.parametrize("material", sorted(MUTATIONS))
+def test_missing_or_empty_material_fails_on_either_side(
+    tiny: dict[str, Any], side: str, material: str
+) -> None:
+    mutate, failing = MUTATIONS[material]
+    reference = copy.deepcopy(tiny["reference"])
+    port = copy.deepcopy(tiny["port"])
+    if material == "tensors" and side == "reference":
+        failing = "checks/tensors"
+    if material == "determinism" and side == "port":
+        failing = "checks/determinism/port/generation"
+    mutate(reference if side == "reference" else port)
+    found = _verdicts(reference, port)
+    assert failing in found["failed"]
+    assert found["overall"]["verdict"] == "fail"
+    # The items come from the registry: none is lost with the material.
+    assert found["overall"]["judged"] == v.registered_total(tiny=True)
+
+
+def test_an_autocast_off_inside_the_calls_fails(tiny: dict[str, Any]) -> None:
+    reference = copy.deepcopy(tiny["reference"])
+    port = copy.deepcopy(tiny["port"])
+    for record in (reference, port):
+        for run in record["generation"].values():
+            for call in run["calls"]:
+                call["autocast"] = {"enabled": False, "dtype": None}
+    assert "checks/autocast" in _verdicts(reference, port)["failed"]
 
 
 def test_a_changed_logit_fails_its_call(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
-    call = reference["network"]["sky"]["calls"][2]
-    call["logits"]["sha256"] = "0" * 64
-    found = _judged(compare.judge_network(tiny["port"], reference))
-    failed = [name for name, verdict in found.items() if verdict == "fail"]
-    assert failed == ["network/sky/002/step@128"]
+    _call(reference, "sky", 2)["logits"]["sha256"] = "0" * 64
+    assert _verdicts(reference, tiny["port"])["failed"] == {"network/sky/002/step@128"}
 
 
 def test_a_changed_key_fails_its_call(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
-    reference["network"]["library-256"]["calls"][0]["cache"][1]["keys"]["sha256"] = (
-        "0" * 64
-    )
-    found = _judged(compare.judge_network(tiny["port"], reference))
-    assert [name for name, verdict in found.items() if verdict == "fail"] == [
+    _call(reference, "library-256", 0)["cache"][1]["keys"]["sha256"] = "0" * 64
+    assert _verdicts(reference, tiny["port"])["failed"] == {
         "network/library-256/000/write@0"
-    ]
+    }
 
 
-def test_missing_calls_and_cases_fail(tiny: dict[str, Any]) -> None:
+def test_an_extra_call_fails_the_case(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
-    reference["network"]["sky"]["calls"].append(
-        copy.deepcopy(reference["network"]["sky"]["calls"][-1])
-    )
-    port = copy.deepcopy(tiny["port"])
-    del port["network"]["long-context"]
-    found = _judged(compare.judge_network(port, reference))
-    assert found["network/sky/calls"] == "fail"
-    assert found["network/sky/007/step@256"] == "fail"
-    assert found["network/long-context/calls"] == "fail"
-    del port["generation"]["sky.default"]
-    runs = _judged(compare.judge_generation(port, reference))
-    assert runs["generation/sky.default"] == "fail"
+    calls = reference["network"]["sky"]["calls"]
+    calls.append(copy.deepcopy(calls[-1]))
+    assert _verdicts(reference, tiny["port"])["failed"] == {"network/sky/calls"}
 
 
 def test_a_changed_generation_call_is_located(tiny: dict[str, Any]) -> None:
@@ -344,7 +561,7 @@ def test_a_changed_generation_call_is_located(tiny: dict[str, Any]) -> None:
     run["calls"][10]["logits"]["sha256"] = "0" * 64
     (entry,) = [
         item
-        for item in compare.judge_generation(tiny["port"], reference)
+        for item in v.judge_generation(reference, tiny["port"], tiny=True)
         if item["item"] == "generation/sky.default"
     ]
     assert entry["verdict"] == "fail"
@@ -359,7 +576,7 @@ def test_changed_tokens_fail_the_run(tiny: dict[str, Any]) -> None:
     run["result"]["reply_ids"] = run["result"]["ids"]
     (entry,) = [
         item
-        for item in compare.judge_generation(tiny["port"], reference)
+        for item in v.judge_generation(reference, tiny["port"], tiny=True)
         if item["item"] == "generation/harbour-summary.default"
     ]
     assert entry["verdict"] == "fail"
@@ -375,32 +592,3 @@ def test_the_checkpoint_is_not_validated_until_a_comparison_is_kept() -> None:
     assert checkpoint.name == v.NAME
     manifest = FIXTURE.with_name(f"{v.NAME}.records-manifest.json")
     assert checkpoint.validated is manifest.is_file()
-
-
-# The prompts' lengths on the published weights, made with the published
-# tokenizer (the documented registration states them and the counts below).
-PUBLISHED_LENGTHS = {
-    "sky": 19,
-    "bread": 18,
-    "rivers": 28,
-    "harbour-summary": 251,
-    "library-256": 256,
-    "long-context": 16100,
-}
-
-
-def test_the_registered_counts_follow_from_the_cases() -> None:
-    steps = len(v.STEPS_BEFORE_WRITE) + len(v.STEPS_AFTER_WRITE)
-    calls = sum(
-        len(v.chunks(PUBLISHED_LENGTHS[case.prompt])) + steps + 1
-        for case in v.network_cases(tiny=False)
-    )
-    assert calls == 155
-    checks = len(v.PROMPTS) + len({case.answer for case in v.NETWORK_CASES}) + 5 + 4
-    network = calls + len(v.network_cases(tiny=False))
-    generation = len(v.generation_cases(tiny=False))
-    assert (checks, network, generation) == (19, 159, 8)
-    assert checks + network + generation == 186
-    for name, length in PUBLISHED_LENGTHS.items():
-        prompt = v.PROMPT_NAMES[name]
-        assert prompt.length in (None, length)

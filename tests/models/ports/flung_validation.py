@@ -21,6 +21,7 @@ logits of every call. There is no tolerance.
 
 import contextlib
 import dataclasses
+import hashlib
 import importlib.metadata
 import itertools
 import json
@@ -30,7 +31,7 @@ import shutil
 import subprocess
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 from unittest import mock
 
 import torch
@@ -45,7 +46,7 @@ from tests.models.ports import flung_cases as cases
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-SCHEMA = 1
+SCHEMA = 2
 NAME = "flung-8b"
 REPOSITORY = cases.REPOSITORY
 REVISION = cases.REVISION
@@ -380,7 +381,13 @@ def block_length(block: int) -> int:
 
 # --- describing tensors ----------------------------------------------------------
 
-sha256 = common.sha256
+
+def sha256(tensor: Tensor) -> str:
+    """SHA-256 of the tensor's bytes in its dtype. The tensor is copied to
+    the CPU first and made contiguous there, so that no copy is made on the
+    device; the CPU copy is freed on return."""
+    data = tensor.detach().to("cpu").contiguous().reshape(-1)
+    return hashlib.sha256(memoryview(data.view(torch.uint8).numpy())).hexdigest()
 
 
 def dtype_name(dtype: torch.dtype) -> str:
@@ -409,6 +416,8 @@ def describe_presented(tensor: Tensor | None) -> dict[str, Any] | None:
     gives in that dtype."""
     if tensor is None:
         return None
+    # Rounded on the CPU, so that no copy is made on the device.
+    tensor = tensor.detach().to("cpu")
     found: dict[str, Any] = {dtype_name(tensor.dtype): describe(tensor)}
     if tensor.dtype == torch.float32:
         for dtype in LOW_PRECISION:
@@ -531,19 +540,6 @@ def attention_layouts(
             handle.remove()
 
 
-def layouts_equal(
-    reference: Sequence[Mapping[str, Any]], port: Sequence[Mapping[str, Any]]
-) -> bool:
-    """The same layouts in every layer (the kernel choice is not compared:
-    it is an observation)."""
-    fields = ("query", "key", "value", "output", "projection_input")
-
-    def strip(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        return [{field: entry.get(field) for field in fields} for entry in entries]
-
-    return strip(reference) == strip(port)
-
-
 # The functions whose output dtypes are counted in a call (an observation of
 # the precision the autocast gives them).
 CENSUS = (
@@ -592,43 +588,24 @@ def dtype_census() -> Generator[dict[str, dict[str, int]]]:
 summarise = common.summarise
 
 
-def device_of(device: str) -> torch.device:
-    return torch.device(device)
-
-
 # --- the checkpoint -------------------------------------------------------------
 
 
-def blob_chain(path: Path) -> list[str]:
-    """The names of the links followed from ``path`` to the file, ``path``'s
-    own name first (the Hub cache links a snapshot's file to a blob named by
-    the file's SHA-256, which may itself link to shared storage)."""
-    names = [path.name]
-    current = path
-    for _ in range(16):
-        if not current.is_symlink():
-            return names
-        target = Path(os.readlink(current))
-        current = target if target.is_absolute() else current.parent / target
-        names.append(current.name)
-    raise SystemExit(f"{path} links too deep")
-
-
 def check_weight_file(path: Path) -> dict[str, Any]:
-    """The pinned ``model.safetensors``: a link of the Hub cache named by its
-    pinned SHA-256 on the way to a file of its pinned size. The content is
-    not hashed again: the cache's blob name is taken as the file's SHA-256.
+    """The weights file that will be loaded, hashed whole (its bytes,
+    streamed) and required to be the pinned ``model.safetensors``; the
+    digest and the size computed are returned.
 
     Raises:
-        SystemExit: If the file is another.
+        SystemExit: If its size or its SHA-256 is another.
     """
-    chain = blob_chain(path)
     size = path.stat().st_size
-    if WEIGHT_SHA256 not in chain or size != WEIGHT_SIZE:
-        raise SystemExit(
-            f"{path.name} is not the pinned file ({WEIGHT_SHA256}, {WEIGHT_SIZE} bytes)"
-        )
-    return {"file": WEIGHT_FILE, "sha256": WEIGHT_SHA256, "size": size}
+    if size != WEIGHT_SIZE:
+        raise SystemExit(f"{path.name} has {size} bytes, not the pinned {WEIGHT_SIZE}")
+    digest = common.file_sha256(path)
+    if digest != WEIGHT_SHA256:
+        raise SystemExit(f"{path.name} has the SHA-256 {digest}, not the pinned one")
+    return {"file": WEIGHT_FILE, "sha256": digest, "size": size, "hashed": True}
 
 
 def check_publisher_files(directory: Path, names: Iterable[str]) -> dict[str, str]:
@@ -646,6 +623,36 @@ def check_publisher_files(directory: Path, names: Iterable[str]) -> dict[str, st
         digest = common.file_sha256(path)
         if digest != PUBLISHER_FILES[name]:
             raise SystemExit(f"the publisher's {name} is not the pinned file")
+        found[name] = digest
+    return found
+
+
+# The files of the repository the port's side reads besides the weights:
+# the configuration and the tokenizer.
+PORT_FILES = (
+    "config.json",
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "vocab.json",
+    "merges.txt",
+)
+
+
+def check_files(paths: Mapping[str, Path]) -> dict[str, str]:
+    """The SHA-256 of the files the port's side reads (by name, the path in
+    the local Hub cache), each hashed and required to be the pinned file's.
+
+    Raises:
+        SystemExit: If a file is missing or another.
+    """
+    found = {}
+    for name in PORT_FILES:
+        path = paths.get(name)
+        if path is None or not path.is_file():
+            raise SystemExit(f"{name} of the pinned revision is not in the Hub cache")
+        digest = common.file_sha256(path)
+        if digest != PUBLISHER_FILES[name]:
+            raise SystemExit(f"{name} in the Hub cache is not the pinned file")
         found[name] = digest
     return found
 
@@ -730,19 +737,21 @@ def check_placed(found: Mapping[str, Any]) -> None:
         raise SystemExit(f"tensors are not on the run's device: {found['elsewhere']}")
 
 
-def autocast_in_effect(
-    context: contextlib.AbstractContextManager[Any], device: torch.device
-) -> dict[str, Any]:
-    """Whether the autocast ``context`` enables autocast for the device's
-    type inside it, and its dtype, read inside it."""
-    with context:
-        enabled = torch.is_autocast_enabled(device.type)
-        dtype = torch.get_autocast_dtype(device.type)
-    return {
-        "device_type": device.type,
-        "enabled": enabled,
-        "dtype": dtype_name(dtype) if enabled else None,
-    }
+def autocast_state(device_type: str) -> dict[str, Any]:
+    """The autocast in effect where this is called, on ``device_type``."""
+    enabled = torch.is_autocast_enabled(device_type)
+    dtype = torch.get_autocast_dtype(device_type) if enabled else None
+    return {"enabled": enabled, "dtype": None if dtype is None else dtype_name(dtype)}
+
+
+@contextlib.contextmanager
+def loud_out_of_memory(name: str) -> Generator[None]:
+    """Stop the command with a message naming ``name`` if the device runs
+    out of memory; nothing is written (the record is written at the end)."""
+    try:
+        yield
+    except torch.OutOfMemoryError as error:
+        raise SystemExit(f"out of memory in {name}; no record was written") from error
 
 
 def generator_draw(device: torch.device, seed: int, width: int) -> dict[str, Any]:
@@ -815,6 +824,19 @@ def check_environment(here: Mapping[str, Any], there: Mapping[str, Any]) -> None
                 f"the environment's {field} differ from the reference's: "
                 f"{here[field]} != {there[field]}"
             )
+
+
+def check_default_dtype() -> None:
+    """Both sides run with torch's default dtype float32 (the routine makes
+    its time grid in it).
+
+    Raises:
+        SystemExit: Otherwise.
+    """
+    if torch.get_default_dtype() != torch.float32:
+        raise SystemExit(
+            f"torch's default dtype is {torch.get_default_dtype()}, not float32"
+        )
 
 
 def set_torch_settings() -> None:
@@ -948,13 +970,262 @@ def load_record(path: Path, kind: str) -> dict[str, Any]:
     return record
 
 
+# --- the registry -----------------------------------------------------------------
+
+# The prompts' lengths on the published weights with the publisher's chat
+# formatting, registered before the run (the comparison checks them).
+REGISTERED_LENGTHS = {
+    "sky": 19,
+    "bread": 18,
+    "rivers": 28,
+    "harbour-summary": 251,
+    "library-256": 256,
+    "long-context": 16100,
+}
+PUBLISHED_LAYERS = 34
+PUBLISHED_VOCAB = 151936
+# The tensors the port loads (the published ones but the velocity head's two).
+PUBLISHED_TENSORS = 285
+
+
+def registered_length(prompt: Prompt, tiny: bool) -> int:
+    if not tiny:
+        return REGISTERED_LENGTHS[prompt.name]
+    if prompt.tiny_length is not None:
+        return prompt.tiny_length
+    return len(TinyTokenizer(TINY.vocab).chat_ids(prompt.text()))
+
+
+def layers(tiny: bool) -> int:
+    return TINY.layers if tiny else PUBLISHED_LAYERS
+
+
+def vocabulary(tiny: bool) -> int:
+    return TINY.vocab if tiny else PUBLISHED_VOCAB
+
+
+def tensor_count(tiny: bool) -> int:
+    if not tiny:
+        return PUBLISHED_TENSORS
+    return len(cases.weights(torch.float32, TINY)) + 1  # and the embedding table
+
+
+@dataclasses.dataclass(frozen=True)
+class ExpectedCall:
+    """A call a network case must make: its kind, the first position and
+    the number of positions it computes, and whether an estimate is made
+    from its logits."""
+
+    kind: str
+    first: int
+    count: int
+
+    @property
+    def label(self) -> str:
+        return f"{self.kind}@{self.first}"
+
+
+def expected_calls(case: NetworkCase, tiny: bool) -> list[ExpectedCall]:
+    """The calls of a network case in order, from the registered prompt
+    length: the prompt's chunks, the first block's steps, its write, the
+    second block's steps."""
+    length = registered_length(PROMPT_NAMES[case.prompt], tiny)
+    pad = shift(length)
+    calls = [
+        ExpectedCall("write", pad + start, end - start) for start, end in chunks(length)
+    ]
+    first = pad + length
+    calls += [ExpectedCall("step", first, BLOCK) for _ in STEPS_BEFORE_WRITE]
+    calls.append(ExpectedCall("write", first, BLOCK))
+    calls += [
+        ExpectedCall("step", first + BLOCK, SECOND_BLOCK) for _ in STEPS_AFTER_WRITE
+    ]
+    return calls
+
+
+def answers(tiny: bool) -> list[str]:
+    return sorted({case.answer for case in network_cases(tiny)})
+
+
+def expected_settings(case: GenerationCase, tiny: bool) -> dict[str, int]:
+    """The routine's settings of a run: its overrides over the defaults,
+    the tiny run's budget, the seed."""
+    found = {
+        "steps": GRID_STEPS,
+        "stable_stop": 4,
+        "max_new_tokens": TINY_MAX_NEW_TOKENS if tiny else 2048,
+        "seed": SEED,
+    }
+    found.update(case.setting.overrides())
+    return found
+
+
+CHECK_NAMES_BASE = (
+    "end_token",
+    "weights_file",
+    "files",
+    "tensors",
+    "generator",
+    "autocast",
+    "sampler_defaults",
+    "determinism/reference/network",
+    "determinism/reference/generation",
+    "determinism/port/network",
+    "determinism/port/generation",
+)
+
+
+def check_names_of(tiny: bool) -> list[str]:
+    names = [f"prompt/{prompt.name}" for prompt in PROMPTS]
+    names += [f"answer/{name}" for name in answers(tiny)]
+    names += list(CHECK_NAMES_BASE)
+    if not tiny:
+        names.append("clean_code")
+    return [f"checks/{name}" for name in names]
+
+
+def registered_total(tiny: bool) -> int:
+    """The number of judged items of the comparison: the checks, one item
+    per network call and one per network case (its number of calls), and
+    one per generation run."""
+    network = sum(len(expected_calls(case, tiny)) + 1 for case in network_cases(tiny))
+    return len(check_names_of(tiny)) + network + len(generation_cases(tiny))
+
+
+# --- well-formed material ---------------------------------------------------------
+
+
+def well_formed(description: object, shape: Sequence[int] | None = None) -> bool:
+    """A tensor description: a shape of integers, a dtype name and a
+    SHA-256 of 64 hexadecimal digits (and the given shape)."""
+    if not isinstance(description, Mapping):
+        return False
+    found_shape = description.get("shape")
+    digest = description.get("sha256")
+    if not (
+        isinstance(found_shape, list)
+        and all(isinstance(size, int) for size in found_shape)
+        and isinstance(description.get("dtype"), str)
+        and description["dtype"]
+        and isinstance(digest, str)
+        and len(digest) == 64
+        and all(c in "0123456789abcdef" for c in digest)
+    ):
+        return False
+    return shape is None or list(shape) == found_shape
+
+
+def presented_well_formed(
+    description: object, shape: Sequence[int] | None = None
+) -> bool:
+    """A port's presented input: its float32 description well-formed."""
+    return isinstance(description, Mapping) and well_formed(
+        description.get("float32"), shape
+    )
+
+
+LAYOUT_FIELDS = ("query", "key", "value", "output", "projection_input")
+
+
+def _layout_well_formed(entry: object) -> bool:
+    if not isinstance(entry, Mapping):
+        return False
+    for field in LAYOUT_FIELDS:
+        found = entry.get(field)
+        if not (
+            isinstance(found, Mapping)
+            and isinstance(found.get("shape"), list)
+            and isinstance(found.get("stride"), list)
+        ):
+            return False
+    return True
+
+
+def _autocast_well_formed(state: object) -> bool:
+    return (
+        isinstance(state, Mapping)
+        and isinstance(state.get("enabled"), bool)
+        and (state.get("dtype") is None or isinstance(state.get("dtype"), str))
+    )
+
+
+def call_well_formed(
+    call: object,
+    expected: ExpectedCall | None,
+    presented: bool,
+    vocab: int,
+    with_cache: int | None,
+) -> bool:
+    """A recorded call: its kind and positions (those of ``expected`` when
+    given), every input (the target time for a step only), the logits of
+    shape ``[1, count, vocab]``, the autocast observed in it, and with
+    ``with_cache`` layers the keys and values of each and the attention's
+    layouts of each, and an estimate for a step."""
+    if not isinstance(call, Mapping):
+        return False
+    kind = call.get("kind")
+    positions = call.get("positions")
+    if kind not in ("write", "step") or not (
+        isinstance(positions, list)
+        and len(positions) == 2
+        and all(isinstance(value, int) for value in positions)
+    ):
+        return False
+    if expected is not None and (kind, positions) != (
+        expected.kind,
+        [expected.first, expected.count],
+    ):
+        return False
+    count = positions[1]
+    inputs = call.get("inputs")
+    if not isinstance(inputs, Mapping):
+        return False
+    check = presented_well_formed if presented else well_formed
+    for field in ("x", "t", "self_condition"):
+        if not check(inputs.get(field)):
+            return False
+    if (kind == "step") != (inputs.get("target_time") is not None):
+        return False
+    if kind == "step" and not check(inputs.get("target_time")):
+        return False
+    if not well_formed(call.get("logits"), [1, count, vocab]):
+        return False
+    if not _autocast_well_formed(call.get("autocast")):
+        return False
+    if with_cache is not None:
+        cache = call.get("cache")
+        attention = call.get("attention")
+        if not (isinstance(cache, list) and len(cache) == with_cache):
+            return False
+        for entry in cache:
+            if not (
+                isinstance(entry, Mapping)
+                and well_formed(entry.get("keys"))
+                and well_formed(entry.get("values"))
+            ):
+                return False
+        if not (
+            isinstance(attention, list)
+            and len(attention) == with_cache
+            and all(_layout_well_formed(entry) for entry in attention)
+        ):
+            return False
+        if (kind == "step") != well_formed(call.get("estimate")):
+            return False
+    return True
+
+
 # --- the judgement --------------------------------------------------------------
 
 
 def item(name: str, checks: Mapping[str, bool], **details: Any) -> dict[str, Any]:
-    """A judged item: ``pass`` when every check holds, else ``fail`` with the
-    checks that do not."""
-    reasons = [f"{check} is false" for check, value in checks.items() if not value]
+    """A judged item: ``pass`` when every check holds (and there is one),
+    else ``fail`` with the checks that do not."""
+    reasons = [
+        f"{check} is false" for check, value in checks.items() if value is not True
+    ]
+    if not checks:
+        reasons = ["no check"]
     return {
         "item": name,
         "checks": dict(checks),
@@ -965,49 +1236,60 @@ def item(name: str, checks: Mapping[str, bool], **details: Any) -> dict[str, Any
     }
 
 
-def caches_equal(reference: Sequence[Any] | None, port: Sequence[Any] | None) -> bool:
-    return reference is not None and port is not None and list(reference) == list(port)
+def observation(name: str, **details: Any) -> dict[str, Any]:
+    return {
+        "item": name,
+        "checks": {},
+        "role": "observation",
+        "verdict": None,
+        "reasons": [],
+        **details,
+    }
+
+
+def _presented_as(port: object, reference: object) -> bool:
+    """The port's presented input holds the routine's: the same description
+    in the routine's dtype (both well-formed)."""
+    if not (isinstance(port, Mapping) and isinstance(reference, Mapping)):
+        return False
+    return well_formed(reference) and port.get(reference["dtype"]) == dict(reference)
 
 
 def compare_call(
-    reference: Mapping[str, Any] | None,
-    port: Mapping[str, Any] | None,
-    metrics: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """The checks of one network call (a missing call on either side fails
-    every check): its kind and positions, every input (in the routine's
-    dtype), the logits (bitwise, by the SHA-256 of the whole tensor, or
-    ``metrics`` of the saved tensor when given), the keys and values of
-    every layer and the attention's layouts (when recorded), and the
-    estimate made from the logits (when made)."""
-    if reference is None or port is None:
-        return {"present_on_both_sides": False}
-    checks: dict[str, bool] = {
-        "present_on_both_sides": True,
-        "kind_equal": reference["kind"] == port["kind"],
-        "positions_equal": reference["positions"] == port["positions"],
+    reference: object,
+    port: object,
+    expected: ExpectedCall | None,
+    vocab: int,
+    with_cache: int | None,
+) -> dict[str, bool]:
+    """The checks of one call: each side well-formed (and the registered
+    call when ``expected`` is given), then the same kind and positions,
+    every input in the routine's dtype, the logits, the autocast observed,
+    and with ``with_cache`` the keys and values, the layouts and the
+    estimate."""
+    checks = {
+        "reference_well_formed": call_well_formed(
+            reference, expected, False, vocab, with_cache
+        ),
+        "port_well_formed": call_well_formed(port, expected, True, vocab, with_cache),
     }
+    if not all(checks.values()):
+        return checks
+    assert isinstance(reference, Mapping) and isinstance(port, Mapping)
+    checks["kind_and_positions_equal"] = (
+        reference["kind"] == port["kind"]
+        and reference["positions"] == port["positions"]
+    )
     for field in ("x", "t", "target_time", "self_condition"):
-        checks[f"{field}_equal"] = input_equal(
-            reference["inputs"][field], port["inputs"][field]
-        )
-    logits = reference["logits"]
-    if metrics is not None:
-        checks["logits_bit_equal"] = common.judge_tensor(metrics)["verdict"] == "pass"
-    else:
-        found = port["logits"]
-        checks["logits_bit_equal"] = all(
-            logits.get(key) == found.get(key) for key in ("shape", "dtype", "sha256")
-        )
-    if "cache" in reference or "cache" in port:
-        checks["keys_and_values_equal"] = caches_equal(
-            reference.get("cache"), port.get("cache")
-        )
-    if "attention" in reference or "attention" in port:
-        checks["attention_layouts_equal"] = layouts_equal(
-            reference.get("attention") or [], port.get("attention") or []
-        ) and len(reference.get("attention") or []) == len(port.get("attention") or [])
-    if reference.get("estimate") is not None or port.get("estimate") is not None:
+        a, b = reference["inputs"].get(field), port["inputs"].get(field)
+        checks[f"{field}_equal"] = (a is None and b is None) or _presented_as(b, a)
+    checks["logits_equal"] = reference["logits"] == port["logits"]
+    checks["autocast_equal"] = reference["autocast"] == port["autocast"]
+    if with_cache is not None:
+        checks["keys_and_values_equal"] = reference["cache"] == port["cache"]
+        checks["attention_layouts_equal"] = [
+            {f: e[f] for f in LAYOUT_FIELDS} for e in reference["attention"]
+        ] == [{f: e[f] for f in LAYOUT_FIELDS} for e in port["attention"]]
         checks["estimate_equal"] = reference.get("estimate") == port.get("estimate")
     return checks
 
@@ -1020,6 +1302,23 @@ def call_counts(calls: Iterable[Mapping[str, Any]]) -> dict[str, int]:
         key = f"{call['kind']}@{call['positions'][0]}"
         counts[key] = counts.get(key, 0) + 1
     return counts
+
+
+def expected_estimates(calls: Iterable[Mapping[str, Any]], steps: int) -> int:
+    """The number of estimates a run makes from its calls: every step of a
+    block but its last when the block runs all ``steps`` steps; every step
+    of a block the early stop ends (the estimate comes before the stop)."""
+    total = 0
+    for key, number in call_counts(calls).items():
+        if key.startswith("step@"):
+            total += steps - 1 if number == steps else number
+    return total
+
+
+def early_stopped_blocks(calls: Iterable[Mapping[str, Any]], steps: int) -> int:
+    """The number of blocks that made fewer step calls than ``steps``."""
+    counts = call_counts(calls)
+    return sum(1 for key, n in counts.items() if key.startswith("step@") and n < steps)
 
 
 def expected_tokens(
@@ -1044,73 +1343,447 @@ def first_difference(reference: Sequence[Any], port: Sequence[Any]) -> int | Non
     return common.first_differing_index(list(reference), list(port))
 
 
+def _ints(value: object) -> TypeGuard[list[int]]:
+    return isinstance(value, list) and all(isinstance(v, int) for v in value)
+
+
+def _estimates_well_formed(entries: object, number: int) -> bool:
+    return (
+        isinstance(entries, list)
+        and len(entries) == number
+        and number > 0
+        and all(
+            isinstance(e, Mapping)
+            and well_formed(e.get("logits"))
+            and well_formed(e.get("estimate"))
+            for e in entries
+        )
+    )
+
+
+def _tables_well_formed(entries: object) -> bool:
+    return (
+        isinstance(entries, list)
+        and len(entries) > 0
+        and all(
+            isinstance(e, Mapping)
+            and isinstance(e.get("probabilities_dtype"), str)
+            and well_formed(e.get("table"))
+            for e in entries
+        )
+    )
+
+
+def _run_well_formed(
+    run: object, presented: bool, case: GenerationCase, tiny: bool
+) -> bool:
+    """A side's record of a run: its prompt of the registered length, its
+    settings (the reference's), its output, every call well-formed, the
+    number of estimates its calls require, and at least one table."""
+    if not isinstance(run, Mapping):
+        return False
+    length = registered_length(PROMPT_NAMES[case.prompt], tiny)
+    if not (_ints(run.get("prompt_ids")) and len(run["prompt_ids"]) == length):
+        return False
+    settings = expected_settings(case, tiny)
+    if presented:
+        if not (
+            _ints(run.get("tokens"))
+            and isinstance(run.get("length"), int)
+            and isinstance(run.get("nfe"), int)
+            and run.get("seed") == settings["seed"]
+        ):
+            return False
+    else:
+        result = run.get("result")
+        if not (
+            isinstance(result, Mapping)
+            and _ints(result.get("ids"))
+            and result["ids"]
+            and _ints(result.get("reply_ids"))
+            and isinstance(run.get("end_id"), int)
+        ):
+            return False
+        found = result.get("settings")
+        if not isinstance(found, Mapping) or any(
+            found.get(k) != v for k, v in settings.items()
+        ):
+            return False
+    calls = run.get("calls")
+    if not (isinstance(calls, list) and calls):
+        return False
+    vocab = vocabulary(tiny)
+    if not all(call_well_formed(c, None, presented, vocab, None) for c in calls):
+        return False
+    return _estimates_well_formed(
+        run.get("estimates"), expected_estimates(calls, settings["steps"])
+    ) and _tables_well_formed(run.get("tables"))
+
+
 def compare_generation(
-    reference: Mapping[str, Any], port: Mapping[str, Any], pad_id: int
+    reference: object, port: object, case: GenerationCase, tiny: bool
 ) -> dict[str, Any]:
-    """The checks of one generation run: the tokens and lengths (mapped from
-    the routine's output, :func:`expected_tokens`), the calls by kind and
-    block, the number of calls (the port's ``nfe`` and the calls it made),
-    every paired call's kind, positions, inputs and logits, the estimates
-    and the tables."""
+    """The item of one generation run: each side well-formed, then the
+    tokens and length (mapped from the routine's output), the calls by kind
+    and block, the number of calls, every call, every estimate and every
+    table."""
+    checks = {
+        "reference_well_formed": _run_well_formed(reference, False, case, tiny),
+        "port_well_formed": _run_well_formed(port, True, case, tiny),
+    }
+    name = f"generation/{case.name}"
+    if not all(checks.values()):
+        return item(name, checks)
+    assert isinstance(reference, Mapping) and isinstance(port, Mapping)
     prompt = reference["prompt_ids"]
     result = reference["result"]
+    steps = int(result["settings"]["steps"])
     width = len(prompt) + budget(len(prompt), int(result["settings"]["max_new_tokens"]))
+    end_id = int(reference["end_id"])
     tokens, length = expected_tokens(
-        prompt,
-        result["ids"],
-        result["reply_ids"],
-        int(reference["end_id"]),
-        pad_id,
-        width,
+        prompt, result["ids"], result["reply_ids"], end_id, PADDING, width
     )
     ref_calls, port_calls = reference["calls"], port["calls"]
     paired = [
-        compare_call(a, b) for a, b in itertools.zip_longest(ref_calls, port_calls)
+        compare_call(a, b, None, vocabulary(tiny), None)
+        for a, b in itertools.zip_longest(ref_calls, port_calls)
     ]
     differing = next(
-        (index for index, checks in enumerate(paired) if not all(checks.values())), None
+        (index for index, found in enumerate(paired) if not all(found.values())), None
     )
-    checks = {
-        "width_equal": len(port["tokens"]) == width,
-        "tokens_equal": list(port["tokens"]) == tokens,
-        "length_equal": port["length"] == length,
-        "call_counts_equal": call_counts(ref_calls) == call_counts(port_calls),
-        "nfe_is_every_call": port["nfe"] == len(port_calls),
-        "calls_equal": differing is None,
-        "estimates_equal": list(reference["estimates"]) == list(port["estimates"]),
-        "tables_equal": list(reference["tables"]) == list(port["tables"]),
-    }
-    return {
-        "checks": checks,
-        "first_differing_call": differing,
-        "first_differing_token": first_difference(tokens, port["tokens"]),
-        "calls": {"reference": len(ref_calls), "port": len(port_calls)},
-        "call_counts": {
-            "reference": call_counts(ref_calls),
-            "port": call_counts(port_calls),
+    checks.update(
+        {
+            "prompt_equal": port["prompt_ids"] == prompt,
+            "width_equal": len(port["tokens"]) == width,
+            "tokens_equal": port["tokens"] == tokens,
+            "length_equal": port["length"] == length,
+            "call_counts_equal": call_counts(ref_calls) == call_counts(port_calls),
+            "nfe_is_every_call": port["nfe"] == len(port_calls) == len(ref_calls),
+            "calls_equal": differing is None,
+            "estimates_equal": reference["estimates"] == port["estimates"],
+            "tables_equal": reference["tables"] == port["tables"],
+        }
+    )
+    return item(
+        name,
+        checks,
+        first_differing_call=differing,
+        first_differing_token=first_difference(tokens, port["tokens"]),
+        calls={"reference": len(ref_calls), "port": len(port_calls)},
+        ended_by="end token" if end_id in result["ids"] else "budget",
+        early_stopped_blocks=early_stopped_blocks(ref_calls, steps),
+    )
+
+
+def _section(record: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    found = record.get(name)
+    return found if isinstance(found, Mapping) else {}
+
+
+def judge_network(
+    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+) -> list[dict[str, Any]]:
+    """One item per registered call of every registered network case and
+    one per case (its number of calls), from the registry: a call or case
+    missing on either side fails."""
+    items = []
+    vocab, depth = vocabulary(tiny), layers(tiny)
+    for case in network_cases(tiny):
+        expected = expected_calls(case, tiny)
+        sides = []
+        for record in (reference, port):
+            found = _section(record, "network").get(case.name)
+            calls = found.get("calls") if isinstance(found, Mapping) else None
+            sides.append(calls if isinstance(calls, list) else None)
+        ref_calls, port_calls = sides
+        items.append(
+            item(
+                f"network/{case.name}/calls",
+                {
+                    "reference_count": ref_calls is not None
+                    and len(ref_calls) == len(expected),
+                    "port_count": port_calls is not None
+                    and len(port_calls) == len(expected),
+                },
+                registered=len(expected),
+                reference=None if ref_calls is None else len(ref_calls),
+                port=None if port_calls is None else len(port_calls),
+            )
+        )
+        for index, call in enumerate(expected):
+            a = (
+                ref_calls[index]
+                if ref_calls is not None and index < len(ref_calls)
+                else None
+            )
+            b = (
+                port_calls[index]
+                if port_calls is not None and index < len(port_calls)
+                else None
+            )
+            items.append(
+                item(
+                    f"network/{case.name}/{index:03d}/{call.label}",
+                    compare_call(a, b, call, vocab, depth),
+                )
+            )
+        ref_found = _section(reference, "network").get(case.name)
+        port_found = _section(port, "network").get(case.name)
+        items.append(_kernels(case.name, ref_calls or [], port_calls or []))
+        items.append(
+            observation(
+                f"network/{case.name}/dtypes",
+                reference=ref_found.get("census")
+                if isinstance(ref_found, Mapping)
+                else None,
+                port=port_found.get("census")
+                if isinstance(port_found, Mapping)
+                else None,
+            )
+        )
+    return items
+
+
+def _kernels(name: str, reference: list[Any], port: list[Any]) -> dict[str, Any]:
+    def backends(calls: list[Any]) -> list[list[Any]]:
+        return [
+            [
+                entry.get("backend")
+                for entry in call.get("attention", [])
+                if isinstance(entry, Mapping)
+            ]
+            for call in calls
+            if isinstance(call, Mapping)
+        ]
+
+    a, b = backends(reference), backends(port)
+    return observation(
+        f"network/{name}/kernels",
+        backends_equal=a == b,
+        reference=sorted({str(x) for row in a for x in row}),
+        port=sorted({str(x) for row in b for x in row}),
+    )
+
+
+def judge_generation(
+    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+) -> list[dict[str, Any]]:
+    """One item per registered generation run, from the registry."""
+    return [
+        compare_generation(
+            _section(reference, "generation").get(case.name),
+            _section(port, "generation").get(case.name),
+            case,
+            tiny,
+        )
+        for case in generation_cases(tiny)
+    ]
+
+
+def _autocast_states(record: Mapping[str, Any]) -> list[Any] | None:
+    """Every autocast state observed inside the calls of a side's record
+    (the network cases and the generation runs); None if a call has none."""
+    states = []
+    for section in ("network", "generation"):
+        for entry in _section(record, section).values():
+            calls = entry.get("calls") if isinstance(entry, Mapping) else None
+            for call in calls if isinstance(calls, list) else []:
+                state = call.get("autocast") if isinstance(call, Mapping) else None
+                if not (isinstance(state, Mapping) and _autocast_well_formed(state)):
+                    return None
+                states.append(dict(state))
+    return states
+
+
+def judge_checks(
+    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+) -> list[dict[str, Any]]:
+    """The registered checks (``check_names_of``), each from both records;
+    material missing or malformed on either side fails its check."""
+    items: dict[str, dict[str, Any]] = {}
+    ref_prompts, port_prompts = (
+        _section(reference, "prompts"),
+        _section(port, "prompts"),
+    )
+    for prompt in PROMPTS:
+        length = registered_length(prompt, tiny)
+        a, b = ref_prompts.get(prompt.name), port_prompts.get(prompt.name)
+        a_ids = a.get("ids") if isinstance(a, Mapping) else None
+        b_ids = b.get("ids") if isinstance(b, Mapping) else None
+        items[f"checks/prompt/{prompt.name}"] = item(
+            f"checks/prompt/{prompt.name}",
+            {
+                "reference_registered_length": _ints(a_ids) and len(a_ids) == length,
+                "port_registered_length": _ints(b_ids) and len(b_ids) == length,
+                "ids_equal": _ints(a_ids) and a_ids == b_ids,
+            },
+            registered_length=length,
+            first_differing_index=first_difference(a_ids, b_ids)
+            if _ints(a_ids) and _ints(b_ids)
+            else None,
+        )
+    ref_answers, port_answers = (
+        _section(reference, "answers"),
+        _section(port, "answers"),
+    )
+    for name in answers(tiny):
+        a, b = ref_answers.get(name), port_answers.get(name)
+        items[f"checks/answer/{name}"] = item(
+            f"checks/answer/{name}",
+            {
+                "reference_block": _ints(a) and len(a) == BLOCK,
+                "port_block": _ints(b) and len(b) == BLOCK,
+                "ids_equal": _ints(a) and a == b,
+            },
+        )
+    end = TINY_END if tiny else END_OF_TURN
+    items["checks/end_token"] = item(
+        "checks/end_token",
+        {
+            "reference": reference.get("end_id") == end,
+            "port": port.get("end_id") == end,
         },
-        "ended_by": "end token"
-        if int(reference["end_id"]) in result["ids"]
-        else "budget",
-        "early_stopped_blocks": early_stopped_blocks(
-            ref_calls, int(result["settings"]["steps"])
-        ),
-    }
-
-
-def early_stopped_blocks(calls: Iterable[Mapping[str, Any]], steps: int) -> int:
-    """The number of blocks that made fewer step calls than ``steps`` (the
-    early stop ended them)."""
-    counts = call_counts(calls)
-    return sum(
-        1
-        for key, number in counts.items()
-        if key.startswith("step@") and number < steps
     )
+    ref_weights, port_weights = (
+        _section(reference, "weights"),
+        _section(port, "weights"),
+    )
+    pinned = None if tiny else WEIGHT_SHA256
+    items["checks/weights_file"] = item(
+        "checks/weights_file",
+        {
+            "reference_hashed": ref_weights.get("hashed") is True,
+            "port_hashed": port_weights.get("hashed") is True,
+            "equal": isinstance(ref_weights.get("sha256"), str)
+            and ref_weights.get("sha256") == port_weights.get("sha256"),
+            "pinned": pinned is None or ref_weights.get("sha256") == pinned,
+        },
+        reference=ref_weights.get("sha256"),
+        port=port_weights.get("sha256"),
+    )
+    files = {
+        "reference_publisher_files": reference.get("publisher_files") == PUBLISHER_FILES
+    }
+    if not tiny:
+        files["port_files"] = port.get("files") == {
+            n: PUBLISHER_FILES[n] for n in PORT_FILES
+        }
+    items["checks/files"] = item("checks/files", files)
+    ref_tensors, port_tensors = (
+        _section(reference, "tensors"),
+        _section(port, "tensors"),
+    )
+    differing = sorted(n for n, h in port_tensors.items() if ref_tensors.get(n) != h)
+    items["checks/tensors"] = item(
+        "checks/tensors",
+        {
+            "port_count": len(port_tensors) == tensor_count(tiny),
+            "reference_holds_each": all(n in ref_tensors for n in port_tensors),
+            "well_formed": all(
+                isinstance(h, str) and len(h) == 64
+                for h in [*port_tensors.values(), *ref_tensors.values()]
+            ),
+            "every_tensor_equal": bool(port_tensors) and not differing,
+        },
+        tensors=len(port_tensors),
+        differing=differing[:10],
+    )
+    a, b = reference.get("generator"), port.get("generator")
+    items["checks/generator"] = item(
+        "checks/generator",
+        {
+            "reference_well_formed": isinstance(a, Mapping)
+            and well_formed(a.get("draw")),
+            "port_well_formed": isinstance(b, Mapping) and well_formed(b.get("draw")),
+            "first_draw_equal": a == b,
+        },
+    )
+    ref_states, port_states = _autocast_states(reference), _autocast_states(port)
+    wanted = {"enabled": True, "dtype": "bfloat16"}
+    items["checks/autocast"] = item(
+        "checks/autocast",
+        {
+            "reference_observed": bool(ref_states),
+            "port_observed": bool(port_states),
+            "reference_bf16_in_every_call": bool(ref_states)
+            and all(s == wanted for s in ref_states),
+            "port_bf16_in_every_call": bool(port_states)
+            and all(s == wanted for s in port_states),
+        },
+        reference_calls=None if ref_states is None else len(ref_states),
+        port_calls=None if port_states is None else len(port_states),
+    )
+    config = _section(reference, "generation_config")
+    defaults = _section(port, "sampler_defaults")
+    fields = ("steps", "stable_stop", "temperature", "top_p", "max_new_tokens")
+    checks = {f: f in config and config.get(f) == defaults.get(f) for f in fields}
+    checks["seed"] = config.get("seed") == SEED
+    if not tiny:
+        checks["eos_token_id"] = defaults.get("eos_token_id") == END_OF_TURN
+        checks["pad_token_id"] = defaults.get("pad_token_id") == PADDING
+    items["checks/sampler_defaults"] = item("checks/sampler_defaults", checks)
+    registered = {
+        "network": network_cases(tiny)[0].name,
+        "generation": generation_cases(tiny)[0].name,
+    }
+    for side, record in (("reference", reference), ("port", port)):
+        probes = _section(record, "determinism")
+        for kind, case in registered.items():
+            probe = probes.get(kind)
+            items[f"checks/determinism/{side}/{kind}"] = item(
+                f"checks/determinism/{side}/{kind}",
+                {
+                    "registered_case": isinstance(probe, Mapping)
+                    and probe.get("case") == case,
+                    "repeated_equal": isinstance(probe, Mapping)
+                    and probe.get("equal") is True,
+                },
+            )
+    if not tiny:
+        ref_code, port_code = _section(reference, "code"), _section(port, "code")
+        items["checks/clean_code"] = item(
+            "checks/clean_code",
+            {
+                "reference_clean": ref_code.get("clean") is True
+                and ref_code.get("allow_dirty") is False,
+                "port_clean": port_code.get("clean") is True
+                and port_code.get("allow_dirty") is False,
+                "same_commit": isinstance(ref_code.get("commit"), str)
+                and ref_code.get("commit") == port_code.get("commit"),
+            },
+        )
+    return [items[name] for name in check_names_of(tiny)]
 
 
 def summary_of(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return common.summary_of(items)
+
+
+def judge(
+    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+) -> dict[str, Any]:
+    """Every registered item from the two records, and the summary. The
+    overall verdict is ``pass`` only if every judged item passes and their
+    number is the registered total."""
+    checks = judge_checks(reference, port, tiny)
+    network = judge_network(reference, port, tiny)
+    generation = judge_generation(reference, port, tiny)
+    overall = summary_of(checks + network + generation)
+    total = registered_total(tiny)
+    overall["registered"] = total
+    if overall["judged"] != total:
+        overall["verdict"] = "fail"
+    return {
+        "checks": checks,
+        "network": network,
+        "generation": generation,
+        "summary": {
+            "checks": summary_of(checks),
+            "network": summary_of(network),
+            "generation": summary_of(generation),
+            "overall": overall,
+        },
+    }
 
 
 _ITEM = {"item": str, "checks": dict, "role": str, "reasons": list}

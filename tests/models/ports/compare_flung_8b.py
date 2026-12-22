@@ -1,6 +1,6 @@
 """Compare DLMKit's FLUNG 8B port with the publisher's code on the published
 weights, from the record of ``generate_flung_8b_references.py``. The cases,
-the judgement and the guards are in ``flung_validation.py``.
+the registry, the judgement and the guards are in ``flung_validation.py``.
 
 Not run by the test suite (its tests run the ``compare`` command in the tiny
 mode). It runs in this repository's environment, from the repository root,
@@ -11,47 +11,37 @@ once)::
         tests/models/ports/compare_flung_8b.py compare \\
         --reference outputs/flung-8b/reference --output outputs/flung-8b/comparison
 
-``compare`` loads the port with ``DiffusionLanguageModel.from_pretrained``
-at the pinned revision from the local Hub cache in bfloat16 on the one
-visible GPU (``device_map``), the tokenizer the way DLMKit documents it
+``compare`` hashes the whole ``model.safetensors`` of the pinned revision in
+the local Hub cache, and the configuration and tokenizer files it reads, and
+refuses any that is not the pinned file; then it loads the port with
+``DiffusionLanguageModel.from_pretrained`` in bfloat16 on the one visible GPU
+(``device_map``), the tokenizer the way DLMKit documents it
 (``Qwen2Tokenizer``, the format's ``tokenizer_class``, and
-``apply_chat_template``), and makes the calls of the reference's cases with
-the port's sampler (``FLUNGBlockSampler``; the network cases through its
-run's own write and call, under its autocast), recording each
-``model.predict`` call. It refuses to run without ``HF_HUB_OFFLINE=1``, with
-a Hub token in the environment, with a ``model.safetensors`` other than the
-pinned one, with more than one visible GPU, on a reference of another schema
-or mode, in an environment other than the reference's (library versions,
-the GPU's model, CUDA, cuDNN, the CPU capability) or with other torch
-settings, on code that differs from the reference's commit under the code
-paths (``--allow-dirty`` runs anyway and records it), or into an output
-directory that is not new or empty, or that git tracks.
+``apply_chat_template``), and makes the registered cases with the port's
+sampler (``FLUNGBlockSampler``; the network cases through its run's own
+write and call, under its autocast), recording each ``model.predict`` call
+with the autocast in effect inside it. It refuses to run without
+``HF_HUB_OFFLINE=1``, with ``HF_TOKEN`` or ``HUGGING_FACE_HUB_TOKEN`` set
+(the commands read the local Hub cache only; this is not an isolation from
+the network), with torch's default dtype other than float32, with more than
+one visible GPU, on a reference of another schema or mode, in an environment
+other than the reference's (library versions, the GPU's model, CUDA, cuDNN,
+the CPU capability) or with other torch settings, on code that differs from
+the reference's commit (unless ``--allow-dirty``, which is recorded and
+fails the registered verdict), or into an output directory that is not new
+or empty, or that git tracks. An out-of-memory error stops it with no
+record written.
 
-It writes ``port.json`` (what the port computed, in the reference's form) and
-``comparison.json`` (every judged item and observation, and the summary).
-The judgement (no tolerance; ``flung_validation.py``):
+It writes ``port.json`` (what the port computed, in the reference's form)
+and ``comparison.json`` (every registered item, the observations and the
+summary). The items come from the registry, not from the records: anything
+missing, empty or malformed on either side fails its item, and the overall
+verdict is ``pass`` only if every judged item passes and their number is the
+registered total.
 
-- ``checks``: the prompts' ids, the written block's ids and the end token's
-  id (the port's tokenizer against the publisher's); the SHA-256 of every
-  loaded tensor, by published name; the generator's first draw on the
-  device; the autocast in effect; the port's default sampler against the
-  checkpoint's generation settings; the determinism of each side (a case and
-  a run made twice);
-- ``network``: every call of every network case, its kind, positions,
-  inputs, logits, the keys and values of every layer, the attention's
-  layouts and the estimate made from its logits; and the number of calls;
-- ``generation``: every run's tokens, length, calls by kind and block,
-  number of calls, and every call's inputs and logits, every estimate and
-  every table.
-
-A missing call, case or run on either side fails; nothing is skipped. The
-observations are the kernels torch's dispatch chooses for the attention, the
-output dtypes inside the calls, how each run ended and how many blocks the
-early stop ended, and the peak memory.
-
-``smoke`` runs both commands in the tiny mode, each in its own process:
-the reference with the throwaway environment's Python (``--python``) on the
-publisher's files (``--publisher``), then ``compare``; it needs the
+``smoke`` runs both commands in the tiny mode, each in its own process: the
+reference with the throwaway environment's Python (``--python``) on the
+publisher's files (``--publisher``), then ``compare``. It needs the
 publisher's files and that environment, which the test suite does not have,
 so the suite runs ``compare --tiny`` on a committed tiny reference record
 (``references/flung-8b-validation.tiny.json``).
@@ -59,7 +49,6 @@ so the suite runs ``compare --tiny`` on a committed tiny reference record
 
 import argparse
 import contextlib
-import itertools
 import json
 import os
 import re
@@ -97,39 +86,43 @@ TINY_REFERENCE = Path(__file__).parent / "references" / "flung-8b-validation.tin
 # --- loading ----------------------------------------------------------------------
 
 
-def cached_weights() -> Path:
-    """The pinned ``model.safetensors`` in the local Hub cache.
+def cached(name: str) -> Path:
+    """A file of the pinned revision in the local Hub cache.
 
     Raises:
         SystemExit: If it is not there.
     """
     from huggingface_hub import try_to_load_from_cache
 
-    found = try_to_load_from_cache(v.REPOSITORY, v.WEIGHT_FILE, revision=v.REVISION)
+    found = try_to_load_from_cache(v.REPOSITORY, name, revision=v.REVISION)
     if not isinstance(found, str):
-        raise SystemExit(
-            f"{v.WEIGHT_FILE} of the pinned revision is not in the Hub cache"
-        )
+        raise SystemExit(f"{name} of the pinned revision is not in the Hub cache")
     return Path(found)
 
 
 def load_port(
     tiny: bool, device: torch.device, directory: Path
-) -> tuple[DiffusionLanguageModel, Path, dict[str, Any]]:
-    """The port, the weights file it read and what the file is."""
+) -> tuple[DiffusionLanguageModel, Path, dict[str, Any], dict[str, str] | None]:
+    """The port, the weights file it read, what that file is (hashed before
+    loading) and, on the published weights, the configuration and tokenizer
+    files it reads (hashed and checked against the pins)."""
     if tiny:
-        digest = v.write_tiny_checkpoint(directory)
-        model = DiffusionLanguageModel.from_pretrained(directory, dtype=DTYPE)
-        model = model.to(device)
+        v.write_tiny_checkpoint(directory)
         path = directory / v.WEIGHT_FILE
         weights: dict[str, Any] = {
             "file": v.WEIGHT_FILE,
-            "sha256": digest,
+            "sha256": v.file_sha256(path),
+            "size": path.stat().st_size,
+            "hashed": True,
             "tiny": True,
         }
+        model = DiffusionLanguageModel.from_pretrained(directory, dtype=DTYPE)
+        model = model.to(device)
+        files = None
     else:
-        path = cached_weights()
+        path = cached(v.WEIGHT_FILE)
         weights = v.check_weight_file(path)
+        files = v.check_files({name: cached(name) for name in v.PORT_FILES})
         model = DiffusionLanguageModel.from_pretrained(
             v.REPOSITORY, revision=v.REVISION, dtype=DTYPE, device_map={"": str(device)}
         )
@@ -142,7 +135,7 @@ def load_port(
             )
     model.eval()
     v.check_placed(v.placement(model, device))
-    return model, path, weights
+    return model, path, weights, files
 
 
 def port_name(published: str) -> str | None:
@@ -200,9 +193,9 @@ def probes(
 ) -> Generator[dict[str, list[dict[str, Any]]]]:
     """Record every ``model.predict`` call in the reference's form (the
     positions it computes, its inputs there as the port presents them, its
-    logits, with ``with_cache`` the keys and values each layer computed and
-    the attention's layouts), every estimate and every table the sampler
-    makes."""
+    logits, the autocast in effect inside the call, and with ``with_cache``
+    the keys and values each layer computed and the attention's layouts),
+    every estimate and every table the sampler makes."""
     record: dict[str, list[dict[str, Any]]] = {
         "calls": [],
         "estimates": [],
@@ -217,6 +210,7 @@ def probes(
         start = cache.get_seq_length()
         computed: list[dict[str, Any]] = []
         update = cache.update
+        autocast = v.autocast_state(state.x.device.type)
 
         def recorded_update(
             keys: Tensor, values: Tensor, *args: Any, **kwargs: Any
@@ -243,6 +237,7 @@ def probes(
                 "self_condition": v.describe_presented(state.self_condition[:, start:]),
             },
             "logits": v.describe(prediction.logits),
+            "autocast": autocast,
         }
         if with_cache:
             call["cache"] = computed
@@ -262,6 +257,8 @@ def probes(
     normalized = flung_block._normalized_table
 
     def recorded_table(*args: Any, **kwargs: Any) -> Tensor:
+        # The sampler's run makes the table once and keeps it, so each
+        # table is hashed once.
         out = normalized(*args, **kwargs)
         record["tables"].append(
             {"probabilities_dtype": v.dtype_name(out.dtype), "table": v.describe(out)}
@@ -291,7 +288,8 @@ def network_case(
     device: torch.device,
 ) -> dict[str, Any]:
     """The calls of one network case, made by the port's sampler's run (its
-    write of clean tokens and its call of a step) under its autocast."""
+    write of clean tokens and its call of a step) under its autocast, on the
+    case's seeded inputs."""
     representation: Any = model.representation
     width = representation.embedding_dim
     scale = representation._row_scale()
@@ -357,18 +355,35 @@ def sampler_for(
     )
 
 
+def sampler_defaults(model: DiffusionLanguageModel) -> dict[str, Any]:
+    """The settings of the port's default sampler."""
+    default = default_sampler(model)
+    fields = (
+        "steps",
+        "stable_stop",
+        "temperature",
+        "top_p",
+        "max_new_tokens",
+        "eos_token_id",
+        "pad_token_id",
+    )
+    return {field: getattr(default, field, None) for field in fields}
+
+
 def generation_run(
     model: DiffusionLanguageModel,
-    reference: Mapping[str, Any],
+    case: v.GenerationCase,
     ids: list[int],
     end_id: int,
     device: torch.device,
+    tiny: bool,
 ) -> dict[str, Any]:
-    """One run of the port's sampler with the reference run's settings and
-    seed, on the port's prompt ids."""
-    sampler = sampler_for(model, reference["overrides"], end_id)
-    seed = int(reference["result"]["settings"]["seed"])
-    generator = torch.Generator(device=device).manual_seed(seed)
+    """One registered run of the port's sampler (the run's settings and
+    seed from the registry) on the port's prompt ids."""
+    settings = v.expected_settings(case, tiny)
+    overrides = {k: settings[k] for k in ("steps", "stable_stop", "max_new_tokens")}
+    sampler = sampler_for(model, overrides, end_id)
+    generator = torch.Generator(device=device).manual_seed(settings["seed"])
     prompt = torch.tensor(ids, dtype=torch.long, device=device)[None]
     width = len(ids) + v.budget(len(ids), sampler.max_new_tokens)
     with torch.no_grad(), probes(model, [], with_cache=False) as record:
@@ -379,206 +394,12 @@ def generation_run(
         raise SystemExit("the sampler returned no lengths")
     return {
         "prompt_ids": ids,
-        "seed": seed,
+        "seed": settings["seed"],
         "tokens": output.tokens[0].tolist(),
         "length": int(output.lengths[0]),
         "nfe": int(output.nfe) if output.nfe is not None else None,
         **record,
     }
-
-
-# --- judging ------------------------------------------------------------------------
-
-
-def observation(name: str, **details: Any) -> dict[str, Any]:
-    return {
-        "item": name,
-        "checks": {},
-        "role": "observation",
-        "verdict": None,
-        "reasons": [],
-        **details,
-    }
-
-
-def defaults_match(
-    model: DiffusionLanguageModel, reference: Mapping[str, Any], tiny: bool
-) -> dict[str, bool]:
-    """The port's default sampler against the publisher's generation
-    settings (and its end and padding tokens against the publisher's, on the
-    published weights)."""
-    default = default_sampler(model)
-    config = reference["generation_config"]
-    checks = {
-        field: getattr(default, field, None) == config[field]
-        for field in ("steps", "stable_stop", "temperature", "top_p", "max_new_tokens")
-    }
-    checks["seed"] = config["seed"] == v.SEED
-    if not tiny:
-        checks["eos_token_id"] = (
-            getattr(default, "eos_token_id", None) == reference["end_id"]
-        )
-        checks["pad_token_id"] = getattr(default, "pad_token_id", None) == v.PADDING
-    return checks
-
-
-def judge_checks(
-    port: Mapping[str, Any],
-    reference: Mapping[str, Any],
-    model: DiffusionLanguageModel,
-    tiny: bool,
-) -> list[dict[str, Any]]:
-    items = []
-    for name, prompt in reference["prompts"].items():
-        found = port["prompts"].get(name)
-        items.append(
-            v.item(
-                f"checks/prompt/{name}",
-                {"ids_equal": found is not None and found["ids"] == prompt["ids"]},
-                length=prompt["length"],
-                first_differing_index=None
-                if found is None
-                else v.first_difference(prompt["ids"], found["ids"]),
-            )
-        )
-    for name, ids in reference["answers"].items():
-        items.append(
-            v.item(
-                f"checks/answer/{name}", {"ids_equal": port["answers"].get(name) == ids}
-            )
-        )
-    items.append(
-        v.item("checks/end_token", {"id_equal": port["end_id"] == reference["end_id"]})
-    )
-    names = sorted(port["tensors"])
-    held = reference["tensors"]
-    differing = [name for name in names if held.get(name) != port["tensors"][name]]
-    items.append(
-        v.item(
-            "checks/weights",
-            {"every_tensor_present": bool(names), "every_tensor_equal": not differing},
-            tensors=len(names),
-            differing=differing[:10],
-        )
-    )
-    items.append(
-        v.item(
-            "checks/generator",
-            {"first_draw_equal": port["generator"] == reference["generator"]},
-        )
-    )
-    autocast = port["autocast"]
-    items.append(
-        v.item(
-            "checks/autocast",
-            {
-                "equal": autocast == reference["autocast"],
-                "enabled": bool(autocast["enabled"]),
-                "bfloat16": autocast["dtype"] == "bfloat16",
-            },
-            port=autocast,
-            reference=reference["autocast"],
-        )
-    )
-    items.append(
-        v.item("checks/sampler_defaults", defaults_match(model, reference, tiny))
-    )
-    for side, record in (("reference", reference), ("port", port)):
-        for kind in ("network", "generation"):
-            probe = record["determinism"].get(kind)
-            items.append(
-                v.item(
-                    f"checks/determinism/{side}/{kind}",
-                    {"repeated_equal": bool(probe and probe["equal"])},
-                    case=None if probe is None else probe["case"],
-                )
-            )
-    return items
-
-
-def judge_network(
-    port: Mapping[str, Any], reference: Mapping[str, Any]
-) -> list[dict[str, Any]]:
-    items = []
-    for name, case in reference["network"].items():
-        found = port["network"].get(name)
-        ref_calls = case["calls"]
-        port_calls = [] if found is None else found["calls"]
-        items.append(
-            v.item(
-                f"network/{name}/calls",
-                {
-                    "case_present": found is not None,
-                    "count_equal": len(ref_calls) == len(port_calls),
-                },
-                reference=len(ref_calls),
-                port=len(port_calls),
-            )
-        )
-        for index, (a, b) in enumerate(itertools.zip_longest(ref_calls, port_calls)):
-            shown_call = a if a is not None else b
-            label = f"{shown_call['kind']}@{shown_call['positions'][0]}"
-            items.append(
-                v.item(f"network/{name}/{index:03d}/{label}", v.compare_call(a, b))
-            )
-        items.append(
-            observation(
-                f"network/{name}/kernels",
-                reference=[
-                    [entry.get("backend") for entry in call.get("attention", [])]
-                    for call in ref_calls[:1]
-                ],
-                port=[
-                    [entry.get("backend") for entry in call.get("attention", [])]
-                    for call in port_calls[:1]
-                ],
-                reference_all=sorted(
-                    {
-                        str(e.get("backend"))
-                        for c in ref_calls
-                        for e in c.get("attention", [])
-                    }
-                ),
-                port_all=sorted(
-                    {
-                        str(e.get("backend"))
-                        for c in port_calls
-                        for e in c.get("attention", [])
-                    }
-                ),
-            )
-        )
-        items.append(
-            observation(
-                f"network/{name}/dtypes",
-                reference=case["census"],
-                port=None if found is None else found["census"],
-            )
-        )
-    for name in sorted(set(port["network"]) - set(reference["network"])):
-        items.append(v.item(f"network/{name}/calls", {"case_present": False}))
-    return items
-
-
-def judge_generation(
-    port: Mapping[str, Any], reference: Mapping[str, Any]
-) -> list[dict[str, Any]]:
-    items = []
-    for name, run in reference["generation"].items():
-        found = port["generation"].get(name)
-        if found is None:
-            items.append(v.item(f"generation/{name}", {"run_present": False}))
-            continue
-        judged = v.compare_generation(run, found, v.PADDING)
-        checks = {
-            "run_present": True,
-            "prompt_equal": found["prompt_ids"] == run["prompt_ids"],
-            **judged.pop("checks"),
-        }
-        items.append(v.item(f"generation/{name}", checks, **judged))
-    for name in sorted(set(port["generation"]) - set(reference["generation"])):
-        items.append(v.item(f"generation/{name}", {"run_present": False}))
-    return items
 
 
 # --- commands -----------------------------------------------------------------------
@@ -608,9 +429,101 @@ def check_against_reference(
     v.check_torch_settings(v.torch_settings(), record["torch_settings"])
 
 
+def run_port(tiny: bool, code: dict[str, Any], device: torch.device) -> dict[str, Any]:
+    """Everything the port's side records."""
+    peak = v.PeakMemory([device])
+    segments: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory() as temporary:
+        with v.loud_out_of_memory("loading"):
+            model, weights_path, weights, files = load_port(
+                tiny, device, Path(temporary)
+            )
+        segments["load"] = peak.segment()
+        if tiny:
+            words: Any = v.TinyTokenizer(v.TINY.vocab)
+            end_id = v.TINY_END
+        else:
+            words = Words()
+            end_id = words.end_id()
+        prompts = {
+            prompt.name: v.prompt_record(v.prompt_ids(words, prompt, tiny))
+            for prompt in v.PROMPTS
+        }
+        answers = {name: v.answer_ids(words, name) for name in v.answers(tiny)}
+        representation: Any = model.representation
+        port: dict[str, Any] = {
+            "schema": v.SCHEMA,
+            "kind": "port",
+            "name": v.NAME,
+            "mode": "tiny" if tiny else "published",
+            "code": code,
+            "weights": weights,
+            "files": files,
+            "environment": v.environment(device),
+            "torch_settings": v.torch_settings(),
+            "dtype": v.dtype_name(DTYPE),
+            "placement": v.placement(model, device),
+            "tensors": tensor_hashes(model, weights_path),
+            "end_id": end_id,
+            "sampler_defaults": sampler_defaults(model),
+            "prompts": prompts,
+            "answers": answers,
+            "generator": v.generator_draw(device, v.SEED, representation.embedding_dim),
+            "network": {},
+            "generation": {},
+            "determinism": {},
+        }
+        for case in v.network_cases(tiny):
+            with v.loud_out_of_memory(f"the network case {case.name}"):
+                found = network_case(
+                    model,
+                    case,
+                    prompts[case.prompt]["ids"],
+                    answers[case.answer],
+                    device,
+                )
+            port["network"][case.name] = found
+            segments[f"network/{case.name}"] = peak.segment()
+            v.print_progress(case.name, len(found["calls"]))
+        first = v.network_cases(tiny)[0]
+        with v.loud_out_of_memory("the determinism probe"):
+            again = network_case(
+                model,
+                first,
+                prompts[first.prompt]["ids"],
+                answers[first.answer],
+                device,
+            )
+        port["determinism"]["network"] = {
+            "case": first.name,
+            "equal": again["calls"] == port["network"][first.name]["calls"],
+        }
+        for case in v.generation_cases(tiny):
+            with v.loud_out_of_memory(f"the generation run {case.name}"):
+                found = generation_run(
+                    model, case, prompts[case.prompt]["ids"], end_id, device, tiny
+                )
+            port["generation"][case.name] = found
+            segments[f"generation/{case.name}"] = peak.segment()
+            v.print_progress(case.name, len(found["calls"]))
+        first_run = v.generation_cases(tiny)[0]
+        with v.loud_out_of_memory("the determinism probe"):
+            repeated = generation_run(
+                model, first_run, prompts[first_run.prompt]["ids"], end_id, device, tiny
+            )
+        port["determinism"]["generation"] = {
+            "case": first_run.name,
+            "equal": repeated == port["generation"][first_run.name],
+        }
+        segments["determinism"] = peak.segment()
+        port["peak_memory"] = {"segments": segments, "overall": peak.overall}
+    return port
+
+
 def compare(args: argparse.Namespace) -> Path:
     v.check_offline()
     v.check_no_token()
+    v.check_default_dtype()
     v.check_names()
     reference_path = (
         args.reference
@@ -620,97 +533,15 @@ def compare(args: argparse.Namespace) -> Path:
     reference = v.load_record(reference_path, "reference")
     code = v.check_clean(args.allow_dirty or args.tiny)
     if not args.tiny:
-        if not reference["code"]["clean"] and not args.allow_dirty:
-            raise SystemExit("the reference was made from a tree that is not clean")
         v.check_same_code(reference["code"]["commit"], args.allow_dirty)
     output = v.check_output(args.output)
     v.set_torch_settings()
     device = v.device_for(args.tiny)
     check_against_reference(reference, args.tiny, device)
-    peak = v.PeakMemory([device])
-    segments: dict[str, Any] = {}
-    with tempfile.TemporaryDirectory() as temporary:
-        model, weights_path, weights = load_port(args.tiny, device, Path(temporary))
-        segments["load"] = peak.segment()
-        if args.tiny:
-            words: Any = v.TinyTokenizer(v.TINY.vocab)
-            end_id = v.TINY_END
-        else:
-            words = Words()
-            end_id = words.end_id()
-        prompts = {
-            prompt.name: v.prompt_record(v.prompt_ids(words, prompt, args.tiny))
-            for prompt in v.PROMPTS
-        }
-        answers = {
-            case.answer: v.answer_ids(words, case.answer)
-            for case in v.network_cases(args.tiny)
-        }
-        representation: Any = model.representation
-        port: dict[str, Any] = {
-            "schema": v.SCHEMA,
-            "kind": "port",
-            "name": v.NAME,
-            "mode": "tiny" if args.tiny else "published",
-            "code": code,
-            "weights": weights,
-            "environment": v.environment(device),
-            "torch_settings": v.torch_settings(),
-            "dtype": v.dtype_name(DTYPE),
-            "placement": v.placement(model, device),
-            "tensors": tensor_hashes(model, weights_path),
-            "end_id": end_id,
-            "prompts": prompts,
-            "answers": answers,
-            "generator": v.generator_draw(device, v.SEED, representation.embedding_dim),
-            "autocast": v.autocast_in_effect(
-                flung_block._autocast(representation, device), device
-            ),
-            "network": {},
-            "generation": {},
-            "determinism": {},
-        }
-        for case in v.network_cases(args.tiny):
-            found = network_case(
-                model, case, prompts[case.prompt]["ids"], answers[case.answer], device
-            )
-            port["network"][case.name] = found
-            segments[f"network/{case.name}"] = peak.segment()
-            v.print_progress(case.name, len(found["calls"]))
-        first = v.network_cases(args.tiny)[0]
-        again = network_case(
-            model, first, prompts[first.prompt]["ids"], answers[first.answer], device
-        )
-        port["determinism"]["network"] = {
-            "case": first.name,
-            "equal": again["calls"] == port["network"][first.name]["calls"],
-        }
-        for case in v.generation_cases(args.tiny):
-            run = reference["generation"].get(case.name)
-            if run is None:
-                continue
-            port["generation"][case.name] = generation_run(
-                model, run, prompts[case.prompt]["ids"], end_id, device
-            )
-            segments[f"generation/{case.name}"] = peak.segment()
-            v.print_progress(case.name, len(port["generation"][case.name]["calls"]))
-        first_run = v.generation_cases(args.tiny)[0]
-        run = reference["generation"].get(first_run.name)
-        if run is not None:
-            repeated = generation_run(
-                model, run, prompts[first_run.prompt]["ids"], end_id, device
-            )
-            port["determinism"]["generation"] = {
-                "case": first_run.name,
-                "equal": repeated == port["generation"][first_run.name],
-            }
-        segments["determinism"] = peak.segment()
-        port["peak_memory"] = {"segments": segments, "overall": peak.overall}
-        checks = judge_checks(port, reference, model, args.tiny)
-    network = judge_network(port, reference)
-    generation = judge_generation(port, reference)
+    port = run_port(args.tiny, code, device)
     port_path = output / "port.json"
     v.write_json(port_path, port)
+    judged = v.judge(reference, port, args.tiny)
     result = {
         "schema": v.SCHEMA,
         "kind": "comparison",
@@ -727,31 +558,30 @@ def compare(args: argparse.Namespace) -> Path:
         "port": {
             "path": shown(port_path),
             "sha256": v.file_sha256(port_path),
-            "weights": weights,
+            "weights": port["weights"],
         },
-        "checks": checks,
-        "network": network,
-        "generation": generation,
+        **judged,
         "observations": {
             "peak_memory": {
-                "reference": reference["peak_memory"],
+                "reference": reference.get("peak_memory"),
                 "port": port["peak_memory"],
             },
-        },
-        "summary": {
-            "checks": v.summary_of(checks),
-            "network": v.summary_of(network),
-            "generation": v.summary_of(generation),
-            "overall": v.summary_of(checks + network + generation),
         },
     }
     v.check_result(result)
     path = output / "comparison.json"
     v.write_json(path, result)
-    for entry in checks + network + generation:
+    for entry in judged["checks"] + judged["network"] + judged["generation"]:
         if entry["verdict"] == "fail":
             v.print_progress("fail", entry["item"], "; ".join(entry["reasons"]))
-    v.print_progress(json.dumps(result["summary"]["overall"]))
+    if args.tiny:
+        v.print_progress("tiny mode: a smoke run, not the registered comparison")
+    elif code["allow_dirty"] or reference["code"].get("allow_dirty") is not False:
+        v.print_progress(
+            "--allow-dirty was given on a side: checks/clean_code fails and the "
+            "overall verdict cannot pass; this is not the registered comparison"
+        )
+    v.print_progress(json.dumps(judged["summary"]["overall"]))
     return path
 
 

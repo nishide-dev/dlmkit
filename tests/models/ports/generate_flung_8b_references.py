@@ -21,12 +21,17 @@ This file holds none of the publisher's code: it loads the publisher's
 classes from ``--publisher`` (transformers' remote-code loading, which copies
 the code files into ``HF_MODULES_CACHE``) and calls them as the publisher's
 own ``generate`` and ``generate_chat`` do. It refuses to run without
-``HF_HUB_OFFLINE=1`` or ``HF_MODULES_CACHE``, with a Hub token in the
-environment, with publisher files other than the pinned ones, with a
-``model.safetensors`` other than the pinned one, with more than one visible
-GPU, on a working tree that differs from its commit under the code paths
-(``--allow-dirty`` runs anyway and records it), or into an output directory
-that is not new or empty, or that git tracks.
+``HF_HUB_OFFLINE=1`` or ``HF_MODULES_CACHE``, with ``HF_TOKEN`` or
+``HUGGING_FACE_HUB_TOKEN`` set (the command reads local files only; this is
+not an isolation from the network), with torch's default dtype other than
+float32, with publisher files other than the pinned ones, with a
+``model.safetensors`` whose bytes (hashed whole before loading) are not the
+pinned file's, with more than one visible GPU, on a working tree that
+differs from its commit under the code paths (``--allow-dirty`` runs anyway,
+records it, and the comparison's verdict then fails), or into an output
+directory that is not new or empty, or that git tracks. An out-of-memory
+error stops it with no record written. Loading reads the weights into host
+memory first (about 17 GiB) and then moves them to the GPU.
 
 What it records (``reference.json`` in ``--output``):
 
@@ -35,20 +40,24 @@ What it records (``reference.json`` in ``--output``):
   chat formatting), and the end token ``<|im_end|>``'s id;
 - the SHA-256 of every tensor of the loaded model, by published name;
 - the first draw of a generator on the device seeded with the routine's seed;
-- whether the publisher's autocast is in effect, and its dtype;
-- for every network case: each call as the routine makes it (the prompt
-  written chunk by chunk by the publisher's ``prefill``, denoising steps
-  called as its ``sample_block`` calls the model, the block written by its
-  ``run_clean``), with its inputs, logits and the keys and values each layer
-  computed (shape, dtype and SHA-256), the layouts of the attention's inputs
+- for every network case: each call in the form the routine makes it (the
+  prompt written chunk by chunk by the publisher's ``prefill``, denoising
+  steps called as its ``sample_block`` calls the model, a block written by
+  its ``run_clean``), on seeded inputs (the states, the estimate fed back
+  and the written block are the case's, not those of a run of the routine),
+  with its inputs, logits, the autocast in effect inside
+  ``forward_decode``, and the keys and values each layer computed (shape,
+  dtype and SHA-256), the layouts of the attention's inputs
   and output, the kernel torch's dispatch chooses for them (an
   observation), and the estimate made from the logits by the publisher's
   ``clean_estimate``; the output dtypes of the normalisations, softmaxes,
   rotations, projections and attentions inside (an observation);
 - for every generation run: the publisher's ``generate_chat`` (``generate``
   with the stand-in tokenizer's ids in the tiny run) with the run's
-  settings, its result, and every network call (inputs and logits), every
-  estimate and every table of normalised embeddings it made, in order;
+  settings, its result, and every network call (inputs, logits and the
+  autocast in effect inside ``forward_decode``; no keys, values or
+  layouts), every estimate and each distinct table of normalised embeddings
+  it made, in order;
 - a determinism probe: the first network case and the first generation run
   made a second time in the same process;
 - the library versions, the GPU's model, CUDA and cuDNN, torch's settings,
@@ -144,6 +153,7 @@ def probes(
         x_t: Any, t: Any, position_ids: Any, caches: Any, **options: Any
     ) -> Any:
         attention.clear()
+        autocast = v.autocast_state(x_t.device.type)
         out = decode(x_t, t, position_ids, caches, **options)
         target = options.get("t_ref")
         hint = options.get("self_cond")
@@ -157,6 +167,7 @@ def probes(
                 "self_condition": v.describe(hint),
             },
             "logits": v.describe(out[0]),
+            "autocast": autocast,
         }
         if with_cache:
             call["cache"] = [
@@ -174,11 +185,17 @@ def probes(
         )
         return out
 
+    # The routine asks for the table at every estimate and the model keeps
+    # it: each distinct table (object and version) is hashed once.
+    seen: list[tuple[Any, int]] = []
+
     def normalized_embed_weight(dtype: torch.dtype) -> Any:
         out = normalized(dtype)
-        entry = {"probabilities_dtype": v.dtype_name(dtype), "table": v.describe(out)}
-        if not record["tables"] or record["tables"][-1] != entry:
-            record["tables"].append(entry)
+        if not any(table is out and version == out._version for table, version in seen):
+            seen.append((out, out._version))
+            record["tables"].append(
+                {"probabilities_dtype": v.dtype_name(dtype), "table": v.describe(out)}
+            )
         return out
 
     with (
@@ -323,6 +340,7 @@ def main() -> None:
     args = parser.parse_args()
     v.check_offline()
     v.check_no_token()
+    v.check_default_dtype()
     if not os.environ.get("HF_MODULES_CACHE"):
         raise SystemExit(
             "set HF_MODULES_CACHE to a new temporary directory: the publisher's "
@@ -340,15 +358,20 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         if args.tiny:
             directory = Path(temporary)
+            v.write_tiny_checkpoint(directory, publisher)
+            path = directory / v.WEIGHT_FILE
             weights: dict[str, Any] = {
                 "file": v.WEIGHT_FILE,
-                "sha256": v.write_tiny_checkpoint(directory, publisher),
+                "sha256": v.file_sha256(path),
+                "size": path.stat().st_size,
+                "hashed": True,
                 "tiny": True,
             }
         else:
             directory = publisher
             weights = v.check_weight_file(publisher / v.WEIGHT_FILE)
-        model = build(directory, device)
+        with v.loud_out_of_memory("loading"):
+            model = build(directory, device)
         segments["load"] = peak.segment()
         tokenizer: Any = None
         if args.tiny:
@@ -362,10 +385,7 @@ def main() -> None:
             prompt.name: v.prompt_record(v.prompt_ids(words, prompt, args.tiny))
             for prompt in v.PROMPTS
         }
-        answers = {
-            case.answer: v.answer_ids(words, case.answer)
-            for case in v.network_cases(args.tiny)
-        }
+        answers = {name: v.answer_ids(words, name) for name in v.answers(args.tiny)}
         record: dict[str, Any] = {
             "schema": v.SCHEMA,
             "kind": "reference",
@@ -386,22 +406,31 @@ def main() -> None:
             "prompts": prompts,
             "answers": answers,
             "generator": v.generator_draw(device, v.SEED, model.embed_rep_dim),
-            "autocast": v.autocast_in_effect(model._autocast(device), device),
             "network": {},
             "generation": {},
             "determinism": {},
         }
         for case in v.network_cases(args.tiny):
-            found = network_case(
-                model, case, prompts[case.prompt]["ids"], answers[case.answer], device
-            )
+            with v.loud_out_of_memory(f"the network case {case.name}"):
+                found = network_case(
+                    model,
+                    case,
+                    prompts[case.prompt]["ids"],
+                    answers[case.answer],
+                    device,
+                )
             record["network"][case.name] = found
             segments[f"network/{case.name}"] = peak.segment()
             v.print_progress(case.name, len(found["calls"]))
         first = v.network_cases(args.tiny)[0]
-        again = network_case(
-            model, first, prompts[first.prompt]["ids"], answers[first.answer], device
-        )
+        with v.loud_out_of_memory("the determinism probe"):
+            again = network_case(
+                model,
+                first,
+                prompts[first.prompt]["ids"],
+                answers[first.answer],
+                device,
+            )
         record["determinism"]["network"] = {
             "case": first.name,
             "equal": again["calls"] == record["network"][first.name]["calls"],
@@ -412,30 +441,32 @@ def main() -> None:
             if args.tiny:
                 overrides["max_new_tokens"] = v.TINY_MAX_NEW_TOKENS
             text = None if args.tiny or prompt.length is not None else prompt.text()
-            record["generation"][case.name] = generation_run(
-                model,
-                case,
-                tokenizer,
-                text,
-                prompts[case.prompt]["ids"],
-                end_id,
-                overrides,
-            )
+            with v.loud_out_of_memory(f"the generation run {case.name}"):
+                record["generation"][case.name] = generation_run(
+                    model,
+                    case,
+                    tokenizer,
+                    text,
+                    prompts[case.prompt]["ids"],
+                    end_id,
+                    overrides,
+                )
             segments[f"generation/{case.name}"] = peak.segment()
         first_run = v.generation_cases(args.tiny)[0]
         prompt = v.PROMPT_NAMES[first_run.prompt]
         overrides = first_run.setting.overrides()
         if args.tiny:
             overrides["max_new_tokens"] = v.TINY_MAX_NEW_TOKENS
-        repeated = generation_run(
-            model,
-            first_run,
-            tokenizer,
-            None if args.tiny else prompt.text(),
-            prompts[first_run.prompt]["ids"],
-            end_id,
-            overrides,
-        )
+        with v.loud_out_of_memory("the determinism probe"):
+            repeated = generation_run(
+                model,
+                first_run,
+                tokenizer,
+                None if args.tiny else prompt.text(),
+                prompts[first_run.prompt]["ids"],
+                end_id,
+                overrides,
+            )
         record["determinism"]["generation"] = {
             "case": first_run.name,
             "equal": repeated == record["generation"][first_run.name],
