@@ -33,6 +33,7 @@ from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model im
 from dlmkit.models.presets import bd3lm_config, sedd_config
 from dlmkit.protocols import NETWORK_CAPABILITIES
 from dlmkit.types import DiffusionState
+from tests.models.test_prefix_cache import FLOAT64_ATOL
 from tests.support.target_time import check_target_time_rule
 
 V = 32
@@ -45,7 +46,6 @@ SIZES: dict[str, Any] = {
     "dropout": 0.0,
 }
 B, L, BLOCK, PREFIX = 2, 12, 4, 8
-FLOAT64_ATOL = 1e-10
 
 
 def _per_position(value: Tensor, batch: int, length: int) -> Tensor:
@@ -66,7 +66,10 @@ class _TargetTimeDDiT(DDiTModel):
     ``"multiply"`` multiplies the term by ``t > 0`` (NaN and infinities
     survive); ``"everywhere"`` adds the term at every position; ``"presence"``
     selects as ``"select"`` but also adds a constant whenever the field is
-    given."""
+    given; ``"per_row"`` selects for every form but one per row (``[B]``),
+    whose term it adds at every position; ``"single_mixed"`` selects for
+    every form but a single one, whose term it adds at every position when
+    some position's time is positive."""
 
     mode: str
     direction: Tensor
@@ -95,9 +98,14 @@ class _TargetTimeDDiT(DDiTModel):
             term = _per_position(target, batch, length)[..., None].to(
                 output.dtype
             ) * direction.to(output.dtype)
+            leaks = (
+                mode == "per_row" and target.dim() == 1 and target.numel() > 1
+            ) or (
+                mode == "single_mixed" and target.numel() == 1 and bool((t > 0).any())
+            )
             if mode == "multiply":
                 term = term * (t > 0)
-            elif mode != "everywhere":
+            elif mode != "everywhere" and not leaks:
                 term = torch.where(t > 0, term, torch.zeros_like(term))
             if mode == "presence":
                 term = term + direction.to(output.dtype)
@@ -115,6 +123,9 @@ def _model(mode: str | None = "select") -> DiffusionLanguageModel:
     with nonzero random weights; ``mode=None`` keeps the class that does not
     declare the capability."""
     config = bd3lm_config(block_size=BLOCK, vocab_size=V, **SIZES)
+    # The initialisation draws from the global generator before the weights
+    # are replaced.
+    torch.manual_seed(0)
     model = DiffusionLanguageModel(config)
     generator = torch.Generator().manual_seed(0)
     scale = 0.2 * math.sqrt(32 / SIZES["hidden_size"])
@@ -355,6 +366,7 @@ class _TotalNoiseTargetTimeDDiT(DDiTModel):
 
 
 def _total_noise_model() -> DiffusionLanguageModel:
+    torch.manual_seed(0)
     model = DiffusionLanguageModel(sedd_config(vocab_size=V, **SIZES)).eval()
     assert model.config.time_input == "total_noise"
     model.network.__class__ = _TotalNoiseTargetTimeDDiT
@@ -476,6 +488,8 @@ def test_a_network_that_selects_per_position_follows_the_rule() -> None:
         ("multiply", "NaN"),
         ("everywhere", "random values"),
         ("presence", "None or"),
+        ("per_row", "per row set to"),
+        ("single_mixed", "as a single value"),
     ],
 )
 def test_the_check_finds_a_network_that_breaks_the_rule(mode: str, broken: str) -> None:
@@ -489,3 +503,21 @@ def test_the_check_refuses_a_state_it_cannot_read() -> None:
         check_target_time_rule(model, _state(None), prefix=PREFIX)
     with pytest.raises(ValueError, match="positive"):
         check_target_time_rule(model, _state(_target(), clean_until=L), prefix=PREFIX)
+
+
+def test_a_cached_position_of_positive_time_stays_bound_by_the_field() -> None:
+    """Only the cached positions of time 0 may be written without the field:
+    a committed position of positive time written with ``target_time=None``
+    and read with a tensor gives another prediction than the uncached one
+    (not detected)."""
+    model = _model()
+    target = torch.full((B, L), 0.25, dtype=torch.float64)
+    read = _state(target, clean_until=BLOCK)
+    written = dataclasses.replace(read, target_time=None)
+    assert bool((read.t[:, BLOCK:PREFIX] > 0).all())
+    cache = DynamicCache()
+    _log_probs(model, written, cache=cache, commit_until=PREFIX)
+    cached = _log_probs(model, read, cache=cache)
+    full = _log_probs(model, read)
+    finite = full[:, PREFIX:].isfinite()
+    assert bool((cached - full[:, PREFIX:])[finite].abs().max() > 1e-6)

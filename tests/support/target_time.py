@@ -6,8 +6,12 @@ computes depends on ``target_time`` at a position whose time is 0: neither
 the output at any position nor the keys and values it writes to a cache
 depends on the value there (NaN and infinities included), and, for a state
 without a position of positive time, neither depends on whether the field is
-``None`` or a tensor. ``predict`` cannot check this declaration; the tests of
-each declaring network call :func:`check_target_time_rule` on it.
+``None`` or a tensor. A single target time, or one per row, stands at every
+position of the state, or of its row: it is also the value at the positions
+of time 0 there, so it may change the results only through the positions of
+positive time where it also stands. ``predict`` cannot check this
+declaration; the tests of each declaring network call
+:func:`check_target_time_rule` on it.
 
 Every comparison is bit for bit: the raw outputs (the network's ``logits``)
 and the cached keys and values are compared as integers of their width, so a
@@ -31,12 +35,24 @@ _INTEGERS = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
 
 @dataclasses.dataclass
 class _Call:
-    """What one call computed: the raw outputs and, when a cache was written,
-    each layer's keys and values."""
+    """What the calls on one state computed: the raw outputs of the uncached
+    call and, when a cache was written, those of the writing call and each
+    layer's keys and values."""
 
     outputs: Tensor
+    written: Tensor | None
     keys: list[Tensor]
     values: list[Tensor]
+
+    def first(self, end: int) -> "_Call":
+        """What was computed at the positions ``0 .. end - 1`` (the keys and
+        values are ``[B, heads, positions, width]``)."""
+        return _Call(
+            outputs=self.outputs[:, :end],
+            written=None if self.written is None else self.written[:, :end],
+            keys=[keys[..., :end, :] for keys in self.keys],
+            values=[values[..., :end, :] for values in self.values],
+        )
 
 
 def check_target_time_rule(
@@ -48,9 +64,15 @@ def check_target_time_rule(
     ``state`` holds a time per position (``[B, L]``) that is 0 at the
     positions before ``prefix`` and positive at some later position, and a
     ``target_time`` (a tensor; the checks replace its values at the positions
-    of time 0). For a network that also declares ``"prefix_cache"``, the
-    state has ``position_ids`` and a structure under which the positions
-    before ``prefix`` do not see later ones. Checked:
+    of time 0, and replace it by a single value and by one per row). The time
+    must be per position because the rule is about a state that mixes
+    positions of time 0 with positions of positive time, which a single time
+    cannot express, and because a clean prefix (time 0) followed by noisy
+    positions is the form of state that the cache meets. For a network that
+    also declares ``"prefix_cache"``, the state has ``position_ids`` and a
+    structure under which the positions before ``prefix`` do not see later
+    ones. Checked, for every form of the field that ``predict`` hands a
+    network (``[B, L]``; ``[B]``; ``[]`` and ``[1]``, a single value):
 
     1. Replacing ``target_time`` at every position of time 0 by random
        values, NaN, ``+inf`` or ``-inf`` changes neither the raw outputs of
@@ -66,6 +88,25 @@ def check_target_time_rule(
        of ``target_time`` at the prefix gives the same raw outputs, keys and
        values as writing the prefix with those values and reading the same
        state.
+    4. With ``B > 1``, on the state whose first row is set to time 0 (the
+       other rows keep their positive times): replacing the first row's
+       entry of a target time per row (``[B]``) by a random value, NaN,
+       ``+inf`` or ``-inf`` changes no raw output, key or value, in any row.
+       That entry stands at positions of time 0 only.
+    5. For a network with ``"prefix_cache"``: a single target time (``[]``
+       and ``[1]``) and one per row (``[B]``) also stand at the positions of
+       positive time, so changing them may change the results there. But the
+       positions before ``prefix`` are at time 0 and see no later position,
+       and such a network computes each position outside the attention from
+       that position's own inputs, so their raw outputs, keys and values
+       must not change when the value changes. The values tried are random
+       times in ``[0, 1]``: NaN and infinities would also stand at the
+       positions of positive time, where the field is a time and the rule
+       says nothing, and the masked attention multiplies the values of the
+       keys it hides by 0, which keeps NaN and infinities. A network
+       without ``"prefix_cache"`` may compute across positions, so its
+       results at the prefix may follow the later positions; this check does
+       not apply to it.
 
     The draws come from a generator seeded with ``seed``.
     """
@@ -111,9 +152,53 @@ def check_target_time_rule(
         actual = _calls(model, dataclasses.replace(clean, target_time=value), cached)
         _same(actual, expected, f"target_time None or {name} at time 0 only")
 
-    # 3. A prefix written without the field, read with any values there.
+    # 4. A value per row that stands at positions of time 0 only.
+    if batch > 1:
+        rows_t = state.t.clone()
+        rows_t[0] = 0
+        per_row = given[:, -1].clone()
+        rows = dataclasses.replace(state, t=rows_t, target_time=per_row)
+        expected = _calls(model, rows, cached)
+        for name, replacement in replacements.items():
+            changed = per_row.clone()
+            changed[0] = replacement[0, 0]
+            actual = _calls(
+                model, dataclasses.replace(rows, target_time=changed), cached
+            )
+            _same(
+                actual,
+                expected,
+                f"target_time per row set to {name} in a row whose times are 0",
+            )
+
     if not cached:
         return
+
+    # 5. A single value, or one per row, at a prefix that sees nothing later.
+    forms = {
+        "a single value []": lambda value: value[0, -1].reshape(()),
+        "a single value [1]": lambda value: value[0, -1].reshape(1),
+        "a value per row [B]": lambda value: value[:, -1].clone(),
+    }
+    times = [
+        torch.rand(given.shape, generator=generator, dtype=torch.float64).to(
+            given.dtype
+        )
+        for _ in range(3)
+    ]
+    for form, make in forms.items():
+        expected = _calls(
+            model, dataclasses.replace(state, target_time=make(given)), cached
+        ).first(prefix)
+        for index, time in enumerate(times):
+            changed = dataclasses.replace(state, target_time=make(time))
+            _same(
+                _calls(model, changed, cached).first(prefix),
+                expected,
+                f"target_time as {form} set to random time {index}, at the prefix",
+            )
+
+    # 3. A prefix written without the field, read with any values there.
     for name, replacement in replacements.items():
         read = dataclasses.replace(
             state, target_time=torch.where(zero, replacement, given)
@@ -161,11 +246,11 @@ def _calls(model: DiffusionLanguageModel, state: DiffusionState, cached: bool) -
     values it wrote."""
     outputs, _ = _raw(model, state)
     if not cached:
-        return _Call(outputs=outputs, keys=[], values=[])
+        return _Call(outputs=outputs, written=None, keys=[], values=[])
     cache = DynamicCache()
     written, _ = _raw(model, state, cache=cache, commit_until=state.x.shape[1])
     keys, values = _written(cache)
-    return _Call(outputs=torch.cat([outputs, written], dim=1), keys=keys, values=values)
+    return _Call(outputs=outputs, written=written, keys=keys, values=values)
 
 
 def _write_then_read(
@@ -188,7 +273,7 @@ def _write_then_read(
     )
     outputs, _ = _raw(model, state, cache=cache, commit_until=state.x.shape[1])
     keys, values = _written(cache)
-    return _Call(outputs=outputs, keys=keys, values=values)
+    return _Call(outputs=outputs, written=None, keys=keys, values=values)
 
 
 def _written(cache: DynamicCache) -> tuple[list[Tensor], list[Tensor]]:
@@ -235,6 +320,11 @@ def _same_bits(actual: Tensor, expected: Tensor, what: str) -> None:
 
 def _same(actual: _Call, expected: _Call, what: str) -> None:
     _same_bits(actual.outputs, expected.outputs, f"{what}, raw outputs")
+    assert (actual.written is None) == (expected.written is None), what
+    if actual.written is not None and expected.written is not None:
+        _same_bits(
+            actual.written, expected.written, f"{what}, raw outputs of the write"
+        )
     assert len(actual.keys) == len(expected.keys), f"{what}: cache layers"
     for index, (keys, values, expected_keys, expected_values) in enumerate(
         zip(actual.keys, actual.values, expected.keys, expected.values, strict=True)
