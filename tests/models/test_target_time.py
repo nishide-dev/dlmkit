@@ -532,6 +532,14 @@ def test_the_check_refuses_a_state_it_cannot_read() -> None:
         check_target_time_rule(model, _state(None), prefix=PREFIX)
     with pytest.raises(ValueError, match="positive"):
         check_target_time_rule(model, _state(_target(), clean_until=L), prefix=PREFIX)
+    with pytest.raises(ValueError, match="target_forms"):
+        check_target_time_rule(
+            model, _state(_target()), prefix=PREFIX, target_forms=("per row",)
+        )
+    with pytest.raises(ValueError, match="target_forms"):
+        check_target_time_rule(
+            model, _state(_target()), prefix=PREFIX, target_forms=("diagonal",)
+        )
 
 
 def test_a_cached_position_of_positive_time_stays_bound_by_the_field() -> None:

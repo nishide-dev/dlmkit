@@ -395,7 +395,10 @@ def _mixed_state(batch: int = 2, prefix: int = 6, length: int = 14) -> Diffusion
 
 
 def test_the_network_follows_the_rule_of_the_target_time() -> None:
-    check_target_time_rule(_model(), _mixed_state(), prefix=6)
+    # The network takes a target time only in the form of a positive time.
+    check_target_time_rule(
+        _model(), _mixed_state(), prefix=6, target_forms=("per position",)
+    )
 
 
 # --- the cache of a clean prefix (DLMKit's promise, not the publisher's) -----
@@ -506,6 +509,50 @@ def test_a_target_time_of_another_shape_is_refused() -> None:
     x = torch.linspace(-1.0, 1.0, 2 * 5 * cases.HIDDEN).reshape(2, 5, cases.HIDDEN)
     with pytest.raises(ValueError, match="target_time"):
         network(latents=x, timestep=torch.full((2,), 0.5), target_time=torch.ones(3))
+
+
+_ROW = torch.tensor([0.0, 0.5])
+_POSITION = torch.tensor([[0.0] * 5, [0.0, 0.0, 0.5, 0.5, 0.5]])
+
+
+@pytest.mark.parametrize(
+    ("time", "target", "forms"),
+    [
+        (_ROW, _POSITION, r"one per row \[B\].*one per position \[B, L\]"),
+        (_POSITION, _ROW, r"one per position \[B, L\].*one per row \[B\]"),
+        (_POSITION, torch.tensor(0.25), r"one per position \[B, L\].*one per row"),
+        (torch.tensor(0.5), _POSITION, r"one per row \[B\].*one per position"),
+    ],
+)
+def test_a_target_time_in_another_form_than_a_positive_time_is_refused(
+    time: Tensor, target: Tensor, forms: str
+) -> None:
+    """Like the publisher's network, which takes the two times in one shape:
+    a single value counts as one per row."""
+    network = _model().network
+    x = torch.linspace(-1.0, 1.0, 2 * 5 * cases.HIDDEN).reshape(2, 5, cases.HIDDEN)
+    with pytest.raises(ValueError, match=forms):
+        network(latents=x, timestep=time, target_time=target)
+
+
+@pytest.mark.parametrize(
+    "time", [torch.zeros(2), torch.zeros(2, 5), torch.zeros(()), torch.zeros(1)]
+)
+@pytest.mark.parametrize(
+    "target",
+    [torch.full((2,), 0.3), torch.full((2, 5), 0.3), torch.tensor(0.3), None],
+)
+def test_a_state_whose_times_are_all_0_takes_a_target_time_in_any_form(
+    time: Tensor, target: Tensor | None
+) -> None:
+    """Without a positive time the target time is not read, whatever its
+    form: the logits are those of the call without it, bit for bit."""
+    network = _model().network
+    x = torch.linspace(-1.0, 1.0, 2 * 5 * cases.HIDDEN).reshape(2, 5, cases.HIDDEN)
+    with torch.no_grad():
+        expected = network(latents=x, timestep=time).logits
+        actual = network(latents=x, timestep=time, target_time=target).logits
+    assert _described(actual) == _described(expected)
 
 
 def test_saving_and_reading_back_keeps_the_network(tmp_path: Path) -> None:

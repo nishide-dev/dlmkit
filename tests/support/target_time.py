@@ -20,6 +20,7 @@ change of the sign of a zero, or of a NaN's payload, also counts.
 """
 
 import dataclasses
+from collections.abc import Collection
 from typing import Any
 
 import torch
@@ -56,8 +57,16 @@ class _Call:
         )
 
 
+TARGET_FORMS = ("per position", "per row", "single")
+
+
 def check_target_time_rule(
-    model: DiffusionLanguageModel, state: DiffusionState, *, prefix: int, seed: int = 0
+    model: DiffusionLanguageModel,
+    state: DiffusionState,
+    *,
+    prefix: int,
+    seed: int = 0,
+    target_forms: Collection[str] = TARGET_FORMS,
 ) -> None:
     """Assert that the network of ``model`` follows the rule of
     ``"target_time"`` on ``state``, bit for bit.
@@ -115,6 +124,14 @@ def check_target_time_rule(
        results at the prefix may follow the later positions; this check does
        not apply to it.
 
+    ``target_forms`` names the forms of ``target_time`` the network takes
+    with a time per position when some time is positive (``"per position"``,
+    ``"per row"``, ``"single"``; all by default). A network that refuses the
+    others (as one that takes the two times only in the same form) leaves
+    them out, and checks 4 and 5 then skip them. Check 1 needs ``"per
+    position"``. Check 2, where no time is positive, always takes every
+    form: there the field is not read, so no form may be refused.
+
     The draws come from a generator seeded with ``seed``.
     """
     batch, length = state.x.shape[0], state.x.shape[1]
@@ -122,6 +139,11 @@ def check_target_time_rule(
         raise ValueError("the check needs a time per position, [B, L]")
     if state.target_time is None:
         raise ValueError("the check needs a state with a target_time")
+    unknown = set(target_forms) - set(TARGET_FORMS)
+    if unknown or "per position" not in target_forms:
+        raise ValueError(
+            f"target_forms must include 'per position' and name only {TARGET_FORMS}"
+        )
     zero = state.t == 0
     if not bool(zero[:, :prefix].all()) or not 0 < prefix < length:
         raise ValueError("the time must be 0 before prefix, with 0 < prefix < L")
@@ -180,7 +202,7 @@ def check_target_time_rule(
             )
 
     # 4. A value per row that stands at positions of time 0 only.
-    if batch > 1:
+    if batch > 1 and "per row" in target_forms:
         rows_t = state.t.clone()
         rows_t[0] = 0
         per_row = given[:, -1].clone()
@@ -203,9 +225,13 @@ def check_target_time_rule(
 
     # 5. A single value, or one per row, at a prefix that sees nothing later.
     forms = {
-        "a single value []": lambda value: value[0, -1].reshape(()),
-        "a single value [1]": lambda value: value[0, -1].reshape(1),
-        "a value per row [B]": lambda value: value[:, -1].clone(),
+        name: make
+        for name, (form, make) in {
+            "a single value []": ("single", lambda value: value[0, -1].reshape(())),
+            "a single value [1]": ("single", lambda value: value[0, -1].reshape(1)),
+            "a value per row [B]": ("per row", lambda value: value[:, -1].clone()),
+        }.items()
+        if form in target_forms
     }
     # Finite times only, the baseline included (see the docstring).
     baseline, *times = [
