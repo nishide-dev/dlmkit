@@ -35,12 +35,14 @@ def published_rope(max_position_embeddings: int) -> dict[str, Any]:
 
 def _check_rope(rope: object, max_position_embeddings: int) -> None:
     """Refuse a rotary embedding that the published network does not compute:
-    another kind than YaRN, a scaling factor other than the ratio of the two
-    context lengths, an explicit ``attention_factor``, ``truncate`` false, or
-    ``mscale`` and ``mscale_all_dim`` that differ (the published network
-    scales the cosines and sines by their ratio at the nominal factor 16, and
-    transformers' YaRN at the ratio factor; they agree, at 1, only when the
-    two are equal)."""
+    a context longer than the original one
+    (``original_max_position_embeddings``), above which the two query
+    scalings can differ; another kind than YaRN, a scaling factor other than
+    the ratio of the two context lengths, an explicit ``attention_factor``,
+    ``truncate`` false, or ``mscale`` and ``mscale_all_dim`` that differ (the
+    published network scales the cosines and sines by their ratio at the
+    nominal factor 16, and transformers' YaRN at the ratio factor; they
+    agree, at 1, only when the two are equal)."""
     if not isinstance(rope, Mapping):
         raise ValueError("NemotronSigmaConfig needs rope_parameters as a mapping")
     kind = rope.get("rope_type", rope.get("type"))
@@ -54,6 +56,14 @@ def _check_rope(rope: object, max_position_embeddings: int) -> None:
         raise ValueError(
             "NemotronSigmaConfig needs a positive integer "
             f"original_max_position_embeddings in rope_parameters, got {original!r}"
+        )
+    if max_position_embeddings > original:
+        raise ValueError(
+            f"NemotronSigmaConfig takes max_position_embeddings up to "
+            f"original_max_position_embeddings ({original}), got "
+            f"{max_position_embeddings}: beyond it the published network scales "
+            "each query by its slot in the cache and Ministral 3 by its position "
+            "id, which can differ"
         )
     factor = rope.get("factor")
     expected = max_position_embeddings / original
@@ -117,10 +127,16 @@ class NemotronSigmaConfig(Ministral3Config):
       (:func:`published_rope`, the default for the configuration's
       ``max_position_embeddings``); another kind, another factor, an
       ``attention_factor``, ``truncate`` false, or ``mscale`` different from
-      ``mscale_all_dim`` is refused. transformers logs a warning when it
-      validates a YaRN factor below 1 (as for the Nemotron-Labs-Diffusion
-      Base models); the factor is the published network's, and the warning
-      is expected.
+      ``mscale_all_dim`` is refused, and so is a ``max_position_embeddings``
+      above ``original_max_position_embeddings`` (beyond the original
+      context the published network scales each query by its slot in the
+      cache, Ministral 3 by its position id). Each time such a configuration is
+      built or loaded, transformers' logger (``transformers.modeling_rope_utils``,
+      not Python's ``warnings``) prints "`rope_parameters`'s factor field
+      must be a float or int >= 1, got 0.25" (0.5 for the Instruct models),
+      as for the Nemotron-Labs-Diffusion Base models. The message is
+      expected: the factor is the published network's, and the rotary
+      frequencies computed with it are the publisher's.
     - ``is_causal`` is False: the backbone's attention is bidirectional
       unless the call's mask says otherwise. True is refused at
       construction (one set afterwards is not checked).

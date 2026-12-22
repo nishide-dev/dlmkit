@@ -317,7 +317,16 @@ def test_the_references_were_recorded_from_these_weights_and_calls(
     reference = _reference(sizes)
     assert reference["repository"] == cases.REPOSITORY
     assert reference["revision"] == cases.REVISION
-    assert reference["environment"]["threads"] == 1
+    environment = reference["environment"]
+    assert environment["threads"] == 1
+    assert environment["device"] == "cpu"
+    assert environment["generator_device"] == cases.GENERATOR_DEVICE
+    assert set(environment["sdpa_backends_enabled"]) == {
+        "flash",
+        "mem_efficient",
+        "math",
+        "cudnn",
+    }
     assert reference["sizes"] == sizes.sizes()
     for name, dtype in DTYPES.items():
         recorded = reference["runs"][name]["inputs"]
@@ -532,6 +541,59 @@ def test_a_position_beyond_the_context_is_refused() -> None:
         _logits(_small(), dataclasses.replace(state, position_ids=positions))
 
 
+def test_a_cache_and_call_beyond_the_context_are_refused() -> None:
+    """Position ids inside the context do not make room for more cached
+    positions: the published network scales a query by its slot in the
+    cache."""
+    from transformers import DynamicCache
+
+    setting = dataclasses.replace(cases.BASE, max_positions=16)
+    torch.manual_seed(0)
+    network = NemotronSigmaModel(network_config(setting, layers=1)).eval()
+    tokens = torch.randint(0, setting.vocab, (1, 10))
+    calls = {
+        "latents": torch.zeros(1, 10, cases.EMBED_DIM),
+        "timestep": torch.zeros(1, 10),
+        "clean_tokens": tokens,
+        "position_ids": torch.arange(10)[None],
+    }
+    cache = DynamicCache(config=network.config)
+    with torch.no_grad():
+        network(**calls, cache=cache)
+        with pytest.raises(ValueError, match="at most 16 positions"):
+            network(**calls, cache=cache)
+
+
+@pytest.mark.parametrize("original", [16384, 2048])
+def test_the_configuration_keeps_the_context_within_the_original_one(
+    original: int,
+) -> None:
+    """Beyond YaRN's original context the published network scales a query
+    by its slot in the cache and Ministral 3 by its position id."""
+    from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+        published_rope,
+    )
+
+    def rope(positions: int) -> dict[str, Any]:
+        return {
+            **published_rope(positions),
+            "original_max_position_embeddings": original,
+            "factor": positions / original,
+        }
+
+    config = NemotronSigmaConfig(
+        max_position_embeddings=original, rope_parameters=rope(original)
+    )
+    assert rope_factor(config) == 1.0
+    with pytest.raises(ValueError, match="original_max_position_embeddings"):
+        NemotronSigmaConfig(
+            max_position_embeddings=2 * original, rope_parameters=rope(2 * original)
+        )
+    if original == 16384:
+        with pytest.raises(ValueError, match="original_max_position_embeddings"):
+            NemotronSigmaConfig(max_position_embeddings=32768)
+
+
 def test_the_cached_and_the_uncached_prediction_agree() -> None:
     """A committed prefix of clean positions, and one whose later half is
     noisy with its own log-SNR and estimates, written once and read with the
@@ -575,6 +637,44 @@ def test_the_two_methods_return_the_publishers_forms() -> None:
     assert first.dtype == last.dtype == torch.float64
     stored = network.gamma_bounds.endpoint_values
     assert first.item() == stored[0].item() and last.item() == stored[1].item()
+
+
+@pytest.mark.parametrize("cudnn", [True, False])
+@pytest.mark.parametrize("efficient", [True, False])
+@pytest.mark.parametrize("math_kernel", [True, False])
+def test_a_masked_cuda_call_keeps_away_from_the_cudnn_kernel(
+    cudnn: bool, efficient: bool, math_kernel: bool
+) -> None:
+    """The kernels permitted to a masked CUDA call, for every setting of
+    torch's three flags (read, not run: no GPU is used)."""
+    from torch.nn.attention import SDPBackend
+
+    from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
+        _kernels_for_masked_cuda_call,
+    )
+
+    flags = torch.backends.cuda
+    saved = (
+        flags.cudnn_sdp_enabled(),
+        flags.mem_efficient_sdp_enabled(),
+        flags.math_sdp_enabled(),
+    )
+    try:
+        flags.enable_cudnn_sdp(cudnn)
+        flags.enable_mem_efficient_sdp(efficient)
+        flags.enable_math_sdp(math_kernel)
+        kernels = _kernels_for_masked_cuda_call()
+    finally:
+        flags.enable_cudnn_sdp(saved[0])
+        flags.enable_mem_efficient_sdp(saved[1])
+        flags.enable_math_sdp(saved[2])
+    if not cudnn:
+        assert kernels is None
+        return
+    expected = [SDPBackend.EFFICIENT_ATTENTION] if efficient else []
+    if math_kernel or not efficient:
+        expected.append(SDPBackend.MATH)
+    assert kernels == expected
 
 
 def test_the_attention_is_the_registered_function_only() -> None:
