@@ -73,8 +73,8 @@ print(dlmkit.__version__)
   only, the bfloat16 comparison on a GPU has not been run); the DiffusionGemma
   port against transformers' `DiffusionGemmaForBlockDiffusion` (26B A4B, text
   only, in bfloat16 on two GPUs); the FLUNG 8B port and its generation
-  routine against the publisher's code on the published weights (one GPU,
-  registered and not yet run; [Validation](validation/published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights));
+  routine against the publisher's code on the published weights (in
+  bfloat16 on one GPU, bit for bit; [Validation](validation/published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights));
   the pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
   Instruct ports, and QLoRA training and adapter reloading of
