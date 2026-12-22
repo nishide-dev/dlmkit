@@ -54,7 +54,10 @@ records' integrity (the parts against the manifest, the retirements, the
 set of cases, each part's provenance and environment, each case's procedure
 hash) and the comparison of each required case. The parts and cases come
 from the manifest ``tests/plain/baseline/baseline.json`` alone (every listed
-case that is not retired), never from the record files it protects. Like
+case that is not retired), never from the record files it protects. The
+manifest also lists, under ``comparisons``, tests elsewhere that compare
+another code path with a case's records; those of the required cases are
+required too. Like
 the extras' variable, it is removed from the environment once read.
 
 Temporary directories
@@ -162,7 +165,31 @@ def required_baseline_tests(directory: Path) -> set[str]:
     names += [f"test_a_record_file_holds_the_environment[{p}]" for p in parts]
     names += [f"test_the_procedure_of_a_case_is_the_recorded_one[{c}]" for c in cases]
     names += [f"test_the_current_classes_match_the_baseline[{c}]" for c in cases]
-    return {BASELINE_TESTS + name for name in names}
+    return {BASELINE_TESTS + name for name in names} | set(
+        required_comparisons(manifest)
+    )
+
+
+def required_comparisons(manifest: dict[str, Any]) -> list[str]:
+    """The node ids that the manifest lists under ``comparisons`` (tests
+    elsewhere that compare another code path with a case's records) for
+    the cases that are not retired."""
+    comparisons = manifest.get("comparisons", {})
+    if not isinstance(comparisons, dict) or not all(
+        isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+        for ids in comparisons.values()
+    ):
+        raise ValueError(
+            f"comparisons in {BASELINE_DIRECTORY.name}/baseline.json must map "
+            "cases to lists of node ids"
+        )
+    retired = {entry.get("case") for entry in manifest["retired"]}
+    return [
+        node_id
+        for case, node_ids in comparisons.items()
+        if case not in retired
+        for node_id in node_ids
+    ]
 
 
 class _BaselineGuard:

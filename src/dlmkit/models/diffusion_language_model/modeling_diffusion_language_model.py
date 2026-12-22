@@ -130,10 +130,45 @@ def check_assembly(
     requires of the network and the process
     (:func:`dlmkit.protocols.check_capabilities`).
 
+    It is :func:`check_parts` followed by :func:`check_network`.
+
     Raises:
         IncompatibleComponentsError: If the parts do not fit.
         TypeError, ValueError: For malformed declarations (see
             ``check_components``).
+    """
+    check_parts(
+        representation=representation,
+        process=process,
+        parameterization=parameterization,
+        objective=objective,
+        time_input=time_input,
+    )
+    check_network(
+        network=network,
+        representation=representation,
+        process=process,
+        objective=objective,
+    )
+
+
+def check_parts(
+    *,
+    representation: nn.Module | None,
+    process: object,
+    parameterization: object,
+    objective: Objective,
+    time_input: str,
+) -> None:
+    """The first part of :func:`check_assembly`, which needs no network:
+    :func:`dlmkit.protocols.check_components`, then for ``time_input =
+    "total_noise"`` a process that satisfies ``HasInterpolatingMarginal``
+    and a total noise at ``t = 1`` that is finite in float64 and in float32
+    (the schedule is evaluated at a time made on the default device).
+
+    Raises:
+        IncompatibleComponentsError: If the parts do not fit.
+        TypeError, ValueError: For malformed declarations.
     """
     check_components(
         process=process,
@@ -141,7 +176,6 @@ def check_assembly(
         objective=objective,
         representation=representation,
     )
-    network_name = type(network).__name__
     process_name = type(process).__name__
     if time_input == "total_noise":
         problems = unsatisfied(process, HasInterpolatingMarginal)
@@ -159,6 +193,25 @@ def check_assembly(
                 f"({float(rounded[0])} in float32); use an eps above 0 that float64 "
                 "resolves, such as 1e-3"
             )
+
+
+def check_network(
+    *,
+    network: nn.Module,
+    representation: nn.Module | None,
+    process: object,
+    objective: Objective,
+) -> None:
+    """The second part of :func:`check_assembly`: the checks against the
+    network (and the process's capability declaration), which read
+    declarations only. In the order that :func:`check_assembly` describes.
+
+    Raises:
+        IncompatibleComponentsError: If the parts do not fit.
+        TypeError, ValueError: For malformed declarations.
+    """
+    network_name = type(network).__name__
+    process_name = type(process).__name__
     vocab_size = getattr(network, "vocab_size", None)
     if vocab_size is not None:
         process_vocab_size = getattr(process, "vocab_size", None)

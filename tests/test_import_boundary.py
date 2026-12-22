@@ -122,14 +122,19 @@ def test_subpackages_load_on_attribute_access() -> None:
 
 
 def test_every_subpackage_directory_is_listed() -> None:
+    """Every public subpackage is listed; a private one (its name starts
+    with an underscore) is not, as a private top-level module is not."""
     from importlib.resources import files
 
     directories = {
         entry.name
         for entry in files("dlmkit").iterdir()
-        if entry.is_dir() and entry.joinpath("__init__.py").is_file()
+        if entry.is_dir()
+        and entry.joinpath("__init__.py").is_file()
+        and not entry.name.startswith("_")
     }
     assert directories == set(dlmkit.SUBPACKAGES)
+    assert not any(name.startswith("_") for name in dlmkit.SUBPACKAGES)
 
 
 def test_every_public_top_level_module_is_listed() -> None:
