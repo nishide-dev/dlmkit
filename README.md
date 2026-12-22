@@ -22,9 +22,9 @@ language model with reproducible sampling.
   method, and `model.swap(...)` replaces one component while the saved
   configuration follows. [Model structure](docs/concepts/model.md)
 - **Published models without remote code.** LLaDA, Dream, DiffuCoder,
-  Nemotron-Labs-Diffusion, DiffusionGemma (text only), BD3-LMs, MDLM, SEDD,
-  ELF, UDLM and Duo weights are read into DLMKit's own networks, without
-  running the publisher's remote code.
+  Nemotron-Labs-Diffusion, DiffusionGemma (text only), FLUNG 8B, BD3-LMs,
+  MDLM, SEDD, ELF, UDLM and Duo weights are read into DLMKit's own networks,
+  without running the publisher's remote code.
   [Ports of published models](docs/models/index.md)
 - **Samplers outside the model.** Each sampler owns its loop and draws every
   random number from the generator it is given.

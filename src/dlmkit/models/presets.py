@@ -747,10 +747,14 @@ def flung_config(
       small-scale experiments sample with a 64-step Euler ODE on times drawn
       as quantiles of the training distribution, at temperature 1.0 and
       top-p 0.9, which is not implemented; its 1B and 8B models use this
-      stochastic sampler on a linear grid of 128 steps per block with
-      ``gamma = 5``, temperature 0.3 and top-p 0.9. The linear grid of 128
-      steps and ``gamma = 5`` are taken from those larger models' settings
-      and applied here to the whole sequence at once. Temperature 1, top-p 1
+      stochastic sampler on a linear grid per block with ``gamma = 5``,
+      temperature 0.3 and top-p 0.9, with 128 steps per block by default
+      (the 1B models also with 64, 32 and 16; the 8B base and the 8B
+      teacher with 128; the released, distilled 8B model with 64 or 32,
+      and 64 is the default of its published generation settings). The
+      linear grid of 128 steps and ``gamma = 5`` are taken from those
+      larger models' default settings and applied here to the whole
+      sequence at once. Temperature 1, top-p 1
       (the estimate the objective trains the self-conditioning input with)
       and ``t_end = 0.01`` are DLMKit's choices.
 

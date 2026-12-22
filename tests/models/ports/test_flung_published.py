@@ -67,73 +67,7 @@ NAME = "flung-8b"
 
 # The published config.json of black-forest-labs/flung-8b at the pinned
 # revision.
-PUBLISHED: dict[str, Any] = {
-    "_name_or_path": "",
-    "architectures": ["FlungModel"],
-    "attn_backend": "sdpa",
-    "auto_map": {
-        "AutoConfig": "configuration_flung.FlungConfig",
-        "AutoModel": "modeling_flung.FlungModel",
-    },
-    "chunk_size_feed_forward": 0,
-    "d_model": 3584,
-    "depth": 34,
-    "dropout": 0.0,
-    "dtype": "bfloat16",
-    "embed_init": "sphere",
-    "embed_rep_dim": 3584,
-    "embed_scale": 1.2,
-    "eos_token_id": 151643,
-    "flow_map": True,
-    "freeze_embed": False,
-    "generation_defaults": {
-        "max_new_tokens": 2048,
-        "seed": 1973,
-        "stable_stop": 4,
-        "steps": 64,
-        "temperature": 0.3,
-        "top_p": 0.9,
-    },
-    "gradient_checkpointing": False,
-    "id2label": {"0": "LABEL_0", "1": "LABEL_1"},
-    "input_norm": "none",
-    "is_encoder_decoder": False,
-    "label2id": {"LABEL_0": 0, "LABEL_1": 1},
-    "linear_bias": False,
-    "mlp_ratio": 4,
-    "mlp_type": "swiglu",
-    "model_type": "flung",
-    "n_heads": 56,
-    "onehot_scale": 1.0,
-    "output_attentions": False,
-    "output_hidden_states": False,
-    "pad_token_id": 151643,
-    "problem_type": None,
-    "rep_mode": "embedding",
-    "return_dict": True,
-    "rope_theta": 10000.0,
-    "sampler_fixed": {
-        "block_size": 128,
-        "eos_token_id": 151643,
-        "eps_min": 0.001,
-        "flow_residual_scale": 1.0,
-        "noise": "fresh",
-        "pad_token_id": 151643,
-        "sde_gamma": 5.0,
-        "self_cond_guidance": 1.0,
-        "t_min": 0.01,
-        "time_grid": "linear",
-    },
-    "self_conditioning": True,
-    "swiglu_mult": 2.6666666666666665,
-    "tie_word_embeddings": False,
-    "time_embed_dim": 256,
-    "torch_dtype": "bfloat16",
-    "transformers_version": "5.13.0",
-    "trunk_init": "trunc_normal",
-    "vocab_size": 151936,
-    "zero_init_head": True,
-}
+PUBLISHED: dict[str, Any] = cases.PUBLISHED_CONFIG
 
 # The tensors of the published model.safetensors (287, all bf16): those of
 # each of the 34 blocks, then the others.
@@ -540,14 +474,14 @@ def test_the_format_and_its_known_checkpoint() -> None:
     assert checkpoint.repository == cases.REPOSITORY
     assert checkpoint.revision == cases.REVISION
     assert checkpoint.preset == "flung_8b"
-    assert checkpoint.validated is False
+    assert checkpoint.validated is True
     assert fmt.ignored_keys == FLUNG_IGNORED_KEYS
     assert fmt.tokenizer_class == "Qwen2Tokenizer"
     assert list(fmt.presets) == ["flung_8b"]
     assert fmt.presets["flung_8b"] is flung_8b_config
 
 
-def test_the_known_checkpoint_at_its_revision_is_named_but_not_verified(
+def test_the_known_checkpoint_at_its_revision_is_verified(
     tmp_path: Path,
 ) -> None:
     folder = tmp_path / f"models--{cases.REPOSITORY.replace('/', '--')}"
@@ -565,8 +499,9 @@ def test_the_known_checkpoint_at_its_revision_is_named_but_not_verified(
     assert origin.checkpoint == NAME
     assert origin.commit == cases.REVISION
     assert (origin.method, origin.preset) == ("repository", "flung_8b")
-    # Its outputs have not been compared with the publisher's.
-    assert origin.verified is False
+    # Its outputs were compared with the publisher's code on the published
+    # weights (the comparison's records are listed in the references).
+    assert origin.verified is True
 
 
 # -- the preset ---------------------------------------------------------------

@@ -244,7 +244,7 @@ FORMAT = PublishedFormat(
             "black-forest-labs/flung-8b",
             "38e2406e4850e04e78f2032a7ad4c07e57ce81fe",
             "flung_8b",
-            validated=False,
+            validated=True,
         ),
     ),
     ignored_keys=FLUNG_IGNORED_KEYS,
