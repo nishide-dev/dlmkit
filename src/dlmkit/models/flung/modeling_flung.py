@@ -75,6 +75,7 @@ autocast and bf16 weights under the CPU bf16 autocast.
 """
 
 import math
+from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -90,10 +91,13 @@ from dlmkit.models._layers import (
     network_mask,
 )
 from dlmkit.models._network import (
-    BackboneNetwork,
+    DiffusionNetwork,
     NetworkOutput,
     SDPAAttention,
     check_inputs,
+    refuse_output_replacement,
+    refuse_resizing,
+    self_conditioned,
 )
 from dlmkit.models._prefix_cache import network_prefix_length
 from dlmkit.models.flung.configuration_flung import FLUNGConfig
@@ -282,7 +286,7 @@ class FLUNGBlock(nn.Module):
         return self.attention_out(attended.transpose(1, 2).flatten(2))
 
 
-class FLUNGModel(SDPAAttention, BackboneNetwork):
+class FLUNGModel(SDPAAttention, DiffusionNetwork):
     """The network of the published FLUNG 8B weights, as a standalone
     ``PreTrainedModel`` (see the module's docstring for the computation).
 
@@ -339,6 +343,20 @@ class FLUNGModel(SDPAAttention, BackboneNetwork):
         and its self-conditioning input (the network has no token
         embedding)."""
         return self.self_condition_proj
+
+    def get_output_embeddings(self) -> nn.Module:
+        """The projection to the vocabulary (``head``), which transformers'
+        quantizers and PEFT's ``all-linear`` targets treat as a language
+        model's output layer."""
+        return self.head
+
+    def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
+        """Refused (:func:`~dlmkit.models._network.refuse_output_replacement`)."""
+        refuse_output_replacement(self)
+
+    def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
+        """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
+        refuse_resizing(self)
 
     def forward(
         self,
@@ -427,7 +445,7 @@ class FLUNGModel(SDPAAttention, BackboneNetwork):
             positions = torch.arange(past, past + length, device=state.device)
             positions = positions[None].expand(batch, length)
 
-        h = self.self_conditioned(state, self_condition)
+        h = self_conditioned(self.self_condition_proj, state, self_condition)
         condition = self._condition(time, target, positive)
         rotary = _rotary(positions, self.config.hidden_size // self.config.num_heads)
         for index, block in enumerate(self.blocks):

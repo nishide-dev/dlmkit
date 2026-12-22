@@ -120,7 +120,7 @@ A network exposes, as attributes, the settings the composed model checks against
 | `self_condition` (since 0.3.0) | `self_condition`, `[B, L, ...]`, the state's field of that name; each position's use of it computed from that position's entry alone | ELF (required by `ELFObjective`, `ELFSampler` and `ELFScheduler`); DDiT and Transformer configured with `self_condition=True`; DiffusionGemma; FLUNG 8B |
 | `target_time` | `target_time`, the state's field of that name (a single time, one per row or one per position); nothing computed depends on it at the positions of time 0 | FLUNG 8B |
 
-The base class is `DiffusionNetwork`; DDiT, Transformer and FLUNG 8B share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). Module names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`, `FLUNGBlock`).
+The base class is `DiffusionNetwork`; DDiT and Transformer share `BackboneNetwork` (a backbone of width `H`, with the embeddings and heads before and after it). ELF, the ports and FLUNG 8B subclass `DiffusionNetwork` directly, with input and output layers of their own. Module names such as `attn_qkv` and `attn_out` (DDiT) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks (`DDiTBlock`, `TransformerBlock`, `ELFBlock`, `T5Block`, `FLUNGBlock`).
 
 What the networks declare to transformers:
 

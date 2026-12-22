@@ -48,7 +48,14 @@ from torch import Tensor
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import DiffusionLanguageModel, FLUNGConfig, FLUNGModel, flung_config
+from dlmkit.models import (
+    BackboneNetwork,
+    DiffusionLanguageModel,
+    DiffusionNetwork,
+    FLUNGConfig,
+    FLUNGModel,
+    flung_config,
+)
 from dlmkit.protocols import NETWORK_CAPABILITIES
 from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases
@@ -329,6 +336,19 @@ def test_the_network_declares_its_capabilities() -> None:
     assert network.reads_time
     assert network.embedding_dim == cases.HIDDEN
     assert network.vocab_size == cases.VOCAB
+
+
+def test_the_network_is_a_diffusion_network_without_the_backbone_ends() -> None:
+    network = FLUNGModel(_config())
+    assert isinstance(network, DiffusionNetwork)
+    assert not isinstance(network, BackboneNetwork)
+    assert network.get_input_embeddings() is network.self_condition_proj
+    assert network.get_output_embeddings() is network.head
+    with pytest.raises(NotImplementedError, match="vocabulary"):
+        network.resize_token_embeddings(cases.VOCAB + 8)
+    with pytest.raises(NotImplementedError, match="output layer"):
+        network.set_output_embeddings(torch.nn.Linear(cases.HIDDEN, cases.VOCAB))
+    assert network.get_output_embeddings() is network.head
 
 
 def test_the_configuration_names_and_defaults_are_the_published_network() -> None:
