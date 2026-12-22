@@ -799,7 +799,7 @@ def _group_alive(group: int) -> bool:
     return True
 
 
-def _launch(output: Path, timeout: float) -> str:
+def _launch(kind: str, output: Path, timeout: float) -> str:
     """Run the script in two processes on the CPU; their stderr."""
     environment = {
         **os.environ,
@@ -820,6 +820,7 @@ def _launch(output: Path, timeout: float) -> str:
             "--nproc_per_node",
             "2",
             str(SCRIPT),
+            kind,
             str(output),
         ],
         env=environment,
@@ -845,26 +846,29 @@ def _launch(output: Path, timeout: float) -> str:
     return stderr
 
 
-def _local_gradients(script: ModuleType, step: dict[str, Any]) -> dict[str, Tensor]:
+def _local_gradients(
+    script: ModuleType, kind: str, step: dict[str, Any]
+) -> dict[str, Tensor]:
     """One process's loss alone, without DDP: the model with the step's
     weights, the step's batch and generator state, through the method."""
-    model = script.build()
+    model = script.build(kind)
     model.load_state_dict(step["weights"])
     model.train()
     with torch.random.fork_rng(devices=[]):
         torch.set_rng_state(step["rng_state"])
-        loss = script.method().loss(model, step["inputs"]).loss
+        loss = script.method(kind).loss(model, step["inputs"]).loss
     loss.backward()
     return {n: p.grad for n, p in model.named_parameters() if p.grad is not None}
 
 
 @pytest.mark.ddp
+@pytest.mark.parametrize("kind", ["transformer", "llada"])
 def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
-    tmp_path: Path,
+    kind: str, tmp_path: Path
 ) -> None:
     # Bounded: two processes import the libraries and train three steps of
     # a tiny model; five minutes leave room for a loaded machine.
-    _launch(tmp_path, timeout=300)
+    _launch(kind, tmp_path, timeout=300)
     script = _script()
     runs = [torch.load(tmp_path / f"rank{rank}.pt") for rank in (0, 1)]
     for run in runs:
@@ -881,7 +885,7 @@ def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
                 steps[0]["inputs"]["input_ids"], steps[1]["inputs"]["input_ids"]
             )
             assert not torch.equal(steps[0]["rng_state"], steps[1]["rng_state"])
-            local = [_local_gradients(script, step) for step in steps]
+            local = [_local_gradients(script, kind, step) for step in steps]
             synced = [step["gradients"] for step in steps]
             assert synced[0].keys() == synced[1].keys() == local[0].keys()
             differ = False

@@ -1,9 +1,11 @@
-"""Train a plain Transformer with MDLM through ``DiffusionTrainer`` for three
-optimizer steps in each process that torch's launcher started (CPU, gloo,
-two processes), and save, from each process, what the test compares.
+"""Train a plain model through ``DiffusionTrainer`` for three optimizer steps
+in each process that torch's launcher started (CPU, gloo, two processes),
+and save, from each process, what the test compares: the Transformer with
+MDLM (``transformer``) or the publisher-named LLaDA with LLaDA's method
+(``llada``).
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
-plain_trainer_ddp_script.py OUTPUT_DIRECTORY. Each process writes
+plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY. Each process writes
 ``rank<r>.pt``: for every step, the model that ``compute_loss`` received
 (its class), the batch, torch's CPU generator state when the loss starts
 drawing, the weights before the step and the synchronised gradients before
@@ -21,8 +23,10 @@ from torch.utils.data import Dataset
 from transformers import TrainerCallback, TrainingArguments
 
 from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
+from dlmkit._methods.presets import llada_method, mdlm_method
 from dlmkit.models import TransformerConfig, TransformerModel
+from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
 from dlmkit.training._plain_trainer import DiffusionTrainer
 
@@ -32,8 +36,19 @@ VOCAB = 16
 MASK = VOCAB - 1
 
 
-def build() -> TransformerModel:
+MODELS = ("transformer", "llada")
+
+
+def build(kind: str) -> nn.Module:
     torch.manual_seed(0)
+    if kind == "llada":
+        return LLaDAModelLM(
+            LLaDAConfig(
+                d_model=16, n_layers=1, n_heads=2, n_kv_heads=1, mlp_hidden_size=24,
+                embedding_size=VOCAB, vocab_size=VOCAB, max_sequence_length=64,
+                mask_token_id=MASK, pad_token_id=0, eos_token_id=1,
+            )
+        )  # fmt: skip
     config = TransformerConfig(
         vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
         dropout=0.0,
@@ -41,7 +56,9 @@ def build() -> TransformerModel:
     return TransformerModel(config)
 
 
-def method() -> DiffusionMethod:
+def method(kind: str) -> DiffusionMethod:
+    if kind == "llada":
+        return llada_method(mask_token_id=MASK)
     return mdlm_method(mask_token_id=MASK)
 
 
@@ -108,7 +125,7 @@ class Gradients(TrainerCallback):
         }
 
 
-def main(output: Path) -> None:
+def main(kind: str, output: Path) -> None:
     arguments = TrainingArguments(
         output_dir=str(output / "out"),
         max_steps=STEPS,
@@ -128,8 +145,8 @@ def main(output: Path) -> None:
     )
     holder: list[Recording] = []
     trainer = Recording(
-        build(),
-        method(),
+        build(kind),
+        method(kind),
         arguments,
         train_dataset=Rows(),
         data_collator=collator(),
@@ -149,4 +166,4 @@ def main(output: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(sys.argv[1], Path(sys.argv[2]))
