@@ -77,6 +77,24 @@
   ],
   "llada_trainer_accumulation": [
    "tests/extras/accelerate/test_plain_trainer.py::test_the_plain_trainer_matches_the_baseline[llada_trainer_accumulation]"
+  ],
+  "lightning": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[lightning]"
+  ],
+  "lightning_muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[lightning_muon]"
+  ],
+  "llada_lightning": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[llada_lightning]"
+  ],
+  "llada_lightning_muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[llada_lightning_muon]"
+  ],
+  "muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_muon_groups_and_steps_match_the_baseline[muon-transformer]"
+  ],
+  "llada_muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_muon_groups_and_steps_match_the_baseline[llada_muon-llada]"
   ]
  }
 }
