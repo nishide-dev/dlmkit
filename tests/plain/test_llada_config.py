@@ -902,3 +902,75 @@ def test_a_selected_second_alternative_gives_the_conversions_result(
     # The same sizes, or both refuse with the same exception type (for the
     # values tested; a missing field is refused with another type).
     assert new == today
+
+
+# --- a supplied second alternative without a model_type ----------------------
+
+
+def _without(*keys: str, **values: Any) -> dict[str, Any]:
+    """The small publisher's fields without ``model_type`` and ``keys``, with
+    ``values``."""
+    fields = {
+        k: v
+        for k, v in _tiny_llada_published().items()
+        if k not in {"model_type", *keys}
+    }
+    return {**fields, **values}
+
+
+# Each pair alone, and both: (fields removed, fields given).
+SECOND_ONLY: dict[str, tuple[tuple[str, ...], dict[str, Any]]] = {
+    "both": (
+        ("mlp_hidden_size", "embedding_size"),
+        {"mlp_ratio": 3, "vocab_size": 1000, "mask_token_id": 10},
+    ),
+    "mlp": (("mlp_hidden_size",), {"mlp_ratio": 3}),
+    "vocab": (("embedding_size",), {"vocab_size": 1000, "mask_token_id": 10}),
+}
+
+
+def _sizes(config: Any) -> tuple[int, int]:
+    vocab = getattr(config, "network_vocab_size", None) or config.vocab_size
+    return vocab, config.intermediate_size
+
+
+@pytest.mark.parametrize("case", sorted(SECOND_ONLY))
+def test_a_supplied_second_alternative_is_selected_on_every_path(
+    tmp_path: Path, plain_auto: Register, case: str
+) -> None:
+    plain_auto(register_plain_models)
+    removed, given = SECOND_ONLY[case]
+    fields = _without(*removed, **given)
+    expected = _sizes(llada_config_from_published(fields))
+    assert expected[1] in (96, 48)
+    code = LLaDAConfig(**fields)
+    assert _sizes(code) == expected
+    assert _sizes(LLaDAConfig.from_dict(fields)) == expected
+    assert _sizes(LLaDAConfig.from_pretrained(_write(tmp_path, fields))) == expected
+    assert _sizes(AutoConfig.for_model("llada", **fields)) == expected
+    # What the configuration writes reads back to the same sizes, with and
+    # without its model_type.
+    written = code.to_dict()
+    assert _sizes(LLaDAConfig.from_dict(written)) == expected
+    without_type = {k: v for k, v in written.items() if k != "model_type"}
+    assert _sizes(LLaDAConfig.from_dict(without_type)) == expected
+    code.save_pretrained(tmp_path / "saved")
+    assert _sizes(AutoConfig.from_pretrained(tmp_path / "saved")) == expected
+
+
+def test_the_example_without_a_model_type_has_the_conversions_widths() -> None:
+    fields = _without(
+        "mlp_hidden_size",
+        "embedding_size",
+        d_model=32,
+        mlp_ratio=3,
+        vocab_size=1000,
+        mask_token_id=10,
+    )
+    assert _sizes(llada_config_from_published(fields)) == (1000, 96)
+    assert _sizes(LLaDAConfig.from_dict(fields)) == (1000, 96)
+
+
+def test_the_first_alternatives_default_applies_when_neither_is_supplied() -> None:
+    config = LLaDAConfig(d_model=32, n_heads=4)
+    assert _sizes(config) == (126464, 12288)
