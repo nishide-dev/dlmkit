@@ -63,6 +63,7 @@ from dlmkit.samplers import (
     DiffusionGemmaSampler,
     DreamSampler,
     ELFSampler,
+    FLUNGBlockSampler,
     FLUNGSampler,
     GaussianAncestralSampler,
     GaussianODESampler,
@@ -182,6 +183,15 @@ def _built_in_examples() -> dict[tuple[type, str], object]:
         (Sampler, "elf"): ELFSampler(4, gamma=1.0, guidance_scale=2.0),
         (Sampler, "flung"): FLUNGSampler(
             LinearTimeGrid(4, t_end=0.01), gamma=3.0, temperature=0.3, top_p=0.9
+        ),
+        (Sampler, "flung_block"): FLUNGBlockSampler(
+            8,
+            stable_stop=2,
+            temperature=0.5,
+            top_p=0.8,
+            max_new_tokens=300,
+            eos_token_id=11,
+            pad_token_id=0,
         ),
         (Sampler, "llada"): LLaDASampler(
             8, block_length=4, temperature=0.5, remasking="random", cfg_scale=1.0

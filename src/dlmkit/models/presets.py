@@ -79,6 +79,7 @@ from dlmkit.samplers import (
     BlockDiffusionSampler,
     DreamSampler,
     ELFSampler,
+    FLUNGBlockSampler,
     FLUNGSampler,
     InterpolatingAncestralSampler,
     LLaDASampler,
@@ -829,6 +830,11 @@ def _flung_objective(
 _FLUNG_8B_ROW_NORM = 1.2
 """The norm of the embedding rows of the published FLUNG 8B checkpoint (its
 ``config.json``'s ``embed_scale``)."""
+_FLUNG_8B_END_OF_TURN = 151645
+"""``<|im_end|>`` of the published tokenizer, the end token of the
+publisher's generation routine (its default)."""
+_FLUNG_8B_PADDING = 151643
+"""The ``pad_token_id`` of the published configuration."""
 
 
 def flung_8b_config(
@@ -869,16 +875,20 @@ def flung_8b_config(
     passes one. The same holds for another objective that does not set
     ``target_time``.
 
-    No default sampler (``config.sampler`` is None): the publisher's
-    generation routine is not implemented yet, and the published checkpoint
-    is not output-validated.
+    The default sampler (``config.sampler``) is the publisher's generation
+    routine with its default settings, ``FLUNGBlockSampler(eos_token_id=151645,
+    pad_token_id=151643)`` (64 steps, early stop after 4 unchanged steps,
+    temperature 0.3, top-p 0.9, at most 2048 new tokens; the end token is
+    ``<|im_end|>`` of the published tokenizer, and the padding the published
+    configuration's ``pad_token_id``). The published checkpoint is not
+    output-validated.
 
     Args:
         network: Another ``FLUNGConfig``; the representation takes its
             ``vocab_size`` and ``hidden_size``.
         objective: Another objective (see above: the loss raises unless it
             builds states with a target time).
-        sampler: A default sampler (``config.sampler``); None by default.
+        sampler: Another default sampler.
         **network_options: Arguments of ``FLUNGConfig`` that replace the
             preset's.
 
@@ -899,7 +909,13 @@ def flung_8b_config(
             if objective is None
             else objective
         ),
-        sampler=sampler,
+        sampler=(
+            FLUNGBlockSampler(
+                eos_token_id=_FLUNG_8B_END_OF_TURN, pad_token_id=_FLUNG_8B_PADDING
+            )
+            if sampler is None
+            else sampler
+        ),
     )
 
 

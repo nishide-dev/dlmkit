@@ -66,23 +66,32 @@ class EmbeddingRepresentation(OwnNamesOnSave):
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
         refuse_resizing(self)
 
+    def _row_scale(self) -> float:
+        """The norm of the rows in use with ``normalize``: ``row_norm``, or
+        ``sqrt(D)`` when it is ``None``."""
+        return math.sqrt(self.embedding_dim) if self.row_norm is None else self.row_norm
+
     def _normalized(self, rows: Tensor) -> Tensor:
         """``rows`` of the embedding as used: rescaled to norm ``row_norm``
         (``sqrt(D)`` when it is ``None``) when ``normalize``."""
         if not self.normalize:
             return rows
-        norm = math.sqrt(rows.shape[-1]) if self.row_norm is None else self.row_norm
-        return norm * F.normalize(rows, dim=-1)
+        return self._row_scale() * F.normalize(rows, dim=-1)
 
-    def _table(self, device: torch.device) -> Tensor:
-        """The embeddings in use, ``[V, D]``: the embedding module called on
-        every token id, so that its hooks and adapters apply.
+    def _rows(self, device: torch.device) -> Tensor:
+        """The learned rows, ``[V, D]``, before any rescaling: the embedding
+        module called on every token id, so that its hooks and adapters
+        apply.
 
         The ids are made on ``device``, the device of the computation, not
         read from the weight, which an offloading hook may keep on the meta
         device until the module runs."""
-        ids = torch.arange(self.vocab_size, device=device)
-        return self._normalized(self.embedding(ids))
+        return self.embedding(torch.arange(self.vocab_size, device=device))
+
+    def _table(self, device: torch.device) -> Tensor:
+        """The embeddings in use, ``[V, D]`` (the rows of :meth:`_rows`
+        rescaled as used)."""
+        return self._normalized(self._rows(device))
 
     def encode(self, input_ids: Tensor) -> Tensor:
         """Embed tokens, ``[B, L]`` long -> ``[B, L, D]``."""

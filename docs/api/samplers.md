@@ -24,6 +24,8 @@
 
 ::: dlmkit.samplers.FLUNGSampler
 
+::: dlmkit.samplers.FLUNGBlockSampler
+
 ::: dlmkit.samplers.StepScheduler
 
 ::: dlmkit.samplers.StepOutput

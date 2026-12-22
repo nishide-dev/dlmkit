@@ -48,6 +48,8 @@ from dlmkit.models.flung.published import (
 )
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import GaussianDiffusion
+from dlmkit.registry import to_config
+from dlmkit.samplers import FLUNGBlockSampler, Sampler
 from dlmkit.schedules import LinearGaussianSchedule
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung import (
@@ -576,7 +578,7 @@ def _tiny_model(**options: Any) -> DiffusionLanguageModel:
     return DiffusionLanguageModel(config).eval()
 
 
-def test_the_preset_has_the_published_structure_and_no_sampler() -> None:
+def test_the_preset_has_the_published_structure_and_sampler() -> None:
     config = flung_8b_config()
     assert isinstance(config.network, FLUNGConfig)
     assert config.network.to_dict() == flung_config_from_published(PUBLISHED).to_dict()
@@ -593,7 +595,16 @@ def test_the_preset_has_the_published_structure_and_no_sampler() -> None:
     )
     assert config.objective is not None
     assert config.objective["type"] == "gaussian_cross_entropy"
-    assert config.sampler is None
+    # The publisher's generation routine, with its default settings (those of
+    # the published generation_defaults, which the conversion requires).
+    assert config.sampler == to_config(
+        FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
+    )
+    sampler = Sampler.from_config(config.sampler)
+    assert isinstance(sampler, FLUNGBlockSampler)
+    defaults = PUBLISHED["generation_defaults"]
+    for name in ("steps", "stable_stop", "temperature", "top_p", "max_new_tokens"):
+        assert getattr(sampler, name) == defaults[name], name
 
 
 def test_the_preset_takes_network_options_or_a_network() -> None:
@@ -622,7 +633,23 @@ def test_the_presets_loss_is_refused_before_the_network_computes() -> None:
     assert calls == []
 
 
-def test_the_preset_has_no_default_generation() -> None:
-    model = _tiny_model()
-    with pytest.raises(ValueError, match="sampler"):
-        model.generate(batch_size=1, seq_len=8)
+def test_the_presets_default_generation_is_the_block_sampler() -> None:
+    """``model.generate`` builds the configuration's sampler (here the preset
+    given a short budget and an end token of the small vocabulary): one row
+    of a prompt of three tokens and a block of eight."""
+    sampler = FLUNGBlockSampler(
+        2, stable_stop=0, max_new_tokens=8, eos_token_id=1, pad_token_id=0
+    )
+    model = _tiny_model(sampler=sampler)
+    generator = torch.Generator().manual_seed(0)
+    prompt = torch.zeros(1, 3, dtype=torch.long)
+    output = model.generate(prompt_ids=prompt, seq_len=11, generator=generator)
+    expected = sampler.sample(
+        model,
+        prompt_ids=prompt,
+        seq_len=11,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert torch.equal(output.tokens, expected.tokens)
+    assert output.tokens.shape == (1, 11)
+    assert output.nfe == expected.nfe == 3

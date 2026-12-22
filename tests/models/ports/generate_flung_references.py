@@ -1,6 +1,7 @@
-"""Record the outputs of the publisher's FLUNG 8B network at small sizes with
-DLMKit's seeded weights, for the bit-for-bit tests of ``FLUNGModel``
-(``test_flung.py``).
+"""Record the outputs of the publisher's FLUNG 8B network and generation
+routine at small sizes with DLMKit's seeded weights, for the bit-for-bit
+tests of ``FLUNGModel`` (``test_flung.py``) and ``FLUNGBlockSampler``
+(``test_flung_generation.py``).
 
 This script is not run by the test suite, and it does not run in this
 repository's environment: it builds the publisher's network from the
@@ -15,7 +16,8 @@ argument::
     HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES= python -I \\
         tests/models/ports/generate_flung_references.py \\
         --publisher <directory of the publisher's files> \\
-        --output tests/models/ports/references [--full <directory>]
+        --output tests/models/ports/references [--full <directory>] \\
+        [--part network|generation]
 
 For each setting of ``flung_cases.SETTINGS``, the script copies the
 publisher's code files into a temporary directory next to a ``config.json``
@@ -49,6 +51,26 @@ records a call on a whole state of three rows without a cache, with one
 time and one target time per row (``flung_cases.row_time_call``). No tensor
 is written to it. With ``--full``, the tensors are also saved there (not in
 the repository), for a comparison of every element.
+
+For each run of ``flung_cases.GENERATION_CASES``, the script builds the
+network of the run's setting in the same way, with the setting's embedding
+table, and calls the publisher's ``generate`` on the run's prompt with the
+run's end token and settings, twice (float32 weights; bf16 weights, under
+the autocast the routine enters itself). The output is one small JSON file
+per run (``flung-8b-generation.<run>.json``): the provenance and
+environment, the SHA-256 of the prompt, the weights and the table, the
+routine's result (``ids``, ``reply_ids``, ``nfe_per_block``, the settings),
+and, in the order the routine makes them, every call of its network (whether
+it has a target time, the first position and the number of positions, the
+SHA-256, shape and dtype of the state, the time, the target time, the
+self-conditioning input and the logits, and of the keys and values it
+computed in each layer), every estimate of the clean state
+(those of the tempered and filtered logits it reads and of the estimate)
+and the table of normalised embeddings the estimates read (with the dtype of
+the probabilities it was made for). It also records a probe outside the
+routine and without autocast: the estimate of the float32 logits of
+``flung_cases.probe_logits`` and its table, in each weight dtype. With
+``--part``, only the network or only the generation is recorded.
 """
 
 import argparse
@@ -77,6 +99,7 @@ CODE_FILES = ("configuration_flung.py", "modeling_flung.py", "generation_flung.p
 READ_FILES = (*CODE_FILES, "config.json", "generation_config.json")
 SAMPLES = 32
 PREFIX = "flung-8b-network"
+GENERATION_PREFIX = "flung-8b-generation"
 
 
 def sha256(tensor: torch.Tensor) -> str:
@@ -317,6 +340,155 @@ def run(
     return {"autocast": under_autocast, "calls": results, "whole_state": whole}
 
 
+@contextlib.contextmanager
+def generation_probes(model: Any) -> Generator[dict[str, list[dict[str, Any]]]]:
+    """Record, in order, every network call, every estimate of the clean
+    state and every table of normalised embeddings of the calls inside
+    (each method of the publisher's model that the routine calls through
+    the model, wrapped on this instance)."""
+    record: dict[str, list[dict[str, Any]]] = {
+        "calls": [],
+        "estimates": [],
+        "tables": [],
+    }
+    decode = model.forward_decode
+    estimate = model.expected_state_from_logits
+    normalized = model._normalized_embed_weight
+
+    def forward_decode(x_t, t, position_ids, caches, **options):
+        out = decode(x_t, t, position_ids, caches, **options)
+        target = options.get("t_ref")
+        hint = options.get("self_cond")
+        record["calls"].append(
+            {
+                "kind": "write" if target is None else "step",
+                "positions": [int(position_ids[0, 0]), int(position_ids.shape[1])],
+                "x": describe(x_t),
+                "t": describe(t),
+                "target_time": None if target is None else describe(target),
+                "self_condition": None if hint is None else describe(hint),
+                "logits": describe(out[0]),
+                # The keys and values the call computed, per layer.
+                "cache": [
+                    {"keys": describe(keys), "values": describe(values)}
+                    for keys, values in out[1]
+                ],
+            }
+        )
+        return out
+
+    def expected_state_from_logits(logits, *args, **kwargs):
+        out = estimate(logits, *args, **kwargs)
+        record["estimates"].append(
+            {"logits": describe(logits), "estimate": describe(out)}
+        )
+        return out
+
+    def normalized_embed_weight(dtype):
+        out = normalized(dtype)
+        entry = {
+            "probabilities_dtype": str(dtype).removeprefix("torch."),
+            "table": describe(out),
+        }
+        if not record["tables"] or record["tables"][-1] != entry:
+            record["tables"].append(entry)
+        return out
+
+    with (
+        mock.patch.object(model, "forward_decode", forward_decode),
+        mock.patch.object(
+            model, "expected_state_from_logits", expected_state_from_logits
+        ),
+        mock.patch.object(model, "_normalized_embed_weight", normalized_embed_weight),
+    ):
+        yield record
+
+
+def generation_run(model: Any, case: cases.GenerationCase) -> dict[str, Any]:
+    """One run of the publisher's ``generate``, with its probes."""
+    # A table made earlier (by another run) is not reused.
+    model.__dict__.pop("_normalized_embed_cache", None)
+    with generation_probes(model) as probes:
+        result = model.generate(
+            cases.prompt(case), end_id=case.end_id, **case.options()
+        )
+    print(case.name, len(result["ids"]), len(probes["calls"]), flush=True)
+    return {
+        "result": {
+            name: result[name]
+            for name in ("ids", "reply_ids", "nfe_per_block", "settings")
+        },
+        **probes,
+    }
+
+
+def table_probe(model: Any, setting: cases.Setting) -> dict[str, Any]:
+    """The estimate of the probe's float32 logits and its table, outside the
+    routine and without autocast."""
+    model.__dict__.pop("_normalized_embed_cache", None)
+    logits = cases.probe_logits(setting)
+    with torch.no_grad(), generation_probes(model) as probes:
+        model.expected_state_from_logits(logits)
+    return {
+        "logits": describe(logits),
+        "estimate": probes["estimates"][0]["estimate"],
+        "tables": probes["tables"],
+    }
+
+
+def write_generation(
+    case: cases.GenerationCase, publisher: Path, files: dict[str, str], output: Path
+) -> None:
+    """Record the runs of one generation case into its JSON file."""
+    setting = case.setting
+    runs: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        small_config(publisher, directory, setting)
+        for dtype in (torch.float32, torch.bfloat16):
+            model = build(directory, dtype, setting)
+            weights = {
+                cases.published_name(name): sha256(tensor)
+                for name, tensor in cases.weights(dtype, setting).items()
+            }
+            weights.update(
+                {
+                    name: sha256(tensor)
+                    for name, tensor in cases.published_only(dtype, setting).items()
+                }
+            )
+            runs[str(dtype).removeprefix("torch.")] = {
+                "weights": weights,
+                "generation": generation_run(model, case),
+                "table_probe": table_probe(model, setting),
+            }
+    prompt = cases.prompt(case)
+    name = f"{GENERATION_PREFIX}.{case.name}"
+    record = {
+        "model": name,
+        "repository": cases.REPOSITORY,
+        "revision": cases.REVISION,
+        "publisher_files": files,
+        "setting": setting.name,
+        "sizes": setting.sizes(),
+        "case": {
+            "prompt_length": case.prompt_length,
+            "end_id": case.end_id,
+            **case.options(),
+        },
+        "prompt": {**describe(prompt), "ids": prompt.tolist()},
+        "device": "cpu",
+        "environment": environment(),
+        "runs": runs,
+    }
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / f"{name}.json"
+    text = json.dumps(record, indent=1)
+    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
+    path.write_text(text + "\n")
+    print("wrote", path)
+
+
 def environment() -> dict[str, Any]:
     return {
         "python": platform.python_version(),
@@ -374,15 +546,20 @@ def main() -> None:
     parser.add_argument("--publisher", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--full", type=Path)
+    parser.add_argument("--part", choices=("network", "generation"))
     args = parser.parse_args()
     torch.set_num_threads(1)
     files = {
         name: hashlib.sha256((args.publisher / name).read_bytes()).hexdigest()
         for name in READ_FILES
     }
-    for setting in cases.SETTINGS:
-        print(setting.name, flush=True)
-        write(setting, args.publisher, files, args.output, args.full)
+    if args.part in (None, "network"):
+        for setting in cases.SETTINGS:
+            print(setting.name, flush=True)
+            write(setting, args.publisher, files, args.output, args.full)
+    if args.part in (None, "generation"):
+        for case in cases.GENERATION_CASES:
+            write_generation(case, args.publisher, files, args.output)
 
 
 if __name__ == "__main__":
