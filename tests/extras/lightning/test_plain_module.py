@@ -690,8 +690,9 @@ def _group_alive(group: int) -> bool:
 def _stop(process: subprocess.Popen[bytes]) -> None:
     """End the process group the test started for a run (the script, and the
     process Lightning starts from it): SIGTERM, then SIGKILL to what is left
-    after :data:`STOP_SECONDS`, waiting at most that long again. The group
-    is the script's own session, so nothing else is signalled."""
+    after :data:`STOP_SECONDS`, waiting at most that long again; a process
+    still there after that is left. The group is the script's own session,
+    so nothing else is signalled."""
     group = process.pid
     for signal_number in (signal.SIGTERM, signal.SIGKILL):
         try:
@@ -713,9 +714,12 @@ def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
 
     Each run starts in a session of its own and writes its output to a file
     (no pipe that a process Lightning started could keep open). Whatever
-    happens (a failure, the time running out), every process of both runs
-    is stopped before this returns or raises: the test takes at most about
-    ``DDP_SECONDS + 4 * STOP_SECONDS``."""
+    happens (a failure, the time running out), both runs' process groups
+    are sent SIGTERM and then SIGKILL before this returns or raises, so the
+    test takes at most about ``DDP_SECONDS + 4 * STOP_SECONDS``. The
+    cleanup is bounded, not guaranteed: a process that has not ended within
+    the wait after SIGKILL (one in uninterruptible sleep, for example) is
+    left running."""
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK", "WORLD_SIZE"):
         environment.pop(name, None)

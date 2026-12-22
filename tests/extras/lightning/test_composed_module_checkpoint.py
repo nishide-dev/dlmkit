@@ -6,7 +6,10 @@ hyperparameters, and the settings it keeps as attributes.
 A regression test: it holds for the module as it was and must keep holding.
 """
 
-from collections.abc import Callable, Mapping
+import hashlib
+import inspect
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -158,3 +161,106 @@ def test_a_subclass_with_helpers_of_its_own_trains_and_validates_as_the_module(
     assert own_weights.keys() == weights.keys()
     for name, value in weights.items():
         assert torch.equal(own_weights[name], value), name
+
+
+# --- the composed module's own code ------------------------------------------------
+
+SOURCE_SHA256 = {
+    "__init__": "b8fe8d1ee1b906d0ed2421c73fbb5646d43537bad89f426b1a2f603fa475e770",
+    "on_fit_start": "1832b4b100bff740586751da93772d6eb54a4d0f7a9caedb99f41ba756bd6615",
+    "training_step": "e1ed51b9231877c74d38c900b654f4cd655185cdfbd1978f7c44d69d169d9097",
+    "validation_step": (
+        "1956040742fd01e50139d1c8b8c59644d3d1a5f1c406f310961f31248dfdacb3"
+    ),
+    "_seeded": "84c3e8173bdbe8ef40e51bf3db955ee9d4fe03e5bdc2b34497e2c73c679ad1fe",
+    "_step": "9305a2212b5c48773c06b60c1a68581574c1a091f7290d9e4678f47f1eb16f68",
+    "configure_optimizers": (
+        "89e26b41da06207431f3324ad8999a28db5d5be2bf47b5b9b591342ba40fe4fe"
+    ),
+}
+"""The SHA-256 of the source text (``inspect.getsource``, of the function a
+``contextmanager`` wraps) of the constructor and the six step methods of
+``DiffusionLanguageModule``, as they were before the module for plain models
+was added beside it. That module has its own copy of the steps, so this one
+must not change. To regenerate after a deliberate change, print
+``hashlib.sha256(inspect.getsource(f).encode()).hexdigest()`` for each
+``f = DiffusionLanguageModule.__dict__[name]`` (``f.__wrapped__`` when it
+has one)."""
+
+
+def test_the_composed_modules_own_code_is_unchanged() -> None:
+    found = {}
+    for name in SOURCE_SHA256:
+        function = DiffusionLanguageModule.__dict__[name]
+        function = getattr(function, "__wrapped__", function)
+        assert function.__qualname__ == f"DiffusionLanguageModule.{name}"
+        source = inspect.getsource(function)
+        found[name] = hashlib.sha256(source.encode()).hexdigest()
+    assert found == SOURCE_SHA256
+
+
+class SwapsTheStepOnEntry(DiffusionLanguageModule):
+    """A ``_seeded`` that replaces ``self._step`` when it is entered: the
+    step looked up inside the seeded context is the replacement."""
+
+    calls: list[str]
+
+    @contextmanager
+    def _seeded(
+        self, batch: Mapping[str, Any], parts: tuple[int | str, ...]
+    ) -> Generator[torch.Generator]:
+        with super()._seeded(batch, parts) as generator:
+            original = self._step
+
+            def step(*args: Any) -> torch.Tensor:
+                self.calls.append(args[1])
+                return original(*args)
+
+            self.__dict__["_step"] = step
+            try:
+                yield generator
+            finally:
+                del self.__dict__["_step"]
+
+
+def test_a_seeded_context_that_swaps_the_step_affects_that_step(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    module = SwapsTheStepOnEntry(cases.transformer_mdlm(seed=3), seed=1)
+    module.calls = []
+    batches = cases.batches()
+    make_trainer(max_steps=2, limit_val_batches=0).fit(
+        module, make_loader(batches), make_loader(batches[:1])
+    )
+    make_trainer().validate(module, make_loader(batches[:1]), verbose=False)
+    assert module.calls == ["train", "train", "val"]
+
+
+class SeededTouched(Exception):
+    pass
+
+
+class _Untouchable:
+    """A descriptor that raises when it is read."""
+
+    def __get__(self, instance: Any, owner: Any) -> Any:
+        if instance is None:
+            return self
+        raise SeededTouched
+
+
+class NeverSeeded(DiffusionLanguageModule):
+    _seeded = _Untouchable()
+
+
+def test_without_seeds_the_seeded_context_is_never_looked_up(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    model = cases.transformer_mdlm(seed=3)
+    module = NeverSeeded(model, seed=None, val_seed=None)
+    batches = cases.batches()
+    make_trainer(max_steps=2, limit_val_batches=0).fit(
+        module, make_loader(batches), make_loader(batches[:1])
+    )
+    metrics = make_trainer().validate(module, make_loader(batches[:1]), verbose=False)
+    assert "val/loss" in metrics[0]
