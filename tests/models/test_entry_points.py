@@ -2,6 +2,7 @@
 ``from_pretrained`` at its pinned revision, and ``convert_checkpoint`` (the
 checkpoints that are not in transformers' layout)."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -175,12 +176,27 @@ def test_convert_checkpoint_refuses_what_does_not_fit(
 REFERENCES = Path(__file__).parent / "ports" / "references"
 
 
+def _compared_by_manifests() -> set[str]:
+    """The checkpoints a passing records manifest names in its
+    ``checkpoints`` (a comparison that covers several checkpoints)."""
+    compared = set()
+    for path in REFERENCES.glob("*.records-manifest.json"):
+        manifest = json.loads(path.read_text())
+        if manifest["summary"]["overall"]["verdict"] == "pass":
+            compared |= set(manifest.get("checkpoints", ()))
+    return compared
+
+
 def test_the_validated_checkpoints_are_those_with_reference_files() -> None:
     from dlmkit.models._published import published_formats
 
+    compared = _compared_by_manifests()
     for fmt in published_formats():
         for checkpoint in fmt.checkpoints:
-            has_references = any(REFERENCES.glob(f"{checkpoint.name}.*.json"))
+            has_references = (
+                any(REFERENCES.glob(f"{checkpoint.name}.*.json"))
+                or checkpoint.name in compared
+            )
             assert checkpoint.validated == has_references, checkpoint.name
 
 

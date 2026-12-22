@@ -502,14 +502,30 @@ def test_the_format_and_its_known_checkpoints() -> None:
         fmt, checkpoint = known_checkpoint(name)
         assert fmt is FORMAT
         assert checkpoint.preset == "nemotron_sigma"
-        # Not compared with the publisher's code on the published weights.
-        assert checkpoint.validated is False
+        # Exactly the two checkpoints compared with the publisher's code on
+        # the published weights are output-validated.
+        assert checkpoint.validated is (name in _OUTPUT_VALIDATED)
 
 
-def test_a_known_checkpoint_at_its_revision_is_known_but_not_verified(
-    tmp_path: Path,
+_OUTPUT_VALIDATED = {
+    "nemotron-labs-sigma-8b-instruct",
+    "nemotron-labs-sigma-distill-8b-nfe4",
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "verified"),
+    [
+        # Read by the same code, its outputs not compared.
+        ("nemotron-labs-sigma-8b", False),
+        # Compared with the publisher's code on the published weights.
+        ("nemotron-labs-sigma-8b-instruct", True),
+    ],
+)
+def test_a_known_checkpoint_at_its_revision_is_verified_only_if_compared(
+    tmp_path: Path, name: str, verified: bool
 ) -> None:
-    repository, revision = _CHECKPOINTS["nemotron-labs-sigma-8b"]
+    repository, revision = _CHECKPOINTS[name]
     folder = tmp_path / f"models--{repository.replace('/', '--')}"
     write_published(folder / "snapshots" / revision, shards=2)
     (folder / "refs").mkdir(parents=True)
@@ -519,10 +535,10 @@ def test_a_known_checkpoint_at_its_revision_is_known_but_not_verified(
     )
     origin = model.checkpoint_origin
     assert origin is not None
-    assert origin.checkpoint == "nemotron-labs-sigma-8b"
+    assert origin.checkpoint == name
     assert origin.commit == revision
     assert (origin.method, origin.preset) == ("repository", "nemotron_sigma")
-    assert origin.verified is False
+    assert origin.verified is verified
 
 
 # -- the preset ---------------------------------------------------------------

@@ -279,13 +279,15 @@ def nemotron_sigma_method_options(
     }
 
 
-def _checkpoint(suffix: str, revision: str) -> KnownCheckpoint:
+def _checkpoint(
+    suffix: str, revision: str, *, validated: bool = False
+) -> KnownCheckpoint:
     return KnownCheckpoint(
         f"nemotron-labs-sigma-{suffix.lower()}",
         f"nvidia/Nemotron-Labs-Sigma-{suffix}",
         revision,
         "nemotron_sigma",
-        validated=False,
+        validated=validated,
     )
 
 
@@ -297,13 +299,22 @@ FORMAT = PublishedFormat(
     key_mapping=NEMOTRON_SIGMA_KEY_MAPPING,
     presets={"nemotron_sigma": nemotron_sigma_config},
     tokenizer_class="PreTrainedTokenizerFast",
+    # Two checkpoints were compared with the publisher's code on their
+    # published weights on a GPU; the others are read by the same code but
+    # their outputs were not compared.
     checkpoints=(
         _checkpoint("8B", "1ce07d33fb6af06b6d2bf8a60decd360f114caa8"),
-        _checkpoint("8B-instruct", "cd032e1bb5e3890d285b0e30ea189ebd1f889f12"),
+        _checkpoint(
+            "8B-instruct", "cd032e1bb5e3890d285b0e30ea189ebd1f889f12", validated=True
+        ),
         _checkpoint("3B", "a1ce62ecb9fcc25e5cfba7eff81e3e6ee5173ebd"),
         _checkpoint("3B-instruct", "82ec3a7ae90ae4b9d50311ae9cc055202b7d0f30"),
         _checkpoint("distill-8B-nfe2", "22b79cc558b90af79c259b811a56f28ee52addb3"),
-        _checkpoint("distill-8B-nfe4", "a0d7c889d6087e293857748b5a18c7ce37ed2f10"),
+        _checkpoint(
+            "distill-8B-nfe4",
+            "a0d7c889d6087e293857748b5a18c7ce37ed2f10",
+            validated=True,
+        ),
         _checkpoint("distill-8B-nfe8", "f97bbf6d2d333296241a5587cb03568f6a0e944a"),
         _checkpoint("distill-8B-nfe16", "46fc66b26da987151c54697630c33d3ff4b8b4f9"),
         _checkpoint("distill-3B-nfe2", "851fe8c57132f57efd2c90e9f0c787558cb47eeb"),

@@ -1110,3 +1110,94 @@ def test_the_clean_state_covers_the_whole_tree() -> None:
         v.code_state()
     (status,) = [args for args in calls if args[0] == "status"]
     assert "--" not in status and "--untracked-files=all" in status
+
+
+# --- the kept records of the run on the published weights ----------------------
+
+# Named after the comparison, not a checkpoint: the 8B Base checkpoint's name
+# is the comparison's, and it was not compared.
+MANIFEST = FIXTURE.with_name(f"{v.NAME}-validation.records-manifest.json")
+RECORDS = {
+    "reference": f"outputs/{v.NAME}/reference/reference.json",
+    "port": f"outputs/{v.NAME}/comparison/port.json",
+    "comparison": f"outputs/{v.NAME}/comparison/comparison.json",
+}
+
+
+def _manifest() -> dict[str, Any]:
+    return json.loads(MANIFEST.read_text())
+
+
+def test_the_records_manifest_lists_the_kept_records() -> None:
+    manifest = _manifest()
+    assert set(manifest) == {
+        "code_commit",
+        "description",
+        "checkpoints",
+        "summary",
+        "files",
+    }
+    assert manifest["checkpoints"] == [checkpoint.name for checkpoint in v.CHECKPOINTS]
+    assert len(manifest["code_commit"]) == 40
+    assert {entry["role"]: entry["path"] for entry in manifest["files"]} == RECORDS
+    for entry in manifest["files"]:
+        assert set(entry) == {"path", "role", "sha256", "size"}
+        assert v.digest_well_formed(entry["sha256"])
+        assert entry["size"] > 0
+    overall = manifest["summary"]["overall"]
+    assert overall["verdict"] == "pass"
+    assert overall["failed"] == overall["inconclusive"] == 0
+    assert overall["judged"] == overall["registered"] == v.registered_total(tiny=False)
+
+
+def test_exactly_the_compared_checkpoints_are_validated_by_the_kept_comparison() -> (
+    None
+):
+    from dlmkit.models.nemotron_sigma.published import FORMAT
+
+    passed = _manifest()["summary"]["overall"]["verdict"] == "pass"
+    compared = {checkpoint.name for checkpoint in v.CHECKPOINTS}
+    assert compared == {
+        "nemotron-labs-sigma-8b-instruct",
+        "nemotron-labs-sigma-distill-8b-nfe4",
+    }
+    revisions = {checkpoint.name: checkpoint.revision for checkpoint in v.CHECKPOINTS}
+    for checkpoint in FORMAT.checkpoints:
+        assert checkpoint.validated is (passed and checkpoint.name in compared)
+        if checkpoint.name in compared:
+            assert checkpoint.revision == revisions[checkpoint.name]
+
+
+@pytest.mark.experiment_records
+def test_the_kept_records_give_the_manifest() -> None:
+    from tests.experiment_records import VARIABLE, mismatches
+
+    manifest = _manifest()
+    base = Path(os.environ[VARIABLE])
+    assert mismatches(base, manifest["files"]) == []
+    paths = {entry["role"]: base / entry["path"] for entry in manifest["files"]}
+    files = {role: json.loads(path.read_text()) for role, path in paths.items()}
+    comparison, reference, port = (
+        files["comparison"],
+        files["reference"],
+        files["port"],
+    )
+    v.check_result(comparison)
+    # The judgement made again from the two sides' records.
+    judged = v.judge(reference, port, tiny=False)
+    for section in ("checks", "network", "generation"):
+        assert comparison[section] == judged[section]
+    assert comparison["summary"] == judged["summary"] == manifest["summary"]
+    assert comparison["reference"]["sha256"] == v.file_sha256(paths["reference"])
+    assert comparison["port"]["sha256"] == v.file_sha256(paths["port"])
+    for record in (reference, port, comparison):
+        assert record["schema"] == v.SCHEMA and record["mode"] == "published"
+        assert record["code"] == {"commit": manifest["code_commit"], "clean": True}
+    assert reference["kind"] == "reference" and port["kind"] == "port"
+    for checkpoint in v.CHECKPOINTS:
+        pinned = {
+            name: {"sha256": digest, "size": size}
+            for name, (digest, size) in checkpoint.shards.items()
+        }
+        for record in (reference, port):
+            assert record["checkpoints"][checkpoint.key]["weights"] == pinned
