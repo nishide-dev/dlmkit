@@ -380,3 +380,49 @@ def test_the_preset_names_this_sampler_with_the_published_tokens() -> None:
     assert config.sampler == to_config(
         FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
     )
+
+
+# -- randomness -------------------------------------------------------------------
+
+
+def _seeded_model() -> DiffusionLanguageModel:
+    """The small model with the seeded weights of the recorded runs (a fresh
+    network's output head is zero, so its argmax would not depend on the
+    noise)."""
+    model = _model()
+    model.network.load_state_dict(
+        cases.weights(torch.float32, cases.READOUT), strict=True
+    )
+    return model
+
+
+def _generated(model: DiffusionLanguageModel, seed: int) -> torch.Tensor:
+    """The tokens of a run of 20 positions after a prompt of 5 tokens, from a
+    CPU generator seeded with ``seed`` (the end token is outside the
+    vocabulary, so the budget ends it)."""
+    prompt = torch.arange(1, 6)[None]
+    sampler = _sampler(steps=4, stable_stop=0, max_new_tokens=20, eos_token_id=VOCAB)
+    return sampler.sample(
+        model,
+        prompt_ids=prompt,
+        seq_len=25,
+        generator=torch.Generator().manual_seed(seed),
+    ).tokens
+
+
+def test_the_global_generator_is_neither_used_nor_read() -> None:
+    """The run draws only from the generator given: the global generator's
+    state is unchanged by it, and disturbing that state changes nothing."""
+    model = _seeded_model()
+    torch.manual_seed(1)
+    before = torch.get_rng_state()
+    first = _generated(model, seed=7)
+    assert torch.equal(torch.get_rng_state(), before)
+    torch.manual_seed(12345)
+    torch.rand(1000)
+    assert torch.equal(_generated(model, seed=7), first)
+
+
+def test_another_seed_gives_another_result() -> None:
+    model = _seeded_model()
+    assert not torch.equal(_generated(model, seed=7), _generated(model, seed=8))
