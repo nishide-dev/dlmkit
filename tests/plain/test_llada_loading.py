@@ -202,3 +202,18 @@ def test_the_registration_refuses_another_llada_configuration(
     # Nothing was replaced or added.
     assert CONFIG_MAPPING["llada"] is ThirdPartyConfig
     assert LLaDAConfig not in AutoModel._model_mapping
+
+
+def test_the_registration_refuses_another_model_for_the_configuration(
+    plain_auto: Register,
+) -> None:
+    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+    class ThirdPartyModel(LLaDAModelLM):
+        pass
+
+    plain_auto(lambda: AutoModel.register(LLaDAConfig, ThirdPartyModel))
+    with pytest.raises(ValueError, match="already registered"):
+        register_plain_models()
+    assert AutoModel._model_mapping[LLaDAConfig] is ThirdPartyModel
+    assert "llada" not in CONFIG_MAPPING

@@ -684,3 +684,164 @@ def test_a_configuration_built_in_code_takes_the_8b_defaults() -> None:
     # transformers builds configurations without arguments (cls()).
     assert LLaDAConfig().rope_theta == 500000.0
     assert LLaDAConfig(d_model=32, n_heads=4).rope_theta == 500000.0
+
+
+# --- fields transformers attaches while loading ------------------------------
+
+# transformers 5.26.0 sets these on the configuration between building it and
+# building the model, in PreTrainedModel.from_pretrained:
+# quantization_config in quantizers/auto.py get_hf_quantizer (lines 357-363),
+# fusion_config in modeling_utils.py (lines 4411-4413); both stay in
+# to_dict(). The others it sets there (distributed_config,
+# _attn_implementation, _experts_implementation, name_or_path, dtype) are
+# removed by to_dict() or are base fields.
+ATTACHED_WHILE_LOADING = {"quantization_config", "fusion_config"}
+
+QUANTIZATION = {"quant_method": "torchao", "quant_type": {"default": {}}}
+
+
+def test_the_fields_attached_while_loading_are_accepted() -> None:
+    assert ATTACHED_WHILE_LOADING <= TRANSFORMERS_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("quantization_config", QUANTIZATION), ("fusion_config", {"rms_norm": True})],
+)
+def test_a_configuration_with_a_field_attached_while_loading_builds_a_model(
+    tmp_path: Path, plain_auto: Register, key: str, value: dict[str, Any]
+) -> None:
+    """Only that the configuration is not refused; whether a quantization
+    method works with this network is not checked here."""
+    plain_auto(register_plain_models)
+    config = LLaDAConfig(**SMALL)
+    setattr(config, key, value)
+    LLaDAModelLM(config)
+    config.save_pretrained(tmp_path)
+    assert _saved(tmp_path)[key] == value
+    again = AutoConfig.from_pretrained(tmp_path)
+    assert getattr(again, key) == value
+    LLaDAModelLM(again)
+
+
+# --- the boundary of the checks ----------------------------------------------
+
+
+def test_a_field_that_to_dict_drops_is_not_seen_by_the_check() -> None:
+    # Refused as an argument, but transformers removes it from to_dict(),
+    # which is what the check examines.
+    with pytest.raises(ValueError, match="_commit_hash"):
+        LLaDAConfig(**SMALL, _commit_hash="abc")
+    config = LLaDAConfig(**SMALL)
+    config._commit_hash = "abc"
+    config.check()
+    LLaDAModelLM(config)
+
+
+def test_a_configuration_changed_and_saved_without_a_model_is_refused_on_reading(
+    tmp_path: Path, plain_auto: Register
+) -> None:
+    plain_auto(register_plain_models)
+    config = LLaDAConfig.from_pretrained(
+        _write(tmp_path / "file", _tiny_llada_published())
+    )
+    config.weight_tying = True
+    config.save_pretrained(tmp_path / "saved")
+    assert _saved(tmp_path / "saved")["weight_tying"] is True
+    with pytest.raises(ValueError, match="weight_tying"):
+        AutoConfig.from_pretrained(tmp_path / "saved")
+
+
+def test_a_live_models_changed_configuration_is_saved_and_refused_on_reading(
+    tmp_path: Path, plain_auto: Register
+) -> None:
+    """Nothing checks a built model's configuration again: the change is
+    saved without an error, and the save is refused when it is read."""
+    plain_auto(register_plain_models)
+    model = LLaDAModelLM(LLaDAConfig(**SMALL))
+    model.config.weight_tying = True
+    model.config.rope_theta = 10000.0
+    model.save_pretrained(tmp_path / "changed")
+    with pytest.raises(ValueError, match="weight_tying"):
+        AutoModel.from_pretrained(tmp_path / "changed")
+    # A replaced configuration is saved as it is, too.
+    model.config = LLaDAConfig(**{**SMALL, "rope_theta": 1000.0})
+    model.save_pretrained(tmp_path / "replaced")
+    assert _saved(tmp_path / "replaced")["rope_theta"] == 1000.0
+
+
+# --- the alternatives, as the conversion selects them ------------------------
+
+
+@pytest.mark.parametrize(
+    ("unused", "value"),
+    [("vocab_size", 0), ("mlp_ratio", 0), ("vocab_size", None), ("mlp_ratio", "x")],
+)
+def test_the_unused_alternative_is_not_checked_as_in_the_conversion(
+    tmp_path: Path, plain_auto: Register, unused: str, value: object
+) -> None:
+    """The conversion takes the first set one of embedding_size and
+    vocab_size, and of mlp_hidden_size and mlp_ratio, and reads nothing of
+    the other."""
+    plain_auto(register_plain_models)
+    config = {**_tiny_llada_published(), unused: value}
+    today = llada_config_from_published(config)
+    new = _from_file(tmp_path, config)
+    assert new.network_vocab_size == today.vocab_size
+    assert new.intermediate_size == today.intermediate_size
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "value"),
+    [("embedding_size", "vocab_size", 64), ("mlp_hidden_size", "mlp_ratio", 3)],
+)
+def test_an_unset_first_alternative_selects_the_second_as_in_the_conversion(
+    tmp_path: Path, plain_auto: Register, first: str, second: str, value: int
+) -> None:
+    plain_auto(register_plain_models)
+    for unset in (None, 0):
+        config = {**_tiny_llada_published(), first: unset, second: value}
+        today = llada_config_from_published(config)
+        new = _from_file(tmp_path / str(unset), config)
+        assert new.network_vocab_size == today.vocab_size
+        assert new.intermediate_size == today.intermediate_size
+
+
+# --- the attention implementation --------------------------------------------
+
+
+def test_another_attention_implementation_is_kept_but_refused_by_the_model(
+    tmp_path: Path,
+) -> None:
+    config = LLaDAConfig(**SMALL, attn_implementation="eager")
+    assert config._attn_implementation == "eager"
+    with pytest.raises(ValueError, match="eager"):
+        LLaDAModelLM(config)
+    directory = tmp_path / "published"
+    _write_published(directory, "llada")
+    with pytest.raises(ValueError, match="eager"):
+        LLaDAModelLM.from_pretrained(directory, attn_implementation="eager")
+    model = LLaDAModelLM.from_pretrained(directory, attn_implementation="sdpa")
+    assert model.config._attn_implementation == "sdpa"
+    with pytest.raises(ValueError, match="eager"):
+        model.set_attn_implementation("eager")
+
+
+# --- defaults survive a save -------------------------------------------------
+
+
+def test_a_configuration_at_its_defaults_saves_every_required_field(
+    tmp_path: Path, plain_auto: Register
+) -> None:
+    # The save writes a diff against transformers' base configuration, not
+    # against this class's defaults: every required field is written.
+    plain_auto(register_plain_models)
+    LLaDAConfig().save_pretrained(tmp_path)
+    saved = _saved(tmp_path)
+    for key in (*REQUIRED, "mlp_hidden_size", "mlp_ratio", "embedding_size"):
+        assert key in saved, key
+    again = AutoConfig.from_pretrained(tmp_path)
+    assert {**again.to_dict(), "_name_or_path": ""} == {
+        **LLaDAConfig().to_dict(),
+        "_name_or_path": "",
+    }
