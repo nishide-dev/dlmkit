@@ -218,7 +218,14 @@ def probes(
             computed.append({"keys": v.describe(keys), "values": v.describe(values)})
             return update(keys, values, *args, **kwargs)
 
-        with mock.patch.object(cache, "update", recorded_update):
+        # Keys and values are hashed only where they are recorded (the
+        # network cases), not in the generation runs.
+        patched = (
+            mock.patch.object(cache, "update", recorded_update)
+            if with_cache
+            else contextlib.nullcontext()
+        )
+        with patched:
             prediction = predict(state, cache=cache, commit_until=commit_until)
         if state.position_ids is None or state.self_condition is None:
             raise SystemExit(
@@ -494,10 +501,9 @@ def run_port(tiny: bool, code: dict[str, Any], device: torch.device) -> dict[str
                 answers[first.answer],
                 device,
             )
-        port["determinism"]["network"] = {
-            "case": first.name,
-            "equal": again["calls"] == port["network"][first.name]["calls"],
-        }
+        port["determinism"]["network"] = v.determinism_probe(
+            port, "network", first.name, again["calls"]
+        )
         for case in v.generation_cases(tiny):
             with v.loud_out_of_memory(f"the generation run {case.name}"):
                 found = generation_run(
@@ -511,10 +517,9 @@ def run_port(tiny: bool, code: dict[str, Any], device: torch.device) -> dict[str
             repeated = generation_run(
                 model, first_run, prompts[first_run.prompt]["ids"], end_id, device, tiny
             )
-        port["determinism"]["generation"] = {
-            "case": first_run.name,
-            "equal": repeated == port["generation"][first_run.name],
-        }
+        port["determinism"]["generation"] = v.determinism_probe(
+            port, "generation", first_run.name, repeated
+        )
         segments["determinism"] = peak.segment()
         port["peak_memory"] = {"segments": segments, "overall": peak.overall}
     return port

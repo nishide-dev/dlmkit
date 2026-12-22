@@ -59,7 +59,8 @@ What it records (``reference.json`` in ``--output``):
   layouts), every estimate and each distinct table of normalised embeddings
   it made, in order;
 - a determinism probe: the first network case and the first generation run
-  made a second time in the same process;
+  made a second time in the same process, with the SHA-256 of the first
+  recording and of the repeat;
 - the library versions, the GPU's model, CUDA and cuDNN, torch's settings,
   the largest memory allocated on the device per case and over the run.
 
@@ -431,10 +432,9 @@ def main() -> None:
                 answers[first.answer],
                 device,
             )
-        record["determinism"]["network"] = {
-            "case": first.name,
-            "equal": again["calls"] == record["network"][first.name]["calls"],
-        }
+        record["determinism"]["network"] = v.determinism_probe(
+            record, "network", first.name, again["calls"]
+        )
         for case in v.generation_cases(args.tiny):
             prompt = v.PROMPT_NAMES[case.prompt]
             overrides = case.setting.overrides()
@@ -467,10 +467,9 @@ def main() -> None:
                 end_id,
                 overrides,
             )
-        record["determinism"]["generation"] = {
-            "case": first_run.name,
-            "equal": repeated == record["generation"][first_run.name],
-        }
+        record["determinism"]["generation"] = v.determinism_probe(
+            record, "generation", first_run.name, repeated
+        )
         segments["determinism"] = peak.segment()
     record["peak_memory"] = {"segments": segments, "overall": peak.overall}
     v.write_json(output / "reference.json", record)

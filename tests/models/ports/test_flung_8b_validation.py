@@ -10,6 +10,7 @@ import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -111,42 +112,160 @@ def test_the_routines_output_maps_to_the_ports_tokens() -> None:
     assert (tokens, length) == ([1, 2, 5, 6, 7], 5)
 
 
-def test_calls_and_estimates_are_counted_by_kind_and_block() -> None:
-    calls = [
-        {"kind": "write", "positions": [5, 3]},
-        {"kind": "step", "positions": [8, 4]},
-        {"kind": "step", "positions": [8, 4]},
-        {"kind": "step", "positions": [12, 4]},
-    ]
-    assert v.call_counts(calls) == {"write@5": 1, "step@8": 2, "step@12": 1}
-    assert v.early_stopped_blocks(calls, steps=2) == 1
+def _write(first: int, count: int) -> dict[str, Any]:
+    return {"kind": "write", "positions": [first, count]}
+
+
+def _steps(first: int, count: int, number: int) -> list[dict[str, Any]]:
+    return [{"kind": "step", "positions": [first, count]}] * number
+
+
+# A prompt of 200 tokens (shift 56, chunks of 72 and 128) and a budget of
+# 150 (blocks of 128 and 22).
+SETTINGS = {"steps": 8, "stable_stop": 2, "max_new_tokens": 150}
+LEGAL = [
+    _write(56, 72),
+    _write(128, 128),
+    *_steps(256, 128, 8),
+    _write(256, 128),
+    *_steps(384, 22, 3),
+]
+
+
+def test_a_legal_trace_of_the_routine() -> None:
+    trace = v.routine_trace(LEGAL, 200, SETTINGS)
+    assert trace == v.Trace((8, 3), (128, 22), complete=True)
+    assert trace.calls == 8 + 1 + 3
     # A block of all its steps makes no estimate at its last; a block the
     # early stop ends makes one at every step.
-    assert v.expected_estimates(calls, steps=2) == 1 + 1
+    assert trace.estimates(8) == [128] * 7 + [22] * 3
+    # Stopped at the end token in the first block: no write, no more blocks.
+    stopped = v.routine_trace(LEGAL[:-4], 200, SETTINGS)
+    assert stopped == v.Trace((8,), (128,), complete=False)
+    assert v.call_counts(LEGAL)["step@256"] == 8
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        pytest.param([*LEGAL[:10], *LEGAL[11:]], id="the write between blocks removed"),
+        pytest.param(LEGAL[1:], id="a prompt chunk removed"),
+        pytest.param(
+            [*LEGAL[:11], *_steps(384, 128, 3)], id="a wrong length of the last block"
+        ),
+        pytest.param([*LEGAL, _write(384, 22)], id="a write after the last block"),
+        pytest.param([*LEGAL[:11], *_steps(384, 22, 2)], id="an early stop too early"),
+        pytest.param(LEGAL[:11], id="written but no next block"),
+        pytest.param([], id="no call"),
+    ],
+)
+def test_traces_the_routine_cannot_make_are_refused(calls: list[Any]) -> None:
+    assert v.routine_trace(calls, 200, SETTINGS) is None
+
+
+def test_without_the_early_stop_every_block_runs_every_step() -> None:
+    settings = {**SETTINGS, "stable_stop": 0}
+    assert v.routine_trace(LEGAL, 200, settings) is None
+    full = [*LEGAL[:11], *_steps(384, 22, 8)]
+    assert v.routine_trace(full, 200, settings) == v.Trace((8, 8), (128, 22), True)
 
 
 def test_tensor_descriptions_must_be_well_formed() -> None:
     good = v.describe(torch.ones(2, 3))
     assert good is not None
-    assert v.well_formed(good) and v.well_formed(good, [2, 3])
+    assert v.well_formed(good, [2, 3]) and v.well_formed(good, [None, 3])
     assert not v.well_formed(good, [3, 2])
+    assert not v.well_formed(good, [2, 3, 1])
+    assert not v.well_formed(good, [2, 3], frozenset({"bfloat16"}))
     for broken in (
         None,
         {},
         {**good, "sha256": "0" * 63},
-        {**good, "sha256": "Z" * 64},
+        {**good, "sha256": "A" * 64},
+        {**good, "sha256": "z" * 64},
         {**good, "dtype": ""},
+        {**good, "dtype": "complex32"},
         {**good, "shape": None},
+        {**good, "shape": []},
+        {**good, "shape": [2, -3]},
+        {**good, "shape": [2, 0]},
+        {**good, "shape": [2, 3.0]},
+        {**good, "shape": [2, True]},
         {key: value for key, value in good.items() if key != "sha256"},
     ):
-        assert not v.well_formed(broken)
+        assert not v.well_formed(broken, [None, None])
+
+
+def test_layouts_must_be_well_formed() -> None:
+    good = v.layout(torch.ones(2, 3).t())
+    assert v.layout_well_formed(good, [3, 2])
+    for broken in (
+        {**good, "stride": [1]},
+        {**good, "stride": [1, -2]},
+        {**good, "stride": [1, 2.0]},
+        {**good, "shape": [3]},
+        {**good, "contiguous": None},
+        {key: value for key, value in good.items() if key != "contiguous"},
+        {key: value for key, value in good.items() if key != "dtype"},
+        {**good, "dtype": "int64"},
+    ):
+        assert not v.layout_well_formed(broken, [3, 2])
 
 
 def test_two_absent_calls_do_not_compare_equal() -> None:
     expected = v.ExpectedCall("write", 0, 3)
-    checks = v.compare_call(None, None, expected, 8, 2)
+    checks = v.compare_call(None, None, expected, v.dimensions(tiny=True), True)
     assert checks == {"reference_well_formed": False, "port_well_formed": False}
     assert v.item("x", checks)["verdict"] == "fail"
+
+
+def test_determinism_probes_need_their_evidence() -> None:
+    record: dict[str, Any] = {"network": {"sky": {"calls": [{"a": 1}]}}}
+    record["determinism"] = {
+        "network": v.determinism_probe(record, "network", "sky", [{"a": 1}])
+    }
+    assert all(v.probe_checks(record, "network", "sky").values())
+    assert not all(v.probe_checks(record, "network", "bread").values())
+    probe = record["determinism"]["network"]
+    for broken in (
+        {"case": "sky", "equal": True},
+        {**probe, "repeat_sha256": v.material_digest([{"a": 2}])},
+        {**probe, "separate_execution": False},
+        {**probe, "first_sha256": probe["first_sha256"].upper()},
+    ):
+        record["determinism"]["network"] = broken
+        assert not all(v.probe_checks(record, "network", "sky").values())
+    # The first recording's digest is recomputed from the record itself.
+    record["determinism"]["network"] = probe
+    record["network"]["sky"]["calls"][0]["a"] = 3
+    assert not all(v.probe_checks(record, "network", "sky").values())
+    record["network"]["sky"]["calls"] = []
+    assert not all(v.probe_checks(record, "network", "sky").values())
+
+
+def test_the_ports_generation_probes_do_not_hash_the_cache() -> None:
+    class Stop(Exception):
+        pass
+
+    class Cache:
+        def get_seq_length(self) -> int:
+            return 0
+
+        def update(self) -> None:
+            pass
+
+    patched: list[bool] = []
+
+    def predict(state: Any, *, cache: Cache, commit_until: int | None = None) -> Any:
+        patched.append("update" in vars(cache))
+        raise Stop
+
+    model: Any = SimpleNamespace(predict=predict)
+    state = SimpleNamespace(x=torch.zeros(1, 1))
+    for with_cache in (False, True):
+        with compare.probes(model, [], with_cache=with_cache), pytest.raises(Stop):
+            model.predict(state, cache=Cache())
+    assert patched == [False, True]
 
 
 def test_items_fail_with_their_false_checks() -> None:
@@ -537,7 +656,12 @@ def test_an_autocast_off_inside_the_calls_fails(tiny: dict[str, Any]) -> None:
 def test_a_changed_logit_fails_its_call(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     _call(reference, "sky", 2)["logits"]["sha256"] = "0" * 64
-    assert _verdicts(reference, tiny["port"])["failed"] == {"network/sky/002/step@128"}
+    # The record's material changed, so the first recording's digest of the
+    # determinism probe (the sky case) no longer matches either.
+    assert _verdicts(reference, tiny["port"])["failed"] == {
+        "network/sky/002/step@128",
+        "checks/determinism/reference/network",
+    }
 
 
 def test_a_changed_key_fails_its_call(tiny: dict[str, Any]) -> None:
@@ -552,7 +676,10 @@ def test_an_extra_call_fails_the_case(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     calls = reference["network"]["sky"]["calls"]
     calls.append(copy.deepcopy(calls[-1]))
-    assert _verdicts(reference, tiny["port"])["failed"] == {"network/sky/calls"}
+    assert _verdicts(reference, tiny["port"])["failed"] == {
+        "network/sky/calls",
+        "checks/determinism/reference/network",
+    }
 
 
 def test_a_changed_generation_call_is_located(tiny: dict[str, Any]) -> None:
@@ -592,3 +719,112 @@ def test_the_checkpoint_is_not_validated_until_a_comparison_is_kept() -> None:
     assert checkpoint.name == v.NAME
     manifest = FIXTURE.with_name(f"{v.NAME}.records-manifest.json")
     assert checkpoint.validated is manifest.is_file()
+
+
+def _drop_step(run: dict[str, Any], port: bool) -> None:
+    """Remove the last step call of the first block (and on the port's
+    side one function evaluation), leaving the estimates as they are."""
+    calls = run["calls"]
+    last = max(
+        i
+        for i, c in enumerate(calls)
+        if c["positions"][0] == 128 and c["kind"] == "step"
+    )
+    del calls[last]
+    if port:
+        run["nfe"] -= 1
+
+
+def test_a_step_removed_from_both_sides_fails(tiny: dict[str, Any]) -> None:
+    reference = copy.deepcopy(tiny["reference"])
+    port = copy.deepcopy(tiny["port"])
+    name = "sky.steps-32-no-early-stop"
+    _drop_step(reference["generation"][name], port=False)
+    _drop_step(port["generation"][name], port=True)
+    (entry,) = [
+        e
+        for e in v.judge_generation(reference, port, tiny=True)
+        if e["item"] == f"generation/{name}"
+    ]
+    assert entry["verdict"] == "fail"
+    assert entry["checks"]["reference_legal_trace"] is False
+    assert entry["checks"]["port_legal_trace"] is False
+
+
+@pytest.mark.parametrize("side", ["reference", "port"])
+@pytest.mark.parametrize(
+    "change",
+    ["a write removed", "a prompt chunk removed", "a wrong block length"],
+)
+def test_an_illegal_generation_trace_fails_on_its_side(
+    tiny: dict[str, Any], side: str, change: str
+) -> None:
+    records = {
+        "reference": copy.deepcopy(tiny["reference"]),
+        "port": copy.deepcopy(tiny["port"]),
+    }
+    run = records[side]["generation"]["harbour-summary.default"]
+    calls = run["calls"]
+    if change == "a write removed":
+        index = max(i for i, c in enumerate(calls) if c["kind"] == "write")
+        del calls[index]
+    elif change == "a prompt chunk removed":
+        del calls[0]
+    else:
+        for call in calls:
+            if call["kind"] == "step" and call["positions"][1] == 22:
+                call["positions"] = [call["positions"][0], 21]
+    if side == "port":
+        run["nfe"] = len(calls)
+    (entry,) = [
+        e
+        for e in v.judge_generation(records["reference"], records["port"], tiny=True)
+        if e["item"] == "generation/harbour-summary.default"
+    ]
+    assert entry["verdict"] == "fail"
+    assert entry["checks"][f"{side}_legal_trace"] is False
+    other = "port" if side == "reference" else "reference"
+    assert entry["checks"][f"{other}_legal_trace"] is True
+
+
+@pytest.mark.parametrize("side", ["reference", "port"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "empty shape",
+        "negative size",
+        "unknown dtype",
+        "uppercase digest",
+        "layout strides of another rank",
+        "layout without contiguity",
+        "layout without dtype",
+    ],
+)
+def test_malformed_descriptions_fail_even_when_both_sides_match(
+    tiny: dict[str, Any], side: str, change: str
+) -> None:
+    records = {
+        "reference": copy.deepcopy(tiny["reference"]),
+        "port": copy.deepcopy(tiny["port"]),
+    }
+    targets = [records["reference"], records["port"]]
+    for record in targets:
+        call = record["network"]["sky"]["calls"][0]
+        keys = call["cache"][0]["keys"]
+        query = call["attention"][0]["query"]
+        if change == "empty shape":
+            keys["shape"] = []
+        elif change == "negative size":
+            keys["shape"] = [1, -4, 47, 16]
+        elif change == "unknown dtype":
+            keys["dtype"] = "float8"
+        elif change == "uppercase digest":
+            keys["sha256"] = keys["sha256"].upper()
+        elif change == "layout strides of another rank":
+            query["stride"] = query["stride"][:-1]
+        elif change == "layout without contiguity":
+            del query["contiguous"]
+        else:
+            del query["dtype"]
+    found = _verdicts(records["reference"], records["port"])
+    assert "network/sky/000/write@81" in found["failed"]

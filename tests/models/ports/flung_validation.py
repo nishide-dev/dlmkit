@@ -46,7 +46,7 @@ from tests.models.ports import flung_cases as cases
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
-SCHEMA = 2
+SCHEMA = 3
 NAME = "flung-8b"
 REPOSITORY = cases.REPOSITORY
 REVISION = cases.REVISION
@@ -982,8 +982,6 @@ REGISTERED_LENGTHS = {
     "library-256": 256,
     "long-context": 16100,
 }
-PUBLISHED_LAYERS = 34
-PUBLISHED_VOCAB = 151936
 # The tensors the port loads (the published ones but the velocity head's two).
 PUBLISHED_TENSORS = 285
 
@@ -994,14 +992,6 @@ def registered_length(prompt: Prompt, tiny: bool) -> int:
     if prompt.tiny_length is not None:
         return prompt.tiny_length
     return len(TinyTokenizer(TINY.vocab).chat_ids(prompt.text()))
-
-
-def layers(tiny: bool) -> int:
-    return TINY.layers if tiny else PUBLISHED_LAYERS
-
-
-def vocabulary(tiny: bool) -> int:
-    return TINY.vocab if tiny else PUBLISHED_VOCAB
 
 
 def tensor_count(tiny: bool) -> int:
@@ -1095,57 +1085,137 @@ def registered_total(tiny: bool) -> int:
 # --- well-formed material ---------------------------------------------------------
 
 
-def well_formed(description: object, shape: Sequence[int] | None = None) -> bool:
-    """A tensor description: a shape of integers, a dtype name and a
-    SHA-256 of 64 hexadecimal digits (and the given shape)."""
-    if not isinstance(description, Mapping):
-        return False
-    found_shape = description.get("shape")
-    digest = description.get("sha256")
-    if not (
-        isinstance(found_shape, list)
-        and all(isinstance(size, int) for size in found_shape)
-        and isinstance(description.get("dtype"), str)
-        and description["dtype"]
-        and isinstance(digest, str)
-        and len(digest) == 64
-        and all(c in "0123456789abcdef" for c in digest)
-    ):
-        return False
-    return shape is None or list(shape) == found_shape
+@dataclasses.dataclass(frozen=True)
+class Dimensions:
+    """The sizes the registered tensors have: the vocabulary, the state's
+    width, the network's width, its heads and its layers."""
+
+    vocab: int
+    width: int
+    model: int
+    heads: int
+    layers: int
+
+    @property
+    def head(self) -> int:
+        return self.model // self.heads
 
 
-def presented_well_formed(
-    description: object, shape: Sequence[int] | None = None
+def dimensions(tiny: bool) -> Dimensions:
+    if tiny:
+        return Dimensions(TINY.vocab, TINY.hidden, TINY.hidden, TINY.heads, TINY.layers)
+    config = cases.PUBLISHED_CONFIG
+    return Dimensions(
+        int(config["vocab_size"]),
+        int(config["embed_rep_dim"]),
+        int(config["d_model"]),
+        int(config["n_heads"]),
+        int(config["depth"]),
+    )
+
+
+FLOAT_DTYPES = frozenset({"float32", "bfloat16", "float16", "float64"})
+HEX_DIGITS = frozenset("0123456789abcdef")
+LOW = ("bfloat16", "float16")
+
+
+def digest_well_formed(value: object) -> bool:
+    """A SHA-256: 64 lowercase hexadecimal digits."""
+    return isinstance(value, str) and len(value) == 64 and set(value) <= HEX_DIGITS
+
+
+def _size(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def shape_matches(found: object, shape: Sequence[int | None]) -> bool:
+    """A shape of the given rank whose sizes are positive integers, equal
+    to those given (``None``: any positive size)."""
+    return (
+        isinstance(found, list)
+        and len(found) == len(shape)
+        and all(
+            _size(size) and size > 0 and (wanted is None or size == wanted)
+            for size, wanted in zip(found, shape, strict=True)
+        )
+    )
+
+
+def well_formed(
+    description: object,
+    shape: Sequence[int | None],
+    dtypes: frozenset[str] = FLOAT_DTYPES,
 ) -> bool:
-    """A port's presented input: its float32 description well-formed."""
-    return isinstance(description, Mapping) and well_formed(
-        description.get("float32"), shape
+    """A tensor description of a registered tensor: its shape (rank and
+    sizes as given), a dtype of ``dtypes`` and a SHA-256."""
+    return (
+        isinstance(description, Mapping)
+        and shape_matches(description.get("shape"), shape)
+        and description.get("dtype") in dtypes
+        and digest_well_formed(description.get("sha256"))
+    )
+
+
+def presented_well_formed(description: object, shape: Sequence[int | None]) -> bool:
+    """A port's presented input: its float32 description, and for bfloat16
+    and float16 either the description of the exact rounding (same shape,
+    that dtype) or ``None``."""
+    if not (isinstance(description, Mapping) and set(description) == {"float32", *LOW}):
+        return False
+    if not well_formed(description["float32"], shape, frozenset({"float32"})):
+        return False
+    return all(
+        description[dtype] is None
+        or well_formed(description[dtype], shape, frozenset({dtype}))
+        for dtype in LOW
     )
 
 
 LAYOUT_FIELDS = ("query", "key", "value", "output", "projection_input")
 
 
-def _layout_well_formed(entry: object) -> bool:
+def layout_well_formed(found: object, shape: Sequence[int | None]) -> bool:
+    """A layout: its shape (as given), strides of the same rank (integers
+    of at least zero), the contiguity flag and a dtype."""
+    if not isinstance(found, Mapping):
+        return False
+    stride = found.get("stride")
+    return (
+        shape_matches(found.get("shape"), shape)
+        and isinstance(stride, list)
+        and len(stride) == len(shape)
+        and all(_size(step) and step >= 0 for step in stride)
+        and isinstance(found.get("contiguous"), bool)
+        and found.get("dtype") in FLOAT_DTYPES
+    )
+
+
+def _layouts_well_formed(entry: object, count: int, dims: Dimensions) -> bool:
+    """The attention's layouts of one layer in a call computing ``count``
+    positions: queries and output of those positions, keys and values of
+    at least those (the cached ones before them too), and the output
+    projection's input."""
     if not isinstance(entry, Mapping):
         return False
-    for field in LAYOUT_FIELDS:
-        found = entry.get(field)
-        if not (
-            isinstance(found, Mapping)
-            and isinstance(found.get("shape"), list)
-            and isinstance(found.get("stride"), list)
-        ):
-            return False
-    return True
+    heads, head = dims.heads, dims.head
+    shapes: dict[str, Sequence[int | None]] = {
+        "query": [1, heads, count, head],
+        "key": [1, heads, None, head],
+        "value": [1, heads, None, head],
+        "output": [1, heads, count, head],
+        "projection_input": [1, count, dims.model],
+    }
+    if not all(layout_well_formed(entry.get(f), s) for f, s in shapes.items()):
+        return False
+    return all(entry[f]["shape"][2] >= count for f in ("key", "value"))
 
 
 def _autocast_well_formed(state: object) -> bool:
     return (
         isinstance(state, Mapping)
-        and isinstance(state.get("enabled"), bool)
-        and (state.get("dtype") is None or isinstance(state.get("dtype"), str))
+        and set(state) == {"enabled", "dtype"}
+        and isinstance(state["enabled"], bool)
+        and (state["dtype"] is None or state["dtype"] in FLOAT_DTYPES)
     )
 
 
@@ -1153,14 +1223,15 @@ def call_well_formed(
     call: object,
     expected: ExpectedCall | None,
     presented: bool,
-    vocab: int,
-    with_cache: int | None,
+    dims: Dimensions,
+    with_cache: bool,
 ) -> bool:
     """A recorded call: its kind and positions (those of ``expected`` when
-    given), every input (the target time for a step only), the logits of
-    shape ``[1, count, vocab]``, the autocast observed in it, and with
-    ``with_cache`` layers the keys and values of each and the attention's
-    layouts of each, and an estimate for a step."""
+    given), every input of its registered shape (the target time for a step
+    only), the logits ``[1, count, vocab]``, the autocast observed in it,
+    and with ``with_cache`` the keys and values ``[1, heads, count, head]``
+    and the attention's layouts of every layer, and an estimate
+    ``[1, count, width]`` for a step."""
     if not isinstance(call, Mapping):
         return False
     kind = call.get("kind")
@@ -1168,7 +1239,10 @@ def call_well_formed(
     if kind not in ("write", "step") or not (
         isinstance(positions, list)
         and len(positions) == 2
-        and all(isinstance(value, int) for value in positions)
+        and _size(positions[0])
+        and positions[0] >= 0
+        and _size(positions[1])
+        and positions[1] > 0
     ):
         return False
     if expected is not None and (kind, positions) != (
@@ -1178,41 +1252,190 @@ def call_well_formed(
         return False
     count = positions[1]
     inputs = call.get("inputs")
-    if not isinstance(inputs, Mapping):
+    if not (
+        isinstance(inputs, Mapping)
+        and set(inputs) == {"x", "t", "target_time", "self_condition"}
+    ):
         return False
     check = presented_well_formed if presented else well_formed
-    for field in ("x", "t", "self_condition"):
-        if not check(inputs.get(field)):
-            return False
-    if (kind == "step") != (inputs.get("target_time") is not None):
+    shapes: dict[str, Sequence[int | None]] = {
+        "x": [1, count, dims.width],
+        "t": [1, count],
+        "self_condition": [1, count, dims.width],
+    }
+    if not all(check(inputs[field], shape) for field, shape in shapes.items()):
         return False
-    if kind == "step" and not check(inputs.get("target_time")):
+    if kind == "write" and inputs["target_time"] is not None:
         return False
-    if not well_formed(call.get("logits"), [1, count, vocab]):
+    if kind == "step" and not check(inputs["target_time"], [1, count]):
+        return False
+    if not well_formed(call.get("logits"), [1, count, dims.vocab]):
         return False
     if not _autocast_well_formed(call.get("autocast")):
         return False
-    if with_cache is not None:
+    if with_cache:
         cache = call.get("cache")
         attention = call.get("attention")
-        if not (isinstance(cache, list) and len(cache) == with_cache):
+        computed = [1, dims.heads, count, dims.head]
+        if not (isinstance(cache, list) and len(cache) == dims.layers):
             return False
         for entry in cache:
             if not (
                 isinstance(entry, Mapping)
-                and well_formed(entry.get("keys"))
-                and well_formed(entry.get("values"))
+                and well_formed(entry.get("keys"), computed)
+                and well_formed(entry.get("values"), computed)
             ):
                 return False
         if not (
             isinstance(attention, list)
-            and len(attention) == with_cache
-            and all(_layout_well_formed(entry) for entry in attention)
+            and len(attention) == dims.layers
+            and all(_layouts_well_formed(e, count, dims) for e in attention)
         ):
             return False
-        if (kind == "step") != well_formed(call.get("estimate")):
+        estimate = call.get("estimate")
+        if kind == "write" and estimate is not None:
+            return False
+        if kind == "step" and not well_formed(estimate, [1, count, dims.width]):
             return False
     return True
+
+
+# --- the routine's trace ------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Trace:
+    """A legal trace of the routine: the step calls of each block, each
+    block's number of positions, and whether the blocks reached the
+    budget."""
+
+    steps: tuple[int, ...]
+    sizes: tuple[int, ...]
+    complete: bool
+
+    @property
+    def calls(self) -> int:
+        return sum(self.steps) + (len(self.steps) - 1)
+
+    def estimates(self, steps: int) -> list[int]:
+        """The number of positions of each estimate the run makes, in
+        order: every step of a block but its last when the block runs all
+        ``steps`` steps; every step of a block the early stop ends (the
+        estimate comes before the stop)."""
+        found = []
+        for made, size in zip(self.steps, self.sizes, strict=True):
+            found += [size] * (steps - 1 if made == steps else made)
+        return found
+
+
+def legal_steps(made: int, steps: int, stable_stop: int) -> bool:
+    """A block's number of step calls: all ``steps``, or with the early stop
+    on, at least ``stable_stop + 1`` (the first comparison is at the second
+    step) and fewer than ``steps``."""
+    if made == steps:
+        return True
+    return stable_stop > 0 and stable_stop + 1 <= made < steps
+
+
+def routine_trace(
+    calls: Sequence[Any], prompt_length: int, settings: Mapping[str, int]
+) -> Trace | None:
+    """The trace the calls make, if it is one the routine can make for this
+    prompt and these settings, else ``None``: the prompt's chunks written
+    at their shifted positions; then for each block, at the positions that
+    follow, its legal number of steps, then its write unless it is the last
+    block (the budget is reached, or the run stops at the end token)."""
+    pad = shift(prompt_length)
+    total = budget(prompt_length, settings["max_new_tokens"])
+
+    def at(index: int, kind: str, first: int, count: int) -> bool:
+        if index >= len(calls) or not isinstance(calls[index], Mapping):
+            return False
+        call = calls[index]
+        return call.get("kind") == kind and call.get("positions") == [first, count]
+
+    index = 0
+    for start, end in chunks(prompt_length):
+        if not at(index, "write", pad + start, end - start):
+            return None
+        index += 1
+    produced = 0
+    made_steps: list[int] = []
+    sizes: list[int] = []
+    while produced < total:
+        first = pad + prompt_length + produced
+        size = min(BLOCK, total - produced)
+        made = 0
+        while at(index, "step", first, size):
+            made += 1
+            index += 1
+        if not legal_steps(made, settings["steps"], settings["stable_stop"]):
+            return None
+        made_steps.append(made)
+        sizes.append(size)
+        produced += size
+        if index == len(calls):
+            break
+        if produced >= total or not at(index, "write", first, size):
+            return None
+        index += 1
+    if index != len(calls):
+        return None
+    return Trace(tuple(made_steps), tuple(sizes), produced >= total)
+
+
+def _end_in_last_block(
+    generated: Sequence[int], trace: Trace, end_id: int
+) -> int | None:
+    """The index of the first end token among the generated positions,
+    required to be in the last block (the routine stops after the block
+    that holds it), and present unless the blocks reached the budget;
+    ``-1`` when the output does not follow the trace."""
+    found = generated.index(end_id) if end_id in generated else None
+    last = sum(trace.sizes) - trace.sizes[-1]
+    if found is not None and found < last:
+        return -1
+    if found is None and not trace.complete:
+        return -1
+    return found
+
+
+def reference_output_follows(run: Mapping[str, Any], trace: Trace, end_id: int) -> bool:
+    """The routine's output against its trace: one id per position of its
+    blocks, the end token only in the last block (and there when the run
+    stopped before the budget), the reply cut at it, and its forwards per
+    block those of the trace."""
+    result = run["result"]
+    ids = result["ids"]
+    if len(ids) != sum(trace.sizes):
+        return False
+    found = _end_in_last_block(ids, trace, end_id)
+    if found == -1:
+        return False
+    reply = ids if found is None else ids[:found]
+    forwards = sum(trace.steps) / len(trace.steps)
+    return result["reply_ids"] == reply and result.get("nfe_per_block") == forwards
+
+
+def port_output_follows(
+    run: Mapping[str, Any], trace: Trace, end_id: int, width: int
+) -> bool:
+    """The port's output against its trace: the prompt and a width of the
+    prompt and the budget, the end token only in the last block (and there
+    when the run stopped before the budget), the length up to it (or every
+    generated position), and one function evaluation per call."""
+    tokens = run["tokens"]
+    prompt = run["prompt_ids"]
+    if len(tokens) != width or tokens[: len(prompt)] != prompt:
+        return False
+    generated = tokens[len(prompt) : len(prompt) + sum(trace.sizes)]
+    found = _end_in_last_block(generated, trace, end_id)
+    if found == -1:
+        return False
+    length = len(prompt) + (sum(trace.sizes) if found is None else found + 1)
+    return run["length"] == length and run["nfe"] == trace.calls + len(
+        chunks(len(prompt))
+    )
 
 
 # --- the judgement --------------------------------------------------------------
@@ -1247,20 +1470,18 @@ def observation(name: str, **details: Any) -> dict[str, Any]:
     }
 
 
-def _presented_as(port: object, reference: object) -> bool:
+def _presented_as(port: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
     """The port's presented input holds the routine's: the same description
     in the routine's dtype (both well-formed)."""
-    if not (isinstance(port, Mapping) and isinstance(reference, Mapping)):
-        return False
-    return well_formed(reference) and port.get(reference["dtype"]) == dict(reference)
+    return port.get(reference["dtype"]) == dict(reference)
 
 
 def compare_call(
     reference: object,
     port: object,
     expected: ExpectedCall | None,
-    vocab: int,
-    with_cache: int | None,
+    dims: Dimensions,
+    with_cache: bool,
 ) -> dict[str, bool]:
     """The checks of one call: each side well-formed (and the registered
     call when ``expected`` is given), then the same kind and positions,
@@ -1269,9 +1490,9 @@ def compare_call(
     estimate."""
     checks = {
         "reference_well_formed": call_well_formed(
-            reference, expected, False, vocab, with_cache
+            reference, expected, False, dims, with_cache
         ),
-        "port_well_formed": call_well_formed(port, expected, True, vocab, with_cache),
+        "port_well_formed": call_well_formed(port, expected, True, dims, with_cache),
     }
     if not all(checks.values()):
         return checks
@@ -1281,11 +1502,13 @@ def compare_call(
         and reference["positions"] == port["positions"]
     )
     for field in ("x", "t", "target_time", "self_condition"):
-        a, b = reference["inputs"].get(field), port["inputs"].get(field)
-        checks[f"{field}_equal"] = (a is None and b is None) or _presented_as(b, a)
+        a, b = reference["inputs"][field], port["inputs"][field]
+        checks[f"{field}_equal"] = (
+            a is None and b is None if a is None or b is None else _presented_as(b, a)
+        )
     checks["logits_equal"] = reference["logits"] == port["logits"]
     checks["autocast_equal"] = reference["autocast"] == port["autocast"]
-    if with_cache is not None:
+    if with_cache:
         checks["keys_and_values_equal"] = reference["cache"] == port["cache"]
         checks["attention_layouts_equal"] = [
             {f: e[f] for f in LAYOUT_FIELDS} for e in reference["attention"]
@@ -1302,23 +1525,6 @@ def call_counts(calls: Iterable[Mapping[str, Any]]) -> dict[str, int]:
         key = f"{call['kind']}@{call['positions'][0]}"
         counts[key] = counts.get(key, 0) + 1
     return counts
-
-
-def expected_estimates(calls: Iterable[Mapping[str, Any]], steps: int) -> int:
-    """The number of estimates a run makes from its calls: every step of a
-    block but its last when the block runs all ``steps`` steps; every step
-    of a block the early stop ends (the estimate comes before the stop)."""
-    total = 0
-    for key, number in call_counts(calls).items():
-        if key.startswith("step@"):
-            total += steps - 1 if number == steps else number
-    return total
-
-
-def early_stopped_blocks(calls: Iterable[Mapping[str, Any]], steps: int) -> int:
-    """The number of blocks that made fewer step calls than ``steps``."""
-    counts = call_counts(calls)
-    return sum(1 for key, n in counts.items() if key.startswith("step@") and n < steps)
 
 
 def expected_tokens(
@@ -1344,42 +1550,42 @@ def first_difference(reference: Sequence[Any], port: Sequence[Any]) -> int | Non
 
 
 def _ints(value: object) -> TypeGuard[list[int]]:
-    return isinstance(value, list) and all(isinstance(v, int) for v in value)
+    return isinstance(value, list) and all(_size(v) for v in value)
 
 
-def _estimates_well_formed(entries: object, number: int) -> bool:
+def _estimates_follow(entries: object, sizes: Sequence[int], dims: Dimensions) -> bool:
+    """The estimates of a run: as many as its trace makes, each of the
+    logits and the estimate of its block's positions."""
     return (
         isinstance(entries, list)
-        and len(entries) == number
-        and number > 0
+        and len(entries) == len(sizes) > 0
         and all(
             isinstance(e, Mapping)
-            and well_formed(e.get("logits"))
-            and well_formed(e.get("estimate"))
-            for e in entries
+            and well_formed(e.get("logits"), [1, size, dims.vocab])
+            and well_formed(e.get("estimate"), [1, size, dims.width])
+            for e, size in zip(entries, sizes, strict=True)
         )
     )
 
 
-def _tables_well_formed(entries: object) -> bool:
+def _tables_well_formed(entries: object, dims: Dimensions) -> bool:
     return (
         isinstance(entries, list)
         and len(entries) > 0
         and all(
             isinstance(e, Mapping)
-            and isinstance(e.get("probabilities_dtype"), str)
-            and well_formed(e.get("table"))
+            and e.get("probabilities_dtype") in FLOAT_DTYPES
+            and well_formed(e.get("table"), [dims.vocab, dims.width])
             for e in entries
         )
     )
 
 
-def _run_well_formed(
+def _run_record_well_formed(
     run: object, presented: bool, case: GenerationCase, tiny: bool
 ) -> bool:
     """A side's record of a run: its prompt of the registered length, its
-    settings (the reference's), its output, every call well-formed, the
-    number of estimates its calls require, and at least one table."""
+    settings and seed, its output's fields, and every call well-formed."""
     if not isinstance(run, Mapping):
         return False
     length = registered_length(PROMPT_NAMES[case.prompt], tiny)
@@ -1389,8 +1595,8 @@ def _run_well_formed(
     if presented:
         if not (
             _ints(run.get("tokens"))
-            and isinstance(run.get("length"), int)
-            and isinstance(run.get("nfe"), int)
+            and _size(run.get("length"))
+            and _size(run.get("nfe"))
             and run.get("seed") == settings["seed"]
         ):
             return False
@@ -1399,9 +1605,9 @@ def _run_well_formed(
         if not (
             isinstance(result, Mapping)
             and _ints(result.get("ids"))
-            and result["ids"]
             and _ints(result.get("reply_ids"))
-            and isinstance(run.get("end_id"), int)
+            and isinstance(result.get("nfe_per_block"), int | float)
+            and run.get("end_id") == registered_end(tiny)
         ):
             return False
         found = result.get("settings")
@@ -1410,42 +1616,91 @@ def _run_well_formed(
         ):
             return False
     calls = run.get("calls")
-    if not (isinstance(calls, list) and calls):
-        return False
-    vocab = vocabulary(tiny)
-    if not all(call_well_formed(c, None, presented, vocab, None) for c in calls):
-        return False
-    return _estimates_well_formed(
-        run.get("estimates"), expected_estimates(calls, settings["steps"])
-    ) and _tables_well_formed(run.get("tables"))
+    dims = dimensions(tiny)
+    return isinstance(calls, list) and all(
+        call_well_formed(c, None, presented, dims, with_cache=False) for c in calls
+    )
+
+
+def registered_end(tiny: bool) -> int:
+    return TINY_END if tiny else END_OF_TURN
+
+
+def run_validity(
+    run: object, presented: bool, case: GenerationCase, tiny: bool
+) -> tuple[dict[str, bool], Trace | None]:
+    """The checks of one side's record of a run on its own: well-formed, a
+    legal trace of the routine for the registered prompt and settings, the
+    output and the count of evaluations following that trace, the
+    estimates the trace makes, and its tables. A later check is false when
+    an earlier one is."""
+    checks = dict.fromkeys(
+        (
+            "well_formed",
+            "legal_trace",
+            "output_follows_trace",
+            "estimates_follow_trace",
+            "tables_well_formed",
+        ),
+        False,
+    )
+    if not _run_record_well_formed(run, presented, case, tiny):
+        return checks, None
+    assert isinstance(run, Mapping)
+    checks["well_formed"] = True
+    settings = expected_settings(case, tiny)
+    length = len(run["prompt_ids"])
+    trace = routine_trace(run["calls"], length, settings)
+    if trace is None:
+        return checks, None
+    checks["legal_trace"] = True
+    end_id = registered_end(tiny)
+    if presented:
+        width = length + budget(length, settings["max_new_tokens"])
+        follows = port_output_follows(run, trace, end_id, width)
+    else:
+        follows = reference_output_follows(run, trace, end_id)
+    if not follows:
+        return checks, trace
+    checks["output_follows_trace"] = True
+    dims = dimensions(tiny)
+    checks["estimates_follow_trace"] = _estimates_follow(
+        run.get("estimates"), trace.estimates(settings["steps"]), dims
+    )
+    checks["tables_well_formed"] = _tables_well_formed(run.get("tables"), dims)
+    return checks, trace
 
 
 def compare_generation(
     reference: object, port: object, case: GenerationCase, tiny: bool
 ) -> dict[str, Any]:
-    """The item of one generation run: each side well-formed, then the
-    tokens and length (mapped from the routine's output), the calls by kind
-    and block, the number of calls, every call, every estimate and every
-    table."""
+    """The item of one generation run: each side on its own (see
+    :func:`run_validity`), then the prompt, the tokens and length (mapped
+    from the routine's output), the trace, every call, every estimate and
+    every table against the other side."""
+    ref_checks, ref_trace = run_validity(reference, False, case, tiny)
+    port_checks, port_trace = run_validity(port, True, case, tiny)
     checks = {
-        "reference_well_formed": _run_well_formed(reference, False, case, tiny),
-        "port_well_formed": _run_well_formed(port, True, case, tiny),
+        **{f"reference_{k}": v for k, v in ref_checks.items()},
+        **{f"port_{k}": v for k, v in port_checks.items()},
     }
     name = f"generation/{case.name}"
     if not all(checks.values()):
         return item(name, checks)
     assert isinstance(reference, Mapping) and isinstance(port, Mapping)
+    assert ref_trace is not None and port_trace is not None
     prompt = reference["prompt_ids"]
     result = reference["result"]
-    steps = int(result["settings"]["steps"])
-    width = len(prompt) + budget(len(prompt), int(result["settings"]["max_new_tokens"]))
-    end_id = int(reference["end_id"])
+    settings = expected_settings(case, tiny)
+    width = len(prompt) + budget(len(prompt), settings["max_new_tokens"])
+    end_id = registered_end(tiny)
     tokens, length = expected_tokens(
         prompt, result["ids"], result["reply_ids"], end_id, PADDING, width
     )
     ref_calls, port_calls = reference["calls"], port["calls"]
+    dims = dimensions(tiny)
     paired = [
-        compare_call(a, b, None, vocabulary(tiny), None)
+        compare_call(a, b, None, dims, with_cache=False)
         for a, b in itertools.zip_longest(ref_calls, port_calls)
     ]
     differing = next(
@@ -1454,16 +1709,15 @@ def compare_generation(
     checks.update(
         {
             "prompt_equal": port["prompt_ids"] == prompt,
-            "width_equal": len(port["tokens"]) == width,
             "tokens_equal": port["tokens"] == tokens,
             "length_equal": port["length"] == length,
-            "call_counts_equal": call_counts(ref_calls) == call_counts(port_calls),
-            "nfe_is_every_call": port["nfe"] == len(port_calls) == len(ref_calls),
-            "calls_equal": differing is None,
+            "trace_equal": ref_trace == port_trace,
+            "calls_equal": differing is None and len(ref_calls) == len(port_calls),
             "estimates_equal": reference["estimates"] == port["estimates"],
             "tables_equal": reference["tables"] == port["tables"],
         }
     )
+    steps = settings["steps"]
     return item(
         name,
         checks,
@@ -1471,7 +1725,8 @@ def compare_generation(
         first_differing_token=first_difference(tokens, port["tokens"]),
         calls={"reference": len(ref_calls), "port": len(port_calls)},
         ended_by="end token" if end_id in result["ids"] else "budget",
-        early_stopped_blocks=early_stopped_blocks(ref_calls, steps),
+        blocks=len(ref_trace.steps),
+        early_stopped_blocks=sum(1 for made in ref_trace.steps if made < steps),
     )
 
 
@@ -1487,7 +1742,7 @@ def judge_network(
     one per case (its number of calls), from the registry: a call or case
     missing on either side fails."""
     items = []
-    vocab, depth = vocabulary(tiny), layers(tiny)
+    dims = dimensions(tiny)
     for case in network_cases(tiny):
         expected = expected_calls(case, tiny)
         sides = []
@@ -1524,7 +1779,7 @@ def judge_network(
             items.append(
                 item(
                     f"network/{case.name}/{index:03d}/{call.label}",
-                    compare_call(a, b, call, vocab, depth),
+                    compare_call(a, b, call, dims, with_cache=True),
                 )
             )
         ref_found = _section(reference, "network").get(case.name)
@@ -1680,7 +1935,7 @@ def judge_checks(
             "port_count": len(port_tensors) == tensor_count(tiny),
             "reference_holds_each": all(n in ref_tensors for n in port_tensors),
             "well_formed": all(
-                isinstance(h, str) and len(h) == 64
+                digest_well_formed(h)
                 for h in [*port_tensors.values(), *ref_tensors.values()]
             ),
             "every_tensor_equal": bool(port_tensors) and not differing,
@@ -1689,12 +1944,17 @@ def judge_checks(
         differing=differing[:10],
     )
     a, b = reference.get("generator"), port.get("generator")
+    draw = [1, BLOCK, dimensions(tiny).width]
+    float32 = frozenset({"float32"})
     items["checks/generator"] = item(
         "checks/generator",
         {
             "reference_well_formed": isinstance(a, Mapping)
-            and well_formed(a.get("draw")),
-            "port_well_formed": isinstance(b, Mapping) and well_formed(b.get("draw")),
+            and a.get("seed") == SEED
+            and well_formed(a.get("draw"), draw, float32),
+            "port_well_formed": isinstance(b, Mapping)
+            and b.get("seed") == SEED
+            and well_formed(b.get("draw"), draw, float32),
             "first_draw_equal": a == b,
         },
     )
@@ -1727,17 +1987,10 @@ def judge_checks(
         "generation": generation_cases(tiny)[0].name,
     }
     for side, record in (("reference", reference), ("port", port)):
-        probes = _section(record, "determinism")
         for kind, case in registered.items():
-            probe = probes.get(kind)
             items[f"checks/determinism/{side}/{kind}"] = item(
                 f"checks/determinism/{side}/{kind}",
-                {
-                    "registered_case": isinstance(probe, Mapping)
-                    and probe.get("case") == case,
-                    "repeated_equal": isinstance(probe, Mapping)
-                    and probe.get("equal") is True,
-                },
+                probe_checks(record, kind, case),
             )
     if not tiny:
         ref_code, port_code = _section(reference, "code"), _section(port, "code")
@@ -1753,6 +2006,65 @@ def judge_checks(
             },
         )
     return [items[name] for name in check_names_of(tiny)]
+
+
+def material_digest(material: object) -> str:
+    """The SHA-256 of a record's material as its JSON form holds it (keys
+    sorted, no spaces), so that the producer and the judge compute it
+    alike."""
+    canonical = json.dumps(
+        json.loads(json.dumps(material)), sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def probe_material(record: Mapping[str, Any], kind: str, case: str) -> object:
+    """What a determinism probe repeats: the calls of a network case, or a
+    whole generation run, as the record holds them."""
+    found = _section(record, kind).get(case)
+    if kind == "network":
+        return found.get("calls") if isinstance(found, Mapping) else None
+    return found
+
+
+def determinism_probe(
+    record: Mapping[str, Any], kind: str, case: str, repeated: object
+) -> dict[str, Any]:
+    """A producer's probe: the digests of its first recording of ``case``
+    (in ``record``) and of the repeat, made by a separate execution in the
+    same process."""
+    first = material_digest(probe_material(record, kind, case))
+    again = material_digest(repeated)
+    return {
+        "case": case,
+        "separate_execution": True,
+        "first_sha256": first,
+        "repeat_sha256": again,
+        "equal": first == again,
+    }
+
+
+def probe_checks(record: Mapping[str, Any], kind: str, case: str) -> dict[str, bool]:
+    """The checks of a side's determinism probe: the registered case, the
+    first recording's digest recomputed from the record itself, and the
+    repeat's digest (the producer's) equal to it, from a separate
+    execution."""
+    probe = _section(record, "determinism").get(kind)
+    if not isinstance(probe, Mapping):
+        return {"present": False}
+    material = probe_material(record, kind, case)
+    first = probe.get("first_sha256")
+    return {
+        "present": True,
+        "registered_case": probe.get("case") == case,
+        "material_present": bool(material),
+        "first_digest_is_the_records": digest_well_formed(first)
+        and material_digest(material) == first,
+        "repeat_digest_equal": digest_well_formed(probe.get("repeat_sha256"))
+        and probe.get("repeat_sha256") == first,
+        "separate_execution": probe.get("separate_execution") is True,
+        "marked_equal": probe.get("equal") is True,
+    }
 
 
 def summary_of(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

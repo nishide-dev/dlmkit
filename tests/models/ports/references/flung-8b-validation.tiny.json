@@ -1,12 +1,12 @@
 {
- "schema": 2,
+ "schema": 3,
  "kind": "reference",
  "name": "flung-8b",
  "mode": "tiny",
  "repository": "black-forest-labs/flung-8b",
  "revision": "38e2406e4850e04e78f2032a7ad4c07e57ce81fe",
  "code": {
-  "commit": "a4fb8b620c5477898584ccd07e0e9d77b632978f",
+  "commit": "b8928fc0fcf2e14f08eb57e24a594cfeefb8402d",
   "clean": false,
   "allow_dirty": true
  },
@@ -11706,10 +11706,16 @@
  "determinism": {
   "network": {
    "case": "sky",
+   "separate_execution": true,
+   "first_sha256": "7813d4a66dc2e4d8a59b9f1b445c2f16536d52e3f04333b642ea4a49558a8d76",
+   "repeat_sha256": "7813d4a66dc2e4d8a59b9f1b445c2f16536d52e3f04333b642ea4a49558a8d76",
    "equal": true
   },
   "generation": {
    "case": "sky.default",
+   "separate_execution": true,
+   "first_sha256": "c224bf3d776d808dba5aa420be1e07b4d2456605e58748cd722538c9f5bd4ae7",
+   "repeat_sha256": "c224bf3d776d808dba5aa420be1e07b4d2456605e58748cd722538c9f5bd4ae7",
    "equal": true
   }
  },
