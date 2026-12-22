@@ -111,11 +111,9 @@ def _positive_float(name: str, value: object) -> float:
     return number
 
 
-def _token_id(name: str, value: object) -> int | None:
-    if value is None:
-        return None
+def _token_id(name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, SupportsIndex):
-        raise TypeError(f"{name} must be an integer or None, got {value!r}")
+        raise TypeError(f"{name} must be an integer, got {value!r}")
     return operator.index(value)
 
 
@@ -158,7 +156,7 @@ def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
     )
     network_vocab = check_vocab_size(fields["embedding_size"] or fields["vocab_size"])
     mask = _token_id("mask_token_id", fields["mask_token_id"])
-    if mask is None or not 0 <= mask < network_vocab:
+    if not 0 <= mask < network_vocab:
         raise ValueError(
             f"mask_token_id ({mask}) must be in [0, {network_vocab}) (the "
             "embedding size)"
@@ -187,8 +185,10 @@ def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
             "rope_full_precision", fields["rope_full_precision"]
         ),
         "mask_token_id": mask,
-        "pad_token_id": _token_id("pad_token_id", fields["pad_token_id"]),
-        "eos_token_id": _token_id("eos_token_id", fields["eos_token_id"]),
+        # Passed through unchanged, as the conversion passes them to
+        # transformers (which allows, for example, a list of ids).
+        "pad_token_id": fields["pad_token_id"],
+        "eos_token_id": fields["eos_token_id"],
         "init_std": _positive_float("init_std", fields["init_std"]),
         "exact_attention_kernel": _flag(
             "exact_attention_kernel", fields["exact_attention_kernel"]

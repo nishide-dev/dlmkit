@@ -466,7 +466,7 @@ def test_intermediate_size_is_not_an_argument() -> None:
         ({"init_std": True}, TypeError, "init_std"),
         ({"rope_full_precision": 1}, TypeError, "rope_full_precision"),
         ({"exact_attention_kernel": "yes"}, TypeError, "exact_attention_kernel"),
-        ({"pad_token_id": 1.5}, TypeError, "pad_token_id"),
+        ({"mask_token_id": None}, TypeError, "mask_token_id"),
     ],
 )
 def test_out_of_range_values_are_refused(
