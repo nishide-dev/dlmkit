@@ -18,6 +18,7 @@ from dlmkit.models._published import KnownCheckpoint, PublishedFormat, check_pub
 from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     ORIGINAL_MAX_POSITIONS,
     NemotronSigmaConfig,
+    _check_generation,
     published_rope,
 )
 from dlmkit.models.presets import nemotron_sigma_config
@@ -74,6 +75,11 @@ _READ = frozenset(
         "pad_token_id",
         "bos_token_id",
         "eos_token_id",
+        # The distilled checkpoints' generation settings, which the network's
+        # configuration keeps for the generation (checked below).
+        "native_family",
+        "native_nfe",
+        "sampling_gamma_bounds",
     }
 )
 _REFUSED: dict[str, object] = {
@@ -96,9 +102,9 @@ _REFUSED: dict[str, object] = {
     # checkpoints' generation).
     "block_size": 32,
 }
-# Fields of the distilled checkpoints, accepted at their published values
-# and not read by the network: they set the publisher's generation, which
-# ``nemotron_sigma_method_options`` gives the preset as its default sampler.
+# Fields of the distilled checkpoints, accepted at their published values.
+# The first three set the publisher's generation and are kept in the
+# network's configuration; the last two are not read.
 _DISTILLED: dict[str, tuple[object, ...]] = {
     "native_family": ("phased_dmd",),
     "native_nfe": (2, 4, 8, 16),
@@ -124,7 +130,9 @@ _IGNORED = frozenset(
         "initializer_range",
         # Read separately (it must be present).
         "schedule_parameterization",
-        *_DISTILLED,
+        # The autoregressive head (ignored) and a record of training.
+        "include_ar_head",
+        "phased_dmd_training_config",
     }
 )
 
@@ -157,12 +165,13 @@ def nemotron_sigma_config_from_published(
       ``schedule_parameterization``, which must be present and
       "projected_bernstein" (the publisher's default when it is absent,
       "legacy", stores the ends of the noise level otherwise);
-    - accepted at the values of the published distilled checkpoints, and not
-      read by the network (they set the publisher's generation, read by
-      :func:`nemotron_sigma_method_options`): ``native_family``
-      ("phased_dmd"), ``native_nfe`` (2, 4, 8 or 16), ``include_ar_head``
-      (the autoregressive head is ignored), ``phased_dmd_training_config``
-      (null), ``sampling_gamma_bounds`` (null or ``[-3, 6]``);
+    - accepted at the values of the published distilled checkpoints and kept
+      in the configuration, where the generation reads them (they do not
+      change the network): ``native_family`` ("phased_dmd"), ``native_nfe``
+      (2, 4, 8 or 16), ``sampling_gamma_bounds`` (null or ``[-3, 6]``);
+    - accepted at those values and not read: ``include_ar_head`` (the
+      autoregressive head is ignored), ``phased_dmd_training_config``
+      (null);
     - ignored: ``_name_or_path``, ``architectures``, ``auto_map``,
       ``model_type``, ``transformers_version`` (not part of the network),
       ``dtype``, ``torch_dtype`` (the dtype is chosen at loading),
@@ -221,6 +230,9 @@ def nemotron_sigma_config_from_published(
         pad_token_id=config.get("pad_token_id"),
         bos_token_id=config.get("bos_token_id", 1),
         eos_token_id=config.get("eos_token_id", 2),
+        native_family=config.get("native_family"),
+        native_nfe=config.get("native_nfe"),
+        sampling_gamma_bounds=config.get("sampling_gamma_bounds"),
     )
 
 
@@ -229,46 +241,42 @@ def nemotron_sigma_method_options(
 ) -> dict[str, Any]:
     """The default sampler a published ``config.json`` (read as a dict, after
     :func:`nemotron_sigma_config_from_published`) sets for
-    :func:`~dlmkit.models.nemotron_sigma_config`, as the publisher's
-    generation takes its defaults from it:
+    :func:`~dlmkit.models.nemotron_sigma_config`, from the fields the
+    network's configuration keeps, as the publisher's generation takes its
+    defaults from them:
 
     - a distilled checkpoint (``native_family`` "phased_dmd"):
       ``NemotronSigmaSampler(native_nfe, method="fresh_x0",
-      block_length=block_size, score_temp=1.0,
-      sampling_gamma_bounds=sampling_gamma_bounds)``, the settings its
+      block_length=block_size, score_temp=1.0)``, the settings its
       generation fixes (one guidance, the argmax readout and 128 new tokens
-      as by default);
-    - another checkpoint with ``sampling_gamma_bounds``: the preset's default
-      sampler with those bounds;
+      as by default; the grid's ends are the configuration's
+      ``sampling_gamma_bounds``, which the sampler reads from the network);
     - otherwise nothing (the preset's default sampler, the publisher's
-      defaults).
+      defaults; ``sampling_gamma_bounds``, when given, is read from the
+      network as well).
 
     ``tensors`` is not read (the format reads none before loading).
 
     Raises:
-        ValueError: If ``native_family`` is given without ``native_nfe``.
+        ValueError: If the generation fields are not as
+            :class:`~dlmkit.models.NemotronSigmaConfig` takes them.
     """
     del tensors
-    bounds = config.get("sampling_gamma_bounds")
-    if config.get("native_family") == "phased_dmd":
-        steps = config.get("native_nfe")
-        if steps is None:
-            raise ValueError(
-                "the published configuration has native_family 'phased_dmd' and "
-                "no native_nfe, the number of steps its generation fixes"
-            )
-        return {
-            "sampler": NemotronSigmaSampler(
-                steps,
-                method="fresh_x0",
-                block_length=config.get("block_size", 32),
-                score_temp=1.0,
-                sampling_gamma_bounds=bounds,
-            )
-        }
-    if bounds is not None:
-        return {"sampler": NemotronSigmaSampler(sampling_gamma_bounds=bounds)}
-    return {}
+    family, steps, _ = _check_generation(
+        config.get("native_family"),
+        config.get("native_nfe"),
+        config.get("sampling_gamma_bounds"),
+    )
+    if family is None or steps is None:
+        return {}
+    return {
+        "sampler": NemotronSigmaSampler(
+            steps,
+            method="fresh_x0",
+            block_length=config.get("block_size", 32),
+            score_temp=1.0,
+        )
+    }
 
 
 def _checkpoint(suffix: str, revision: str) -> KnownCheckpoint:

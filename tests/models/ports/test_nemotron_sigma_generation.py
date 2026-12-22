@@ -53,11 +53,13 @@ from transformers.cache_utils import DynamicLayer
 
 from dlmkit.models import (
     DiffusionLanguageModel,
-    NemotronSigmaConfig,
     NemotronSigmaModel,
     nemotron_sigma_config,
 )
-from dlmkit.models.nemotron_sigma.published import FORMAT
+from dlmkit.models.nemotron_sigma.published import (
+    FORMAT,
+    nemotron_sigma_config_from_published,
+)
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput, nemotron_sigma
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
@@ -96,28 +98,19 @@ def _described(tensor: Tensor) -> dict[str, Any]:
     }
 
 
-def _network_config(setting: cases.Setting) -> NemotronSigmaConfig:
-    return NemotronSigmaConfig(
-        vocab_size=setting.vocab,
-        hidden_size=setting.hidden,
-        intermediate_size=setting.intermediate,
-        num_hidden_layers=setting.layers,
-        num_attention_heads=setting.heads,
-        num_key_value_heads=setting.kv_heads,
-        head_dim=setting.head_dim,
-        max_position_embeddings=setting.max_positions,
-    )
-
-
 def _model(dtype: torch.dtype, case: cases.GenerationCase) -> DiffusionLanguageModel:
-    """The composed model of the case's setting and weights, with the
-    default sampler the published format gives the case's ``config.json``,
-    converted with ``.to(dtype)`` as the publisher's network was read."""
+    """The composed model of the case's ``config.json`` (its network
+    configuration and default sampler as the published format makes them)
+    and weights, converted with ``.to(dtype)`` as the publisher's network
+    was read."""
     torch.manual_seed(0)
     options = FORMAT.method_options
     assert options is not None
-    extra = options(cases.generation_config(case), {})
-    config = nemotron_sigma_config(network=_network_config(case.setting), **extra)
+    published = cases.generation_config(case)
+    extra = options(published, {})
+    config = nemotron_sigma_config(
+        network=nemotron_sigma_config_from_published(published), **extra
+    )
     model = DiffusionLanguageModel(config)
     model.network.load_state_dict(
         cases.weights(torch.float32, case.setting), strict=True
@@ -366,11 +359,13 @@ def test_the_runs_cover_what_the_comparison_needs() -> None:
     )
     assert {case.max_new_tokens % case.block == 0 for case in runs} == {True, False}
     assert {case.blocks for case in runs} >= {1, 2, 3}
-    assert any(
-        case.prompt_length + case.blocks * case.block > case.setting.max_positions
-        and case.prompt_length + case.max_new_tokens <= case.setting.max_positions
+    # A block past max_position_embeddings, with the returned sequence
+    # within it and past it.
+    assert {
+        case.prompt_length + case.max_new_tokens > case.setting.max_positions
         for case in runs
-    )
+        if case.prompt_length + case.blocks * case.block > case.setting.max_positions
+    } == {True, False}
     for case in runs:
         reference = _reference(case)
         assert set(reference["runs"]) == set(DTYPES)

@@ -578,6 +578,20 @@ GENERATION_CASES = (
         score_temp=0.75,
         seed=13,
     ),
+    # The returned sequence itself runs past max_position_embeddings (to
+    # position 4119 of 4096), and its blocks to position 4143.
+    GenerationCase(
+        "ddpm-guided-returned-past-context",
+        PAST_CONTEXT,
+        prompt_length=4080,
+        max_new_tokens=40,
+        steps=2,
+        block=32,
+        method="ddpm",
+        guidance=2.0,
+        score_temp=0.75,
+        seed=14,
+    ),
 )
 
 

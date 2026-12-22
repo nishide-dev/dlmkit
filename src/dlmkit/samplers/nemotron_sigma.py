@@ -33,7 +33,6 @@ from dlmkit.samplers.base import (
     Sampler,
     SamplerOutput,
     SamplingModel,
-    check_length,
     check_padding,
     predicted,
 )
@@ -64,6 +63,9 @@ class _SigmaConfig(Protocol):
     vocab_size: int
     embed_dim: int
     rope_parameters: dict[str, object]
+    native_family: str | None
+    native_nfe: int | None
+    sampling_gamma_bounds: list[float] | None
 
 
 class _SigmaNetwork(Protocol):
@@ -219,8 +221,8 @@ def _prompt_length(canvas: Canvas) -> int:
     """The length of the prompt of the one row.
 
     Raises:
-        ValueError: For more than one row, no prompt, or a prompt that is
-            not a prefix.
+        ValueError: For more than one row, no prompt or an empty one, or a
+            prompt that is not a prefix.
     """
     name = NemotronSigmaSampler.__name__
     if canvas.batch_size != 1:
@@ -235,6 +237,12 @@ def _prompt_length(canvas: Canvas) -> int:
         )
     fixed = canvas.prompt_mask[0]
     length = int(fixed.sum())
+    if length == 0:
+        raise ValueError(
+            f"{name} needs a prompt of at least one token: the publisher's "
+            "generation writes it to the cache before the first block (and fails "
+            "on an empty one)"
+        )
     if not bool(fixed[:length].all()):
         raise ValueError(
             f"{name} needs the prompt to be a prefix: the fixed positions must be "
@@ -253,14 +261,16 @@ class NemotronSigmaSampler(Sampler):
     ones, so ``seq_len`` must be ``P + N``. The new tokens are made in ``n =
     ceil(N / block_length)`` blocks of ``block_length`` positions; the last
     block is denoised whole and cut, so the network sees positions up to
-    ``P + n block_length - 1``, which may pass ``max_position_embeddings``
-    (as the publisher's routine does; the network takes positions up to its
-    YaRN's original context, and a run past it is refused).
+    ``P + n block_length - 1``. Neither these positions nor ``seq_len`` are
+    bounded by ``max_position_embeddings`` (the publisher's routine has no
+    such check); the network takes positions up to its YaRN's original
+    context, and a run whose blocks reach past it is refused.
 
     Noise levels: with the clean end ``g0`` and the noisy end ``g1`` of
     ``gamma`` (the negative log signal-to-noise ratio), learned by the
     network (:meth:`~dlmkit.models.NemotronSigmaModel.gamma_endpoints`) or
-    given as ``sampling_gamma_bounds``, the grid is ``linspace(g1, g0, steps
+    given as ``sampling_gamma_bounds`` (the sampler's, else the network
+    configuration's), the grid is ``linspace(g1, g0, steps
     + 1)`` in float64, the same for every block. The network takes the noise
     level of a noisy position as the state's ``log_snr = -gamma``; the
     state's time there is ``(2 / pi) atan(exp(gamma / 2))`` (the time of the
@@ -336,16 +346,16 @@ class NemotronSigmaSampler(Sampler):
     included: the publisher's other grid (``"edm_sigma"``), the softmax
     readout of the last step, stop strings, several rows and padding, and
     its self-speculative decoding. Without stop strings a run always
-    generates its ``N`` tokens; the publisher, given stop strings, ends a
-    run after the first block whose decoded text holds one, and returns
-    fewer tokens with a smaller ``nfe`` (its earlier blocks are the same).
-    The publisher accepts ``"fresh_x0"`` only for a distilled checkpoint's
-    configuration and refuses there another number of steps than the
-    checkpoint's; the port's network configuration does not hold those
-    settings, so the sampler takes any method and step count, and a
-    distilled checkpoint read with ``from_pretrained`` gets its settings as
-    its default sampler. The publisher returns the prompt for
-    ``max_new_tokens <= 0``; here ``max_new_tokens`` must be at least 1.
+    generates its ``N`` tokens. The publisher, given stop strings, decodes
+    the generated tokens (skipping special tokens) after each block and
+    stops after the block in which a stop string first appears, without
+    cutting at the string; its earlier blocks are the same as here. Against
+    such a run this sampler returns more tokens, makes more calls and
+    advances the generator further only when that block is not the last;
+    cutting its text at the string does not give the publisher's tokens,
+    and rebuilding the publisher's output block by block is not verified.
+    The publisher returns the prompt for ``max_new_tokens <= 0``; here
+    ``max_new_tokens`` must be at least 1.
 
     What it needs of the model, checked when sampling starts: a
     :class:`~dlmkit.models.NemotronSigmaModel` network (which declares the
@@ -353,7 +363,12 @@ class NemotronSigmaSampler(Sampler):
     ``GaussianDiffusion(CosineGaussianSchedule())``, a parameterization that
     fills ``logits`` (``SoftmaxParameterization`` keeps the network's) and
     guarantees ``"positionwise"``, finite noise-level ends with the clean end
-    below the noisy one, and a grid whose times are all positive. The
+    below the noisy one, and a grid whose times are all positive. As the
+    publisher's routine does, it refuses by the network's configuration
+    (:class:`~dlmkit.models.NemotronSigmaConfig`, which a distilled
+    checkpoint read with ``from_pretrained`` fills): for a distilled
+    checkpoint (``native_family``), any ``steps`` other than its
+    ``native_nfe``; for any other network, the method ``"fresh_x0"``. The
     sampler has no step form.
 
     Args:
@@ -370,7 +385,8 @@ class NemotronSigmaSampler(Sampler):
             no unconditional call.
         sampling_gamma_bounds: The clean and the noisy end of the grid
             ``[g0, g1]``, finite with ``g0 < g1``; None (the default) takes
-            the network's learned ends.
+            the network configuration's ``sampling_gamma_bounds``, or, when
+            that is None too, the network's learned ends.
         max_new_tokens: The number of new tokens ``N``, at least 1 (the
             publisher's default 128).
 
@@ -415,8 +431,11 @@ class NemotronSigmaSampler(Sampler):
     def check(self, model: SamplingModel) -> None:
         """The declarations (:meth:`Sampler.check`), then a
         ``NemotronSigmaModel`` network, the process
-        ``GaussianDiffusion(CosineGaussianSchedule())`` and a parameterization
-        that guarantees ``"positionwise"``.
+        ``GaussianDiffusion(CosineGaussianSchedule())``, a parameterization
+        that guarantees ``"positionwise"``, and what the publisher's
+        generation refuses by the network's configuration: for a distilled
+        checkpoint (``native_family``), another number of steps than its
+        ``native_nfe``; otherwise the method ``"fresh_x0"``.
 
         Raises:
             IncompatibleComponentsError: If the model's components do not
@@ -457,23 +476,37 @@ class NemotronSigmaSampler(Sampler):
                 "parameterization that guarantees positionwise, but "
                 f"{type(model.parameterization).__name__} does not"
             )
+        config = network.config
+        if config.native_family is not None and self.steps != config.native_nfe:
+            raise IncompatibleComponentsError(
+                f"the network is a distilled checkpoint ({config.native_family}) "
+                f"trained for exactly {config.native_nfe} steps; {name} with steps "
+                f"{self.steps} would evaluate an untrained phase endpoint"
+            )
+        if config.native_family is None and self.method == "fresh_x0":
+            raise IncompatibleComponentsError(
+                f"{name}(method='fresh_x0') is the generation of the distilled "
+                "checkpoints (native_family 'phased_dmd'); the network's "
+                "configuration has no native_family"
+            )
 
     def check_canvas(self, model: SamplingModel, canvas: Canvas) -> None:
-        """The length bound and the refusal of padding of the base checks,
-        then one row with a prompt that is a prefix of ids of the network's
-        vocabulary, ``seq_len`` equal to the prompt and ``max_new_tokens``,
-        blocks that end within the network's original context, and the
-        noise levels: finite ends with the clean one below the noisy one,
-        and a positive time at every level of the grid.
+        """The refusal of padding of the base checks, then one row with a
+        prompt of at least one token that is a prefix of ids of the
+        network's vocabulary, ``seq_len`` equal to the prompt and
+        ``max_new_tokens``, blocks that end within the network's original
+        context (``max_position_embeddings`` does not bound them, as in the
+        publisher's routine), and the noise levels: finite ends with the
+        clean one below the noisy one, and a positive time at every level of
+        the grid.
 
         Raises:
-            ValueError: For more than one row, no prompt, a prompt that is
+            ValueError: For more than one row, no or an empty prompt, a prompt that is
                 not a prefix or holds an id outside the vocabulary, another
                 ``seq_len``, blocks past the original context, or noise
                 levels as above.
             IncompatibleComponentsError: For padding.
         """
-        check_length(model, canvas)
         check_padding(self, canvas)
         name = type(self).__name__
         prompt = _prompt_length(canvas)
@@ -520,12 +553,15 @@ class NemotronSigmaSampler(Sampler):
         self, network: _SigmaNetwork, device: torch.device
     ) -> tuple[Tensor, Tensor]:
         """The clean and the noisy end of the grid, float64 scalars on
-        ``device``: ``sampling_gamma_bounds`` when given, else the network's
-        learned ends."""
-        if self.sampling_gamma_bounds is None:
+        ``device``: the sampler's ``sampling_gamma_bounds`` when given, else
+        the network configuration's, else the network's learned ends."""
+        bounds = self.sampling_gamma_bounds
+        if bounds is None:
+            bounds = network.config.sampling_gamma_bounds
+        if bounds is None:
             first, last = network.gamma_endpoints()
             return first.to(device), last.to(device)
-        first, last = self.sampling_gamma_bounds
+        first, last = bounds
         return (
             torch.as_tensor(first, dtype=torch.float64, device=device),
             torch.as_tensor(last, dtype=torch.float64, device=device),

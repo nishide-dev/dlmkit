@@ -361,13 +361,22 @@ def test_the_instruct_context_gives_the_ratio_factor() -> None:
     assert port.rope_factor(config) == 0.5
 
 
-def test_the_distilled_fields_are_accepted_and_change_nothing() -> None:
-    plain = nemotron_sigma_config_from_published(_published())
+def test_the_distilled_fields_are_kept_and_change_nothing_else() -> None:
+    """The generation settings are kept in the configuration; the rest of
+    it, and so the network, is that of the plain configuration."""
+    plain = nemotron_sigma_config_from_published(_published()).to_dict()
+    assert (plain["native_family"], plain["native_nfe"]) == (None, None)
+    assert plain["sampling_gamma_bounds"] is None
     for nfe in (2, 4, 8, 16):
         config = nemotron_sigma_config_from_published(
             _published(**{**DISTILLED, "native_nfe": nfe})
-        )
-        assert config.to_dict() == plain.to_dict()
+        ).to_dict()
+        kept = {
+            "native_family": "phased_dmd",
+            "native_nfe": nfe,
+            "sampling_gamma_bounds": [-3.0, 6.0],
+        }
+        assert config == {**plain, **kept}
 
 
 def test_the_sizes_are_read() -> None:
@@ -651,3 +660,21 @@ def test_every_pinned_checkpoints_configuration_converts(name: str) -> None:
     assert config.embed_dim == 16
     assert config.max_position_embeddings == own["max_position_embeddings"]
     assert port.rope_factor(config) == own["max_position_embeddings"] / 16384
+    # The generation settings the network keeps, and the default sampler the
+    # format makes from them.
+    options = nemotron_sigma_method_options(
+        copy.deepcopy({**_PINNED_SHARED, **own}), {}
+    )
+    if "native_family" in own:
+        assert config.native_family == "phased_dmd"
+        assert config.native_nfe == own["native_nfe"]
+        assert config.sampling_gamma_bounds == [-3.0, 6.0]
+        assert to_config(options["sampler"]) == to_config(
+            NemotronSigmaSampler(
+                own["native_nfe"], method="fresh_x0", block_length=32, score_temp=1.0
+            )
+        )
+    else:
+        assert config.native_family is None and config.native_nfe is None
+        assert config.sampling_gamma_bounds is None
+        assert options == {}
