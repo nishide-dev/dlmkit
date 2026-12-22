@@ -5,21 +5,29 @@ registered references ``tests/models/ports/references/llada-8b-instruct.*``.
 
 Not run by the test suite (``test_plain_gate.py`` proves it on the CPU with
 a tiny checkpoint). It runs from the repository root, in an environment
-already provisioned with ``uv sync --locked --all-extras``, with uv offline
-(``--offline``: uv neither resolves nor downloads) and the Hub's library
-offline, on one visible GPU or on the CPU::
+already provisioned with ``uv sync --locked --all-extras``, with the Hub's
+library offline, on one visible GPU or on the CPU. The recommended way calls
+the provisioned environment's interpreter directly, without bytecode files
+(``-B``): the harness itself writes only the output, its partial file and
+the output's parent directory, and no tool around it writes (what the
+libraries it imports may write is not audited). Replace ``<one GPU>`` with
+the device to use::
 
-    CUDA_VISIBLE_DEVICES=<one GPU> HF_HUB_OFFLINE=1 uv run --offline --locked \\
-        --all-extras python tests/models/ports/plain_gate.py \\
+    CUDA_VISIBLE_DEVICES=<one GPU> HF_HUB_OFFLINE=1 .venv/bin/python -B \\
+        tests/models/ports/plain_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
         --device cuda --dtype bfloat16 --output outputs/plain-gate/gpu.json
 
-    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 uv run --offline --locked \\
-        --all-extras python tests/models/ports/plain_gate.py \\
+    CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 .venv/bin/python -B \\
+        tests/models/ports/plain_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
         --device cpu --dtype float32 --output outputs/plain-gate/cpu.json
+
+``uv run --offline --locked --all-extras python`` in place of
+``.venv/bin/python`` also works without network, but uv may still write its
+own state (it can synchronise the environment and its cache).
 
 ``--model`` is a repository id, read from the local Hub cache, or a
 directory that is (or links to) the revision's snapshot in a Hub cache.
@@ -30,14 +38,19 @@ selects no device: ``--device cuda`` is the one visible CUDA device (more
 than one is refused) and ``CUDA_VISIBLE_DEVICES`` is never changed.
 
 Files. The command refuses to start when the output or its partial file
-(``<output>.partial``) exists, unless ``--overwrite`` is given, which removes
-both before the run, so that no earlier result is left looking current. It
-creates the output's parent directory, writes the result to the partial
-file and renames it to the output. An interrupted run (``KeyboardInterrupt``)
-removes the partial file, writes no result and exits with 130; a crash
-writes no result; a hard kill (``SIGKILL``, a lost machine) writes no result
-and may leave the partial file, which the next run refuses until it is
-removed or ``--overwrite`` is given.
+(``<output>.partial``) is a symbolic link (dangling or not) or anything but
+a regular file, ``--overwrite`` or not; when either is a regular file, it
+refuses unless ``--overwrite`` is given, which removes it before the run, so
+that no earlier result is left looking current. It creates the output's
+parent directory, creates the partial file exclusively without following a
+link (``O_CREAT | O_EXCL | O_NOFOLLOW``), writes the result to it and
+renames it to the output (a link made at the output meanwhile is replaced,
+its target untouched). An interruption (``KeyboardInterrupt``) before the
+rename removes the partial file it created and exits with 130; a crash
+before the rename leaves no output; after the rename the output is
+complete. A hard kill (``SIGKILL``, a lost machine) before the rename may
+leave the partial file, which the next run refuses until it is removed or
+``--overwrite`` is given.
 
 The mode follows the device: on a GPU the cases of ``*.gpu.json`` (seven),
 the tokenizer and the eight runs of ``*.generation.json`` in the loop and
@@ -51,9 +64,10 @@ intra-op thread, and the tokenizer. In order:
    directory is laid out as the revision's snapshot and every file is the
    blob it links to; the SHA-256 of every file is recorded. This is not the
    checkpoint's identity (an internally consistent snapshot of other files
-   passes): that the pinned checkpoint was tested is established by the
-   composed entrance reproducing the registered references, which were
-   recorded from it (``pinned_checkpoint`` in the result);
+   passes). The composed entrance reproducing every reference comparison
+   (``reproduction.references_reproduced``) is evidence that the files
+   behave as those the references were recorded from, not a proof that
+   every file is the pinned revision's;
 4. the conditions: the dtype is the references'; torch is the lock's and the
    references'; transformers is the lock's; the numerical settings the
    references record (the GPU's name, TF32, the reduced-precision bfloat16
@@ -76,17 +90,28 @@ intra-op thread, and the tokenizer. In order:
 
 Verdicts. ``pass`` and ``fail`` judge a comparison that ran. A plain
 comparison against the references whose composed counterpart did not pass
-is ``inconclusive``, and so is a prediction or loss that differs between the
-entrances when an entrance's repeat of the same call differs from its first
-result. A comparison that did not run is ``not_run`` with a structured
+is ``inconclusive``, and so is a prediction or loss when either entrance's
+repeat of the same call differs from its first result (whether the first
+results agree or not). A comparison that did not run is ``not_run`` with a structured
 reason (``details.reason``): ``reference_invalid``, ``revision``,
 ``cache_integrity``, ``conditions``, ``attention_conditions``,
 ``execution_error`` (an entrance raised, out of memory included: the
 exception's type and a fixed description are recorded, never its message)
 or ``not_reached``. The verdict of the run is ``fail`` if a plain comparison
 fails, else ``inconclusive``, else ``not_run``, else ``pass``; the exit
-status is 0 only for ``pass`` and 1 otherwise. The result file holds no
-path, host, device index or time.
+status is 0 only for ``pass`` and 1 otherwise.
+
+The result file holds no path, host name, device index or time. Of the
+machine it holds the fields ``generate_references.environment`` records
+(the references record the same fields). Of the loading info it holds the
+tensor names and the count of the error messages, never their text; text
+read from the references enters only as a planned case or run name, else as
+a count.
+
+Conclusions depend on the references used: each is recorded with its
+SHA-256 and whether it is the repository's tracked file at the recorded
+commit, unmodified (``tracked_at_commit``); other references
+(``--references``) are recorded, not checked against trusted digests.
 """
 
 import os
@@ -100,6 +125,7 @@ import hashlib
 import importlib.metadata
 import json
 import re
+import stat
 import subprocess
 import sys
 import tomllib
@@ -178,27 +204,29 @@ ERROR_DESCRIPTIONS = {
     "out_of_memory": "the device ran out of memory",
     "exception": "an exception was raised; its message is not recorded",
 }
-PINNED_CHECKPOINT = (
-    "The cache check establishes only that each file is the blob it links to "
-    "under the snapshot of the revision: it does not bind the files to the "
-    "revision. The pinned checkpoint is established as the one tested only "
-    "when the composed entrance (today's port) reproduces every registered "
+REPRODUCTION = (
+    "true when the composed entrance (today's port) reproduces every "
     "reference comparison of this run (logits, tokenizer and, on the GPU, "
-    "generation), since those references were recorded from the publisher's "
-    "code on the pinned revision."
+    "generation). It is evidence that the checkpoint behaves as the one the "
+    "references were recorded from (the publisher's code on the pinned "
+    "revision), on these finitely many comparisons; it does not prove that "
+    "every file is the pinned revision's, and it holds only as far as the "
+    "references used are the intended ones (see tracked_at_commit)"
 )
 RELATION = (
     "bitwise (shape, dtype and SHA-256 equal), in the same process, between "
     "the plain and the composed entrance, with deterministic algorithms as "
     "the run has them (recorded in the details); each call is made twice in "
-    "each entrance, and a difference between the entrances is inconclusive, "
-    "not a failure, when an entrance's repeat differs from its first result"
+    "each entrance. pass: both entrances' repeats equal their first results "
+    "and the entrances agree; fail: both repeats are stable and the entrances "
+    "differ; inconclusive (never pass, never fail): either repeat is unstable"
 )
 CRITERIA = {
     "loading": (
         "AutoModel.from_pretrained (local files, no remote code) returns "
         "LLaDAModelLM with missing_keys, unexpected_keys, mismatched_keys and "
-        "error_msgs all present and empty, its tensor names are the "
+        "error_msgs all present and empty (the tensor names of the first three "
+        "and the count of error_msgs are recorded), its tensor names are the "
         "checkpoint's and its tensors are in the requested dtype"
     ),
     "logits": (
@@ -320,15 +348,45 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
-def read_reference(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
-    """A reference file, refused (with the errors) when an object repeats a
-    key, which a plain JSON reading would merge silently."""
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+
+
+def read_reference(
+    kind: str, path: Path
+) -> tuple[dict[str, Any] | None, list[str], bytes | None]:
+    """A reference file read once: its content, the errors (fixed
+    descriptions) and its bytes (``None`` when it cannot be read). It is
+    refused when an object repeats a key, which a plain JSON reading would
+    merge silently."""
     try:
-        return json.loads(path.read_text(), object_pairs_hook=_unique), []
+        data = path.read_bytes()
+    except OSError:
+        return None, [f"the {kind} reference cannot be read"], None
+    try:
+        return json.loads(data, object_pairs_hook=_unique), [], data
     except DuplicateKeyError as error:
-        return None, [f"{path.name}: duplicate keys {error.keys}"]
-    except (OSError, ValueError):
-        return None, [f"{path.name}: cannot be read as JSON"]
+        return (
+            None,
+            [f"the {kind} reference has duplicate keys ({len(error.keys)})"],
+            data,
+        )
+    except ValueError:
+        return None, [f"the {kind} reference cannot be read as JSON"], data
+
+
+def tracked_at_commit(path: Path, data: bytes) -> bool:
+    """Whether ``data``, read from ``path``, is the content of that file as
+    the repository tracks it at the commit checked out (``HEAD``)."""
+    try:
+        relative = path.resolve().relative_to(ROOT)
+    except ValueError:
+        return False
+    blob = _git("rev-parse", "--verify", "--quiet", f"HEAD:{relative.as_posix()}")
+    digest = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return blob.returncode == 0 and blob.stdout.strip() == digest
 
 
 def _require(errors: list[str], condition: bool, message: str) -> None:
@@ -336,10 +394,22 @@ def _require(errors: list[str], condition: bool, message: str) -> None:
         errors.append(message)
 
 
+def _names_differ(what: str, found: list[Any], planned: list[str]) -> str:
+    """A description of names ``found`` that are not ``planned`` in order,
+    naming only planned names (those missing) and counting the others."""
+    missing = [name for name in planned if name not in found]
+    unplanned = sum(1 for name in found if name not in planned)
+    return (
+        f"the {what} are not the recorded ones in their order: {len(found)} "
+        f"found, missing {missing}, {unplanned} not planned"
+    )
+
+
 def validate_references(references: dict[str, dict[str, Any]], mode: str) -> list[str]:
     """The ways the references differ from what the existing tests require:
     exactly the recorded cases and runs, in their order, each with its
-    fields; the chat of two prompts at least."""
+    fields; the chat of two prompts at least. The descriptions are fixed and
+    name a case or a run only when it is planned."""
     errors: list[str] = []
     logits = references[mode]
     cases = list(cases_of(mode))
@@ -362,9 +432,11 @@ def validate_references(references: dict[str, dict[str, Any]], mode: str) -> lis
         _require(
             errors,
             list(inputs) == cases,
-            f"the inputs' cases {list(inputs)} are not {cases}",
+            _names_differ("inputs' cases", list(inputs), cases),
         )
         for case, value in inputs.items():
+            if case not in cases:
+                continue
             _require(
                 errors,
                 isinstance(value, dict)
@@ -378,9 +450,11 @@ def validate_references(references: dict[str, dict[str, Any]], mode: str) -> lis
         _require(
             errors,
             list(summaries) == cases,
-            f"the logits' cases {list(summaries)} are not {cases}",
+            _names_differ("logits' cases", list(summaries), cases),
         )
         for case, value in summaries.items():
+            if case not in cases:
+                continue
             _require(
                 errors,
                 isinstance(value, dict)
@@ -408,7 +482,7 @@ def validate_references(references: dict[str, dict[str, Any]], mode: str) -> lis
             _require(
                 errors,
                 names == list(LLADA_RUNS),
-                f"the runs {names} are not {list(LLADA_RUNS)}",
+                _names_differ("generation runs", names, list(LLADA_RUNS)),
             )
             for run in runs:
                 _require(
@@ -564,14 +638,9 @@ def code_state() -> dict[str, Any]:
     """The commit and whether the tracked files and the untracked ones are
     unchanged from it."""
 
-    def git(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", *args], cwd=ROOT, capture_output=True, text=True, check=False
-        )
-
-    status = git("status", "--porcelain", "--untracked-files=all")
+    status = _git("status", "--porcelain", "--untracked-files=all")
     return {
-        "commit": git("rev-parse", "HEAD").stdout.strip() or None,
+        "commit": _git("rev-parse", "HEAD").stdout.strip() or None,
         "clean": status.returncode == 0 and not status.stdout.strip(),
     }
 
@@ -842,10 +911,18 @@ def _load_plain(
         ),
     )
     network = network.to(device).eval()
+    # The tensor names of the key lists (a mismatched key is a name with two
+    # shapes) and only the count of the error messages, whose text can hold
+    # paths or other diagnostics.
     loading: dict[str, Any] = {
-        kind: sorted(map(str, info[kind])) if kind in info else None
-        for kind in LOADING_INFO
+        kind: sorted(
+            str(key[0] if isinstance(key, tuple) else key) for key in info[kind]
+        )
+        if kind in info
+        else None
+        for kind in LOADING_INFO[:-1]
     }
+    loading["error_msgs"] = len(info["error_msgs"]) if "error_msgs" in info else None
     loading["class"] = type(network).__name__
     loading["names_equal_the_checkpoint"] = sorted(network.state_dict()) == names
     loading["dtypes"] = sorted(
@@ -857,7 +934,8 @@ def _load_plain(
     result["loading"] = loading
     passed = (
         type(network) is LLaDAModelLM
-        and all(loading[kind] == [] for kind in LOADING_INFO)
+        and all(loading[kind] == [] for kind in LOADING_INFO[:-1])
+        and loading["error_msgs"] == 0
         and loading["names_equal_the_checkpoint"]
         and loading["dtypes"] == [str(dtype).removeprefix("torch.")]
     )
@@ -967,7 +1045,9 @@ def _missing(record: dict[str, Any]) -> dict[str, Any]:
 
 def relations(records: dict[str, dict[str, Any]], mode: str) -> list[dict[str, Any]]:
     """The plain entrance's predictions and losses against the composed
-    entrance's, case by case: each completed case is judged on its own."""
+    entrance's, case by case: each completed case is judged on its own. A
+    case passes only when both entrances' repeats are stable and the
+    entrances agree; an unstable repeat makes it inconclusive."""
     items = []
     deterministic = torch.are_deterministic_algorithms_enabled()
     for kind, cases in (("prediction", cases_of(mode)), ("loss", LOSS_CASES)):
@@ -990,13 +1070,13 @@ def relations(records: dict[str, dict[str, Any]], mode: str) -> list[dict[str, A
                 # The loss's value is recorded for reading, not compared.
                 return {k: v for k, v in summary.items() if k != "value"}
 
-            if compared(plain["summary"]) == compared(composed["summary"]):
-                verdict = "pass"
-            elif plain["repeat_equal"] and composed["repeat_equal"]:
-                verdict = "fail"
-            else:
+            if not (plain["repeat_equal"] and composed["repeat_equal"]):
                 verdict = "inconclusive"
                 details["reason"] = "an entrance's repeat of the call differs"
+            elif compared(plain["summary"]) == compared(composed["summary"]):
+                verdict = "pass"
+            else:
+                verdict = "fail"
             items.append(_item(key, verdict, **details))
     return items
 
@@ -1065,6 +1145,7 @@ def run_gate(
             those of the mode. Given otherwise only by those tests.
     """
     mode = mode or mode_of(device)
+    known = checkpoints().get(name)
     conditions = tuple(
         conditions
         if conditions is not None
@@ -1075,33 +1156,34 @@ def run_gate(
         files["generation"] = f"{name}.generation.json"
     loaded: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
+    read: dict[str, dict[str, Any]] = {}
     for kind, file in files.items():
-        reference, problems = read_reference(references / file)
+        reference, problems, data = read_reference(kind, references / file)
         errors += problems
         if reference is not None:
             loaded[kind] = reference
+        read[kind] = {
+            "file": file,
+            "sha256": None if data is None else hashlib.sha256(data).hexdigest(),
+            "tracked_at_commit": data is not None
+            and tracked_at_commit(references / file, data),
+        }
     if not errors:
         errors = validate_references(loaded, mode)
     result: dict[str, Any] = {
         "schema": SCHEMA,
         "model": name,
-        "repository": loaded.get(mode, {}).get("repository"),
+        "repository": known.repository if known is not None else None,
         "revision": revision,
         "mode": mode,
         "device": torch.device(device).type,
         "dtype": str(dtype).removeprefix("torch."),
-        "references": {
-            kind: {
-                "file": file,
-                "sha256": hashlib.sha256((references / file).read_bytes()).hexdigest(),
-            }
-            for kind, file in files.items()
-        },
+        "references": read,
         "reference_errors": errors,
         "code": code_state(),
         "environment": None,
         "cache_integrity": None,
-        "pinned_checkpoint": {"established": False, "by": PINNED_CHECKPOINT},
+        "reproduction": {"references_reproduced": False, "meaning": REPRODUCTION},
         "conditions": {"differences": {}, "attention_in_call": {}},
         "loading": None,
         "execution_errors": {entrance: None for entrance in ENTRANCES},
@@ -1138,7 +1220,7 @@ def run_gate(
         for item in result["comparisons"]
         if item["entrance"] == "composed" and item["kind"] in REFERENCE_KINDS
     ]
-    result["pinned_checkpoint"]["established"] = bool(composed) and all(
+    result["reproduction"]["references_reproduced"] = bool(composed) and all(
         item["verdict"] == "pass" for item in composed
     )
     result["verdict"] = overall(
@@ -1248,18 +1330,46 @@ def partial_path(path: Path) -> Path:
 
 def write_json(path: Path, value: Any) -> None:
     """Write ``value`` as JSON to the partial file and rename it to
-    ``path``; the partial file is removed when the writing is interrupted or
-    fails. The innermost lists of numbers are kept on one line each."""
+    ``path``. The partial file is created exclusively and never through a
+    link (an existing entry, a link included, makes the writing fail and is
+    left as it is); the rename replaces a link at ``path``, not its target.
+    The partial file this created is removed when the writing is
+    interrupted or fails. The innermost lists of numbers are kept on one
+    line each."""
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(value, indent=1)
     text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
     temporary = partial_path(path)
+    created = False
     try:
-        temporary.write_text(text + "\n")
+        descriptor = os.open(
+            temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644
+        )
+        created = True
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(text + "\n")
         os.replace(temporary, path)
     except BaseException:
-        temporary.unlink(missing_ok=True)
+        if created:
+            temporary.unlink(missing_ok=True)
         raise
+
+
+def existing_entries(output: Path) -> list[Path]:
+    """The output and its partial file where an entry exists (a dangling
+    link included); refused unless each is a regular file."""
+    existing = [
+        path for path in (output, partial_path(output)) if os.path.lexists(path)
+    ]
+    for path in existing:
+        if path.is_symlink():
+            raise SystemExit(
+                "the output or its partial file is a symbolic link; the gate "
+                "neither follows nor removes it"
+            )
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise SystemExit("the output or its partial file is not a regular file")
+    return existing
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1288,7 +1398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "(select it with CUDA_VISIBLE_DEVICES)"
         )
     output: Path = args.output
-    existing = [path for path in (output, partial_path(output)) if path.exists()]
+    existing = existing_entries(output)
     if existing and not args.overwrite:
         raise SystemExit(
             "the output or its partial file exists; remove it or pass --overwrite"
@@ -1306,8 +1416,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         write_json(output, result)
     except KeyboardInterrupt:
-        partial_path(output).unlink(missing_ok=True)
-        print("interrupted: no result was written", file=sys.stderr, flush=True)
+        # The writing removed the partial file it created; an interruption
+        # just after the rename leaves the complete result.
+        state = "the result is complete" if os.path.lexists(output) else "no result"
+        print(f"interrupted: {state}", file=sys.stderr, flush=True)
         return INTERRUPTED
     counts: dict[str, int] = {}
     for item in result["comparisons"]:
