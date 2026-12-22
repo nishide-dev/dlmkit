@@ -119,11 +119,14 @@ _LAYOUT_FIELDS = (
     "position_ids",
     "self_condition",
     "target_time",
+    "clean_tokens",
+    "log_snr",
 )
 
 # The network arguments that predict fills itself; a network's `state_inputs`
 # may not map a state field to one of them, which would replace the checked
-# state, time, mask, positions, self-conditioning input or target time.
+# state, time, mask, positions, self-conditioning input, target time, clean
+# tokens or log-SNR.
 _RESERVED_NETWORK_ARGUMENTS = (
     "input_ids",
     "latents",
@@ -132,6 +135,8 @@ _RESERVED_NETWORK_ARGUMENTS = (
     "position_ids",
     "self_condition",
     "target_time",
+    "clean_tokens",
+    "log_snr",
 )
 
 
@@ -152,8 +157,8 @@ def _check_state_inputs(network: nn.Module) -> None:
 
 def _check_layout_capabilities(network: nn.Module, state: DiffusionState) -> None:
     """Refuse a state whose structure, position ids, self-conditioning input,
-    target time or time per position the network does not declare on its
-    class (read only when the state has one of them)."""
+    target time, clean tokens, log-SNR or time per position the network does
+    not declare on its class (read only when the state has one of them)."""
     wanted = [field for field in _LAYOUT_FIELDS if getattr(state, field) is not None]
     if classify_time("t", state.t, *layout_of(state.x))[0] == PER_POSITION:
         wanted.append("positionwise_time")
@@ -839,6 +844,15 @@ class DiffusionLanguageModel(OwnNamesOnSave):
           network (below), by its own kind. It is refused with
           ``time_input = "total_noise"``, for which no conversion of a target
           time is defined.
+        - ``state.clean_tokens``: passed as ``clean_tokens``
+          (``"clean_tokens"``), as it is.
+        - ``state.log_snr``: passed as ``log_snr`` (``"log_snr"``), in the
+          form in which a time reaches the network (below), by its own kind.
+          Neither field is cast: a float64 ``log_snr`` reaches the network
+          as float64, as a continuous ``x`` reaches it in its own dtype.
+          Both are refused with ``time_input = "total_noise"``: their
+          meaning depends on whether a position's time is 0 or positive,
+          which the total noise rounded to float32 need not keep.
         - A time per position (``state.t`` ``[B, L]``): passed as
           ``timestep`` (or its total noise, of the same shape).
 
@@ -872,7 +886,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         ``target_time`` (for a network that declares ``"target_time"``)
         reaches the network as ``target_time[:, p:]`` when it is per
         position and as it is otherwise; without one the keyword is not
-        passed. The parameterization's state does not carry it either.
+        passed. The parameterization's state does not carry it either. The
+        same holds for ``log_snr`` (``"log_snr"``), and ``clean_tokens``
+        (``"clean_tokens"``) reaches the network as ``clean_tokens[:, p:]``.
 
         Checked on every cached call: that the network declares
         ``"prefix_cache"`` and the parameterization ``"positionwise"`` (read
@@ -940,6 +956,14 @@ class DiffusionLanguageModel(OwnNamesOnSave):
           prefix) may be written with ``target_time=None`` and read with any
           values there; nothing requires a committed position to have time
           0, and one of positive time keeps the rule above.
+        - The same holds for ``state.log_snr``, at the cached positions whose
+          time is positive, by the value that stands at the position (a
+          single value, or one per row, spread to it), in dtype and value,
+          whatever the form it is given in. And for ``state.clean_tokens``,
+          but at the cached positions whose time is 0: a declaring network
+          depends on nothing of the field at the positions of positive
+          time, so only those positions may be written with
+          ``clean_tokens=None`` and read with any ids there.
         - A cache is bound to the batch (the rows) it was first written
           with; use a new cache for another batch.
         - While the cache lives, do not change the weights, buffers,
@@ -963,12 +987,12 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             IncompatibleComponentsError: If the parameterization returned a
                 prediction without a field it declares, the state has a
                 structure, position ids, a self-conditioning input, a target
-                time or a time per position that the network does not
-                declare (an objective or sampler that builds such states
-                declares ``requires_network``, and is refused when the model
-                is assembled or sampling starts), or a target time with
-                ``time_input = "total_noise"``; with a cache, as listed
-                above.
+                time, clean tokens, a log-SNR or a time per position that the
+                network does not declare (an objective or sampler that builds
+                such states declares ``requires_network``, and is refused
+                when the model is assembled or sampling starts), or a target
+                time, clean tokens or a log-SNR with ``time_input =
+                "total_noise"``; with a cache, as listed above.
             ValueError: With a cache, as listed above; and ``commit_until``
                 without a cache.
             TypeError: If ``cache`` is not a ``DynamicCache``.
@@ -994,6 +1018,20 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 "no conversion of a target time to the total noise is defined; "
                 'use time_input = "t" or a state without target_time'
             )
+        carried = [
+            name
+            for name in ("clean_tokens", "log_snr")
+            if getattr(state, name) is not None
+        ]
+        if carried and self.config.time_input == "total_noise":
+            raise IncompatibleComponentsError(
+                f"the state has {' and '.join(carried)}, whose meaning depends on "
+                "whether a position's time is 0 or positive, but the model gives "
+                "its network the total noise rounded to float32 as the time input "
+                '(time_input = "total_noise"), which need not keep a small '
+                'positive time apart from 0; use time_input = "t" or a state '
+                "without them"
+            )
         if cache is None and commit_until is not None:
             raise ValueError("commit_until needs a cache")
         if cache is not None:
@@ -1001,13 +1039,13 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         # A 0-dimensional or [1] time and one per position reach the network
         # as given (the call they always had); a single time of higher rank
         # as [1]; one per row with singleton dimensions ([B, 1]) as [B]. The
-        # target time in the same way, by its own kind.
+        # target time and the log-SNR in the same way, each by its own kind.
         kind, time = _network_time("t", state.t, state)
-        target = (
-            None
-            if state.target_time is None
-            else _network_time("target_time", state.target_time, state)
-        )
+        times = {
+            name: _network_time(name, value, state)
+            for name in ("target_time", "log_snr")
+            if (value := getattr(state, name)) is not None
+        }
         if self.config.time_input == "total_noise":
             value, rounded = _total_noise(self.process, time)
             bad = ~(torch.isfinite(value) & torch.isfinite(rounded))
@@ -1019,7 +1057,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 )
             time = rounded
         if cache is not None:
-            return self._predict_cached(state, time, kind, target, cache, commit_until)
+            return self._predict_cached(state, time, kind, times, cache, commit_until)
         inputs: dict[str, Any] = {
             "timestep": time,
             "attention_mask": state.attention_mask,
@@ -1034,8 +1072,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
             )
         if state.self_condition is not None:
             inputs["self_condition"] = state.self_condition
-        if target is not None:
-            inputs["target_time"] = target[1]
+        for name, (_, value) in times.items():
+            inputs[name] = value
+        if state.clean_tokens is not None:
+            inputs["clean_tokens"] = state.clean_tokens
         if getattr(network, "reads_tokens", True):
             inputs["input_ids"] = state.x
         else:
@@ -1057,14 +1097,15 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         state: DiffusionState,
         time: Tensor,
         kind: str,
-        target: tuple[str, Tensor] | None,
+        times: dict[str, tuple[str, Tensor]],
         cache: DynamicCache,
         commit_until: int | None,
     ) -> Prediction:
         """The cached call of :meth:`predict`, after the checks of the state
         and the components; ``time`` is the network's time input for the
-        whole state, of the kind ``kind``, and ``target`` the kind and the
-        network's form of the target time (``None`` without one)."""
+        whole state, of the kind ``kind``, and ``times`` the kind and the
+        network's form of the target time and the log-SNR, by name (only
+        those the state has)."""
         batch, length = state.x.shape[0], state.x.shape[1]
         start = check_cache(
             cache,
@@ -1101,11 +1142,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         }
         if state.self_condition is not None:
             inputs["self_condition"] = state.self_condition[:, start:]
-        if target is not None:
-            target_kind, target_time = target
-            inputs["target_time"] = (
-                target_time[:, start:] if target_kind == PER_POSITION else target_time
-            )
+        for name, (value_kind, value) in times.items():
+            inputs[name] = value[:, start:] if value_kind == PER_POSITION else value
+        if state.clean_tokens is not None:
+            inputs["clean_tokens"] = state.clean_tokens[:, start:]
         x = state.x[:, start:]
         inputs["input_ids" if getattr(network, "reads_tokens", True) else "latents"] = x
         part = DiffusionState(
