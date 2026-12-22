@@ -1,7 +1,7 @@
 {
  "cases": {
   "llada_evaluation": {
-   "procedure_sha256": "57e76aa313dfccea61c4124f434cfa298ad098c1b92ec5e156e6ab578506bfce",
+   "procedure_sha256": "6a8a476f3a336ed736825c93e9f553f40a49d817322f52e599d24d251551b357",
    "tensors": [],
    "values": {
     "evaluate": {
@@ -261,7 +261,7 @@
    }
   },
   "llada_lightning": {
-   "procedure_sha256": "058b2f0acddbf89d5178818fb45f4e0556e2f91a16fad0d3d985f6920c655edd",
+   "procedure_sha256": "8ac259d14b82f7b0911490d059b4f25433086c5ad5a8c1626063639b5954f45f",
    "tensors": [
     "losses",
     "weights/network.lm_head.weight",
@@ -291,7 +291,7 @@
    }
   },
   "llada_lightning_muon": {
-   "procedure_sha256": "feafe62626a7e873817f5d8bd6ab896d9f05f08c35489e32db871e83c167f7fc",
+   "procedure_sha256": "619e67d35aca2393989a770ecde747b25b52d082eddd7af96c0daba3d7a85aa8",
    "tensors": [
     "losses",
     "weights/network.lm_head.weight",
@@ -321,7 +321,7 @@
    }
   },
   "llada_muon": {
-   "procedure_sha256": "c6b53f1b56e4d9192574775bcb8f18a34a9dae071700468f16e0a464b788d49d",
+   "procedure_sha256": "3449bcab7079c8c920792840e413f983242b173fc1ef88451461487941fb64b6",
    "tensors": [
     "losses",
     "weights/network.lm_head.weight",
@@ -383,7 +383,7 @@
    }
   },
   "llada_sampler_more": {
-   "procedure_sha256": "a5ccf20cfd0663b74e35bf0252db12db632fbe5205bce32f62b3291b2aa8c7d8",
+   "procedure_sha256": "4380e12489def9e0825930d3bc24796e90caac570dc9cb989967e51e70ce576f",
    "tensors": [
     "cfg/generator_state",
     "cfg/num_masked",
@@ -398,7 +398,7 @@
    }
   },
   "llada_trainer": {
-   "procedure_sha256": "ccfda43a03146a4e08d3277f0dedc9a5abe43528d0d8eae2e511bbdebf541a79",
+   "procedure_sha256": "711e5f9c3b68e211bce729242116c289b6d7c507ec25d09ff58863dedcc59c24",
    "tensors": [
     "losses",
     "weights/network.lm_head.weight",
@@ -428,7 +428,7 @@
    }
   },
   "llada_trainer_accumulation": {
-   "procedure_sha256": "7939b9ed193acf88b1d0158acafb924d6171b931b4c8df1c4c44f47b8df5013d",
+   "procedure_sha256": "6ac65f2f514aea0d40c50b6d29613d13c0c2f0a8ca4977879d4cfaefd4a9f9c2",
    "tensors": [
     "losses",
     "weights/network.lm_head.weight",
@@ -458,7 +458,7 @@
    }
   },
   "trainer_accumulation": {
-   "procedure_sha256": "9cdc18705b40c98e9058bb52785e2861ec8a0840e6dd4f126b3101f0a3eb9223",
+   "procedure_sha256": "140dd4c33da1ffc0d4f4906b8d26edc66f48db877f9c810feca75702e9917f68",
    "tensors": [
     "losses",
     "weights/network.backbone.blocks.0.attn_out.bias",

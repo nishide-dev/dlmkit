@@ -48,11 +48,14 @@ Strict baseline comparisons
 records made at a pinned commit, and skips a case when the environment
 differs from the recorded one. Where the comparisons are required, the
 environment variable ``DLMKIT_BASELINE_STRICT=1`` makes the controlling
-process fail the run when the comparison of a required case (every case of
-the pinned commit's record files that is not retired, as
-``tests/plain/baseline/baseline.json`` says) was skipped or did not pass:
-deselected, not collected or failed. Like the extras' variable, it is
-removed from the environment once read.
+process fail the run unless every required baseline test ran and passed
+(none skipped, deselected, not collected or failed): the checks of the
+records' integrity (the parts against the manifest, the retirements, the
+set of cases, each part's provenance and environment, each case's procedure
+hash) and the comparison of each required case. The parts and cases come
+from the manifest ``tests/plain/baseline/baseline.json`` alone (every listed
+case that is not retired), never from the record files it protects. Like
+the extras' variable, it is removed from the environment once read.
 
 Temporary directories
 ---------------------
@@ -132,20 +135,34 @@ def _start_guard(config: pytest.Config) -> None:
 
 
 BASELINE_VARIABLE = "DLMKIT_BASELINE_STRICT"
-"""Set to ``1`` to require every baseline comparison to run and pass."""
+"""Set to ``1`` to require every baseline test to run and pass."""
 BASELINE_DIRECTORY = Path(__file__).resolve().parent / "tests" / "plain" / "baseline"
-BASELINE_TEST = (
-    "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline"
-)
+BASELINE_TESTS = "tests/plain/test_baseline.py::"
 
 
-def required_baseline_cases(directory: Path) -> set[str]:
-    """The cases of the pinned commit's record files that are not retired."""
-    settings = json.loads((directory / "baseline.json").read_text())
-    cases: set[str] = set()
-    for path in directory.glob(f"{settings['commit'][:12]}-*.json"):
-        cases.update(json.loads(path.read_text())["cases"])
-    return cases - set(settings["retired_cases"])
+def required_baseline_tests(directory: Path) -> set[str]:
+    """The node ids of the baseline tests that a strict run requires, from
+    the manifest: the integrity checks, per listed part and per required
+    case, and the comparison of each required case."""
+    manifest = json.loads((directory / "baseline.json").read_text())
+    parts = [part["name"] for part in manifest["parts"]]
+    retired = {entry.get("case") for entry in manifest["retired"]}
+    cases = [
+        case
+        for part in manifest["parts"]
+        for case in part["cases"]
+        if case not in retired
+    ]
+    names = [
+        "test_the_record_parts_match_the_manifest",
+        "test_retirements_are_justified",
+        "test_every_case_is_recorded_once_and_compared_unless_retired",
+    ]
+    names += [f"test_a_record_file_names_its_commit_and_tensors[{p}]" for p in parts]
+    names += [f"test_a_record_file_holds_the_environment[{p}]" for p in parts]
+    names += [f"test_the_procedure_of_a_case_is_the_recorded_one[{c}]" for c in cases]
+    names += [f"test_the_current_classes_match_the_baseline[{c}]" for c in cases]
+    return {BASELINE_TESTS + name for name in names}
 
 
 class _BaselineGuard:
@@ -156,16 +173,9 @@ class _BaselineGuard:
         self.passed: set[str] = set()
         self.skipped: list[str] = []
 
-    @staticmethod
-    def case(nodeid: str) -> str | None:
-        prefix = BASELINE_TEST + "["
-        if nodeid.startswith(prefix) and nodeid.endswith("]"):
-            return nodeid[len(prefix) : -1]
-        return None
-
     def problems(self) -> list[str]:
         missing = sorted(self.required - self.passed)
-        return [*self.skipped, *(f"{case} did not pass" for case in missing)]
+        return [*self.skipped, *(f"{test} did not pass" for test in missing)]
 
 
 _baseline: list[_BaselineGuard] = []  # one guard in a strict run, else none
@@ -176,7 +186,7 @@ def _start_baseline_guard() -> None:
     if value not in ("", "0", "1"):
         raise pytest.UsageError(f"{BASELINE_VARIABLE} must be 0 or 1, got {value!r}")
     if value == "1":
-        _baseline.append(_BaselineGuard(required_baseline_cases(BASELINE_DIRECTORY)))
+        _baseline.append(_BaselineGuard(required_baseline_tests(BASELINE_DIRECTORY)))
 
 
 def pytest_collectreport(report: pytest.CollectReport) -> None:
@@ -186,12 +196,11 @@ def pytest_collectreport(report: pytest.CollectReport) -> None:
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    case = _BaselineGuard.case(report.nodeid) if _baseline else None
-    if case is not None:
+    if _baseline and report.nodeid in _baseline[0].required:
         if report.skipped:
-            _baseline[0].skipped.append(f"{case} was skipped")
+            _baseline[0].skipped.append(f"{report.nodeid} was skipped")
         elif report.when == "call" and report.passed:
-            _baseline[0].passed.add(case)
+            _baseline[0].passed.add(report.nodeid)
     name = _guard[0].directory(report.nodeid) if _guard else None
     if name is None:
         return
@@ -217,8 +226,8 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     for problem in baseline:
         if reporter is not None:
             reporter.write_line(
-                f"error: the baseline comparison of {problem}, but "
-                f"{BASELINE_VARIABLE}=1 requires it to run and pass",
+                f"error: the baseline test {problem}, but {BASELINE_VARIABLE}=1 "
+                "requires it to run and pass",
                 red=True,
             )
     if problems or baseline:

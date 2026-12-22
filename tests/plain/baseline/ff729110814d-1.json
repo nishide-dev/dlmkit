@@ -1,7 +1,7 @@
 {
  "cases": {
   "collator": {
-   "procedure_sha256": "ae5e915f06853934a391041b5521dd7e2e81ed53622bee5526f84e99a606a04f",
+   "procedure_sha256": "e984a3acadbdd70faf58d3bb8e99528e05031c894cf5f144a270e9ade81cb955",
    "tensors": [
     "all/attention_mask",
     "all/input_ids",
@@ -16,7 +16,7 @@
    "values": {}
   },
   "evaluation": {
-   "procedure_sha256": "ed22131de03974cd6a43d72579408e53df5eea7e936085e77032cb6d714c1f83",
+   "procedure_sha256": "2c8719c56206c4a3af0b063c48820bb24d598313e5bd2cd28222cfd59fa1e7c7",
    "tensors": [],
    "values": {
     "evaluate": {
@@ -1079,7 +1079,7 @@
    }
   },
   "lightning": {
-   "procedure_sha256": "bfe641e71acb4bc7f560742940476bdf746d5c0a1c98e8d492419083ba26d174",
+   "procedure_sha256": "13872bb7b83e1a0918341a9d729e74c2c62bd78d2e7fc57e65f99e09234572a2",
    "tensors": [
     "ema/network.backbone.blocks.0.attn_out.bias",
     "ema/network.backbone.blocks.0.attn_out.weight",
@@ -1575,7 +1575,7 @@
    }
   },
   "lightning_muon": {
-   "procedure_sha256": "8156b992c37ce789ca9dadfe7faed07a7809499565878b676604bb98dd502ffe",
+   "procedure_sha256": "6bfe4796827adbe159d504a158a9627c4c976b08575e05233ce3c510aa67e3ab",
    "tensors": [
     "ema/network.backbone.blocks.0.attn_out.bias",
     "ema/network.backbone.blocks.0.attn_out.weight",
@@ -2071,7 +2071,7 @@
    }
   },
   "llada": {
-   "procedure_sha256": "ee0e61829ff9b9dc0d1df06e1b5367b145c9783fc05682d58bb0365695789bda",
+   "procedure_sha256": "9f854a266d1d999b5cd2574ffe75945e9fa846f8ca31498d97e5384674a5a93c",
    "tensors": [
     "cached/0/log_probs",
     "cached/0/logits",
@@ -2142,7 +2142,7 @@
    }
   },
   "llada_sampler": {
-   "procedure_sha256": "725def7e3069aac229a871d2d8aa25452cae893032dcc934c4b7f11b26c035fd",
+   "procedure_sha256": "b57e531414d04085fe3811a10ff07f8eb0277e3094627930dab8bc8bcc85d542",
    "tensors": [
     "argmax/generator_state",
     "argmax/num_masked",
@@ -2157,7 +2157,7 @@
    }
   },
   "muon": {
-   "procedure_sha256": "bc9e12b2d252d4a988e6dfabd97ff5a397858f142af334f6cd780c6fe1c402ee",
+   "procedure_sha256": "cafa0981b5af2f1133597f6887102b96d507f7e0887471bdc39b71fb11cb15dc",
    "tensors": [
     "losses",
     "weights/network.backbone.blocks.0.attn_out.bias",
@@ -2235,7 +2235,7 @@
    }
   },
   "trainer": {
-   "procedure_sha256": "df5eb1712e4c041b6043407a0fe8ff5698ec47146b225d9def7840c8c36138eb",
+   "procedure_sha256": "f5e388e0031c4ecf3f523b52656a4c79df7e27add8664ab533054807724d1d32",
    "tensors": [
     "ema/network.backbone.blocks.0.attn_out.bias",
     "ema/network.backbone.blocks.0.attn_out.weight",
@@ -2731,7 +2731,7 @@
    }
   },
   "transformer_mdlm": {
-   "procedure_sha256": "ac6ec6da1f0ecfe21fb80821200cce04ed4c51dca1e11f3e9fbf3db1b9ca1bae",
+   "procedure_sha256": "0feedf0450fea840799ac3f7a874e82635cecbfe4c7fb316e50c417297f6f1c8",
    "tensors": [
     "predict/log_probs",
     "train/grad/network.backbone.blocks.0.attn_out.bias",
@@ -2772,7 +2772,7 @@
    }
   },
   "transformer_mdlm_sampler": {
-   "procedure_sha256": "e2892048fcb73882cb846c5427af8b8ce41b7d20a86847ede4d23a5dddc20982",
+   "procedure_sha256": "5812837b0197effec1c0fc09df34ca960866b4722f424bd24b3ce35a13bec296",
    "tensors": [
     "prompted/generator_state",
     "prompted/tokens",

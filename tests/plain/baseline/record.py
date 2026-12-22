@@ -32,20 +32,24 @@ record file that exists or a case that another record file of the commit in
 ``--out`` holds: record files are never rewritten.
 
 The whole-file hashes are provenance only. What guards a recorded case is
-its procedure hash: the source of the case's function and of every function,
-class and constant of this module and of ``cases.py`` that it reaches.
+its procedure hash (:func:`procedure_parts` says exactly what it covers): the
+syntax trees, without docstrings, of the case's function and of every
+function and class of this module and of ``cases.py`` that it reaches, and
+the constants they read.
 ``tests/plain/test_baseline.py`` fails when a recorded case's procedure
 differs from the current one, so a case cannot change without a new
 recording, while a change elsewhere in these files leaves it valid.
 
 To add a case, write its function here (builders in ``cases.py``), list it
-in :data:`CASES`, and record it alone into a new record file with the next
-part number; the earlier record files stay as they are. To re-record a case
-whose procedure must change, give the new procedure a new case name, record
-it into a new part, remove the old name from :data:`CASES` and list it in
-``RETIRED_CASES`` of ``tests/plain/test_baseline.py`` (its entry stays in its
-record file). A record file that is not yet merged may be recorded again as
-a whole.
+in :data:`CASES`, record it alone into a new record file with the next part
+number, and list the part (its name, the SHA-256 of its two files and its
+cases) in the manifest ``baseline.json`` (``manifest.py`` describes it); the
+earlier record files stay as they are. To re-record a case whose procedure
+must change, give the new procedure a new case name, record it into a new
+part, remove the old name from :data:`CASES` and add a retirement to the
+manifest with the reason and the new name as the replacement (its entry
+stays in its record file). A record file that is not yet merged may be
+recorded again as a whole.
 
 ``tests/plain/test_baseline.py`` runs the same functions (:data:`CASES`) on
 the branch, in the same environment, and compares. This module imports only
@@ -67,6 +71,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -755,14 +760,45 @@ def _constant(value: Any) -> str:
     raise TypeError(f"the constant {value!r} cannot enter a procedure hash")
 
 
+def normalised(source: str) -> str:
+    """The syntax tree of ``source`` as text (``ast.dump``, without line
+    numbers), with the docstrings of the module, functions and classes
+    taken out: comments, docstrings and formatting do not change it."""
+    tree = ast.parse(textwrap.dedent(source))
+    for node in ast.walk(tree):
+        if not isinstance(
+            node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+        ):
+            continue
+        body = node.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            node.body = body[1:] or [ast.Pass()]
+    return ast.dump(tree)
+
+
 def procedure_parts(name: str) -> dict[str, str]:
     """The parts of a case's procedure, by ``<module>.<name>`` (``record`` or
-    ``cases``): the source of the case's function,
-    of :data:`COMMON_PROCEDURE`, and of every function and class of this
-    module and of ``cases.py`` that they reach by name (bare names of the
-    same module that are not local to the function, ``cases.<name>`` from
-    this one), with the values of the module-level constants they read,
-    labelled by module and name. Library code is not part of it."""
+    ``cases``).
+
+    Covered: the case's function, :data:`COMMON_PROCEDURE`, and every
+    function and class of this module and of ``cases.py`` that they reach by
+    name, found statically (bare names of the same module that are not local
+    to the function, and ``cases.<name>`` from this one), each as its
+    :func:`normalised` syntax tree (decorators and default values included);
+    and the values of the module-level constants they read.
+
+    Not covered: code of other modules, among them the helpers these
+    modules import (``tests/support/task_registry.py``), DLMKit and the
+    libraries (a change there that moves an output is what the comparison
+    itself detects), and the comparison code of ``tests/plain/
+    test_baseline.py``; names reached only dynamically (``getattr``, a
+    string); and a module-level name that a function shadows with a local
+    one is not followed."""
     this = sys.modules[__name__]
     own = {this: _top_level_names(this), cases: _top_level_names(cases)}
     # A case is named after its function (checked here).
@@ -780,7 +816,7 @@ def procedure_parts(name: str) -> dict[str, str]:
             parts[key] = _constant(value)
             continue
         source = inspect.getsource(value)
-        parts[key] = source
+        parts[key] = normalised(source)
         tree = ast.parse(source)
         local = {arg.arg for arg in ast.walk(tree) if isinstance(arg, ast.arg)}
         local |= {
