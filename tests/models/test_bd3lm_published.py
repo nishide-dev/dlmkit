@@ -305,7 +305,13 @@ def test_the_other_formats_keep_the_defaults() -> None:
     for fmt in published.published_formats():
         if fmt.name == "bd3lm":
             continue
-        assert fmt.ignored_keys == () and fmt.checkpoint_tensors == ()
+        # FLUNG 8B ignores its velocity head, and reads or checks nothing.
+        ignored = (
+            ("flow_velocity_head.weight", "flow_velocity_head.bias")
+            if fmt.name == "flung"
+            else ()
+        )
+        assert fmt.ignored_keys == ignored and fmt.checkpoint_tensors == ()
         assert fmt.check_checkpoint is None and fmt.method_options is None
 
 
