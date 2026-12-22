@@ -974,3 +974,62 @@ def test_the_example_without_a_model_type_has_the_conversions_widths() -> None:
 def test_the_first_alternatives_default_applies_when_neither_is_supplied() -> None:
     config = LLaDAConfig(d_model=32, n_heads=4)
     assert _sizes(config) == (126464, 12288)
+
+
+# --- the special token ids, as the conversion treats them ---------------------
+
+# JSON values: the conversion passes ``pad_token_id`` and ``eos_token_id``
+# through unchanged (transformers allows a list), and checks ``mask_token_id``.
+TOKEN_ID_VALUES: list[Any] = [
+    None,
+    0,
+    5,
+    63,
+    64,
+    126081,
+    -1,
+    [1, 2],
+    [],
+    [1, "x"],
+    True,
+    False,
+    1.0,
+    2.5,
+    "x",
+    {"a": 1},
+]
+
+
+def _token_outcome(
+    build: Callable[[dict[str, Any]], Any], fields: dict[str, Any], key: str
+) -> tuple[Any, ...]:
+    try:
+        value = getattr(build(fields), key)
+    except (TypeError, ValueError, KeyError) as error:
+        return ("refused", type(error))
+    return ("accepted", type(value), value)
+
+
+@pytest.mark.parametrize("serialised", [True, False], ids=["model_type", "code"])
+@pytest.mark.parametrize("value", TOKEN_ID_VALUES, ids=repr)
+@pytest.mark.parametrize("key", ["pad_token_id", "eos_token_id", "mask_token_id"])
+def test_a_special_token_id_is_treated_as_the_conversion_treats_it(
+    key: str, value: Any, serialised: bool
+) -> None:
+    fields = {**_tiny_llada_published(), key: value}
+    if not serialised:
+        del fields["model_type"]
+    expected = _token_outcome(llada_config_from_published, fields, key)
+    assert _token_outcome(LLaDAConfig.from_dict, fields, key) == expected
+    assert _token_outcome(lambda f: LLaDAConfig(**f), fields, key) == expected
+
+
+@pytest.mark.parametrize("value", [[1, 2], None, 7])
+@pytest.mark.parametrize("key", ["pad_token_id", "eos_token_id"])
+def test_a_passed_through_token_id_is_saved_and_read_back(
+    tmp_path: Path, key: str, value: Any
+) -> None:
+    config = LLaDAConfig.from_dict({**_tiny_llada_published(), key: value})
+    config.save_pretrained(tmp_path)
+    assert getattr(LLaDAConfig.from_pretrained(tmp_path), key) == value
+    LLaDAModelLM(config)
