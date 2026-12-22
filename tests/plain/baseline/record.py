@@ -5,43 +5,72 @@ The baseline lets the tests of a later commit compare the current classes
 with what the pinned commit computed, bit for bit, so that a change to code
 that the old and new paths share cannot move both together unnoticed.
 
-Run it in a checkout of the pinned commit, with that checkout's environment,
-giving it this file and ``cases.py`` from the branch (so that the procedure
-is the branch's, and the library is the pinned commit's)::
+Recording
+---------
+
+Run this file in a checkout of the pinned commit, with that checkout's
+environment, giving it this file and ``cases.py`` from the branch (so that
+the procedure is the branch's and the library is the pinned commit's)::
 
     cd <a checkout of the pinned commit>
     uv sync --locked --all-extras
     CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \\
         PYTHONPATH=<the branch's checkout> \\
         uv run --locked --all-extras python \\
-        <the branch's checkout>/tests/plain/baseline/record.py --out <directory>
+        <the branch's checkout>/tests/plain/baseline/record.py \\
+        --out <the branch's checkout>/tests/plain/baseline --part <N> \\
+        --cases <name> [<name> ...]
 
-It writes ``<commit[:12]>.safetensors`` (the tensors, under
-``<case>/<name>``) and ``<commit[:12]>.json`` into the directory: the commit
-of the imported ``dlmkit`` (whose checkout must have no uncommitted
-changes), the SHA-256 of this file, of ``cases.py`` and of the tensors file,
-the date, the environment (:func:`environment`) and, per case, the names of
-its tensors and its other values. It computes with one intra-op thread.
+It writes the record file ``<commit[:12]>-<N>.safetensors`` (the tensors,
+under ``<case>/<name>``) and ``<commit[:12]>-<N>.json``: the commit of the
+imported ``dlmkit`` (whose checkout must have no uncommitted changes), the
+SHA-256 of this file, of ``cases.py`` and of the tensors file, the date,
+the environment (:func:`environment`) and, per case, the SHA-256 of its
+procedure (:func:`procedure_sha256`), the names of its tensors and its
+other values. It computes with one intra-op thread. It refuses to write a
+record file that exists or a case that another record file of the commit in
+``--out`` holds: record files are never rewritten.
 
-``tests/plain/test_baseline.py`` runs the same functions (:data:`CASES`)
-on the branch, in the same environment, and compares. This module imports
-only public names that existed at the pinned commit; the optional libraries
-(Lightning, accelerate) are imported by the cases that use them.
+The whole-file hashes are provenance only. What guards a recorded case is
+its procedure hash: the source of the case's function and of every function,
+class and constant of this module and of ``cases.py`` that it reaches.
+``tests/plain/test_baseline.py`` fails when a recorded case's procedure
+differs from the current one, so a case cannot change without a new
+recording, while a change elsewhere in these files leaves it valid.
+
+To add a case, write its function here (builders in ``cases.py``), list it
+in :data:`CASES`, and record it alone into a new record file with the next
+part number; the earlier record files stay as they are. To re-record a case
+whose procedure must change, give the new procedure a new case name, record
+it into a new part, remove the old name from :data:`CASES` and list it in
+``RETIRED_CASES`` of ``tests/plain/test_baseline.py`` (its entry stays in its
+record file). A record file that is not yet merged may be recorded again as
+a whole.
+
+``tests/plain/test_baseline.py`` runs the same functions (:data:`CASES`) on
+the branch, in the same environment, and compares. This module imports only
+public names that existed at the pinned commit (and the test helper that
+restores the task registry); the optional libraries (Lightning, accelerate)
+are imported by the cases that use them.
 """
 
 import argparse
+import ast
 import contextlib
 import datetime
 import hashlib
 import importlib.metadata
+import inspect
 import json
 import platform
+import re
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Literal
 
 import torch
@@ -61,10 +90,10 @@ from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.training import Muon, muon_param_groups
 from tests.plain.baseline import cases
+from tests.support.task_registry import restored_task_registry
 
 HERE = Path(__file__).resolve().parent
 LIBRARIES = (
-    "torch",
     "transformers",
     "lightning",
     "accelerate",
@@ -72,7 +101,8 @@ LIBRARIES = (
     "safetensors",
     "datasets",
 )
-"""The libraries whose versions are part of the environment."""
+"""The libraries whose installed versions are part of the environment (torch
+is recorded with its build)."""
 TRAINING_STEPS = 3
 UNRECORDED = ("seconds",)
 """Entries of an evaluation record's ``conditions["training"]`` that are not
@@ -102,10 +132,36 @@ class Outputs:
                 self.values[name] = value
 
 
+def _build_settings() -> dict[str, str | None]:
+    """The BLAS, LAPACK and parallel libraries torch was built with and runs
+    on, from ``torch.__config__``, without the hardware's thread count or the
+    environment variables that it also reports."""
+    shown = torch.__config__.show()
+    parallel = torch.__config__.parallel_info()
+
+    def setting(name: str) -> str | None:
+        found = re.search(rf"\b{name}=([^,\s]+)", shown)
+        return found.group(1) if found else None
+
+    def line(pattern: str) -> str | None:
+        found = re.search(rf"^((?:{pattern}).*)$", parallel, flags=re.MULTILINE)
+        return found.group(1).strip() if found else None
+
+    return {
+        "blas": setting("BLAS_INFO"),
+        "lapack": setting("LAPACK_INFO"),
+        "parallel_backend": line("ATen parallel backend"),
+        "openmp": line("OpenMP"),
+        "mkl": line("Intel\\(R\\) oneAPI Math Kernel Library|Intel\\(R\\) Math"),
+        "mkldnn": line("Intel\\(R\\) MKL-DNN|oneDNN"),
+    }
+
+
 def environment() -> dict[str, Any]:
-    """The conditions on which bitwise agreement depends: the library
-    versions, the thread count, the CPU's vector capability and torch's
-    numerical settings."""
+    """The conditions on which bitwise agreement depends: Python, torch's
+    full version (with its build tag) and build commit, the library versions,
+    the intra-op and inter-op thread counts, the BLAS and parallel libraries,
+    the CPU's vector capability and torch's numerical settings."""
     versions: dict[str, str | None] = {}
     for name in LIBRARIES:
         try:
@@ -114,8 +170,12 @@ def environment() -> dict[str, Any]:
             versions[name] = None
     return {
         "python": platform.python_version(),
+        "torch": torch.__version__,
+        "torch_commit": torch.version.git_version,
         **versions,
         "num_threads": torch.get_num_threads(),
+        "num_interop_threads": torch.get_num_interop_threads(),
+        **_build_settings(),
         "cpu_capability": torch.backends.cpu.get_cpu_capability(),
         "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
         "default_dtype": str(torch.get_default_dtype()),
@@ -237,18 +297,33 @@ def llada(work: Path) -> Outputs:
     return outputs
 
 
-def llada_sampler(work: Path) -> Outputs:
-    """``LLaDASampler`` on a prompt, by the routine's argmax and at a
-    temperature with random remasking."""
+def _llada_samples(samplers: dict[str, Any], seed: int, seq_len: int) -> Outputs:
     outputs = Outputs()
     model = cases.llada(seed=1)
     prompt = cases.tokens(2, 2, seed=33)
-    for index, (name, sampler) in enumerate(cases.llada_samplers().items()):
-        generator = seeded(34 + index)
+    for index, (name, sampler) in enumerate(samplers.items()):
+        generator = seeded(seed + index)
         sample = sampler.sample(
-            model, prompt_ids=prompt, seq_len=10, generator=generator
+            model, prompt_ids=prompt, seq_len=seq_len, generator=generator
         )
         add_sample(outputs, name, sample, generator)
+    return outputs
+
+
+def llada_sampler(work: Path) -> Outputs:
+    """``LLaDASampler`` on a prompt, by the routine's argmax and at a
+    temperature with random remasking."""
+    return _llada_samples(cases.llada_samplers(), seed=34, seq_len=10)
+
+
+def llada_sampler_more(work: Path) -> Outputs:
+    """``LLaDASampler`` with the routine's defaults (128 steps over 128
+    positions, one block) and with classifier-free guidance."""
+    samplers = cases.more_llada_samplers()
+    outputs = _llada_samples({"cfg": samplers["cfg"]}, seed=36, seq_len=10)
+    default = _llada_samples({"default": samplers["default"]}, seed=37, seq_len=130)
+    outputs.tensors.update(default.tensors)
+    outputs.values.update(default.values)
     return outputs
 
 
@@ -261,19 +336,17 @@ def collator(work: Path) -> Outputs:
     return outputs
 
 
-def muon_model(seed: int) -> DiffusionLanguageModel:
-    """The Transformer MDLM with its embedding table frozen: Muon's groups
-    take only ``nn.Linear`` weights as matrices."""
-    model = cases.transformer_mdlm(seed=seed, dropout=0.1)
+def frozen_embedding(model: DiffusionLanguageModel) -> DiffusionLanguageModel:
+    """The model with its input embedding table frozen: Muon's groups take
+    only ``nn.Linear`` weights as matrices and refuse a trainable table."""
     model.network.get_input_embeddings().weight.requires_grad_(False)
     return model
 
 
-def muon(work: Path) -> Outputs:
+def _muon(model: DiffusionLanguageModel) -> Outputs:
     """``muon_param_groups`` (by parameter name) and three steps of ``Muon``
     on the training batches: the loss of each step and the final weights."""
     outputs = Outputs()
-    model = muon_model(seed=2)
     names = {id(parameter): name for name, parameter in model.named_parameters()}
     groups = muon_param_groups(model)
     outputs.values["groups"] = [
@@ -297,6 +370,16 @@ def muon(work: Path) -> Outputs:
     outputs.tensors["losses"] = torch.stack(losses)
     add_weights(outputs, "weights", state_dict(model))
     return outputs
+
+
+def muon(work: Path) -> Outputs:
+    """Muon on the Transformer MDLM (with dropout), embedding table frozen."""
+    return _muon(frozen_embedding(cases.transformer_mdlm(seed=2, dropout=0.1)))
+
+
+def llada_muon(work: Path) -> Outputs:
+    """Muon on LLaDA, embedding table frozen."""
+    return _muon(frozen_embedding(cases.llada(seed=2)))
 
 
 class TrainingLosses:
@@ -343,17 +426,21 @@ class _Loader:
         return len(self.batches)
 
 
-def _lightning(work: Path, optimizer: Literal["adamw", "muon"]) -> Outputs:
+def _lightning(
+    work: Path,
+    model: DiffusionLanguageModel,
+    optimizer: Literal["adamw", "muon"],
+    *,
+    callbacks: bool,
+) -> Outputs:
+    """``DiffusionLanguageModule``, one process, three steps: the loss of each
+    step and the final weights; with ``callbacks``, also ``EMACallback``'s
+    averaged weights and ``EvaluationCallback``'s records."""
     import lightning as L
 
     from dlmkit.training import DiffusionLanguageModule, EMACallback, EvaluationCallback
 
     outputs = Outputs()
-    model = (
-        muon_model(seed=3)
-        if optimizer == "muon"
-        else cases.transformer_mdlm(seed=3, dropout=0.1)
-    )
     ema = EMACallback(decay=0.5)
     evaluation = EvaluationCallback(
         cases.training_tasks(),
@@ -378,7 +465,7 @@ def _lightning(work: Path, optimizer: Literal["adamw", "muon"]) -> Outputs:
         enable_model_summary=False,
         num_sanity_val_steps=0,
         limit_val_batches=0,
-        callbacks=[ema, evaluation],
+        callbacks=[ema, evaluation] if callbacks else [],
     )
     losses = TrainingLosses(model)
     batches = cases.batches()
@@ -391,31 +478,64 @@ def _lightning(work: Path, optimizer: Literal["adamw", "muon"]) -> Outputs:
     )
     outputs.tensors["losses"] = losses.remove()
     add_weights(outputs, "weights", state_dict(model))
-    with ema.ema_weights(module):
-        add_weights(outputs, "ema", state_dict(model))
     outputs.values["global_step"] = trainer.global_step
-    outputs.values["evaluation_step"] = evaluation.latest_step
-    outputs.values["evaluation"] = evaluation_values(evaluation.latest)
+    if callbacks:
+        with ema.ema_weights(module):
+            add_weights(outputs, "ema", state_dict(model))
+        outputs.values["evaluation_step"] = evaluation.latest_step
+        outputs.values["evaluation"] = evaluation_values(evaluation.latest)
     return outputs
 
 
 def lightning(work: Path) -> Outputs:
-    """``DiffusionLanguageModule`` with AdamW, one process, three steps, with
-    ``EMACallback`` and ``EvaluationCallback``: the loss of each step, the
-    final and averaged weights, and the evaluation records."""
-    return _lightning(work, "adamw")
+    """Lightning with AdamW on the Transformer MDLM, with ``EMACallback`` and
+    ``EvaluationCallback``."""
+    model = cases.transformer_mdlm(seed=3, dropout=0.1)
+    return _lightning(work, model, "adamw", callbacks=True)
 
 
 def lightning_muon(work: Path) -> Outputs:
     """The same with ``optimizer="muon"`` (the embedding table frozen)."""
-    return _lightning(work, "muon")
+    model = frozen_embedding(cases.transformer_mdlm(seed=3, dropout=0.1))
+    return _lightning(work, model, "muon", callbacks=True)
 
 
-def trainer(work: Path) -> Outputs:
-    """transformers' ``Trainer``, one process, three steps, with the
-    collator, ``StepSeedCallback``, ``EMATrainerCallback`` and
-    ``EvaluationTrainerCallback``: the loss of each step, the final and
-    averaged weights, and the evaluation records."""
+def llada_lightning(work: Path) -> Outputs:
+    """Lightning with AdamW on LLaDA, without callbacks."""
+    return _lightning(work, cases.llada(seed=6), "adamw", callbacks=False)
+
+
+def llada_lightning_muon(work: Path) -> Outputs:
+    """Lightning with ``optimizer="muon"`` on LLaDA (the embedding table
+    frozen), without callbacks."""
+    model = frozen_embedding(cases.llada(seed=6))
+    return _lightning(work, model, "muon", callbacks=False)
+
+
+class _Examples(torch.utils.data.Dataset):
+    """A map-style dataset of ready-made examples."""
+
+    def __init__(self, examples: list[dict[str, list[int]]]) -> None:
+        self.examples = examples
+
+    def __getitem__(self, index: int) -> dict[str, list[int]]:
+        return self.examples[index]
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+
+def _trainer(
+    work: Path,
+    model: DiffusionLanguageModel,
+    *,
+    accumulation: int,
+    callbacks: bool,
+) -> Outputs:
+    """transformers' ``Trainer``, one process, three optimizer steps, with
+    the collator and ``StepSeedCallback``: the loss of every forward call
+    and the final weights; with ``callbacks``, also ``EMATrainerCallback``'s
+    averaged weights and ``EvaluationTrainerCallback``'s records."""
     from transformers import Trainer, TrainingArguments
 
     from dlmkit.training import (
@@ -425,7 +545,6 @@ def trainer(work: Path) -> Outputs:
     )
 
     outputs = Outputs()
-    model = cases.transformer_mdlm(seed=4, dropout=0.1)
     ema = EMATrainerCallback(decay=0.5)
     evaluation = EvaluationTrainerCallback(
         cases.training_tasks(),
@@ -440,6 +559,7 @@ def trainer(work: Path) -> Outputs:
         output_dir=str(work),
         max_steps=TRAINING_STEPS,
         per_device_train_batch_size=4,
+        gradient_accumulation_steps=accumulation,
         learning_rate=1e-2,
         seed=71,
         use_cpu=True,
@@ -456,50 +576,67 @@ def trainer(work: Path) -> Outputs:
         args=arguments,
         train_dataset=_Examples(cases.examples()),
         data_collator=cases.collator(),
-        callbacks=[StepSeedCallback(), ema, evaluation],
+        callbacks=[StepSeedCallback(), ema, evaluation]
+        if callbacks
+        else [StepSeedCallback()],
     )
     run.train()
     outputs.tensors["losses"] = losses.remove()
     add_weights(outputs, "weights", state_dict(model))
-    assert ema.average is not None
-    add_weights(outputs, "ema", ema.average)
     outputs.values["global_step"] = run.state.global_step
-    outputs.values["evaluation_step"] = evaluation.latest_step
-    outputs.values["evaluation"] = evaluation_values(evaluation.latest)
+    if callbacks:
+        assert ema.average is not None
+        add_weights(outputs, "ema", ema.average)
+        outputs.values["evaluation_step"] = evaluation.latest_step
+        outputs.values["evaluation"] = evaluation_values(evaluation.latest)
     return outputs
 
 
-class _Examples(torch.utils.data.Dataset):
-    """A map-style dataset of ready-made examples."""
+def trainer(work: Path) -> Outputs:
+    """``Trainer`` on the Transformer MDLM with ``EMATrainerCallback`` and
+    ``EvaluationTrainerCallback``."""
+    model = cases.transformer_mdlm(seed=4, dropout=0.1)
+    return _trainer(work, model, accumulation=1, callbacks=True)
 
-    def __init__(self, examples: list[dict[str, list[int]]]) -> None:
-        self.examples = examples
 
-    def __getitem__(self, index: int) -> dict[str, list[int]]:
-        return self.examples[index]
+def trainer_accumulation(work: Path) -> Outputs:
+    """``Trainer`` on the Transformer MDLM with gradient accumulation of
+    two."""
+    model = cases.transformer_mdlm(seed=4, dropout=0.1)
+    return _trainer(work, model, accumulation=2, callbacks=False)
 
-    def __len__(self) -> int:
-        return len(self.examples)
+
+def llada_trainer(work: Path) -> Outputs:
+    """``Trainer`` on LLaDA."""
+    return _trainer(work, cases.llada(seed=7), accumulation=1, callbacks=False)
+
+
+def llada_trainer_accumulation(work: Path) -> Outputs:
+    """``Trainer`` on LLaDA with gradient accumulation of two."""
+    return _trainer(work, cases.llada(seed=7), accumulation=2, callbacks=False)
 
 
 def evaluation(work: Path) -> Outputs:
     """``evaluate`` on every task of ``cases.evaluation_tasks`` (generation
     tasks with the ancestral sampler, tokens kept, weights hashed), and
-    ``sweep_samplers`` over two step counts of unconditional generation."""
+    ``sweep_samplers`` over two step counts of unconditional generation. The
+    user tasks are registered for this case only."""
     outputs = Outputs()
     model = cases.transformer_mdlm(seed=5)
     results = {}
-    for index, (label, task) in enumerate(cases.evaluation_tasks().items()):
-        generation = isinstance(task, GenerationTask)
-        results[label] = evaluate(
-            model,
-            task,
-            generator=seeded(80 + index),
-            sampler=cases.ancestral_sampler() if generation else None,
-            batch_size=2,
-            keep_tokens=generation,
-            weights_sha256=True,
-        )
+    with restored_task_registry():
+        cases.register_user_tasks()
+        for index, (label, task) in enumerate(cases.evaluation_tasks().items()):
+            generation = isinstance(task, GenerationTask)
+            results[label] = evaluate(
+                model,
+                task,
+                generator=seeded(80 + index),
+                sampler=cases.ancestral_sampler() if generation else None,
+                batch_size=2,
+                keep_tokens=generation,
+                weights_sha256=True,
+            )
     outputs.values["evaluate"] = evaluation_values(results)
     sweep = sweep_samplers(
         model,
@@ -520,6 +657,23 @@ def evaluation(work: Path) -> Outputs:
     return outputs
 
 
+def llada_evaluation(work: Path) -> Outputs:
+    """``evaluate`` of a prompted generation task on LLaDA with
+    ``LLaDASampler`` (tokens kept, weights hashed)."""
+    outputs = Outputs()
+    result = evaluate(
+        cases.llada(seed=8),
+        cases.llada_prompted_task(),
+        generator=seeded(95),
+        sampler=cases.llada_prompted_sampler(),
+        batch_size=2,
+        keep_tokens=True,
+        weights_sha256=True,
+    )
+    outputs.values["evaluate"] = evaluation_values({"prompted": result})
+    return outputs
+
+
 CASES: dict[str, Callable[[Path], Outputs]] = {
     "transformer_mdlm": transformer_mdlm,
     "transformer_mdlm_sampler": transformer_mdlm_sampler,
@@ -531,21 +685,129 @@ CASES: dict[str, Callable[[Path], Outputs]] = {
     "lightning_muon": lightning_muon,
     "trainer": trainer,
     "evaluation": evaluation,
+    "llada_sampler_more": llada_sampler_more,
+    "llada_muon": llada_muon,
+    "llada_lightning": llada_lightning,
+    "llada_lightning_muon": llada_lightning_muon,
+    "trainer_accumulation": trainer_accumulation,
+    "llada_trainer": llada_trainer,
+    "llada_trainer_accumulation": llada_trainer_accumulation,
+    "llada_evaluation": llada_evaluation,
 }
-"""The cases, by name; each takes a directory for its files."""
+"""The cases, by the name of their function; each takes a directory for its
+files."""
 
 
-def run(name: str, work: Path) -> Outputs:
-    """Run one case with one intra-op thread; the tensors are made
-    contiguous copies on the CPU."""
-    with one_thread():
-        outputs = CASES[name](work)
+def finish(outputs: Outputs) -> Outputs:
+    """The tensors as contiguous copies on the CPU, and the values as they
+    read back from JSON."""
     outputs.tensors = {
         key: value.detach().to("cpu").contiguous().clone()
         for key, value in outputs.tensors.items()
     }
     outputs.values = json.loads(json.dumps(outputs.values, allow_nan=False))
     return outputs
+
+
+def run(name: str, work: Path) -> Outputs:
+    """Run one case with one intra-op thread."""
+    with one_thread():
+        outputs = CASES[name](work)
+    return finish(outputs)
+
+
+COMMON_PROCEDURE = ("one_thread", "finish")
+"""The functions of this module that every case runs through (:func:`run`)."""
+_CONSTANT_TYPES = (bool, int, float, str, type(None))
+
+
+def _module_label(module: ModuleType) -> str:
+    return "cases" if module is cases else "record"
+
+
+def _top_level_names(module: ModuleType) -> set[str]:
+    """The names a module's own top-level statements bind (not imports)."""
+    tree = ast.parse(inspect.getsource(module))
+    names: set[str] = set()
+    for node in tree.body:
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        elif isinstance(node, ast.FunctionDef | ast.ClassDef):
+            names.add(node.name)
+        names.update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
+
+
+def _constant(value: Any) -> str:
+    """A constant's text for the hash: numbers, strings, booleans, ``None``
+    and tuples, lists and mappings of them (no path or object address)."""
+    if isinstance(value, _CONSTANT_TYPES):
+        return repr(value)
+    if isinstance(value, tuple | list):
+        return repr(type(value)([_constant(item) for item in value]))
+    if isinstance(value, dict):
+        return repr({_constant(k): _constant(v) for k, v in value.items()})
+    if isinstance(value, type):
+        return f"{value.__module__}.{value.__qualname__}"
+    raise TypeError(f"the constant {value!r} cannot enter a procedure hash")
+
+
+def procedure_parts(name: str) -> dict[str, str]:
+    """The parts of a case's procedure, by ``<module>.<name>`` (``record`` or
+    ``cases``): the source of the case's function,
+    of :data:`COMMON_PROCEDURE`, and of every function and class of this
+    module and of ``cases.py`` that they reach by name (bare names of the
+    same module that are not local to the function, ``cases.<name>`` from
+    this one), with the values of the module-level constants they read,
+    labelled by module and name. Library code is not part of it."""
+    this = sys.modules[__name__]
+    own = {this: _top_level_names(this), cases: _top_level_names(cases)}
+    # A case is named after its function (checked here).
+    if getattr(this, name, None) is not CASES[name]:
+        raise ValueError(f"the case {name!r} is not the function of that name")
+    pending = [(this, name)] + [(this, n) for n in COMMON_PROCEDURE]
+    parts: dict[str, str] = {}
+    while pending:
+        module, attribute = pending.pop()
+        key = f"{_module_label(module)}.{attribute}"
+        if key in parts or attribute not in own[module]:
+            continue
+        value = getattr(module, attribute)
+        if not (inspect.isfunction(value) or inspect.isclass(value)):
+            parts[key] = _constant(value)
+            continue
+        source = inspect.getsource(value)
+        parts[key] = source
+        tree = ast.parse(source)
+        local = {arg.arg for arg in ast.walk(tree) if isinstance(arg, ast.arg)}
+        local |= {
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id not in local:
+                pending.append((module, node.id))
+            elif (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and module is this
+                and node.value.id == "cases"
+            ):
+                pending.append((cases, node.attr))
+    return parts
+
+
+def procedure_sha256(name: str) -> str:
+    """The SHA-256 of a case's procedure (:func:`procedure_parts`)."""
+    parts = procedure_parts(name)
+    digest = hashlib.sha256()
+    for key in sorted(parts):
+        digest.update(key.encode() + b"\0" + parts[key].encode() + b"\0")
+    return digest.hexdigest()
 
 
 def file_sha256(path: Path) -> str:
@@ -567,29 +829,48 @@ def library_commit() -> str:
     return git("rev-parse", "HEAD")
 
 
+def recorded_cases(directory: Path, commit: str) -> dict[str, Path]:
+    """The cases that the record files of ``commit`` in ``directory`` hold,
+    with the file that holds each."""
+    found: dict[str, Path] = {}
+    for path in sorted(directory.glob(f"{commit[:12]}-*.json")):
+        for case in json.loads(path.read_text())["cases"]:
+            found[case] = path
+    return found
+
+
 def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--part", type=int, required=True)
+    parser.add_argument("--cases", nargs="+", required=True, choices=list(CASES))
     arguments = parser.parse_args(argv)
     commit = library_commit()
+    stem = arguments.out / f"{commit[:12]}-{arguments.part}"
+    tensors_path = stem.with_suffix(".safetensors")
+    record_path = stem.with_suffix(".json")
+    if tensors_path.exists() or record_path.exists():
+        raise SystemExit(f"the record file {stem.name} exists; use a new part")
+    taken = recorded_cases(arguments.out, commit)
+    if overlap := sorted(set(arguments.cases) & set(taken)):
+        raise SystemExit(f"already recorded: {overlap}")
     tensors: dict[str, Tensor] = {}
     recorded: dict[str, Any] = {}
     with tempfile.TemporaryDirectory() as scratch:
-        for name in CASES:
+        for name in arguments.cases:
             work = Path(scratch) / name
             work.mkdir()
             outputs = run(name, work)
             for key, value in outputs.tensors.items():
                 tensors[f"{name}/{key}"] = value
             recorded[name] = {
+                "procedure_sha256": procedure_sha256(name),
                 "tensors": sorted(outputs.tensors),
                 "values": outputs.values,
             }
     with one_thread():
         conditions = environment()
     arguments.out.mkdir(parents=True, exist_ok=True)
-    stem = arguments.out / commit[:12]
-    tensors_path = stem.with_suffix(".safetensors")
     save_file(tensors, tensors_path)
     provenance = {
         "commit": commit,
@@ -602,7 +883,7 @@ def main(argv: list[str]) -> None:
     text = json.dumps(
         {"provenance": provenance, "cases": recorded}, indent=1, sort_keys=True
     )
-    stem.with_suffix(".json").write_text(text + "\n")
+    record_path.write_text(text + "\n")
 
 
 if __name__ == "__main__":

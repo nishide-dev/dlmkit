@@ -6,9 +6,13 @@ the pinned commit, and ``tests/plain/test_baseline.py`` builds the same cases
 on the current branch. They must therefore work at the pinned commit: this
 module imports only torch, public transformers names and public DLMKit
 names that existed there, never the code that the later changes add
-(``tests/plain/test_cases_imports.py`` checks it). Every value is a
-function of the arguments: weights come from seeded generators, never from
-torch's default generator.
+(``tests/plain/test_cases_imports.py`` checks the spelling of the imports).
+Every value is a function of the arguments: weights come from seeded
+generators, never from torch's default generator.
+
+Importing this module registers nothing: the user tasks are registered with
+``register_task`` by :func:`register_user_tasks`, which the evaluation cases
+call inside a restored task registry.
 """
 
 from collections.abc import Mapping, Sequence
@@ -19,6 +23,7 @@ from torch import Tensor, nn
 
 from dlmkit.data import DiffusionLanguageModelCollator
 from dlmkit.evaluation import (
+    CountdownPrompted,
     GenerationRequest,
     GenerationTask,
     HeldOutBatchOneLoss,
@@ -81,7 +86,7 @@ def llada_network() -> LLaDAConfig:
         num_hidden_layers=2,
         num_attention_heads=2,
         num_key_value_heads=1,
-        max_position_embeddings=32,
+        max_position_embeddings=160,
         rope_theta=10000.0,
         mask_token_id=MASK,
         pad_token_id=PAD,
@@ -178,7 +183,15 @@ def llada_samplers() -> dict[str, LLaDASampler]:
     }
 
 
-@register_task("plain_baseline_prompted_copy")
+def more_llada_samplers() -> dict[str, LLaDASampler]:
+    """The routine's defaults (128 steps, one block) and classifier-free
+    guidance."""
+    return {
+        "default": LLaDASampler(),
+        "cfg": LLaDASampler(num_steps=4, block_length=4, cfg_scale=1.5),
+    }
+
+
 class PromptedCopy(GenerationTask):
     """A user's generation task with a prompt: how many generated tokens
     repeat the prompt's first token."""
@@ -214,7 +227,6 @@ class PromptedCopy(GenerationTask):
         return {"prompts": self.prompts, "seq_len": self.seq_len}
 
 
-@register_task("plain_baseline_token_loss")
 class TokenLoss(ModelScoringTask):
     """A user's scoring task: the model's training loss on each example,
     with the times drawn from the generator it is given."""
@@ -275,3 +287,52 @@ def training_tasks() -> dict[str, Any]:
         "heldout": HeldOutBatchOneLoss(sequences, num_replicates=1),
         "uncond": UnconditionalGeneration(num_samples=2, seq_len=8),
     }
+
+
+USER_TASKS = {
+    "plain_baseline_prompted_copy": PromptedCopy,
+    "plain_baseline_token_loss": TokenLoss,
+}
+"""The user tasks, by the name they are registered under."""
+
+
+def register_user_tasks() -> None:
+    """Register the user tasks with ``register_task`` (process-wide: call it
+    inside a restored task registry)."""
+    for name, task in USER_TASKS.items():
+        register_task(name)(task)
+
+
+class CharacterTokenizer:
+    """A stand-in chat tokenizer over the small vocabulary: a character's id
+    is its code point modulo the ids below the mask token, and an id decodes
+    to the letter at that offset. Enough for a prompted task's requests and
+    scoring to be a function of the generated ids."""
+
+    name_or_path = "plain-baseline-characters"
+    chat_template = "[u]{content}[a]"
+
+    def apply_chat_template(self, conversation: Any, /, **kwargs: Any) -> str:
+        (message,) = conversation
+        return f"[u]{message['content']}[a]"
+
+    def encode(self, text: str, /, **kwargs: Any) -> list[int]:
+        return [ord(character) % MASK for character in text]
+
+    def decode(self, token_ids: Any, /, **kwargs: Any) -> str:
+        return "".join(chr(ord("0") + int(i)) for i in token_ids)
+
+
+def llada_prompted_task() -> CountdownPrompted:
+    """A built-in prompted generation task (a chat prompt and free positions
+    after it) on the stand-in tokenizer, for LLaDA."""
+    return CountdownPrompted(
+        [([3, 5, 7], 8), ([2, 4, 6], 12)],
+        tokenizer=CharacterTokenizer(),
+        gen_length=8,
+        system_prompt="Solve.",
+    )
+
+
+def llada_prompted_sampler() -> LLaDASampler:
+    return LLaDASampler(num_steps=4, block_length=4)

@@ -1,10 +1,18 @@
-"""The baseline's cases and procedure run at the pinned commit, and the
-comparison must not take its expected values from code that later changes
-add. ``tests/plain/baseline/cases.py`` and ``record.py`` therefore import
-only torch, safetensors, transformers, the standard library, the cases
-module itself and public DLMKit modules (no module or name that starts with
-an underscore, which is where new private code goes), and nothing from the
-private modules that the rebuilt foundation adds.
+"""The spelling of the imports of the baseline's cases and procedure.
+
+``tests/plain/baseline/cases.py`` and ``record.py`` run at the pinned
+commit, so they should use only names that existed there, and the comparison
+should not route its expected values through code that later changes add.
+This test checks a convention on the import statements only: each module
+imported is torch, safetensors, transformers, lightning, the standard
+library, ``tests.plain.baseline`` (for ``cases``), the test helper that
+restores the task registry (which changes no output), or a DLMKit module
+without a part or imported name that starts with an underscore or names the
+private modules the rebuilt foundation adds (``_methods``, ``_prediction``,
+``_plain_*``). It does not check that the names existed at the pinned
+commit (recording there fails if not), attribute access, ``getattr`` or
+dynamic imports; and a public name may itself route through new shared
+code, which the comparison with the recorded values still checks.
 """
 
 import ast
@@ -43,6 +51,8 @@ def _problems(module: str, names: list[str]) -> list[str]:
         return [f"{module}: private {private}"] if private else []
     if module == "tests.plain.baseline":
         return [] if names == ["cases"] else [f"{module}: {names}"]
+    if module == "tests.support.task_registry":
+        return [] if names == ["restored_task_registry"] else [f"{module}: {names}"]
     if parts[0] in LIBRARIES or parts[0] in sys.stdlib_module_names:
         return []
     return [f"{module}: not an allowed library"]
@@ -69,6 +79,8 @@ def test_the_baseline_imports_only_public_names(name: str) -> None:
         ("dlmkit.models", ["_loading"], False),
         ("tests.plain.baseline", ["cases"], True),
         ("tests.support.auto_registry", [], False),
+        ("tests.support.task_registry", ["restored_task_registry"], True),
+        ("tests.support.task_registry", ["_tasks"], False),
         ("numpy", [], False),
         ("torch.nn", ["Module"], True),
     ],
