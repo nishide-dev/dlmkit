@@ -32,7 +32,7 @@ from dlmkit.models import DDiTModel, DiffusionLanguageModel
 from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
     check_assembly,
 )
-from dlmkit.models.presets import bd3lm_config, flung_config
+from dlmkit.models.presets import bd3lm_config, flung_config, sedd_config
 from dlmkit.protocols import NETWORK_CAPABILITIES
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache import FLOAT64_ATOL
@@ -87,6 +87,7 @@ class _FieldsDDiT(DDiTModel):
     values in another form give another result)."""
 
     clean_mode: str
+    caching: bool = True
     snr_mode: str
     table: Tensor
     direction: Tensor
@@ -96,7 +97,8 @@ class _FieldsDDiT(DDiTModel):
     @property
     def capabilities(self) -> tuple[str, ...]:
         base = cast(property, vars(DDiTModel)["capabilities"])
-        return (*base.fget(self), *FIELDS)  # ty: ignore[not-callable] - a property's getter, always set here
+        names = (*base.fget(self), *FIELDS)  # ty: ignore[not-callable] - a property's getter, always set here
+        return names if self.caching else tuple(n for n in names if n != "prefix_cache")
 
     def forward(self, *args: Any, **kwargs: Any):
         # Read from kwargs, so that an omitted keyword and an explicit None
@@ -159,11 +161,16 @@ class _FieldsDDiT(DDiTModel):
 
 
 def _model(
-    clean_mode: str = "select", snr_mode: str = "select", *, declare: bool = True
+    clean_mode: str = "select",
+    snr_mode: str = "select",
+    *,
+    declare: bool = True,
+    caching: bool = True,
 ) -> DiffusionLanguageModel:
     """The DDiT network without time conditioning (blocks of 4), in float64
     with nonzero random weights; ``declare=False`` keeps the class that
-    declares neither capability."""
+    declares neither capability, ``caching=False`` leaves ``"prefix_cache"``
+    out of the declaration (the computation is the same)."""
     config = bd3lm_config(block_size=BLOCK, vocab_size=V, **SIZES)
     # The initialisation draws from the global generator before the weights
     # are replaced.
@@ -188,6 +195,7 @@ def _model(
         network.direction = torch.randn(
             SIZES["hidden_size"], generator=generator, dtype=torch.float64
         )
+        network.caching = caching
         network.received = {name: [] for name in FIELDS}
         network.keyword_given = {name: [] for name in FIELDS}
     return model
@@ -438,9 +446,12 @@ def test_a_float64_log_snr_reaches_a_float32_network_as_float64(
 ) -> None:
     """``predict`` casts neither field, in any form, with or without a cache:
     a noise level computed in float64 reaches the network unrounded even
-    when the weights are float32."""
+    when the weights are float32. The value is not representable in
+    float32, so a cast on the way would change it."""
+    exact = -1.5 + 2.0**-40
+    assert torch.tensor(exact, dtype=torch.float32).item() != exact
     model = _model().to(torch.float32)
-    value = torch.full(shape, -1.5, dtype=torch.float64)
+    value = torch.full(shape, exact, dtype=torch.float64)
     state = _state(clean_tokens=_clean_tokens().to(torch.int32), log_snr=value)
     _log_probs(model, state)
     cache = DynamicCache()
@@ -449,6 +460,7 @@ def test_a_float64_log_snr_reaches_a_float32_network_as_float64(
     received = _network(model).received
     for snr in received["log_snr"]:
         assert snr is not None and snr.dtype == torch.float64
+        assert bool((snr == exact).all())
     for ids in received["clean_tokens"]:
         assert ids is not None and ids.dtype == torch.int32
 
@@ -838,3 +850,88 @@ def test_the_checks_refuse_a_state_they_cannot_read() -> None:
             prefix=PREFIX,
             vocab_size=V,
         )
+
+
+def test_a_network_without_the_cache_follows_the_log_snr_rule() -> None:
+    check_log_snr_rule(
+        _model(caching=False), _state(log_snr=_log_snr()), prefix=PREFIX, seed=2
+    )
+
+
+def test_the_check_finds_a_form_dependent_network_without_the_cache() -> None:
+    """The form of the field must not count for a network that does not
+    declare ``"prefix_cache"`` either: the comparison runs without a cache."""
+    with pytest.raises(
+        AssertionError,
+        match=r"log_snr as a single value .* and the same values per position, raw",
+    ):
+        check_log_snr_rule(
+            _model(snr_mode="form_dependent", caching=False),
+            _state(log_snr=_log_snr()),
+            prefix=PREFIX,
+            seed=2,
+        )
+
+
+# --- the total noise --------------------------------------------------------------
+
+
+class _TotalNoiseFieldsDDiT(DDiTModel):
+    """SEDD's DDiT (time conditioning on the total noise), declaring both
+    capabilities; records whether it is called."""
+
+    calls: int
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        base = cast(property, vars(DDiTModel)["capabilities"])
+        return (*base.fget(self), *FIELDS)  # ty: ignore[not-callable] - a property's getter, always set here
+
+    def forward(
+        self,
+        *args: Any,
+        clean_tokens: Tensor | None = None,
+        log_snr: Tensor | None = None,
+        **kwargs: Any,
+    ):
+        self.calls += 1
+        return super().forward(*args, **kwargs)
+
+
+@pytest.mark.parametrize("cached", [False, True], ids=["uncached", "cached"])
+@pytest.mark.parametrize("field", FIELDS)
+def test_the_fields_are_refused_with_the_total_noise_as_the_time_input(
+    field: str, cached: bool
+) -> None:
+    """Their meaning depends on whether a position's time is 0 or positive,
+    which the total noise rounded to float32 need not keep; the network is
+    not called and the cache is left as it was."""
+    torch.manual_seed(0)
+    model = DiffusionLanguageModel(sedd_config(vocab_size=V, **SIZES)).eval()
+    assert model.config.time_input == "total_noise"
+    model.network.__class__ = _TotalNoiseFieldsDDiT
+    network = cast(_TotalNoiseFieldsDDiT, model.network)
+    network.calls = 0
+    values = {
+        "clean_tokens": _clean_tokens(),
+        "log_snr": torch.full((B,), -1.5, dtype=torch.float64),
+    }
+    state = DiffusionState(
+        _tokens(),
+        torch.full((B,), 0.5),
+        position_ids=torch.arange(L)[None],
+        **{field: values[field]},
+    )
+    options: dict[str, Any] = {"cache": DynamicCache()} if cached else {}
+    with (
+        torch.no_grad(),
+        pytest.raises(IncompatibleComponentsError, match="total_noise"),
+    ):
+        model.predict(state, **options)
+    assert network.calls == 0
+    if cached:
+        assert len(options["cache"].layers) == 0
+    # Without the field the model predicts as before (SEDD's log-score).
+    with torch.no_grad():
+        model.predict(dataclasses.replace(state, **{field: None}))
+    assert network.calls == 1

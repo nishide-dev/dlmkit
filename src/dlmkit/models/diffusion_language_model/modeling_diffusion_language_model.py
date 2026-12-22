@@ -850,6 +850,9 @@ class DiffusionLanguageModel(OwnNamesOnSave):
           form in which a time reaches the network (below), by its own kind.
           Neither field is cast: a float64 ``log_snr`` reaches the network
           as float64, as a continuous ``x`` reaches it in its own dtype.
+          Both are refused with ``time_input = "total_noise"``: their
+          meaning depends on whether a position's time is 0 or positive,
+          which the total noise rounded to float32 need not keep.
         - A time per position (``state.t`` ``[B, L]``): passed as
           ``timestep`` (or its total noise, of the same shape).
 
@@ -986,10 +989,10 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 structure, position ids, a self-conditioning input, a target
                 time, clean tokens, a log-SNR or a time per position that the
                 network does not declare (an objective or sampler that builds
-                such states declares ``requires_network``, and is refused when the model
-                is assembled or sampling starts), or a target time with
-                ``time_input = "total_noise"``; with a cache, as listed
-                above.
+                such states declares ``requires_network``, and is refused
+                when the model is assembled or sampling starts), or a target
+                time, clean tokens or a log-SNR with ``time_input =
+                "total_noise"``; with a cache, as listed above.
             ValueError: With a cache, as listed above; and ``commit_until``
                 without a cache.
             TypeError: If ``cache`` is not a ``DynamicCache``.
@@ -1014,6 +1017,20 @@ class DiffusionLanguageModel(OwnNamesOnSave):
                 'total noise as the time input (time_input = "total_noise"), and '
                 "no conversion of a target time to the total noise is defined; "
                 'use time_input = "t" or a state without target_time'
+            )
+        carried = [
+            name
+            for name in ("clean_tokens", "log_snr")
+            if getattr(state, name) is not None
+        ]
+        if carried and self.config.time_input == "total_noise":
+            raise IncompatibleComponentsError(
+                f"the state has {' and '.join(carried)}, whose meaning depends on "
+                "whether a position's time is 0 or positive, but the model gives "
+                "its network the total noise rounded to float32 as the time input "
+                '(time_input = "total_noise"), which need not keep a small '
+                'positive time apart from 0; use time_input = "t" or a state '
+                "without them"
             )
         if cache is None and commit_until is not None:
             raise ValueError("commit_until needs a cache")

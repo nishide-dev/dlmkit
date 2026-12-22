@@ -126,7 +126,8 @@ def check_field_rule(
     replacements: Replacements,
     forms: Collection[str] = FORMS,
     taken_forms: Collection[str] | None = None,
-    forms_under_cache: bool = False,
+    form_equivalence: bool = False,
+    meaningful_prefix: bool = False,
     seed: int = 0,
 ) -> None:
     """Assert that the network of ``model`` follows the rule of the
@@ -182,15 +183,25 @@ def check_field_rule(
        which keeps NaN and infinities. A network without ``"prefix_cache"``
        may compute across positions, so its results at the prefix may
        follow the later positions; this check does not apply to it.
-    6. With ``forms_under_cache``, for a network with ``"prefix_cache"`` and
-       a field meaningful at the positions of positive time: on the state
-       whose positions before ``prefix`` are given a positive time (so that
-       the field binds the cached positions), a single value and one per row
-       give the same raw outputs, keys and values as the same values spread
-       to every position (``[B, L]``): without a cache, writing every
-       position, and writing the prefix and then reading the whole state.
-       The field binds a cached position by its value there, whatever its
-       form.
+    6. With ``form_equivalence``, for a field meaningful at the positions of
+       positive time: on the state whose positions before ``prefix`` are
+       given a positive time, a single value and one per row give the same
+       raw outputs (and, for a network with ``"prefix_cache"``, keys and
+       values) as the same values spread to every position (``[B, L]``):
+       without a cache and writing every position, for every network; and,
+       for a network with ``"prefix_cache"``, writing the prefix and then
+       reading the whole state. The field counts by its value at each
+       position, whatever its form.
+    7. With ``meaningful_prefix``, for a network with ``"prefix_cache"``: on
+       the state whose positions before ``prefix`` are given a time at which
+       the field has a meaning (0, or the state's largest time), with the
+       state's own values there (which must then be valid values of the
+       field), writing the prefix and reading the whole state with the same
+       values gives the raw outputs of the positions from ``prefix`` on and
+       the keys and values of an uncached call that writes every position,
+       within ``torch.testing.assert_close``'s tolerances for their dtype
+       (the two are computed with matrices of other shapes, so not bit for
+       bit).
 
     ``taken_forms`` (by default ``forms``) names the forms of the field the
     network takes when some position has a meaning for it. A network that
@@ -299,10 +310,6 @@ def check_field_rule(
                 f"{field} per row set to {name} in a row without a meaning for it",
             )
 
-    if not cached:
-        return
-
-    # 5. A single value, or one per row, at a prefix that sees nothing later.
     shared = {
         name: make
         for name, (form, make) in {
@@ -319,6 +326,26 @@ def check_field_rule(
         )
         for _ in range(4)
     ]
+
+    # 6. The field counts by its value at each position, whatever its form.
+    equivalent = form_equivalence and meaningful == POSITIVE
+    noisy = dataclasses.replace(
+        state, t=torch.where(state.t == 0, state.t.max(), state.t)
+    )
+    if equivalent:
+        for form, make in shared.items():
+            value = make(baseline)
+            spread = _per_position(value, batch, length)
+            _same(
+                _calls(model, dataclasses.replace(noisy, **field_is(value)), cached),
+                _calls(model, dataclasses.replace(noisy, **field_is(spread)), cached),
+                f"{field} as {form} and the same values per position",
+            )
+
+    if not cached:
+        return
+
+    # 5. A single value, or one per row, at a prefix that sees nothing later.
     for form, make in shared.items():
         expected = _calls(
             model, dataclasses.replace(state, **field_is(make(baseline))), cached
@@ -346,27 +373,62 @@ def check_field_rule(
             f"a prefix written without {field}, read with {name} there",
         )
 
-    # 6. The field binds a cached position by its value, whatever its form.
-    if not forms_under_cache or meaningful != POSITIVE:
-        return
-    noisy_t = torch.where(state.t == 0, state.t.max(), state.t)
-    noisy = dataclasses.replace(state, t=noisy_t)
-    for form, make in shared.items():
-        value = make(baseline)
-        spread = _per_position(value, batch, length)
-        as_form = dataclasses.replace(noisy, **field_is(value))
-        as_spread = dataclasses.replace(noisy, **field_is(spread))
-        _same(
-            _calls(model, as_form, cached),
-            _calls(model, as_spread, cached),
-            f"{field} as {form} and the same values per position",
+    # 6, under the cache: a cached position is bound by its value.
+    if equivalent:
+        for form, make in shared.items():
+            value = make(baseline)
+            spread = _per_position(value, batch, length)
+            _same(
+                _write_then_read(
+                    model,
+                    dataclasses.replace(noisy, **field_is(value)),
+                    field,
+                    prefix,
+                    written=value,
+                ),
+                _write_then_read(
+                    model,
+                    dataclasses.replace(noisy, **field_is(spread)),
+                    field,
+                    prefix,
+                    written=spread,
+                ),
+                f"{field} as {form} and the same values per position, cached at "
+                "positions of positive time",
+            )
+
+    # 7. A cached prefix where the field has a meaning, written and read with
+    # the same values, gives the uncached results.
+    if meaningful_prefix:
+        bound_t = state.t.clone()
+        bound_t[:, :prefix] = 0 if meaningful == ZERO else state.t.max()
+        bound = dataclasses.replace(state, t=bound_t, **field_is(given))
+        uncached = _calls(model, bound, cached)
+        written = _write_then_read(model, bound, field, prefix, written=given)
+        what = f"a prefix where {field} has a meaning, cached and uncached"
+        torch.testing.assert_close(
+            written.outputs,
+            uncached.outputs[:, prefix:],
+            msg=lambda m: f"{what}, raw outputs: {m}",
         )
-        _same(
-            _write_then_read(model, as_form, field, prefix, written=value),
-            _write_then_read(model, as_spread, field, prefix, written=spread),
-            f"{field} as {form} and the same values per position, cached at "
-            "positions of positive time",
-        )
+        for index, pair in enumerate(
+            zip(
+                written.keys,
+                written.values,
+                uncached.keys,
+                uncached.values,
+                strict=True,
+            )
+        ):
+            keys, values, expected_keys, expected_values = pair
+            torch.testing.assert_close(
+                keys, expected_keys, msg=lambda m, i=index: f"{what}, keys {i}: {m}"
+            )
+            torch.testing.assert_close(
+                values,
+                expected_values,
+                msg=lambda m, i=index: f"{what}, values {i}: {m}",
+            )
 
 
 def _per_position(value: Tensor, batch: int, length: int) -> Tensor:
@@ -514,10 +576,11 @@ def check_log_snr_rule(
     seed: int = 0,
     taken_forms: Collection[str] = FORMS,
 ) -> None:
-    """Assert the rule of ``"log_snr"`` (:func:`check_field_rule`, with check
-    6): the field has a meaning at the positions of positive time; at the
-    positions of time 0 it is replaced by random values, NaN, ``+inf`` and
-    ``-inf``. The positions before ``prefix`` are at time 0."""
+    """Assert the rule of ``"log_snr"`` (:func:`check_field_rule`, with checks
+    6 and 7): the field has a meaning at the positions of positive time; at
+    the positions of time 0 it is replaced by random values, NaN, ``+inf``
+    and ``-inf``. The positions before ``prefix`` are at time 0, and the
+    state's values there are finite (check 7 gives them a positive time)."""
     check_field_rule(
         model,
         state,
@@ -526,7 +589,8 @@ def check_log_snr_rule(
         meaningful=POSITIVE,
         replacements=time_replacements,
         taken_forms=taken_forms,
-        forms_under_cache=True,
+        form_equivalence=True,
+        meaningful_prefix=True,
         seed=seed,
     )
 
@@ -545,7 +609,8 @@ def check_clean_tokens_rule(
     of the vocabulary of ``vocab_size`` tokens, ids out of its range and
     negative ids. The positions before ``prefix`` are at a positive time, so
     that a prefix written to the cache holds only positions where the field
-    has no meaning."""
+    has no meaning; check 7 then gives them time 0 and caches them with
+    the state's ids there, which must be ids of the vocabulary."""
     check_field_rule(
         model,
         state,
@@ -554,5 +619,6 @@ def check_clean_tokens_rule(
         meaningful=ZERO,
         replacements=token_replacements(vocab_size),
         forms=("per position",),
+        meaningful_prefix=True,
         seed=seed,
     )

@@ -696,9 +696,10 @@ NETWORK_CAPABILITIES = (
   it computes depends on ``clean_tokens`` at a position whose time is
   positive**, whatever id stands there (one out of the vocabulary's range,
   or negative, included), and for a state without a position of time 0
-  nothing depends on whether the keyword is given. So a network replaces
-  the ids of those positions by a valid one before it looks them up, and
-  chooses per position afterwards. With ``"prefix_cache"``, the caller's
+  nothing depends on whether the keyword is given. How a network keeps
+  this is its own choice (one way: replace those ids by a valid one before
+  the lookup and choose per position afterwards); an id that would make
+  the lookup fail there breaks the rule. With ``"prefix_cache"``, the caller's
   rule of showing a cached position with the input it was written with
   binds this field at the cached positions of time 0 (the id there, by
   dtype and value) and nothing at those of positive time. Each declaring
