@@ -205,7 +205,7 @@ def test_no_all_lists_the_mixin() -> None:
 # --- The ends run as before --------------------------------------------------
 
 
-def _randomised(network: nn.Module, seed: int) -> nn.Module:
+def _randomised(network: TransformerModel, seed: int) -> TransformerModel:
     # The head and the self-conditioning projection start as zero and
     # [I | 0]; random values make every layer of the ends count.
     generator = torch.Generator().manual_seed(seed)
