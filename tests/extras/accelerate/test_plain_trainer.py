@@ -934,9 +934,9 @@ def test_a_loss_function_and_label_smoothing_are_refused(tmp_path: Path) -> None
 def test_data_parallel_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Trainer wraps the model in DataParallel when the process sees more
-    # than one GPU without distributed training: the method's loss would
-    # then be one mean over the gathered batch, not one per replica.
+    # More than one visible GPU in one process, where Trainer can wrap the
+    # model in DataParallel: the method's loss would then be one mean over
+    # the gathered batch, not one per replica. Refused conservatively.
     model, method = transformer()
     arguments = record_arguments(tmp_path, 1)
     assert arguments.n_gpu <= 1

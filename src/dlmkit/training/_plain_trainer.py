@@ -69,10 +69,20 @@ class DiffusionTrainer(Trainer):
       loss is therefore computed inside Accelerate's own autocast context
       (``accelerator.autocast()``) and, when Accelerate's mixed precision is
       on, its tensors are converted to float32 with Accelerate's
-      ``convert_to_fp32``, in training, evaluation and prediction. One
-      difference remains: Accelerate also wraps the plain model's
-      ``forward``, so the network's outputs reach the objective in float32,
-      where inside the composed model they stay in autocast's dtype.
+      ``convert_to_fp32``, in training, evaluation and prediction. This is
+      not the composed model's computation, a known numerical difference:
+      Accelerate also wraps the plain model's ``forward``, as ``Trainer``
+      does for any model, so the network's outputs (the logits) reach the
+      parameterization and the objective in float32, where inside the
+      composed model they stay in autocast's dtype. Checked: on the CPU with
+      ``bf16``, the Transformer with MDLM and LLaDA with its method train
+      and evaluate bit for bit as the composed model, with an objective
+      whose loss passes through a matrix product. It can differ for a
+      parameterization or objective sensitive to the logits' dtype, and for
+      an objective that uses one prediction in two terms (block diffusion
+      with its autoregressive term), where the conversion to float32 moves
+      and the gradients can round differently. GPUs, ``fp16`` and gradient
+      scaling are not checked.
     - **Evaluation and prediction** (``prediction_step``): the same loss
       without gradients, with no predictions and no labels. There is
       nothing for ``compute_metrics`` to read, so it is refused: evaluation
@@ -120,13 +130,18 @@ class DiffusionTrainer(Trainer):
     model is checked against the method when the trainer is built and at
     every loss (``method.bind``).
 
-    **Not supported** (refused when the trainer is built): DataParallel,
-    which ``Trainer`` uses when the process sees more than one GPU without
-    distributed training (``TrainingArguments.n_gpu > 1``): the method's
-    loss would be one mean over the gathered batch, not one per replica;
-    launch the training in several processes (``torchrun``, ``accelerate
-    launch``) for DistributedDataParallel. ``torch_compile``: the compiled
-    wrapper hides the declarations of the model that the method reads.
+    **Not supported** (refused when the trainer is built): more than one
+    visible GPU in one process without distributed training
+    (``TrainingArguments.n_gpu > 1``), where ``Trainer`` can use
+    DataParallel, under which the method's loss would be one mean over the
+    gathered batch, not one per replica. The refusal is conservative: it
+    also covers models that ``Trainer`` would not wrap (4-bit and 8-bit
+    models, models parallel across devices). Launch the training in
+    several processes (``torchrun``, ``accelerate launch``) for
+    DistributedDataParallel, or limit the process to one GPU.
+    ``TrainingArguments.torch_compile``: the compiled wrapper hides the
+    declarations of the model that the method reads (a model compiled
+    before it is given is refused later, when it is bound).
 
     Args:
         model: The plain model to train.
@@ -213,14 +228,16 @@ class DiffusionTrainer(Trainer):
                 "supported"
             )
         if args.n_gpu > 1:
-            # Trainer's condition for wrapping the model in DataParallel.
+            # Conservative: broader than Trainer's condition for wrapping
+            # the model in DataParallel.
             raise ValueError(
                 f"this process sees {args.n_gpu} GPUs without distributed "
-                "training, for which Trainer uses DataParallel: the method's "
-                "loss would be one mean over the gathered batch, not one per "
-                "replica, so DataParallel is not supported; launch one process "
-                "per GPU (torchrun or accelerate launch) for "
-                "DistributedDataParallel, or limit the process to one GPU"
+                "training, where Trainer can use DataParallel, under which the "
+                "method's loss would be one mean over the gathered batch, not "
+                "one per replica: more than one visible GPU in one process is "
+                "not supported; launch one process per GPU (torchrun or "
+                "accelerate launch) for DistributedDataParallel, or limit the "
+                "process to one GPU"
             )
         if args.torch_compile:
             raise ValueError(
