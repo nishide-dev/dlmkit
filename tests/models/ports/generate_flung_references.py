@@ -33,8 +33,10 @@ extended after the calls that keep it), twice:
   here).
 
 The output is one small JSON file per setting
-(``flung-8b.<setting>.json``): the provenance (repository, revision,
-SHA-256 of each publisher file read), the environment, the SHA-256 of every
+(``flung-8b-network.<setting>.json``, named after the network: the weights
+are DLMKit's, so these are not outputs of the published checkpoint): the
+provenance (repository, revision, SHA-256 of each publisher file read), the
+environment, the SHA-256 of every
 input and weight, and for every call of each run the SHA-256, shape and dtype
 of the logits and of the keys and values the call computed in each layer
 (the keys after the query-key normalisation and the rotation, as the cache
@@ -74,7 +76,7 @@ import flung_cases as cases
 CODE_FILES = ("configuration_flung.py", "modeling_flung.py", "generation_flung.py")
 READ_FILES = (*CODE_FILES, "config.json", "generation_config.json")
 SAMPLES = 32
-PREFIX = "flung-8b"
+PREFIX = "flung-8b-network"
 
 
 def sha256(tensor: torch.Tensor) -> str:

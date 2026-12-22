@@ -50,6 +50,7 @@ from dlmkit.models import (
     bd3lm_config,
     diffucoder_config,
     dream_config,
+    flung_8b_config,
     llada_config,
     nemotron_diffusion_config,
 )
@@ -225,6 +226,13 @@ MODELS: dict[
     "model_bd3lm": (
         DiffusionLanguageModel,
         lambda: bd3lm_config(vocab_size=VOCAB, cond_dim=16, **SIZES),
+        (),
+    ),
+    "model_flung_8b": (
+        DiffusionLanguageModel,
+        lambda: flung_8b_config(
+            network=FLUNGConfig(vocab_size=VOCAB, intermediate_size=48, **SIZES)
+        ),
         (),
     ),
 }

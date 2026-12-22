@@ -54,6 +54,7 @@ from dlmkit.models.presets import (
     dream_config,
     duo_config,
     elf_config,
+    flung_8b_config,
     flung_config,
     llada_config,
     mdlm_config,
@@ -101,6 +102,7 @@ __all__ = [
     "dream_config",
     "duo_config",
     "elf_config",
+    "flung_8b_config",
     "flung_config",
     "llada_config",
     "mdlm_config",
@@ -132,6 +134,7 @@ _PUBLISHED_FORMATS = (
     "dlmkit.models.nemotron_diffusion.published",
     "dlmkit.models.ddit.published",
     "dlmkit.models.diffusion_gemma.published",
+    "dlmkit.models.flung.published",
 )
 
 

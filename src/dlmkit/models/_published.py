@@ -84,8 +84,12 @@ class PublishedFormat:
         network_config: The port's network configuration of a publisher's
             ``config.json`` (read as a dict); it raises ``ValueError`` for
             options the port does not implement.
-        key_mapping: The publisher's tensor names (regular expressions) and the
-            network's, for transformers' ``key_mapping``.
+        key_mapping: The publisher's tensor names (regular expressions) and
+            their names in the composed model (or in the port's network,
+            which ``NETWORK_PREFIX`` then moves under the composed model's
+            ``network``), for transformers' ``key_mapping``. A tensor may be
+            renamed into any part of the composed model, its representation
+            included.
         presets: The presets of the methods the family's checkpoints are
             trained with, by name; the first is the format's default. Preset
             names are unique across formats.

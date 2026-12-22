@@ -11,9 +11,9 @@ published OpenWebText weights and the training configuration of the recorded
 reference outputs (which approximates the papers' setups, checked against
 them); LLaDA, Dream and Nemotron-Labs-Diffusion give the structure of
 the published models and the masked-diffusion loss of fine-tuning;
-DiffusionGemma gives the structure of the published text network for
-inference only (its objective is there for construction, and its loss
-raises). One part
+DiffusionGemma and FLUNG 8B give the structure of the published networks for
+inference only (their objectives are there for construction, and their
+losses raise). One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any
 component.
@@ -52,6 +52,7 @@ from dlmkit.models.elf.configuration_elf import (
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
+from dlmkit.models.flung.configuration_flung import FLUNGConfig
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronDiffusionConfig,
@@ -794,12 +795,7 @@ def flung_config(
         ),
     )
     if objective is None:
-        if time_mean is None:
-            boundary = decodability_boundary(row_norm, vocab_size, embedding_dim)
-            time_mean = math.log(boundary / (1 - boundary))
-        objective = GaussianCrossEntropyObjective(
-            0.5, LogitNormalMixtureTimeSampler(time_mean)
-        )
+        objective = _flung_objective(time_mean, row_norm, vocab_size, embedding_dim)
     return DiffusionLanguageModelConfig(
         network=net,
         representation=EmbeddingRepresentationConfig(
@@ -816,6 +812,94 @@ def flung_config(
             if sampler is None
             else sampler
         ),
+    )
+
+
+def _flung_objective(
+    time_mean: float | None, row_norm: float, vocab_size: int, embedding_dim: int
+) -> GaussianCrossEntropyObjective:
+    """The objective of :func:`flung_config`: ``time_mean=None`` is
+    ``logit(t*)``, ``t*`` the decodability boundary."""
+    if time_mean is None:
+        boundary = decodability_boundary(row_norm, vocab_size, embedding_dim)
+        time_mean = math.log(boundary / (1 - boundary))
+    return GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(time_mean))
+
+
+_FLUNG_8B_ROW_NORM = 1.2
+"""The norm of the embedding rows of the published FLUNG 8B checkpoint (its
+``config.json``'s ``embed_scale``)."""
+
+
+def flung_8b_config(
+    *,
+    network: FLUNGConfig | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """FLUNG 8B (Abdessaied et al., 2026, "Towards Training Your Language Flow
+    Model from Scratch"; ``black-forest-labs/flung-8b``), for inference:
+    DLMKit's network of the published weights with FLUNG's flow over a
+    learned embedding of fixed row norm. Not for training.
+
+    With no arguments, the structure of the published checkpoint:
+
+    - network: ``FLUNGConfig()`` (151,936 tokens, width 3584, 34 layers, 56
+      heads, MLP width 9600);
+    - representation: ``EmbeddingRepresentationConfig(vocab_size,
+      hidden_size, row_norm=1.2)``, the published embedding table (read into
+      it from the checkpoint's ``embed_table.weight``), whose rows are
+      normalised and scaled to 1.2 when read;
+    - process: ``GaussianDiffusion(LinearGaussianSchedule())``, the path
+      ``x_t = (1 - t) x_0 + t noise``;
+    - parameterization: ``SoftmaxParameterization()`` (the network returns
+      the publisher's logits).
+
+    The objective, by default that of :func:`flung_config`
+    (``GaussianCrossEntropyObjective(0.5,
+    LogitNormalMixtureTimeSampler(logit(t*)))``, ``t*`` the decodability
+    boundary for this vocabulary and width), is there only because the
+    composed model needs one. It is not the publisher's training (the
+    published weights are distilled and trained with reinforcement
+    learning, none of which is implemented), and computing the loss raises
+    ``ValueError``: the objective's noisy states carry no target time, and
+    the network refuses a state with a positive time and no target time
+    before it computes anything, as the publisher's generation always
+    passes one. The same holds for another objective that does not set
+    ``target_time``.
+
+    No default sampler (``config.sampler`` is None): the publisher's
+    generation routine is not implemented yet, and the published checkpoint
+    is not output-validated.
+
+    Args:
+        network: Another ``FLUNGConfig``; the representation takes its
+            ``vocab_size`` and ``hidden_size``.
+        objective: Another objective (see above: the loss raises unless it
+            builds states with a target time).
+        sampler: A default sampler (``config.sampler``); None by default.
+        **network_options: Arguments of ``FLUNGConfig`` that replace the
+            preset's.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    net = cast(FLUNGConfig, _network(network, network_options, FLUNGConfig))
+    return DiffusionLanguageModelConfig(
+        network=net,
+        representation=EmbeddingRepresentationConfig(
+            net.vocab_size, net.hidden_size, row_norm=_FLUNG_8B_ROW_NORM
+        ),
+        process=GaussianDiffusion(LinearGaussianSchedule()),
+        parameterization=SoftmaxParameterization(),
+        objective=(
+            _flung_objective(None, _FLUNG_8B_ROW_NORM, net.vocab_size, net.hidden_size)
+            if objective is None
+            else objective
+        ),
+        sampler=sampler,
     )
 
 

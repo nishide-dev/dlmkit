@@ -1,5 +1,5 @@
 {
- "model": "flung-8b.published-vocabulary",
+ "model": "flung-8b-network.published-vocabulary",
  "repository": "black-forest-labs/flung-8b",
  "revision": "38e2406e4850e04e78f2032a7ad4c07e57ce81fe",
  "publisher_files": {
