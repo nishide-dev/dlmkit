@@ -574,9 +574,17 @@ def test_an_interrupted_cut_back_is_noted_and_the_call_s_error_raised(
 class _CachedOverride(DiffusionLanguageModel):
     """Counts the cached calls that reach its ``_predict_cached``."""
 
-    def _predict_cached(self, *args: Any) -> Prediction:
+    def _predict_cached(
+        self,
+        state: DiffusionState,
+        time: Tensor,
+        kind: str,
+        times: dict[str, tuple[str, Tensor]],
+        cache: DynamicCache,
+        commit_until: int | None,
+    ) -> Prediction:
         self.__dict__["cached_calls"] = self.__dict__.get("cached_calls", 0) + 1
-        return super()._predict_cached(*args)
+        return super()._predict_cached(state, time, kind, times, cache, commit_until)
 
 
 def test_a_cached_call_goes_through_a_subclass_s_predict_cached() -> None:
@@ -670,9 +678,17 @@ class _Counting(DiffusionLanguageModel):
     def config(self, value: Any) -> None:
         self.__dict__["_counted_config"] = value
 
-    def _predict_cached(self, *args: Any) -> Prediction:
+    def _predict_cached(
+        self,
+        state: DiffusionState,
+        time: Tensor,
+        kind: str,
+        times: dict[str, tuple[str, Tensor]],
+        cache: DynamicCache,
+        commit_until: int | None,
+    ) -> Prediction:
         self._read("_predict_cached")
-        return super()._predict_cached(*args)
+        return super()._predict_cached(state, time, kind, times, cache, commit_until)
 
     def reads_during(self, call: Callable[[], object]) -> list[str]:
         self.__dict__["reads"] = []
