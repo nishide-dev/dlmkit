@@ -108,15 +108,17 @@ def plain_network(composed: DiffusionLanguageModel) -> LLaDAModelLM:
     """The plain network with the composed model's network weights under the
     published names, in the composed network's dtype and mode."""
     port = cast(LLaDAModel, composed.network)
-    network = LLaDAModelLM(plain_config(port.config))
+    # Converted before loading, so that weights of a wider dtype are kept.
+    network = LLaDAModelLM(plain_config(port.config)).to(next(port.parameters()).dtype)
     weights = port.state_dict()
     by_plain_name = {name: port_name(name) for name in network.state_dict()}
     assert sorted(by_plain_name.values()) == sorted(weights)
     network.load_state_dict(
         {name: weights[old] for name, old in by_plain_name.items()}, strict=True
     )
-    dtype = next(port.parameters()).dtype
-    return network.to(dtype).train(composed.training)
+    for name, value in network.state_dict().items():
+        assert_same(value, weights[by_plain_name[name]], name)
+    return network.train(composed.training)
 
 
 def bound_of(composed: DiffusionLanguageModel) -> BoundMethod:
@@ -565,57 +567,240 @@ def test_padding_without_a_structure_with_the_cache_is_the_composed_models(
     _run_alike(composed, bound, calls)
 
 
+def _lengths(cache: DynamicCache) -> list[int]:
+    return [cast(DynamicLayer, layer).get_seq_length() for layer in cache.layers]
+
+
+Snapshot = tuple[list[int], list[tuple[Tensor, Tensor]]]
+
+
+def _snapshot(cache: DynamicCache) -> Snapshot:
+    return _lengths(cache), _layer_tensors(cache)
+
+
+def _assert_unchanged(cache: DynamicCache, before: Snapshot) -> None:
+    lengths, tensors = before
+    assert _lengths(cache) == lengths
+    after = _layer_tensors(cache)
+    assert len(after) == len(tensors)
+    for index, ((k1, v1), (k2, v2)) in enumerate(zip(after, tensors, strict=True)):
+        assert_same(k1, k2, f"keys of layer {index}")
+        assert_same(v1, v2, f"values of layer {index}")
+
+
 def test_a_bidirectional_call_on_a_non_empty_cache_is_refused_alike() -> None:
-    """The check of the structure that every cached call makes: the same
-    error on both, and both caches left as they were."""
+    """The check of the structure that every cached call makes, on each
+    model with its own cache: a commit short of a bidirectional state is
+    refused and leaves the cache empty; a commit of the whole state fills
+    it; a longer bidirectional call on that non-empty cache is refused and
+    leaves the cache as it was. The errors and the caches are the same on
+    both."""
     composed, bound = _cache_pair()
+    layers = cast(LLaDAModel, composed.network).config.num_hidden_layers
     state = prefix_cache._bidirectional_state()
+    longer = DiffusionState(
+        x=torch.cat([state.x, prefix_cache._tokens(2, 4, seed=1)], dim=1),
+        t=state.t,
+        position_ids=torch.arange(12)[None],
+    )
     caches = DynamicCache(), DynamicCache()
-    errors = []
+    errors: list[tuple[str, str]] = []
     with torch.no_grad():
         for model, cache in zip((composed, bound), caches, strict=True):
-            with pytest.raises(ValueError, match=r"row 0 .* column 3") as caught:
+            with pytest.raises(ValueError, match=r"row 0 .* column 3") as short:
                 model.predict(state, cache=cache, commit_until=3)
-            errors.append(str(caught.value))
-            assert all(keys.shape[-2] == 0 for keys, _ in _layer_tensors(cache))
+            assert all(length == 0 for length in _lengths(cache))
+            model.predict(state, cache=cache, commit_until=8)
+            assert _lengths(cache) == [8] * layers
+            before = _snapshot(cache)
+            with pytest.raises(ValueError, match=r"row 0 .* column 8") as refused:
+                model.predict(longer, cache=cache)
+            _assert_unchanged(cache, before)
+            errors.append((str(short.value), str(refused.value)))
     assert errors[0] == errors[1]
+    _assert_same_caches(caches[1], caches[0])
+
+
+class _Boom(Exception):
+    pass
+
+
+def _raise(*_: Any) -> None:
+    raise _Boom
+
+
+def _fail_in_middle_layer(model: DiffusionLanguageModel | BoundMethod) -> Any:
+    network = model.network
+    if isinstance(network, LLaDAModelLM):
+        return network.model.transformer.blocks[1].register_forward_hook(_raise)
+    return cast(LLaDAModel, network).model.layers[1].register_forward_hook(_raise)
+
+
+def _fail_in_parameterization(model: DiffusionLanguageModel | BoundMethod) -> Any:
+    return model.parameterization.register_forward_pre_hook(_raise)
+
+
+FAILURES: dict[str, Callable[[DiffusionLanguageModel | BoundMethod], Any]] = {
+    "middle_layer": _fail_in_middle_layer,
+    "parameterization": _fail_in_parameterization,
+}
 
 
 @pytest.mark.parametrize("prefix", [0, 4])
-def test_a_failed_cached_call_restores_the_cache_alike(prefix: int) -> None:
-    """A failure in the middle block of the plain network and in the middle
-    layer of the port: both caches are restored, and the next call gives
-    the same prediction on both."""
+@pytest.mark.parametrize("failure", list(FAILURES))
+def test_a_failed_cached_call_restores_the_cache_alike(
+    failure: str, prefix: int
+) -> None:
+    """A failure in the middle layer or in the parameterization, on each
+    model with its own cache: the cache is what it was before the call (no
+    positions when it started empty), and the next call gives the
+    prediction and the cache of a cache that never failed. Both models give
+    the same."""
     composed, bound = _cache_pair(torch.float64, layers=3)
     x = prefix_cache._tokens(2, 12)
     state = prefix_cache._block_state(x, 8, 12, 4, 0)
-    caches = DynamicCache(), DynamicCache()
-    middles = (
-        cast(LLaDAModel, composed.network).model.layers[1],
-        cast(LLaDAModelLM, bound.network).model.transformer.blocks[1],
-    )
-
-    class Boom(Exception):
-        pass
-
-    def fail(*_: Any) -> None:
-        raise Boom
-
+    results: list[tuple[Prediction, DynamicCache]] = []
     with torch.no_grad():
-        for model, cache, middle in zip(
-            (composed, bound), caches, middles, strict=True
-        ):
+        for model in (composed, bound):
+            cache, reference = DynamicCache(), DynamicCache()
             if prefix:
-                model.predict(state, cache=cache, commit_until=prefix)
-            handle = middle.register_forward_hook(fail)
-            with pytest.raises(Boom):
+                for each in (cache, reference):
+                    model.predict(state, cache=each, commit_until=prefix)
+            before = _snapshot(cache)
+            handle = FAILURES[failure](model)
+            with pytest.raises(_Boom):
                 model.predict(state, cache=cache, commit_until=8)
             handle.remove()
-        _assert_same_caches(caches[1], caches[0])
-        expected = composed.predict(state, cache=caches[0], commit_until=8)
-        actual = bound.predict(state, cache=caches[1], commit_until=8)
-    assert_same_prediction(actual, expected)
+            if prefix:
+                assert _lengths(cache) == [prefix] * 3
+                _assert_unchanged(cache, before)
+            else:
+                # The layers the call created are left with no positions.
+                assert all(length == 0 for length in _lengths(cache))
+            after = model.predict(state, cache=cache, commit_until=8)
+            expected = model.predict(state, cache=reference, commit_until=8)
+            assert_same_prediction(after, expected)
+            _assert_same_caches(cache, reference)
+            results.append((after, cache))
+    assert_same_prediction(results[1][0], results[0][0])
+    _assert_same_caches(results[1][1], results[0][1])
+
+
+def test_read_only_cached_calls_leave_the_cache_unchanged_alike() -> None:
+    composed, bound = _cache_pair(torch.float64)
+    state = prefix_cache._block_state(prefix_cache._tokens(2, 12), 8, 12, 4, 0)
+    outputs = []
+    with torch.no_grad():
+        for model in (composed, bound):
+            cache = DynamicCache()
+            model.predict(state, cache=cache, commit_until=8)
+            before = _snapshot(cache)
+            first = model.predict(state, cache=cache)
+            second = model.predict(state, cache=cache)
+            _assert_unchanged(cache, before)
+            assert_same_prediction(second, first)
+            outputs.append((first, cache))
+    assert_same_prediction(outputs[1][0], outputs[0][0])
+    _assert_same_caches(outputs[1][1], outputs[0][1])
+
+
+# --- direct calls of the two networks with a cache --------------------------------
+
+
+def _networks(
+    dtype: torch.dtype = torch.float32, **options: Any
+) -> tuple[LLaDAModel, LLaDAModelLM]:
+    composed = prefix_cache._model(dtype=dtype, **options)
+    return cast(LLaDAModel, composed.network), plain_network(composed).eval()
+
+
+def test_a_direct_call_with_a_padding_mask_over_cached_and_new_keys_alike() -> None:
+    """A ``[B, p + L]`` padding mask after ``p`` cached positions, and a mask
+    without a padded key against no mask: the same logits and cache on the
+    two networks."""
+    port, plain = _networks(torch.float64)
+    ids = prefix_cache._tokens(2, 12, seed=4)
+    valid = torch.ones(2, 12, dtype=torch.bool)
+    valid[1, 2] = False
+    positions = torch.arange(12)[None].expand(2, 12)
+    results = []
+    with torch.no_grad():
+        for network in (port, plain):
+            cache = DynamicCache()
+            network(
+                input_ids=ids[:, :7],
+                attention_mask=valid[:, :7],
+                position_ids=positions[:, :7],
+                cache=cache,
+            )
+            rest = network(input_ids=ids[:, 7:], attention_mask=valid, cache=cache)
+            unpadded = []
+            for mask in (torch.ones(2, 12, dtype=torch.bool), None):
+                each = DynamicCache()
+                network(input_ids=ids[:, :7], cache=each)
+                unpadded.append(
+                    network(input_ids=ids[:, 7:], attention_mask=mask, cache=each)
+                )
+            assert torch.equal(unpadded[0].logits, unpadded[1].logits)
+            results.append((rest.logits, unpadded[0].logits, cache))
+    for mine, theirs in zip(results[1][:2], results[0][:2], strict=True):
+        assert_same(mine, theirs, "logits")
+    _assert_same_caches(results[1][2], results[0][2])
+
+
+def test_the_cached_keys_have_the_ports_shape_and_values() -> None:
+    """The cache holds each layer's keys after the rotation and before they
+    are shared among the query heads, ``[B, key heads, p, head width]``, as
+    the port's."""
+    port, plain = _networks()
+    caches = DynamicCache(), DynamicCache()
+    with torch.no_grad():
+        for network, cache in zip((port, plain), caches, strict=True):
+            network(input_ids=prefix_cache._tokens(2, 5), cache=cache)
+    keys = cast(Tensor, cast(DynamicLayer, caches[1].layers[0]).keys)
+    assert tuple(keys.shape) == (2, 2, 5, 8)
     _assert_same_caches(caches[1], caches[0])
+
+
+def test_a_square_mask_after_cached_positions_is_refused_alike() -> None:
+    port, plain = _networks()
+    errors = []
+    with torch.no_grad():
+        for network in (port, plain):
+            cache = DynamicCache()
+            network(input_ids=prefix_cache._tokens(2, 4), cache=cache)
+            with pytest.raises(ValueError, match=r"p \+ L") as caught:
+                network(
+                    input_ids=prefix_cache._tokens(2, 3),
+                    attention_mask=torch.ones(2, 1, 3, 3, dtype=torch.bool),
+                    cache=cache,
+                )
+            errors.append(str(caught.value))
+    assert errors[0] == errors[1]
+
+
+@pytest.mark.parametrize("option", list(prefix_cache.OPTIONS))
+def test_without_a_cache_the_direct_call_is_unchanged_and_the_ports(
+    option: str,
+) -> None:
+    """``cache=None`` is the call without the keyword, with and without
+    padding, a structure and positions; and both are the port's."""
+    port, plain = _networks(**prefix_cache.OPTIONS[option])
+    ids = prefix_cache._tokens(2, 10)
+    valid = torch.ones(2, 10, dtype=torch.bool)
+    valid[0, :3] = False
+    causal = torch.ones(10, 10, dtype=torch.bool).tril().expand(2, 1, 10, 10)
+    calls: list[dict[str, Any]] = [
+        {},
+        {"attention_mask": valid},
+        {"attention_mask": causal, "position_ids": torch.arange(10)[None] + 30},
+    ]
+    with torch.no_grad():
+        for inputs in calls:
+            without = plain(input_ids=ids, **inputs).logits
+            explicit = plain(input_ids=ids, cache=None, **inputs).logits
+            assert torch.equal(without, explicit)
+            assert_same(without, port(input_ids=ids, **inputs).logits, "logits")
 
 
 # --- the loss, the metrics and the gradients --------------------------------------
@@ -698,26 +883,19 @@ def _blocks(bound: BoundMethod) -> list[nn.Module]:
     return [m for m in bound.network.modules() if isinstance(m, LLaDABlock)]
 
 
-def _inside(blocks: list[nn.Module]) -> list[nn.Module]:
-    """The modules each block calls in its ``forward`` before the last
-    projection: the recomputation of a non-reentrant checkpoint stops once
-    the tensors the backward needs are recovered, which the last projection's
-    output is not."""
-    return [
-        child
-        for block in blocks
-        for name, child in block.named_children()
-        if name != "ff_out"
-    ]
-
-
 def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients() -> None:
     """Enabled as the current tests enable it, without a warning: (a) every
-    block checkpoints; (b) in one loss and its backward, each module a block
-    calls runs once without checkpointing and twice with it (the block
-    checkpoints its ``forward``, so its own hooks stay outside the
-    checkpoint and run once either way); (c) the gradients are those without
-    checkpointing and those of the composed model with checkpointing."""
+    block checkpoints; (b) in one loss and its backward, the feed-forward
+    normalisation inside each block runs once without checkpointing and
+    twice with it, so the block is recomputed; (c) the gradients are those
+    without checkpointing and those of the composed model with
+    checkpointing.
+
+    The count is taken on a module inside the block: the block checkpoints
+    its ``forward``, not its ``__call__``, so the block's own hooks stay
+    outside the checkpoint and run once either way. The normalisation's
+    output is saved for the backward of the projections after it, so the
+    recomputation reaches it."""
     composed, bound = pair()
     plain, _ = pair()
     plain_bound = bound_of(plain)
@@ -727,27 +905,19 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients() -> Non
     assert len(blocks) == plain_of(bound).config.n_layers
     assert all(block.gradient_checkpointing is True for block in blocks)
     assert not any(block.gradient_checkpointing for block in unchanged_blocks)
-    calls = {
-        "checkpointed": _Calls(_inside(blocks)),
-        "checkpointed_blocks": _Calls(blocks),
-        "unchanged": _Calls(_inside(unchanged_blocks)),
-        "unchanged_blocks": _Calls(unchanged_blocks),
-    }
+    checkpointed = _Calls([cast(LLaDABlock, b).ff_norm for b in blocks])
+    unchanged = _Calls([cast(LLaDABlock, b).ff_norm for b in unchanged_blocks])
     _loss_and_gradients(composed, bound, 0, seed=24)
     plain_bound.train()
     batch = cases.batches()[0]
     plain_bound(**batch, generator=torch.Generator().manual_seed(24)).loss.backward()
-    for each in calls.values():
-        each.remove()
-    inside = len(_inside(blocks))
-    assert inside == 9 * len(blocks)
-    assert calls["checkpointed"].counts == [2] * inside
-    assert calls["unchanged"].counts == [1] * inside
-    assert calls["checkpointed_blocks"].counts == [1] * len(blocks)
-    assert calls["unchanged_blocks"].counts == [1] * len(blocks)
-    checkpointed, unchanged = _plain_gradients(bound), _plain_gradients(plain_bound)
-    for name, gradient in unchanged.items():
-        assert_same(checkpointed[name], gradient, name)
+    checkpointed.remove()
+    unchanged.remove()
+    assert checkpointed.counts == [2] * len(blocks)
+    assert unchanged.counts == [1] * len(blocks)
+    with_checkpointing = _plain_gradients(bound)
+    for name, gradient in _plain_gradients(plain_bound).items():
+        assert_same(with_checkpointing[name], gradient, name)
 
 
 # --- the sampler -----------------------------------------------------------------
