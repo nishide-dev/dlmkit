@@ -178,6 +178,40 @@
        "dtype": "float32",
        "sha256": "4fc1684c7f2583945de489daffbe358850a4a388e1e9327270cbb7f9a40e82c8"
       }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       },
+       "key": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 2560, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "value": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 2560, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "mask": {
+        "shape": [1, 1, 20, 20],
+        "stride": [400, 400, 20, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       }
+      }
      ]
     },
     "block_1_step_1": {
@@ -234,6 +268,67 @@
        "shape": [1, 16, 97],
        "dtype": "float32",
        "sha256": "fe546beb0cc7d7d580ed14d0a9a150c77b0a250b23b70b4ea2a7a5333b85fc91"
+      }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       },
+       "key": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "value": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 36],
+        "stride": [576, 576, 36, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       }
+      },
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       },
+       "key": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "value": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "mask": null,
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       }
       }
      ]
     },
@@ -292,6 +387,67 @@
        "dtype": "float32",
        "sha256": "500e444f9ed3024f20ce7ed9d529314e92429ae65ef47c95bfbafddaa2a03600"
       }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       },
+       "key": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "value": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 36],
+        "stride": [576, 576, 36, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       }
+      },
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       },
+       "key": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "value": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "mask": null,
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       }
+      }
      ]
     },
     "block_1_write": {
@@ -321,6 +477,40 @@
        "shape": [1, 16, 256],
        "dtype": "float32",
        "sha256": "402440eab7cb57d3713ea14fec152fc177185a4bbc5cf7abf4ae342c0f2ab403"
+      }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       },
+       "key": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "value": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 36],
+        "stride": [576, 576, 36, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       }
       }
      ]
     },
@@ -360,6 +550,40 @@
        "shape": [1, 16, 97],
        "dtype": "float32",
        "sha256": "75828c3458dd5da405cc668eca29184de43ee9332c15db379aa1b344714480fd"
+      }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       },
+       "key": {
+        "shape": [1, 4, 52, 128],
+        "stride": [26624, 6656, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "value": {
+        "shape": [1, 4, 52, 128],
+        "stride": [26624, 6656, 128, 1],
+        "contiguous": true,
+        "dtype": "float32"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 52],
+        "stride": [832, 832, 52, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "float32"
+       }
       }
      ]
     }
@@ -525,6 +749,40 @@
        "dtype": "bfloat16",
        "sha256": "d44e78f84eb294c18b09e056107756e10eaa65f6a06f7b8dcc77c81729b90060"
       }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       },
+       "key": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 2560, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "value": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 2560, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "mask": {
+        "shape": [1, 1, 20, 20],
+        "stride": [400, 400, 20, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 20, 128],
+        "stride": [10240, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       }
+      }
      ]
     },
     "block_1_step_1": {
@@ -581,6 +839,67 @@
        "shape": [1, 16, 97],
        "dtype": "bfloat16",
        "sha256": "4ab00512e2cd9e6019f98eb01d693922cd0dccbd92bca6a10a0aec988681e11a"
+      }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       },
+       "key": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "value": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 36],
+        "stride": [576, 576, 36, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       }
+      },
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       },
+       "key": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "value": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "mask": null,
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       }
       }
      ]
     },
@@ -639,6 +958,67 @@
        "dtype": "bfloat16",
        "sha256": "6d12a14c290385bd94ed2a93d0f33da8cbce36177157910ee6dcb685c7414aa8"
       }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       },
+       "key": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "value": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 36],
+        "stride": [576, 576, 36, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       }
+      },
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       },
+       "key": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "value": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 2048, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "mask": null,
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       }
+      }
      ]
     },
     "block_1_write": {
@@ -668,6 +1048,40 @@
        "shape": [1, 16, 256],
        "dtype": "bfloat16",
        "sha256": "b41ea33de0df287f24f27b66f85309f4a16b772609d96fde7707b826b6ff535b"
+      }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       },
+       "key": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "value": {
+        "shape": [1, 4, 36, 128],
+        "stride": [18432, 4608, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 36],
+        "stride": [576, 576, 36, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       }
       }
      ]
     },
@@ -707,6 +1121,40 @@
        "shape": [1, 16, 97],
        "dtype": "bfloat16",
        "sha256": "2ee1b846e3da9f6c8819f571ec99140d26d63ddb5549b6ec01e1daa0a344646c"
+      }
+     ],
+     "attention": [
+      {
+       "query": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       },
+       "key": {
+        "shape": [1, 4, 52, 128],
+        "stride": [26624, 6656, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "value": {
+        "shape": [1, 4, 52, 128],
+        "stride": [26624, 6656, 128, 1],
+        "contiguous": true,
+        "dtype": "bfloat16"
+       },
+       "mask": {
+        "shape": [1, 1, 16, 52],
+        "stride": [832, 832, 52, 1],
+        "contiguous": true,
+        "dtype": "bool"
+       },
+       "output": {
+        "shape": [1, 4, 16, 128],
+        "stride": [8192, 128, 512, 1],
+        "contiguous": false,
+        "dtype": "bfloat16"
+       }
       }
      ]
     }

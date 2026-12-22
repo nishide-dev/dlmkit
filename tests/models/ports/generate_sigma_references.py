@@ -45,7 +45,10 @@ the weights are DLMKit's, so these are not outputs of a published
 checkpoint): the provenance (repository, revision, SHA-256 of each
 publisher file read), the environment, the SHA-256 of every input and
 weight, and for every call of each run, in order, the SHA-256, shape and
-dtype of the backbone's inputs and outputs and the output layer's outputs
+dtype of the backbone's inputs and outputs and the output layer's outputs,
+the layouts (shape, strides, contiguity, dtype) of the query, key, value,
+mask and output of every ``scaled_dot_product_attention`` call (observed by
+wrapping the torch function for the duration of the run)
 (those of the call with the cache, then those of the call of the block
 alone when there is guidance), of the logits, the guided estimate and the
 mean estimate a step returns, and of the keys and values in the cache after
@@ -65,6 +68,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import torch
 from safetensors.torch import save_file
@@ -93,6 +97,17 @@ def describe(tensor: torch.Tensor) -> dict[str, Any]:
         "shape": list(tensor.shape),
         "dtype": str(tensor.dtype).removeprefix("torch."),
         "sha256": sha256(tensor),
+    }
+
+
+def layout(tensor: torch.Tensor | None) -> dict[str, Any] | None:
+    if tensor is None:
+        return None
+    return {
+        "shape": list(tensor.shape),
+        "stride": list(tensor.stride()),
+        "contiguous": tensor.is_contiguous(),
+        "dtype": str(tensor.dtype).removeprefix("torch."),
     }
 
 
@@ -147,14 +162,36 @@ def run(model: Any, setting: cases.Setting) -> dict[str, Any]:
             )
         ),
     ]
+    attention: list[dict[str, Any]] = []
+    original = torch.nn.functional.scaled_dot_product_attention
+
+    def observed_attention(query, key, value, attn_mask=None, *args, **kwargs):
+        out = original(query, key, value, attn_mask, *args, **kwargs)
+        attention.append(
+            {
+                "query": layout(query),
+                "key": layout(key),
+                "value": layout(value),
+                "mask": layout(attn_mask),
+                "output": layout(out),
+            }
+        )
+        return out
+
     module = sys.modules[type(model).__module__]
     cache = module.KVCache(setting.layers)
     table = model.replaid_embedding_matrix().float()
     results: dict[str, Any] = {}
     try:
-        with torch.no_grad():
+        with (
+            torch.no_grad(),
+            mock.patch.object(
+                torch.nn.functional, "scaled_dot_product_attention", observed_attention
+            ),
+        ):
             for call in cases.calls(setting):
                 observed.clear()
+                attention.clear()
                 written = call.start + int(call.positions.shape[1])
                 key_valid = torch.ones(1, written, dtype=torch.bool)
                 entry: dict[str, Any] = {}
@@ -191,6 +228,7 @@ def run(model: Any, setting: cases.Setting) -> dict[str, Any]:
                 entry["observed"] = [
                     {"point": point, **describe(tensor)} for point, tensor in observed
                 ]
+                entry["attention"] = list(attention)
                 results[call.name] = entry
     finally:
         for handle in handles:

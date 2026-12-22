@@ -73,7 +73,8 @@ does not compute them).
 Attention. The backbone's attention is a function registered with
 transformers (``ATTENTION_IMPLEMENTATION``), the one implementation the
 network takes. SDPA is called without grouped heads: each query head gets
-its own copy of its group's key and value head (transformers' ``repeat_kv``),
+its own copy of its group's key and value head (``repeat_interleave``,
+which materialises a contiguous tensor),
 with ``scale = head_dim^-0.5``, the mask given, and no causal flag. On CUDA
 a masked call keeps away from cuDNN's SDPA kernel while that kernel is
 enabled: it may use the memory-efficient and the math kernels that torch
@@ -88,15 +89,20 @@ keys for every query.
 
 Positions. The rotary embedding is transformers' YaRN with the scaling
 factor ``max_position_embeddings / original_max_position_embeddings``
-(16384 in the published networks), and Ministral 3 scales each query by
+(16384 in the published networks), computed from the position ids as the
+publisher's is, with no table bounded by ``max_position_embeddings``. Ministral
+3 scales each query by
 ``1 + beta log(1 + floor(position / original_max_position_embeddings))``
 of its position id, where the publisher's network takes the query's slot
-in its cache. The two agree, at 1, while both stay below the original
-context, so the configuration refuses a ``max_position_embeddings`` above
-``original_max_position_embeddings``, and a call is refused (``ValueError``)
-when a position id lies outside ``0 .. max_position_embeddings - 1`` or the
-cache and the call together hold more than ``max_position_embeddings``
-positions.
+in its cache. Both are 1 below the original context, and can differ above
+it. So a call is refused (``ValueError``) when a position id lies outside
+``0 .. original_max_position_embeddings - 1`` or the cache and the call
+together hold more than ``original_max_position_embeddings`` positions.
+Positions between ``max_position_embeddings`` and the original context are
+taken: the publisher's generation denoises whole blocks and cuts the
+returned tokens, so its last block can run past ``max_position_embeddings``.
+The configuration refuses a ``max_position_embeddings`` above the original
+context.
 """
 
 import contextlib
@@ -112,7 +118,6 @@ from transformers.masking_utils import AttentionMaskInterface, sdpa_mask
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3Model,
     Ministral3PreTrainedModel,
-    repeat_kv,
 )
 
 from dlmkit._time_shapes import classify_time
@@ -177,8 +182,9 @@ def _attention(
     **kwargs: Any,
 ) -> tuple[Tensor, None]:
     """The network's attention (see the module's docstring): every query head
-    reads a full copy of its group's key and value head (transformers'
-    ``repeat_kv``, so SDPA is called without grouped heads), and SDPA runs
+    reads a full copy of its group's key and value head, materialised by
+    ``repeat_interleave`` (contiguous, also with one copy per head; SDPA is
+    called without grouped heads), and SDPA runs
     with the mask as given and the scale ``scaling``; the output
     ``[B, q, heads, d]``, contiguous, as transformers' attention functions
     return it."""
@@ -203,8 +209,8 @@ def _attention(
     with restriction:
         attended = F.scaled_dot_product_attention(
             query,
-            repeat_kv(key, copies),
-            repeat_kv(value, copies),
+            key.repeat_interleave(copies, dim=1),
+            value.repeat_interleave(copies, dim=1),
             attn_mask=attention_mask,
             scale=scaling,
         )
@@ -263,6 +269,13 @@ class _GammaBounds(nn.Module):
             device=self.endpoint_values.device,
         )
         init.copy_(self.endpoint_values, values)
+
+
+def _fresh(mask: Tensor) -> Tensor:
+    """``mask`` in a tensor of its own with the strides of a new contiguous
+    tensor of its shape (a slice of a larger mask can be contiguous with
+    other strides), as the publisher builds each call's mask."""
+    return mask.clone(memory_format=torch.contiguous_format)
 
 
 def _variances(gamma: Tensor) -> tuple[Tensor, Tensor]:
@@ -353,6 +366,12 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
             config.vocab_size, config.embed_dim
         )
         self.gamma_bounds = _GammaBounds()
+        rope = config.rope_parameters
+        assert isinstance(rope, dict)
+        # The configuration has checked it is a positive integer.
+        original = rope["original_max_position_embeddings"]
+        assert isinstance(original, int)
+        self._original_context = original
         self.post_init()
 
     def _check_and_adjust_attn_implementation(
@@ -434,8 +453,10 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
                 positions, ``[B, p + L]`` or ``[B, 1, L, p + L]``.
             latents: The state ``[B, L, E]``; read at the noisy positions.
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
-                integers in ``0 .. max_position_embeddings - 1``; ``None``
-                is ``p .. p + L - 1`` after ``p`` cached positions.
+                integers in ``0 .. original_max_position_embeddings - 1``
+                (YaRN's original context, beyond ``max_position_embeddings``
+                as the publisher's last block can be); ``None`` is
+                ``p .. p + L - 1`` after ``p`` cached positions.
             cache: A transformers ``DynamicCache`` holding the keys and
                 values of ``p`` earlier positions in every layer (one per
                 layer when ``p > 0``; an empty one to start). Each layer
@@ -461,7 +482,9 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
                 or ``clean_tokens`` has another shape, a self-conditioning
                 entry at a positive time is neither all ``-inf`` nor all
                 finite, the mask or the position ids have another shape (or
-                the mask other values), a position is out of range, or the
+                the mask other values), a position is out of range, the cache
+                and the call together hold more positions than the original
+                context, or the
                 cache holds positions in another number of layers than the
                 network's, or in layers of different lengths.
             TypeError: If ``cache`` is not a ``DynamicCache``.
@@ -496,16 +519,20 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         if positions is None:
             positions = torch.arange(past, past + length, device=state.device)
             positions = positions[None].expand(batch, length)
-        context = config.max_position_embeddings
+        # Ministral 3 scales a query by its position id, the published network
+        # by its slot in the cache; both scalings are 1 below YaRN's original
+        # context, and can differ above it.
+        context = self._original_context
         if bool(((positions < 0) | (positions >= context)).any()):
             raise ValueError(
-                f"{name} encodes positions 0 .. {context - 1} (max_position_embeddings)"
+                f"{name} encodes positions 0 .. {context - 1} "
+                "(original_max_position_embeddings of its YaRN)"
             )
         if past + length > context:
             raise ValueError(
                 f"{name} holds at most {context} positions in a cache and a call "
-                f"together (max_position_embeddings); got {past} cached and "
-                f"{length} given"
+                "together (original_max_position_embeddings of its YaRN); got "
+                f"{past} cached and {length} given"
             )
 
         dtype = input_dtype(self.lm_head)
@@ -684,9 +711,9 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         if not cached:
             if mask is None or bool(mask.all()):
                 return None
-            return mask.contiguous()
+            return _fresh(mask)
         if mask is None:
             mask = torch.ones(
                 batch, 1, length, past + length, dtype=torch.bool, device=self.device
             )
-        return mask.contiguous()
+        return _fresh(mask)

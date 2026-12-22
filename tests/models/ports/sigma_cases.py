@@ -3,7 +3,7 @@ with the network of the published Nemotron-Labs-Sigma models
 (``nvidia/Nemotron-Labs-Sigma-*``), at small sizes with seeded random
 weights.
 
-There are three settings (``SETTINGS``), each recorded in its own reference
+There are four settings (``SETTINGS``), each recorded in its own reference
 file: a tiny network with the Base models' context (4096 positions, the YaRN
 factor 0.25); the same sizes with the Instruct models' context (8192, the
 factor 0.5), the published vocabulary and positions near the top of the
@@ -143,7 +143,24 @@ HEAD_128 = Setting(
     block=16,
     first_position=3000,
 )
-SETTINGS = (BASE, INSTRUCT, HEAD_128)
+# One query head per key-value head, and a second block that runs past
+# max_position_embeddings (the publisher denoises whole blocks and cuts the
+# returned tokens), below the original context of YaRN.
+PAST_CONTEXT = Setting(
+    "tiny-one-copy-past-context",
+    vocab=97,
+    hidden=64,
+    intermediate=128,
+    layers=2,
+    heads=4,
+    kv_heads=4,
+    head_dim=16,
+    max_positions=4096,
+    prompt=37,
+    block=32,
+    first_position=4096 - 37 - 32 - 16,
+)
+SETTINGS = (BASE, INSTRUCT, HEAD_128, PAST_CONTEXT)
 
 
 def published_config(setting: Setting) -> dict[str, object]:

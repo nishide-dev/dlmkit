@@ -44,6 +44,7 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
+from unittest import mock
 
 import pytest
 import torch
@@ -239,6 +240,17 @@ def _unguided_state(call: cases.Call) -> DiffusionState:
     )
 
 
+def _layout(tensor: Tensor | None) -> dict[str, Any] | None:
+    if tensor is None:
+        return None
+    return {
+        "shape": list(tensor.shape),
+        "stride": list(tensor.stride()),
+        "contiguous": tensor.is_contiguous(),
+        "dtype": str(tensor.dtype).removeprefix("torch."),
+    }
+
+
 def _routine(model: DiffusionLanguageModel, setting: cases.Setting) -> dict[str, Any]:
     """The calls of ``sigma_cases.calls`` through ``predict``, observed as the
     references were."""
@@ -248,12 +260,39 @@ def _routine(model: DiffusionLanguageModel, setting: cases.Setting) -> dict[str,
     written = torch.zeros(1, 0, dtype=torch.long)
     positions = torch.zeros(1, 0, dtype=torch.long)
     observer = _Observer(network)
+    attention: list[dict[str, Any]] = []
+    original = F.scaled_dot_product_attention
+
+    def observed_attention(
+        query: Tensor,
+        key: Tensor,
+        value: Tensor,
+        attn_mask: Tensor | None = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Tensor:
+        out = original(query, key, value, attn_mask, *args, **kwargs)
+        attention.append(
+            {
+                "query": _layout(query),
+                "key": _layout(key),
+                "value": _layout(value),
+                "mask": _layout(attn_mask),
+                "output": _layout(out),
+            }
+        )
+        return out
+
     results: dict[str, Any] = {}
     try:
-        with torch.no_grad():
+        with (
+            torch.no_grad(),
+            mock.patch.object(F, "scaled_dot_product_attention", observed_attention),
+        ):
             for call in cases.calls(setting):
                 observer.points.clear()
                 observer.logits.clear()
+                attention.clear()
                 entry: dict[str, Any] = {}
                 if call.kind == "write":
                     assert call.ids is not None
@@ -295,6 +334,7 @@ def _routine(model: DiffusionLanguageModel, setting: cases.Setting) -> dict[str,
                 entry["observed"] = [
                     {"point": point, **_described(tensor)} for point, tensor in points
                 ]
+                entry["attention"] = list(attention)
                 results[call.name] = entry
     finally:
         observer.close()
@@ -383,6 +423,22 @@ def test_the_references_cover_both_self_conditioning_paths_and_the_unguided_call
     assert factors == {0.25, 0.5}
     assert any(setting.head_dim == 128 for setting in cases.SETTINGS)
     assert any(setting.vocab == 131072 for setting in cases.SETTINGS)
+    # One copy of each key-value head, a single key-value head, and several.
+    copies = {setting.heads // setting.kv_heads for setting in cases.SETTINGS}
+    assert {1, 2} <= copies
+    assert any(setting.kv_heads == 1 for setting in cases.SETTINGS)
+    # A block that runs past max_position_embeddings, as the publisher's last
+    # block can.
+    assert any(
+        int(call.positions.max()) >= setting.max_positions
+        for setting in cases.SETTINGS
+        for call in cases.calls(setting)
+    )
+    # Every recorded call has the layouts of its attention's inputs.
+    for setting in cases.SETTINGS:
+        for run in _reference(setting)["runs"].values():
+            for entry in run["calls"].values():
+                assert len(entry["attention"]) >= setting.layers
 
 
 # --- DLMKit's promises -------------------------------------------------------
@@ -534,34 +590,60 @@ def test_a_log_snr_that_is_not_finite_at_a_noisy_position_is_refused() -> None:
         _logits(_small(), dataclasses.replace(state, log_snr=value))
 
 
-def test_a_position_beyond_the_context_is_refused() -> None:
-    state = _fields_state()
-    positions = (cases.BASE.max_positions - 2 + torch.arange(L))[None].expand(B, L)
-    with pytest.raises(ValueError, match="encodes positions"):
-        _logits(_small(), dataclasses.replace(state, position_ids=positions))
+def _short_context_network(max_positions: int, original: int) -> NemotronSigmaModel:
+    """A one-layer network of ``BASE``'s sizes whose YaRN has the original
+    context ``original``."""
+    from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+        published_rope,
+    )
+
+    rope = {
+        **published_rope(max_positions),
+        "original_max_position_embeddings": original,
+        "factor": max_positions / original,
+    }
+    setting = dataclasses.replace(cases.BASE, max_positions=max_positions)
+    torch.manual_seed(0)
+    config = network_config(setting, layers=1, rope_parameters=rope)
+    return NemotronSigmaModel(config).eval()
 
 
-def test_a_cache_and_call_beyond_the_context_are_refused() -> None:
+def _clean_call(positions: Tensor) -> dict[str, Tensor]:
+    count = int(positions.shape[1])
+    generator = torch.Generator().manual_seed(5)
+    return {
+        "latents": torch.zeros(1, count, cases.EMBED_DIM),
+        "timestep": torch.zeros(1, count),
+        "clean_tokens": torch.randint(0, 97, (1, count), generator=generator),
+        "position_ids": positions,
+    }
+
+
+def test_positions_past_the_context_are_taken_up_to_the_original_one() -> None:
+    """The publisher's last block can run past max_position_embeddings; below
+    YaRN's original context the port computes what it computes (the
+    references' setting ``tiny-one-copy-past-context``)."""
+    network = _short_context_network(8, 16)
+    with torch.no_grad():
+        network(**_clean_call(torch.arange(6, 16)[None]))
+        with pytest.raises(ValueError, match=r"encodes positions 0 \.\. 15"):
+            network(**_clean_call(torch.arange(7, 17)[None]))
+        with pytest.raises(ValueError, match="encodes positions"):
+            network(**_clean_call(torch.arange(-1, 3)[None]))
+
+
+def test_a_cache_and_call_beyond_the_original_context_are_refused() -> None:
     """Position ids inside the context do not make room for more cached
     positions: the published network scales a query by its slot in the
     cache."""
-    from transformers import DynamicCache
-
-    setting = dataclasses.replace(cases.BASE, max_positions=16)
-    torch.manual_seed(0)
-    network = NemotronSigmaModel(network_config(setting, layers=1)).eval()
-    tokens = torch.randint(0, setting.vocab, (1, 10))
-    calls = {
-        "latents": torch.zeros(1, 10, cases.EMBED_DIM),
-        "timestep": torch.zeros(1, 10),
-        "clean_tokens": tokens,
-        "position_ids": torch.arange(10)[None],
-    }
+    network = _short_context_network(8, 16)
     cache = DynamicCache(config=network.config)
     with torch.no_grad():
-        network(**calls, cache=cache)
+        network(**_clean_call(torch.arange(10)[None]), cache=cache)
         with pytest.raises(ValueError, match="at most 16 positions"):
-            network(**calls, cache=cache)
+            network(**_clean_call(torch.arange(7)[None]), cache=cache)
+        network(**_clean_call(torch.arange(6)[None]), cache=cache)
+        assert cache.get_seq_length() == 16
 
 
 @pytest.mark.parametrize("original", [16384, 2048])
