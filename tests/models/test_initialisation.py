@@ -45,6 +45,8 @@ from dlmkit.models import (
     LLaDAModel,
     NemotronDiffusionConfig,
     NemotronDiffusionModel,
+    NemotronSigmaConfig,
+    NemotronSigmaModel,
     TransformerConfig,
     TransformerModel,
     bd3lm_config,
@@ -53,6 +55,7 @@ from dlmkit.models import (
     flung_8b_config,
     llada_config,
     nemotron_diffusion_config,
+    nemotron_sigma_config,
 )
 from tests.support.golden_models import CASES, TINY_T5, VOCAB
 
@@ -84,6 +87,11 @@ def _dream() -> DreamConfig:
 
 def _nemotron() -> NemotronDiffusionConfig:
     return NemotronDiffusionConfig(**PORT_SIZES, num_key_value_heads=2, head_dim=8)
+
+
+def _nemotron_sigma() -> NemotronSigmaConfig:
+    sizes = {key: value for key, value in PORT_SIZES.items() if key != "mask_token_id"}
+    return NemotronSigmaConfig(**sizes, num_key_value_heads=2, head_dim=8)
 
 
 def _diffusion_gemma() -> DiffusionGemmaConfig:
@@ -176,6 +184,7 @@ MODELS: dict[
     "dream": (DreamModel, _dream, ()),
     "nemotron_diffusion": (NemotronDiffusionModel, _nemotron, ()),
     "diffusion_gemma": (DiffusionGemmaModel, _diffusion_gemma, ()),
+    "nemotron_sigma": (NemotronSigmaModel, _nemotron_sigma, ()),
     "flung": (
         FLUNGModel,
         lambda: FLUNGConfig(vocab_size=VOCAB, intermediate_size=48, **SIZES),
@@ -226,6 +235,11 @@ MODELS: dict[
     "model_bd3lm": (
         DiffusionLanguageModel,
         lambda: bd3lm_config(vocab_size=VOCAB, cond_dim=16, **SIZES),
+        (),
+    ),
+    "model_nemotron_sigma": (
+        DiffusionLanguageModel,
+        lambda: nemotron_sigma_config(network=_nemotron_sigma()),
         (),
     ),
     "model_flung_8b": (

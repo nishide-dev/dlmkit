@@ -1,0 +1,726 @@
+{
+ "repository": "nvidia/Nemotron-Labs-Sigma-8B",
+ "revision": "1ce07d33fb6af06b6d2bf8a60decd360f114caa8",
+ "publisher_files": {
+  "configuration_nemotron_labs_sigma.py": "1da65f46dc78164da6e95481b17ce370f8487d1ebc82751c1e47d8b047e609ad",
+  "modeling_nemotron_labs_sigma.py": "6307a1ff5904237629401e5abaa27b2a9fd21cffb7a86cffe0c7e39eafd048e3",
+  "config.json": "fe50389a91d7c1b883a8c8181df4bbaa3227135d392697354b7c760ecf0e6f14"
+ },
+ "environment": {
+  "python": "3.11.17",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "platform": "Linux-5.15.0-122-generic-x86_64-with-glibc2.35",
+  "device": "cpu",
+  "threads": 1,
+  "default_dtype": "float32",
+  "deterministic_algorithms": false
+ },
+ "setting": "head-128",
+ "sizes": {
+  "vocab_size": 97,
+  "hidden_size": 256,
+  "intermediate_size": 256,
+  "num_hidden_layers": 1,
+  "num_attention_heads": 4,
+  "num_key_value_heads": 1,
+  "head_dim": 128,
+  "max_position_embeddings": 4096
+ },
+ "runs": {
+  "float32": {
+   "inputs": {
+    "weights": {
+     "model.embed_tokens.weight": "92b1e47145824b260e26fe37008782406fcf0667b89af5adeafccb922030514a",
+     "model.layers.0.self_attn.q_proj.weight": "3ce26cc7bb297b2aa8b3cf686a42006da3969ce983c047badd42a0aaaa8fd4ed",
+     "model.layers.0.self_attn.k_proj.weight": "476ed6537c3910e4556c6d75bf6b487a900bc5f0abb9b1bfd0701ca1fbacc557",
+     "model.layers.0.self_attn.v_proj.weight": "799ba31534c9b8150c83363baf6ec74aa97fb04b07b15fae2666007d0c242af0",
+     "model.layers.0.self_attn.o_proj.weight": "289e7199191961ab4ca5d3be8b2f0c5351d4d0799e314026ce6591473e1a90bd",
+     "model.layers.0.mlp.gate_proj.weight": "9f1f89daa971c9ae9c7508fbe68acef22db0a0541d34d66cdc38c812d3b3706a",
+     "model.layers.0.mlp.up_proj.weight": "827caee05030df93c352fd068e286144c65d82811e3299fe90007ec89189a685",
+     "model.layers.0.mlp.down_proj.weight": "5c6b79ede7ef1869204e9c25e92dbb9655a77d7c9c424205fb524f3b0d595ec3",
+     "model.layers.0.input_layernorm.weight": "8893f5957e884030dd5cc3de906a24995a445212182f65cf9af7996b88c6d905",
+     "model.layers.0.post_attention_layernorm.weight": "50730f8c7511695dacfff8bd480cecce1bfe1572410d12d3fb344dfa76a90cec",
+     "model.norm.weight": "436ae2fd4f7f1274b6f2964882d9405df57238b0c22ac204c850c9c3dd82d403",
+     "lm_head.weight": "e28fd57626d3c27ee763634b8e8b48cce1a4b1b77bdf8c88afb94d97a92f7285",
+     "replaid_input_linear.weight": "77b8422c82f506d7e97f40eee6bca6c15acd4c5c4ae32ec647153b1e3ef3c005",
+     "replaid_selfcond_linear.weight": "8ec4021de4e8419eb5b7ecfc1c96d7f2da046601a0a8c0f914a9c142d35b2c3a",
+     "replaid_gamma_linear.weight": "bdda61c92574a385d62521ad6117dde1d95276194dc7bdb91a01a8c98e6f928f",
+     "replaid_embedding_matrix.matrix": "f06fc3adadb95f99609bc4ed73e5701cfc2b5ca15f59c17e19f7573e8b526e8a",
+     "gamma_bounds.endpoint_values": "cbc4ec23aae0b739b9cb1b0c0755312ea1b5bf8fdfd171278c923aa58cba1bf0"
+    },
+    "calls": {
+     "prompt_write": {
+      "kind": "write",
+      "start": 0,
+      "positions": [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3014, 3015, 3016, 3017, 3018, 3019],
+      "ids": {
+       "shape": [1, 20],
+       "dtype": "int64",
+       "sha256": "b2b37b6ac9556a652a979fbc5dc4608c35648972c4cef085c7360653042c8330"
+      },
+      "z": null,
+      "gamma": null,
+      "self_condition": null,
+      "guidance": 1.0
+     },
+     "block_1_step_1": {
+      "kind": "step",
+      "start": 20,
+      "positions": [3020, 3021, 3022, 3023, 3024, 3025, 3026, 3027, 3028, 3029, 3030, 3031, 3032, 3033, 3034, 3035],
+      "ids": null,
+      "z": {
+       "shape": [1, 16, 16],
+       "dtype": "float64",
+       "sha256": "a1effc959067521b1403bc45811d497c9c45b02c5dd561ceb21feb3a26ceb5fd"
+      },
+      "gamma": {
+       "shape": [1],
+       "dtype": "float64",
+       "sha256": "3014a89e910127bf581974995f17746e703b2a10b5e21121f1353ffb851a7741"
+      },
+      "self_condition": null,
+      "guidance": 3.0
+     },
+     "block_1_step_2": {
+      "kind": "step",
+      "start": 20,
+      "positions": [3020, 3021, 3022, 3023, 3024, 3025, 3026, 3027, 3028, 3029, 3030, 3031, 3032, 3033, 3034, 3035],
+      "ids": null,
+      "z": {
+       "shape": [1, 16, 16],
+       "dtype": "float64",
+       "sha256": "f300564682078af672511d41ebbcc2e4cf8ba5bd151d1f06189c9af066e24184"
+      },
+      "gamma": {
+       "shape": [1],
+       "dtype": "float64",
+       "sha256": "dbd4c1a79b2e521053ee9b910f06d6110e7169884cda62d8acf6b5f9dbf4b7dd"
+      },
+      "self_condition": {
+       "shape": [1, 16, 16],
+       "dtype": "float32",
+       "sha256": "789654218427f05329c997bb63c3436cd4c674cdc462be9a74c08d0c8c951a0c"
+      },
+      "guidance": 3.0
+     },
+     "block_1_write": {
+      "kind": "write",
+      "start": 20,
+      "positions": [3020, 3021, 3022, 3023, 3024, 3025, 3026, 3027, 3028, 3029, 3030, 3031, 3032, 3033, 3034, 3035],
+      "ids": {
+       "shape": [1, 16],
+       "dtype": "int64",
+       "sha256": "46a6ca17c5bf01d19975764c143116efdc48376262711b3e462209744e53956f"
+      },
+      "z": null,
+      "gamma": null,
+      "self_condition": null,
+      "guidance": 1.0
+     },
+     "block_2_step_1": {
+      "kind": "step",
+      "start": 36,
+      "positions": [3036, 3037, 3038, 3039, 3040, 3041, 3042, 3043, 3044, 3045, 3046, 3047, 3048, 3049, 3050, 3051],
+      "ids": null,
+      "z": {
+       "shape": [1, 16, 16],
+       "dtype": "float64",
+       "sha256": "90db5503bc7829819da47f5a2066a475e3b6838378057f92ad2138f76ccfdfa9"
+      },
+      "gamma": {
+       "shape": [1],
+       "dtype": "float64",
+       "sha256": "dde259eb6c7aa5546e9e5baa22259533b30803c98a29ad3a48682d44d8503549"
+      },
+      "self_condition": {
+       "shape": [1, 16, 16],
+       "dtype": "float32",
+       "sha256": "9ee5a00527d456fa687101b985cacc52c5028f99bdd97136a47e365d30ccbaf0"
+      },
+      "guidance": 1.0
+     }
+    }
+   },
+   "calls": {
+    "prompt_write": {
+     "cache": [
+      {
+       "keys": {
+        "shape": [1, 1, 20, 128],
+        "dtype": "float32",
+        "sha256": "4e1cdca80cd394608ba061c425efd619de7e0171f3e2bea26293db3e6ad88605"
+       },
+       "values": {
+        "shape": [1, 1, 20, 128],
+        "dtype": "float32",
+        "sha256": "991d58f58dcd10ff86b26d0946cd2590d4fadba6d2b7c9edb962d9e1d7c1c591"
+       }
+      }
+     ],
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 20, 256],
+       "dtype": "float32",
+       "sha256": "e3009128ff8865cad478a1d8582ca6f54563a494f696f45bfa262322022a03d9"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 20, 256],
+       "dtype": "float32",
+       "sha256": "4fc1684c7f2583945de489daffbe358850a4a388e1e9327270cbb7f9a40e82c8"
+      }
+     ]
+    },
+    "block_1_step_1": {
+     "logits": {
+      "shape": [1, 16, 97],
+      "dtype": "float32",
+      "sha256": "ad17e7c71fe576e674b66269d24ccc3068f66eabc0ff2a89dc765c14ae9661fc"
+     },
+     "argmax": [89, 23, 1, 52, 70, 64, 35, 70, 95, 37, 70, 70, 87, 53, 89, 10],
+     "guided": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "ebfe7f21fe9565fe1fe52bfa7ada3d7c020d9a90f44fce41d7af1928ce545da4"
+     },
+     "mean": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "3508a26a4ca26ac4eb2d1cc3de9baaa8115fc4f7a2a2002d98d234aea95fd59d"
+     },
+     "calls": 2,
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "e725d5e40d12b4df40cac7395c36e9f6d2e5e6484b35a38da5dff6a02050500b"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "b73c1ad25901b33e036046d6026fa260a0a3313161f3cd14443b39e93dfbb333"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "float32",
+       "sha256": "fbdb926b00bf9ee53a0fe800800e015071244a268ba265fe6551f7296383cf3b"
+      },
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "e725d5e40d12b4df40cac7395c36e9f6d2e5e6484b35a38da5dff6a02050500b"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "fc85d79c36bf2bc007067ecdf2a84c78e216304a0da393fc47c97c43bbeb7eb9"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "float32",
+       "sha256": "fe546beb0cc7d7d580ed14d0a9a150c77b0a250b23b70b4ea2a7a5333b85fc91"
+      }
+     ]
+    },
+    "block_1_step_2": {
+     "logits": {
+      "shape": [1, 16, 97],
+      "dtype": "float32",
+      "sha256": "346ca8ed6db52dff5e1ef7f5f6adc2bac9e614fc569c896568f9c03713b73eea"
+     },
+     "argmax": [12, 69, 81, 90, 53, 55, 34, 55, 76, 12, 80, 96, 89, 81, 58, 55],
+     "guided": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "22b4d81a16224b3a5997398310f5e4ae8d8410941f34cec83518200022447501"
+     },
+     "mean": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "4afacae3aafffe5515e2dc5a6adb1699865054a3c5e4b4af464804d2ab7c9a41"
+     },
+     "calls": 2,
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "19cf6be48e9230aa3a7ea506dbb05955ab57cdd2daa1515ee6ad048259ba8e92"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "dfebeadea3cdcbf2a6f25c5d0d3c3713128e5fc884012bf0e5053bd3481bcd66"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "float32",
+       "sha256": "37bd88a57846172dd6131c7fd07db4677d1a25de824706aa27d836ca25261992"
+      },
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "37c05cb65d9c236298b9908865546bb0e63dfa47aeeeb67ead2d6ab01a95bc94"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "cf51b71efc3e01e610d46ac67abc73ff722ca5306177c217c1d4448aa240ee20"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "float32",
+       "sha256": "500e444f9ed3024f20ce7ed9d529314e92429ae65ef47c95bfbafddaa2a03600"
+      }
+     ]
+    },
+    "block_1_write": {
+     "cache": [
+      {
+       "keys": {
+        "shape": [1, 1, 36, 128],
+        "dtype": "float32",
+        "sha256": "91db8faf4e2f4bfc5d0758c2689cfcea7e88ea50fa499f5c61d946b2dc4a3728"
+       },
+       "values": {
+        "shape": [1, 1, 36, 128],
+        "dtype": "float32",
+        "sha256": "2dc0cdbdf49dc3f26e48c06bad40c4d676958267e60cff64ea2444b38f5a39e4"
+       }
+      }
+     ],
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "8a599a254a8a965f301134b3efad7f0ad07f8dcbc58af49c69597fe282572b96"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "402440eab7cb57d3713ea14fec152fc177185a4bbc5cf7abf4ae342c0f2ab403"
+      }
+     ]
+    },
+    "block_2_step_1": {
+     "logits": {
+      "shape": [1, 16, 97],
+      "dtype": "float32",
+      "sha256": "907665c268091607efc2ef4be20a24a4971d38ced4a9ad092101444308002aca"
+     },
+     "argmax": [87, 52, 34, 66, 2, 2, 12, 49, 65, 26, 77, 58, 63, 34, 51, 27],
+     "guided": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "857d2f43e897f6e7e3cbba8dafeac7abe526a834844aa27405d921cde32cf1ea"
+     },
+     "mean": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "857d2f43e897f6e7e3cbba8dafeac7abe526a834844aa27405d921cde32cf1ea"
+     },
+     "calls": 1,
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "083405729148a622c74d63ba0034a70866bd8b030f16b5bced38a5304b376774"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "float32",
+       "sha256": "439c8b8e1e4f2130b277ea2d087d27ae822a66eda781f2296fc58f4a962408b7"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "float32",
+       "sha256": "75828c3458dd5da405cc668eca29184de43ee9332c15db379aa1b344714480fd"
+      }
+     ]
+    }
+   },
+   "normalized_embedding_matrix": {
+    "shape": [97, 16],
+    "dtype": "float32",
+    "sha256": "d8b9d4d6d10b3809ea5b1493a05d67c8eb22c2cf0553857f33360203f283b2b9"
+   },
+   "gamma_endpoints": [
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "b89cf50f416e420c4ab828e699c58caf6a0324e0a0874270dd0fa175b60e90c0"
+    },
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "36c7e9e04366427c6d78e01a3d0bdba3dba7f961537f3d13170058d02aa33e47"
+    }
+   ]
+  },
+  "bfloat16": {
+   "inputs": {
+    "weights": {
+     "model.embed_tokens.weight": "3e753bba96c5cff40866c047fbbe55a4178b3fe19a01e5d9fa631fe33ad99914",
+     "model.layers.0.self_attn.q_proj.weight": "ea1383c769de4ef383cdf8c35955004cceb1705681ae6c3943f775ccfd9acece",
+     "model.layers.0.self_attn.k_proj.weight": "652db8fdca262d4ffb197daebfacae3c9b6509b097864403b7fb0d8646451c74",
+     "model.layers.0.self_attn.v_proj.weight": "379318b8ea38838fd5413c613f603da211e76a46398dce79e4e87efb2fed60a3",
+     "model.layers.0.self_attn.o_proj.weight": "dfe73ac527ba54fcf77369e1d7fbf192bb4aeb2536b5846cba6ac2178b0a4c27",
+     "model.layers.0.mlp.gate_proj.weight": "8610afb4325a041d3687196e9c404a034f09c59b917cbe0cd682d3d3968f3313",
+     "model.layers.0.mlp.up_proj.weight": "5bc3058041906bf33b9537dbb489e3fa2c1ea1baeb35c3ffb73be6d12e92f33d",
+     "model.layers.0.mlp.down_proj.weight": "cbe9cbd17402e7defb84c30d978f1766291c4782bb1c4a24cf4d8d4929c5e788",
+     "model.layers.0.input_layernorm.weight": "fada884c4f81fb8ddc51409ebe2a222464254bbd0c4d6a99248ae70452814b5e",
+     "model.layers.0.post_attention_layernorm.weight": "d92ab1c010402f54bfa4f790f9a50f6d8fdc73ee26e7b343ff1dd8e15682b564",
+     "model.norm.weight": "b9637e8326d000f5c3d5b58a7650968ab17eef1f0bfc8e8d44f72481d961c7e2",
+     "lm_head.weight": "6ba4bb91299ed94d9dd0beb80771f522de20979fc69216ae11a86fc8889fa859",
+     "replaid_input_linear.weight": "07b81c3288405c5748add695e5fdbadc1348fe99fc64d3427c657a3e33019de3",
+     "replaid_selfcond_linear.weight": "19298a2355937c8454c75e9e2e2c7df6f2f5c6b0be8a538836b72123042c2d7c",
+     "replaid_gamma_linear.weight": "603c3b2e96430b409c7c674b975ad3c11d1219f887dca3678460e93ed6e600a3",
+     "replaid_embedding_matrix.matrix": "e4c7db892cbebd41e680fe50db39e8d117a117641ad08405ba84d518c07c9126",
+     "gamma_bounds.endpoint_values": "c8930e5a586ae98c5d0a4b3f6cf870581ebc714b13c8374e8f56f2d5e706434c"
+    },
+    "calls": {
+     "prompt_write": {
+      "kind": "write",
+      "start": 0,
+      "positions": [3000, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3014, 3015, 3016, 3017, 3018, 3019],
+      "ids": {
+       "shape": [1, 20],
+       "dtype": "int64",
+       "sha256": "b2b37b6ac9556a652a979fbc5dc4608c35648972c4cef085c7360653042c8330"
+      },
+      "z": null,
+      "gamma": null,
+      "self_condition": null,
+      "guidance": 1.0
+     },
+     "block_1_step_1": {
+      "kind": "step",
+      "start": 20,
+      "positions": [3020, 3021, 3022, 3023, 3024, 3025, 3026, 3027, 3028, 3029, 3030, 3031, 3032, 3033, 3034, 3035],
+      "ids": null,
+      "z": {
+       "shape": [1, 16, 16],
+       "dtype": "float64",
+       "sha256": "a1effc959067521b1403bc45811d497c9c45b02c5dd561ceb21feb3a26ceb5fd"
+      },
+      "gamma": {
+       "shape": [1],
+       "dtype": "float64",
+       "sha256": "3014a89e910127bf581974995f17746e703b2a10b5e21121f1353ffb851a7741"
+      },
+      "self_condition": null,
+      "guidance": 3.0
+     },
+     "block_1_step_2": {
+      "kind": "step",
+      "start": 20,
+      "positions": [3020, 3021, 3022, 3023, 3024, 3025, 3026, 3027, 3028, 3029, 3030, 3031, 3032, 3033, 3034, 3035],
+      "ids": null,
+      "z": {
+       "shape": [1, 16, 16],
+       "dtype": "float64",
+       "sha256": "f300564682078af672511d41ebbcc2e4cf8ba5bd151d1f06189c9af066e24184"
+      },
+      "gamma": {
+       "shape": [1],
+       "dtype": "float64",
+       "sha256": "dbd4c1a79b2e521053ee9b910f06d6110e7169884cda62d8acf6b5f9dbf4b7dd"
+      },
+      "self_condition": {
+       "shape": [1, 16, 16],
+       "dtype": "float32",
+       "sha256": "789654218427f05329c997bb63c3436cd4c674cdc462be9a74c08d0c8c951a0c"
+      },
+      "guidance": 3.0
+     },
+     "block_1_write": {
+      "kind": "write",
+      "start": 20,
+      "positions": [3020, 3021, 3022, 3023, 3024, 3025, 3026, 3027, 3028, 3029, 3030, 3031, 3032, 3033, 3034, 3035],
+      "ids": {
+       "shape": [1, 16],
+       "dtype": "int64",
+       "sha256": "46a6ca17c5bf01d19975764c143116efdc48376262711b3e462209744e53956f"
+      },
+      "z": null,
+      "gamma": null,
+      "self_condition": null,
+      "guidance": 1.0
+     },
+     "block_2_step_1": {
+      "kind": "step",
+      "start": 36,
+      "positions": [3036, 3037, 3038, 3039, 3040, 3041, 3042, 3043, 3044, 3045, 3046, 3047, 3048, 3049, 3050, 3051],
+      "ids": null,
+      "z": {
+       "shape": [1, 16, 16],
+       "dtype": "float64",
+       "sha256": "90db5503bc7829819da47f5a2066a475e3b6838378057f92ad2138f76ccfdfa9"
+      },
+      "gamma": {
+       "shape": [1],
+       "dtype": "float64",
+       "sha256": "dde259eb6c7aa5546e9e5baa22259533b30803c98a29ad3a48682d44d8503549"
+      },
+      "self_condition": {
+       "shape": [1, 16, 16],
+       "dtype": "float32",
+       "sha256": "9ee5a00527d456fa687101b985cacc52c5028f99bdd97136a47e365d30ccbaf0"
+      },
+      "guidance": 1.0
+     }
+    }
+   },
+   "calls": {
+    "prompt_write": {
+     "cache": [
+      {
+       "keys": {
+        "shape": [1, 1, 20, 128],
+        "dtype": "bfloat16",
+        "sha256": "e0decf743547a45606236fb0aa879dad87f18843b36a8af638080cf006a54562"
+       },
+       "values": {
+        "shape": [1, 1, 20, 128],
+        "dtype": "bfloat16",
+        "sha256": "f98034ea050b80b70b88bda5bf7390636491ccbaa09174b050f2f9fc31804685"
+       }
+      }
+     ],
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 20, 256],
+       "dtype": "bfloat16",
+       "sha256": "49d49824d0f1bed4a7104e7c6763e32e8a88b0ec99286c3353d10d3afff4791b"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 20, 256],
+       "dtype": "bfloat16",
+       "sha256": "d44e78f84eb294c18b09e056107756e10eaa65f6a06f7b8dcc77c81729b90060"
+      }
+     ]
+    },
+    "block_1_step_1": {
+     "logits": {
+      "shape": [1, 16, 97],
+      "dtype": "float32",
+      "sha256": "690fe426bf2e722dfc8aeac54a60c6a007ebd5c299ed44e493745e21a4f20bbc"
+     },
+     "argmax": [89, 23, 1, 52, 70, 64, 35, 70, 95, 37, 70, 70, 87, 53, 89, 10],
+     "guided": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "22d84ae773d546006a38ab3969d9c4da5be27c9b06b42a4960f7b1f0f79ca88c"
+     },
+     "mean": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "7560d5c53d7b7d9d1ded55c6a6855d1042d10b3f9df04cd9a5877134bf6ee026"
+     },
+     "calls": 2,
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "b2fe9cf1a2816e7d358c4439b50183c312bc4ae7f3ea34f59a4f3d222c39e582"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "b15178eda4f154c8df7ebd6fc20e0d229c0d0235ecfdbf6e22f8c47dd1276a20"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "bfloat16",
+       "sha256": "aedf48dd66c370579b9bb529c6341706197eac8e68be9e7bd772f697311c2e4c"
+      },
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "b2fe9cf1a2816e7d358c4439b50183c312bc4ae7f3ea34f59a4f3d222c39e582"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "fe862398240b524e379a0acd1f3ec0ae8e199fcb95b42338ea05d686a4c64257"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "bfloat16",
+       "sha256": "4ab00512e2cd9e6019f98eb01d693922cd0dccbd92bca6a10a0aec988681e11a"
+      }
+     ]
+    },
+    "block_1_step_2": {
+     "logits": {
+      "shape": [1, 16, 97],
+      "dtype": "float32",
+      "sha256": "4d4018a41e9d8258573a0fb3db85da1c23d5e76857eb74fdb3e07d638f1e9a90"
+     },
+     "argmax": [12, 69, 81, 90, 53, 55, 34, 55, 76, 12, 80, 96, 89, 81, 58, 55],
+     "guided": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "4748bb48b5382638e8a745f975be5775e9592244021973432ecf45518cd72f81"
+     },
+     "mean": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "73f5cfad29c734dd6455fc5754b1f2bd1c8ec7f5b458e9609243ad46bb4d691f"
+     },
+     "calls": 2,
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "8224fed96669d08129950c8fdaf3dc68226475a697f653a05d5525890998c23b"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "7f2138619b6ed5e5c88710dd443a8895a7baa178cc20eeebb4dd55c1c20b26a9"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "bfloat16",
+       "sha256": "520faf7c4cfc76d28a602e4002632a67cd21b7b4716d942b5bb3e3c66f8df6df"
+      },
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "7e48b8e3548c25f57d3ce355182276ea0fdd37c825f48dac3b8ae74f35a36796"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "fbbba1b115a6871ca614f24022bfdd7c8e52cce981086b0e8d03a308dce73575"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "bfloat16",
+       "sha256": "6d12a14c290385bd94ed2a93d0f33da8cbce36177157910ee6dcb685c7414aa8"
+      }
+     ]
+    },
+    "block_1_write": {
+     "cache": [
+      {
+       "keys": {
+        "shape": [1, 1, 36, 128],
+        "dtype": "bfloat16",
+        "sha256": "8a9eaf0446957acf01397bb407e3ce98f8edaa3898fc703ca9301310e1fac0ce"
+       },
+       "values": {
+        "shape": [1, 1, 36, 128],
+        "dtype": "bfloat16",
+        "sha256": "641f9d1ec910596b19fa829ba6c4367d4e207a382b354f77e4e8e6d9dae487e9"
+       }
+      }
+     ],
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "ecdc43a813c0700b45112408b54fd5265de720b9afb3a1830e60d357aaa5489c"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "b41ea33de0df287f24f27b66f85309f4a16b772609d96fde7707b826b6ff535b"
+      }
+     ]
+    },
+    "block_2_step_1": {
+     "logits": {
+      "shape": [1, 16, 97],
+      "dtype": "float32",
+      "sha256": "8ee9b9f6641276ad609771f8b759d11f5dacc4ed11c4e67d700eb103a33bdf56"
+     },
+     "argmax": [87, 52, 34, 66, 2, 2, 12, 49, 65, 26, 77, 58, 63, 34, 51, 27],
+     "guided": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "f163007c011a9743900c3676043e272f645a6ead553944d4b64d9af590904ace"
+     },
+     "mean": {
+      "shape": [1, 16, 16],
+      "dtype": "float32",
+      "sha256": "f163007c011a9743900c3676043e272f645a6ead553944d4b64d9af590904ace"
+     },
+     "calls": 1,
+     "observed": [
+      {
+       "point": "backbone_input",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "a89576dbccf3cc96d30bf17262c6fba5fd319b9e8082446ba87651c85559b33e"
+      },
+      {
+       "point": "backbone_output",
+       "shape": [1, 16, 256],
+       "dtype": "bfloat16",
+       "sha256": "bc9e4cc446b4e149af311b3e7e4cd64a2aab6e7772b4b40ed3c6974b6fd9d527"
+      },
+      {
+       "point": "head_output",
+       "shape": [1, 16, 97],
+       "dtype": "bfloat16",
+       "sha256": "2ee1b846e3da9f6c8819f571ec99140d26d63ddb5549b6ec01e1daa0a344646c"
+      }
+     ]
+    }
+   },
+   "normalized_embedding_matrix": {
+    "shape": [97, 16],
+    "dtype": "float32",
+    "sha256": "2ebc9dd4012fa572b1a89e44daa4bab85357904597d23f7643ebea42fb051ef5"
+   },
+   "gamma_endpoints": [
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "baabd697d9f4c71396c13ad9d5d34637fc9cb2c843bb1099437f74cd14ee1b57"
+    },
+    {
+     "shape": [],
+     "dtype": "float64",
+     "sha256": "1308578c29bcc65096da1655de117be7bf0a9ead1f14f8d6dcf965969507d9c8"
+    }
+   ]
+  }
+ }
+}

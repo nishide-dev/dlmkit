@@ -1,6 +1,7 @@
 """Configurations of the validated methods (MDLM, SEDD, ELF), of FLUNG's
 method (no published weights; nothing of it reproduced), and of the ports of
-published models (LLaDA, Dream, Nemotron-Labs-Diffusion).
+published models (LLaDA, Dream, Nemotron-Labs-Diffusion, DiffusionGemma, FLUNG 8B,
+Nemotron-Labs-Sigma).
 
 Each function returns a :class:`~dlmkit.models.DiffusionLanguageModelConfig`; build the
 model with ``DiffusionLanguageModel(config)`` (random weights, nothing downloaded)
@@ -11,9 +12,9 @@ published OpenWebText weights and the training configuration of the recorded
 reference outputs (which approximates the papers' setups, checked against
 them); LLaDA, Dream and Nemotron-Labs-Diffusion give the structure of
 the published models and the masked-diffusion loss of fine-tuning;
-DiffusionGemma and FLUNG 8B give the structure of the published networks for
-inference only (their objectives are there for construction, and their
-losses raise). One part
+DiffusionGemma, FLUNG 8B and Nemotron-Labs-Sigma give the structure of the
+published networks for inference only (their objectives are there for
+construction, and their losses raise). One part
 can be replaced: the network's sizes by keyword, or the network, the schedule
 or the objective whole; after building, ``model.swap(...)`` replaces any
 component.
@@ -57,11 +58,15 @@ from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronDiffusionConfig,
 )
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronSigmaConfig,
+)
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     D3PMObjective,
     ELFObjective,
     GaussianCrossEntropyObjective,
+    InferenceOnlyObjective,
     MDLMObjective,
     ScoreEntropyObjective,
 )
@@ -87,6 +92,7 @@ from dlmkit.samplers import (
     Sampler,
 )
 from dlmkit.schedules import (
+    CosineGaussianSchedule,
     InterpolatingSchedule,
     LinearGaussianSchedule,
     LinearTimeGrid,
@@ -1254,5 +1260,58 @@ def diffusion_gemma_config(
         ),
         parameterization=SoftmaxParameterization(),
         objective=D3PMObjective() if objective is None else objective,
+        sampler=sampler,
+    )
+
+
+def nemotron_sigma_config(
+    *,
+    network: NemotronSigmaConfig | None = None,
+    objective: Objective | None = None,
+    sampler: Sampler | None = None,
+    **network_options: Any,
+) -> DiffusionLanguageModelConfig:
+    """Nemotron-Labs-Sigma (NVIDIA, 2026, arXiv:2610.02665), for inference:
+    DLMKit's port of the network, which denoises a Gaussian state in a
+    16-dimensional space of token embeddings block by block. Not for
+    training.
+
+    With no arguments, the structure of the published 8B Base network
+    (``nvidia/Nemotron-Labs-Sigma-8B``): ``NemotronSigmaConfig()`` (34
+    layers, width 4096, 131,072 token ids, 4096 positions, the embedding
+    width 16); ``GaussianDiffusion(CosineGaussianSchedule())``, a nominal
+    variance-preserving process (the publisher's generation has no time,
+    only the noise level ``gamma``; the cosine schedule's time ``t``
+    corresponds to ``gamma = 2 log tan(pi t / 2)``, and the network reads
+    ``t`` only to tell the clean positions, of time 0, from the noisy ones);
+    and ``SoftmaxParameterization()`` (the network returns logits). No
+    representation: the network holds the embedding table and reads it
+    itself (:meth:`~dlmkit.models.NemotronSigmaModel.normalized_embedding_matrix`).
+
+    The objective, ``InferenceOnlyObjective()`` by default, is there only
+    because the composed model needs one: computing the loss raises
+    ``ValueError``. The publisher's training is not implemented.
+
+    No default sampler (``config.sampler`` is None); the publisher's
+    generation is not implemented yet. A sampler that reads the state's
+    ``clean_tokens`` and ``log_snr`` can be passed as ``sampler``.
+
+    Args:
+        network: Another ``NemotronSigmaConfig``.
+        objective: Another objective.
+        sampler: A default sampler (``config.sampler``); None by default.
+        **network_options: Arguments of ``NemotronSigmaConfig`` that replace
+            the preset's.
+
+    Raises:
+        ValueError: If ``network`` is given with network options, or a value
+            is rejected by its component.
+    """
+    net = _network(network, network_options, NemotronSigmaConfig)
+    return DiffusionLanguageModelConfig(
+        network=net,
+        process=GaussianDiffusion(CosineGaussianSchedule()),
+        parameterization=SoftmaxParameterization(),
+        objective=InferenceOnlyObjective() if objective is None else objective,
         sampler=sampler,
     )

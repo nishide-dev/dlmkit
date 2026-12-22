@@ -34,6 +34,8 @@ from dlmkit.models import (
     LLaDAConfig,
     LLaDAModel,
     NemotronDiffusionModel,
+    NemotronSigmaConfig,
+    NemotronSigmaModel,
     TransformerConfig,
     llada_config,
     mdlm_config,
@@ -87,6 +89,15 @@ MODELS: dict[str, Callable[[], PreTrainedConfig]] = {
     ),
     "elf_representation": lambda: ELFRepresentationConfig(
         encoder=TINY_T5, vocab_size=60, allow_random_encoder=True
+    ),
+    "nemotron_sigma": lambda: NemotronSigmaConfig(
+        vocab_size=VOCAB,
+        hidden_size=32,
+        intermediate_size=48,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
     ),
 }
 
@@ -335,6 +346,7 @@ def test_the_default_state_inputs_cannot_be_changed() -> None:
         DreamModel,
         NemotronDiffusionModel,
         DiffusionGemmaModel,
+        NemotronSigmaModel,
     ):
         assert network.state_inputs == {}
         with pytest.raises(TypeError):
