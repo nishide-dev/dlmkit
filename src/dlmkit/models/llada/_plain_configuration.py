@@ -221,7 +221,10 @@ class LLaDAConfig(PreTrainedConfig):
 
     Built in code (no ``model_type`` among the arguments, as transformers
     builds it with ``cls()``), the fields take the published 8B values by
-    default. Read from a serialised form (a ``config.json`` or a
+    default, except that the first member of a pair of alternatives
+    (``mlp_hidden_size`` or ``mlp_ratio``, ``embedding_size`` or
+    ``vocab_size``) is unset when only the second is given, so that the
+    given one is selected. Read from a serialised form (a ``config.json`` or a
     ``to_dict()``, which have a ``model_type``), the fields that the
     conversion of a published configuration requires must be there, and a
     missing optional field takes the conversion's value.
@@ -313,6 +316,12 @@ class LLaDAConfig(PreTrainedConfig):
             values = {**_DEFAULTS, **_SERIALISED_FALLBACKS}
         else:
             values = dict(_DEFAULTS)
+            for first, second in _ALTERNATIVES:
+                # The default of a pair's first member stands only when
+                # neither member is given; a given second member is then
+                # selected as the conversion selects it.
+                if first not in arguments and second in arguments:
+                    values[first] = None
         values.update(
             {key: arguments.pop(key) for key in _DEFAULTS if key in arguments}
         )
