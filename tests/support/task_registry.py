@@ -9,6 +9,13 @@ tables back as they were.
 The built-in tasks register when their module is first imported, which may
 happen inside the block; a built-in entry added there is kept (removing it
 would leave its imported module unregistered for the rest of the process).
+
+Only the two tables are restored. ``register_task`` also sets the ``name``
+attribute of the class it registers; that attribute keeps the registered
+name after the block (the class's earlier value is not known on entry, as
+the class need not exist yet). A test that reuses such a class outside the
+block must not rely on its ``name``. The tables are process-wide: the block
+does not isolate threads that register at the same time.
 """
 
 from collections.abc import Generator
