@@ -504,13 +504,20 @@ def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
     for item in result["comparisons"]:
         assert item["criterion"]
     assert result["cache_integrity"]["intact"]
-    assert result["pinned_checkpoint"]["established"] is True
-    assert result["pinned_checkpoint"]["by"]
+    assert result["reproduction"]["references_reproduced"] is True
+    assert "evidence" in result["reproduction"]["meaning"]
     assert result["reference_errors"] == []
     assert result["execution_errors"] == {"composed": None, "plain": None}
     assert result["loading"]["class"] == LLaDAModelLM.__name__
-    for kind in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs"):
+    for kind in ("missing_keys", "unexpected_keys", "mismatched_keys"):
         assert result["loading"][kind] == []
+    # Only the count of the error messages, whose text is not recorded.
+    assert result["loading"]["error_msgs"] == 0
+    # The references read: hashed, and not the repository's tracked files.
+    for kind, entry in result["references"].items():
+        data = (checkpoint / "references" / entry["file"]).read_bytes()
+        assert entry["sha256"] == hashlib.sha256(data).hexdigest(), kind
+        assert entry["tracked_at_commit"] is False, kind
     assert result["conditions"]["differences"] == {}
     assert result["mode"] == mode
     assert result["repository"] == REPOSITORY
@@ -557,6 +564,54 @@ def test_a_mismatch_whose_repeat_is_unstable_is_inconclusive(
     for item in items:
         assert item["details"]["plain"]["repeat_equal"] is False
     assert result["verdict"] == "inconclusive"
+
+
+def _relation_records(
+    agree: bool, plain_stable: bool, composed_stable: bool
+) -> dict[str, dict[str, Any]]:
+    """Prediction summaries of every CPU case for both entrances, with the
+    first results agreeing or not and each entrance's repeat stable or
+    not."""
+    records = {entrance: plain_gate._new_record() for entrance in ("composed", "plain")}
+    for case in CPU_CASES:
+        for entrance, stable in (
+            ("plain", plain_stable),
+            ("composed", composed_stable),
+        ):
+            digest = "a" if agree or entrance == "composed" else "b"
+            records[entrance]["prediction"][case] = {
+                "summary": {"logits": {"shape": [1], "dtype": "x", "sha256": digest}},
+                "repeat_equal": stable,
+            }
+    return records
+
+
+@pytest.mark.parametrize(
+    ("agree", "plain_stable", "composed_stable", "expected"),
+    [
+        (True, True, True, "pass"),
+        (False, True, True, "fail"),
+        (True, False, True, "inconclusive"),
+        (True, True, False, "inconclusive"),
+        (True, False, False, "inconclusive"),
+        (False, False, True, "inconclusive"),
+        (False, True, False, "inconclusive"),
+    ],
+)
+def test_a_relation_passes_only_when_both_repeats_are_stable_and_the_entrances_agree(
+    agree: bool, plain_stable: bool, composed_stable: bool, expected: str
+) -> None:
+    records = _relation_records(agree, plain_stable, composed_stable)
+    items = [
+        item
+        for item in plain_gate.relations(records, "cpu")
+        if item["kind"] == "prediction"
+    ]
+    assert [item["verdict"] for item in items] == [expected] * len(CPU_CASES)
+    for item in items:
+        assert "unstable" in item["criterion"]
+        if expected == "inconclusive":
+            assert "repeat" in item["details"]["reason"]
 
 
 def _command(
@@ -655,6 +710,73 @@ def test_an_interrupted_run_leaves_no_result_and_no_partial_file(
     assert not output.with_name(output.name + ".partial").exists()
 
 
+def _link(path: Path, target: Path, live: bool) -> None:
+    if live:
+        target.write_text("outside")
+    path.symlink_to(target)
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+@pytest.mark.parametrize("live", [False, True], ids=["dangling", "live"])
+@pytest.mark.parametrize("which", ["output", "partial"])
+def test_the_command_refuses_a_link_at_the_output_or_its_partial_file(
+    checkpoint: Path,
+    tmp_path: Path,
+    offline: None,
+    monkeypatch: pytest.MonkeyPatch,
+    which: str,
+    live: bool,
+    overwrite: bool,
+) -> None:
+    """A symbolic link at either path is refused, ``--overwrite`` or not,
+    before the run: neither the link nor its target is touched."""
+    output = tmp_path / "out" / "result.json"
+    output.parent.mkdir()
+    path = output if which == "output" else plain_gate.partial_path(output)
+    target = tmp_path / "elsewhere" / "target.json"
+    target.parent.mkdir()
+    _link(path, target, live)
+    monkeypatch.setattr(plain_gate, "run_gate", _raising(AssertionError("ran")))
+    extra = ("--overwrite",) if overwrite else ()
+    with pytest.raises(SystemExit, match="link"):
+        plain_gate.main(_command(checkpoint, output, *extra))
+    assert path.is_symlink()
+    if live:
+        assert target.read_text() == "outside"
+    else:
+        assert not target.exists()
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["dangling", "live"])
+def test_writing_never_follows_a_link_at_the_partial_file(
+    tmp_path: Path, live: bool
+) -> None:
+    """A link made at the partial file after the command's check: the
+    partial file is created exclusively, without following a link, so the
+    writing fails and leaves the link and its target as they were."""
+    output = tmp_path / "result.json"
+    target = tmp_path / "elsewhere.json"
+    _link(plain_gate.partial_path(output), target, live)
+    with pytest.raises(OSError):
+        plain_gate.write_json(output, {"verdict": "pass"})
+    assert plain_gate.partial_path(output).is_symlink()
+    assert not output.exists()
+    if live:
+        assert target.read_text() == "outside"
+    else:
+        assert not target.exists()
+
+
+def test_writing_replaces_a_link_at_the_output_not_its_target(tmp_path: Path) -> None:
+    output = tmp_path / "result.json"
+    target = tmp_path / "elsewhere.json"
+    _link(output, target, live=True)
+    plain_gate.write_json(output, {"verdict": "pass"})
+    assert not output.is_symlink()
+    assert json.loads(output.read_text()) == {"verdict": "pass"}
+    assert target.read_text() == "outside"
+
+
 def test_a_repository_id_is_read_from_the_cache(checkpoint: Path) -> None:
     weights = plain_gate.resolve_weights(REPOSITORY, REVISION, cache=checkpoint / "hub")
     assert weights.resolve() == _snapshot(checkpoint).resolve()
@@ -695,7 +817,7 @@ def test_a_substituted_consistent_snapshot_keeps_its_integrity_but_does_not_pass
     _replace_tensor(root, change)
     result = _gate(root)
     assert result["cache_integrity"]["intact"]
-    assert result["pinned_checkpoint"]["established"] is False
+    assert result["reproduction"]["references_reproduced"] is False
     assert set(_verdicts(result, entrance="composed", kind="logits")) == {"fail"}
     assert set(_verdicts(result, entrance="plain", kind="logits")) == {"inconclusive"}
     assert result["verdict"] == "inconclusive"
@@ -752,6 +874,28 @@ def test_an_absent_loading_info_list_is_not_taken_as_empty(
     assert _verdicts(result, kind="loading") == ["fail"]
     assert result["loading"]["error_msgs"] is None
     assert result["verdict"] == "fail"
+
+
+def test_the_loading_records_key_names_and_only_a_count_of_error_messages(
+    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain_auto(register_plain_models)
+    loader = plain_gate.AutoModel.from_pretrained
+
+    def with_errors(*args: Any, **kwargs: Any) -> Any:
+        model, info = loader(*args, **kwargs)
+        info["error_msgs"] = [f"cannot load: {SECRET}", "another"]
+        info["mismatched_keys"] = {("model.lm_head.weight", (2, 3), (4, 3))}
+        return model, info
+
+    monkeypatch.setattr(plain_gate.AutoModel, "from_pretrained", with_errors)
+    result = _gate(checkpoint)
+    assert _verdicts(result, kind="loading") == ["fail"]
+    assert result["loading"]["error_msgs"] == 2
+    assert result["loading"]["mismatched_keys"] == ["model.lm_head.weight"]
+    text = json.dumps(result)
+    for part in ("4242", "/home/someone", "cannot load"):
+        assert part not in text
 
 
 def test_a_difference_of_the_plain_model_alone_fails(
@@ -1118,6 +1262,103 @@ def test_a_reference_with_a_duplicate_key_is_refused(
     result = _gate(root)
     assert any("duplicate" in error for error in result["reference_errors"])
     assert set(_verdicts(result)) == {"not_run"}
+
+
+def _duplicate_secret(root: Path) -> None:
+    path = root / "references" / f"{NAME}.cpu.json"
+    text = path.read_text()
+    key = json.dumps(SECRET)
+    path.write_text(text[:-1] + f", {key}: 1, {key}: 2}}")
+
+
+UNPLANNED_TEXT: dict[str, tuple[str, Callable[[Path], None]]] = {
+    "unplanned_case": (
+        "cpu",
+        lambda root: _edit_reference(
+            root,
+            "cpu",
+            lambda r: (
+                r["inputs"].update({SECRET: r["inputs"]["s16"]}),
+                r["logits"].update({SECRET: {}}),
+            ),
+        ),
+    ),
+    "unplanned_run": (
+        "gpu",
+        lambda root: _edit_reference(
+            root, "generation", lambda r: r["runs"].append({"name": SECRET})
+        ),
+    ),
+    "duplicate_key": ("cpu", _duplicate_secret),
+    "repository": (
+        "cpu",
+        lambda root: _edit_reference(
+            root, "cpu", lambda r: r.update(repository=SECRET)
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("edit", list(UNPLANNED_TEXT))
+def test_text_of_a_reference_is_not_recorded_unless_it_is_a_planned_name(
+    checkpoint: Path, plain_auto: Register, tmp_path: Path, edit: str
+) -> None:
+    """The reference's errors and the skip are fixed descriptions, naming a
+    case or a run only when it is one of the plan (an unplanned one is
+    counted)."""
+    plain_auto(register_plain_models)
+    root = _copy(checkpoint, tmp_path)
+    mode, change = UNPLANNED_TEXT[edit]
+    change(root)
+    result = _gate(root, mode)
+    assert result["verdict"] == "not_run"
+    assert result["repository"] == REPOSITORY
+    text = json.dumps(result)
+    for part in ("4242", "/home/someone", "GPU 0"):
+        assert part not in text
+    if edit.startswith("unplanned"):
+        assert any("1 not planned" in error for error in result["reference_errors"])
+
+
+@pytest.mark.parametrize("problem", ["missing", "directory", "not_json"])
+def test_an_unreadable_reference_gives_a_result_of_comparisons_not_run(
+    checkpoint: Path,
+    plain_auto: Register,
+    tmp_path: Path,
+    offline: None,
+    problem: str,
+) -> None:
+    plain_auto(register_plain_models)
+    root = _copy(checkpoint, tmp_path)
+    path = root / "references" / f"{NAME}.cpu.json"
+    path.unlink()
+    if problem == "directory":
+        path.mkdir()
+    elif problem == "not_json":
+        path.write_text("{")
+    output = tmp_path / "result.json"
+    status = plain_gate.main(_command(root, output))
+    result = json.loads(output.read_text())
+    assert status == 1
+    assert result["skipped"]["reason"] == "reference_invalid"
+    assert {item["details"]["reason"] for item in result["comparisons"]} == {
+        "reference_invalid"
+    }
+    expected = hashlib.sha256(b"{").hexdigest() if problem == "not_json" else None
+    assert result["references"]["cpu"]["sha256"] == expected
+    assert result["references"]["cpu"]["tracked_at_commit"] is False
+
+
+def test_the_registered_references_are_the_tracked_files_at_the_commit(
+    tmp_path: Path,
+) -> None:
+    path = plain_gate.REFERENCES / f"{NAME}.cpu.json"
+    data = path.read_bytes()
+    assert plain_gate.tracked_at_commit(path, data) is True
+    assert plain_gate.tracked_at_commit(path, data + b"\n") is False
+    copy = tmp_path / path.name
+    copy.write_bytes(data)
+    assert plain_gate.tracked_at_commit(copy, data) is False
 
 
 @pytest.mark.parametrize(
