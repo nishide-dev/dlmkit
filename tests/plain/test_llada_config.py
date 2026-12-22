@@ -865,3 +865,37 @@ def test_a_configuration_at_its_defaults_saves_every_required_field(
         **LLaDAConfig().to_dict(),
         "_name_or_path": "",
     }
+
+
+# --- the selected second alternative, as the conversion computes it ----------
+
+SECOND_VALUES: list[object] = [True, False, 2.0, 2.5, "x", None, 0, -1, 3]
+
+
+def _outcome(read: Callable[[], Any]) -> tuple[str, object]:
+    """``("sizes", (vocabulary, feed-forward width))``, or ``("refused",
+    exception type)``."""
+    try:
+        config = read()
+    except (TypeError, ValueError, KeyError) as error:
+        return "refused", type(error)
+    vocab = getattr(config, "network_vocab_size", None) or config.vocab_size
+    return "sizes", (vocab, config.intermediate_size)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("mlp_hidden_size", "mlp_ratio"), ("embedding_size", "vocab_size")],
+)
+@pytest.mark.parametrize("value", SECOND_VALUES, ids=repr)
+def test_a_selected_second_alternative_gives_the_conversions_result(
+    tmp_path: Path, plain_auto: Register, first: str, second: str, value: object
+) -> None:
+    plain_auto(register_plain_models)
+    config = {**_tiny_llada_published(), first: None, second: value}
+    today = _outcome(lambda: llada_config_from_published(config))
+    new = _outcome(lambda: _from_file(tmp_path, config))
+    # The same sizes, or both refuse (the exception types may differ).
+    assert new[0] == today[0], (today, new)
+    if today[0] == "sizes":
+        assert new == today
