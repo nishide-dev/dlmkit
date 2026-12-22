@@ -17,8 +17,13 @@ routine call, on a state of the written prefix and the call's positions
 under a block-causal structure (so that every row of the call may attend to
 every key, and the network passes no mask, as the routine does). The logits
 of every call and the keys and values every call computes in each layer must
-have the recorded SHA-256, dtype and shape: equal bit for bit. This holds in
-float32 without autocast and with bf16 weights under the CPU autocast (the
+have the recorded SHA-256, dtype and shape: equal bit for bit. The queries,
+keys and values given to ``scaled_dot_product_attention``, its output and
+the input of the output projection must have the recorded shapes, strides,
+contiguity and dtypes (the hashes of contiguous copies cannot see a layout).
+A call on a whole state of three rows without a cache, with one time and one
+target time per row, is compared in the same way. This holds in float32
+without autocast and with bf16 weights under the CPU autocast (the
 publisher's routine enters it for bf16 weights on a device other than CUDA),
 with one intra-op thread, as recorded. It is a regression target for these
 sizes, weights and calls, not a bound for every input.
@@ -34,16 +39,19 @@ DLMKit's own promises, separately:
 - the refusal of a positive time without a target time.
 """
 
+import contextlib
 import copy
 import dataclasses
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
@@ -178,29 +186,87 @@ def _state(
     )
 
 
+def _layout(tensor: Tensor) -> dict[str, Any]:
+    return {
+        "shape": list(tensor.shape),
+        "stride": list(tensor.stride()),
+        "contiguous": tensor.is_contiguous(),
+        "dtype": str(tensor.dtype).removeprefix("torch."),
+    }
+
+
+@contextlib.contextmanager
+def _attention_layouts(
+    network: torch.nn.Module, layers: int
+) -> Generator[list[dict[str, Any]]]:
+    """The memory layouts of the queries, keys and values given to
+    ``scaled_dot_product_attention`` in every layer of the calls inside, of
+    its output and of the input of the output projection, recorded as the
+    references record them."""
+    record: list[dict[str, Any]] = []
+    original = F.scaled_dot_product_attention
+
+    def wrapped(query: Tensor, key: Tensor, value: Tensor, *args: Any, **kwargs: Any):
+        out = original(query, key, value, *args, **kwargs)
+        record.append(
+            {
+                "query": _layout(query),
+                "key": _layout(key),
+                "value": _layout(value),
+                "output": _layout(out),
+            }
+        )
+        return out
+
+    def projection_input(module: torch.nn.Module, inputs: tuple[Tensor, ...]) -> None:
+        record[-1]["projection_input"] = _layout(inputs[0])
+
+    handles = [
+        network.get_submodule(
+            f"blocks.{index}.attention_out"
+        ).register_forward_pre_hook(projection_input)
+        for index in range(layers)
+    ]
+    try:
+        with mock.patch.object(F, "scaled_dot_product_attention", wrapped):
+            yield record
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
+def _autocast(dtype: torch.dtype) -> torch.autocast:
+    """The CPU autocast of the run: bf16 for bf16 weights, else none."""
+    if dtype == torch.bfloat16:
+        return torch.autocast("cpu", dtype=torch.bfloat16)
+    return torch.autocast("cpu", enabled=False)
+
+
 def _routine(
     model: DiffusionLanguageModel, dtype: torch.dtype, setting: cases.Setting
 ) -> dict[str, dict[str, Any]]:
     """The calls of ``flung_cases.calls``, in order, through ``predict`` with
-    one cache: the logits of each, and the keys and values it computes."""
+    one cache: the logits of each, the keys and values it computes and the
+    layouts of the attention's inputs and output."""
     cache = DynamicCache()
     prefix: list[cases.Call] = []
     results: dict[str, dict[str, Any]] = {}
-    autocast = (
-        torch.autocast("cpu", dtype=torch.bfloat16)
-        if dtype == torch.bfloat16
-        else torch.autocast("cpu", enabled=False)
-    )
-    with autocast:
+    with (
+        _autocast(dtype),
+        _attention_layouts(model.network, setting.layers) as attention,
+    ):
         for call in cases.calls(dtype, setting):
             state = _state(call, prefix)
             start, end = state.x.shape[1] - call.x.shape[1], state.x.shape[1]
+            attention.clear()
             if call.keep:
                 logits = _raw(model, state, cache=cache, commit_until=end)
+                layouts = list(attention)
                 written = _written(cache, start)
                 prefix.append(call)
             else:
                 logits = _raw(model, state, cache=cache)
+                layouts = list(attention)
                 assert cache.get_seq_length() == start
                 # The keys and values the call computes, kept on a copy.
                 kept = copy.deepcopy(cache)
@@ -214,6 +280,7 @@ def _routine(
                     {"keys": _described(keys), "values": _described(values)}
                     for keys, values in written
                 ],
+                "attention": layouts,
             }
     return results
 
@@ -250,6 +317,14 @@ def test_the_references_were_recorded_from_these_weights_and_calls(
             ]
             assert call.positions[0].tolist() == entry["positions"]
             assert call.keep == entry["keep"]
+        call = cases.row_time_call(dtype, sizes)
+        entry = reference["runs"][name]["whole_state"][call.name]["inputs"]
+        assert call.target_time is not None
+        assert _described(call.x) == entry["x"]
+        assert _described(call.t) == entry["t"]
+        assert _described(call.target_time) == entry["target_time"]
+        assert _described(call.self_condition) == entry["self_condition"]
+        assert call.positions[0].tolist() == entry["positions"]
 
 
 @pytest.mark.parametrize("name", sorted(DTYPES))
@@ -268,6 +343,36 @@ def test_every_call_gives_the_publishers_logits_keys_and_values_bit_for_bit(
         logits = {key: expected["logits"][key] for key in ("shape", "dtype", "sha256")}
         assert result["logits"] == logits, call
         assert result["cache"] == expected["cache"], call
+        assert result["attention"] == expected["attention"], call
+
+
+@pytest.mark.parametrize("name", sorted(DTYPES))
+@pytest.mark.parametrize("setting", sorted(SETTINGS))
+def test_a_whole_state_with_one_time_per_row_gives_the_publishers_logits(
+    setting: str, name: str, one_thread: None
+) -> None:
+    """Three rows (one at time 0), one time and one target time per row, no
+    cache: the logits bit for bit, and the attention's layouts."""
+    dtype, sizes = DTYPES[name], SETTINGS[setting]
+    call = cases.row_time_call(dtype, sizes)
+    expected = _reference(sizes)["runs"][name]["whole_state"][call.name]
+    network = _model(dtype, sizes).network
+    with (
+        torch.no_grad(),
+        _autocast(dtype),
+        _attention_layouts(network, sizes.layers) as attention,
+    ):
+        logits = network(
+            latents=call.x,
+            timestep=call.t,
+            target_time=call.target_time,
+            self_condition=call.self_condition,
+            position_ids=call.positions,
+        ).logits
+    assert logits.argmax(-1).tolist() == expected["logits"]["argmax"]
+    summary = {key: expected["logits"][key] for key in ("shape", "dtype", "sha256")}
+    assert _described(logits) == summary
+    assert attention == expected["attention"]
 
 
 # --- the rule of the target time ---------------------------------------------

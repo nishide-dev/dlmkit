@@ -132,8 +132,8 @@ INTERMEDIATE = TINY.intermediate
 @dataclass(frozen=True)
 class Call:
     """One call of the network: its input state, times, self-conditioning
-    input and positions (all ``[1, n, ...]``), and whether the routine keeps
-    the keys and values it writes."""
+    input and positions (``[B, n, ...]``; the times ``[B, n]`` or ``[B]``),
+    and whether the routine keeps the keys and values it writes."""
 
     name: str
     x: Tensor
@@ -334,3 +334,33 @@ def calls(dtype: torch.dtype = torch.float32, setting: Setting = TINY) -> list[C
     write("block_1_write", block, BLOCK, 4)
     step("block_2_step_1", block + BLOCK, LAST_BLOCK, 5, 30, False)
     return result
+
+
+# The rows of the whole-state call with one time per row: two noisy rows and
+# one clean (time 0, where the target time is not read).
+ROW_TIMES = (0.7, 0.0, 0.3)
+ROW_TARGETS = (0.6, 0.45, 0.25)
+ROW_LENGTH = 24
+
+
+def row_time_call(dtype: torch.dtype = torch.float32, setting: Setting = TINY) -> Call:
+    """A call on a whole state of three rows without a cache, with one time
+    and one target time per row (``[B]``), the self-conditioning input an
+    estimate, at the setting's positions from the start of the shifted grid.
+    No routine call has this form; it checks the per-row times."""
+    batch, count, width = len(ROW_TIMES), ROW_LENGTH, setting.hidden
+    generator = torch.Generator().manual_seed(SEED + 3000)
+    x = torch.randn(batch, count, width, generator=generator, dtype=torch.float32)
+    rows = torch.randn(batch, count, width, generator=generator, dtype=torch.float32)
+    estimate = ROW_NORM * torch.nn.functional.normalize(rows, dim=-1)
+    index = torch.arange((-PROMPT) % BLOCK, (-PROMPT) % BLOCK + count)
+    positions = setting.first_position + setting.stride * index
+    return Call(
+        name="rows_whole_state",
+        x=x,
+        t=torch.tensor(ROW_TIMES, dtype=torch.float32),
+        target_time=torch.tensor(ROW_TARGETS, dtype=torch.float32),
+        self_condition=estimate.to(dtype),
+        positions=positions[None].expand(batch, count),
+        keep=False,
+    )

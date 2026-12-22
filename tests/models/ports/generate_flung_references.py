@@ -39,8 +39,14 @@ input and weight, and for every call of each run the SHA-256, shape and dtype
 of the logits and of the keys and values the call computed in each layer
 (the keys after the query-key normalisation and the rotation, as the cache
 holds them), the argmax at every position and 32 logits at fixed
-coordinates. No tensor is written to it. With ``--full``, the tensors are
-also saved there (not in the repository), for a comparison of every element.
+coordinates, and the memory layout (shape, strides, contiguity, dtype) of
+the queries, keys and values given to
+``torch.nn.functional.scaled_dot_product_attention`` in every layer, of its
+output and of the input of the attention's output projection. Each run also
+records a call on a whole state of three rows without a cache, with one
+time and one target time per row (``flung_cases.row_time_call``). No tensor
+is written to it. With ``--full``, the tensors are also saved there (not in
+the repository), for a comparison of every element.
 """
 
 import argparse
@@ -53,10 +59,13 @@ import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any, Protocol, cast
+from unittest import mock
 
 import torch
+import torch.nn.functional as F
 from transformers import AutoConfig, AutoModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,15 +91,70 @@ def describe(tensor: torch.Tensor) -> dict[str, Any]:
     }
 
 
+def layout(tensor: torch.Tensor) -> dict[str, Any]:
+    """The memory layout of a tensor as an operation receives it."""
+    return {
+        "shape": list(tensor.shape),
+        "stride": list(tensor.stride()),
+        "contiguous": tensor.is_contiguous(),
+        "dtype": str(tensor.dtype).removeprefix("torch."),
+    }
+
+
+@contextlib.contextmanager
+def attention_layouts(model: Any, layers: int) -> Generator[list[dict[str, Any]]]:
+    """Record, for every attention of the calls inside, the layouts of the
+    queries, keys and values given to
+    ``torch.nn.functional.scaled_dot_product_attention``, of its output, and
+    of the input of the attention's output projection (in the order of the
+    calls; the list is emptied by the caller after each call)."""
+    record: list[dict[str, Any]] = []
+    original = F.scaled_dot_product_attention
+
+    def wrapped(query, key, value, *args, **kwargs):
+        out = original(query, key, value, *args, **kwargs)
+        record.append(
+            {
+                "query": layout(query),
+                "key": layout(key),
+                "value": layout(value),
+                "output": layout(out),
+            }
+        )
+        return out
+
+    def projection_input(module, inputs):
+        record[-1]["projection_input"] = layout(inputs[0])
+
+    handles = [
+        model.get_submodule(
+            cases.published_name(f"blocks.{index}.attention_out.weight").removesuffix(
+                ".weight"
+            )
+        ).register_forward_pre_hook(projection_input)
+        for index in range(layers)
+    ]
+    try:
+        with mock.patch.object(F, "scaled_dot_product_attention", wrapped):
+            yield record
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
 def summarise_logits(logits: torch.Tensor) -> dict[str, Any]:
-    _, length, vocab = logits.shape
+    """SHA-256, shape and dtype, the argmax at every position (of the one
+    row; of every row for several) and 32 values of the first row."""
+    batch, length, vocab = logits.shape
     generator = torch.Generator().manual_seed(0)
     positions = torch.randint(0, length, (SAMPLES,), generator=generator)
     tokens = torch.randint(0, vocab, (SAMPLES,), generator=generator)
     values = logits.detach().float()
     return {
         **describe(logits),
-        "argmax": logits.argmax(-1)[0].tolist(),
+        "argmax": logits.argmax(-1)[0].tolist()
+        if batch == 1
+        else logits.argmax(-1).tolist(),
         "samples": [
             [int(p), int(v), float(values[0, p, v])]
             for p, v in zip(positions.tolist(), tokens.tolist(), strict=True)
@@ -107,17 +171,19 @@ def inputs_record(dtype: torch.dtype, setting: cases.Setting) -> dict[str, Any]:
         "calls": {},
     }
     for call in cases.calls(dtype, setting):
-        record["calls"][call.name] = {
-            "x": describe(call.x),
-            "t": describe(call.t),
-            "target_time": None
-            if call.target_time is None
-            else describe(call.target_time),
-            "self_condition": describe(call.self_condition),
-            "positions": call.positions[0].tolist(),
-            "keep": call.keep,
-        }
+        record["calls"][call.name] = call_record(call)
     return record
+
+
+def call_record(call: cases.Call) -> dict[str, Any]:
+    return {
+        "x": describe(call.x),
+        "t": describe(call.t),
+        "target_time": None if call.target_time is None else describe(call.target_time),
+        "self_condition": describe(call.self_condition),
+        "positions": call.positions[0].tolist(),
+        "keep": call.keep,
+    }
 
 
 def small_config(publisher: Path, directory: Path, setting: cases.Setting) -> None:
@@ -183,8 +249,13 @@ def run(
     caches: list[Any] = [None] * setting.layers
     results: dict[str, Any] = {}
     tensors: dict[str, torch.Tensor] = {}
-    with torch.no_grad(), autocast:
+    with (
+        torch.no_grad(),
+        autocast,
+        attention_layouts(model, setting.layers) as attention,
+    ):
         for call in cases.calls(dtype, setting):
+            attention.clear()
             options: dict[str, Any] = {
                 "self_cond": call.self_condition,
                 "position_ids": call.positions,
@@ -201,7 +272,11 @@ def run(
                 tensors[f"{call.name}/keys/{index}"] = keys
                 tensors[f"{call.name}/values/{index}"] = values
             tensors[f"{call.name}/logits"] = logits
-            results[call.name] = {"logits": summarise_logits(logits), "cache": layers}
+            results[call.name] = {
+                "logits": summarise_logits(logits),
+                "cache": layers,
+                "attention": list(attention),
+            }
             print(call.name, results[call.name]["logits"]["sha256"], flush=True)
             if call.keep:
                 for index, (keys, values) in enumerate(written):
@@ -213,11 +288,31 @@ def run(
                             torch.cat([caches[index][1], values], 2),
                         )
                     )
+        # A whole state without a cache, with one time per row.
+        call = cases.row_time_call(dtype, setting)
+        attention.clear()
+        logits, _ = model(
+            call.x,
+            call.t,
+            self_cond=call.self_condition,
+            position_ids=call.positions,
+            t_ref=call.target_time,
+            return_flow=True,
+        )
+        tensors[f"{call.name}/logits"] = logits
+        whole: dict[str, Any] = {
+            call.name: {
+                "inputs": call_record(call),
+                "logits": summarise_logits(logits),
+                "attention": list(attention),
+            }
+        }
+        print(call.name, whole[call.name]["logits"]["sha256"], flush=True)
     if full is not None:
         full.mkdir(parents=True, exist_ok=True)
         name = str(dtype).removeprefix("torch.")
         torch.save(tensors, full / f"{PREFIX}.{setting.name}.{name}.pt")
-    return {"autocast": under_autocast, "calls": results}
+    return {"autocast": under_autocast, "calls": results, "whole_state": whole}
 
 
 def environment() -> dict[str, Any]:
