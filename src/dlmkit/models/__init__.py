@@ -47,6 +47,10 @@ from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
 from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronDiffusionModel,
 )
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronSigmaConfig,
+)
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronSigmaModel
 from dlmkit.models.presets import (
     bd3lm_config,
     diffucoder_config,
@@ -59,6 +63,7 @@ from dlmkit.models.presets import (
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
+    nemotron_sigma_config,
     sedd_config,
     udlm_config,
 )
@@ -91,6 +96,8 @@ __all__ = [
     "LLaDAModel",
     "NemotronDiffusionConfig",
     "NemotronDiffusionModel",
+    "NemotronSigmaConfig",
+    "NemotronSigmaModel",
     "NetworkOutput",
     "PublishedFormat",
     "TransformerConfig",
@@ -107,6 +114,7 @@ __all__ = [
     "llada_config",
     "mdlm_config",
     "nemotron_diffusion_config",
+    "nemotron_sigma_config",
     "sedd_config",
     "udlm_config",
 ]
@@ -122,6 +130,7 @@ _MODELS = (
     (NemotronDiffusionConfig, NemotronDiffusionModel),
     (DiffusionGemmaConfig, DiffusionGemmaModel),
     (FLUNGConfig, FLUNGModel),
+    (NemotronSigmaConfig, NemotronSigmaModel),
     (DiffusionLanguageModelConfig, DiffusionLanguageModel),
 )
 
@@ -135,6 +144,7 @@ _PUBLISHED_FORMATS = (
     "dlmkit.models.ddit.published",
     "dlmkit.models.diffusion_gemma.published",
     "dlmkit.models.flung.published",
+    "dlmkit.models.nemotron_sigma.published",
 )
 
 

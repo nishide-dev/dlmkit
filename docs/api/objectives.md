@@ -20,4 +20,6 @@
 
 ::: dlmkit.objectives.GaussianCrossEntropyObjective
 
+::: dlmkit.objectives.InferenceOnlyObjective
+
 ::: dlmkit.objectives.two_stream_state
