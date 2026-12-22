@@ -5,8 +5,10 @@ evaluation callback.
 ``EMACallback`` and ``EvaluationCallback`` take any subclass of the private
 base ``_SeededModule``: here a small one that trains a plain Transformer with
 an MDLM method (a stand-in for the module that holds a plain model and a
-method). An unrelated ``LightningModule`` is refused with the error text of
-before, and ``DiffusionLanguageModule`` is a ``_SeededModule``.
+method), which hands the method to the evaluation through the base's private
+hook. An unrelated ``LightningModule`` is refused with the error text of
+before, and ``DiffusionLanguageModule`` is a ``_SeededModule`` whose hook
+gives no method, whatever children a subclass registers.
 """
 
 from collections.abc import Callable, Mapping
@@ -46,6 +48,9 @@ class PlainModule(_SeededModule):
 
     def configure_optimizers(self) -> torch.optim.Optimizer:
         return torch.optim.AdamW(self.model.parameters(), lr=1e-2)
+
+    def _evaluation_method(self) -> DiffusionMethod | None:
+        return self.method
 
 
 class Unrelated(L.LightningModule):
@@ -137,3 +142,93 @@ def test_both_callbacks_refuse_an_unrelated_module_as_before(
         match=r"^EvaluationCallback requires a DiffusionLanguageModule, got Unrelated$",
     ):
         callback.setup(make_trainer(), Unrelated(), "fit")
+
+
+def test_the_evaluation_callback_sees_the_average_through_the_bound_model(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    module = plain_module()
+    tasks = cases.training_tasks()
+    ema = EMACallback(decay=0.5)
+    callback = EvaluationCallback(
+        tasks,
+        name="plain",
+        every_n_steps=2,
+        seed=5,
+        sampler=cases.ancestral_sampler(),
+        batch_size=2,
+        ema=ema,
+    )
+    trainer = make_trainer(max_steps=2, callbacks=[ema, callback])
+    trainer.fit(module, train_dataloaders=make_loader(cases.batches()[:2]))
+    assert callback.latest_step == 2
+
+    def evaluated() -> dict[str, Any]:
+        bound = module.method.bind(module.model).eval()
+        out = {}
+        for label, task in tasks.items():
+            sampler = cases.ancestral_sampler() if label == "uncond" else None
+            seed = derive_seed("evaluation", 5, label)
+            with torch.no_grad():
+                out[label] = evaluate(
+                    bound,
+                    task,
+                    generator=torch.Generator().manual_seed(seed),
+                    sampler=sampler,
+                    batch_size=2,
+                ).metrics
+        return out
+
+    with ema.ema_weights(module):
+        averaged = evaluated()
+    training = evaluated()
+    recorded = {label: result.metrics for label, result in callback.latest.items()}
+    assert recorded == averaged
+    assert recorded["bound"] != training["bound"], "the average was not evaluated"
+    for result in callback.latest.values():
+        assert result.conditions["training"]["weights"] == "ema"
+
+
+class ComposedWithAMethodChild(DiffusionLanguageModule):
+    """A subclass of the composed module that registers a diffusion method
+    as a child named ``method`` for its own purposes."""
+
+    def __init__(self, model: torch.nn.Module) -> None:
+        super().__init__(model)
+        self.method = mdlm_method(mask_token_id=cases.MASK)
+
+
+def test_a_composed_module_with_a_method_child_is_evaluated_as_before(
+    make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
+) -> None:
+    module = ComposedWithAMethodChild(cases.transformer_mdlm(seed=3))
+    assert module._evaluation_method() is None
+    tasks = cases.training_tasks()
+    callback = EvaluationCallback(
+        tasks,
+        name="composed",
+        every_n_steps=2,
+        seed=5,
+        sampler=cases.ancestral_sampler(),
+        batch_size=2,
+    )
+    trainer = make_trainer(max_steps=2, callbacks=[callback])
+    trainer.fit(module, train_dataloaders=make_loader(cases.batches()[:2]))
+    assert callback.latest_step == 2
+    composed = module.model.eval()
+    for label, result in callback.latest.items():
+        identity = result.conditions["model"]
+        assert identity["class"].endswith(".DiffusionLanguageModel"), identity
+        assert "method" not in identity
+        sampler = cases.ancestral_sampler() if label == "uncond" else None
+        seed = derive_seed("evaluation", 5, label)
+        with torch.no_grad():
+            expected = evaluate(
+                composed,
+                tasks[label],
+                generator=torch.Generator().manual_seed(seed),
+                sampler=sampler,
+                batch_size=2,
+            )
+        assert result.metrics == expected.metrics, label
+        assert result.per_example == expected.per_example, label
