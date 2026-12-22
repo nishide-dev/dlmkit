@@ -29,9 +29,10 @@ Computation (H the hidden size, h the heads, d = H / h, I the MLP width):
   then their sines, in float32; then a linear layer to ``H``, SiLU and a
   linear layer, both with biases. A time is one per row ``[B]`` or one per
   position ``[B, L]``, and the condition keeps that form (``[B, H]`` or
-  ``[B, L, H]``); when some time is positive, a time and a target time of
-  different forms are both taken per position (so the rows of such a state
-  are computed per position, those at time 0 included). The condition of
+  ``[B, L, H]``). When some time is positive, the target time must have
+  the time's form (a single value counts as one per row), as the published
+  network takes the two in one shape; another form raises ``ValueError``.
+  The condition of
   a position whose time is positive is ``time_embedding(t) +
   target_time_embedding(target)``; that of a position whose time is 0 is
   ``time_embedding(t)`` alone, chosen per position, so that nothing at such
@@ -160,6 +161,9 @@ def _rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     even, odd = pairs[..., 0], pairs[..., 1]
     rotated = torch.stack([cos * even - sin * odd, sin * even + cos * odd], dim=-1)
     return rotated.to(x.dtype).transpose(1, 2).flatten(-2)
+
+
+_FORMS = {1: "one per row [B]", 2: "one per position [B, L]"}
 
 
 def _time_form(value: Tensor, batch: int, length: int, name: str) -> Tensor:
@@ -415,7 +419,9 @@ class FLUNGModel(SDPAAttention, DiffusionNetwork):
                 shape of ``latents``; ``None`` reads zeros.
             target_time: The target time, in the forms of ``timestep``; read
                 only at the positions whose time is positive, and required
-                when there is one.
+                when there is one. When a time is positive it must have the
+                form of ``timestep`` (a single value counts as one per row);
+                when none is, it is not read and any form is taken.
 
         Returns:
             ``NetworkOutput`` whose ``logits`` are ``[B, L, V]``, in the
@@ -425,11 +431,11 @@ class FLUNGModel(SDPAAttention, DiffusionNetwork):
             ValueError: If ``input_ids`` is given or ``latents`` missing,
                 ``timestep`` is missing, a time or the target time has
                 another shape, a time is positive and ``target_time`` is
-                missing, the mask or the position ids have another shape
-                (or the mask other values), ``self_condition`` has another
-                shape, or the cache holds positions in another number of
-                layers than the network's, or in layers of different
-                lengths.
+                missing or in another form than ``timestep``, the mask or
+                the position ids have another shape (or the mask other
+                values), ``self_condition`` has another shape, or the cache
+                holds positions in another number of layers than the
+                network's, or in layers of different lengths.
         """
         state = check_inputs(self, input_ids, latents)
         batch, length = int(state.shape[0]), int(state.shape[1])
@@ -454,10 +460,11 @@ class FLUNGModel(SDPAAttention, DiffusionNetwork):
             # is the call without it, in the same forms and shapes.
             target = None
         elif target is not None and target.dim() != time.dim():
-            # One per row and one per position: both per position.
-            time, target = (
-                value if value.dim() == 2 else value[:, None].expand(batch, length)
-                for value in (time, target)
+            raise ValueError(
+                "FLUNGModel takes target_time in the form of timestep when a "
+                f"time is positive, as the published network does: timestep "
+                f"is {_FORMS[time.dim()]}, target_time {_FORMS[target.dim()]} "
+                "(a single value counts as one per row)"
             )
         positive = time != 0
         past = 0
@@ -485,7 +492,7 @@ class FLUNGModel(SDPAAttention, DiffusionNetwork):
         self, time: Tensor, target: Tensor | None, positive: Tensor
     ) -> Tensor:
         """The condition, ``[B, H]`` or ``[B, L, H]`` for times ``[B]`` or
-        ``[B, L]`` (the time and the target time of the same form): the time's
+        ``[B, L]`` (the target time, when given, of the same form): the time's
         embedding, plus the target time's where the time is positive (chosen
         per row or per position)."""
         condition = self.time_embedding(time)
