@@ -2,6 +2,7 @@
 
 import math
 import operator
+from collections.abc import Mapping
 from typing import Any, SupportsFloat, SupportsIndex
 
 from transformers import PreTrainedConfig
@@ -10,31 +11,78 @@ from dlmkit._validation import check_vocab_size, positive_int
 from dlmkit.models._published import check_published
 from dlmkit.models.llada.published import _LLADA_IGNORED, _LLADA_READ, _LLADA_REFUSED
 
-LOADING_FIELDS = frozenset(
-    {
-        "attn_implementation",
-        "dtype",
-        "experts_implementation",
-        "name_or_path",
-        "num_labels",
-        "output_attentions",
-        "torch_dtype",
-    }
-)
-"""The arguments transformers adds to the configuration's while loading
-(``PreTrainedConfig.from_dict`` puts them into the dictionary it reads when
-they are given to ``from_pretrained``). They are handed to
-``PreTrainedConfig``."""
+_PUBLISHER_FIELDS = _LLADA_READ | set(_LLADA_REFUSED) | _LLADA_IGNORED
 
-SAVED_FIELDS = frozenset({"dtype", "exact_attention_kernel", "tie_word_embeddings"})
-"""The fields this configuration's ``save_pretrained`` writes that a
-publisher's ``config.json`` does not have."""
+TRANSFORMERS_FIELDS = (
+    frozenset(PreTrainedConfig().to_dict())
+    | {"attn_implementation", "experts_implementation", "name_or_path", "num_labels"}
+    | {"torch_dtype"}
+) - _PUBLISHER_FIELDS
+"""The fields of transformers' own configuration: those its base class
+serialises (``PreTrainedConfig().to_dict()``), and the arguments that
+``PreTrainedConfig.from_dict`` moves from ``from_pretrained``'s keyword
+arguments into the configuration's (``attn_implementation``,
+``experts_implementation``, ``name_or_path``, ``num_labels``,
+``torch_dtype``); the publishers' fields among them are left to their rules.
+They are handed to ``PreTrainedConfig``."""
 
-# The publishers' fields that describe the file, not the network: kept by
-# transformers itself (architectures, transformers_version, auto_map), or
+DLMKIT_FIELDS = frozenset({"exact_attention_kernel", "tie_word_embeddings"})
+"""DLMKit's own fields, which its save writes and a publisher's file lacks."""
+
+# The publishers' fields that transformers keeps itself, and those that are
 # not stored (model_type is the class's, _name_or_path is set at loading).
-_TRANSFORMERS_FIELDS = frozenset({"architectures", "transformers_version", "auto_map"})
+_KEPT_BY_TRANSFORMERS = frozenset({"architectures", "transformers_version", "auto_map"})
 _NOT_STORED = frozenset({"model_type", "_name_or_path"})
+
+# The values of a configuration built in code: the published 8B models'.
+_DEFAULTS: dict[str, Any] = {
+    "d_model": 4096,
+    "n_layers": 32,
+    "n_heads": 32,
+    "n_kv_heads": None,
+    "mlp_hidden_size": 12288,
+    "mlp_ratio": 4,
+    "embedding_size": 126464,
+    "vocab_size": 126464,
+    "max_sequence_length": 4096,
+    "rms_norm_eps": 1e-5,
+    "rope_theta": 500000.0,
+    "rope_full_precision": True,
+    "mask_token_id": 126336,
+    "pad_token_id": 126081,
+    "eos_token_id": 126081,
+    "init_std": 0.02,
+    "exact_attention_kernel": True,
+    "tie_word_embeddings": False,
+}
+
+# A serialised configuration (one with a model_type: a file or to_dict()) is
+# read as the conversion of a published configuration reads one: these
+# fields are required, a missing optional field takes the conversion's
+# value, and of each pair of alternatives one must be set.
+_REQUIRED = (
+    "d_model",
+    "n_layers",
+    "n_heads",
+    "rms_norm_eps",
+    "rope_theta",
+    "max_sequence_length",
+    "mask_token_id",
+)
+_ALTERNATIVES = (("mlp_hidden_size", "mlp_ratio"), ("embedding_size", "vocab_size"))
+_SERIALISED_FALLBACKS: dict[str, Any] = {
+    "n_kv_heads": None,
+    "mlp_hidden_size": None,
+    "mlp_ratio": None,
+    "embedding_size": None,
+    "vocab_size": None,
+    "rope_full_precision": True,
+    "pad_token_id": None,
+    "eos_token_id": None,
+    "init_std": 0.02,
+    "exact_attention_kernel": True,
+    "tie_word_embeddings": False,
+}
 
 
 def _positive_float(name: str, value: object) -> float:
@@ -60,48 +108,151 @@ def _flag(name: str, value: object) -> bool:
     return value
 
 
+def _optional(check: Any, name: str, value: object) -> Any:
+    return None if value is None else check(name, value)
+
+
+def _validated(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """The checked values of the network's fields (``n_kv_heads`` None
+    becomes ``n_heads``).
+
+    Raises:
+        TypeError: If a size is not an integer or a real number, or a flag
+            is not a bool.
+        ValueError: If a size is out of range, the heads do not divide the
+            widths, a width or vocabulary is given by neither alternative,
+            the mask token is outside the embedding, or
+            ``tie_word_embeddings`` is not False.
+    """
+    d_model = positive_int("d_model", fields["d_model"])
+    heads = positive_int("n_heads", fields["n_heads"])
+    kv = fields["n_kv_heads"]
+    kv_heads = heads if kv is None else positive_int("n_kv_heads", kv)
+    if d_model % heads != 0 or (d_model // heads) % 2 != 0:
+        raise ValueError(
+            f"d_model ({d_model}) must be n_heads ({heads}) times an even "
+            "per-head dimension"
+        )
+    if heads % kv_heads != 0:
+        raise ValueError(f"n_kv_heads ({kv_heads}) must divide n_heads ({heads})")
+    mlp_hidden_size = _optional(
+        positive_int, "mlp_hidden_size", fields["mlp_hidden_size"]
+    )
+    mlp_ratio = _optional(positive_int, "mlp_ratio", fields["mlp_ratio"])
+    if mlp_hidden_size is None and mlp_ratio is None:
+        raise ValueError("one of mlp_hidden_size and mlp_ratio must be set")
+    embedding_size = _optional(
+        lambda _, value: check_vocab_size(value),
+        "embedding_size",
+        fields["embedding_size"],
+    )
+    vocab_size = _optional(
+        lambda _, value: check_vocab_size(value), "vocab_size", fields["vocab_size"]
+    )
+    if embedding_size is None and vocab_size is None:
+        raise ValueError("one of embedding_size and vocab_size must be set")
+    network_vocab = embedding_size or vocab_size
+    mask = _token_id("mask_token_id", fields["mask_token_id"])
+    if mask is None or not 0 <= mask < network_vocab:
+        raise ValueError(
+            f"mask_token_id ({mask}) must be in [0, {network_vocab}) (the "
+            "embedding size)"
+        )
+    tie = fields["tie_word_embeddings"]
+    if tie is not False:
+        raise ValueError(
+            "tie_word_embeddings must be False (the LLaDA network's output layer "
+            f"is not tied to its input embedding), got {tie!r}"
+        )
+    return {
+        "d_model": d_model,
+        "n_layers": positive_int("n_layers", fields["n_layers"]),
+        "n_heads": heads,
+        "n_kv_heads": kv_heads,
+        "mlp_hidden_size": mlp_hidden_size,
+        "mlp_ratio": mlp_ratio,
+        "embedding_size": embedding_size,
+        "vocab_size": vocab_size,
+        "max_sequence_length": positive_int(
+            "max_sequence_length", fields["max_sequence_length"]
+        ),
+        "rms_norm_eps": _positive_float("rms_norm_eps", fields["rms_norm_eps"]),
+        "rope_theta": _positive_float("rope_theta", fields["rope_theta"]),
+        "rope_full_precision": _flag(
+            "rope_full_precision", fields["rope_full_precision"]
+        ),
+        "mask_token_id": mask,
+        "pad_token_id": _token_id("pad_token_id", fields["pad_token_id"]),
+        "eos_token_id": _token_id("eos_token_id", fields["eos_token_id"]),
+        "init_std": _positive_float("init_std", fields["init_std"]),
+        "exact_attention_kernel": _flag(
+            "exact_attention_kernel", fields["exact_attention_kernel"]
+        ),
+        "tie_word_embeddings": False,
+    }
+
+
 class LLaDAConfig(PreTrainedConfig):
     """The configuration of the LLaDA network under the publishers' field
     names (``model_type`` ``"llada"``), as in the ``config.json`` of the
-    published LLaDA-8B models; the defaults are their values.
+    published LLaDA-8B models.
 
-    The fields are stored under the publishers' names (``d_model``,
-    ``n_layers``, ``n_heads``, ``n_kv_heads``, ``mlp_hidden_size``,
-    ``mlp_ratio``, ``embedding_size``, ``vocab_size``,
-    ``max_sequence_length``, ``init_std`` ...), so the saved ``config.json``
-    has them. transformers' standard names read and write them through
-    ``attribute_map`` (``hidden_size``, ``num_hidden_layers``,
-    ``num_attention_heads``, ``num_key_value_heads``,
-    ``max_position_embeddings``, ``initializer_range``);
+    The fields are stored under the publishers' names, so the saved
+    ``config.json`` has them: ``d_model``, ``n_layers``, ``n_heads``,
+    ``n_kv_heads`` (None: ``n_heads``), ``mlp_hidden_size`` (else
+    ``mlp_ratio`` times ``d_model``), ``mlp_ratio``, ``embedding_size`` (the
+    network's vocabulary; else ``vocab_size``), ``vocab_size``,
+    ``max_sequence_length``, ``rms_norm_eps``, ``rope_theta``,
+    ``rope_full_precision``, ``mask_token_id``, ``pad_token_id``,
+    ``eos_token_id``, ``init_std``; and DLMKit's ``exact_attention_kernel``
+    (the attention calls exclude torch's memory-efficient backend, as
+    :class:`~dlmkit.models.LLaDAConfig` describes) and
+    ``tie_word_embeddings`` (only False). transformers' standard names read
+    and write them through ``attribute_map`` (``hidden_size``,
+    ``num_hidden_layers``, ``num_attention_heads``, ``num_key_value_heads``,
+    ``max_position_embeddings``, ``initializer_range``); a standard name and
+    its field given together with different values are refused.
     ``intermediate_size`` is a property that is not saved.
 
-    The arguments are accounted for as the conversion of a published
-    configuration accounts for the fields of a published ``config.json``:
+    Built in code (no ``model_type`` among the arguments, as transformers
+    builds it with ``cls()``), the fields take the published 8B values by
+    default. Read from a serialised form (a ``config.json`` or a
+    ``to_dict()``, which have a ``model_type``), the fields that the
+    conversion of a published configuration requires must be there, and a
+    missing optional field takes the conversion's value.
+
+    The arguments are accounted for as that conversion accounts for the
+    fields of a published ``config.json``:
 
     - the publishers' fields are read, checked (and refused unless at the
       value of the published models, which the network implements), or
       ignored as irrelevant to the network, by the same rules and with the
-      same errors;
-    - the arguments transformers adds while loading (:data:`LOADING_FIELDS`)
-      go to ``PreTrainedConfig``;
-    - the fields this configuration's own save writes and a publisher's file
-      lacks (:data:`SAVED_FIELDS`): ``exact_attention_kernel`` (a bool),
-      ``tie_word_embeddings`` (only False: the network's output layer is not
-      tied, as in the published models) and ``dtype``;
+      same errors; the checked and ignored ones are kept as given;
+    - the fields of transformers' own configuration
+      (:data:`TRANSFORMERS_FIELDS`) go to ``PreTrainedConfig``;
+    - DLMKit's own fields (:data:`DLMKIT_FIELDS`);
     - any other argument is refused, since it may change the network.
 
-    The configuration cannot tell whether its arguments come from a
-    publisher's file or from its own save: a publisher's file with a field
-    of the last two groups is accepted.
+    The configuration cannot tell whether a serialised form comes from a
+    publisher or from its own save: a publisher's file with a field of the
+    last two groups is accepted.
+
+    A configuration object can be changed after it is built (an attribute
+    set directly, ``update``, or the keyword arguments of
+    ``from_pretrained``, which transformers sets on the built
+    configuration) into a state the arguments would be refused in.
+    :meth:`check` refuses such a state, and the network runs it when it is
+    built, so no network is built from it.
 
     Raises:
         TypeError: If a size is not an integer or a real number, or a flag
             is not a bool.
         ValueError: If a checked field has another value, an argument is
-            unknown, a size is out of range, the heads do not divide the
-            widths, the mask token is outside the vocabulary, a standard name
-            and its publisher's field are both given with different values,
-            or ``tie_word_embeddings`` is True.
+            unknown, a serialised form lacks a required field, a size is out
+            of range, the heads do not divide the widths, the mask token is
+            outside the embedding, a standard name and its field are both
+            given with different values, or ``tie_word_embeddings`` is not
+            False.
     """
 
     model_type = "llada"
@@ -114,114 +265,76 @@ class LLaDAConfig(PreTrainedConfig):
         "initializer_range": "init_std",
     }
 
-    def __init__(
-        self,
-        *,
-        d_model: int = 4096,
-        n_layers: int = 32,
-        n_heads: int = 32,
-        n_kv_heads: int | None = None,
-        mlp_hidden_size: int | None = 12288,
-        mlp_ratio: int = 4,
-        embedding_size: int | None = 126464,
-        vocab_size: int = 126464,
-        max_sequence_length: int = 4096,
-        rms_norm_eps: float = 1e-5,
-        rope_theta: float = 500000.0,
-        rope_full_precision: bool = True,
-        mask_token_id: int = 126336,
-        pad_token_id: int | None = 126081,
-        eos_token_id: int | None = 126081,
-        init_std: float = 0.02,
-        exact_attention_kernel: bool = True,
-        tie_word_embeddings: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        given = {
-            "d_model": d_model,
-            "n_layers": n_layers,
-            "n_heads": n_heads,
-            "n_kv_heads": n_kv_heads,
-            "max_sequence_length": max_sequence_length,
-            "init_std": init_std,
-        }
-        # A standard name is taken when its field is at its default or has
-        # the same value.
-        defaults = LLaDAConfig.__init__.__kwdefaults__ or {}
+    def __init__(self, **kwargs: Any) -> None:
+        arguments = dict(kwargs)
         for standard, field in self.attribute_map.items():
-            if standard in kwargs:
-                value = kwargs.pop(standard)
-                if given[field] != defaults.get(field) and given[field] != value:
+            if standard in arguments:
+                value = arguments.pop(standard)
+                if field in arguments and arguments[field] != value:
                     raise ValueError(
-                        f"{standard} ({value!r}) and {field} ({given[field]!r}) "
-                        "name the same field with different values"
+                        f"{standard} ({value!r}) and {field} "
+                        f"({arguments[field]!r}) name the same field with "
+                        "different values"
                     )
-                given[field] = value
-        loading = {key: kwargs.pop(key) for key in LOADING_FIELDS & set(kwargs)}
-        if tie_word_embeddings is not False:
-            raise ValueError(
-                f"tie_word_embeddings must be False (the LLaDA network's output "
-                f"layer is not tied to its input embedding), got "
-                f"{tie_word_embeddings!r}"
-            )
-        check_published(kwargs, _LLADA_READ, _LLADA_REFUSED, _LLADA_IGNORED)
-
-        self.d_model = positive_int("d_model", given["d_model"])
-        self.n_layers = positive_int("n_layers", given["n_layers"])
-        heads = positive_int("n_heads", given["n_heads"])
-        kv_heads = (
-            heads
-            if given["n_kv_heads"] is None
-            else positive_int("n_kv_heads", given["n_kv_heads"])
+                arguments[field] = value
+        serialised = "model_type" in arguments
+        passed = {
+            key: arguments.pop(key)
+            for key in (TRANSFORMERS_FIELDS | _KEPT_BY_TRANSFORMERS) & set(arguments)
+        }
+        own = {key: arguments.pop(key) for key in DLMKIT_FIELDS & set(arguments)}
+        check_published(arguments, _LLADA_READ, _LLADA_REFUSED, _LLADA_IGNORED)
+        if serialised:
+            missing = [key for key in _REQUIRED if key not in arguments]
+            missing += [
+                " or ".join(pair)
+                for pair in _ALTERNATIVES
+                if all(arguments.get(key) is None for key in pair)
+            ]
+            if missing:
+                raise ValueError(f"the configuration lacks required fields: {missing}")
+            values = {**_DEFAULTS, **_SERIALISED_FALLBACKS}
+        else:
+            values = dict(_DEFAULTS)
+        values.update(
+            {key: arguments.pop(key) for key in _DEFAULTS if key in arguments}
         )
-        if self.d_model % heads != 0 or (self.d_model // heads) % 2 != 0:
-            raise ValueError(
-                f"d_model ({self.d_model}) must be n_heads ({heads}) times an even "
-                "per-head dimension"
-            )
-        if heads % kv_heads != 0:
-            raise ValueError(f"n_kv_heads ({kv_heads}) must divide n_heads ({heads})")
-        self.n_heads = heads
-        self.n_kv_heads = kv_heads
-        self.mlp_ratio = positive_int("mlp_ratio", mlp_ratio)
-        self.mlp_hidden_size = (
-            None
-            if mlp_hidden_size is None
-            else positive_int("mlp_hidden_size", mlp_hidden_size)
-        )
-        self.vocab_size = check_vocab_size(vocab_size)
-        self.embedding_size = (
-            None if embedding_size is None else check_vocab_size(embedding_size)
-        )
-        self.max_sequence_length = positive_int(
-            "max_sequence_length", given["max_sequence_length"]
-        )
-        self.rms_norm_eps = _positive_float("rms_norm_eps", rms_norm_eps)
-        self.rope_theta = _positive_float("rope_theta", rope_theta)
-        self.rope_full_precision = _flag("rope_full_precision", rope_full_precision)
-        mask = _token_id("mask_token_id", mask_token_id)
-        if mask is None or not 0 <= mask < self.network_vocab_size:
-            raise ValueError(
-                f"mask_token_id ({mask}) must be in "
-                f"[0, {self.network_vocab_size}) (the embedding size)"
-            )
-        self.mask_token_id = mask
-        self.pad_token_id = _token_id("pad_token_id", pad_token_id)
-        self.eos_token_id = _token_id("eos_token_id", eos_token_id)
-        self.init_std = _positive_float("init_std", given["init_std"])
-        self.exact_attention_kernel = _flag(
-            "exact_attention_kernel", exact_attention_kernel
-        )
-        self.tie_word_embeddings = False
-        passed = dict(loading)
-        for key, value in kwargs.items():
-            if key in _TRANSFORMERS_FIELDS:
-                passed[key] = value
-            elif key not in _NOT_STORED:
+        values.update(own)
+        for key, value in _validated(values).items():
+            setattr(self, key, value)
+        for key, value in arguments.items():
+            if key not in _NOT_STORED:
                 # A checked or an ignored field of the publishers, kept under
                 # its name and value so that the saved file has it.
                 setattr(self, key, value)
         super().__init__(**passed)
+        self.check()
+
+    def check(self) -> None:
+        """Refuse the configuration's current state as its arguments would be
+        refused: a checked field at another value, an unknown field, or a
+        value out of range or inconsistent with the others.
+
+        Raises:
+            TypeError: If a size is not an integer or a real number, or a
+                flag is not a bool.
+            ValueError: As the configuration's arguments.
+        """
+        fields = self.to_dict()
+        check_published(
+            {
+                key: value
+                for key, value in fields.items()
+                if key not in TRANSFORMERS_FIELDS | DLMKIT_FIELDS
+            },
+            _LLADA_READ,
+            _LLADA_REFUSED,
+            _LLADA_IGNORED,
+        )
+        values = {key: getattr(self, key) for key in _DEFAULTS}
+        if values["n_kv_heads"] is None:
+            raise ValueError("n_kv_heads must be set (None is read only when built)")
+        _validated(values)
 
     @property
     def network_vocab_size(self) -> int:

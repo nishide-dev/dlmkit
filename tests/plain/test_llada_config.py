@@ -16,12 +16,12 @@ from typing import Any
 
 import pytest
 import torch
-from transformers import AutoConfig
+from transformers import AutoConfig, AutoModel
 
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_configuration import (
-    LOADING_FIELDS,
-    SAVED_FIELDS,
+    DLMKIT_FIELDS,
+    TRANSFORMERS_FIELDS,
     LLaDAConfig,
 )
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
@@ -166,7 +166,34 @@ def test_the_ignored_fields_take_any_value_in_both(
         assert getattr(_from_file(tmp_path / key, config), key) == value
 
 
-# --- (B) the arguments transformers adds while loading -----------------------
+# --- (B) the fields of transformers' own configuration ----------------------
+
+# As of the locked transformers: what PreTrainedConfig().to_dict() has (but
+# the publishers' fields among it: architectures, model_type,
+# transformers_version, _name_or_path), and the arguments that from_dict
+# moves from from_pretrained's keyword arguments into the configuration's.
+EXPECTED_TRANSFORMERS_FIELDS = {
+    "chunk_size_feed_forward",
+    "dtype",
+    "id2label",
+    "is_encoder_decoder",
+    "label2id",
+    "output_attentions",
+    "output_hidden_states",
+    "problem_type",
+    "return_dict",
+    "attn_implementation",
+    "experts_implementation",
+    "name_or_path",
+    "num_labels",
+    "torch_dtype",
+}
+
+
+def test_the_transformers_fields_are_pinned() -> None:
+    # A transformers version that changes them is noticed here.
+    assert TRANSFORMERS_FIELDS == EXPECTED_TRANSFORMERS_FIELDS
+    assert {"exact_attention_kernel", "tie_word_embeddings"} == DLMKIT_FIELDS
 
 
 # The argument names of each configuration _RecordingConfig builds.
@@ -209,7 +236,7 @@ def _added_while_loading(load: Callable[[], object]) -> set[str]:
 def test_the_loading_fields_are_what_transformers_adds(tmp_path: Path) -> None:
     directory = tmp_path / "published"
     _write_published(directory, "llada")
-    assert set(LOADING_ARGUMENTS) == LOADING_FIELDS
+    assert set(LOADING_ARGUMENTS) <= TRANSFORMERS_FIELDS
     # Each argument of from_pretrained that reaches the configuration's
     # arguments is a loading field, and each loading field reaches them.
     for key, value in LOADING_ARGUMENTS.items():
@@ -259,13 +286,15 @@ def test_the_saved_fields_are_what_the_save_adds_to_a_published_file(
     torch.manual_seed(0)
     LLaDAModelLM(config).save_pretrained(tmp_path / "model")
     published = set(_tiny_llada_published())
-    assert set(_saved(tmp_path / "model")) - published == SAVED_FIELDS
+    assert set(_saved(tmp_path / "model")) - published == DLMKIT_FIELDS | {"dtype"}
     # The configuration alone has no dtype until a model is built with it.
-    assert set(_saved(tmp_path / "config")) - published == SAVED_FIELDS - {"dtype"}
+    assert set(_saved(tmp_path / "config")) - published == DLMKIT_FIELDS
     # A configuration built from its defaults saves publishers' fields and
     # the same additions only.
     LLaDAModelLM(LLaDAConfig(**SMALL)).save_pretrained(tmp_path / "defaults")
-    assert set(_saved(tmp_path / "defaults")) - PUBLISHER_FIELDS == SAVED_FIELDS
+    assert set(_saved(tmp_path / "defaults")) - PUBLISHER_FIELDS == DLMKIT_FIELDS | {
+        "dtype"
+    }
 
 
 def test_a_saved_configuration_reads_back_with_every_field_equal(
@@ -283,7 +312,7 @@ def test_a_saved_configuration_reads_back_with_every_field_equal(
     # The saved file is the published one with the saved fields added.
     saved = _saved(tmp_path / "saved")
     published = _tiny_llada_published()
-    assert set(saved) == set(published) | (SAVED_FIELDS - {"dtype"})
+    assert set(saved) == set(published) | DLMKIT_FIELDS
     for key, value in published.items():
         if key != "transformers_version":
             assert saved[key] == value, key
@@ -295,19 +324,26 @@ def test_a_saved_configuration_reads_back_with_every_field_equal(
 # measured separately and reported, not asserted here.
 ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
     "attn_implementation": "sdpa",
+    "chunk_size_feed_forward": 2,
     "dtype": "bfloat16",
     "exact_attention_kernel": False,
     "experts_implementation": None,
+    "id2label": {"0": "a", "1": "b"},
+    "is_encoder_decoder": True,
+    "label2id": {"a": 0, "b": 1},
     "name_or_path": "somewhere",
-    "num_labels": 2,
-    "output_attentions": False,
+    "num_labels": 5,
+    "output_attentions": True,
+    "output_hidden_states": True,
+    "problem_type": "regression",
+    "return_dict": False,
     "tie_word_embeddings": False,
     "torch_dtype": "bfloat16",
 }
 
 
-def test_the_listed_keys_are_the_loading_and_saved_fields() -> None:
-    assert set(ACCEPTED_ONLY_BY_THE_NEW_CLASS) == LOADING_FIELDS | SAVED_FIELDS
+def test_the_listed_keys_are_the_transformers_and_dlmkit_fields() -> None:
+    assert set(ACCEPTED_ONLY_BY_THE_NEW_CLASS) == TRANSFORMERS_FIELDS | DLMKIT_FIELDS
 
 
 @pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
@@ -443,3 +479,208 @@ def test_the_defaults_are_the_published_8b_values() -> None:
     assert config.model_type == "llada"
     assert config.exact_attention_kernel is True
     assert config.tie_word_embeddings is False
+
+
+# --- values set after construction -------------------------------------------
+
+# Changes that transformers or a user may make to a built configuration, and
+# the field each makes refused or inconsistent.
+MUTATIONS: dict[str, tuple[Callable[[LLaDAConfig], None], str]] = {
+    "assign_checked_field": (
+        lambda c: setattr(c, "weight_tying", True),
+        "weight_tying",
+    ),
+    "assign_tie": (lambda c: setattr(c, "tie_word_embeddings", True), "tie_word"),
+    "assign_standard_name": (lambda c: setattr(c, "hidden_size", 30), "d_model"),
+    "update_heads": (lambda c: c.update({"n_heads": 5}), "n_heads"),
+    "update_unknown": (lambda c: c.update({"new_option": 1}), "new_option"),
+    "assign_mask": (lambda c: setattr(c, "mask_token_id", 64), "mask_token_id"),
+}
+
+
+@pytest.mark.parametrize("mutation", sorted(MUTATIONS))
+def test_a_configuration_changed_into_a_refused_state_builds_no_model(
+    tmp_path: Path, mutation: str
+) -> None:
+    change, match = MUTATIONS[mutation]
+    config = LLaDAConfig.from_pretrained(_write(tmp_path, _tiny_llada_published()))
+    LLaDAModelLM(config)
+    change(config)
+    with pytest.raises(ValueError, match=match):
+        LLaDAModelLM(config)
+    with pytest.raises(ValueError, match=match):
+        config.check()
+
+
+@pytest.mark.parametrize(
+    ("override", "match"),
+    [
+        ({"weight_tying": True}, "weight_tying"),
+        ({"tie_word_embeddings": True}, "tie_word"),
+        ({"hidden_size": 30}, "d_model"),
+        ({"rope": False}, "rope"),
+    ],
+)
+def test_an_override_at_loading_is_refused_when_the_model_is_built(
+    tmp_path: Path, plain_auto: Register, override: dict[str, Any], match: str
+) -> None:
+    plain_auto(register_plain_models)
+    directory = tmp_path / "published"
+    _write_published(directory, "llada")
+    # transformers sets these on the built configuration.
+    config = LLaDAConfig.from_pretrained(directory, **override)
+    with pytest.raises(ValueError, match=match):
+        LLaDAModelLM(config)
+    with pytest.raises(ValueError, match=match):
+        LLaDAModelLM.from_pretrained(directory, **override)
+    with pytest.raises(ValueError, match=match):
+        AutoModel.from_pretrained(directory, **override)
+
+
+def test_a_checked_field_changed_at_loading_is_refused_as_in_a_file(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "published"
+    _write_published(directory, "llada")
+    with pytest.raises(ValueError) as in_file:
+        LLaDAConfig(**{**_tiny_llada_published(), "weight_tying": True})
+    with pytest.raises(ValueError) as at_loading:
+        LLaDAModelLM.from_pretrained(directory, weight_tying=True)
+    assert str(at_loading.value) == str(in_file.value)
+
+
+# --- the configuration reads its own serialised forms ------------------------
+
+
+def test_the_configuration_reads_its_full_dictionary() -> None:
+    config = LLaDAConfig(**SMALL)
+    again = LLaDAConfig.from_dict(config.to_dict())
+    assert again.to_dict() == config.to_dict()
+    published = LLaDAConfig.from_dict(_tiny_llada_published())
+    assert LLaDAConfig.from_dict(published.to_dict()).to_dict() == published.to_dict()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"num_labels": 5},
+        {"output_hidden_states": True},
+        {"return_dict": False},
+        {"problem_type": "regression"},
+        {"output_attentions": True},
+        {"chunk_size_feed_forward": 2},
+    ],
+)
+def test_a_save_with_base_fields_reads_back(
+    tmp_path: Path, plain_auto: Register, arguments: dict[str, Any]
+) -> None:
+    plain_auto(register_plain_models)
+    config = LLaDAConfig(**SMALL, **arguments)
+    config.save_pretrained(tmp_path)
+    again = AutoConfig.from_pretrained(tmp_path)
+    assert {**again.to_dict(), "_name_or_path": ""} == {
+        **config.to_dict(),
+        "_name_or_path": "",
+    }
+
+
+# --- a standard name and its field, both given -------------------------------
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"d_model": 4096, "hidden_size": 2048},
+        {"n_layers": 32, "num_hidden_layers": 2},
+        {"d_model": 32, "n_heads": 4, "n_kv_heads": None, "num_key_value_heads": 2},
+        {"init_std": 0.02, "initializer_range": 0.05},
+    ],
+)
+def test_a_standard_name_given_with_its_field_at_another_value_is_refused(
+    arguments: dict[str, Any],
+) -> None:
+    standard = next(key for key in arguments if key in STANDARD_NAMES)
+    with pytest.raises(ValueError, match=standard):
+        LLaDAConfig(**arguments)
+
+
+def test_an_explicit_none_for_the_key_value_heads_means_the_query_heads() -> None:
+    config = LLaDAConfig(d_model=32, n_heads=4, n_kv_heads=None)
+    assert config.n_kv_heads == 4
+
+
+# --- fields a publisher's file must have -------------------------------------
+
+# The fields the conversion requires (it indexes them), with the alternatives
+# it reads first.
+REQUIRED = (
+    "d_model",
+    "n_layers",
+    "n_heads",
+    "rms_norm_eps",
+    "rope_theta",
+    "max_sequence_length",
+    "mask_token_id",
+)
+
+
+@pytest.mark.parametrize("key", REQUIRED)
+def test_a_file_without_a_required_field_is_refused_by_both(
+    tmp_path: Path, plain_auto: Register, key: str
+) -> None:
+    plain_auto(register_plain_models)
+    config = {k: v for k, v in _tiny_llada_published().items() if k != key}
+    with pytest.raises(KeyError):
+        llada_config_from_published(config)
+    with pytest.raises(ValueError, match=key):
+        _from_file(tmp_path, config)
+
+
+@pytest.mark.parametrize(
+    ("missing", "required"),
+    [
+        (("mlp_hidden_size", "mlp_ratio"), "mlp_ratio"),
+        (("embedding_size", "vocab_size"), "vocab_size"),
+    ],
+)
+def test_a_file_without_either_alternative_is_refused_by_both(
+    tmp_path: Path, plain_auto: Register, missing: tuple[str, str], required: str
+) -> None:
+    plain_auto(register_plain_models)
+    config = {k: v for k, v in _tiny_llada_published().items() if k not in missing}
+    with pytest.raises(KeyError):
+        llada_config_from_published(config)
+    with pytest.raises(ValueError, match=required):
+        _from_file(tmp_path, config)
+    # Either one alone is enough, in both.
+    for kept in missing:
+        alone = {**config, kept: _tiny_llada_published()[kept]}
+        llada_config_from_published(alone)
+        _from_file(tmp_path / kept, alone)
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["n_kv_heads", "rope_full_precision", "init_std", "pad_token_id", "eos_token_id"],
+)
+def test_an_optional_field_missing_from_a_file_takes_the_conversions_value(
+    tmp_path: Path, plain_auto: Register, key: str
+) -> None:
+    plain_auto(register_plain_models)
+    config = {k: v for k, v in _tiny_llada_published().items() if k != key}
+    today = llada_config_from_published(config)
+    new = _from_file(tmp_path, config)
+    for name in (
+        "num_key_value_heads",
+        "rope_full_precision",
+        "initializer_range",
+        "pad_token_id",
+        "eos_token_id",
+    ):
+        assert getattr(new, name) == getattr(today, name), name
+
+
+def test_a_configuration_built_in_code_takes_the_8b_defaults() -> None:
+    # transformers builds configurations without arguments (cls()).
+    assert LLaDAConfig().rope_theta == 500000.0
+    assert LLaDAConfig(d_model=32, n_heads=4).rope_theta == 500000.0

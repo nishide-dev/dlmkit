@@ -185,3 +185,20 @@ def test_the_llama_named_network_takes_its_rotary_table_from_the_shared_mixin() 
         assert getattr(LLaDAModel, name) is getattr(LLaDARotary, name)
         assert getattr(LLaDAModelLM, name) is getattr(LLaDARotary, name)
         assert name not in LLaDAModel.__dict__
+
+
+def test_the_registration_refuses_another_llada_configuration(
+    plain_auto: Register,
+) -> None:
+    from transformers import AutoConfig, PreTrainedConfig
+    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+    class ThirdPartyConfig(PreTrainedConfig):
+        model_type = "llada"
+
+    plain_auto(lambda: AutoConfig.register("llada", ThirdPartyConfig))
+    with pytest.raises(ValueError, match="llada"):
+        register_plain_models()
+    # Nothing was replaced or added.
+    assert CONFIG_MAPPING["llada"] is ThirdPartyConfig
+    assert LLaDAConfig not in AutoModel._model_mapping

@@ -188,8 +188,20 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
     conditioned on time (``timestep`` is accepted and not read); it takes a
     structured attention mask, position ids and the cache of a clean prefix;
     attention is computed with ``scaled_dot_product_attention`` only.
-    Gradient checkpointing is supported. The model does not generate (it has
-    no ``generate``): sampling is a sampler's.
+    Gradient checkpointing is supported.
+
+    With ``exact_attention_kernel`` (the default), each attention call
+    excludes torch's memory-efficient backend, as the published network
+    does: it sets torch's process-wide backend flags with
+    ``torch.nn.attention.sdpa_kernel`` for the duration of the call and
+    restores them afterwards. Other threads of the process see the
+    restricted setting during the call, so with the option on the model must
+    not run concurrently with other attention calls in the same process.
+
+    The network refuses, when it is built, a configuration that
+    :meth:`LLaDAConfig.check` refuses (one changed after it was built). The
+    model does not generate (it has no ``generate``): sampling is a
+    sampler's.
     """
 
     config_class = LLaDAConfig
@@ -219,6 +231,10 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
     )
 
     def __init__(self, config: LLaDAConfig) -> None:
+        # The configuration may have been changed since it was built (by
+        # from_pretrained's keyword arguments, among others): refuse a state
+        # its arguments would be refused in.
+        config.check()
         super().__init__(config)
         self.vocab_size = config.network_vocab_size
         self.model = LLaDAContainer(config)
